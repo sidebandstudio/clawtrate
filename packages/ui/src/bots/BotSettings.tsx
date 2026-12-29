@@ -513,7 +513,13 @@ export function BotSettings({
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
         <SkillPage
-          key={`${bot.id}\n${connection.gatewayId ?? ""}\n${skill}`}
+          key={JSON.stringify([
+            state.botHomeId,
+            bot.id,
+            bot.createdAt,
+            shownStamp(connection),
+            skill,
+          ])}
           botId={bot.id}
           name={name}
           agent={agentName}

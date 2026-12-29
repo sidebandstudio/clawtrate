@@ -1,0 +1,241 @@
+// The saved skill page with two subscriptions to the same program. The engine can finish a
+// question even after a stop or a change of computer. Only the page that asked may show it.
+import { initialState, type BridgeCommand, type ClawtrateBridge } from "@clawtrate/core";
+import { createElement } from "react";
+import { expect, it } from "vitest";
+import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
+import { SkillPage } from "../src/bots/BotSkills.tsx";
+import { BridgeProvider } from "../src/bridge.tsx";
+import { act, create, setUpRailWorld, type Instance } from "./rail-harness.ts";
+
+setUpRailWorld();
+
+function view(target: number, id: string) {
+  const stamp = { gatewayId: "computer", target, connectedAt: 10 };
+  const bot = {
+    id,
+    name: "Ada",
+    model: null,
+    emoji: null,
+    avatarUrl: null,
+    theme: null,
+    isDefault: false,
+  };
+  const agent = "codex";
+  const model = {
+    id: "small",
+    name: "Small",
+    isDefault: true,
+    efforts: [],
+    defaultEffort: null,
+    fast: false,
+  };
+  return foldAccounts(
+    {
+      ...initialState,
+      bots: [bot],
+      connection: {
+        ...initialState.connection,
+        ...stamp,
+        status: "connected",
+        engine: true,
+        canOperate: true,
+        canManage: true,
+      },
+    },
+    {
+      bots: [
+        { ...bot, agent, subscription: "garden", effort: null, status: "ready", createdAt: 1 },
+      ],
+      tasks: [],
+      subscriptions: [
+        { agent, id: "codex", name: "Codex", isDefault: true, limits: null, out: null },
+        { agent, id: "garden", name: "Garden", isDefault: false, limits: null, out: null },
+      ],
+      agents: [{ agent, state: "ready", modelsListed: true, models: [model] }],
+    } as unknown as Parameters<typeof foldAccounts>[1],
+    stamp,
+    10,
+  );
+}
+
+const words = (node: Instance | string): string =>
+  typeof node === "string"
+    ? node
+    : (node as unknown as { children: (Instance | string)[] }).children.map(words).join("");
+
+const TRY = "Try on a sample";
+async function open(subscriptions = ["codex", "garden"]) {
+  let state = view(1, "ada");
+  let skill = "orders";
+  const saved = {
+    description: "Filter orders",
+    text: "Flag orders over $50.",
+    hash: "first",
+    made: "folder",
+    editable: true,
+  };
+  let reading: Promise<void> | undefined;
+  const calls: BridgeCommand[] = [];
+  const answers: ((end: { answer: string }) => void)[] = [];
+  const bridge = {
+    getState: () => state,
+    subscribe: () => () => {},
+    async invoke(command: BridgeCommand) {
+      calls.push(command);
+      switch (command.type) {
+        case "listAskableSubscriptions":
+          return { subscriptions };
+        case "readBotSkill":
+          if (reading) await reading;
+          return { ...saved, name: command.name };
+        case "listBotSkills":
+          return { own: [{ name: skill }], agent: [] };
+        case "saveBotSkill":
+          saved.text = command.text;
+          saved.hash = "second";
+          return;
+        case "askAgent":
+          return new Promise((resolve) => answers.push(resolve));
+        case "stopAskingAgent":
+          return;
+        default:
+          throw new Error(command.type);
+      }
+    },
+  } as unknown as ClawtrateBridge;
+  const draw = () =>
+    createElement(BridgeProvider, {
+      bridge,
+      children: createElement(SkillPage, {
+        botId: state.bots[0]!.id,
+        name: "Ada",
+        agent: "Codex",
+        skill,
+        unused: false,
+        admin: true,
+        connection: state.connection,
+        announce: () => {},
+        onBack: () => {},
+        onRemoved: () => {},
+      }),
+    });
+  let tree!: ReturnType<typeof create>;
+  await act(async () => {
+    tree = create(draw());
+  });
+  const button = (label: string) =>
+    tree.root.findAll((node) => node.type === "button" && words(node) === label)[0];
+  const type = (index: number, value: string) =>
+    act(async () => {
+      const field = tree.root.findAll((node) => node.type === "textarea")[index]!;
+      (field.props.onChange as (event: unknown) => void)({ target: { value } });
+    });
+  return {
+    calls,
+    holdRead: (until: Promise<void>) => {
+      reading = until;
+    },
+    saved,
+    button,
+    text: () => words(tree.root),
+    sample: () => type(1, "$49, $50, $51"),
+    instructions: (text: string) => type(0, text),
+    press: (label: string) =>
+      act(async () => {
+        expect(button(label)!.props.disabled).not.toBe(true);
+        (button(label)!.props.onClick as () => void)();
+      }),
+    answer: (answer: string) =>
+      act(async () => {
+        answers.shift()!({ answer });
+      }),
+    change: (target: number, bot: string, name: string) =>
+      act(async () => {
+        state = view(target, bot);
+        skill = name;
+        tree.update(draw());
+      }),
+  };
+}
+
+it("#94: trying the saved edit uses the bot's own named subscription and starts no chat or task", async () => {
+  const page = await open();
+  expect(page.text()).toContain("Codex · Garden · Small");
+  await page.sample();
+  await page.instructions("Flag orders of at least $50.");
+  expect(page.button(TRY)!.props.disabled).toBe(true);
+  expect(page.text()).toContain("Save your changes to try this skill.");
+  await page.press("Save");
+  page.calls.length = 0;
+  await page.press(TRY);
+  expect(page.calls.map((each) => each.type)).toEqual(["readBotSkill", "askAgent"]);
+  expect(page.calls[1]).toMatchObject({ subscription: "garden", model: "small" });
+  const prompt = (page.calls[1] as Extract<BridgeCommand, { type: "askAgent" }>).prompt;
+  expect(prompt).toContain("Flag orders of at least $50.");
+  expect(prompt).toContain("$49, $50, $51");
+  await page.answer("$50 and $51");
+  expect(page.text()).toContain("$50 and $51");
+  expect(page.text()).toContain("Nothing was opened or sent.");
+  expect(page.calls).toHaveLength(2);
+});
+
+it("#94: no sample is offered when only another subscription can answer", async () => {
+  const page = await open(["codex"]);
+  expect(page.button(TRY)).toBeUndefined();
+  expect(page.text()).not.toContain("Sample");
+});
+
+it("#94: a skill replaced under the same name cannot be tried from the old page", async () => {
+  const page = await open();
+  await page.sample();
+  page.saved.made = "another folder";
+  await page.press(TRY);
+  expect(page.text()).toContain("This skill changed.");
+  expect(page.calls.some((each) => each.type === "askAgent")).toBe(false);
+});
+
+it("#94: cancelling during the skill check leaves other questions alone", async () => {
+  const page = await open();
+  const read = Promise.withResolvers<void>();
+  page.holdRead(read.promise);
+  await page.sample();
+  page.calls.length = 0;
+  await page.press(TRY);
+  await page.press("Cancel");
+  await act(async () => {
+    read.resolve();
+  });
+  expect(page.calls.map((each) => each.type)).toEqual(["readBotSkill"]);
+  expect(page.button(TRY)!.props.disabled).toBe(false);
+});
+
+it("#94: cancelling stops the question and its late answer cannot replace the next one", async () => {
+  const page = await open();
+  await page.sample();
+  await page.press(TRY);
+  await page.press("Cancel");
+  expect(page.calls.at(-1)?.type).toBe("stopAskingAgent");
+  await page.press(TRY);
+  await page.answer("Late answer");
+  expect(page.text()).not.toContain("Late answer");
+  await page.answer("Current answer");
+  expect(page.text()).toContain("Current answer");
+});
+
+it("#94: a late answer never follows a change of skill, bot or computer", async () => {
+  const page = await open();
+  for (const [target, bot, skill] of [
+    [1, "ada", "totals"],
+    [1, "bea", "totals"],
+    [2, "bea", "totals"],
+  ] as const) {
+    await page.sample();
+    await page.press(TRY);
+    await page.change(target, bot, skill);
+    await page.answer("Previous answer");
+    expect(page.text()).not.toContain("Previous answer");
+    expect(page.button(TRY)!.props.disabled).toBe(true);
+  }
+  expect(page.calls.filter((call) => call.type === "stopAskingAgent")).toHaveLength(2);
+});

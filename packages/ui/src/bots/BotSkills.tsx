@@ -12,6 +12,7 @@ import { SaysNow } from "../settings/SkillSays.tsx";
 import { SKILLS_WORDS, waitingLine } from "../settings/skills-words.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { NOT_KEPT, usePageDraft, type DraftKind } from "./page-drafts.ts";
+import { SkillSample } from "./SkillSample.tsx";
 import { SKILLS_GROUP } from "./settings-sections.ts";
 import {
   EDIT_DRAFT,
@@ -509,6 +510,14 @@ export function SkillPage({
               )}
             </div>
           )}
+          <SkillSample
+            botId={botId}
+            skill={skill}
+            revision={read.revision}
+            folder={read.folder}
+            changed={changed}
+            busy={busy}
+          />
         </>
       )}
       {error && (
