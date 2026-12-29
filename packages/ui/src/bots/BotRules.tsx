@@ -164,6 +164,14 @@ export function BotRules({
   // shortcut: the folder's first page at its top level only; a deeper path waits for a tree picker.
   const [entries, setEntries] = useState<readonly WorkspaceEntry[] | null>(null);
   const [picked, setPicked] = useState<readonly string[] | null>(null);
+  // Another rule can bring back a fresh array of the same files. Only a changed file rule
+  // or a different bot replaces the choices still being edited.
+  const filesKey = JSON.stringify([state.connection.gatewayId, bot.id, bot.rules?.writeOnly]);
+  const [pickedFor, setPickedFor] = useState(filesKey);
+  if (pickedFor !== filesKey) {
+    setPickedFor(filesKey);
+    setPicked(null);
+  }
   useEffect(() => {
     let live = true;
     readFolderStart(bridge, bot.id, "").then(
@@ -197,7 +205,6 @@ export function BotRules({
         setBusy(false);
         setChoice("");
         setKind("deny");
-        setPicked(null);
       },
       (failure: unknown) => {
         setBusy(false);
@@ -244,6 +251,11 @@ export function BotRules({
       ? rulePreview(state, bot, task, agent, line?.patterns ?? [choice])
       : null;
   const files = picked ?? bot.rules?.writeOnly ?? [];
+  const saveFiles = () =>
+    run(async () => {
+      await save(withOnlyFiles(bot.rules, files), "Files saved");
+      setPicked(null);
+    });
   const off = !admin || busy;
   return (
     <>
@@ -446,7 +458,7 @@ export function BotRules({
               data-variant="primary"
               data-size="sm"
               disabled={off || (picked === null && bot.rules?.writeOnly !== undefined)}
-              onClick={() => write(withOnlyFiles(bot.rules, files), "Files saved")}
+              onClick={saveFiles}
             >
               {bot.rules?.writeOnly === undefined ? `Use ${ONLY_FILES_LABEL}` : "Save files"}
             </button>
