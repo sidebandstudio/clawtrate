@@ -463,8 +463,9 @@ const platformOf = (platform: string): NotificationsSnapshot["platform"] =>
 export const MAX_REQUESTS_KEPT = 64;
 
 /**
- * How long the choice of an earlier launch's notification waits for its computer to answer this
- * one, in milliseconds; past it nothing opens, so the window never moves long after the click.
+ * How long the choice of a notification waits for its computer, in milliseconds: one that is
+ * reconnecting, or hasn't answered this launch yet. Past it nothing opens, so the chat on screen
+ * never changes long after the click.
  */
 export const MAX_CHOICE_WAIT_MS = 15_000;
 
@@ -528,8 +529,12 @@ export function startNotifications(options: {
   clearTimer(handle: unknown): void;
   /** The switches or the system's answer changed. */
   changed(snapshot: NotificationsSnapshot): void;
-  /** The person chose a notification: bring the window forward; it takes the target. */
-  chosen(): void;
+  /**
+   * The person chose a notification: bring the window forward; it takes the target, if there is one
+   * yet. `late`: what a choice waited for has come. The window came then, and the person may be in
+   * another app by now, so it only takes the target.
+   */
+  chosen(late: boolean): void;
   /** The app started with no window: what ended while it was closed is said then too. */
   startedAway?: boolean;
   /** The person chose the one for several things that wait: bring the window forward, with them. */
@@ -745,9 +750,11 @@ export function startNotifications(options: {
     }
   };
 
-  // The choice of an earlier launch's notification, made before its computer answered this launch:
-  // the latest alone, opened once it can be, let go after `MAX_CHOICE_WAIT_MS`.
+  // The choice of a notification while its computer isn't read: reconnecting, or not answering this
+  // launch yet. The latest alone, opened once it can be, let go after `MAX_CHOICE_WAIT_MS`.
   let waitingChoice: { notice: RequestNotice; timer: unknown } | null = null;
+  /** The one that waited is being opened now. */
+  let openingLate = false;
   const dropChoice = () => {
     if (waitingChoice) options.clearTimer(waitingChoice.timer);
     waitingChoice = null;
@@ -768,7 +775,7 @@ export function startNotifications(options: {
       homeId = id;
     }
     pending = { target, homeId };
-    options.chosen();
+    options.chosen(openingLate);
   };
 
   const targetOf = (notice: RequestNotice): NoticeTarget => ({
@@ -792,7 +799,13 @@ export function startNotifications(options: {
     waitingChoice = { notice, timer: options.setTimer(dropChoice, MAX_CHOICE_WAIT_MS) };
   };
   const openWaitingChoice = () => {
-    if (waitingChoice && canOpen(waitingChoice.notice)) chooseOnceRead(waitingChoice.notice);
+    if (!waitingChoice || !canOpen(waitingChoice.notice)) return;
+    openingLate = true;
+    try {
+      chooseOnceRead(waitingChoice.notice);
+    } finally {
+      openingLate = false;
+    }
   };
   const done = (kept: Kept) => {
     kept.gone = true;
@@ -807,8 +820,12 @@ export function startNotifications(options: {
     // On macOS one the system closed is no longer here for `withdraw` when its request settles.
     const state = mac ? stateOf(kept.notice) : undefined;
     if (state && requestSettled(kept.notice, state)) return;
-    if (kept.earlier) chooseOnceRead(kept.notice);
-    else choose(targetOf(kept.notice), kept.notice.homeId);
+    // The window comes at once, also while what it opens waits for its computer.
+    if (!stopped && !canOpen(kept.notice)) {
+      pending = null;
+      options.chosen(false);
+    }
+    chooseOnceRead(kept.notice);
   };
 
   const show = (notice: HomeNotice) => {
@@ -1597,7 +1614,10 @@ export function startNotifications(options: {
     },
     /** The bot whose conversation is on screen, from the window; anything else is none. */
     showing(raw: unknown): void {
-      showing = raw === null ? null : parseBotId(raw);
+      const now = raw === null ? null : parseBotId(raw);
+      // The person went to another bot: what they chose before no longer takes them away from it.
+      if (now !== null && showing !== null && now !== showing) dropChoice();
+      showing = now;
     },
     showOwn,
     /** The task the window has a call on, from the window; anything else is none. */

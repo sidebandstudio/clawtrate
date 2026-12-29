@@ -227,6 +227,7 @@ async function host(
   const changes: NotificationsSnapshot[] = [];
   const written: string[] = [];
   let chosen = 0;
+  let forward = 0;
   // The engine's state as it is now: the last one the host was given.
   let now = state([]);
   const notifications = startNotifications({
@@ -261,7 +262,10 @@ async function host(
     },
     clearTimer: (timer) => ((timer as Timer).cleared = true),
     changed: (snapshot) => changes.push(snapshot),
-    chosen: () => (chosen += 1),
+    chosen(late) {
+      chosen += 1;
+      if (!late) forward += 1;
+    },
   });
   const update = notifications.update;
   notifications.update = (next, live) => {
@@ -276,6 +280,8 @@ async function host(
     changes,
     written,
     chosen: () => chosen,
+    /** How often a choice brought the window forward. */
+    forward: () => forward,
     engineNow: (next: NoticeState & { botHomeId?: string }) => (now = next),
     clock,
     /** Every timer set, cleared or not. */
@@ -324,6 +330,83 @@ it("#3721: a background approval opens only its own home even when the same bot 
   app.shown[2]!.events.chosen();
   expect(focused).toEqual(["there", "there"]);
   expect(app.notifications.take()).toBeNull();
+});
+
+describe("#7366: a notification chosen while its computer reconnects", () => {
+  const A = "agent:marlow:a";
+  const away = (of: NoticeState) =>
+    ({ ...of, connection: { ...of.connection, status: "reconnecting" } }) as NoticeState;
+  /** Marlow's chat asked or failed on a computer that then went away, and its notification is up. */
+  const pressed = async (event: "question" | "failed", platform = "darwin") => {
+    const asks = event === "question" ? askingFor(A, "q1") : task(A, { status: "failed" });
+    const clients = new Map([
+      ["here", { state: state([task("agent:pip:b")]), handlingEvent: () => true }],
+      ["there", { state: state([task(A)], "other"), handlingEvent: () => true }],
+    ]);
+    const app = await host({
+      platform,
+      homes: {
+        homeClients: () => clients,
+        useBotHome(id) {
+          app.engineNow({ ...clients.get(id)!.state, botHomeId: id });
+          return true;
+        },
+      },
+    });
+    const here = { ...clients.get("here")!.state, botHomeId: "here" };
+    const there = (next: NoticeState) => {
+      clients.get("there")!.state = next;
+      app.notifications.update(here, false);
+    };
+    there(state([task(A)], "other"));
+    const waits = state([asks], "other");
+    there(waits);
+    const [banner] = app.shown;
+    banner!.events.shown();
+    there(away(waits));
+    banner!.events.chosen();
+    return { app, banner: banner!, waits, there };
+  };
+
+  it.each([
+    ["question", "darwin"],
+    ["failed", "darwin"],
+    ["question", "win32"],
+    ["failed", "win32"],
+  ] as const)(
+    "#7366: brings the window at once and opens its chat once the computer is back, once, without taking the person from another app (%s, %s)",
+    async (event, platform) => {
+      const { app, banner, waits, there } = await pressed(event, platform);
+      expect(app.forward()).toBe(1);
+      expect(app.notifications.take()).toBeNull();
+      there(waits);
+      expect(app.notifications.take()).toMatchObject({ taskKey: A, gatewayId: "other" });
+      // The window came when it was pressed, and isn't brought again.
+      expect(app.forward()).toBe(1);
+      const before = app.chosen();
+      there(away(waits));
+      there(waits);
+      banner.events.chosen();
+      expect([app.chosen(), app.notifications.take()]).toEqual([before, null]);
+    },
+  );
+
+  it.each(["the computer isn't back in time", "the person went to another bot"])(
+    "#7366: opens nothing later when %s",
+    async (why) => {
+      const { app, waits, there } = await pressed("question");
+      app.notifications.showing("pip");
+      if (why === "the person went to another bot") app.notifications.showing("otto");
+      else
+        app
+          .armed()
+          .find(({ ms }) => ms === MAX_CHOICE_WAIT_MS)!
+          .run();
+      there(waits);
+      expect(app.notifications.take()).toBeNull();
+      expect(app.forward()).toBe(1);
+    },
+  );
 });
 
 it("#3721: a bot's notification switch follows its home across a restart with matching bot IDs", async () => {
@@ -2829,13 +2912,16 @@ describe("notifications across launches on macOS", () => {
       const app = await launch(center);
       app.notifications.update(late ? unread() : state([askingFor(A, "q1")]), false);
       center.click(QUESTION);
-      expect(app.chosen()).toBe(late ? 0 : 1);
-      if (late) app.notifications.update(state([askingFor(A, "q1")]), false);
-      expect(app.chosen()).toBe(1);
+      expect(app.forward()).toBe(1);
+      if (late) {
+        expect(app.notifications.take()).toBeNull();
+        app.notifications.update(state([askingFor(A, "q1")]), false);
+      }
       expect(app.notifications.take()).toEqual(target);
       // Once: nothing waits to open it again.
+      const before = app.chosen();
       app.notifications.update(state([task(A)]), true);
-      expect(app.chosen()).toBe(1);
+      expect([app.chosen(), app.forward()]).toEqual([before, 1]);
       expect(app.armed()).toEqual([]);
     }
   });
