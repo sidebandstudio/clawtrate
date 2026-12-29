@@ -55,22 +55,35 @@ function readTables(db: DatabaseSync): void {
   }
 }
 
+/** The chats with messages in them, the newest first; the archived ones where no other has any. */
+function writtenChats(db: DatabaseSync): string[] {
+  const written = db.prepare(
+    `SELECT id FROM tasks WHERE (archived_at IS NOT NULL) = ?
+         AND EXISTS (SELECT 1 FROM messages WHERE messages.task_id = tasks.id)
+       ORDER BY (SELECT created_at FROM messages WHERE messages.task_id = tasks.id
+         ORDER BY ordinal DESC LIMIT 1) DESC LIMIT ${CHATS}`,
+  );
+  const ids = (archived: 0 | 1) => written.all(archived).map(({ id }) => String(id));
+  const listed = ids(0);
+  return listed.length > 0 ? listed : ids(1);
+}
+
 /**
- * The list of bots and chats, and the newest chat with something in it that opens. One that opens is
+ * The list of bots and chats, and the newest chat with messages that opens. One that opens is
  * enough: another that can't may have been so before the change, and would keep every other chat from
- * the person. An empty chat shows nothing of the kind, so it counts only where all are empty.
+ * the person. An empty chat shows nothing of the kind, so it counts only where the record has no
+ * message at all, and an archived one, which the list leaves out, only where no other chat has any.
  */
-function openChats(record: EngineRecord, now: number): void {
-  let chats: { id: string; at: number | null }[];
+function openChats(db: DatabaseSync, record: EngineRecord, now: number): void {
+  let listed: string[];
   try {
-    chats = record.shell(now).tasks.map(({ id, lastMessageAt }) => ({ id, at: lastMessageAt }));
+    listed = record.shell(now).tasks.map(({ id }) => id);
   } catch (error) {
     throw new Error("The changed record can't be read: the list of chats.", { cause: error });
   }
-  const written = chats.filter(({ at }) => at !== null);
-  const newest = (written.length > 0 ? written : chats).sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
+  const written = writtenChats(db);
   let failed: unknown;
-  for (const { id } of newest.slice(0, CHATS)) {
+  for (const id of written.length > 0 ? written : listed.slice(0, CHATS)) {
     try {
       record.snapshot(id, MESSAGES);
       return;
@@ -94,6 +107,6 @@ function writeAndRead(db: DatabaseSync): void {
 /** Throws when the changed record `db` holds, `record`'s own, can't be read or written. */
 export function checkChanged(db: DatabaseSync, record: EngineRecord, now: number): void {
   readTables(db);
-  openChats(record, now);
+  openChats(db, record, now);
   writeAndRead(db);
 }

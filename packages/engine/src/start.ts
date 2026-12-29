@@ -805,6 +805,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
             ? undefined
             : (options.port ?? options.fixedPort.fallback));
         const host = options.host ?? "127.0.0.1";
+        // As the start looks below, once the mark is written: a program on the other loopback address
+        // stops no bind here. Before the port is bound, or it would find that.
+        if (fixed !== undefined && options.fixedPort && !(await options.fixedPort.free(fixed)))
+          throw new PortTakenError(fixed);
         if (fixed !== undefined) probe = await bindRefusing(host, fixed, true);
         else if (options.port !== undefined) {
           probe = await bindRefusing(host, options.port, false).catch(() => {

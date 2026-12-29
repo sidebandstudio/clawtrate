@@ -63,7 +63,7 @@ import {
   type StartStep,
 } from "../src/record-switch.ts";
 import { openDatabase, RecordTooNewError, SCHEMA_VERSION } from "../src/schema.ts";
-import { runStatus } from "../src/serve.ts";
+import { portFree, runStatus } from "../src/serve.ts";
 import {
   EngineHeldError,
   PortTakenError,
@@ -506,6 +506,55 @@ describe("the changed record, checked before it opens to apps", () => {
     const empty = oldHome();
     changed(empty.record, bot("bo") + chat("bo", "empty"));
     expect((await started(empty.home)).failure).toBeUndefined();
+  });
+
+  it("#7265: with all that was said in archived chats, one of them has to open, whatever empty chat is listed", async () => {
+    const archived = (...bad: string[]) =>
+      `${chats(...bad)} UPDATE tasks SET archived_at = 5; ${chat("ada", "empty")}`;
+    const none = oldHome();
+    const before = changed(none.record, archived("ada", "bo"));
+    expect((await started(none.home)).failure).toBe(
+      "The changed record can't be read: no chat opens.",
+    );
+    expect(rowsAt(none.record)).toEqual(before);
+    expect(markAt(none.record)).toBe(BEFORE);
+
+    const one = oldHome();
+    changed(one.record, archived("ada"));
+    expect((await started(one.home)).failure).toBeUndefined();
+    expect(markAt(one.record)).toBe(SCHEMA_VERSION);
+  });
+
+  it("#7265: an archived chat that opens never stands in for the listed ones that don't", async () => {
+    const { home, record } = oldHome();
+    changed(
+      record,
+      `${chats("ada", "bo")} ${chat("ada", "old")} ${said("old", 9, false)}
+       UPDATE tasks SET archived_at = 5 WHERE id = 'old';`,
+    );
+    expect((await started(home)).failure).toBe("The changed record can't be read: no chat opens.");
+  });
+});
+
+describe("a port the service keeps", () => {
+  it("#7265: taken at the other loopback address, it fails the start before the mark, and the record goes back", async () => {
+    const { home, record, before } = oldHome();
+    const other = createServer();
+    await new Promise<void>((resolve) => other.listen(0, "::1", resolve));
+    onTestFinished(() => new Promise<void>((resolve) => other.close(() => resolve())));
+    const { port } = other.address() as { port: number };
+    const committed = vi.fn();
+    const fixedPort = { fallback: port, free: portFree };
+    await expect(
+      startEngine(options(home, { clock: manualClock(), fixedPort, committed })),
+    ).rejects.toThrow(PortTakenError);
+    expect(committed).not.toHaveBeenCalled();
+    expect(markAt(record)).toBe(BEFORE);
+    expect(rowsAt(record)).toEqual(before);
+    expect(readAttempt(home)).toMatchObject({
+      failures: 1,
+      reason: expect.stringContaining(`${port}`),
+    });
   });
 });
 
