@@ -3712,11 +3712,18 @@ export function Composer({
         else changeFiles(settled);
       };
       handing.current.add(key);
+      // The host keeps a file for the computer in front. One read as another came there waits with
+      // its draft: the composer drawn once its chat is open again hands it over.
+      const { botHomeId } = bridge.getState();
       void file
         .arrayBuffer()
-        .then((data) => bridge.attach({ name: file.name, type: chip.mimeType, data }))
+        .then((data) =>
+          bridge.getState().botHomeId === botHomeId
+            ? bridge.attach({ name: file.name, type: chip.mimeType, data })
+            : null,
+        )
         .then(
-          (info) => settle({ info, file: null, error: null }, info),
+          (info) => info && settle({ info, file: null, error: null }, info),
           (error: unknown) =>
             settle({ error: error instanceof Error ? error.message : String(error) }),
         );
