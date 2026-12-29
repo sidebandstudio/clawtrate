@@ -1372,8 +1372,10 @@ export function Shell({
   // Older hosts can keep following a hidden chat as read. Remember its last visible activity
   // for the badge, without losing an unread reply that arrived before the window hid.
   const [calling, setCalling] = useState<string | null>(null);
-  const hiddenTask = windowShown || task?.unread ? null : task;
-  const [atHide, setAtHide] = useState<HiddenTask | null>(hiddenTask);
+  const [atHide, setAtHide] = useState<HiddenTask | null>(null);
+  // Only a reply unread as the window hides counts by itself. One that turns unread later is
+  // measured against what was there, and stays quiet when it was heard on a call.
+  const hiddenTask = windowShown || (task?.unread && atHide?.key !== task.key) ? null : task;
   // Keep words exchanged on this call quiet even after hang-up.
   if (hiddenTask?.key !== atHide?.key) setAtHide(hiddenTask);
   else if (
@@ -1605,10 +1607,17 @@ export function Shell({
   // One effect, so opening a task makes one read however its row changes meanwhile: the
   // opening reads it once; later, a new reply while it is open reads it again; leaving does too.
   const through = task?.readThrough ?? 0;
+  const visitBehind = useRef<typeof opened.current>(null);
   const { hello } = state.connection;
   useEffect(() => {
-    // Coming back to a chat that was out of sight opens it again.
-    if (!conversationVisible) opened.current = null;
+    // Coming back to a chat that was out of sight opens it again. Settings or a dialog over it
+    // with nothing new behind them leaves the visit as it was.
+    if (!conversationVisible) {
+      const onlyCovered = windowShown && !paneCovered && !conversationFailed;
+      visitBehind.current = onlyCovered ? (opened.current ?? visitBehind.current) : null;
+      opened.current = null;
+    }
+    if (!connectedNow) visitBehind.current = null;
     // The preview host can reconnect to the same engine hello. Keep the mark we opened.
     if (!connectedNow && opened.current) opened.current.hello = null;
     if (
@@ -1619,6 +1628,15 @@ export function Shell({
       conversationFailedRef.current
     )
       return;
+    const before = visitBehind.current;
+    visitBehind.current = null;
+    if (
+      before?.key === taskKey &&
+      !taskUnread &&
+      through <= before.through &&
+      before.hello === hello
+    )
+      opened.current = before;
     // An intervening reply can leave the opening mark in place. A different mark stays unread.
     const last = opened.current;
     if (
@@ -1638,6 +1656,9 @@ export function Shell({
     savedView,
     readTask,
     conversationVisible,
+    windowShown,
+    paneCovered,
+    conversationFailed,
   ]);
   // The engine marks a reply in the chat left for Search unread. Repeating that mark here
   // would look like a person's choice and survive Back. Only older engines need this fallback.

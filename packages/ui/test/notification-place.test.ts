@@ -293,6 +293,20 @@ it("#7243: a chat visible beside another app reads a reply without keyboard focu
   expect(badge()).toBe(0);
 });
 
+it("#7243: closing Settings over a chat with nothing new reads nothing again", async () => {
+  const { settings, reads, state, show, chatOnScreen } = await reopened();
+  reads.length = 0;
+  await settings(true);
+  expect(chatOnScreen).toHaveBeenLastCalledWith(null);
+  await settings(false);
+  expect(chatOnScreen).toHaveBeenLastCalledWith(KEY);
+  expect(reads).toEqual([]);
+  // The same visit goes on: the next reply is read once.
+  const row = { ...state.tasksByBot.otto![0]!, updatedAt: 2, readThrough: 2, unread: true };
+  await show({ ...state, tasksByBot: { otto: [row] } });
+  expect(reads).toEqual([expect.objectContaining({ key: KEY, readThrough: 2 })]);
+});
+
 it.each(["dialog", "hidden window"] as const)(
   "#7243: a reply out of sight in a %s stays unread until the chat returns",
   async (cover) => {
