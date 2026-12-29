@@ -740,6 +740,9 @@ describe("moving this computer's bots to the engine it joined", () => {
     await at.allowed();
     expect(await link.running.check([at.wren])).toBeUndefined();
     const [moved] = await link.running.move([at.wren]);
+    // The destination holds its record exclusively until it closes.
+    link.stop();
+    await at.home.running.close();
     const db = new DatabaseSync(join(at.homeHome, "record.sqlite"), { readOnly: true });
     try {
       expect(
