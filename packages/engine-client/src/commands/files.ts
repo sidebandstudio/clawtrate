@@ -64,13 +64,19 @@ export const ENGINE_ATTACHMENTS = {
  * Why one file didn't go up, in words that name it: the engine's own, except its size limit and an
  * upload that ended part way, by the engine or by a dropped connection.
  */
-function refusalOf(error: unknown, name: string): unknown {
-  if (error instanceof OutcomeUnknownError) return new Error(fileStopped(name));
+function refusalOf(error: unknown, name: string, routine: boolean): unknown {
+  if (
+    error instanceof OutcomeUnknownError ||
+    (error instanceof EngineRefusal && error.reason === "That upload is not open.")
+  ) {
+    return new Error(
+      routine ? `Couldn't finish adding ${name}. Choose the file again.` : fileStopped(name),
+    );
+  }
   if (!(error instanceof EngineRefusal)) return error;
   if (error.reason === `A file is at most ${MAX_SENT_FILE_BYTES / MB} MB.`) {
     return new Error(fileTooLarge(name));
   }
-  if (error.reason === "That upload is not open.") return new Error(fileStopped(name));
   return error;
 }
 
@@ -134,7 +140,7 @@ async function put(
     });
     return (await ended).fileId;
   } catch (error) {
-    throw refusalOf(error, name);
+    throw refusalOf(error, name, routine);
   }
 }
 
