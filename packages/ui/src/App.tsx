@@ -24,6 +24,7 @@ import {
   type RefObject,
 } from "react";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
+import { modalOver } from "./bots/on-top.ts";
 import { BackgroundEngineCover, useBackgroundScreen } from "./BackgroundEngine.tsx";
 import { ConnectScreen } from "./ConnectScreen.tsx";
 import { connectionsAsked } from "./chat-links.ts";
@@ -267,6 +268,9 @@ export function App({
   useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key === ",") {
+        // First setup and Add a computer can step aside for Settings and return as they were.
+        const modal = modalOver();
+        if (modal && !modal.hasAttribute("data-waits-for-settings")) return;
         event.preventDefault();
         openSettings();
       }
