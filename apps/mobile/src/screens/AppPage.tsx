@@ -35,6 +35,7 @@ export function AppPage({
   barActions = [],
   onEdit,
   onAccess,
+  onHistory,
 }: {
   state: ClawtrateState;
   app: AppSummary;
@@ -48,6 +49,7 @@ export function AppPage({
   barActions?: BarAction[] | undefined;
   onEdit: () => void;
   onAccess: () => void;
+  onHistory: (page: typeof W.designs | typeof W.activity, previewing: boolean) => void;
 }) {
   const { c } = useTheme();
   const { fontScale } = useWindowDimensions();
@@ -85,6 +87,18 @@ export function AppPage({
           },
         ]
       : []),
+    {
+      id: "app-designs" as const,
+      label: W.designs,
+      symbol: "paintpalette",
+      onPress: () => onHistory(W.designs, trying),
+    },
+    {
+      id: "app-activity" as const,
+      label: W.activity,
+      symbol: "clock.arrow.circlepath",
+      onPress: () => onHistory(W.activity, trying),
+    },
     ...(manage
       ? [
           {
@@ -134,9 +148,7 @@ export function AppPage({
                   },
                 ]
               : []),
-            ...(rows.length
-              ? [{ id: "app-more", label: W.more, symbol: "ellipsis.circle", menu: rows }]
-              : []),
+            { id: "app-more", label: W.more, symbol: "ellipsis.circle", menu: rows },
           ]}
         />
       )}
@@ -151,19 +163,15 @@ export function AppPage({
                   }),
                 ]
               : []),
-            ...(rows.length
-              ? [
-                  {
-                    id: "app-more",
-                    symbol: "ellipsis",
-                    title: W.more,
-                    group: "leading" as const,
-                    enabled: true,
-                    menu,
-                    choose,
-                  },
-                ]
-              : []),
+            {
+              id: "app-more",
+              symbol: "ellipsis",
+              title: W.more,
+              group: "leading" as const,
+              enabled: true,
+              menu,
+              choose,
+            },
           ]}
         />
       )}
@@ -195,7 +203,7 @@ export function AppPage({
               <ComposeIcon color={c.text} />
             </RoundButton>
           )}
-          {!vertical && rows.length > 0 && (
+          {!vertical && (
             <ChatMenuButton
               round
               buttonId="app-more"
