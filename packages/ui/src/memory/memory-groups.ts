@@ -103,6 +103,30 @@ export function memorySourceLine(entry: MemoryEntry, names: MemoryNames, now = D
   return `${who} · ${rowTime(entry.updatedAt, now)}`;
 }
 
+/** Said after the source of a memory whose chat isn't among the bot's: nothing opens it (#6696). */
+export const SOURCE_CHAT_GONE = "Its chat is settled or deleted";
+export const OPENING_CHAT = "Opening…";
+/** Read out once the chat shows the exchange. */
+export const sourceShown = (bot: string) => `Showing where ${bot} saved this.`;
+export const SOURCE_NOT_FOUND = "Opened the chat, but couldn't find where this was saved in it.";
+
+/**
+ * The same line around `chat`, the name of the chat a bot saved it in. That is null for any other
+ * source and for a chat the app doesn't have, and then `before` is the whole line.
+ */
+export function memorySourceParts(
+  entry: MemoryEntry,
+  names: MemoryNames,
+  now = Date.now(),
+): { before: string; chat: string | null; after: string } {
+  const { source } = entry;
+  const line = memorySourceLine(entry, names, now);
+  const chat = source.by === "bot" ? names.task(source.taskId) : null;
+  if (source.by !== "bot" || chat === null) return { before: line, chat: null, after: "" };
+  const before = `${names.bot(source.botId) ?? "A removed bot"} in `;
+  return { before, chat, after: line.slice(before.length + chat.length) };
+}
+
 /**
  * The item a "Remembered" row saved, as the iPhone's chat still finds it: the one whose text reads as
  * the row's title, in the profile, the bot's memory or the row's own conversation; null when none or

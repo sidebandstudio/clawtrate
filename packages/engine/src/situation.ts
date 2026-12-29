@@ -217,6 +217,13 @@ export const LEARN_TEXT =
 export const SKILL_TEXT =
   "Write a multi-step job you repeat, or one the person asks for, as a skill in skills/<name>/SKILL.md.";
 
+/**
+ * And of a tool server it adds: its program looks for them as it starts, and one that runs goes on
+ * with the chat until that was quiet for `SESSION_IDLE_MS` (`turns/runner.ts`).
+ */
+export const TOOL_SERVER_TEXT =
+  "Tell the person new tool servers work in new chats at once and here after ten quiet minutes.";
+
 /** The situation text and the engine's rules stay under this many bytes; a tools text has its own size. */
 export const SITUATION_MAX_BYTES = 6000;
 /** At most this many other bots are named; the rest are counted. */
@@ -413,6 +420,7 @@ export function buildSituation(facts: SituationFacts): string {
   if (!facts.resumed) lines.push(NAMED_FILE_TEXT, TRASH_TEXT, figuresText(facts));
   lines.push(LEARN_TEXT);
   if (facts.writesSkills !== false) lines.push(SKILL_TEXT);
+  if (facts.runsCommands !== false) lines.push(TOOL_SERVER_TEXT);
   if (facts.rules !== "") lines.push(facts.rules);
   if (facts.tools !== undefined && facts.tools !== "") lines.push(facts.tools);
   return lines.join("\n");
