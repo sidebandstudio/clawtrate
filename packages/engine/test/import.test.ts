@@ -14,6 +14,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { join, relative } from "node:path";
@@ -76,7 +77,19 @@ import {
 } from "../src/index.ts";
 import { LEFT_ITEMS_MAX, retireGatewayGuides, unescapedSpaces } from "../src/import/work.ts";
 import { createBot, turnText } from "../src/bots/index.ts";
-import { remember, replace, revert } from "../src/memory/index.ts";
+import {
+  editItem,
+  forget,
+  listMemory,
+  placeChange,
+  putItemBack,
+  remember,
+  removeItem,
+  replace,
+  restore,
+  revert,
+  type Listed,
+} from "../src/memory/index.ts";
 import { createFileStore, sweepUnused } from "../src/tools/files.ts";
 import { createUploads } from "../src/tools/uploads.ts";
 import { CHAT_CHANGED, CHAT_WRITTEN_IN } from "../src/wire/frames.ts";
@@ -721,6 +734,135 @@ describe("bringing bots over", () => {
     expect(() => remember(place, atlas, taskId, "bot", "Likes tea.", source, T0 + 1)).toThrow(
       "that was corrected, and “Likes green tea.” is what stands now",
     );
+  });
+
+  describe("#6692: what came with an import", () => {
+    async function broughtFacts(facts0 = "- The gate opens at six.\n- The barn is red.\n") {
+      const made = makeHome();
+      const from = join(made.mainWorkspace, "MEMORY.md");
+      write(from, facts0);
+      const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+      const first = await importAll(e);
+      const botId = first.bots[0]!.botId!;
+      const file = join(e.botsRoot, botId, "MEMORY.md");
+      const facts = () =>
+        listMemory({ record: e.record, botsRoot: e.botsRoot }, botId).items.map(
+          ({ text, source, broughtFrom, updatedAt }) => ({
+            ...{ text, by: source.by, from: broughtFrom, at: updatedAt },
+          }),
+        );
+      return { e, from, first, botId, file, facts };
+    }
+    const GATE = { text: "The gate opens at six.", by: "earlier", from: "openclaw" };
+    const BARN = { text: "The barn is red.", by: "earlier", from: "openclaw" };
+
+    it("#6692: a fact says which app it came from and when it came, and one the bot saves here is the bot's", async () => {
+      const { e, first, botId, facts } = await broughtFacts();
+      expect(facts()).toMatchObject([GATE, BARN]);
+      for (const { at } of facts()) {
+        expect(at).toBeGreaterThanOrEqual(first.startedAt);
+        expect(at).toBeLessThanOrEqual(first.endedAt!);
+      }
+      const came = facts()[0]!.at;
+      const taskId = e.record.shell().tasks.find((task) => task.botId === botId)!.id;
+      const place = { record: e.record, botsRoot: e.botsRoot };
+      const by = { by: "bot" as const, botId, taskId, turnId: null };
+      remember(place, botId, taskId, "bot", "The well is deep.", by, T0);
+      replace(place, botId, taskId, "bot", BARN.text, "The barn is green.", by, T0);
+      expect(facts()).toEqual([
+        { ...GATE, at: came },
+        { text: "The barn is green.", by: "bot", from: undefined, at: T0 },
+        { text: "The well is deep.", by: "bot", from: undefined, at: T0 },
+      ]);
+    });
+
+    /** A bot's and a person's changes of the bot's facts, each with its Undo. */
+    function changes({ e, botId }: Awaited<ReturnType<typeof broughtFacts>>) {
+      const place = { record: e.record, botsRoot: e.botsRoot };
+      const taskId = e.record.shell().tasks.find((task) => task.botId === botId)!.id;
+      const by = { by: "bot" as const, botId, taskId, turnId: "turn-1" };
+      const listed = (text: string, nth = 0) => {
+        const { id, ...as } = listMemory(place, botId).items.filter((each) => each.text === text)[
+          nth
+        ]!;
+        return { id, as: as as Listed };
+      };
+      return {
+        corrects: (was: string, to: string, row: string) => {
+          const done = replace(place, botId, taskId, "bot", was, to, by, T0)!;
+          placeChange(place, botId, done.id!, row);
+          return () => revert(place, botId, { turnId: "turn-1", itemId: row, title: to }, T0 + 1);
+        },
+        forgets: (text: string) => {
+          forget(place, botId, taskId, "bot", text, by, T0);
+          return () => restore(place, botId, "turn-1", text);
+        },
+        edits: (text: string, to: string) => {
+          const { id, as } = listed(text);
+          editItem(place, botId, id, to, T0, as);
+        },
+        removes: (text: string) => {
+          const { id, as } = listed(text);
+          const cut = removeItem(place, botId, id, as, T0);
+          return () => putItemBack(place, botId, cut.undo, cut.text);
+        },
+      };
+    }
+
+    it("#6692: a changed fact is its writer's, and its Undo brings back where it came from and when", async () => {
+      const its = await broughtFacts();
+      const { facts } = its;
+      const { corrects, forgets, edits, removes } = changes(its);
+      const before = facts();
+      expect(before).toMatchObject([GATE, BARN]);
+
+      const undo = corrects(GATE.text, "The gate opens at nine.", "row-1");
+      expect(facts()).toMatchObject([{ by: "bot", from: undefined, at: T0 }, BARN]);
+      undo();
+      expect(facts()).toEqual(before);
+      // A correction into the other fact leaves that one as it came.
+      const apart = corrects(GATE.text, BARN.text, "row-2");
+      expect(facts()).toEqual([before[1]]);
+      apart();
+      expect(facts()).toEqual(before);
+      forgets(GATE.text)();
+      expect(facts()).toEqual(before);
+      removes(BARN.text)();
+      expect(facts()).toEqual(before);
+
+      edits(GATE.text, "The gate opens at ten.");
+      expect(facts().find(({ text }) => text.startsWith("The gate"))).toEqual({
+        ...{ text: "The gate opens at ten.", by: "person", from: undefined, at: T0 },
+      });
+      expect(facts().find(({ text }) => text === BARN.text)).toMatchObject(BARN);
+    });
+
+    it("#6692: a later import dates only what it added", async () => {
+      const { e, from, first, facts } = await broughtFacts();
+      const came = facts()[0]!.at;
+      write(from, "- The gate opens at six.\n- The barn is red.\n- The pond is full.\n");
+      const second = await importAll(e);
+      const now = facts();
+      expect(now).toMatchObject([{ ...GATE, at: came }, { ...BARN, at: came }, {}]);
+      expect(now[2]).toMatchObject({ text: "The pond is full.", from: "openclaw" });
+      expect(now[2]!.at).toBeGreaterThanOrEqual(second.startedAt);
+      expect(second.startedAt).toBeGreaterThanOrEqual(first.endedAt!);
+    });
+
+    it("#6692: facts from an import before this are told too, unless their file changed before anyone looked", async () => {
+      const { e, botId, file, facts } = await broughtFacts();
+      const forget = () => e.record.memoryRows().forget(`bot/${botId}/MEMORY.md`);
+      forget();
+      expect(facts()).toMatchObject([GATE, BARN]);
+      // What another program adds later is nobody's known, and doesn't change the others.
+      const later = new Date(Date.now() + 60_000);
+      writeFileSync(file, "- The gate opens at six.\n- The barn is red.\n- Hay is in.\n");
+      utimesSync(file, later, later);
+      const hay = { text: "Hay is in.", by: "earlier", from: undefined };
+      expect(facts()).toMatchObject([GATE, BARN, hay]);
+      forget();
+      expect(facts().map(({ from }) => from)).toEqual([undefined, undefined, undefined]);
+    });
   });
 
   describe("#3736: an import into a file of the bot's own, after a correction elsewhere", () => {

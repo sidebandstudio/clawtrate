@@ -2106,7 +2106,9 @@ export function FirstRun({
       !installs(row) &&
       !row.installUnfinished &&
       mine.install === undefined;
-    const isOpen = open === agent && !isReady(row) && state !== "looking" && !idle;
+    // Keep the open row for a retry, but an unfinished check cannot confirm installation.
+    const isOpen =
+      open === agent && !isReady(row) && state !== "looking" && state !== "unchecked" && !idle;
     const step = row.state === "not-found" ? 1 : 2;
     let line: ReactNode;
     let end: ReactNode = null;
