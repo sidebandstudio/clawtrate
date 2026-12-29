@@ -5,6 +5,7 @@
 // a person who removed it there keeps it removed.
 
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { ClawtrateState } from "@clawtrate/core";
 import { worksWithoutWindow } from "./menu-bar.ts";
 
@@ -56,10 +57,62 @@ export function loginItemKeeper(
   realMac: boolean,
   items: LoginItems,
   once: AddedOnce,
+  // An existing engine with neither mark may predate the engine's copy. Wait for a window.
+  ask?: () => Promise<boolean> | null,
 ): (state: Pick<ClawtrateState, "connection" | "bots" | "tasksByBot"> | null) => void {
   let tried = false;
+  let latest: Parameters<typeof keepOpenAtLogin>[1] = null;
   return (state) => {
-    if (!tried && keepOpenAtLogin(realMac, state, items, once) !== "left") tried = true;
+    latest = state;
+    if (tried || !realMac || !botsHere(state)) return;
+    if (once.added()) {
+      tried = true;
+      return;
+    }
+    if (!ask) {
+      tried = true;
+      keepOpenAtLogin(realMac, state, items, once);
+      return;
+    }
+    if (isAdded(items.status())) {
+      tried = true;
+      once.mark();
+      return;
+    }
+    const answer = ask();
+    if (answer === null) return;
+    tried = true;
+    void answer
+      .then((yes) => {
+        if (yes) keepOpenAtLogin(realMac, latest, items, once);
+        else once.mark();
+      })
+      .catch(() => {});
+  };
+}
+
+/** Either folder can be restored alone. Backfill the other copy when one mark survives. */
+export function loginItemHistory(userDir: string, home: string): AddedOnce {
+  const app = addedOnceFile(join(userDir, "login-item-added"));
+  const engine = addedOnceFile(join(home, "login-item-added"));
+  return {
+    added() {
+      const here = app.added();
+      const there = engine.added();
+      if (here && !there) engine.mark();
+      if (there && !here) app.mark();
+      return here || there;
+    },
+    mark() {
+      if (!app.mark()) return false;
+      if (engine.mark()) return true;
+      app.unmark();
+      return false;
+    },
+    unmark() {
+      app.unmark();
+      engine.unmark();
+    },
   };
 }
 

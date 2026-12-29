@@ -154,6 +154,7 @@ import {
   afterLoginStart,
   cameBackClosed,
   closedForUpdate,
+  loginItemHistory,
   loginItemKeeper,
   opensWindow,
 } from "./login-item.ts";
@@ -1635,16 +1636,15 @@ async function startInterface(): Promise<void> {
         () => (going = null),
       ));
   });
+  // Read before startup creates the record. An older backup may hold just the bots.
+  const ownHome = engineHome(SETUP.kind, STARTUP.userData, () => app.getPath("userData"));
+  const hadRecord = existsSync(join(ownHome, "record.sqlite"));
+  const existingEngine = hadRecord || (realMac && existsSync(join(ownHome, "bots")));
   slow = slowStart(
     () => new BrowserWindow(startingOptions(nativeTheme.shouldUseDarkColors)),
     join(RESOURCES, "icon.png"),
     () => quitting || endingSession,
-    existsSync(
-      join(
-        engineHome(SETUP.kind, STARTUP.userData, () => app.getPath("userData")),
-        "record.sqlite",
-      ),
-    ),
+    hadRecord,
     isInFront,
   );
   const starting = startOnEngine();
@@ -2384,23 +2384,25 @@ async function startInterface(): Promise<void> {
     app.on("browser-window-created", refresh);
     refresh();
   }
+  if (realMac && macApp === APPLICATIONS_PLACE) void mover().clear();
+  const openAtLogin = () => app.setLoginItemSettings({ openAtLogin: true });
+  if (realMac && !hidden && window && takeMoved(movedPath(), openAtLogin)) void afterMove();
   if (thisMac) {
     // Once bots live here, Clawtrate opens at login so they can keep using this Mac (#4123).
     const keepAtLogin = loginItemKeeper(
       realMac,
       {
         status: () => app.getLoginItemSettings().status,
-        register: () => app.setLoginItemSettings({ openAtLogin: true }),
+        register: openAtLogin,
       },
-      addedOnceFile(join(userDir, "login-item-added")),
+      loginItemHistory(userDir, ownHome),
+      existingEngine ? askOpenAtLogin : undefined,
     );
     const atLoginKept = () => keepAtLogin(menuState());
+    if (realMac && existingEngine) app.on("browser-window-focus", atLoginKept);
     batchSnapshots(thisMac.store.subscribe, atLoginKept);
     atLoginKept();
   }
-  if (realMac && macApp === APPLICATIONS_PLACE) void mover().clear();
-  const openAtLogin = () => app.setLoginItemSettings({ openAtLogin: true });
-  if (realMac && !hidden && window && takeMoved(movedPath(), openAtLogin)) void afterMove();
   // Pictures opened before go once the window is asked for, so their removal never holds it up.
   pictures.clear();
   if (process.env.CLAWTRATE_SCREENSHOT && window)
@@ -2490,6 +2492,22 @@ app.on("window-all-closed", () => {
 function askedToOpen(): void {
   openAsked = true;
   slow?.opened();
+}
+
+/** An engine restored without its earlier decision never starts a question in the background. */
+function askOpenAtLogin(): Promise<boolean> | null {
+  if (quitting || endingSession || !window || window.isDestroyed() || !window.isFocused())
+    return null;
+  return dialog
+    .showMessageBox(window, {
+      message: "Open Clawtrate when you log in?",
+      detail:
+        "Clawtrate can start in the menu bar so bots on this Mac can run their routines. You can change this in System Settings under Login Items.",
+      buttons: ["Don’t Open", "Open at Login"],
+      defaultId: 0,
+      cancelId: 0,
+    })
+    .then(({ response }) => response === 1 && !quitting && !endingSession);
 }
 
 /** Open Clawtrate, from the menu bar: the window comes forward, or one opens. */
