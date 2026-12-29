@@ -1036,13 +1036,11 @@ export function leaveTaskApps(db: DatabaseSync, taskId: string): void {
   db.prepare("UPDATE apps SET task_id = NULL WHERE task_id = ?").run(taskId);
 }
 
-/** A bot removed on an older engine may still have unsaved apps at purge. */
-export function leaveBotApps(db: DatabaseSync, botId: string, purged: boolean): void {
+export function leaveBotApps(db: DatabaseSync, botId: string): void {
   const gone = db
     .prepare("DELETE FROM apps WHERE bot_id = ? AND saved = 0 RETURNING id")
     .all(botId);
   for (const { id } of gone) forgetGoogleReadIn(db, String(id));
-  if (!purged) return;
   db.prepare("UPDATE apps SET bot_id = '', task_id = NULL, file_id = NULL WHERE bot_id = ?").run(
     botId,
   );

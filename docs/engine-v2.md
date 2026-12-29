@@ -1408,8 +1408,8 @@ A client reads an app with `app.get`, and `app.source` for the document of a ver
 | --------------------------- | --------------------------------------------------------------------------------------------------- |
 | Its chat is archived        | Stays.                                                                                              |
 | Its chat is deleted         | Goes if nobody saved it. A saved one stays, with `taskId: null`.                                    |
-| Its bot is removed          | Goes if nobody saved it. A saved app stays and gets its bot back on Undo.                           |
-| Its bot is deleted for good | A saved app stays. A new bot with the same id has no access to it.                                  |
+| Its bot is removed          | Hides until Undo if nobody saved it. A saved app stays and gets its bot back on Undo.               |
+| Its bot is deleted for good | Goes if nobody saved it. A saved app stays. A new bot with the same id has no access to it.         |
 | Its bot is copied           | Isn't copied.                                                                                       |
 | Its bot would move          | Stops the move until deleted for good, even if it was removed or only lives in a chat (`HAS_APPS`). |
 | Another bot is deleted      | Loses that bot's access. What it wrote keeps its name.                                              |

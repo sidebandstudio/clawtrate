@@ -1004,9 +1004,11 @@ describe("what goes with an app's chat and bot", () => {
     expect(s.get(saved)).toMatchObject({ taskId: null, recordCount: 1 });
   });
 
-  it("#7785: only saved apps stay, with their entries, designs, pin and access, through Undo and deletion for good", async () => {
+  it("#7785: Undo brings unsaved apps back with their entries and saved apps survive deletion for good", async () => {
     const s = await appSetUp();
     const unsaved = s.make();
+    s.add(unsaved, "draft");
+    const draft = s.read("app.export", { appId: unsaved });
     const appId = s.make();
     s.ok("app.save", { appId });
     s.ok("app.pin", { appId, pinned: true });
@@ -1018,15 +1020,17 @@ describe("what goes with an app's chat and bot", () => {
     await s.settled("bot.remove", { botId: "pip" });
     expect(s.shell().apps).toMatchObject([{ id: appId, botId: "", taskId: null }]);
     expect(s.read("app.get", { appId }, who)).toEqual({ ...before, botId: "", taskId: null });
+    expect(s.answer("app.get", { appId: unsaved })).toEqual({ refused: APP_GONE });
     expect(s.record().view((state) => state.appsFor("pip"))).toEqual([]);
     await s.settled("bot.restore", { botId: "pip" });
     expect(s.get(appId)).toEqual(before);
-    expect(s.answer("app.get", { appId: unsaved })).toEqual({ refused: APP_GONE });
+    expect(s.read("app.export", { appId: unsaved })).toEqual(draft);
     await s.settled("bot.remove", { botId: "pip" });
     await s.settled("bot.purge", { botId: "pip" });
     await s.settled("bot.create", { name: "Pip", job: "Another.", agent: "codex" });
     expect(s.record().view((state) => state.bot("pip")?.status)).toBe("ready");
     expect(s.record().view((state) => state.hasApps("pip"))).toBe(false);
+    expect(s.answer("app.get", { appId: unsaved })).toEqual({ refused: APP_GONE });
     expect(revise(s, appId).error).toBe(APP_GONE);
     expect(s.send("app.write.bot", { botId: "pip", appId, ops: [add("b")] }).error).toBe(APP_GONE);
     expect(s.read("app.get", { appId }, who)).toEqual({ ...before, botId: "", taskId: null });
