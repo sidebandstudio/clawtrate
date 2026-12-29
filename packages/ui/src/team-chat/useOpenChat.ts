@@ -65,15 +65,22 @@ export function useOpenChat(
           : [],
       ),
     );
+    const stops = {
+      stops: count("stopped"),
+      stop: parts.findLast((part) => part.kind === "stopped")?.rows ?? [],
+    };
     const now: TeamHeard = {
       ...{ atWork: chat.atWork, lastAnswer: chat.lastAnswer, halted },
-      ...{ stops: count("stopped"), answers: count("answer"), ends: count("ended") - halted.size },
+      ...stops,
+      ...{ answers: count("answer"), ends: count("ended") - halted.size },
     };
     const before = heard.current;
     // The chat's own news can come before the read that says nobody works any more: until then it is
     // measured against what the chat held before this work.
     heard.current =
-      before !== null && now.atWork !== null ? { ...before, atWork: now.atWork, halted } : now;
+      before !== null && now.atWork !== null
+        ? { ...before, ...stops, atWork: now.atWork, halted }
+        : now;
     const words = before && teamSaid(before, now, (botId) => botOf(botId).name);
     if (words) announce(words);
   }, [chat, read.ready, announce, botOf]);

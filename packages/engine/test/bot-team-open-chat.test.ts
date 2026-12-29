@@ -1232,6 +1232,29 @@ describe("#4322: botTeam.asked", () => {
     expect(late.map(({ text }) => text)).toEqual(["Any flats?", "Two."]);
   });
 
+  it("#7894: Stop records the request and a helper that finishes anyway keeps its own result after reopening", () => {
+    const e = homes();
+    const chat = e.chat();
+    const lead = e.says(chat, "Go");
+    const june = e.asks(lead, "june");
+    e.begin("june", june.taskId);
+    e.commit("botTeam.stop", { taskId: chat });
+    const request = () => e.messages(chat).find((line) => line.chatStopped);
+    expect(request()?.text).toBe("Everyone at work in this chat was asked to stop.");
+    expect(askedOf(e, chat).asked[0]?.run).toMatchObject({
+      status: "running",
+      stopRequested: true,
+    });
+    e.ends(lead, "stopped");
+    e.answers(june, "Four houses.");
+    e.reopen();
+    expect(request()?.chatStopped?.runs).toContainEqual({ ...june, was: "working" });
+    expect(askedOf(e, chat).asked[0]).toMatchObject({
+      state: "answered",
+      run: { id: june.turnId, status: "finished" },
+    });
+  });
+
   it("#4322: a Stop leaves one line that says what it found of each bot of that round", () => {
     const e = homes();
     const chat = e.chat();

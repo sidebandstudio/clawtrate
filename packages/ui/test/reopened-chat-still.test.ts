@@ -241,6 +241,31 @@ describe("the status line of a run that has just ended", () => {
   });
 });
 
+it("#7894: the team card shows a stop request until that run ends and shows Finished even on reopening", async () => {
+  const teamChat = { teamId: "team", route: "open" as const, botIds: ["otto"], atWork: false };
+  const card = async (ended: boolean, runId = "a") => {
+    const chat = turn(ended);
+    chat.items.push({
+      id: "stop",
+      role: "system",
+      timestamp: T0 + 500,
+      blocks: [],
+      model: null,
+      teamStopped: [{ botId: "otto", taskKey: task.key, runId, was: "waiting" }],
+    });
+    await show(chat, true, { ...task, teamChat });
+    return tree!.root
+      .findAll((node) => node.props["data-testid"] === "team-stopped")[0]!
+      .findAll((node) => node.type === "small")[0]!.props.children;
+  };
+  expect(await card(false)).toBe("Asked to stop");
+  expect(await card(true)).toBe("Finished");
+  await act(() => tree!.unmount());
+  tree = undefined;
+  expect(await card(true)).toBe("Finished");
+  expect(await card(true, "earlier")).toBe("Asked to stop");
+});
+
 describe("comparing drafts", () => {
   const reply = (id: string, who: string, body = "Yes.") => ({
     id,

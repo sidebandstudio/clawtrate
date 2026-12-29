@@ -1051,9 +1051,9 @@ export interface BotTeamAskedList {
 export const BOT_TEAM_ASKED_MAX = 100;
 
 /**
- * What a Stop of an open chat found (`botTeam.stop`), on the line it leaves there: each run it
- * stopped, and each bot that had answered already what was asked in the same round. How a stopped
- * run then ended is its own (`BotTeamAsked`, and the lead's in the chat).
+ * What a Stop of an open chat found (`botTeam.stop`), on the line it leaves there: each run asked
+ * to stop and each bot that had already answered in that round. The run says how it ended
+ * (`BotTeamAsked`, and the lead's in the chat).
  */
 export interface ChatStopped {
   kind: "team-chat-stopped";
@@ -1062,7 +1062,7 @@ export interface ChatStopped {
     taskId: string;
     turnId: string;
     /**
-     * `working` it was stopped; `waiting` so too, and the approval it waited for is closed; `queued`
+     * `working` it was asked to stop; `waiting` so too, while waiting for the person; `queued`
      * it was taken back before it began; `answered` it was done.
      */
     was: "working" | "waiting" | "queued" | "answered";

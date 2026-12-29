@@ -53,7 +53,14 @@ export type TeamPart =
   | { kind: "ended"; ask: TeamAsk }
   /** A person's message to the one bot it names. */
   | { kind: "to"; botId: string }
-  | { kind: "stopped"; rows: (TeamStopped & { row: string | null })[] };
+  | { kind: "stopped"; rows: TeamStopRow[] };
+
+/** What was known at Stop, with the outcome of that exact run when it is available. */
+type TeamStopRow = TeamStopped & {
+  row: string | null;
+  run: Run | null;
+  actions: number;
+};
 
 /** A row of the chat: an item of its transcript, or one put among them that has only its `team`. */
 export type TeamItem = TranscriptItem & { team?: TeamPart };
@@ -367,10 +374,23 @@ export function openChat(
         ...item,
         team: {
           kind: "stopped",
-          rows: item.teamStopped.map((each) => ({
-            ...each,
-            row: rowOf.get(each.taskKey)?.row ?? null,
-          })),
+          rows: item.teamStopped.map((each) => {
+            const { taskKey, runId } = each;
+            // A bot named with @ has no "asked" row. Its run is in the same read as the others.
+            const stand = asks.get(taskKey)?.stand;
+            const run =
+              taskKey === transcript.sessionKey
+                ? transcript.runs.find((candidate) => candidate.id === runId)
+                : stand?.run?.id === runId
+                  ? stand.run
+                  : null;
+            return {
+              ...each,
+              row: rowOf.get(taskKey)?.row ?? null,
+              run: run ?? null,
+              actions: stand?.run?.id === runId ? stand.actions : 0,
+            };
+          }),
         },
       };
     if (item.role !== "assistant" || item.team) return item;
