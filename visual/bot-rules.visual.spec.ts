@@ -563,6 +563,37 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.keyboard.press("Escape");
       await picture(page, `bot-rules-none-dark-${size.name}.png`);
     });
+
+    test("#7070: a folder that can't be read says why, and Only these files waits for something to choose", async ({
+      page,
+    }) => {
+      await withRules(page, "dark", "claude", undefined, undefined);
+      await page.evaluate(() => {
+        const { clawtrateFixture: fixture } = window as unknown as {
+          clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+        };
+        const invoke = fixture.invoke.bind(fixture);
+        let away = true;
+        fixture.invoke = async (command) => {
+          if (command.type !== "listWorkspace" || !away) return invoke(command);
+          away = false;
+          throw new Error("Not connected to the engine.");
+        };
+      });
+      const tab = await openRules(page);
+      const use = tab.getByRole("button", { name: "Use Only these files" });
+      await expect(
+        tab.getByText(
+          "Couldn't read Otto's folder, so there is nothing to choose from. Not connected to the engine.",
+        ),
+      ).toBeVisible();
+      await expect(use).toBeDisabled();
+      await picture(page, `bot-rules-unread-dark-${size.name}.png`);
+      await tab.getByRole("button", { name: "Try again" }).click();
+      await expect(tab.getByRole("checkbox", { name: "habits.md" })).toBeVisible();
+      await expect(tab.getByText(/^Couldn't read Otto's folder/)).toHaveCount(0);
+      await expect(use).toBeEnabled();
+    });
   });
 }
 

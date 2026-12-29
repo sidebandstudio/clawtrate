@@ -43,6 +43,55 @@ describe("a skill's description and instructions, apart and back", () => {
     });
   });
 
+  it("#7433: a description of several paragraphs is read and replaced whole", () => {
+    for (const end of ["\n", "\r\n"])
+      for (const [style, given] of [
+        ["|", ["  Takes notes.", "", "  Use it for", "  a summary."]],
+        [">-", ["  Takes notes.", " ", "", "  Use it for a summary."]],
+        ["Takes notes.", ["", "  Use it for a summary."]],
+      ] as const) {
+        const file = [
+          "---",
+          `description: ${style}`,
+          ...given,
+          "license: MIT",
+          "---",
+          "",
+          "Do it.",
+          "",
+        ];
+        const parts = splitSkill(file.join(end));
+        expect(parts.description, style).toBe("Takes notes. Use it for a summary.");
+        expect(joinSkill(file.join(end), "notes", { ...parts, body: "Do it." }), style).toBe(
+          [
+            ...["---", 'description: "Takes notes. Use it for a summary."', "license: MIT", "---"],
+            ...["", "Do it.", ""],
+          ].join("\n"),
+        );
+      }
+    // An empty line before the next field isn't the description's, nor is anything after that field.
+    const next = "---\ndescription: One\n\nmetadata:\n  owner: harbour\n---\n\nDo it.\n";
+    expect(splitSkill(next).description).toBe("One");
+    expect(joinSkill(next, "notes", { description: "Two", body: "Do it." })).toBe(
+      next.replace("description: One", 'description: "Two"'),
+    );
+  });
+
+  it("#7433: one an earlier save cut in two is read together again, and whole from the next save", () => {
+    const cut = [
+      ...["---", 'description: "Takes \\"good\\" notes."', "", "  Use it for a summary."],
+      ...["license: MIT", "---", "", "Do it.", ""],
+    ].join("\n");
+    const parts = splitSkill(cut);
+    expect(parts.description).toBe('Takes "good" notes. Use it for a summary.');
+    const saved = joinSkill(cut, "notes", parts);
+    expect(saved.split("\n").slice(0, 4)).toEqual([
+      ...["---", 'description: "Takes \\"good\\" notes. Use it for a summary."', "license: MIT"],
+      "---",
+    ]);
+    expect(splitSkill(saved)).toEqual(parts);
+  });
+
   it("#3651: saving writes both back and keeps every other front matter line as it was", () => {
     const saved = joinSkill(FILE, "tide-table", {
       description: "Read the river's tides",

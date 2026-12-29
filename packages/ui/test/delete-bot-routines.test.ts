@@ -14,6 +14,7 @@ import { beforeAll, expect, it, vi } from "vitest";
 import { backWords } from "../src/bots/delete-words.ts";
 import { DeleteBot } from "../src/bots/DeleteBot.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { isHeld, openedHere } from "../src/gone-chat.ts";
 import { Shell } from "../src/Shell.tsx";
 import {
   act,
@@ -146,6 +147,33 @@ it("#6708: one routine is said as one, a paused one stops nothing, and a time el
   ]);
   for (const routines of [{ on: [], paused: 2 }, undefined])
     expect((await opened(facts(routines && { routines }))).part("delete-routines")).toBeUndefined();
+});
+
+it("#6680: a bot waited for that also has routines is asked about with both, each read out", async () => {
+  const dialog = await opened(
+    facts({
+      waiting: [{ bot: "Lark", by: "bot", team: "Shop" }],
+      leads: [{ team: "Flats", chats: 0 }],
+      routines: { on: [{ ...report("Call the vet", morning(1)), schedule: ONCE }], paused: 0 },
+    }),
+  );
+  const teams = [
+    "Lark is waiting for Moss's answer in the team Shop, and won't get it.",
+    "Moss leads the team Flats. The team stays and needs a new lead.",
+  ];
+  const stops = "Call the vet, due tomorrow at 8:15 AM";
+  expect(dialog.lines("delete-teams")).toEqual(teams);
+  expect(dialog.lines("delete-routines")).toEqual([
+    stops,
+    "Undo puts it back on schedule and skips any run due before that. A one-time routine whose time has passed by then stays off.",
+  ]);
+  expect(dialog.describedBy().split(" ")).toEqual([
+    ...["b-delete-lead", "b-delete-teams", "b-delete-routines", "b-delete-stops"],
+  ]);
+  // With the folder gone too, both still stop, and nothing is said of Undo.
+  await dialog.tick();
+  expect(dialog.lines("delete-teams")).toEqual(teams);
+  expect(dialog.lines("delete-routines")).toEqual([stops]);
 });
 
 it("#6708: after Undo the bot is said to be back with the routine that comes next, and when", () => {
@@ -298,3 +326,56 @@ it("#6783: the delete dialog names the lead, explains the team check and describ
     "Moss is back. Pip’s team routine Totals is due tomorrow at 8:15 AM.",
   );
 });
+
+it.each([
+  ["left the list, and only its folder was refused", true],
+  ["is still there", false],
+])(
+  "#7342: the open chat of a bot that %s goes by this press, never as deleted on another device",
+  async (_, left) => {
+    const moss = bot("moss", "Moss", false);
+    let now = { ...state, bots: [moss] } as ClawtrateState;
+    const bridge = {
+      getState: () => now,
+      subscribe: () => () => {},
+      invoke: async ({ type }: BridgeCommand) => {
+        if (type !== "deleteBot") return facts();
+        if (left) now = { ...now, bots: [] };
+        return {
+          kind: "not-sent",
+          message: "This would delete 1 unsaved app and its entries. Saved apps stay in Apps.",
+        };
+      },
+    } as unknown as ClawtrateBridge;
+    let tree!: Renderer;
+    await act(async () => {
+      tree = create(
+        createElement(
+          BridgeProvider,
+          { bridge } as never,
+          createElement(DeleteBot, {
+            bot: { id: "moss", name: "Moss", isDefault: false },
+            ...{ connection: state.connection, onClose: () => {} },
+          }),
+        ),
+        { createNodeMock: () => ({ focus() {}, querySelector: () => null }) },
+      );
+    });
+    const field = tree.root.findAllByProps({ "data-testid": "delete-type" })[0]!;
+    await act(async () =>
+      (field.props.onChange as (event: unknown) => void)({ target: { value: "Moss" } }),
+    );
+    const button = tree.root.findAll(
+      (node) => node.type === "button" && textOf(node) === "Delete Moss",
+    )[0]!;
+    await act(async () => (button.props.onClick as () => void)());
+    const chat = {
+      ...{ gatewayId: "engine-a", bot: moss, task: { key: "t1", title: "Beds" } },
+      ...{ listed: true, on: 9, read: true },
+    } as unknown as Parameters<typeof isHeld>[0];
+    // Held is what #7283 says to be deleted elsewhere.
+    expect(isHeld(chat, { ...now, bots: [] })).toBe(!left);
+    openedHere("engine-a", ["moss"]);
+    await act(async () => tree.unmount());
+  },
+);
