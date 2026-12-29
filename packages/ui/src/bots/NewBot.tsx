@@ -159,7 +159,8 @@ import {
   NEW_BOT_ASKS,
   newBotState,
   startingPlan,
-  firstWorksFreeLine,
+  ASK_FIRST_CHOICES,
+  FIRST_PERMISSION,
   worksFreeLine,
 } from "./words.ts";
 import { useUsedUpClock } from "./used-up-clock.ts";
@@ -1167,6 +1168,14 @@ export function NewBot({
     first && connection.engine && provider && !canAskFirst
       ? DECIDES_WORDS.text(agentWord(provider))
       : null;
+  const permissionLine = useRef<HTMLParagraphElement>(null);
+  const choosePermission = (permissions: "ask" | "full") => {
+    if (!first) return setDraft((was) => ({ ...was, permissions }));
+    // Save once per press, outside the state updater that React can run twice.
+    const next = { ...draft, permissions };
+    keepFirstDraft(next, signedIn);
+    setDraftState(next);
+  };
   /** Whether the bot asks before changes, and why it can't where that is so. */
   const askFirstChoice = (disabled: boolean) => {
     const why = cantAsk ?? (notYet === null ? null : asksNotYetFact(notYet));
@@ -1176,13 +1185,13 @@ export function NewBot({
         notYet={notYet !== null}
         why={why}
         disabled={disabled}
-        onChoose={(permissions) => setDraft((was) => ({ ...was, permissions }))}
+        onChoose={choosePermission}
       />
     );
   };
   /**
    * Right over Create, where nothing scrolls: what is known of the model chosen, by its row as the
-   * model's select shows it, and what working without asking means while that is chosen.
+   * model's select shows it, and what the chosen permission means.
    */
   const overCreate = (row: CatalogModel | undefined, testId = "model-note") => (
     <>
@@ -1196,13 +1205,43 @@ export function NewBot({
           {row.note}
         </p>
       )}
-      {provider && canAskFirst && permitted === "full" && (
+      {first && provider && canAskFirst && cantAsk === null && (
+        <div className="b-first-permission">
+          <p
+            className="b-hint"
+            ref={permissionLine}
+            role="status"
+            tabIndex={-1}
+            data-testid="permission-line"
+          >
+            {FIRST_PERMISSION[permitted]}
+          </p>
+          {permitted === "full" &&
+            notYet === null &&
+            firstChoice?.account.programNeeds !== "asks" && (
+              <button
+                type="button"
+                className="button"
+                data-size="sm"
+                disabled={preparing || held}
+                onClick={() => {
+                  // The button goes away. Keep focus on its result, just before Create.
+                  flushSync(() => choosePermission("ask"));
+                  permissionLine.current?.focus({ preventScroll: true });
+                }}
+              >
+                {ASK_FIRST_CHOICES[0].name}
+              </button>
+            )}
+        </div>
+      )}
+      {!first && provider && canAskFirst && permitted === "full" && (
         <p
           className="b-hint"
           style={{ textAlign: "center", margin: 0 }}
           data-testid="permission-line"
         >
-          {first ? firstWorksFreeLine(notYet === null) : worksFreeLine(runsOn)}
+          {worksFreeLine(runsOn)}
         </p>
       )}
     </>
@@ -1889,11 +1928,6 @@ export function NewBot({
               {provider && canAskFirst && (
                 <>
                   {askFirstChoice(preparing || held)}
-                  {permitted === "ask" && cantAsk === null && (
-                    <p className="b-hint" data-testid="asks-line">
-                      {askFirstLine(name, provider, true)}
-                    </p>
-                  )}
                   {cantAsk !== null && notYet === null && <AgentUpdate agent={provider} />}
                 </>
               )}

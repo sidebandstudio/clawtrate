@@ -221,8 +221,9 @@ const create = (html: string) => /<button[^>]*data-testid="create"[^>]*>/.exec(h
 
 /** The line under Create, said as it changes. */
 const createLine = (html: string) =>
-  /<p class="b-hint" role="status"[^>]*>([^<]*)<\/p>/.exec(html)?.[1]?.replaceAll("&#x27;", "'") ??
-  null;
+  /<p class="b-hint" role="status"[^>]*>([^<]*)<\/p>/
+    .exec(html.slice(html.indexOf('data-testid="create"')))?.[1]
+    ?.replaceAll("&#x27;", "'") ?? null;
 
 /** The rows that take the tab stop. */
 const tabStops = (html: string) =>
@@ -463,8 +464,7 @@ describe("New bot on the engine", () => {
     const models = { accounts: { models: picksOf("opencode", "OpenCode picks") } };
     const FREE =
       "It can change or delete files and run commands on this Mac without checking with you.";
-    const FIRST_FREE =
-      "This bot can change or delete files and run commands without asking. Choose Ask me first above if you want to be asked.";
+    const FIRST_FREE = "This bot can change or delete files and run commands without asking.";
     const FACT = "Asking before changes doesn&#x27;t work with OpenCode on Windows yet.";
     const choices = (html: string) =>
       [...html.matchAll(/<button[^>]*role="radio"[^>]*>/g)]
@@ -512,6 +512,7 @@ describe("New bot on the engine", () => {
       expect(html).toContain(
         ">This bot can change or delete files and run commands without asking.<",
       );
+      expect(html.split("<footer")[1]).not.toContain("Ask me first");
       expect(choices(html).map(({ checked, off }) => [checked, off])).toEqual([
         [false, true],
         [true, false],
@@ -634,21 +635,21 @@ describe("New bot on the engine", () => {
     });
   });
 
-  it("#6764 #7459: first setup says once, above Create, what the bot does without asking, and beside the choice what being asked means", () => {
+  it("#6764 #7459: first setup describes the chosen permission once over Create", () => {
     const setup = { engine: true, first: true, chosen: "codex:codex" };
     const beside = (html: string) =>
       /id="b-job".*?<\/textarea>(.*?)role="radiogroup"/s.exec(html)?.[1];
-    const line =
-      "This bot can change or delete files and run commands without asking. Choose Ask me first above if you want to be asked.";
+    const line = "This bot can change or delete files and run commands without asking.";
     const full = draw(setup);
     expect(full).toContain('data-testid="model-plain">Codex picks');
     expect(full.split("<footer")[1]).toContain(line);
     expect(full.split("change or delete files")).toHaveLength(2);
     const asks = draw({ ...setup, permissions: "ask" });
-    // Between the choice and the first request.
-    expect(/aria-label="Ask before changes"(.*?)for="b-request"/s.exec(asks)?.[1]).toContain(
-      "Juniper asks you before it changes anything or runs a command that changes something.",
+    expect(asks.split("<footer")[1]).toContain(
+      "This bot asks before it changes files or runs commands.",
     );
+    expect(asks.split("asks before it changes files")).toHaveLength(2);
+    expect(asks.split("<footer")[1]).not.toContain("Ask me first");
     expect(asks).not.toContain("run commands without asking");
     const own = draw(setup, [CODEX], {
       engineAgents: [{ agent: "codex", canAskFirst: false } as EngineAgent],
@@ -700,9 +701,11 @@ describe("New bot on the engine", () => {
           [old("asks")],
           models,
         );
+      expect(first("ask")).not.toContain("This bot asks before");
       expect(first("ask").split(ASKS)).toHaveLength(2);
       expect(create(first("ask"))).toContain("disabled");
       expect(first()).not.toContain(ASKS);
+      expect(first().split("<footer")[1]).not.toContain("Ask me first");
       expect(create(first())).not.toContain("disabled");
     });
 

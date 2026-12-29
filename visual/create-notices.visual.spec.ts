@@ -9,8 +9,8 @@ import { contextFor, expect, openFixture, OTTO_DISK, pictureOnly, settle } from 
 const MAKER = "Free. Its maker may use your chats.";
 const WORKS =
   "It can change or delete files and run commands on this Mac without checking with you.";
-const FIRST_WORKS =
-  "This bot can change or delete files and run commands without asking. Choose Ask me first above if you want to be asked.";
+const FIRST_WORKS = "This bot can change or delete files and run commands without asking.";
+const FIRST_ASKS = "This bot asks before it changes files or runs commands.";
 const [FREE, PAID] = ["opencode/demo-free", "studio/standard"];
 
 /**
@@ -257,12 +257,10 @@ for (const size of [
         const kind = first ? "first" : "second";
         await pictureOnly(page).toHaveScreenshot(`bot-${kind}-create-question-${size.name}.png`);
         await ask.click();
-        await expect(works).toHaveCount(0);
-        const asks = dialog.getByTestId("asks-line");
         if (first) {
-          await expect(asks).toHaveText(/asks you before it changes/);
-          await inSight(asks, request);
-        }
+          await expect(works).toHaveText(FIRST_ASKS);
+          await inSight(works, create);
+        } else await expect(works).toHaveCount(0);
         await check();
         await pictureOnly(page).toHaveScreenshot(`bot-${kind}-ask-first-${size.name}.png`);
       });
@@ -284,6 +282,7 @@ for (const size of [
       const dialog = await form(page, true);
       const create = dialog.getByTestId("create");
       const line = dialog.getByText(FIRST_WORKS, { exact: true });
+      const shortcut = dialog.getByRole("button", { name: "Ask me first" });
       const job = dialog.getByRole("textbox", { name: "What is it for?" });
       await dialog.getByTestId("model-select").click();
       await page.getByRole("menuitemradio", { name: FREE!, exact: true }).click();
@@ -293,6 +292,7 @@ for (const size of [
         await expect(create).toBeEnabled();
         await expect(create).toBeInViewport({ ratio: 1 });
         await expect(line).toHaveCount(1);
+        await expect(shortcut).toBeInViewport({ ratio: 1 });
         await inSight(line, create);
       };
       const top = () => dialog.locator(".b-body").evaluate((body) => void (body.scrollTop = 0));
@@ -307,6 +307,21 @@ for (const size of [
       await expect(dialog).toHaveCount(0);
       await page.getByRole("button", { name: "Get started" }).click();
       await expect(job).toHaveValue(/^Keeps my notes in order\./);
+      await seen();
+      await pictureOnly(page).toHaveScreenshot(`first-bot-warning-${size.width}.png`);
+      await create.focus();
+      await page.keyboard.press("Shift+Tab");
+      await expect(shortcut).toBeFocused();
+      await page.keyboard.press("Enter");
+      const status = dialog.getByRole("status").filter({ hasText: FIRST_ASKS });
+      await expect(status).toBeFocused();
+      await inSight(status, create);
+      await pictureOnly(page).toHaveScreenshot(`first-bot-confirmation-${size.width}.png`);
+      await expect(shortcut).toHaveCount(0);
+      await expect(dialog.getByRole("radio", { name: "Ask me first" })).toBeChecked();
+      await page.keyboard.press("Tab");
+      await expect(create).toBeFocused();
+      await dialog.getByRole("radio", { name: "Let it work without asking" }).click();
       await seen();
     });
   });

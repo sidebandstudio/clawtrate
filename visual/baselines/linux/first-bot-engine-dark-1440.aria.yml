@@ -68,7 +68,8 @@
         - checkbox "Keeper Ask it about its computer’s disks, logs and backups"
         - text: Keeper Ask it about its computer’s disks, logs and backups
   - contentinfo:
-    - paragraph: This bot can change or delete files and run commands without asking. Choose Ask me first above if you want to be asked.
+    - status: This bot can change or delete files and run commands without asking.
+    - button "Ask me first"
     - button "Create bot"
   - status
 - status

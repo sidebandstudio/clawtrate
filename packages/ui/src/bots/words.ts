@@ -46,14 +46,11 @@ export const worksFreeLine = (computer: string | undefined): string =>
     computer && computer !== "this computer" ? computer : "the computer this bot runs on"
   } without checking with you.`;
 
-/**
- * First setup's line for it, over Create. `canAsk`: "Ask me first" can be chosen there, so the line
- * says how to be asked.
- */
-export const firstWorksFreeLine = (canAsk: boolean): string =>
-  `This bot can change or delete files and run commands without asking.${
-    canAsk ? ` Choose ${ASK_FIRST_CHOICES[0].name} above if you want to be asked.` : ""
-  }`;
+/** First setup keeps the chosen permission in sight over Create. */
+export const FIRST_PERMISSION = {
+  full: "This bot can change or delete files and run commands without asking.",
+  ask: "This bot asks before it changes files or runs commands.",
+} as const;
 
 /**
  * What a bot on `agent` asks about while Ask before changes is on. `isNew`: it isn't made yet. With
