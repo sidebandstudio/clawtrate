@@ -128,6 +128,20 @@ describe("F-353: times in a zone", () => {
   });
 });
 
+it("#6513: neither a calendar time nor a daily band predicts a skipped next run", () => {
+  const skipAt = zonedTime(2026, 11, 19, 8, 0, NY);
+  for (const [plan, step] of [
+    [schedule({ expr: "0 8 * * *", tz: NY }), 86_400_000],
+    [schedule({ kind: "every", everyMs: 3_600_000 }), 3_600_000],
+  ] as const) {
+    const job = routine({ schedule: plan, nextRunAt: skipAt, skipAt });
+    const following = skipAt + step;
+    expect(occurrences(job, NOW, following + 1, true)).toEqual([following]);
+    expect(hasOccurrence(job, NOW, following, true)).toBe(false);
+    expect(hasOccurrence(job, NOW, following + 1, true)).toBe(true);
+  }
+});
+
 it("#6513: the engine calendar leaves out a skipped cron time after the clock goes back", () => {
   const skipAt = zonedTime(2026, 11, 20, 8, 0, NY);
   const daily = routine({ schedule: schedule({ expr: "0 8 * * *", tz: NY }), skipAt });

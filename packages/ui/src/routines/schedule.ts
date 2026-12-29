@@ -251,7 +251,7 @@ export function frequent(routine: Routine): boolean {
 export function occurrences(routine: Routine, from: number, to: number, engine = false): number[] {
   const next = routine.nextRunAt;
   if (!routine.enabled || next === null || next >= to) return [];
-  const own = next >= from ? [next] : [];
+  const own = next >= from && next !== routine.skipAt ? [next] : [];
   if (!computable(routine) || routine.schedule.kind === "at") return own;
   return [...own, ...scheduled(routine, next, Math.max(from, next + 1), to, engine)];
 }
@@ -259,7 +259,7 @@ export function occurrences(routine: Routine, from: number, to: number, engine =
 export function hasOccurrence(routine: Routine, from: number, to: number, engine = false): boolean {
   const next = routine.nextRunAt;
   if (!routine.enabled || next === null || next >= to) return false;
-  if (next >= from) return true;
+  if (next >= from && next !== routine.skipAt) return true;
   return (
     computable(routine) &&
     routine.schedule.kind !== "at" &&

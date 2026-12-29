@@ -232,7 +232,7 @@ export function Calendar({
         running: true,
       });
     const due = routine.nextRunAt;
-    if (due !== null && due >= from && due < to)
+    if (due !== null && due !== routine.skipAt && due >= from && due < to)
       if (waitingSince(routine, ownerOf(bots, routine.botId), now) !== null)
         add({ key: `next:${routine.id}:${due}`, routine, at: due, running: false, waits: true });
     if (frequent(routine)) continue;
