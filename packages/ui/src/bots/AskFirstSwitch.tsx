@@ -70,6 +70,7 @@ export function BotAskFirst({
         ].join(" ")
       }
       disabled={!admin || going !== null || (notYet !== null && permissions !== "ask")}
+      refused={error !== null}
       onSwitch={press}
     />
   );

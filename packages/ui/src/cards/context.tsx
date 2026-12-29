@@ -55,6 +55,10 @@ export type CardEnv = {
   othersChat?: boolean;
   /** Whose chat that is, where the engine says. */
   whose?: Task["whose"];
+  /** The machine this chat's queued runs wait for, by name, while it is away. */
+  awayMachine?: string | undefined;
+  /** When each routine's run that hasn't begun was due, by its run's id, as Routines says it. */
+  dues?: ReadonlyMap<string, number>;
   /** Connected, so a command can reach the gateway now. */
   connected: boolean;
   invoke: <C extends BridgeCommand>(command: C) => Promise<BridgeResultFor<C>>;
