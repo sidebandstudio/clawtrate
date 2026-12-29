@@ -50,6 +50,7 @@ import { withoutSaidErrors } from "../live.ts";
 import { railAge, railClock } from "../railTime.ts";
 import { railTaskTitles } from "../rail-task-title.ts";
 import { savedViewer, useSavedAnswers, type SavedMark } from "../saved-answers.ts";
+import { SavedReader, type SavedRead } from "./SavedReader.tsx";
 import {
   CLAWTRATE_HELP,
   sectionNameOn,
@@ -184,6 +185,8 @@ type Opening = {
   pageFrom?: string;
   /** Its settled chat is being reopened, or couldn't be: nothing of its history is asked yet. */
   reopening?: true;
+  /** A saved answer's: shows it here, for a chat that can't. */
+  read?: () => void;
 };
 
 type Row = {
@@ -211,6 +214,8 @@ type Row = {
   drag?: { key: string; link: string };
   /** A second thing to do with it, at its right end: → goes there, ← comes back. */
   aside?: Row;
+  /** What it does changes with a press: the second click of a double-click is none. */
+  turns?: true;
   /** The key of the chat it is, or is in: it can be settled or deleted elsewhere. */
   chat?: string | undefined;
   /** Its name or its message has the query's words as typed, not inside longer words: ranked first. */
@@ -539,6 +544,12 @@ export function SearchPalette({
   const [said, setSaid] = useState("");
 
   const connected = state.connection.status === "connected";
+  // The one read here, as its chat can't show it: only while it is listed.
+  const [readHere, setReadHere] = useState<SavedRead | null>(null);
+  const reader =
+    readHere && saved?.answers.some(({ messageId }) => messageId === readHere.messageId)
+      ? readHere
+      : null;
   const { canOperate } = state.connection;
   const gatewayName = gatewayLabel(state.connection.gatewayUrl);
   // On the engine, the machine searched, as its lines name it.
@@ -938,9 +949,16 @@ export function SearchPalette({
   const showSaved = (on: boolean) => {
     restart("", connected);
     setSavedOn(on);
+    setReadHere(null);
     fieldRef.current?.focus();
   };
-  const leave = () => (saved ? showSaved(false) : back());
+  const leave = () => {
+    if (!reader) return saved ? showSaved(false) : back();
+    setReadHere(null);
+  };
+  const readsHere = reader !== null;
+  // However it closes, the keys are the field's again.
+  useEffect(() => (readsHere ? () => fieldRef.current?.focus() : undefined), [readsHere]);
 
   useEffect(() => {
     callLatest.current = { ask, close: onClose };
@@ -1136,8 +1154,15 @@ export function SearchPalette({
       // the history we can display. Timestamps can tie, so only the message ID proves a hit.
       const current = latest.current.state;
       const page = current.transcripts[open.key];
+      const unshown =
+        outcome.status === "earlier" ||
+        outcome.status === "missing" ||
+        // A saved answer opens in a chat past those listed too, when its history holds it.
+        (open.read !== undefined &&
+          outcome.status === "gone" &&
+          goneLine(open.hit.botId, open.key, open.sessionId) === null);
       if (
-        (outcome.status === "earlier" || outcome.status === "missing") &&
+        unshown &&
         (current.connection.engine === true || bridge.info?.engine === true) &&
         page &&
         findHistory(open.key, page, latest.current.connected) === "searching"
@@ -1147,9 +1172,10 @@ export function SearchPalette({
           setOpening((now) => (now === open ? { ...open, pageFrom } : now));
         return;
       }
+      if (unshown && open.read) return open.read();
       setOpening({ ...open, status: outcome.status, line: outcome.line });
     },
-    [onOpen, botName, where, bridge],
+    [onOpen, botName, where, bridge, goneLine],
   );
   useEffect(() => {
     if (opening?.status === "loading") finishOpening(opening, false);
@@ -1238,6 +1264,7 @@ export function SearchPalette({
           },
       wasListed: boolean,
       title: string,
+      read?: () => void,
     ) => {
       const gone = goneLine(hit.botId, hit.sessionKey, hit.sessionId);
       const said = openedSaid(title, hitSender(hit, botName), botName(hit.botId), hit.timestamp);
@@ -1250,6 +1277,7 @@ export function SearchPalette({
         status: gone ? "gone" : "loading",
         line: gone,
         gen: generation.current,
+        ...(read && { read }),
       };
       setOpening(open);
       asked.current = open;
@@ -2010,10 +2038,13 @@ export function SearchPalette({
         const { messageId, botId, taskId, savedAt, archivedTitle, text: line } = answer;
         const task = taskByKey.get(taskId);
         const bot = botsById.get(botId);
-        // The chat's title from the list while it is there, from its settled record after.
-        const title = task?.title ?? (bot?.archivedTasks ? archivedTitle : undefined);
+        // The chat's title from the list while it is there, from the engine's record after. An
+        // older engine names only a settled chat's.
+        const title =
+          task?.title ?? answer.title ?? (bot?.archivedTasks ? archivedTitle : undefined);
         if (!bot || title === undefined || (task && task.botId !== botId)) return [];
-        const settled = !task;
+        const settled = !task && archivedTitle !== undefined;
+        const shut = settled && (answer.cantChange === true || !canOperate);
         const key = `saved:${messageId}`;
         const hit = {
           botId,
@@ -2023,7 +2054,12 @@ export function SearchPalette({
           timestamp: null,
           role: "assistant" as const,
         };
-        const go = () => openMessage(key, hit, true, title);
+        const read = (why: string) => {
+          asked.current = null;
+          setOpening(null);
+          setReadHere({ messageId, title: `${title} · ${botName(botId)}`, why });
+        };
+        const go = () => openMessage(key, hit, true, title, () => read(SEARCH_WORDS.savedNotShown));
         const did = marks.get(messageId)?.state;
         const note = did && SAVED_NOTE[did];
         const gone = did === "removed" || did === "adding" || did === "not-added";
@@ -2036,6 +2072,7 @@ export function SearchPalette({
           name: `${does}, ${title}, ${botName(botId)}: ${line}`,
           first: does,
           ...(idle && { idle: true as const }),
+          turns: true,
           open: () => mark(answer, gone),
         };
         return [
@@ -2057,9 +2094,17 @@ export function SearchPalette({
               </>
             ),
             second: <span className="s-clamp">{line}</span>,
-            hint: settled ? TASK_MENU_WORDS.restore : "Go to message",
+            hint: shut
+              ? SEARCH_WORDS.readSaved
+              : settled
+                ? TASK_MENU_WORDS.restore
+                : "Go to message",
             ...(note && { note }),
-            open: () => (settled ? reopen(key, { botId, key: taskId }, title, go) : go()),
+            open: () => {
+              if (shut) read(SEARCH_WORDS.savedShut);
+              else if (settled) reopen(key, { botId, key: taskId }, title, go);
+              else go();
+            },
             ...(canOperate && { aside }),
           },
         ];
@@ -2326,7 +2371,7 @@ export function SearchPalette({
     [select],
   );
   const listing = choosing || query !== "" || saved !== null;
-  const activeId = active ? `s-opt-${cssId(active.key)}` : undefined;
+  const activeId = active && !reader ? `s-opt-${cssId(active.key)}` : undefined;
 
   // The live region says only what the screen says, once nothing in view is pending.
   useEffect(() => {
@@ -2408,7 +2453,7 @@ export function SearchPalette({
       return;
     }
     // An input method's keys, and Cancel's own, are left alone: only the field moves the list.
-    if (event.nativeEvent.isComposing || event.target !== fieldRef.current) return;
+    if (event.nativeEvent.isComposing || event.target !== fieldRef.current || reader) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
       move(index + 1);
@@ -2564,7 +2609,7 @@ export function SearchPalette({
             type="text"
             role="combobox"
             aria-label={choosing ? "Filter themes" : "Search"}
-            aria-expanded={listing}
+            aria-expanded={listing && !reader}
             aria-controls="s-results"
             aria-autocomplete="list"
             aria-activedescendant={listing ? activeId : undefined}
@@ -2610,7 +2655,15 @@ export function SearchPalette({
             </button>
           )}
         </div>
-        {listing ? (
+        {reader && saved ? (
+          <SavedReader
+            key={reader.messageId}
+            {...reader}
+            stamp={saved.stamp}
+            wide={wide}
+            onBack={leave}
+          />
+        ) : listing ? (
           <div
             className="s-body"
             ref={listRef}
@@ -2693,9 +2746,13 @@ export function SearchPalette({
           where !== undefined && <p className="s-status s-idle">Results appear here as you type.</p>
         )}
         <p className="s-foot">
-          ↑↓ Move · ↵ {choosing ? "Choose" : "Open"}
-          {active?.aside && <> · → {active.aside.first}</>} · Esc{" "}
-          {saved || (choosing && !themesFirst) ? "Back" : "Close"}
+          {!reader && (
+            <>
+              ↑↓ Move · ↵ {choosing ? "Choose" : "Open"}
+              {active?.aside && <> · → {active.aside.first}</>} ·{" "}
+            </>
+          )}
+          Esc {saved || (choosing && !themesFirst) ? "Back" : "Close"}
         </p>
         <p
           className="visually-hidden"
@@ -2764,7 +2821,8 @@ function Option({
       onMouseUp={drag?.release}
       onDragStart={drag?.start}
       onDragEnd={drag?.end}
-      onClick={() => {
+      onClick={(event) => {
+        if (row.turns && event.detail > 1) return;
         onPick(row);
         row.open();
       }}

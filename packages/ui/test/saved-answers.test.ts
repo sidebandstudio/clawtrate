@@ -1,9 +1,11 @@
 // Saved answers in Search (#6512), mounted over real engine clients: what one client saves another
 // lists, opens at that reply, removes and puts back.
+import type { SQLInputValue } from "node:sqlite";
 import type { BridgeCommand, ClawtrateState } from "@clawtrate/core";
-import { createElement, useSyncExternalStore } from "react";
+import { createElement, useMemo, useSyncExternalStore } from "react";
 import { beforeAll, expect, it, vi } from "vitest";
 import { bot, engine, peer, stamp, until, type Peer } from "../../engine-client/test/engine.ts";
+import { team } from "../../engine-client/test/team.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { readDraft, writeDraft } from "../src/kept-drafts.ts";
 import { draftScopeOf } from "../src/legacy-drafts.ts";
@@ -34,8 +36,8 @@ beforeAll(() => {
 
 const here = (me: Peer) => ({ ...stamp(me.client), hello: me.client.state.connection.hello });
 
-/** Search over `me`, drawn again with each of its states. */
-async function search(me: Peer) {
+/** Search over `me`, drawn again with each of its states, as `shape` leaves them. */
+async function search(me: Peer, shape = (state: ClawtrateState) => state) {
   const bridge = bridgeFor(me);
   const { invoke } = bridge;
   let failing = false;
@@ -47,13 +49,15 @@ async function search(me: Peer) {
   bridge.invoke = calls as never;
   const opened: SearchTarget[] = [];
   let closed = 0;
-  const Palette = () =>
-    createElement(SearchPalette, {
-      state: useSyncExternalStore(me.client.store.subscribe, () => me.client.state),
+  const Palette = () => {
+    const state = useSyncExternalStore(me.client.store.subscribe, () => me.client.state);
+    return createElement(SearchPalette, {
+      state: useMemo(() => shape(state), [state]),
       mac: true,
       onOpen: (target) => opened.push(target),
       onClose: () => (closed += 1),
     });
+  };
   let tree: Renderer;
   await act(() => {
     tree = create(createElement(BridgeProvider, { bridge, children: createElement(Palette) }));
@@ -61,7 +65,9 @@ async function search(me: Peer) {
   const options = () => tree.root.findAllByProps({ role: "option" });
   const label = (row: Instance | undefined) => String(row?.props["aria-label"]);
   const labels = () => options().map(label);
-  const click = (node: Instance) => act(() => (node.props.onClick as () => void)());
+  /** `detail`: which click in a row it is, 2 for the second of a double-click. */
+  const click = (node: Instance, detail = 1) =>
+    act(() => (node.props.onClick as (event: unknown) => void)({ detail }));
   const palette = {
     opened,
     calls,
@@ -76,10 +82,16 @@ async function search(me: Peer) {
     button: () => tree.root.findAllByProps({ "aria-label": "Saved answers" })[0],
     has: (name: string) =>
       waitUntil(() => labels().some((each) => each.startsWith(name)), `an option "${name}"`),
-    press: async (name: string) => {
+    press: async (name: string, detail = 1) => {
       await palette.has(name);
-      await click(options().find((row) => label(row).startsWith(name))!);
+      await click(
+        options().find((row) => label(row).startsWith(name))!,
+        detail,
+      );
     },
+    /** Presses a button by its words. */
+    choose: (words: string) =>
+      click(tree.root.findAll((node) => node.type === "button" && textOf(node) === words)[0]!),
     saved: () => click(palette.button()!),
     escape: () =>
       act(() => {
@@ -372,4 +384,123 @@ it("#6512: with nothing saved, or when the list can't be read, Search says so", 
   await me.apply({ type: "deleteTask", key: beds[0]!.key, stamp: stamp(me.client) });
   await waitUntil(() => at.shown().includes("Choose Save answer"), "the empty list");
   expect(at.answers()).toEqual([]);
+});
+
+it("#6512: an answer with 200 newer messages after it is read in Search, whole, and Escape goes back to the list", async () => {
+  const words = `Water daily. ${"x".repeat(40_000)} And feed weekly.`;
+  let messageId = "";
+  const { key, owner } = await team(true, "member", (db) => {
+    const [first, reply] = db.prepare("SELECT * FROM messages ORDER BY ordinal").all();
+    messageId = String(reply!.id);
+    db.prepare("UPDATE messages SET text = ? WHERE id = ?").run(words, messageId);
+    for (let n = 1; n <= 200; n += 1) {
+      const note = {
+        ...first,
+        turn_id: null,
+        command_id: null,
+        text: `Note ${n}`,
+        id: `note-${n}`,
+      };
+      const row = { ...note, ordinal: Number(reply!.ordinal) + n } as Record<string, SQLInputValue>;
+      const names = Object.keys(row);
+      const marks = names.map(() => "?").join(", ");
+      db.prepare(`INSERT INTO messages (${names.join(", ")}) VALUES (${marks})`).run(
+        ...Object.values(row),
+      );
+    }
+  });
+  await owner.apply({ type: "saveAnswer", messageId, saved: true, stamp: here(owner) });
+  const at = await search(owner);
+  await at.saved();
+  await at.press("Plan, Ada, saved");
+  await waitUntil(() => at.shown().includes("Show more of this answer"), "the answer is read here");
+  expect(at.shown()).toContain("Water daily.");
+  expect(at.shown()).toContain("The chat can't show this answer in place");
+  expect(at.shown()).not.toContain("And feed weekly.");
+  await at.choose("Show more of this answer");
+  await waitUntil(() => at.shown().includes("And feed weekly."), "the rest of it");
+  expect(at.labels()).toEqual([]);
+  await at.escape();
+  expect(at.closed()).toBe(0);
+  expect(at.answers()).toHaveLength(1);
+  expect(at.selected()).toContain("Plan, Ada, saved");
+  expect(at.opened).toEqual([]);
+  expect(owner.client.state.transcripts[key]?.items.length).toBeLessThanOrEqual(200);
+});
+
+it("#6512: a Member reads a saved answer whose settled chat only others can restore, and the chat stays settled", async () => {
+  const { key, botId, owner, sam } = await team();
+  await sam.apply({ type: "openSession", key });
+  const messageId = await until(
+    sam.client,
+    (state) => state.transcripts[key]?.items.find((item) => item.role === "assistant")?.messageId,
+  );
+  await sam.apply({ type: "closeSession", key });
+  await sam.apply({ type: "saveAnswer", messageId, saved: true, stamp: here(sam) });
+  await owner.apply({ type: "archiveTask", key, stop: false, stamp: stamp(owner.client) });
+  const listed = (me: Peer) => me.client.state.tasksByBot[botId]?.some((task) => task.key === key);
+  await until(sam.client, () => !listed(sam));
+  const at = await search(sam);
+  await at.saved();
+  await at.press("Plan, settled, Ada, saved");
+  await waitUntil(
+    () => at.shown().includes("You can't restore this chat"),
+    "the answer is read here",
+  );
+  await waitUntil(() => at.shown().includes("Done."), "its words");
+  expect(at.calls.mock.calls.some(([command]) => command.type === "restoreTask")).toBe(false);
+  expect(at.opened).toEqual([]);
+  expect(listed(sam)).toBe(false);
+});
+
+it("#6512: a saved answer stays listed and opens when its chat is past those this device lists", async () => {
+  const { viewer, botId, beds } = await garden(2);
+  const at = await search(viewer, (state) => ({
+    ...state,
+    tasksByBot: {
+      ...state.tasksByBot,
+      [botId]: (state.tasksByBot[botId] ?? []).filter((task) => task.key !== beds[0]!.key),
+    },
+  }));
+  await at.saved();
+  await at.press("Bed 1, Ada, saved");
+  await waitUntil(() => at.opened.length > 0, "the chat opens");
+  expect(at.opened).toMatchObject([{ kind: "message", botId, ...beds[0] }]);
+  expect(at.calls.mock.calls.some(([command]) => command.type === "restoreTask")).toBe(false);
+});
+
+it("#6512: a removed answer can still be put back after the list is read again, until its chat is deleted", async () => {
+  const { me, viewer, beds, saves } = await garden(3);
+  const at = await search(viewer);
+  await at.saved();
+  await at.press("Remove, Bed 2");
+  await at.has("Put back, Bed 2");
+  const before = reads(at.calls).length;
+  const { key } = beds[0]!;
+  await me.apply({ type: "archiveTask", key, stop: false, stamp: stamp(me.client) });
+  await at.has("Bed 1, settled");
+  expect(reads(at.calls).length).toBeGreaterThan(before);
+  expect(at.answers().map((name) => name.slice(0, 5))).toEqual(["Bed 3", "Bed 2", "Bed 1"]);
+  await at.press("Put back, Bed 2");
+  await at.has("Remove, Bed 2");
+  expect(await saves()).toContain(beds[1]!.messageId);
+  await at.press("Remove, Bed 2");
+  await at.has("Put back, Bed 2");
+  await me.apply({ type: "deleteTask", key: beds[1]!.key, stamp: stamp(me.client) });
+  await waitUntil(() => at.answers().length === 2, "the deleted chat's answer goes");
+  expect(at.labels().some((name) => name.includes("Bed 2"))).toBe(false);
+});
+
+it("#6512: the second click of a double-click on Remove or Put back does nothing", async () => {
+  const { viewer, beds, saves } = await garden(1);
+  const at = await search(viewer);
+  await at.saved();
+  await at.press("Remove, Bed 1");
+  await at.press("Put back, Bed 1", 2);
+  expect(at.labels()).toContainEqual(expect.stringMatching(/^Put back, Bed 1/));
+  expect(await saves()).toEqual([]);
+  await at.press("Put back, Bed 1");
+  await at.press("Remove, Bed 1", 2);
+  expect(at.labels()).toContainEqual(expect.stringMatching(/^Remove, Bed 1/));
+  expect(await saves()).toEqual([beds[0]!.messageId]);
 });

@@ -800,6 +800,7 @@ async function savedAnswers(page: Page) {
         {
           ...saved("m-settled", tasks[0]!.key, now - 9 * day, "Use the driver from the maker."),
           archivedTitle: tasks[0]!.title,
+          cantChange: true,
         },
       ];
       const all = answers;
@@ -873,6 +874,17 @@ for (const size of [
         palette.getByRole("option", { name: /^Remove, Weekly backup check/ }),
       ).toBeVisible();
       await expect(palette.getByText("Removed from saved answers.")).toHaveCount(0);
+      // One in a settled chat this person can't restore is read here.
+      await rows.nth(2).click();
+      const answer = palette.getByRole("article");
+      await expect(answer).toBeFocused();
+      await expect(answer).toContainText("Use the driver from the maker.");
+      expect(await answer.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+      await expect(answer.getByRole("button", { name: "Back" })).toHaveCount(size.phone ? 0 : 1);
+      await settle(page);
+      await pictureOnly(page).toHaveScreenshot(`search-engine-saved-read-dark-${size.name}.png`);
+      await page.keyboard.press("Escape");
+      await expect(field).toBeFocused();
       await rows.first().click();
       await expect(palette).toHaveCount(0);
       await expect(page.locator("[data-found]")).toContainText("The disk is now at 61%");

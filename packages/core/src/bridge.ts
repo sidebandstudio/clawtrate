@@ -2812,7 +2812,12 @@ export type BridgeResultByType = {
       botId: string;
       savedAt: number;
       saveId: string;
+      /** Its chat's title. An older engine sends only `archivedTitle`. */
+      title?: string;
+      /** The title again, of a settled chat alone. */
       archivedTitle?: string;
+      /** With a team, in a settled chat this person can't restore. */
+      cantChange?: true;
       text: string;
       nextOffset?: number;
     }[];

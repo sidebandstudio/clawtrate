@@ -65,6 +65,7 @@ import {
   chatFor,
   archivable,
   unreadFor,
+  answersFor,
   hitsFor,
   movedFor,
   isToldApart,
@@ -2978,9 +2979,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
                     if (!scopes.includes("read") || (!caller.owner && person === null))
                       return { refused: "not allowed" };
                     const who = caller.owner ? null : person;
-                    return frame.t === "read"
-                      ? record.savedAnswers(who, connection.kinds, given)
-                      : record.saveAnswer(who, connection.kinds, given, clock.now());
+                    if (frame.t !== "read")
+                      return record.saveAnswer(who, connection.kinds, given, clock.now());
+                    const read = record.savedAnswers(who, connection.kinds, given);
+                    if (read.value === undefined) return read;
+                    const { answers, next } = read.value;
+                    const viewer = viewerOf(connection);
+                    return record.view((state) => ({
+                      value: { answers: answersFor(state, answers, viewer), next },
+                    }));
                   }
                 : isOfApps(kind)
                   ? (given: Payload) => {

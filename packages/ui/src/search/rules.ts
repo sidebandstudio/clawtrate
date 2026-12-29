@@ -94,6 +94,14 @@ export const SEARCH_WORDS = {
   removed: "Removed from saved answers.",
   notRemoved: "Couldn't remove this answer.",
   notPutBack: "Couldn't put this answer back.",
+  /** A saved answer read in Search, as its chat can't show it, and why. */
+  readSaved: "Read answer",
+  savedNotShown: "The chat can't show this answer in place, so you can read it here.",
+  savedShut: "You can't restore this chat, so you can read its answer here.",
+  answerLoading: "Loading the answer…",
+  answerFailed: "Couldn't load the answer.",
+  answerGone: "This answer isn't saved any more.",
+  moreOfAnswer: "Show more of this answer",
   loadFailed: (why: string) => `Couldn't load this conversation: ${why}.`,
 } as const;
 

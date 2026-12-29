@@ -89,7 +89,7 @@ import type {
 } from "./types.ts";
 import { createWorker, reportCommandId, type Worker, type WorkerOptions } from "./worker.ts";
 
-const ANSWERS = `SELECT m.id AS messageId, m.task_id AS taskId, t.bot_id AS botId, m.text,
+const ANSWERS = `SELECT m.id AS messageId, m.task_id AS taskId, t.bot_id AS botId, m.text, t.title,
   CASE WHEN t.archived_at IS NOT NULL THEN t.title END AS archivedTitle
   FROM messages m JOIN tasks t ON t.id = m.task_id
   LEFT JOIN turns r ON r.id = m.turn_id AND r.task_id = t.id
@@ -481,7 +481,7 @@ export class EngineRecord {
     const who = person ?? readMeta(this.#db, LOCAL_PERSON) ?? null;
     const rows = this.#db
       .prepare(
-        `SELECT a.messageId, a.taskId, a.botId, a.archivedTitle, s.saved_at AS savedAt, s.save_id AS saveId,
+        `SELECT a.messageId, a.taskId, a.botId, a.title, a.archivedTitle, s.saved_at AS savedAt, s.save_id AS saveId,
                 substr(CAST(a.text AS BLOB), ?, ?) AS chunk
          FROM saved_answers s JOIN (${ANSWERS}) a ON a.messageId = s.message_id
          WHERE s.person_id = ? ${detail ? "AND s.message_id = ?" : ""}
@@ -510,6 +510,7 @@ export class EngineRecord {
         botId: String(row.botId),
         savedAt: Number(row.savedAt),
         saveId: String(row.saveId),
+        title: String(row.title),
         ...(row.archivedTitle !== null && { archivedTitle: String(row.archivedTitle) }),
         text,
         ...(size < chunk.byteLength && { nextOffset: offset + size }),

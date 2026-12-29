@@ -1379,7 +1379,7 @@ An engine that sends `replyQuotes: true` in its welcome accepts `quotes` on `mes
 
 A person with read access can list their saved answers with `messages.saved`. Saving or removing one also takes permission to operate the engine. `message.save` keeps a reference to a complete bot reply from a finished run. An answer delivered back from another task belongs to the receiving chat, even after the original task is gone. File captions and progress notes stay out. Imported and moved history lacks the original run outcomes, so only new replies in those chats qualify. Saving it again leaves its place in the list alone. Removal names the save the person saw, so it can't undo a later save on another device.
 
-The engine reads the original reply, even in a settled task. The list shows the first 200 characters. A reader asks by message id and follows `nextOffset`, a byte offset in UTF-8, for the rest. Neither action opens the task, marks it read or starts a run. The marks stay out of shared events. Removing the person or deleting the source message removes their marks.
+The engine reads the original reply, even in a settled task. The list shows the first 200 characters. Each answer carries its chat's `title`, and `archivedTitle` too once the chat is settled. With a team, `cantChange` marks one in a settled chat this person can't restore. An app from before reads `archivedTitle` alone. A reader asks by message id and follows `nextOffset`, a byte offset in UTF-8, for the rest. Neither action opens the task, marks it read or starts a run. The marks stay out of shared events. Removing the person or deleting the source message removes their marks.
 
 ### Apps
 

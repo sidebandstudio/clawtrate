@@ -14,9 +14,13 @@ type Saved = Page & {
   /** `refreshing` reads the pages shown again, and shows what it had until they are in. */
   busy?: "listing" | "refreshing";
   failed?: true;
+  /** The marks as a fresh read began, and whether a chat was deleted since the one before it. */
+  before?: ReadonlyMap<string, SavedMark>;
+  deleted?: boolean;
 };
 /** What the person did to a row here. A removed one stays, to be put back. */
 export type SavedMark = {
+  answer: SavedAnswer;
   state: "removing" | "removed" | "adding" | "kept" | "not-removed" | "not-added";
   /** Its save, once it was put back: another one than the list read. */
   saveId?: string;
@@ -28,6 +32,28 @@ export function savedViewer({ connection, discovery }: ClawtrateState) {
     !connection.saved &&
     connection.scopes.includes("read") &&
     botListStamp(connection, discovery) !== null
+  );
+}
+
+/**
+ * The marks a fresh read leaves. A removed answer isn't in it, so its row stays by its mark, unless
+ * its chat may be what was deleted: one no longer listed, with a deletion since.
+ */
+function marksAfter(
+  marks: ReadonlyMap<string, SavedMark>,
+  answers: SavedAnswer[],
+  { before, deleted, listed }: Saved,
+) {
+  const saved = new Set(answers.map(({ messageId }) => messageId));
+  return new Map(
+    [...marks].filter(([id, mark]) => {
+      const { botId, taskId } = mark.answer;
+      if (!saved.has(id) && deleted && !listed.get(botId)?.has(taskId)) return false;
+      // Under way, or done after the read began: the read may be from before it.
+      if (mark.state === "removing" || mark.state === "adding" || before?.get(id) !== mark)
+        return true;
+      return mark.state !== "kept" && saved.has(id) === (mark.state === "not-removed");
+    }),
   );
 }
 
@@ -56,25 +82,41 @@ export function useSavedAnswers(state: ClawtrateState, on: boolean) {
       ),
     [show, state.bots, state.tasksByBot],
   );
+  /** The answers read, and those only a mark still holds, each in its own place. */
+  const answers = useMemo(() => {
+    // What couldn't be read again may be gone: it isn't shown on.
+    if (!view?.pages) return [];
+    const read = new Set(view.answers.map(({ messageId }) => messageId));
+    const held = [...marks.values()].flatMap(({ answer }) =>
+      read.has(answer.messageId) ? [] : [answer],
+    );
+    return held.length === 0
+      ? view.answers
+      : [...view.answers, ...held].sort(
+          (a, b) => b.savedAt - a.savedAt || (a.messageId < b.messageId ? 1 : -1),
+        );
+  }, [view, marks]);
   if (stamp === null ? view !== null : view?.stamp !== stamp) {
     setMarks(new Map());
     setView(
       stamp && { stamp, deletion, listed, answers: [], next: null, pages: 0, busy: "listing" },
     );
   }
-  // Settled tasks have no row in the shell. Only a fresh read can rule out a deletion there.
-  else if (
-    view &&
-    ((view.deletion !== deletion && view.busy) ||
-      view.answers.some(({ botId, taskId }) => {
+  // A settled task, or one past those listed, has no row in the shell. Only a fresh read can rule
+  // out a deletion there.
+  else if (view) {
+    const deleted = view.deletion !== deletion;
+    if (
+      (deleted && view.busy) ||
+      answers.some(({ botId, taskId }) => {
         const live = listed.get(botId)?.has(taskId);
-        return (
-          live !== view.listed.get(botId)?.has(taskId) || (!live && view.deletion !== deletion)
-        );
-      }))
-  ) {
-    const { failed: _, ...rest } = view;
-    setView({ ...rest, deletion, listed, busy: "refreshing" });
+        return live !== view.listed.get(botId)?.has(taskId) || (!live && deleted);
+      })
+    ) {
+      const { failed: _, ...rest } = view;
+      const since = deleted || view.deleted === true;
+      setView({ ...rest, deletion, listed, busy: "refreshing", before: marks, deleted: since });
+    } else if (deleted) setView({ ...view, deletion, listed, deleted: view.pages === 0 });
   }
 
   useEffect(() => {
@@ -100,12 +142,12 @@ export function useSavedAnswers(state: ClawtrateState, on: boolean) {
         }
         next = page.next;
       } while (again && next && read < list.pages);
-      if (again) setMarks(new Map());
+      if (again || list.pages === 0) setMarks((now) => marksAfter(now, answers, list));
       const pages = again ? read : list.pages + read;
-      setView((now) => (now === view ? { ...list, answers, next, pages } : now));
+      const { before: _, deleted: __, ...done } = list;
+      setView((now) => (now === view ? { ...done, answers, next, pages } : now));
     };
     void readPages().catch(() => {
-      // What couldn't be read again may be gone: it isn't shown on.
       const kept = again ? { ...list, answers: [], next: null, pages: 0 } : list;
       if (current) setView((now) => (now === view ? { ...kept, failed: true } : now));
     });
@@ -131,10 +173,10 @@ export function useSavedAnswers(state: ClawtrateState, on: boolean) {
       const { messageId } = answer;
       const was = marks.get(messageId);
       if (was?.state === "removing" || was?.state === "adding") return;
-      const pending: SavedMark = { state: saved ? "adding" : "removing" };
-      const set = (next: SavedMark) =>
+      const pending: SavedMark = { answer, state: saved ? "adding" : "removing" };
+      const set = (next: Omit<SavedMark, "answer">) =>
         setMarks((now) =>
-          now.get(messageId) === pending ? new Map(now).set(messageId, next) : now,
+          now.get(messageId) === pending ? new Map(now).set(messageId, { answer, ...next }) : now,
         );
       // The one done last stands last, for what is said of it.
       setMarks((now) =>
@@ -144,7 +186,7 @@ export function useSavedAnswers(state: ClawtrateState, on: boolean) {
         const page = await bridge.invoke({ type: "readSavedAnswers", stamp, messageId });
         return page.answers.find((each) => each.messageId === messageId)?.saveId;
       };
-      const change = async (): Promise<SavedMark> => {
+      const change = async (): Promise<Omit<SavedMark, "answer">> => {
         if (saved) {
           await bridge.invoke({ type: "saveAnswer", stamp, messageId, saved: true });
           const saveId = await saveIdNow();
@@ -163,7 +205,7 @@ export function useSavedAnswers(state: ClawtrateState, on: boolean) {
   );
 
   return useMemo(
-    () => (stamp && view?.stamp === stamp ? { ...view, marks, more, mark } : null),
-    [stamp, view, marks, more, mark],
+    () => (stamp && view?.stamp === stamp ? { ...view, answers, marks, more, mark } : null),
+    [stamp, view, answers, marks, more, mark],
   );
 }

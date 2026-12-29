@@ -352,6 +352,21 @@
 .s-pair > .s-action .s-first {
   font-size: var(--text-sm);
 }
+/* A saved answer read here, as its chat can't show it. */
+.s-read {
+  padding: 8px 16px 16px;
+  overflow-wrap: anywhere;
+  user-select: text;
+  outline: none;
+}
+.s-read > h2 {
+  margin: 8px 0 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+}
+.s-read > .s-status {
+  padding-inline: 0;
+}
 /* A way to list something with nothing typed, beside the field; on while its list is shown. */
 .s-filter {
   flex: none;
