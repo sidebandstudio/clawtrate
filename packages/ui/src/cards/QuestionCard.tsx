@@ -308,13 +308,13 @@ function PendingQuestion({
   // Only the run that asked takes a private answer: once it is over, the card takes none.
   const over = secretOver(card, env.runOf(card.runId));
   const draftKey = draftKeyOf(env, card.id);
-  const [drafts, setDraftsState] = useState<Drafts>(() => keptDrafts.get(draftKey) ?? {});
-  const setDrafts = (next: Drafts) => {
-    keptDrafts.set(
-      draftKey,
-      next,
-      items.some((item) => item.secret),
-    );
+  const secret = items.some((item) => item.secret);
+  const shared = several && !secret;
+  const [drafts, setDraftsState] = useState<Drafts>(() => keptDrafts.get(draftKey, shared) ?? {});
+  const setDrafts = (id: string, next: Drafts) => {
+    // Preserve answers from another window on disk. A press here sends only what's on this card.
+    const save = shared ? { ...keptDrafts.get(draftKey, true), [id]: next[id]! } : next;
+    keptDrafts.set(draftKey, save, secret, shared ? id : undefined);
     setDraftsState(next);
   };
   // Nothing takes what was typed for it then, so nothing holds it.
@@ -363,13 +363,13 @@ function PendingQuestion({
     if (busy || readOnly) return;
     // Choosing an option clears the typed answer; several answers toggle.
     const next = { ...drafts, [item.id]: chooseOption(item, draftFor(item.id), index) };
-    setDrafts(next);
+    setDrafts(item.id, next);
     setFocusIndex((current) => ({ ...current, [item.id]: index }));
     if (instant) submit(next);
   };
 
   const type = (item: QuestionItem, own: string) =>
-    setDrafts({ ...drafts, [item.id]: typedDraft(own) });
+    setDrafts(item.id, { ...drafts, [item.id]: typedDraft(own) });
 
   const optionRefs = useRef<Record<string, Array<HTMLButtonElement | null>>>({});
 

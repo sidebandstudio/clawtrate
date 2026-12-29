@@ -119,6 +119,7 @@ async function app() {
       tree.root.findAll((each) => is(each.type)).map((each) => each.props as unknown as Drawn);
     const none = () => {};
     const at = {
+      option: () => tree.root.findAllByProps({ role: "radio" })[0]!.props,
       fields: () => those((tag) => tag === "textarea").map(({ value }) => value),
       says: (words: string) =>
         tree.root.findAll((each) => typeof each.type === "string" && textOf(each).includes(words))
@@ -274,4 +275,72 @@ it("#6447: nothing in a chat sends the person to a private question whose run is
   expect(oldestPending(chat([asks()]), may)).toEqual(waits);
   expect(oldestPending(chat([asks(), ends]), may)).toBeNull();
   expect(oldestPending(chat([asks(false), ends]), may)).toEqual(waits);
+});
+
+it.each(["normal", "full", "same window"])(
+  "#7519: different answers survive reopening without sending unseen words (%s)",
+  async (mode) => {
+    const transcript = chat([asks(false)]);
+    const card = transcript.questions[0]!;
+    const item = card.questions[0]!;
+    const questions = [
+      { ...item, id: "where" },
+      {
+        ...item,
+        id: "when",
+        options: [{ index: 0, label: "Monday", description: null, value: null }],
+      },
+    ];
+    const both = { ...transcript, questions: [{ ...card, questions }] };
+    const first = await app();
+    const a = await first.card(both);
+    const second = await app();
+    const b = await second.card(both);
+    const full =
+      mode === "normal"
+        ? null
+        : vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+            throw new Error("Full");
+          });
+    try {
+      await a.type("Park");
+    } finally {
+      full?.mockRestore();
+    }
+    if (mode === "same window") {
+      await act(() => (a.option().onClick as () => void)());
+    } else {
+      await act(() => (b.option().onClick as () => void)());
+      expect(b.fields()[0]).toBe("");
+      expect(a.option()["aria-checked"]).toBe(false);
+      await a.type("Garden");
+    }
+    await a.close();
+    await b.close();
+    expect([...first.sent, ...second.sent]).toEqual([]);
+    const again = await (await app()).card(both);
+    expect(again.fields()[0]).toBe(mode === "same window" ? "Park" : "Garden");
+    expect(again.option()["aria-checked"]).toBe(true);
+    await again.type("");
+    await again.close();
+    const cleared = await (await app()).card(both);
+    expect(cleared.fields()[0]).toBe("");
+    expect(cleared.option()["aria-checked"]).toBe(true);
+    await cleared.close();
+  },
+);
+
+it("#7519: one private question keeps the entire card in its own window", async () => {
+  const transcript = chat([asks(false)]);
+  const question = transcript.questions[0]!;
+  const item = question.questions[0]!;
+  const questions = [item, { ...item, id: "other", secret: true as const }];
+  const both = { ...transcript, questions: [{ ...question, questions }] };
+  const a = await (await app()).card(both);
+  await a.type("Garden");
+  expect(kept()).not.toContain("Garden");
+  const b = await (await app()).card(both);
+  expect(b.fields()[0]).toBe("");
+  await b.close();
+  await a.close();
 });

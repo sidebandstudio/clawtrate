@@ -345,7 +345,7 @@ export function onDropped(listener: Dropped): void {
 }
 /** Drops the drafts whose key `which` picks, a message's files and the like with its words. */
 export function dropDrafts(which: (key: string) => boolean): void {
-  for (const held of [drafts, ours, draftApps])
+  for (const held of [drafts, ours, draftApps, failedParts])
     for (const key of [...held.keys()]) if (which(key)) held.delete(key);
   for (const key of [...unkept.keys()]) if (which(key)) unkept.delete(key);
   for (const tell of unkeptReaders) tell();
@@ -369,17 +369,27 @@ export function dropDrafts(which: (key: string) => boolean): void {
 // never opened again, tells nobody. They go this long after their last change at the latest.
 const KEEP_WORDS_MS = 30 * 24 * 60 * 60_000;
 const WORDS = "kept/";
-/** The words kept under `key`, "" for none. */
-export function keptWords(key: string): string {
-  const [, at, words = ""] = /^(\d+) (.*)$/s.exec(readDraft(WORDS + key)) ?? [];
+// Only the parts this window could not store take precedence over another window's edits.
+const failedParts = new Map<string, Set<string>>();
+export const unkeptParts = (key: string): ReadonlySet<string> | undefined =>
+  failedParts.get(WORDS + key);
+/** The words kept under `key`, "" for none. Read the browser directly when merging parts. */
+export function keptWords(key: string, stored = false): string {
+  const raw = stored ? keptDraft(WORDS + key) : readDraft(WORDS + key);
+  const [, at, words = ""] = /^(\d+) (.*)$/s.exec(raw) ?? [];
   if (Date.now() - Number(at) <= KEEP_WORDS_MS) return words;
-  if (at !== undefined) writeDraft(WORDS + key, "");
+  if (!stored && at !== undefined) writeDraft(WORDS + key, "");
   return "";
 }
 /** Keeps `words` under `key`, for 30 days at most from their last change; "" ends them. */
-export function keepWords(key: string, words: string, memoryOnly = false): void {
-  if (keptWords(key) !== words)
-    writeDraft(WORDS + key, words && `${Date.now()} ${words}`, memoryOnly);
+export function keepWords(key: string, words: string, memoryOnly = false, part?: string): void {
+  const name = WORDS + key;
+  if (part !== undefined || keptWords(key) !== words)
+    writeDraft(name, words && `${Date.now()} ${words}`, memoryOnly);
+  if (part !== undefined && unkept.get(name) === Infinity) {
+    const pending = failedParts.get(name) ?? new Set<string>();
+    failedParts.set(name, pending.add(part));
+  } else failedParts.delete(name);
 }
 /** The keys words are kept under. Those past their time go: read as the app opens (`Shell`). */
 export const wordKeys = (): string[] =>
