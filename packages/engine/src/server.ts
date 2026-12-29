@@ -138,7 +138,7 @@ import type { EngineRecord } from "./record.ts";
 import { NOT_IN_TASK } from "./tools/files.ts";
 import { answersReply } from "./tools/record.ts";
 import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
-import type { Live } from "./turns/live.ts";
+import type { Live, LivePiece } from "./turns/live.ts";
 import type { LoadingTasks } from "./turns/loading.ts";
 import { mayBeSettled, MESSAGE_NOT_SETTLEABLE } from "./turns/settle.ts";
 import type { KeptWork } from "./keep-work.ts";
