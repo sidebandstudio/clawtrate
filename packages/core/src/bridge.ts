@@ -969,7 +969,7 @@ export type BridgeCommand =
    * On the engine: how the files `names` the person gave the bot stand now, for the answers on
    * screen that read them (#3867). It reads no other file.
    */
-  | { type: "checkBotReferences"; botId: string; names: string[] }
+  | { type: "checkBotReferences"; botId: string; names: string[]; source?: CopyOrigin }
   /** On the engine: the text of one file in the bot's `references/`, as it is now. */
   | { type: "readBotReference"; botId: string; source?: CopyOrigin; name: string }
   /** On the engine: a person's text file put in the bot's `references/` for it to use. */
@@ -5351,6 +5351,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         botId: botId(command.botId),
         names: command.names.map(referenceName),
+        ...copyOriginOf(command.source),
       };
     case "readBotReference":
       return {

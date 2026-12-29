@@ -120,8 +120,13 @@ const sameRead = (client: EngineClient, stamp: ReadStamp) =>
   stamp.connectedAt === client.state.connection.connectedAt;
 
 /** A bot's file, or null when it has none. */
-async function text(client: EngineClient, botId: string, name: InstructionFile, source: CopyOrigin) {
-  const { text, hash } = (await readForCopy(client, "bot.file", botId, source, name)) as {
+async function text(
+  client: EngineClient,
+  botId: string,
+  name: InstructionFile,
+  source: CopyOrigin,
+) {
+  const { text, hash } = (await readForCopy(client, "bot.file", botId, source, { name })) as {
     text: string;
     hash: string | null;
   };
@@ -321,7 +326,10 @@ async function becameOf(
   copyOf: string | undefined,
 ): Promise<BotMade> {
   try {
-    const read = client.readNow("bot.created", { commandId });
+    const read = client.readNow("bot.created", {
+      commandId,
+      ...(copyOf !== undefined && { withSequence: true }),
+    });
     if (read === null) return { kind: "unread" };
     const answer = (await read) as BotCreated;
     if (answer.state === "refused") {
@@ -334,8 +342,12 @@ async function becameOf(
     // Listed first, so that it can open: the engine's shell follows its record.
     const { botId } = answer;
     const listed = (bot?: { status: string }) => bot !== undefined && bot.status !== "creating";
-    await untilBot(client, botId, listed, true);
-    return { kind: "made", botId };
+    const bot = await untilBot(client, botId, listed, true);
+    if (copyOf === undefined) return { kind: "made", botId };
+    if (answer.botSequence === undefined) return { kind: "older" };
+    if (bot?.status === "removed" || bot?.botSequence !== answer.botSequence)
+      return { kind: "removed" };
+    return { kind: "made", botId, botSequence: answer.botSequence };
   } catch (error) {
     return { kind: error instanceof NotAvailable ? "older" : "unread" };
   }
@@ -361,13 +373,16 @@ async function sent(
     if (status !== "connected") away.abort();
   });
   try {
-    if (commandId === undefined) {
-      botId = (await client.command(kind, payload)).made[0]!;
-      await made(client, botId);
-    } else {
-      const committed = await client.commandOnce(kind, payload, commandId, away.signal);
-      botId = committed.made[0]!;
-      await made(client, botId, committed.at, true);
+    const committed =
+      commandId === undefined
+        ? await client.command(kind, payload)
+        : await client.commandOnce(kind, payload, commandId, away.signal);
+    botId = committed.made[0]!;
+    await made(client, botId, committed.at, commandId !== undefined);
+    if (kind === "bot.duplicate") {
+      const sequence = client.bot(botId)?.botSequence;
+      if (sequence === undefined || sequence > committed.sequence)
+        throw new Error(MADE_THEN_REMOVED);
     }
     return { kind: "made", plan: { ...plan, botId, rows: [] } };
   } catch (error) {

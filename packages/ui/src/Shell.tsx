@@ -3084,7 +3084,9 @@ export function Shell({
           settingsKeys={mac ? "⌘," : "Ctrl+,"}
           onNewBot={canOpenNewBot ? openNewBot : null}
           onDuplicateBot={
-            makesHere ? (each) => setDuplicating(selectedForCopy(each, state.connection.gatewayId)) : null
+            makesHere
+              ? (each) => setDuplicating(selectedForCopy(each, state.connection.gatewayId))
+              : null
           }
           onExportBot={(each) => setExporting(selectedForCopy(each, state.connection.gatewayId))}
           onImportBot={makesHere ? () => setImporting(true) : null}
@@ -3418,7 +3420,9 @@ export function Shell({
                       ? (each) => setDuplicating(selectedForCopy(each, state.connection.gatewayId))
                       : undefined
                   }
-                  onExportBot={(each) => setExporting(selectedForCopy(each, state.connection.gatewayId))}
+                  onExportBot={(each) =>
+                    setExporting(selectedForCopy(each, state.connection.gatewayId))
+                  }
                   onMessageBot={messageFromPane}
                   onRoutines={(botId) => openRoutines({ ...ROUTINES_HOME, bot: botId })}
                   drawer={drawerOpen}

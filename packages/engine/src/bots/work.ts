@@ -290,12 +290,17 @@ export function botEffectHandlers(
         return { bot, ...(typeof filesFrom === "string" && { filesFrom }) };
       }
       // A queued copy can start after another bot took the source's id.
-      if (
-        before === undefined &&
-        "copySource" in payload &&
-        !sameCopySource(record.view((state) => state.bot(copyOf)), payload.copySource)
-      )
-        throw new BotError("not-found", asMessage(BOT_REPLACED));
+      const checkSource = () => {
+        if (
+          "copySource" in payload &&
+          !sameCopySource(
+            record.view((state) => state.bot(copyOf)),
+            payload.copySource,
+          )
+        )
+          throw new BotError("not-found", asMessage(BOT_REPLACED));
+      };
+      if (before === undefined) checkSource();
       // A copy gets the files the person gave the source, as the record has them, that the source
       // still has. They are given from when the copy was made: what its own folder holds, so its
       // list and its files always match, also for one made before the engine stopped, or whose
@@ -315,6 +320,7 @@ export function botEffectHandlers(
           ? await copyBot(botsRoot, {
               ...input,
               copyOf,
+              checkSource,
               references: () => record.referencesGiven(copyOf),
             }).catch((error: unknown) => {
               const made = madeBefore(botsRoot, payload);
@@ -816,7 +822,10 @@ function aboutReadyBot(
       if (!isReady(record, botId)) return { refused: NO_SUCH_BOT };
       if (
         "copySource" in payload &&
-        !sameCopySource(record.view((state) => state.bot(botId)), payload.copySource)
+        !sameCopySource(
+          record.view((state) => state.bot(botId)),
+          payload.copySource,
+        )
       )
         return { refused: BOT_REPLACED };
       return { value: answer(botId, payload, caller) };
@@ -1105,7 +1114,10 @@ export function botReaders(options: {
         if (
           row.failure === "missing" &&
           "copySource" in payload &&
-          !sameCopySource(record.view((state) => state.bot(botId)), payload.copySource)
+          !sameCopySource(
+            record.view((state) => state.bot(botId)),
+            payload.copySource,
+          )
         )
           return { refused: BOT_REPLACED };
         const value = readBotFile(botsRoot, botId, payloadText(payload, "name"), own, seen);
@@ -1136,13 +1148,14 @@ export function botReaders(options: {
       botReferences(placeFor(options, caller), botId),
     ),
     // How the files an answer read stand now, for the ones on screen alone (#3867).
-    "bot.references.check": aboutReadyBot(record, (botId, { names }) => {
+    "bot.references.check": aboutReadyBot(record, (botId, { names, copySource }) => {
       if (
         !Array.isArray(names) ||
         names.length > REFERENCE_FILES_MAX ||
         names.some((name) => typeof name !== "string")
       )
         throw new BotError("invalid", asMessage("Name the files to check."));
+      if (names.length === 0 && copySource !== undefined) return { files: [] };
       readBot(botsRoot, botId);
       return {
         files: referencesNow(join(botsRoot, botId), record.referencesGiven(botId), names),

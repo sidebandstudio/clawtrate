@@ -74,7 +74,12 @@ async function show(which: "import" | "duplicate", start = on()) {
         which === "import"
           ? createElement(ImportBot, { connection, accounts, onClose })
           : createElement(DuplicateBot, {
-              ...{ bot: { id: "wren", name: "Wren", source: SOURCE }, bots: [], connection, onClose },
+              ...{
+                bot: { id: "wren", name: "Wren", source: SOURCE },
+                bots: [],
+                connection,
+                onClose,
+              },
             }),
     });
   let tree!: Renderer;
@@ -145,7 +150,7 @@ it("#7248: Export checks the original bot before opening the save dialog", async
     save,
     invoke: async (command: BridgeCommand) => {
       sent.push(command);
-      if (command.type === "readBotCopy")
+      if (command.type === "checkBotReferences")
         throw new Error("This bot was replaced. Close this window and choose the bot again.");
       return {
         botId: "wren",
@@ -184,11 +189,14 @@ it("#7248: Export checks the original bot before opening the save dialog", async
   expect(save).not.toHaveBeenCalled();
   expect(sent).toMatchObject([
     { type: "readBotExport", source: SOURCE },
-    { type: "readBotCopy", source: SOURCE },
+    { type: "checkBotReferences", names: [], source: SOURCE },
   ]);
-  expect(tree.root.findAll(({ type }) => type === "p").map(textOf).join(" ")).toContain(
-    "choose the bot again",
-  );
+  expect(
+    tree.root
+      .findAll(({ type }) => type === "p")
+      .map(textOf)
+      .join(" "),
+  ).toContain("choose the bot again");
 });
 
 type Shown = Awaited<ReturnType<typeof show>>;

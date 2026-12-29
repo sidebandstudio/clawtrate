@@ -88,6 +88,17 @@ export function HalfWay({
     const settled = (became: BotMade) => {
       if (!newest() || found.current) return;
       if (became.kind === "made") {
+        if (became.botSequence !== undefined) {
+          const now = bridge.getState();
+          const copy = now.bots.find((bot) => bot.id === became.botId);
+          if (now.connection.gatewayId !== gatewayId || copy?.botSequence !== became.botSequence) {
+            setLooking(false);
+            setAt(
+              copy === undefined || now.connection.gatewayId !== gatewayId ? "unread" : "removed",
+            );
+            return;
+          }
+        }
         found.current = true;
         return then.current.onFound(became.botId);
       }

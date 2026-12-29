@@ -574,6 +574,26 @@ describe("a copy of a bot and the files the person gave it", () => {
     expect(rowsOf(w.path, "copy")).toEqual([]);
   });
 
+  it("#7248: a source replaced during staging leaves no published copy", async () => {
+    const w = await worked();
+    botsOf(w.record, w.root).give("notes", "hotel.md", HOTEL);
+    const read = duringRead(join(w.from, "references/hotel.md"), () =>
+      queueMicrotask(() => {
+        const db = new DatabaseSync(w.path);
+        try {
+          db.exec("UPDATE bots SET bot_sequence = bot_sequence + 1 WHERE id = 'notes'");
+        } finally {
+          db.close();
+        }
+      }),
+    );
+    await w.duplicate("Copy");
+    expect(read.done()).toBe(true);
+    expect(w.status("copy")).toBeUndefined();
+    expect(existsSync(join(w.root, "copy"))).toBe(false);
+    expect(readdirSync(w.root).filter((name) => name.startsWith(".creating-"))).toEqual([]);
+  });
+
   it("#4243: a late report that a copy failed takes nothing from a copy that is ready", async () => {
     const w = await worked();
     const bots = botsOf(w.record, w.root);

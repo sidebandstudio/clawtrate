@@ -259,16 +259,16 @@ export async function readForCopy(
   kind: string,
   botId: string,
   source: CopyOrigin,
-  name?: string,
+  fields: { name?: string; names?: string[] } = {},
 ) {
   const copySource = copyOrigin(client, botId, source);
-  const read = client.readNow(kind, { botId, copySource, ...(name !== undefined && { name }) });
+  const read = client.readNow(kind, { botId, copySource, ...fields });
   if (read === null) throw new Error(CHANGED_WHILE_CHOOSING);
   try {
     return await read;
   } catch (error) {
     if (error instanceof EngineRefusal && error.reason === BOT_REPLACED)
-      throw new Error(COPY_REPLACED);
+      throw new Error(COPY_REPLACED, { cause: error });
     throw error;
   }
 }
@@ -681,14 +681,15 @@ export const BOT_COMMANDS = {
   },
   async checkBotReferences(command, { client }) {
     const { botId, names } = command;
-    return (await client.read("bot.references.check", { botId, names })) as {
-      files: ReferenceNow[];
-    };
+    const read = command.source
+      ? readForCopy(client, "bot.references.check", botId, command.source, { names })
+      : client.read("bot.references.check", { botId, names });
+    return (await read) as { files: ReferenceNow[] };
   },
   async readBotReference(command, { client }) {
     const { botId, name } = command;
     const read = command.source
-      ? readForCopy(client, "bot.reference", botId, command.source, name)
+      ? readForCopy(client, "bot.reference", botId, command.source, { name })
       : client.read("bot.reference", { botId, name });
     return (await read) as { name: string; text: string };
   },

@@ -185,7 +185,7 @@ export type GivenToBot = { notAdded: string[]; unsure?: true };
  * its way can change. `unread`: no answer to this either. `older`: this engine can't say.
  */
 export type BotMade =
-  | { kind: "made"; botId: string }
+  | { kind: "made"; botId: string; botSequence?: number }
   | { kind: "refused"; message: string }
   | { kind: "making" | "removed" | "none" | "unread" | "older" };
 

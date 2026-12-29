@@ -297,9 +297,9 @@ export function ExportBot({
     // Check the original bot before saving, including a retry. Keep exactly the bytes reviewed.
     if (selected.source) {
       try {
-        const botNow = await bridge.invoke({ type: "readBotCopy", ...selected });
+        // No files to compare: only the bot itself must still be there.
+        await bridge.invoke({ type: "checkBotReferences", names: [], ...selected });
         if (!live.current) return;
-        if (!botNow.listed) throw new Error(COPY_REPLACED);
       } catch (error) {
         if (live.current) setPhase({ at: "read-failed", message: message(error) });
         return;

@@ -209,6 +209,8 @@ export interface NewBot {
    * place of `job`, `instructions`, `instructionsFrom`, `soul` and `picture`.
    */
   copyOf?: string;
+  /** Confirm the original bot again after the last yield and before publishing a copy. */
+  checkSource?: () => void;
   /** Who may not message it, as the record has it; everyone may by default. */
   closedTo?: BotClosedTo | null;
   /**
@@ -777,6 +779,7 @@ function* creating(
       flushFolder(folder);
     }
     writeNewFile(temp, "CLAUDE.md", CLAUDE_MD);
+    input.checkSource?.();
     // From here to the end in one step: nothing comes between taking the name and the rename.
     claim =
       input.id === undefined
