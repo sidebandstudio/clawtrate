@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   showWidget,
   WidgetProblem,
+  widgetPart,
   type WidgetBlock,
   type WidgetData,
   type WidgetDesign,
@@ -120,6 +121,42 @@ describe("#7457: a widget a bot designed", () => {
     };
     const rows = Array.from({ length: 8 }, () => 1);
     expect(() => small({ type: "list", each: "rows", row }, { rows })).toThrow("Show fewer rows");
+  });
+
+  it("fills a meter by itself between two times", () => {
+    const design = { type: "meter", shape: "ring", from: "{a}", to: "{b}" } as const;
+    const meter = small(design, { a: NOW, b: NOW + 4000 });
+    if (meter?.type !== "meter") throw new Error("not a meter");
+    expect([-1, 0, 1000, 9000].map((after) => widgetPart(meter, NOW + after))).toEqual([
+      0, 0, 0.25, 1,
+    ]);
+    expect(() => small(design, { a: NOW, b: NOW })).toThrow("has to be after from");
+    expect(() => small({ type: "meter", from: "{a}" }, { a: NOW })).toThrow(".to: needs a time");
+  });
+
+  it("says when a list's rows start with something short, so that the rest lines up", () => {
+    const list = (first: string) =>
+      small(
+        {
+          type: "list",
+          each: "rows",
+          row: {
+            type: "row",
+            items: [
+              { type: "text", text: "{a}" },
+              { type: "text", text: "{b}" },
+            ],
+          },
+        },
+        {
+          rows: [
+            { a: "9:30", b: "Dentist" },
+            { a: first, b: "Lunch" },
+          ],
+        },
+      );
+    expect(list("12:15")).toMatchObject({ leads: true });
+    expect(list("A quarter past twelve")).not.toHaveProperty("leads");
   });
 
   it("refuses a value of the wrong kind in words, and never shows a hole", () => {
