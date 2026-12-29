@@ -21,7 +21,7 @@ import {
   type StartEngineOptions,
 } from "@clawtrate/engine";
 import { computerOnPort, type ComputerRequest } from "./computer.ts";
-import { loginStart, type LoginStart } from "./login-path.ts";
+import { loginStart, type LoginStart, startsOnce } from "./login-path.ts";
 import { offerUnreleased } from "@clawtrate/engine/wire";
 import { agentsFor, type EngineAgents } from "./mode.ts";
 import { scriptedAgents } from "./scripted-agents.ts";
@@ -295,8 +295,8 @@ export function serveEngine(
     /** The engine's own home. */
     home: string,
   ) => FromThisComputer = () => ({}),
-  /** Told of the engine once it is up. */
-  started: (engine: Engine) => void = () => {},
+  /** Called once the engine is up. */
+  started: () => void = () => {},
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     parent.once("message", ({ data, ports }) => {
@@ -386,24 +386,29 @@ if (parentPort !== undefined) {
   // One object for the engine's life: a correction of it reaches every program started after.
   let programs: Record<string, string> = {};
   let login: LoginStart;
+  let corrected: Promise<void>;
   serveEngine(
     parentPort,
-    (choice) => agentsFor(choice, realAgents, scriptedAgents),
+    (choice) =>
+      new Map(
+        [...agentsFor(choice, realAgents, scriptedAgents)].map(
+          ([kind, adapter]) => [kind, startsOnce(corrected, adapter)] as const,
+        ),
+      ),
     async (home) => {
       login = await loginStart(home, process.env, process.platform);
-      return (programs = ownEnvironment(login.env));
+      programs = ownEnvironment(login.env);
+      corrected = login.now.then((now) => {
+        if (now !== null) correct(programs, ownEnvironment(now));
+      });
+      return programs;
     },
     (reachesHome, programs, home) => ({
       ...fromThisComputer(reachesHome, process.env, programs),
       ...(reachesHome &&
         macGoogle(join(process.resourcesPath, "..", "Helpers", "connections.node"), home)),
     }),
-    (engine) =>
-      void login.after().then((now) => {
-        if (now === null) return;
-        correct(programs, ownEnvironment(now.env));
-        if (now.moved) engine.lookAgain?.();
-      }),
+    () => void login.keep(),
   ).then(
     () => process.exit(0),
     (error: unknown) => {

@@ -304,26 +304,26 @@ describe("the engine's process", () => {
 });
 
 describe("#7237: the environment of the engine's programs", () => {
-  it("#7237: it is waited for with the engine's home, and the engine that is up is told of once", async () => {
+  it("#7237: it is waited for with the engine's home, and the start is told once the engine is up", async () => {
     const parent = new EventEmitter();
     const main = new FakeMainPort();
     const at = home();
     const asked: string[] = [];
-    const up: number[] = [];
+    let up = 0;
     const given = Promise.withResolvers<Record<string, string>>();
     const closed = serveEngine(
       parent as unknown as ParentPort,
       agents,
       (where) => (asked.push(where), given.promise),
       () => ({}),
-      ({ port }) => up.push(port),
+      () => (up += 1),
     );
     parent.emit("message", { data: { home: at, secret: secret() }, ports: [main] });
     expect(asked).toEqual([at]);
     expect(existsSync(at)).toBe(false);
     given.resolve({});
-    const { port } = await main.ready();
-    expect(up).toEqual([port]);
+    await main.ready();
+    expect(up).toBe(1);
     main.emit("close");
     await closed;
   });

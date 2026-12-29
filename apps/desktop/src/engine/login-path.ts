@@ -2,10 +2,11 @@
 // short PATH, so on macOS and Linux it is read from the person's login shell, as a terminal would
 // have it, and put in front of this process's own. When the shell can't say, the process's own PATH
 // stays. A start takes the shell's last answer, kept in the engine's home, and corrects it once the
-// shell has answered again (#7237). Ported from T3 Code (MIT): packages/shared/src/shell.ts and
-// apps/server/src/os-jank.ts, the parts that read PATH.
+// shell has answered again; an agent's program is started only then (#7237). Ported from T3 Code
+// (MIT): packages/shared/src/shell.ts and apps/server/src/os-jank.ts, the parts that read PATH.
+import type { AgentAdapter } from "@clawtrate/agents";
 import { spawn } from "node:child_process";
-import { readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { readFile, rename, writeFile } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 
@@ -181,27 +182,9 @@ function withValues(env: NodeJS.ProcessEnv, values: LoginValues, other?: string)
 export const LOGIN_PATH_FILE = "login-path.json";
 /** What is kept of an answer: names of folders. Never `__MISE_DIFF`, which can hold a person's keys. */
 const KEPT = ["PATH", "FNM_MULTISHELL_PATH", "JAVA_HOME"] as const;
-/** The longest a start waits for a PATH's folders: one on a share that is gone may never answer. */
-const FOLDERS_MS = 500;
 
-const entriesOf = (path: string): string[] => path.split(":").filter((entry) => isAbsolute(entry));
-
-/** Where each folder of `path` leads, null for one that isn't there; null when they don't answer. */
-async function foldersOf(path: string): Promise<(string | null)[] | null> {
-  let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<null>((resolve) => {
-    timer = setTimeout(resolve, FOLDERS_MS, null);
-  });
-  const found = entriesOf(path).map((entry) => realpath(entry).catch(() => null));
-  return Promise.race([Promise.all(found), late]).finally(() => clearTimeout(timer));
-}
-
-type Kept = { values: LoginValues; folders: string };
-const asOne = (folders: readonly (string | null)[]): string =>
-  folders.filter((folder) => folder !== null).join(":");
-
-/** The answer kept in `home`; null when there is none, or when one of its folders is gone. */
-async function keptIn(home: string): Promise<Kept | null> {
+/** The answer kept in `home`; null when there is none. */
+async function keptIn(home: string): Promise<LoginValues | null> {
   try {
     const found = JSON.parse(await readFile(join(home, LOGIN_PATH_FILE), "utf8")) as LoginValues;
     const values: LoginValues = {};
@@ -209,36 +192,19 @@ async function keptIn(home: string): Promise<Kept | null> {
       const value: unknown = found[name];
       if (typeof value === "string") values[name] = value;
     }
-    const folders = values.PATH ? await foldersOf(values.PATH) : null;
-    return folders?.length && !folders.includes(null) ? { values, folders: asOne(folders) } : null;
+    return values.PATH ? values : null;
   } catch {
     return null;
   }
 }
 
-/** Keeps `values` in `home` with the folders of its PATH that are there; one that can't be kept, goes. */
-async function keep(home: string, values: LoginValues, folders: (string | null)[] | null) {
-  const file = join(home, LOGIN_PATH_FILE);
-  try {
-    // mise's PATH is of no use without the value that isn't kept.
-    if (values.__MISE_DIFF || folders === null) return await rm(file, { force: true });
-    const there = entriesOf(values.PATH!).filter((_, index) => folders[index] !== null);
-    const kept = { ...values, PATH: there.join(":") };
-    await writeFile(`${file}.new`, JSON.stringify(kept, [...KEPT]), { mode: 0o600 });
-    await rename(`${file}.new`, file);
-  } catch {
-    // Not kept: the next start waits for the shell, or takes the answer before this one.
-  }
-}
-
 export type LoginStart = {
+  /** What the start goes on with: by the answer kept, when there is one. */
   env: NodeJS.ProcessEnv;
-  /**
-   * Once the engine has its home: keeps what the shell says now. For a start on a kept answer it
-   * gives the environment by the new one, and whether its PATH leads to other folders; null when
-   * `env` holds.
-   */
-  after(): Promise<{ env: NodeJS.ProcessEnv; moved: boolean } | null>;
+  /** The environment by what the shell says now; null when `env` holds. Never rejects. */
+  now: Promise<NodeJS.ProcessEnv | null>;
+  /** Keeps what the shell says now for the next start, once the engine has its home. */
+  keep(): Promise<void>;
 };
 
 /**
@@ -253,25 +219,70 @@ export async function loginStart(
   run: RunProgram = runProgram,
   accountShell: () => string | undefined = () => userInfo().shell ?? undefined,
 ): Promise<LoginStart> {
-  if (platform !== "darwin" && platform !== "linux") return { env, after: async () => null };
+  if (platform !== "darwin" && platform !== "linux")
+    return { env, now: Promise.resolve(null), keep: async () => {} };
   const asked = askShells(env, platform, run, accountShell);
   const kept = await keptIn(home);
-  const start =
-    kept?.values ??
-    // Waited for: the first start, and one whose kept answer names a folder that has gone.
-    (await asked);
+  // Waited for only when nothing is kept, as at the first start.
+  const start = kept ?? (await asked);
   const other = start.PATH || platform !== "darwin" ? undefined : await launchdPath(run);
   return {
     env: withValues(env, start, other),
-    async after() {
+    // When it can't say this time, what was kept holds.
+    now: asked.then((said) => (kept !== null && said.PATH ? withValues(env, said) : null)),
+    async keep() {
       const said = await asked;
-      // It couldn't say this time: what was kept holds.
-      if (!said.PATH) return null;
-      const folders = await foldersOf(said.PATH);
-      await keep(home, said, folders);
-      if (kept === null) return null;
-      const moved = folders === null || asOne(folders) !== kept.folders;
-      return { env: withValues(env, said), moved };
+      const path = said.PATH?.split(":").filter((entry) => isAbsolute(entry));
+      if (!path?.length) return;
+      const file = join(home, LOGIN_PATH_FILE);
+      try {
+        const answer = JSON.stringify({ ...said, PATH: path.join(":") }, [...KEPT]);
+        await writeFile(`${file}.new`, answer, { mode: 0o600 });
+        await rename(`${file}.new`, file);
+      } catch {
+        // Not kept: the next start waits for the shell, or takes the answer before this one.
+      }
     },
   };
 }
+
+/**
+ * `adapter`, starting no program before `known`: what was kept can name a folder the program has left,
+ * or one with an old copy of it (#7237). A call stopped meanwhile goes to the adapter at once, which
+ * ends it as it ends any.
+ */
+export function startsOnce(known: Promise<unknown>, adapter: AgentAdapter): AgentAdapter {
+  const wait = (signal: AbortSignal | undefined): Promise<unknown> => {
+    if (signal === undefined) return known;
+    if (signal.aborted) return Promise.resolve();
+    const stopped = Promise.withResolvers<void>();
+    const stop = () => stopped.resolve();
+    signal.addEventListener("abort", stop, { once: true });
+    return Promise.race([known, stopped.promise]).finally(() =>
+      signal.removeEventListener("abort", stop),
+    );
+  };
+  return new Proxy(adapter, {
+    get(target, name) {
+      const value: unknown = Reflect.get(target, name, target);
+      if (typeof value !== "function") return value;
+      if (!(STARTS as readonly unknown[]).includes(name)) return value.bind(target);
+      return async (input: { signal?: AbortSignal }) => {
+        await wait(input.signal);
+        return value.call(target, input);
+      };
+    },
+  });
+}
+/** What of an adapter starts its program, or looks for it. */
+const STARTS = [
+  "asksEveryTimeNow",
+  "openSession",
+  "nameTask",
+  "askOnce",
+  "illustrate",
+  "look",
+  "signInLaunch",
+  "deviceSignIn",
+  "lacksKeyStore",
+] as const satisfies readonly (keyof AgentAdapter)[];

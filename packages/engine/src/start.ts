@@ -213,7 +213,7 @@ export interface StartEngineOptions {
   remoteTurns?: boolean;
   /**
    * The environment an agent's program is started with: nothing else reaches it. Read at each start
-   * of one, so a change its owner makes in it holds for the next (`Engine.lookAgain`).
+   * of one, so a change its owner makes in it holds for the next.
    */
   env: Readonly<Record<string, string>>;
   /** Where other products' homes are looked for; without it, importing is not available. */
@@ -332,8 +332,6 @@ export interface Engine {
    * engine's alone. None while it holds its record closed.
    */
   pauseRuns?(on: boolean): void;
-  /** Its `env` leads to other programs now: those looked at before are looked at again. */
-  lookAgain?(): void;
   /** Stops everything it started, the agents' sessions included. Safe to call again. */
   close(): Promise<void>;
 }
@@ -1496,7 +1494,6 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     port: server.port,
     engineId: record.engineId,
     ...(own && { own }),
-    lookAgain: () => void programs?.lookAgain(),
     pauseRuns(on) {
       const pause = (now: boolean) => {
         worker?.pause(now ? ["turn.start"] : []);

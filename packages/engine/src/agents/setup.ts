@@ -583,8 +583,6 @@ export interface AgentWork {
   subscribe(listener: () => void): () => void;
   /** Looks at each agent's default subscription. */
   lookAll(): Promise<void>;
-  /** Looks again at each subscription looked at so far, once the looks under way are in. */
-  lookAgain(): Promise<void>;
   /**
    * A client follows the shell: each agent not looked at in the last `FOLLOW_LOOK_MS` is looked at
    * now, sharing a look under way. Until a client does, the engine starts no agent program itself.
@@ -707,8 +705,6 @@ interface SignIn {
   id: string;
   /** What it signs in. */
   target: Target;
-  /** The engine's environment as its program gets it: a correction meanwhile doesn't change it. */
-  env: Readonly<Record<string, string>>;
   /**
    * Set once its program has started: only then does it show, and only then is its end kept.
    * `exited` settles once it has ended, the device way with how.
@@ -2245,7 +2241,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
    * starts. `signal` ends its look for the program.
    */
   const checkSignIn = async (
-    { target, env }: Pick<SignIn, "target" | "env">,
+    target: Target,
     launch: ProgramLaunch,
     away: boolean,
     signal: AbortSignal,
@@ -2350,7 +2346,6 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     const going: SignIn = {
       id,
       target,
-      env,
       child: undefined,
       over: false,
       cancel: [],
@@ -2414,8 +2409,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       return { result: "failed", reason: "could-not-start" };
     }
     const adapter = agents.get(target.agent)!;
-    going.env = { ...env };
-    const input = { env: going.env, cwd, signal: closing.signal };
+    const input = { env, cwd, signal: closing.signal };
     const given = target.home === undefined ? input : { ...input, home: target.home };
     // Said before a page is opened or a code handed over that could only end in nothing.
     const lacks = (await adapter.lacksKeyStore?.(given).catch(() => false)) === true;
@@ -2451,7 +2445,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     let child: SetUpChild;
     try {
       const checked = await foundInTime(going, (signal) =>
-        checkSignIn(going, launch, false, signal),
+        checkSignIn(target, launch, false, signal),
       );
       if (going.over || closed) return { result: "failed", reason: "could-not-start" };
       if (checked === "late") return tooLate(target, release);
@@ -2496,7 +2490,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     let child: AwayChild;
     try {
       const checked = await foundInTime(going, (signal) =>
-        checkSignIn(going, launch, true, signal),
+        checkSignIn(target, launch, true, signal),
       );
       if (going.over || closed) return { result: "failed", reason: "could-not-start" };
       if (checked === "late") return tooLate(target, release);
@@ -2729,16 +2723,6 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     async lookAll() {
       if (closed) return;
       await Promise.all(whole().map((agent) => look(defaultTarget(agent))));
-    },
-    async lookAgain() {
-      await Promise.all(looks.values());
-      const seen = [...[...defaults.keys()].map(defaultTarget), ...[...named.keys()].map(targetOf)];
-      await Promise.all(
-        seen.map(async (target) => {
-          if (closed || typeof target === "string" || updates.has(target.agent)) return;
-          await look(target);
-        }),
-      );
     },
     followed() {
       if (closed) return;

@@ -1,19 +1,17 @@
 // The person's PATH for the engine's agents, read from the login shell. Every shell here is a fake
 // runner: no test starts a real shell or program, but the one of a small shell of its own.
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { type AgentAdapter, findCodex, ScriptedAgent } from "@clawtrate/agents";
+import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { LOGIN_PATH_FILE, loginStart, type RunProgram } from "../src/engine/login-path.ts";
+import {
+  LOGIN_PATH_FILE,
+  loginStart,
+  type RunProgram,
+  startsOnce,
+} from "../src/engine/login-path.ts";
+import { correct } from "../src/engine/utility.ts";
 
 /** What a shell prints for each name, between the markers its command asks for. */
 function printed(values: Record<string, string>): string {
@@ -123,7 +121,8 @@ describe("#7237: a start takes the login shell's last answer, and asks again bes
     const { run, say } = shell(values);
     say();
     const start = await loginStart(home, env, "darwin", run, account);
-    return { env: start.env, after: await start.after() };
+    await start.keep();
+    return { env: start.env, now: await start.now };
   }
 
   it("#7237: the first start waits for the shell; the next doesn't, and is corrected by its answer", async () => {
@@ -139,52 +138,56 @@ describe("#7237: a start takes the login shell's last answer, and asks again bes
     expect(up).toBe(false);
     slow.say();
     expect((await first).env.PATH).toBe(`${old}:/usr/bin`);
-    expect(await (await first).after()).toBeNull();
+    expect(await (await first).now).toBeNull();
+    await (await first).keep();
 
     const later = shell({ PATH: `${fresh}:${old}:/usr/bin`, JAVA_HOME: fresh });
     const next = await loginStart(home, own, "darwin", later.run, account);
     expect(next.env.PATH).toBe(`${old}:/usr/bin`);
     later.say();
-    expect(await next.after()).toEqual({
-      env: { ...own, PATH: `${fresh}:${old}:/usr/bin`, JAVA_HOME: fresh },
-      moved: true,
+    expect(await next.now).toEqual({
+      ...own,
+      PATH: `${fresh}:${old}:/usr/bin`,
+      JAVA_HOME: fresh,
     });
+    await next.keep();
     // And the one after starts with it.
     const third = await startWith(home, { PATH: `${fresh}:${old}:/usr/bin`, JAVA_HOME: fresh });
     expect(third.env.PATH).toBe(`${fresh}:${old}:/usr/bin`);
-    expect(third.after?.moved).toBe(false);
   });
 
   it("#7237: only the names of folders the shell said are kept, for this user alone", async () => {
-    const { home, root, folders, file } = place("bin");
-    const values = { PATH: `${folders[0]}:.:${join(root, "never-there")}`, JAVA_HOME: folders[0]! };
-    const env = { ...own, SOME_KEY: "secret-of-the-process", PATH: "/usr/bin" };
+    const { home, folders, file } = place("bin");
+    const values = { PATH: `${folders[0]}:.:/usr/bin`, JAVA_HOME: folders[0]! };
+    const env = { ...own, SOME_KEY: "secret-of-the-process" };
     await startWith(home, values, env);
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({
-      PATH: folders[0],
+      PATH: `${folders[0]}:/usr/bin`,
       JAVA_HOME: folders[0],
     });
     expect(statSync(file).mode & 0o777).toBe(0o600);
   });
 
-  it("#7237: an answer with mise's value, which can hold keys, is never kept, and the one before goes", async () => {
+  it("#7237: mise's value, which can hold keys, is never kept, and the start doesn't wait for it", async () => {
     const { home, folders, file } = place("bin");
-    await startWith(home, { PATH: folders[0]! });
-    expect(existsSync(file)).toBe(true);
-    await startWith(home, { PATH: folders[0]!, __MISE_DIFF: "keys-in-here" });
-    expect(existsSync(file)).toBe(false);
-    // So the next start waits for the shell, and has the value with its PATH.
-    const { env } = await startWith(home, { PATH: folders[0]!, __MISE_DIFF: "keys-in-here" });
-    expect(env.__MISE_DIFF).toBe("keys-in-here");
+    const said = { PATH: folders[0]!, __MISE_DIFF: "keys-in-here" };
+    await startWith(home, said);
+    expect(readFileSync(file, "utf8")).not.toContain("keys-in-here");
+    const slow = shell(said);
+    const start = await loginStart(home, own, "darwin", slow.run, account);
+    expect(start.env).toEqual({ ...own, PATH: `${folders[0]}:/usr/bin` });
+    slow.say();
+    expect((await start.now)?.__MISE_DIFF).toBe("keys-in-here");
   });
 
-  it("#7237: with a folder of the kept answer gone, the start waits for the shell", async () => {
+  it("#7237: with a folder of the kept answer gone, the start doesn't wait for the shell either", async () => {
     const { home, folders } = place("node-20", "node-22");
     await startWith(home, { PATH: `${folders[0]}:/usr/bin` });
     rmSync(folders[0]!, { recursive: true });
-    const { env, after } = await startWith(home, { PATH: `${folders[1]}:/usr/bin` });
-    expect(env.PATH).toBe(`${folders[1]}:/usr/bin`);
-    expect(after).toBeNull();
+    const slow = shell({ PATH: `${folders[1]}:/usr/bin` });
+    const start = await loginStart(home, own, "darwin", slow.run, account);
+    slow.say();
+    expect((await start.now)?.PATH).toBe(`${folders[1]}:/usr/bin`);
   });
 
   it("#7237: a shell that can't say leaves what was kept, and a file that can't be read is no answer", async () => {
@@ -193,22 +196,11 @@ describe("#7237: a start takes the login shell's last answer, and asks again bes
     const kept = readFileSync(file, "utf8");
     const failing = await loginStart(home, own, "darwin", runner({}).run, account);
     expect(failing.env.PATH).toBe(`${folders[0]}:/usr/bin`);
-    expect(await failing.after()).toBeNull();
+    expect(await failing.now).toBeNull();
+    await failing.keep();
     expect(readFileSync(file, "utf8")).toBe(kept);
     writeFileSync(file, "{");
-    expect((await startWith(home, { PATH: "/usr/bin" })).after).toBeNull();
-  });
-
-  it("#7237: another name for the same folder, as fnm gives each shell, moves nothing", async () => {
-    const { home, root, folders } = place("node");
-    const [one, two] = [join(root, "shell-1"), join(root, "shell-2")];
-    for (const link of [one, two]) symlinkSync(folders[0]!, link);
-    await startWith(home, { PATH: one, FNM_MULTISHELL_PATH: one });
-    const { after } = await startWith(home, { PATH: two, FNM_MULTISHELL_PATH: two });
-    expect(after).toEqual({
-      env: { ...own, PATH: `${two}:/usr/bin`, FNM_MULTISHELL_PATH: two },
-      moved: false,
-    });
+    expect((await startWith(home, { PATH: "/usr/bin" })).now).toBeNull();
   });
 
   it.skipIf(process.platform === "win32")(
@@ -226,4 +218,59 @@ describe("#7237: a start takes the login shell's last answer, and asks again bes
       expect(Date.now() - before).toBeLessThan(4_000);
     },
   );
+});
+
+describe("#7237: an agent's program is started once the shell has answered", () => {
+  /** A real look for a program named `codex`, as a session's start and a look make it. */
+  function codex(env: Record<string, string>) {
+    const found: (string | undefined)[] = [];
+    const open = async (input: { env: Readonly<Record<string, string>> }) => {
+      found.push(await findCodex(input.env));
+      throw new Error("Nothing is started here.");
+    };
+    const adapter = { kind: "codex", openSession: open, look: open } as unknown as AgentAdapter;
+    const known = Promise.withResolvers<void>();
+    const held = startsOnce(known.promise, adapter);
+    const input = (signal: AbortSignal) => ({ env, cwd: "/", instructions: "", signal });
+    return { found, held, input, say: known.resolve };
+  }
+  const program = (name: string) => {
+    const folder = tempDir(name);
+    writeFileSync(join(folder, "codex"), "#!/bin/sh\n", { mode: 0o755 });
+    return folder;
+  };
+  const soon = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+  it.skipIf(process.platform === "win32")(
+    "#7237: a run sent right after opening starts the program where it is now, not the old copy",
+    async () => {
+      const [old, moved] = [program("codex-old-"), program("codex-new-")];
+      const env: Record<string, string> = { PATH: old };
+      const { found, held, input, say } = codex(env);
+      const opened = held.openSession(input(new AbortController().signal)).catch(() => {});
+      const looked = held.look!(input(new AbortController().signal)).catch(() => {});
+      await soon();
+      expect(found).toEqual([]);
+      correct(env, { PATH: `${moved}:${old}` });
+      say();
+      await Promise.all([opened, looked]);
+      expect(found).toEqual([join(moved, "codex"), join(moved, "codex")]);
+    },
+  );
+
+  it("#7237: a run stopped while the shell is slow doesn't wait for it", async () => {
+    const { held, input } = codex({ PATH: "/nowhere-at-all" });
+    const stop = new AbortController();
+    const opened = held.openSession(input(stop.signal));
+    stop.abort();
+    await expect(opened).rejects.toThrow("Nothing is started here.");
+  });
+
+  it("#7237: what an adapter doesn't have stays undefined, and what starts nothing doesn't wait", () => {
+    const agent = new ScriptedAgent({ turns: [] });
+    const held = startsOnce(new Promise(() => {}), agent);
+    expect(held.kind).toBe(agent.kind);
+    expect(held.capabilities()).toEqual(agent.capabilities());
+    expect(held.illustrate).toBe((agent as AgentAdapter).illustrate);
+  });
 });
