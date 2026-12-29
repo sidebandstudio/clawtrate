@@ -1610,7 +1610,7 @@ for (const theme of ["dark", "light"] as const) {
           sheet.getByRole("heading", { name: "Remove Clawtrate from mac-mini?" }),
         ).toBeVisible();
         await expect(sheet.locator("#machine-remove-line")).toHaveText(
-          "Clawtrate stops there and this Mac disconnects. Your bots and their files stay on mac-mini. Install again to bring them back.",
+          "Clawtrate and its bots stop there, including any bot that's working, and this Mac disconnects. Your bots and their files stay on mac-mini. Install again to bring them back.",
         );
         await picture(page, name("away-remove"));
         await sheet.getByRole("button", { name: "Remove", exact: true }).click();
@@ -2556,7 +2556,7 @@ test.describe("Settings › Computers, another computer, dark, at phone", () => 
     await expect(sheet.getByRole("button", { name: "Try again" })).toHaveCount(0);
     await expect(sheet.getByRole("alert")).toHaveCount(0);
     await expect(sheet.locator("#machine-remove-line")).toHaveText(
-      "Clawtrate stops there and this Mac disconnects. Your bots and their files stay on mac-mini. Install again to bring them back.",
+      "Clawtrate and its bots stop there, including any bot that's working, and this Mac disconnects. Your bots and their files stay on mac-mini. Install again to bring them back.",
     );
     expect(await calls(page)).toHaveLength(1);
     await remove.click();

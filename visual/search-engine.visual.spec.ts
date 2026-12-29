@@ -52,6 +52,10 @@ const SCENES = [
   },
 ];
 
+/** The foot names a shortcut, which a Mac writes its own way: one record for every system. */
+const onLinux = (page: Page) =>
+  page.addInitScript(() => Object.defineProperty(navigator, "platform", { value: "Linux x86_64" }));
+
 /**
  * The bridge's file searches answered as the engine client answers them (#2570): it reads one
  * folder at a time, so the first search goes and its answer is held; 8 s after it went, it comes
@@ -307,9 +311,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
     for (const scene of SCENES) {
       test(`F-033: the palette on the engine, ${scene.name}`, async ({ page }) => {
+        await onLinux(page);
         await openFixture(page, `scene=${scene.scene}&${OTTO_DISK}&search=on&routines=on`);
         await onEngine(page);
-        await page.keyboard.press("ControlOrMeta+K");
+        await page.keyboard.press("Control+K");
         const palette = page.getByTestId("search-palette");
         const field = palette.getByRole("combobox", { name: "Search" });
         await expect(field).toBeFocused();
@@ -346,6 +351,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       test(`#5362: a search through very many messages says that it goes on, then how far back it got, with ${found} found`, async ({
         page,
       }) => {
+        await onLinux(page);
         await openFixture(page, `scene=main&${OTTO_DISK}&search=on`);
         await onEngine(page);
         // Each part of the search stops a day earlier. The last one it reads by itself, and the one
@@ -378,7 +384,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             return parts > 11 ? reply : { ...reply, searchedTo: { at, id: `m-${at}` } };
           };
         }, NOW.getTime());
-        await page.keyboard.press("ControlOrMeta+K");
+        await page.keyboard.press("Control+K");
         const palette = page.getByTestId("search-palette");
         await page.keyboard.type(found === "some" ? "router" : "kayak");
         await expect.poll(() => page.evaluate(() => "lastPart" in window)).toBe(true);
@@ -434,6 +440,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("#5364: a settled chat is found by its name and by its messages, says so, and is reopened when chosen", async ({
       page,
     }) => {
+      await onLinux(page);
       await openFixture(page, `scene=main&${OTTO_DISK}&search=on`);
       await onEngine(page);
       await page.evaluate(
@@ -478,7 +485,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const title = await page.evaluate(
         () => (window as unknown as { settledTitle: string }).settledTitle,
       );
-      await page.keyboard.press("ControlOrMeta+K");
+      await page.keyboard.press("Control+K");
       const palette = page.getByTestId("search-palette");
       await page.keyboard.type(title.split(" ")[0]!);
       const chat = palette.getByRole("option", { name: `Task ${title}, settled, Otto` });

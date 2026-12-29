@@ -4,20 +4,19 @@
 // any device leaves the list at once: its task's chat keeps the record of it. The keyboard on it then
 // goes to the row in its place, or to a bot where none is left.
 
-import type { Bot, BotTeam, Task } from "@clawtrate/core";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { BotHome } from "@clawtrate/core";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useHeldAbove } from "../held-order.ts";
 import { ComputerRow, useComputerQuestion } from "../joining/ComputerQuestion.tsx";
 import { useJoinQuestion } from "../joining/JoinQuestion.tsx";
 import { JoinRow } from "../joining/JoinRow.tsx";
-import { foldNeedsYou, needsYouRows } from "./fold.ts";
-import { moreLine, NEEDS_YOU, needsYouWords } from "./words.ts";
+import { homeLabel } from "../format.ts";
+import { foldNeedsYou } from "./fold.ts";
+import { moreLine, NEEDS_YOU, needsYouWords, type NeedsYouRow } from "./words.ts";
 import "./needs-you.css";
 
 export function NeedsYou({
-  bots,
-  tasksByBot,
-  teams,
+  open,
   on,
   asked,
   pointing,
@@ -25,9 +24,7 @@ export function NeedsYou({
   onOpen,
   onLeft,
 }: {
-  bots: readonly Bot[];
-  tasksByBot: Readonly<Record<string, readonly Task[] | undefined>>;
-  teams: readonly BotTeam[] | undefined;
+  open: readonly (NeedsYouRow & { home?: BotHome })[];
   /** On a device that isn't the owner's, the computer the bots live on (`allowedOn`). */
   on: string | undefined;
   /** A link asks for the list: all of it shows, with the keyboard on a bot's first request. */
@@ -35,11 +32,10 @@ export function NeedsYou({
   /** The person points at the list, or drags a bot in it: the bots under it stay where they are. */
   pointing: boolean;
   dragging: boolean;
-  onOpen: (botId: string, key: string) => void;
+  onOpen: (botId: string, key: string, home?: BotHome) => void;
   /** The last row went with the keyboard on it. */
   onLeft: () => void;
 }) {
-  const open = useMemo(() => needsYouRows(bots, tasksByBot, teams), [bots, tasksByBot, teams]);
   const [unfolded, setUnfolded] = useState(false);
   if (asked && !unfolded) setUnfolded(true);
   const listRef = useRef<HTMLUListElement>(null);
@@ -74,7 +70,7 @@ export function NeedsYou({
     JSON.stringify([
       requests.map(({ id }) => id),
       computer.ask !== null,
-      open.map(({ asking }) => asking.requestId),
+      open.map(({ home, taskKey, asking }) => [home?.id, taskKey, asking.requestId]),
     ]),
     pointing && !asked,
     dragging && !asked,
@@ -109,10 +105,10 @@ export function NeedsYou({
         )}
         {shown.map((row, at) => (
           <NeedRow
-            key={row.asking.requestId}
-            words={needsYouWords(row, false, on, true)}
+            key={JSON.stringify([row.home?.id, row.taskKey, row.asking.requestId])}
+            words={needsYouWords(row, false, row.home ? homeLabel(row.home) : on, true)}
             kind={row.asking.kind}
-            onOpen={() => onOpen(row.botId, row.taskKey)}
+            onOpen={() => onOpen(row.botId, row.taskKey, row.home)}
             onGone={() => (gone.current = above + at)}
           />
         ))}

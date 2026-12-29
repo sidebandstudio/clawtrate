@@ -329,6 +329,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...openRequestsOf(task),
     ...(task.status === "waiting" &&
       task.liveHiddenQuestion === true && { liveHiddenQuestion: true }),
+    ...(task.status === "waiting" && task.liveApproval === true && { liveApproval: true }),
     ...starterOf(task),
     ...choiceOf(task, bot),
     ...(task.filesRev === undefined ? {} : { filesRev: task.filesRev }),

@@ -15,8 +15,8 @@ export const MAX_EVERY_MS = 365 * 24 * 60 * 60_000;
 /** The last time a date can hold. */
 const MAX_TIME = 8.64e15;
 /**
- * The shortest time between two runs of a check-in a bot made: checked as it is made and as it
- * fires, from its last planned run: a person's Run now counts for neither (#6701). A routine of
+ * The shortest time between two runs of a check-in a bot made: checked when made, changed and
+ * fired, from its last planned run: a person's Run now counts for neither (#6701). A routine of
  * anyone's that the bot reschedules is held to it from that routine's last planned run,
  * and a time the bot sets in work a routine's run led to, from that run (`routineRunOf`). Turning a
  * routine on again is not: it runs at the times its schedule already had.
@@ -82,6 +82,46 @@ export function parseSchedule(value: unknown): Schedule | { refused: string } {
   }
 }
 
+/**
+ * The values a cron field of numbers (minute or hour) takes, from 0 to `max`. A part it cannot read
+ * is taken as every value, so the gap it gives is never longer than the real one.
+ */
+function fieldValues(field: string, max: number): number[] {
+  const values = new Set<number>();
+  for (const part of field.split(",")) {
+    const match = /^(\*|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/.exec(part);
+    if (match === null) return Array.from({ length: max + 1 }, (_, value) => value);
+    const step = Number(match[4] ?? 1);
+    const from = match[2] === undefined ? 0 : Number(match[2]);
+    const to =
+      match[3] !== undefined ? Number(match[3]) : match[2] === undefined || match[4] ? max : from;
+    for (let value = from; value <= Math.min(to, max); value += Math.max(step, 1))
+      values.add(value);
+  }
+  return [...values].sort((a, b) => a - b);
+}
+
+/**
+ * The shortest gap between two runs of the schedule on the clock, in any year: from its minute and
+ * hour fields for a cron (a change of the clock is left to the check at each fire).
+ */
+export function shortestGap(schedule: Schedule): number | undefined {
+  if (schedule.kind === "once") return undefined;
+  if (schedule.kind === "every") return schedule.ms;
+  const [minuteField = "*", hourField = "*"] = schedule.expression.split(" ");
+  const minutes = fieldValues(minuteField, 59);
+  const hours = new Set(fieldValues(hourField, 23));
+  const first = minutes[0] ?? 0;
+  const last = minutes.at(-1) ?? 0;
+  let gap = Infinity;
+  for (let index = 1; index < minutes.length; index++) {
+    gap = Math.min(gap, (minutes[index] as number) - (minutes[index - 1] as number));
+  }
+  // From the last minute of an hour to the first of the next, across midnight too.
+  for (const hour of hours) if (hours.has((hour + 1) % 24)) gap = Math.min(gap, 60 - last + first);
+  return gap === Infinity ? undefined : gap * 60_000;
+}
+
 const DAY_NAMES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
 /**
@@ -127,6 +167,45 @@ export function scheduleKind(schedule: Schedule): RoutineScheduleKind {
   return timeOnDays(schedule.expression) === undefined ? "cron" : "days";
 }
 
+export function clockParts(at: number, timeZone: string) {
+  return Object.fromEntries(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    })
+      .formatToParts(new Date(at))
+      .map((part) => [part.type, part.value]),
+  );
+}
+
+/** Local fields to the minute, encoded in UTC as on a missed run's line. */
+export function wallMinute(at: number, timeZone: string): number {
+  const parts = clockParts(at, timeZone);
+  return Date.UTC(
+    Number(parts.year),
+    Number(parts.month) - 1,
+    Number(parts.day),
+    Number(parts.hour),
+    Number(parts.minute),
+  );
+}
+
+/** A search just after a forward jump can miss a time shifted across it. Walk from
+ * before the jump, bounded by the recorded run, even after a long sleep. */
+function cronSearchStart(timeZone: string, due: number, after: number): number {
+  // Cron slots fall on the minute. A tick in that same minute can't have crossed a gap.
+  if (after - due < 60_000) return after;
+  const offset = (at: number) => wallMinute(at, timeZone) - Math.floor(at / 60_000) * 60_000;
+  const now = offset(after);
+  const gap = now - offset(after - 24 * 60 * 60_000);
+  return gap > 0 && offset(after - gap) < now ? Math.max(due, after - gap) : after;
+}
+
 /** How many times `nextRun` asks the cron library before it gives up on a `cron`. */
 const CRON_TRIES = 5000;
 
@@ -140,9 +219,13 @@ const CRON_TRIES = 5000;
  * The library answers with a time before `after` when asked from the second pass of a repeated
  * hour; such an answer is stepped over along the schedule's own runs, never kept.
  */
-function nextCron(schedule: Schedule & { kind: "cron" }, after: number): number | null {
+function nextCron(
+  schedule: Schedule & { kind: "cron" },
+  after: number,
+  due?: number | null,
+): number | null {
   const cron = cronOf(schedule.expression, schedule.timeZone);
-  let from = after;
+  let from = due == null ? after : cronSearchStart(schedule.timeZone, due, after);
   let last = Number.NEGATIVE_INFINITY;
   for (let tries = 0; tries < CRON_TRIES; tries++) {
     const answer = cron.nextRun(new Date(from))?.getTime() ?? null;
@@ -154,8 +237,8 @@ function nextCron(schedule: Schedule & { kind: "cron" }, after: number): number 
   return null;
 }
 
-/** The first run strictly after `after`, or null when there is none. */
-export function nextRun(schedule: Schedule, after: number): number | null {
+/** The first run strictly after `after`, following the recorded slot `due` when given. */
+export function nextRun(schedule: Schedule, after: number, due?: number | null): number | null {
   switch (schedule.kind) {
     case "once":
       return schedule.at > after ? schedule.at : null;
@@ -166,7 +249,7 @@ export function nextRun(schedule: Schedule, after: number): number | null {
       return anchor + (Math.floor((after - anchor) / ms) + 1) * ms;
     }
     case "cron":
-      return nextCron(schedule, after);
+      return nextCron(schedule, after, due);
   }
 }
 
@@ -177,6 +260,6 @@ export function nextRun(schedule: Schedule, after: number): number | null {
  */
 export function slotToFire(schedule: Schedule, due: number, now: number): number | null {
   if (schedule.kind !== "cron" || now - due <= MISSED_GRACE_MS) return due;
-  const current = nextRun(schedule, now - MISSED_GRACE_MS - 1);
+  const current = nextRun(schedule, now - MISSED_GRACE_MS - 1, due);
   return current !== null && current <= now && now - current <= MISSED_GRACE_MS ? current : null;
 }

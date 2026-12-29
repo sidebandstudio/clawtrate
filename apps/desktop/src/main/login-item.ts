@@ -5,6 +5,7 @@
 // a person who removed it there keeps it removed.
 
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { ClawtrateState } from "@clawtrate/core";
 import { worksWithoutWindow } from "./menu-bar.ts";
 
@@ -59,7 +60,34 @@ export function loginItemKeeper(
 ): (state: Pick<ClawtrateState, "connection" | "bots" | "tasksByBot"> | null) => void {
   let tried = false;
   return (state) => {
-    if (!tried && keepOpenAtLogin(realMac, state, items, once) !== "left") tried = true;
+    if (tried || !realMac || !botsHere(state)) return;
+    tried = true;
+    keepOpenAtLogin(realMac, state, items, once);
+  };
+}
+
+/** Either folder can be restored alone. Backfill the other copy when one mark survives. */
+export function loginItemHistory(userDir: string, home: string): AddedOnce {
+  const app = addedOnceFile(join(userDir, "login-item-added"));
+  const engine = addedOnceFile(join(home, "login-item-added"));
+  return {
+    added() {
+      const here = app.added();
+      const there = engine.added();
+      if (here && !there) engine.mark();
+      if (there && !here) app.mark();
+      return here || there;
+    },
+    mark() {
+      if (!app.mark()) return false;
+      if (engine.mark()) return true;
+      app.unmark();
+      return false;
+    },
+    unmark() {
+      app.unmark();
+      engine.unmark();
+    },
   };
 }
 

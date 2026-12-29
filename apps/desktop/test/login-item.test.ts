@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -6,6 +6,7 @@ import {
   addedOnceFile,
   afterLoginStart,
   keepOpenAtLogin,
+  loginItemHistory,
   loginItemKeeper,
   opensWindow,
   type AddedOnce,
@@ -101,6 +102,55 @@ describe("Clawtrate opens at login so bots can keep using this Mac", () => {
     expect(keepOpenAtLogin(true, engine(["otto"]), items, once)).toBe("left");
     expect(items.status()).toBe("not-registered");
     expect(items.added).toBe(1);
+  });
+
+  it("#7414: an engine-only restore keeps a removal from Login Items", () => {
+    const dir = tempDir("login-item-");
+    const home = join(dir, "engine");
+    mkdirSync(home);
+    const items = loginItems();
+    loginItemKeeper(true, items, loginItemHistory(dir, home))(engine(["otto"]));
+    expect(items.added).toBe(1);
+    items.remove();
+    rmSync(join(dir, "login-item-added"));
+    loginItemKeeper(true, items, loginItemHistory(dir, home))(engine(["otto"]));
+    expect(items.added).toBe(1);
+    expect(items.status()).toBe("not-registered");
+    expect(existsSync(join(dir, "login-item-added"))).toBe(true);
+  });
+
+  it("#7414: the earlier app mark is copied to the engine without a second registration", () => {
+    const dir = tempDir("login-item-");
+    const home = join(dir, "engine");
+    mkdirSync(home);
+    addedOnceFile(join(dir, "login-item-added")).mark();
+    const items = loginItems();
+    loginItemKeeper(true, items, loginItemHistory(dir, home))(engine(["otto"]));
+    expect(existsSync(join(home, "login-item-added"))).toBe(true);
+    expect(items.added).toBe(0);
+  });
+
+  it("#7414: an older restore with neither mark adds once and marks both folders", () => {
+    const dir = tempDir("login-item-");
+    const home = join(dir, "engine");
+    mkdirSync(home);
+    const items = loginItems();
+    loginItemKeeper(true, items, loginItemHistory(dir, home))(engine(["otto"]));
+    expect(items.added).toBe(1);
+    expect(existsSync(join(dir, "login-item-added"))).toBe(true);
+    expect(existsSync(join(home, "login-item-added"))).toBe(true);
+    items.remove();
+    loginItemKeeper(true, items, loginItemHistory(dir, home))(engine(["otto"]));
+    expect(items.added).toBe(1);
+    expect(items.status()).toBe("not-registered");
+  });
+
+  it("#7414: no registration if the engine cannot keep its copy of the decision", () => {
+    const dir = tempDir("login-item-");
+    const items = loginItems();
+    loginItemKeeper(true, items, loginItemHistory(dir, join(dir, "missing")))(engine(["otto"]));
+    expect(items.added).toBe(0);
+    expect(existsSync(join(dir, "login-item-added"))).toBe(false);
   });
 
   it("#4123: a login item the person already added is only noted, and kept as theirs", () => {

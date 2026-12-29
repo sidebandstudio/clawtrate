@@ -7,6 +7,7 @@ import type { ScriptStep } from "@clawtrate/agents";
 import {
   AttachmentStore,
   fieldsOf,
+  parseBridgeCommand,
   reviewOf,
   type NewRoutine,
   type Routine,
@@ -17,7 +18,7 @@ import {
 } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
 import { openRecord } from "../../engine/src/record.ts";
-import { createEngineSession, RETRY_FIRST_MS } from "../src/index.ts";
+import { createEngineSession, EngineRefusal, RETRY_FIRST_MS } from "../src/index.ts";
 import { canRepeat } from "../src/requests.ts";
 import { runOutcome } from "../../ui/src/routines/schedule.ts";
 import { deleteGuard } from "../../ui/src/routines/words.ts";
@@ -28,13 +29,17 @@ const PNG = Buffer.from(
   "base64",
 );
 
-function withoutFileTurns(me: Peer, key: string) {
+function withoutFileTurns(me: Peer, key: string, places: Record<string, number> = {}) {
   const record = me.client.record(key)!;
   vi.spyOn(me.client, "record").mockReturnValue({
     ...record,
-    messages: record.messages.map((message) =>
-      message.file ? { ...message, turnId: null } : message,
-    ),
+    messages: record.messages
+      .map((message) => ({
+        ...message,
+        ...(message.file && { turnId: null }),
+        ordinal: places[message.text] ?? message.ordinal,
+      }))
+      .sort((a, b) => a.ordinal - b.ordinal),
   });
   return record;
 }
@@ -75,6 +80,134 @@ const writes = (me: Peer) =>
     .filter((frame) => frame.t === "command" && String(frame.kind).startsWith("checkin."));
 
 describe("routines on the engine", () => {
+  it("#7206: a changed routine and a running one refresh alone, while Undo and a new connection read all details", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const refresh = () => me.apply({ type: "refreshRoutines" });
+    const row = (id: string) => ({
+      id,
+      changeId: id,
+      name: id,
+      botId: "bot",
+      preview: "Look at…",
+      enabled: true,
+      pausedReason: null,
+      target: "new-task",
+      taskId: null,
+      schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+      lastStatus: "sent",
+      lastRunAt: 100,
+      nextRunAt: 200,
+      lastError: null,
+      madeBy: "person",
+    });
+    const rows = [row("kept"), row("edited"), row("busy")];
+    let missing = false;
+    let running = true;
+    const details: string[] = [];
+    const runs: string[] = [];
+    const read = me.client.read.bind(me.client);
+    vi.spyOn(me.client, "read").mockImplementation(async (kind, payload) => {
+      if (kind === "checkins.list") return { checkIns: rows, next: null };
+      const id = String(payload?.checkInId);
+      if (kind === "checkin.get") {
+        details.push(id);
+        if (missing && id === "edited") throw new EngineRefusal("That routine does not exist.");
+        const item = rows.find((each) => each.id === id)!;
+        return { ...item, text: "Look at " + item.changeId };
+      }
+      if (kind === "checkin.runs") {
+        runs.push(id);
+        const state = id === "busy" && running ? "running" : "done";
+        return { runs: [{ turn: { state }, taskId: id }], next: null };
+      }
+      return read(kind, payload);
+    });
+    const checked = (...ids: string[]) => {
+      expect(details.splice(0)).toEqual(ids);
+      expect(runs.splice(0)).toEqual(ids);
+    };
+    await refresh();
+    checked("kept", "edited", "busy");
+    expect(listed(me)[2]?.lastTurn).toBe("running");
+    rows[1]!.changeId = "new words";
+    running = false;
+    await refresh();
+    checked("edited", "busy");
+    expect(listed(me)[1]?.text).toBe("Look at new words");
+    expect(listed(me)[2]?.lastTurn).toBe("done");
+    await refresh();
+    checked();
+
+    // The schedule can run again without changing the routine's instructions.
+    rows[0]!.lastRunAt++;
+    await refresh();
+    checked("kept");
+
+    // Gone when its details were asked for, then put back before the next list.
+    rows[1]!.changeId = "put back";
+    missing = true;
+    await refresh();
+    expect(details.splice(0)).toEqual(["edited"]);
+    expect(runs).toHaveLength(0);
+    missing = false;
+    await refresh();
+    checked("edited");
+    expect(listed(me)[1]?.text).toBe("Look at put back");
+
+    vi.spyOn(me.client, "command").mockResolvedValueOnce({ made: ["restored"], sequence: 1 });
+    await me.apply({
+      type: "restoreRoutine",
+      id: "edited",
+      listedOn: listedOn(me),
+      stamp: stamp(me.client),
+    });
+    checked("kept", "edited", "busy");
+    me.client.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, hello: state.connection.hello + 1 },
+    }));
+    await refresh();
+    checked("kept", "edited", "busy");
+  });
+
+  it("#7206: a routine with earlier runs to come is read again while another one changes", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const row = (id: string) => ({
+      ...{ id, changeId: id, name: id, botId: "bot", preview: "Look", enabled: true },
+      ...{ pausedReason: null, target: "new-task", taskId: null, madeBy: "person" },
+      ...{ schedule: { kind: "every", ms: 3_600_000, anchor: 0 }, lastStatus: "sent" },
+      ...{ lastRunAt: 100, nextRunAt: 200, lastError: null },
+    });
+    const rows = [row("queued"), row("edited")];
+    let toCome: number | undefined = 2;
+    const read = me.client.read.bind(me.client);
+    vi.spyOn(me.client, "read").mockImplementation(async (kind, payload) => {
+      if (kind === "checkins.list") return { checkIns: rows, next: null };
+      const id = String(payload?.checkInId);
+      if (kind === "checkin.get") return { ...rows.find((each) => each.id === id)!, text: "Look" };
+      if (kind === "checkin.runs")
+        return {
+          runs: [{ turn: { state: "done" }, taskId: id }],
+          next: null,
+          ...(id === "queued" && toCome !== undefined && { toCome }),
+        };
+      return read(kind, payload);
+    });
+    const refresh = () => me.apply({ type: "refreshRoutines" });
+    await refresh();
+    expect(listed(me)[0]).toMatchObject({ lastTurn: "done", runsToCome: 2 });
+    for (const left of [1, undefined]) {
+      toCome = left;
+      rows[1]!.changeId += " again";
+      await refresh();
+      expect(listed(me)[0]?.runsToCome).toBe(left);
+    }
+  });
+
   it("#6708: a delete is told the bot's reports that stop and when each is due, and Undo after that leaves the missed run past", async () => {
     // One turn: the other bot's report, which goes on running.
     const { address, clock } = await engine([[{ type: "say", pieces: ["Done."] }]]);
@@ -682,43 +815,150 @@ describe("routines on the engine", () => {
     expect(writes(me)).toHaveLength(before);
   });
 
-  it('finds an "every" routine with no anchor whose create answer was lost, so a retry makes none', async () => {
+  for (const [client, reuseKey] of [
+    ["a client sending reuseKey", true],
+    ["a client omitting reuseKey", undefined],
+  ] as const)
+    it(`#7172: the bridge checks the right receipt after two presses and a rename for ${client}`, async () => {
+      const { address } = await engine([]);
+      const me = await peer(address);
+      const input = { ...routine(await bot(me)), schedule: { ...HOURLY, anchorMs: Date.now() } };
+      const key = randomUUID();
+      const form = { key, input, stamp: stamp(me.client), ...(reuseKey && { reuseKey }) };
+      const create = parseBridgeCommand({ type: "createRoutine", ...form });
+      const check = parseBridgeCommand({ type: "checkRoutineCreate", ...form });
+      if (create.type !== "createRoutine" || check.type !== "checkRoutineCreate")
+        throw new Error("Unexpected routine command");
+      expect(create.reuseKey).toBe(reuseKey);
+      expect(check.reuseKey).toBe(reuseKey);
+      const first = await me.apply(create);
+      const second = await me.apply(create);
+      if (first.status !== "saved" || second.status !== "saved") throw new Error("Not saved");
+      const id = second.routine.id;
+      const ids = writes(me).map((frame) => frame.id);
+      if (reuseKey) {
+        expect(ids).toEqual([key, key]);
+        expect(id).toBe(first.routine.id);
+      } else {
+        expect(ids).not.toContain(key);
+        expect(new Set(ids).size).toBe(2);
+        expect(id).not.toBe(first.routine.id);
+      }
+      expect(await me.apply(check)).toMatchObject({ status: "matches", routine: { id } });
+      await me.client.command("checkin.update", { checkInId: id, name: "Renamed" });
+      expect(await me.apply(check)).toMatchObject({
+        status: "changed",
+        routine: { id, name: "Renamed" },
+      });
+    });
+
+  it("#7172: a lost create finds only its own routine after another device renames it", async () => {
     const { address } = await engine([]);
     const me = await peer(address);
+    const other = await peer(address);
     const botId = await bot(me);
+    const second = await bot(me, "Other");
     await until(me.client, (state) => state.routines.status === "loaded");
-
-    // The write goes; the connection drops as it is read back, and does not come back.
+    const input = routine(botId);
+    const key = randomUUID();
     me.cut.after = (frame) => frame.kind === "checkin.get";
     const creating = me.apply({
       type: "createRoutine",
-      input: routine(botId),
-      key: "draft-4",
+      input,
+      key,
+      reuseKey: true,
       stamp: stamp(me.client),
     });
     await until(me.client, (state) => state.connection.status === "reconnecting");
     me.client.disconnect();
     expect(await creating).toMatchObject({ status: "unknown" });
+    await until(other.client, (state) => state.routines.routines.length === 1);
+    const id = listed(other)[0]!.id;
+    await other.client.command("checkin.update", { checkInId: id, name: "Renamed" });
+    await other.apply({
+      type: "createRoutine",
+      input: routine(second),
+      key: randomUUID(),
+      stamp: stamp(other.client),
+    });
 
     await me.client.connect({ url: address });
     await connected(me.client);
-    const check = (input: NewRoutine) =>
-      me.apply({ type: "checkRoutineCreate", input, key: "draft-4", stamp: stamp(me.client) });
-    const checked = await check(routine(botId));
-    expect(checked).toMatchObject({ status: "matches", routine: { name: "Morning check" } });
-    // As the editor does: it makes the routine again only when the check finds none.
-    if (checked.status === "missing")
-      await me.apply({
-        type: "createRoutine",
-        input: routine(botId),
-        key: "draft-5",
-        stamp: stamp(me.client),
-      });
-    await until(me.client, (state) => state.routines.status === "loaded");
+    const check = { type: "checkRoutineCreate" as const, input, key, stamp: stamp(me.client) };
+    expect(await me.apply({ ...check, reuseKey: true })).toMatchObject({
+      status: "changed",
+      routine: { id, botId, name: "Renamed" },
+    });
+    expect(
+      await me.apply({ type: "readRoutineCreate", commandId: key, stamp: stamp(me.client) }),
+    ).toBe(id);
+    expect(writes(me)).toHaveLength(1);
+  });
+
+  it("#7172: reconnecting after a lost create answer sends nothing again by itself", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const key = randomUUID();
+    me.cut.after = (frame) => frame.kind === "checkin.create";
+    const saving = me.apply({
+      type: "createRoutine",
+      input: routine(botId),
+      reuseKey: true,
+      key,
+      stamp: stamp(me.client),
+    });
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    me.clock.advance(RETRY_FIRST_MS);
+    await connected(me.client);
+    expect(await saving).toMatchObject({ status: "unknown" });
+    expect(writes(me).map((frame) => frame.id)).toEqual([key]);
+  });
+
+  it("#7172: a late create and a second press make one routine and keep a later edit", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const key = randomUUID();
+    const input = { ...routine(botId), schedule: { ...HOURLY, anchorMs: Date.now() } };
+    const create = () =>
+      me.apply({ type: "createRoutine", input, key, reuseKey: true, stamp: stamp(me.client) });
+    const first = await create();
+    if (first.status !== "saved") throw new Error("not saved");
+    const id = first.routine.id;
+    await me.client.command("checkin.update", { checkInId: id, name: "Renamed" });
+    expect(await create()).toMatchObject({ status: "saved", routine: { id, name: "Renamed" } });
     expect(listed(me)).toHaveLength(1);
-    // An anchor the draft names is held to.
-    const anchored = { ...routine(botId), schedule: { ...HOURLY, anchorMs: 5 } };
-    expect(await check(anchored)).toEqual({ status: "missing" });
+    const sent = writes(me).filter((frame) => frame.kind === "checkin.create");
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual(sent[0]);
+  });
+
+  it("#7172: no receipt never matches identical fields and only a stable key can be retried", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const input = routine(botId);
+    const stampHere = stamp(me.client);
+    await me.apply({ type: "createRoutine", input, key: randomUUID(), stamp: stampHere });
+    const check = {
+      type: "checkRoutineCreate" as const,
+      input,
+      key: randomUUID(),
+      stamp: stampHere,
+    };
+    expect(await me.apply({ ...check, reuseKey: true })).toEqual({ status: "missing" });
+    await expect(me.apply(check)).rejects.toThrow(/Routines/);
+    const old = await peer(address, {
+      reshape(frame) {
+        if (frame.t === "welcome") delete frame.routineGuards;
+      },
+    });
+    await connected(old.client);
+    await expect(old.apply({ ...check, reuseKey: true, stamp: stamp(old.client) })).rejects.toThrow(
+      /Routines/,
+    );
+    expect(writes(old)).toEqual([]);
   });
 
   it("#6571: a routine is saved with the files confirmed for it, and a lost answer is settled by those alone", async () => {
@@ -762,7 +1002,7 @@ describe("routines on the engine", () => {
         ...{ input: { ...input, files }, key: "draft-files", stamp: stamp(me.client) },
       });
     // Its namesake of the same size is not what was saved.
-    expect(await check([second])).toEqual({ status: "missing" });
+    expect(await check([second])).toMatchObject({ status: "changed" });
     const found = await check([first]);
     if (found.status !== "matches") throw new Error("not found");
     const made = found.routine;
@@ -932,10 +1172,21 @@ describe("routines on the engine", () => {
         conversation.items.flatMap((item) => item.pictures ?? []).map((picture) => picture.alt),
       ).toEqual(["garden.png"]);
     }
+    const sent = async () => {
+      const reply = await me.apply(read);
+      if (reply.status !== "kept") throw new Error("not kept");
+      return reply.items.flatMap((item) => [
+        ...(item.files ?? []).map((file) => file.name),
+        ...(item.pictures ?? []).map((picture) => picture.alt),
+      ]);
+    };
+    // The queued message stands where it began (#6307), so what is above it came from this run.
     withoutFileTurns(me, key);
-    const older = await me.apply(read);
-    if (older.status !== "kept") throw new Error("not kept");
-    expect(older.items.filter((item) => item.files || item.pictures)).toEqual([]);
+    expect(await sent()).toEqual(["AGENTS.md", "garden.png"]);
+    // From an engine before that, it stands where it was written, above the files: either could be.
+    vi.restoreAllMocks();
+    withoutFileTurns(me, key, { More: 2 });
+    expect(await sent()).toEqual([]);
   });
 
   it("leaves no task followed when a run's conversation is never read", async () => {
