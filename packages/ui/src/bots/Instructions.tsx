@@ -94,6 +94,9 @@ const watchers = new Set<() => void>();
 const told = () => {
   for (const watcher of watchers) watcher();
 };
+// Only an unbound draft compares this device's clock with the bot's computer.
+const CLOCK_ALLOWANCE = 24 * 60 * 60_000;
+
 /** Keep a draft with the bot that was there when it was typed. Older versions kept no
  * time of their own. The file's modification time says nothing about when we typed. */
 function draftsFor(key: string, createdAt?: number): Drafts | undefined {
@@ -107,7 +110,7 @@ function draftsFor(key: string, createdAt?: number): Drafts | undefined {
     else if (
       draft.createdAt === undefined &&
       createdAt !== undefined &&
-      (typeof draft.keptAt !== "number" || draft.keptAt >= createdAt)
+      (typeof draft.keptAt !== "number" || draft.keptAt + CLOCK_ALLOWANCE >= createdAt)
     )
       drafts[name] = { ...draft, createdAt };
   }

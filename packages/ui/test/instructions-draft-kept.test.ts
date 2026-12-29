@@ -234,8 +234,33 @@ describe("F-739: unsaved instructions are kept across a closed window and a relo
     expect(writes).toEqual([]);
   });
 
-  it("#7413: a bot made after the draft was kept gets none of that text on update", async () => {
+  it("#7413: an older draft stays with a bot whose clock is five minutes ahead", async () => {
     const old = "clawtrate.instructions-draft.engine-a\npip";
+    const keptAt = 1_700_000_000_000;
+    const createdAt = keptAt + 5 * 60_000;
+    storage.set(
+      old,
+      JSON.stringify({
+        "AGENTS.md": {
+          text: "Plans my week.",
+          base: read("AGENTS.md", "Waters the beds."),
+          keptAt,
+        },
+      }),
+    );
+    await open(createdAt);
+    const { endGone } = await import("../src/bots/forget-typed.ts");
+    await act(async () => endGone("engine-a", [{ id: "pip", createdAt }]));
+    expect(field().props.value).toBe("Plans my week.");
+    expect(JSON.parse(storage.get(old)!)["AGENTS.md"].createdAt).toBe(createdAt);
+    await open(createdAt + 1);
+    expect(field().props.value).toBe("Waters the beds.");
+    expect(writes).toEqual([]);
+  });
+
+  it("#7413: only a draft more than a day older than the bot is excluded on update", async () => {
+    const old = "clawtrate.instructions-draft.engine-a\npip";
+    const createdAt = 20 + 24 * 60 * 60_000;
     storage.set(
       old,
       JSON.stringify({
@@ -247,13 +272,13 @@ describe("F-739: unsaved instructions are kept across a closed window and a relo
         "SOUL.md": { text: "Cheerful.", base: read("SOUL.md", "Calm."), keptAt: 20 },
       }),
     );
-    const page = await open(20);
+    const page = await open(createdAt);
     const { endGone } = await import("../src/bots/forget-typed.ts");
-    await act(async () => endGone("engine-a", [{ id: "pip", createdAt: 20 }]));
-    expect(JSON.parse(storage.get(old)!)["SOUL.md"].createdAt).toBe(20);
+    await act(async () => endGone("engine-a", [{ id: "pip", createdAt }]));
+    expect(JSON.parse(storage.get(old)!)["SOUL.md"].createdAt).toBe(createdAt);
     expect(field().props.value).toBe("Waters the beds.");
-    expect(page.hasUnsaved("engine-a", "pip", "AGENTS.md", 20)).toBe(false);
-    expect(page.hasUnsaved("engine-a", "pip", "SOUL.md", 20)).toBe(true);
+    expect(page.hasUnsaved("engine-a", "pip", "AGENTS.md", createdAt)).toBe(false);
+    expect(page.hasUnsaved("engine-a", "pip", "SOUL.md", createdAt)).toBe(true);
     expect(writes).toEqual([]);
   });
 
