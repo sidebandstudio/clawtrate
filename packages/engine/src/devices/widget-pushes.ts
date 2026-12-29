@@ -4,7 +4,13 @@ import type { StateView, StoredEvent } from "../types.ts";
 import type { Scope } from "../wire/frames.ts";
 import { sealBrief } from "./brief.ts";
 import { isPushAddress, type Devices, type DevicesClock } from "./devices.ts";
-import { botCodeOf, pushAllowed, PUSH_FAILED_LINE, type PushNotifier } from "./push.ts";
+import {
+  botCodeOf,
+  pushAllowed,
+  PUSH_FAILED_LINE,
+  type KeptActivity,
+  type PushNotifier,
+} from "./push.ts";
 import type { Standing } from "./roles.ts";
 import { tells } from "./waits.ts";
 import { writesIn } from "./writes.ts";
@@ -23,14 +29,21 @@ type Phone = ReturnType<Devices["pushTargets"]>[number];
 type Status = "working" | "needsYou" | "done" | "failed" | "stopped";
 interface Activity {
   address?: string;
-  sent: Status;
+  sent?: Status;
+  sending?: boolean;
+  retry?: { status: Status; cancel(): void };
+  attempts: number;
 }
 interface Run {
+  turnId: string;
   taskId: string;
   since: number;
   phones: Map<string, Activity>;
-  cancel: () => void;
+  cancel?: () => void;
 }
+
+const transient = (status: number | "busy" | undefined) =>
+  status === "busy" || status === undefined || status === 429 || status >= 500;
 
 export function widgetPushes(options: {
   record: EngineRecord;
@@ -45,33 +58,44 @@ export function widgetPushes(options: {
   const { record, devices, notifier, clock, connected, standing, widgets, log } = options;
   const { engineId } = record;
   const runs = new Map<string, Run>();
-  const cooling = new Map<string, { cancel: () => void; changed: boolean }>();
+  const cooling = new Map<string, { cancel: () => void; changed: boolean; retry: boolean }>();
   const phoneOf = (id: string) => devices.pushTargets().find((phone) => phone.id === id);
   const failed = () => log?.(PUSH_FAILED_LINE);
   let closed = false;
 
-  const send = async (phone: Phone, body: { address: string; [key: string]: unknown }) => {
-    const status = await notifier.post(body);
-    if (closed || status === 200) return;
-    if (status === "busy" && body.sealed) {
-      const pending = cooling.get(phone.id);
-      if (pending) pending.changed = true;
-      return;
-    }
-    if (status !== 400 && status !== 404 && status !== 410) return failed();
-    if (!phone.choices || phoneOf(phone.id)?.choices !== phone.choices) return;
-    const choices = { ...phone.choices };
-    // An older sender rejects both new kinds. Leave alerts alone until the phone registers again.
-    if (status !== 410 || body.address === choices.widgets) delete choices.widgets;
-    if (status !== 410 || body.address === choices.activityStart) delete choices.activityStart;
-    for (const run of runs.values()) {
-      const activity = run.phones.get(phone.id);
-      if (!choices.activityStart || activity?.address === body.address) run.phones.delete(phone.id);
-    }
-    devices.setPush(phone.id, phone.address, choices, phone.key);
+  const drop = (run: Run, id: string) => {
+    run.phones.get(id)?.retry?.cancel();
+    if (run.phones.delete(id)) devices.keepActivity(id, run.turnId);
+  };
+  const forgetActivities = (id: string) => {
+    for (const run of runs.values()) drop(run, id);
+  };
+  const forget = (id: string) => {
+    cooling.get(id)?.cancel();
+    cooling.delete(id);
+    forgetActivities(id);
   };
 
-  const refresh = (phone: Phone) => {
+  const send = async (phone: Phone, body: { address: string; [key: string]: unknown }) => {
+    const status = await notifier.post(body);
+    if (closed || !phone.choices || (status !== 400 && status !== 404 && status !== 410))
+      return status;
+    if (phoneOf(phone.id)?.choices !== phone.choices) return status;
+    const choices = { ...phone.choices };
+    if (status !== 410) {
+      // An older sender rejects both new kinds. Leave alerts alone until registration.
+      forget(phone.id);
+      delete choices.widgets;
+      delete choices.activityStart;
+      delete choices.activities;
+    } else if (body.sealed !== undefined) delete choices.widgets;
+    else if (body.event === "start") delete choices.activityStart;
+    else return status;
+    devices.setPush(phone.id, phone.address, choices, phone.key);
+    return status;
+  };
+
+  const refresh = (phone: Phone, attempt = 0) => {
     const { id, choices, key } = phone;
     if (!choices?.widgets || !key || !devices.ownerApproval(id)()) return;
     const pending = cooling.get(id);
@@ -79,32 +103,51 @@ export function widgetPushes(options: {
       pending.changed = true;
       return;
     }
-    const cancel = clock.after(60_000, () => {
-      const changed = cooling.get(id)?.changed;
+    const next = () => {
       cooling.delete(id);
-      if (!changed) return;
+      if (!entry.changed && !entry.retry) return;
       const current = phoneOf(id);
-      if (current) refresh(current);
-    });
-    cooling.set(id, { cancel, changed: false });
+      if (current) refresh(current, entry.changed ? 0 : attempt + 1);
+    };
+    const entry = { cancel: clock.after(60_000, next), changed: false, retry: false };
+    cooling.set(id, entry);
     try {
       const kept = record.view((state) =>
         widgets(state, id).map(({ id, botId, taskId, widget }) => ({ id, botId, taskId, widget })),
       );
       const text = JSON.stringify({ widgets: kept });
       if (Buffer.byteLength(text) + 103 > 48 * 1024) return failed();
-      void send(phone, { address: choices.widgets, sealed: sealBrief(key, text) }).catch(failed);
+      void send(phone, { address: choices.widgets, sealed: sealBrief(key, text) })
+        .then((status) => {
+          if (cooling.get(id) !== entry || status === 200) return;
+          if (transient(status) && attempt < 2) {
+            entry.retry = true;
+            if (attempt === 1 && !entry.changed) {
+              entry.cancel();
+              entry.cancel = clock.after(120_000, next);
+            }
+          } else if (transient(status)) failed();
+        })
+        .catch(failed);
     } catch {
       failed();
     }
   };
 
-  const update = (turnId: string, run: Run, phone: Phone, address?: string) => {
+  const save = (run: Run, id: string, activity: Activity) => {
+    const { sent, address } = activity;
+    const kept: KeptActivity = { turnId: run.turnId, since: run.since };
+    if (address) kept.address = address;
+    if (sent === "working" || sent === "needsYou") kept.sent = sent;
+    devices.keepActivity(id, run.turnId, kept);
+  };
+
+  const update = (run: Run, phone: Phone, address?: string): boolean => {
     const { id, choices, key } = phone;
-    if (!choices?.activityStart) return false;
-    const { taskId, since, phones } = run;
-    const activity = phones.get(id);
-    const start = !activity && !address;
+    const { turnId, taskId, since, phones } = run;
+    const known = phones.get(id);
+    if (!choices || (!choices.activityStart && !known)) return false;
+    const start = !address && !known?.address && !known?.sent;
     if (start && (connected(id) || clock.now() < since * 1000 + 30_000)) return false;
     const role = standing(phone.scopes, id);
     if (role === "removed" || role === "unclaimed") return false;
@@ -120,7 +163,7 @@ export function widgetPushes(options: {
       }
       const open = state
         .requestsOf(turnId)
-        .find(
+        .some(
           (request) =>
             request.status === "open" &&
             tells(state, request, viewer) &&
@@ -130,28 +173,110 @@ export function widgetPushes(options: {
     });
     if (!current) return false;
     const { botId, status, end } = current;
-    if (!activity && (end || !pushAllowed(choices, "activity", botId, taskId, clock.now())))
+    if ((!known || start) && (end || !pushAllowed(choices, "activity", botId, taskId, clock.now())))
       return false;
-    const target = address ?? activity?.address ?? (start ? choices.activityStart : undefined);
+    const activity: Activity = known ?? { attempts: 0 };
+    if (address && activity.address !== address) {
+      activity.address = address;
+      phones.set(id, activity);
+      save(run, id, activity);
+    }
+    if (activity.sending || activity.retry?.status === status) return true;
+    if (activity.retry) {
+      activity.retry.cancel();
+      delete activity.retry;
+      activity.attempts = 0;
+    }
+    if (activity.sent === status) return true;
+    const target = start ? choices.activityStart : activity.address;
     if (!target) return false;
-    if (address && activity) activity.address = address;
-    if (activity?.sent === status) return true;
-    if (end) phones.delete(id);
-    else phones.set(id, { sent: status, ...(!start && { address: target }) });
+    phones.set(id, activity);
+    // If the engine stops before the answer, another start could create a duplicate.
+    if (start) save(run, id, { ...activity, sent: status });
+    activity.sending = true;
     const code = choices.botCode && (key ? botCodeOf(key.auth, engineId, botId) : taskId);
+    const again = () => {
+      if (closed || phones.get(id) !== activity) return;
+      const current = phoneOf(id);
+      if (current) update(run, current);
+    };
     void send(phone, {
       address: target,
       engineId,
       botId: code ?? botId,
       taskId,
+      turnId,
       event: start ? "start" : end ? "end" : "update",
       state: status,
       since,
-    }).catch(failed);
+    })
+      .then((result) => {
+        if (closed || phones.get(id) !== activity) return;
+        activity.sending = false;
+        if (!start && target !== activity.address) return again();
+        if (!start && result === 410) {
+          delete activity.address;
+          save(run, id, activity);
+          return;
+        }
+        if (
+          result === 200 ||
+          (start && (result === undefined || result === 502 || activity.address))
+        ) {
+          if (end) return drop(run, id);
+          activity.sent = status;
+          activity.attempts = 0;
+          save(run, id, activity);
+          again();
+        } else if (transient(result) && activity.attempts < 5) {
+          const delay = result === 429 ? 60_000 : 1000 * 2 ** activity.attempts;
+          activity.attempts++;
+          activity.retry = {
+            status,
+            cancel: clock.after(delay, () => {
+              delete activity.retry;
+              again();
+            }),
+          };
+        } else {
+          if (result !== 410) failed();
+          drop(run, id);
+        }
+      })
+      .catch(failed);
     return true;
   };
 
+  const expire = (run: Run, endedAt: number) => {
+    run.cancel?.();
+    // A start may still be on its way. Give its token five minutes to arrive.
+    const remove = () => {
+      for (const id of run.phones.keys()) drop(run, id);
+      runs.delete(run.turnId);
+    };
+    const left = endedAt + 300_000 - clock.now();
+    if (!run.phones.size || left <= 0) remove();
+    else run.cancel = clock.after(left, remove);
+  };
+
   return {
+    restore() {
+      for (const phone of devices.pushTargets()) {
+        for (const kept of phone.choices?.activities ?? []) {
+          const { turnId, since } = kept;
+          const turn = record.view((state) => state.turn(turnId));
+          if (!turn || (turn.endedAt !== null && turn.endedAt + 300_000 <= clock.now())) {
+            devices.keepActivity(phone.id, turnId);
+            continue;
+          }
+          const run = runs.get(turnId) ?? { turnId, taskId: turn.taskId, since, phones: new Map() };
+          runs.set(turnId, run);
+          run.phones.set(phone.id, { ...kept, attempts: 0 });
+          update(run, phone);
+          if (turn.endedAt !== null) expire(run, turn.endedAt);
+        }
+      }
+    },
     event({ kind, taskId, payload, occurredAt }: StoredEvent) {
       if (
         kind === "widget.made" ||
@@ -165,54 +290,48 @@ export function widgetPushes(options: {
       }
       const { turnId } = payload;
       if (!taskId || typeof turnId !== "string") return;
+      const run = runs.get(turnId);
       if (kind === "turn.began" || kind === "turn.resumed") {
-        runs.get(turnId)?.cancel();
-        const cancel = clock.after(30_000, () => {
-          for (const phone of devices.pushTargets()) update(turnId, run, phone);
+        const active: Run = run ?? { turnId, taskId, since: occurredAt / 1000, phones: new Map() };
+        active.cancel?.();
+        active.cancel = clock.after(30_000, () => {
+          for (const phone of devices.pushTargets()) update(active, phone);
         });
-        const run: Run = { taskId, since: occurredAt / 1000, phones: new Map(), cancel };
-        runs.set(turnId, run);
+        runs.set(turnId, active);
         return;
       }
-      const run = runs.get(turnId);
       if (!run || !(kind === "turn.ended" || kind.startsWith("request."))) return;
-      for (const phone of devices.pushTargets()) update(turnId, run, phone);
-      if (kind === "turn.ended") {
-        run.cancel();
-        // A start can still be on its way when the turn ends. End it as soon as its token comes.
-        if (run.phones.size) run.cancel = clock.after(300_000, () => runs.delete(turnId));
-        else runs.delete(turnId);
-      }
+      for (const phone of devices.pushTargets()) update(run, phone);
+      if (kind === "turn.ended") expire(run, occurredAt);
     },
     disconnected(id: string) {
       if (closed) return;
       const phone = phoneOf(id);
-      if (phone) for (const [turnId, run] of runs) update(turnId, run, phone);
+      if (phone) for (const run of runs.values()) update(run, phone);
     },
     set(id: string | undefined, payload: Record<string, unknown>) {
-      const { taskId, address } = payload;
+      const { turnId, address } = payload;
       if (
         !id ||
         !isPushAddress(address) ||
-        typeof taskId !== "string" ||
-        !taskId ||
-        taskId.length > 256 ||
+        typeof turnId !== "string" ||
+        turnId.length > 256 ||
         Object.keys(payload).length !== 2
       )
         return false;
+      const run = runs.get(turnId);
       const phone = phoneOf(id);
-      if (phone)
-        for (const [turnId, run] of runs)
-          if (run.taskId === taskId && update(turnId, run, phone, address)) return true;
-      return false;
+      return !!run && !!phone && update(run, phone, address);
     },
-    forget(id: string) {
-      for (const run of runs.values()) run.phones.delete(id);
-    },
+    forgetActivities,
+    forget,
     close() {
       closed = true;
       for (const { cancel } of cooling.values()) cancel();
-      for (const run of runs.values()) run.cancel();
+      for (const run of runs.values()) {
+        run.cancel?.();
+        for (const activity of run.phones.values()) activity.retry?.cancel();
+      }
       runs.clear();
       cooling.clear();
     },

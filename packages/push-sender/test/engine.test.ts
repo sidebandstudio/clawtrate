@@ -262,6 +262,7 @@ describe("the engine through the push sender", () => {
         aps: {
           event,
           "content-state": { state, since: 0 },
+          ...(event === "start" && { attributes: { taskId, turnId } }),
         },
       });
       clock.advance(1_000);
@@ -279,10 +280,10 @@ describe("the engine through the push sender", () => {
       options: [],
       status: "open",
     });
-    expect(await ask(me, "call", "device.activity.set", { taskId, address })).toMatchObject({
+    expect(await ask(me, "call", "device.activity.set", { turnId, address })).toMatchObject({
       ok: false,
     });
-    expect(await ask(again, "call", "device.activity.set", { taskId, address })).toMatchObject({
+    expect(await ask(again, "call", "device.activity.set", { turnId, address })).toMatchObject({
       ok: true,
     });
     await check(2, "update", "needsYou");

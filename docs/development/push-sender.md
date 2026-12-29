@@ -13,7 +13,7 @@ The phone sends `POST /register` with `{ apnsToken, environment, for?, address? 
 | `activity-start` | ActivityKit push-to-start | `liveactivity` | `.push-type.liveactivity`          |
 | `activity`       | One running Live Activity | `liveactivity` | `.push-type.liveactivity`          |
 
-Wait for `pushWidgets: true` in the engine's welcome. Include `widgets` and `activityStart` alongside the alert `address`, brief `key` and choices on every `device.push.set`. Widgets require the key. When ActivityKit supplies or replaces a running activity's token, register it as `activity` and call `device.activity.set` with `{ taskId, address }` on the same paired device. A sender that returns 400 or 404 for a new push disables both new kinds on that phone until its next set. Alerts keep working.
+Wait for `pushWidgets: true` in the engine's welcome. Include `widgets` and `activityStart` alongside the alert `address`, brief `key` and choices on every `device.push.set`. Widgets require the key. When ActivityKit supplies or replaces a running activity's token, register it as `activity` and call `device.activity.set` with `{ turnId, address }` on the same paired device. Use the turn id in the activity’s attributes, even if the same task has started another turn. A sender that returns 400 or 404 for a new push disables both new kinds on that phone until its next set. Alerts keep working.
 
 ### Widget refresh
 
@@ -23,19 +23,23 @@ The extension sends `POST /widgets` with `{ address }`. A 200 gives `{ sealed }`
 
 Open `sealed` with the phone's brief key as in [Brief.swift](../../apps/mobile/config/briefs/Brief.swift). The unpadded base64url value holds one RFC 8291 `aes128gcm` record with a fresh salt and ephemeral P-256 key. Read the record size from the header. The UTF-8 JSON is `{ widgets: [{ id, botId, taskId, widget }] }`, with each `widget` a complete `ShownWidget`. Replace the whole list, including when it is empty. The engine skips a snapshot that cannot fit intact.
 
-The engine sends at most once per minute per phone and reads the newest list at the end of a burst. The sender accepts two reloads per address per minute to allow for network delays and ten reads. Apple [budgets widget pushes](https://developer.apple.com/videos/play/wwdc2025/278/) and may delay reloads. Its [typical 40 to 70 daily refreshes](https://developer.apple.com/documentation/widgetkit/keeping-a-widget-up-to-date) for frequently viewed widgets are no guarantee of push delivery. Use timeline entries for predictable changes.
+The engine sends at most once per minute per phone and reads the newest list at the end of a burst. If the sender is busy, throttles a request, fails or gives no answer, the engine retries after one minute and then two minutes. Each attempt reads the latest list. The sender allows two reloads per address per minute to allow for network delays. It limits reads to ten per address and twenty per client per minute. Even a read with an unknown address counts against the client’s limit. Apple [budgets widget pushes](https://developer.apple.com/videos/play/wwdc2025/278/) and may delay reloads. Its [typical 40 to 70 daily refreshes](https://developer.apple.com/documentation/widgetkit/keeping-a-widget-up-to-date) for frequently viewed widgets are no guarantee of push delivery. Use timeline entries for predictable changes.
 
 ### Live Activities
 
-The engine sends `POST /` with `{ address, event, state, since, engineId, botId, taskId }`. Only `activity-start` accepts `start`. Only `activity` accepts `update` and `end`. Start and update take `working` or `needsYou`. End takes `done`, `stopped` or `failed`. The sender puts the current Unix time in `aps.timestamp` and the event in `aps.event`. Every event includes `content-state` with `state` and `since`, the run's start in Unix seconds. Start adds `attributes-type: BotActivity`, `attributes` with the three ids and `input-push-token: 1` for iOS 18 and later.
+The engine sends `POST /` with `{ address, event, state, since, engineId, botId, taskId, turnId }`. Only `activity-start` accepts `start`. Only `activity` accepts `update` and `end`. Start and update take `working` or `needsYou`. End takes `done`, `stopped` or `failed`. The sender puts the current Unix time in `aps.timestamp` and the event in `aps.event`. Every event includes `content-state` with `state` and `since`, the run's start in Unix seconds. Start adds `attributes-type: BotActivity`, `attributes` with the four ids and `input-push-token: 1` for iOS 18 and later.
 
 [ActivityKit requires an alert at start](https://developer.apple.com/documentation/activitykit/starting-and-updating-live-activities-with-activitykit-push-notifications). A working start says “Working”. Only `needsYou` uses priority 10 and says “Needs you”. Other pushes use priority 5, which Apple excludes from its hourly update budget. Apple gives no fixed hourly count. The sender allows ten starts per hour, ten urgent pushes per hour and ten updates or ends per minute per address. It drops an activity address after [twelve hours](https://developer.apple.com/documentation/activitykit/displaying-live-data-with-live-activities).
+
+The engine gives widgets and activities four requests at a time, leaving all sixteen alert slots free. When a send fails temporarily it retries the latest activity state up to five times. It doubles the wait from one second and waits a minute after a 429. It never repeats a start after a lost reply or a 502, since Apple might have accepted it.
 
 ### What passes through the sender
 
 The sender sees APNs tokens, environments, addresses, timing, sizes and, for activities, ids and fixed status words. A bot id can come from its name. Use `botCode: true` with a key to send the same code as in alerts. The sender cannot read a widget's words or the phone's key. Apple gets no widget data. The sender logs no bodies, addresses or tokens. Keep request and response bodies out of proxy logs too.
 
-The store holds at most 100,000 addresses across all purposes, with at most one snapshot per widget address. New registrations over the limit get 429. A phone can register 20 times per hour per client address, with 1,000 registrations per hour across all clients.
+The store keeps alerts in the original table so an older sender can still register phones after a rollback. It allows 100,000 alert addresses and another 100,000 for widgets and activities together. New registrations over the limit get 429. A phone can register 20 times per hour per client address, with 1,000 registrations per hour across all clients.
+
+Each widget address has at most one snapshot. The sender keeps the 1,024 newest snapshots across all addresses and evicts the oldest first. Even if every registration uses a made-up token and sends the full 48 KiB, the encoded snapshots take at most 64 MiB together.
 
 ## Payload limits
 

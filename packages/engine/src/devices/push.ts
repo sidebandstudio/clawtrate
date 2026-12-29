@@ -199,6 +199,13 @@ export interface PushClockTime {
   minute: number;
 }
 
+export interface KeptActivity {
+  turnId: string;
+  since: number;
+  address?: string;
+  sent?: "working" | "needsYou";
+}
+
 /**
  * What a device chose about its notifications, as `device.push.set` gives them with its address:
  * quiet hours in its own time zone, the kinds and the bots it switched off, tasks with their own
@@ -207,6 +214,8 @@ export interface PushClockTime {
 export interface PushChoices {
   widgets?: string;
   activityStart?: string;
+  // Engine only. The phone can supply an address for one turn through device.activity.set.
+  activities?: KeptActivity[];
   /** As the desktop's `QuietHours`: `on: false` is none at all. */
   quiet?: { on?: boolean; from: PushClockTime; to: PushClockTime; timeZone: string };
   /** Kinds the device wants none of, whatever the bot or task. */
@@ -367,6 +376,7 @@ export function createPushNotifier(options: PushNotifierOptions): PushNotifier {
   const { url, clock, gone, kept, log = () => {} } = options;
   const closing = new AbortController();
   let inFlight = 0;
+  let screensInFlight = 0;
   const timers = new Set<() => void>();
   const wait = (ms: number): Promise<void> =>
     new Promise((resolve) => {
@@ -418,12 +428,12 @@ export function createPushNotifier(options: PushNotifierOptions): PushNotifier {
 
   return {
     async post(body) {
-      if (closing.signal.aborted || inFlight >= PUSH_MAX_IN_FLIGHT) return "busy";
-      inFlight++;
+      if (closing.signal.aborted || screensInFlight >= 4) return "busy";
+      screensInFlight++;
       try {
         return await attempt(JSON.stringify(body));
       } finally {
-        inFlight--;
+        screensInFlight--;
       }
     },
     notify(targets, moment) {
