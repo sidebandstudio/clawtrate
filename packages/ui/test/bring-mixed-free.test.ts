@@ -34,7 +34,7 @@ type Renderer = { root: Instance; update(element: unknown): void; unmount(): voi
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
 ) as {
-  create(element: unknown): Renderer;
+  create(element: unknown, options?: { createNodeMock: () => unknown }): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
 vi.stubGlobal("document", { getElementById: () => ({}) });
@@ -643,7 +643,13 @@ async function interrupted(first: Now, product: "openclaw" | "hermes" = "opencla
   const Hold = () =>
     createElement(BringBotsOver, {
       key: opening,
-      found: { status: "ready", homes: [{ id: home, product, name: product, bots }] },
+      found: {
+        status: "ready",
+        homes: [
+          { id: home, product, name: product, bots },
+          { id: "other", product, name: "other", bots },
+        ],
+      },
       over: useBringOver(at.bridge, undefined),
       agents: at.now().engineAgents,
       running: undefined,
@@ -657,7 +663,14 @@ async function interrupted(first: Now, product: "openclaw" | "hermes" = "opencla
   const draw = () =>
     createElement(BridgeProvider, { bridge: at.bridge, children: createElement(Hold) });
   await act(() => {
-    tree = create(draw());
+    // The sources, which Undo goes back to, measure their rows.
+    tree = create(draw(), {
+      createNodeMock: () => ({
+        removeAttribute() {},
+        setAttribute() {},
+        querySelector: () => null,
+      }),
+    });
   });
   const all = (type: string) => tree!.root.findAll((node) => node.type === type);
   const button = (name: RegExp) => all("button").find((node) => name.test(text(node)))!;
@@ -698,6 +711,21 @@ async function interrupted(first: Now, product: "openclaw" | "hermes" = "opencla
         at.set(next);
         tree!.update(draw());
       }),
+    back: () =>
+      act(() => {
+        const back = all("button").find((node) => node.props["aria-label"] === "Back")!;
+        (back.props.onClick as () => void)();
+      }),
+    open: (index = 0) =>
+      act(() => {
+        const source = all("button").filter((node) => text(node) === "Bring over")[index]!;
+        (source.props.onClick as () => void)();
+      }),
+    preview: (next: ImportBotPreview[]) =>
+      act(() => {
+        bots = next;
+        tree!.update(draw());
+      }),
     ticks: () => all("input").map((node) => node.props.checked),
     picks: () => all("pick").map((node) => node.props.value),
     words: () =>
@@ -718,6 +746,69 @@ async function interrupted(first: Now, product: "openclaw" | "hermes" = "opencla
       }),
   };
 }
+
+describe("Back from a source", () => {
+  const both = paid({ engineAgents: [row("codex", "ready"), row("claude", "ready")] });
+
+  it("#7102: Bring sends the ticks and agents kept by source after Back, even after a rename and reorder", async () => {
+    const at = await interrupted(both);
+    await at.toggle("Fern");
+    await at.choose("Scout", "claude");
+    await at.back();
+    await at.preview([at.fern, { ...at.scout, name: "Willow" }, at.pebble]);
+    await at.open();
+    expect(at.ticks()).toEqual([false, true, true]);
+    expect(at.picks()).toEqual(["claude", "codex"]);
+    await at.submit();
+    expect(at.starts).toHaveLength(1);
+    expect(at.starts[0]).toMatchObject({
+      bots: [at.scout.source, at.pebble.source],
+      agent: { [at.scout.source]: "claude", [at.pebble.source]: "codex" },
+    });
+  });
+
+  it("#7102: a bot brought over since Back is unticked and a lost agent needs a new choice", async () => {
+    const at = await interrupted(both);
+    await at.choose("Scout", "claude");
+    await at.back();
+    await at.preview([
+      { ...at.pebble, before: true, new: { chats: 1, files: 0, schedules: 0, skills: 0 } },
+      at.scout,
+    ]);
+    await at.become(paid({ engineAgents: [row("codex", "ready")] }));
+    await at.open();
+    expect(at.ticks()).toEqual([false, true]);
+    expect(at.waiting()).toBe(true);
+    await at.become(both);
+    expect(at.waiting()).toBe(true);
+    await at.choose("Scout", "codex");
+    await at.submit();
+    expect(at.starts[0]).toMatchObject({ bots: [at.scout.source], agent: "codex" });
+  });
+
+  it("#7102: another home, another engine and a fresh sheet each start with their own choices", async () => {
+    const at = await interrupted(both);
+    await at.toggle("Fern");
+    await at.choose("Scout", "claude");
+    await at.back();
+    await at.open(1);
+    expect(at.picks()).toEqual(["codex", "codex", "codex"]);
+    await at.toggle("Scout");
+    await at.back();
+    await at.become(paid({ ...both, connection: { ...OWNER, gatewayId: "engine-2" } }));
+    await at.open();
+    expect(at.picks()).toEqual(["codex", "codex", "codex"]);
+    await at.back();
+    await at.become(both);
+    await at.open();
+    expect(at.picks()).toEqual(["codex", "claude"]);
+    await at.back();
+    await at.open(1);
+    expect(at.ticks()).toEqual([true, false, true]);
+    await at.reopen();
+    expect(at.picks()).toEqual(["codex", "codex", "codex"]);
+  });
+});
 
 describe.each(["openclaw", "hermes"] as const)("Check again from %s", (product) => {
   const both = paid({ engineAgents: [row("codex", "ready"), row("claude", "ready")] });
