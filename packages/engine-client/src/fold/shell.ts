@@ -61,6 +61,18 @@ export const needsModel = (
 ): boolean =>
   CHOICE_REQUIRED[bot.agent] && (bot.model === null || bot.modelSubscription !== bot.subscription);
 
+/** The list in Rules, including reads a previous app cannot describe. */
+export function allowedActions(bot: ShellBot): Bot["allowed"] {
+  if (bot.allowed === undefined && bot.allowedReads === undefined) return undefined;
+  return [
+    ...(bot.allowed ?? []).map((each, at) => {
+      const on = bot.allowedOn?.[at];
+      return { ...each, ...(typeof on === "string" && { on }) };
+    }),
+    ...(bot.allowedReads ?? []).map(({ at: _, ...read }) => read),
+  ];
+}
+
 /** A bot as the screens draw it; `avatarUrl` its picture file as last read, null for none. */
 export function botOf(bot: ShellBot & Partial<BotCheckIns>, avatarUrl: string | null = null): Bot {
   return {
@@ -104,13 +116,15 @@ export function botOf(bot: ShellBot & Partial<BotCheckIns>, avatarUrl: string | 
       },
     }),
     ...(bot.google !== undefined && { google: { ...bot.google } }),
-    ...(bot.allowed !== undefined && {
-      allowed: bot.allowed.map((each, at) => {
-        const on = bot.allowedOn?.[at];
-        return { ...each, ...(typeof on === "string" && { on }) };
-      }),
+    ...((bot.allowed !== undefined || bot.allowedReads !== undefined) && {
+      allowed: allowedActions(bot)!,
     }),
-    ...(bot.allowedAt !== undefined && { allowedAt: [...bot.allowedAt] }),
+    ...((bot.allowedAt !== undefined || bot.allowedReads !== undefined) && {
+      allowedAt: [
+        ...(bot.allowedAt ?? bot.allowed?.map(() => null) ?? []),
+        ...(bot.allowedReads ?? []).map(({ at }) => at),
+      ],
+    }),
     ...(bot.keptAlways !== undefined && { keptAlways: [...bot.keptAlways] }),
     ...(bot.tools !== undefined && { tools: [...bot.tools] }),
     ...(bot.runsADay !== undefined && { runsADay: bot.runsADay }),
@@ -229,6 +243,7 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
             action.paths.every(words)
               ? { paths: [...action.paths] }
               : {}),
+            ...(kind === "tool" && words(action.server) && { server: action.server }),
             ...(kind === "tool" && words(action.tool) ? { tool: action.tool } : {}),
             ...(kind === "tool" && words(action.place?.name) && words(action.place.folder)
               ? {
@@ -336,6 +351,8 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(task.lastMessageAt === null && { noMessages: true as const }),
     ...(task.cutOff === true && { cutOff: true as const }),
     ...(waitsForReset && { waitsForReset }),
+    ...(task.status === "failed" &&
+      task.notTriedAgain !== undefined && { notTriedAgain: task.notTriedAgain }),
     ...(task.lastRun && {
       lastRun: {
         id: task.lastRun.turnId,
@@ -648,6 +665,7 @@ export function foldShell(
     people === state.people &&
     sameTeams &&
     sameApps &&
+    shell.removedAppsWithoutBot === state.removedAppsWithoutBot &&
     widgets === state.widgets &&
     bots === state.bots &&
     sameTasks &&
@@ -680,6 +698,7 @@ export function foldShell(
   const {
     people: _people,
     apps: _apps,
+    removedAppsWithoutBot: _removed,
     widgets: _widgets,
     freeModelChoice: _choice,
     ...rest
@@ -701,6 +720,7 @@ export function foldShell(
     ...(serviceLinks && { serviceLinks }),
     ...(botTeams && { botTeams: sameTeams ? state.botTeams! : botTeams }),
     ...(apps && { apps: sameApps ? state.apps! : apps }),
+    ...(shell.removedAppsWithoutBot && { removedAppsWithoutBot: true }),
     ...(widgets && { widgets }),
     ...(workMachines && { workMachines: sameMachines ? state.workMachines! : workMachines }),
     ...(elsewhere && { botsElsewhere: true as const }),
