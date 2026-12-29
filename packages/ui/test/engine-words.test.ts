@@ -246,13 +246,22 @@ describe("#4320: a turn stopped for a rule its agent can't be held to", () => {
       ...initialState.connection,
       status: "connected" as const,
       canManage,
+      retryTargets: true,
       ...MAC,
     };
     const html = renderToStaticMarkup(
       createElement(BridgeProvider, {
         bridge: {
           info: { kind: "desktop", version: "test", engine: true },
-          getState: () => ({ ...initialState, connection }),
+          getState: () => ({
+            ...initialState,
+            connection,
+            workMachines: [],
+            accounts: {
+              ...initialState.accounts,
+              bindings: [{ botId: "otto", provider: "codex", account: "codex:codex" }],
+            },
+          }),
           subscribe: () => () => {},
           send: async () => {},
           invoke: async () => undefined,

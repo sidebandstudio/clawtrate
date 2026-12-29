@@ -212,7 +212,7 @@ test("#3857: a trip file given to a bot answers the train time, opens as given, 
   await knowledge(page).getByRole("button", { name: "Save steps for Otto" }).click();
   await expect(knowledge(page).getByRole("status")).toHaveText("Saved as one of Otto's skills.");
   await expect(has(page).locator('[data-kind="steps"]')).toContainText(
-    "before-a-tripSteps · For Otto · From text you pasted",
+    "before-a-tripSteps · For Otto · From pasted text",
   );
   await picture(page, "5-steps", has(page));
 
@@ -531,7 +531,7 @@ test("#3857: About you is written only while the bot uses the profile, from what
     await expect(knowledge(page).getByRole("status")).toHaveText("Saved to Otto's memory.");
     await expect(
       has(page).locator('[data-kind="memory"]').filter({ hasText: "Window seat on day trips." }),
-    ).toHaveText("Window seat on day trips.Remembered · For Otto · From text you pasted");
+    ).toHaveText("Window seat on day trips.Remembered · For Otto · From pasted text");
   } finally {
     await profile(true);
   }

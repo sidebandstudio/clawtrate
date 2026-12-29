@@ -214,6 +214,8 @@ function write(
  */
 const unkept = new Map<string, number>();
 export const unkeptDrafts = (): ReadonlyMap<string, number> => unkept;
+/** What is written for `key` next is for this page alone, until it is empty. */
+export const keepHere = (key: string): void => void unkept.set(key, Date.now());
 const unkeptReaders = new Set<() => void>();
 export function onUnkept(listener: () => void): () => void {
   unkeptReaders.add(listener);
