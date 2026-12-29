@@ -26,7 +26,7 @@ const QUESTION = "Which bed is dry?";
 const NOTE = "Bed 3 is dry.\n";
 const CHANGED = "This bot's setup changed since that run, so it wasn't tried again.";
 const UPDATE = "Update the engine to try this again.";
-type Why = "not_signed_in" | "not_found" | "auth_required";
+type Why = "not_signed_in" | "not_found" | "auth_required" | "other";
 type Place = "there" | "here";
 
 class HostStore extends AttachmentStore {
@@ -235,6 +235,44 @@ const THERE: Move[] = [...HERE, "the engine's computer, on its default"];
 
 const NOTHING = { mill: [], here: [], barn: [] };
 const NOTES = [["beds.txt", NOTE]];
+it.each([
+  ["the same", false],
+  ["another", true],
+] as const)(
+  "#7395: a Member's Try again runs only where its run ran, with %s setup now",
+  async (_, moved) => {
+    const { app, botId, owner, given } = await failed("other", "there", { member: true });
+    const client = app.me.client;
+    expect(client.state.workMachines).toBeUndefined();
+    expect(client.state.connection.retryTargets).toBe(false);
+    expect(client.state.bots.find((bot) => bot.id === botId)?.worksOn).toBeUndefined();
+    const command = client.command.bind(client);
+    let sent = false;
+    client.command = async (kind, payload, outgoing) => {
+      if (kind === "message.send" && !sent) {
+        sent = true;
+        if (moved)
+          await owner.client.command("bot.relocate", {
+            botId,
+            worksOn: null,
+            subscription: "codex",
+          });
+      }
+      return command(kind, payload, outgoing);
+    };
+    const before = app.turns()[0]!.id;
+    await app.press();
+    expect(sent).toBe(true);
+    expect(given()).toEqual(moved ? NOTHING : { ...NOTHING, mill: [NOTES] });
+    for (const { payload } of app.sends().slice(1)) {
+      expect(payload).toMatchObject({ asRun: before });
+      expect(payload).not.toHaveProperty("retryOn");
+    }
+    expect(app.text()).not.toContain("Old mill");
+    if (moved) expect(app.counts()).toEqual([1, 1]);
+  },
+);
+
 /** Of the run's own words: "a run" on that place that failed for `why`. */
 const RUNS: [Why, Place, string, Move[]][] = [
   ["not_signed_in", "there", "a run signed out on another computer", THERE],
@@ -259,7 +297,26 @@ for (const [why, place, run, moves] of RUNS) {
     },
   );
 
-  it.each(moves)(
+  const changedPlan = (to: Move) =>
+    why === "not_found" &&
+    (to === "another plan on the engine's computer" || to === "OpenCode on the engine's computer");
+  const named = moves.filter(changedPlan);
+  if (named.length)
+    it.each(named)(
+      `#7395: moving a bot after a missing program leaves the question and file in place (${place} to %s)`,
+      async (to) => {
+        const { app, given, move } = await failed(why, place);
+        await move(to);
+        expect(app.offered()).toBe(false);
+        expect(app.text()).toContain("was missing on");
+        expect(app.text()).toContain("Your next message uses");
+        expect(app.sends()).toHaveLength(1);
+        expect(app.counts()).toEqual([1, 1]);
+        expect(given()).toEqual(NOTHING);
+      },
+    );
+
+  it.each(moves.filter((to) => !changedPlan(to)))(
     `#6697: Try again on ${run} gives nothing to any agent once its bot moved to %s, and says why`,
     async (to) => {
       const { app, given, move } = await failed(why, place);
@@ -285,10 +342,17 @@ for (const [why, place, run, moves] of RUNS) {
   );
 
   it.each([undefined, moves[0]!])(
-    `#6697: Try again on ${run} sends nothing to an engine that can't hold it there, and asks for an update (moved to: %s)`,
+    `#6697: ${run} sends nothing to an older engine and asks for an update if Try again is offered (moved to: %s)`,
     async (to) => {
       const { app, given, move } = await failed(why, place, { older: true });
       if (to) await move(to);
+      if (to && changedPlan(to)) {
+        expect(app.offered()).toBe(false);
+        expect(app.sends()).toHaveLength(1);
+        expect(app.counts()).toEqual([1, 1]);
+        expect(given()).toEqual(NOTHING);
+        return;
+      }
       await app.press();
       expect(given()).toEqual(NOTHING);
       expect(app.counts()).toEqual([1, 1]);

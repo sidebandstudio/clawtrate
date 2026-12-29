@@ -153,7 +153,8 @@ export function addedLineShows(
 ) {
   const undoing = !line.undone && pressed !== null && pressed.refused === null;
   const refused = line.undone ? null : (pressed?.refused ?? null);
-  const inUse = listed && (account === undefined || account.ownSignIn === "ready" || bots > 0);
+  const signedIn = account?.ownSignIn === "ready" || account?.ownSignIn === "needs-plan";
+  const inUse = listed && (account === undefined || signedIn || bots > 0);
   return {
     undoing,
     refused,
@@ -164,7 +165,7 @@ export function addedLineShows(
       !line.undone &&
       !undoing &&
       account?.ownSignIn !== undefined &&
-      account.ownSignIn !== "ready" &&
+      !signedIn &&
       account.ownSignIn !== "not-found" &&
       !account.homeChanged,
   };

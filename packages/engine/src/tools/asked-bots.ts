@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { APPS_OFF } from "../apps/on.ts";
 import {
-  appsOnCardLine,
+  appsStayLine,
   botGoesLine,
   FOLDER_LINE,
   leadLine,
@@ -125,14 +125,16 @@ export function deleteCard(
   const saved = apps.filter((app) => app.saved && app.botId === id).length;
   const goes = [
     botGoesLine(bot),
-    ...(saved > 0 ? [appsOnCardLine(saved)] : []),
     "Any access to your accounts and any Slack or Discord link; Undo doesn't bring these back",
   ];
+  const appsStay = saved > 0 ? appsStayLine(saved) : "";
   const stays = [TASKS_STAY, FOLDER_LINE, saidElsewhereLine(bot)];
+  if (appsStay) stays.push(appsStay);
   return {
     card:
       `Delete ${bot}? ${arriving ? `${onlyCopyLine(bot)} ` : ""}` +
-      "It leaves your sidebar with its tasks and routines. Its folder stays on this computer, and you can undo this from this chat on your computer.",
+      "It leaves your sidebar with its tasks and routines. Its folder stays on this computer, and you can undo this from this chat on your computer." +
+      (appsStay ? ` ${appsStay}` : ""),
     whole: [
       ...leads.map((team) => leadLine(bot, { team: team.name, chats: team.chats })),
       list("What goes", goes),

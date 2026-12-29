@@ -35,6 +35,6 @@
     - button "About stopping a long reply" [expanded]
     - text: For every bot, whichever device started the reply.
     - spinbutton "Stop a reply that runs longer than minutes": "50"
-    - note: At the limit Clawtrate stops the reply so it doesn't hang. The reply ends with a note naming the limit; send a message to pick up where it left off. It applies to every reply on this Mac, whichever device started it.
+    - note: "At the limit Clawtrate stops the reply so it doesn't hang. The reply ends with a note naming the limit; send a message to pick up where it left off. It applies to every reply on this Mac, whichever device started it, also to one that is running now: a lower limit can stop it at once."
   - status
 - status
