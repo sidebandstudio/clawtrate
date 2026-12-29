@@ -273,7 +273,9 @@ describe("a reply others would see", () => {
 
   it("#4187: a Post whose answer was lost says so only while the reply still waits", async () => {
     const root = await draw(shown(card()), async () => {
-      throw new Error("OutcomeUnknownError: The engine didn't confirm it.");
+      throw new Error(
+        "OutcomeUnknownError: Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+      );
     });
     await press(root, "Post");
     expect(alerts(root)).toEqual(["This may not have gone through."]);

@@ -399,7 +399,9 @@ async function removals(page: Page, how: "no answer" | "dropped" | "given elsewh
           w.was = connections;
           return rest;
         });
-      throw new Error("The engine didn't confirm it.");
+      throw new Error(
+        "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+      );
     };
   }, how);
   return () => page.evaluate(() => (window as unknown as Host).asked);

@@ -2397,7 +2397,12 @@ test.describe("errors and resync", () => {
         const run = transcript.runs.find((each: Run) => each.stopError !== null)!;
         id = run.id;
         const runs = [
-          { ...run, stopError: "The engine didn't confirm it.", stopUnconfirmed: true as const },
+          {
+            ...run,
+            stopError:
+              "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+            stopUnconfirmed: true as const,
+          },
           { ...run, id: "newer", stopError: null },
         ];
         return { ...state, transcripts: { ...state.transcripts, [key]: { ...transcript, runs } } };

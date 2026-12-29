@@ -20,7 +20,9 @@ export async function onEngine(page: Page): Promise<void> {
     const HERE = "America/New_York";
     // The engine's own words where the fixture says the gateway didn't answer.
     const words = (text: unknown) =>
-      text === "The gateway didn't answer in time." ? "The engine didn't confirm it." : text;
+      text === "The gateway didn't answer in time."
+        ? "Your bots' computer didn't confirm this. Check whether it changed before you try again."
+        : text;
     // The engine's refusal of a schedule it can't read, where the fixture gives the gateway's.
     const refusal = (text: unknown) =>
       typeof text === "string" && /^invalid cron\.(add|update) params/u.test(text)

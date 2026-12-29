@@ -142,7 +142,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       starters = dialog.getByRole("group", { name: "Starter bots" });
       await expect(starters.locator('[data-starter="keeper"]')).toContainText("Added");
       await expect(starters.getByRole("alert")).toHaveText(
-        "Couldn’t add Sol. The engine didn't confirm it.Try again",
+        "Couldn’t add Sol. Your bots' computer didn't confirm this. Check whether it changed before you try again.Try again",
       );
       await expect(dialog.getByRole("button", { name: "Try again to add Sol" })).toBeVisible();
       await expect(dialog.getByRole("button", { name: "Open Juniper" })).toBeEnabled();

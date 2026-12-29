@@ -5,6 +5,7 @@
 // and not known, which offers a check that only reads and a separate retry.
 
 import {
+  ENGINE_UNCONFIRMED,
   changedFields,
   fieldsOf,
   listedBots,
@@ -673,7 +674,8 @@ export function Editor({
             </>
           ) : (
             <>
-              <strong>Not confirmed.</strong> {save.error} This may or may not have saved.{" "}
+              <strong>Not confirmed.</strong>{" "}
+              {save.error !== ENGINE_UNCONFIRMED && `${save.error} `}This may or may not have saved.{" "}
               {c.status === "failed"
                 ? `Couldn't check: ${c.error}`
                 : `Check what ${on} has before saving again.`}

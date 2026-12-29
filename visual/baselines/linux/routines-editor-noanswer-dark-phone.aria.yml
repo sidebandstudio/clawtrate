@@ -91,7 +91,7 @@
     - button "Close"
     - alert:
       - strong: Not confirmed.
-      - text: The engine didn't confirm it. This may or may not have saved. Check what this Mac has before saving again.
+      - text: This may or may not have saved. Check what this Mac has before saving again.
     - button "Check now"
     - group:
       - text: Routine name

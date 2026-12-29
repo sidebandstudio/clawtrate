@@ -170,7 +170,14 @@ async function refuse(page: Page, type: string, marks: Marks) {
         const kind = (command as { type: string }).type;
         (asked.asked ??= []).push(kind);
         if (kind !== type) return original(command);
-        return Promise.reject(Object.assign(new Error("The engine didn't confirm it."), marks));
+        return Promise.reject(
+          Object.assign(
+            new Error(
+              "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+            ),
+            marks,
+          ),
+        );
       };
     },
     { type, marks },

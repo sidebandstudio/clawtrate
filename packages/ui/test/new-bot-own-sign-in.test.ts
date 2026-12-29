@@ -709,7 +709,9 @@ describe("a Create held for Work", () => {
     // Its last try went on an earlier connection, so it goes again by itself on this one.
     attemptAfter(
       attemptFor(null, "", [], "gw", CHOSE, false, "earlier"),
-      new Error("The engine didn't confirm it."),
+      new Error(
+        "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+      ),
     );
     await act(async () => void drawn.push(create(createElement(Window))));
     return sent;
@@ -730,7 +732,12 @@ describe("a Create held for Work", () => {
   });
 
   it("#6485: New bot opened on it keeps it while Work is being looked at", async () => {
-    attemptAfter(attemptFor(null, "", [], "gw", CHOSE), new Error("The engine didn't confirm it."));
+    attemptAfter(
+      attemptFor(null, "", [], "gw", CHOSE),
+      new Error(
+        "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+      ),
+    );
     const dialog = await open(stateOf(both("ok", "unchecked")));
     expect(dialog.chosen()).toEqual([WORK]);
     expect(dialog.text()).not.toContain("can't be used now");

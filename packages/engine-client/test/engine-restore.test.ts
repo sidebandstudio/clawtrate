@@ -76,7 +76,9 @@ describe("a client through an update whose new version never opened", () => {
     expect(me.client.state.connection.status).not.toBe("connected");
     await expect(
       me.apply({ type: "sendMessage", key, text: "Meanwhile", mode: "auto", attachmentIds: [] }),
-    ).rejects.toThrow("Not connected to the engine.");
+    ).rejects.toThrow(
+      "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+    );
     // It never opens: stopped while closed, it puts the record back.
     stop.abort();
     await expect(second).rejects.toThrow("stopped before it opened");

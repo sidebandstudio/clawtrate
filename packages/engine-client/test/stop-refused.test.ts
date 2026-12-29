@@ -8,7 +8,8 @@ import { NOT_CONNECTED } from "../src/requests.ts";
 import { bot, connected, engine, peer, until } from "./engine.ts";
 
 const REFUSED = "That turn does not exist.";
-const UNKNOWN = "The engine didn't confirm it.";
+const UNKNOWN =
+  "Your bots' computer didn't confirm this. Check whether it changed before you try again.";
 
 /**
  * Ada at work on a chat until `ends` or a Stop, and an app that has it open; each run ends with

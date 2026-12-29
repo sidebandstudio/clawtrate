@@ -144,8 +144,14 @@ describe("#4317: the decision", () => {
     first.resolve("m1");
     expect(await followed[0]).toBe("m1");
     expect(sends.any()).toBe(true);
-    second.reject(new Error("Not connected to the engine."));
-    await expect(followed[1]).rejects.toThrow("Not connected to the engine.");
+    second.reject(
+      new Error(
+        "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+      ),
+    );
+    await expect(followed[1]).rejects.toThrow(
+      "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+    );
     expect(sends.any()).toBe(false);
     // Every other way words leave their field: said on a call, an answer, a new bot, with its first
     // message after it, and one sent again.
@@ -184,7 +190,12 @@ describe("#4317: the decision", () => {
   it("#5864: a message cut off by the app's own end isn't answered while its page keeps its words, and one nobody keeps is", async () => {
     let quits = false;
     const sends = createSendsGoing(() => quits);
-    const lost = () => Promise.reject(new Error("Not connected to the engine."));
+    const lost = () =>
+      Promise.reject(
+        new Error(
+          "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+        ),
+      );
     const kept = { kept: true } as const;
     const refused = (command: Parameters<typeof sends.follow>[0]) =>
       expect(sends.follow(command, lost())).rejects.toThrow("Not connected");
@@ -207,7 +218,12 @@ describe("#4317: the decision", () => {
     setFlagsFromString("--expose-gc");
     const collect = runInNewContext("gc") as () => void;
     const sends = createSendsGoing(() => true);
-    const lost = () => Promise.reject(new Error("Not connected to the engine."));
+    const lost = () =>
+      Promise.reject(
+        new Error(
+          "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+        ),
+      );
     const held = sends.follow({ type: "sendMessage", kept: true }, lost()).catch(() => {});
     const answer = new WeakRef(held);
     await new Promise((resolve) => setTimeout(resolve, 5));
