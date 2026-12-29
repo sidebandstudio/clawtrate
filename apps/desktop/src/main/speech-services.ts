@@ -25,6 +25,7 @@ const SERVICES = Object.keys(SPEECH_SERVICES) as SpeechServiceId[];
 export const SERVICE_PROBLEMS = {
   notKey: "That doesn’t look like an API key.",
   noKey: "Enter your API key.",
+  unread: "Couldn’t read the saved key on this Mac. Paste a new API key.",
   unkept: "Couldn’t keep the key on this Mac.",
   unsaved: "Couldn’t save the choice on this Mac.",
   unremoved: "Couldn’t remove every key from this Mac.",
@@ -85,17 +86,19 @@ export function speechServices(
     changed();
     return kept;
   };
+  /** Only the main process reads a saved key, including when the person chooses it again. */
+  const savedKey = async (service: SpeechServiceId): Promise<string | null> => {
+    try {
+      const value = await box()?.decrypt(readFileSync(keyFile(service)));
+      return isKey(value) ? value : null;
+    } catch {
+      return null;
+    }
+  };
   return {
     dictation: () => dictation,
     has: (service: SpeechServiceId) => existsSync(keyFile(service)),
-    /** For the main process's own request alone: null when it can't be read. */
-    async key(service: SpeechServiceId): Promise<string | null> {
-      try {
-        return (await box()?.decrypt(readFileSync(keyFile(service)))) ?? null;
-      } catch {
-        return null;
-      }
-    },
+    key: savedKey,
     now: (): SpeechServices => ({
       dictation,
       offered: box() ? SERVICES : [],
@@ -114,6 +117,9 @@ export function speechServices(
         let result: SpeechKeyResult = "kept";
         if (key === null) {
           if (!existsSync(keyFile(service))) return unused(SERVICE_PROBLEMS.noKey);
+          const saved = await savedKey(service);
+          if (signal.aborted) return unused(null);
+          if (saved === null) return unused(SERVICE_PROBLEMS.unread);
         } else {
           if (!isKey(key)) return unused(SERVICE_PROBLEMS.notKey);
           try {

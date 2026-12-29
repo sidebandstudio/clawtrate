@@ -237,10 +237,13 @@ export function ReplyCodeBlock({
   language,
   preview,
   page,
+  tags = false,
 }: {
   text: string;
   language: string | null;
   page?: ReplyPage | undefined;
+  /** Tags the bot wrote outside a fence (`readReplyTags`). */
+  tags?: boolean;
   /** Markdown's Preview, drawn from the source; without it a Markdown block has no Preview. */
   preview?: (source: string) => React.ReactNode;
 }) {
@@ -309,6 +312,7 @@ export function ReplyCodeBlock({
     <div
       className="reply-code"
       data-testid="reply-code"
+      data-reply-tag={tags ? "" : undefined}
       data-page={page?.kind}
       data-plain={block.name === null || undefined}
       data-wraps={wraps || undefined}

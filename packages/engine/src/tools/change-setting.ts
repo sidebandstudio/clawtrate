@@ -69,12 +69,25 @@ export function runAsks(context: ToolContext, needs: Scope | undefined, asks = t
   });
 }
 
+/** The subscriptions whose last look found them signed out, by their ids. */
+function signedOutNow({ record, programs }: ToolContext): ReadonlySet<string> {
+  const out = record
+    .view((state) => state.subscriptions())
+    .filter((each) => {
+      const seen = programs?.signInOf(each);
+      return seen?.state === "not-signed-in" && seen.signedOutBecause !== "unreachable";
+    });
+  return new Set(out.map(({ id }) => id));
+}
+
 /** What the change is now: the setting as it is, and the words of changing it to `to`. */
 function now(context: ToolContext, setting: string, of: string, to: unknown) {
   const entry = SETTINGS[setting]!;
+  // Before the read below: what is known of a sign-in reads the record itself.
+  const signedOut = setting === "subscription-removed" ? signedOutNow(context) : undefined;
   return context.record.view((state) => {
     const from = entry.read(state, of);
-    const words = from === undefined ? undefined : entry.words(state, of, from, to);
+    const words = from === undefined ? undefined : entry.words(state, of, from, to, signedOut);
     return { entry, from, words };
   });
 }

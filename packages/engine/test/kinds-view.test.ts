@@ -220,6 +220,18 @@ describe("an answer as an app that reads some kinds is sent it", () => {
     // A page of a bot it is sent alone, as it is.
     const own = { runs: [{ id: "r3", checkInId: "a", botId: "bot-1" }], next: null };
     expect(answerForKinds("checkins.runs", own, kinds, left)).toBe(own);
+    // #6680: nor who waits for a bot, where that is one it is not sent. The teams stay as they are.
+    const waited = {
+      teams: [{ id: "t" }],
+      waiting: [
+        { botId: "bot-1", by: "bot" },
+        { botId: "kira", by: "bot" },
+      ],
+    };
+    expect(answerForKinds("bot.teams", waited, kinds, left)).toEqual({
+      teams: [{ id: "t" }],
+      waiting: [{ botId: "bot-1", by: "bot" }],
+    });
     // An answer it lists nothing of, or of another kind, as it is.
     const whole = { agents: [{ agent: "codex" }] };
     expect(answerForKinds("agents.look", whole, kinds, left)).toBe(whole);
