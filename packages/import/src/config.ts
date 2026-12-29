@@ -148,6 +148,7 @@ export function readConfig(dir: string, skipped: Skipped[]): HomeConfig | undefi
       record(raw),
       agents,
       record(agents.defaults),
+      record(agents.entries),
     ),
     explicitOwnership: agents.ownership === "explicit",
     ...(systemAgent === undefined ? {} : { systemAgent }),

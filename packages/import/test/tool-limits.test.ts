@@ -118,6 +118,7 @@ it("#7882: settings in another file count as possible limits without following t
     include,
     { agents: include },
     { agents: { defaults: include } },
+    { agents: { entries: { ...include, main: {} } } },
     { agents: { entries: { main: include } } },
     { tools: include },
     { tools: { exec: include } },
