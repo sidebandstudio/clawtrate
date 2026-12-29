@@ -173,3 +173,123 @@ test("a task's own row dragged onto its composer isn't taken; another task's is"
   await tasksOf(page, "Ivy").getByTestId("task").filter({ hasText: "Vine notes" }).dragTo(box);
   await expect(chips(page)).toContainText("Vine notes");
 });
+
+test("#6479: of two tasks of one name, the one looked at from the draft is the one the message links", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Pignut");
+  await seedTask(URL, botId, "Orders");
+  await seedTask(URL, botId, "Orders");
+  await seedTask(URL, botId, "Plan");
+  const rows = tasksOf(page, "Pignut").getByTestId("task");
+  await openTask(page, "Pignut", "Plan");
+  await rows.filter({ hasText: "Orders" }).first().click();
+  await send(page, "The shop count");
+  const words = page.getByTestId("transcript").getByText("The shop count", { exact: true });
+  await expect(words).toBeVisible();
+  await rows.filter({ hasText: "Plan" }).click();
+  await expect(page.locator("h1.task-line")).toContainText("Plan");
+  await field(page).fill("Use the count ");
+  const options = page.getByRole("option", {
+    name: /^Orders Pignut · (?:Updated .+|Task [12] of 2) Task$/,
+  });
+  const back = page.getByTestId("way-back");
+  // The older one, then the one with the message: each chip opens its own chat.
+  for (const said of [0, 1]) {
+    await field(page).press("End");
+    await page.keyboard.type("@Orders");
+    await expect(options).toHaveCount(2);
+    if (said === 0) await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await chips(page).locator(".thread-link-open").click();
+    await expect(page.locator("h1.task-line")).toContainText("Orders");
+    await expect(field(page)).toHaveValue("");
+    await expect(words).toHaveCount(said);
+    await back.click();
+    await expect(field(page)).toHaveValue("Use the count ");
+    await expect(field(page)).toBeFocused();
+    if (said === 0)
+      await chips(page)
+        .getByRole("button", { name: /^Remove Orders/ })
+        .click();
+  }
+  await page.keyboard.press("Enter");
+  await expect(sentChips(page)).toContainText("Orders");
+  await sentChips(page).locator(".thread-link-open").click();
+  await expect(words).toBeVisible();
+});
+
+test("#6479: a link to another bot's task says who will read it, until this chat links it", async ({
+  page,
+}) => {
+  await seedBot(URL, "Milkweed");
+  const owner = await seedBot(URL, "Moschatel");
+  await seedTask(URL, owner, "Letters");
+  const reader = await seedBot(URL, "Bogbean");
+  await seedTask(URL, reader, "Plan");
+  await openTask(page, "Bogbean", "Plan");
+  await chip(page, "Letters");
+  const reach = page.locator(".attachments-reach");
+  await expect(reach).toHaveText(
+    "Sending this link may let Bogbean read Moschatel's task, including later messages. You can unlink it.",
+  );
+  // Sent to the task's own bot instead, it lets nobody new read it.
+  await field(page).fill("@Moschatel");
+  await page.getByRole("option", { name: /^@Moschatel/ }).click();
+  await expect(page.getByTestId("hand-to-chip")).toBeVisible();
+  await expect(reach).toHaveCount(0);
+  await page.getByTestId("hand-to-chip").getByRole("button").click();
+  await expect(reach).toContainText("Bogbean read Moschatel's task");
+  await send(page, "Read these");
+  await expect(sentChips(page)).toContainText("Letters");
+  await expect(reach).toHaveCount(0);
+  // Linked again, it lets Bogbean read nothing new, until the first link is unlinked.
+  await chip(page, "Letters");
+  await expect(reach).toHaveCount(0);
+  await sentChips(page).getByRole("button", { name: "Unlink Letters" }).click();
+  await expect(reach).toContainText("Bogbean read Moschatel's task");
+  // To a third bot, Unlink in this chat would end nothing.
+  await field(page).fill("@Milkweed");
+  await page.getByRole("option", { name: /^@Milkweed/ }).click();
+  await expect(reach).toHaveText(
+    "Sending this link may let Milkweed read Moschatel's task, including later messages.",
+  );
+});
+
+test("#6482: a draft with a deleted task's link says to remove it, and then goes once without it", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Dill");
+  const order = await seedTask(URL, botId, "Order");
+  // Another task of the same name, which the message must never link instead.
+  await seedTask(URL, botId, "Order");
+  const count = await seedTask(URL, botId, "Inventory");
+  const plan = await seedTask(URL, botId, "Dispatch");
+  await keptChips(page, botId, plan, [order, count]);
+  await openTask(page, "Dill", "Dispatch");
+  const stale = chips(page).filter({ hasText: "Order" });
+  await expect(stale).toHaveCount(1);
+  await field(page).fill("Check this count");
+  await seedDelete(URL, order);
+  const note = page.getByText(
+    "Remove the unavailable link “Order” to send. To link another task, type @.",
+  );
+  await expect(note).toBeVisible();
+  await expect(stale).toHaveAttribute("data-tone", "danger");
+  await field(page).press("Enter");
+  await expect(stale).toContainText(THREAD_STATE_WORDS.gone);
+  await expect(note).toHaveCount(1);
+  await expect(page.getByTestId("transcript-turn")).toHaveCount(0);
+  await expect(field(page)).toHaveValue("Check this count");
+  await expect(chips(page)).toHaveCount(2);
+  await stale.getByRole("button", { name: "Remove Order" }).click();
+  await expect(note).toHaveCount(0);
+  await expect(field(page)).toBeFocused();
+  await expect(field(page)).toHaveValue("Check this count");
+  await expect(page.getByTestId("transcript-turn")).toHaveCount(0);
+  await field(page).press("Enter");
+  await expect(sentChips(page)).toHaveCount(1);
+  await expect(sentChips(page)).toContainText("Inventory");
+  await expect(field(page)).toHaveValue("");
+  await expect(page.getByTestId("transcript").getByText("Check this count")).toHaveCount(1);
+});

@@ -15,7 +15,7 @@ import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Composer, type Notice } from "../src/Composer.tsx";
 import { readDraftHandTo, writeDraftHandTo } from "../src/hand-to.ts";
-import { forgetWords, readDraft, writeDraft } from "../src/kept-drafts.ts";
+import { keptDraft, forgetWords, readDraft, writeDraft } from "../src/kept-drafts.ts";
 import { attachedAs, keepFiles, keptFilesOf } from "../src/kept-files.ts";
 import { keepsSend, keepSend, useNoRoom, waitingSends, type KeptSend } from "../src/kept-sends.ts";
 import { addQuote, quotePlaces, quotesAt } from "../src/quotes.ts";
@@ -88,6 +88,7 @@ async function box(
   take: (command: BridgeCommand) => unknown,
   transcript = QUIET,
   connected = true,
+  appId?: string,
 ) {
   const sent: BridgeCommand[] = [];
   const said: Omit<Notice, "id">[] = [];
@@ -122,6 +123,7 @@ async function box(
         children: createElement(Composer, {
           ...{ bot: { id: "ada", name: "Ada" }, gateway: `engine:${engine}` },
           ...{ gatewayId: engine, taskKey: "t1", transcript, canAnswer: true },
+          appId,
           ...{ connected: online, newTasks: true, notesHost: {}, quoteWrap: {}, notices: [] },
           ...{ limits: null, focusRef: { current: null }, onAnnounce: none, onReview: none },
           ...{ onNotice: (notice: Omit<Notice, "id">) => said.push(notice) },
@@ -197,7 +199,7 @@ it("#5864: a message is kept with all it holds before its box is empty, and unti
   const place1 = writes.indexOf(`set ${SENDING}engine:${engine}|t1|${command!.sendId}`);
   expect(place1).toBeGreaterThan(-1);
   expect([keepsSend(command!.sendId!), keepsSend("another")]).toEqual([true, false]);
-  expect(place1).toBeLessThan(writes.indexOf(`remove clawtrate.draft.engine:${engine}|t1`));
+  expect(place1).toBeLessThan(writes.indexOf(`remove clawtrate.draft-entry.engine:${engine}|t1`));
   await act(async () => answer.resolve({ messageId: "m2" }));
   expect(sendings()).toEqual([]);
   expect(at.said).toEqual([]);
@@ -230,7 +232,8 @@ it("#5864: a storage with no room for the words twice keeps them once the box is
   const engine = engineId();
   const at = await box(engine, () => new Promise(none));
   await at.type("Water the beds");
-  room = (name) => !name.startsWith(SENDING) || !kept.has(`clawtrate.draft.engine:${engine}|t1`);
+  room = (name) =>
+    !name.startsWith(SENDING) || !kept.has(`clawtrate.draft-entry.engine:${engine}|t1`);
   await at.press();
   expect(sendings()).toMatchObject([{ text: "Water the beds" }]);
   await at.close();
@@ -484,7 +487,7 @@ it.each([
     await at.close();
     const later = await box(engine, () => ({}));
     expect(later.words()).toBe("Water the beds");
-    expect(kept.get(`clawtrate.draft.engine:${engine}|t1`)).toBe("Water the beds");
+    expect(keptDraft(`engine:${engine}|t1`)).toBe("Water the beds");
     await later.press();
     expect(later.sent).toMatchObject([{ type: "sendMessage", text: "Water the beds" }]);
     await later.close();
@@ -505,7 +508,7 @@ it.each(["refused", "asked for"])(
     }
     expect(at.words()).toBe("Water the beds");
     const removed = writes.findLastIndex((each) => each.startsWith(`remove ${SENDING}`));
-    const draft = writes.lastIndexOf(`set clawtrate.draft.engine:${engine}|t1`);
+    const draft = writes.lastIndexOf(`set clawtrate.draft-entry.engine:${engine}|t1`);
     expect(draft).toBeGreaterThan(-1);
     expect(draft).toBeLessThan(removed);
     await at.close();
@@ -514,11 +517,11 @@ it.each(["refused", "asked for"])(
 
 it("#5864: a storage with no room for the words twice has them as a draft once they are kept no more", async () => {
   const engine = engineId();
-  const draft = `clawtrate.draft.engine:${engine}|t1`;
+  const draft = `clawtrate.draft-entry.engine:${engine}|t1`;
   left(engine, { emptied: true });
   room = (name) => name !== draft || sendings().length === 0;
   const at = await box(engine, () => ({ found: "not-sent" }));
-  expect(kept.get(draft)).toBe("Water the beds");
+  expect(keptDraft(`engine:${engine}|t1`)).toBe("Water the beds");
   expect(sendings()).toEqual([]);
   await at.close();
 });
@@ -1195,6 +1198,56 @@ const EMPTY = { words: "", files: [], links: [], quotes: [] };
 const unanswered = () =>
   Object.assign(new Error("The engine didn't confirm it."), { kind: "send-unsure" });
 
+it("#6634: editing an untagged waiting message beside an app keeps it untagged", async () => {
+  const back = { text: "Another thing", attachments: [] };
+  const at = await box(engineId(), () => back, WAITS, true, "garden");
+  await at.edit();
+  await at.press();
+  expect(sends(at.sent)).toMatchObject([{ text: back.text }]);
+  expect(sends(at.sent)[0]).not.toHaveProperty("app");
+  await at.close();
+});
+
+it("#6634: the next draft stays untagged when the app chat reopens", async () => {
+  const engine = engineId();
+  const open = () => box(engine, () => ({ messageId: "sent" }), QUIET, true, "garden");
+  const at = await open();
+  await at.type("Add a chart");
+  await at.press();
+  expect(sends(at.sent)[0]?.app).toBe("garden");
+  await at.type("Another thing");
+  await at.close();
+  const again = await open();
+  await again.press();
+  expect(sends(again.sent)).toMatchObject([{ text: "Another thing" }]);
+  expect(sends(again.sent)[0]).not.toHaveProperty("app");
+  await again.close();
+});
+
+it("#6634: the first send takes the app even while the engine has yet to answer", async () => {
+  const answer = Promise.withResolvers<unknown>();
+  const at = await box(engineId(), () => answer.promise, QUIET, true, "garden");
+  await at.type("Add a chart");
+  await at.press();
+  await at.type("Another thing");
+  await at.press();
+  expect(sends(at.sent).map((command) => command.app)).toEqual(["garden", undefined]);
+  await act(async () => answer.resolve({ messageId: "m2" }));
+  await at.close();
+});
+
+it("#6634: returning a send to words for another app keeps both without an app", async () => {
+  const engine = engineId();
+  left(engine, { app: "garden", text: "Add a chart" });
+  writeDraft(`engine:${engine}|t1`, "Show my lifts");
+  kept.set(`clawtrate.draft-app.engine:${engine}|t1`, "workouts");
+  const at = await box(engine, () => ({ messageId: "m2" }));
+  expect(at.words()).toBe("Add a chart\nShow my lifts");
+  await at.press();
+  expect(sends(at.sent)[0]).not.toHaveProperty("app");
+  await at.close();
+});
+
 it("#6634: an edited message keeps its app through reopening and sends it only once", async () => {
   const engine = engineId();
   const back = { text: "Change the title", app: "garden", attachments: [] };
@@ -1354,7 +1407,7 @@ it("#5884: an Edit the engine refuses says so, and leaves nothing on this device
 
 it("#5884: a device with room for the words only once has them in the draft after Edit", async () => {
   const engine = engineId();
-  const draft = `clawtrate.draft.engine:${engine}|t1`;
+  const draft = `clawtrate.draft-entry.engine:${engine}|t1`;
   const at = await box(
     engine,
     editing(() => BACK),
@@ -1362,7 +1415,7 @@ it("#5884: a device with room for the words only once has them in the draft afte
   );
   room = (name) => name !== draft || sendings().length === 0;
   await at.edit();
-  expect([kept.get(draft), sendings()]).toEqual([BACK.text, []]);
+  expect([keptDraft(`engine:${engine}|t1`), sendings()]).toEqual([BACK.text, []]);
   await at.close();
 });
 
@@ -1452,10 +1505,10 @@ it("#5883: a message Stop and settle can't take back leaves no copy on this devi
 
 it("#5883: a device with room for the words only once has them in the draft after Stop and settle", async () => {
   const engine = engineId();
-  const draft = `clawtrate.draft.engine:${engine}|t1`;
+  const draft = `clawtrate.draft-entry.engine:${engine}|t1`;
   room = (name) => name !== draft || sendings().length === 0;
   await settling(engine, async () => ({ ...BACK, quotes: [REPLY] })).done;
-  expect([kept.get(draft), sendings()]).toEqual([BACK.text, []]);
+  expect([keptDraft(`engine:${engine}|t1`), sendings()]).toEqual([BACK.text, []]);
   expect(inBox(engine)).toMatchObject({ words: BACK.text, files: [PLAN], links: ["t9"] });
   // Where the box looks: a chat on the engine names no session.
   const [quote] = quotesAt({ gatewayId: engine, taskKey: "t1" });

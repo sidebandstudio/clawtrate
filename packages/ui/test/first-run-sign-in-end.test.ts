@@ -88,6 +88,8 @@ function mount(
   /** The computer the page is on. Another remounts it, as the app's own key does. */
   let place = { gatewayId: "one", target: 1 };
   let connected = true;
+  /** The named subscription as the app has it now. */
+  let own = named;
   /** As the connection says it: the engine's id is not known while it is away. */
   const stamp = () => ({ ...place, gatewayId: connected ? place.gatewayId : null });
   const answers: ((answer: AgentSignInStart) => void)[] = [];
@@ -100,7 +102,7 @@ function mount(
   bridge = {
     getState: () => ({
       engineAgents: [latest],
-      accounts: { accounts: ACCOUNTS },
+      accounts: { accounts: ACCOUNTS.map((each) => (own?.id === each.id ? own : each)) },
       connection: { clientId: "viewer", signInAttempts, ...stamp() },
     }),
     invoke: (command: { type: string }) => {
@@ -119,10 +121,11 @@ function mount(
     },
   } as unknown as ClawtrateBridge;
   const view = () => {
-    if (named !== undefined)
+    if (own !== undefined)
       return createElement(SubscriptionSignIn, {
+        key: place.target,
         row: latest,
-        account: named,
+        account: own,
         computer: "Fixture",
         away,
         hello,
@@ -151,6 +154,12 @@ function mount(
     /** A row the page is given now. */
     async give(next: EngineAgent) {
       latest = next;
+      await act(() => tree!.update(view()));
+    },
+    /** The named subscription's own sign-in, as the page is given it now. */
+    async giveOwn(change: Partial<GatewayAccount>, gone: ("ownSigningIn" | "ownLookedAt")[] = []) {
+      own = { ...own!, ...change };
+      for (const field of gone) delete own[field];
       await act(() => tree!.update(view()));
     },
     /** A row the host has, before the page is given it (snapshots coalesced). */
@@ -654,6 +663,19 @@ describe("a sign-in here whose Cancel the engine doesn't confirm", () => {
     expect(page.calls).toEqual(["signInAgent", "stopAgentSignIn", "refreshAccounts"]);
   });
 
+  it("#6858: in setup too, a look that went isn't one that ended", async () => {
+    const page = await cancelled(true);
+    await page.loseStop(0);
+    await page.press(W.checkAgain);
+    await page.give(row({ state: "unchecked", lookedAt: null }));
+    await page.give(row({ lookedAt: null }));
+    expect(page.status()).toBe(W.stopUnconfirmed);
+    expect(page.has(W.signIn)).toBe(false);
+    await page.give(row({ lookedAt: 5 }));
+    expect(page.has(W.signIn)).toBe(true);
+    expect(count(page.calls, "signInAgent")).toBe(1);
+  });
+
   it("#6516: a sign-in that finishes after Cancel is Ready, with nothing said of the stop", async () => {
     const page = await cancelled(true);
     await page.loseStop(0);
@@ -723,6 +745,126 @@ describe("a sign-in here whose Cancel the engine doesn't confirm", () => {
     await page.loseStop(0);
     await page.answer(1, started(false, "second"));
     expect(page.status()).toBe(W.waitingFor("Codex"));
+  });
+});
+
+describe("a named subscription's sign-in here whose Cancel the engine doesn't confirm", () => {
+  const work = ACCOUNTS[1]!;
+  /** Work's sign-in in Settings, cancelled before the engine shows it running; the stop is held. */
+  const cancelled = async () => {
+    const page = mount(false, row({ lookedAt: 1 }), false, { ...work, ownLookedAt: 1 });
+    pages.push(page);
+    page.holdStops();
+    await page.open();
+    await page.press(W.signIn);
+    await page.press(W.cancel);
+    return page;
+  };
+  const ended = { ownLastSignIn: "not-finished", ownLastSignInId: "mine" } as const;
+
+  it("#6858: a named subscription's stop with no answer is said, and no new start is offered until that sign-in's own end", async () => {
+    const page = await cancelled();
+    expect(page.status()).toBe(W.stoppingSignIn);
+    expect(page.disabled(W.cancel)).toBe(true);
+    await page.loseStop(0);
+    expect(page.status()).toBe("Sign-in may still be running.");
+    expect(page.has(W.checkAgain)).toBe(true);
+    expect(page.has(W.signIn)).toBe(false);
+    await page.answer(0, started(false, "mine"));
+    await page.giveOwn({ ownSigningIn: true });
+    expect(page.status()).toBe(W.stopUnconfirmed);
+    await page.giveOwn(ended, ["ownSigningIn"]);
+    expect(page.status()).toBeUndefined();
+    expect(page.has(W.tryAgain)).toBe(true);
+    expect(page.calls).toEqual(["signInAgent", "stopAgentSignIn"]);
+  });
+
+  it("#6858: a named subscription's stop the engine answers is confirmed, and Cancel can ask once more", async () => {
+    const page = await cancelled();
+    await page.loseStop(0);
+    await page.press(W.cancel);
+    expect(page.status()).toBe(W.stoppingSignIn);
+    await page.releaseStop(1);
+    expect(page.has(W.signIn)).toBe(true);
+    expect(page.calls).toEqual(["signInAgent", "stopAgentSignIn", "stopAgentSignIn"]);
+  });
+
+  it("#6858: Check again on a named subscription believes its own look, never one of the agent's own plan", async () => {
+    const page = await cancelled();
+    await page.answer(0, started(false, "mine"));
+    await page.loseStop(0);
+    await page.press(W.checkAgain);
+    // The agent's own plan was looked at again, and is signed in: that says nothing of Work.
+    await page.give(row({ lookedAt: 2, state: "ready" }));
+    expect(page.status()).toBe(W.stopUnconfirmed);
+    await page.giveOwn({ ownLookedAt: 2, ownSigningIn: true });
+    expect(page.status()).toBe(W.stopUnconfirmed);
+    await page.giveOwn({ ownLookedAt: 3 }, ["ownSigningIn"]);
+    expect(page.has(W.signIn)).toBe(true);
+    expect(count(page.calls, "signInAgent")).toBe(1);
+  });
+
+  it("#6858: a look that went, as when the engine starts again, isn't one that ended", async () => {
+    const page = await cancelled();
+    await page.answer(0, started(false, "mine"));
+    await page.loseStop(0);
+    await page.press(W.checkAgain);
+    await page.giveOwn({ ownSignIn: "unchecked" }, ["ownLookedAt"]);
+    expect(page.status()).toBe(W.stopUnconfirmed);
+    expect(page.has(W.signIn)).toBe(false);
+    await page.giveOwn({ ownSignIn: "not-signed-in", ownLookedAt: 15 });
+    expect(page.has(W.signIn)).toBe(true);
+    expect(count(page.calls, "signInAgent")).toBe(1);
+  });
+
+  it("#6858: one seen running whose record went isn't over until the engine says how it ended", async () => {
+    const page = mount(false, row(), false, { ...work, ownLookedAt: 1 });
+    pages.push(page);
+    page.holdStops();
+    await page.open();
+    await page.press(W.signIn);
+    await page.answer(0, started(false, "mine"));
+    await page.giveOwn({ ownSigningIn: true });
+    await page.press(W.cancel);
+    await page.loseStop(0);
+    await page.giveOwn({ ownSignIn: "unchecked" }, ["ownSigningIn", "ownLookedAt"]);
+    expect(page.status()).toBe(W.stopUnconfirmed);
+    expect(page.has(W.signIn)).toBe(false);
+    await page.giveOwn({ ...ended, ownSignIn: "not-signed-in" });
+    expect(page.has(W.tryAgain)).toBe(true);
+  });
+
+  it("#6858: from an engine that gives no ids, one seen running is over once a look has none running, not as its record goes", async () => {
+    const page = mount(false, row(), false, { ...work, ownLookedAt: 11 }, false);
+    pages.push(page);
+    page.holdStops();
+    await page.open();
+    await page.press(W.signIn);
+    await page.answer(0, started(false));
+    await page.giveOwn({ ownSigningIn: true });
+    await page.press(W.cancel);
+    await page.loseStop(0);
+    await page.giveOwn({ ownSignIn: "unchecked" }, ["ownSigningIn", "ownLookedAt"]);
+    expect(page.status()).toBe(W.stopUnconfirmed);
+    await page.giveOwn({ ownSignIn: "not-signed-in", ownLookedAt: 12 });
+    expect(page.has(W.signIn)).toBe(true);
+  });
+
+  it("#6858: left and opened again it still says so, and another subscription or computer shows nothing of it", async () => {
+    const page = await cancelled();
+    await page.loseStop(0);
+    await page.leave();
+    await page.open();
+    expect(page.status()).toBe(W.stopUnconfirmed);
+    // The same agent's other named subscription.
+    await page.giveOwn({ id: "codex:v", label: "Home", subscription: "v" });
+    expect(page.has(W.signIn)).toBe(true);
+    await page.giveOwn({ id: "codex:w", label: "Work", subscription: "w" });
+    expect(page.status()).toBe(W.stopUnconfirmed);
+    await page.goTo("two", row());
+    expect(page.has(W.signIn)).toBe(true);
+    await page.goTo("one", row());
+    expect(page.status()).toBe(W.stopUnconfirmed);
   });
 });
 

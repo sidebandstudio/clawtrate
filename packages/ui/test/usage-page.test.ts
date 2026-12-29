@@ -489,3 +489,124 @@ describe("#3617: a person who may not see what the bots used", () => {
     expect(unread(new Error(ENGINE_NOT_AVAILABLE))).toBeNull();
   });
 });
+
+describe("#6598: grouped others line distinguishes unreported runs from idle zeros", () => {
+  const row = (
+    bucket: number,
+    botId: string,
+    {
+      account = "acc-1",
+      read = 0,
+      counted = 1,
+      unreported = 0,
+    }: { account?: string; read?: number; counted?: number; unreported?: number } = {},
+  ): UsageHistoryRow => ({
+    bucket,
+    account,
+    botId,
+    agent: "claude",
+    model: "claude-sonnet-5-6",
+    tokens: { read, reread: 0, written: 0 },
+    runs: counted + unreported,
+    counted,
+    unreported,
+    partly: 0,
+  });
+
+  const baseHistory = (rows: UsageHistoryRow[], cut?: number): UsageHistory => ({
+    range: "24h",
+    starts: [0, 3600_000, 7200_000, 10800_000],
+    countedFrom: 0,
+    ...(cut !== undefined && { cut }),
+    rows,
+  });
+
+  it("marks both hours unreported when all active bots in 2 others omitted token counts", () => {
+    const rows: UsageHistoryRow[] = [
+      row(0, "bot-1", { read: 500 }),
+      row(0, "bot-2", { read: 400 }),
+      row(0, "bot-3", { read: 300 }),
+      row(0, "bot-4", { read: 200 }),
+      row(0, "bot-5", { read: 100 }),
+      row(0, "bot-6", { account: "acc-u", counted: 0, unreported: 1 }),
+      row(1, "bot-7", { account: "acc-u", counted: 0, unreported: 1 }),
+    ];
+    const byBot = usageReport(baseHistory(rows), {
+      figure: "total",
+      grouping: "bot",
+      accounts: null,
+    });
+    const drawn = drawnLines(
+      byBot.lines,
+      (line) => line.key,
+      () => 1,
+    );
+    const others = drawn.find((line) => line.key === OTHERS)!;
+    expect(others.name).toBe("2 others");
+    expect(others.values).toEqual([null, null, 0]);
+    expect(others.missing).toEqual(["unreported", "unreported", null]);
+
+    const byAccount = usageReport(baseHistory(rows), {
+      figure: "total",
+      grouping: "account",
+      accounts: null,
+    });
+    const unreportedAcc = byAccount.lines.find((line) => line.key === "acc-u")!;
+    expect(unreportedAcc.values).toEqual([null, null, 0]);
+    expect(unreportedAcc.missing).toEqual(["unreported", "unreported", null]);
+  });
+
+  it("preserves a reported zero and known positive contributions inside others", () => {
+    const rows: UsageHistoryRow[] = [
+      row(0, "bot-1", { read: 500 }),
+      row(0, "bot-2", { read: 400 }),
+      row(0, "bot-3", { read: 300 }),
+      row(0, "bot-4", { read: 200 }),
+      row(0, "bot-5", { read: 100 }),
+      // Hour 0: bot-6 unreported, bot-7 reported 0 -> preserve reported 0
+      row(0, "bot-6", { counted: 0, unreported: 1 }),
+      row(0, "bot-7", { read: 0, counted: 1, unreported: 0 }),
+      // Hour 1: bot-6 unreported, bot-7 reported 25 -> preserve 25
+      row(1, "bot-6", { counted: 0, unreported: 1 }),
+      row(1, "bot-7", { read: 25, counted: 1, unreported: 0 }),
+    ];
+    const report = usageReport(baseHistory(rows), {
+      figure: "total",
+      grouping: "bot",
+      accounts: null,
+    });
+    const others = drawnLines(
+      report.lines,
+      (line) => line.key,
+      () => 1,
+    ).find((line) => line.key === OTHERS)!;
+    expect(others.values).toEqual([0, 25, 0]);
+    expect(others.missing).toEqual([null, null, null]);
+  });
+
+  it("keeps omitted buckets omitted for grouped others when the first two buckets lie before cut", () => {
+    const rows: UsageHistoryRow[] = [
+      row(2, "bot-1", { read: 500 }),
+      row(2, "bot-2", { read: 400 }),
+      row(2, "bot-3", { read: 300 }),
+      row(2, "bot-4", { read: 200 }),
+      row(2, "bot-5", { read: 100 }),
+      row(2, "bot-6", { read: 50 }),
+      row(2, "bot-7", { read: 25 }),
+    ];
+    const report = usageReport(baseHistory(rows, 7200_000), {
+      figure: "total",
+      grouping: "bot",
+      accounts: null,
+    });
+    const drawn = drawnLines(
+      report.lines,
+      (line) => line.key,
+      () => 1,
+    );
+    const others = drawn.find((line) => line.key === OTHERS)!;
+    expect(others.name).toBe("2 others");
+    expect(others.values).toEqual([null, null, 75]);
+    expect(others.missing).toEqual(["omitted", "omitted", null]);
+  });
+});

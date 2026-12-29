@@ -1,3 +1,4 @@
+import { keepTabInside } from "./chat-focus.ts";
 import { BesideAppContext } from "./apps/AppCard.tsx";
 import { AppTag } from "./apps/AppChat.tsx";
 import { ThemeExchangeRow, useThemeExchanges } from "./appearance/designer/ThemeExchange.tsx";
@@ -115,6 +116,7 @@ import { placeOnce, type UnsentDraft } from "./bots/first-request-window.ts";
 import { endForm } from "./bots/bot-forms.ts";
 import { requestOver } from "./bots/request-kept.ts";
 import { useWithRequest } from "./bots/request-shown.ts";
+import { railTaskTitles } from "./rail-task-title.ts";
 import { TEAM_CHAT_WORDS, TeamHeading } from "./TeamChat.tsx";
 import { namesHomes } from "./computer-title.ts";
 import { TitleHome } from "./TitleHome.tsx";
@@ -269,6 +271,7 @@ import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx";
 import { JUMP_OPENED, openedLine, openFoldsAround, runOfWorkingLine } from "./folds.ts";
 import { NewerContext, NewerNote, type Newer } from "./search/found.tsx";
+import { FIRST_RUN_WORDS } from "./setup/first-run-words.ts";
 import {
   awayFrom,
   chatOn,
@@ -2648,6 +2651,8 @@ export function Conversation({
   updatingWords = null,
   restarting = false,
   onFirstBot,
+  signInSlot,
+  signInWaits = false,
   firstConversation = false,
   setupAsk = null,
   unsentDraft = null,
@@ -2676,6 +2681,9 @@ export function Conversation({
   taskCount: number;
   discovery: DiscoveryState;
   onFirstBot?: (() => void) | null;
+  /** After Skip for now: where the first run shows its sign-ins, and whether one waits. */
+  signInSlot?: ((slot: HTMLElement | null) => void) | undefined;
+  signInWaits?: boolean;
   firstConversation?: boolean;
   /**
    * A bot made with New bot, in its main conversation: its first message to send once the
@@ -2754,7 +2762,7 @@ export function Conversation({
   );
   const transcript = useMemo(() => {
     const drawn = given && items && items !== given.items ? { ...given, items } : given;
-    return drawn && withOpenQuestions(drawn, connection.engine === true);
+    return drawn && withOpenQuestions(drawn, connection.engine === true, true);
   }, [given, items, connection.engine]);
   // Even before anyone speaks, the call has a row of its own.
   const itemCount = (transcript?.items.length ?? 0) + (transcript?.calls?.length ?? 0);
@@ -2801,6 +2809,11 @@ export function Conversation({
   // Bot notices keep their dismissals and pending actions when the task's composer is replaced.
   const [notesHost] = useState(() => document.createElement("div"));
   const fieldRef = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (beside?.over && active && active !== document.body && !sectionRef.current?.contains(active))
+      fieldRef.current?.focus({ preventScroll: true });
+  }, [beside?.over]);
   const addDraft = useRef<AddDraft>(null);
   const attachFiles = useRef<AttachFiles>(null);
   const pageRequest = useRef<PageRequest>(null);
@@ -3153,6 +3166,10 @@ export function Conversation({
     (s) => ({ bots: s.bots, tasksByBot: s.tasksByBot }),
     shallowEqual,
   );
+  const teamTitle = useMemo(
+    () => team && task && railTaskTitles(tasksByBot[task.botId] ?? [], bots, botTeams)(task),
+    [team, task, tasksByBot, bots, botTeams],
+  );
   const needs =
     bot &&
     needsYouOf(
@@ -3389,8 +3406,9 @@ export function Conversation({
   if (firstRun) {
     body = (
       <EmptyState title="Set up your first bot" body={null}>
+        {signInSlot && <div ref={signInSlot} className="fr-home" />}
         <button type="button" className="button" data-variant="primary" onClick={onFirstBot}>
-          Get started
+          {signInWaits ? FIRST_RUN_WORDS.resume : "Get started"}
         </button>
         <BackgroundEngineCard wrap="empty-way-in" />
         {connection.engine && !connection.otherComputer?.current && (
@@ -3617,7 +3635,7 @@ export function Conversation({
     body = (
       <TaskTranscript
         key={task.key}
-        task={task}
+        task={teamTitle ? { ...task, title: teamTitle } : task}
         bot={bot}
         state={transcriptState ?? "empty"}
         status={transcript?.status}
@@ -3742,6 +3760,9 @@ export function Conversation({
       className="conversation"
       id={beside && "app-chat"}
       aria-label="Conversation"
+      role={beside?.over ? "dialog" : undefined}
+      aria-modal={beside?.over || undefined}
+      onKeyDown={beside?.over ? keepTabInside : undefined}
       inert={inert}
       data-strip={strip ? "true" : undefined}
       onDragEnter={onDragOver}
@@ -3777,6 +3798,7 @@ export function Conversation({
           <TeamHeading
             key={task!.key}
             team={team}
+            name={teamTitle ?? team.name}
             chat={task!.teamChat!}
             lead={bot}
             machine={onHome}

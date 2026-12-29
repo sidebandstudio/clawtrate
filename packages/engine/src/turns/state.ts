@@ -37,6 +37,7 @@ import { conversationUsage, keepBegun, keepUsed } from "./usage.ts";
 import { keepRunUse } from "./use.ts";
 import { PROGRAM_ENDED_WAIT_MS } from "./recovery.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
+import { STILL_ASKS } from "./still-asks.ts";
 import { runsOnOf } from "./runs-on.ts";
 import { T3_CALL_OF_ITEM, toT3Call } from "../t3code/record.ts";
 import {
@@ -81,7 +82,7 @@ export const latestAttempt = (h: string) => `(SELECT latest.id FROM turns AS fir
 
 /** The failed turn's retry, as one JSON object; null with none. */
 const RETRY = `(SELECT json_object('at', at, 'subscriptionId', subscription_id, 'state', state,
-    'why', why, 'retryTurnId', retry_turn_id) FROM retries WHERE retries.turn_id = turns.id)`;
+    'why', why, 'retryTurnId', retry_turn_id, 'week', json(week_json)) FROM retries WHERE retries.turn_id = turns.id)`;
 /** On a retry's own turn, the failed turn it tries again; null on any other. */
 const RETRY_OF = `(SELECT retries.turn_id FROM retries WHERE retries.retry_turn_id = turns.id)`;
 /** The model the turn's latest attempt asked for; null with none. */
@@ -96,7 +97,8 @@ export const TURNS = `SELECT turns.*, ${HANDED} AS handed, ${HANDOFFS} AS handof
   ${RETRY} AS retry_json, ${RETRY_OF} AS retry_of, ${MODEL} AS model,
   (SELECT value FROM meta WHERE key = 'asks-turn:' || turns.id) AS meant_for_json,
   (SELECT value FROM meta WHERE key = CASE turns.status WHEN 'running' THEN 'began-turn:'
-    ELSE 'sent-turn:' END || turns.id) AS runs_on_json FROM turns`;
+    ELSE 'sent-turn:' END || turns.id) AS runs_on_json,
+  (SELECT fast_unavailable FROM tasks WHERE tasks.id = turns.task_id) AS fast_unavailable FROM turns`;
 
 /**
  * How the run a `message_bot` call's message started ended (`WorkItem.targetEnd`), from the handoff
@@ -146,7 +148,7 @@ export const toTurn = (row: Row): Turn => ({
   resetsAt: orNull(row.resets_at, Number),
   ...(row.subscription_id == null ? {} : { subscriptionId: String(row.subscription_id) }),
   ...(row.model == null ? {} : { model: String(row.model) }),
-  ...runReport(row.ran_model, row.ran_effort),
+  ...runReport(row.ran_model, row.ran_effort, row.subscription_id != null),
   stopReason: row.stop_reason === "limit" ? "limit" : null,
   handed: row.handed === 1,
   ...handoffsOfRow(row),
@@ -158,8 +160,14 @@ export const toTurn = (row: Row): Turn => ({
     : { meantFor: JSON.parse(String(row.meant_for_json)) as MeantFor }),
   ...(row.runs_on_json == null
     ? {}
-    : { runsOn: runsOnOf(String(row.task_id), JSON.parse(String(row.runs_on_json)) as SentFor) }),
+    : wordsFor(row, JSON.parse(String(row.runs_on_json)) as SentFor)),
   ...recoveryOfRow(row),
+});
+
+/** A row's `runsOn`, and on the task's running turn, the last it began, its `fast`. */
+const wordsFor = (row: Row, on: SentFor): Pick<Turn, "runsOn" | "fast"> => ({
+  runsOn: runsOnOf(String(row.task_id), on),
+  ...(row.status === "running" && { fast: on.fast && row.fast_unavailable !== 1 }),
 });
 
 /** A row's recovery summary, kept as JSON; nothing when it has none, or one that can't be read. */
@@ -188,6 +196,7 @@ function retryOfRow(row: Row): { retry?: TurnRetry } {
     state: TurnRetry["state"];
     why: string | null;
     retryTurnId: string | null;
+    week: TurnRetry["week"] | null;
   };
   const why = whyOf(kept.state, kept.why);
   return {
@@ -196,6 +205,7 @@ function retryOfRow(row: Row): { retry?: TurnRetry } {
       subscriptionId: kept.subscriptionId,
       state: kept.state,
       ...(why === null ? {} : { why }),
+      ...(kept.week && { week: kept.week }),
       ...(kept.retryTurnId === null ? {} : { retryTurnId: kept.retryTurnId }),
     },
   };
@@ -267,6 +277,20 @@ function serviceOfRow(row: Row): Pick<WorkItem, "service"> {
  */
 const REFUSED = 2;
 
+/**
+ * items.detail_json: the call's detail. On a call of the engine's own whose row says other words than
+ * its bot was told (`ToolRefusal.forPerson`), both, `{ shown, told }`.
+ */
+function detailOf(row: Row): { shown: unknown; told?: string } {
+  const kept = JSON.parse(String(row.detail_json)) as unknown;
+  return row.engine_tool != null && typeof kept === "object" && kept !== null && "told" in kept
+    ? (kept as { shown: unknown; told: string })
+    : { shown: kept };
+}
+
+/** What the bot was told, where the item's row says something else to the person. */
+export const toldOf = (row: Row): string | undefined => detailOf(row).told;
+
 /** A row of `ITEMS`. */
 export const toItem = (row: Row): WorkItem => ({
   id: String(row.id),
@@ -275,7 +299,7 @@ export const toItem = (row: Row): WorkItem => ({
   kind: String(row.kind),
   status: String(row.status),
   title: String(row.title),
-  detail: JSON.parse(String(row.detail_json)) as unknown,
+  detail: detailOf(row).shown,
   ordinal: Number(row.ordinal),
   ...(row.started_task_id == null ? {} : { startedTaskId: String(row.started_task_id) }),
   ...destination(row),
@@ -320,7 +344,7 @@ export const toRequest = (row: Row): AgentRequest => ({
 /**
  * What a request keeps beside its words, in `action_json`: its action, and the whole text its
  * words cut (`text`, `textCut`), which only an approval with no action has, `ownerOnly`,
- * `accountsClosed`, `stopAsking`, and the files and the part of the chat a yes would send.
+ * `delivery`, `accountsClosed`, `stopAsking`, and the files and the part of the chat a yes would send.
  */
 function keptDetails(
   json: unknown,
@@ -334,17 +358,20 @@ function keptDetails(
   | "address"
   | "ruleAsked"
   | "secret"
+  | "delivery"
   | "unanswered"
   | "byOwner"
   | "t3Code"
   | "stopAsking"
   | "files"
+  | "routineTarget"
   | "toBot"
 > {
   if (json == null) return {};
   const kept = JSON.parse(String(json)) as Record<string, unknown>;
   const { text, textCut, ownerOnly, accountsClosed, address, ruleAsked, secret, ...more } = kept;
-  const { unanswered, byOwner, t3Code, stopAsking, files, toBot, ...action } = more;
+  const { delivery, unanswered, byOwner, t3Code, stopAsking, files, toBot, ...kinds } = more;
+  const { routineTarget, ...action } = kinds;
   return {
     ...("kind" in action ? { action: action as unknown as RequestAction } : {}),
     ...(typeof text === "string" ? { text } : {}),
@@ -354,11 +381,13 @@ function keptDetails(
     ...(typeof address === "string" ? { address } : {}),
     ...(ruleAsked === true ? { ruleAsked: true as const } : {}),
     ...(secret === true ? { secret: true as const } : {}),
+    ...(delivery == null ? {} : { delivery: delivery as NonNullable<AgentRequest["delivery"]> }),
     ...(unanswered === true ? { unanswered: true as const } : {}),
     ...(byOwner === true ? { byOwner: true as const } : {}),
     ...(t3Code === "send" || t3Code === "start" ? { t3Code } : {}),
     ...(stopAsking === "asked" || stopAsking === "changed" ? { stopAsking } : {}),
     ...(Array.isArray(files) ? { files: files as AskedFile[] } : {}),
+    ...((routineTarget === "one-task" || routineTarget === "new-task") && { routineTarget }),
     ...(toBot != null ? { toBot: toBot as NonNullable<AgentRequest["toBot"]> } : {}),
   };
 }
@@ -378,12 +407,14 @@ function detailsJson(payload: Record<string, unknown>): string | null {
     address,
     ruleAsked: ruleAsked === true ? true : undefined,
     secret: payload.secret === true ? true : undefined,
+    delivery: undefined,
     unanswered: undefined,
     accountsClosed: undefined,
     t3Code,
     stopAsking,
     ...(Array.isArray(files) ? { files } : {}),
     toBot,
+    routineTarget: payload.routineTarget,
   };
   const json = JSON.stringify(kept);
   return json === "{}" ? null : json;
@@ -442,6 +473,7 @@ type TurnView = Pick<
   | "sendingMail"
   | "unfinishedTurns"
   | "givingAtStop"
+  | "privateAtStop"
   | "attempt"
   | "firstAttempt"
   | "recoveriesSince"
@@ -749,7 +781,7 @@ export function turnView(db: DatabaseSync): TurnView {
       db
         .prepare(
           `SELECT requests.* FROM requests JOIN turns ON turns.id = requests.turn_id
-           WHERE requests.status = 'open'
+           WHERE requests.status = 'open' AND ${STILL_ASKS}
            ORDER BY turns.status = 'running' DESC, requests.rowid`,
         )
         .all()
@@ -893,6 +925,34 @@ export function turnView(db: DatabaseSync): TurnView {
         .map(
           (row) => JSON.parse(String(row.payload_json)) as ReturnType<StateView["givingAtStop"]>[0],
         ),
+    privateAtStop() {
+      const left = db
+        .prepare(
+          `SELECT task_id, turn_id, id FROM requests WHERE status = 'answered'
+             AND json_extract(action_json, '$.delivery') = 'sending' ORDER BY rowid`,
+        )
+        .all();
+      if (left.length === 0) return [];
+      const effects = db
+        .prepare(
+          `SELECT json_extract(payload_json, '$.turnId') AS turn_id,
+             json_extract(payload_json, '$.requestId') AS id,
+             status = 'running' OR attempt_count > 0 AS begun
+           FROM effects WHERE kind = 'request.respond' AND status IN ('pending', 'running')`,
+        )
+        .all();
+      return left.map((row) => {
+        const inTurn = effects.filter(({ turn_id }) => turn_id === row.turn_id);
+        // Its own handoff says, else that of one asked with it, which carries it along.
+        const own = inTurn.filter(({ id }) => id === row.id);
+        return {
+          taskId: String(row.task_id),
+          turnId: String(row.turn_id),
+          requestId: String(row.id),
+          maybe: (own.length > 0 ? own : inTurn).some(({ begun }) => begun === 1),
+        };
+      });
+    },
     waitingTurns: ({ id, taskId, turnId }) =>
       db
         .prepare(
@@ -998,7 +1058,8 @@ export function refreshTask(db: DatabaseSync, event: StoredEvent): void {
     db.prepare("SELECT id FROM turns WHERE task_id = ? AND status = ? LIMIT 1").get(taskId, status);
   const open = db
     .prepare(
-      "SELECT kind, turn_id FROM requests WHERE task_id = ? AND status = 'open' ORDER BY rowid",
+      `SELECT kind, turn_id FROM requests WHERE task_id = ? AND status = 'open' AND ${STILL_ASKS}
+       ORDER BY rowid`,
     )
     .all(taskId);
   const running = turnWith("running");
@@ -1035,6 +1096,19 @@ const value = (event: StoredEvent, key: string): string => {
   if (typeof found !== "string") throw new Error(`${event.kind} has no ${key}`);
   return found;
 };
+
+/** Keeps what the event says became of a private answer. */
+const setDelivery = (db: DatabaseSync, event: StoredEvent): void =>
+  void db
+    .prepare(
+      `UPDATE requests SET action_json = json_patch(COALESCE(action_json, '{}'), ?)
+       WHERE turn_id = ? AND id = ?`,
+    )
+    .run(
+      JSON.stringify({ delivery: value(event, "delivery") }),
+      value(event, "turnId"),
+      value(event, "requestId"),
+    );
 
 const orNullValue = (event: StoredEvent, key: string): unknown => event.payload[key] ?? null;
 
@@ -1212,7 +1286,7 @@ function forgetConversation(db: DatabaseSync, { taskId }: StoredEvent): void {
 }
 
 /** Each changes its rows, then the task's status. */
-const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void> = {
+const projectors: Record<string, Projector> = {
   "turn.queued"(db, event) {
     const messageId = value(event, "messageId");
     const { forwardedAnswer, ordinal } = event.payload;
@@ -1604,7 +1678,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     for (const id of event.payload.messageIds as string[])
       mark.run(event.payload.progress === true ? 1 : null, id, event.taskId);
   },
-  "item.changed"(db, event) {
+  "item.changed"(db, event, { told }) {
     const turnId = value(event, "turnId");
     attemptTo(db, turnId, "accepted", event.occurredAt);
     db.prepare(
@@ -1630,7 +1704,9 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       value(event, "kind"),
       value(event, "status"),
       value(event, "title"),
-      JSON.stringify(event.payload.detail ?? null),
+      JSON.stringify(
+        told === undefined ? (event.payload.detail ?? null) : { shown: event.payload.detail, told },
+      ),
       event.payload.inputCut === true
         ? "null"
         : event.payload.input === undefined
@@ -1753,12 +1829,23 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
         value(event, "requestId"),
       );
     if (answered === undefined) return;
+    if (event.payload.delivery !== undefined) setDelivery(db, event);
     broughtByYes(db, String(event.taskId), {
       id: value(event, "requestId"),
       kind: answered.kind as AgentRequest["kind"],
       ...keptDetails(answered.action_json),
       optionId: (event.payload.answer as { optionId?: unknown } | null)?.optionId,
     });
+  },
+  /** What became of a private answer. `reopened`: its program never got it, so it is asked again. */
+  "request.delivery"(db, event) {
+    setDelivery(db, event);
+    if (event.payload.reopened === true)
+      db.prepare(
+        `UPDATE requests SET status = 'open', answer_json = NULL, answered_at = NULL,
+           answered_by = NULL
+         WHERE turn_id = ? AND id = ? AND status = 'answered'`,
+      ).run(value(event, "turnId"), value(event, "requestId"));
   },
   "request.accounts-closed"(db, event) {
     db.prepare(
@@ -1826,8 +1913,8 @@ export const givenLate = (late: string) => `(${late}.from_task IS NOT NULL
 export const TURN_PROJECTORS: Record<string, Projector> = Object.fromEntries(
   Object.entries(projectors).map(([kind, project]) => [
     kind,
-    (db: DatabaseSync, event: StoredEvent) => {
-      project(db, event);
+    (db: DatabaseSync, event: StoredEvent, beside: Payload) => {
+      project(db, event, beside);
       refreshTask(db, event);
     },
   ]),

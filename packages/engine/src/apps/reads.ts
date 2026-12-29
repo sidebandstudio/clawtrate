@@ -2,14 +2,17 @@
 // a record is told as they may see it, and an app of a bot their app can't show isn't there.
 import type { DatabaseSync } from "node:sqlite";
 import { shown, theOwner, type Viewer } from "../devices/people.ts";
+import { writesIn } from "../devices/writes.ts";
 import { stmt } from "../statements.ts";
 import type { Payload, StateView } from "../types.ts";
 import {
+  APP_KEEP_DAYS,
   APP_RECORDS_PAGE,
   MAX_APP_RECORDS,
   type AppAccess,
   type AppActivity,
   type AppActor,
+  type AppChange,
   type AppChangesRead,
   type AppDetail,
   type AppExport,
@@ -26,6 +29,7 @@ import {
   collectionOf,
   REMOVED,
   shapeWith,
+  titleField,
   toChange,
   toRecord,
   toSummary,
@@ -92,12 +96,17 @@ function records(
   app: KeptApp,
   { after = "", limit = APP_RECORDS_PAGE }: Payload,
   who: AppReadFor,
+  order: "id" | "created_at" = "id",
 ): { value: AppRecordsPage } | { refused: string } {
   if (typeof after !== "string" || !count(limit) || limit === 0) return BAD_READ;
   const most = Math.min(limit, APP_RECORDS_PAGE);
   const rows = stmt(
     db,
-    "SELECT * FROM app_records WHERE app_id = ? AND id > ? ORDER BY id LIMIT ?",
+    order === "id"
+      ? "SELECT * FROM app_records WHERE app_id = ? AND id > ? ORDER BY id LIMIT ?"
+      : `SELECT * FROM app_records WHERE app_id = ?1 AND (?2 = '' OR (created_at, id) >
+           (SELECT created_at, id FROM app_records WHERE app_id = ?1 AND id = ?2))
+         ORDER BY created_at, id LIMIT ?3`,
   ).all(app.id, after, most + 1);
   const page: AppRecord[] = [];
   let bytes = 0;
@@ -207,22 +216,43 @@ const READS: Record<string, AppReader> = {
            AND later.record_id = c.record_id AND later.change > c.change) AS last
        FROM app_changes c WHERE app_id = ? AND change < ? ORDER BY change DESC LIMIT ?`,
     ).all(app.id, before, ACTIVITY_PAGE + 1);
-    const changes = rows.slice(0, ACTIVITY_PAGE).map((row) => {
+    const changes: AppChange[] = [];
+    let bytes = 0;
+    for (const row of rows.slice(0, ACTIVITY_PAGE)) {
       const { change, at, by, op, before: was, after } = toChange(row);
       const record = (after ?? was)!;
-      return {
-        ...{ change, at, by: actorShown(state, by, who), op },
+      const collection = collectionOf(app.collections, record);
+      const prior = was && after && filled(collection, was.values, was.defaulted);
+      const values = prior ? filled(collection, record.values, record.defaulted) : record.values;
+      const title = titleField(collection, values);
+      const fields: AppChange["fields"] = [];
+      for (const field of collection.fields) {
+        const { key, label, type } = field;
+        const value = values[key] ?? null;
+        if (prior) {
+          if (prior[key] !== value) fields.push({ label, type, value, before: prior[key]! });
+        } else if (field !== title && value !== null && value !== "") {
+          fields.push({ label, type, value });
+          if (fields.length === 3) break;
+        }
+      }
+      const entry = {
+        ...{ change, at, by: actorShown(state, by, who), op, fields },
         ...{ recordId: record.id, collection: record.collection, title: String(row.title) },
+        ...(op === "add" && record.revision > 1 && { restored: true as const }),
         undoable: row.last === 1 && (op !== "remove" || app.recordCount < MAX_APP_RECORDS),
       };
-    });
-    const next = rows.length > ACTIVITY_PAGE ? changes.at(-1)!.change : null;
+      bytes += Buffer.byteLength(JSON.stringify(entry));
+      if (changes.length && bytes > PAGE_BYTES) break;
+      changes.push(entry);
+    }
+    const next = rows.length > changes.length ? changes.at(-1)!.change : null;
     return { value: { changes, next } satisfies AppActivity };
   },
 
   /** `{ appId, after? }`: all of it, a page at a time. */
   "app.export"(db, state, app, payload, who) {
-    const page = records(db, state, app, payload, who);
+    const page = records(db, state, app, payload, who, "created_at");
     if ("refused" in page || payload.after !== undefined) return page;
     const { name, icon, tint, version, collections } = app;
     const { source, kind } = state.appVersion(app.id, version)!;
@@ -248,7 +278,18 @@ export function readApp(
   if (kind === "apps.removed") {
     const apps = stmt(db, `${REMOVED} ORDER BY apps.removed_at DESC`)
       .all()
-      .map((row): RemovedApp => ({ ...toSummary(row), removedAt: Number(row.removed_at) }))
+      .map((row): RemovedApp => ({
+        ...toSummary(row),
+        removedAt: Number(row.removed_at),
+        purgedAt: Number(row.removed_at) + APP_KEEP_DAYS * 86_400_000,
+        recordCount: Number(row.record_count),
+        ...(row.file_id &&
+        row.task_id &&
+        state.task(String(row.task_id)) &&
+        !writesIn(state, who.viewer, String(row.task_id))
+          ? { readOnly: true }
+          : {}),
+      }))
       .filter((app) => reads(app.botId));
     return { value: { apps } };
   }

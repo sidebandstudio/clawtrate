@@ -64,6 +64,8 @@ export interface BotTeamView {
   botTeams(): KeptBotTeam[];
   /** A removed team that is still kept, with when it was removed. */
   removedBotTeam(id: string): { team: KeptBotTeam; removedAt: number } | undefined;
+  /** The team's chats called `title`, settled ones too, in the order they were opened. */
+  botTeamChatsCalled(teamId: string, title: string): string[];
 }
 
 type Row = Record<string, unknown>;
@@ -99,6 +101,14 @@ export const botTeamView = (db: DatabaseSync): BotTeamView => ({
       .get(id);
     return row && { team: toTeam(db, row), removedAt: Number(row.removed_at) };
   },
+  botTeamChatsCalled: (teamId, title) =>
+    db
+      .prepare(
+        `SELECT tasks.id FROM bot_team_chats AS chat JOIN tasks ON tasks.id = chat.task_id
+         WHERE chat.team_id = ? AND tasks.title = ? ORDER BY chat.rowid`,
+      )
+      .all(teamId, title)
+      .map((row) => String(row.id)),
 });
 
 /** A text as given, trimmed; undefined when it is not one of at most `max` characters. */
@@ -221,7 +231,11 @@ export const BOT_TEAM_DECIDERS: Record<string, Decider> = {
     return { events: [{ kind: "botTeam.created", payload: { team } }, ...receipt], effects: [] };
   },
 
-  /** Changes only the fields given, on the team as it was read at `revision`. */
+  /**
+   * Changes only the fields given, on the team as it was read at `revision`. A new name is also
+   * given to its chats that still have the old one, in the same write; a chat with any other name
+   * keeps it. Their `source` isn't a person's, so an unread chat stays unread.
+   */
   "botTeam.update"(state, { payload }) {
     const before = teamNamed(state, payload);
     if (before === undefined) return { refused: BOT_TEAM_GONE };
@@ -231,8 +245,17 @@ export const BOT_TEAM_DECIDERS: Record<string, Decider> = {
     const settings = settingsOf(state, payload, before);
     if ("refused" in settings) return settings;
     const team = { id: before.id, ...settings };
+    const chats = team.name === before.name ? [] : state.botTeamChatsCalled(team.id, before.name);
+    const titled = chats.map((taskId) => ({
+      kind: "task.titled",
+      taskId,
+      payload: { title: team.name, source: "team" },
+    }));
     const receipt = botTeamReceipt(state, payload, { did: "changed", team });
-    return { events: [{ kind: "botTeam.changed", payload: { team } }, ...receipt], effects: [] };
+    return {
+      events: [{ kind: "botTeam.changed", payload: { team } }, ...titled, ...receipt],
+      effects: [],
+    };
   },
 
   /**

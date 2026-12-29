@@ -255,6 +255,7 @@ export function taskResult(
           ...(updates && { updates }),
           ...(page && { page }),
           ...(document && { document }),
+          ...(file.app && { app: file.app }),
         },
         fromTask: turn.taskId,
         copiedFromTask: turn.taskId,

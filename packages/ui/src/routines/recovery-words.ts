@@ -1,10 +1,24 @@
 // What a routine held for its bot team's chat says (#6496): on its page, and in that chat. Each line
 // says what the engine recorded or answers now, never what a title or a refusal's words suggest.
-import type { Routine, RoutineTeamChange } from "@clawtrate/core";
+import type { ClawtrateState, Routine, RoutineTeamChange, Task } from "@clawtrate/core";
+import { teamBotNames } from "../rail-task-title.ts";
 import { fullWhen, routineZone, zoneCity } from "./schedule.ts";
-import { zoneOf } from "./words.ts";
+import { TEAM_HOLD, zoneOf } from "./words.ts";
+
+/** Name the chat and its original bots in full, even when a sidebar row runs out of room. */
+export function teamPlace(state: ClawtrateState, task: Task): string | null {
+  const chat = task.teamChat;
+  if (!chat) return null;
+  const team = state.botTeams?.find(({ id }) => id === chat.teamId);
+  const members = teamBotNames(chat.botIds, state.bots, team);
+  const name = team && team.name !== task.title ? ` on ${team.name}` : "";
+  return `the team chat “${task.title}”${name} with ${members}`;
+}
 
 export const RECOVERY = {
+  /** What a routine whose team needs a look says first, and the page's button for keeping it. */
+  check: "Check the team before this runs again.",
+  keep: "Keep using this team",
   /** The chat it was made for is as it was again. */
   changed: "The team or its chat had changed.",
   usable: "The original team chat can be used again.",
@@ -17,6 +31,8 @@ export const RECOVERY = {
   once: "Run once now leaves it paused.",
   /** A one-time routine whose time went by as it was held. */
   passed: "Its one time has passed, so it can't be resumed.",
+  /** No answer came; the reason follows it. */
+  unread: "Couldn't check the original team chat.",
   someone: "Someone who can change this routine can resume it.",
   still: "Nothing changed. It's still paused.",
   resume: "Resume schedule",
@@ -31,6 +47,13 @@ export const RECOVERY = {
   chatLine: "Paused routine",
   why: "See why",
 } as const;
+
+/** Why one whose team is gone can't run, in the engine's words where it gave any, and what to do. */
+export function lostWords(reason: string | undefined): string {
+  const { why, next } = TEAM_HOLD["team-lost"];
+  const said = reason || why;
+  return said.endsWith(next) ? said : `${said} ${next}`;
+}
 
 /** "Sun Dec 27, 8:00 AM New York time", with the date whatever day it is. */
 export function datedWhen(ms: number, now: number, routine: Routine): string {

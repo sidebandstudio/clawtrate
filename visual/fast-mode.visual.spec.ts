@@ -1,7 +1,7 @@
 // Fast mode: a task's switch in its Details, under Model and Effort, with where its speed comes
 // from and the grey line a change leaves; and a bot's switch under its Model and Effort, with the
-// one line of what it costs, on the engine (visual/bots-helpers.ts); and both left on for a model
-// that has no fast mode. Dark, at desktop and phone width. Every name is invented.
+// one line of what it costs, on the engine (visual/bots-helpers.ts); both left on for a model that
+// has no fast mode; and the message field's line of what the next message costs and runs on. Dark, at desktop and phone width. Every name is invented.
 import { test, type Page } from "@playwright/test";
 import type { CatalogModel, ClawtrateBridge, ClawtrateState } from "../packages/core/src/index.ts";
 import { FAST_MODE_COST } from "../packages/core/src/fast-mode.ts";
@@ -68,6 +68,61 @@ async function leftOn(page: Page) {
   });
 }
 
+/** On the engine, Otto on the second of two Codex subscriptions, with Fast on for the open task alone. */
+async function fastTask(page: Page) {
+  await onEngine(page, { listed: true });
+  await page.evaluate(() => {
+    const { clawtrateFixture: fixture } = window as unknown as {
+      clawtrateFixture: ClawtrateBridge & {
+        setState(change: (state: ClawtrateState) => ClawtrateState): void;
+      };
+    };
+    const shown = new WeakMap<object, ClawtrateState>();
+    const getState = fixture.getState.bind(fixture);
+    const two = (state: ClawtrateState): ClawtrateState => {
+      const known = shown.get(state);
+      if (known) return known;
+      const own = state.accounts.accounts.find((each) => each.id === "codex:codex")!;
+      const next = {
+        ...state,
+        accounts: {
+          ...state.accounts,
+          accounts: [
+            ...state.accounts.accounts,
+            {
+              ...own,
+              id: "codex:work",
+              label: "Work",
+              title: "Codex · Work",
+              subscription: "work",
+            },
+          ],
+          bindings: state.accounts.bindings.map((each) =>
+            each.botId === "otto" ? { ...each, account: "codex:work" } : each,
+          ),
+        },
+      } as ClawtrateState;
+      shown.set(state, next);
+      return next;
+    };
+    fixture.getState = () => two(getState());
+    fixture.setState((state) => ({
+      ...state,
+      tasksByBot: {
+        ...state.tasksByBot,
+        otto: state.tasksByBot.otto!.map(({ effort: _, ...task }) =>
+          task.key === "agent:otto:disk-space"
+            ? {
+                ...{ ...task, modelOverride: "codex/gpt-a" },
+                fast: { mode: true, from: "task", own: true },
+              }
+            : task,
+        ),
+      },
+    }));
+  });
+}
+
 const NO_FAST = "GPT B has no fast mode, so runs go at the usual speed.";
 
 for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
@@ -118,6 +173,30 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
       await toggle.scrollIntoViewIfNeeded();
       await settle(page);
       await expect(page).toHaveScreenshot(`fast-mode-bot-dark-${size.name}.png`);
+    });
+
+    test(`#6723: the message field says Fast costs more and which subscription, and one press turns it off, ${size.name}`, async ({
+      page,
+    }) => {
+      await openFixture(page, `gateway=on&scene=main&${OTTO_DISK}&access=admin&taskmodel=set`);
+      await fastTask(page);
+      const line = page.getByTestId("next-run");
+      await expect(line).toContainText("GPT A · Fast, costs more");
+      await expect(line).toContainText("Runs on Codex · Work");
+      await page.getByTestId("composer-input").fill("Water the beds");
+      const off = line.getByRole("button", {
+        name: "Turn off fast mode in this task from the next message",
+      });
+      await expect(off).toBeEnabled();
+      const on = line.locator(".next-run-on");
+      expect(await on.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`fast-mode-field-dark-${size.name}.png`);
+      await off.click();
+      await expect(line).not.toContainText("Fast");
+      await expect(line).toContainText("Runs on Codex · Work");
+      await expect(page.getByTestId("composer-input")).toHaveValue("Water the beds");
+      await expect(page.getByTestId("composer-input")).toBeFocused();
     });
 
     test(`#4240: a bot's fast mode left on says its model has none, and goes once it is off, ${size.name}`, async ({

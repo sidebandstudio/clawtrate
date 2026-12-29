@@ -267,10 +267,17 @@ test.describe("Apps, what isn't in", () => {
     expect(await sent(page)).toEqual([]);
   });
 
-  test("#6634: a reader of a shared chat cannot save its page as an app", async ({ page }) => {
+  test("#7032: a page in a chat isn't offered as an app, to who writes there or who only reads", async ({
+    page,
+  }) => {
     await openFixture(page, `scene=page-budget&${OTTO_DISK}&access=admin&panel=closed&apps=none`);
+    const sheet = page.getByTestId("interactive-page");
     const save = page.getByRole("button", { name: "Save as app" });
-    await expect(save).toBeVisible();
+    // The page has started and has something to set, which is when it would be offered.
+    const toggle = sheet.frameLocator("iframe").getByRole("switch", { name: BUDGET.toggle });
+    await toggle.check();
+    await expect(sheet.getByRole("button", { name: "Restart page" })).toBeVisible();
+    await expect(save).toHaveCount(0);
     await page.evaluate(() => {
       const { clawtrateFixture } = window as unknown as {
         clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
@@ -286,10 +293,10 @@ test.describe("Apps, what isn't in", () => {
       }));
     });
     await expect(save).toHaveCount(0);
-    await expect(page.getByTestId("interactive-page")).toBeVisible();
+    await expect(toggle).toBeChecked();
   });
 
-  test("#6634: a page with a control is saved as an app with what is set on it", async ({
+  test("#7032: a page saved as an app earlier opens with what was set on it, and keeps a change", async ({
     page,
   }) => {
     await openFixture(page, `${CHAT}&scene=page-budget&apps=none`.replace("scene=main&", ""));
@@ -297,7 +304,24 @@ test.describe("Apps, what isn't in", () => {
     await sheet.frameLocator("iframe").getByRole("switch", { name: BUDGET.toggle }).check();
     await expect(sheet.frameLocator("iframe").locator("#left")).toHaveText(BUDGET.left.on);
     await expect(page).toHaveScreenshot("app-from-page-dark-1440.png");
-    await sheet.getByRole("button", { name: "Save as app" }).click();
+    // No screen offers it, so the command itself makes the page an app.
+    await page.evaluate(async () => {
+      const { clawtrateFixture: bridge } = window as unknown as {
+        clawtrateFixture: ClawtrateBridge;
+      };
+      const { connection, transcripts } = bridge.getState();
+      const { gatewayId, target } = connection;
+      for (const [key, { items }] of Object.entries(transcripts))
+        for (const { artifactId, mimeType } of items.flatMap((item) => item.files ?? []))
+          if (artifactId && mimeType === "application/vnd.clawtrate.page")
+            await bridge.invoke({
+              type: "savePageAsApp",
+              key,
+              artifactId,
+              values: [["deposit", "on"]],
+              stamp: { gatewayId, target },
+            });
+    });
     const card = page.getByTestId("app-card");
     await expect(card.getByText("In Apps")).toBeVisible();
     await expect(sheet).toHaveCount(0);

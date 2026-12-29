@@ -28,6 +28,7 @@ import {
 import { TOUCH } from "../theme/tokens.ts";
 
 export const COMPOSER_WORDS = {
+  newAppStart: "Make me an app: ",
   stopping: "Stopping…",
   /** Under words sent before iOS ended the app, not known to have gone. */
   returned: "This may already have been sent. Look before you send it again.",

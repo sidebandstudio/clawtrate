@@ -855,7 +855,9 @@ export function stateView(
       const row = stmt(db, SQL_TITLE).get(taskId);
       if (row?.title_person != null) return row.title_person === person;
       const words = stmt(db, SQL_NOT_FROM).get(taskId, person) === undefined;
-      return row !== undefined && row.title_source !== "person" && words;
+      // A person typed these, for the chat or for its team, and nobody known did.
+      const typed = row?.title_source === "person" || row?.title_source === "team";
+      return row !== undefined && !typed && words;
     },
     heardService: () => stmt(db, SQL_HEARD_SERVICE).get() !== undefined,
     othersFiles: () => othersFiles(db),
@@ -1052,9 +1054,14 @@ const text = (event: StoredEvent, key: string): string => {
 };
 
 function touchTask(db: DatabaseSync, event: StoredEvent): void {
+  // The line under an imported chat is no activity there: the chat keeps its own time.
+  const { line } = event.payload as { line?: { kind?: unknown } | null };
   const changed = db
-    .prepare("UPDATE tasks SET updated_at = ?, last_sequence = ? WHERE id = ?")
-    .run(event.occurredAt, event.sequence, event.taskId);
+    .prepare(
+      `UPDATE tasks SET last_sequence = ?1,
+         updated_at = CASE WHEN ?2 AND imported = 1 THEN updated_at ELSE ?3 END WHERE id = ?4`,
+    )
+    .run(event.sequence, line?.kind === "fresh-start" ? 1 : 0, event.occurredAt, event.taskId);
   if (changed.changes !== 1) throw new Error(`${event.kind} names no task`);
 }
 

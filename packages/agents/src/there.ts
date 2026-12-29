@@ -27,6 +27,11 @@ export const SYSTEM_REACH: Reach = {
   ms: 10_000,
 };
 
+/** A look at this computer's own disks, whose folders can be on one that is off too. */
+export const HERE_REACH: Reach = { look: SYSTEM_REACH.look, ms: 1_000 };
+/** The name such look-ups go by: no computer has it. */
+const HERE = "\0here";
+
 /** The last look-up on each computer: one that is off holds one of Node's few threads, never more. */
 const last = new Map<string, Promise<unknown>>();
 
@@ -89,3 +94,10 @@ export async function lookedAtThere<T>(
     clearTimeout(limit);
   }
 }
+
+/**
+ * As `lookedAtThere`, for paths that aren't on another computer: nothing but the look itself waits on
+ * a disk that doesn't answer, and that no longer than `reach` says.
+ */
+export const lookedAtHere = <T>(check: (look: Lookups) => T, reach: Reach = HERE_REACH) =>
+  lookedAtThere(check, () => HERE, reach);

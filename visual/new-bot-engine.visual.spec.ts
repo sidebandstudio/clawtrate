@@ -249,6 +249,53 @@ async function freeModelsOffered(page: Page, owner: boolean) {
   );
 }
 
+/** Codex ready on this Mac, Claude Code not there, and OpenCode as `openCode` says. */
+async function openCodeIs(page: Page, openCode: "not-found" | "ready") {
+  await page.evaluate(
+    (openCode) =>
+      (
+        window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        }
+      ).clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, scopes: ["read", "operate", "manage", "owner"] },
+        accounts: {
+          ...state.accounts,
+          accounts: [
+            ...state.accounts.accounts.filter((each) => each.provider !== "opencode"),
+            {
+              ...state.accounts.accounts[0]!,
+              id: "opencode:opencode",
+              provider: "opencode",
+              title: "OpenCode",
+              detail: "Through OpenCode.",
+              status: openCode === "ready" ? ("ok" as const) : ("not-found" as const),
+            },
+          ],
+          models: [
+            ...state.accounts.models.filter((each) => each.provider !== "opencode"),
+            { ...state.accounts.models[0]!, provider: "opencode", name: "OpenCode picks" },
+          ],
+        },
+        engineAgents: (["claude", "codex", "opencode"] as const).map((agent) => ({
+          agent,
+          state: { claude: "not-found" as const, codex: "ready" as const, opencode: openCode }[
+            agent
+          ],
+          canInstall: true,
+          canSignIn: agent !== "opencode",
+          installCommand: null,
+          installing: false,
+          installUnfinished: false,
+          signingIn: false,
+          lastSignIn: null,
+        })),
+      })),
+    openCode,
+  );
+}
+
 /**
  * OpenCode there and signed in, but too old for any bot (`runs`) or for one that asks (`asks`), or
  * of a version no bot runs on yet.
@@ -380,6 +427,94 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       // Whole: nothing of it is cut off at its end.
       expect(await title.evaluate((each) => each.scrollWidth <= each.clientWidth)).toBe(true);
       await picture(page, `new-bot-engine-long-name-dark-${size.name}.png`);
+    });
+
+    test("#6485: an added subscription signed out by its own look stays chosen, holds Create and leads to its sign-in", async ({
+      page,
+    }) => {
+      const choices = await accountStep(page);
+      const work = (ownSignIn: "ready" | "not-signed-in") =>
+        page.evaluate((ownSignIn) => {
+          (
+            window as unknown as {
+              clawtrateFixture: {
+                setState(change: (state: ClawtrateState) => ClawtrateState): void;
+              };
+            }
+          ).clawtrateFixture.setState((state) => ({
+            ...state,
+            engineAgents: (["claude", "codex"] as const).map((agent) => ({
+              ...{ agent, state: agent === "codex" ? ("ready" as const) : ("not-found" as const) },
+              ...{ canInstall: true, canSignIn: true, installCommand: null, installing: false },
+              ...{ installUnfinished: false, signingIn: false, lastSignIn: null },
+            })),
+            accounts: {
+              ...state.accounts,
+              accounts: state.accounts.accounts.map((each) => ({
+                ...each,
+                subscription: each.id.split(":")[1]!,
+                // As the engine gives it: the status of Codex's own, and what its own look found.
+                ...(each.id === "codex:work" && { status: "ok" as const, ownSignIn }),
+              })),
+            },
+          }));
+        }, ownSignIn);
+      await work("ready");
+      const row = choices.locator('[data-value="codex:work"]');
+      await row.click();
+      await expect(newBot(page).getByTestId("create")).toBeEnabled();
+      await expect(newBot(page).getByRole("button", { name: "Sign in" })).toHaveCount(0);
+      await work("not-signed-in");
+      await expect(row).toHaveAttribute("aria-checked", "true");
+      await expect(choices.getByRole("radio", { name: CODEX })).not.toBeChecked();
+      await expect(newBot(page).getByTestId("create")).toBeDisabled();
+      await expect(newBot(page)).toContainText(
+        /Codex\s·\sWork isn't signed in on this Mac, so it can't run this bot\./,
+      );
+      await picture(page, `new-bot-engine-own-signed-out-dark-${size.name}.png`);
+      await newBot(page).getByRole("button", { name: "Sign in" }).click();
+      await expect(newBot(page)).toHaveCount(0);
+    });
+
+    test("#6485: a chosen subscription that was removed leaves nothing chosen, with a line that says why", async ({
+      page,
+    }) => {
+      const choices = await accountStep(page);
+      const listed = (work: boolean) =>
+        page.evaluate((work) => {
+          (
+            window as unknown as {
+              clawtrateFixture: {
+                setState(change: (state: ClawtrateState) => ClawtrateState): void;
+              };
+            }
+          ).clawtrateFixture.setState((state) => ({
+            ...state,
+            accounts: {
+              ...state.accounts,
+              accounts: state.accounts.accounts.flatMap((each) =>
+                each.id !== "codex:work"
+                  ? [each]
+                  : work
+                    ? [{ ...each, status: "ok" as const }]
+                    : [],
+              ),
+            },
+          }));
+        }, work);
+      await listed(true);
+      await choices.locator('[data-value="codex:work"]').click();
+      await expect(newBot(page).getByTestId("create")).toBeEnabled();
+      await listed(false);
+      await expect(choices.getByRole("radio")).toHaveCount(2);
+      await expect(choices.getByRole("radio", { checked: true })).toHaveCount(0);
+      await expect(newBot(page).getByTestId("create")).toBeDisabled();
+      await expect(newBot(page)).toContainText(
+        /Codex\s·\sWork isn't available right now\. Choose a subscription\./,
+      );
+      await picture(page, `new-bot-engine-chosen-gone-dark-${size.name}.png`);
+      await choices.getByRole("radio", { name: CODEX }).click();
+      await expect(newBot(page).getByTestId("create")).toBeEnabled();
     });
 
     test("New bot's Runs on step on an agent that lists its models: model and effort", async ({
@@ -614,6 +749,39 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       await firstRun.getByRole("button", { name: "Done" }).click();
       await expect(newBot(page).getByRole("heading", { name: "Runs on", level: 2 })).toBeVisible();
+    });
+
+    test("#6980: Set up beside an agent that isn't on this Mac opens its row, in view, and Done comes back to what was typed", async ({
+      page,
+    }) => {
+      const choices = await accountStep(page);
+      await openCodeIs(page, "not-found");
+      const request = newBot(page).getByRole("textbox", { name: "First request" });
+      await request.fill("Plan a walk.");
+      const openCode = choices.locator('[data-value="opencode:opencode"]');
+      await expect(openCode).toBeDisabled();
+      await expect(openCode).toContainText("Not on this Mac");
+      const setUp = choices.getByRole("button", { name: "Set up OpenCode" });
+      await setUp.click();
+      await expect(newBot(page)).toHaveCount(0);
+      const firstRun = page.getByTestId("first-run");
+      const row = firstRun.locator('[data-agent="opencode"]');
+      await expect(row.getByRole("button", { name: "Set up" })).toBeVisible();
+      await picture(firstRun, `new-bot-engine-set-up-missing-dark-${size.name}.png`);
+      await firstRun.getByRole("button", { name: "Done" }).click();
+      // In a low window the rows above it don't keep it out of sight.
+      await page.setViewportSize({ width: size.width, height: 420 });
+      await setUp.click();
+      await expect(row.getByRole("button", { name: "Set up" })).toBeInViewport();
+      // It is ready by the time the person comes back: theirs to choose, and not chosen for them.
+      await openCodeIs(page, "ready");
+      await firstRun.getByRole("button", { name: "Done" }).click();
+      await expect(request).toHaveValue("Plan a walk.");
+      await expect(choices.getByRole("radio", { name: CODEX })).toBeChecked();
+      await expect(setUp).toHaveCount(0);
+      await openCode.click();
+      await expect(openCode).toBeChecked();
+      await expect(newBot(page).getByTestId("create")).toBeEnabled();
     });
 
     test("a person who isn't an Owner reads on Runs on that OpenCode is an Owner's to set up, with nothing to press", async ({

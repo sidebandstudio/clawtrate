@@ -426,6 +426,15 @@ describe("New bot on the engine", () => {
       expect(draw({ ...look, engine: false })).not.toContain('data-testid="permission-line"');
     });
 
+    it("#6994: on OpenCode the job says that every command is asked about", () => {
+      const list = [account("opencode:opencode", { title: "OpenCode", status: "ok" })];
+      const more = { accounts: { models: [model("opencode", "OpenCode picks")] } };
+      const asks = { ...look, chosen: "opencode:opencode", permissions: "ask" } as const;
+      expect(besideJob(draw(asks, list, more))).toBe(
+        "Ada asks you before it changes anything or runs a command.",
+      );
+    });
+
     it("#6765: the job names the computer and explains when an agent decides or needs an update", () => {
       const remote = draw(look, [CODEX], { connection: { computer: "Studio" } });
       expect(besideJob(remote)).toBe(free.replace("this Mac", "Studio"));
@@ -619,6 +628,28 @@ describe("New bot on the engine", () => {
     });
   });
 
+  it("#6764: the first job explains the chosen access and the full warning stays above Create", () => {
+    const setup = { engine: true, first: true, chosen: "codex:codex" };
+    const beside = (html: string) =>
+      /id="b-job".*?<\/textarea>(.*?)role="radiogroup"/s.exec(html)?.[1];
+    const full = draw(setup);
+    expect(beside(full)).toContain(
+      "It can change or delete files and run commands without asking.",
+    );
+    expect(full).toContain('data-testid="model-plain">Codex picks');
+    expect(full.split("<footer")[1]).toContain("run commands on this Mac without checking");
+    const asks = draw({ ...setup, permissions: "ask" });
+    expect(beside(asks)).toContain(
+      "Juniper asks you before it changes anything or runs a command that changes something.",
+    );
+    expect(asks).not.toContain("without checking");
+    const own = draw(setup, [CODEX], {
+      engineAgents: [{ agent: "codex", canAskFirst: false } as EngineAgent],
+    });
+    expect(beside(own)).toContain("Codex decides by itself when it asks.");
+    expect(own).not.toContain("without checking");
+  });
+
   describe("with an OpenCode too old", () => {
     const old = (programNeeds: "runs" | "asks") =>
       account("opencode:opencode", {
@@ -803,7 +834,7 @@ describe("New bot on the engine", () => {
     );
     expect(create(signedOut)).toContain("disabled");
     expect(createLine(signedOut)).toBe(
-      "Codex isn't signed in on this Mac, so it can't run this bot.",
+      "Codex\u00a0·\u00a0Work isn't signed in on this Mac, so it can't run this bot.",
     );
     const missing = draw({ engine: true, chosen: "claude:claude" });
     expect(create(missing)).toContain("disabled");

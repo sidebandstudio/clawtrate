@@ -47,13 +47,14 @@ export function chatExample(job: string | null | undefined): string {
 }
 export const CREATE = "Create";
 export const CREATE_AND_ASK = "Create and ask";
+export const CREATE_ONLY = "Create only";
 /** As long as a message the composer sends. */
 export const MAX_FIRST_REQUEST_CHARS = MAX_MESSAGE_CHARS;
 
 export const requestPlaceholder = (bot: string) => `Something for ${bot} to do now`;
 
 /**
- * The line under the field: what each button sends. `plain`: the button that sends nothing.
+ * The line under the field: what each button sends. `plain`: the button when the field is empty.
  * `count`: the bots this Create makes, first setup's starters with it; only `bot` is asked.
  */
 export const requestLine = (bot: string, request: string, plain = CREATE, count = 1) =>
@@ -62,7 +63,7 @@ export const requestLine = (bot: string, request: string, plain = CREATE, count 
       ? `Create ${count} and ask sends this to ${bot} once. The others get nothing.`
       : "Optional. Leave it empty and nothing is sent."
     : requestGiven(request)
-      ? `${CREATE_AND_ASK} sends this to ${bot} once. ${plain} doesn't.`
+      ? `${CREATE_AND_ASK} sends this to ${bot} once. ${CREATE_ONLY} doesn't.`
       : `Optional. Leave it empty and ${plain} just opens ${bot}'s chat.`;
 
 /** Create and ask, named for the bots it makes when first setup makes more than one. */

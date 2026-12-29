@@ -12,6 +12,7 @@ import {
 import { createPortal } from "react-dom";
 import {
   gatewayStamp,
+  pageValueChanges,
   type AppFrame,
   type AppSession,
   type ChatFile,
@@ -70,6 +71,7 @@ import {
   type PagePart,
   type PartPlace,
 } from "./page-edits.ts";
+import { OFFERS_SAVE_AS_APP } from "./save-as-app.ts";
 import { PageEditsBar, PageMarks, PageNote, type Box } from "./PageEdits.tsx";
 
 /**
@@ -247,7 +249,11 @@ export function PageSurface({
     let records: AppFrame | null = null;
     const root = document.documentElement;
     const scheme = window.matchMedia("(prefers-color-scheme: dark)");
+    const values = () => (result === undefined ? (app?.values() ?? []) : pageValues(result));
+    let changes: ReturnType<typeof pageValueChanges>;
     function open() {
+      const kept = started ? undefined : values();
+      if (kept) changes = pageValueChanges(kept);
       const styles = getComputedStyle(root);
       const color = (name: string) => styles.getPropertyValue(name).trim();
       frame?.contentWindow?.postMessage(
@@ -258,7 +264,7 @@ export function PageSurface({
             : {
                 source,
                 runtime: runtime!.worker,
-                kept: result === undefined ? (app?.values() ?? []) : pageValues(result),
+                kept,
                 ...(app && { app: { connected: app.state.connected }, fills }),
               }),
           dark: styles.colorScheme === "dark",
@@ -314,8 +320,10 @@ export function PageSurface({
         return;
       }
       if ("kept" in data) {
-        if (result !== undefined) keepPageValues(result, data.kept);
-        else records?.receive({ kept: data.kept });
+        if (!started) return;
+        const kept = app ? changes(values(), data.kept) : data.kept;
+        if (result !== undefined) keepPageValues(result, kept);
+        else records?.receive({ kept });
         return;
       }
       if (data.started && !up) {
@@ -437,6 +445,7 @@ export function InteractivePage(props: { taskKey: string; file: ChatFile } & Pag
   useEditsTick();
   const othersChat = useContext(CardEnvContext)?.othersChat;
   const keepsApps =
+    OFFERS_SAVE_AS_APP &&
     connection.apps === true &&
     connection.status === "connected" &&
     connection.canManage &&
@@ -468,6 +477,7 @@ export function InteractivePage(props: { taskKey: string; file: ChatFile } & Pag
       latest={versions.at(-1)?.artifactId ?? null}
       transcript={transcript}
       revises={connection.pageRevisions === true}
+      hasApps={connection.apps === true}
       {...(keepsApps && !props.onStop && { onSaveAsApp: saveAsApp })}
     />
   );
@@ -537,6 +547,7 @@ function PageSheet({
   latest,
   transcript,
   revises,
+  hasApps,
   onSaveAsApp,
   ...tools
 }: {
@@ -553,6 +564,8 @@ function PageSheet({
   transcript: Transcript | undefined;
   /** The engine gives a bot the page its edits are for. Without that they can't be applied. */
   revises: boolean;
+  /** The engine has apps. Without them one saved as an app has nowhere to open. */
+  hasApps: boolean;
   /** Makes an app of a version. */
   onSaveAsApp?: (version: string) => Promise<unknown>;
 } & PageTools) {
@@ -653,7 +666,8 @@ function PageSheet({
   const title = titleOf(shownFile);
   const version = shownFile.artifactId;
   // The first version saved is drawn as its app; this is one of the others.
-  const appId = [...earlier, file].find((each) => each.artifactId === version)?.app;
+  const savedAs = [...earlier, file].find((each) => each.artifactId === version)?.app;
+  const appId = hasApps ? savedAs : undefined;
   const result = version === null ? undefined : pageResult(taskKey, version);
   const live = useLiveFrame((visible || expanded) && drawn !== null, expanded, true);
   const inline = useRef<HTMLDivElement>(null);

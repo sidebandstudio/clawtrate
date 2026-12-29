@@ -25,8 +25,11 @@ export type MenuBarLine =
   | { kind: "separator" }
   | { kind: "action"; label: string; action: MenuBarAction };
 
-/** The menu bar item: the count beside its image ("" for none) and its menu. */
-export type MenuBar = { count: string; lines: MenuBarLine[] };
+/**
+ * The menu bar item: the count beside its image ("" for none) and its menu. `control` is there while
+ * a bot of the app's own engine has this Mac, with whether someone took control of it.
+ */
+export type MenuBar = { count: string; lines: MenuBarLine[]; control?: { paused: boolean } };
 
 /** The state the decisions read: the engine's, or null when the app runs on no engine. */
 type Engine = Pick<ClawtrateState, "connection" | "bots" | "tasksByBot"> | null;
@@ -57,18 +60,19 @@ export function quitQuestion(engine: NonNullable<Engine>): string | null {
   return `${noticeName(bot?.name ?? "") ?? "A bot"} is still working. Quit and stop it?`;
 }
 
-/** The bots with a run the engine's stop ends: at work, or waiting for approval. */
+/** The bots with a run the engine's stop ends: at work, or waiting for approval or a hidden answer. */
 export const stoppedBotIds = ({ tasksByBot }: NonNullable<Engine>): string[] =>
   Object.keys(tasksByBot).filter((id) => tasksByBot[id]!.some(endsWithEngine));
 
-/** `quitQuestion`, and its words where a bot it stops isn't at work but waits for approval. */
+/** `quitQuestion`, and its words where quitting also ends a request. */
 function stopQuestion(engine: NonNullable<Engine>, stops: string[]): string | null {
   const working = workingBotIds(engine).length;
-  if (stops.length === working) return quitQuestion(engine);
+  const hidden = stops.some((id) => engine.tasksByBot[id]!.some((task) => task.liveHiddenQuestion));
+  if (!hidden && stops.length === working) return quitQuestion(engine);
   if (stops.length > 1)
-    return `${stops.length} bots are ${working ? "still working or " : ""}waiting for approval. Quit and stop them?`;
+    return `${stops.length} bots are ${working ? "still working or " : ""}waiting for ${hidden ? "you" : "approval"}. Quit and stop them?`;
   const bot = engine.bots.find((bot) => bot.id === stops[0]);
-  return `${noticeName(bot?.name ?? "") ?? "A bot"} is waiting for approval. Quit and stop it?`;
+  return `${noticeName(bot?.name ?? "") ?? "A bot"} is waiting for ${hidden ? "a hidden answer" : "approval"}. Quit and stop it?`;
 }
 
 /**
@@ -125,8 +129,9 @@ export function quitAsk(own: Engine, background: Background, update = false): Qu
 }
 
 /**
- * What a client's engine said while a question held this process: an answer to a read comes after
- * it. An engine that is gone says so instead, and one that says nothing is waited for `ms`.
+ * What a client's engine has said by now, also while a question held this process: an answer to a
+ * read comes after it. An engine that is gone says so instead, and one that says nothing is waited
+ * for `ms`.
  */
 export async function caughtUp(
   clients: Pick<EngineClient, "readNow" | "store">[],
@@ -151,14 +156,16 @@ export async function caughtUp(
 }
 
 /**
- * Asks before a quit that stops a bot's run. With background bots, Quit is held until what was
- * asked is known to be so still (`caughtUp`: the dialog holds the process, so nothing changes here
- * while it is up). It asks again when the quit would stop a bot it didn't name, or when the ones it
- * said keep working may not. A quit asked for meanwhile is the same one.
+ * Asks before a quit that stops a bot's run. A question on the window is answered later, and the
+ * chat behind it goes on (#6308): the quit is held meanwhile. One that holds the process is answered
+ * at once, with nothing changed here while it was up. After the first kind, and with background
+ * bots, Quit is held until what was asked is known to be so still (`caughtUp`). It asks again when
+ * the quit would stop a bot it didn't name, or when the ones it said keep working may not. A quit
+ * asked for meanwhile is the same one.
  */
 export function quitAsker(app: {
   now(): { own: Engine; background: Background };
-  show(dialog: QuitDialog): number;
+  show(dialog: QuitDialog, update: boolean): number | Promise<number>;
   caughtUp(): Promise<void>;
   /** The held quit goes ahead: it asks here once more, and is told `stop`. */
   quit(): void;
@@ -167,12 +174,10 @@ export function quitAsker(app: {
 }) {
   let asking = false;
   let agreed = false;
-  const answerTo = (ask: QuitAsk) => {
-    const answer = app.show(ask.dialog);
-    return answer === 0 ? "keep" : answer === 1 ? "stop" : "cancel";
-  };
-  const hold = async (said: QuitAsk) => {
-    let answer: ReturnType<typeof answerTo> = "stop";
+  const named = (answer: number): "keep" | "stop" | "cancel" =>
+    answer === 0 ? "keep" : answer === 1 ? "stop" : "cancel";
+  const hold = async (said: QuitAsk, shown: number | Promise<number>) => {
+    let answer = named(await shown);
     while (answer === "stop") {
       await app.caughtUp();
       const { own, background } = app.now();
@@ -184,7 +189,7 @@ export function quitAsker(app: {
       )
         break;
       said = next;
-      answer = answerTo(said);
+      answer = named(await app.show(said.dialog, false));
     }
     asking = false;
     if (answer !== "stop") return app.stayed(answer);
@@ -197,14 +202,14 @@ export function quitAsker(app: {
     const { own, background } = app.now();
     const ask = quitAsk(own, background, update);
     if (ask === null) return undefined;
-    asking = background !== null;
-    const answer = answerTo(ask);
-    if (answer === "stop" && ask.dialog.detail !== undefined) {
-      void hold(ask);
+    asking = true;
+    const shown = app.show(ask.dialog, update);
+    if (typeof shown !== "number" || (named(shown) === "stop" && ask.dialog.detail !== undefined)) {
+      void hold(ask, shown);
       return "cancel";
     }
     asking = false;
-    return answer;
+    return named(shown);
   };
 }
 
@@ -215,6 +220,20 @@ const quitLine = (own: Engine, background: Background): string =>
     : hasBots(background)
       ? "Quit and stop notifications on this Mac"
       : "Quit Clawtrate";
+
+/**
+ * Whether the menu offers Take control, and what it says: read from the engine's row of the task, as
+ * the chat's line is, and only for who may press it in the computer view.
+ */
+function controlOf(own: Engine): MenuBar["control"] {
+  const task = Object.values(own?.tasksByBot ?? {})
+    .flat()
+    .find((each) => each.usesMac);
+  if (!own || !task || own.connection.status !== "connected") return undefined;
+  const { scopes, macAccessOnly, virtualScreen } = own.connection;
+  if (!scopes.includes("owner") || macAccessOnly || virtualScreen) return undefined;
+  return { paused: task.macPaused === true };
+}
 
 /**
  * The menu bar item while bots live on this Mac, the app's own engine's and the background ones;
@@ -269,7 +288,8 @@ export function menuBarOf(
     { kind: "action", label: "Open Clawtrate", action: "open" },
     { kind: "action", label: quitLine(own, background), action: "quit" },
   );
-  return { count: working > 0 ? String(working) : "", lines };
+  const control = controlOf(own);
+  return { count: working > 0 ? String(working) : "", lines, ...(control && { control }) };
 }
 
 export function menuBarTemplate(
@@ -287,21 +307,36 @@ export function menuBarTemplate(
   });
 }
 
-/** A windowless session adds a local Stop above any menu the person already has. */
+/**
+ * A windowless session adds a local Stop above any menu the person already has. While it is a bot's,
+ * `control` puts the computer view's own two buttons before it, whichever of them does something.
+ */
 export function computerMenuTemplate(
   current: ComputerActivity | null,
   usual: ReturnType<typeof menuBarTemplate>,
+  control?: { paused: boolean; press(take: boolean): void },
 ) {
   if (!current) return usual;
   const name = noticeName(current.name ?? "");
+  const offered = current.kind === "bot" ? control : undefined;
   const label =
-    current.kind === "bot" && current.waiting
-      ? "Waiting while you use the Mac"
-      : current.kind === "bot"
-        ? `${name ?? "A bot"} is using this Mac`
-        : `${name ?? "A paired device"} is ${current.kind} this Mac`;
+    current.kind !== "bot"
+      ? `${name ?? "A paired device"} is ${current.kind} this Mac`
+      : offered?.paused
+        ? `${name ?? "A bot"} is paused on this Mac`
+        : current.waiting
+          ? "Waiting while you use the Mac"
+          : `${name ?? "A bot"} is using this Mac`;
   return [
     { label, enabled: false },
+    ...(offered
+      ? [
+          {
+            label: offered.paused ? "Watching" : "Take control",
+            click: () => offered.press(!offered.paused),
+          },
+        ]
+      : []),
     { label: "Stop computer use", click: current.stop },
     ...(usual.length ? [{ type: "separator" as const }, ...usual] : []),
   ];

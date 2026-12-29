@@ -94,11 +94,14 @@ export function unhandedFileLink(
     <span className="md-code-run">
       {named ? (
         <>
-          (<code>{path}</code>){after}
+          <span data-counted="">
+            (<code>{path}</code>)
+          </span>
+          {after}
         </>
       ) : (
         <>
-          <code>{path}</code>
+          <code data-counted="">{path}</code>
           {after}
         </>
       )}
@@ -106,7 +109,9 @@ export function unhandedFileLink(
   );
   return named ? (
     <>
-      {children} {code}
+      {children}
+      <span data-counted=""> </span>
+      {code}
     </>
   ) : (
     code
@@ -171,6 +176,7 @@ export function ReplyFileLink({
       <button
         type="button"
         className="reply-file-link"
+        data-counted={label}
         onClick={() => open({ file, taskKey, sentAt, shown, rowId: rowOf(file) })}
       >
         <FileIcon aria-hidden="true" />

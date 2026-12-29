@@ -454,10 +454,10 @@ it("#6517 #4322 #6490: the first Team chat sends to the chosen helper and keeps 
 });
 
 /** What is typed in the earlier chat and in the current one, `team`'s, across the way from one to the other. */
-async function keepsBothDrafts(team: BotTeam) {
+async function keepsBothDrafts(team: BotTeam, before = chosen) {
   const view = world();
   const { compose, field, type } = messageBox(view);
-  const earlier = task({ ...chosen, chatKey: "earlier" });
+  const earlier = task({ ...before, chatKey: "earlier" });
   const current = { ...team, chatKey: "current" };
   await view.publish(current, task(current), undefined, undefined, [earlier]);
   await compose("current");
@@ -465,20 +465,32 @@ async function keepsBothDrafts(team: BotTeam) {
   await type("Already typed here.");
   await compose("earlier");
   await type("How many are left?");
-  expect(textOf(view.byId("team-receives"))).toBe(
-    "Messages here go to Pip, or the bot you name with @. June and Otto may still see them.",
-  );
+  const prompt =
+    before.route === "open"
+      ? "Messages here go to Pip, or the bot you name with @. June and Otto may still see them."
+      : "Messages here go to Pip, who may still ask June and Otto.";
+  expect(textOf(view.byId("team-receives"))).toBe(prompt);
   await view.banner(false, earlier);
   await view.pressBanner();
   // Only the way there, with no words to put in its box.
   expect(view.opened).toEqual([["pip", "current"]]);
   await compose("current");
   expect(field().value).toBe("Already typed here.");
+  expect(view.all({ "data-testid": "team-receives" })).toEqual([]);
   await compose("earlier");
   expect(field().value).toBe("How many are left?");
+  expect(textOf(view.byId("team-receives"))).toBe(prompt);
   expect(view.commands).toEqual([]);
 }
 
 it("#6676: going on from a chat with a bot taken off the team sends nothing and keeps the draft of each chat", async () => {
   await keepsBothDrafts({ ...chosen, members: chosen.members.slice(0, 2) });
+});
+
+it("#6677: going on to the chat through the lead sends nothing and keeps the draft of each chat", async () => {
+  await keepsBothDrafts({ ...chosen, route: "lead" });
+});
+
+it("#6677: switching from Through the lead to Team chat keeps each draft and restores the earlier prompt", async () => {
+  await keepsBothDrafts(chosen, old);
 });

@@ -5615,6 +5615,10 @@ button.settings-card-open:hover {
   box-shadow: none;
 }
 
+.rail[data-width="pictures"] .rail-apps > button[aria-current] {
+  background: var(--bg-selected);
+}
+
 .rail[data-width="pictures"] .rail-head {
   justify-content: center;
   margin: 0 0 4px;

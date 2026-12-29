@@ -88,33 +88,32 @@ it("#5356: typing an answer still counts once the run has ended, until the perso
     // Chosen for another question, it says nothing of this one.
     expect(composerFor(ended, { ...HERE, queueFor: "another" })).toMatchObject(ANSWERS);
   }
-  // The older of two, as while the bot waits, and a secret one as any other.
+  // The older of two, as while the bot waits. A secret one takes none: it would be a message.
   const two = chat(asks("q1"), asks("q2", { secret: true }), ends("stopped"));
   expect(composerFor(two, HERE).answers?.id).toBe(two.questions[0]!.id);
   const secret = composerFor(chat(asks("q1", { secret: true }), ends("stopped")), HERE);
-  expect(secret).toMatchObject(ANSWERS);
-  expect(secret.answers?.questions[0]?.secret).toBe(true);
+  expect(secret).toMatchObject({ placeholder: "Message Ada", mode: "send", answers: null });
 });
 
 it("#4124: words typed where a secret is asked for are its answer, however they begin and whatever is beside them", () => {
-  for (const told of [[], [ends("stopped")]]) {
-    const asks1 = chat(asks("q1", { secret: true }), ...told);
-    const { id } = asks1.questions[0]!;
-    // It may begin as a command does.
-    expect(composerFor(asks1, { ...HERE, command: true })).toMatchObject({
-      ...ANSWERS,
-      answers: { id },
-    });
-    for (const more of [{}, { command: true }, { wordsOnly: false }])
-      expect(secretAsked(asks1, { ...HERE, ...more })).toBe(id);
-    expect(secretAsked(asks1, { ...HERE, connected: false, canAnswer: false })).toBe(id);
-    // The person writes a message instead, or may not answer here.
-    expect(secretAsked(asks1, { ...HERE, queueSends: true, queueFor: id })).toBeNull();
-    expect(secretAsked(asks1, { ...HERE, canAnswer: false })).toBeNull();
-  }
+  const asks1 = chat(asks("q1", { secret: true }));
+  const { id } = asks1.questions[0]!;
+  // It may begin as a command does.
+  expect(composerFor(asks1, { ...HERE, command: true })).toMatchObject({
+    ...ANSWERS,
+    answers: { id },
+  });
+  for (const more of [{}, { command: true }, { wordsOnly: false }])
+    expect(secretAsked(asks1, { ...HERE, ...more })).toBe(id);
+  expect(secretAsked(asks1, { ...HERE, connected: false, canAnswer: false })).toBe(id);
+  // The person writes a message instead, or may not answer here.
+  expect(secretAsked(asks1, { ...HERE, queueSends: true, queueFor: id })).toBeNull();
+  expect(secretAsked(asks1, { ...HERE, canAnswer: false })).toBeNull();
   expect(secretAsked(chat(asks("q1")), HERE)).toBeNull();
-  const passed = chat(asks("q1", { secret: true }), ends("stopped"), person("m2", 2));
-  expect(secretAsked(passed, HERE)).toBeNull();
+  // Only the run that asked takes one.
+  const over = [asks("q1", { secret: true }), ends("stopped")] as const;
+  for (const told of [chat(...over), chat(...over, person("m2", 2))])
+    expect(secretAsked(told, HERE)).toBeNull();
 });
 
 it.each<[string, Told[], object?]>([
