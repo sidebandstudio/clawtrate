@@ -1,4 +1,5 @@
 import { keepTabInside } from "./chat-focus.ts";
+import { scrolledByChat } from "./cards/still.ts";
 import { BesideAppContext } from "./apps/AppCard.tsx";
 import { AppTag } from "./apps/AppChat.tsx";
 import { ThemeExchangeRow, useThemeExchanges } from "./appearance/designer/ThemeExchange.tsx";
@@ -1059,6 +1060,7 @@ const TranscriptView = memo(function TranscriptView({
         element.getBoundingClientRect().top -
         band;
     }
+    scrolledByChat(element);
     element.scrollTop = top;
     pinAt(element.scrollTop);
   }, [pinAt, live.needsYou]);
@@ -1124,6 +1126,7 @@ const TranscriptView = memo(function TranscriptView({
     if (!line || !inView) return;
     const over = lineTop() - line.getBoundingClientRect().top;
     if (over <= 0) return;
+    scrolledByChat(element);
     element.scrollTop -= over;
     pinAt(null);
     following.current = false;
@@ -1392,6 +1395,7 @@ const TranscriptView = memo(function TranscriptView({
       if (!element) return;
       const turn = element.querySelector(`[data-item="${CSS.escape(place.item)}"]`);
       if (turn) openFoldsAround(turn);
+      scrolledByChat(element);
       if (turn === null) element.scrollTop = 0;
       else {
         prepareHistoryJump(turn);

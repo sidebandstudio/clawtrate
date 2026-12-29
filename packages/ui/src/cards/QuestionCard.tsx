@@ -437,7 +437,8 @@ function PendingQuestion({
       }
       if (answerOnly) return;
       event.stopPropagation();
-      dismiss();
+      // Clearing what was typed, above, takes nothing from anyone: only a skip waits (#7286).
+      if (cardStands(event.currentTarget)) dismiss();
     }
   };
 
@@ -559,7 +560,7 @@ function PendingQuestion({
                       draft.own.trim() !== ""
                     ) {
                       event.preventDefault();
-                      if (!event.repeat) submit();
+                      if (!event.repeat && cardStands(event.currentTarget)) submit();
                     }
                   }}
                 />

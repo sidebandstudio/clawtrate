@@ -9,6 +9,7 @@ import {
   type BridgeCommand,
   type ClawtrateBridge,
   type ClawtrateState,
+  type QuestionCard,
 } from "@clawtrate/core";
 import { createElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -16,7 +17,8 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { DecideButton } from "../src/cards/DecideButton.tsx";
 import { MailCardView } from "../src/cards/MailCard.tsx";
-import { cardStands, STILL_MS } from "../src/cards/still.ts";
+import { QuestionCardView } from "../src/cards/QuestionCard.tsx";
+import { cardStands, scrolledByChat, STILL_MS } from "../src/cards/still.ts";
 import { act, create, setUpRailWorld, textOf } from "./rail-harness.ts";
 
 setUpRailWorld();
@@ -51,6 +53,8 @@ function laidOut(top: number) {
   return { chat, card, at, button };
 }
 type Laid = ReturnType<typeof laidOut>;
+/** Something in the chat that an event comes from. */
+const within = (chat: object) => ({ closest: () => chat, matches: () => false });
 
 /** "Allow" on a card laid out as `on` says. */
 async function drawn(on: Laid) {
@@ -66,7 +70,9 @@ async function drawn(on: Laid) {
     tree.root.findAll(({ type }) => type === "button")[0]!.props as Record<string, unknown>;
   return {
     pressed,
-    arriving: () => props()["data-arriving"] === "" && props()["aria-disabled"] === true,
+    arriving: () => props()["data-arriving"] === "",
+    /** What VoiceOver is told. */
+    unavailable: () => props()["aria-disabled"] === true,
     /** `detail`: how many clicks; none for a key's press. */
     press: (detail = 1) => act(() => (props().onClick as (event: object) => void)({ detail })),
   };
@@ -75,14 +81,14 @@ const wait = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
 
 it("#7286: a card that has just appeared takes no press for half a second, by pointer or by key, and then it does", async () => {
   const at = await drawn(laidOut(200));
-  expect(at.arriving()).toBe(true);
+  expect([at.arriving(), at.unavailable()]).toEqual([true, true]);
   await at.press();
   await at.press(0);
   await wait(STILL_MS - 1);
   await at.press();
   expect(at.pressed).not.toHaveBeenCalled();
   await wait(1);
-  expect(at.arriving()).toBe(false);
+  expect([at.arriving(), at.unavailable()]).toEqual([false, false]);
   await at.press();
   await at.press(0);
   expect(at.pressed).toHaveBeenCalledTimes(2);
@@ -102,7 +108,8 @@ it("#7286: a card that comes to stand where another was takes no click until it 
   on.at.top = 200;
   await at.press();
   expect(at.pressed).not.toHaveBeenCalled();
-  expect(at.arriving()).toBe(true);
+  // A key still presses it, so it is never called unavailable for its moving.
+  expect([at.arriving(), at.unavailable()]).toEqual([true, false]);
   // Still on its way: the half second is from where it comes to rest.
   await wait(300);
   on.at.top = 180;
@@ -126,7 +133,7 @@ it("#7286: what the person scrolls themselves can be pressed at once; what the c
     on.chat.scrollTop += by;
     on.at.top -= by;
   };
-  hands.wheel!({ type: "wheel" });
+  hands.wheel!({ type: "wheel", target: within(on.chat) });
   scroll(150);
   await at.press();
   expect(at.pressed).toHaveBeenCalledOnce();
@@ -137,12 +144,48 @@ it("#7286: what the person scrolls themselves can be pressed at once; what the c
   expect(at.arriving()).toBe(true);
 });
 
+for (const [what, event] of [
+  ["a wheel over another area", { type: "wheel", target: { closest: () => null } }],
+  ["a wheel over another chat", { type: "wheel", target: { closest: () => ({ scrollTop: 0 }) } }],
+  ["a scroll key that a field took", { type: "keydown", key: "End", field: true }],
+] as const)
+  it(`#7286: ${what} doesn't make the chat's own scroll the person's`, async () => {
+    const on = laidOut(420);
+    const at = await drawn(on);
+    await wait(5 * STILL_MS);
+    const target = "field" in event ? { ...within(on.chat), matches: () => true } : event.target;
+    hands[event.type]!({ ...event, target });
+    on.chat.scrollTop += 150;
+    on.at.top -= 150;
+    await at.press();
+    expect(at.pressed).not.toHaveBeenCalled();
+  });
+
+it("#7286: the chat following its end is no scroll of the person's, also while they scroll it", async () => {
+  const on = laidOut(420);
+  const at = await drawn(on);
+  await wait(5 * STILL_MS);
+  hands.wheel!({ type: "wheel", target: within(on.chat) });
+  scrolledByChat(on.chat as unknown as Element);
+  on.chat.scrollTop += 150;
+  on.at.top -= 150;
+  await at.press();
+  expect(at.pressed).not.toHaveBeenCalled();
+  // Once it has stood still, their own next scroll counts as theirs again.
+  await wait(5 * STILL_MS);
+  hands.wheel!({ type: "wheel", target: within(on.chat) });
+  on.chat.scrollTop += 80;
+  on.at.top -= 80;
+  await at.press();
+  expect(at.pressed).toHaveBeenCalledOnce();
+});
+
 it("#7286: letters typed and a pointer that only moves are no scroll of the person's own", async () => {
   const on = laidOut(420);
   const at = await drawn(on);
   await wait(5 * STILL_MS);
-  hands.keydown!({ type: "keydown", key: "a" });
-  hands.pointermove!({ type: "pointermove", buttons: 0 });
+  hands.keydown!({ type: "keydown", key: "a", target: within(on.chat) });
+  hands.pointermove!({ type: "pointermove", buttons: 0, target: within(on.chat) });
   on.chat.scrollTop = 150;
   on.at.top = 270;
   await at.press();
@@ -223,4 +266,92 @@ it("#7286: an email's Send doesn't go out by a click that came as its card did",
   await wait(STILL_MS);
   await send();
   expect(sent).toMatchObject([{ type: "resolveApproval", decision: "allow-once" }]);
+});
+
+/** Fern's question on its card, with `typed` in the field for the person's own answer. */
+async function question(typed: string) {
+  vi.stubGlobal("HTMLTextAreaElement", class {});
+  const card = {
+    ...{ id: "q1", runId: "u1", status: "pending", createdAt: 1, expiresAt: null, answers: null },
+    questions: [
+      {
+        ...{ id: "answer", header: "", question: "Which bed?", options: [], optionsOmitted: 0 },
+        ...{ multiSelect: false, allowsOther: true },
+      },
+    ],
+    ...{ submitting: false, error: null, raw: { kind: "question" }, ordinary: true },
+    ...{ sent: null, settledBy: [] },
+  } as unknown as QuestionCard;
+  const may = { status: "connected", engine: true, canAnswer: true, canOperate: true };
+  const connection = { ...initialState.connection, ...may };
+  const state = { ...initialState, connection } as unknown as ClawtrateState;
+  const sent: string[] = [];
+  const value = {
+    ...{ taskKey: "t1", bot: { id: "fern", name: "Fern" }, bots: [], connection, connected: true },
+    ...{ transcript: { questions: [card] }, runOf: () => undefined },
+    invoke: async ({ type }: BridgeCommand) => void sent.push(type),
+  } as unknown as CardEnv;
+  const on = laidOut(200);
+  let tree!: ReturnType<typeof create>;
+  await act(() => {
+    tree = create(
+      createElement(BridgeProvider, {
+        bridge: { getState: () => state, subscribe: () => () => {} } as unknown as ClawtrateBridge,
+        children: createElement(CardEnvContext.Provider, {
+          value,
+          children: createElement(QuestionCardView, { card, domId: "q" }),
+        }),
+      }),
+      {
+        createNodeMock: ({ type }: { type: unknown }) =>
+          type === "button" ? { ...on.button } : null,
+      },
+    );
+  });
+  trees.push(tree);
+  type Props = Record<"value" | "onChange" | "onKeyDown", never>;
+  const props = (is: (each: { type: unknown; props: Record<string, unknown> }) => boolean) =>
+    tree.root.findAll(is)[0]!.props as unknown as Props;
+  const field = () => props(({ type }) => type === "textarea");
+  const type = (value: string) =>
+    act(() => (field().onChange as (event: object) => void)({ target: { value } }));
+  if (typed) await type(typed);
+  const own = new (globalThis as unknown as { HTMLTextAreaElement: new () => object })();
+  Object.assign(own, { closest: () => ({ dataset: { question: "answer" } }) });
+  const key = (name: string) => ({
+    ...{ key: name, nativeEvent: {}, currentTarget: within(on.card), target: own },
+    ...{ preventDefault() {}, stopPropagation() {} },
+  });
+  const press = (at: Props, name: string) =>
+    act(async () => (at.onKeyDown as (event: object) => void)(key(name)));
+  return {
+    sent,
+    words: () => field().value as string,
+    enter: () => press(field(), "Enter"),
+    escape: () =>
+      press(
+        props(({ props: each }) => each["data-testid"] === "question-card"),
+        "Escape",
+      ),
+  };
+}
+
+it("#7286: Enter in the field of a question that has just appeared answers nothing yet, and what is typed there stays", async () => {
+  const at = await question("The north bed");
+  await at.enter();
+  expect([at.sent, at.words()]).toEqual([[], "The north bed"]);
+  await wait(STILL_MS);
+  await at.enter();
+  expect(at.sent).toEqual(["answerQuestion"]);
+});
+
+it("#7286: Escape skips no question that has just appeared, and clears what is typed there at once", async () => {
+  const at = await question("The north bed");
+  await at.escape();
+  expect([at.sent, at.words()]).toEqual([[], ""]);
+  await at.escape();
+  expect(at.sent).toEqual([]);
+  await wait(STILL_MS);
+  await at.escape();
+  expect(at.sent).toEqual(["dismissQuestion"]);
 });

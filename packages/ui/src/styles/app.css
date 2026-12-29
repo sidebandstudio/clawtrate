@@ -282,8 +282,10 @@ textarea {
 
 /* A deciding button that has only just come to stand here (DecideButton.tsx): plain and readable, not
    greyed out, until a press on it counts. A main one then takes its own colour. */
-.button[data-arriving][aria-disabled="true"]:not(:disabled),
-.button[data-arriving][aria-disabled="true"]:not(:disabled):hover {
+.button[data-arriving]:not(:disabled),
+.button[data-arriving]:not(:disabled):hover,
+.button[data-arriving][aria-disabled="true"],
+.button[data-arriving][aria-disabled="true"]:hover {
   background: var(--bg-bubble);
   color: var(--text);
 }
