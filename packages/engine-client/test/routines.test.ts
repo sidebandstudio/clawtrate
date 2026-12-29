@@ -7,6 +7,7 @@ import type { ScriptStep } from "@clawtrate/agents";
 import {
   AttachmentStore,
   fieldsOf,
+  parseBridgeCommand,
   reviewOf,
   type NewRoutine,
   type Routine,
@@ -28,13 +29,17 @@ const PNG = Buffer.from(
   "base64",
 );
 
-function withoutFileTurns(me: Peer, key: string) {
+function withoutFileTurns(me: Peer, key: string, places: Record<string, number> = {}) {
   const record = me.client.record(key)!;
   vi.spyOn(me.client, "record").mockReturnValue({
     ...record,
-    messages: record.messages.map((message) =>
-      message.file ? { ...message, turnId: null } : message,
-    ),
+    messages: record.messages
+      .map((message) => ({
+        ...message,
+        ...(message.file && { turnId: null }),
+        ordinal: places[message.text] ?? message.ordinal,
+      }))
+      .sort((a, b) => a.ordinal - b.ordinal),
   });
   return record;
 }
@@ -812,43 +817,150 @@ describe("routines on the engine", () => {
     expect(writes(me)).toHaveLength(before);
   });
 
-  it('finds an "every" routine with no anchor whose create answer was lost, so a retry makes none', async () => {
+  for (const [client, reuseKey] of [
+    ["a client sending reuseKey", true],
+    ["a client omitting reuseKey", undefined],
+  ] as const)
+    it(`#7172: the bridge checks the right receipt after two presses and a rename for ${client}`, async () => {
+      const { address } = await engine([]);
+      const me = await peer(address);
+      const input = { ...routine(await bot(me)), schedule: { ...HOURLY, anchorMs: Date.now() } };
+      const key = randomUUID();
+      const form = { key, input, stamp: stamp(me.client), ...(reuseKey && { reuseKey }) };
+      const create = parseBridgeCommand({ type: "createRoutine", ...form });
+      const check = parseBridgeCommand({ type: "checkRoutineCreate", ...form });
+      if (create.type !== "createRoutine" || check.type !== "checkRoutineCreate")
+        throw new Error("Unexpected routine command");
+      expect(create.reuseKey).toBe(reuseKey);
+      expect(check.reuseKey).toBe(reuseKey);
+      const first = await me.apply(create);
+      const second = await me.apply(create);
+      if (first.status !== "saved" || second.status !== "saved") throw new Error("Not saved");
+      const id = second.routine.id;
+      const ids = writes(me).map((frame) => frame.id);
+      if (reuseKey) {
+        expect(ids).toEqual([key, key]);
+        expect(id).toBe(first.routine.id);
+      } else {
+        expect(ids).not.toContain(key);
+        expect(new Set(ids).size).toBe(2);
+        expect(id).not.toBe(first.routine.id);
+      }
+      expect(await me.apply(check)).toMatchObject({ status: "matches", routine: { id } });
+      await me.client.command("checkin.update", { checkInId: id, name: "Renamed" });
+      expect(await me.apply(check)).toMatchObject({
+        status: "changed",
+        routine: { id, name: "Renamed" },
+      });
+    });
+
+  it("#7172: a lost create finds only its own routine after another device renames it", async () => {
     const { address } = await engine([]);
     const me = await peer(address);
+    const other = await peer(address);
     const botId = await bot(me);
+    const second = await bot(me, "Other");
     await until(me.client, (state) => state.routines.status === "loaded");
-
-    // The write goes; the connection drops as it is read back, and does not come back.
+    const input = routine(botId);
+    const key = randomUUID();
     me.cut.after = (frame) => frame.kind === "checkin.get";
     const creating = me.apply({
       type: "createRoutine",
-      input: routine(botId),
-      key: "draft-4",
+      input,
+      key,
+      reuseKey: true,
       stamp: stamp(me.client),
     });
     await until(me.client, (state) => state.connection.status === "reconnecting");
     me.client.disconnect();
     expect(await creating).toMatchObject({ status: "unknown" });
+    await until(other.client, (state) => state.routines.routines.length === 1);
+    const id = listed(other)[0]!.id;
+    await other.client.command("checkin.update", { checkInId: id, name: "Renamed" });
+    await other.apply({
+      type: "createRoutine",
+      input: routine(second),
+      key: randomUUID(),
+      stamp: stamp(other.client),
+    });
 
     await me.client.connect({ url: address });
     await connected(me.client);
-    const check = (input: NewRoutine) =>
-      me.apply({ type: "checkRoutineCreate", input, key: "draft-4", stamp: stamp(me.client) });
-    const checked = await check(routine(botId));
-    expect(checked).toMatchObject({ status: "matches", routine: { name: "Morning check" } });
-    // As the editor does: it makes the routine again only when the check finds none.
-    if (checked.status === "missing")
-      await me.apply({
-        type: "createRoutine",
-        input: routine(botId),
-        key: "draft-5",
-        stamp: stamp(me.client),
-      });
-    await until(me.client, (state) => state.routines.status === "loaded");
+    const check = { type: "checkRoutineCreate" as const, input, key, stamp: stamp(me.client) };
+    expect(await me.apply({ ...check, reuseKey: true })).toMatchObject({
+      status: "changed",
+      routine: { id, botId, name: "Renamed" },
+    });
+    expect(
+      await me.apply({ type: "readRoutineCreate", commandId: key, stamp: stamp(me.client) }),
+    ).toBe(id);
+    expect(writes(me)).toHaveLength(1);
+  });
+
+  it("#7172: reconnecting after a lost create answer sends nothing again by itself", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const key = randomUUID();
+    me.cut.after = (frame) => frame.kind === "checkin.create";
+    const saving = me.apply({
+      type: "createRoutine",
+      input: routine(botId),
+      reuseKey: true,
+      key,
+      stamp: stamp(me.client),
+    });
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    me.clock.advance(RETRY_FIRST_MS);
+    await connected(me.client);
+    expect(await saving).toMatchObject({ status: "unknown" });
+    expect(writes(me).map((frame) => frame.id)).toEqual([key]);
+  });
+
+  it("#7172: a late create and a second press make one routine and keep a later edit", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const key = randomUUID();
+    const input = { ...routine(botId), schedule: { ...HOURLY, anchorMs: Date.now() } };
+    const create = () =>
+      me.apply({ type: "createRoutine", input, key, reuseKey: true, stamp: stamp(me.client) });
+    const first = await create();
+    if (first.status !== "saved") throw new Error("not saved");
+    const id = first.routine.id;
+    await me.client.command("checkin.update", { checkInId: id, name: "Renamed" });
+    expect(await create()).toMatchObject({ status: "saved", routine: { id, name: "Renamed" } });
     expect(listed(me)).toHaveLength(1);
-    // An anchor the draft names is held to.
-    const anchored = { ...routine(botId), schedule: { ...HOURLY, anchorMs: 5 } };
-    expect(await check(anchored)).toEqual({ status: "missing" });
+    const sent = writes(me).filter((frame) => frame.kind === "checkin.create");
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual(sent[0]);
+  });
+
+  it("#7172: no receipt never matches identical fields and only a stable key can be retried", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const input = routine(botId);
+    const stampHere = stamp(me.client);
+    await me.apply({ type: "createRoutine", input, key: randomUUID(), stamp: stampHere });
+    const check = {
+      type: "checkRoutineCreate" as const,
+      input,
+      key: randomUUID(),
+      stamp: stampHere,
+    };
+    expect(await me.apply({ ...check, reuseKey: true })).toEqual({ status: "missing" });
+    await expect(me.apply(check)).rejects.toThrow(/Routines/);
+    const old = await peer(address, {
+      reshape(frame) {
+        if (frame.t === "welcome") delete frame.routineGuards;
+      },
+    });
+    await connected(old.client);
+    await expect(old.apply({ ...check, reuseKey: true, stamp: stamp(old.client) })).rejects.toThrow(
+      /Routines/,
+    );
+    expect(writes(old)).toEqual([]);
   });
 
   it("#6571: a routine is saved with the files confirmed for it, and a lost answer is settled by those alone", async () => {
@@ -892,7 +1004,7 @@ describe("routines on the engine", () => {
         ...{ input: { ...input, files }, key: "draft-files", stamp: stamp(me.client) },
       });
     // Its namesake of the same size is not what was saved.
-    expect(await check([second])).toEqual({ status: "missing" });
+    expect(await check([second])).toMatchObject({ status: "changed" });
     const found = await check([first]);
     if (found.status !== "matches") throw new Error("not found");
     const made = found.routine;
@@ -1004,7 +1116,7 @@ describe("routines on the engine", () => {
     });
   });
 
-  it("#6698: an editor that shows no files saves a deleted routine as a new one with its files, by their ids", async () => {
+  async function deletedWithFiles() {
     const { address } = await engine([]);
     const store = new HostStore();
     const me = await peer(address, { policy: { attachments: store } });
@@ -1028,12 +1140,17 @@ describe("routines on the engine", () => {
     // What the iPhone's editor opened with, before the routine was deleted elsewhere.
     const { fileIds } = listed(me)[0]!;
     const { change: _, ...fields } = fieldsOf(listed(me)[0]!);
+    expect(fileIds).toHaveLength(2);
     expect(fields).toMatchObject({ fileIds });
     expect(fields).not.toHaveProperty("files");
     const listedNow = { listedOn: listedOn(me), stamp: stamp(me.client) };
     await me.apply({ type: "removeRoutine", id, ...listedNow });
     expect(listed(me)).toEqual([]);
+    return { me, id, create, fields, botId, fileIds };
+  }
 
+  it("#6698: an editor that shows no files saves a deleted routine as a new one with its files, by their ids", async () => {
+    const { me, id, create, fields, botId, fileIds } = await deletedWithFiles();
     const input = { ...fields, botId };
     const again = await create(input, "draft-again");
     if (again.status !== "saved") throw new Error(again.status);
@@ -1050,14 +1167,55 @@ describe("routines on the engine", () => {
     expect(await check(input)).toMatchObject({
       ...{ status: "matches", routine: { id: again.routine.id } },
     });
-    // The two are told apart, though they share a name and a size.
+    // The receipt identifies the replacement even when the two same-name files are in another order.
     const other = { ...input, fileIds: fileIds!.toReversed() };
-    expect(await check(other)).toEqual({ status: "missing" });
+    expect(await check(other)).toMatchObject({
+      status: "changed",
+      routine: { id: again.routine.id, files: again.routine.files },
+    });
+    // An edit of the deleted original still finds it missing, even with an identical copy.
+    expect(
+      await me.apply({
+        type: "checkRoutineUpdate",
+        id,
+        original: fields,
+        edit: { ...fields, name: "Stock" },
+        expected: fields,
+        stamp: stamp(me.client),
+      }),
+    ).toEqual({ status: "missing" });
 
     // One the engine no longer has is refused, and nothing is made without it.
     const gone = await create({ ...input, fileIds: [fileIds![0]!, randomUUID()] }, "draft-gone");
     expect(gone).toMatchObject({ status: "refused" });
     expect(listed(me)).toHaveLength(1);
+  });
+
+  it("#6698 #7172: retrying a deleted routine's replacement keeps one copy and a later change to its files", async () => {
+    const { me, fields, botId, fileIds } = await deletedWithFiles();
+    const form = {
+      input: { ...fields, botId },
+      key: randomUUID(),
+      reuseKey: true as const,
+      stamp: stamp(me.client),
+    };
+    const check = () => me.apply({ type: "checkRoutineCreate", ...form });
+    const create = () => me.apply({ type: "createRoutine", ...form });
+    // Check now ran before the first save reached the engine.
+    expect(await check()).toEqual({ status: "missing" });
+    const first = await create();
+    if (first.status !== "saved") throw new Error(first.status);
+    const { id, files = [] } = first.routine;
+    expect(files.map((file) => file.from)).toEqual(fileIds);
+    // Another editor reverses the two same-name files before Save again arrives.
+    const reversed = files.toReversed();
+    await me.client.command("checkin.update", {
+      checkInId: id,
+      files: reversed.map((file) => file.id),
+    });
+    expect(await create()).toMatchObject({ status: "saved", routine: { id, files: reversed } });
+    expect(listed(me).map((each) => each.id)).toEqual([id]);
+    expect(await check()).toMatchObject({ status: "changed", routine: { id, files: reversed } });
   });
 
   it("#6571: an engine that keeps no files is sent none, and no routine is made without them", async () => {
@@ -1205,10 +1363,21 @@ describe("routines on the engine", () => {
         conversation.items.flatMap((item) => item.pictures ?? []).map((picture) => picture.alt),
       ).toEqual(["garden.png"]);
     }
+    const sent = async () => {
+      const reply = await me.apply(read);
+      if (reply.status !== "kept") throw new Error("not kept");
+      return reply.items.flatMap((item) => [
+        ...(item.files ?? []).map((file) => file.name),
+        ...(item.pictures ?? []).map((picture) => picture.alt),
+      ]);
+    };
+    // The queued message stands where it began (#6307), so what is above it came from this run.
     withoutFileTurns(me, key);
-    const older = await me.apply(read);
-    if (older.status !== "kept") throw new Error("not kept");
-    expect(older.items.filter((item) => item.files || item.pictures)).toEqual([]);
+    expect(await sent()).toEqual(["AGENTS.md", "garden.png"]);
+    // From an engine before that, it stands where it was written, above the files: either could be.
+    vi.restoreAllMocks();
+    withoutFileTurns(me, key, { More: 2 });
+    expect(await sent()).toEqual([]);
   });
 
   it("leaves no task followed when a run's conversation is never read", async () => {

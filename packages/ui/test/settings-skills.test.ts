@@ -1365,7 +1365,7 @@ describe("Settings › Skills", () => {
     const page = await mount(library, { state: giving, answer: deletes(library, tide) });
     await page.open("shared:s-tide");
     await page.press(W.delete);
-    expect(page.shown()).toContain(W.stops("Wren and Otto", 2));
+    expect(page.shown()).toContain(`${W.stops("Wren and Otto", 2)} You can undo this. `);
     expect(page.shown()).toContain(W.changesGo("Otto", 1));
     await page.press("Cancel");
     expect(page.sent).toEqual([]);
@@ -1379,7 +1379,7 @@ describe("Settings › Skills", () => {
     expect(page.rows()).toEqual(["shared:s-tide"]);
   });
 
-  it("#4321: a bot's own skill is deleted into its archive, and a refused delete says why where it was asked", async () => {
+  it("#4321, #7369: a bot's own skill is deleted into its archive, which the question says, and a refused delete says why where it was asked", async () => {
     let refuses = true;
     const page = await mount(
       { shared: [], own: [own("wren", "tide")] },
@@ -1393,6 +1393,9 @@ describe("Settings › Skills", () => {
     );
     await page.open("own:wren:tide");
     await page.press(W.delete);
+    // #7369: it isn't under Deleted later, as a shared one is.
+    expect(page.shown()).toContain("It goes to Wren's archive. You can undo this right after.");
+    expect(page.shown()).not.toContain(W.canUndo);
     await page.press(W.deleteIt);
     const [dialog] = page.all((node) => node.props["data-testid"] === "confirm");
     expect(page.text(dialog!)).toContain("Wren is gone.");

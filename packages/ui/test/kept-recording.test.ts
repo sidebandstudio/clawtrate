@@ -17,9 +17,10 @@ import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.t
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import type { CallScope } from "../src/Call.tsx";
-import { Composer } from "../src/Composer.tsx";
+import { Composer, recordingIn } from "../src/Composer.tsx";
 import { DICTATION_WORDS } from "../src/dictation.ts";
-import { followUnsent } from "../src/unsent-here.ts";
+import { deleteQuestion } from "../src/task-menu.ts";
+import { followUnsent, tasksGone, tasksListed } from "../src/unsent-here.ts";
 import { SECRET_WORDS } from "../src/secret-draft.ts";
 import { act, create, setUpRailWorld, storage, textOf, type Renderer } from "./rail-harness.ts";
 
@@ -177,6 +178,7 @@ function world({
     return at ? textOf(at) : null;
   };
   return {
+    engine: String(number),
     source,
     heard,
     found,
@@ -255,6 +257,50 @@ const FOR = (name: string) =>
   `Dictation stopped. This recording is for ${name}. To transcribe it, choose ${name} in Settings › Voice. Discard`;
 
 describe("a recording that waits", () => {
+  it("#7367: deleting the task names its recording and drops it even after leaving the task", async () => {
+    const at = world();
+    await at.open();
+    await at.fail();
+    const remove = recordingIn(at.engine, "beds");
+    expect(remove).toBeTruthy();
+    expect(deleteQuestion("Beds", "Ada", false, undefined, 0, false, !!remove).body).toContain(
+      "Your Dictate recording in this task goes too.",
+    );
+    expect(recordingIn("another", "beds")).toBeNull();
+    await at.go("roses");
+    await at.press("dictate");
+    expect(at.line()).toContain(DICTATION_WORDS.elsewhere);
+    expect(recordingIn(at.engine, "roses")).toBeNull();
+    expect(at.source.kept.drops).toBe(0);
+    await act(() => remove!());
+    expect(at.source.kept.drops).toBe(1);
+    expect(at.line()).toBeNull();
+    await at.fail();
+    await act(() => recordingIn(at.engine, "roses")!());
+    expect(at.line()).toBeNull();
+    expect(at.source.kept.drops).toBe(2);
+    await at.close();
+  });
+
+  it("#7367: a task deleted elsewhere leaves only Discard, without sending anyone back there", async () => {
+    const at = world();
+    await at.open();
+    tasksListed(at.engine, ["beds"], true);
+    await at.fail();
+    await at.go("roses");
+    await at.press("dictate");
+    expect(tasksListed(at.engine, ["roses"], false)).toEqual([]);
+    expect(at.line()).toContain(DICTATION_WORDS.elsewhere);
+    await act(() => tasksGone(at.engine, tasksListed(at.engine, ["roses"], true)));
+    expect(at.line()).toContain("The task with your recording is gone.");
+    expect(at.found("dictate-again")).toBeUndefined();
+    expect(at.source.kept.drops).toBe(0);
+    await at.press("dictate-discard");
+    expect(at.source.kept.drops).toBe(1);
+    await at.fail();
+    await at.close();
+  });
+
   it("#4658: the line under a failure says how long it waits, once, and one that kept none doesn't", async () => {
     const at = world();
     await at.open();

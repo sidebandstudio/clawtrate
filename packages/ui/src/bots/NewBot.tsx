@@ -138,6 +138,7 @@ import { asksNotYetFact } from "@clawtrate/engine/ask-words";
 import { AskFirstChoice } from "./AskFirstChoice.tsx";
 import { notYetOn } from "./asks-not-yet.ts";
 import { EnableFreeModels, waitsForFreeModels } from "./FreeModels.tsx";
+import { modelWords } from "./BotsModel.tsx";
 import { LookAgain } from "./LookAgain.tsx";
 import { usePlanStops } from "./plan-stops.ts";
 import { agentWord } from "./works-on-words.ts";
@@ -161,6 +162,7 @@ import {
   NEW_BOT_ASKS,
   newBotState,
   startingPlan,
+  todayNote,
   worksFreeLine,
 } from "./words.ts";
 import { useUsedUpClock } from "./used-up-clock.ts";
@@ -1183,6 +1185,20 @@ export function NewBot({
       )}
     </>
   );
+  const firstModelSent = heldChoices?.model ?? firstModelId;
+  /** Any other agent's: what the first bot runs on, in words. Its settings have the menu. */
+  const firstModelWords = first &&
+    connection.engine === true &&
+    !firstOpenCode &&
+    provider &&
+    firstModelSent !== null && (
+      <>
+        <h4 className="b-group">Model</h4>
+        <p className="b-model-plain" data-testid="model-plain">
+          {modelWords(provider, firstModelSent, rowFor(offered, provider, firstModelSent))}
+        </p>
+      </>
+    );
   // Keep the full warning over Create. Beside the job, explain the current choice.
   const firstAccess =
     first && connection.engine && provider && !cantAsk
@@ -1900,15 +1916,7 @@ export function NewBot({
               />
             </div>
             <div className="b-create-review">
-              {firstModelField}
-              {connection.engine && !firstOpenCode && firstRow && (
-                <>
-                  <h4 className="b-group">Model</h4>
-                  <p className="b-model-plain" data-testid="model-plain">
-                    {firstRow.name}
-                  </p>
-                </>
-              )}
+              {firstModelField || firstModelWords}
               {permission}
               {provider && !canAskFirst && <DecidesItselfRow agent={provider} />}
               {provider && canAskFirst && (
@@ -2243,7 +2251,7 @@ export function NewBot({
           <>
             <h4 className="b-group">Model</h4>
             <p className="b-model-plain" data-testid="model-plain">
-              {modelsOf(offered, provider).find((m) => m.id === draft.model)?.name ?? draft.model}
+              {draft.model !== null && modelWords(provider, draft.model, modelRow)}
             </p>
           </>
         )}
@@ -2283,6 +2291,11 @@ export function NewBot({
                 })
               }
             />
+            {modelRow?.today && (
+              <p className="b-hint" data-testid="model-today">
+                {todayNote(modelRow.today)}
+              </p>
+            )}
           </>
         )}
         {modelGone && (
