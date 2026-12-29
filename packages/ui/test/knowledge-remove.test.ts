@@ -132,6 +132,8 @@ describe("#6390: Remove on a memory in Knowledge", () => {
     expect(e.file()).toBe(MOVED + OTHER);
     expect(e.said).toEqual([MEMORY_NOT_REMOVED]);
     await e.until(() => !e.button(REMOVE_MEMORY));
+    // Said on the page too, in the memory's own row.
+    expect(e.text()).toContain(MEMORY_NOT_REMOVED);
   });
 
   it("#6390: a list read again with nothing changed leaves the card, and it removes the memory", async () => {

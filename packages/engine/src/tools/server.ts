@@ -428,6 +428,7 @@ interface Grant {
           existed?: true;
           refused?: true;
           refusedFiles?: FilesRefused;
+          forPerson?: string;
           placed?: (itemId: string) => void;
         }
       >
@@ -981,6 +982,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         let placed: ((itemId: string) => void) | undefined;
         let refused: true | undefined;
         let refusedFiles: FilesRefused | undefined;
+        let forPerson: string | undefined;
         let isError = false;
         const settled = grant.elsewhere ? undefined : saysUnderWay(extra);
         const notHandedOff = () => {
@@ -1094,7 +1096,11 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             if (!done && (asking || ruleAsked || must)) {
               unheld = false;
               unasked = !ruleAsked && !must && tool.allowed?.(input, call) === true;
-              if (!unasked) approved = await askPerson(tool, input, call, held, ruleAsked);
+              if (!unasked) {
+                // No await between confirmation and the synchronous write of a schedule.
+                const confirm = await askPerson(tool, input, call, held, ruleAsked);
+                approved = confirm();
+              }
             }
           }
           heldToTeam();
@@ -1116,6 +1122,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             text = error.message;
             title = error.title;
             placed = error.placed;
+            forPerson = error.forPerson;
             // It refuses only before it starts a task, so the message went to no bot. When that is
             // how its card ended, the card says it.
             if (tool === messageBot && !(error instanceof NotAllowed)) {
@@ -1151,6 +1158,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           ...(!isError && existed === true ? { existed } : {}),
           ...(refused === true ? { refused } : {}),
           ...(refusedFiles === undefined ? {} : { refusedFiles }),
+          ...(forPerson === undefined ? {} : { forPerson }),
         };
         if (claim !== undefined && Object.keys(titled).length > 0)
           grant.onCall?.({ ...claim, tool: tool.name, ...titled });

@@ -4,12 +4,7 @@
 // together, and the words, are in question-draft.ts, which the iPhone's card shares. An answer
 // or dismissal goes stamped with where the card was drawn (question-press.ts).
 
-import {
-  questionKind,
-  type PersonShown,
-  type QuestionCard as Question,
-  type QuestionItem,
-} from "@clawtrate/core";
+import { questionKind, type QuestionCard as Question, type QuestionItem } from "@clawtrate/core";
 import { severalSentences } from "@clawtrate/engine/question-words";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useCardEnv } from "./context.tsx";
@@ -37,6 +32,7 @@ import {
   optionsLine,
   ownAnswerName,
   pendingTitle,
+  privateAnswerWords,
   progressWords,
   QUESTION_WORDS,
   readsOnly,
@@ -268,18 +264,12 @@ export function QuestionCardView({
 
 /** What became of an answer the engine keeps no words of, in place of them. */
 function PrivateAnswer({ card }: { card: Question }) {
-  const by = (card.raw as { answeredBy?: PersonShown } | null)?.answeredBy;
-  const who = !by || by.you ? null : (by.name ?? (by.owner ? "The owner" : "Someone else"));
   const given = card.delivery === "given";
   return (
     <div className="answer">
       <span />
       <span>
-        {given
-          ? QUESTION_WORDS.answered(who)
-          : card.delivery === "sending"
-            ? QUESTION_WORDS.sending(who)
-            : QUESTION_WORDS.mayNotHaveArrived(who)}
+        {privateAnswerWords(card)}
         {given && card.answeredAt !== undefined && (
           <>
             {" "}
@@ -431,6 +421,12 @@ function PendingQuestion({
       return;
     }
     if (event.key === "Escape" && !readOnly) {
+      // The key that cleared the field can't also skip the question or close its dialog.
+      if (event.repeat || busy) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       const target = event.target as HTMLElement;
       const field = target.closest<HTMLElement>("[data-question]");
       const id = field?.dataset.question;

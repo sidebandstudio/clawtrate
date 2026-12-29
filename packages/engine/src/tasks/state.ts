@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { commandTitle, pastFolder } from "@clawtrate/core";
-import { shortAddress, webAddress } from "@clawtrate/core/web-address";
+import { cutMiddle, shortAddress, webAddress } from "@clawtrate/core/web-address";
 import { leaveTaskApps } from "../apps/apps.ts";
 import { forgetGoogleReadIn } from "../connections/google-models.ts";
 import type { BotAgent } from "../bots/bot.ts";
@@ -18,6 +18,7 @@ import type {
   WorkItem,
 } from "../types.ts";
 import {
+  ANSWER_TOO_LARGE,
   ASKING_CALL_MAX_CHARS,
   ASKING_MAX_PATHS,
   ASKING_PROMPT_MAX_CHARS,
@@ -33,11 +34,12 @@ import {
 import { keepDeletedRuns } from "../turns/run-limit.ts";
 import { readMadeOn } from "../turns/made-on.ts";
 import { titlePerson } from "../turns/speaker.ts";
-import { STILL_ASKS } from "../turns/still-asks.ts";
-import { dropHeldIn, ITEMS, toItem } from "../turns/state.ts";
+import { HIDDEN_QUESTION, STILL_ASKS } from "../turns/still-asks.ts";
+import { dropHeldIn, ITEMS, toItem, toldOf } from "../turns/state.ts";
 import { questionStart } from "../question-words.ts";
 import { cutAtWord, graphemes, waitingToSettle } from "./commands.ts";
 import { markAs, markRead } from "./marks.ts";
+import { isPageTooLarge, SIZED } from "./page-size.ts";
 import { LAST_SAID, LAST_SHOWN, TIMES_ITS_TASK } from "./shown.ts";
 import { drawnWords } from "./words.ts";
 
@@ -240,6 +242,15 @@ function askedAction(action: RequestAction | undefined): RequestAction | undefin
       ? {}
       : { paths: paths.map((path) => cutLine(path, ASKING_CALL_MAX_CHARS)) }),
     ...(action.tool === undefined ? {} : { tool: cutLine(action.tool, ASKING_CALL_MAX_CHARS) }),
+    ...(action.place === undefined
+      ? {}
+      : {
+          place: {
+            ...(action.place.search && { search: true as const }),
+            name: cutMiddle(action.place.name, ASKING_CALL_MAX_CHARS),
+            folder: cutMiddle(action.place.folder, ASKING_CALL_MAX_CHARS),
+          },
+        }),
     ...(action.exact === undefined ? {} : { exact: action.exact }),
   };
 }
@@ -256,16 +267,18 @@ const AT_WORK = ["waiting", "running", "queued"];
 function openRequests(db: DatabaseSync): {
   asks: Map<string, ShellAsking>;
   open: Map<string, ShellOpenRequest[]>;
+  hidden: Set<string>;
 } {
   const picked = new Map<string, { row: Row; running: boolean; asks: boolean }>();
   const open = new Map<string, ShellOpenRequest[]>();
+  const hidden = new Set<string>();
   // Each change refreshes the shell. Start with the tasks at work so looking for open requests
   // never scans the full history of answered requests in row order.
   const rows = db
     .prepare(
       `SELECT requests.id, requests.turn_id, requests.task_id, requests.kind, requests.prompt,
          requests.action_json, requests.created_at, turns.status AS turn_status,
-         tasks.status AS task_status, ${STILL_ASKS} AS asks
+         tasks.status AS task_status, ${STILL_ASKS} AS asks, ${HIDDEN_QUESTION} AS hidden
        FROM tasks
          CROSS JOIN requests ON requests.task_id = tasks.id AND requests.status = 'open'
          JOIN turns ON turns.id = requests.turn_id
@@ -281,13 +294,15 @@ function openRequests(db: DatabaseSync): {
     open.set(taskId, list);
     if (row.task_status !== "waiting") continue;
     const running = row.turn_status === "running";
+    // The first question can be ordinary even when a later one ends with the run.
+    if (running && row.hidden === 1) hidden.add(taskId);
     const held = picked.get(taskId);
     if (held === undefined || (running && !held.running) || (asks && !held.asks))
       picked.set(taskId, { row, running, asks });
   }
   const asks = new Map<string, ShellAsking>();
   for (const [taskId, { row, running }] of picked) asks.set(taskId, askingOf(row, running));
-  return { asks, open };
+  return { asks, open, hidden };
 }
 
 /** How the last run of a task with these open requests ended (`ShellTask.lastRun`). */
@@ -482,7 +497,7 @@ function routineRuns(db: DatabaseSync): Map<string, ShellRoutineRun> {
  * `computer` says that the engine has a Mac to use, which a yes given in a task is for.
  */
 export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
-  const { asks, open } = openRequests(db);
+  const { asks, open, hidden } = openRequests(db);
   const routines = routineTasks(db);
   const runs = routineRuns(db);
   return stmt(
@@ -536,6 +551,7 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
       changedFiles: Number(row.changed_files),
       filesRev: Number(row.files_rev),
       ...(asks.has(String(row.id)) && { asking: asks.get(String(row.id))! }),
+      ...(hidden.has(String(row.id)) && { liveHiddenQuestion: true as const }),
       ...(row.last_failure === "machine-away" && { cutOff: true as const }),
       ...(row.waits_for_reset === 1 && { waitsForReset: true as const }),
       ...(row.waits_for != null && { waitsFor: String(row.waits_for) }),
@@ -927,7 +943,8 @@ export const TASK_READERS: Record<string, Reader> = {
     return { value: { ...summary, message: { ...said, ...(app && { app }) } } };
   },
 
-  "task.history"(db, payload) {
+  /** `accountsClosed` is the engine's word for who asks, never the app's. */
+  "task.history"(db, payload, state) {
     const taskId = optionalText(payload, "taskId");
     const before = optionalText(payload, "before");
     const pages = paging(payload);
@@ -944,13 +961,24 @@ export const TASK_READERS: Record<string, Reader> = {
       .prepare("SELECT ordinal FROM messages WHERE id = ? AND task_id = ?")
       .get(before, taskId);
     if (from === undefined) return { refused: "That message is not in the task." };
-    return { value: page(db, taskId, { limit: pages.limit, before: Number(from.ordinal), steps }) };
+    const place = { limit: pages.limit, before: Number(from.ordinal) };
+    const rows = db
+      .prepare(
+        `SELECT ${SIZED} FROM messages WHERE task_id = ? AND ordinal < ?
+         ORDER BY ordinal DESC LIMIT ?`,
+      )
+      .all(taskId, place.before, place.limit);
+    const accountsClosed = payload.accountsClosed === true;
+    if (isPageTooLarge(db, state, taskId, rows, { steps, accountsClosed }))
+      return { refused: ANSWER_TOO_LARGE, oldest: String(rows.at(-1)!.id) };
+    return { value: page(db, taskId, { ...place, steps }) };
   },
 
   /**
    * One work item of a task's turn, as a snapshot carries it, whatever page its turn is on: its
-   * detail as it was kept, cut when past `ITEM_DETAIL_MAX_BYTES`; and its call's input when one
-   * was kept, or `inputCut` when the program gave one too long to keep.
+   * detail as it was kept, or what the bot was told where its row says something else to the person
+   * (`toldOf`), cut when past `ITEM_DETAIL_MAX_BYTES`; and its call's input when one was kept, or
+   * `inputCut` when the program gave one too long to keep.
    */
   "task.item"(db, payload) {
     const taskId = optionalText(payload, "taskId");
@@ -968,7 +996,8 @@ export const TASK_READERS: Record<string, Reader> = {
       .prepare(`${ITEMS} WHERE turn_id = ? AND id = ? AND task_id = ?`)
       .get(turnId, itemId, taskId);
     if (row === undefined) return { refused: "That step is not in the turn." };
-    const answer = itemForWire(toItem(row));
+    const told = toldOf(row);
+    const answer = itemForWire({ ...toItem(row), ...(told !== undefined && { detail: told }) });
     if (row.input_json == null) return { value: answer };
     const input = JSON.parse(String(row.input_json)) as unknown;
     if (input === null) return { value: { ...answer, inputCut: true } };

@@ -737,6 +737,8 @@ export const RUN: Bound = flagged<Run>()({
   phase: NAME,
   model: NAME,
   reportedEffort: text(9), // The longest level, "minimal", with its quotes.
+  // At most 100 characters, none of them escaped (`askedOf` in the engine's client), and its quotes.
+  asked: object<NonNullable<Run["asked"]>>()({ model: text(102), unrecorded: FLAG }),
   text: text(MAX_RUN_TEXT_CHARS),
   textSource: ENUM,
   textItemId: ID,
@@ -829,10 +831,13 @@ export const RUN: Bound = flagged<Run>()({
   turnLimit: NUMBER,
   retry: object<NonNullable<Run["retry"]>>()({ attempt: NUMBER, of: NUMBER, reason: NAME }),
 });
+/** The engine's id of a file, a UUID with its two quotes. */
+const FILE_ID = id(38);
 const attachmentInfo = object<OutgoingAttachmentInfo>()({
   fileName: text(MAX_FILE_NAME_CHARS),
   mimeType: text(MAX_FILE_NAME_CHARS),
   sizeBytes: NUMBER,
+  fileId: FILE_ID,
 });
 const replyQuote = object<ReplyQuote>()({
   messageId: ID,
@@ -1093,6 +1098,7 @@ const sentAttachment = object<SentAttachment>()({
   fileName: text(MAX_FILE_NAME_CHARS),
   mimeType: NAME,
   sizeBytes: NUMBER,
+  fileId: FILE_ID,
 });
 const sentLink = object<SentThreadLink>()({ key: ID, title: NAME, state: ENUM });
 // Each id with its two quotes, as bounds count JSON characters.
@@ -1641,6 +1647,9 @@ export const TRANSCRIPT: Bound = flagged<Transcript>()({
   outbox: list(MAX_OUTBOX, OUTGOING),
   questions: list(MAX_PENDING_QUESTIONS_PER_TASK + MAX_SETTLED_QUESTION_COUNT, QUESTION),
   approvals: list(MAX_PENDING_APPROVAL_COUNT + MAX_SETTLED_APPROVAL_COUNT, APPROVAL),
+  running: object<NonNullable<Transcript["running"]>>()({
+    ...{ runId: ID, subscription: ID, worksOn: ID, fast: FLAG },
+  }),
   approvalAccess: ENUM,
   approvalSources: map(3, 16, ENUM),
   steerAliases: map(MAX_STEER_ALIAS_COUNT, MAX_ID_CHARS, ID),
@@ -2076,14 +2085,25 @@ const askedOf = {
  * client), so a task has room for the longest of them and not for all.
  */
 const askedAction = union<TaskAskingAction, "kind">("kind")({
-  command: object<Omit<TaskAskingAction, "paths" | "tool">>()({ ...askedOf, command: askedCall }),
-  file_change: object<Omit<TaskAskingAction, "command" | "tool">>()({
+  command: object<Omit<TaskAskingAction, "paths" | "tool" | "place">>()({
+    ...askedOf,
+    command: askedCall,
+  }),
+  file_change: object<Omit<TaskAskingAction, "command" | "tool" | "place">>()({
     ...askedOf,
     paths: list(4, askedCall),
   }),
-  tool: object<Omit<TaskAskingAction, "command" | "paths">>()({ ...askedOf, tool: askedCall }),
+  tool: object<Omit<TaskAskingAction, "command" | "paths">>()({
+    ...askedOf,
+    tool: askedCall,
+    place: object<NonNullable<TaskAskingAction["place"]>>()({
+      name: askedCall,
+      folder: askedCall,
+      search: FLAG,
+    }),
+  }),
   // Access to places: Codex names those it would write in.
-  access: object<Omit<TaskAskingAction, "command" | "tool">>()({
+  access: object<Omit<TaskAskingAction, "command" | "tool" | "place">>()({
     ...askedOf,
     paths: list(4, askedCall),
   }),
@@ -2123,6 +2143,7 @@ const task = flagged<Task>()({
   // The engine lists at most 16 and leaves the list out past it. Each id is told apart by the same
   // digest as `asking.requestId`.
   openRequests: list(MAX_OPEN_REQUEST_IDS, id(MAX_ASKING_ID_CHARS)),
+  liveHiddenQuestion: FLAG,
   serviceWaits: list(
     MAX_SERVICE_WAITS,
     object<TaskServiceWait>()({

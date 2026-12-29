@@ -18,6 +18,8 @@ import {
   type EngineLine,
   type InterSessionMessage,
   isDrawnPictureSize,
+  isReducedPictureSize,
+  isShownPictureType,
   isTerminal,
   type MessageReaction,
   type LimitLowered,
@@ -84,7 +86,13 @@ const ROLES: Record<string, TranscriptItem["role"]> = {
 
 /** The files a person sent with a message, as a screen draws them. */
 const attachmentsOf = (message: Message) =>
-  message.files.map((file) => ({ fileName: file.name, mimeType: file.type, sizeBytes: file.size }));
+  message.files.map((file) => ({
+    fileName: file.name,
+    mimeType: file.type,
+    sizeBytes: file.size,
+    // Only for a picture drawn from a smaller copy: any other is held whole as it is drawn.
+    ...(isShownPictureType(file.type) && isReducedPictureSize(file.size) && { fileId: file.id }),
+  }));
 
 /**
  * The threads a person linked in a message, each as the engine served it: a message folded from
@@ -1788,12 +1796,28 @@ export function transcriptOf(
       ? { earlierLimit: true as const }
       : {}),
     live: active === undefined ? null : { runId: active.id, text: active.text },
+    ...runningOn(record.turns),
     linkedRuns: {},
     interSession: sf.incoming,
     mcpTools: NO_MCP_TOOLS,
     reactions: sf.reactions,
     loadedAt,
     ...callsOf(held.calls),
+  };
+}
+
+/** What the turn that runs now is on, as it began (`Transcript.running`); none while none runs. */
+function runningOn(turns: readonly Turn[]): Pick<Transcript, "running"> {
+  const turn = turns.findLast(({ status }) => status === "running");
+  if (turn === undefined) return {};
+  const { id, subscriptionId, worksOn, fast } = turn;
+  return {
+    running: {
+      runId: id,
+      ...(subscriptionId && { subscription: subscriptionId }),
+      ...(worksOn !== undefined && { worksOn }),
+      ...(fast !== undefined && { fast }),
+    },
   };
 }
 

@@ -10,12 +10,15 @@
 // reply (`Drafts.pressed`), and only into an empty field: one that holds anything keeps it, the
 // message stays, and its row says so. Its files are copied before it is taken back, so a failed
 // copy leaves it as it was, and all of it comes back at once, so Send never goes with part of it.
-// On the engine it comes back by the engine client's take back, with the tasks it links.
+// On the engine it comes back by the engine client's take back, with the tasks it links, from a
+// copy kept first (`Drafts.keepEdit`), which a lost answer leaves for the composer to ask for.
 // A reply named from history is scrubbed, as shown and as VoiceOver reads it. A refusal is said
 // under its message and by VoiceOver, scrubbed.
 
 import {
   gatewayStamp,
+  randomId,
+  unsureSend,
   type ConnectionState,
   type GatewayStamp,
   type Transcript,
@@ -39,6 +42,8 @@ export const SHELF_WORDS = {
   notEmpty: "The field already has something in it. Send or clear it, then Edit.",
   /** Edit couldn't copy the message's files to the app's own: it stays as it was. */
   notCopied: "Its files couldn't be copied here to edit, so the message stays as it was.",
+  /** Edit couldn't keep a copy of the message first: it stays as it was. */
+  notKept: "It couldn't be saved here to edit, so the message stays as it was.",
   /** Edit of a reply while a question holds the field, which would hide what it answers. */
   questionOpen: "A question is open. Answer it, then Edit this reply.",
 } as const;
@@ -63,6 +68,8 @@ export function useShelf(chat: {
   replies: boolean;
   /** Edit put a message back: its reply, if it had one; the focus goes to the field. */
   onEdited: (quote: ReplyTarget | null) => void;
+  /** What Edit put back was set aside for an answer, not in the field (`Drafts.setAside`). */
+  onAside: () => void;
 }): Shelf {
   const { client, send, redact, drafts, attached, engine } = useRuntime();
   const [notes, setNotes] = useState<ReadonlyMap<string, string>>(() => new Map());
@@ -133,12 +140,29 @@ export function useShelf(chat: {
       if (waits) return note(messageId, waitWords(waits, state.connection));
       return;
     }
-    const back = await send({ type: "takeBackMessage", key: now.taskKey, messageId }).catch(
-      (error: unknown) => {
-        copies.discard();
-        throw error;
-      },
-    );
+    const taking = { type: "takeBackMessage", key: now.taskKey, messageId } as const;
+    // On the engine its copy is kept first, and it is taken out under an id of its own (#5884):
+    // with the answer lost, the composer asks for it under that id once the chat is back.
+    const editId = engine ? randomId() : undefined;
+    if (editId) {
+      const look = await send({ ...taking, look: true });
+      const kept = await drafts.keepEdit(key, {
+        id: editId,
+        message: messageId,
+        text: pressed?.words ?? look.text,
+        chip: pressed?.chip ?? null,
+        taskKeys: pressed?.taskKeys ?? look.links ?? [],
+        ...(look.app && { app: look.app }),
+      });
+      if (!kept) throw new Error(SHELF_WORDS.notKept);
+    }
+    const back = await send({ ...taking, ...(editId && { editId }) }).catch((error: unknown) => {
+      copies.discard();
+      if (editId && unsureSend(error)) return drafts.editLost(editId);
+      if (editId) drafts.editEnded(editId);
+      throw error;
+    });
+    if (!back) return;
     // A message this composer didn't send comes back as its words, with the reply history shows,
     // scrubbed as it is shown and read, its id kept.
     const words = pressed?.words ?? back.text;
@@ -154,6 +178,13 @@ export function useShelf(chat: {
     // and a reply chosen meanwhile stays the reply.
     if (mounted.current) latest.current.onEdited(latest.current.replying === null ? quote : null);
     copies.keep(key, back.attachments);
+    // The copy goes as its words land, in one write: an app that ends between two would bring them
+    // back again.
+    if (editId) {
+      if (drafts.editEnded(editId, true) && drafts.setAside(key) && mounted.current)
+        latest.current.onAside();
+      return;
+    }
     const put = returnedDraft(
       { text: drafts.get(key), chip: drafts.chip(key), app: drafts.app(key) },
       [{ words, chip, app: back.app ?? null }],
