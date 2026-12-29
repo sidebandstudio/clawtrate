@@ -440,6 +440,7 @@ const WRITES_NOT = [
   // The app's own records, settings and versions leave its chat alone.
   ...["app.save", "app.rename", "app.pin", "app.opened", "app.remove", "app.write", "app.undo"],
   ...["app.values.set", "app.version.use", "app.version.setAside", "app.access.set"],
+  "widget.remove",
   // A file on from its first piece, by the person who began it.
   ...["file.put.piece", "file.put.end", "file.keep", "file.drop"],
   // A call on from its start.
