@@ -518,7 +518,10 @@ export function BotSettings({
             state.botHomeId,
             bot.id,
             bot.createdAt,
-            shownStamp(connection),
+            memoryGateway,
+            connection.target,
+            connection.pairingId,
+            connection.deviceId,
             skill,
           ])}
           botId={bot.id}

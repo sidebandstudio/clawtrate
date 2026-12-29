@@ -11,6 +11,8 @@ import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { sameShown, shownStamp } from "../stamp.ts";
 
 type Page = {
+  sample: string;
+  setSample: (sample: string) => void;
   botId: string;
   skill: string;
   revision: string;
@@ -74,6 +76,8 @@ function destination(state: ClawtrateState, botId: string, offers: AskableSubscr
       state.botHomeId,
       shownStamp(connection),
       connection.hello,
+      connection.pairingId,
+      connection.deviceId,
       botId,
       bot.createdAt,
       choice,
@@ -114,6 +118,8 @@ export function SkillSample(page: Page) {
 }
 
 function SampleForm({
+  sample,
+  setSample,
   botId,
   skill,
   revision,
@@ -125,29 +131,22 @@ function SampleForm({
 }: Page & { to: Destination; offers: AskableSubscriptions }) {
   const bridge = useBridge();
   const hint = useId();
-  const [sample, setSample] = useState("");
   const [trying, setTrying] = useState(false);
   const [result, setResult] = useState<{ answer: string } | { error: string } | null>(null);
   const pending = useRef<{ stop?: () => void } | null>(null);
 
-  // A hidden Settings tab unmounts this form. A hidden window can keep it mounted.
+  // Navigating away ends the question. Minimizing this window leaves the page open.
   useLayoutEffect(() => {
     setResult(null);
     setTrying(false);
     const clear = () => {
       pending.current?.stop?.();
       pending.current = null;
-      setSample("");
       setResult(null);
       setTrying(false);
     };
-    const hidden = () => {
-      if (document.visibilityState === "hidden") clear();
-    };
-    document.addEventListener("visibilitychange", hidden);
     window.addEventListener("pagehide", clear);
     return () => {
-      document.removeEventListener("visibilitychange", hidden);
       window.removeEventListener("pagehide", clear);
       pending.current?.stop?.();
       pending.current = null;
@@ -191,6 +190,8 @@ function SampleForm({
         if (
           botHomeId === now.botHomeId &&
           connection.hello === now.connection.hello &&
+          connection.pairingId === now.connection.pairingId &&
+          connection.deviceId === now.connection.deviceId &&
           sameShown(connection, now.connection)
         )
           void bridge.invoke({ type: "stopAskingAgent", sampleId }).catch(() => {});

@@ -2,8 +2,10 @@
 // question even after a stop or a change of computer. Only the page that asked may show it.
 import { initialState, type BridgeCommand, type ClawtrateBridge } from "@clawtrate/core";
 import { createElement } from "react";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
+import { BotSettings } from "../src/bots/BotSettings.tsx";
+import { requestBotSettings } from "../src/bots/settings-request.ts";
 import { SkillPage } from "../src/bots/BotSkills.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { act, create, setUpRailWorld, type Instance } from "./rail-harness.ts";
@@ -42,6 +44,7 @@ function view(target: number, id: string) {
         canOperate: true,
         canManage: true,
         skillSamples: true,
+        pairingId: "first",
       },
     },
     {
@@ -66,7 +69,11 @@ const words = (node: Instance | string): string =>
     : (node as unknown as { children: (Instance | string)[] }).children.map(words).join("");
 
 const TRY = "Try on a sample";
-async function open(subscriptions = ["codex", "garden"]) {
+async function open(subscriptions = ["codex", "garden"], settings = false) {
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
   let state = view(1, "ada");
   let skill = "orders";
   let visible = true;
@@ -81,6 +88,8 @@ async function open(subscriptions = ["codex", "garden"]) {
   const calls: BridgeCommand[] = [];
   const answers: ((end: { answer: string }) => void)[] = [];
   const bridge = {
+    info: { kind: "desktop", version: "test" },
+    send: async () => {},
     getState: () => state,
     subscribe: () => () => {},
     async invoke(command: BridgeCommand) {
@@ -109,26 +118,42 @@ async function open(subscriptions = ["codex", "garden"]) {
   const draw = () =>
     createElement(BridgeProvider, {
       bridge,
-      children: createElement(SkillPage, {
-        botId: state.bots[0]!.id,
-        name: "Ada",
-        agent: "Codex",
-        skill,
-        unused: false,
-        admin: state.connection.canManage,
-        visible,
-        connection: state.connection,
-        announce: () => {},
-        onBack: () => {},
-        onRemoved: () => {},
-      }),
+      children: settings
+        ? createElement(BotSettings, {
+            bot: state.bots[0]!,
+            bots: state.bots,
+            accounts: state.accounts,
+            tasks: [],
+            transcripts: {},
+            connection: state.connection,
+            visible,
+            announce: () => {},
+          })
+        : createElement(SkillPage, {
+            botId: state.bots[0]!.id,
+            name: "Ada",
+            agent: "Codex",
+            skill,
+            unused: false,
+            admin: state.connection.canManage,
+            visible,
+            connection: state.connection,
+            announce: () => {},
+            onBack: () => {},
+            onRemoved: () => {},
+          }),
     });
   let tree!: ReturnType<typeof create>;
   await act(async () => {
+    if (settings) requestBotSettings("ada", "skill", skill);
     tree = create(draw());
   });
+  onTestFinished(() => act(() => tree.unmount()));
   const button = (label: string) =>
-    tree.root.findAll((node) => node.type === "button" && words(node) === label)[0];
+    tree.root.findAll(
+      (node) =>
+        node.type === "button" && (words(node) === label || node.props["aria-label"] === label),
+    )[0];
   const type = (index: number, value: string) =>
     act(async () => {
       const field = tree.root.findAll((node) => node.type === "textarea")[index]!;
@@ -160,10 +185,31 @@ async function open(subscriptions = ["codex", "garden"]) {
       act(async () => {
         answers.shift()!({ answer });
       }),
+    value: () => tree.root.findAll((node) => node.type === "textarea")[1]?.props.value,
+    connect: (online: boolean, pairingId = "first") =>
+      act(async () => {
+        const connectedAt = online ? 20 : null;
+        state = {
+          ...state,
+          connection: {
+            ...state.connection,
+            pairingId,
+            connectedAt,
+            hello: online ? 2 : 1,
+            status: online ? "connected" : "reconnecting",
+          },
+          accounts: {
+            ...state.accounts,
+            readOn: { gatewayId: "computer", target: 1, connectedAt },
+          },
+        };
+        tree.update(draw());
+      }),
     change: (target: number, bot: string, name: string) =>
       act(async () => {
         state = view(target, bot);
         skill = name;
+        if (settings) requestBotSettings(bot, "skill", skill);
         tree.update(draw());
       }),
   };
@@ -237,7 +283,7 @@ it("#94: cancelling stops the question and its late answer cannot replace the ne
 });
 
 it("#94: a late answer never follows a change of skill, bot or computer", async () => {
-  const page = await open();
+  const page = await open(undefined, true);
   for (const [target, bot, skill] of [
     [1, "ada", "totals"],
     [1, "bea", "totals"],
@@ -297,4 +343,46 @@ it("#94: Try and Cancel keep one button and the live status never includes the a
   await page.answer("Here is a long answer");
   expect(page.button(TRY)).toBe(button);
   expect(page.status()).toEqual(["Nothing was opened or sent."]);
+});
+
+it("#94: Settings keeps the sample across a reconnect but drops stale replies and another pairing’s words", async () => {
+  const events = new EventTarget();
+  vi.stubGlobal("document", {
+    ...document,
+    visibilityState: "hidden",
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
+  });
+  const page = await open(undefined, true);
+  await page.sample();
+  await page.press(TRY);
+  await act(() => {
+    events.dispatchEvent(new Event("visibilitychange"));
+  });
+  expect(page.value()).toBe("$49, $50, $51");
+  expect(page.button("Cancel")).toBeDefined();
+  await page.connect(false);
+  expect(page.button(TRY)).toBeUndefined();
+  await page.connect(true);
+  await page.answer("Old reply");
+  expect(page.text()).not.toContain("Old reply");
+  expect(page.value()).toBe("$49, $50, $51");
+  await page.press(TRY);
+  await page.answer("Fresh reply");
+  expect(page.text()).toContain("Fresh reply");
+  await page.connect(true, "another");
+  expect(page.value()).toBe("");
+  expect(page.text()).not.toContain("Fresh reply");
+});
+
+it("#94: Back asks before dropping a typed sample and Keep editing leaves it intact", async () => {
+  const page = await open();
+  await page.sample();
+  await page.press("Back to settings");
+  expect(page.text()).toContain("Discard changes?");
+  await page.press("Keep editing");
+  expect(page.value()).toBe("$49, $50, $51");
+  await page.press("Back to settings");
+  await page.press("Discard");
+  expect(page.value()).toBe("");
 });
