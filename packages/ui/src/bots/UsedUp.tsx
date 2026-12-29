@@ -243,7 +243,12 @@ export function UsedUp({
   // The selector caches by state. Use the same current destination as the button on each render.
   const transcripts = useClawtrateSelector((state) => state.transcripts);
   const here = other
-    ? nextHereLine({ transcripts, connection }, chat, providerName(other, accounts.accounts))
+    ? nextHereLine(
+        { transcripts, connection },
+        chat,
+        providerName(other, accounts.accounts),
+        "offer",
+      )
     : null;
   const hereId = useId();
   const tasksByBot = useClawtrateSelector((state) => state.tasksByBot);
