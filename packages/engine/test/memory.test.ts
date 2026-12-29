@@ -888,16 +888,43 @@ describe("the archive of what a bot forgot", () => {
     expect(() => restore(shut, id, "turn-2", "Coffee.")).toThrow(/only the owner/);
   });
 
-  it("#6429: forgetting a block that joins its neighbours still keeps the words for Undo", () => {
+  it("#6429: forgetting a block between two notes keeps its words for Undo", () => {
     const { place, botsRoot, id } = setUp();
     const file = join(botsRoot, id, "MEMORY.md");
-    writeFileSync(file, "First.\n~~~\nPlan.\n~~~\nLast.\n");
+    const original = "First.\n~~~\nPlan.\n~~~\nLast.\n";
+    writeFileSync(file, original);
     forget(place, id, TASK, "bot", "Plan.", { ...READER, botId: id }, 2000);
-    expect(readFileSync(file, "utf8")).toBe("First.\nLast.\n");
-    expect(readFileSync(join(botsRoot, id, "archive/memory.md"), "utf8")).not.toContain('"cut":');
+    expect(readFileSync(file, "utf8")).toBe("First.\n\nLast.\n");
+    expect(readFileSync(join(botsRoot, id, "archive/memory.md"), "utf8")).toContain('"cut":');
     restore(place, id, "turn-2", "Plan.");
-    expect(readFileSync(file, "utf8")).toBe("First.\nLast.\n\n- Plan.\n");
+    expect(readFileSync(file, "utf8")).toBe(original);
   });
+
+  it.each(["\n", "\r\n"])(
+    "#7908: Forget keeps the notes around a code block separate and Undo restores its link and lines with %j",
+    (end) => {
+      const { place, botsRoot, id } = setUp();
+      const file = join(botsRoot, id, "MEMORY.md");
+      const original = [
+        "First.",
+        "~~~md",
+        "See [the plan](https://example.com/plan).",
+        "  Today.",
+        "~~~",
+        "Last.",
+        "",
+      ].join(end);
+      writeFileSync(file, original);
+      const notes = () => listMemory(place, id).items.map((item) => item.text);
+      const before = notes();
+      expect(before).toEqual(["First.", "See the plan.\nToday.", "Last."]);
+      forget(place, id, TASK, "bot", before[1]!, { ...READER, botId: id }, 2000);
+      expect(notes()).toEqual(["First.", "Last."]);
+      restore(place, id, "turn-2", "See the plan.");
+      expect(readFileSync(file, "utf8")).toBe(original);
+      expect(notes()).toEqual(before);
+    },
+  );
 
   it("#6429: Undo restores an older archive's words even in a file with a byte order mark", () => {
     const { place, botsRoot, id } = setUp();

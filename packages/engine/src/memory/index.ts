@@ -513,7 +513,7 @@ export function remember(
   return saved;
 }
 
-/** The block with its line ending, its file's hash and the two sides of the gap it left. */
+/** The removed bytes as text, the file's hash and the two sides of the gap it left. */
 interface ArchivedCut {
   text: string;
   key: string;
@@ -986,7 +986,7 @@ export function forget(
           if (found === undefined) return undefined;
           const saved = keptOf(place, key, content, found, at);
           heldToGiven(place, taskId, key, saved, source);
-          const rest = cutMemoryItem(content, found);
+          const rest = cutMemoryItem(content, found, "archive");
           if (rest !== undefined && holdsExactly(place, botId, file, content)) {
             const { start } = found;
             const tail = rest.length - start;
