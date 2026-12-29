@@ -623,6 +623,8 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       const say = (message: AppToPage) => {
         if (open) tellFrame(message);
       };
+      // An empty recovery still knows which saved values failed to open.
+      let displayed = initial ?? values;
       let current = initial ?? [];
       let editing = false;
       let edited = false;
@@ -633,7 +635,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
         showSaved();
       }
       function show() {
-        const changed = JSON.stringify(current) !== JSON.stringify(savedValues);
+        const changed = JSON.stringify(displayed) !== JSON.stringify(values);
         if (!changed && !offered) return;
         if (editing || edited) {
           if (edited && !offered) {
@@ -642,13 +644,13 @@ export function createAppSession(options: AppSessionOptions): AppSession {
           }
           return;
         }
-        current = savedValues;
+        displayed = current = values;
         offered = false;
         onRefresh?.(null);
       }
       const frame = { say, show };
       frames.add(frame);
-      if (options.values && initial !== null) showSaved();
+      if (options.values) showSaved();
       say({ appConnected: connected });
       const all = [...records.values()].map(shown);
       for (let at = 0; at === 0 || at < all.length; at += RECORDS_A_MESSAGE) {
@@ -672,30 +674,32 @@ export function createAppSession(options: AppSessionOptions): AppSession {
             // Keep the other frame's keys on both sides, but compare this edit with what it saw.
             const prior = pageValueChanges(next)(values, current);
             const combined = pageValueChanges(current)(values, next);
-            let before = prior && combined ? prior : current;
+            const before = prior && combined ? prior : current;
+            const previous = values;
+            values = prior && combined ? combined : next;
             current = next;
-            let last = writes.at(-1);
-            while (
+            displayed = initial === null ? values : next;
+            pageError = null;
+            const last = writes.at(-1);
+            if (
               last?.fresh &&
+              last.stands !== "held" &&
               "values" in last.change &&
-              last.change.before &&
               JSON.stringify(last.change.values) === JSON.stringify(before) &&
               (store?.current?.(last.id) ?? true) === true
             ) {
-              before = last.change.before;
-              writes.pop();
-              last = writes.at(-1);
+              // Even an undo must take the same receipt if storage still holds the earlier edit.
+              last.change.values = values;
+              keepWrites();
+            } else {
+              write({ values, before }, (error) => {
+                if (error !== TOO_MANY) return;
+                values = previous;
+                pageError = "Your last change was not saved. Too many changes are waiting.";
+                show();
+                tell();
+              });
             }
-            values = prior && combined ? combined : next;
-            pageError = null;
-            write({ values, before }, (error) => {
-              if (error !== TOO_MANY) return;
-              values = before;
-              current = before;
-              onRefresh?.(null);
-              pageError = "Your last change was not saved. Too many changes are waiting.";
-              tell();
-            });
           }
           if (appWrite === undefined) return;
           const { n, ops } = asRecord(appWrite) ?? {};

@@ -1118,6 +1118,10 @@ describe("an app that was a page", () => {
       expect(session.values()).toEqual(value(100));
       expect(session.state.why).toContain("not saved");
       expect(here.seen.version).toBe(1);
+      here.frame.receive({ edited: true });
+      here.frame.receive({ kept: value(102) });
+      expect(here.seen.version).toBe(1);
+      expect(here.seen.refresh).toBeTypeOf("function");
     },
   );
 
@@ -1232,6 +1236,26 @@ describe("an app that was a page", () => {
     },
   );
 
+  it("#7032: combining an offline edit keeps both ids when only the last write can change", async () => {
+    let kept: string | null = null;
+    const store = {
+      read: () => kept,
+      write: (next: string | null) => void (kept = next),
+      current: vi.fn(() => true).mockReturnValueOnce(false),
+    };
+    const { page: here, follow } = await opened({}, { values: [], store });
+    follow(false);
+    const edit = (name: string) => here.frame.receive({ kept: [["name", name]] });
+    edit("Pear");
+    edit("Plum");
+    const [first, second] = JSON.parse(kept!);
+    edit("Apple");
+    expect(JSON.parse(kept!)).toEqual([
+      first,
+      { ...second, change: { before: [["name", "Pear"]], values: [["name", "Apple"]] } },
+    ]);
+  });
+
   it("#7032: restarting offline preserves every restored write before a later undo", async () => {
     let kept: string | null = null;
     const store = { read: () => kept, write: (next: string | null) => void (kept = next) };
@@ -1304,6 +1328,7 @@ describe("an app that was a page", () => {
     await settled();
     expect(engine.values).toEqual(values);
     expect(engine.writes[1]).toEqual(engine.writes[0]);
+    expect(engine.writes[2]!.id).not.toBe(engine.writes[0]!.id);
     expect(session.state.pending).toBe(0);
   });
 

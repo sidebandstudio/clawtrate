@@ -873,7 +873,10 @@ for (const control of ["textarea", "select"]) {
     const html = `<input><textarea></textarea><select><option>A</option><option>B</option></select>
       <script>
         const note = document.querySelector("input");
-        note.oninput = () => localStorage.setItem("note", note.value);
+        note.oninput = () => {
+          localStorage.setItem("note", note.value);
+          note.value = "";
+        };
       </script>`;
     const app = await mount(page, { html }, [], { app: { connected: true, keepsValues: true } });
     const field = app.locator(control);
@@ -884,12 +887,12 @@ for (const control of ["textarea", "select"]) {
     await app.locator("input").fill(control === "select" ? "B" : "a");
     const host = page.locator("body");
     await expect(host).toHaveAttribute("data-kept", /note/);
+    await expect(app.locator("input")).toHaveValue("");
     await expect(host).toHaveAttribute("data-edited", "true");
-    await app.locator("input").clear();
-    await expect(host).toHaveAttribute("data-edited", "true");
-    if (control === "select") await field.press("a");
-    else await field.clear();
-    await expect(host).toHaveAttribute("data-edited", "false");
+    if (control === "select") {
+      await field.press("a");
+      await expect(host).toHaveAttribute("data-edited", "false");
+    }
   });
 }
 
@@ -936,13 +939,55 @@ for (const control of ["text", "textarea", "checkbox"]) {
   });
 }
 
+test("#7032: typing back the original text is clean only before a save", async ({ page }) => {
+  const html = `<input value="Pear"><button>Save</button><script>
+    const note = document.querySelector("input");
+    document.querySelector("button").onclick = () => localStorage.setItem("name", note.value);
+  </script>`;
+  const app = await mount(page, { html }, [], { app: { connected: true, keepsValues: true } });
+  const host = page.locator("body");
+  const note = app.getByRole("textbox");
+  await note.fill("Plum");
+  await expect(host).toHaveAttribute("data-edited", "true");
+  await note.fill("Pear");
+  await expect(host).toHaveAttribute("data-edited", "false");
+  await note.fill("Plum");
+  await app.getByRole("button").click();
+  await expect(host).toHaveAttribute("data-kept", /Plum/);
+  await note.fill("Pear");
+  await note.blur();
+  await expect(host).toHaveAttribute("data-editing", "false");
+  await expect(host).toHaveAttribute("data-edited", "true");
+});
+
+test("#7032: an Add field the page empties is clean after every entry", async ({ page }) => {
+  const html = `<input><button>Add</button><script>
+    const note = document.querySelector("input");
+    document.querySelector("button").onclick = () => {
+      localStorage.setItem(note.value, "packed");
+      note.value = "";
+    };
+  </script>`;
+  const app = await mount(page, { html }, [], { app: { connected: true, keepsValues: true } });
+  const host = page.locator("body");
+  const note = app.getByRole("textbox");
+  for (const item of ["Pear", "Plum"]) {
+    await note.fill(item);
+    await expect(host).toHaveAttribute("data-edited", "true");
+    await app.getByRole("button").click();
+    await expect(host).toHaveAttribute("data-kept", new RegExp(item));
+    await expect(note).toHaveValue("");
+    await expect(host).toHaveAttribute("data-edited", "false");
+  }
+});
+
 for (const [type, before, after] of [
   ["text", "Before", " a "],
   ["number", "4", "42"],
   ["date", "2025-10-10", "ArrowUp"],
   ["textarea", "First", "Draft"],
 ] as const) {
-  test(`#7032: a ${type} edit survives a storage write until the original value returns`, async ({
+  test(`#7032: a ${type} edit survives typing the original value after a storage write`, async ({
     page,
   }) => {
     const field = type === "textarea" ? "<textarea></textarea>" : `<input type="${type}">`;
@@ -967,7 +1012,10 @@ for (const [type, before, after] of [
     if (type === "date") await note.press("ArrowDown");
     else await note.fill(before);
     await expect(note).toHaveValue(before);
-    await expect(host).toHaveAttribute("data-edited", "false");
+    await note.blur();
+    await expect(host).toHaveAttribute("data-kept", new RegExp("notes:" + before));
+    await expect(host).toHaveAttribute("data-editing", "false");
+    await expect(host).toHaveAttribute("data-edited", "true");
   });
 }
 

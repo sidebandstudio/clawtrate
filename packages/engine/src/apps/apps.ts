@@ -277,6 +277,7 @@ export const appView = (db: DatabaseSync): AppView => {
          UNION ALL SELECT 1 FROM app_changes WHERE at <= ?1 LIMIT 1`,
         before,
       ) !== undefined,
+    // shortcut: after a clock that ran ahead is set right, an app stays high in the list until that time, give sync its own number if that matters
     appsFor: (botId) =>
       stmt(
         db,

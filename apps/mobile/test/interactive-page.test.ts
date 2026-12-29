@@ -764,6 +764,9 @@ it("#7032: retrying an empty page after a failed start leaves its saved keys int
   await say({ opened: true });
   expect(opens()).toHaveLength(before);
   await say({ started: true });
+  await say({ editing: true });
+  await say({ editing: false });
+  expect(opens()).toHaveLength(before);
   send.mockImplementationOnce(async () => ({ outcome: "taken" }));
   await say({ kept: [["tab", "notes"]] });
   expect(send).toHaveBeenCalledWith(

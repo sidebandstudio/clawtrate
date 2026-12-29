@@ -108,7 +108,22 @@ function storeOf(id: string) {
             dropEntry(key, false);
           }
         } catch {
-          keepEntry(key, value, local ? local.saved : (old ?? null));
+          let saved = local ? local.saved : (old ?? null);
+          // A restart must not send an earlier edit in place of its replacement.
+          try {
+            if (
+              saved &&
+              JSON.stringify(JSON.parse(saved).change.values) !==
+                JSON.stringify(JSON.parse(value).change.values) &&
+              storage().getItem(key) === saved
+            ) {
+              storage().removeItem(key);
+              saved = null;
+            }
+          } catch {
+            // Storage may be unavailable.
+          }
+          keepEntry(key, value, saved);
         }
       }
       seen = next;

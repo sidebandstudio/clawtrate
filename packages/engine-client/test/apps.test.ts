@@ -6,6 +6,7 @@ import {
   reviewOf,
   type AppCollection,
   type AppLink,
+  type AppSessionOptions,
   type AppToPage,
   type ChatFile,
   type PageRecord,
@@ -98,7 +99,7 @@ const add = (id: string, reps = 5) =>
   ({ op: "add", id, collection: "sets", values: { lift: "Squat", reps } }) as const;
 
 /** The app open on a device, and what its page has. */
-function open(me: Peer, appId: string, values?: PageValues) {
+function open(me: Peer, appId: string, values?: PageValues, store?: AppSessionOptions["store"]) {
   const link: AppLink = {
     values: async () => (await me.apply({ type: "readApp", ...on(me, appId) })).values!,
     records: (after) =>
@@ -110,7 +111,13 @@ function open(me: Peer, appId: string, values?: PageValues) {
         : me.apply({ type: "setAppValues", ...on(me, appId), writeId, ...change }),
   };
   const gatewayId = me.client.state.connection.gatewayId!;
-  const session = createAppSession({ appId, gatewayId, link, ...(values && { values }) });
+  const session = createAppSession({
+    appId,
+    gatewayId,
+    link,
+    ...(store && { store }),
+    ...(values && { values }),
+  });
   session.follow(me.client.state);
   const stop = me.client.store.subscribe(() => session.follow(me.client.state));
   onTestFinished(() => {
@@ -669,6 +676,41 @@ describe("apps, against an engine", () => {
     frame.receive({ kept });
     await vi.waitFor(() => expect(session.state.pending).toBe(0));
     expect((await me.apply({ type: "readApp", ...on(me, appId) })).values).toEqual(kept);
+  });
+
+  it("#7032: an offline undo survives a restart from the earlier stored edit", async () => {
+    const values: PageValues = [["name", "Pear"]];
+    const { me, address, appId } = await savedPage(values);
+    let stored: string | null = null;
+    const store = {
+      read: () => stored,
+      // Only the first edit reached the device's storage before it restarted.
+      write: (next: string | null) => {
+        stored ??= next;
+      },
+    };
+    const first = open(me, appId, values, store);
+    await vi.waitFor(() => expect(first.session.state.status).toBe("ready"));
+    me.sockets.at(-1)!.socket.close();
+    await vi.waitFor(() => expect(first.session.state.connected).toBe(false));
+    first.frame.receive({ kept: [["name", "Plum"]] });
+    const id = first.session.state.review!.id;
+    first.frame.receive({ kept: values });
+    expect(first.session.state.pending).toBe(1);
+    me.clock.advance(RETRY_FIRST_MS);
+    await vi.waitFor(() => expect(first.session.state.pending).toBe(0));
+    const sent = me.sockets.flatMap(({ sent }) =>
+      sent.filter(({ kind }) => kind === "app.values.set"),
+    );
+    expect(sent).toMatchObject([{ id, payload: { was: [], set: [] } }]);
+    first.session.close();
+    me.client.stop();
+    const again = await peer(address);
+    await until(again.client, () => app(again, appId));
+    const reopened = open(again, appId, values, store);
+    expect(reopened.session.values()).toEqual([["name", "Plum"]]);
+    await vi.waitFor(() => expect(reopened.session.state.pending).toBe(0));
+    expect((await again.apply({ type: "readApp", ...on(again, appId) })).values).toEqual(values);
   });
 
   it.each(["one key", "many keys"])(

@@ -169,7 +169,9 @@
   // but cannot report an edit. Keep comparisons here and send only the flag.
   const originalFields = new WeakMap();
   let keepsValues = false;
-  // An empty value can be the person's edit, or the page clearing a field after Save.
+  let wrote = false;
+  const choice = 'select,input[type=checkbox],input[type=radio],[role="switch"]';
+  // A page can clear an Add field itself. The person typing the same value is still an edit.
   const editedFields = new Map();
   const savingFields = new Map();
   function fieldState(field) {
@@ -197,7 +199,7 @@
   }
   function checkFields(saved, resetForm) {
     if (!editedFields.size) return;
-    for (const [field, cleared] of editedFields) {
+    for (const [field, typed] of editedFields) {
       // A partial number such as "-" still shows in the field, but its value is empty.
       if (field.isConnected && field.type === "number" && field.validity.badInput) continue;
       const now = fieldState(field);
@@ -205,12 +207,13 @@
         field === saved ||
         sameGroup(field, saved) ||
         !field.isConnected ||
-        (!keepsValues && ((resetForm && field.form === resetForm) || (now === "" && !cleared))) ||
-        now === originalFields.get(field)
+        (!keepsValues &&
+          ((resetForm && field.form === resetForm) || (now === "" && typed !== ""))) ||
+        (now === originalFields.get(field) && (!wrote || now !== typed || field.matches(choice)))
       ) {
         editedFields.delete(field);
         observeField(field);
-      } else if (cleared && now !== "") editedFields.set(field, false);
+      } else if (typed !== now) editedFields.set(field, undefined);
     }
     if (!editedFields.size) tell({ edited: false });
   }
@@ -221,8 +224,8 @@
     if (!originalFields.has(field)) return;
     if (field.type === "radio" && field.name)
       for (const other of body.querySelectorAll('input[type="radio"]'))
-        if (sameGroup(field, other)) editedFields.set(other, false);
-    editedFields.set(field, fieldState(field) === "");
+        if (sameGroup(field, other)) editedFields.set(other, undefined);
+    editedFields.set(field, fieldState(field));
     // A custom switch changes on the worker's next draw. Native fields have changed already.
     if (!toggle) checkFields();
     if (editedFields.has(field)) tell({ edited: true });
@@ -1081,14 +1084,11 @@
       if (msg.kept) {
         const kept = pageValuesOf(msg.kept);
         if (kept) {
+          wrote = keepsValues;
           if (!synced) tell({ kept });
           const field = nodes.get(msg.field);
           // shortcut: a page that writes something else as a choice changes loses that choice to a restart, ask the page itself once that happens to somebody
-          if (
-            keepsValues &&
-            field?.matches('select,input[type=checkbox],input[type=radio],[role="switch"]') &&
-            edits.get(field) === msg.edit
-          )
+          if (keepsValues && field?.matches(choice) && edits.get(field) === msg.edit)
             checkFields(field);
         }
       }
