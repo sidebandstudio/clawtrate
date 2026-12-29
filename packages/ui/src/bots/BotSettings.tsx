@@ -55,6 +55,7 @@ import {
   rulesOffered,
   rulesSeen,
 } from "./rule-words.ts";
+import { RUNS_ON_WORDS } from "./runs-on-words.ts";
 import { KeptEffort, NotListed, RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
 import { WhereItWorks } from "./WorksOn.tsx";
 import { ModelPair, ModelsUnknown, rowFor, useModelList } from "./ModelPair.tsx";
@@ -276,8 +277,8 @@ export function BotSettings({
   const computerSwitch = bot.canUseMac === undefined ? undefined : availableMac(connection);
   const name = bot.name;
   const chat = task?.botId === bot.id ? task.key : undefined;
-  const unsavedHow = useHasUnsaved(connection.gatewayId, bot.id, "AGENTS.md");
-  const unsavedPersonality = useHasUnsaved(connection.gatewayId, bot.id, "SOUL.md");
+  const unsavedHow = useHasUnsaved(connection.gatewayId, bot, "AGENTS.md");
+  const unsavedPersonality = useHasUnsaved(connection.gatewayId, bot, "SOUL.md");
   // The editor's width is the pane's only while the editor shows.
   const editing = usagePage === null && (view === "AGENTS.md" || view === "SOUL.md");
   useEffect(() => {
@@ -553,7 +554,7 @@ export function BotSettings({
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
         <InstructionsTab
           // Another bot or connection: another editor, and no answer of this one's lands on it.
-          key={`${bot.id}\n${connection.gatewayId ?? ""}\n${connection.target}\n${view}`}
+          key={[bot.id, bot.createdAt, connection.gatewayId, connection.target, view].join("\n")}
           botId={bot.id}
           name={name}
           file={view}
@@ -797,7 +798,9 @@ export function BotSettings({
               stamp: await screenStamp(bridge, accounts.readOn ?? shownStamp(connection)),
             });
             const decides = decidesThere(state, bot);
-            announce(allowedRemoved(name, bot.permissions !== "full", decides, hasAskRule(bot)));
+            announce(
+              allowedRemoved(name, bot.permissions !== "full", decides, hasAskRule(bot), action),
+            );
           }}
           onBack={() => go("main", "[data-bs='rules']")}
         />
@@ -1266,6 +1269,9 @@ export function BotSettings({
               <p className="b-hint">
                 Choose one of {providerName(targetProvider)}'s models for {name}.
               </p>
+            )}
+            {needModel && bot.ownModels && (
+              <p className="b-hint">{RUNS_ON_WORDS.chatsGoBack(name, bot.ownModels)}</p>
             )}
           </>
         )}

@@ -29,7 +29,7 @@ export function notSentDelete(reason: NotSentReason): string {
  * "Not confirmed", never "Couldn't": it may have landed.
  */
 export function switchNote(
-  word: "pause" | "resume" | "confirm the team",
+  word: "pause" | "resume" | "confirm the team" | "skip this run" | "undo the skip",
   result: RoutineWrite,
   subject?: string,
 ): string | null {
@@ -71,7 +71,7 @@ export type RunNote =
   | { status: "starting" }
   | { status: "already" }
   /** `week`: refused at its bot's weekly limit. */
-  | { status: "failed"; error: string; week?: WeekLimitRefused }
+  | { status: "failed"; error: string; week?: WeekLimitRefused; runGuard?: string }
   /** Sent and never settled: whether a run started isn't known. */
   | { status: "unknown"; error: string };
 
