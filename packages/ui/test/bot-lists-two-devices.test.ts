@@ -4,7 +4,6 @@
 import {
   initialState,
   parseBridgeCommand,
-  type Bot,
   type BridgeCommand,
   type ClawtrateBridge,
 } from "@clawtrate/core";
@@ -97,13 +96,18 @@ it("#7161: saving another rule keeps unsaved file choices until the saved files 
         bot: {
           id: "ada",
           name: "Ada",
+          emoji: null,
+          avatarUrl: null,
+          theme: null,
+          model: null,
+          isDefault: false,
           permissions: "ask",
           rules: {
             deny,
             writeOnly,
             status: { deny: { shell: "enforced" }, writeOnly: "enforced" },
           },
-        } as Bot,
+        },
         name: "Ada",
         agent: "claude",
         decides: undefined,
