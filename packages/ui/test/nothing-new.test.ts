@@ -15,6 +15,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { StatusLine } from "../src/StatusLine.tsx";
+import { useNothingNew } from "../src/nothing-new.ts";
+import { act, create, type Renderer } from "./rail-harness.ts";
 import { composerFor, statusLineFor } from "../src/live.ts";
 
 const NOW = 1_800_000_000_000;
@@ -161,4 +163,27 @@ describe("F-642: the status line of a run that has sent nothing for a while", ()
       writing,
     );
   });
+});
+
+it("#7314: a run that starts in an open chat counts from here even if the engine clock is behind", async () => {
+  const active = run({ origin: "gateway", lastSeq: null, reportedStartAt: Date.now() - 600_000 });
+  function Line({ scope, view }: { scope: string; view: Transcript }) {
+    const minutes = useNothingNew(scope, view.runs[0], view);
+    return createElement("span", { minutes });
+  }
+  const line = (scope: string, view: Transcript) => createElement(Line, { scope, view });
+  let tree!: Renderer;
+  await act(() => {
+    tree = create(line("here", transcript([])));
+  });
+  try {
+    const minutes = () => tree.root.findAll((node) => node.type === "span")[0]!.props.minutes;
+    await act(() => tree.update(line("here", transcript([active]))));
+    expect(minutes()).toBeNull();
+    await act(() => tree.update(line("away", transcript([], { status: "loading" }))));
+    await act(() => tree.update(line("away", transcript([active]))));
+    expect(minutes()).toBe(10);
+  } finally {
+    await act(() => tree.unmount());
+  }
 });

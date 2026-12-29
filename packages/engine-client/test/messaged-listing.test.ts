@@ -102,15 +102,16 @@ const snapshot = {
 
 /** A client an engine welcomed, on a socket made here. */
 async function welcomed() {
+  const credential = "example";
   let socket: EngineSocket & { onopen?: () => void; onmessage?: (e: { data: string }) => void };
   const client = createEngineClient({
-    credential: "example",
+    credential,
     reconnect: false,
     clock: { now: () => 100, after: () => () => {} },
     open: () => (socket = { readyState: 1, send() {}, close() {} } as unknown as typeof socket),
   });
   const give = (frame: object) => socket.onmessage!({ data: JSON.stringify(frame) });
-  await client.connect({ url: "ws://engine.invalid/ws", token: "example" });
+  await client.connect({ url: "ws://engine.invalid/ws", token: credential });
   socket!.onopen!();
   give({
     t: "welcome",

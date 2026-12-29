@@ -181,10 +181,10 @@ export class NothingNewWatch {
     return nothingNewMark(this.#kept, scope, run, transcript);
   }
 
-  keep(mark: NothingNewMark | null, now: number = Date.now()): void {
+  keep(mark: NothingNewMark | null, now: number = Date.now(), live = false): void {
     if (mark === this.#kept && (this.#timer !== null || !mark?.open)) return;
     this.#clear();
-    if (mark && mark.since === null) mark.since = Math.min(now, mark.from ?? now);
+    if (mark && mark.since === null) mark.since = live ? now : Math.min(now, mark.from ?? now);
     this.#kept = mark;
     this.#show(mark, nothingNewMinutes(mark, now));
     if (!mark?.open || mark.since === null) return;
