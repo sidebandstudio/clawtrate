@@ -1660,7 +1660,9 @@ for (const size of [
           expect(rest).toEqual(JSON.parse(previous.saved ?? "[]"));
           expect(background).toBe("#203040");
           expect(palette).toBe(copy.id);
-          expect(JSON.parse(selection!)).toEqual({ light: copy.id, dark: copy.id });
+          // Removed, it was no longer the theme for Light either: Ocean is, and stays (#6920).
+          const light = action === "changed" ? copy.id : "ocean";
+          expect(JSON.parse(selection!)).toEqual({ light, dark: copy.id });
           const line = page.getByText(
             `Tide was ${action} in another window, so this was saved as Tide copy.`,
             { exact: true },

@@ -864,7 +864,7 @@ export function DesignerCard({
         <div className="td-image-billing" aria-live="polite">
           {needsPlan && !painter ? (
             <>
-              GPT Image needs a ChatGPT plan. Connect one in{" "}
+              GPT Image needs a paid ChatGPT plan. Connect one in{" "}
               <a
                 href="#accounts"
                 onClick={(event) => {
