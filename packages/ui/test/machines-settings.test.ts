@@ -228,6 +228,29 @@ it("#5505: only this Mac shows which bots may start a session without asking", (
   expect(page(mac, machine(mac), undefined, bots, "win32")).not.toContain("Computer use");
 });
 
+it("#7046: this Mac's page counts the tasks allowed on their own, in Computer use's words", () => {
+  const mac = { ...base, macComputer: true, macTaskAccess: true, scopes: ["owner", "manage"] };
+  const old = (key: string) => ({ key, title: key, createdAt: 1_000 });
+  const pip = { id: "pip", name: "Pip", canUseMac: false, settledMac: [old("a")] };
+  const otto = { id: "otto", name: "Otto", canUseMac: false };
+  const draw = (bots: object[], connection: ConnectionState = mac) =>
+    page(connection, machine(connection), undefined, bots as ClawtrateState["bots"]);
+  expect(draw([pip, otto])).toContain("Asks, except in 1 task<");
+  expect(draw([pip, { ...otto, settledMac: [old("b"), old("c")] }])).toContain(
+    "Asks, except in 3 tasks",
+  );
+  // A bot that goes ahead everywhere has no exception: only the others' tasks are named beside it.
+  expect(draw([pip, { ...otto, canUseMac: true }])).toContain(
+    "1 bot and 1 task can start a session without asking.",
+  );
+  expect(draw([{ ...pip, canUseMac: true }, otto])).toContain(
+    "1 bot can start a session without asking.",
+  );
+  expect(draw([otto])).toContain("Ask every time");
+  // An engine that says nothing of tasks: as before.
+  expect(draw([otto], { ...mac, macTaskAccess: false })).toContain("Ask every time");
+});
+
 describe("a machine's state row", () => {
   it("this Mac: where its bots work, and no Remove", () => {
     const html = page(base);

@@ -28,6 +28,7 @@ import {
   quietEnds,
   requestSettled,
   routinesEnded,
+  rowsReadOn,
   stillOff,
   taskNotifies,
   waitingNotices,
@@ -464,8 +465,9 @@ const platformOf = (platform: string): NotificationsSnapshot["platform"] =>
 export const MAX_REQUESTS_KEPT = 64;
 
 /**
- * How long the choice of an earlier launch's notification waits for its computer to answer this
- * one, in milliseconds; past it nothing opens, so the window never moves long after the click.
+ * How long the choice of a notification waits for its computer to answer, in milliseconds: one that
+ * is reconnecting, or that hasn't answered this launch yet. Past it nothing opens, so the window
+ * never moves long after the click.
  */
 export const MAX_CHOICE_WAIT_MS = 15_000;
 
@@ -531,8 +533,10 @@ export function startNotifications(options: {
   changed(snapshot: NotificationsSnapshot): void;
   /** The person chose a notification: bring the window forward; it takes the target. */
   chosen(): void;
-  /** An old alert without a confirmed request brings only the window forward. */
-  bringForward?(): void;
+  /** The person chose a notification whose computer is reconnecting: bring the window forward. */
+  comeForward?(): void;
+  /** That computer didn't answer in time: the window, if there is one, says so where it is. */
+  unreached?(homeId: string): void;
   /** The app started with no window: what ended while it was closed is said then too. */
   startedAway?: boolean;
   /** The person chose the one for several things that wait: bring the window forward, with them. */
@@ -748,9 +752,18 @@ export function startNotifications(options: {
     }
   };
 
-  // The choice of an earlier launch's notification, made before its computer answered this launch:
-  // the latest alone, opened once it can be, let go after `MAX_CHOICE_WAIT_MS`.
-  let waitingChoice: { notice: RequestNotice; timer: unknown } | null = null;
+  // The choice of a notification whose computer is reconnecting, or hasn't answered this launch yet:
+  // the latest alone, opened once it can be, let go after `MAX_CHOICE_WAIT_MS`. `seen`: its computer
+  // is one of the app's, which at launch may not be listed yet. Once the person `used` the window, or
+  // while they are `away` in another app, it moves nobody. `earlier`: shown by an earlier launch.
+  let waitingChoice: {
+    notice: RequestNotice;
+    timer: unknown;
+    seen: boolean;
+    used: boolean;
+    away: boolean;
+    earlier: boolean;
+  } | null = null;
   const dropChoice = () => {
     if (waitingChoice) options.clearTimer(waitingChoice.timer);
     waitingChoice = null;
@@ -784,24 +797,54 @@ export function startNotifications(options: {
   });
   const stateOf = (notice: RequestNotice): NoticeState | undefined =>
     options.homes ? options.homes.homeClients().get(notice.homeId ?? "")?.state : options.current();
-  // Only the click brings the window forward. A later list can still confirm a waiting choice.
-  const chooseOnceRead = (notice: RequestNotice, clicked = true) => {
+  // One of an earlier launch opens its chat only once its request is known to be open. The window
+  // comes with the click alone: a later list can still confirm a waiting choice.
+  const chooseOnceRead = (notice: RequestNotice, earlier: boolean) => {
     if (stopped) return;
-    if (clicked) {
-      dropChoice();
-      pending = null;
-    }
+    dropChoice();
+    // The window that comes takes nothing chosen before this.
+    pending = null;
     const state = stateOf(notice);
     if (state && noticeStillOpens(targetOf(notice), state)) {
-      dropChoice();
-      if (noticeRequestOpen(notice, state)) return choose(targetOf(notice), notice.homeId, true);
-    } else if (clicked) {
-      waitingChoice = { notice, timer: options.setTimer(dropChoice, MAX_CHOICE_WAIT_MS) };
+      if (noticeRequestOpen(notice, state)) choose(targetOf(notice), notice.homeId, true);
+      else options.comeForward?.();
+      return;
     }
-    if (clicked) options.bringForward?.();
+    const over = () => {
+      const seen = waitingChoice?.seen;
+      dropChoice();
+      if (seen && notice.homeId) options.unreached?.(notice.homeId);
+    };
+    const timer = options.setTimer(over, MAX_CHOICE_WAIT_MS);
+    const seen = stateOf(notice) !== undefined;
+    waitingChoice = { notice, timer, seen, used: false, away: false, earlier };
+    options.comeForward?.();
   };
+  /** Whether `notice`'s computer is one of the app's that hasn't listed its tasks since it was lost. */
+  const reconnects = (notice: RequestNotice) => {
+    const state = options.homes && stateOf(notice);
+    return state !== undefined && rowsReadOn(state) === null;
+  };
+  /** Opens what `notice` is about, or waits a moment for its computer to be back. */
+  const openNotice = (notice: RequestNotice) =>
+    reconnects(notice) ? chooseOnceRead(notice, false) : choose(targetOf(notice), notice.homeId);
+  /** What waits opens if it still asks, on the same engine; a computer removed ends the wait. */
   const openWaitingChoice = () => {
-    if (waitingChoice) chooseOnceRead(waitingChoice.notice, false);
+    if (!waitingChoice) return;
+    const { notice, seen, used, away, earlier } = waitingChoice;
+    const state = stateOf(notice);
+    if (!state) {
+      if (seen) dropChoice();
+      return;
+    }
+    waitingChoice.seen = true;
+    const { gatewayId } = state.connection;
+    if (gatewayId !== null && gatewayId !== notice.gatewayId) return dropChoice();
+    if (rowsReadOn(state) === null) return;
+    dropChoice();
+    if (used || away) return;
+    if (earlier ? !noticeRequestOpen(notice, state) : requestSettled(notice, state)) return;
+    choose(targetOf(notice), notice.homeId, earlier);
   };
   const done = (kept: Kept) => {
     kept.gone = true;
@@ -813,11 +856,11 @@ export function startNotifications(options: {
     if (kept.choice.spent) return;
     done(kept);
     kept.choice.spent = true;
-    if (kept.earlier) return chooseOnceRead(kept.notice);
+    if (kept.earlier) return chooseOnceRead(kept.notice, true);
     // On macOS one the system closed is no longer here for `withdraw` when its request settles.
     const state = mac ? stateOf(kept.notice) : undefined;
     if (state && requestSettled(kept.notice, state)) return;
-    choose(targetOf(kept.notice), kept.notice.homeId);
+    openNotice(kept.notice);
   };
 
   const show = (notice: HomeNotice) => {
@@ -1135,10 +1178,7 @@ export function startNotifications(options: {
       // A brief alone says so itself, by its name.
       if (ran.length === 1 && newest.brief && newest.notice.event === "finished")
         show(newest.notice);
-      else
-        showOwn(waitingWords(0, 1, routines), () =>
-          choose(targetOf(newest.notice), newest.notice.homeId),
-        );
+      else showOwn(waitingWords(0, 1, routines), () => openNotice(newest.notice));
       return;
     }
     // The number is of all that Needs you lists there: what opens has as many.
@@ -1169,6 +1209,7 @@ export function startNotifications(options: {
    * there: the one in the window if it is one of them, else the one with what waits the longest.
    */
   const openWaiting = (homeIds: string[]) => {
+    dropChoice();
     const homes = waitingNow().flatMap(({ homeId, things }) =>
       things?.[0] ? [{ homeId, since: things[0].at }] : [],
     );
@@ -1373,7 +1414,7 @@ export function startNotifications(options: {
   if (mac) {
     options.system.delivered?.().then(keepDelivered, () => {});
     const opened = options.openedWith ? requestIn(options.openedWith) : null;
-    if (opened) chooseOnceRead(opened);
+    if (opened) chooseOnceRead(opened, true);
   }
 
   // The change under way; the next one starts after it.
@@ -1609,6 +1650,14 @@ export function startNotifications(options: {
       showing = raw === null ? null : parseBotId(raw);
     },
     showOwn,
+    /** The person did something in the window, or a link took them somewhere: a choice stays theirs. */
+    used(): void {
+      if (waitingChoice) waitingChoice.used = true;
+    },
+    /** Whether the window has the keyboard: they went to another app, or are back. */
+    inFront(on: boolean): void {
+      if (waitingChoice) waitingChoice.away = !on;
+    },
     /** The task the window has a call on, from the window; anything else is none. */
     calling(raw: unknown): void {
       calling = raw === null ? null : parseNotifyId(raw, MAX_NOTIFY_TASK_ID_CHARS);
