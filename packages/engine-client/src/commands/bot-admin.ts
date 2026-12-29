@@ -101,11 +101,21 @@ function deleteRead(client: EngineClient, botId: string): BotDeleteRead {
 /** The same, with the bot teams it leads, which the engine is asked for. */
 async function withTeams(client: EngineClient, read: BotDeleteRead): Promise<BotDeleteRead> {
   if (!read.listed || client.state.connection.botTeams !== true) return read;
-  const { teams } = (await client.read("bot.teams", { botId: read.botId })) as {
+  const { teams, appCount } = (await client.read("bot.teams", {
+    botId: read.botId,
+    ...(client.state.connection.apps && { deleting: true }),
+  })) as {
+    appCount?: number;
     teams: BotTeamLeft[];
   };
   const leads = teams.filter((team) => team.leads);
-  return { ...read, leads: leads.map(({ name, chats }) => ({ team: name, chats })) };
+  return {
+    ...read,
+    ...(appCount && {
+      apps: { count: appCount, names: read.apps?.names.slice(0, appCount) ?? [] },
+    }),
+    leads: leads.map(({ name, chats }) => ({ team: name, chats })),
+  };
 }
 
 /** Ask for dependent team routines too. Older engines list only the bot's own. */
@@ -174,11 +184,17 @@ async function removal(
   client: EngineClient,
   kind: "bot.remove" | "bot.purge",
   botId: string,
+  reviewedApps?: number,
 ): Promise<"done" | BotDeleteOutcome> {
   try {
     // The engine stops the bot's own turns, then removes it; one before `stopWork` refuses a bot
     // at work instead, so nothing of another bot's is ever stopped.
-    await client.command(kind, kind === "bot.remove" ? { botId, stopWork: true } : { botId });
+    await client.command(
+      kind,
+      kind === "bot.remove"
+        ? { botId, stopWork: true }
+        : { botId, ...(reviewedApps && { reviewedApps }) },
+    );
     return "done";
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -222,7 +238,7 @@ export const BOT_ADMIN_COMMANDS = {
       if (purged.botId === botId) folder = purged.folder;
     });
     try {
-      const purged = await removal(client, "bot.purge", botId);
+      const purged = await removal(client, "bot.purge", botId, reviewed.reviewedApps);
       if (purged !== "done") return purged;
       const gone = await untilBot(
         client,

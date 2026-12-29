@@ -33,6 +33,7 @@ import { botChanged } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
 import { deletedBy, forgetDeleted } from "./deleted.ts";
 import { closedByChange } from "./stop-asking.ts";
+import { APP_DELETE_REVIEW } from "./delete-words.ts";
 import { forgetBotApps } from "../apps/apps.ts";
 import { leaveBotTeams } from "./teams.ts";
 import { asksNotYetLine, type CantAskYet, notYetLine, tooOldToAskLine } from "./ask-words.ts";
@@ -2017,6 +2018,11 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     decide(() => {
       const botId = botIdOf(command);
       if (state.botTurnRunning(botId)) return { refused: WORKING };
+      if (command.from) {
+        const apps = state.botAppCount(botId);
+        if (apps > 0 && command.payload.reviewedApps !== apps)
+          return { refused: APP_DELETE_REVIEW };
+      }
       return requestWrite(state.bot(botId), ["removed"], ({ id, removedEntry }) => ({
         kind: "bot.purge",
         payload: { botId: id, entry: removedEntry, ...deletedBy(state, command) },

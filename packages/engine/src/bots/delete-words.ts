@@ -1,6 +1,9 @@
 // What deleting a bot with its folder kept takes away and leaves, in the words the delete dialog and
 // the card of a bot's `delete_bot` share, so the two can't come to say different things.
 
+export const APP_DELETE_REVIEW =
+  "This bot has apps with entries. Update Clawtrate on this device to see what will be deleted.";
+
 export const botGoesLine = (name: string): string =>
   `${name}, with its settings and its place in your sidebar`;
 
@@ -17,7 +20,7 @@ const appName = (name: string): string =>
   /[,.:;“”"]|\b(?:and|more)\b/i.test(name) ? `“${name}”` : name;
 
 /**
- * The saved apps the bot made, for the person who deletes it. They leave Apps with the bot whether
+ * The apps the bot made, for the person who deletes it. They leave Apps with the bot whether
  * its folder goes or stays, and Undo brings them back with it.
  */
 export function appsGoLine({ count, names }: { count: number; names: string[] }): string {
@@ -25,6 +28,7 @@ export function appsGoLine({ count, names }: { count: number; names: string[] })
     count === 1
       ? "Its app goes too, with everything kept in it"
       : `Its ${count} apps go too, with everything kept in them`;
+  if (names.length === 0) return goes + ".";
   const more = count > names.length ? ` and ${count - names.length} more` : "";
   return `${goes}: ${names.map(appName).join(", ")}${more}.`;
 }

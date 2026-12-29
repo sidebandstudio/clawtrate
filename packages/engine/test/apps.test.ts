@@ -990,6 +990,53 @@ describe("a bot's use of an app", () => {
 });
 
 describe("what goes with an app's chat and bot", () => {
+  it("#7342: deleting a chat waits for a warning about every unsaved app", async () => {
+    const s = await appSetUp();
+    const taskId = s.taskId;
+    const appId = s.make();
+    s.add(appId, "a");
+    expect(s.send("task.delete", { taskId }).error).toContain("Update Clawtrate");
+    s.make();
+    expect(s.send("task.delete", { taskId, reviewedApps: 1 }).status).toBe("refused");
+    expect(s.records(appId).records).toHaveLength(1);
+    s.ok("task.delete", { taskId, reviewedApps: 2 });
+    expect(s.shell().apps).toEqual([]);
+  });
+
+  it("#7342: a bot's entries survive an older device's purge and return on restore", async () => {
+    const s = await appSetUp();
+    const botId = "pip";
+    const appId = s.make();
+    s.ok("app.save", { appId });
+    s.add(appId, "a");
+    const hidden = s.make();
+    s.ok("app.remove", { appId: hidden });
+    expect(s.record().readers()["bot.teams"]!({ botId, deleting: true })).toMatchObject({
+      value: { appCount: 2 },
+    });
+    await s.settled("bot.remove", { botId });
+    expect(s.send("bot.purge", { botId }).error).toContain("Update Clawtrate");
+    expect(s.send("bot.purge", { botId, reviewedApps: 1 }).status).toBe("refused");
+    await s.settled("bot.restore", { botId });
+    expect(s.records(appId).records).toHaveLength(1);
+    await s.settled("bot.remove", { botId });
+    await s.settled("bot.purge", { botId, reviewedApps: 2 });
+    expect(s.db.prepare("SELECT * FROM apps").all()).toEqual([]);
+  });
+
+  it("#7342: the engine can still delete a chat itself", async () => {
+    const s = await appSetUp();
+    s.make();
+    const result = s.record().commit({
+      id: "internal-delete",
+      kind: "task.delete",
+      payload: { taskId: s.taskId },
+      at: ++s.clock.now,
+    });
+    expect(result.receipt.error).toBeNull();
+    expect(s.shell().apps).toEqual([]);
+  });
+
   it("#6634: a deleted chat takes an unsaved app, and leaves a saved one; an archived one takes neither", async () => {
     const s = await appSetUp();
     const unsaved = s.make();
@@ -999,7 +1046,7 @@ describe("what goes with an app's chat and bot", () => {
     s.ok("task.archive", { taskId: s.taskId });
     const ids = () => s.shell().apps!.map(({ id }) => id);
     expect(ids()).toEqual([unsaved, saved]);
-    s.ok("task.delete", { taskId: s.taskId });
+    s.ok("task.delete", { taskId: s.taskId, reviewedApps: 1 });
     expect(ids()).toEqual([saved]);
     expect(s.get(saved)).toMatchObject({ taskId: null, recordCount: 1 });
   });
@@ -1016,7 +1063,7 @@ describe("what goes with an app's chat and bot", () => {
     await s.settled("bot.restore", { botId: "pip" });
     expect(s.records(appId).records).toHaveLength(1);
     await s.settled("bot.remove", { botId: "pip" });
-    await s.settled("bot.purge", { botId: "pip" });
+    await s.settled("bot.purge", { botId: "pip", reviewedApps: 1 });
     expect(s.db.prepare("SELECT * FROM apps").all()).toEqual([]);
     expect(s.db.prepare("SELECT * FROM app_records").all()).toEqual([]);
   });

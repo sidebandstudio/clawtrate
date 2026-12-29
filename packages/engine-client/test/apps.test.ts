@@ -3,6 +3,7 @@
 import { join } from "node:path";
 import {
   createAppSession,
+  reviewOf,
   type AppCollection,
   type AppLink,
   type AppToPage,
@@ -205,13 +206,31 @@ describe("apps, against an engine", () => {
     expect(await removed()).toEqual([]);
   });
 
+  it("#7342: the delete dialog carries the app warning through to a permanent deletion", async () => {
+    const { me, appId } = await setUp();
+    const { botId } = app(me, appId)!;
+    const read = await me.apply({ type: "readBotDelete", botId });
+    const reviewed = reviewOf(read);
+    expect(reviewed.reviewedApps).toBe(1);
+    expect(
+      await me.apply({
+        type: "deleteBot",
+        botId,
+        reviewed,
+        deleteFiles: true,
+        stamp: read.stamp,
+        typed: read.confirm.text,
+      }),
+    ).toMatchObject({ kind: "answered", purgeFailed: false });
+  });
+
   it("#7014: the question before deleting a bot counts and names the apps saved from it, and says nothing of them for a bot without any", async () => {
     const { me, appId } = await setUp();
     const { botId } = app(me, appId)!;
     const other = await bot(me, "Otto");
     const read = (id: string) => me.apply({ type: "readBotDelete", botId: id });
-    // Nobody has kept it: it is its chat's, not one of the person's apps.
-    expect(await read(botId)).not.toHaveProperty("apps");
+    // Its chat goes with its bot. Count this app too, without listing an unsaved name.
+    expect(await read(botId)).toMatchObject({ apps: { count: 1, names: [] } });
     await me.apply({ type: "saveApp", ...on(me, appId) });
     await until(me.client, () => app(me, appId)?.saved);
     expect(await read(botId)).toMatchObject({

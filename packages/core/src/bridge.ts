@@ -1950,7 +1950,7 @@ export type BridgeCommand =
   | { type: "archiveTasks"; keys: string[]; stamp: GatewayStamp }
   | { type: "restoreTasks"; archived: ArchivedTogether[]; stamp: GatewayStamp }
   /** Delete a task and its transcript, stopping an active run first. `stamp` as for archiving. */
-  | { type: "deleteTask"; key: string; stamp: GatewayStamp }
+  | { type: "deleteTask"; key: string; stamp: GatewayStamp; reviewedApps?: number }
   /** A bot's archived tasks, read now, the newest first; with `after`, those archived before it. */
   | { type: "listArchived"; botId: string; after?: ArchivedPlace; stamp?: HelloStamp }
   /**
@@ -3975,6 +3975,9 @@ function deleteReview(value: unknown): BotDeleteReview {
     folder,
     sharedWith: review.sharedWith.map((v) => shortText(v, MAX_SHOWN_NAME_CHARS, "name")),
     sharedOmitted: count(review.sharedOmitted, Number.MAX_SAFE_INTEGER, "count"),
+    ...(review.reviewedApps !== undefined && {
+      reviewedApps: count(review.reviewedApps, Number.MAX_SAFE_INTEGER, "apps"),
+    }),
   };
 }
 
@@ -6751,6 +6754,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "deleteTask":
       return {
         type: command.type,
+        ...(command.type === "deleteTask" &&
+          command.reviewedApps !== undefined && {
+            reviewedApps: count(command.reviewedApps, Number.MAX_SAFE_INTEGER, "apps"),
+          }),
         key: sessionKey(command.key),
         stamp: gatewayStampOf(command.stamp),
       };

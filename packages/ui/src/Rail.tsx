@@ -1913,12 +1913,13 @@ export const Rail = memo(function Rail({
     // The row focus moves to: a task listed under the bot, never its main conversation, which has
     // no row (the bot's own row takes focus then).
     const next = neighbour(tasksBeside(tasks, task.key), task.key);
+    const reviewedApps = await unsavedApps(task.key, shown);
     const question = deleteQuestion(
       title,
       bot.name,
       task.status !== undefined && isActive({ status: task.status }),
       engineMachine(connection),
-      await unsavedApps(task.key, shown),
+      reviewedApps,
       task.cantWrite === true,
     );
     if (asking.current !== nth) return;
@@ -1931,6 +1932,7 @@ export const Rail = memo(function Rail({
         onConfirm: async () => {
           await bridge.invoke({
             type: "deleteTask",
+            ...(reviewedApps > 0 && { reviewedApps }),
             key: task.key,
             stamp: await screenStamp(bridge, shown),
           });

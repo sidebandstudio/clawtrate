@@ -36,6 +36,8 @@ export type FolderStatus = "own" | "shared" | "unknown";
 
 /** What the dialog showed of the bot. A delete is sent only while all of it is unchanged. */
 export type BotDeleteReview = {
+  /** How many apps the dialog said would go with the bot. */
+  reviewedApps?: number;
   /** SHA-256 of the bot's whole name as the gateway gives it, however long; null when unlisted. */
   nameDigest: string | null;
   /** The gateway's creation record; null when it keeps none for this bot. */
@@ -73,8 +75,8 @@ export type BotDeleteRead = BotDeleteReview & {
    */
   leads?: { team: string; chats: number }[];
   /**
-   * On an engine with apps, how many saved ones the bot made and the names of the first few, which
-   * go with it. Absent when it has none. Shown only, as `leads` is.
+   * On an engine with apps, how many the bot made and the names of the first few, which
+   * go with it. Absent when it has none.
    */
   apps?: { count: number; names: string[] };
   /** The bot's own routines, on an engine. Shown only, as `leads` is. */
@@ -260,6 +262,7 @@ export const confirmMatches = (typed: string, target: ConfirmTarget): boolean =>
 
 /** What of a read the dialog showed, to send back with the delete. */
 export const reviewOf = (read: BotDeleteRead): BotDeleteReview => ({
+  ...(read.apps && { reviewedApps: read.apps.count }),
   nameDigest: read.nameDigest,
   createdAt: read.createdAt,
   workspace: read.workspace,

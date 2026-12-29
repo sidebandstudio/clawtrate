@@ -21,6 +21,7 @@ import {
   type BotTeamRoute,
   type ShellBotTeam,
 } from "../wire/frames.ts";
+import { botAppCount } from "../apps/apps.ts";
 import { NOT_IN_TEAM } from "../connections/google-models.ts";
 import { isClosedTo } from "./bot.ts";
 import { sameName, whyNotReady } from "./record.ts";
@@ -451,7 +452,7 @@ export const BOT_TEAM_READERS: Record<string, Reader> = {
   "botTeams.list": (db) => ({ value: { teams: shownTeams(db) } }),
 
   /** What deleting the bot for good would change: the question before it names these. */
-  "bot.teams"(db, { botId }) {
+  "bot.teams"(db, { botId, deleting }) {
     if (typeof botId !== "string") return { refused: "Bad read." };
     const teams = db
       .prepare(
@@ -469,6 +470,7 @@ export const BOT_TEAM_READERS: Record<string, Reader> = {
         leads: row.leads === 1,
         chats: Number(row.chats),
       }));
-    return { value: { teams } };
+    // A purge includes apps outside the list, even ones still in Recently removed.
+    return { value: { teams, ...(deleting === true && { appCount: botAppCount(db, botId) }) } };
   },
 };
