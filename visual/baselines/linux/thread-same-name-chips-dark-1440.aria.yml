@@ -133,7 +133,7 @@
     - listitem:
       - button "Open Heat pump vs. gas furnace": Heat pump vs. gas furnace
       - button "Remove Heat pump vs. gas furnace"
-  - status: Sending this link may let Otto read Juniper's task, including later messages. You can unlink it.
+  - status: Sending this link may let Otto read Juniper's chat, including later messages. You can unlink it.
   - button "Attach files"
   - textbox "Message Otto": Compare with
   - button "Send"

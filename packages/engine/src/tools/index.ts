@@ -1,5 +1,6 @@
 import { APPS_OFF } from "../apps/on.ts";
 import { COMPUTER_RULES } from "./computer.ts";
+import { PAGE_WITHOUT_BROWSER } from "./page-preview.ts";
 import { PICTURE_FILE_RULE } from "./set-bot-picture.ts";
 
 export {
@@ -200,7 +201,8 @@ const toolsRules = (elsewhere: boolean, sends = !elsewhere) =>
   "For flashcards, a working mockup, an interactive explanation, a chart to play with or anything the " +
   "person should see and use, build a complete page. Use preview_page privately at 728 and 360 px, look " +
   "at both pictures, try the controls with check, and fix what you see before calling render_page once " +
-  "on that same source. A page that works but looks like a default template is not finished: follow the " +
+  `on that same source. ${PAGE_WITHOUT_BROWSER} ` +
+  "A page that works but looks like a default template is not finished: follow the " +
   "design notes in preview_page. Use the person's real content, readable contrast and keyboard controls. " +
   "Never claim a check you could not run." +
   (APPS_OFF === undefined

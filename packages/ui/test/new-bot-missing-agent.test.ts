@@ -18,6 +18,7 @@ import { AccountChoices } from "../src/bots/AccountChoices.tsx";
 import { remember } from "../src/bots/memory.ts";
 import { NewBot } from "../src/bots/NewBot.tsx";
 import { setProvidersPageHandler } from "../src/bots/providers-page.ts";
+import { engineCreateLine } from "../src/bots/words.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { pageOf, setAgentsPageHandler, type AgentsPage } from "../src/setup/agents-page.ts";
 import { FirstRun } from "../src/setup/FirstRun.tsx";
@@ -377,4 +378,24 @@ it("#7752: a person who may not set agents up there, or whose computer is away, 
   expect(signIns(away)).toEqual(ROWS);
   await away.now(codexOut("ready", { status: "reconnecting" }));
   expect(signIns(away)).toEqual([]);
+});
+
+it("#7464: an account with no paid plan named says so in New bot and can be chosen, as Claude Code doesn't always name one", async () => {
+  typed();
+  const state = stateOf("ready");
+  const CLAUDE = "claude:claude";
+  const at = await open({
+    ...state,
+    accounts: {
+      ...state.accounts,
+      accounts: [...state.accounts.accounts, account(CLAUDE, { namesNoPaidPlan: true })],
+      models: [...state.accounts.models, model("claude")],
+    },
+  });
+  expect(at.radio(CLAUDE).props["aria-label"]).toContain("Needs a paid plan");
+  expect(at.radio(CLAUDE).props["aria-disabled"]).not.toBe(true);
+  await at.press(at.radio(CLAUDE));
+  expect(at.chosen()).toEqual([CLAUDE]);
+  // And nothing under Create holds it.
+  expect(engineCreateLine(account(CLAUDE, { namesNoPaidPlan: true }), true, "this Mac")).toBeNull();
 });

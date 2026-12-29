@@ -39,6 +39,7 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
+import { composing } from "../held-keys.ts";
 import { useBridge } from "../bridge.tsx";
 import { runsComputer } from "../access.ts";
 import { DISCARD_WORDS } from "../kept-sheets.ts";
@@ -137,6 +138,7 @@ import { asksNotYetFact } from "@clawtrate/engine/ask-words";
 import { AskFirstChoice } from "./AskFirstChoice.tsx";
 import { notYetOn } from "./asks-not-yet.ts";
 import { EnableFreeModels, waitsForFreeModels } from "./FreeModels.tsx";
+import { modelWords } from "./BotsModel.tsx";
 import { LookAgain } from "./LookAgain.tsx";
 import { usePlanStops } from "./plan-stops.ts";
 import { agentWord } from "./works-on-words.ts";
@@ -160,6 +162,9 @@ import {
   NEW_BOT_ASKS,
   newBotState,
   startingPlan,
+  todayNote,
+  ASK_FIRST_CHOICES,
+  FIRST_PERMISSION,
   worksFreeLine,
 } from "./words.ts";
 import { useUsedUpClock } from "./used-up-clock.ts";
@@ -1182,15 +1187,33 @@ export function NewBot({
       )}
     </>
   );
-  // Keep the full warning over Create. Beside the job, explain the current choice.
+  const firstModelSent = heldChoices?.model ?? firstModelId;
+  /** Any other agent's: what the first bot runs on, in words. Its settings have the menu. */
+  const firstModelWords = first &&
+    connection.engine === true &&
+    !firstOpenCode &&
+    provider &&
+    firstModelSent !== null && (
+      <>
+        <h4 className="b-group">Model</h4>
+        <p className="b-model-plain" data-testid="model-plain">
+          {modelWords(provider, firstModelSent, rowFor(offered, provider, firstModelSent))}
+        </p>
+      </>
+    );
+  // That it works without asking is said once, over Create. An agent that decides says so here.
   const firstAccess =
-    first && connection.engine && provider && !cantAsk
-      ? !canAskFirst
-        ? DECIDES_WORDS.text(agentWord(provider))
-        : permitted === "full"
-          ? "It can change or delete files and run commands without asking."
-          : askFirstLine(name, provider, true)
+    first && connection.engine && provider && !canAskFirst
+      ? DECIDES_WORDS.text(agentWord(provider))
       : null;
+  const permissionLine = useRef<HTMLParagraphElement>(null);
+  const choosePermission = (permissions: "ask" | "full") => {
+    if (!first) return setDraft((was) => ({ ...was, permissions }));
+    // Save once per press, outside the state updater that React can run twice.
+    const next = { ...draft, permissions };
+    keepFirstDraft(next, signedIn);
+    setDraftState(next);
+  };
   /** Whether the bot asks before changes, and why it can't where that is so. */
   const askFirstChoice = (disabled: boolean) => {
     const why = cantAsk ?? (notYet === null ? null : asksNotYetFact(notYet));
@@ -1200,13 +1223,13 @@ export function NewBot({
         notYet={notYet !== null}
         why={why}
         disabled={disabled}
-        onChoose={(permissions) => setDraft((was) => ({ ...was, permissions }))}
+        onChoose={choosePermission}
       />
     );
   };
   /**
    * Right over Create, where nothing scrolls: what is known of the model chosen, by its row as the
-   * model's select shows it, and what working without asking means while that is chosen.
+   * model's select shows it, and what the chosen permission means.
    */
   const overCreate = (row: CatalogModel | undefined, testId = "model-note") => (
     <>
@@ -1220,7 +1243,37 @@ export function NewBot({
           {row.note}
         </p>
       )}
-      {provider && canAskFirst && permitted === "full" && (
+      {first && provider && canAskFirst && cantAsk === null && (
+        <div className="b-first-permission">
+          <p
+            className="b-hint"
+            ref={permissionLine}
+            role="status"
+            tabIndex={-1}
+            data-testid="permission-line"
+          >
+            {FIRST_PERMISSION[permitted]}
+          </p>
+          {permitted === "full" &&
+            notYet === null &&
+            firstChoice?.account.programNeeds !== "asks" && (
+              <button
+                type="button"
+                className="button"
+                data-size="sm"
+                disabled={preparing || held}
+                onClick={() => {
+                  // The button goes away. Keep focus on its result, just before Create.
+                  flushSync(() => choosePermission("ask"));
+                  permissionLine.current?.focus({ preventScroll: true });
+                }}
+              >
+                {ASK_FIRST_CHOICES[0].name}
+              </button>
+            )}
+        </div>
+      )}
+      {!first && provider && canAskFirst && permitted === "full" && (
         <p
           className="b-hint"
           style={{ textAlign: "center", margin: 0 }}
@@ -1707,7 +1760,7 @@ export function NewBot({
       }
       onChange={(event) => setDraft((was) => ({ ...was, job: event.target.value }))}
       onKeyDown={(event) => {
-        if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+        if (event.key === "Enter" && !event.shiftKey && !composing(event)) {
           event.preventDefault();
           // A held key makes no bot (#5578).
           if (event.repeat) return;
@@ -1913,15 +1966,7 @@ export function NewBot({
               />
             </div>
             <div className="b-create-review">
-              {firstModelField}
-              {connection.engine && !firstOpenCode && firstRow && (
-                <>
-                  <h4 className="b-group">Model</h4>
-                  <p className="b-model-plain" data-testid="model-plain">
-                    {firstRow.name}
-                  </p>
-                </>
-              )}
+              {firstModelField || firstModelWords}
               {permission}
               {provider && !canAskFirst && <DecidesItselfRow agent={provider} />}
               {provider && canAskFirst && (
@@ -1933,6 +1978,7 @@ export function NewBot({
               {accounts.accounts.length > 0 && (
                 <FirstRequestField
                   bot={name}
+                  job={draft.job}
                   request={draft.request ?? ""}
                   plain={plainCreate}
                   count={making}
@@ -2068,6 +2114,7 @@ export function NewBot({
             setNameRefused(null);
           }}
           onKeyDown={(event) => {
+            if (composing(event)) return;
             if (event.key === "Enter") {
               event.preventDefault();
               // On to the job while it's empty; else on, but not while a picture is being read.
@@ -2253,7 +2300,7 @@ export function NewBot({
           <>
             <h4 className="b-group">Model</h4>
             <p className="b-model-plain" data-testid="model-plain">
-              {modelsOf(offered, provider).find((m) => m.id === draft.model)?.name ?? draft.model}
+              {draft.model !== null && modelWords(provider, draft.model, modelRow)}
             </p>
           </>
         )}
@@ -2293,6 +2340,11 @@ export function NewBot({
                 })
               }
             />
+            {modelRow?.today && (
+              <p className="b-hint" data-testid="model-today">
+                {todayNote(modelRow.today)}
+              </p>
+            )}
           </>
         )}
         {modelGone && (
@@ -2311,6 +2363,7 @@ export function NewBot({
         {admin && !loading && accounts.accounts.length > 0 && (
           <FirstRequestField
             bot={name}
+            job={draft.job}
             request={draft.request ?? ""}
             disabled={preparing}
             onChange={(request) => setDraft((was) => ({ ...was, request }))}

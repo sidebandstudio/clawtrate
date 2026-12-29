@@ -1,0 +1,32 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - strong: No bots
+  - status
+  - group "Apps":
+    - button "Apps"
+    - button "Workouts"
+    - button "Groceries"
+    - button "Budget"
+    - button "Watering the plants"
+  - button "Routines"
+  - button "Devbox, running."
+  - button "Settings"
+- separator "Sidebar width"
+- main "Workouts":
+  - button "Back to apps"
+  - heading "Workouts" [level=1]
+  - button "Pin" [pressed]
+  - button "More for Workouts"
+  - status: The bot that made this app was deleted.
+  - iframe
+  - status
+- status

@@ -50,6 +50,8 @@ function placeOf(key: string, homes: readonly Home[]): string {
   const parts = partsOf(key);
   if (!parts) return UNLISTED;
   const { engineId, rest } = parts;
+  // A routine's copy for the next start, which the storage didn't take.
+  if (rest.startsWith("routine-form|")) return sheetOf(rest.slice("routine-form|".length), homes);
   if (/^new-bot(?:\||$)/.test(rest)) return "New bot";
   if (rest === "new-app") return "New app";
   const home = homeOf(engineId, homes);
