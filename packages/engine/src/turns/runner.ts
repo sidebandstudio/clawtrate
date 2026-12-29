@@ -3241,7 +3241,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   };
 
   /** The models the bot's subscription's program last listed, or null. */
-  const modelsOf = (bot: BotSetup): KeptModel[] | null =>
+  const modelsOf = (bot: { agent: string; subscription?: string | null }): KeptModel[] | null =>
     record.view((state) => {
       const subscription = bot.subscription ?? bot.agent;
       const stored =
@@ -3250,6 +3250,19 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         null;
       return stored === null ? null : (JSON.parse(stored) as KeptModel[]);
     });
+
+  /**
+   * The task's own model, when the list its bot's program gave, here or on `machine`, doesn't have
+   * it: `turn.model.left` decides whether the bot left it behind. With no list known it stays.
+   */
+  const leaveModel = (turn: Running, { botId, model }: Task, machine: string | undefined): void => {
+    const bot = model === null ? undefined : record.view((state) => state.bot(botId));
+    if (bot === undefined || model === null) return;
+    const listed = machine === undefined ? modelsOf(bot) : machines?.models(machine, bot.agent);
+    if (!listed?.length || entryFor(listed, model) !== undefined) return;
+    const id = `${turn.id}:model-left:${randomUUID()}`;
+    mustCommit(turn.taskId, id, "turn.model.left", { turnId: turn.id, model });
+  };
 
   const sessionFor = async (
     task: Task,
@@ -3682,6 +3695,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       }
       if (!machines.linked(machine)) return;
     }
+    if (!resuming) leaveModel(turn, queuedTask, machine);
     // Never on what its bot moved to since it was sent: when it can't run on what it was sent for,
     // it asks, and stays with its files. What was sent after it doesn't wait for the answer.
     // One sent again as a run that ended signed out asks nothing: it goes there or not at all, below.
