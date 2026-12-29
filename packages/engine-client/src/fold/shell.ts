@@ -577,6 +577,14 @@ export function foldShell(
   // Whether this computer joined another engine, and its last move there.
   const work = shell.work;
   const sameWork = JSON.stringify(work) === JSON.stringify(state.engineWork);
+  // Whether it was copied from another computer. A state this app doesn't know is one to ask about.
+  const copied = (shell.copied || shell.copiedFrom) && {
+    ...(shell.copied && {
+      state: shell.copied === "not-here" ? ("not-here" as const) : ("asking" as const),
+    }),
+    ...(shell.copiedFrom && { from: shell.copiedFrom }),
+  };
+  const sameCopied = JSON.stringify(copied) === JSON.stringify(state.engineCopied);
   // The devices waiting for a yes, to a connection that may change settings.
   const joining = shell.joining && {
     letIn: shell.joining.letIn === true,
@@ -659,12 +667,19 @@ export function foldShell(
     makesNone === (state.cantMakeBots === true) &&
     reviews === (state.reviewsStarts === true) &&
     sameWork &&
+    sameCopied &&
     sameJoining
   )
     return state;
   // An import that ended leaves the state, and so does work an engine no longer sends.
   const { connections: _accounts, serviceLinks: _links, workMachines: _machines, ...base } = state;
-  const { engineImport: _ended, engineWork: _work, joining: _joins, ...others } = base;
+  const {
+    engineImport: _ended,
+    engineWork: _work,
+    engineCopied: _copied,
+    joining: _joins,
+    ...others
+  } = base;
   const {
     botTeams: _teams,
     botsElsewhere: _elsewhere,
@@ -704,6 +719,7 @@ export function foldShell(
     ...(sameAgents ? {} : { engineAgents: agents }),
     ...(running && { engineImport: sameImport ? state.engineImport! : running }),
     ...(work && { engineWork: sameWork ? state.engineWork! : work }),
+    ...(copied && { engineCopied: sameCopied ? state.engineCopied! : copied }),
     ...(people !== undefined && { people }),
     ...(joining && { joining: sameJoining ? state.joining! : joining }),
     ...(sameLan && sameTunnel && sameOwner

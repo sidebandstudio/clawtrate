@@ -137,6 +137,8 @@ it("#7319: a copy on another Mac runs nothing, can be read, refuses the rest in 
   const peer = await owner(engine.port);
   const shell = await shellOf(peer);
   expect(shell.copied).toBe("asking");
+  // Its own app kept what was typed by the first one's id.
+  expect(shell.copiedFrom).toBe(engineId);
   expect(shell.bots).toHaveLength(1);
   // What waited says so, with nothing of it left to start, and its links lead to its own files.
   const chat = await snapshotOf(peer, taskId);
@@ -237,7 +239,8 @@ it("#7319: a restart, another disk or folder, a repaired Mac and a Mac nobody ca
   ] as const) {
     const { engine } = await on(at, serial);
     const peer = await owner(engine.port);
-    expect(await shellOf(peer), what).not.toHaveProperty("copied");
+    const shell = await shellOf(peer);
+    expect([shell.copied, shell.copiedFrom], what).toEqual([undefined, undefined]);
     expect(engine.engineId, what).toBe(engineId);
     await engine.close();
   }

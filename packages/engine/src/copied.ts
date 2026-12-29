@@ -29,6 +29,8 @@ const MARKS = "computer-marks";
  */
 const STATE = "copied";
 const PASSED = "passed";
+/** The key in `meta` with the id of the engine this one is a copy of, by which its own app kept words. */
+const FROM = "copied-from";
 
 interface Marks {
   /** `identityOf` the home's folder. */
@@ -67,6 +69,9 @@ export function copiedState(db: DatabaseSync): CopiedState | undefined {
   const state = readMeta(db, STATE);
   return state === "asking" || state === "not-here" ? state : undefined;
 }
+
+/** The engine this one is a copy of; undefined for one that is none. */
+export const copiedFrom = (db: DatabaseSync): string | undefined => readMeta(db, FROM);
 
 /**
  * Looks at the marks of `home` at its start, before anything of it runs or is open. The first look
@@ -107,7 +112,7 @@ export async function lookForCopy(
     rmSync(join(home, name), { recursive: true, force: true });
   record.deviceRows().setSharing(false);
   confirmFolders(record, at());
-  record.takeOwnId({ [MARKS]: marks, [STATE]: "asking" });
+  record.takeOwnId({ [MARKS]: marks, [STATE]: "asking", [FROM]: record.engineId });
 }
 
 const command = (record: EngineRecord, kind: string, payload: Payload, at: number): CommitResult =>

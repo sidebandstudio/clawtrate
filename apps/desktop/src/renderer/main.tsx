@@ -3,6 +3,7 @@ import {
   appearanceStore,
   BridgeProvider,
   draftCopy,
+  followCopied,
   followStorageWrites,
   followUnsent,
   leaveUndoKeyToMenu,
@@ -61,6 +62,8 @@ async function boot() {
     // Before anything reads a draft.
     await copy?.start();
     const bridge = api ? await createDesktopBridge(api, window) : await createWebBridge();
+    // Before the page hears of the chats, and so before it reads a draft of one.
+    followCopied(bridge);
     // The host can receive the theme's background once it has answered hello.
     if (api) appearanceStore().onBackground((color) => api.setBackground(color));
     const onUnreadCount = api

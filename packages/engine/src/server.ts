@@ -477,7 +477,11 @@ export interface EngineServerOptions {
   /** Whether the engine's own update waits for turns before its restart, sent in the shell. */
   updates?: Pick<EngineUpdates, "waits" | "subscribe">;
   /** While this engine is a copy whose bots don't work here: sent in the shell, and it changes nothing. */
-  copied?: { state(): CopiedState | undefined; subscribe(changed: () => void): () => void };
+  copied?: {
+    state(): CopiedState | undefined;
+    from(): string | undefined;
+    subscribe(changed: () => void): () => void;
+  };
   /** The bots' own skills, for the Undo of a bot's change to one. */
   skills?: OwnSkills;
   /** A device session has been made or has ended. */
@@ -1216,6 +1220,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const viewer = viewerOf(connection);
     const onlyReads = viewer.standing === "unassigned";
     const copy = options.copied?.state();
+    const copiedFrom = isLocalOwner(connection, connection.scopes ?? [], connection.deviceId)
+      ? options.copied?.from()
+      : undefined;
     const you = record.view((state) => viewerShown(state, viewer));
     const personAt = tools?.personAtMac?.task();
     const usedIn = watchesMac(connection) ? tools?.macSession?.task() : undefined;
@@ -1302,6 +1309,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           answersJoins(connection) && { joining: { letIn: letsIn(connection), ...joins } }),
         ...(updates?.waits() === true && { updateWaits: true as const }),
         ...(copy !== undefined && { copied: copy }),
+        ...(copiedFrom !== undefined && { copiedFrom }),
         ...(isOwnersDevice(connection) && { ownersDevice: true as const }),
         ...((viewer.owner || viewer.person !== null) &&
           viewer.scopes.includes("read") && {

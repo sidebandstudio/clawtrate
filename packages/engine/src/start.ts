@@ -101,6 +101,7 @@ import { COMPUTER_USE, type ComputerHost } from "./computer.ts";
 import { askedUpdates } from "./asked-update.ts";
 import { computerNames } from "./computer-names.ts";
 import {
+  copiedFrom,
   copiedState,
   endCopiedRuns,
   keepCopiedAnswer,
@@ -1226,6 +1227,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       },
       copied: {
         state: copied,
+        from: () => copiedFrom(opened.db),
         subscribe: (changed) => {
           copyChanged.add(changed);
           return () => copyChanged.delete(changed);

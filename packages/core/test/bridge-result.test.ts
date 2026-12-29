@@ -286,6 +286,7 @@ type TypeBefore =
   | "sendMessage"
   | "setReaction"
   | "setTurnLimit"
+  | "answerCopied"
   | "undoSkillChange"
   | "setShowChannelChats"
   | "setShowGatewayBot"

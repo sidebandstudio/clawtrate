@@ -2978,6 +2978,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       kind: ENUM,
     }),
   }),
+  engineCopied: object<NonNullable<ClawtrateState["engineCopied"]>>()({ state: ENUM, from: ID }),
   engineWork: object<EngineWork>()({
     joined: FLAG,
     computer: NAME,

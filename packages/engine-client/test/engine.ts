@@ -102,6 +102,8 @@ export async function engine(
     remoteTurns?: boolean;
     log?: (line: string) => void;
     workHome?: string;
+    /** The Mac it runs on: another one for a copy of its home is another Mac (packages/engine/src/copied.ts). */
+    serial?: string;
     /** The people of a shared engine are managed, whatever `PEOPLE` says. */
     people?: boolean;
   } = {},
@@ -132,6 +134,7 @@ export async function engine(
     ...(options.remoteTurns && { remoteTurns: true }),
     ...(options.log && { log: options.log }),
     ...(options.workHome === undefined ? {} : { workHome: options.workHome }),
+    ...(options.serial !== undefined && { serial: async () => options.serial }),
     ...(options.people === undefined ? {} : { people: options.people }),
   });
   onTestFinished(() => started.close());
