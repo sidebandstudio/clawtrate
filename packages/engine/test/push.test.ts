@@ -1191,7 +1191,7 @@ describe("notifications to a closed device", () => {
       expect.objectContaining({ address: "live", event: "end", turnId }),
     );
     expect(JSON.parse(key.open(bodies.find((body) => body.address === "widget")!.sealed!))).toEqual(
-      { widgets: [] },
+      { engineId: record.engineId, widgets: [] },
     );
   });
 
@@ -1404,7 +1404,10 @@ describe("notifications to a closed device", () => {
       expect(sender.bodies).toHaveLength(before + 1);
       clock.advance(1);
       await vi.waitFor(() => expect(sender.bodies).toHaveLength(before + 2));
-      expect(JSON.parse(key.open(parsed(sender).at(-1)!.sealed!))).toEqual({ widgets: widgets() });
+      expect(JSON.parse(key.open(parsed(sender).at(-1)!.sealed!))).toEqual({
+        engineId: record.engineId,
+        widgets: widgets(),
+      });
       await settle();
       clock.advance(60_000);
     }

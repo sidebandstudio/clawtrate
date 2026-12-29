@@ -116,7 +116,7 @@ export function widgetPushes(options: {
       const kept = record.view((state) =>
         widgets(state, id).map(({ id, botId, taskId, widget }) => ({ id, botId, taskId, widget })),
       );
-      const text = JSON.stringify({ widgets: kept });
+      const text = JSON.stringify({ engineId, widgets: kept });
       if (Buffer.byteLength(text) + 103 > 48 * 1024) return failed();
       void send(phone, { address: choices.widgets, sealed: sealBrief(key, text) })
         .then((status) => {

@@ -208,7 +208,10 @@ describe("the engine through the push sender", () => {
       const { sealed } = (await response.json()) as { sealed: string };
       const raw = Buffer.from(sealed, "base64url");
       expect(raw.readUInt32BE(16)).toBeGreaterThan(raw.length - 86);
-      expect(JSON.parse(openBrief(sealed, own.getPrivateKey(), auth))).toEqual({ widgets: kept });
+      expect(JSON.parse(openBrief(sealed, own.getPrivateKey(), auth))).toEqual({
+        engineId: record.engineId,
+        widgets: kept,
+      });
     };
     change("widget.made");
     await snapshot(1);
