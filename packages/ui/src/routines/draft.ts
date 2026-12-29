@@ -222,6 +222,7 @@ export function forBot(draft: Draft, botId: string, routines: Routine[], complet
 }
 
 export function newDraft(botId: string, routines: Routine[], now: number, complete = true): Draft {
+  const today = Date.parse(`${wall(now, viewerZone()).date}T00:00:00Z`);
   return {
     botId,
     name: "",
@@ -231,7 +232,8 @@ export function newDraft(botId: string, routines: Routine[], now: number, comple
     days: [1],
     count: "30",
     unit: "minutes",
-    date: wall(now + DAY, viewerZone()).date,
+    // Tomorrow by the calendar: a day the clocks change isn't 24 hours.
+    date: new Date(today + DAY).toISOString().slice(0, 10),
     tz: usualZone(routines, botId, complete) ?? "auto",
     tzChosen: false,
     cron: "",

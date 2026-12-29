@@ -1,12 +1,16 @@
 // The days Routines names, for a person and a routine that aren't in the same time zone.
 import { createElement } from "react";
+import type { RoutineRun } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { draftOf, nextRunLine, schedulePreview } from "../src/routines/draft.ts";
+import { pastDayWords } from "../src/brief/Repeat.tsx";
+import { draftOf, newDraft, nextRunLine, schedulePreview } from "../src/routines/draft.ts";
 import { ROUTINES_HOME, RoutinesView } from "../src/routines/RoutinesView.tsx";
 import { nextRunZoneWords } from "../src/routines/words.ts";
 import { act, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
-import { at, bridgeOf, daily, stateOf } from "./schedule-harness.ts";
+import { dayHeading } from "../src/routines/Schedule.tsx";
+import { resetWhen } from "../src/usage/words.ts";
+import { at, bridgeOf, daily, list, stateOf } from "./schedule-harness.ts";
 
 setUpRailWorld();
 const plain = (words: string | null) => words?.replaceAll("\u202f", " ");
@@ -91,5 +95,104 @@ describe("your own day beside a routine's", () => {
         words,
       );
     }
+  });
+});
+
+describe("Tomorrow and Yesterday when the clocks change", () => {
+  // New York: Sunday, March 14, 2027 has 23 hours and Sunday, November 7 has 25.
+  const saturdayNight = at("2027-03-14T04:30:00Z"); // Saturday 11:30 PM
+  const mondayMidnight = at("2027-03-15T04:30:00Z"); // Monday 12:30 AM
+
+  it("#7241: on the Saturday night before, Sunday is Tomorrow and Monday has its date", () => {
+    livesIn("America/New_York");
+    const monday = cron("America/New_York", "15 0 * * *", "2027-03-15T04:15:00Z");
+    const sunday = { ...monday, id: "r2", nextRunAt: at("2027-03-14T15:00:00Z") };
+    expect(list([sunday], saturdayNight).labels).toContain("Tomorrow");
+    const drawn = list([monday], saturdayNight).labels;
+    expect(drawn).toContain("Mon, Mar 15");
+    expect(drawn).not.toContain("Tomorrow");
+  });
+
+  it("#7241: just after midnight on Monday, History calls Sunday Yesterday and Saturday by its date", async () => {
+    livesIn("America/New_York");
+    vi.setSystemTime(mondayMidnight);
+    const routine = daily();
+    const run = (runId: string, ran: string) =>
+      ({
+        ...{ jobId: routine.id, runId, runAt: at(ran), status: "ok", turn: "done" },
+        ...{ completion: null, error: null, summary: null, durationMs: null, sessionKey: null },
+        ...{ model: null, provider: null, manual: false },
+        ...{ inputTokens: null, outputTokens: null, totalTokens: null },
+        ...{ name: routine.name, botId: routine.botId },
+      }) as unknown as RoutineRun;
+    // Sunday noon, and Saturday 11:45 PM: 23 and three quarter hours before.
+    const runs = [run("sun", "2027-03-14T16:00:00Z"), run("sat", "2027-03-14T04:45:00Z")];
+    const state = stateOf([routine]);
+    const bridge = bridgeOf(state, ({ type }) =>
+      type === "readRoutineHistory" ? { runs, nextOffset: null } : new Promise(() => {}),
+    );
+    const children = createElement(RoutinesView, {
+      ...{ state, owner: state.connection.gatewayId, onNav: () => {}, onClose: () => {} },
+      ...{ nav: { ...ROUTINES_HOME, mode: "history" as const }, onOpenTask: () => {} },
+      ...{ narrow: false, phone: false },
+      reading: { shown: true, kept: new Set<string>(), read: () => {} },
+    });
+    let tree!: Renderer;
+    await act(async () => {
+      tree = create(createElement(BridgeProvider, { bridge, children }));
+    });
+    const rows = tree.root.findAllByProps({ "data-testid": "history-row" });
+    const names = rows.map((row) => plain(String(row.props["aria-label"])));
+    expect(names[0]).toContain("Yesterday 12:00 PM");
+    expect(names[1]).toContain("Sat, Mar 13 11:45 PM");
+    await act(async () => tree.unmount());
+  });
+
+  it("#7241: a missed brief's day goes by the calendar of its own zone", () => {
+    const NY = "America/New_York";
+    livesIn("Asia/Tokyo");
+    expect(pastDayWords(at("2027-03-14T16:00:00Z"), mondayMidnight, NY)).toBe("yesterday");
+    expect(pastDayWords(at("2027-03-14T04:45:00Z"), mondayMidnight, NY)).toBe("Saturday");
+    // Sunday 11:45 PM in November is 25 hours after Saturday 11:45 PM.
+    const lateSunday = at("2027-11-08T04:45:00Z");
+    expect(pastDayWords(at("2027-11-07T03:45:00Z"), lateSunday, NY)).toBe("yesterday");
+    expect(pastDayWords(at("2027-11-07T04:15:00Z"), lateSunday, NY)).toBe("today");
+  });
+
+  it("#7241: the days hold in autumn, in a half-hour zone and across the date line", () => {
+    const cases = [
+      // Just after midnight on the 25-hour Sunday, all of Monday is Tomorrow.
+      ["America/New_York", "2027-11-07T04:15:00Z", "2027-11-08T14:00:00Z", "Tomorrow"],
+      ["America/New_York", "2027-11-07T04:15:00Z", "2027-11-08T04:00:00Z", "Today"],
+      ["America/New_York", "2027-11-08T04:45:00Z", "2027-11-07T03:45:00Z", "Yesterday"],
+      // Lord Howe's clocks move by half an hour: that Sunday has 23 and a half.
+      ["Australia/Lord_Howe", "2027-10-02T13:15:00Z", "2027-10-03T13:10:00Z", "Mon, Oct 4"],
+      ["Australia/Lord_Howe", "2027-10-02T13:15:00Z", "2027-10-03T12:50:00Z", "Tomorrow"],
+      ["Asia/Kolkata", "2027-01-11T18:29:00Z", "2027-01-11T18:30:00Z", "Tomorrow"],
+      ["Asia/Kolkata", "2027-01-11T18:30:00Z", "2027-01-11T18:29:00Z", "Yesterday"],
+      // The same two instants either side of the date line.
+      ["Pacific/Kiritimati", "2027-01-11T09:30:00Z", "2027-01-11T10:30:00Z", "Tomorrow"],
+      ["Pacific/Pago_Pago", "2027-01-11T09:30:00Z", "2027-01-11T10:30:00Z", "Today"],
+    ] as const;
+    for (const [zone, now, ms, words] of cases) {
+      livesIn(zone);
+      expect(dayHeading(at(ms), at(now)), `${zone} ${now}`).toBe(words);
+    }
+  });
+
+  it("#7241: a new one-time routine suggests tomorrow's date on both nights", () => {
+    livesIn("America/New_York");
+    expect(newDraft("otto", [], saturdayNight).date).toBe("2027-03-14");
+    expect(newDraft("otto", [], at("2027-11-07T04:15:00Z")).date).toBe("2027-11-08");
+    expect(newDraft("otto", [], at("2027-01-01T04:59:00Z")).date).toBe("2027-01-01");
+  });
+
+  it("#7241: a plan that resets on Monday isn't said to reset tomorrow on Saturday night", () => {
+    livesIn("America/New_York");
+    expect(resetWhen(at("2027-03-15T04:15:00Z"), saturdayNight)).toBe("Mar 15");
+    expect(plain(resetWhen(at("2027-03-14T16:00:00Z"), saturdayNight))).toBe(
+      "tomorrow at 12:00 PM",
+    );
+    expect(plain(resetWhen(at("2027-03-14T04:45:00Z"), saturdayNight))).toBe("today at 11:45 PM");
   });
 });

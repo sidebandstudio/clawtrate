@@ -13,6 +13,7 @@ import { RoutineSwitch, RunAtLimit, TimeZoneLine, type RoutineActions } from "./
 import { runNoteWords } from "./refusals.ts";
 import { AT_A_TIME, draftOf } from "./draft.ts";
 import {
+  daysFromToday,
   ENGINE_RUN,
   lastCutOff,
   lastFailed,
@@ -35,19 +36,13 @@ import {
   zoneOf,
 } from "./words.ts";
 
-const DAY = 86_400_000;
-
-/** "2026-12-15" in `tz`: the day a time falls on there. */
-const dayKey = (ms: number, tz: string) =>
-  new Intl.DateTimeFormat("en-CA", { timeZone: tz, dateStyle: "short" }).format(ms);
-
-/** "Today", "Tomorrow", else "Wed, Dec 16", in the viewer's zone. */
+/** "Today", "Tomorrow", "Yesterday", else "Wed, Dec 16", in the viewer's zone. */
 export function dayHeading(ms: number, now: number): string {
   const tz = viewerZone();
-  const key = dayKey(ms, tz);
-  if (key === dayKey(now, tz)) return "Today";
-  if (key === dayKey(now + DAY, tz)) return "Tomorrow";
-  if (key === dayKey(now - DAY, tz)) return "Yesterday";
+  const days = daysFromToday(ms, now, tz);
+  if (days === 0) return "Today";
+  if (days === 1) return "Tomorrow";
+  if (days === -1) return "Yesterday";
   return new Intl.DateTimeFormat("en-US", {
     timeZone: tz,
     weekday: "short",

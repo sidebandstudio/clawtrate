@@ -110,6 +110,10 @@ function daysBetween(at: Parts, today: Parts): number {
   );
 }
 
+/** Calendar days from today to a time, in `tz`: 1 for tomorrow, -1 for yesterday. */
+export const daysFromToday = (ms: number, now: number, tz: string): number =>
+  daysBetween(partsIn(ms, tz), partsIn(now, tz));
+
 /** "6:00 PM your time", and "Mon 6:00 PM your time" where the viewer's day isn't the one in `tz`. */
 export function yourTime(ms: number, tz: string): string {
   const viewer = viewerZone();
