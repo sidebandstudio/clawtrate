@@ -2,7 +2,7 @@ import Charts
 import SwiftUI
 import WidgetKit
 
-/// The bots' own colours (`AVATAR_COLORS`), a step darker on light so that words in them can be read.
+/// The colours of `WIDGET_COLORS` in packages/core/src/widgets.ts.
 struct WidgetInk {
   let tint: String
   let dark: Bool
