@@ -11,6 +11,7 @@ import {
   type GatewayAccount,
   type HostInfo,
   type PairedDevicesRead,
+  type Task,
 } from "@clawtrate/core";
 import { createRequire } from "node:module";
 import { createElement, type ComponentProps } from "react";
@@ -287,7 +288,7 @@ it("#5505: the same bot id on two computers keeps each name and model, and the s
   expect(here).toContain("Codex · Work · green");
   const away = computerBots(state, "box");
   expect(away).toContain(">Finch</span>");
-  expect(away).toContain(">blue</small>");
+  expect(away).toContain(">Last reported · blue</small>");
   expect(away).not.toMatch(/Codex|Work|green|Pip|sample/);
 
   // The bot still lives here when another computer runs it on its own sign-in.
@@ -337,7 +338,33 @@ it("#5505: switching computers keeps the previous subscription's model hidden on
   const original = computerBots(switched, "here");
   expect(original).toContain(">Pip</span>");
   expect(original).not.toMatch(/large|blue/);
-  expect(original).toContain(">green</small>");
+  expect(original).toContain(">Last reported · green</small>");
+});
+
+it("#5505: after switching, the other computer reports the bot's program from its own tasks, without a subscription from here", () => {
+  const away = home("box", {
+    kind: "ssh",
+    tasksRead: true,
+    bots: [{ ...PIP, model: "blue" }],
+    tasksByBot: {
+      pip: [{ botId: "pip", inheritedModel: "claude/blue", modelOverride: "codex/green" } as Task],
+    },
+  });
+  const state = stateOf([HOMES[0]!, away]);
+  state.accounts = {
+    ...state.accounts,
+    readOn: state.discovery.botsRead!,
+    bindings: [{ botId: "pip", account: "codex:work", provider: "codex" } as BotBinding],
+    accounts: [{ id: "codex:work", provider: "codex", label: "Work" } as GatewayAccount],
+  };
+  const shown = computerBots(state, "box");
+  expect(shown).toContain(">Claude Code · blue</small>");
+  expect(shown).not.toMatch(/Codex|Work|green/);
+  delete away.tasksRead;
+  expect(computerBots(state, "box")).toContain(">Last reported · Claude Code · blue</small>");
+  away.connected = false;
+  away.tasksByBot = {};
+  expect(computerBots(state, "box")).toContain(">Last reported · blue</small>");
 });
 
 it("#5505: another computer can connect before it reports that it has no bots", () => {
