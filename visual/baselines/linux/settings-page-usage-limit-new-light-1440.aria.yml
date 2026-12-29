@@ -79,7 +79,7 @@
     - heading "Limit Otto" [level=2]
     - button "Close"
     - text: Otto Codex · ChatGPT Pro
-    - paragraph: Choose how many tokens Otto can use in a week.
+    - paragraph: Choose how many tokens Otto can use in a week across all its subscriptions.
     - text: 1.64M used Tokens a week
     - textbox "Tokens a week"
     - paragraph: "Used last week: at least 1,997,018"

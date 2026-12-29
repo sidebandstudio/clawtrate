@@ -239,13 +239,13 @@ export function CardScope({
         `details[data-target="from"][data-run-id="${CSS.escape(pending.runId)}"]`,
       );
       if (!element) return false;
-      // Once this commit is over, when React can draw the opened message before it is centred.
+      // Once this commit is over, when React can draw the opened message before it is placed.
       queueMicrotask(() => {
         element.open = true;
         flushSync(() => element.dispatchEvent(new Event("toggle")));
         // A transcript that follows its end leaves the view here.
         markJump(element);
-        scrollToMessage(element, "center");
+        scrollToMessage(element, "fit");
         element.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
       });
       return true;
@@ -274,13 +274,18 @@ export function CardScope({
         return;
       }
       const card = element.closest("details");
-      if (card) card.open = true;
+      if (card) {
+        card.open = true;
+        // Left from its end, the chat is back at the very place it follows: what the card opened to
+        // would push the line away (#6626).
+        markJump(card);
+      }
       const scroller = element.closest<HTMLElement>('[data-testid="transcript"]');
       if (scroller && back.scrollTop !== null) {
         scroller.scrollTop = back.scrollTop;
         keepShown(element);
         scroller.dispatchEvent(new Event("scroll"));
-      } else scrollToMessage(element, "center");
+      } else scrollToMessage(element, "fit");
       const button =
         card !== element
           ? element

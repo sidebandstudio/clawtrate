@@ -195,10 +195,10 @@ export const TRASH_TEXT =
 export const COPY_TEXT = "Copy codes and names exactly as they are written.";
 /** What a bot is told of figures, its own and another bot's. Nothing checks an answer against it. */
 export const FIGURES_TEXT =
-  "When an answer needs arithmetic, work it out with a command, never in your head: every line " +
-  `and the total. Show the lines with the answer. ${COPY_TEXT} When another bot gives you numbers ` +
-  "from a file you have, run the calculation yourself before you pass them on, and say so if they " +
-  "differ.";
+  "Work out small sums yourself. Use a command only for long calculations or many numbers, and " +
+  "then for every line and the total, never in your head. Show the lines with the answer. " +
+  `${COPY_TEXT} When another bot gives you numbers from a file you have, run the calculation ` +
+  "yourself before you pass them on, and say so if they differ.";
 /** Claude Code and bots that cannot run commands get just the reminder about codes and names. */
 const figuresText = ({
   agent,

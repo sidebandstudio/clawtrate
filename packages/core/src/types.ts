@@ -131,6 +131,11 @@ export type ConnectionState = {
   sendsAtReset?: boolean;
   /** The engine proves creates by receipt and guards edits and removals against later changes. */
   routineGuards?: boolean;
+  /**
+   * The engine keeps the files a routine's runs are given (its welcome's `routineFiles`). False on an
+   * engine from before, which would ignore them: none is offered or sent there.
+   */
+  routineFiles?: boolean;
   /** A bot here can find out why another can't answer (its welcome's `checksBots`). */
   checksBots?: boolean;
   /**
@@ -750,6 +755,8 @@ export type TaskAskingAction = {
   command?: string;
   paths?: string[];
   tool?: string;
+  /** With `tool`: the one place it reads or searches (`ApprovalAction.place`). */
+  place?: Omit<NonNullable<ApprovalAction["place"]>, "asGiven">;
 };
 
 /** The request a waiting task waits on: a question or an approval, its words, and when it came. */
@@ -1669,6 +1676,11 @@ export type EngineAgent = {
    */
   lastSignInId?: string | null;
   /**
+   * The mark of the sign-in `signingIn` shows; null while none runs. Absent from an engine that
+   * can't stop a sign-in by its mark alone.
+   */
+  signingInId?: string | null;
+  /**
    * When the engine's last look at it ended, by the engine's clock; null before the first, absent
    * from an engine that gives none. A failed turn's card trusts only a look after the turn ended.
    */
@@ -1800,6 +1812,8 @@ export type ImportBotPreview = {
   /** The bot here that holds it, for one brought over before; absent from an older engine. */
   botId?: string;
   new?: { files: number; skills: number; chats: number; schedules: number };
+  /** Its last import ended before it finished this bot; absent from an older engine. */
+  unfinished?: true;
 };
 
 /** A home's bots, every page of its preview. */
@@ -1809,7 +1823,9 @@ export type ImportPreview = { product: ImportProduct; bots: ImportBotPreview[] }
  * How an import ended (`import.result`), each bot with what came and what stayed, `paused`: how
  * many of its routines are paused because they came over (`pausedReason: "imported"`), left out
  * when it wasn't read (a run still running, or one that brought no routine over), and for a bot
- * already here, `added`: how many chats the run made for it, which its Undo removes.
+ * already here, `added`: how many chats the run made for it, which its Undo removes. `unfinished`:
+ * the run ended before it finished the bot, which may be missing something, or, with no `botId`,
+ * before it began it. An older engine may leave out a bot a restart made it lose count of.
  */
 export type ImportResult = {
   id: string;
@@ -1825,6 +1841,7 @@ export type ImportResult = {
     added?: number;
     /** Why no bot was made for it, in the engine's words. */
     refused?: string;
+    unfinished?: true;
   }[];
 };
 

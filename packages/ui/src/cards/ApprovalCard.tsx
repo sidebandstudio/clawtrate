@@ -5,7 +5,6 @@
 
 import {
   allowedActionOf,
-  ALWAYS_ANY_SITE,
   decisionRefusal,
   type AllowedAction,
   type ApprovalCard as Approval,
@@ -512,6 +511,11 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
         {reinstallFor !== undefined && (
           <p className="request-summary mac-away">
             {reinstallFor} can already {scope}. Allow installs Clawtrate on it again.
+          </p>
+        )}
+        {card.action.computer === "accessibility" && env.bot?.macLevel === "view" && (
+          <p className="request-summary">
+            {MAC_LEVEL_WORDS.needsAccessibility(env.bot.name, machine)}
           </p>
         )}
         {remote && away ? (
@@ -1024,7 +1028,7 @@ function PendingApproval({
       aria-disabled={sending || undefined}
       onClick={() => !sending && (view.engine ? decide("allow-always") : openForm())}
     >
-      {view.asked?.address ? ALWAYS_ANY_SITE : view.engine ? "Always allow" : "Always allow…"}
+      {view.alwaysAny ?? (view.engine ? "Always allow" : "Always allow…")}
     </button>
   );
 

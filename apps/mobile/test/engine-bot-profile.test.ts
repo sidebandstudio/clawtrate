@@ -501,6 +501,29 @@ describe("a bot's profile on the engine", () => {
     expect(modifierOf(toggle().props, "disabled")).toBe(true);
   });
 
+  it("#6942: Ask before changes says what the bot does on, off, and off with a rule to ask", async () => {
+    const chosen = await pip();
+    const view = await profile(chosen);
+    const says = (words: string) =>
+      view.root.findAll((node) => node.children.some((child) => child === words)).length > 0;
+    const on = "Pip asks you before it changes anything or runs a command that changes something.";
+    const off = "Pip can change or delete files and run commands without checking with you.";
+    expect(says(on)).toBe(true);
+    await act(async () =>
+      view.root.findByProps({ testID: "bot-ask-first" }).props.onIsOnChange(false),
+    );
+    await waitFor(() => chosen.client.state.bots[0]?.permissions === "full");
+    await waitFor(() => says(off));
+    expect(says(on)).toBe(false);
+    act(() => {
+      chosen.engine.store.update((state) => ({
+        ...state,
+        bots: state.bots.map((bot) => ({ ...bot, askFirst: ["shell"] })),
+      }));
+    });
+    expect(says(`${off} A rule can still make it ask.`)).toBe(true);
+  });
+
   it("where the bot's agent can't ask yet, Ask before changes says why and can be turned off, and not on again", async () => {
     const chosen = await pip({ asksNotYet: true });
     const view = await profile(chosen);

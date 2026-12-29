@@ -20,7 +20,7 @@ type Step = {
   env?: Record<string, string>;
   "timeout-minutes"?: number;
 };
-type Job = { if?: string; "runs-on"?: string; steps: Step[] };
+type Job = { if?: string; "runs-on"?: string; "timeout-minutes"?: number; steps: Step[] };
 const workflow = yaml.load(readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8")) as {
   jobs: Record<string, Job>;
 };
@@ -487,6 +487,13 @@ describe("the windows job's gate", () => {
         .filter((file) => !starts(file)),
       "A change to these doesn't start the windows job. Add them to WINDOWS_PATHS in .github/scripts/ci-plan.ts",
     ).toEqual([]);
+  });
+
+  it("#6313: a slow Windows machine has 15 minutes for the *.windows.test.ts files, and the job 35", () => {
+    const { steps, "timeout-minutes": limit } = workflow.jobs.windows!;
+    const step = steps.find((each) => each.run?.includes("vitest run .windows.test."));
+    expect(step?.["timeout-minutes"]).toBe(15);
+    expect(limit).toBe(35);
   });
 
   it("#2110: the windows job starts for each test file that a *.windows.test.ts file opens by its path", () => {

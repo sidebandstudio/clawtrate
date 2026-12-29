@@ -109,6 +109,8 @@ test("#6634: a saved app shares entries with its chat and keeps them through a r
       appId: state.apps![0]!.id,
       stamp,
     }));
+    await expect(page.getByTestId("composer").getByText("App unavailable")).toBeVisible();
+    await expect(field).toBeFocused();
     await field.press("Enter");
     await expect(page.getByText("That app is no longer available.", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Remove app", exact: true }).click();
@@ -169,7 +171,8 @@ test("#6634: seven entries survive trying and restoring both designs, undoing a 
     const undo = history.getByRole("button", { name: "Undo" });
     await expect(undo.first()).toHaveAccessibleDescription(/^Removed Squat/);
     await undo.first().click();
-    await expect(history.getByText("Restored Squat")).toBeVisible();
+    await expect(undo.first()).toHaveAccessibleDescription(/^Restored Squat/);
+    await expect(history.getByRole("status")).toHaveText("Restored Squat");
     await expect(undo).toHaveCount(7);
     const { changes } = await seedCommand<AppActivity>(url, (stamp, state) => ({
       type: "readAppActivity",

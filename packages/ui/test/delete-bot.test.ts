@@ -10,6 +10,7 @@ import {
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import {
+  appsGoLine,
   changedLine,
   confirmLabel,
   deletedOnClose,
@@ -145,6 +146,46 @@ describe("Delete bot…: what goes and what stays", () => {
     // The gateway's words stay its own.
     expect(folderLabel()).toBe("Also remove this bot's workspace folder");
     expect(deleteLines("Pip", read(), false).goes).toContain("Its routines and channel routes");
+  });
+
+  it("#7014: a bot's saved apps are among what goes, by their count and first names, with the folder kept or not; a bot without any keeps its lists", () => {
+    const engine = read({ workspace: null });
+    const line = "Its 2 apps go too, with everything kept in them: Workouts, Shopping list.";
+    const withApps = { ...engine, apps: { count: 2, names: ["Workouts", "Shopping list"] } };
+    const pip = "Pip, with its settings and its place in your sidebar";
+    const goes = (removeFolder: boolean, undo = false) =>
+      deleteLines("Pip", withApps, removeFolder, "this Mac", undo).goes;
+    expect(goes(false)).toEqual([pip, line]);
+    // Undo brings the apps back: they stand apart from the line of what it doesn't.
+    expect(goes(false, true)).toEqual([
+      pip,
+      line,
+      expect.stringMatching(/^Any access to your accounts, .*; Undo doesn't bring these back$/),
+    ]);
+    expect(goes(true)).toEqual([
+      pip,
+      "Its tasks",
+      "Its routines",
+      line,
+      "Its folder, with its job, instructions, memory, skills and files",
+    ]);
+    for (const ticked of [false, true])
+      expect(deleteLines("Pip", engine, ticked, "this Mac").goes.join(" ")).not.toMatch(/apps?\b/);
+  });
+
+  it("#7014: the line of a bot's apps says one as one, names three at most, and marks a name that could read as part of it", () => {
+    expect(appsGoLine({ count: 1, names: ["Workouts"] })).toBe(
+      "Its app goes too, with everything kept in it: Workouts.",
+    );
+    expect(appsGoLine({ count: 3, names: ["Workouts", "Shopping list", "Budget"] })).toBe(
+      "Its 3 apps go too, with everything kept in them: Workouts, Shopping list, Budget.",
+    );
+    expect(appsGoLine({ count: 7, names: ["Workouts", "Shopping list", "Budget"] })).toBe(
+      "Its 7 apps go too, with everything kept in them: Workouts, Shopping list, Budget and 4 more.",
+    );
+    expect(appsGoLine({ count: 2, names: ["Milk, eggs and bread", "2 more"] })).toBe(
+      "Its 2 apps go too, with everything kept in them: “Milk, eggs and bread”, “2 more”.",
+    );
   });
 
   it("F-276: a bot the gateway keeps no creation record for has no folder box, and says why", () => {

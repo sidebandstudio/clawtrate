@@ -1,0 +1,272 @@
+// What is typed in New app and not sent is kept for its engine (#7017). Through the real window; a
+// restart is a fresh copy of its modules on the same storage. Every name is made up.
+import type { BridgeCommand, ClawtrateBridge, ClawtrateState } from "@clawtrate/core";
+import { createElement, type ReactNode } from "react";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { act, create, setUpRailWorld, storage, type Instance } from "./rail-harness.ts";
+
+vi.mock("react-dom", async (actual) => ({
+  ...(await actual<object>()),
+  createPortal: (children: unknown) => children,
+}));
+vi.mock("../src/bots/Dialog.tsx", async (actual) => ({
+  ...(await actual<object>()),
+  Dialog: ({ children }: { children: ReactNode }) => children,
+}));
+setUpRailWorld();
+
+beforeAll(() => {
+  const element = () => ({ style: {}, dataset: {}, append: () => {}, remove: () => {} });
+  const page = { createElement: element, querySelectorAll: () => [], getElementById: () => null };
+  Object.assign(globalThis.document, page, { head: element() });
+  Object.assign(globalThis.window, { dispatchEvent: () => true });
+  // As a browser's lists what it keeps.
+  Object.defineProperties(localStorage, {
+    length: { get: () => storage.size },
+    key: { value: (at: number) => [...storage.keys()][at] ?? null },
+  });
+  vi.stubGlobal("Element", class {});
+  vi.stubGlobal("CSS", { escape: (text: string) => text });
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+});
+
+let end = async () => {};
+beforeEach(() => storage.clear());
+afterEach(async () => {
+  await end();
+  vi.restoreAllMocks();
+});
+
+/** The app started on the engine `first`, with Apps open. `answer` is what the engine says to a Start. */
+async function start(first = "e1", answer: () => Promise<unknown> = async () => ({ key: "t9" })) {
+  await end();
+  vi.resetModules();
+  const { emptyActivity, initialState } = await import("@clawtrate/core");
+  const { BridgeProvider } = await import("../src/bridge.tsx");
+  const { Shell } = await import("../src/Shell.tsx");
+  const { followUnsent } = await import("../src/unsent-here.ts");
+  const sent: string[] = [];
+  const on = (engine: string): ClawtrateState => {
+    const read = { gatewayId: engine, target: 1, connectedAt: 9 };
+    const bot = { emoji: null, avatarUrl: null, theme: null, model: null, createdAt: 5 };
+    return {
+      ...initialState,
+      ...{ apps: [], transcripts: {}, activity: emptyActivity },
+      connection: {
+        ...{ ...initialState.connection, ...read, status: "connected" },
+        ...{ gatewayUrl: "ws://engine.example/ws", serverVersion: "1.5.0", apps: true },
+        ...{ canOperate: true, canManage: true, engine: true, computer: "this Mac" },
+      },
+      discovery: {
+        ...{ ...initialState.discovery, status: "ready", partial: false },
+        ...{ tasksRead: read, botsRead: read },
+      },
+      bots: [
+        { ...bot, id: "otto", name: "Otto", isDefault: false },
+        { ...bot, id: "wren", name: "Wren", isDefault: false },
+      ],
+      tasksByBot: { otto: [], wren: [] },
+    } as unknown as ClawtrateState;
+  };
+  let now = on(first);
+  const listeners = new Set<(state: ClawtrateState) => void>();
+  const bridge = {
+    send: async () => {},
+    invoke: (command: BridgeCommand) => {
+      if (command.type !== "createTask") return new Promise(() => {});
+      sent.push(`${command.botId}: ${command.text}`);
+      return answer();
+    },
+    getState: () => now,
+    subscribe: (listener: (state: ClawtrateState) => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    info: { kind: "desktop", readOnly: false },
+  } as unknown as ClawtrateBridge;
+  const draw = () =>
+    createElement(BridgeProvider, {
+      bridge,
+      children: createElement(Shell, {
+        ...{ state: now, info: { readOnly: false }, theme: "dark", bubbles: "on" },
+        ...{ onTheme: () => {}, onBubbles: () => {}, onOpenSettings: () => {} },
+      } as never),
+    });
+  let tree!: ReturnType<typeof create>;
+  await act(async () => void (tree = create(draw(), { createNodeMock: () => null })));
+  end = async () => {
+    end = async () => {};
+    await act(async () => tree.unmount());
+  };
+  const find = (test: (props: Instance["props"]) => boolean, type = "button") =>
+    tree.root.findAll((node) => node.type === type && test(node.props))[0];
+  const press = (test: (props: Instance["props"]) => boolean) =>
+    act(async () => (find(test)!.props.onClick as () => void)());
+  const field = () => find((props) => props.maxLength === 2000, "textarea");
+  const openApps = () =>
+    act(async () => {
+      const [rail] = tree.root.findAll(
+        ({ type }) => (type as { name?: string }).name === "RailApps",
+      );
+      (rail!.props.onOpen as (nav: object) => void)({ app: null, chat: false });
+    });
+  await openApps();
+  return {
+    sent,
+    open: () => press((props) => props["data-testid"] === "new-app"),
+    close: () => press((props) => props["aria-label"] === "Close" && props.title === "Close (Esc)"),
+    words: () => field()?.props.value,
+    type: (words: string) =>
+      act(async () =>
+        (field()!.props.onChange as (event: object) => void)({ target: { value: words } }),
+      ),
+    bot: () =>
+      tree.root.findAll(
+        ({ props }) => props.onChoose !== undefined && props.choices !== undefined,
+      )[0]!,
+    submit: () =>
+      act(async () => {
+        const form = tree.root.findAll(({ type }) => type === "form").at(-1)!;
+        (form.props.onSubmit as (event: object) => void)({ preventDefault() {} });
+      }),
+    /** Another computer comes into use, and Apps is opened there. */
+    async turnTo(engine: string) {
+      await act(async () => {
+        now = on(engine);
+        for (const listener of listeners) listener(now);
+        tree.update(draw());
+      });
+      await openApps();
+    },
+    /** What the app says a restart would lose, as an update asks before it installs itself. */
+    lost() {
+      let said: boolean | number = false;
+      followUnsent((unsent) => (said = unsent))();
+      return said;
+    },
+  };
+}
+const isKept = (words: string) => [...storage.values()].some((value) => value.includes(words));
+
+it("#7017: what is typed in New app is there when it opens again, and after a restart, for the bot chosen", async () => {
+  const app = await start();
+  await app.open();
+  await act(async () => (app.bot().props.onChoose as (id: string) => void)("wren"));
+  await app.type("Track the tomatoes");
+  await app.close();
+  expect(app.words()).toBeUndefined();
+  await app.open();
+  expect(app.words()).toBe("Track the tomatoes");
+  expect(app.lost()).toBe(false);
+  await app.close();
+  const next = await start();
+  await next.open();
+  expect(next.words()).toBe("Track the tomatoes");
+  expect(next.bot().props.value).toBe("wren");
+});
+
+it("#7017: a request sent from New app is gone, also after a restart", async () => {
+  const app = await start();
+  await app.open();
+  await app.type("Track the tomatoes");
+  expect(isKept("Track the tomatoes")).toBe(true);
+  await app.submit();
+  expect(app.sent).toEqual(["otto: Make me an app: Track the tomatoes"]);
+  expect(isKept("Track the tomatoes")).toBe(false);
+  const next = await start();
+  await next.open();
+  expect(next.words()).toBe("");
+});
+
+it("#7017: New app keeps nothing of a request whose answer was lost, and has a refused one back", async () => {
+  let failure: Error = Object.assign(new Error("Disconnected"), { unanswered: true });
+  const app = await start("e1", async () => Promise.reject(failure));
+  await app.open();
+  await app.type("Track the tomatoes");
+  expect(isKept("Track the tomatoes")).toBe(true);
+  await app.submit();
+  expect(app.words()).toBe("");
+  expect(isKept("Track the tomatoes")).toBe(false);
+  failure = new Error("Otto is away.");
+  await app.type("Count the beans");
+  await app.submit();
+  expect(app.words()).toBe("Count the beans");
+  const next = await start();
+  await next.open();
+  expect(next.words()).toBe("Count the beans");
+});
+
+it("#7017: a request refused after another computer came into use is back on its own", async () => {
+  let refuse!: (failure: Error) => void;
+  const app = await start("e1", () => new Promise((_, reject) => (refuse = reject)));
+  await app.open();
+  await app.type("Track the tomatoes");
+  await app.submit();
+  await app.turnTo("e2");
+  await act(async () => refuse(new Error("Otto is away.")));
+  await app.open();
+  expect(app.words()).toBe("");
+  await app.turnTo("e1");
+  await app.open();
+  expect(app.words()).toBe("Track the tomatoes");
+});
+
+it("#7017: words cleared in New app don't come back", async () => {
+  const app = await start();
+  await app.open();
+  await app.type("Track the tomatoes");
+  expect(isKept("Track the tomatoes")).toBe(true);
+  await app.type("");
+  await app.close();
+  await app.open();
+  expect(app.words()).toBe("");
+  const next = await start();
+  await next.open();
+  expect(next.words()).toBe("");
+});
+
+it("#7017: what is typed in New app shows on its own computer only, and goes when that is removed", async () => {
+  const app = await start();
+  await app.open();
+  await app.type("Track the tomatoes");
+  await app.turnTo("e2");
+  await app.open();
+  expect(app.words()).toBe("");
+  await app.type("Count the beans");
+  await app.turnTo("e1");
+  await app.open();
+  expect(app.words()).toBe("Track the tomatoes");
+  await app.close();
+  const { forgetComputer } = await import("../src/bots/forget-typed.ts");
+  forgetComputer("e1");
+  await app.turnTo("e2");
+  await app.open();
+  expect(app.words()).toBe("Count the beans");
+  await app.turnTo("e1");
+  await app.open();
+  expect(app.words()).toBe("");
+});
+
+it("#7017: where the storage refuses New app's words they stay here, and an update waits for them", async () => {
+  const app = await start();
+  await app.open();
+  const refuses = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+    throw new Error("QuotaExceededError");
+  });
+  await app.type("Track the tomatoes");
+  await app.close();
+  expect(app.lost()).toBe(true);
+  await app.open();
+  expect(app.words()).toBe("Track the tomatoes");
+  refuses.mockRestore();
+  await app.type("Track the tomatoes and beans");
+  expect(app.lost()).toBe(false);
+  expect(isKept("Track the tomatoes and beans")).toBe(true);
+});

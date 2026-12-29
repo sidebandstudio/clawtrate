@@ -203,13 +203,13 @@ export function AppHistory({
       if (!changes.length) return <p className="a-access-line">No recent changes</p>;
       return (
         <>
-          {changes.map(({ change, at, by, op, title: entry, fields, undoable }, i) => (
+          {changes.map(({ change, at, by, op, restored, title: entry, fields, undoable }, i) => (
             <Fragment key={change}>
               {(!i || daysAgo(at, changes[i - 1]!.at) !== 0) && <h3>{listDay(at)}</h3>}
               <div className="a-event">
                 <div id={`change-${change}`} tabIndex={-1}>
                   <strong>
-                    {verb[op]} {entry}
+                    {restored ? "Restored" : verb[op]} {entry}
                   </strong>
                   {op === "update"
                     ? fields.map(({ type, label, before, value }, index) => (
@@ -320,29 +320,34 @@ export function AppHistory({
       return (
         <>
           <div className="a-event">
-            <div>
-              <strong>{data.name}</strong>
-              <span>Whole app and entries</span>
+            <div id="export-whole">
+              <strong>Whole app and entries</strong>
+              <span>{data.name}</span>
             </div>
             <button
               type="button"
               className="button"
               data-size="sm"
               disabled={busy}
+              id="save-json"
+              aria-labelledby="save-json export-whole"
               onClick={() => save(data, null)}
             >
               Save JSON
             </button>
           </div>
-          {data.collections.map(({ key, label }) => (
+          {data.collections.map(({ key, label }, i) => (
             <div className="a-event" key={key}>
-              <strong id={`export-${key}`}>{label}</strong>
+              <strong id={`export-entries-${key}`}>
+                {data.collections.length > 1 && `${i + 1}. `}Entries in {label}
+              </strong>
               <button
                 type="button"
                 className="button"
                 data-size="sm"
                 disabled={busy}
-                aria-describedby={`export-${key}`}
+                id={`save-csv-${key}`}
+                aria-labelledby={`save-csv-${key} export-entries-${key}`}
                 onClick={() => save(data, key)}
               >
                 Save CSV

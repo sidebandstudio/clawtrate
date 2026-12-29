@@ -1232,6 +1232,17 @@ describe("preparing a beta from start to finish, with stand-ins for every tool",
     }
   });
 
+  it("stages nothing from an app that has apps when CLAWTRATE_APPS=off asked for none", async () => {
+    vi.stubEnv("CLAWTRATE_APPS", "off");
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const { runner, seen } = tools(builds(place.appDir));
+    const text = await stopped(() => prepare(runner, NOW, place));
+    expect(text).toMatch(/its own engine was built with apps on, and CLAWTRATE_APPS asks for them/);
+    // The build was given the setting: only what it made is wrong.
+    expect(seen.env).toMatchObject({ CLAWTRATE_APPS: "off" });
+    expect(existsSync(join(place.staging, VERSION))).toBe(false);
+  });
+
   it("#3814: stages nothing from a universal app whose x86_64 slice carries no sign-in settings", async () => {
     const app = universalConnections(connectionsModule(), Buffer.from("module\0no settings\0"));
     const { runner } = tools(builds(place.appDir), {}, BUILT_ASAR, app);

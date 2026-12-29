@@ -550,6 +550,14 @@ export class UnansweredError extends Error {
   }
 }
 
+/** An answer the program was handed nothing of: its request is open there still, for another. */
+export class NotTakenError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "NotTakenError";
+  }
+}
+
 export type RequestAnswer = { readonly optionId: string } | { readonly text: string };
 
 export interface AgentSession {
@@ -570,7 +578,16 @@ export interface AgentSession {
    */
   steerTurn(input: SteerInput): Promise<void>;
   interruptTurn(): Promise<void>;
-  respond(input: { readonly requestId: string; readonly answer: RequestAnswer }): Promise<void>;
+  /**
+   * Resolves once the program has been handed the answer. A program that takes the answers to what it
+   * asked together at once says which requests' it was handed by now: none while it still waits for
+   * another. One that says nothing was handed this one. Throws `NotTakenError` only where the
+   * request is known to wait still; after any other throw the program may have the answer.
+   */
+  respond(input: {
+    readonly requestId: string;
+    readonly answer: RequestAnswer;
+  }): Promise<readonly string[] | void>;
   close(): Promise<void>;
   /**
    * Asks the running program for its plan's limits, sending nothing to a model. Undefined when it
@@ -702,6 +719,20 @@ export interface RequestOption {
 export type RequestStatus = "open" | "answered" | "dismissed";
 
 /**
+ * One place on the computer a call runs on: where it really is, links followed, when the call was
+ * asked about.
+ */
+export interface AskedPlace {
+  /** Its own name: "june.pdf". */
+  readonly name: string;
+  /** The folder it is in, whole, in short from the user's own folder: "~/Documents". */
+  readonly folder: string;
+  readonly search?: true;
+  /** The path the call gave is this place's own, whole: no link, and nothing left out of it. */
+  readonly asGiven?: true;
+}
+
+/**
  * What an approval asks to do, taken from the call itself: a command and its text, a change and
  * its files, a tool and its name, or more access. None where the call shows no such thing.
  */
@@ -723,6 +754,11 @@ export interface RequestAction {
    * with a `botReason`. Left out where it starts elsewhere, or where that isn't known.
    */
   readonly folder?: string;
+  /**
+   * On a tool that reads: the one file it reads, or with `search` the one folder or file it
+   * searches. Left out where the call doesn't come down to one place, or not for sure.
+   */
+  readonly place?: AskedPlace;
   /**
    * Its command, its one path or its tool's name tells this call apart from every other, uncut: a
    * person may allow it for good (`allowedOf`). A path is the bot's folder's.

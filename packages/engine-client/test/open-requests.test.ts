@@ -195,4 +195,24 @@ describe("open requests", () => {
     for (const field of ["waitingFor", "asking"]) expect(theirs).not.toHaveProperty(field);
     expect(taskOf(row({}), undefined)).not.toHaveProperty("waitsForOthers");
   });
+
+  it("#5833: an asking keeps the one file a tool reads and where it is, only whole", () => {
+    const placeOf = (place: unknown) => {
+      const action = { kind: "tool" as const, tool: "Read", place } as NonNullable<
+        NonNullable<ShellTask["asking"]>["action"]
+      >;
+      const asking = {
+        ...{ requestId: "a0", turnId: "turn-1", kind: "approval" as const },
+        ...{ prompt: "Read: /x/june.pdf", createdAt: 1, action },
+      };
+      const task = taskOf(row({ asking }), undefined);
+      const state = enforceState({ ...initialState, tasksByBot: { ada: [task] } });
+      return state.tasksByBot.ada![0]!.asking?.action?.place;
+    };
+    const place = { name: "june.pdf", folder: "~/Documents" };
+    expect(placeOf(place)).toEqual(place);
+    expect(placeOf({ ...place, search: true, more: 1 })).toEqual({ ...place, search: true });
+    expect(placeOf({ name: "june.pdf" })).toBeUndefined();
+    expect(placeOf(undefined)).toBeUndefined();
+  });
 });

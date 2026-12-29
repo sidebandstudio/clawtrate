@@ -167,6 +167,17 @@ describe("which calls the live line draws as a Clawtrate tool row", () => {
     },
   );
 
+  it("#6984: the app guide says an app is being worked on until the next call", () => {
+    const guide = own("list_apps", "App guide", { status: "done" });
+    expect(viewOf([guide]).phrase).toBe("Working on an app");
+    expect(viewOf([guide, own("make_app")], { quiet: true }).phrase).toBe("Making an app");
+    expect(viewOf([guide, own("list_apps", undefined, { status: "done" })]).phrase).toBe(
+      "Thinking",
+    );
+    expect(viewOf([{ ...guide, status: "failed" }]).phrase).toBe("Thinking");
+    expect(viewOf([guide], { engine: false }).phrase).toBe("Thinking");
+  });
+
   it("#49: a look at whether T3 Code is on says so, and a list of a project's threads says that", () => {
     const row = (title?: string) => {
       const { engineTitle, ...call } = own("list_t3_threads", title);

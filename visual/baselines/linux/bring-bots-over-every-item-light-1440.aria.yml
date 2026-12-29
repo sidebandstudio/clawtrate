@@ -75,6 +75,14 @@
       - paragraph: Trip ideas
       - paragraph: Juniper
       - text: "8"
+  - heading "Other files in a bot's folder" [level=3]
+  - list:
+    - listitem:
+      - paragraph: workspace/TOOLS.md
+      - paragraph: Otto
+    - listitem:
+      - paragraph: workspace/packing-list.csv
+      - paragraph: Otto
   - heading "Links to files kept elsewhere" [level=3]
   - list:
     - listitem:

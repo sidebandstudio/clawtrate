@@ -32,13 +32,15 @@ const listenerKey = generateKeyPairSync("ed25519");
 class Socket implements WorkerSocket {
   readonly frames: ChatFromService[] = [];
   closed = false;
+  code: number | undefined;
   #kept: unknown = null;
   send(data: string | Uint8Array) {
     if (typeof data !== "string") throw new TypeError("No file goes here.");
     this.frames.push(JSON.parse(data) as ChatFromService);
   }
-  close() {
+  close(code?: number) {
     this.closed = true;
+    this.code ??= code;
   }
   serializeAttachment(value: unknown) {
     this.#kept = structuredClone(value);
@@ -180,20 +182,20 @@ const ask = (path: string, init: RequestInit = {}) =>
   started.default.fetch(new Request(`${ORIGIN}${path}`, init), env, context);
 
 /** The listener, signed in at the service. */
-const listens = async () => {
+const listens = async (keys = listenerKey) => {
   expect((await ask(LISTENER_PATH)).status).toBe(426);
   await ask(LISTENER_PATH, { headers: { upgrade: "websocket" } });
   const { sockets, says } = listeners.objects.get("listener")!;
   // Answered without waking the object.
   expect(says).toEqual({ pair: [PING, PONG] });
-  const [socket] = sockets;
+  const socket = sockets.at(-1);
   const frames = () => socket!.frames as unknown as ToListener[];
   const say = (frame: object) =>
     listeners.one("listener").webSocketMessage(socket!, JSON.stringify(frame));
   const [hello] = frames();
   if (hello?.t !== "hello") throw new Error("The service speaks first.");
   listeners.rest();
-  const signature = sign(null, Buffer.from(listenerSignInText(hello)), listenerKey.privateKey);
+  const signature = sign(null, Buffer.from(listenerSignInText(hello)), keys.privateKey);
   await say({
     t: "listener",
     protocol: hello.protocol,
@@ -201,7 +203,7 @@ const listens = async () => {
   });
   expect(frames().at(-1)).toEqual({ t: "ready" });
   listeners.rest();
-  return { frames, say };
+  return { frames, say, socket: socket! };
 };
 
 describe("the service on Cloudflare", () => {
@@ -538,6 +540,88 @@ describe("the service on Cloudflare", () => {
     for (const { objects } of [installations, listeners])
       for (const { values, alarm } of objects.values())
         expect([values.size, alarm]).toEqual([0, null]);
+  });
+
+  describe("a listener's connection that the host hands on to a changed service", () => {
+    const [user, channel] = ["800000000000000001", "610000000000000001"];
+    const ids = { id: "1", user, channel, server: null };
+    const other = generateKeyPairSync("ed25519");
+    type Listens = Awaited<ReturnType<typeof listens>>;
+    /** What it signed for, as the host keeps it with the socket. */
+    const signed = ({ socket }: Listens, change: (listener: string) => string | undefined) => {
+      const kept = socket.deserializeAttachment() as { state: { listener?: string } };
+      const listener = change(kept.state.listener!);
+      const { listener: _, ...state } = kept.state;
+      socket.serializeAttachment({ ...kept, state: { ...state, ...(listener && { listener }) } });
+    };
+    const changes: [string, (at: Listens) => void][] = [
+      [
+        "names another key",
+        () => void (env.DISCORD_LISTENER_KEY = other.publicKey.export({ format: "jwk" }).x!),
+      ],
+      ["names no key", () => void delete env.DISCORD_LISTENER_KEY],
+      ["is at another address", () => void (env.CHAT_ORIGIN = "https://other.example.com")],
+      ["speaks another version", (at) => signed(at, (one) => one.replace(/ \d+ /, " 1 "))],
+      ["kept no word of what it signed for", (at) => signed(at, () => undefined)],
+    ];
+    const post = async () => {
+      const call = { call: "post", channel, content: "canary-answer" };
+      const init = {
+        method: "POST",
+        headers: { "x-clawtrate-room": "listener" },
+        body: JSON.stringify({ name: "call", given: [call] }),
+      };
+      const answer = await listeners.one("listener").fetch(new Request("https://room/call", init));
+      return ((await answer.json()) as { value: unknown }).value;
+    };
+
+    it.each(changes)("#6435: isn't heard any more when that %s", async (_, change) => {
+      for (const t of ["heard", "deleted"]) {
+        const at = await listens();
+        const { DISCORD_LISTENER_KEY, CHAT_ORIGIN } = env;
+        change(at);
+        await at.say({
+          t,
+          message: { ...ids, ...(t === "heard" && { text: "hello", files: [] }) },
+        });
+        expect(at.socket.code).toBe(4401);
+        expect(at.frames().at(-1)).toEqual({ t: "ready" });
+        Object.assign(env, { DISCORD_LISTENER_KEY, CHAT_ORIGIN });
+        listeners.rest();
+      }
+      expect(installations.objects.size).toBe(0);
+    });
+
+    it.each(changes)("#6435: is asked to post nothing when that %s", async (_, change) => {
+      const at = await listens();
+      change(at);
+      expect(await post()).toEqual({ ok: false, why: "slow-down" });
+      expect(at.socket.code).toBe(4401);
+      expect(at.frames().at(-1)).toEqual({ t: "ready" });
+    });
+
+    it("#6435: goes on when nothing changed, and one with the new key is let in beside an old one", async () => {
+      const first = await listens();
+      const posted = post();
+      await vi.waitFor(() => expect(first.frames().at(-1)).toMatchObject({ t: "call" }));
+      const asked = first.frames().at(-1) as Extract<ToListener, { t: "call" }>;
+      await first.say({ t: "answer", id: asked.id, answer: { ok: true, value: { id: "2" } } });
+      expect(await posted).toMatchObject({ ok: true });
+      env.DISCORD_LISTENER_KEY = other.publicKey.export({ format: "jwk" }).x!;
+      listeners.rest();
+      const second = await listens(other);
+      // Not told that another took its place: with the right key it may come back.
+      expect(first.socket.code).toBe(4401);
+      await second.say({ t: "deleted", message: ids });
+      expect(second.frames().at(-1)).toEqual({ t: "taken", id: "deleted-1" });
+      // The old one's end, heard later, costs the new one no answer.
+      const next = post();
+      await vi.waitFor(() => expect(second.frames().at(-1)).toMatchObject({ t: "call" }));
+      await listeners.one("listener").webSocketClose(first.socket);
+      const { id } = second.frames().at(-1) as Extract<ToListener, { t: "call" }>;
+      await second.say({ t: "answer", id, answer: { ok: true, value: { id: "3" } } });
+      expect(await next).toMatchObject({ ok: true });
+    });
   });
 
   it("#4187: what everybody uses comes together in one room, against the host's own allowance", async () => {

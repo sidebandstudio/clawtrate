@@ -34,6 +34,19 @@ export function AppAccessSheet({
   const [failed, setFailed] = useState<string | null>(null);
   const [tries, setTries] = useState(0);
   const { gatewayId, target } = stamp;
+  // Only the list of people says whether anyone but the owner is here.
+  const people = useClawtrateSelector((state) => state.people);
+  const [team, setTeam] = useState(false);
+  useEffect(() => {
+    setTeam(false);
+    if (!connected || people === undefined) return;
+    let shown = true;
+    bridge.invoke({ type: "listPeople" }).then(
+      (read) => shown && setTeam(read.kind === "listed" && read.people.length > 1),
+      () => {},
+    );
+    return () => void (shown = false);
+  }, [bridge, connected, people, gatewayId, target]);
   useEffect(() => {
     if (!connected) {
       setLevels(null);
@@ -95,7 +108,11 @@ export function AppAccessSheet({
         </header>
         <div className="b-body" aria-busy={connected && levels === null && failed === null}>
           <p id="a-access-line" className="a-access-line">
-            {connected ? APP_WORDS.accessLine : "Not connected"}
+            {!connected
+              ? "Not connected"
+              : team
+                ? `${APP_WORDS.accessTeam} ${APP_WORDS.accessLine}`
+                : APP_WORDS.accessLine}
           </p>
           {connected && failed && (
             <p className="form-error" role="alert">

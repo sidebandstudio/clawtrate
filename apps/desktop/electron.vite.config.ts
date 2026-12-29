@@ -2,6 +2,7 @@ import {
   computerDefines,
   requireOrdinaryBuild,
 } from "../../packages/engine/scripts/computer-build.ts";
+import { appsDefines } from "../../packages/engine/src/apps/on.ts";
 import { desktopEntries } from "./packaging/desktop-vite.ts";
 import { linkTeam } from "./packaging/signing.ts";
 import { defineConfig } from "electron-vite";
@@ -34,6 +35,8 @@ export default defineConfig({
       ...computerDefines(linkTeam(buildEnv)),
       ...updateDefines(buildEnv, new Date()),
       ...engineDefines(buildEnv),
+      // Whether the bundled engine has apps (packages/engine/src/apps/on.ts).
+      ...appsDefines(buildEnv.CLAWTRATE_APPS),
       ...offerUnreleased(process.argv[2] === "dev" ? "serve" : "build"),
     },
   },

@@ -544,14 +544,14 @@ describe("the first run's block", () => {
     expect(page({ found: found([]) })).not.toContain("Bring your bots over");
   });
 
-  it("on a machine's ready page, names it; Start becomes Make a new bot", () => {
+  it("on a machine's ready page, names it; Set up your first bot becomes Make a new bot", () => {
     const html = page({ found: found(FOUR), machine: true });
     expect(html).toContain("\nFound 4 in OpenClaw on homelab\n");
     expect(html).toContain("\nMake a new bot\n");
-    expect(html).not.toContain("\nStart\n");
+    expect(html).not.toContain("\nSet up your first bot\n");
     const none = page({ found: found([]), machine: true });
     expect(none).toContain("\nNo bots found in OpenClaw on homelab.\n");
-    expect(none).toContain("\nStart\n");
+    expect(none).toContain("\nSet up your first bot\n");
   });
 });
 
@@ -639,6 +639,21 @@ describe("the desk's round 2", () => {
     expect(text(html)).toContain("Bots here use the agents on this Mac.");
   });
 
+  it("#6688: says which files come with a bot before the press, and lists the others after", () => {
+    const opened = text(sheet({ choose: true }));
+    expect(opened).toContain(
+      "\nA bot's instructions, picture, memory and skills with their files come with it. Its other files, such as a CSV or PDF, stay where they are. It hasn't read",
+    );
+    expect(opened).not.toContain("memory, skills and files come with it");
+    expect(leftGroups({ filesBeside: 2 }, "openclaw").groups).toMatchObject([
+      {
+        title: "Other files in a bot's folder",
+        line: "They stay where they are. Copy the ones your bot needs by hand.",
+        count: 2,
+      },
+    ]);
+  });
+
   it("#2112: says which sign-ins and keys stay behind, and which keys can come along", () => {
     const can = "A key saved in a chat, note, routine or skill can come along.";
     const stay = (kept: string) => `The sign-ins and keys that ${kept} keeps stay behind. ${can}`;
@@ -720,14 +735,14 @@ describe("the desk's round 3", () => {
       const html = firstRun({ found: found(FOUR, true), machine });
       expect(main(html)).toEqual(["Bring them over"]);
       expect(text(html)).toContain("\nMake a new bot\n");
-      expect(text(html)).not.toContain("\nStart\n");
+      expect(text(html)).not.toContain("\nSet up your first bot\n");
     }
   });
 
-  it("with nothing found, Start stays the main button and there's no Make a new bot", () => {
+  it("with nothing found, Set up your first bot stays the main button and there's no Make a new bot", () => {
     for (const machine of [false, true]) {
       const html = firstRun({ found: found([]), machine });
-      expect(main(html)).toEqual(["Start"]);
+      expect(main(html)).toEqual(["Set up your first bot"]);
       expect(text(html)).not.toContain("Make a new bot");
     }
   });

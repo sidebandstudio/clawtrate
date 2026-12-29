@@ -18,6 +18,7 @@ import {
   NOT_OPEN_IN_VIEW,
   OPEN_LINK,
   PendingSaves,
+  type WorkFilePlace,
 } from "@clawtrate/core";
 import {
   app,
@@ -115,6 +116,7 @@ import { updateSettings } from "./update/update-settings.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { createSendsGoing } from "./sends-going.ts";
 import { typedOnDisk } from "./typed-on-disk.ts";
+import { allDraftsOf, draftChangesOf, unsentWords } from "./unsent-words.ts";
 import { idleInstallHold, idleInstallQuit, restartHeld } from "./update/idle-install.ts";
 import { asksForPassword } from "./mac-install.ts";
 import { rememberWindowBounds, windowBounds } from "./window-bounds.ts";
@@ -1460,11 +1462,32 @@ async function startInterface(): Promise<void> {
   // Every way the app ends by itself or is asked to: Quit, a restart for an update or from another
   // folder, and this Mac's own shutdown. Each may come more than once.
   const typed = typedOnDisk(() => session.defaultSession.flushStorageData());
-  app.on("before-quit", typed.now);
+  const words = unsentWords(join(app.getPath("userData"), "unsent-words"), (state) =>
+    appWindow()?.webContents.send("clawtrate:draft-copy-state", state),
+  );
+  const ending = () => {
+    typed.now();
+    words.now();
+  };
+  app.on("before-quit", ending);
   if (process.platform === "darwin") {
-    autoUpdater.on("before-quit-for-update", typed.now);
-    powerMonitor.on("shutdown", typed.now);
+    autoUpdater.on("before-quit-for-update", ending);
+    powerMonitor.on("shutdown", ending);
   }
+  ipcMain.handle("clawtrate:draft-copy", async (event) => {
+    // The page asks as it starts, before its window is the app's.
+    await ready.promise;
+    if (!fromAppPage(event)) throw new NotAvailable();
+    return words.copy();
+  });
+  ipcMain.on("clawtrate:drafts-are", (event, raw: unknown) => {
+    const all = fromAppPage(event) ? allDraftsOf(raw) : null;
+    if (all) words.replace(all);
+  });
+  ipcMain.on("clawtrate:drafts-changed", (event, raw: unknown, atOnce: unknown) => {
+    const changes = fromAppPage(event) ? draftChangesOf(raw) : null;
+    if (changes) words.change(changes, atOnce === true);
+  });
   ipcMain.on("clawtrate:storage-written", (event, atOnce: unknown) => {
     if (!fromAppPage(event)) return;
     if (atOnce === true) typed.now();
@@ -1949,6 +1972,47 @@ async function startInterface(): Promise<void> {
       handedSaves.delete(key);
     }
   });
+  // Saving a file of a bot's folder, as it is on the engine now: named by where it is, as the reader
+  // that opened it names it, and read from the engine, which decides whether it may be. Only of a
+  // task the page has open, or of the folder itself.
+  ipcMain.handle(
+    "clawtrate:saveWorkFile",
+    async (event, raw: unknown): Promise<HandedSaveResult> => {
+      const asked = raw as {
+        file?: { kind?: unknown; key?: unknown; botId?: unknown; path?: unknown } | null;
+        name?: unknown;
+        stamp?: { gatewayId?: unknown; target?: unknown } | null;
+      } | null;
+      if (engine === null) throw new NotAvailable();
+      const { kind, key, botId, path } = asked?.file ?? {};
+      if (typeof path !== "string") throw new Error("invalid file");
+      let place: WorkFilePlace;
+      if (kind === "task" && typeof key === "string") place = { kind, key, path };
+      else if (kind === "workspace" && typeof botId === "string") place = { kind, botId, path };
+      else throw new Error("invalid file");
+      if (place.kind === "task" && !sessions.get(event.sender.id)?.openTasks().has(place.key))
+        throw new Error(NOT_OPEN_IN_VIEW);
+      const stamp = {
+        gatewayId: typeof asked?.stamp?.gatewayId === "string" ? asked.stamp.gatewayId : null,
+        target: Number(asked?.stamp?.target),
+      };
+      const saving = JSON.stringify(place);
+      if (handedSaves.has(saving)) return { status: "busy", message: ALREADY_SAVING };
+      handedSaves.add(saving);
+      try {
+        let file: Awaited<ReturnType<typeof engine.workFile>>;
+        try {
+          file = await engine.workFile(stamp, place);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          return { status: "failed", message, target: "absent" };
+        }
+        return await saveHanded(event.sender, safeFileName(asked?.name), file);
+      } finally {
+        handedSaves.delete(saving);
+      }
+    },
+  );
   // Saving several of them at once: ids alone, as above, of a task the page has open. Their names
   // come from the engine, the folder from the person, and only each file's end goes back.
   ipcMain.handle(

@@ -50,6 +50,11 @@ export const RUNS_ON_WORDS = {
   /** Above the model a bot starts on, where the agent's own pick waits for a yes. */
   startsOn: (agent: string) => `${agent} · Model`,
   move: "Move",
+  /** Under a model to move with that the other subscription doesn't list. */
+  modelGone: (agent: string) => `${agent} no longer lists this model. Choose another model.`,
+  modelAsk: (agent: string) =>
+    `${agent} doesn't list this model. Keep it if you typed its id yourself, or choose another.`,
+  keepModel: "Keep this model",
   /** The iPhone's name for its page of subscriptions; this app's Settings calls it Providers. */
   section: "Subscriptions",
   name: "Name",
@@ -105,6 +110,8 @@ export const RUNS_ON_WORDS = {
   triedAt: (time: string) => `Tried again at ${time}`,
   /** `why`: the computer was away, as a routine's missed run says it, or the bot couldn't run. */
   notTriedAt: (time: string, why: string) => `Not tried again: ${why} at ${time}.`,
+  /** Before the sentence that says why, while that still holds the bot. */
+  notTried: (time: string) => `Not tried again at ${time}.`,
   /** On the used-up card: that subscription's own page under Providers. */
   viewInProviders: "View in Providers",
   /** A subscription its own look found signed in, as its row's dot says. */
@@ -167,7 +174,7 @@ export function stillRunning(
     const { removed } = on;
     const there = accounts.find((each) => each.subscription === on.id);
     const name = removed
-      ? `${titled(ENGINE_AGENT_NAMES[removed.agent] ?? removed.agent, removed.name)} (removed)`
+      ? `${removedName(removed.agent, removed.name)}${REMOVED}`
       : there && providerName(there, accounts);
     const here = jobsThere(tasks, on);
     if (name && here.length > 0) jobs.set(name, [...(jobs.get(name) ?? []), ...here]);
@@ -277,6 +284,14 @@ export function providerName(account: GatewayAccount, accounts: readonly Gateway
 
 /** "Codex · Work": no-break spaces, so a sentence never breaks a name there. */
 const titled = (program: string, name: string): string => `${program}\u00a0·\u00a0${name}`;
+
+/** A removed subscription's name as it was, before `REMOVED`: a new one can have the same. */
+export const removedName = (agent: string, name: string | undefined): string => {
+  const program = ENGINE_AGENT_NAMES[agent] ?? agent;
+  return name === undefined ? program : titled(program, name);
+};
+/** After its name, wherever a removed subscription is named. */
+export const REMOVED = " (removed)";
 
 /**
  * The same name for a line in a chat, from what the line kept. A line with the subscription's id
