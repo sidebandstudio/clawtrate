@@ -112,6 +112,7 @@ export interface AppSessionOptions {
   store?: {
     read(): string | null;
     write(kept: string | null): void;
+    /** Shared stores only. Another window may already have sent this id. */
     current?(id: string): boolean | { refused: string };
   };
 }
@@ -688,7 +689,8 @@ export function createAppSession(options: AppSessionOptions): AppSession {
               JSON.stringify(last.change.values) === JSON.stringify(before) &&
               (store?.current?.(last.id) ?? true) === true
             ) {
-              // Even an undo must take the same receipt if storage still holds the earlier edit.
+              // A private queue needs the same receipt if an undo outpaces its storage.
+              if (store?.current) last.id = randomId();
               last.change.values = values;
               keepWrites();
             } else {

@@ -1236,7 +1236,7 @@ describe("an app that was a page", () => {
     },
   );
 
-  it("#7032: combining an offline edit keeps both ids when only the last write can change", async () => {
+  it("#7032: combining an offline edit in shared storage replaces only the last id", async () => {
     let kept: string | null = null;
     const store = {
       read: () => kept,
@@ -1250,9 +1250,11 @@ describe("an app that was a page", () => {
     edit("Plum");
     const [first, second] = JSON.parse(kept!);
     edit("Apple");
-    expect(JSON.parse(kept!)).toEqual([
+    const writes = JSON.parse(kept!);
+    expect(writes[1].id).not.toBe(second.id);
+    expect(writes).toMatchObject([
       first,
-      { ...second, change: { before: [["name", "Pear"]], values: [["name", "Apple"]] } },
+      { change: { before: [["name", "Pear"]], values: [["name", "Apple"]] } },
     ]);
   });
 

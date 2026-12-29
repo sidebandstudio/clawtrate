@@ -9,6 +9,7 @@ import {
   type AppSessionOptions,
   type AppToPage,
   type ChatFile,
+  type ClawtrateBridge,
   type PageRecord,
   type PageValues,
 } from "@clawtrate/core";
@@ -712,6 +713,63 @@ describe("apps, against an engine", () => {
     await vi.waitFor(() => expect(reopened.session.state.pending).toBe(0));
     expect((await again.apply({ type: "readApp", ...on(again, appId) })).values).toEqual(values);
   });
+
+  it.each(["before", "after"])(
+    "#7032: a reply in another tab %s reconnect cannot erase the newer edit",
+    async (order) => {
+      const name = (text: string): PageValues => [["name", text]];
+      const { me, address, appId } = await savedPage(name("Pear"));
+      const other = await peer(address);
+      await until(other.client, () => app(other, appId));
+      const kept = new Map<string, string>();
+      vi.stubGlobal("localStorage", {
+        get length() {
+          return kept.size;
+        },
+        key: (i: number) => [...kept.keys()][i] ?? null,
+        getItem: (key: string) => kept.get(key) ?? null,
+        setItem: (key: string, value: string) => kept.set(key, value),
+        removeItem: (key: string) => kept.delete(key),
+      });
+      onTestFinished(() => void vi.unstubAllGlobals());
+      async function tab({ client, apply }: Peer) {
+        vi.resetModules();
+        const { openApp } = await import("../../ui/src/apps/open-apps.ts");
+        const bridge = {
+          getState: () => client.state,
+          subscribe: client.store.subscribe,
+          invoke: apply,
+        } as ClawtrateBridge;
+        const opened = await openApp(bridge, client.state.connection.gatewayId!, appId, 1, false);
+        onTestFinished(() => opened.stop());
+        return opened.session;
+      }
+      const first = await tab(me);
+      await vi.waitFor(() => expect(first.state.status).toBe("ready"));
+      const frame = first.open(() => {});
+      me.sockets.at(-1)!.socket.close();
+      await vi.waitFor(() => expect(first.state.connected).toBe(false));
+      frame.receive({ kept: name("Plum") });
+      const plum = first.state.review!.id;
+      other.hold.when = ({ t, id }) => t === "result" && id === plum;
+      const second = await tab(other);
+      await vi.waitFor(() => expect(other.hold.frames).toHaveLength(1));
+      frame.receive({ kept: name("Apple") });
+      const answer = async () => {
+        other.hold.frames.shift()!.deliver();
+        await vi.waitFor(() => expect(second.state.pending).toBe(0));
+      };
+      if (order === "before") await answer();
+      me.clock.advance(RETRY_FIRST_MS);
+      await vi.waitFor(() => expect(first.state.review?.canRetry).toBe(true));
+      if (order === "after") await answer();
+      expect(first.values()).toEqual(name("Apple"));
+      expect(first.state.review?.page).toEqual({ before: name("Plum"), values: name("Apple") });
+      expect([...kept.values()].map((raw) => JSON.parse(raw).change.values)).toEqual([
+        name("Apple"),
+      ]);
+    },
+  );
 
   it.each(["one key", "many keys"])(
     "#7032: both orders of the packing list survive with %s, including offline",
