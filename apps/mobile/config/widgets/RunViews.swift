@@ -127,7 +127,7 @@ struct RunBanner: View {
         Text("Answer").font(.custom("Figtree-SemiBold", size: 15))
           .foregroundStyle(WidgetInk.hex(0x332105))
           .padding(.horizontal, 15).padding(.vertical, 8)
-          .background(WidgetInk.hex(0xF0B45A), in: Capsule())
+          .background(ink.plain ? Color.primary.opacity(0.14) : WidgetInk.hex(0xF0B45A), in: Capsule())
       } else {
         RunStanding(run: run, ink: ink, size: run.state == .working && !run.stale ? 26 : 16)
           .frame(maxWidth: 104, alignment: .trailing)
