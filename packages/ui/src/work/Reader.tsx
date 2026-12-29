@@ -203,7 +203,8 @@ export function Reader({
     (file) =>
       file.path === source.path &&
       file.worksOn === worksOn &&
-      (!outside || file.workspacePath === null),
+      (!outside || file.workspacePath === null) &&
+      (source.kind !== "workspace" || file.workspacePath !== null),
   );
   const name = source.name ?? (engine ? listed?.name : undefined) ?? nameOf(source.path);
   /** The file's name in the head, which names its preview: "<name>, region". */
@@ -292,6 +293,9 @@ export function Reader({
   // moving that time, so check the open file itself when Library returns.
   const shouldRead = !outside && (!engine || visible);
   const listedMissing = engine && !outside && listed?.missing === true;
+  // A workspace read reports the disk time. The task lists the time of its own edit,
+  // which can be earlier. Follow changes to the matching row, never compare those clocks.
+  const workspaceEdit = engine && source.kind === "workspace" ? listed?.updatedAt : undefined;
   useEffect(() => {
     let live = true;
     queueMicrotask(() => {
@@ -301,7 +305,7 @@ export function Reader({
       live = false;
       generation.current += 1;
     };
-  }, [load, shouldRead, listedMissing]);
+  }, [load, shouldRead, listedMissing, workspaceEdit]);
 
   // While a file tool writes this path: say so; when its result lands, read it again.
   const path = source.path;
@@ -344,7 +348,7 @@ export function Reader({
           : folderOf(listed.workspacePath)
         : "";
   // A newer modified time in the list (a command changed it): read it again.
-  const listedAt = listed?.updatedAt ?? null;
+  const listedAt = source.kind === "task" ? (listed?.updatedAt ?? null) : null;
   // A file nothing here draws still has its bytes, when the reader sent them: read again too.
   const held = (outcome as Unshown | null)?.data ? (outcome as Unshown) : null;
   const loadedFor = shown?.facts.updatedAt ?? held?.facts.updatedAt ?? null;

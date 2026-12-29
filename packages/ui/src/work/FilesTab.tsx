@@ -775,7 +775,7 @@ export function FilesTab({
           transcript={
             level.source === "task" && level.worksOn === undefined ? transcript : undefined
           }
-          list={level.source === "task" ? files.list : null}
+          list={engine || level.source === "task" ? files.list : null}
           now={now}
           initialView={level.open?.view ?? null}
           focusStep={level.open?.step ?? null}

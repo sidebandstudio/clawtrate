@@ -9,7 +9,7 @@ import {
 } from "@clawtrate/core";
 import { FILE_GONE } from "@clawtrate/engine/wire";
 import { createElement } from "react";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { stampTime } from "../src/format.ts";
 import { FilesTab } from "../src/work/FilesTab.tsx";
 import { COMPARE_WORDS } from "../src/work/ReaderCompare.tsx";
@@ -38,8 +38,10 @@ async function library(held: Record<string, Held>) {
   const asked: string[] = [];
   const saved: unknown[] = [];
   const live = { status: "connected" as const, gatewayId: "engine-a", target: 1, connectedAt: 1 };
+  const task = { key: taskKey, filesRev: 1 };
   const state = {
     ...initialState,
+    tasksByBot: { parcel: [task] },
     connection: { ...initialState.connection, ...live, engine: true as const },
   };
   const transfer = (text: string) => ({
@@ -149,6 +151,11 @@ async function library(held: Record<string, Held>) {
   };
   return {
     ...{ asked, saved, taskKey, find, press, tree },
+    changed: async () => {
+      task.filesRev++;
+      await act(async () => tree.update(draw(true)));
+      await settle();
+    },
     visible: async (value: boolean) => {
       await act(() => tree.update(draw(value)));
       await settle();
@@ -339,6 +346,41 @@ it("#6742: beside Compare, a small file saves what is open and one too large to 
       },
     ]);
   }
+});
+
+it("#7510: a recorded workspace edit refreshes the open file, Copy and Save while Library stays visible", async () => {
+  const writeText = vi.fn(async (_text: string) => {});
+  vi.stubGlobal("isSecureContext", true);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  const held = folder();
+  const pane = await library(held);
+  await pane.press(/^Parcel's workspace/);
+  await pane.press(/^plans/);
+  await pane.press(/^beds\.md, .*changed/);
+  expect(pane.content()).toContain("Peas");
+  const reads = () => pane.asked.filter((each) => each === "readWorkspaceFile plans/beds.md");
+  const initial = reads().length;
+  expect(initial).toBeGreaterThan(0);
+  held["plans/paths.md"]!.at = at(35);
+  await pane.changed();
+  expect(reads()).toHaveLength(initial);
+  const text = "Beans\nRadishes\n";
+  // The event can predate the disk time of the previous read.
+  held["plans/beds.md"] = { text, at: at(8) };
+  await pane.changed();
+  expect(pane.content()).toContain("Radishes");
+  expect(reads()).toHaveLength(initial + 1);
+  await pane.press(/^Copy the text of beds\.md$/);
+  expect(writeText).toHaveBeenCalledWith(text);
+  await pane.press(/^Save beds\.md$/);
+  expect(pane.saved).toEqual([{ name: "beds.md", text }]);
+  held["plans/beds.md"]!.missing = true;
+  await pane.changed();
+  expect(pane.missing()).toEqual([expect.stringContaining("Showing what was loaded at")]);
+  expect(pane.content()).toContain("Radishes");
 });
 
 it("#7375: returning to Library refreshes a changed task file and marks the last copy when it is gone", async () => {
