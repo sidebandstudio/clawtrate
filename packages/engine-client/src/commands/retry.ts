@@ -24,7 +24,7 @@ import { botOf, checkedLinks } from "./links.ts";
 export const NOT_TO_RETRY = "That message is no longer available to retry.";
 
 /** What a send again also says: past the bot's weekly limit, or only as the run `asRun` ran. */
-type How = { pastWeekLimit?: true | undefined; asRun?: string | undefined };
+type How = { pastWeekLimit?: true | undefined; asRun?: string | undefined; withoutApp?: string };
 
 /** A copy sent; `kept` the engine's refusal to remove the one that never ran, `failed` a removal
  * that didn't go: either way the copy has gone out, so the press is never sent again. */
@@ -98,7 +98,7 @@ function sendCopy(
   client: EngineClient,
   key: string,
   message: Message,
-  { pastWeekLimit, asRun }: How,
+  { pastWeekLimit, asRun, withoutApp }: How,
   id: string,
 ): Promise<string> {
   const attachments = message.files.map((file) => ({
@@ -108,13 +108,14 @@ function sendCopy(
   }));
   const files = message.files.map((file) => ({ fileId: file.id }));
   const answered = message.replyTo?.messageId;
+  const app = message.app === withoutApp ? undefined : message.app;
   return client.sending(
     key,
     {
       text: message.text,
       attachments,
       files,
-      ...(message.app && { app: message.app }),
+      ...(app && { app }),
       quotes: message.quotes,
       ...(answered && { replyToId: answered }),
     },
@@ -129,7 +130,7 @@ function sendCopy(
         text: message.text,
         // The engine takes one copy of it, whichever device sends one and under whatever id.
         again: message.id,
-        ...(message.app && { app: message.app }),
+        ...(app && { app }),
         ...(message.quotes?.length && { quotes: message.quotes }),
         ...(message.files.length === 0 ? {} : { files: message.files.map((file) => file.id) }),
         ...(answered !== undefined && { replyTo: answered }),

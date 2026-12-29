@@ -27,6 +27,7 @@ import {
   type Message,
   type ServerFrame,
   type StoredEvent,
+  type Turn,
   type WorkItem,
 } from "@clawtrate/engine/wire";
 import {
@@ -44,6 +45,7 @@ import { refusal, welcomed } from "../src/fold/connection.ts";
 import {
   applyEvents,
   applyLive,
+  earlierFrom,
   fromSnapshot,
   shownRecord,
   withoutOwn,
@@ -1933,6 +1935,7 @@ describe("the shell and the connection", () => {
       connectedAt: 9,
       hello: 1,
       pushKinds: false,
+      pushOffUntil: false,
       pushBotCode: false,
       pushWidgets: false,
       pushActivities: false,
@@ -3362,6 +3365,55 @@ describe("a task a bot started with start_task", () => {
       ]);
       expect(whose(live)).toEqual(theirs);
       expect(whose(record(live.messages as Message[]))).toEqual(theirs);
+    });
+
+    it("#5980: the line for messages too large to show stays when the message below it is taken back", () => {
+      const all = record([message("m1", 5), message("m2", 6), message("m3", 7)]);
+      const gone = (messageId: string) => event("turn.cancelled", { turnId: "u9", messageId });
+      const shown = (now: TaskRecord) =>
+        transcriptOf("a1", now, 5, undefined, bots).items.map(({ id }) => id);
+      const above = { below: "m1", from: "large", tooLarge: true as const };
+      const held = { ...all, skipped: [above] };
+      expect(shown(held)).toEqual(["too-large-messages:large", "m1", "m2", "m3"]);
+      const once = applyEvents(held, [gone("m1")]);
+      expect(shown(once)).toEqual(["too-large-messages:large", "m2", "m3"]);
+      // The page before is still read from what was passed over, not from the message now below it.
+      expect(earlierFrom(once)).toBe("large");
+      expect(shown(applyEvents(once, [gone("m2")]))).toEqual(["too-large-messages:large", "m3"]);
+
+      // Two such places that meet have one line, whichever of them was too large.
+      const line = { below: "m2", from: "line" };
+      const both = { ...all, skipped: [above, line] };
+      expect(shown(applyEvents(both, [gone("m1")]))).toEqual([
+        "too-large-messages:large",
+        "m2",
+        "m3",
+      ]);
+      const other = { ...line, tooLarge: true as const };
+      const hidden = { ...all, skipped: [{ below: "m1", from: "hidden" }, other] };
+      const met = applyEvents(hidden, [gone("m1")]);
+      expect(shown(met)).toEqual(["too-large-messages:hidden", "m2", "m3"]);
+      expect(earlierFrom(met)).toBe("hidden");
+      // A message with nothing passed over above it takes no line with it.
+      expect(applyEvents(both, [gone("m3")]).skipped).toBe(both.skipped);
+    });
+
+    it("#6307: a waiting message that moves to where it ran leaves the line for messages too large to show in its place", () => {
+      const all = record([message("m1", 5), message("m2", 6), message("m3", 7)]);
+      const waits = { id: "u9", messageId: "m1", status: "queued" } as Turn;
+      const skipped = [{ below: "m1", from: "large", tooLarge: true as const }];
+      const held = { ...all, turns: [waits], skipped };
+      const moves = [
+        event("turn.began", { turnId: "u9", handed: true, ordinal: 8 }),
+        event("message.steered", { messageId: "m1", turnId: "u1", queuedTurnId: "u9", ordinal: 8 }),
+      ];
+      for (const moved of moves) {
+        const now = applyEvents(held, [moved]);
+        expect(now.messages.map(({ id }) => id)).toEqual(["m2", "m3", "m1"]);
+        expect(now.skipped).toEqual([{ ...skipped[0], below: "m2" }]);
+        // The page before is still read from what was passed over.
+        expect(earlierFrom(now)).toBe("large");
+      }
     });
 
     it("F-565: never waits in the person's outbox while its turn is queued", () => {

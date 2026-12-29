@@ -87,7 +87,8 @@ const shownIn = (viewer: Viewer, key: string, id: string) =>
   exchangedFile(viewer.client, key, id)?.taskId === key ? key : viewer.mine(key);
 
 /**
- * Only incoming files this client opened successfully. Keep their metadata, never their bytes.
+ * Only incoming files this client opened successfully, or found too large to show (#6565). Keep
+ * their metadata, never their bytes.
  * The oldest read goes first. The engine decides every read again, including Save.
  */
 const readHere = new WeakMap<EngineClient, Map<string, ShownFile>>();
@@ -312,7 +313,10 @@ export const HANDED_COMMANDS = {
     // An email's file the engine no longer keeps, as its card ended without the email going.
     const gone = { status: "failed", message: FILE_GONE, gone: true } as const;
     if (shown?.gone) return gone;
-    if (file.size > MAX_CHAT_FILE_BYTES) return { status: "too-large", limit: MAX_CHAT_FILE_BYTES };
+    if (file.size > MAX_CHAT_FILE_BYTES) {
+      if (shown?.incoming) keepRead(viewer.client, command.stamp, key, shown);
+      return { status: "too-large", limit: MAX_CHAT_FILE_BYTES };
+    }
     let bytes: Uint8Array | null;
     try {
       bytes = await readWhole(viewer.client, shown?.taskId ?? key, file.id, file.size);

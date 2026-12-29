@@ -468,8 +468,8 @@ export const TASK_COMMANDS = {
   async resolveApproval(command, { client, mine }) {
     const request = requestOf(client, mine(command.key), command.approvalId, "approval");
     const permission = request.action?.computer;
-    // A no to the use of the Mac is a skip, whether or not its card lists a no of its own.
-    if (permission === "consent" && command.decision === "deny") {
+    // A no skips both consent and Mac setup. Setup lists only Open System Settings.
+    if (permission !== undefined && command.decision === "deny") {
       if (command.installClawtrate !== undefined) throw new Error(NO_SUCH_DECISION);
       await client.command("request.skip", { turnId: request.turnId, requestId: request.id });
       return;

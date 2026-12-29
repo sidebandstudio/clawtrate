@@ -1,5 +1,6 @@
 // The card where a bot's turn stopped because its agent's own free models are used up: what it
 // says, with a time and with none, in the clock of the device that shows it, and when it goes.
+import "./english-times.ts";
 import {
   initialState,
   type AccountsState,
