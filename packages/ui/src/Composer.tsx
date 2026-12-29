@@ -1245,9 +1245,13 @@ export function Composer({
       const scope = home.slice(0, at);
       const task = home.slice(at + 1);
       // Kept at once, not only once it is drawn: the copy of its message goes right after.
-      keepFiles(scope, task, change(keptFilesOf(scope, task)));
+      const current = keptFilesOf(scope, task);
+      const next = change(current);
+      keepFiles(scope, task, next);
       if (here.current && home === draftNow.current) return setFiles(change);
-      draftWritten(`files:${home}`);
+      // A late read discarded by the old box changed nothing. Reloading that list can
+      // overwrite the replacement's saved id before the new box has drawn it.
+      if (next !== current) draftWritten(`files:${home}`);
     },
     [homeToWrite, setFiles],
   );

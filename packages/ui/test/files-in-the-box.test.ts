@@ -565,12 +565,13 @@ it("#6648: a file that moved before it was read is chosen again in its place, be
 });
 
 it.each([
-  ["succeeds after replacement", true, true],
-  ["fails after replacement", true, false],
-  ["succeeds while the picker is available", false, true],
+  ["succeeds after replacement", true, true, false],
+  ["finishes in the same step as the replacement", true, true, true],
+  ["fails after replacement", true, false, false],
+  ["succeeds while the picker is available", false, true, false],
 ] as const)(
   "#6648: only the chosen copy is sent when a late read %s",
-  async (_, chosen, succeeds) => {
+  async (_, chosen, succeeds, together) => {
     const [engine, host] = [engineId(), hostOf()];
     writeDraft(`engine:${engine}|t1`, "Check both plans.");
     const plan = moving("plan.txt", "West");
@@ -593,11 +594,15 @@ it.each([
       await until(() => at.again().length === 0, "the new choice");
       await settled();
     };
+    const handoff = Promise.withResolvers<void>();
+    if (together) host.wait = handoff.promise;
     if (chosen) await choose();
     if (succeeds) {
       await plan.arrive(0);
       await until(() => host.handed === (chosen ? 3 : 2), "the late one handed over");
     } else await plan.move(0);
+    // Both host replies arrive before React draws the replacement with its saved id.
+    if (together) await act(async () => handoff.resolve());
     await settled();
     if (!chosen) {
       expect(at.again()).toEqual(["Choose again for plan.txt, 2 of 2"]);
