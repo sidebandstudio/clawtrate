@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { sendAgainPrefix } from "@clawtrate/core";
 import { readMeta, writeMeta } from "../schema.ts";
+import { PENDING_EFFECT, RUNNING_EFFECT } from "../effects.ts";
 import { stmt } from "../statements.ts";
 import { GIVE_CONTROL } from "../bots/mac-level.ts";
 import { STOP_ASKING } from "../bots/stop-asking.ts";
@@ -810,7 +811,7 @@ export function turnView(db: DatabaseSync): TurnView {
       db
         .prepare(
           `${TURNS} WHERE status = 'running' OR (status = 'queued' AND NOT EXISTS (
-             SELECT 1 FROM effects WHERE effects.kind = 'turn.start' AND effects.status = 'pending'
+             SELECT 1 FROM effects WHERE effects.kind = 'turn.start' AND ${PENDING_EFFECT}
                AND json_extract(effects.payload_json, '$.turnId') = turns.id))
            ORDER BY rowid`,
         )
@@ -922,7 +923,7 @@ export function turnView(db: DatabaseSync): TurnView {
     givingAtStop: () =>
       db
         .prepare(
-          `SELECT payload_json FROM effects WHERE status = 'running' AND dies_with_agent = 0
+          `SELECT payload_json FROM effects WHERE ${RUNNING_EFFECT} AND dies_with_agent = 0
              AND kind IN ('turn.steer', 'request.respond') ORDER BY rowid`,
         )
         .all()
@@ -963,9 +964,9 @@ export function turnView(db: DatabaseSync): TurnView {
           `SELECT waits.id, waits.message_id,
              (SELECT rowid FROM messages WHERE id = waits.message_id) >
                (SELECT rowid FROM messages WHERE id = ?) AS later,
-             json_extract(start.payload_json, '$.now') = 1 AS now
-           FROM turns AS waits JOIN effects AS start ON start.kind = 'turn.start'
-             AND start.status = 'pending' AND json_extract(start.payload_json, '$.turnId') = waits.id
+             json_extract(effects.payload_json, '$.now') = 1 AS now
+           FROM turns AS waits JOIN effects ON effects.kind = 'turn.start'
+             AND ${PENDING_EFFECT} AND json_extract(effects.payload_json, '$.turnId') = waits.id
            WHERE waits.task_id = ? AND waits.status = 'queued'
              AND waits.works_on IS (SELECT works_on FROM turns WHERE id = ?)
            ORDER BY waits.rowid`,
@@ -1372,7 +1373,7 @@ const projectors: Record<string, Projector> = {
     db.prepare(
       `UPDATE effects SET status = 'pending', attempt_count = MAX(attempt_count - 1, 0),
          available_at = ?, updated_at = ?
-       WHERE kind = 'turn.start' AND status = 'running'
+       WHERE kind = 'turn.start' AND ${RUNNING_EFFECT}
          AND json_extract(payload_json, '$.turnId') = ?`,
     ).run(event.occurredAt, event.occurredAt, turnId);
   },
@@ -1468,7 +1469,7 @@ const projectors: Record<string, Projector> = {
     if (event.payload.failureKind === "process-ended")
       db.prepare(
         `UPDATE effects SET available_at = MAX(available_at, ?), updated_at = ?
-         WHERE kind = 'turn.start' AND status = 'pending' AND task_id = ?
+         WHERE kind = 'turn.start' AND ${PENDING_EFFECT} AND task_id = ?
            AND EXISTS (SELECT 1 FROM turns WHERE id = ? AND started_at IS NOT NULL)`,
       ).run(event.occurredAt + PROGRAM_ENDED_WAIT_MS, event.occurredAt, event.taskId, turnId);
     // One whose agent never had its message stays held for when that is sent again (`heldRun`).
@@ -1573,7 +1574,7 @@ const projectors: Record<string, Projector> = {
       db.prepare(
         `UPDATE effects
          SET payload_json = json_set(payload_json, '$.now', json('true')), updated_at = ?
-         WHERE kind = 'turn.start' AND status = 'pending'
+         WHERE kind = 'turn.start' AND ${PENDING_EFFECT}
            AND json_extract(payload_json, '$.turnId') = ?`,
       ).run(event.occurredAt, value(event, "turnId"));
     for (const turnId of event.payload.behind as string[]) {
@@ -1584,7 +1585,7 @@ const projectors: Record<string, Projector> = {
       db.prepare(
         `UPDATE effects SET status = 'cancelled', payload_json = '{}', completed_at = ?,
            updated_at = ?, last_error = 'Moved behind a message sent now.'
-         WHERE kind = 'turn.start' AND status = 'pending'
+         WHERE kind = 'turn.start' AND ${PENDING_EFFECT}
            AND json_extract(payload_json, '$.turnId') = ?`,
       ).run(event.occurredAt, event.occurredAt, turnId);
     }
@@ -1625,7 +1626,7 @@ const projectors: Record<string, Projector> = {
       db.prepare(
         `UPDATE effects SET status = 'cancelled', payload_json = '{}', completed_at = ?,
            updated_at = ?, last_error = 'Started again with its machine.'
-         WHERE kind = 'turn.start' AND status = 'pending'
+         WHERE kind = 'turn.start' AND ${PENDING_EFFECT}
            AND json_extract(payload_json, '$.turnId') = ?`,
       ).run(event.occurredAt, event.occurredAt, turnId);
     }

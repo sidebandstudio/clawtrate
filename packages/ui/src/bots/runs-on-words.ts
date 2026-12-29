@@ -433,6 +433,13 @@ export function usedUpOf(
 }
 
 /**
+ * Whether OpenCode's `model` ("provider/model", by its id) is another provider's than its own, the
+ * one with its free models. False while none is chosen.
+ */
+export const onOtherProvider = (model: string | null | undefined): boolean =>
+  model != null && model.includes("/") && !model.startsWith("opencode/");
+
+/**
  * Whether nothing known keeps a run from starting on `account`: not used up (out with no reset
  * time, or one still after `now`), not signed out and no moved folder. An added one is signed out
  * when its own look confirms it, or found its program missing.

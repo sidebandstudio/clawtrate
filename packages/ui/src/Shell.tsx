@@ -187,7 +187,7 @@ import { useAppRequest } from "./apps/app-request.ts";
 import { RailApps } from "./apps/RailApps.tsx";
 import { appTask, useAppsNav, type AppsNav } from "./apps/nav.ts";
 import { BriefShellContext, type BriefShell } from "./brief/BriefReply.tsx";
-import { botListStamp, shownStamp } from "./stamp.ts";
+import { botListStamp, sameShown, shownStamp } from "./stamp.ts";
 import { ThreadLinksContext, type ThreadLinks } from "./ThreadLink.tsx";
 import { listedThreads } from "./thread-links.ts";
 import { artifactBelongs, type ArtifactRequest } from "./work/artifact-request.ts";
@@ -3527,6 +3527,15 @@ export function Shell({
               home={skipped ? { slot: signInSlot, onWaiting: setSignInWaits } : undefined}
               agents={engineAgents}
               accounts={state.accounts.accounts}
+              firstAccounts={
+                firstRunOn &&
+                state.accounts.status === "ready" &&
+                state.accounts.modelsStatus === "ready" &&
+                accountRead &&
+                sameShown(accountRead, state.connection)
+                  ? state.accounts
+                  : null
+              }
               computer={state.connection.computer ?? "this computer"}
               away={!state.connection.scopes.includes("owner")}
               hello={state.connection.hello}

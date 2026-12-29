@@ -1960,8 +1960,13 @@ export type BridgeCommand =
    */
   | { type: "archiveTasks"; keys: string[]; stamp: GatewayStamp }
   | { type: "restoreTasks"; archived: ArchivedTogether[]; stamp: GatewayStamp }
-  /** Delete a task and its transcript, stopping an active run first. `stamp` as for archiving. */
-  | { type: "deleteTask"; key: string; stamp: GatewayStamp }
+  /** On an engine, as the question before a delete opens: how far in its record the person has seen. */
+  | { type: "readTaskDelete"; key: string; stamp: GatewayStamp }
+  /**
+   * Delete a task and its transcript, stopping an active run first. `stamp` as for archiving.
+   * `seen`: what `readTaskDelete` said. A message after it refuses the delete (`refusedNewMessages`).
+   */
+  | { type: "deleteTask"; key: string; stamp: GatewayStamp; seen?: number }
   /** A bot's archived tasks, read now, the newest first; with `after`, those archived before it. */
   | { type: "listArchived"; botId: string; after?: ArchivedPlace; stamp?: HelloStamp }
   /**
@@ -2290,7 +2295,7 @@ export type BridgeCommand =
   | { type: "readBotDelete"; botId: string }
   /**
    * `stamp` is where the dialog read, `reviewed` what it showed of the bot, and `typed` what the
-   * person typed to confirm.
+   * person typed to confirm. `seen` is the read's own: a message after it sends nothing away.
    */
   | {
       type: "deleteBot";
@@ -2299,6 +2304,7 @@ export type BridgeCommand =
       deleteFiles: boolean;
       reviewed: BotDeleteReview;
       typed: string;
+      seen?: number;
     }
   /** Finish removing a bot whose cleanup the gateway left unfinished, on the gateway of `stamp`. */
   | { type: "finishBotDelete"; botId: string; stamp: GatewayStamp }
@@ -2749,6 +2755,7 @@ export type BridgeResultByType = {
   restoreTask: void;
   archiveTasks: ArchivedMany;
   restoreTasks: string[];
+  readTaskDelete: { seen: number };
   deleteTask: void;
   listArchived: ArchivedList;
   changeSidebar: void;
@@ -3136,7 +3143,8 @@ export type BridgeServerMessage =
       taskId?: string;
       linkState?: RefusedLinkState;
       /**
-       * An archive refused because its task is working (`refusedActiveRun`), an Undo on a bot's
+       * An archive refused because its task is working (`refusedActiveRun`), a delete refused for
+       * messages that came since (`refusedNewMessages`), an Undo on a bot's
        * routine line that something made since is in the way of (`refusedUndoBlocked`), or an Undo
        * of a bot's own setting or skill that failed and may work next time (`refusedUndoUnfinished`).
        */
@@ -3182,6 +3190,18 @@ export function refusedActiveRun(error: unknown): boolean {
     typeof error === "object" &&
     error !== null &&
     (error as { kind?: unknown }).kind === "active-run"
+  );
+}
+
+/**
+ * A delete refused because someone wrote there after its question was opened (`seen`): nothing was
+ * deleted, and the question comes again. Said by the error's own field, never by its words.
+ */
+export function refusedNewMessages(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { kind?: unknown }).kind === "new-messages"
   );
 }
 
@@ -3280,6 +3300,7 @@ export function refusedWeekLimit(error: unknown): WeekLimitRefused | null {
 /** What a refusal is about, as a field that crosses a host with it. */
 export type RefusedKind =
   | "active-run"
+  | "new-messages"
   | "undo-blocked"
   | "undo-unfinished"
   | "undo-unknown"
@@ -3365,19 +3386,21 @@ export function refusalFields(error: unknown): {
       : { unanswered: true as const };
   const kind: RefusedKind | null = refusedActiveRun(error)
     ? "active-run"
-    : refusedUndoBlocked(error)
-      ? "undo-blocked"
-      : refusedUndoUnknown(error)
-        ? "undo-unknown"
-        : refusedUndoUnfinished(error)
-          ? "undo-unfinished"
-          : refusedOwnSkill(error)
-            ? "own-skill"
-            : unsureSend(error)
-              ? "send-unsure"
-              : takenBackSend(error)
-                ? "send-taken-back"
-                : null;
+    : refusedNewMessages(error)
+      ? "new-messages"
+      : refusedUndoBlocked(error)
+        ? "undo-blocked"
+        : refusedUndoUnknown(error)
+          ? "undo-unknown"
+          : refusedUndoUnfinished(error)
+            ? "undo-unfinished"
+            : refusedOwnSkill(error)
+              ? "own-skill"
+              : unsureSend(error)
+                ? "send-unsure"
+                : takenBackSend(error)
+                  ? "send-taken-back"
+                  : null;
   const files = refusedFiles(error);
   const weekLimit = refusedWeekLimit(error);
   const others = {
@@ -3974,6 +3997,10 @@ function flag(value: unknown): boolean {
   if (typeof value !== "boolean") throw new Error("invalid flag");
   return value;
 }
+
+/** How far in the engine's record the question before a delete went; absent when none was read. */
+const seenOf = (value: unknown): { seen?: number } =>
+  value === undefined ? {} : { seen: count(value, Number.MAX_SAFE_INTEGER, "place") };
 
 /** What a delete dialog showed of a bot, field by field. */
 function deleteReview(value: unknown): BotDeleteReview {
@@ -6781,11 +6808,18 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
       };
     case "waitingToSettle":
-    case "deleteTask":
+    case "readTaskDelete":
       return {
         type: command.type,
         key: sessionKey(command.key),
         stamp: gatewayStampOf(command.stamp),
+      };
+    case "deleteTask":
+      return {
+        type: "deleteTask",
+        key: sessionKey(command.key),
+        stamp: gatewayStampOf(command.stamp),
+        ...seenOf(command.seen),
       };
     case "archiveTasks":
       return {
@@ -7332,6 +7366,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         deleteFiles: flag(command.deleteFiles),
         reviewed: deleteReview(command.reviewed),
         typed: shortText(command.typed, MAX_SHOWN_NAME_CHARS, "typed text"),
+        ...seenOf(command.seen),
       };
     case "finishBotDelete":
     case "restoreBot":

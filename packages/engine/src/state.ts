@@ -37,6 +37,7 @@ import { SETTINGS_PROJECTORS, settingsView } from "./settings.ts";
 import { T3_PROJECTORS, t3View } from "./t3code/record.ts";
 import { SUBSCRIPTION_PROJECTORS, subscriptionView } from "./subscriptions/record.ts";
 import { atRest } from "./tasks/at-rest.ts";
+import { saidAfter } from "./tasks/said-after.ts";
 import { chainOf } from "./tasks/chain.ts";
 import {
   giverOf,
@@ -860,6 +861,7 @@ export function stateView(
            AND kind IN ('bot.message', 'message.sent', 'file.sent', 'request.changed') LIMIT 1`,
       ).get(taskId, sequence) !== undefined,
     atRest: (taskIds, now) => atRest(db, taskIds, now),
+    saidAfter: (sequence, where) => saidAfter(db, sequence, where),
     reactionsOn: (messageIds) =>
       new Map(
         stmt(db, SQL_REACTIONS)

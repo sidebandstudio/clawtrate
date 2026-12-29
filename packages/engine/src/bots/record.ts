@@ -44,6 +44,7 @@ import { asksFirstWritten } from "./ask-first.ts";
 import { readMeta, writeMeta } from "../schema.ts";
 import { stmt } from "../statements.ts";
 import { mainTaskCreated } from "../tasks/main.ts";
+import { unseenMessages } from "../tasks/new-messages.ts";
 import type {
   Command,
   Decider,
@@ -2027,16 +2028,21 @@ export const BOT_DECIDERS: Record<string, Decider> = {
 
   /**
    * A bot at work is refused, as Import Undo counts on, unless `stopWork` asks for its own turns
-   * to be stopped first. An engine before `stopWork` ignores it and refuses.
+   * to be stopped first. An engine before `stopWork` ignores it and refuses. With `seen`, one with
+   * a message after it in any of its tasks is refused too, before anything stops.
    */
   "bot.remove": (state, command) =>
     decide(() => {
       const botId = botIdOf(command);
-      if (command.payload.stopWork === true) {
-        return stoppingRemoval(state, state.bot(botId), command.at, deletedBy(state, command));
-      }
-      if (state.botTurnRunning(botId)) return { refused: WORKING };
-      return removal(state.bot(botId), command.at, deletedBy(state, command));
+      const stops = command.payload.stopWork === true;
+      if (!stops && state.botTurnRunning(botId)) return { refused: WORKING };
+      const row = state.bot(botId);
+      const by = deletedBy(state, command);
+      const removed = stops
+        ? stoppingRemoval(state, row, command.at, by)
+        : removal(row, command.at, by);
+      if ("refused" in removed) return removed;
+      return unseenMessages(state, command, { botId }) ?? removed;
     }),
 
   "bot.restore": (state, command) => decide(() => restoration(state.bot(botIdOf(command)))),

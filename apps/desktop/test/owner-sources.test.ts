@@ -286,6 +286,7 @@ const ALLOWED: Record<string, string> = {
     "one recording's sound, at most `MAX_RECORDING_BYTES` (ten minutes), gone with that recording",
   "apps/desktop/src/main/speech-request.ts:TOO_FAST":
     "static, the services' codes for a pace that is too fast",
+  "apps/desktop/src/main/window-used.ts:MODIFIERS": "static, the four keys held with another",
   "apps/desktop/src/main/notifications.ts:NONE_FOR_A_WHILE.bots":
     "static, an empty list copied on write",
   "apps/desktop/src/main/notifications.ts:NONE_FOR_A_WHILE.tasks":
@@ -503,7 +504,7 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/host/phone-wifi.ts:phoneWifiHost>joined":
     "capped by `keep`, the latest `KEPT_CODES` (8) phones that joined with those codes; Remove takes one out",
   "apps/desktop/src/host/saved-view.ts:savedViews>pending":
-    "one per pairing with a write pending, emptied by that write `SAVED_WRITE_MS` later",
+    "one per pairing with a write pending, the newest, emptied as that write begins",
   "apps/desktop/src/host/saved-view.ts:savedViews>removals":
     "one count per pairing whose saved view was cleared or forgotten this launch",
   "apps/desktop/src/host/saved-view.ts:savedViews>gone":
@@ -514,8 +515,6 @@ const ALLOWED: Record<string, string> = {
     "one time per pairing whose sidebar was written this launch",
   "apps/desktop/src/host/saved-view.ts:savedViews>from":
     "one per chat record written, until its task is no longer listed or its pairing goes",
-  "apps/desktop/src/host/saved-view.ts:<anonymous>>batch":
-    "one write's pending views, one per pairing, dropped once written",
   "apps/desktop/src/host/this-mac.ts:UPDATES_OVER":
     "static, the five engine states an update shows over",
   "apps/desktop/src/host/this-mac.ts:NOT_LATER":

@@ -71,7 +71,7 @@ export type RunNote =
   | { status: "starting" }
   | { status: "already" }
   /** `week`: refused at its bot's weekly limit. */
-  | { status: "failed"; error: string; week?: WeekLimitRefused }
+  | { status: "failed"; error: string; week?: WeekLimitRefused; runGuard?: string }
   /** Sent and never settled: whether a run started isn't known. */
   | { status: "unknown"; error: string };
 
