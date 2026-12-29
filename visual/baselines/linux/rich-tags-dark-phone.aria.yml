@@ -1,0 +1,49 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, North ridge trail. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "North ridge trail" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:39 PM
+    - group "You":
+      - paragraph: Which route should we take? Send the trail report, too.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: I’ll check the trail notes for closures.
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - group "Otto":
+      - paragraph: Both footbridges are closed for repairs. I’ll compare the detour with the ridge.
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - group "Otto":
+      - paragraph: I found the elevation profile. I’ll mark the climb.
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - group "Otto":
+      - heading "Take the ridge trail" [level=2]
+      - paragraph:
+        - text: The page shows <TrailMap> above
+        - strong: the two notes
+        - text: and <ClosedBridge> only while a footbridge is shut.
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status: "Otto: Take the ridge trail The page shows <TrailMap> above the two notes and <ClosedBridge> only while a footbridge is shut."
+- status

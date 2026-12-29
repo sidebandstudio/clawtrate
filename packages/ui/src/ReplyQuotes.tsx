@@ -28,13 +28,18 @@ const OMIT =
 const BLOCK = "p,pre,li,td,th,h1,h2,h3,h4,h5,h6,blockquote,div[data-counted]";
 
 // Keep a mapping in both directions. Range.toString() includes hidden nodes and
-// loses the breaks between blocks. The Markdown source also includes link targets.
+// loses the breaks between blocks. The Markdown source also includes link targets. Without `tags`,
+// what the reply shows of its tags is left out, as an app and an engine from before #6971 do. So it
+// is for a selection in a reply drawn in part: the engine reads the whole, where a tag that shows
+// here can have its other half.
 //
 // `text` is the reply as the engine counts it (`replyWords`), whatever is drawn of it: an element
 // that shows other words than the reply's own says those in `data-counted`, empty for words the app
 // adds, and a block cut short has its whole text in `cutBlocks`. A selection never takes words of
 // either that aren't on the screen: the quote ends before them.
-export function passage(unit: HTMLElement, target: Range | ReplyQuote) {
+export function passage(unit: HTMLElement, target: Range | ReplyQuote, takesTags: boolean) {
+  const tags = takesTags && !(target instanceof Range && unit.querySelector(".cut-text"));
+  const omit = tags ? OMIT : `${OMIT}, [data-reply-tag]`;
   const spans: {
     node: Node;
     start: number;
@@ -85,7 +90,7 @@ export function passage(unit: HTMLElement, target: Range | ReplyQuote) {
     for (let node = walk.nextNode(); node; node = walk.nextNode()) {
       const parent = node.parentElement!;
       if (cut && !cut.pre.contains(node)) endCut();
-      if (node instanceof Element && !parent.closest(OMIT)) {
+      if (node instanceof Element && !parent.closest(omit)) {
         const counted = node.getAttribute("data-counted");
         if (counted) {
           const drawn = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
@@ -94,22 +99,26 @@ export function passage(unit: HTMLElement, target: Range | ReplyQuote) {
           if (own) same.add(own);
           else {
             enter(node.closest(BLOCK) ?? root);
-            const words = node.matches(BLOCK) ? counted : counted.replace(/[ \n\t\r]+/g, " ");
-            standIn(node, !text || /[ \n]$/.test(text) ? words.replace(/^ /, "") : words);
+            const inline = !node.matches(BLOCK);
+            const words = !inline ? counted : counted.replace(/[ \n\t\r]+/g, " ");
+            standIn(
+              node,
+              inline && (!text || /[ \n]$/.test(text)) ? words.replace(/^ /, "") : words,
+            );
           }
         } else if (cutBlocks.has(node)) {
           enter(node);
           cut = { pre: node, from: text.length };
         }
       }
-      if (node instanceof HTMLBRElement && !node.closest(OMIT) && node.getClientRects().length) {
+      if (node instanceof HTMLBRElement && !node.closest(omit) && node.getClientRects().length) {
         text += "\n";
         continue;
       }
       if (
         !(node instanceof Text) ||
         !node.length ||
-        (parent.closest(OMIT) && !same.has(node)) ||
+        (parent.closest(omit) && !same.has(node)) ||
         !parent.checkVisibility({ visibilityProperty: true, opacityProperty: true })
       )
         continue;
@@ -167,12 +176,20 @@ export function passage(unit: HTMLElement, target: Range | ReplyQuote) {
   );
   const words = text.slice(first, last);
   const kept = words.slice(0, MAX_QUOTE_CHARS).replace(/[\ud800-\udbff]$/, "");
-  return { range, at: first, text: kept, cut: words.length > kept.length, folded };
+  return {
+    range,
+    at: first,
+    text: kept,
+    cut: words.length > kept.length,
+    folded,
+    ...(tags && { tags: true as const }),
+  };
 }
 
 type SelectionQuote = Omit<NonNullable<ReturnType<typeof passage>>, "folded"> & {
   messageId: string;
   focus: HTMLElement;
+  tags?: true;
 };
 
 export function QuoteAction({
@@ -180,14 +197,19 @@ export function QuoteAction({
   place,
   bot,
   empty,
+  reason,
   full,
+  tags,
   send,
 }: {
   wrap: HTMLElement;
   place: QuotePlace;
   bot: string;
   empty: boolean;
+  reason: string | null;
   full: boolean;
+  /** The engine takes a place that counts the reply's tags. */
+  tags: boolean;
   send: () => void;
 }) {
   const [selected, setSelected] = useState<SelectionQuote | null>(null);
@@ -214,7 +236,7 @@ export function QuoteAction({
         !wrap.querySelector(".transcript-inner")?.contains(unit)
       )
         return setSelected(null);
-      const found = brief ? selectedInBrief(brief, range) : passage(unit, range);
+      const found = brief ? selectedInBrief(brief, range) : passage(unit, range, tags);
       setSelected(
         found && {
           ...found,
@@ -225,7 +247,7 @@ export function QuoteAction({
     };
     document.addEventListener("selectionchange", read);
     return () => document.removeEventListener("selectionchange", read);
-  }, [wrap, editing]);
+  }, [wrap, editing, tags]);
 
   useLayoutEffect(() => {
     const el = box.current;
@@ -292,15 +314,19 @@ export function QuoteAction({
     };
   }, [selected, editing, wrap]);
   if (!selected) return null;
+  const canSend = empty && reason === null;
   const add = (now: boolean) => {
-    const { messageId, text, at, cut } = selected;
+    const { messageId, text, at, cut, tags: counted } = selected;
     if (
       addQuote(place, {
         title: bot,
         where: null,
         text,
         cut,
-        reply: { messageId, at, comment: field.current?.value ?? "" },
+        reply: {
+          ...{ messageId, at, comment: field.current?.value ?? "" },
+          ...(counted && { tags: counted }),
+        },
       }) !== "added"
     )
       return;
@@ -332,11 +358,12 @@ export function QuoteAction({
               // A held key sends nothing, and adds nothing to the draft (#5578).
               if (event.repeat) return;
               const now = event.metaKey || event.ctrlKey;
-              if (!now || empty) add(now);
+              if (!now || canSend) add(now);
             }}
           />
+          {reason && <div role="status">{reason}</div>}
           <div className="quote-buttons">
-            {empty && (
+            {canSend && (
               <button type="button" className="button" data-size="sm" onClick={() => add(true)}>
                 Send
               </button>
@@ -398,7 +425,7 @@ export function QuoteNavigation({
   askEarlier: (source: "quote") => boolean;
   /** A quote's original is to be found: every message is drawn. */
   onOpen: () => void;
-  /** How many times Jump to latest was pressed. */
+  /** Jumps to the latest message in this window, including a send from its composer. */
   jumps: number;
 }) {
   const [pending, setPending] = useState<QuoteJump | null>(null);
@@ -413,11 +440,11 @@ export function QuoteNavigation({
   // The newest action wins (#3401): Jump to latest, a send or the reader's own scrolling drops a
   // quote still waiting for its page, with what it would say, light and offer as Back. The page
   // itself still comes.
-  const sent = transcript.outbox.at(-1)?.id;
-  const [seen, setSeen] = useState({ jumps, sent });
-  if (seen.jumps !== jumps || seen.sent !== sent) {
-    setSeen({ jumps, sent });
-    if (pending && (seen.jumps !== jumps || sent !== undefined)) {
+  // The outbox also changes when someone queues a message on another device or window.
+  const [seen, setSeen] = useState(jumps);
+  if (seen !== jumps) {
+    setSeen(jumps);
+    if (pending) {
       setPending(null);
       setStatus(null);
     }
@@ -468,7 +495,7 @@ export function QuoteNavigation({
         // A brief drawn as a brief finds the quote by its place in the stored reply's words.
         const brief = unit.querySelector<HTMLElement>(DRAWN_BRIEF);
         const words = brief ? storedWordsOf(brief) : undefined;
-        const found = brief ? null : passage(unit, quote);
+        const found = brief ? null : passage(unit, quote, quote.tags === true);
         if (found?.folded.length) {
           // Behind a block's Show all: open it, and look again once it is drawn.
           for (const open of found.folded) open();

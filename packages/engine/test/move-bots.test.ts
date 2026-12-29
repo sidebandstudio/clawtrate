@@ -1481,6 +1481,128 @@ describe("moving this computer's bots to the engine it joined", () => {
     );
   });
 
+  /** Wren leads a bot team with Otto, whose chat has a brief and a routine Wren made itself. */
+  async function teamRoutines(at: At) {
+    const made = async (kind: string, payload: Frame) => {
+      const result = await command(at.mac.me, kind, payload);
+      expect(result).toMatchObject({ ok: true });
+      return (result.made as string[])[0]!;
+    };
+    const teamId = await made("botTeam.create", {
+      name: "Launch crew",
+      route: "lead",
+      leadBotId: at.wren,
+      members: [
+        { botId: at.wren, role: "Collect" },
+        { botId: at.otto, role: "Check" },
+      ],
+    });
+    const chat = await made("botTeam.chat", { teamId });
+    const schedule = { kind: "cron", expression: "0 9 * * *", timeZone: "UTC" };
+    const standing = { botId: at.wren, text: "What's next?", target: "one-task", schedule };
+    const deliver = { chat: true, phone: false };
+    const brief = { purpose: "brief", reads: [{ kind: "tasks" }], deliver };
+    await made("checkin.create", { ...standing, ...brief, name: "Team brief", taskId: chat });
+    await made("checkin.create", { ...standing, name: "Team check" });
+    // As the bot itself schedules one in the team's chat.
+    await at.restartMac((db) =>
+      db
+        .prepare(
+          `UPDATE check_ins SET made_by = 'bot', task_id = ?1, team_target =
+             (SELECT destination FROM team_routine_chats WHERE task_id = ?1)
+           WHERE name = 'Team check'`,
+        )
+        .run(chat),
+    );
+    expect(await routinesOf(at.mac.me, at.wren)).toEqual([
+      { name: "Morning", enabled: true },
+      { name: "Team brief", enabled: true },
+      { name: "Team check", enabled: true },
+    ]);
+    return { chat, teamId };
+  }
+  const checkInsOf = async (peer: Peer, botId: string) =>
+    ((await ask(peer, "read", "checkins.list", { botId })).value as { checkIns: Frame[] }).checkIns;
+  /** As a routine lands that a person has to turn on. */
+  const CAME_OFF = { enabled: false, pausedReason: "imported", nextRunAt: null };
+
+  it.each(["at once", "after a move that was cut off"])(
+    "#7013: a routine of a bot team's chat arrives turned off, moved %s, and any other as it was",
+    async (when) => {
+      const at = await thisComputerAndHome({ joined: true });
+      await teamRoutines(at);
+      if (when !== "at once") await cutAfterDrop(at);
+      const { botId } = await movedHome(at);
+      const checkIns = await checkInsOf(at.home.me, botId);
+      expect(checkIns).toMatchObject([
+        { name: "Morning", enabled: true, pausedReason: null },
+        { name: "Team brief", ...CAME_OFF },
+        { name: "Team check", ...CAME_OFF },
+      ]);
+      expect(await messagesOf(at.home.me, (await mainOf(at, botId)).id)).toContainEqual(MOVED);
+      // It stays the person's to turn on.
+      const { id } = checkIns[1]!;
+      expect(await command(at.home.me, "checkin.enable", { checkInId: id })).toMatchObject({
+        ok: true,
+      });
+    },
+  );
+
+  it("#7013: a team's lead moved to another computer and back has the team's routines off, or as a person set them there, and never in the team's chat", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const { chat } = await teamRoutines(at);
+    const { botId, link } = await movedHome(at);
+    const there = await checkInsOf(at.home.me, botId);
+    expect(await command(at.home.me, "checkin.enable", { checkInId: there[2]!.id })).toMatchObject({
+      ok: true,
+    });
+    // It works on the other computer by itself now, which then joins this one.
+    const onlyThere = { botId, worksOn: null, subscription: "codex" };
+    expect(await command(at.home.me, "bot.relocate", onlyThere)).toMatchObject({ ok: true });
+    link.stop();
+    await link.running.done;
+    await at.mac.running.close();
+    const first = await startEngine({
+      ...{ home: at.macHome, ownerSecret: SECRET, env: {}, remoteTurns: true },
+      agents: new Map([["codex", answering("Noted.")]]),
+    });
+    onTestFinished(() => first.close());
+    const me = await owner(first.port);
+    const work = join(tempDir("move-back-"), "work");
+    setWork(work, { on: true });
+    const { code } = (await ask(me, "call", "machine.code.create")).value as { code: string };
+    const address = `ws://localhost:${first.port}`;
+    await joinHome(work, { address, engineId: first.engineId }, code, "Other Mac");
+    const stop = new AbortController();
+    const running = startWork({
+      ...{ home: work, env: { PATH: "/usr/bin", HOME: "/machine/own" }, signal: stop.signal },
+      agents: new Map([["codex", answering("On the other Mac.")]]),
+      own: at.home.running.own!,
+    });
+    onTestFinished(async () => {
+      stop.abort();
+      await running.done;
+    });
+    const machineId = readWork(work).home!.id;
+    await settle(async () =>
+      expect(await ask(me, "call", "machine.move.allow", { machineId, bots: 1 })).toEqual({
+        value: null,
+      }),
+    );
+    const [back] = await running.move([botId]);
+
+    const here = await checkInsOf(me, back!.botId);
+    expect(here).toMatchObject([
+      { name: "Morning", enabled: true },
+      { name: "Team brief", ...CAME_OFF },
+      { name: "Team check", enabled: true },
+    ]);
+    for (const { taskId } of here.slice(1)) {
+      expect(taskId).not.toBeNull();
+      expect(taskId).not.toBe(chat);
+    }
+  });
+
   it("F-713 #2535: a move stopped just after this computer moved the bot's folder is finished by moving again", async () => {
     const at = await thisComputerAndHome({ joined: true });
     let stop = (): void => {};

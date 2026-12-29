@@ -32,17 +32,22 @@ import {
   botGroupLine,
   conversationLine,
   memoryGroups,
-  memorySourceLine,
+  memorySourceParts,
+  OPENING_CHAT,
   profileOffLine,
   readingStops,
   readsToHere,
   remembersGroup,
+  SOURCE_CHAT_GONE,
+  SOURCE_NOT_FOUND,
+  sourceShown,
   THIS_CONVERSATION,
   TOO_LARGE_TO_FORGET,
   tooLongLine,
   type MemoryNames,
 } from "./memory-groups.ts";
 import { NotPutBack, notPutBack, whoseMemory, wordsOf } from "./NotPutBack.tsx";
+import { findSource, useChatOpener } from "./source-chat.ts";
 
 /**
  * An edit keeps the item it began from, in the version of its file it was listed in: listed again
@@ -166,6 +171,52 @@ export function useMemoryItems({
         .flat()
         .find((task) => task.key === id)?.title ?? null,
   };
+
+  // The chat a memory was saved in, being opened from its row, or why it wasn't (#6696).
+  const opener = useChatOpener();
+  const [trip, setTrip] = useState<{ item: MemoryEntry; line: string | null } | null>(null);
+  const going = useRef<AbortController | null>(null);
+  useEffect(() => {
+    if (!visible) going.current?.abort();
+    return () => going.current?.abort();
+  }, [visible]);
+  async function openSource(item: MemoryEntry) {
+    const { source } = item;
+    if (source.by !== "bot" || opener === null) return;
+    going.current?.abort();
+    const mine = (going.current = new AbortController());
+    const newest = opener.begin();
+    const key = source.taskId;
+    let held = false;
+    let messageId: string | null = null;
+    let line: string | null = null;
+    setTrip({ item, line });
+    try {
+      const hold = () => (held = true);
+      messageId = await findSource(bridge, key, source.turnId, mine.signal, hold);
+    } catch (error) {
+      line = `Couldn't open this chat. ${errorText(error)}`;
+    }
+    const { aborted } = mine.signal;
+    const [botId] =
+      Object.entries(bridge.getState().tasksByBot).find(([, tasks]) =>
+        tasks.some((task) => task.key === key),
+      ) ?? [];
+    if (botId === undefined) {
+      // Settled or deleted meanwhile: its row says so from now on, and it is read out once.
+      line = null;
+      if (!aborted) announce(`${SOURCE_CHAT_GONE}.`);
+    } else if (line === null && !aborted && newest()) {
+      // The chat on screen holds it from here on.
+      held = false;
+      opener.open({ botId, key, messageId, said: sourceShown(names.bot(source.botId) ?? "") });
+      if (messageId === null) line = SOURCE_NOT_FOUND;
+    }
+    if (held) opener.done(key);
+    // Another was asked for since, or the page was left: this one has nothing to say.
+    if (going.current !== mine) return;
+    setTrip(line === null || aborted ? null : { item, line });
+  }
 
   const editing = draft && slotOf(draft);
   useEffect(() => {
@@ -429,13 +480,45 @@ export function useMemoryItems({
     unopened &&
     (items?.find((item) => sameItem(item, unopened.item)) ??
       items?.find((item) => item.id === unopened.item.id));
+  /** Who saved it and when: the chat a bot saved it in opens there, or says that it can't. */
+  const sourceLine = (item: MemoryEntry) => {
+    const { before, chat, after } = memorySourceParts(item, names);
+    const opening = trip?.line === null && sameItem(trip.item, item);
+    return (
+      <>
+        {before}
+        {chat !== null && opener !== null ? (
+          <button
+            type="button"
+            className="link-button memory-chat"
+            aria-label={`Open chat ${chat}`}
+            aria-busy={opening}
+            disabled={!online}
+            onClick={() => void openSource(item)}
+          >
+            {chat}
+          </button>
+        ) : (
+          chat
+        )}
+        {after}
+        {item.source.by === "bot" && chat === null && ` · ${SOURCE_CHAT_GONE}`}
+        {opening && ` · ${OPENING_CHAT}`}
+      </>
+    );
+  };
   const row = (item: MemoryEntry) =>
     draft && "item" in draft && sameItem(draft.item, item) ? (
       <li key={keyOf(item)}>{form(draft, item.revision !== undefined && !canSave(draft))}</li>
     ) : (
       <li className="b-note memory-item" key={keyOf(item)}>
         <MemoryText text={item.text} />
-        <small>{memorySourceLine(item, names)}</small>
+        <small>{sourceLine(item)}</small>
+        {trip && trip.line !== null && sameItem(trip.item, item) && (
+          <p role="alert" ref={intoView}>
+            {trip.line}
+          </p>
+        )}
         {canEdit && !item.cantChange && item.tooLarge && (
           <small>
             {TOO_LARGE_TO_FORGET} <code>{item.file}</code>
