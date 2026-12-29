@@ -1,6 +1,6 @@
 import { gatewayStamp, initialState, type AppOp, type BridgeCommand } from "@clawtrate/core";
 import { expect, it } from "vitest";
-import { appsCommand, appsScene } from "../src/fixture/apps.ts";
+import { appsCommand, appsScene } from "./fixture-apps.ts";
 
 it("#7317: the fixture keeps the whole app as it was on a wrong-list update", async () => {
   let state = appsScene(
