@@ -123,7 +123,10 @@ export function ApprovalCard({
   const prompt = aboutItsMac(card) ? macAsk(asked, allowedOn(connection)) : asked;
   // What a bot asks to change is one of its settings: only who may change that may allow it.
   const control = card.action?.macControl !== undefined;
-  const headline = card.action && !control ? approvalHeadline(card.action, prompt) : null;
+  // The engine's own words about a bot's Mac say what is asked: they are the title, not "Get more access".
+  const itsMac = card.action?.computer !== undefined || card.action?.macBlocked !== undefined;
+  const headline =
+    card.action && !control && !itsMac ? approvalHeadline(card.action, prompt) : null;
   const mac = control ? engineMachine(connection) : undefined;
   const asks = control
     ? macControlWords(bot.name, mac)
@@ -196,8 +199,7 @@ export function ApprovalCard({
       : asks
         ? redact(view.sentence)
         : title;
-    // The line on a bot's Mac says all that was asked.
-    const what = given ? null : (webText ?? call);
+    const what = webText ?? call;
     return (
       <RequestFrame
         testID="approval-folded"

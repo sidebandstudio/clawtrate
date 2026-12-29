@@ -165,6 +165,7 @@ describe("#7173: how long a bot may use the Mac", () => {
   it("#7173: each button says how long the engine's answer lasts", async () => {
     const options = [run, once, always, no];
     const card = await drawn(mac, prompt, false, undefined, { options });
+    expect(card.text("approval-title")).toBe("Wren wants to use the computer it runs on");
     expect(card.order(...BUTTONS)).toEqual(BUTTONS);
     for (const [at, { id, label }] of options.entries()) {
       expect(card.label(BUTTONS[at]!)).toBe(label);
