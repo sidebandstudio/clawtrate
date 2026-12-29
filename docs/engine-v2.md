@@ -2363,6 +2363,8 @@ The purge takes the bot's tasks with no event for each. Every connection that fo
 
 ### Check-ins
 
+When the clocks go forward, a daily run whose time disappears moves by the size of the gap. In New York, a 2:30 AM routine runs at 3:30 AM that Sunday. Even if Saturday's run was missed too, the engine and Calendar keep Sunday's shifted time. The ten minutes to catch up start at that time.
+
 A schedule approval keeps `routineTarget` with the request. For `one-task`, the destination is the request's own task. For `new-task`, each run opens a new task under that bot. Older cards without this field give no destination preview.
 
 A person sees check-ins as routines: every line and refusal of the engine's about one that a person can read says routine (such as `The routine "<name>" was missed at <when>.`), while the code's names, commands, events and the bot's `schedule_check_in` tool keep check-in.

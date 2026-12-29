@@ -130,6 +130,45 @@ export function scheduleKind(schedule: Schedule): RoutineScheduleKind {
   return timeOnDays(schedule.expression) === undefined ? "cron" : "days";
 }
 
+export function clockParts(at: number, timeZone: string) {
+  return Object.fromEntries(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    })
+      .formatToParts(new Date(at))
+      .map((part) => [part.type, part.value]),
+  );
+}
+
+/** Local fields to the minute, encoded in UTC as on a missed run's line. */
+export function wallMinute(at: number, timeZone: string): number {
+  const parts = clockParts(at, timeZone);
+  return Date.UTC(
+    Number(parts.year),
+    Number(parts.month) - 1,
+    Number(parts.day),
+    Number(parts.hour),
+    Number(parts.minute),
+  );
+}
+
+/** A search just after a forward jump can miss a time shifted across it. Walk from
+ * before the jump, bounded by the recorded run, even after a long sleep. */
+function cronSearchStart(timeZone: string, due: number, after: number): number {
+  // Cron slots fall on the minute. A tick in that same minute can't have crossed a gap.
+  if (after - due < 60_000) return after;
+  const offset = (at: number) => wallMinute(at, timeZone) - Math.floor(at / 60_000) * 60_000;
+  const now = offset(after);
+  const gap = now - offset(after - 24 * 60 * 60_000);
+  return gap > 0 && offset(after - gap) < now ? Math.max(due, after - gap) : after;
+}
+
 /** How many times `nextRun` asks the cron library before it gives up on a `cron`. */
 const CRON_TRIES = 5000;
 
@@ -144,16 +183,14 @@ const CRON_TRIES = 5000;
  * hour; such an answer is stepped over along the schedule's own runs, never kept. Asked from the
  * hour after a jump forward, it misses the run moved into that hour, so it is asked from before.
  */
-function nextCron(schedule: Schedule & { kind: "cron" }, after: number): number | null {
+function nextCron(
+  schedule: Schedule & { kind: "cron" },
+  after: number,
+  due?: number | null,
+): number | null {
   const cron = cronOf(schedule.expression, schedule.timeZone);
-  const zone = new Intl.DateTimeFormat("en", {
-    timeZone: schedule.timeZone,
-    timeZoneName: "longOffset",
-  });
-  const offset = (at: number) =>
-    zone.formatToParts(at).find((part) => part.type === "timeZoneName")?.value;
-  const hourBefore = after - 60 * 60_000;
-  let from = offset(hourBefore) === offset(after) ? after : hourBefore;
+  // A paused routine can be resumed without a recorded slot, even during the jump.
+  let from = cronSearchStart(schedule.timeZone, due ?? Number.NEGATIVE_INFINITY, after);
   let last = Number.NEGATIVE_INFINITY;
   for (let tries = 0; tries < CRON_TRIES; tries++) {
     const answer = cron.nextRun(new Date(from))?.getTime() ?? null;
@@ -165,8 +202,8 @@ function nextCron(schedule: Schedule & { kind: "cron" }, after: number): number 
   return null;
 }
 
-/** The first run strictly after `after`, or null when there is none. */
-export function nextRun(schedule: Schedule, after: number): number | null {
+/** The first run strictly after `after`, following the recorded slot `due` when given. */
+export function nextRun(schedule: Schedule, after: number, due?: number | null): number | null {
   switch (schedule.kind) {
     case "once":
       return schedule.at > after ? schedule.at : null;
@@ -177,7 +214,7 @@ export function nextRun(schedule: Schedule, after: number): number | null {
       return anchor + (Math.floor((after - anchor) / ms) + 1) * ms;
     }
     case "cron":
-      return nextCron(schedule, after);
+      return nextCron(schedule, after, due);
   }
 }
 

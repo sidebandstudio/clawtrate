@@ -50,6 +50,7 @@ import type {
 } from "../types.ts";
 import {
   BOT_MIN_EVERY_MS,
+  clockParts,
   isTime,
   isTooSoonAfter,
   lastRun,
@@ -57,6 +58,7 @@ import {
   parseSchedule,
   sameSchedule,
   slotToFire,
+  wallMinute,
   type Schedule,
 } from "./schedule.ts";
 import {
@@ -173,22 +175,6 @@ const changed = (checkIn: CheckIn, fields: Payload): NewEvent => ({
 export const lineZone = (schedule: Schedule): string =>
   schedule.kind === "cron" ? schedule.timeZone : "UTC";
 
-function clockParts(at: number, timeZone: string) {
-  return Object.fromEntries(
-    new Intl.DateTimeFormat("en-GB", {
-      timeZone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-    })
-      .formatToParts(new Date(at))
-      .map((part) => [part.type, part.value]),
-  );
-}
-
 /** `at` as a line gives it: `2026-12-24 09:00 (UTC)`. */
 export function clockTime(at: number, timeZone: string): string {
   if (Number.isNaN(new Date(at).getTime())) return "a time past what a date holds";
@@ -204,20 +190,12 @@ export function missedLine(checkIn: CheckIn, slot: number): string {
 
 function missedFields(checkIn: CheckIn, dueAt: number) {
   const timeZone = lineZone(checkIn.schedule);
-  const parts = clockParts(dueAt, timeZone);
-  const wallAt = Date.UTC(
-    Number(parts.year),
-    Number(parts.month) - 1,
-    Number(parts.day),
-    Number(parts.hour),
-    Number(parts.minute),
-  );
   return {
     kind: "routine-missed",
     name: checkIn.name,
     dueAt,
     timeZone,
-    wallAt,
+    wallAt: wallMinute(dueAt, timeZone),
   } satisfies Message["missedRun"];
 }
 

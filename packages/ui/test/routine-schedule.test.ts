@@ -1,5 +1,5 @@
 import type { Routine } from "@clawtrate/core";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   fullWhen,
   frequent,
@@ -16,6 +16,11 @@ import {
 } from "../src/routines/schedule.ts";
 
 const NY = "America/New_York";
+// The person is in New York too, whichever zone the computer running this is in.
+beforeEach(() => {
+  vi.stubEnv("TZ", NY);
+  return () => void vi.unstubAllEnvs();
+});
 // Wed Nov 18 2026, 10:00 AM in New York.
 const NOW = zonedTime(2026, 11, 18, 10, 0, NY);
 const schedule = (over: Partial<Routine["schedule"]>): Routine["schedule"] => ({

@@ -39,8 +39,12 @@ export function viewerZone(): string {
 /** The zone a routine's own times are in, where it isn't the viewer's: "London time". */
 export function otherZone({ schedule }: Routine): string | null {
   const tz = schedule.kind === "cron" ? schedule.tz : null;
-  return tz === null || tz === viewerZone() ? null : `${zoneCity(tz)} time`;
+  return tz === null ? null : awayZone(tz);
 }
+
+/** "London time" for a zone that isn't the viewer's, after a time said in it. */
+export const awayZone = (tz: string): string | null =>
+  tz === viewerZone() ? null : `${zoneCity(tz)} time`;
 
 type Parts = {
   year: number;
@@ -76,7 +80,7 @@ export function partsIn(ms: number, tz: string): Parts {
   };
 }
 
-function offsetAt(at: number, tz: string): number {
+export function offsetAt(at: number, tz: string): number {
   const p = partsIn(at, tz);
   return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - Math.floor(at / MINUTE) * MINUTE;
 }
@@ -110,6 +114,18 @@ function daysBetween(at: Parts, today: Parts): number {
   );
 }
 
+/** Calendar days from today to a time, in `tz`: 1 for tomorrow, -1 for yesterday. */
+export const daysFromToday = (ms: number, now: number, tz: string): number =>
+  daysBetween(partsIn(ms, tz), partsIn(now, tz));
+
+/** "6:00 PM your time", and "Mon 6:00 PM your time" where the viewer's day isn't the one in `tz`. */
+export function yourTime(ms: number, tz: string): string {
+  const viewer = viewerZone();
+  const sameDay = daysBetween(partsIn(ms, viewer), partsIn(ms, tz)) === 0;
+  const day = new Intl.DateTimeFormat("en-US", { timeZone: viewer, weekday: "short" }).format(ms);
+  return `${sameDay ? "" : `${day} `}${clock(ms, viewer)} your time`;
+}
+
 /** The scheduled day in the routine's zone, even when the computer came back another day. */
 function missedDay(at: number, clockZone: string, now: number, zone: string | null): string {
   // The engine's local date can differ from the viewer's reconstruction of the same instant.
@@ -140,9 +156,10 @@ export function missedRunWords(
   const at = wallAt ?? dueAt;
   if (clockZone === null || at == null || !Number.isFinite(new Date(at).getTime())) return null;
   const day = missedDay(at, clockZone, now, zone);
+  const elsewhere = zone && awayZone(zone);
   const why = usedUp
     ? `${usedUp.plan} ${usedUp.still ? "is" : "was"} used up until ${usedUp.until}.`
-    : `${away} at ${clock(at, clockZone)}.`;
+    : `${away} at ${clock(at, clockZone)}${elsewhere ? ` ${elsewhere}` : ""}.`;
   return `“${name}” didn't run ${day}: ${why}`;
 }
 
@@ -289,18 +306,11 @@ function scheduled(
   const tz = schedule.tz!;
   if (engine) {
     const out: number[] = [];
-    let at: number | null = from - 1;
-    // A search started just after a forward jump misses the run the engine moved
-    // across it. Replay at most the gap, and never go behind the recorded run.
-    if (at > next) {
-      const offset = offsetAt(at, tz);
-      const gap = offset - offsetAt(at - DAY, tz);
-      if (gap > 0 && offsetAt(at - gap, tz) < offset) at = Math.max(next, at - gap);
-    }
-    while (out.length < limit) {
-      at = nextRun({ kind: "cron", expression: schedule.expr!, timeZone: tz }, at);
-      if (at === null || at >= to) break;
-      if (at >= from && at !== skipAt) out.push(at);
+    const timed = { kind: "cron", expression: schedule.expr!, timeZone: tz } as const;
+    let at = nextRun(timed, from - 1, next);
+    while (at !== null && at < to && out.length < limit) {
+      if (at !== skipAt) out.push(at);
+      if (out.length < limit) at = nextRun(timed, at);
     }
     return out;
   }

@@ -2,12 +2,13 @@ import type { Bot, ConnectionState, Routine, RoutineChatFile, RoutineFile } from
 import {
   clock,
   fullWhen,
+  offsetAt,
   otherZone,
-  partsIn,
   routineZone,
   scheduleWords,
   viewerZone,
   when,
+  yourTime,
   zoneCity,
   zoneWords,
 } from "./schedule.ts";
@@ -287,7 +288,7 @@ export function nextRunWords(routine: Routine, now: number): string {
 /** The time zone note below Next run in the routine's detail. */
 export function nextRunZoneWords(
   routine: Routine,
-  now: number,
+  _now: number,
   on?: string,
   at = routine.enabled ? routine.nextRunAt : null,
 ): string | null {
@@ -297,12 +298,10 @@ export function nextRunZoneWords(
     return routine.schedule.kind === "cron"
       ? `Your time. The schedule itself runs in ${on ?? "the gateway"}'s time zone.`
       : "Your time";
-  const viewer = viewerZone();
-  const yours = when(at, now, viewer);
-  if (when(at, now, tz) === yours) return `${zoneCity(tz)} time`;
-  if (routine.skipAt !== undefined && partsIn(at, tz).day !== partsIn(at, viewer).day)
-    return `${yours} your time`;
-  return `${yours.replace(/^.*?(\d{1,2}:\d{2}\s[AP]M)$/u, "$1")} your time`;
+  // Both clocks can say “today 9:00 AM” on opposite sides of the date line.
+  return offsetAt(at, tz) === offsetAt(at, viewerZone())
+    ? `${zoneCity(tz)} time`
+    : yourTime(at, tz);
 }
 
 export function omittedWords(omitted: number, on?: string): string {
@@ -324,9 +323,9 @@ export const deleteGuard = (
 /** What a delete held to a version since changed says, before it asks again. */
 export const DELETE_CHANGED = "This routine changed. Check it before deleting it.";
 
-/** The delete confirmation's last sentence (F-352). */
+/** The delete confirmation's last sentence (F-352), in the viewer's own time, as its runs are. */
 export function deleteLastRunLine(routine: Routine, now: number): string {
   return routine.lastRunAt === null
     ? "It hasn't run yet."
-    : `Its last run was ${whenAt(routine.lastRunAt, now, routine.schedule.tz ?? viewerZone())}.`;
+    : `Its last run was ${whenAt(routine.lastRunAt, now, viewerZone())}.`;
 }

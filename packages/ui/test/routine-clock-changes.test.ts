@@ -128,7 +128,7 @@ it("#6503: new engine schedules shift the missing hour and gateways skip it", ()
   const london = timed("30 1 * * *", at("2027-03-28T01:30Z"), "Europe/London");
   const now = at("2027-03-27T12:00Z");
   expect(plain(nextRunLine(draftOf(london, now), now, "this Mac", true).text)).toBe(
-    "Next run · Sun Mar 28 at 2:30 AM (9:30 PM your time)",
+    "Next run · Sun Mar 28 at 2:30 AM (Sat 9:30 PM your time)",
   );
 });
 
