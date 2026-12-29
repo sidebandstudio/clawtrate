@@ -1,6 +1,6 @@
 // The first letters typed in an open menu, as in a system's own list: letters typed one straight
 // after another are one word, and the same letter again goes on to the next row it fits.
-import { foldChar } from "./search/match.ts";
+import { fold } from "@clawtrate/engine/fold";
 
 /** Letters no further apart than this are one word. */
 const PAUSE_MS = 1000;
@@ -25,7 +25,7 @@ export function typedOn(was: Typed | null, key: string, at: number): Typed | nul
  * past what stands before a name's first letter or digit, such as an emoji.
  */
 export function typedRow(names: readonly string[], from: number, text: string): number {
-  const word = [...foldChar(text)];
+  const word = [...fold(text)];
   // One letter, once or again, goes on from this row; a word stays on a row it still fits.
   const again = word.every((letter) => letter === word[0]);
   const sought = again ? (word[0] ?? "") : word.join("");
@@ -34,7 +34,7 @@ export function typedRow(names: readonly string[], from: number, text: string): 
   const start = again ? from + 1 : Math.max(from, 0);
   for (let step = 0; step < names.length; step += 1) {
     const at = (start + step) % names.length;
-    if (foldChar(names[at]!.replace(/^[^\p{L}\p{N}]+/u, "")).startsWith(sought)) return at;
+    if (fold(names[at]!.replace(/^[^\p{L}\p{N}]+/u, "")).startsWith(sought)) return at;
   }
   return -1;
 }

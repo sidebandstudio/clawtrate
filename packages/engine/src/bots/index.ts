@@ -89,6 +89,7 @@ import {
   type LeftSkill,
   type SkillCalls,
 } from "./skills.ts";
+import { fold } from "../fold.ts";
 import {
   BOT_FILE_MAX_BYTES,
   FILE_GONE,
@@ -1746,16 +1747,9 @@ export const WORKSPACE_SEARCH_MAX_DEPTH = 32;
 export const WORKSPACE_SEARCH_SKIPPED = [".git", "node_modules"] as const;
 const SKIPPED = new Set<string>(WORKSPACE_SEARCH_SKIPPED);
 
-/** Lower case one character at a time, so a match in the fold is one between whole characters. */
-const fold = (text: string): string => {
-  let folded = "";
-  for (const char of text) folded += char.toLowerCase();
-  return folded;
-};
-
 /**
- * The plain files in the bot's folder whose names, or whose paths in it, hold `query`, case aside,
- * each its file's only name (one with a name elsewhere too is listed as another kind and never
+ * The plain files in the bot's folder whose names, or whose paths in it, hold `query`, case and
+ * accents aside, each its file's only name (one with a name elsewhere too is listed as another kind and never
  * read): at most `limit`, each with its exact `path` and the `name` that is shown. Those whose names
  * hold it come first, so a full folder of that name hides none of them; both go folder by folder
  * from the top, each folder's names in order of their exact names. It walks as `listBotFolder`
@@ -1778,7 +1772,7 @@ export async function searchBotFolder(
 ): Promise<{ hits: { path: string; name: string }[]; complete: boolean }> {
   const { maxEntries = WORKSPACE_SEARCH_MAX_ENTRIES, now = Date.now, signal } = bounds;
   const top = guard(label(id), () => openBot(root, id, "read").folders[0] as Folder);
-  const folded = fold(query);
+  const folded = fold(query) || query;
   type Hit = { path: string; name: string };
   const named: Hit[] = [];
   const located: Hit[] = [];
