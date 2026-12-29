@@ -30,6 +30,7 @@ import { MERMAID_WORDS } from "./work/mermaid/words.ts";
 import { ThreadLinkChip } from "./ThreadLink.tsx";
 import { WebLink, WithoutLinkSites } from "./LinkSites.tsx";
 import {
+  type Counted,
   fileLinkPath,
   isFileLink,
   labelHasPath,
@@ -165,6 +166,23 @@ export class DiagramBoundary extends Component<
 const textOf = (node: Node): string =>
   node.type === "text" ? (node.value ?? "") : (node.children ?? []).map(textOf).join("");
 
+/** The same without the reply's tags, as a quote's place is counted for an engine from before #6971. */
+const untaggedOf = (node: Node): string =>
+  node.properties?.dataReplyTag !== undefined
+    ? ""
+    : node.type === "text"
+      ? (node.value ?? "")
+      : (node.children ?? []).map(untaggedOf).join("");
+
+/** What a quote counts of a link that shows other words than its own (`passage`). */
+const countedOf = (node: Node): Counted => {
+  const [label, untagged] = [textOf(node), untaggedOf(node)];
+  return {
+    "data-counted": label,
+    ...(untagged !== label && { "data-counted-untagged": untagged }),
+  };
+};
+
 // Chromium can put a table's scroll container in the tab order. Name it when it overflows,
 // whether the window narrows or the table grows as a reply arrives.
 function nameTableScroller(box: HTMLDivElement | null) {
@@ -188,10 +206,11 @@ const componentsFor = (reply: boolean): Components => ({
     if (dataFootnoteRef !== undefined || dataFootnoteBackref !== undefined)
       return <span data-generated="">{children}</span>;
     const link = href ? parseThreadLink(href) : null;
-    const label = node ? textOf(node as Node) : "";
+    const words = (node as Node | undefined) ?? { type: "text" };
+    const label = textOf(words);
     if (link) {
       const chip = <ThreadLinkChip link={link} title={label} />;
-      return reply ? <span data-counted={label}>{chip}</span> : chip;
+      return reply ? <span {...countedOf(words)}>{chip}</span> : chip;
     }
     if (!href) return <>{children}</>;
     const after =
@@ -200,7 +219,7 @@ const componentsFor = (reply: boolean): Components => ({
         : "";
     if (isFileLink(href))
       return reply ? (
-        <ReplyFileLink url={href} label={label} after={after}>
+        <ReplyFileLink url={href} label={label} counted={countedOf(words)} after={after}>
           {children}
         </ReplyFileLink>
       ) : (

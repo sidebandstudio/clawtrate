@@ -155,14 +155,19 @@ export function ReplyFiles({
   );
 }
 
+/** What a quote counts of an element that shows other words: the reply's own, and without its tags. */
+export type Counted = { "data-counted": string; "data-counted-untagged"?: string };
+
 export function ReplyFileLink({
   url,
   label = "",
+  counted,
   after = "",
   children,
 }: {
   url: string;
   label?: string;
+  counted: Counted;
   after?: string;
   children: ReactNode;
 }) {
@@ -176,7 +181,7 @@ export function ReplyFileLink({
       <button
         type="button"
         className="reply-file-link"
-        data-counted={label}
+        {...counted}
         onClick={() => open({ file, taskKey, sentAt, shown, rowId: rowOf(file) })}
       >
         <FileIcon aria-hidden="true" />

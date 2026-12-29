@@ -35,10 +35,11 @@ const BLOCK = "p,pre,li,td,th,h1,h2,h3,h4,h5,h6,blockquote,div[data-counted]";
 //
 // `text` is the reply as the engine counts it (`replyWords`), whatever is drawn of it: an element
 // that shows other words than the reply's own says those in `data-counted`, empty for words the app
-// adds, and a block cut short has its whole text in `cutBlocks`. A selection never takes words of
-// either that aren't on the screen: the quote ends before them.
+// adds, and in `data-counted-untagged` what they are without `tags` where that differs. A block cut
+// short has its whole text in `cutBlocks`. A selection never takes words of either that aren't on the
+// screen: the quote ends before them.
 export function passage(unit: HTMLElement, target: Range | ReplyQuote, takesTags: boolean) {
-  const tags = takesTags && !(target instanceof Range && unit.querySelector(".cut-text"));
+  const tags = takesTags && !(target instanceof Range && unit.querySelector("[data-in-part]"));
   const omit = tags ? OMIT : `${OMIT}, [data-reply-tag]`;
   const spans: {
     node: Node;
@@ -91,7 +92,9 @@ export function passage(unit: HTMLElement, target: Range | ReplyQuote, takesTags
       const parent = node.parentElement!;
       if (cut && !cut.pre.contains(node)) endCut();
       if (node instanceof Element && !parent.closest(omit)) {
-        const counted = node.getAttribute("data-counted");
+        const counted =
+          (tags ? null : node.getAttribute("data-counted-untagged")) ??
+          node.getAttribute("data-counted");
         if (counted) {
           const drawn = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
           let own = drawn.nextNode();

@@ -156,13 +156,16 @@ function drawn(markdown: string, { whole = false, onOpen = () => {} } = {}) {
 }
 
 /** What an engine keeps of a quote of `markdown`, or why it refuses it. */
-function engineTakes(markdown: string, { at, text }: { at: number; text: string }) {
+function engineTakes(
+  markdown: string,
+  { at, text, tags }: { at: number; text: string; tags?: true },
+) {
   const state = {
     bot: () => ({ name: "Ada" }),
     message: () => ({ id: "m1", role: "bot", taskId: TASK, text: markdown }),
   };
   const kept = messageQuotes(state as never, { id: TASK, botId: "ada" } as never, [
-    { messageId: "m1", at, text, comment: "" },
+    { messageId: "m1", at, text, comment: "", tags },
   ]);
   return typeof kept === "string" ? kept : { at: kept[0]!.at, text: kept[0]!.text };
 }
@@ -214,6 +217,24 @@ describe("a quote's place", () => {
       const found = passage(unit, select(`Step-${i} is`, `Step-${i} is done.`), false)!;
       expect(engineTakes(reply, found)).toEqual({ at: found.at, text: `Step-${i} is done.` });
     });
+  });
+});
+
+describe("a link with a tag in its words", () => {
+  it.each([
+    ["a file handed over", file("plan.pdf")],
+    ["a chat", thread],
+    ["a page on the web", "https://example.org/beds"],
+  ])("#6971: a quote after one to %s is where the engine counts it", (_, link) => {
+    // Only the first is a tag. An engine from before counts the others too, as words and code.
+    const reply = `See [Use <Button> with &lt;Row&gt; and \`<Bed>\`](${link}), then water twice.`;
+    const { unit, select } = drawn(reply);
+    for (const tags of [true, false]) {
+      const found = passage(unit, select("water", "twice"), tags)!;
+      const taken = { at: found.at, text: "water twice" };
+      expect(engineTakes(reply, found)).toEqual(taken);
+      expect(passage(unit, asKept(found), tags)).toMatchObject(taken);
+    }
   });
 });
 
