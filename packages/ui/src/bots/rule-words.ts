@@ -530,8 +530,10 @@ export const RULE_KINDS = {
 } as const;
 export type RuleChoiceKind = keyof typeof RULE_KINDS;
 
+/** Where a bot asks the person something, for one that has routines. */
+export const ROUTINE_WAITS = "A routine waits until you answer.";
 export const askFirstLead = (name: string): string =>
-  `${name} asks each time, and your yes is for that one use. A routine waits until you answer.`;
+  `${name} asks each time, and your yes is for that one use. ${ROUTINE_WAITS}`;
 /**
  * Behind the group's "i": that only the person answers on Claude Code, where its own hooks don't
  * run while the bot asks first about a tool it asks about, and what asking doesn't cover. Null for

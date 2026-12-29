@@ -23,6 +23,7 @@ import {
   type ReviewedStart,
 } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { NEW_BOT_ASKS } from "../bots/words.ts";
 import { BY_HAND } from "../setup/first-run-words.ts";
 import { isListed, leavesHere } from "../gone-chat.ts";
 import { botListStamp } from "../stamp.ts";
@@ -97,8 +98,11 @@ const isOff = (row: EngineAgent): boolean =>
  */
 type Starts = { starts?: ReviewedStart; named?: string; unnamed?: true };
 
-/** What a bot brought over runs on besides its model: the agent's own subscription, not asking. */
-const BROUGHT = { effort: null, permissions: "full" as const };
+/**
+ * What a bot brought over runs on besides its model: the agent's own subscription, and New bot's
+ * start for asking, until the person chooses otherwise for the run.
+ */
+const BROUGHT = { effort: null, permissions: NEW_BOT_ASKS } as const;
 
 /** An agent a bot can run on now. `free`: a bot there waits for the computer's yes to free models. */
 export type AgentChoice = Starts & { agent: EngineAgentKind; free: boolean };

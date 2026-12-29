@@ -145,7 +145,7 @@ function host(first: Now) {
   const listeners = new Set<(state: unknown) => void>();
   const invoke = vi.fn<(command: BridgeCommand) => Promise<unknown>>(async () => undefined);
   const bridge = {
-    getState: () => ({ ...now, accounts: { bindings: [], ...now.accounts } }),
+    getState: () => ({ ...now, accounts: { accounts: [], bindings: [], ...now.accounts } }),
     subscribe: (listener: (state: unknown) => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
