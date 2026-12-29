@@ -365,7 +365,7 @@ function ServiceConsent({
           autoComplete="off"
           spellCheck={false}
           readOnly={saving}
-          placeholder={trying ? W.trying : kept ? W.replace : W.paste}
+          placeholder={trying ? W.trying : kept && !problem ? W.replace : W.paste}
           aria-invalid={problem ? true : undefined}
           aria-describedby={tries ? note : undefined}
           data-testid="speech-key"
