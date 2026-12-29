@@ -1326,20 +1326,29 @@ export function BringBotsOver({
       });
     };
     if (asking === run && pending.length > 0) {
-      const names = pending.map(({ source, name }) => {
+      const names = pending.map(({ source, name, namesakeLabel }) => {
         const own = bots.find((bot) => bot.id === ids.get(source));
-        if (!own) return name;
-        return own.theme && hasNamesake(own, own.name, bots)
-          ? `${own.name} · ${own.theme}`
-          : own.name;
+        const label = own ? hasNamesake(own, own.name, bots) && own.theme : namesakeLabel;
+        const shown = own?.name ?? name;
+        return label ? `${shown} · ${label}` : shown;
       });
       const alsoChats = run.result?.bots.some((bot) => bot.added && !sent.has(bot.source));
+      // Bringing a bot over again needs the original. A later look may no longer list it.
+      const home = found.homes.find((each) => each.id === run.home);
+      const originals = new Set(home?.bots?.map((bot) => bot.source));
+      const again = !found.failed && pending.every((bot) => originals.has(bot.source));
+      const warning = W.undoWarning(names.length, run.product, again, alsoChats === true);
       confirmation = (
         <Confirm
-          title={W.undoTitle(names.length)}
-          text={W.undoWarning(names.length, alsoChats === true)}
-          details={names.join(", ")}
-          action={W.removeBots(names.length)}
+          title={W.undoTitle(names)}
+          text={
+            <span className="bring-undo-line">
+              {names.length === 1 ? warning : names.join(", ")}
+            </span>
+          }
+          {...(names.length > 1 && { details: warning })}
+          cancel={W.keep}
+          action={W.remove}
           onCancel={() => setAsking(null)}
           onAction={(event) => {
             if (event.detail > 1) return;

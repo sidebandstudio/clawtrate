@@ -429,10 +429,7 @@ async function landed(page: Page, theme: Theme, result = DONE) {
 
 async function undoBots(page: Page, opened: Locator) {
   await opened.getByRole("button", { name: "Undo" }).click();
-  await page
-    .getByRole("alertdialog")
-    .getByRole("button", { name: /^Remove bots?$/ })
-    .click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Remove", exact: true }).click();
 }
 
 /** The app on a machine set up over SSH, its first run going on there. */
@@ -756,12 +753,39 @@ for (const theme of ["dark", "light"] as const) {
         const opened = await landed(page, theme);
         const undo = opened.getByRole("button", { name: "Undo" });
         await undo.click();
-        const question = page.getByRole("alertdialog", { name: "Remove 4 bots?" });
-        await expect(question.getByRole("button", { name: "Cancel" })).toBeFocused();
+        const question = page.getByRole("alertdialog", { name: "Remove 4 bots again?" });
+        await expect(question.getByRole("button", { name: "Keep" })).toBeFocused();
         await picture(question, name("undo-confirm"));
         await page.keyboard.press("Escape");
         await expect(undo).toBeFocused();
         await expect(opened.getByTestId("bring-here")).toHaveCount(4);
+      });
+
+      test("#7295: Undo shows the full name and label of a bot with a namesake", async ({
+        page,
+      }) => {
+        const long = "P".repeat(80);
+        const label = "From OpenClaw";
+        const opened = await choose(page, theme, [
+          { ...FOUR[0]!, name: long, namesakeLabel: label },
+        ]);
+        await opened.getByRole("button", { name: "Bring 1 bot over" }).click();
+        await running(page, { ...RUNNING, bots: { done: 0, total: 1 } });
+        await expect(opened.getByRole("heading", { name: "Bringing 1 bot over" })).toBeVisible();
+        await named(page, [
+          { id: "first", name: long, theme: null },
+          { id: "second", name: long, theme: label },
+        ]);
+        await answers(page, {
+          importResult: { ...DONE, bots: [{ ...DONE.bots[0]!, botId: "second" }] },
+        });
+        await running(page, null);
+        await opened.getByRole("button", { name: "Undo" }).click();
+        const question = page.getByRole("alertdialog");
+        const heading = question.getByRole("heading");
+        await expect(heading).toHaveText(`Remove ${long} · ${label} again?`);
+        expect(await heading.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+        await expect(question.getByRole("button", { name: "Keep" })).toBeFocused();
       });
 
       test("Undo that stopped partway says how many went", async ({ page }) => {

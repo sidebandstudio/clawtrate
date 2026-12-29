@@ -1,6 +1,6 @@
 // Press the two buttons through the real sheet and its run. The bridge stands in for an engine
 // where a new chat was started while the result was still open.
-import type { BridgeCommand, ClawtrateBridge } from "@clawtrate/core";
+import type { BridgeCommand, ClawtrateBridge, ImportProduct } from "@clawtrate/core";
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -45,6 +45,8 @@ async function sheet(
   bots: ReturnType<typeof bot>[],
   outcomes: ("working" | "lost")[] = [],
   stopped = false,
+  product: ImportProduct = "openclaw",
+  originals = true,
 ) {
   vi.stubGlobal("document", {
     activeElement: null,
@@ -89,12 +91,16 @@ async function sheet(
       }
     },
   } as unknown as ClawtrateBridge;
+  const preview = bots.map(({ made: _, ...row }) => row);
   let over!: BringOver;
   function Sheet() {
     over = useBringOver(bridge, undefined);
     return createElement(BringBotsOver, {
       over,
-      found: { status: "ready", homes: [] },
+      found: {
+        status: "ready",
+        homes: over.run && originals ? [{ id: "home", product, name: "Home", bots: preview }] : [],
+      },
       agents: [],
       running: undefined,
       bots: [],
@@ -109,11 +115,7 @@ async function sheet(
   });
   const start = () =>
     act(async () => {
-      over.start(
-        "home",
-        "openclaw",
-        bots.map(({ made: _, ...preview }) => preview),
-      );
+      over.start("home", product, preview);
       await Promise.resolve();
     });
   await start();
@@ -135,19 +137,33 @@ it("#7295: Undo asks before taking a new chat and later edits with an imported b
   await press("Undo");
   expect(sent).toEqual([]);
   const warning = words(question()!);
-  expect(warning).toContain("Pip");
+  expect(warning).toContain("Remove Pip again?");
   expect(warning).not.toContain("Scout");
   expect(warning).toContain(
-    "Its chats, memory, skills, routines, files and any unsaved apps go too, with anything added since it was brought over. This can't be undone. In bots already here, only chats added this time go, unless they changed since.",
+    "Chats, memory, skills, routines, files and unsaved apps go too, also what's new since you brought it over. The original in OpenClaw stays as it is. You can bring it over again. In bots already here, only chats added this time go, unless they changed since.",
   );
-  await press("Cancel");
+  await press("Keep");
   expect(question()).toBeUndefined();
   expect(sent).toEqual([]);
   await press("Undo");
-  await press("Remove bot", 2);
+  await press("Remove", 2);
   expect(sent).toEqual([]);
-  await press("Remove bot");
+  await press("Remove");
   expect(sent).toEqual(["pip", "scout"]);
+});
+
+it("#7295: Undo names the program the bot came from and keeps quotes in its name", async () => {
+  const { question, press } = await sheet([bot('Pip "North"')], [], false, "hermes");
+  await press("Undo");
+  const warning = words(question()!);
+  expect(warning).toContain('Remove Pip "North" again?');
+  expect(warning).toContain("The original in Hermes stays as it is. You can bring it over again.");
+});
+
+it("#7295: Undo offers no second import when the source is no longer listed", async () => {
+  const { question, press } = await sheet([bot("Pip")], [], false, "openclaw", false);
+  await press("Undo");
+  expect(words(question()!)).not.toContain("You can bring it over again.");
 });
 
 it("#7295: retry asks again for a working bot and never repeats an unconfirmed removal", async () => {
@@ -155,17 +171,17 @@ it("#7295: retry asks again for a working bot and never repeats an unconfirmed r
   await press("Undo");
   expect(sent).toEqual([]);
   expect(words(question()!)).toContain(
-    "Their chats, memory, skills, routines, files and any unsaved apps go too, with anything added since they were brought over. This can't be undone.",
+    "Chats, memory, skills, routines, files and unsaved apps go too, also what's new since you brought them over. The originals in OpenClaw stay as they are. You can bring them over again.",
   );
   expect(words(question()!)).not.toContain("In bots already here");
-  await press("Remove bots");
+  await press("Remove");
   await press("Undo");
   expect(sent).toEqual(["pip"]);
-  await press("Remove bots");
+  await press("Remove");
   await press("Undo");
   expect(words(question()!)).toContain("Scout");
   expect(words(question()!)).not.toContain("Pip");
-  await press("Remove bot");
+  await press("Remove");
   expect(sent).toEqual(["pip", "pip", "scout"]);
 });
 
@@ -197,7 +213,7 @@ it("#7295: a decision for one result cannot undo the next import of the same bot
   await press("Undo");
   expect(sent).toEqual([]);
   const remove = question()!.findAll(
-    (node) => node.type === "button" && words(node) === "Remove bot",
+    (node) => node.type === "button" && words(node) === "Remove",
   )[0]!;
   const answer = remove.props.onClick as (event: object) => void;
   await start();
