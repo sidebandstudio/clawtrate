@@ -11,8 +11,8 @@ import {
   ruleAsksLine,
 } from "./words.ts";
 
-const NEXT_RUN =
-  "This switch applies from the next run. To end a run, open its chat and press Stop.";
+const NEXT_RUN = "A change here applies from the next run.";
+const STOP = "To end a run, open its chat and press Stop.";
 
 export function BotAskFirst({
   name,
@@ -55,6 +55,9 @@ export function BotAskFirst({
   const [error, setError] = useState<string | null>(null);
   const on = going ?? permissions === "ask";
   const free = ruled && !on;
+  const unavailable = notYet ?? cant;
+  const meaning = on ? askFirstLine(name, agent) : free ? ruleAsksLine(name) : neverAsksLine(name);
+  const limits = on && without ? `\n${without}` : "";
   return (
     <FastSwitch
       id="bot-ask-first"
@@ -64,14 +67,9 @@ export function BotAskFirst({
       line={
         error ??
         [
-          notYet ??
-            cant ??
-            (on ? askFirstLine(name, agent) : free ? ruleAsksLine(name) : neverAsksLine(name)),
-          ...(without === null || (notYet ?? cant) !== null || going === false || free
-            ? []
-            : [without]),
-          ...(apps && on && (notYet ?? cant) === null ? [APPS_UNASKED] : []),
-          ...(running && (notYet ?? cant) === null ? [NEXT_RUN] : []),
+          unavailable ?? `${meaning} ${NEXT_RUN}${limits}`,
+          ...(apps && on && unavailable === null ? [APPS_UNASKED] : []),
+          ...(running && unavailable === null ? [STOP] : []),
           ...(changed === null ? [] : [`${changed}.`]),
         ].join(" ")
       }

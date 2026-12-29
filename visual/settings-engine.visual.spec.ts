@@ -1155,7 +1155,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(toggle).not.toBeChecked();
         await expect(tab.getByTestId("bot-ask-first-line")).toHaveText(
           "Otto can change or delete files and run commands without checking with you. " +
-            "This switch applies from the next run. To end a run, open its chat and press Stop.",
+            "A change here applies from the next run. To end a run, open its chat and press Stop.",
         );
         await row.scrollIntoViewIfNeeded();
         await picture(page, `bot-settings-ask-off-engine-${theme}-${size.name}.png`);
