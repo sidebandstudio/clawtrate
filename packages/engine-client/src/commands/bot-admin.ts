@@ -87,6 +87,7 @@ function deleteRead(client: EngineClient, botId: string): BotDeleteRead {
     folder: "own",
     sharedWith: [],
     sharedOmitted: 0,
+    ...(listed && { seen: client.seen() }),
     ...(listed && bot.arriving === true && { arriving: true }),
     ...(listed &&
       apps.length > 0 && {
@@ -180,20 +181,29 @@ const answered = (
   listed: false,
 });
 
-/** Sends a removal command; a refusal sent nothing, anything else leaves the outcome open. */
+/**
+ * Sends a removal command; a refusal sent nothing, anything else leaves the outcome open. With
+ * `seen`, the engine removes no bot with messages after it; one from before that ignores it.
+ */
 async function removal(
   client: EngineClient,
   kind: "bot.remove" | "bot.purge",
   botId: string,
-): Promise<"done" | BotDeleteOutcome> {
+  seen?: number,
+): Promise<"done" | "new-messages" | BotDeleteOutcome> {
   try {
     // The engine stops the bot's own turns, then removes it; one before `stopWork` refuses a bot
     // at work instead, so nothing of another bot's is ever stopped.
-    await client.command(kind, kind === "bot.remove" ? { botId, stopWork: true } : { botId });
+    const upTo = seen !== undefined && { seen };
+    await client.command(
+      kind,
+      kind === "bot.remove" ? { botId, stopWork: true, ...upTo } : { botId },
+    );
     return "done";
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    if (error instanceof EngineRefusal) return { kind: "not-sent", message };
+    if (error instanceof EngineRefusal)
+      return error.kind === "new-messages" ? error.kind : { kind: "not-sent", message };
     return { kind: "unconfirmed", message, deleteFiles: kind === "bot.purge", listed: null };
   }
 }
@@ -215,7 +225,8 @@ export const BOT_ADMIN_COMMANDS = {
       return { kind: "not-sent", message: NOT_CONFIRMED };
 
     const before = client.bot(botId)?.failure ?? null;
-    const removed = await removal(client, "bot.remove", botId);
+    const removed = await removal(client, "bot.remove", botId, command.seen);
+    if (removed === "new-messages") return changed(client, "messages", deleteRead(client, botId));
     if (removed !== "done") return removed;
     const left = await untilBot(
       client,
@@ -234,7 +245,7 @@ export const BOT_ADMIN_COMMANDS = {
     });
     try {
       const purged = await removal(client, "bot.purge", botId);
-      if (purged !== "done") return purged;
+      if (purged !== "done" && purged !== "new-messages") return purged;
       const gone = await untilBot(
         client,
         botId,

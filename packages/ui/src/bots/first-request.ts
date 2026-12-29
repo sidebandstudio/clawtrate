@@ -111,8 +111,8 @@ export const requestGiven = (request: string) => requestText(request) !== "";
 /**
  * What a failed Create says of the bot. `unconfirmed`: it may have been made (the answer was
  * lost, or the first Create still waits). `not-sent`: this Create never reached the engine.
- * `refused`: the engine answered, and made nothing by it. Electron passes only an error's words,
- * after its own prefix, so the words decide too.
+ * `refused`: the engine answered, and made nothing by it. The web host passes only an error's words,
+ * so the words decide too.
  */
 export function createOutcome(error: unknown): "unconfirmed" | "not-sent" | "refused" {
   const name = error instanceof Error ? error.name : "";

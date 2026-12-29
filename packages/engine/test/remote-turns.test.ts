@@ -2127,6 +2127,34 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
           );
   });
 
+  it("#5890: a question on another computer that takes only its choices says so here, and words for it never go there", async () => {
+    const question = { type: "ask", kind: "question", prompt: "Which trail?" } as const;
+    const options = [{ id: "lake", label: "Lake loop" }];
+    const at = await machineAndHome(
+      scripted([
+        { ...question, id: "q1", options, optionsOnly: true },
+        { ...question, id: "q2", options },
+      ]),
+    );
+    await at.send("Map a trail.");
+    const asks = (states: object[]) =>
+      settle(async () => expect((await snapshot(at.me, at.taskId)).requests).toMatchObject(states));
+    await asks([{ status: "open", optionsOnly: true }]);
+    const [turn] = await at.turns();
+    const answer = (requestId: string, given: object) =>
+      command(at.me, "request.answer", { turnId: turn!.id, requestId, answer: given });
+    expect(await answer("q1", { text: "Coast path" })).toMatchObject({
+      ok: false,
+      reason: "This question takes only the answers it offers. Pick one of them.",
+    });
+    await asks([{ status: "open", answer: null }]);
+    expect(await answer("q1", { optionId: "lake" })).toMatchObject({ ok: true });
+    await asks([{ status: "answered" }, { status: "open" }]);
+    expect((await snapshot(at.me, at.taskId)).requests[1]).not.toHaveProperty("optionsOnly");
+    expect(await answer("q2", { text: "Coast path" })).toMatchObject({ ok: true });
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+  });
+
   it("#2531: a start the machine never confirms frees the task's lane once its Stop ends the turn", async () => {
     let starts = 0;
     const program = scripted(

@@ -211,7 +211,6 @@ import {
   type WeekLimitRefused,
   type Scope,
   type ServerFrame,
-  type Shell,
 } from "./wire/protocol.ts";
 import type {
   AgentRequest,
@@ -992,8 +991,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           url: push.url,
           clock,
           gone: (id, address) => devices.dropPush(id, address),
-          kept: (id, address) =>
-            devices.pushTargets().find((each) => each.id === id && each.address === address),
+          kept: (id, address, { kind, botId, taskId }) =>
+            devices
+              .pushTargets()
+              .find(
+                (each) =>
+                  each.id === id &&
+                  each.address === address &&
+                  pushAllowed(each.choices, kind, botId, taskId, clock.now()),
+              ),
           ...(push.log === undefined ? {} : { log: push.log }),
         });
   const deviceConnected = (id: string): boolean =>
@@ -1182,13 +1188,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     connection.socket.close(1008);
     clock.after(CLOSE_GRACE_MS, () => connection.socket.terminate());
   };
+  // Keep the list of matching chats beside the shared shell, never in a frame sent to a viewer.
+  const readShell = (apps: boolean) => {
+    const teamChats = new Map<string, string[]>();
+    const shell = record.shell(clock.now(), tools?.computer !== undefined, apps, teamChats);
+    return { shell, teamChats };
+  };
   /**
    * Only the owner sees accounts. A device on the local network also sees the network's
    * port and addresses. Each of these choices belongs in the cache key below.
    */
   const shellFrame = (
     connection: Connection,
-    shell = record.shell(clock.now(), tools?.computer !== undefined, connection.apps),
+    { shell, teamChats } = readShell(connection.apps),
   ): ShellFrame => {
     if (isUnclaimed(connection))
       return {
@@ -1239,7 +1251,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             ...(loading?.has(task.id) && { loadsTools: true as const }),
           }));
     const told = mac ? rows : rows.map(({ mayUseMac: _, ...task }) => task);
-    return shellForKinds(
+    const frame: ShellFrame = shellForKinds(
       {
         t: "shell" as const,
         ...shared,
@@ -1275,7 +1287,6 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           viewer,
         ),
         ...(seesAccounts(connection) && accounts && { connections: accounts }),
-        ...(connection.botTeams && { botTeams }),
         ...(connection.apps && { apps }),
         // Each subscription with its own sign-in, from the looks of it alone.
         // How much of each is used isn't a Member's to see.
@@ -1328,6 +1339,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       },
       connection.kinds,
     );
+    if (!connection.botTeams || !botTeams) return frame;
+    // Only a chat the viewer is shown and can write in. Sidebar order follows activity and
+    // pins, so take the newest by the order the chats were opened in the record.
+    const writable = new Set<string>();
+    if (botTeams.some((team) => team.chatId !== null))
+      for (const task of frame.tasks) if (task.teamChat && !task.cantWrite) writable.add(task.id);
+    frame.botTeams = botTeams.map((team) => {
+      // A person alone needs only the record's first match.
+      if (team.chatId === null || writable.has(team.chatId)) return team;
+      const chatId = teamChats.get(team.id)?.find((id) => writable.has(id)) ?? null;
+      return { ...team, chatId };
+    });
+    return frame;
   };
   /**
    * Who a connection's command or call is from: what it may do, as its role leaves it, and whose
@@ -2336,7 +2360,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   /** Each view's shell, until something in it changes: slow connections share it. */
   const shellViews = new Map<string, ShellView>();
   /** The shell `connection` is sent next: whole, or what changed since the one before (`changes`). */
-  const nextShell = (connection: Connection, shell?: Shell): string => {
+  const nextShell = (connection: Connection, shell?: ReturnType<typeof readShell>): string => {
     const key = shellKey(connection);
     const view = shellViews.get(key) ?? { frame: shellFrame(connection, shell) };
     shellViews.set(key, view);
@@ -2385,11 +2409,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (followers.length === 0 || closing !== undefined) return;
       const texts: string[] = [];
       try {
-        const shell = record.shell(
-          clock.now(),
-          tools?.computer !== undefined,
-          followers.some((each) => each.apps),
-        );
+        const shell = readShell(followers.some((each) => each.apps));
         for (const connection of followers) texts.push(nextShell(connection, shell));
       } catch {
         return; // The record was closed after the commit: there is nothing more to tell.
@@ -3585,9 +3605,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     snapshot: Snapshot,
     upToDate = false,
   ): void => {
-    const { sequence, task, ...rest } = snapshot;
+    const { sequence, task, waits, ...rest } = snapshot;
     connection.tasks.set(taskId, sequence);
     const held = heldFor(rest, connection);
+    const waiting = waits && heldFor({ messages: waits, turns: [] }, connection).messages;
     const shown = task && chatsFor([task], viewerOf(connection))[0];
     send(connection, {
       t: "task.snapshot",
@@ -3595,6 +3616,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       sequence,
       task: shown ?? null,
       ...held,
+      ...(waiting && { waits: waiting }),
       ...(upToDate && { upToDate }),
     });
     if (task === undefined) unfollowTask(connection, taskId);
@@ -3974,8 +3996,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           google: { groups: [...options.google.groups], disconnect: options.google.disconnect },
         }),
       replyQuotes: true,
+      quoteTags: true,
       ...(Object.hasOwn(callers, "agent.sign-in.away.stop") && { signInAttempts: true as const }),
       pushKinds: true,
+      pushOffUntil: true,
       pushBotCode: true,
       routineRestore: true,
       sendsAtReset: true,
@@ -4581,6 +4605,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (!(hostAllowed(request) || toolHost) || named(request, "origin") > 0) {
       return void response.writeHead(403, { Connection: "close" }).end();
     }
+    // After a pause the program could reuse a socket just as its idle timeout closes it.
+    response.shouldKeepAlive = false;
     tools.handle(request, response);
   };
 

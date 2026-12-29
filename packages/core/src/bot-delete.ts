@@ -65,6 +65,11 @@ export type BotDeleteRead = BotDeleteReview & {
   confirm: ConfirmTarget;
   /** The gateway lists the bot now. */
   listed: boolean;
+  /**
+   * On an engine: how far in its record this read goes, to send back with the delete, which then
+   * takes no message that came later.
+   */
+  seen?: number;
   /** The gateway's default bot, Clawtrate's Main Bot: never deleted from Clawtrate. */
   main: boolean;
   /**
@@ -147,6 +152,8 @@ export type ChangedReason =
   | "shared"
   /** Anything else the dialog showed. */
   | "changed"
+  /** Someone wrote to the bot, or it did, after the dialog read it (`BotDeleteRead.seen`). */
+  | "messages"
   /** Removing files was asked for a bot whose folder can't be offered for removal. */
   | "files";
 
