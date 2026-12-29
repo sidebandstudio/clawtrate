@@ -93,11 +93,17 @@ export function showSmallWindow(
   icon: string,
   ending: () => boolean,
   inFront: () => boolean = () => true,
+  /** It is up now, which can be long after it was made. */
+  onShown: () => void = () => {},
 ): SmallWindow {
   win.on("close", (event) => {
     if (!ending()) event.preventDefault();
   });
-  win.once("ready-to-show", () => (inFront() ? win.show() : win.showInactive()));
+  win.once("ready-to-show", () => {
+    if (inFront()) win.show();
+    else win.showInactive();
+    onShown();
+  });
   const encoded = Buffer.from(page(readFileSync(icon))).toString("base64");
   // By its address alone, as the page has no script: the same page, moved to that line. Taken away
   // or moved before it has loaded, it rejects.

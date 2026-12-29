@@ -8,6 +8,8 @@ import { openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
 
 /** The rows read from each end of a table: enough for old and new ones, whatever its size. */
 const ROWS = 100;
+/** The chats tried, the newest first, until one opens. */
+const CHATS = 50;
 /** A chat's messages, as many as an app is given when it opens one. */
 const MESSAGES = 100;
 /** The check's own row in `meta`, there only between its write and its removal. */
@@ -41,7 +43,8 @@ function readTables(db: DatabaseSync): void {
           );
           // A whole number past what a JavaScript one holds is no fault of the record.
           rows.setReadBigInts(true);
-          rows.all();
+          // One at a time: a row can hold megabytes.
+          for (const _ of rows.iterate()) continue;
         }
       } catch (error) {
         throw new Error(`The changed record can't be read: ${table}.`, { cause: error });
@@ -53,31 +56,29 @@ function readTables(db: DatabaseSync): void {
 }
 
 /**
- * The list of bots and chats, and each bot's newest chat. One chat that can't be opened while
- * another can doesn't fail it: it may have been so before the change, and would keep every other
- * chat from the person.
+ * The list of bots and chats, and the newest chat with something in it that opens. One that opens is
+ * enough: another that can't may have been so before the change, and would keep every other chat from
+ * the person. An empty chat shows nothing of the kind, so it counts only where all are empty.
  */
 function openChats(record: EngineRecord, now: number): void {
-  let failed: unknown;
-  let opened = 0;
-  const newest = new Map<string, { id: string; at: number }>();
+  let chats: { id: string; at: number | null }[];
   try {
-    for (const { id, botId, lastMessageAt } of record.shell(now).tasks) {
-      const at = lastMessageAt ?? 0;
-      if (at >= (newest.get(botId)?.at ?? 0)) newest.set(botId, { id, at });
-    }
+    chats = record.shell(now).tasks.map(({ id, lastMessageAt }) => ({ id, at: lastMessageAt }));
   } catch (error) {
     throw new Error("The changed record can't be read: the list of chats.", { cause: error });
   }
-  for (const { id } of newest.values()) {
+  const written = chats.filter(({ at }) => at !== null);
+  const newest = (written.length > 0 ? written : chats).sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
+  let failed: unknown;
+  for (const { id } of newest.slice(0, CHATS)) {
     try {
       record.snapshot(id, MESSAGES);
-      opened += 1;
+      return;
     } catch (error) {
-      failed = error;
+      failed ??= error;
     }
   }
-  if (failed !== undefined && opened === 0)
+  if (failed !== undefined)
     throw new Error("The changed record can't be read: no chat opens.", { cause: failed });
 }
 

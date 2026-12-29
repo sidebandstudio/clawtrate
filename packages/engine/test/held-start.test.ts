@@ -397,23 +397,26 @@ describe("the changed record, checked before it opens to apps", () => {
     db.close();
     return rowsAt(record);
   }
+  const bot = (id: string) => `
+    INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+      VALUES ('${id}', '${id}', 'null', 'codex', 'full', 0, 'ready');`;
+  /** A chat of `botId`'s with nothing in it. */
+  const chat = (botId: string, id: string) => `
+    INSERT INTO tasks (id, bot_id, title, status, created_at, updated_at, last_sequence)
+      VALUES ('${id}', '${botId}', 'Plan', 'idle', 1, 1, 0);`;
+  /** What was said in it at `at`; `bad`: with a step no version can read. */
+  const said = (id: string, at: number, bad: boolean) => `
+    INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal, turn_id)
+      VALUES ('${id}-said', '${id}', 'person', 'a word of theirs', 'finished', ${at}, 1, '${id}-turn');
+    INSERT INTO turns (id, task_id, message_id, status, created_at, started_at, ended_at)
+      VALUES ('${id}-turn', '${id}', '${id}-said', 'finished', ${at}, ${at}, ${at + 1});
+    INSERT INTO items (turn_id, id, task_id, kind, status, title, detail_json, ordinal)
+      VALUES ('${id}-turn', 'item', '${id}', 'command', 'completed', 'ls',
+        '${bad ? "a word of theirs" : "null"}', 1);`;
   /** Two bots with a chat each. `bad` names those whose chat holds what no version can read. */
   const chats = (...bad: string[]) =>
     ["ada", "bo"]
-      .map(
-        (id) => `
-        INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
-          VALUES ('${id}', '${id}', 'null', 'codex', 'full', 0, 'ready');
-        INSERT INTO tasks (id, bot_id, title, status, created_at, updated_at, last_sequence)
-          VALUES ('${id}-chat', '${id}', 'Plan', 'idle', 1, 1, 0);
-        INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal, turn_id)
-          VALUES ('${id}-said', '${id}-chat', 'person', 'a word of theirs', 'finished', 1, 1, '${id}-turn');
-        INSERT INTO turns (id, task_id, message_id, status, created_at, started_at, ended_at)
-          VALUES ('${id}-turn', '${id}-chat', '${id}-said', 'finished', 1, 1, 2);
-        INSERT INTO items (turn_id, id, task_id, kind, status, title, detail_json, ordinal)
-          VALUES ('${id}-turn', 'item', '${id}-chat', 'command', 'completed', 'ls',
-            '${bad.includes(id) ? "a word of theirs" : "null"}', 1);`,
-      )
+      .map((id) => bot(id) + chat(id, `${id}-chat`) + said(`${id}-chat`, 1, bad.includes(id)))
       .join("\n");
 
   it("#7265: a start says the copy, the change and the check as it does each, and one that does none says none", async () => {
@@ -437,9 +440,13 @@ describe("the changed record, checked before it opens to apps", () => {
 
   it("#7265: a table that can't be read as this version reads it puts the record back", async () => {
     const { home, record } = oldHome();
-    const before = changed(record, "ALTER TABLE retries RENAME TO retries_lost;");
+    // One the list of chats never looks at.
+    const before = changed(
+      record,
+      "ALTER TABLE unknown_account_log RENAME TO unknown_account_log_lost;",
+    );
     const { failure, steps } = await started(home);
-    expect(failure).toBe("The changed record can't be read: retries.");
+    expect(failure).toBe("The changed record can't be read: unknown_account_log.");
     expect(steps).toEqual(["copying", "updating", "checking", null]);
     expect(rowsAt(record)).toEqual(before);
     expect(readAttempt(home)).toMatchObject({ failures: 1, reason: failure });
@@ -471,6 +478,34 @@ describe("the changed record, checked before it opens to apps", () => {
     changed(one.record, chats("ada"));
     expect((await started(one.home)).failure).toBeUndefined();
     expect(markAt(one.record)).toBe(SCHEMA_VERSION);
+  });
+
+  it("#7265: a bot's newest chat that was broken before stops no update while an older one of its opens", async () => {
+    const { home, record } = oldHome();
+    changed(
+      record,
+      bot("ada") +
+        chat("ada", "old") +
+        said("old", 1, false) +
+        chat("ada", "new") +
+        said("new", 9, true),
+    );
+    expect((await started(home)).failure).toBeUndefined();
+    expect(markAt(record)).toBe(SCHEMA_VERSION);
+  });
+
+  it("#7265: an empty chat never stands in for the one with messages that doesn't open, and is enough where all are empty", async () => {
+    const { home, record } = oldHome();
+    const before = changed(
+      record,
+      bot("ada") + chat("ada", "said") + said("said", 1, true) + bot("bo") + chat("bo", "empty"),
+    );
+    expect((await started(home)).failure).toBe("The changed record can't be read: no chat opens.");
+    expect(rowsAt(record)).toEqual(before);
+
+    const empty = oldHome();
+    changed(empty.record, bot("bo") + chat("bo", "empty"));
+    expect((await started(empty.home)).failure).toBeUndefined();
   });
 });
 

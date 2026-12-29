@@ -156,12 +156,14 @@ describe("the small window while a start takes long", () => {
     expect(plain.windows[0]!.line).toBe("");
   });
 
-  it("#7265: it stands a second at least when the record was changed; any other start waits for nothing", async () => {
-    const { slow } = followed();
+  it("#7265: it stands a second at least from when it is up, if the record was changed; any other start waits for nothing", async () => {
+    const { slow, windows } = followed();
     slow.opened();
     slow.step("checking");
-    await slow.seen();
     vi.advanceTimersByTime(CHANGING_START_MS);
+    // It takes a while to draw: that is no part of its second.
+    vi.advanceTimersByTime(SHOWN_MS - 100);
+    windows[0]!.heard.get("ready-to-show")!();
     let seen = false;
     const wait = slow.seen().then(() => (seen = true));
     vi.advanceTimersByTime(SHOWN_MS - 1);
@@ -173,8 +175,37 @@ describe("the small window while a start takes long", () => {
     const plain = followed();
     plain.slow.opened();
     vi.advanceTimersByTime(SLOW_START_MS);
-    expect(plain.standing()).toBe(1);
+    plain.windows[0]!.heard.get("ready-to-show")!();
     await plain.slow.seen();
+    expect(plain.standing()).toBe(1);
+  });
+
+  it("#7265: one that isn't up yet as the app's own window can show never comes up", async () => {
+    const { slow, windows, standing } = followed();
+    slow.opened();
+    slow.step("checking");
+    vi.advanceTimersByTime(CHANGING_START_MS);
+    expect(standing()).toBe(1);
+    await slow.seen();
+    expect(standing()).toBe(0);
+    vi.advanceTimersByTime(SLOW_START_MS);
+    slow.opened();
+    expect(windows).toHaveLength(1);
+    expect(windows[0]).toMatchObject({ shows: 0, quiet: 0 });
+  });
+
+  it("#7265: once up it takes the keyboard from another app only when Clawtrate is opened, never by itself", () => {
+    const { slow, windows, goTo } = followed();
+    slow.opened();
+    slow.step("copying");
+    goTo("another");
+    vi.advanceTimersByTime(CHANGING_START_MS);
+    windows[0]!.heard.get("ready-to-show")!();
+    slow.step("updating");
+    vi.advanceTimersByTime(SLOW_START_MS);
+    expect(windows[0]).toMatchObject({ shows: 0, quiet: 1 });
+    slow.opened();
+    expect(windows[0]).toMatchObject({ shows: 1, quiet: 1 });
   });
 
   it("#5901: a first start, with no chats to get ready, shows none however long it takes", () => {

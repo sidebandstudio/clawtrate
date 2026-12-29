@@ -38,7 +38,10 @@ export interface SlowStart {
   opened(): void;
   /** What the engine says it is doing to the record; null once it does none of it. */
   step(step: StartStep | null): void;
-  /** Settles once a window that speaks of a changed record has stood `SHOWN_MS`; at once without. */
+  /**
+   * The app's own window can show. Settles once one that speaks of a changed record has stood for
+   * `SHOWN_MS`; at once without. One not up yet goes, so that it doesn't come up only to go.
+   */
   seen(): Promise<void>;
   /** One try of the start. When it fails the window goes, before anything says why. */
   during<T>(attempt: () => Promise<T>): Promise<T>;
@@ -71,18 +74,20 @@ export function slowStart(
   /** `CHANGING_START_MS` of this try are over. */
   let soon = false;
   let step: StartStep | null = null;
-  let stood = Promise.resolve();
+  /** Settles once the window has been up for `SHOWN_MS`; undefined until it is up. */
+  let stood: Promise<void> | undefined;
   let up: ({ win: BrowserWindow } & SmallWindow) | null = null;
   const look = () => {
-    if (!hasRecord || over || !(slow || (soon && changing)) || !wanted || ending()) return;
-    if (up) return void (up.win.isVisible() && up.win.show());
+    if (up || !hasRecord || over || !(slow || (soon && changing)) || !wanted || ending()) return;
     let win: BrowserWindow | undefined;
     try {
       win = open();
       shown = true;
-      up = { win, ...showSmallWindow(win, startingPage, icon, ending, inFront) };
+      const onShown = () => {
+        stood = new Promise((resolve) => setTimeout(resolve, SHOWN_MS));
+      };
+      up = { win, ...showSmallWindow(win, startingPage, icon, ending, inFront, onShown) };
       if (step !== null) up.say(step);
-      if (changing) stood = new Promise((resolve) => setTimeout(resolve, SHOWN_MS));
     } catch (error) {
       // What only speaks of the start never ends it.
       console.warn(`[start] ${error instanceof Error ? error.message : String(error)}`);
@@ -95,7 +100,7 @@ export function slowStart(
     timer = undefined;
     slow = soon = changing = false;
     step = null;
-    stood = Promise.resolve();
+    stood = undefined;
     const was = up;
     up = null;
     if (was && !was.win.isDestroyed()) was.away();
@@ -114,6 +119,8 @@ export function slowStart(
   return {
     opened() {
       wanted = true;
+      // Only this brings it to the front: no timer takes the keyboard from another app.
+      if (up && !over && !ending() && up.win.isVisible()) up.win.show();
       look();
     },
     step(now) {
@@ -123,7 +130,10 @@ export function slowStart(
       if (up) up.say(now);
       else look();
     },
-    seen: () => stood,
+    async seen() {
+      if (up && stood === undefined) away();
+      else if (changing) await stood;
+    },
     async during(attempt) {
       // Tried again after a failure: its wait begins anew.
       if (timer === undefined && !over) wait();
