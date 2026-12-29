@@ -14,9 +14,10 @@
 // it is asked for its state, and paints and listens only once `start` is called.
 
 import { useSyncExternalStore } from "react";
-import { paletteFrom, type Mode, type Palette } from "./colour.ts";
+import { contrastOf, paletteFrom, type Mode, type Palette } from "./colour.ts";
 import {
   disabledLabel,
+  over,
   primaryHover,
   themeColors,
   readOverrides,
@@ -181,6 +182,10 @@ export type AppearanceHost = {
 /** The root's class while a switch fades the colours it paints, and for how long. */
 export const SWITCHING_CLASS = "ts-switching";
 export const SWITCHING_MS = 245;
+
+/** A selected fill with less contrast than this on a menu can't be seen. Built-in themes have 1.19
+ *  or more. */
+const SEEN_FILL = 1.1;
 
 const MODES: readonly ModeChoice[] = ["dark", "light", "system"];
 const SIDES = ["light", "dark"] as const;
@@ -624,6 +629,10 @@ export function createAppearanceStore(host: AppearanceHost) {
     root.dataset.theme = preview ? side : at.mode;
     root.dataset.palette = preview ? "preview" : theme.id;
     root.dataset.sidebarPictures = at.sidebarPictures;
+    const { "--bg-selected": selected, "--bg-raised": menu } = tokens;
+    if (selected && menu && contrastOf(over(selected, menu), menu) < SEEN_FILL)
+      root.dataset.selectedFill = "unseen";
+    else delete root.dataset.selectedFill;
     paintLook(root, theme, side);
     if (at.bubbles === "neutral") root.dataset.bubbles = "neutral";
     else delete root.dataset.bubbles;
