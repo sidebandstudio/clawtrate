@@ -174,6 +174,7 @@ import type { LimitedInput, LimitedTurn } from "../chat/limited.ts";
 import { withoutAsks } from "../chat/reading.ts";
 import { CANT_ONLY_ANSWER, CANT_WORK, ONLY_ANSWERS_HERE, WORK_OFF } from "../chat/work.ts";
 import type { Live } from "./live.ts";
+import { LIMIT_SAID_FROM_MS, type LimitNear } from "./limit-near.ts";
 import type { LoadingTasks } from "./loading.ts";
 import {
   cutOffLine,
@@ -493,6 +494,8 @@ export interface TurnRunnerOptions {
   live: Live;
   /** Told which tasks' turns wait for their program to load the person's tools. */
   loading?: LoadingTasks;
+  /** Told which tasks' runs the time limit stops soon, and in how many minutes. */
+  near?: LimitNear;
   clock: TurnClock;
   /** The environment an agent's program runs with. */
   env?: Readonly<Record<string, string>>;
@@ -1516,6 +1519,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     limitReads,
     hasOnlyFree = () => false,
     loading,
+    near,
   } = options;
   const sessions = new Map<string, Held>();
   const active = new Map<string, Running>();
@@ -2048,6 +2052,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (active.get(turn.taskId) === turn) {
       active.delete(turn.taskId);
       loading?.set(turn.taskId, false);
+      near?.set(turn.taskId, undefined);
     }
     if (active.size === 0) stopLimitCheck();
     const held = turn.session;
@@ -2089,6 +2094,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (active.get(turn.taskId) === turn) {
       active.delete(turn.taskId);
       loading?.set(turn.taskId, false);
+      near?.set(turn.taskId, undefined);
     }
     if (active.size === 0) stopLimitCheck();
     turn.markStarted();
@@ -2119,6 +2125,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (active.get(turn.taskId) === turn) {
       active.delete(turn.taskId);
       loading?.set(turn.taskId, false);
+      near?.set(turn.taskId, undefined);
     }
     if (active.size === 0) stopLimitCheck();
     turn.markStarted();
@@ -2458,7 +2465,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const limit = record.view((state) => state.settings().turnLimitMinutes) * 60_000;
     for (const turn of [...active.values()]) {
       if (turn.ended || turn.limitReached || turn.startedAt === undefined) continue;
-      if ((turn.waitingSince ?? clock.now()) - turn.startedAt - turn.waited < limit) continue;
+      const left = limit - ((turn.waitingSince ?? clock.now()) - turn.startedAt - turn.waited);
+      // Said only while it runs down: not while the run waits for the person, or is being stopped.
+      const says = turn.waitingSince === undefined && !turn.stopRequested;
+      const soon = says && left > 0 && left <= LIMIT_SAID_FROM_MS;
+      near?.set(turn.taskId, soon ? Math.ceil(left / 60_000) : undefined);
+      if (left > 0) continue;
       turn.limitReached = true;
       commitAs(turn.taskId, `${turn.prefix}:limit`, "turn.limit", {
         turnId: turn.id,

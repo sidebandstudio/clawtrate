@@ -746,18 +746,16 @@ const TranscriptView = memo(function TranscriptView({
   const transcript = team?.chat.transcript ?? given;
   const teamQuiet = useSameSet(team?.chat.quiet ?? null);
   const reading = useReading();
-  const { bots, tasksByBot, connection, openclawUpdating, discovery, turnLimitMinutes } =
-    useClawtrateSelector(
-      (s) => ({
-        bots: s.bots,
-        tasksByBot: s.tasksByBot,
-        connection: s.connection,
-        openclawUpdating: s.openclawUpdating,
-        discovery: s.discovery,
-        turnLimitMinutes: s.turnLimitMinutes,
-      }),
-      shallowEqual,
-    );
+  const { bots, tasksByBot, connection, openclawUpdating, discovery } = useClawtrateSelector(
+    (s) => ({
+      bots: s.bots,
+      tasksByBot: s.tasksByBot,
+      connection: s.connection,
+      openclawUpdating: s.openclawUpdating,
+      discovery: s.discovery,
+    }),
+    shallowEqual,
+  );
   const starter = useMemo(() => starterOf(task, bots, tasksByBot), [task, bots, tasksByBot]);
   const routineBot = useClawtrateSelector((s) => routineBotOf(s, task));
   // The gateway's update notice is drawn as a line only in the main bot's main conversation (F-590).
@@ -871,10 +869,10 @@ const TranscriptView = memo(function TranscriptView({
         quiet: !commandsShown,
         thinking: thinkingShown,
         nothingNewFor,
-        turnLimitMinutes,
         personAtMac: task.personAtMac,
         pausedOn: waitsOn,
         loadsTools: task.loadsTools,
+        limitIn: task.limitIn,
         team: teamQuiet,
       }),
     [
@@ -889,7 +887,6 @@ const TranscriptView = memo(function TranscriptView({
       commandsShown,
       thinkingShown,
       nothingNewFor,
-      turnLimitMinutes,
       teamQuiet,
       quick,
     ],
@@ -2154,14 +2151,14 @@ type LiveOptions = {
   thinking?: boolean;
   /** Whole minutes the open run has sent nothing, once that is long enough to say (F-642). */
   nothingNewFor?: number | null;
-  /** The engine's time limit for a run, in minutes, where it is known (#7312). */
-  turnLimitMinutes?: number | undefined;
   /** The bot waits while someone uses its Mac. */
   personAtMac?: boolean | undefined;
   /** The computer the bot waits for while someone has control of it. */
   pausedOn?: string | undefined;
   /** The run waits while OpenCode loads the person's own tools. */
   loadsTools?: boolean | undefined;
+  /** The minutes before the engine's time limit stops the run, once few are left (#7312). */
+  limitIn?: number | undefined;
   /** The calls that have just ended and still say they run (`useQuickSteps`). */
   quick?: ReadonlySet<string>;
   /**
