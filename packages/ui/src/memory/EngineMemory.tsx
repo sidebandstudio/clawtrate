@@ -13,7 +13,7 @@ import {
   type MemoryScope,
   type MemoryUnread,
 } from "@clawtrate/core";
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePageDraft, type DraftKind } from "../bots/page-drafts.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { machineName } from "../format.ts";
@@ -159,12 +159,19 @@ export function useMemoryItems({
   const canEdit = online && connection.canManage;
   // A missing folder keeps every change shown but unusable, and the page says why.
   const locked = busy || !!missingFolder;
+  const botNames = useMemo(
+    () => new Map(state.bots.map((bot) => [bot.id, bot.name])),
+    [state.bots],
+  );
+  const titles = useMemo(() => {
+    const byKey = new Map<string, string>();
+    for (const tasks of Object.values(state.tasksByBot))
+      for (const { key, title } of tasks) if (!byKey.has(key)) byKey.set(key, title);
+    return byKey;
+  }, [state.tasksByBot]);
   const names: MemoryNames = {
-    bot: (id) => state.bots.find((bot) => bot.id === id)?.name ?? null,
-    task: (id) =>
-      Object.values(state.tasksByBot)
-        .flat()
-        .find((task) => task.key === id)?.title ?? null,
+    bot: (id) => botNames.get(id) ?? null,
+    task: (id) => titles.get(id) ?? null,
   };
 
   const editing = draft && slotOf(draft);
@@ -546,7 +553,7 @@ export function useMemoryItems({
         {couldnt(failed)}
         {kept(list, (item) => item.scope === key)}
         {list.length > 0 ? (
-          <MemoryList rows={list.map(rowOf)} />
+          <MemoryList items={list} row={rowOf} />
         ) : (
           !adding &&
           failed.length === 0 && (
@@ -660,6 +667,8 @@ export function EngineMemory({
     if (document.activeElement !== noteRow.current) title.current?.focus();
   }, [note]);
 
+  const groups = useMemo(() => items && memoryGroups(items, usesProfile), [items, usesProfile]);
+  const stops = useMemo(() => groups && readingStops(groups), [groups]);
   if (previewing)
     return (
       <ContextPreview
@@ -670,8 +679,6 @@ export function EngineMemory({
       />
     );
 
-  const groups = items && memoryGroups(items, usesProfile);
-  const stops = groups && readingStops(groups);
   const tooLong = !!stops && stops.size > 0;
   /** An item's row, under the line where the bot's reading stops when it stops before it. */
   const rowOf = (item: MemoryEntry) =>
@@ -687,9 +694,9 @@ export function EngineMemory({
   const editedTask = draft && "item" in draft ? draft.item.taskId : undefined;
   // So does one whose notes couldn't be read, which says so under its name.
   const unreadTasks = unread.flatMap((file) => (file.taskId === undefined ? [] : [file.taskId]));
+  const tasks = [...(groups?.tasks ?? [])];
   for (const taskId of [editedTask, ...unreadTasks])
-    if (groups && taskId && !groups.tasks.some((each) => each.taskId === taskId))
-      groups.tasks.push({ taskId, items: [] });
+    if (taskId && !tasks.some((each) => each.taskId === taskId)) tasks.push({ taskId, items: [] });
   const page = (
     // Kept while a note is open, so the list is as it was after it.
     <div data-testid="memory-page" hidden={note !== null}>
@@ -737,16 +744,16 @@ export function EngineMemory({
             { scope: "bot", label: `Add something ${name} remembers` },
             rowOf,
           )}
-          {groups.tasks.length > 0 && (
+          {tasks.length > 0 && (
             <section data-group="task">
               <h4 className="b-group">{THIS_CONVERSATION}</h4>
               <p className="b-hint">{conversationLine(name)}</p>
-              {groups.tasks.map(({ taskId, items: notes }) => (
+              {tasks.map(({ taskId, items: notes }) => (
                 <section key={taskId}>
                   <h5 className="b-group">{names.task(taskId) ?? "A conversation"}</h5>
                   {couldnt(unread.filter((file) => file.taskId === taskId))}
                   {kept(notes, (item) => item.taskId === taskId)}
-                  <MemoryList rows={notes.map(rowOf)} />
+                  <MemoryList items={notes} row={rowOf} />
                 </section>
               ))}
             </section>

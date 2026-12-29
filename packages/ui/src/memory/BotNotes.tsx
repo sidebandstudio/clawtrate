@@ -74,7 +74,8 @@ export function BotNotes({
       )}
       <MemoryList
         facts
-        rows={notes.map((note) => (
+        items={notes}
+        row={(note) => (
           <div key={note.path}>
             <button
               type="button"
@@ -95,7 +96,7 @@ export function BotNotes({
               <ChevronIcon />
             </button>
           </div>
-        ))}
+        )}
       />
     </section>
   );
