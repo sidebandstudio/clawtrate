@@ -157,6 +157,10 @@ export function writeDraft(key: string, text: string, secret = false, earlier = 
     else storage().removeItem(WORDS_ALONE + key);
   });
 }
+/** Keep an oversized draft in this window without removing another window's stored copy. */
+export function keepDraftHere(key: string, text: string): void {
+  write(key, text, true, "", () => undefined);
+}
 /** Remove only the copy this save wrote. A newer draft can live in this window or another. */
 export function removeStoredDraft(key: string, expected: string): void {
   const name = WORDS_ALONE + key;
