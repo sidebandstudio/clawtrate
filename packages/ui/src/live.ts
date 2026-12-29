@@ -11,7 +11,9 @@ import {
   notRunCause,
   notRunRetryKey,
   notRunRetryRecorded,
+  personRowFrom,
   replyAwaited,
+  rowAt,
   repeatedNotRun,
   retryPlan,
   type NotRunCause,
@@ -58,6 +60,7 @@ import {
 import type { FolderWords, HandoffStop, RecoveryReason } from "@clawtrate/core";
 import { RUNS_ON_WORDS } from "./bots/runs-on-words.ts";
 import { availableScreen, machineName, sentence } from "./format.ts";
+import { refusalWords } from "./refusal-words.ts";
 
 /** The state avatar's states (section 4). */
 export type AvatarState =
@@ -78,12 +81,7 @@ export function currentRun(transcript: Transcript | undefined): Run | undefined 
 export { folderWords, questionPending };
 export type { FolderWords };
 
-/**
- * A refusal's own words. In the desktop app they arrive after Electron's and the host's error name
- * ("Error invoking remote method '…': Error: …").
- */
-export const refusalWords = (message: string) =>
-  message.replace(/^Error invoking remote method '[^']*': (?:\w+: )?/, "");
+export { refusalWords };
 
 const folderMessage = (message: string | null | undefined) => message && refusalWords(message);
 
@@ -1444,9 +1442,9 @@ function ownRow(run: Run, calls: ReadonlySet<string>, item: TranscriptItem): boo
  */
 export function callsWithoutRow(run: Run, items: readonly TranscriptItem[]): boolean {
   const calls = callIds(run);
-  const at = items.findIndex((item) => item.id === run.anchorItemId);
+  const at = rowAt(items, run.anchorItemId);
   if (calls.size === 0 || at === -1) return false;
-  const next = items.findIndex((item, i) => i > at && item.role === "user");
+  const next = personRowFrom(items, at + 1);
   return (
     !items
       .slice(at + 1, next === -1 ? undefined : next)
@@ -1511,7 +1509,7 @@ export function nextRunRow(
   run: Run,
   transcript: Pick<Transcript, "items" | "runs">,
 ): string | null {
-  const at = transcript.items.findIndex((item) => item.id === run.anchorItemId);
+  const at = rowAt(transcript.items, run.anchorItemId);
   if (at < 0) return null;
   const starts = new Set(
     transcript.runs.filter((each) => each !== run).map((each) => each.anchorItemId),

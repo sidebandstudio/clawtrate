@@ -957,6 +957,7 @@ export function createDevices(options: DevicesOptions): Devices {
             rows.twoConnected(session.id) && { twoConnected: true as const }),
           ...(view !== "machines" &&
             session.activeAt !== undefined && { activeAt: session.activeAt }),
+          ...(view === "owner" && isIPhone(session) && { iphone: true as const }),
           ...(view === "owner" &&
             (session.ownerDevice
               ? { ownerDevice: true as const }
@@ -964,10 +965,7 @@ export function createDevices(options: DevicesOptions): Devices {
                   mayMark: since === undefined ? ("alone" as const) : ("team" as const),
                   ...(since !== undefined &&
                     session.createdAt >= since && { waits: true as const }),
-                  ...(isIPhone(session) && {
-                    iphone: true as const,
-                    markCode: session.markCode === true,
-                  }),
+                  ...(isIPhone(session) && { markCode: session.markCode === true }),
                 })),
         })),
     offs: () => offs,

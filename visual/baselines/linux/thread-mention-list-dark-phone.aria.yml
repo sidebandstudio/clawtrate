@@ -69,9 +69,9 @@
         - code: du
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - status
-  - listbox "Mention a bot, routine or task":
+  - listbox "Mention a bot, routine or chat":
     - option "@Morning disk check Routine" [selected]
-    - option "Weekly backup check Task"
+    - option "Weekly backup check Chat"
   - button "Attach files"
   - textbox "Message Otto": Compare it with @check
   - button "Send"

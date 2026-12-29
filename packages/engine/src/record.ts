@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { RequestAnswer } from "@clawtrate/agents";
 import { DECIDERS } from "./commands.ts";
-import { enqueueEffect, settle } from "./effects.ts";
+import { enqueueEffect, RUNNING_EFFECT, settle } from "./effects.ts";
 import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
 import { shellWidgets } from "./widgets.ts";
@@ -59,7 +59,13 @@ import { readSettings } from "./settings.ts";
 import { shellSubscriptions } from "./subscriptions/record.ts";
 import { READERS } from "./reads.ts";
 import { PROJECTORS, stateView } from "./state.ts";
-import { afterValues, paging, shellTasks, withArchivedTasks } from "./tasks/state.ts";
+import {
+  afterValues,
+  paging,
+  shellTasks,
+  withArchivedTasks,
+  withOwnModels,
+} from "./tasks/state.ts";
 import { settingsChanged } from "./bots/changes.ts";
 import { botsDeleted, deletedSaid } from "./bots/deleted.ts";
 import {
@@ -149,6 +155,7 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
   // Only a kind this engine knows: anything else in the column answers with no kind.
   refusedKind:
     row.refused_kind === "active-run" ||
+    row.refused_kind === "new-messages" ||
     row.refused_kind === "undo-blocked" ||
     row.refused_kind === "undo-unfinished" ||
     row.refused_kind === "group-unavailable" ||
@@ -367,13 +374,23 @@ export class EngineRecord {
     return transaction(db, read, "DEFERRED");
   }
 
-  /** `at`, the time now, leaves out a usage limit whose reset has passed. */
-  shell(at = Date.now(), computer = false, apps = false, widgets = false): Shell {
+  /**
+   * `at`, the time now, leaves out a usage limit whose reset has passed. With several people,
+   * `teamChats` takes the matching chats for each team so the server can pick each person's.
+   */
+  shell(
+    at = Date.now(),
+    computer = false,
+    apps = false,
+    widgets = false,
+    teamChats?: Map<string, string[]>,
+  ): Shell {
+    const state = this.#state(this.#db);
     return transaction(
       this.#db,
       () => ({
         sequence: log.headSequence(this.#db),
-        tasks: withTeamChats(this.#db, this.#state(this.#db), shellTasks(this.#db, computer)),
+        tasks: withTeamChats(this.#db, state, shellTasks(this.#db, computer)),
         bots: withLastUse(
           this.#db,
           withArchivedTasks(
@@ -382,8 +399,9 @@ export class EngineRecord {
               this.#db,
               withAsksWithout(
                 this.#db,
-                listBotRows(this.#db, this.#botsRoot).map((bot) => ({
+                withOwnModels(this.#db, listBotRows(this.#db, this.#botsRoot)).map((bot) => ({
                   ...toShellBot(bot),
+                  ...(bot.ownModels && { ownModels: bot.ownModels }),
                   ...(computer &&
                     bot.worksOn === null && {
                       canUseMac: bot.canUseMac,
@@ -395,7 +413,7 @@ export class EngineRecord {
             computer,
           ),
         ),
-        botTeams: shellBotTeams(this.#db),
+        botTeams: shellBotTeams(this.#db, teamChats && state.team() ? teamChats : undefined),
         ...(apps && { apps: shellApps(this.#db) }),
         ...(widgets && { widgets: shellWidgets(this.#db) }),
         ...shellImport(this.#db),
@@ -416,6 +434,14 @@ export class EngineRecord {
           transaction(this.#db, () => reader(this.#db, payload, this.#state(this.#db)), "DEFERRED"),
       ]),
     );
+  }
+
+  /** The hash of every stored file a chat or a routine holds. */
+  usedFiles(): Set<string> {
+    const rows = this.#db
+      .prepare("SELECT hash FROM files UNION ALL SELECT hash FROM check_in_files")
+      .all();
+    return new Set(rows.map((row) => String(row.hash)));
   }
 
   /** A read of apps (`apps/reads.ts`), which goes by who asks. */
@@ -988,7 +1014,7 @@ export class EngineRecord {
     if (this.#worker) return;
     const running = this.#db
       .prepare(
-        "SELECT effect_id, payload_json FROM effects WHERE kind = 'bot.remove' AND status = 'running'",
+        `SELECT effect_id, payload_json FROM effects WHERE kind = 'bot.remove' AND ${RUNNING_EFFECT}`,
       )
       .all();
     for (const effect of running) {
