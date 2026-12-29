@@ -1099,6 +1099,7 @@ describe("notifications to a closed device", () => {
         value: null,
       });
       if (!stay) await closeDevice(me, { peer, id: phone.id });
+      return peer;
     };
     return { begin, attach, sender, server, clock, record, commit, options };
   }
@@ -1131,6 +1132,25 @@ describe("notifications to a closed device", () => {
     clock.advance(1);
     await vi.waitFor(() => expect(sender.bodies).toHaveLength(3));
   });
+
+  it.each(["device.push.clear", "device.push.set"])(
+    "#108: %s without a start address still ends a running activity",
+    async (command) => {
+      const { begin, attach, sender, commit } = await activityPhone();
+      const { turnId } = begin();
+      await sender.received(1);
+      const peer = await attach(turnId, "live", true);
+      const choices =
+        command === "device.push.clear" ? {} : { widgets: "widget", key: phoneKey().key };
+      expect(await ask(peer, "call", command, choices)).toEqual({ value: null });
+      commit("turn.end", { turnId, status: "finished" });
+      await vi.waitFor(() =>
+        expect(parsed(sender)).toContainEqual(
+          expect.objectContaining({ event: "end", address: "live", turnId }),
+        ),
+      );
+    },
+  );
 
   it("#108: a resumed run keeps its activity and an end during recovery reaches it", async () => {
     const { begin, attach, sender, server, clock, record, commit, options } = await activityPhone();

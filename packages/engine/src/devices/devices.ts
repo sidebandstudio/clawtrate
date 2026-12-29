@@ -923,12 +923,12 @@ export function createDevices(options: DevicesOptions): Devices {
     setPush(id, address, given, givenKey = null) {
       const session = live().find((each) => each.id === id);
       if (session === undefined) return false;
-      // An address alone keeps no choices and no key, as before the device could give them.
+      // Switching off new activities must leave the engine able to end one already on screen.
+      const activities = session.pushChoices?.activities;
+      if (activities) given = { ...given, activities };
       const clear = address === null && !hasScreens(given);
       const choices =
         clear || given === undefined || Object.keys(given).length === 0 ? null : given;
-      if (choices?.activityStart && session.pushChoices?.activities)
-        choices.activities = session.pushChoices.activities;
       if (choices?.widgets && session.pushChoices?.widgetSentAt !== undefined)
         choices.widgetSentAt = session.pushChoices.widgetSentAt;
       const key = clear ? null : givenKey;
