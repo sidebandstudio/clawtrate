@@ -503,6 +503,12 @@
   .s-filter {
     min-height: 40px;
   }
+  .s-group[data-group="saved"] .s-first:has(.s-meta) {
+    flex-direction: column;
+  }
+  .s-saved-separator {
+    display: none;
+  }
   .s-pair > .s-action {
     min-height: 44px;
     padding: 4px 14px;

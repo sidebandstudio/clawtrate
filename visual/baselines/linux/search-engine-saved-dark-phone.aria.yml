@@ -110,13 +110,13 @@
   - button "Back"
   - button "Saved answers" [pressed]: Saved
   - listbox "Results":
-    - group "Saved answers · 3":
-      - paragraph: Saved answers · 3
-      - 'option "Disk almost full on the media box, Otto, saved Today 5:39 PM: Done. The disk is now at 61%."': Disk almost full on the media box · Otto · 1m Done. The disk is now at 61%.
+    - group "Saved answers · 2":
+      - paragraph: Saved answers · 2
+      - 'option "Disk almost full on the media box, Otto, saved Today 5:39 PM: Done. The disk is now at 61%."': Disk almost full on the media box Otto · 1m Done. The disk is now at 61%.
       - 'option "Remove, Disk almost full on the media box, Otto: Done. The disk is now at 61%."': Remove
-      - 'option "Weekly backup check, Otto, saved Fri, Nov 13 5:40 PM: All six backups ran. Removed from saved answers."': Weekly backup check · Otto · 3d All six backups ran. Removed from saved answers.
+      - 'option "Weekly backup check, Otto, saved Fri, Nov 13 5:40 PM: All six backups ran. Removed from saved answers."': Weekly backup check Otto · 3d All six backups ran. Removed from saved answers.
       - 'option "Put back, Weekly backup check, Otto: All six backups ran." [selected]': Put back
-      - 'option "Old printer driver, settled, Otto, saved Sat, Nov 7 5:40 PM: Use the driver from the maker."': Old printer driver · Otto · Settled · 9d Use the driver from the maker.
+      - 'option "Old printer driver, settled, Otto, saved Sat, Nov 7 5:40 PM: Use the driver from the maker."': Old printer driver Otto · Settled · 9d Use the driver from the maker.
       - 'option "Remove, Old printer driver, Otto: Use the driver from the maker."': Remove
   - status: Removed from saved answers.
 - status

@@ -232,6 +232,8 @@ type Group = {
   name: string;
   /** Results it found; drawn after the name. */
   count: number;
+  /** Removed answers stay available to put back, even after the last removal. */
+  hasRemoved?: boolean;
   lines: string[];
   tone?: "danger";
   sections: Section[];
@@ -2034,6 +2036,7 @@ export function SearchPalette({
       more,
       mark,
     }: NonNullable<typeof saved>): Group {
+      let count = 0;
       const rows = answers.flatMap((answer): Row[] => {
         const { messageId, botId, taskId, savedAt, archivedTitle, text: line } = answer;
         const task = taskByKey.get(taskId);
@@ -2063,6 +2066,7 @@ export function SearchPalette({
         const did = marks.get(messageId)?.state;
         const note = did && SAVED_NOTE[did];
         const gone = did === "removed" || did === "adding" || did === "not-added";
+        if (!gone) count++;
         const idle = did === "removing" || did === "adding";
         const does = gone ? SEARCH_WORDS.putBack : SEARCH_WORDS.remove;
         const aside: Row = {
@@ -2086,7 +2090,7 @@ export function SearchPalette({
               <>
                 <span className="s-title">{title}</span>
                 <span className="s-meta">
-                  {" · "}
+                  <span className="s-saved-separator"> · </span>
                   {botName(botId)}
                   {settled && ` · ${SEARCH_WORDS.settled}`}
                   <ResultAge at={savedAt} className="s-time" />
@@ -2112,7 +2116,8 @@ export function SearchPalette({
       return {
         id: "saved",
         name: "Saved answers",
-        count: rows.length,
+        count,
+        hasRemoved: count < rows.length,
         lines: failed ? [SEARCH_WORDS.savedFailed] : [],
         ...(failed && { tone: "danger" as const }),
         sections: [{ line: null, rows }],
@@ -2184,9 +2189,7 @@ export function SearchPalette({
     routinePage,
   ]);
 
-  // Only a group that found something is drawn, or one that failed or has more to search on
-  // request (`isDrawn`).
-  const drawn = groups.filter(isDrawn);
+  const drawn = groups.filter((group) => group.hasRemoved || isDrawn(group));
   const pending = groups.some((group) => group.searching);
   const reading = groups.some((group) => group.reading);
   const found = groups.reduce((sum, group) => sum + group.count, 0);
@@ -2688,7 +2691,7 @@ export function SearchPalette({
                   <div className="s-group-head" role="presentation">
                     <p className="s-group-name" id={`s-g-${group.id}`}>
                       {group.name}
-                      {group.count > 0 ? ` · ${group.count}` : ""}
+                      {group.count > 0 || group.hasRemoved ? ` · ${group.count}` : ""}
                     </p>
                     {group.lines.length > 0 && (
                       <div className="s-group-lines" id={`s-l-${group.id}`}>
