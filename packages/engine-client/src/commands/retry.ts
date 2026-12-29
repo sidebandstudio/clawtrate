@@ -5,6 +5,7 @@
 // is made from the message's own (`sendAgainId`): the record says which message it is again, also
 // after a restart and on every device, and one pressed twice, wherever, goes once.
 import {
+  SENT_AGAIN_KEPT,
   sendAgainId,
   sendAgainPrefix,
   unsureSend,
@@ -206,8 +207,10 @@ async function retryNotRun(command: NotRun, viewer: Viewer): Promise<void> {
         : { messageId, failed: error };
     }
   });
-  if (retried.kept !== undefined) throw new Error(retried.kept.reason);
-  if (retried.failed !== undefined) throw retried.failed;
+  // Either way its copy went, which comes first: why alone reads as if nothing was sent.
+  const why = retried.kept ?? retried.failed;
+  if (why !== undefined)
+    throw new Error(`${SENT_AGAIN_KEPT} ${why instanceof Error ? why.message : String(why)}`);
 }
 
 /** Its card put away on this device: the message stays, with its files and links. */

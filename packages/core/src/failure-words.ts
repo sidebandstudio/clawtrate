@@ -18,6 +18,9 @@ export const ENGINE_AWAY =
  */
 export const ENGINE_UNCONFIRMED =
   "Your bots' computer didn't confirm this. Check whether it changed before you try again.";
+/** Try again whose copy went, where the message that never ran couldn't be removed; why comes after. */
+export const SENT_AGAIN_KEPT =
+  "Your message was sent again. The one that didn't run couldn't be removed.";
 /** What the Effort menu says when the bot's effort was changed elsewhere since it was drawn. */
 export const EFFORT_CHANGED_ELSEWHERE =
   "The effort was changed elsewhere. Choose again if you still want yours.";

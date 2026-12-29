@@ -9,6 +9,7 @@ import {
   CHANGED_WHILE_CHOOSING,
   initialState,
   parseBridgeCommand,
+  SENT_AGAIN_KEPT,
   sendAgainId,
   sendAgainPrefix,
   validateAttachmentMeta,
@@ -690,8 +691,10 @@ describe("a message whose turn never started, on the engine", () => {
         : command(kind, payload, outgoing);
     const press = () =>
       session.apply({ type: "retryNotRun", key, runId: turn.id, stamp: stamp(me.client) });
-    await expect(press()).rejects.toThrow();
-    await expect(press()).rejects.toThrow();
+    // Each says first that the message went (#7254), as nothing else does.
+    const said = `${SENT_AGAIN_KEPT} ${new OutcomeUnknownError().message}`;
+    await expect(press()).rejects.toThrow(said);
+    await expect(press()).rejects.toThrow(said);
     expect(frames(me, "message.send")).toHaveLength(2);
     await until(me.client, () => persons(me, key).length === 2);
     expect(persons(me, key).map((each) => each.id)).toContain(messageId);
@@ -731,7 +734,7 @@ describe("a message whose turn never started, on the engine", () => {
     const { me, session, key, turn } = await sent([FAIL, ANSWER]);
     await expect(
       session.apply({ type: "retryNotRun", key, runId: turn.id, stamp: stamp(me.client) }),
-    ).rejects.toThrow("The bot has already read this message.");
+    ).rejects.toThrow(`${SENT_AGAIN_KEPT} The bot has already read this message.`);
     await until(me.client, () => persons(me, key).length === 2);
     await answered(me, key);
   });

@@ -44,6 +44,7 @@ import {
   isPersonsOwn,
   isTerminal,
   refusedWeekLimit,
+  SENT_AGAIN_KEPT,
   type Bot,
   type OutgoingMessage,
   type Run,
@@ -647,6 +648,9 @@ function RunEndingCard({
   const [retryError, setRetryError] = useState<string | null>(null);
   /** Try again refused at the bot's weekly limit. */
   const [atLimit, setAtLimit] = useState<AtWeekLimit | null>(null);
+  const retrySaid = retryError?.includes(SENT_AGAIN_KEPT)
+    ? retryError
+    : `Couldn't send it again: ${retryError}`;
   const beforeRetry = () => {
     setRetryError(null);
     setAtLimit(null);
@@ -832,7 +836,7 @@ function RunEndingCard({
             </p>
           )}
           {handoffs.length > 0 && <HandoffList lines={handoffs} />}
-          {retryError && <p data-testid="retry-error">Couldn't send it again: {retryError}</p>}
+          {retryError && <p data-testid="retry-error">{retrySaid}</p>}
           {atLimit && (
             <WeekLimitRefusal
               at={atLimit}
@@ -1565,7 +1569,7 @@ function RunEndingCard({
       )}
       {retryError && (
         <p className="turn-error-reason" data-testid="retry-error">
-          Couldn't send it again: {retryError}
+          {retrySaid}
         </p>
       )}
       {run.retryGatewayChanged && (
