@@ -13,7 +13,7 @@ The phone sends `POST /register` with `{ apnsToken, environment, for?, address? 
 | `activity-start` | ActivityKit push-to-start | `liveactivity` | `.push-type.liveactivity`          |
 | `activity`       | One running Live Activity | `liveactivity` | `.push-type.liveactivity`          |
 
-Wait for `pushWidgets: true` in the engine's welcome. Include `widgets` and `activityStart` alongside the alert `address`, brief `key` and choices on every `device.push.set`. Widgets require the key. When ActivityKit supplies or replaces a running activity's token, register it as `activity` and call `device.activity.set` with `{ turnId, address }` on the same paired device. Use the turn id in the activity’s attributes, even if the same task has started another turn. A sender that returns 400 or 404 for a new push disables both new kinds on that phone until its next set. Alerts keep working.
+Check the engine's welcome separately for each feature. Send `widgets` with the brief `key` when it says `pushWidgets: true`. Send `activityStart` when it says `pushActivities: true`. Each `device.push.set` replaces the registration, so include every address and choice the phone still wants. The phone can omit the alert `address` when it sends either of the other addresses. A 410 drops only the address that failed. When ActivityKit supplies or replaces a running activity's token, register it as `activity` and call `device.activity.set` with `{ turnId, address }` on the same paired device. Use the turn id in the activity’s attributes, even if the same task has started another turn. A sender that returns 400 or 404 for a new push disables both new kinds on that phone until its next set. Alerts keep working.
 
 ### Widget refresh
 
@@ -31,13 +31,13 @@ The engine sends `POST /` with `{ address, event, state, since, engineId, botId,
 
 [ActivityKit requires an alert at start](https://developer.apple.com/documentation/activitykit/starting-and-updating-live-activities-with-activitykit-push-notifications). A working start says “Working”. Only `needsYou` uses priority 10 and says “Needs you”. Other pushes use priority 5, which Apple excludes from its hourly update budget. Apple gives no fixed hourly count. The sender allows ten starts per hour, ten urgent pushes per hour and ten updates or ends per minute per address. It drops an activity address after [twelve hours](https://developer.apple.com/documentation/activitykit/displaying-live-data-with-live-activities).
 
-The engine gives widgets and activities four requests at a time, leaving all sixteen alert slots free. When a send fails temporarily it retries the latest activity state up to five times. It doubles the wait from one second and waits a minute after a 429. It never repeats a start after a lost reply or a 502, since Apple might have accepted it.
+The engine gives widgets and activities four requests at a time, leaving all sixteen alert slots free. When a send fails temporarily it retries the latest activity state up to five times. It doubles the wait from one second and waits a minute after a 429. For starts, the sender passes on an explicit 429 or 503 from Apple so the engine can retry. The engine never repeats a start after a lost reply or a 502, since Apple might have accepted it.
 
 ### What passes through the sender
 
 The sender sees APNs tokens, environments, addresses, timing, sizes and, for activities, ids and fixed status words. A bot id can come from its name. Use `botCode: true` with a key to send the same code as in alerts. The sender cannot read a widget's words or the phone's key. Apple gets no widget data. The sender logs no bodies, addresses or tokens. Keep request and response bodies out of proxy logs too.
 
-The store keeps alerts in the original table so an older sender can still register phones after a rollback. It allows 100,000 alert addresses and another 100,000 for widgets and activities together. New registrations over the limit get 429. A phone can register 20 times per hour per client address, with 1,000 registrations per hour across all clients.
+The store keeps alerts in the original table so an older sender can still register phones after a rollback. It allows 100,000 alert addresses and another 100,000 for widgets and activities together. New registrations over the limit get 429. Alerts have their own registration allowance. Widgets and activities share a separate one. Each allows 20 registrations per hour per client address and 1,000 per hour across all clients.
 
 Each widget address has at most one snapshot. The sender keeps the 1,024 newest snapshots across all addresses and evicts the oldest first. Even if every registration uses a made-up token and sends the full 48 KiB, the encoded snapshots take at most 64 MiB together.
 

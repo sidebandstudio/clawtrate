@@ -136,25 +136,28 @@ export function createHandler(options: HandlerOptions): Handler {
   const starts = windowLimit(10, REGISTER_WINDOW_MS, now);
   const urgent = windowLimit(10, REGISTER_WINDOW_MS, now);
   const pushLimit = windowLimit(PUSHES_PER_ADDRESS, PUSH_WINDOW_MS, now);
-  // No more clients in a window than registrations all of them may make, so a flood from many
-  // clients can't grow the per-client count without end.
-  const clientLimit = windowLimit(
-    REGISTERS_PER_CLIENT,
-    REGISTER_WINDOW_MS,
-    now,
-    REGISTERS_PER_WINDOW,
-  );
-  const allLimit = windowLimit(REGISTERS_PER_WINDOW, REGISTER_WINDOW_MS, now);
+  const registrations = () => {
+    const perClient = windowLimit(
+      REGISTERS_PER_CLIENT,
+      REGISTER_WINDOW_MS,
+      now,
+      REGISTERS_PER_WINDOW,
+    );
+    const total = windowLimit(REGISTERS_PER_WINDOW, REGISTER_WINDOW_MS, now);
+    return (client: string) => perClient(client) && total("");
+  };
+  const alerts = registrations();
+  const screens = registrations();
 
   const register = async (request: Request, client: string): Promise<Response> => {
-    // The client's own count first: what it refuses spends nothing of every phone's shared count.
-    if (!clientLimit(client) || !allLimit("")) return answer(429);
     const {
       apnsToken,
       environment,
       address,
       for: purpose = "alerts",
     } = (await readJson(request))?.body ?? {};
+    const allowed = purpose === "alerts" ? alerts : screens;
+    if (!allowed(client)) return answer(429);
     if (
       typeof apnsToken !== "string" ||
       !TOKEN.test(apnsToken) ||
@@ -311,7 +314,9 @@ export function createHandler(options: HandlerOptions): Handler {
         ? ` ${sent.reason}`
         : "";
     log(`${UNDELIVERED_LINE}: ${sent.status ?? "no answer"}${reason}.`);
-    // The engine tries a 5xx once more.
+    // A start with no answer may already be on the Lock Screen.
+    if (purpose === "activity-start" && (sent.status === 429 || sent.status === 503))
+      return answer(sent.status);
     return answer(502);
   };
 

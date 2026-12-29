@@ -1733,6 +1733,7 @@ const connection = object<ConnectionState>()({
   pushKinds: FLAG,
   pushBotCode: FLAG,
   pushWidgets: FLAG,
+  pushActivities: FLAG,
   apps: FLAG,
   widgets: FLAG,
   engineStartId: ID,

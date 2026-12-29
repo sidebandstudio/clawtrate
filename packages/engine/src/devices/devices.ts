@@ -355,10 +355,10 @@ export interface Devices {
    */
   setPush(id: string, address: string | null, choices?: PushChoices, key?: PushKey | null): boolean;
   keepActivity(id: string, turnId: string, keep?: KeptActivity): void;
-  /** The live sessions that keep a push address, with it, their choices, their key and scopes. */
+  /** A phone can keep widget and activity addresses without an alert address. */
   pushTargets(): {
     id: string;
-    address: string;
+    address: string | null;
     choices: PushChoices | null;
     key: PushKey | null;
     scopes: Scope[];
@@ -398,12 +398,15 @@ export interface DeviceMark {
   mark?: "done" | "can";
 }
 
+const hasScreens = (choices: PushChoices | null | undefined) =>
+  !!(choices?.widgets || choices?.activityStart || choices?.activities?.length);
+
 /**
  * An iPhone: the only app that gives an address for notifications, and by its first name, the one
  * the app gave it as it paired. One renamed with notifications off isn't known as one.
  */
-const isIPhone = ({ name, pushAddress }: Session): boolean =>
-  pushAddress !== null || /^iPhone\b/.test(name);
+const isIPhone = ({ name, pushAddress, pushChoices }: Session): boolean =>
+  pushAddress !== null || hasScreens(pushChoices) || /^iPhone\b/.test(name);
 
 /** The person a listed device belongs to, for who may be told. */
 const personOn = (
@@ -904,11 +907,12 @@ export function createDevices(options: DevicesOptions): Devices {
       const session = live().find((each) => each.id === id);
       if (session === undefined) return false;
       // An address alone keeps no choices and no key, as before the device could give them.
+      const clear = address === null && !hasScreens(given);
       const choices =
-        address === null || given === undefined || Object.keys(given).length === 0 ? null : given;
+        clear || given === undefined || Object.keys(given).length === 0 ? null : given;
       if (choices?.activityStart && session.pushChoices?.activities)
         choices.activities = session.pushChoices.activities;
-      const key = address === null ? null : givenKey;
+      const key = clear ? null : givenKey;
       // The same address, choices and key again write nothing.
       const same =
         JSON.stringify([session.pushChoices, session.pushKey]) === JSON.stringify([choices, key]);
@@ -935,15 +939,17 @@ export function createDevices(options: DevicesOptions): Devices {
     },
     pushTargets: () =>
       live().flatMap(({ id, pushAddress: address, pushChoices: choices, pushKey: key, scopes }) =>
-        address === null ? [] : [{ id, address, choices, key, scopes }],
+        address === null && !hasScreens(choices) ? [] : [{ id, address, choices, key, scopes }],
       ),
     dropPush(id, address) {
       const session = sessions.get(id);
       if (session?.pushAddress !== address) return;
       session.pushAddress = null;
-      session.pushChoices = null;
-      session.pushKey = null;
-      rows.setPush(id, null, null, null);
+      if (!hasScreens(session.pushChoices)) {
+        session.pushChoices = null;
+        session.pushKey = null;
+      }
+      rows.setPush(id, null, session.pushChoices, session.pushKey);
     },
     list: (connected, view = "devices", since, whose) =>
       live()
@@ -1379,8 +1385,10 @@ export function deviceCalls(
     // calling socket's device, never another's. No answer carries the address back.
     "device.push.set"(payload, caller) {
       if (caller.deviceId === undefined) return { refused: PUSH_NO_DEVICE };
-      if (!isPushAddress(payload.address)) return { refused: PUSH_BAD_ADDRESS };
-      const { widgets, activityStart, ...rest } = payload;
+      const { address, widgets, activityStart, ...rest } = payload;
+      if (address !== undefined && !isPushAddress(address)) return { refused: PUSH_BAD_ADDRESS };
+      if (address === undefined && widgets === undefined && activityStart === undefined)
+        return { refused: PUSH_BAD_ADDRESS };
       const choices = pushChoicesFrom(rest);
       if (choices === undefined) return { refused: PUSH_BAD_CHOICES };
       const key = payload.key === undefined ? null : pushKeyFrom(payload.key);
@@ -1394,7 +1402,7 @@ export function deviceCalls(
         if (!isPushAddress(activityStart)) return { refused: PUSH_BAD_ADDRESS };
         choices.activityStart = activityStart;
       }
-      if (!devices.setPush(caller.deviceId, payload.address, choices, key)) {
+      if (!devices.setPush(caller.deviceId, address ?? null, choices, key)) {
         return { refused: NO_SUCH_DEVICE };
       }
       return { value: null };

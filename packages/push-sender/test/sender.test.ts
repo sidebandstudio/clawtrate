@@ -186,6 +186,47 @@ describe("the push sender", () => {
     expect(lines).toEqual([GONE_LINE]);
   });
 
+  it("#108: registering activities cannot spend the allowance for alerts or renewals", async () => {
+    const { register, post } = await setUp();
+    const phone = { apnsToken: TOKEN, environment: "production" };
+    const activity = { ...phone, for: "activity" };
+    for (let n = 0; n < REGISTERS_PER_CLIENT; n++) await register(activity);
+    expect((await post("/register", activity)).status).toBe(429);
+    const address = await register(phone);
+    expect(await register({ ...phone, address, for: "alerts" })).toBe(address);
+    for (let n = REGISTERS_PER_CLIENT; n < REGISTERS_PER_WINDOW; n++)
+      await register(activity, String(n));
+    expect((await post("/register", activity, "next")).status).toBe(429);
+    expect(await register({ ...phone, address })).toBe(address);
+  });
+
+  it("#108: a refused activity start can be retried after throttling or unavailability", async () => {
+    const { register, post, apnsStandIn } = await setUp();
+    const address = await register({
+      apnsToken: TOKEN,
+      environment: "production",
+      for: "activity-start",
+    });
+    const body = {
+      address,
+      engineId: "engine",
+      botId: "bot",
+      taskId: "task",
+      turnId: "turn",
+      state: "working",
+      event: "start",
+      since: 0,
+    };
+    for (const [status, reason] of [
+      [429, "TooManyRequests"],
+      [503, "ServiceUnavailable"],
+    ] as const) {
+      apnsStandIn.answerNext(status, reason);
+      expect((await post("/", body)).status).toBe(status);
+    }
+    expect((await post("/", body)).status).toBe(200);
+  });
+
   it("#108: only starts with a start token, alerts when waiting and ends with the final state", async () => {
     const { register, post, apnsStandIn, pass } = await setUp();
     const phone = { apnsToken: TOKEN, environment: "development" };

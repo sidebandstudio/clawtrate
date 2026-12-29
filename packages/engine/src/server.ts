@@ -979,6 +979,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     },
     invitesChanged: () => peopleRead(),
   });
+  const alertTargets = () =>
+    devices
+      .pushTargets()
+      .filter((phone): phone is typeof phone & { address: string } => phone.address !== null);
   const notifier =
     push === undefined
       ? undefined
@@ -987,7 +991,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           clock,
           gone: (id, address) => devices.dropPush(id, address),
           kept: (id, address) =>
-            devices.pushTargets().find((each) => each.id === id && each.address === address),
+            alertTargets().find((each) => each.id === id && each.address === address),
           ...(push.log === undefined ? {} : { log: push.log }),
         });
   const deviceConnected = (id: string): boolean =>
@@ -3987,7 +3991,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ...(Object.hasOwn(callers, "agent.sign-in.away.stop") && { signInAttempts: true as const }),
       pushKinds: true,
       pushBotCode: true,
-      ...(screens && { pushWidgets: true as const }),
+      ...(push?.widgets && { pushWidgets: true as const }),
+      ...(screens && { pushActivities: true as const }),
       routineRestore: true,
       sendsAtReset: true,
       ...(callsOn && { calls: true as const }),
@@ -4689,7 +4694,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       notified.set(turnId, asked.add(requestId));
     } else notified.delete(turnId);
     try {
-      const targets = devices.pushTargets().filter(({ id }) => !deviceConnected(id));
+      const targets = alertTargets().filter(({ id }) => !deviceConnected(id));
       if (targets.length === 0) return;
       const moment = record.view((state) => {
         const kind = pushKindOf(event, state);
@@ -4753,7 +4758,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       }));
       if (botId === undefined) return;
       const now = clock.now();
-      const theirs = devices.pushTargets().filter(({ choices, id, scopes }) => {
+      const theirs = alertTargets().filter(({ choices, id, scopes }) => {
         const from = fromOf(scopes, id);
         const person = from?.owner === true ? ownerPerson : from?.person;
         const allowed = pushAllowed(choices, kind, botId, taskId, now);
