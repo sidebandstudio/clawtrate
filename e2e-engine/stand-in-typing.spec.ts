@@ -645,11 +645,11 @@ test("#5866: with one chat open in two windows, a letter typed and taken out in 
   page,
 }) => {
   await page.goto(URL);
-  await seedBot(URL, "Yarrow");
+  await seedBot(URL, "Gromwell");
   const other = await page.context().newPage();
   await other.goto(URL);
   for (const window of [page, other]) {
-    await botRow(window, "Yarrow").click();
+    await botRow(window, "Gromwell").click();
     await expect(field(window)).toBeEditable();
   }
   await field(page).fill("Water the beds");
@@ -657,7 +657,7 @@ test("#5866: with one chat open in two windows, a letter typed and taken out in 
   await field(other).press("Backspace");
   await expect(field(other)).toHaveValue("");
   await other.reload();
-  await botRow(other, "Yarrow").click();
+  await botRow(other, "Gromwell").click();
   await expect(field(other)).toHaveValue("Water the beds");
   await expect(field(page)).toHaveValue("Water the beds");
 });
