@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import type { RequestAnswer } from "@clawtrate/agents";
 import { DECIDERS } from "./commands.ts";
 import { enqueueEffect, settle } from "./effects.ts";
 import * as log from "./log.ts";
@@ -47,6 +48,7 @@ import { broughtFrom, markLines, othersIn, shellImport, type Product } from "./i
 import { endedCardFiles } from "./tools/put.ts";
 import { CALL_SETTLED } from "./calls/record.ts";
 import { SETTLED_LINE } from "./import/started.ts";
+import { HIDDEN_QUESTION } from "./turns/still-asks.ts";
 import { MESSAGE_SETTLED } from "./turns/settle.ts";
 import { keepWriters } from "./import/writers.ts";
 import { helperChanges } from "./checkins/helper.ts";
@@ -169,7 +171,12 @@ export type MarkTurn = (
   on?: boolean | number,
 ) => void;
 
+/** A private answer on its way to the turn its effect names. */
+export type PrivateAnswer = { effectId: string; payload: Payload; answer: RequestAnswer };
+
 export class EngineRecord {
+  /** The runner's: keeps a private answer for its running turn, before the worker wakes for it. */
+  holdPrivateAnswer: ((given: PrivateAnswer) => void) | undefined;
   /** Made when the record was created and kept with it. */
   readonly engineId: string;
   /** A stopped move keeps its arrival join for a retry, but must let the bot use apps again. */
@@ -638,11 +645,10 @@ export class EngineRecord {
   }
 
   /**
-   * Whether a turn is running or queued that an engine's restart would stop. Not one that only asks
-   * a question, which a restart keeps open, nor one queued for a linked computer, which goes there
-   * after it, nor one that asks where to go (`turn.held`), which a restart leaves asking. One with
-   * an approval or an email card open counts: a restart closes those. `but`: a
-   * turn left out, for whether another one is.
+   * Whether a turn is running or queued that the engine's restart would stop. A hidden question,
+   * an approval or an email card holds the restart. Ordinary questions stay open, a turn queued
+   * for a linked computer goes there afterwards and one asking where to go (`turn.held`) keeps
+   * asking. `but` leaves out one turn to see whether another holds the restart.
    */
   turnsRunning(but = ""): boolean {
     return (
@@ -655,7 +661,7 @@ export class EngineRecord {
                EXISTS (SELECT 1 FROM requests WHERE turn_id = turns.id AND status = 'open'
                  AND kind = 'question')
                AND NOT EXISTS (SELECT 1 FROM requests WHERE turn_id = turns.id AND status = 'open'
-                 AND kind <> 'question'))
+                 AND (kind <> 'question' OR ${HIDDEN_QUESTION})))
            LIMIT 1`,
         )
         .get(but) !== undefined
@@ -1063,22 +1069,27 @@ export class EngineRecord {
   }
 
   #commit(command: Command, alsoInside: (result: CommitResult) => void): CommitResult {
-    const { result, queued } = transaction(this.#db, () => {
+    const { result, queued, privateAnswer } = transaction(this.#db, () => {
       const written = this.#write(command);
       alsoInside(written.result);
       return written;
     });
     if (command.kind === "bot.settle" && command.payload.work === "remove")
       this.#accessExpiry.schedule();
+    if (privateAnswer) this.holdPrivateAnswer?.(privateAnswer);
     if (result.committed) this.#announce(result.events);
     if (queued) for (const wake of [...this.#wakers]) wake();
     return result;
   }
 
-  #write(command: Command): { result: CommitResult; queued: boolean } {
+  #write(command: Command): {
+    result: CommitResult;
+    queued: boolean;
+    privateAnswer?: PrivateAnswer;
+  } {
     const db = this.#db;
     const fingerprint =
-      command.kind === "checkin.confirmTeam"
+      command.kind === "checkin.confirmTeam" || command.kind === "checkin.run.reviewed"
         ? teamCreateHash(command)
         : connectionHash(command.kind, command.payload);
     const reserved = db
@@ -1189,9 +1200,13 @@ export class EngineRecord {
     // The access log's own entries follow the cards this settled, in the same commit.
     if (command.kind === "mail.restarted") access.settleSends(db);
     markClientUse(db, command, events);
+    let privateAnswer: PrivateAnswer | undefined;
     for (const effect of decision.effects) {
       if (effect.kind === "bot.remove") effect.payload.removedBy = command.deviceId ?? "owner";
-      enqueueEffect(db, this.#newId(), command.id, effect, command.at);
+      const effectId = this.#newId();
+      enqueueEffect(db, effectId, command.id, effect, command.at);
+      const { payload, privateAnswer: answer } = effect;
+      if (answer !== undefined) privateAnswer = { effectId, payload, answer };
     }
     settle.run(
       "accepted",
@@ -1206,6 +1221,7 @@ export class EngineRecord {
     return {
       result: { committed: true, receipt: this.#receipt(command.id), events },
       queued: decision.effects.length > 0,
+      ...(privateAnswer && { privateAnswer }),
     };
   }
 

@@ -254,6 +254,8 @@ it("#6567: Change model opens the bot's picker in the editor, says whose model i
   await view.press(view.button(BOTS_MODEL_WORDS.change));
   expect(view.writes).toEqual([]);
   expect(view.text()).toContain(BOTS_MODEL_WORDS.forAll("Ada"));
+  // The picker names the model in the line's place: it isn't there twice.
+  expect(view.text().match(/Loam/g)).toHaveLength(1);
   const picker = view.find((each) => typeof each.props.onModel === "function");
   await act(async () =>
     (picker!.props.onModel as (id: string, row: unknown) => void)("clay", MODELS[2]),

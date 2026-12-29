@@ -11,7 +11,7 @@ import {
   type CatalogModel,
   type ClawtrateState,
 } from "@clawtrate/core";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useBridge } from "../bridge.tsx";
 import { refusalWords } from "../live.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
@@ -68,6 +68,11 @@ export function RoutineModel({
   const bridge = useBridge();
   const { connection, accounts, workMachines = [] } = state;
   const [open, setOpen] = useState(false);
+  const field = useRef<HTMLDivElement>(null);
+  // The menu takes the place of the button that opened it, and its focus.
+  useEffect(() => {
+    if (open) field.current?.querySelector<HTMLElement>('[data-testid="model-select"]')?.focus();
+  }, [open]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [said, setSaid] = useState("");
@@ -104,20 +109,22 @@ export function RoutineModel({
     }
   };
   return (
-    <div className="r-field r-model" data-testid="routine-model">
+    <div className="r-field r-model" data-testid="routine-model" ref={field}>
       <span className="r-label">Model</span>
-      <div className="r-inline">
-        <p className="r-locked">
-          {shown === null
-            ? BOTS_MODEL_WORDS.choose(bot.name)
-            : modelWords(provider, shown, rowFor(offered, provider, shown), todayKnown)}
-        </p>
-        {live && kept === undefined && !open && (
-          <button type="button" className="button" data-size="sm" onClick={() => setOpen(true)}>
-            {BOTS_MODEL_WORDS.change}
-          </button>
-        )}
-      </div>
+      {(!open || kept !== undefined) && (
+        <div className="r-inline">
+          <p className="r-locked">
+            {shown === null
+              ? BOTS_MODEL_WORDS.choose(bot.name)
+              : modelWords(provider, shown, rowFor(offered, provider, shown), todayKnown)}
+          </p>
+          {live && kept === undefined && (
+            <button type="button" className="button" data-size="sm" onClick={() => setOpen(true)}>
+              {BOTS_MODEL_WORDS.change}
+            </button>
+          )}
+        </div>
+      )}
       {kept !== undefined && <p className="r-hint">{BOTS_MODEL_WORDS.own}</p>}
       {open && kept === undefined && (
         <>
@@ -130,6 +137,7 @@ export function RoutineModel({
             disabled={!live || saving}
             choiceOnly={binding.modelChoice !== undefined}
             modelLabelShown={false}
+            placeholder="Choose"
             held={bot.google?.choice}
             announce={setSaid}
             onModel={(next, nextRow) => void save(next, effortFor(nextRow, binding.effort))}

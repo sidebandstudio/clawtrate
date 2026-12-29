@@ -97,6 +97,7 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
       await expect(page).toHaveScreenshot(`bots-model-routine-dark-${size.name}.png`);
       await model.getByRole("button", { name: "Change model" }).click();
       await expect(model.getByTestId("model-select")).toHaveAccessibleName("Model: Codex picks");
+      await expect(model.getByTestId("model-select")).toBeFocused();
       await expect(model).toContainText("A change here is for all of");
       expect(await model.evaluate((each) => each.scrollWidth <= each.clientWidth)).toBe(true);
       await model.scrollIntoViewIfNeeded();

@@ -19,6 +19,7 @@ import type { Nodes, Parent, Root } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
+import { typedMarkup } from "./reply-markup.ts";
 import { nestingOf } from "./work/artifact.ts";
 import { shownText } from "./work/chart.ts";
 
@@ -174,9 +175,10 @@ function fromNode(node: Nodes, tight = false): string {
 /**
  * A Markdown text's clean form, or null past `MAX_RICH_COPY_CHARS`, or nested deeper than the
  * preview draws (`MAX_MARKDOWN_NESTING`, counted before anything is parsed: parsing such a text
- * can take seconds, then fail), or when building it fails.
+ * can take seconds, then fail), or when building it fails. `typed`: a person's own message, whose
+ * tags are words of it.
  */
-export function htmlOfMarkdown(markdown: string): string | null {
+export function htmlOfMarkdown(markdown: string, typed = false): string | null {
   if (markdown.length > MAX_RICH_COPY_CHARS) return null;
   if (nestingOf(markdown) > MAX_MARKDOWN_NESTING) return null;
   return built(() => {
@@ -184,6 +186,7 @@ export function htmlOfMarkdown(markdown: string): string | null {
       extensions: [gfm()],
       mdastExtensions: [gfmFromMarkdown()],
     });
+    if (typed) typedMarkup()(tree);
     addresses = definitionsOf(tree);
     try {
       return fromNode(tree);

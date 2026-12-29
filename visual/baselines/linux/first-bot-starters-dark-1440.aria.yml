@@ -31,6 +31,7 @@
   - 'button "Choose a job: Write my own"': Write my own
   - textbox "What is it for?":
     - /placeholder: "For example: keeps my reading list and tells me what to read next"
+  - paragraph: It can change or delete files and run commands without asking.
   - radiogroup "Subscription":
     - list:
       - listitem:

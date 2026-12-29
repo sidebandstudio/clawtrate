@@ -17,9 +17,11 @@ import {
 import type * as React from "react";
 import { createElement } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { setBotSettingsOpener } from "../src/bots/settings-request.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Conversation } from "../src/Conversation.tsx";
 import { readDraft, writeDraft } from "../src/kept-drafts.ts";
+import { forgetSheets } from "../src/kept-sheets.ts";
 import { Menu, type MenuEntry } from "../src/Menu.tsx";
 import { routineWords } from "../src/message-words.ts";
 import { act, create, setUpRailWorld, type Instance, type Renderer } from "./rail-harness.ts";
@@ -230,6 +232,35 @@ describe("#5961: Make routine from your own message on the Mac", () => {
     expect(readDraft(`|${KEY}`)).toBe("Half a thought");
     expect(asked.filter(({ type }) => type.includes("Routine"))).toEqual([]);
     writeDraft(`|${KEY}`, "");
+  });
+
+  it("#5912: Bot settings in the sheet asks, and Discard closes it with nothing kept, as no page closes under it here", async () => {
+    const opened: string[] = [];
+    const stop = setBotSettingsOpener((botId) => opened.push(botId));
+    const state = stateFor(true);
+    await mount({ ...state, connection: { ...state.connection, gatewayId: "e1" } });
+    const type = (value: string) =>
+      act(async () =>
+        (byId("e-text").props.onChange as (event: unknown) => void)({ target: { value } }),
+      );
+    await choose(await more("mine"), "Make routine");
+    await type("Water only bed three.");
+    await click(button("Bot settings"));
+    await click(button("Keep editing"));
+    expect(byId("e-text").props.value).toBe("Water only bed three.");
+    expect(opened).toEqual([]);
+    await click(button("Bot settings"));
+    await click(button("Discard"));
+    expect(editors()).toHaveLength(0);
+    expect(opened).toEqual(["otto"]);
+    await choose(await more("mine"), "Make routine");
+    expect(byId("e-text").props.value).toBe(ASK);
+    // With nothing changed it goes at once.
+    await click(button("Bot settings"));
+    expect(editors()).toHaveLength(0);
+    expect(opened).toEqual(["otto", "otto"]);
+    stop();
+    forgetSheets("e1");
   });
 
   it("#5961: Create makes exactly one routine for the chat's bot and runs nothing", async () => {

@@ -71,13 +71,16 @@ defaults:
 jobs:
   first-run:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    # Pull requests hold at most three Macs at a time, as in ci.yml. Any other run never waits.
+    # Pull requests hold at most six Macs at a time, as in ci.yml. Any other run never waits.
     concurrency:
       group: >-
-        mac-of-three-${{ github.event_name != 'pull_request' && github.run_id ||
-        (endsWith(github.event.number, '0') || endsWith(github.event.number, '3') || endsWith(github.event.number, '6') || endsWith(github.event.number, '9')) && '3' ||
-        (endsWith(github.event.number, '1') || endsWith(github.event.number, '4') || endsWith(github.event.number, '7')) && '1' ||
-        '2' }}
+        mac-of-six-${{ github.event_name != 'pull_request' && github.run_id ||
+        (endsWith(github.event.number, '0') || endsWith(github.event.number, '6')) && '5' ||
+        (endsWith(github.event.number, '1') || endsWith(github.event.number, '7')) && '6' ||
+        (endsWith(github.event.number, '2') || endsWith(github.event.number, '8')) && '1' ||
+        (endsWith(github.event.number, '3') || endsWith(github.event.number, '9')) && '2' ||
+        endsWith(github.event.number, '4') && '3' ||
+        '4' }}
       queue: max
     runs-on: macos-15
     timeout-minutes: 30

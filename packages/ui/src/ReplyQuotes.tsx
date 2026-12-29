@@ -19,20 +19,63 @@ import { DRAWN_BRIEF, quotedInBrief, selectedInBrief, storedWordsOf } from "./br
 import { ASK_WORDS, inSight } from "./work/ask-about-this.tsx";
 import { openFoldsAround } from "./folds.ts";
 import { keepShown } from "./reading-line.ts";
+import { cutBlocks } from "./work/code-lines.ts";
 
 const MARKDOWN =
   '.msg[data-role="assistant"] > .bubble > [data-markdown], .msg[data-role="assistant"] > .bubble > .cut-text > [data-markdown]';
 const OMIT =
-  'details:not([open]), [aria-hidden="true"], [hidden], .visually-hidden, button, textarea, .reply-code-head, .reply-code-note, .card, .thought, svg';
+  'details:not([open]), [aria-hidden="true"], [hidden], .visually-hidden, button, textarea, .reply-code-head, .reply-code-note, .card, .thought, svg, [data-counted], [data-generated], [data-footnotes]';
+const BLOCK = "p,pre,li,td,th,h1,h2,h3,h4,h5,h6,blockquote,div[data-counted]";
 
 // Keep a mapping in both directions. Range.toString() includes hidden nodes and
 // loses the breaks between blocks. The Markdown source also includes link targets.
-function passage(unit: HTMLElement, target: Range | ReplyQuote) {
-  const spans: { node: Text; start: number; offset: number; length: number }[] = [];
+//
+// `text` is the reply as the engine counts it (`replyWords`), whatever is drawn of it: an element
+// that shows other words than the reply's own says those in `data-counted`, empty for words the app
+// adds, and a block cut short has its whole text in `cutBlocks`. A selection never takes words of
+// either that aren't on the screen: the quote ends before them.
+export function passage(unit: HTMLElement, target: Range | ReplyQuote) {
+  const spans: {
+    node: Node;
+    start: number;
+    offset: number;
+    length: number;
+    /** Shows the block's end that these words are in. */
+    open?: () => void;
+  }[] = [];
+  // Drawn as the reply has them, though inside an element that says what it counts.
+  const same = new Set<Node>();
   let text = "";
   let first = -1;
   let last = -1;
   let block: Element | null = null;
+  // Selected words were followed by some that aren't on the screen.
+  let unseen = false;
+  let ended = false;
+  let cut: { pre: Element; from: number } | null = null;
+  const enter = (current: Element) => {
+    if (block && current !== block && !text.endsWith("\n")) text += "\n";
+    block = current;
+  };
+  const standIn = (node: Element, words: string, open?: () => void) => {
+    if (!words) return;
+    spans.push({
+      node,
+      start: text.length,
+      offset: 0,
+      length: words.length,
+      ...(open && { open }),
+    });
+    text += words;
+    unseen = first >= 0;
+  };
+  const endCut = () => {
+    if (!cut) return;
+    const { pre, from } = cut;
+    const whole = cutBlocks.get(pre)!;
+    standIn(pre, whole.text.replace(/\n$/, "").slice(text.length - from), whole.showAll);
+    cut = null;
+  };
   // A message said on a call is its words on its line under the call's row.
   const roots = unit.matches(".call-line")
     ? unit.querySelectorAll(".call-line-words")
@@ -41,6 +84,24 @@ function passage(unit: HTMLElement, target: Range | ReplyQuote) {
     const walk = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
     for (let node = walk.nextNode(); node; node = walk.nextNode()) {
       const parent = node.parentElement!;
+      if (cut && !cut.pre.contains(node)) endCut();
+      if (node instanceof Element && !parent.closest(OMIT)) {
+        const counted = node.getAttribute("data-counted");
+        if (counted) {
+          const drawn = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+          let own = drawn.nextNode();
+          while (own && own.nodeValue !== counted) own = drawn.nextNode();
+          if (own) same.add(own);
+          else {
+            enter(node.closest(BLOCK) ?? root);
+            const words = node.matches(BLOCK) ? counted : counted.replace(/[ \n\t\r]+/g, " ");
+            standIn(node, !text || /[ \n]$/.test(text) ? words.replace(/^ /, "") : words);
+          }
+        } else if (cutBlocks.has(node)) {
+          enter(node);
+          cut = { pre: node, from: text.length };
+        }
+      }
       if (node instanceof HTMLBRElement && !node.closest(OMIT) && node.getClientRects().length) {
         text += "\n";
         continue;
@@ -48,16 +109,14 @@ function passage(unit: HTMLElement, target: Range | ReplyQuote) {
       if (
         !(node instanceof Text) ||
         !node.length ||
-        parent.closest(OMIT) ||
+        (parent.closest(OMIT) && !same.has(node)) ||
         !parent.checkVisibility({ visibilityProperty: true, opacityProperty: true })
       )
         continue;
       const part = document.createRange();
       part.selectNodeContents(node);
       if (!part.getClientRects().length) continue;
-      const current = parent.closest("p,pre,li,td,th,h1,h2,h3,h4,h5,h6,blockquote") ?? root;
-      if (block && current !== block && !text.endsWith("\n")) text += "\n";
-      block = current;
+      enter(parent.closest(BLOCK) ?? root);
       const selected = target instanceof Range && target.intersectsNode(node);
       const begin = selected && target.startContainer === node ? target.startOffset : 0;
       const end = selected && target.endContainer === node ? target.endOffset : node.length;
@@ -71,14 +130,23 @@ function passage(unit: HTMLElement, target: Range | ReplyQuote) {
         const space = !pre && /^[ \n\t\r]/.test(raw);
         if (space && (!text || /[ \n]$/.test(text))) continue;
         const shown = space ? " " : raw;
-        if (selected && begin < offset + raw.length && end > offset && end > begin) {
-          if (first < 0) first = text.length + (space ? 0 : Math.max(0, begin - offset));
-          last = text.length + (space ? 1 : Math.min(end - offset, raw.length));
+        if (selected && begin < offset + raw.length && end > offset && end > begin && !ended) {
+          // Only spaces before what isn't seen: the quote begins after it.
+          if (unseen && !text.slice(first, last).trim()) {
+            first = -1;
+            unseen = false;
+          }
+          if (unseen) ended = true;
+          else {
+            if (first < 0) first = text.length + (space ? 0 : Math.max(0, begin - offset));
+            last = text.length + (space ? 1 : Math.min(end - offset, raw.length));
+          }
         }
         spans.push({ node, start: text.length, offset, length: shown.length });
         text += shown;
       }
     }
+    endCut();
   }
   if (!(target instanceof Range)) {
     first = target.at;
@@ -90,14 +158,19 @@ function passage(unit: HTMLElement, target: Range | ReplyQuote) {
   const end = spans.findLast((s) => s.start < last);
   if (!start || !end) return null;
   const range = document.createRange();
-  range.setStart(start.node, start.offset + first - start.start);
-  range.setEnd(end.node, end.offset + last - end.start);
+  if (start.node instanceof Text) range.setStart(start.node, start.offset + first - start.start);
+  else range.setStartBefore(start.node);
+  if (end.node instanceof Text) range.setEnd(end.node, end.offset + last - end.start);
+  else range.setEndAfter(end.node);
+  const folded = spans.flatMap((s) =>
+    s.open && s.start < last && s.start + s.length > first ? [s.open] : [],
+  );
   const words = text.slice(first, last);
   const kept = words.slice(0, MAX_QUOTE_CHARS).replace(/[\ud800-\udbff]$/, "");
-  return { range, at: first, text: kept, cut: words.length > kept.length };
+  return { range, at: first, text: kept, cut: words.length > kept.length, folded };
 }
 
-type SelectionQuote = NonNullable<ReturnType<typeof passage>> & {
+type SelectionQuote = Omit<NonNullable<ReturnType<typeof passage>>, "folded"> & {
   messageId: string;
   focus: HTMLElement;
 };
@@ -395,11 +468,18 @@ export function QuoteNavigation({
         // A brief drawn as a brief finds the quote by its place in the stored reply's words.
         const brief = unit.querySelector<HTMLElement>(DRAWN_BRIEF);
         const words = brief ? storedWordsOf(brief) : undefined;
+        const found = brief ? null : passage(unit, quote);
+        if (found?.folded.length) {
+          // Behind a block's Show all: open it, and look again once it is drawn.
+          for (const open of found.folded) open();
+          setPending({ ...pending });
+          return;
+        }
         const ranges = brief
           ? words === undefined
             ? null
             : quotedInBrief(brief, words, quote)
-          : [passage(unit, quote)?.range].filter((range) => range !== undefined);
+          : [found?.range].filter((range) => range !== undefined);
         if (ranges?.length) {
           setStatus(null);
           setBack({ anchor, scroll, top, ranges });

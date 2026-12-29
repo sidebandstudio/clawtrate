@@ -670,11 +670,20 @@ export class SlackRoom extends InstallationRoom {
     // Whatever the engine sends for it waits for the sign, however quick it is: shown after a "done"
     // the sign would never end. The sign itself waits for nothing, a reset's for the lines it takes away.
     const show = async () => {
+      // A deleted reset ends no question, so the line of one that waits there stays. Which it is may
+      // come only after the sign.
+      const replaces = async (result: Delivered) => {
+        if (reset && result !== "taken-back")
+          await this.#clearLine(link, thread, undefined, "question");
+      };
       const quick = await soon;
-      if (reset) await this.#clearLine(link, thread, undefined, "question");
-      return quick === null || quick === "running" || quick === "held"
-        ? this.#showWorking(link, spot, thread, what.eventId)
-        : null;
+      if (quick !== null) await replaces(quick);
+      const sign =
+        quick === null || quick === "running" || quick === "held"
+          ? await this.#showWorking(link, spot, thread, what.eventId)
+          : null;
+      if (quick === null && reset) await replaces(await answer);
+      return sign;
     };
     const sign = works ? (reset ? this.turn(lane, show) : this.join(lane, show())) : null;
     const quick = await soon;

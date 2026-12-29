@@ -786,6 +786,12 @@ export function FilesTab({
           wide={wide}
           onWide={onWide}
           creature={creature}
+          sentToCompare={
+            connection.engine === true
+              ? (request, kind) =>
+                  transcript ? filesToCompare(transcript, sent.rows, request, kind) : []
+              : undefined
+          }
         />
       )}
       {level.kind === "artifact" && (

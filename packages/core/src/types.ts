@@ -131,6 +131,11 @@ export type ConnectionState = {
   sendsAtReset?: boolean;
   /** The engine proves creates by receipt and guards edits and removals against later changes. */
   routineGuards?: boolean;
+  /**
+   * The engine keeps the files a routine's runs are given (its welcome's `routineFiles`). False on an
+   * engine from before, which would ignore them: none is offered or sent there.
+   */
+  routineFiles?: boolean;
   /** A bot here can find out why another can't answer (its welcome's `checksBots`). */
   checksBots?: boolean;
   /**
@@ -750,6 +755,8 @@ export type TaskAskingAction = {
   command?: string;
   paths?: string[];
   tool?: string;
+  /** With `tool`: the one place it reads or searches (`ApprovalAction.place`). */
+  place?: Omit<NonNullable<ApprovalAction["place"]>, "asGiven">;
 };
 
 /** The request a waiting task waits on: a question or an approval, its words, and when it came. */
@@ -818,6 +825,8 @@ export type Task = {
    * doesn't list them all: then a request it doesn't name may still be open.
    */
   openRequests?: string[];
+  /** One of the running turn's questions needs a hidden answer, which ends with the run. */
+  liveHiddenQuestion?: true;
   /**
    * On the engine, only for the person who linked the bot in Slack or Discord: what waits for them
    * there, or is going out for them, oldest first (#4187). Whatever the task's status is.
@@ -1669,6 +1678,11 @@ export type EngineAgent = {
    */
   lastSignInId?: string | null;
   /**
+   * The mark of the sign-in `signingIn` shows; null while none runs. Absent from an engine that
+   * can't stop a sign-in by its mark alone.
+   */
+  signingInId?: string | null;
+  /**
    * When the engine's last look at it ended, by the engine's clock; null before the first, absent
    * from an engine that gives none. A failed turn's card trusts only a look after the turn ended.
    */
@@ -1790,6 +1804,11 @@ export type ImportCounts = Record<string, number>;
 export type ImportBotPreview = {
   source: string;
   name: string;
+  /**
+   * For one not here yet, while another bot here has its name: the label it comes over with, which
+   * tells them apart. Absent from an older engine, which gives it none.
+   */
+  namesakeLabel?: string;
   /** The model it ran on there, when the engine names it. */
   model?: string;
   skills: number;
@@ -1800,6 +1819,8 @@ export type ImportBotPreview = {
   /** The bot here that holds it, for one brought over before; absent from an older engine. */
   botId?: string;
   new?: { files: number; skills: number; chats: number; schedules: number };
+  /** Its last import ended before it finished this bot; absent from an older engine. */
+  unfinished?: true;
 };
 
 /** A home's bots, every page of its preview. */
@@ -1809,7 +1830,9 @@ export type ImportPreview = { product: ImportProduct; bots: ImportBotPreview[] }
  * How an import ended (`import.result`), each bot with what came and what stayed, `paused`: how
  * many of its routines are paused because they came over (`pausedReason: "imported"`), left out
  * when it wasn't read (a run still running, or one that brought no routine over), and for a bot
- * already here, `added`: how many chats the run made for it, which its Undo removes.
+ * already here, `added`: how many chats the run made for it, which its Undo removes. `unfinished`:
+ * the run ended before it finished the bot, which may be missing something, or, with no `botId`,
+ * before it began it. An older engine may leave out a bot a restart made it lose count of.
  */
 export type ImportResult = {
   id: string;
@@ -1825,6 +1848,7 @@ export type ImportResult = {
     added?: number;
     /** Why no bot was made for it, in the engine's words. */
     refused?: string;
+    unfinished?: true;
   }[];
 };
 
@@ -2374,6 +2398,18 @@ export type Transcript = TaskActivity & {
    * `runs`; kept for views that only draw one streaming bubble.
    */
   live: { runId: string; text: string } | null;
+  /**
+   * On the engine, while a run of the task goes on: what that run began on, whatever its bot or task was
+   * changed to since. Its subscription by the engine's id for it (an account's `subscription`), the
+   * computer it runs on when that isn't the engine's own, by the engine's id for it (`Bot.worksOn`),
+   * and whether it runs fast. Each is not there where the engine doesn't say.
+   */
+  running?: {
+    runId: string;
+    subscription?: string;
+    worksOn?: string;
+    fast?: boolean;
+  };
   /** Recipient runs that this task's bot-to-bot sends name, where this connection saw them. */
   linkedRuns: Record<string, LinkedRun>;
   /** Messages from other sessions in this task's history (inter-session provenance). */

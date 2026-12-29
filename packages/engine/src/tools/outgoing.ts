@@ -64,7 +64,9 @@ function givenAt(context: ToolContext, path: string) {
     const file = state.storedFile(id);
     if (file?.taskId !== context.taskId || file.messageId === null) return undefined;
     const message = state.message(file.messageId);
-    if (message?.role !== "person" || message.fromBot !== null) return undefined;
+    // What a routine keeps is the person's too, also where the bot itself wrote the routine.
+    const given = message?.fromBot === null || message?.checkInId != null;
+    if (message?.role !== "person" || !given) return undefined;
     if (parts.length !== 2 || copy !== safeName(file.name)) return undefined;
     return { id, copy, name: file.name, hash: state.fileHash(id) };
   });

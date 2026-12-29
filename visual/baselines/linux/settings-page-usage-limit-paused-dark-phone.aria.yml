@@ -18,9 +18,9 @@
   - button "View data"
   - group "Limits for Otto":
     - heading "Limits for Otto" [level=4]
-    - text: New work paused 1.64M of 1.5M tokens · Pause new work
+    - text: New work paused 1.64M of 1.5M tokens across all its subscriptions · Pause new work
     - button "Edit limit for Otto, new work paused": Edit limit
-    - text: Current week Resets Mon, Nov 23, 12:00 AM 1,640,000 tokens
+    - text: Current week Across all its subscriptions · Resets Mon, Nov 23, 12:00 AM 1,640,000 tokens
   - group "What it went to":
     - heading "What it went to" [level=4]
     - radiogroup "Group its work by":
@@ -40,7 +40,7 @@
     - paragraph:
       - text: Otto can use up to
       - strong: 1,500,000 tokens
-      - text: .
+      - text: across all its subscriptions.
     - text: 1.64M used 1.5M
     - paragraph: New work is paused.
     - text: Tokens a week

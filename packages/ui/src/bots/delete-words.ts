@@ -15,6 +15,7 @@ import {
   type ConnectionState,
 } from "@clawtrate/core";
 import {
+  appsGoLine,
   botGoesLine,
   FOLDER_LINE,
   leadLine,
@@ -25,7 +26,7 @@ import {
 import { atStart } from "../format.ts";
 import { dueWords } from "../routines/words.ts";
 
-export { leadLine };
+export { appsGoLine, leadLine };
 
 /**
  * Reads where only the newest counts: each call starts one and returns whether it is still the
@@ -230,7 +231,7 @@ export function deleteLines(
   name: string,
   read: Pick<
     BotDeleteRead,
-    "workspace" | "folder" | "createdAt" | "sharedWith" | "sharedOmitted" | "ends"
+    "workspace" | "folder" | "createdAt" | "sharedWith" | "sharedOmitted" | "ends" | "apps"
   >,
   removeFolder: boolean,
   /** On the engine, the machine the bot lives on. */
@@ -246,10 +247,11 @@ export function deleteLines(
   // pauses its routines (packages/engine/src/bots/record.ts, "bot.purged").
   if (on !== undefined) {
     const bot = botGoesLine(name);
+    const apps = read.apps ? [appsGoLine(read.apps)] : [];
     return folder
-      ? { goes: [bot, "Its tasks", "Its routines", FOLDER_LINE], stays: [said] }
+      ? { goes: [bot, "Its tasks", "Its routines", ...apps, FOLDER_LINE], stays: [said] }
       : {
-          goes: undo ? [bot, endsLine(read.ends)] : [bot],
+          goes: [bot, ...apps, ...(undo ? [endsLine(read.ends)] : [])],
           stays: [
             undo ? TASKS_STAY : `${TASKS_STAY}; the app can't bring them back`,
             shared ? `${FOLDER_LINE}. ${shared}.` : FOLDER_LINE,

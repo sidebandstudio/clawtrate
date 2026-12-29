@@ -353,33 +353,38 @@ function keptTask() {
 
 /** A single turn owns the display. A second call cannot queue input behind a pending approval. */
 export function computerTool(host: ComputerHost | null, name?: () => string | undefined) {
-  let owner:
-    | {
-        botId: string;
-        taskId: string;
-        turnId: string;
-        record: ToolContext["record"];
-        /** The bot's own message started it, and the owner has said no yes in it yet (`mayUse`). */
-        asks: boolean;
-        /** Set once a word it was given isn't the owner's: whether they have said yes to it. */
-        yes?: boolean;
-        /** The person's yes was for this run alone, with no one else's words in it. */
-        thisRun?: boolean;
-        stop: AbortController;
-        busy: boolean;
-        inspected?: true;
-        /** While its card for a yes is open: aborted once the level it asks about changes. */
-        card?: AbortController | undefined;
-        needsPicture: "control" | "setup" | "person" | undefined;
-        /** Its bot has been given a picture of the Mac. */
-        saw?: true;
-        /** While its call waits for macOS to give this. */
-        needs?: Permission | undefined;
-        /** While its call waits for control of the Mac to come back. */
-        waits?: boolean;
-        stopReason?: string;
-      }
-    | undefined;
+  type Run = {
+    botId: string;
+    taskId: string;
+    turnId: string;
+    record: ToolContext["record"];
+    /** The bot's own message started it, and the owner has said no yes in it yet (`mayUse`). */
+    asks: boolean;
+    /** Set once a word it was given isn't the owner's: whether they have said yes to it. */
+    yes?: boolean;
+    /** The person's yes was for this run alone, with no one else's words in it. */
+    thisRun?: boolean;
+    stop: AbortController;
+    busy: boolean;
+    inspected?: true;
+    /** While its card for a yes is open: aborted once the level it asks about changes. */
+    card?: AbortController | undefined;
+    needsPicture: "control" | "setup" | "person" | undefined;
+    /** Its bot has been given a picture of the Mac. */
+    saw?: true;
+    /** While its call waits for macOS to give this. */
+    needs?: Permission | undefined;
+    /** While its call waits for control of the Mac to come back. */
+    waits?: boolean;
+    stopReason?: string;
+  };
+  let owner: Run | undefined;
+  /**
+   * Runs that left the Mac to others while their call waits for a person to ask for one more look, by
+   * their turn. One that was refused or stopped there stays until its turn ends, and so stays ended.
+   */
+  const aside = new Map<string, Run>();
+  const allRuns = () => [...(owner ? [owner] : []), ...aside.values()];
   let waiting: Waiting | undefined;
   /** The last thing asked of the Mac, until it answers. */
   let dispatch: Promise<ComputerResult> | undefined;
@@ -421,6 +426,8 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
   const stopUse = () => {
     // Cancel the bot before releasing the pause. A local Stop is never a handback.
     owner?.stop.abort();
+    // A viewer's Stop covers its turn, also while that waits without the Mac.
+    for (const run of aside.values()) if (view.stopped(run.taskId, run.turnId)) run.stop.abort();
     view.stop();
     host?.closePreview?.();
     host?.close();
@@ -558,29 +565,47 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
       if (!runs.aborted) activity?.bot(name);
     }
   }
-  const endRun = () => {
-    owner?.stop.abort();
+  /** Its later calls are refused until its turn ends. */
+  const stopRun = (run: Run) => {
+    run.stop.abort();
+    if (run === owner) host?.close();
+  };
+  /** A later call of its turn starts over. */
+  const forget = (run: Run) => {
+    stopRun(run);
+    aside.delete(run.turnId);
+    if (run === owner) owner = undefined;
+  };
+  /** Leaves the Mac to others. Whatever the run saw or was told of it is old once it is back. */
+  const setAside = (run: Run) => {
     owner = undefined;
+    aside.set(run.turnId, run);
+    run.needsPicture = "setup";
+    delete run.inspected;
+    activity?.bot(undefined);
+    session.set(undefined);
     host?.close();
   };
-  type Run = NonNullable<typeof owner>;
   const begin = (
     of: Pick<Run, "botId" | "taskId" | "turnId" | "record" | "asks" | "yes" | "thisRun">,
   ): Run => {
     const stop = new AbortController();
-    const ended = () => {
-      activity?.bot(undefined);
-      session.set(undefined);
-    };
-    stop.signal.addEventListener("abort", ended, { once: true });
     const { botId, taskId, turnId, record, asks, yes, thisRun } = of;
-    return (owner = {
+    const run: Run = {
       ...{ botId, taskId, turnId, record, asks, stop },
       ...(yes !== undefined && { yes }),
       ...(thisRun && { thisRun }),
       busy: false,
       needsPicture: view.held() ? "control" : "setup",
-    });
+    };
+    const ended = () => {
+      // Set aside, it has nothing on the Mac: what shows there is another run's.
+      if (owner !== run) return;
+      activity?.bot(undefined);
+      session.set(undefined);
+    };
+    stop.signal.addEventListener("abort", ended, { once: true });
+    return (owner = run);
   };
   const tool: Tool = defineTool({
     name: "computer",
@@ -611,6 +636,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
       /** Why a call that was cut off did nothing more. */
       const cutOff = () => (tooMuch() && !context.signal.aborted ? words.viewOnly : stopped);
       const run =
+        aside.get(turn.id) ??
         owner ??
         begin({
           ...{ botId, taskId, turnId: turn.id, record },
@@ -620,6 +646,12 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
       if (run.stopReason) return run.stopReason;
       if (run.stop.signal.aborted) return refuse(stopped);
       if (run.busy) return refuse(words.inUse);
+      const take = () => {
+        if (owner && owner !== run) return refuse(words.inUse);
+        aside.delete(run.turnId);
+        owner = run;
+      };
+      take();
       run.busy = true;
       const others = record.view(
         (state) => state.team() && (!ownersTurn(state, turn.id) || readIn(state, turn.id)),
@@ -630,10 +662,17 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
       }
       const signal = AbortSignal.any([context.signal, run.stop.signal]);
       const waits = fromPerson(context, turn.messageId);
-      /** Returns once the person asks for one more look. Otherwise the run ends with `reason`. */
+      /**
+       * Leaves the Mac to others until the person asks for one more look, and returns once this run
+       * has it again. The call is refused while another run has it. Without that press the run ends
+       * with `reason`.
+       */
       const blocked = async (block: MacBlock, reason: string): Promise<void> => {
-        if (waits && (await askToCheck(context, turn.id, block, name?.(), signal))) return;
         if (signal.aborted) return refuse(cutOff());
+        if (waits) setAside(run);
+        const again = waits && (await askToCheck(context, turn.id, block, name?.(), signal));
+        if (signal.aborted) return refuse(cutOff());
+        if (again) return take();
         run.stop.abort();
         return refuse(reason);
       };
@@ -750,22 +789,26 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
             }
           }
         };
-        let missing = await permitted();
-        let result: ComputerResult = { status: "ready" };
-        /** What to say of its input once control is back, where Take control ended it part-way. */
-        let partly = "";
-        run.inspected = true;
-        // Until its first picture a run starts nothing on the Mac, neither the app nor its driver.
-        if (run.needsPicture === "setup" && action.action !== "screenshot" && !missing) {
-          if (signal.aborted || !allowed()) return refuse(cutOff());
-          return LOOK_FIRST;
-        }
-        if (!signal.aborted && allowed()) {
+        /** Shows on the Mac that the run has it, while it may use it. */
+        const start = () => {
+          run.inspected = true;
+          if (signal.aborted || !allowed()) return;
           if (activity) view.start();
           activity?.bot(bot.name);
           // Said last: whoever hears of it may stop it at once.
           if (!signal.aborted) session.set(taskId);
+        };
+        let missing = await permitted();
+        let result: ComputerResult = { status: "ready" };
+        /** What to say of its input once control is back, where Take control ended it part-way. */
+        let partly = "";
+        // Until its first picture a run starts nothing on the Mac, neither the app nor its driver.
+        if (run.needsPicture === "setup" && action.action !== "screenshot" && !missing) {
+          run.inspected = true;
+          if (signal.aborted || !allowed()) return refuse(cutOff());
+          return LOOK_FIRST;
         }
+        start();
         // Only the active app can confirm the grant and take the discarded setup frame.
         if (missing && !signal.aborted && allowed())
           result = await askMac(() => host.perform({ action: "check" }, signal));
@@ -774,6 +817,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
             // Its level went up while this waited: the yes it had was for looking, so it asks again.
             if (!onThisMac()) break;
             missing = (await permitted()) ?? missing;
+            start();
             continue;
           }
           if (result.status === "ready") {
@@ -857,6 +901,9 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
           // Before its first picture nothing was done on the Mac, so the call can wait for it.
           if (waits && !run.saw && (result.status === "locked" || result.status === "display")) {
             await blocked(result.status, words[result.status]);
+            if (!onThisMac()) break;
+            missing = (await permitted()) ?? missing;
+            start();
             result = await askMac(() => host.perform({ action: "check" }, signal));
             continue;
           }
@@ -878,9 +925,11 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
           // Its connection never opens again. A new one opens only at the person's press.
           const next = begin(run);
           next.busy = true;
+          setAside(next);
           const live = AbortSignal.any([context.signal, next.stop.signal]);
-          const again = await askToCheck(context, turn.id, "unopened", name?.(), live);
-          next.busy = false;
+          const again = await askToCheck(context, turn.id, "unopened", name?.(), live).finally(
+            () => (next.busy = false),
+          );
           if (live.aborted) return refuse(cutOff());
           if (again) return await tool.run(args, context);
           next.stopReason = words.unopened;
@@ -919,11 +968,15 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
     person,
     /** The task whose bot has the Mac, what it has seen and waits for, and each change of them. */
     session: { task: () => having()?.taskId, seen, subscribe: session.subscribe },
+    /** Why the turn can't have the Mac now, in words for the person: another run has it. */
+    inUse: (turnId: string): string | undefined =>
+      owner && owner.turnId !== turnId ? computerWords(name?.()).inUse : undefined,
     close() {
       activity?.clear();
       view.stop();
       host?.closePreview?.();
-      endRun();
+      for (const run of allRuns()) forget(run);
+      host?.close();
     },
     callers(
       commit: ToolContext["commit"],
@@ -985,29 +1038,26 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
       };
     },
     revoke(botId: unknown) {
-      if (owner && owner.botId === botId) {
-        owner.stop.abort();
-        host?.close();
-      }
+      for (const run of allRuns()) if (run.botId === botId) stopRun(run);
     },
     /** One task's yes was ended: its run stops, unless its bot may go on without it. */
     revokeTask(taskId: unknown, record: ToolContext["record"]) {
-      if (!owner || owner.taskId !== taskId) return;
-      const { botId, yes } = owner;
-      if (yes === undefined && record.view((state) => state.bot(botId)?.canUseMac === true)) return;
-      owner.stop.abort();
-      host?.close();
+      for (const run of allRuns()) {
+        if (run.taskId !== taskId) continue;
+        const always = record.view((state) => state.bot(run.botId)?.canUseMac === true);
+        if (run.yes !== undefined || !always) stopRun(run);
+      }
     },
     /**
      * Ends the bot's use of the Mac on a yes for one run alone, which no setting keeps, and answers
      * whether there was one. A card still open stays: it asks, as the bot should.
      */
     endOnce(botId: string): boolean {
-      if (owner?.botId !== botId || !(owner.yes || owner.thisRun) || owner.stop.signal.aborted)
-        return false;
-      owner.stop.abort();
-      host?.close();
-      return true;
+      const once = allRuns().filter(
+        (run) => run.botId === botId && (run.yes || run.thisRun) && !run.stop.signal.aborted,
+      );
+      for (const run of once) stopRun(run);
+      return once.length > 0;
     },
     /**
      * The bot's level changed. A card open for the level before closes, and its call asks anew. Down
@@ -1015,20 +1065,22 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
      * off, and its next call starts over, so it may still look. One the person stopped stays so.
      */
     level(botId: unknown, level: unknown) {
-      if (!owner || owner.botId !== botId || owner.stop.signal.aborted) return;
-      // A yes for one turn was to the level before, as one the record keeps is.
-      if (owner.yes) owner.yes = false;
-      delete owner.thisRun;
-      if (owner.card) owner.card.abort();
-      else if (level === "view") endRun();
+      for (const run of allRuns()) {
+        if (run.botId !== botId || run.stop.signal.aborted) continue;
+        // A yes for one turn was to the level before, as one the record keeps is.
+        if (run.yes) run.yes = false;
+        delete run.thisRun;
+        if (run.card) run.card.abort();
+        else if (level === "view") forget(run);
+      }
     },
     skip(requestId: unknown) {
       if (waiting && waiting.requestId === requestId) owner?.stop.abort();
     },
     end(taskId: string | null, turnId?: unknown) {
       view.end(taskId, turnId);
-      if (owner && owner.taskId === taskId && (turnId === undefined || turnId === owner.turnId))
-        endRun();
+      for (const run of allRuns())
+        if (run.taskId === taskId && (turnId === undefined || turnId === run.turnId)) forget(run);
     },
   };
 }

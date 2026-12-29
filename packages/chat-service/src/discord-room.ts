@@ -41,8 +41,8 @@ import {
   type Link,
   type Sign,
 } from "./installation-room.ts";
-import { isBefore, madeAt, Mentions } from "./listener/mentions.ts";
-import type { Deleted, Heard } from "./listener/protocol.ts";
+import { isBefore, Mentions } from "./listener/mentions.ts";
+import { madeAt, type Deleted, type Heard } from "./listener/protocol.ts";
 import { DAY, KEEP_MS, MINUTE, minuteLimit } from "./room.ts";
 import type { Delivered, FileSource, InstallationPort, Parts, RoomHost } from "./room.ts";
 import { record, stableId, type CallAnswer } from "./slack.ts";

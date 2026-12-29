@@ -689,7 +689,7 @@ export const botWorkWaitingSql = (id: string): string =>
      AND json_extract(payload_json, '$.botId') = ${id})`;
 
 /** A bot other than `self` that has `name` or is about to; a removed bot's name is free. */
-const namedOther = (state: StateView, name: string, self?: string) =>
+export const namedOther = (state: StateView, name: string, self?: string) =>
   [
     ...state.bots().filter((row) => row.status !== "removed"),
     ...state.botNamesComing(),
