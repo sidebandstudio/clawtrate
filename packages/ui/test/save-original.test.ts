@@ -202,7 +202,7 @@ describe("#7131: Save image… saves the picture as it was sent", () => {
         state = { ...state, connection: rest };
       },
     ],
-    ["in a routine's run, its chat not open", () => void (state = { ...state, transcripts: {} })],
+    ["its chat not open in the window", () => void (state = { ...state, transcripts: {} })],
   ])("#7131: %s, the menu says it saves a smaller preview", async (_, change) => {
     const saves = desktop();
     keep("t1", "file-1");
