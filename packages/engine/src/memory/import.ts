@@ -67,7 +67,7 @@ export function appendSelection(
         asMessage(`Already in memory: “${words}”. Check your selection.`),
       );
     existing.add(words);
-    sources.set(added.text, { by: "person", from: { kind: "file", name } });
+    sources.set(added.text, { by: "person", importedFile: name });
   }
   return next;
 }

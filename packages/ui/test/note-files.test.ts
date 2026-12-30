@@ -31,3 +31,24 @@ it("#8113: long notes split at sentence and word boundaries without dropping emo
     true,
   );
 });
+
+it("#8113: text lists strip one bullet or number before checking for duplicates", () => {
+  const notes = notesIn(
+    "packing.txt",
+    "- Pack boots.\n  1. Pack boots.\n2) Bring water.\n* Bring water.\n+ - Keep this dash.",
+  );
+  expect(notes.map((note) => note.text)).toEqual([
+    "Pack boots.",
+    "Pack boots.",
+    "Bring water.",
+    "Bring water.",
+    "- Keep this dash.",
+  ]);
+  expect(duplicates(notes, ["Pack boots."])).toEqual([
+    "Already in memory",
+    "Already in memory",
+    null,
+    "Repeated in this file",
+    null,
+  ]);
+});

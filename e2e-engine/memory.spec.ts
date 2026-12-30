@@ -449,11 +449,56 @@ test("#8113: review files, cancel, save only checked notes with their sources an
   expect(items.slice(1).map((item) => item.source)).toEqual(
     ["Travel plans.md", "weekend.txt"].map((name) => ({
       by: "person",
-      from: { kind: "file", name },
+      importedFile: name,
     })),
   );
   await memory.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(memory.getByText("Import undone.")).toBeVisible();
   await expect(memory.getByText("Bring water.")).toHaveCount(0);
   expect((await seedReadMemory(own.url, id, "MEMORY.md")).content).toBe(before);
+});
+
+test("#8113: Preview context and reconnect keep both checked notes and the import's Undo", async ({
+  page,
+}) => {
+  const id = await seedBot(own.url, "Walker");
+  const memory = await openMemory(page, "Walker");
+  const preview = async () => {
+    await memory.getByRole("button", { name: "Preview context" }).click();
+    await page.getByRole("button", { name: "Back to memory" }).click();
+  };
+  const chooser = page.waitForEvent("filechooser");
+  await memory.getByRole("button", { name: "Import notes" }).click();
+  await (
+    await chooser
+  ).setFiles({
+    name: "packing.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("Pack boots.\nBring water."),
+  });
+  const boots = memory.getByRole("checkbox", { name: /Pack boots/ });
+  const save = memory.getByRole("button", { name: "Save selected" });
+  await boots.check();
+  await preview();
+  await expect(boots).toBeChecked();
+  own.drop();
+  await expect(save).toBeDisabled();
+  await expect(boots).toBeChecked();
+  own.redial();
+  await expect(save).toBeEnabled();
+  await save.click();
+  const undo = memory.getByRole("button", { name: "Undo", exact: true });
+  await expect(undo).toBeVisible();
+  await expect(
+    memory.getByRole("listitem").filter({ hasText: "Pack boots." }).locator("small"),
+  ).toContainText("packing.txt");
+  await preview();
+  await expect(undo).toBeEnabled();
+  own.drop();
+  await expect(undo).toBeDisabled();
+  own.redial();
+  await expect(undo).toBeEnabled();
+  await undo.click();
+  await expect(memory.getByText("Import undone.")).toBeVisible();
+  expect((await itemsOf(id)).filter((item) => item.scope === "bot")).toEqual([]);
 });

@@ -5,18 +5,30 @@ import { MEMORY_SHOWN } from "./BotMemory.tsx";
 import { duplicates, readNotes, type Note } from "./note-files.ts";
 
 type Receipt = { undo: string; count: number };
+export type NoteImport = {
+  notes: Note[];
+  checked: ReadonlySet<number>;
+  first: number;
+  receipt: Receipt | null;
+};
+export const EMPTY_IMPORT: NoteImport = { notes: [], checked: new Set(), first: 0, receipt: null };
+
 const countLine = (n: number) => (n === 1 ? "1 note" : `${n} notes`);
 
 export function ImportNotes({
   botId,
   stamp,
   items,
+  value,
+  onChange,
   locked,
   write,
 }: {
   botId: string;
   stamp: GatewayStamp;
   items: MemoryEntry[];
+  value: NoteImport;
+  onChange: (next: NoteImport) => void;
   locked: boolean;
   write: (
     run: () => Promise<void>,
@@ -30,11 +42,8 @@ export function ImportNotes({
   const button = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const undoButton = useRef<HTMLButtonElement>(null);
-  const [first, setFirst] = useState(0);
+  const { notes, checked, first, receipt } = value;
   const [reading, setReading] = useState(false);
-  const [notes, setNotes] = useState<Note[]>([]);
-  const [checked, setChecked] = useState(new Set<number>());
-  const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<string | null>(null);
   const review = notes.length > 0;
@@ -51,9 +60,7 @@ export function ImportNotes({
     setError(null);
     setResult(null);
     try {
-      setNotes(await readNotes(files));
-      setFirst(0);
-      setChecked(new Set());
+      onChange({ ...EMPTY_IMPORT, notes: await readNotes(files), receipt });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -87,8 +94,7 @@ export function ImportNotes({
           notes: selection,
         });
         focusBack.current = true;
-        setReceipt(saved);
-        setNotes([]);
+        onChange({ ...EMPTY_IMPORT, receipt: saved });
       },
       "Notes saved",
       setError,
@@ -100,7 +106,7 @@ export function ImportNotes({
       async () => {
         const { removed } = await bridge.invoke({ type: "undoMemoryImport", botId, stamp, undo });
         focusBack.current = true;
-        setReceipt(null);
+        onChange(EMPTY_IMPORT);
         setResult(
           removed === count
             ? "Import undone."
@@ -133,7 +139,7 @@ export function ImportNotes({
                     const next = new Set(checked);
                     if (event.target.checked) next.add(i);
                     else next.delete(i);
-                    setChecked(next);
+                    onChange({ ...value, checked: next });
                   }}
                 />
                 {text.length > 36 ? (
@@ -157,7 +163,7 @@ export function ImportNotes({
               disabled={locked || !first}
               onClick={() => {
                 focusBack.current = true;
-                setFirst(first - MEMORY_SHOWN);
+                onChange({ ...value, first: first - MEMORY_SHOWN });
               }}
             >
               Previous
@@ -172,7 +178,7 @@ export function ImportNotes({
               disabled={locked || first + MEMORY_SHOWN >= notes.length}
               onClick={() => {
                 focusBack.current = true;
-                setFirst(first + MEMORY_SHOWN);
+                onChange({ ...value, first: first + MEMORY_SHOWN });
               }}
             >
               Next
@@ -190,7 +196,7 @@ export function ImportNotes({
             disabled={locked}
             onClick={() => {
               focusBack.current = true;
-              setNotes([]);
+              onChange({ ...EMPTY_IMPORT, receipt });
               setError(null);
             }}
           >

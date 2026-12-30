@@ -24,7 +24,7 @@ export function notesIn(name: string, content: string): Note[] {
   const text = content.replace(/\r\n?/g, "\n");
   // Text files have one note per line. Markdown keeps a wrapped paragraph or bullet together.
   const parts = /\.txt$/i.test(name)
-    ? text.split("\n")
+    ? text.split("\n").map((line) => line.replace(/^\s*(?:[-*+]|\d+[.)])[ \t]+/, ""))
     : memoryItems(text).map((item) => {
         const raw = memoryItemSource(text, item);
         return /^\s*(?:```|~~~)/.test(raw) ? item.text : raw.replace(/<!--[\s\S]*?-->/g, "");

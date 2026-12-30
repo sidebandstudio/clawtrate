@@ -312,7 +312,7 @@ it("#8113: one Undo restores the original bytes and leaves other bots and earlie
       .notes("bot")
       .slice(1)
       .map((item) => item.source),
-  ).toEqual(notes.map(({ name }) => ({ by: "person", from: { kind: "file", name } })));
+  ).toEqual(notes.map(({ name }) => ({ by: "person", importedFile: name })));
   const { undo } = saved.value as { undo: string };
   expect(e.ask("bot.memory.undo-import", { botId: e.other, undo })).toHaveProperty("refused");
   expect(e.ask("bot.memory.undo-import", { undo })).toEqual({ value: { removed: 2 } });
@@ -360,4 +360,17 @@ it("#8113: an invalid or duplicate selection cannot partially import or relabel 
   e.put("bot", new Uint8Array([255, 10]));
   expect(e.ask("bot.memory.import", { notes })).toHaveProperty("refused");
   expect([...e.bytes("bot")]).toEqual([255, 10]);
+});
+
+it("#8113: Knowledge counts only notes from its own file, even when an import shares its name", () => {
+  const e = setUp();
+  expect(e.ask("bot.memory.import", { notes })).toHaveProperty("value");
+  e.again();
+  expect(e.ask("bot.references")).toMatchObject({ value: { files: [], memory: [] } });
+  const name = "packing.txt";
+  const text = "Take the tram.";
+  expect(e.ask("bot.reference.add", { name, text })).toEqual({ value: {} });
+  const from = { kind: "file", name };
+  expect(e.ask("bot.memory.add", { scope: "bot", text, from })).toHaveProperty("value");
+  expect(e.ask("bot.references")).toMatchObject({ value: { memory: [{ text, from }] } });
 });

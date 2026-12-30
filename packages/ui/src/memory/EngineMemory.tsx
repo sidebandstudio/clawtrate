@@ -23,7 +23,7 @@ import { PlusIcon } from "../icons.tsx";
 import { PageAction } from "../settings/parts.tsx";
 import { MemoryHead, MemoryList, MemoryText, NOTHING_SAVED } from "./BotMemory.tsx";
 import { BotNotes, NotePage } from "./BotNotes.tsx";
-import { ImportNotes } from "./ImportNotes.tsx";
+import { EMPTY_IMPORT, ImportNotes } from "./ImportNotes.tsx";
 import { ContextPreview } from "./ContextPreview.tsx";
 import { noteMemoryChanged, useMemoryChanges } from "./memory-changes.ts";
 import {
@@ -143,6 +143,9 @@ export function useMemoryItems({
   const editor = useRef<HTMLTextAreaElement>(null);
   const [items, setItems] = useState<MemoryEntry[] | null>(null);
   const [canImport, setCanImport] = useState(false);
+  // Preview context replaces the list. Keep the selection and Undo here for this bot and machine.
+  const [noteImport, setNoteImport] = useState(EMPTY_IMPORT);
+  const importing = noteImport.notes.length > 0 || noteImport.receipt !== null;
   // The files the engine couldn't read: each says so in its own group, the others stay usable.
   const [unread, setUnread] = useState<MemoryUnread[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -506,8 +509,8 @@ export function useMemoryItems({
         )}
         {after}
         {item.source.by === "person" &&
-          item.source.from?.kind === "file" &&
-          ` · ${item.source.from.name}`}
+          item.source.importedFile &&
+          ` · ${item.source.importedFile}`}
         {item.source.by === "bot" && chat === null && ` · ${SOURCE_CHAT_GONE}`}
         {opening && ` · ${OPENING_CHAT}`}
       </>
@@ -633,16 +636,22 @@ export function useMemoryItems({
         {heading !== null && <h4 className="b-group">{heading}</h4>}
         <p className="b-hint">{line}</p>
         {couldnt(failed)}
-        {key === "bot" && botId !== null && items && canImport && canEdit && !failed.length && (
-          <ImportNotes
-            key={JSON.stringify([botId, gatewayStamp(connection)])}
-            botId={botId}
-            stamp={gatewayStamp(connection)}
-            items={items}
-            locked={locked || !!draft}
-            write={write}
-          />
-        )}
+        {key === "bot" &&
+          botId !== null &&
+          items &&
+          canImport &&
+          (canEdit || (!online && importing)) &&
+          !failed.length && (
+            <ImportNotes
+              value={noteImport}
+              onChange={setNoteImport}
+              botId={botId}
+              stamp={gatewayStamp(connection)}
+              items={items}
+              locked={locked || !!draft || !canEdit || connection.gatewayId === null}
+              write={write}
+            />
+          )}
         {kept(list, (item) => item.scope === key)}
         {list.length > 0 ? (
           <MemoryList rows={list.map(rowOf)} />
