@@ -1673,3 +1673,157 @@ it("#5276: a routine's failed run on its page offers Run now, or Run once now wh
   ]);
   expect(tree()).toContain("Queued");
 });
+
+function skippable() {
+  const state = fixture(true);
+  state.connection.routineSkip = true;
+  state.connection.hello = state.routines.listedOn;
+  state.routines.routines = [{ ...active, change: "first", skipAction: "skip" }];
+  return state;
+}
+
+it("#8191: the row skips only the shown run, and the page and VoiceOver give both times until the engine retires Undo", async () => {
+  const state = skippable();
+  const slot = active.nextRunAt!;
+  const pending = deferred<unknown>();
+  send.mockImplementation((command) =>
+    command.type === "setRoutineSkip" ? pending.promise : Promise.resolve(EMPTY),
+  );
+  await render(state, null, undefined, null);
+  const skip = menu(cellOf(active.id)).find((item) => item.props.label === "Skip next run")!;
+  await act(async () => {
+    skip.props.onPress({ nativeEvent: {} });
+    skip.props.onPress({ nativeEvent: {} });
+  });
+  const writes = () => send.mock.calls.filter(([c]) => c.type === "setRoutineSkip");
+  expect(writes()).toEqual([
+    [
+      {
+        type: "setRoutineSkip",
+        id: active.id,
+        slot,
+        skip: true,
+        ifChange: "first",
+        listedOn: 3,
+        stamp: { gatewayId: "notes-gateway", target: 5 },
+      },
+    ],
+  ]);
+  expect(said()).not.toContain("Skipping");
+  const skipped: Routine = {
+    ...active,
+    skipAction: "undo",
+    change: "second",
+    skipAt: slot,
+    nextRunAt: slot + 86_400_000,
+  };
+  await act(async () => pending.resolve({ status: "saved", routine: skipped }));
+  state.routines.routines = [skipped];
+  await render(state, null);
+  expect(spoken(row("routine-Check notes"))).toMatch(
+    /Skipping today at 8:00\sAM, Next run, Tomorrow/u,
+  );
+  expect(said()).toContain("Skipping today at 8:00 AM");
+  expect(words(menu(cellOf(active.id)))).toContain("Undo skip");
+  expect(send).toHaveBeenCalledWith({ type: "refreshRoutines" });
+  await render(state);
+  const skipping = view!.root.find(
+    (node) => node.type === nativeType("LabeledContent") && node.props.label === "Skipping",
+  );
+  expect(spoken(skipping)).toMatch(/Skipping, Today, Sun Nov 29, 8:00\sAM/u);
+  expect(skipping.findByType(nativeType("VStack")).props.alignment).toBe("leading");
+  expect(said()).toContain("Next run, Tomorrow, Mon Nov 30, 8:00 AM");
+  await press(labels("Undo skip")[0]!);
+  expect(writes()[1]?.[0]).toMatchObject({ skip: false, slot, ifChange: "second" });
+  state.routines.routines = [{ ...skipped, skipAction: "skip" }];
+  await render(state);
+  expect(said()).toContain("Skipped, Today");
+  expect(labels("Undo skip")).toHaveLength(0);
+  expect(labels("Skip next run")).toHaveLength(1);
+});
+
+it("#8191: only a manager on a current, capable engine can skip an active repeating routine", async () => {
+  send.mockResolvedValue(EMPTY);
+  const state = skippable();
+  await render(state);
+  expect(labels("Skip next run")).toHaveLength(1);
+  for (const change of [{ canManage: false }, { routineSkip: false }, { hello: 4 }]) {
+    await render({ ...state, connection: { ...state.connection, ...change } });
+    expect(labels("Skip next run")).toHaveLength(0);
+  }
+  for (const change of [
+    { enabled: false },
+    { purpose: "brief" as const },
+    { schedule: { ...active.schedule, kind: "at" as const } },
+  ]) {
+    state.routines.routines = [{ ...active, skipAction: "skip", ...change }];
+    await render(state, null);
+    expect(labels("Skip next run")).toHaveLength(0);
+  }
+});
+
+it("#8191: a refused skip refreshes, a changed schedule needs a fresh press, and a late reply cannot replace a running routine", async () => {
+  const state = skippable();
+  const pending = deferred<unknown>();
+  send.mockResolvedValue(EMPTY);
+  await render(state);
+  send.mockClear();
+  send.mockResolvedValueOnce({ status: "refused", error: secret });
+  await press(labels("Skip next run")[0]!);
+  expect(said()).toContain(`Couldn't skip this run: ${REDACTED}`);
+  expect(AccessibilityInfo.announceForAccessibilityWithOptions).toHaveBeenCalledWith(
+    `Couldn't skip this run: ${REDACTED}`,
+    { queue: true },
+  );
+  expect(send).toHaveBeenLastCalledWith({ type: "refreshRoutines" });
+  const changed: Routine = {
+    ...active,
+    skipAction: "skip",
+    change: "second",
+    nextRunAt: NOW + 7_200_000,
+  };
+  send.mockResolvedValueOnce({ status: "conflict", current: changed });
+  await press(labels("Skip next run")[0]!);
+  state.routines.routines = [changed];
+  await render(state);
+  expect(said()).toContain("This routine changed on another device. Check the new time first.");
+  expect(said()).toContain("9:00 AM");
+  send.mockReturnValueOnce(pending.promise);
+  await press(labels("Skip next run")[0]!);
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ slot: changed.nextRunAt, ifChange: "second" }),
+  );
+  state.routines.routines = [{ ...active, runningAt: NOW, nextRunAt: null }];
+  await render(state);
+  await act(async () => pending.resolve({ status: "unknown", error: "No answer." }));
+  expect(said()).toContain("Not confirmed. No answer.");
+  expect(said()).toContain("Running…");
+  expect(labels("Undo skip")).toHaveLength(0);
+});
+
+it("#8191: a More menu left open across a new run can't skip the following one", async () => {
+  send.mockResolvedValue(EMPTY);
+  latest = skippable();
+  const page = () =>
+    inNavBar(
+      createElement(Routines, {
+        state: latest,
+        bot,
+        id: active.id,
+        now: NOW,
+        onRoutine,
+        onTask,
+        onBack: vi.fn(),
+      }),
+    );
+  const first = page();
+  await act(async () => {
+    view = create(first.element);
+  });
+  const action = first.items()[1]!.menu!.items.find((item) => item.label === "Skip next run")!;
+  latest.routines.routines = [{ ...latest.routines.routines[0]!, nextRunAt: NOW + 7_200_000 }];
+  const next = page();
+  await act(async () => view!.update(next.element));
+  await act(async () => action.onPress());
+  expect(send.mock.calls.some(([c]) => c.type === "setRoutineSkip")).toBe(false);
+});

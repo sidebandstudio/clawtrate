@@ -45,7 +45,7 @@ import {
 } from "@expo/ui/swift-ui/modifiers";
 import * as Haptics from "expo-haptics";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { AccessibilityInfo, View } from "react-native";
+import { AccessibilityInfo, useWindowDimensions, View } from "react-native";
 import { DeleteRoutineSheet } from "../components/DeleteRoutineSheet.tsx";
 import { HelpSheet } from "../components/HelpSheet.tsx";
 import { PlusIcon } from "../components/icons.tsx";
@@ -53,7 +53,8 @@ import { RoutineEditor, type RoutineEditorTarget } from "../components/RoutineEd
 import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
 import { runTask, useRunRefresh } from "../../../../packages/ui/src/routines/runHistory.ts";
 import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/read.ts";
-import { failedRunOffer } from "../../../../packages/ui/src/routines/runnable.ts";
+import { skipNote } from "../../../../packages/ui/src/routines/refusals.ts";
+import { failedRunOffer, skipLabel } from "../../../../packages/ui/src/routines/runnable.ts";
 import {
   ownerOf,
   runKey,
@@ -62,7 +63,11 @@ import {
   when,
 } from "../../../../packages/ui/src/routines/schedule.ts";
 import { shownStamp } from "../../../../packages/ui/src/stamp.ts";
-import { ROUTINES_EMPTY } from "../../../../packages/ui/src/routines/words.ts";
+import {
+  ROUTINES_EMPTY,
+  nextRunZoneWords,
+  runTimeWords,
+} from "../../../../packages/ui/src/routines/words.ts";
 import { HELP_WORDS } from "../../../../packages/ui/src/help-prompt.ts";
 import { SwipeBack, type SwipeBackProps } from "../components/SwipeBack.tsx";
 import { BackButton } from "../components/Top.tsx";
@@ -72,6 +77,7 @@ import { barAction, barBack, type BarAction } from "../presentation/vertical-bar
 import { mainButton, Name, PageTitle, RoundButton } from "../components/ui.tsx";
 import {
   ROUTINES_BACK,
+  canActOnRoutine,
   othersRoutine,
   routineActionTarget,
   routineList,
@@ -85,7 +91,7 @@ import {
 import { notAvailable } from "../not-available.ts";
 import { useRunNow } from "../run-now.ts";
 import { useRuntime } from "../runtime.ts";
-import { S, TOUCH, useTheme } from "../theme/index.ts";
+import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
 
 function useRoutineRead<T>(
@@ -229,6 +235,19 @@ export function Routines({
     if (admin) setDeleting(item);
   };
   const refresh = () => void send({ type: "refreshRoutines" }).catch(() => {});
+  // Only the engine's clock can retire Undo. The app's clock ticks every 30 seconds.
+  const recheck =
+    !covered &&
+    connection.status === "connected" &&
+    connection.routineSkip &&
+    routines.status === "loaded" &&
+    routines.listedOn === connection.hello &&
+    (id === null ? list.rows.some((row) => row.skipAction === "undo") : routine?.skipAction)
+      ? now
+      : null;
+  useEffect(() => {
+    if (recheck !== null) void send({ type: "refreshRoutines" }).catch(() => {});
+  }, [send, recheck, id]);
   const openChat = (botId: string) =>
     onTask?.({ botId, key: botMainConversationKey(botId, state.tasksByBot[botId]) });
   const backToList =
@@ -403,7 +422,7 @@ export function Routines({
                   engineMachine(connection),
                 )}
                 owner={bot ? null : redact(owner.name)}
-                target={!bot && confirmed ? routineActionTarget(state, row) : null}
+                target={confirmed ? routineActionTarget(state, row) : null}
                 covered={covered}
                 onOpen={() => onRoutine(row.id)}
                 onOpenChat={onTask ? () => openChat(row.botId) : undefined}
@@ -513,7 +532,7 @@ export function Routines({
 
 type PageActions = { header?: ReactNode; bar?: BarAction[]; nav?: NavBarItem[] };
 
-function useRoutineToggle(
+function useRoutineActions(
   routine: Routine,
   target: RoutineActionTarget | null,
   covered: boolean,
@@ -561,6 +580,43 @@ function useRoutineToggle(
       setPending(false);
     });
   };
+  const setSkip = async () => {
+    if (!target?.skip || saving.current || !canActOnRoutine(target, client.store.get())) return;
+    const choice = target.skip;
+    saving.current = true;
+    setPending(true);
+    setChange(null);
+    const result = await send(choice).catch((error: unknown) => ({
+      status: "unknown" as const,
+      error: error instanceof Error ? error.message : String(error),
+    }));
+    saving.current = false;
+    setPending(false);
+    if (!sameRoutineConnection(target.drawn, client.store.get())) return;
+    const note = skipNote(choice.skip, result);
+    if (note) setChange({ enabled: null, note: redact(note), drawn: target.drawn });
+    if (result.status === "refused") void send({ type: "refreshRoutines" }).catch(() => {});
+  };
+  const busy = asked !== null || pending;
+  // The system bar dispatches by id to the latest render. A menu already open
+  // must never apply its press to a different slot or version.
+  const choice = target?.skip;
+  const skip = choice && {
+    id: `routine-skip-${JSON.stringify(choice)}`,
+    label: skipLabel(choice.skip),
+    symbol: choice.skip ? ("clock" as const) : ("arrow.uturn.backward" as const),
+    disabled: busy,
+    onPress: () => void setSkip(),
+  };
+  const skipButton = skip && (
+    <UIButton
+      key={skip.id}
+      label={skip.label}
+      systemImage={skip.symbol}
+      onPress={skip.onPress}
+      modifiers={[disabled(skip.disabled)]}
+    />
+  );
   const shown = current ? change : null;
   // SwiftUI text has no alert role, so the note is read out when it appears, or when its page
   // comes back to the front.
@@ -568,7 +624,7 @@ function useRoutineToggle(
     if (shown?.note && !covered)
       AccessibilityInfo.announceForAccessibilityWithOptions(shown.note, { queue: true });
   }, [shown, covered]);
-  return { enabled, busy: asked !== null || pending, toggle, note: shown?.note ?? null };
+  return { enabled, busy, toggle, skip, skipButton, note: shown?.note ?? null };
 }
 
 function RoutineRow({
@@ -594,11 +650,12 @@ function RoutineRow({
   const { c } = useTheme();
   const { redact } = useRuntime();
   const hasNextTime = words.status === null && routine.nextRunAt !== null;
-  const { enabled, busy, toggle, note } = useRoutineToggle(routine, target, covered);
+  const { enabled, busy, toggle, note, skipButton } = useRoutineActions(routine, target, covered);
+  const showToggle = target && owner !== null;
   const pauseLabel = enabled ? "Pause" : "Resume";
   const actions = (
     <>
-      {target && (
+      {showToggle && (
         <UIButton
           label={pauseLabel}
           systemImage={enabled ? "pause" : "play"}
@@ -606,6 +663,7 @@ function RoutineRow({
           modifiers={[disabled(busy)]}
         />
       )}
+      {skipButton}
       {onDelete && (
         <UIButton label="Delete" systemImage="trash" role="destructive" onPress={onDelete} />
       )}
@@ -637,6 +695,11 @@ function RoutineRow({
         <Words style="subheadline" color="text-muted">
           {words.schedule}
         </Words>
+        {words.skipping && (
+          <Words style="footnote" color="text-muted">
+            {words.skipping}
+          </Words>
+        )}
         <Words
           style={hasNextTime ? "footnote" : "subheadline"}
           color={words.waits ? "warn" : words.status || hasNextTime ? "text-faint" : "text-muted"}
@@ -652,7 +715,7 @@ function RoutineRow({
         <ContextMenu>
           <ContextMenu.Items>{actions}</ContextMenu.Items>
           <ContextMenu.Trigger>
-            {target ? (
+            {showToggle ? (
               <HStack spacing={12}>
                 {open}
                 <Toggle
@@ -668,7 +731,7 @@ function RoutineRow({
             )}
           </ContextMenu.Trigger>
         </ContextMenu>
-        {target && (
+        {showToggle && (
           <SwipeActions.Actions edge="leading">
             <UIButton
               label={pauseLabel}
@@ -823,7 +886,12 @@ function RoutineDetail({
     if (task) onTask(task, run.turnId);
   };
   const [helpOpen, setHelpOpen] = useState(false);
-  const toggle = useRoutineToggle(routine, target, covered, rereadBot);
+  const { enabled, busy, toggle, skip, skipButton, note } = useRoutineActions(
+    routine,
+    target,
+    covered,
+    rereadBot,
+  );
   const run = useRunNow(
     routine,
     gone ? null : target,
@@ -868,6 +936,7 @@ function RoutineDetail({
                     systemImage="pencil"
                     onPress={onEdit}
                   />
+                  {skipButton}
                   <UIButton
                     testID="routine-delete"
                     label="Delete"
@@ -885,6 +954,14 @@ function RoutineDetail({
               enabled: !run.starting,
             },
             barAction("routine-edit", "pencil", editLabel, "pinned", onEdit),
+            ...(skip
+              ? [
+                  {
+                    ...barAction(skip.id, skip.symbol, skip.label, "pinned", skip.onPress),
+                    enabled: !skip.disabled,
+                  },
+                ]
+              : []),
             barAction("routine-delete", "trash", "Delete", "pinned", onDelete),
           ].filter((each) => !theirs || each.id !== "routine-run-now"),
           nav: [
@@ -901,6 +978,7 @@ function RoutineDetail({
               symbol: "ellipsis.circle",
               menu: [
                 { id: "routine-edit", label: editLabel, symbol: "pencil", onPress: onEdit },
+                ...(skip ? [skip] : []),
                 {
                   id: "routine-delete",
                   label: "Delete",
@@ -944,12 +1022,12 @@ function RoutineDetail({
           <Toggle
             testID="routine-active"
             label="Active"
-            isOn={toggle.enabled}
-            onIsOnChange={toggle.toggle}
-            modifiers={[disabled(toggle.busy), tint(c.accent)]}
+            isOn={enabled}
+            onIsOnChange={toggle}
+            modifiers={[disabled(busy), tint(c.accent)]}
           />
         )}
-        {target && toggle.note && <Words color="text-muted">{toggle.note}</Words>}
+        {target && note && <Words color="text-muted">{note}</Words>}
         <LabeledContent
           label="Schedule"
           modifiers={[
@@ -959,26 +1037,14 @@ function RoutineDetail({
         >
           <Words color="text-muted">{words.schedule}</Words>
         </LabeledContent>
-        {!waits && (
-          <LabeledContent
-            label="Next run"
-            modifiers={[
-              accessibilityElement("ignore"),
-              accessibilityLabel(
-                `Next run, ${words.next}${words.nextZone ? `, ${words.nextZone}` : ""}`,
-              ),
-            ]}
-          >
-            <VStack alignment="trailing">
-              <Words color="text-muted">{words.next}</Words>
-              {words.nextZone ? (
-                <Words style="footnote" color="text-muted">
-                  {words.nextZone}
-                </Words>
-              ) : null}
-            </VStack>
-          </LabeledContent>
+        {!gone && routine.skipAt !== undefined && (
+          <RunTimeRow
+            label={routine.skipAction === "undo" ? "Skipping" : "Skipped"}
+            time={runTimeWords(routine, routine.skipAt, now)}
+            zone={nextRunZoneWords(routine, now, engineMachine(connection), routine.skipAt)}
+          />
         )}
+        {!waits && <RunTimeRow label="Next run" time={words.next} zone={words.nextZone} />}
       </Section>
       <Section title="Instruction" modifiers={[listRowBackground(c["bg-bubble"])]}>
         <Words color="text-muted">{instruction}</Words>
@@ -1123,6 +1189,27 @@ function RoutineDetail({
         />
       )}
     </>
+  );
+}
+
+function RunTimeRow({ label, time, zone }: { label: string; time: string; zone: string | null }) {
+  return (
+    <LabeledContent
+      label={label}
+      modifiers={[
+        accessibilityElement("ignore"),
+        accessibilityLabel(`${label}, ${time}${zone ? `, ${zone}` : ""}`),
+      ]}
+    >
+      <VStack alignment={stacked(useWindowDimensions().fontScale) ? "leading" : "trailing"}>
+        <Words color="text-muted">{time}</Words>
+        {zone ? (
+          <Words style="footnote" color="text-muted">
+            {zone}
+          </Words>
+        ) : null}
+      </VStack>
+    </LabeledContent>
   );
 }
 
