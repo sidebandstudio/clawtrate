@@ -72,6 +72,7 @@ const MESSAGE_KINDS: ReadonlySet<string> = new Set([
 /** What puts words or files into a chat that is there, or sends on what waits there. */
 export const WRITES: ReadonlySet<string> = new Set([
   "message.send",
+  "task.suggestions.dismiss",
   "message.settle",
   "message.at-reset",
   "task.handTo",

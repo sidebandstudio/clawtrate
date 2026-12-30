@@ -45,6 +45,7 @@ import { settingKey, settingWritten } from "../setting-written.ts";
 import { asksFirstWritten } from "./ask-first.ts";
 import { readMeta, writeMeta } from "../schema.ts";
 import { stmt } from "../statements.ts";
+import { firstBot } from "../tasks/first-suggestions.ts";
 import { mainTaskCreated } from "../tasks/main.ts";
 import { unseenMessages } from "../tasks/new-messages.ts";
 import type {
@@ -1325,6 +1326,7 @@ export function createBot(
           payload: {
             bot,
             subscription,
+            ...(command.kind === "bot.create" && !state.bots().length && { firstBot: true }),
             ...("instructionsFrom" in instructions && { filesFrom: instructions.instructionsFrom }),
           },
         },
@@ -2488,6 +2490,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       macViewOnly,
     } = event.payload;
     const bot = botOf(event);
+    if (event.payload.firstBot === true) firstBot(db, event.sequence);
     insertBot(
       db,
       bot,

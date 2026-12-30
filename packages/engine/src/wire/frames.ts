@@ -3972,6 +3972,8 @@ export interface T3CodeHere {
 
 /** A task as the list shows it. */
 export interface ShellTask extends Task {
+  /** The answer under which to offer editable examples, while they are still available. */
+  suggestionsAfter?: string;
   /** When its last message was stored; null when it has none. */
   lastMessageAt: number | null;
   replyInProgress?: true;

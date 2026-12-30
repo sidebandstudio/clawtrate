@@ -2176,6 +2176,7 @@ const task = flagged<Task>()({
   ),
   unreadMarker: NUMBER,
   readThrough: NUMBER,
+  suggestionsAfter: ID,
   replyInProgress: FLAG,
   context: object<TaskContext>()({ used: NUMBER, window: NUMBER, fresh: FLAG }),
   effort: NAME,

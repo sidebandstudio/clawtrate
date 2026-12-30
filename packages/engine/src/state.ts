@@ -36,6 +36,7 @@ import type { Role } from "./devices/roles.ts";
 import { SETTINGS_PROJECTORS, settingsView } from "./settings.ts";
 import { T3_PROJECTORS, t3View } from "./t3code/record.ts";
 import { SUBSCRIPTION_PROJECTORS, subscriptionView } from "./subscriptions/record.ts";
+import { countSend, firstSuggestions } from "./tasks/first-suggestions.ts";
 import { atRest } from "./tasks/at-rest.ts";
 import { saidAfter } from "./tasks/said-after.ts";
 import { chainOf } from "./tasks/chain.ts";
@@ -713,6 +714,7 @@ export function stateView(
     get engineId() {
       return readMeta(db, ENGINE_ID) ?? "";
     },
+    firstSuggestions: () => firstSuggestions(db),
     task(id) {
       const row = stmt(db, SQL_TASK_BY_ID).get(id);
       return row === undefined ? undefined : toTask(row);
@@ -1206,6 +1208,7 @@ export const PROJECTORS: Record<string, Projector> = {
     );
   },
   "message.sent"(db, event) {
+    countSend(db, event);
     const { missedRun, routineMade, runsUsed, change } = event.payload;
     const routine =
       routineMade == null ? missedRun : { kind: ROUTINE_MADE, ...(routineMade as Payload) };

@@ -38,6 +38,7 @@ import { HIDDEN_QUESTION, STILL_ASKS } from "../turns/still-asks.ts";
 import { dropHeldIn, GIVEN_UP, ITEMS, toItem, toldOf } from "../turns/state.ts";
 import { questionStart } from "../question-words.ts";
 import { cutAtWord, graphemes, waitingToSettle } from "./commands.ts";
+import { dismissSuggestions, firstSuggestions } from "./first-suggestions.ts";
 import { markAs, markRead } from "./marks.ts";
 import { isPageTooLarge, SIZED } from "./page-size.ts";
 import { LAST_ROWS, LAST_SAID, LAST_SHOWN, LAST_SHOWN_AT, TIMES_ITS_TASK } from "./shown.ts";
@@ -514,6 +515,7 @@ function routineRuns(db: DatabaseSync): Map<string, ShellRoutineRun> {
  * `computer` says that the engine has a Mac to use, which a yes given in a task is for.
  */
 export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
+  const suggestions = firstSuggestions(db);
   const { asks, open, hidden, approvals } = openRequests(db);
   const routines = routineTasks(db);
   const runs = routineRuns(db);
@@ -557,6 +559,8 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
     .map((row) => ({
       ...toTask(row),
       lastMessageAt: row.last_message_at === null ? null : Number(row.last_message_at),
+      ...(suggestions &&
+        suggestions.taskId === row.id && { suggestionsAfter: suggestions.messageId }),
       ...(row.last_status === "streaming" && { replyInProgress: true as const }),
       ...(row.missed_id != null &&
         row.missed_run_json != null && {
@@ -712,6 +716,9 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
     setTask(db, event, { title, title_source: source, title_person });
     // A person's name is the person's doing: the task is read for them.
     if (source === "person") markRead(db, String(event.taskId), titledBy, event.occurredAt);
+  },
+  "task.suggestions.dismissed"(db) {
+    dismissSuggestions(db);
   },
   "task.pinned"(db, event) {
     setTask(db, event, { pinned: event.payload.pinned === true ? 1 : 0 });
