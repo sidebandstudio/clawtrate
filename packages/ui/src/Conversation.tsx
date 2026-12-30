@@ -3394,9 +3394,11 @@ export function Conversation({
       const cards = sectionRef.current?.querySelectorAll<HTMLElement>('.turn-error[role="alert"]');
       const raised = new Set(Array.from(cards ?? [], (card) => card.dataset.run));
       const results: string[] = [];
-      for (const run of transcript.runs) {
-        if (!alerts.has(run.id) || raised.has(run.id)) continue;
+      const news = transcript.runs.filter(({ id }) => alerts.has(id) && !raised.has(id));
+      for (const run of news) {
         const reply = run.state === "completed" && spokenReply(run, transcript.items);
+        // "Finished" without a reply says nothing beside a later result.
+        if (run.state === "completed" && !reply && run !== news.at(-1)) continue;
         const words = reply ? `${bot.name}: ${reply}` : lifecycleWords(bot, undefined, run);
         if (words) results.push(words);
       }

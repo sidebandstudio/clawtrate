@@ -102,5 +102,5 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
-  - status: "Otto finished. Otto: It finished at 02:14 and took 31 minutes. The disk has 212 GB left of 500 GB. Otto: Done. I removed 14 older backups, which freed 96 GB. Otto finished"
+  - status: "Otto: It finished at 02:14 and took 31 minutes. The disk has 212 GB left of 500 GB. Otto: Done. I removed 14 older backups, which freed 96 GB. Otto finished"
 - status

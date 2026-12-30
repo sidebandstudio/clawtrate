@@ -341,6 +341,13 @@ describe("the conversation's polite live region", () => {
     expect(region()).toBe("Copied");
     await read(first, second, third, later);
     expect(region()).toBe("Otto: Fourth.");
+    // Runs without a reply say nothing beside the result that follows them.
+    const quiet = [run("five", { reply: "" }), run("six", { reply: "" })];
+    const seventh = run("seven", { reply: "Seventh." });
+    await read(first, second, third, later, ...quiet, seventh);
+    expect(region()).toBe("Otto: Seventh.");
+    await read(first, second, third, later, ...quiet, seventh, run("eight", { reply: "" }));
+    expect(region()).toBe("Otto finished");
     // One that left the list is no news when it is back.
     await press("Copied");
     await read(first, second, third);
