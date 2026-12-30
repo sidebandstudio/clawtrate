@@ -2,13 +2,16 @@
 // parts shows, for any screen: plain text and rules, no React and no DOM, so the phone takes them
 // too. The sentences themselves are `engineLineWords`'s; the desktop's lines are `MadeLine` and
 // `OwnRenameLine`.
-import type {
-  Bot,
-  BotBinding,
-  ConnectionState,
-  EngineLine,
-  GatewayAccount,
-  LimitLowered,
+import {
+  refusedUndoUnfinished,
+  refusedUndoUnknown,
+  type Bot,
+  type BotBinding,
+  type ConnectionState,
+  type EngineLine,
+  type GatewayAccount,
+  type LimitLowered,
+  type TranscriptItem,
 } from "@clawtrate/core";
 
 export const OPEN = "Open";
@@ -21,7 +24,8 @@ export const UNDO_REFUSED = "Undo didn't go through:";
 /** The rename line's Undo, whole: "Undo: back to ‹from›". */
 export const undoBackWords = (from: string) => `${UNDO_BACK_TO}${from}`;
 /** A refused Undo, whole: "Undo didn't go through: ‹reason›". */
-export const undoRefusedWords = (reason: string) => `${UNDO_REFUSED} ${reason}`;
+export const undoRefusedWords = (reason: string, whole = false) =>
+  whole ? reason : `${UNDO_REFUSED} ${reason}`;
 
 /** Whether this connection may change bots: Undo is offered only where it can work. */
 export const canChangeBots = (connection: Pick<ConnectionState, "status" | "canManage">): boolean =>
@@ -118,6 +122,31 @@ export function skillLineShows(line: Undoable, pressed: LineUndo | null, canChan
   const none = line.kind === "skill-learned" && line.noUndo === true;
   const offered = !none && (refused === null || pressed?.again === true);
   return { undoing, refused, undo: canChange && !line.undone && !undoing && offered };
+}
+
+export function settingChangeShows(
+  change: NonNullable<TranscriptItem["settingChange"]>,
+  pressed: LineUndo | null,
+  connection: ConnectionState,
+) {
+  // A setting of one device's app is undone by that device's person, whatever else they may change.
+  const may =
+    change.yours === undefined
+      ? canChangeBots(connection) && connection.ownersAlone !== true
+      : change.yours && connection.status === "connected";
+  return skillLineShows(
+    { kind: "setting", undone: change.undone },
+    pressed,
+    may && !change.replaced,
+  );
+}
+
+export function settingUndoRefusal(error: unknown): LineUndo {
+  return {
+    refused: error instanceof Error ? error.message : String(error),
+    whole: refusedUndoUnknown(error),
+    again: refusedUndoUnfinished(error),
+  };
 }
 
 /**

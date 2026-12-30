@@ -12,11 +12,17 @@
 
 import {
   botMainConversationKey,
+  createStore,
   gatewayStamp,
   refusedUndoBlocked,
   refusedUndoUnfinished,
+  sameStamp,
+  type ConnectionState,
+  type GatewayStamp,
+  type Store,
+  type TranscriptItem,
 } from "@clawtrate/core";
-import { useContext, useEffect, useState, type ReactNode } from "react";
+import { useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { View } from "react-native";
 import {
   engineLineWords,
@@ -37,6 +43,8 @@ import {
   OPEN,
   renameLineShows,
   routineLineShows,
+  settingChangeShows,
+  settingUndoRefusal,
   skillLineShows,
   UNDO,
   undoBackWords,
@@ -328,6 +336,83 @@ export function BotLine({
   );
 }
 
+// A virtualized row can go away and come back while Undo is out. Keep the answer for this
+// opening of the chat, and share the pending press even if the chat itself reopens.
+type SettingPresses = Map<string, Store<LineUndo | null>>;
+const presses = new WeakMap<object, SettingPresses>();
+
+function settingPresses(owner: object): SettingPresses {
+  const held = presses.get(owner);
+  if (held) return held;
+  const made: SettingPresses = new Map();
+  presses.set(owner, made);
+  return made;
+}
+
+export function SettingChangeLine({
+  change,
+  text,
+  taskKey,
+  connection,
+  opened,
+}: {
+  change: NonNullable<TranscriptItem["settingChange"]>;
+  text: string;
+  taskKey: string;
+  connection: ConnectionState;
+  opened: GatewayStamp;
+}) {
+  const { client, send, redact } = useRuntime();
+  const { changeId } = change;
+  const key = JSON.stringify([opened.gatewayId, opened.target, changeId]);
+  const out = settingPresses(client);
+  const here = settingPresses(opened);
+  const press = out.get(key) ?? here.get(changeId) ?? createStore<LineUndo | null>(null);
+  // Undoing a newer change can make this one current again, without its old refusal.
+  if (change.replaced) here.delete(changeId);
+  else here.set(changeId, press);
+  const pressed = useSyncExternalStore(press.subscribe, press.get);
+  const shows = settingChangeShows(change, change.replaced ? null : pressed, connection);
+  const undo = () => {
+    const now = client.store.get();
+    const current = now.transcripts[taskKey]?.items.find(
+      (item) => item.settingChange?.changeId === changeId,
+    )?.settingChange;
+    if (
+      out.has(key) ||
+      !sameStamp(opened, now.connection) ||
+      !current ||
+      !settingChangeShows(current, press.get(), now.connection).undo
+    )
+      return;
+    out.set(key, press);
+    press.set({ refused: null });
+    void send({ type: "undoSetting", changeId, stamp: opened }).then(
+      () => finish(null),
+      (error: unknown) => finish(settingUndoRefusal(error)),
+    );
+    function finish(result: LineUndo | null) {
+      out.delete(key);
+      press.set(result);
+    }
+  };
+  return (
+    <Frame words={text} refused={shows.refused} whole={pressed?.whole} redact={redact}>
+      {shows.undo && sameStamp(opened, connection) && (
+        <Buttons>
+          <Button
+            testID="setting-change-undo"
+            label={UNDO}
+            spoken={`${UNDO}: ${text.split("\n")[0]}`}
+            small
+            onPress={undo}
+          />
+        </Buttons>
+      )}
+    </Frame>
+  );
+}
+
 const centred = { textAlign: "center" } as const;
 
 /** The time, a minute at a time while `on`: a removed routine's Undo goes at its line's `until`. */
@@ -345,15 +430,17 @@ function useMinuteClock(on: boolean): number {
 function Frame({
   words,
   refused,
+  whole,
   redact,
   children,
 }: {
   words: string;
   refused: string | null;
+  whole?: boolean | undefined;
   redact: (text: string) => string;
   children: ReactNode;
 }) {
-  const said = redact(refused === null ? words : `${words} ${undoRefusedWords(refused)}`);
+  const said = redact(refused === null ? words : `${words} ${undoRefusedWords(refused, whole)}`);
   return (
     <View
       testID="bot-line"

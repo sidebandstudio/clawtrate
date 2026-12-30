@@ -12,8 +12,10 @@ import {
   gatewayStamp,
   threadLinkMarkdown,
   type BridgeCommand,
+  type ConnectionState,
   type QuestionCard,
   type TaskContext,
+  type TranscriptItem,
 } from "@clawtrate/core";
 import {
   createElement,
@@ -224,6 +226,7 @@ async function phone(
     question?: boolean;
     empty?: boolean;
     opened?: Promise<void>;
+    undoSetting?: () => Promise<void>;
     readDelete?: () => { seen: number } | Promise<{ seen: number }>;
     /** Lets the archive that Delete makes first go, or refuses it. */
     archived?: () => Promise<void>;
@@ -306,6 +309,8 @@ async function phone(
     switch (command.type) {
       case "openSession":
         return options.opened;
+      case "undoSetting":
+        return options.undoSetting?.();
       case "readTaskDelete":
         return options.readDelete?.();
       case "deleteTask":
@@ -637,6 +642,143 @@ const one = (drawn: Drawn, id: string) => {
   return found[0]!;
 };
 const settle = (check: () => boolean) => act(() => until(check));
+
+describe("a setting the bot changed", () => {
+  type Change = NonNullable<TranscriptItem["settingChange"]>;
+  const change = { changeId: "c1", setting: "uses-mac", undone: false, replaced: false };
+  const words = "Otto may use Studio without asking.";
+  const more = "Open Clawtrate on Studio to finish.";
+  const undo = "setting-change-undo";
+  const setting = (
+    over: Partial<Change> = {},
+    text = `Otto may use this Mac without asking.\n${more}`,
+  ) => said("system", "setting", text, { settingChange: { ...change, ...over } });
+
+  async function chat() {
+    const answer = deferred<void>();
+    const { client, sent } = await phone({ undoSetting: () => answer.promise });
+    const connect = (fields: Partial<ConnectionState>) =>
+      client.store.update((now) => ({ ...now, connection: { ...now.connection, ...fields } }));
+    connect({ engine: true, canManage: true, computer: "Studio" });
+    const show = (...items: TranscriptItem[]) =>
+      client.transcript(KEY, (now) => ({ ...now, items: [HISTORY[0]!, ...items, HISTORY[1]!] }));
+    show(setting(), said("system", "old", "An older line."));
+    const drawn = await draw(client);
+    return {
+      drawn,
+      connect,
+      sent,
+      answer,
+      update: (...items: TranscriptItem[]) => act(async () => show(...items)),
+      press: () => one(drawn, undo).props.onPress({ nativeEvent: {} }),
+      line: () => one(drawn, "bot-line-words").props.children,
+    };
+  }
+
+  it("#8251: Undo names the setting and leaves both lines in place at large text, with older events plain", async () => {
+    native.fontScale = 3;
+    const { drawn, line, press, sent, answer, update } = await chat();
+    const { data, keyExtractor } = one(drawn, "transcript").props;
+    expect(data.map(keyExtractor)).toEqual([
+      "user:u1:0",
+      "event:setting",
+      "event:old",
+      "bot:b1:1:t0",
+    ]);
+    expect(one(drawn, "event-line").props.children).toBe("An older line.");
+    expect(line()).toBe(`${words}\n${more}`);
+    expect(one(drawn, "bot-line-words").props.numberOfLines).toBeUndefined();
+    expect(one(drawn, undo).props.accessibilityLabel).toBe(`Undo: ${words}`);
+    await act(async () => {
+      press();
+      press();
+    });
+    expect(sent("undoSetting")).toEqual([
+      { type: "undoSetting", changeId: "c1", stamp: { gatewayId: "gateway-a", target: 1 } },
+    ]);
+    expect(all(drawn, undo)).toHaveLength(0);
+    expect(line()).toBe(`${words}\n${more}`);
+    await update(setting({ undone: true }, "Otto asks again."));
+    await act(async () => answer.resolve());
+    expect(line()).toBe("Otto asks again.");
+    expect(all(drawn, undo)).toHaveLength(0);
+  });
+
+  it("#8251: the connection may undo a shared setting, but only the device's person may undo its own", async () => {
+    const { drawn, connect, update } = await chat();
+    expect(all(drawn, undo)).toHaveLength(1);
+    await update(setting({ yours: false }));
+    expect(all(drawn, undo)).toHaveLength(0);
+    await act(async () => connect({ canManage: false }));
+    await update(setting());
+    expect(all(drawn, undo)).toHaveLength(0);
+    await act(async () => connect({ ownersAlone: true, canManage: true }));
+    expect(all(drawn, undo)).toHaveLength(0);
+    await act(async () => connect({ canManage: false }));
+    await update(setting({ yours: true }));
+    expect(all(drawn, undo)).toHaveLength(1);
+    await act(async () => connect({ status: "reconnecting" }));
+    expect(all(drawn, undo)).toHaveLength(0);
+  });
+
+  it("#8251: a stale press cannot undo on a different computer even before the chat redraws", async () => {
+    const { drawn, connect, sent } = await chat();
+    const button = one(drawn, undo);
+    await act(async () => {
+      connect({ gatewayId: "another", target: 2 });
+      button.props.onPress({ nativeEvent: {} });
+    });
+    expect(sent("undoSetting")).toEqual([]);
+    expect(all(drawn, undo)).toHaveLength(0);
+  });
+
+  it("#8251: reopening the chat takes over a pending Undo and redacts its refusal", async () => {
+    const { drawn, press, answer, line } = await chat();
+    await act(async () => press());
+    await drawn.closeChat();
+    await act(async () => one(drawn, `task-${KEY}`).props.onPress({ nativeEvent: {} }));
+    expect(all(drawn, undo)).toHaveLength(0);
+    await act(async () => answer.reject(new Error(SECRET)));
+    expect(line()).toBe(`${words}\n${more} Undo didn't go through: ${REDACTED}`);
+  });
+
+  it.each([
+    ["undo-unfinished", "Undo didn't go through: Open Studio.", 1],
+    ["undo-unknown", "Open Studio.", 1],
+    ["refused", "Undo didn't go through: Open Studio.", 0],
+  ])(
+    "#8251: a remounted setting line shows the answer and offers another press only when useful (%s)",
+    async (kind, reason, buttons) => {
+      const { drawn, press, answer, line, update, sent } = await chat();
+      await act(async () => press());
+      await update();
+      await update(setting());
+      expect(all(drawn, undo)).toHaveLength(0);
+      await act(async () => answer.reject(Object.assign(new Error("Open Studio."), { kind })));
+      expect(line()).toBe(`${words}\n${more} ${reason}`);
+      expect(all(drawn, undo)).toHaveLength(buttons);
+      if (buttons) {
+        await act(async () => press());
+        expect(sent("undoSetting")).toHaveLength(2);
+      }
+    },
+  );
+
+  it("#8251: a late refusal stays off a replaced change and another change in its place", async () => {
+    const { drawn, press, answer, update, line } = await chat();
+    await act(async () => press());
+    await update(setting({ replaced: true }));
+    await act(async () => answer.reject(new Error("No longer current.")));
+    expect(line()).toBe(`${words}\n${more}`);
+    expect(all(drawn, undo)).toHaveLength(0);
+    await update(setting());
+    expect(all(drawn, undo)).toHaveLength(1);
+    await update(setting({ changeId: "c2" }, "Otto may use this Mac."));
+    expect(line()).toBe("Otto may use Studio.");
+    expect(all(drawn, undo)).toHaveLength(1);
+  });
+});
+
 /** Touch and hold: the system's context menu it opens. */
 const hold = async (node: ReactTestInstance) => {
   const menu = heldMenu(node);
