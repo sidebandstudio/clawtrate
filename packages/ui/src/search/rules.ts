@@ -63,12 +63,12 @@ export const SEARCH_WORDS = {
   /** A bot's files searched in part: the walk stopped, or found more than are listed (#7327). */
   filesCut: (bot: string) => `Not all of ${bot}'s files were searched.`,
   /** On the engine, offline: the machine by its name, never its address. */
-  notConnectedOn: (on: string) =>
-    `Messages and files weren't searched. Clawtrate isn't connected to ${on}.`,
+  notConnectedOn: (on: string, sources = "Messages and files") =>
+    `${sources} weren't searched. Clawtrate isn't connected to ${on}.`,
   /** With several computers, whose bots and chats are found by name everywhere (#7325). */
   onlyOn: (on: string) => `Only messages and files on ${on} were searched.`,
   placeholder: "Search bots, tasks, messages, files, links, routines and settings",
-  /** On the engine, which can't search routines yet (`asksRoutines`). */
+  /** The desktop palette on the engine (`asksRoutines`). */
   placeholderOnEngine: "Search bots, tasks, messages, files, links and settings",
   /** On an engine that keeps apps. */
   placeholderWithApps: "Search bots, apps, tasks, messages, files, links and settings",
@@ -89,7 +89,7 @@ export const SEARCH_WORDS = {
 } as const;
 
 /**
- * Whether a search asks for routines: not on the engine, which can't search them yet, so there
+ * Whether the desktop palette asks for routines: on the engine it leaves them out, so there
  * it has no request, group, retry or words of its own (#2523). Told by the connection alone,
  * never by a refusal. A routine's messages in a task are still found among the messages.
  */

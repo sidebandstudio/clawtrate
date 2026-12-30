@@ -125,6 +125,7 @@ export function createSampleBots(now = Date.now, rowProof = false) {
       case "closeSession":
       case "reloadSession":
       case "refreshRoutines":
+      case "endFileSearches":
       case "retry":
         return;
       case "sendMessage": {
@@ -187,6 +188,23 @@ export function createSampleBots(now = Date.now, rowProof = false) {
       case "readStepRaw":
       case "readRunRaw":
         return null;
+      case "searchRoutines":
+        return {
+          routines: [],
+          offset: command.offset,
+          total: 0,
+          hasMore: false,
+          nextOffset: null,
+          revision: null,
+        } satisfies BridgeResultFor<typeof command>;
+      case "searchFiles":
+        return {
+          status: "searched",
+          botId: command.botId,
+          paths: [],
+          returned: 0,
+          truncated: false,
+        } satisfies BridgeResultFor<typeof command>;
       case "searchMessages":
         return search(command.query, command.botId);
       case "readUsage":

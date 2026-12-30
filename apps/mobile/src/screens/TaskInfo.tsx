@@ -742,6 +742,7 @@ export function TaskInfo({
   besideChat = false,
   ownScreen = false,
   attachment,
+  searchFile,
   model,
 }: {
   state: ClawtrateState;
@@ -756,6 +757,7 @@ export function TaskInfo({
   /** Its own screen on the stack, whose swipe from its first page is the system's. */
   ownScreen?: boolean;
   attachment?: Attachment | undefined;
+  searchFile?: string | undefined;
   onPreviewChat: ((reveal: BackReveal | null) => void) | undefined;
   /**
    * Opens at a Model page: Get help's Change model on a run of this chat (#5230), at the chat's own
@@ -773,7 +775,17 @@ export function TaskInfo({
     task ? [] : [{ path: "", name: "Files" }],
   );
   const [pages] = useState(() => new Map<string, { connectedAt: number; page: WorkspacePage }>());
-  const [file, setFile] = useState<FileSelection | null>(attachment ?? null);
+  const [file, setFile] = useState<FileSelection | null>(() =>
+    searchFile
+      ? {
+          source: "workspace",
+          path: searchFile,
+          name: searchFile.slice(searchFile.lastIndexOf("/") + 1),
+          size: null,
+          updatedAt: null,
+        }
+      : (attachment ?? null),
+  );
   const [pickingModel, setPickingModel] = useState<"task" | "bot" | false>(model ?? false);
   // The bot's page over a chat changes more than the chat: its title says whose it is.
   const modelTitle = pickingModel === "bot" ? `${redact(bot.name)}'s model` : "Model";
@@ -829,14 +841,22 @@ export function TaskInfo({
   const folder = folders.at(-1);
   const parent = file ? folder : folders.at(-2);
   const start =
-    !!attachment || (task === undefined ? folder?.path === "" && !file : !file && !folder);
-  const returnTo = besideChat ? "Back" : task === undefined ? "Back to profile" : "Back to chat";
+    !!searchFile ||
+    !!attachment ||
+    (task === undefined ? folder?.path === "" && !file : !file && !folder);
+  const returnTo = searchFile
+    ? "Back to Search"
+    : besideChat
+      ? "Back"
+      : task === undefined
+        ? "Back to profile"
+        : "Back to chat";
   const rootTitle = task === undefined ? "Files" : "this task's files";
   const back = start ? returnTo : `Back to ${parent?.name ?? rootTitle}`;
   const parentBack = (file ? folders.at(-2) : folders.at(-3))?.name ?? rootTitle;
   const goBack = () => {
     if (pickingModel) setPickingModel(false);
-    else if (attachment) onClose();
+    else if (attachment || searchFile) onClose();
     else if (file) setFile(null);
     else if (folder && !start) {
       pages.delete(folder.path);

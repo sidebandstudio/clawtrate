@@ -64,7 +64,20 @@ import { unreadKey, unreadReplies, type SeenMap } from "../../../../packages/ui/
 import { TASKS_FAILED, unreadSeenOnPhone } from "../lists.ts";
 import { arrangementPlace } from "./bot-actions.ts";
 import { TASK_WORDS } from "./summary.ts";
-import { asksMessages, sameConnection, switchedGateway, type Scope } from "../search.ts";
+import {
+  filesGroup,
+  routinesGroup,
+  type SearchPlace,
+  type SearchMore,
+} from "../../../../packages/ui/src/search/files-routines.ts";
+import { notAvailableWords } from "../not-available.ts";
+import {
+  asksMessages,
+  sameConnection,
+  switchedGateway,
+  type Scope,
+  type SearchState,
+} from "../search.ts";
 import { scrubText } from "./action-details.ts";
 
 /**
@@ -79,8 +92,6 @@ export const SEARCH_SCREEN_WORDS = {
   search: "Search",
   cancel: "Cancel",
   back: "Back to Search",
-  /** The gateway's sources the phone asks, as the offline line names them. */
-  asked: "Messages",
 } as const;
 
 /** The scope bar, in order. */
@@ -93,7 +104,7 @@ export const SCOPES: ReadonlyArray<{ id: Scope; label: string }> = [
 
 /** The groups each scope shows, in section 5's order. Tasks and Links sit in Messages. */
 export const SCOPE_GROUPS: Readonly<Record<Scope, readonly GroupId[]>> = {
-  all: ["bots", "apps", "tasks", "messages", "links"],
+  all: ["bots", "apps", "tasks", "messages", "files", "links", "routines"],
   messages: ["tasks", "messages", "links"],
   bots: ["bots"],
   unread: ["tasks"],
@@ -116,6 +127,8 @@ const GROUP_NAME: Partial<Record<GroupId, string>> = {
   tasks: "Tasks",
   messages: "Messages",
   links: "Links",
+  files: "Files",
+  routines: "Routines",
 };
 
 /** A message result being opened, and what reading its task's history found so far. */
@@ -137,6 +150,8 @@ type ShownGroup = GroupId | "unread";
 
 /** What touching a row does. */
 export type SearchOpen =
+  | SearchPlace
+  | SearchMore
   | { kind: "app"; id: string }
   | { kind: "bot"; botId: string }
   | { kind: "task"; botId: string; key: string }
@@ -150,7 +165,7 @@ export type SearchOpen =
 export type SearchRow = {
   key: string;
   unreadKey?: string;
-  kind: "bot" | "app" | "task" | "message" | "link" | "action";
+  kind: "bot" | "app" | "task" | "message" | "link" | "file" | "routine" | "action";
   /** The avatar's bot, for a bot, task or message row. */
   botId: string | null;
   first: string;
@@ -202,6 +217,8 @@ export type SearchInput = {
   /** The bot kept on Home (F-562). */
   kept: string | null;
   messages: MessagesState;
+  files?: SearchState["files"];
+  routines?: SearchState["routines"];
   /** The connection `messages` belongs to (`SearchState.on`). */
   on: ConnectionState;
   /** Groups whose "Show all" was chosen. */
@@ -502,6 +519,39 @@ export function searchView(input: SearchInput): SearchView {
       });
   }
 
+  const all = scope === "all" && sameConnection(on, from);
+  const names = new Map((all ? botsToldApart(listed) : []).map((bot) => [bot.id, bot.name]));
+  const owner = (id: string) => redact(names.get(id) ?? id);
+  function results(id: "files" | "routines", group: ReturnType<typeof filesGroup>) {
+    const rows = group.rows
+      .filter((row) => names.has(row.open.botId))
+      .map(({ key, first, second, spoken, open }): SearchRow => {
+        const title = redact(first);
+        return {
+          key,
+          kind: open.kind,
+          botId: open.botId,
+          first: title,
+          mark: open.kind === "routine" ? findIn(title, query) : null,
+          second: redact(second),
+          spoken: redact(spoken),
+          note: null,
+          address: null,
+          open,
+        };
+      });
+    facts(id, {
+      count: rows.length,
+      lines: group.lines.map(redact),
+      ...(group.tone ? { tone: group.tone } : {}),
+      sections: [{ line: null, rows }],
+      actions: group.actions.map((each) => action(each.key, redact(each.label), each.open)),
+      searching: group.searching,
+    });
+  }
+  if (all && input.files && input.files !== "unavailable")
+    results("files", filesGroup(input.files, [...names.keys()], owner, engine));
+
   if (shows.includes("links")) {
     const ordinals = new Map<string, number>();
     const rows = indexLinks(state.transcripts, drawnHere).flatMap((link): SearchRow[] => {
@@ -552,7 +602,11 @@ export function searchView(input: SearchInput): SearchView {
     });
   }
 
+  if (all && input.routines && input.routines !== "unavailable")
+    results("routines", routinesGroup(input.routines, query, owner));
+
   const pending = groups.some((group) => group.searching);
+  const sources = scope === "all" ? "Messages, files and routines" : "Messages";
   // Once, before they are drawn or said: "No results for …" holds the query as typed.
   const status = searchStatus({
     query,
@@ -562,9 +616,23 @@ export function searchView(input: SearchInput): SearchView {
       asks && messages.status === "done" && messages.each === null ? messages.reply : null,
     discoveryFailed,
     connected: state.connection.status === "connected",
-    notSearched: asks ? SEARCH_SCREEN_WORDS.asked : null,
+    notSearched: asks && !engine ? sources : null,
+    where: engine,
     gatewayName: gatewayLabel(state.connection.gatewayUrl),
   }).map(redact);
+  if (engine && asks && from.status !== "connected")
+    status.push(redact(SEARCH_WORDS.notConnectedOn(engine, sources)));
+  if (
+    all &&
+    engine &&
+    from.status === "connected" &&
+    !from.canOperate &&
+    query.length >= 2 &&
+    listed.length
+  )
+    status.push("This device can't search files.");
+  if (all && input.files === "unavailable") status.push(notAvailableWords("File search"));
+  if (all && input.routines === "unavailable") status.push(notAvailableWords("Routine search"));
   const drawn = groups.filter(isDrawn).map((group) => withOpening(cut(group, input), input));
   if (scope === "unread" && !query && !drawn.length) status.push("No unread tasks.");
   return {

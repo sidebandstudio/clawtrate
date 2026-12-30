@@ -439,6 +439,8 @@ vi.mock("../src/screens/Search.tsx", () => ({
       onBack: onCancel,
       onPress: () => onOpen({ kind: "task", key: first.key, botId: first.botId }),
       onBot: () => onOpen({ kind: "bot", botId: first.botId }),
+      onFile: () => onOpen({ kind: "file", botId: first.botId, path: "maps/plan.txt" }),
+      onRoutine: () => onOpen({ kind: "routine", botId: first.botId, id: "tidy" }),
       onApp: () => onOpen({ kind: "app", id: workouts.id }),
       onMessage: () =>
         onOpen({
@@ -715,6 +717,27 @@ describe("#3272: screens on the system's stack", () => {
     expect(shown(root, "Home")).toBeDefined();
     expect(host(root, "Chat")).toHaveLength(0);
   });
+
+  it.each([false, true])(
+    "#8228: Back from a bot file or routine returns to the same Search (open Duo: %s)",
+    async (split) => {
+      if (split) native.shape = openDuo;
+      const { root } = await engineHome();
+      await press(host(root, "Home")[0]!, "onSearch");
+      const search = () => host(root, "Search")[0]!;
+      const results = search().props.results;
+      await press(search(), "onFile");
+      const file = shown(root, "TaskInfo");
+      expect(file.props).toMatchObject({ bot: { id: first.botId }, searchFile: "maps/plan.txt" });
+      await press(file, "onClose");
+      expect(search().props.results).toBe(results);
+      await press(search(), "onRoutine");
+      expect(shown(root, "Routines").props).toMatchObject({ id: "tidy", bot: { id: first.botId } });
+      await back(root);
+      expect(search().props.results).toBe(results);
+      expect(search().props.covered).toBe(false);
+    },
+  );
 
   it("opens a bot result in its main chat and returns to the same Search", async () => {
     const { root } = await shell();

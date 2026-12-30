@@ -1,16 +1,24 @@
-// What the iPhone's search asks the gateway, and when (docs/design/search.md, sections 6, 8 and
-// 11). Bots, task titles and links are the phone's own, filtered as the screen draws
-// (presentation/search.ts); only the message search goes to the gateway, 250 ms after the last
-// change to the text, and only while the chosen scope shows messages. Every change to the text and
-// every change of connection starts a new generation at once, and an answer from an earlier one
-// is dropped before it changes anything; a switch of gateway clears the text too. What the
-// gateway answered belongs to the connection it was asked on (`on`): an answer is kept only while
-// core's connection is still that one, read at the moment it arrives, so neither a late answer
-// nor a screen drawn before the change can show or open what another connection found. The query lives
-// here while Search is in the navigation stack and nowhere else: it is never logged, stored or
-// offered again.
+// Messages, files and routines wait for a pause in typing. Answers belong to the query and
+// connection that asked for them, even before the screen hears of a connection change.
 
-import type { ClawtrateState, ConnectionState, MessageSearch } from "@clawtrate/core";
+import {
+  listedBots,
+  type BridgeSession,
+  type ClawtrateState,
+  type ConnectionState,
+} from "@clawtrate/core";
+import { isNotAvailable } from "./not-available.ts";
+import {
+  FILE_BATCH,
+  fileResult,
+  pendingFiles,
+  routineResults,
+  settledFiles,
+  stampOf,
+  type FilesState,
+  type RoutinesState,
+  type SearchMore,
+} from "../../../packages/ui/src/search/files-routines.ts";
 import {
   PAUSE_MS,
   POOL,
@@ -34,13 +42,13 @@ export type SearchState = {
   /** Advanced by every change to the query and every change of connection. */
   generation: number;
   messages: MessagesState;
-  /** The connection `messages` was asked on, or is waiting for. */
+  files: FilesState | "unavailable" | null;
+  routines: RoutinesState | "unavailable" | null;
   on: ConnectionState;
 };
 
 export type SearchDeps = {
-  /** `sessions.search` through core: across bots, or one bot's. */
-  ask: (query: string, botId: string | null) => Promise<MessageSearch>;
+  send: BridgeSession["apply"];
   /** The client's state now. */
   read: () => ClawtrateState;
 };
@@ -48,8 +56,15 @@ export type SearchDeps = {
 export type Search = ReturnType<typeof createSearch>;
 
 /** What a search's answers belong to: an answer from before a change of it is dropped. */
-const connectionKey = ({ status, gatewayUrl, scopes, connectedAt }: ConnectionState) =>
-  `${status}\n${gatewayUrl}\n${scopes.join(",")}\n${connectedAt}`;
+const connectionKey = ({
+  status,
+  gatewayUrl,
+  scopes,
+  connectedAt,
+  hello,
+  canOperate,
+}: ConnectionState) =>
+  `${status}\n${gatewayUrl}\n${scopes.join(",")}\n${connectedAt}\n${hello}\n${canOperate}`;
 
 /** The same connection: the same gateway, in the same state, with the same access. */
 export const sameConnection = (a: ConnectionState, b: ConnectionState) =>
@@ -67,11 +82,13 @@ export function switchedGateway(before: ConnectionState, after: ConnectionState)
   );
 }
 
-export function createSearch({ ask, read }: SearchDeps) {
+export function createSearch({ send, read }: SearchDeps) {
   let state: SearchState = {
     text: "",
     scope: "all",
     generation: 0,
+    files: null,
+    routines: null,
     messages: { status: "idle" },
     on: read().connection,
   };
@@ -105,13 +122,104 @@ export function createSearch({ ask, read }: SearchDeps) {
   const query = () => state.text.trim();
   const connected = () => read().connection.status === "connected";
 
+  let kept: string | null = null;
+  let round = 0;
+  let routineLane = Promise.resolve();
+  const roster = () => listedBots(read(), kept).map((bot) => bot.id);
+  const current = (id: number) => id === round && sameConnection(state.on, read().connection);
+
+  // Leaving All stops these reads without losing a message search shared with Messages.
+  function endAll() {
+    round++;
+    if (state.files && state.files !== "unavailable" && state.files.status === "run")
+      void send({ type: "endFileSearches" }).catch(() => {});
+    wake();
+  }
+
+  async function searchFiles(bots: string[]) {
+    const id = round;
+    const stamp = stampOf(state.on);
+    if (!stamp || !current(id) || state.files === "unavailable") return;
+    const listed = roster();
+    const batch = bots.filter((bot) => listed.includes(bot));
+    if (!batch.length) return;
+    set({ files: pendingFiles(state.files ?? { status: "idle" }, batch, listed) });
+    // The engine times both the wait behind another folder and the read itself.
+    let stuck = false;
+    for (const botId of batch) {
+      while (covered && current(id)) await untilVisible();
+      if (!current(id)) return;
+      if (!roster().includes(botId)) continue;
+      const settled = stuck
+        ? { botId, state: "failed" as const, unsent: true }
+        : await fileResult(botId, () =>
+            send({ type: "searchFiles", query: query(), botId, search: id, stamp }),
+          );
+      if (!current(id) || !settled || !state.files) return;
+      if (isNotAvailable(settled.error)) return set({ files: "unavailable" });
+      if (settled.unsent || settled.timedOut) stuck = true;
+      set({ files: settledFiles(state.files, settled) });
+    }
+  }
+
+  function startFiles() {
+    const bots = roster().slice(0, FILE_BATCH);
+    if (bots.length) void searchFiles(bots);
+    else set({ files: { status: "unloaded" } });
+  }
+
+  async function routinePage(offset: number) {
+    const id = round;
+    const now = state.routines;
+    if (!current(id) || now === "unavailable") return;
+    if (offset && now?.status === "done" && now.more === "loading") return;
+    set({
+      routines:
+        offset && now?.status === "done" ? { ...now, more: "loading" } : { status: "searching" },
+    });
+    await routineLane;
+    while (covered && current(id)) await untilVisible();
+    if (!current(id)) return;
+    const asked = withDeadline(
+      send({ type: "searchRoutines", query: query(), offset }),
+      engineMachine(state.on),
+    );
+    routineLane = asked.then(
+      () => {},
+      () => {},
+    );
+    try {
+      const page = await asked;
+      if (current(id)) set({ routines: routineResults(now ?? { status: "idle" }, page, offset) });
+    } catch (error) {
+      if (!current(id)) return;
+      const message = reason(error);
+      set({
+        routines: isNotAvailable(error)
+          ? "unavailable"
+          : offset && now?.status === "done"
+            ? { ...now, more: { error: message } }
+            : { status: "failed", error: message },
+      });
+    }
+  }
+
+  function askAll() {
+    if (state.scope !== "all" || !connected() || !query() || !current(round)) return;
+    void routinePage(0);
+    if (query().length >= 2 && state.on.canOperate) startFiles();
+  }
+
   async function searchMessages(gen: number, q: string) {
     const on = state.on;
     setMessages(gen, () => ({ status: "searching" }));
     await lane;
     while (hidden() && gen === state.generation) await untilVisible();
     if (gen !== state.generation || !sameConnection(on, read().connection)) return;
-    const asked = withDeadline(ask(q, null), engineMachine(read().connection));
+    const asked = withDeadline(
+      send({ type: "searchMessages", query: q, botId: null }),
+      engineMachine(read().connection),
+    );
     lane = asked.then(
       () => {},
       () => {},
@@ -137,20 +245,23 @@ export function createSearch({ ask, read }: SearchDeps) {
       return setMessages(gen, (now) => (now.status === "searching" ? { status: "idle" } : now));
     if (!connected()) return setMessages(gen, () => ({ status: "offline" }), read().connection);
     void searchMessages(gen, q);
+    askAll();
   }
 
   /** A new generation: the gateway's answer to the previous query goes at once. */
   function restart(): number {
+    endAll();
     if (timer !== null) clearTimeout(timer);
     timer = null;
     const q = query();
     const asks = q !== "" && asksMessages(state.scope);
     set({
       generation: state.generation + 1,
+      files: null,
+      routines: null,
       messages: { status: !asks ? "idle" : connected() ? "searching" : "offline" },
       on: read().connection,
     });
-    wake();
     return state.generation;
   }
 
@@ -178,7 +289,10 @@ export function createSearch({ ask, read }: SearchDeps) {
     if (gen !== state.generation || !sameConnection(on, read().connection)) return;
     botState(gen, botId, { state: "pending" }, on);
     try {
-      const reply = await withDeadline(ask(q, botId), engineMachine(read().connection));
+      const reply = await withDeadline(
+        send({ type: "searchMessages", query: q, botId }),
+        engineMachine(read().connection),
+      );
       botState(gen, botId, { state: "done", reply }, on);
     } catch (error) {
       botState(gen, botId, { state: "failed", error: reason(error) }, on);
@@ -198,15 +312,39 @@ export function createSearch({ ask, read }: SearchDeps) {
       set({ text });
       if (query() === before) return;
       const gen = restart();
-      if (state.messages.status === "searching") timer = setTimeout(() => askNow(gen), PAUSE_MS);
+      if (state.messages.status === "searching")
+        timer = setTimeout(() => {
+          timer = null;
+          askNow(gen);
+        }, PAUSE_MS);
     },
 
     /** Another scope: the sources it shows are asked for the current text if they were not. */
     choose(scope: Scope) {
       if (scope === state.scope) return;
-      set({ scope });
+      if (state.scope === "all") endAll();
+      set({ scope, files: null, routines: null });
       if (!hidden()) wake();
       if (state.messages.status === "idle") askNow(state.generation);
+      else if (timer === null) askAll();
+    },
+
+    roster(keep: string | null) {
+      kept = keep;
+      const files = state.files;
+      if (!files || files === "unavailable") return;
+      const listed = roster();
+      if (files.status === "unloaded" && listed.length) startFiles();
+      if (files.status === "run") {
+        const bots = files.bots.filter((bot) => listed.includes(bot.botId));
+        if (bots.length !== files.bots.length) set({ files: { ...files, bots } });
+      }
+    },
+
+    more(action: SearchMore) {
+      if (state.scope !== "all" || !query() || covered) return;
+      if (action.kind === "files") void searchFiles(action.bots);
+      else void routinePage(action.offset);
     },
 
     /** Try again, after the message search failed. */
@@ -269,11 +407,11 @@ export function createSearch({ ask, read }: SearchDeps) {
 
     /** Search left the navigation stack: nothing still out changes it. */
     dispose() {
+      endAll();
       if (timer !== null) clearTimeout(timer);
       timer = null;
       set({ generation: state.generation + 1 });
       listeners.clear();
-      wake();
     },
   };
 }

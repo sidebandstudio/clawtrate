@@ -93,6 +93,7 @@ import { useFirstBot } from "./presentation/first-bot.ts";
 import { useNewBotDraft } from "./presentation/new-bot.ts";
 import { updateEnded } from "./presentation/engine-update.ts";
 import { NewTask } from "./screens/NewTask.tsx";
+import type { SearchPlace } from "../../../packages/ui/src/search/files-routines.ts";
 import { Search, type SearchTarget } from "./screens/Search.tsx";
 import { createStatusAnnouncement, StatusAnnouncement, useTaskSync } from "./components/Strip.tsx";
 import { EmptyPane } from "./components/ui.tsx";
@@ -578,7 +579,10 @@ function Screens({
     setMismatch(null);
     setCodeSource(null);
   }, []);
-  const selectTask = (target: SearchTarget | { botId: string; key?: string }, from?: WorkList) => {
+  const selectTask = (
+    target: Exclude<SearchTarget, SearchPlace> | { botId: string; key?: string },
+    from?: WorkList,
+  ) => {
     const latest = client.store.get();
     setPaneSearching(false);
     if ("kind" in target && target.kind === "app") return openApp(target.id);
@@ -841,6 +845,33 @@ function Screens({
 
   const keepsApps = connection.apps === true;
   const here = { target: connection.target, gatewayId: connection.gatewayId };
+  const openResult = (target: SearchTarget) => {
+    if (target.kind === "file")
+      return push({
+        name: "profile",
+        botId: target.botId,
+        page: "files",
+        searchFile: target.path,
+        ...here,
+      });
+    if (target.kind === "routine")
+      return push({
+        name: "routines",
+        botId: target.botId,
+        id: target.id,
+        fromSearch: true,
+        ...here,
+      });
+    if (duo || target.kind === "app") return selectTask(target);
+    if (target.kind === "bot") {
+      setKeptBot(keptAfterOpening(state, keptBot, target.botId));
+      return push(mainRoute(state, target.botId, "search"));
+    }
+    push({
+      ...conversationRoute(state, target, "search"),
+      at: target.kind === "message" ? target : null,
+    });
+  };
   const allApps: AppsRoute = { name: "apps", id: null, ...here };
   const openApp = (id: string) => open({ ...allApps, id });
   /** Over the chat, or back to the app when the chat is over it. */
@@ -1450,7 +1481,7 @@ function Screens({
           now={now}
           covered={false}
           onCancel={() => setPaneSearching(false)}
-          onOpen={(target: SearchTarget) => selectTask(target)}
+          onOpen={openResult}
         />
       )}
     </VerticalBarScope>
@@ -1649,17 +1680,7 @@ function Screens({
                       besideChat={split}
                       covered={!focused}
                       onCancel={() => navigation.goBack()}
-                      onOpen={(target: SearchTarget) => {
-                        if (duo || target.kind === "app") return selectTask(target);
-                        if (target.kind === "bot") {
-                          setKeptBot(keptAfterOpening(state, keptBot, target.botId));
-                          return push(mainRoute(state, target.botId, "search"));
-                        }
-                        push({
-                          ...conversationRoute(state, target, "search"),
-                          at: target.kind === "message" ? target : null,
-                        });
-                      }}
+                      onOpen={openResult}
                     />
                   ),
                   navigation,
@@ -1818,6 +1839,7 @@ function Screens({
                         bot={profileBot}
                         state={state}
                         opened={profile}
+                        searchFile={profile.searchFile}
                         transcript={undefined}
                         left={chatLeft}
                         ownScreen
@@ -1894,7 +1916,11 @@ function Screens({
                           id={place.id}
                           now={now}
                           onBack={() => navigation.goBack()}
-                          {...(place.profile ? { listBackLabel: "Back to profile" } : {})}
+                          {...(place.fromSearch
+                            ? { listBackLabel: SEARCH_SCREEN_WORDS.back }
+                            : place.profile && place.id === null
+                              ? { listBackLabel: "Back to profile" }
+                              : {})}
                           covered={!focused}
                           {...(inRoutines && place.botId === null
                             ? { barActions: [barListToggle({ hidden, toggle: toggleList })] }

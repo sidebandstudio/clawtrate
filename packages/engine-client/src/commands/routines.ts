@@ -21,6 +21,8 @@ import {
   sameSchedule,
   sameStamp,
   savedAs,
+  sha256Hex,
+  utf8Bytes,
   utf8Length,
   withFilesOf,
   type BriefDelivery,
@@ -424,7 +426,11 @@ async function readOne(client: EngineClient, id: string): Promise<CheckIn | null
  * Every check-in, or one bot's, as the list gives it: each text cut to a preview. One whose bot was
  * removed is not a routine anyone can have.
  */
-export async function listAll(client: EngineClient, botId?: string, forDelete = false) {
+export async function listAll(
+  client: Pick<EngineClient, "read">,
+  botId?: string,
+  forDelete = false,
+) {
   const listed: CheckIn[] = [];
   let after: Cursor | null = null;
   do {
@@ -843,6 +849,32 @@ async function reviewRoutine(client: EngineClient, id: string, stamp: GatewaySta
 }
 
 export const ROUTINE_COMMANDS = {
+  async searchRoutines({ query, offset }, { client, signal }) {
+    const hello = listedOn(client);
+    const listed = await listAll({
+      read(kind, payload) {
+        if (signal.aborted || listedOn(client) !== hello)
+          return Promise.reject(new Error(NOT_CONNECTED));
+        return client.readNow(kind, payload) ?? Promise.reject(new Error(NOT_CONNECTED));
+      },
+    });
+    const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+    const word = fold(query);
+    const matches = listed
+      .filter(({ name }) => word && fold(name).includes(word))
+      .map(({ id, botId, name, enabled }) => ({ id, botId, name, enabled, description: "" }));
+    const routines = matches.slice(offset, offset + 50);
+    const next = offset + routines.length;
+    const hasMore = next < matches.length;
+    return {
+      offset,
+      routines,
+      total: matches.length,
+      hasMore,
+      nextOffset: hasMore ? next : null,
+      revision: sha256Hex(utf8Bytes(JSON.stringify(matches))),
+    };
+  },
   async refreshRoutines(_command, { client }) {
     await refresh(client);
   },

@@ -231,8 +231,9 @@ export function Routines({
   const refresh = () => void send({ type: "refreshRoutines" }).catch(() => {});
   const openChat = (botId: string) =>
     onTask?.({ botId, key: botMainConversationKey(botId, state.tasksByBot[botId]) });
-  const backToList =
-    listBackLabel ?? (bot ? redact(`Back to ${bot.name}'s tasks`) : "Back to Home");
+  const backLabel =
+    listBackLabel ??
+    (id !== null ? ROUTINES_BACK : bot ? redact(`Back to ${bot.name}'s tasks`) : "Back to Home");
   const barShown = foldedBar || (pane === "detail" && verticalBar);
   const page = (
     id: string | null,
@@ -262,7 +263,7 @@ export function Routines({
       {!preview && barShown && (
         <VerticalBar
           actions={[
-            ...(foldedBar ? [barBack(id === null ? backToList : ROUTINES_BACK, onBack)] : []),
+            ...(foldedBar ? [barBack(backLabel, onBack)] : []),
             ...(!foldedBar && barActions ? barActions : []),
             ...(foldedBar && id === null && canCreate
               ? [barAction("new-routine", "plus", "New routine", "pinned", openNew)]
@@ -281,7 +282,7 @@ export function Routines({
         }}
       >
         {!foldedBar && !navBar && (pane !== "list" || listBackLabel) && (
-          <BackButton label={id === null ? backToList : ROUTINES_BACK} onPress={onBack} />
+          <BackButton label={backLabel} onPress={onBack} />
         )}
         <View style={{ flex: 1 }}>
           {navBar ? null : id === null ? (
