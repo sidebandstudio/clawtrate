@@ -107,6 +107,15 @@ it("#5866: words a window was opened with can be changed and cleared there, thos
   expect(await opened()).toEqual(["Water the beds at noon and at six", null]);
 });
 
+it("#8351: clearing an older draft leaves the whole message another window added a line to", async () => {
+  const here = await openWindow();
+  here.set("Do not send.");
+  const there = await openWindow();
+  there.set("Do not send.\nDraft a reply.");
+  here.set("");
+  expect(await opened()).toEqual(["Do not send.\nDraft a reply.", null]);
+});
+
 it("#5866: what either window's words are for is never said of the other's", async () => {
   const [here, there] = [await openWindow(), await openWindow()];
   here.set("The north one", { meant: "q1" });

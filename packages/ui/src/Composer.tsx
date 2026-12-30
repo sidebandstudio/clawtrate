@@ -4959,7 +4959,7 @@ export function Composer({
               id={app}
               onRemove={() => {
                 const home = homeToWrite();
-                if (readDraft(home)) {
+                if (text) {
                   writeDraftApp(home, "");
                   draftWritten(home);
                 } else setRestoredApp("");

@@ -57,12 +57,10 @@ const COPIED = [
   "Composer.tsx keptAnswers(was",
   "draft-answers.ts keptAnswers(key",
   "draft-why.ts storage().setItem(keptAt(key)",
-  "hand-to.ts storage().setItem(keptAt(key)",
   "kept-drafts.ts storage().setItem(name",
   "kept-drafts.ts storage().setItem(ENTRY + key",
   "kept-drafts.ts storage().setItem(WORDS_ALONE + key",
   "kept-drafts.ts storage().setItem(arrivedMark(key)",
-  'kept-drafts.ts storage().setItem(partAt("-app", key)',
   'kept-drafts.ts storage().setItem(partAt("-hand-to", key)',
   "kept-drafts.ts store.setItem(name",
   "kept-files.ts localStorage.setItem(name",
@@ -83,6 +81,9 @@ const COPIED = [
 ];
 /** Each by why it isn't in the copy. */
 const LEFT_OUT = {
+  "Open windows use the joins to edit their own parts. The copy keeps the whole draft.": [
+    "kept-drafts.ts storage().setItem(joinsAt(key)",
+  ],
   "What was typed, for no engine: a theme's description. The copy has only what is one engine's.": [
     "appearance/designer/session.ts keepWords(TYPED",
   ],
@@ -179,6 +180,7 @@ const NAMES = {
     "clawtrate.app-writes.e1.:w1",
     "clawtrate.app-writes.e1.gym:",
     "clawtrate.draft-copy-id",
+    "clawtrate.draft-joins.engine:e1|t1",
     "clawtrate.draft-decided.ws://sample.invalid/ws|t1",
     "clawtrate.draft.ws://sample.invalid/ws|t1",
     "clawtrate.draft.kept/theme-question",

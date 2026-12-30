@@ -7,7 +7,7 @@ import {
   type MenuRow,
   type TranscriptItem,
 } from "@clawtrate/core";
-import { needsRecipient, storage } from "./kept-drafts.ts";
+import { changeChoices, draftRecipient, needsRecipient, storage } from "./kept-drafts.ts";
 import type { MenuAt } from "./menu-rows.ts";
 
 /** The bot a message goes to instead of the task's own, and the mention it was chosen as. */
@@ -32,19 +32,21 @@ export function sentHere(handTo: HandTo, text: string): { text: string; caret: n
 // Beside a draft's words, the bot it goes to instead of the task's own: kept the same way and as long
 // as the words, so they never come back for another bot than the one chosen, also when that bot is
 // gone meanwhile (the engine then refuses the send). With none kept, a draft goes to the task's own.
-const draftHandTo = new Map<string, HandTo | null>();
-const keptAt = (key: string) => `clawtrate.draft-hand-to.${key}`;
-
 export function readDraftHandTo(key: string): HandTo | null {
-  if (needsRecipient(key)) return null;
-  const here = draftHandTo.get(key);
-  return here !== undefined ? here : keptHandTo(key);
+  return parsed(draftRecipient(key));
 }
 
 /** The bot chosen with the words in storage, even after this window cleared its own choice. */
 export function keptHandTo(key: string): HandTo | null {
   try {
-    const kept = JSON.parse(storage().getItem(keptAt(key)) ?? "null") as HandTo | null;
+    return parsed(storage().getItem(`clawtrate.draft-hand-to.${key}`));
+  } catch {
+    return null;
+  }
+}
+function parsed(raw: string | null): HandTo | null {
+  try {
+    const kept = JSON.parse(raw ?? "null") as HandTo | null;
     const whole = [kept?.botId, kept?.name, kept?.insert].every((each) => typeof each === "string");
     return whole ? kept : null;
   } catch {
@@ -54,13 +56,7 @@ export function keptHandTo(key: string): HandTo | null {
 
 export function writeDraftHandTo(key: string, handTo: HandTo | null, picked = false): void {
   if (!picked && needsRecipient(key)) return;
-  draftHandTo.set(key, handTo);
-  try {
-    if (handTo) storage().setItem(keptAt(key), JSON.stringify(handTo));
-    else storage().removeItem(keptAt(key));
-  } catch {
-    // Storage may be unavailable; the draft still lives for this page.
-  }
+  changeChoices(key, { to: handTo && JSON.stringify(handTo) });
 }
 
 type Meant = { text: string; handTo: HandTo | null };

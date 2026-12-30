@@ -157,6 +157,32 @@ function composerOf(
 }
 
 describe("the bot a half-written message goes to (#4324)", () => {
+  it("#8350: a message with no bot chosen here stays in this chat when another window chooses Bo", async () => {
+    const world = await adaAndBo();
+    const box = composerOf(world);
+    await box.open();
+    expect(box.chip()).toBeNull();
+    const home = `engine:${world.me.client.state.connection.gatewayId}|${world.key}`;
+    storage.set(ENTRY + home, entryValue("Water the roses", null));
+    storage.set(
+      `clawtrate.draft-hand-to.${home}`,
+      JSON.stringify({ botId: world.bo, name: "Bo", insert: "@Bo" }),
+    );
+    await box.type(WORDS);
+    expect([box.chip(), box.waiting()]).toEqual([null, 0]);
+    expect(keptEntry(home).words).toBe(`Water the roses\n${WORDS}`);
+    expect(storage.get(`clawtrate.draft-hand-to.${home}`)).toBe("null");
+    await box.press("Enter");
+    await box.leave();
+    expect(box.sent).toMatchObject([{ text: WORDS }]);
+    expect(box.sent[0]).not.toHaveProperty("handTo");
+    expect(keptEntry(home).words).toBe("Water the roses");
+    letGoTyped(home);
+    await box.open();
+    expect([box.text(), box.chip()]).toEqual(["Water the roses", "Bo"]);
+    await box.leave();
+  });
+
   it.each(["Ada", "Bo"])(
     "#7343: words kept by two versions wait through editing and reopening until @ chooses %s",
     async (name) => {

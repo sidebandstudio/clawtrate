@@ -1,4 +1,4 @@
-import { dropEntry, extraEntries } from "./apps/entry-copy.ts";
+import { dropEntry, extraEntries, fingerprint } from "./apps/entry-copy.ts";
 
 // Drafts are the person's unsent words: kept per gateway and task for this
 // viewer, in memory and, where the browser allows it, across reloads.
@@ -76,22 +76,62 @@ const mine = new Map<string, string>();
 /** The box of `key` is drawn with `words`: read from the browser, unless they were typed here. */
 export function drawnWith(key: string, words: string): void {
   if (!drafts.has(key)) mine.set(key, words);
+  if (!choices.has(key)) choices.set(key, keptChoices(key));
 }
 /** The box of `key` is drawn no longer. */
 export function drawnNoMore(key: string): void {
-  if (!drafts.has(key)) mine.delete(key);
+  if (!drafts.has(key)) {
+    mine.delete(key);
+    choices.delete(key);
+  }
 }
 /** All the browser keeps for `key` goes into what this window writes there next. */
 export const takeOver = (key: string): void => void mine.set(key, keptDraft(key));
-/** What stands above and below this window's words in `kept`. With no box drawn, all is as it read it. */
-function around(key: string, kept: string): [above: string, below: string] {
+// Only a join made here separates drafts. A newline typed in another window belongs to its message.
+// The positions and choices apply to that exact copy alone, even if a write was interrupted.
+type Part = { words: string; choice: Choices };
+const localJoins = new Map<string, string>();
+const joinsAt = (key: string) => `clawtrate.draft-joins.${key}`;
+function around(key: string, kept: string, choice = keptChoices(key)): [Part[], Part[]] {
   const words = mine.get(key) ?? kept;
-  const at = words === "" ? -1 : `\n${kept}\n`.indexOf(`\n${words}\n`);
-  if (at < 0) return [kept, ""];
-  return [kept.slice(0, Math.max(0, at - 1)), kept.slice(at + words.length + 1)];
+  if (!kept || words === kept) return [[], []];
+  const whole: [Part[], Part[]] = [[{ words: kept, choice }], []];
+  try {
+    const raw = localJoins.get(key) ?? storage().getItem(joinsAt(key));
+    if (!raw) return whole;
+    const { copy, parts } = JSON.parse(raw) as {
+      copy: string;
+      parts: (Choices & { length: number })[];
+    };
+    if (copy !== fingerprint(kept)) return whole;
+    let start = 0;
+    const split = parts.map(({ length, to, app }) => {
+      const text = kept.slice(start, start + length);
+      start += length + 1;
+      return { words: text, choice: { to, app } };
+    });
+    if (wordsOf(split) !== kept) return whole;
+    const at = split.findIndex((part) => part.words === words);
+    return at < 0 ? [split, []] : [split.slice(0, at), split.slice(at + 1)];
+  } catch {
+    return whole;
+  }
 }
-/** The words another window keeps beside this one's for `key`; "" for none. */
-export const keptBeside = (key: string): string => both(...around(key, keptDraft(key)));
+const wordsOf = (parts: Part[]) => parts.map(({ words }) => words).join("\n");
+export const keptBeside = (key: string): string => wordsOf(around(key, keptDraft(key)).flat());
+function keepJoins(key: string, words: string, parts: Part[]) {
+  try {
+    if (parts.length > 1) {
+      const sizes = parts.map(({ words, choice }) => ({ length: words.length, ...choice }));
+      const raw = JSON.stringify({ copy: fingerprint(words), parts: sizes });
+      localJoins.set(key, raw);
+      storage().setItem(joinsAt(key), raw);
+    } else if (storage().getItem(joinsAt(key)) !== null) storage().removeItem(joinsAt(key));
+    localJoins.delete(key);
+  } catch {
+    // The words themselves are already safe.
+  }
+}
 /** Whether `words` were put together with `others`, before or after them. */
 const goesOn = (words: string, others: string): boolean =>
   (words.startsWith(others) && /^\s/.test(words.slice(others.length))) ||
@@ -128,7 +168,7 @@ export function keepAnswers(key: string, answers: string | null, sent = false): 
 function takeIn(key: string): void {
   if (storage().getItem(WORDS_ALONE + key) === null) return;
   // Keep the hold before an edit leaves just one entry, even if the app ends between writes.
-  if (needsRecipient(key)) storage().setItem(partAt("-hand-to", key), "null");
+  if (keptChoices(key).to === "null") storage().setItem(partAt("-hand-to", key), "null");
   storage().setItem(ENTRY + key, entryValue(keptEntry(key).words, null));
   storage().removeItem(WORDS_ALONE + key);
 }
@@ -228,22 +268,34 @@ export function writeEntry(
     const kept = keptEntry(key);
     // With no box drawn, what is read now is what goes in, also where storage refuses the write.
     if (!mine.has(key)) mine.set(key, kept.words);
-    let [above, below] = around(key, kept.words);
+    const there = keptChoices(key);
+    const here = choices.get(key) ?? there;
+    let [above, below] = around(key, kept.words, there);
     // Written from what was read here: another window's words are in them already.
-    if (read && goesOn(words, both(above, below))) above = below = "";
-    const others = both(above, below);
-    // The same words as another window's stay when this one's go.
-    const theirs = `\n${others}\n`.includes(`\n${words}\n`);
-    const all = theirs || !words ? others : both(both(above, words), below);
+    if (read && here.to === there.to && here.app === there.app && goesOn(words, kept.words))
+      above = below = [];
+    const others = [...above, ...below];
+    const theirs = others.some((part) => part.words === words);
     const own = theirs ? "" : words;
-    if (!all) removeEntry(key);
-    else if (words && (!others || others === words)) putEntry(key, all, answers, beside);
-    else if (all !== kept.words || (words && kept.answers !== answers)) {
-      putEntry(key, all, words && kept.answers !== answers ? null : kept.answers, beside);
-      // What this window's words are for says nothing of all of them.
-      ours.delete(key);
+    const parts = own ? [...above, { words, choice: here }, ...below] : others;
+    const all = wordsOf(parts);
+    if (!all) {
+      removeEntry(key);
+      if (here.to === "null") here.to = null;
+    } else {
+      const shared = parts.map((part) => part.choice).reduce(together);
+      // Hold a mixed draft before the words meet. Restore a single choice only after they part.
+      if (words) saveChoices(key, theirs ? together(here, shared) : shared, there);
+      if (words && parts.length === 1) putEntry(key, all, answers, beside);
+      else if (all !== kept.words || (words && kept.answers !== answers)) {
+        putEntry(key, all, words && kept.answers !== answers ? null : kept.answers, beside);
+        // What this window's words are for says nothing of all of them.
+        ours.delete(key);
+      }
+      if (!words) saveChoices(key, shared, there);
     }
     mine.set(key, own);
+    if (!all || all !== kept.words) keepJoins(key, all, parts);
   });
 }
 function write(
@@ -297,41 +349,62 @@ const PARTS = [
 const MOVED = [...PARTS, "-why"] as const;
 const partAt = (part: (typeof MOVED)[number], key: string) => `clawtrate.draft${part}.${key}`;
 
-/** Two versions left words for one box. Its one saved recipient can't speak for both.
- * A stored null in place of the bot means the person still has to pick one with @. */
-export function needsRecipient(key: string): boolean {
+// A stored "null" asks for a recipient. An empty app id keeps the draft untagged beside an app.
+type Choices = { to: string | null; app: string | null };
+const choices = new Map<string, Choices>();
+function keptChoices(key: string): Choices {
   try {
-    if (storage().getItem(partAt("-hand-to", key)) === "null") return true;
+    const app = storage().getItem(partAt("-app", key));
     const older = storage().getItem(WORDS_ALONE + key);
-    if (!older) return false;
-    const newer = entryOf(storage().getItem(ENTRY + key) ?? "").words;
-    return !!newer && newer !== older;
+    const newer = older && entryOf(storage().getItem(ENTRY + key) ?? "").words;
+    const to = newer && newer !== older ? "null" : storage().getItem(partAt("-hand-to", key));
+    return { to, app };
   } catch {
-    return false;
+    return { to: null, app: null };
   }
 }
-
-// An empty id keeps this draft untagged even beside an app. Only null inherits the app.
-const draftApps = new Map<string, string | null>();
+export const draftRecipient = (key: string): string | null =>
+  (choices.get(key) ?? keptChoices(key)).to;
+export const needsRecipient = (key: string): boolean => draftRecipient(key) === "null";
+export const readDraftApp = (key: string): string | null =>
+  (choices.get(key) ?? keptChoices(key)).app;
 /** Whether `value` at the entry `name` says that the person took the app out of a draft. */
 export const takesAppOut = (name: string, value: string): boolean =>
   value === "" && name.startsWith(partAt("-app", ""));
-export function readDraftApp(key: string): string | null {
-  if (draftApps.has(key)) return draftApps.get(key)!;
+function saveChoices(key: string, here: Choices, there: Choices) {
+  for (const part of ["to", "app"] as const) {
+    const value = here[part];
+    if (value === there[part]) continue;
+    const name = partAt(part === "to" ? "-hand-to" : "-app", key);
+    if (value === null) storage().removeItem(name);
+    else storage().setItem(name, value);
+  }
+}
+function together(here: Choices, there: Choices): Choices {
+  return {
+    to: here.to === there.to ? here.to : "null",
+    app: here.app === there.app ? here.app : "",
+  };
+}
+export function changeChoices(key: string, change: Partial<Choices>): void {
+  const there = keptChoices(key);
+  const here = { ...(choices.get(key) ?? there), ...change };
+  choices.set(key, here);
   try {
-    return storage().getItem(partAt("-app", key));
+    const kept = keptDraft(key);
+    const [above, below] = around(key, kept, there);
+    if (!above.length && !below.length) return saveChoices(key, here, there);
+    const words = mine.get(key);
+    if (!words || wordsOf([...above, ...below]) === kept) return;
+    const parts = [...above, { words, choice: here }, ...below];
+    saveChoices(key, parts.map((part) => part.choice).reduce(together), there);
+    keepJoins(key, kept, parts);
   } catch {
-    return null;
+    // Storage may be unavailable; the draft still lives for this page.
   }
 }
 export function writeDraftApp(key: string, app: string | null): void {
-  try {
-    if (app !== null) storage().setItem(partAt("-app", key), app);
-    else storage().removeItem(partAt("-app", key));
-    draftApps.delete(key);
-  } catch {
-    draftApps.set(key, app);
-  }
+  changeChoices(key, { app });
 }
 
 /** One tag covers the whole draft. Words for different apps go back together without one. */
@@ -406,7 +479,8 @@ export function letGoTyped(key: string): void {
   drafts.delete(key);
   ours.delete(key);
   mine.delete(key);
-  draftApps.delete(key);
+  choices.delete(key);
+  localJoins.delete(key);
   if (unkept.delete(key)) for (const tell of unkeptReaders) tell();
 }
 
@@ -472,7 +546,7 @@ export function onDropped(listener: Dropped): void {
 }
 /** Drops the drafts whose key `which` picks, a message's files and the like with its words. */
 export function dropDrafts(which: (key: string) => boolean): void {
-  for (const held of [drafts, ours, mine, draftApps, failedParts])
+  for (const held of [drafts, ours, mine, choices, localJoins, failedParts])
     for (const key of [...held.keys()]) if (which(key)) held.delete(key);
   for (const key of [...unkept.keys()]) if (which(key)) unkept.delete(key);
   for (const tell of unkeptReaders) tell();
