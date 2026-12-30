@@ -13,6 +13,7 @@ import type {
   ChatReadOf,
   ChatReadsOn,
   ChatSend,
+  ChatSendOutcome,
   ChatServiceFile,
   ChatServicePlace,
   ChatStarted,
@@ -272,7 +273,7 @@ export class ChatServices {
   /** Each open event's reply address. Never written down. */
   readonly #tokens = new Map<number, ReplyToken>();
   /** The addresses each card was shown at after "See it". Never written down either. */
-  readonly #copies = new Map<number, ReplyToken[]>();
+  readonly #copies = new Map<number, (ReplyToken & { sendId: string })[]>();
   readonly #results = new Set<string>();
   readonly #recovering = new Set<string>();
   #copyOver = (): void => {};
@@ -902,8 +903,8 @@ export class ChatServices {
     for (const seq of [...this.#tokens.keys(), ...this.#copies.keys()]) {
       const outcome = this.chat.outcome(seq);
       if (outcome === undefined) continue;
-      // The press it was settled by may still have come too late, and then it waits again.
-      if (outcome === "posted" || this.chat.pressed(seq) === undefined) this.#forget(seq);
+      // A press needs its addresses until the service answers, even after the post went.
+      if (this.chat.pressed(seq) === undefined) this.#forget(seq);
     }
   }
 
@@ -1005,6 +1006,7 @@ export class ChatServices {
       const seq = Number(row.seq);
       if (row.held !== 1) {
         db.prepare("UPDATE chat_cards SET gone = 1 WHERE seq = ?").run(seq);
+        this.#forget(seq);
         continue;
       }
       const eventId = this.chat.pressed(seq);
@@ -1019,43 +1021,59 @@ export class ChatServices {
         threadId: String(row.thread_id ?? ""),
         ...(eventId !== undefined && { eventId }),
       };
-      let privateCard: ChatSend["what"] = gone;
+      const address = this.#tokens.get(seq);
+      const reply = address && now < address.until ? address.token : undefined;
+      const copies = this.#copies.get(seq)?.filter(({ until }) => now < until) ?? [];
       if (eventId !== undefined && !no && outcome !== undefined) {
         if (this.#recovering.has(eventId) || this.#results.has(eventId)) continue;
+        const targets: { sendId: string; reply?: string }[] = copies.map(({ token, sendId }) => ({
+          sendId,
+          reply: token,
+        }));
+        if (row.service === "slack" || reply !== undefined)
+          targets.unshift({ sendId: fixedId("result", to), ...(reply !== undefined && { reply }) });
+        // The line with "See it" is public. Only the copies get the result.
+        else if (!this.#alone(seq)) void this.#send(to, gone);
+        if (targets.length === 0) {
+          db.prepare("UPDATE chat_cards SET gone = 1 WHERE seq = ?").run(seq);
+          continue;
+        }
         const { title, line } = chatPostWords(
           outcome,
           SERVICE_NAMES[row.service as ChatService],
           "this channel",
           missed,
         );
-        privateCard = { ...gone, text: line === null ? title : `${title}. ${line}` };
-        if (row.service === "slack") {
-          // Once per connection, under the same id and age even after a restart.
-          this.#results.add(eventId);
-          const at = Number(
-            db.prepare("SELECT at FROM chat_offers WHERE card = ?").get(eventId)!.at,
-          );
-          this.#socket.call(
-            { kind: "send", ...to, what: privateCard, sendId: fixedId("result", to), at },
-            (sent) => {
-              if (typeof sent === "string") return;
-              this.#results.delete(eventId);
-              if (this.chat.pressed(seq) === eventId)
-                db.prepare("UPDATE chat_cards SET gone = 1 WHERE seq = ?").run(seq);
-            },
-          );
-          continue;
+        const what = { ...gone, text: line === null ? title : `${title}. ${line}` };
+        // Once per connection, under the same id for each private copy.
+        this.#results.add(eventId);
+        const at = Number(db.prepare("SELECT at FROM chat_offers WHERE card = ?").get(eventId)!.at);
+        let left = targets.length;
+        for (const target of targets) {
+          const { sendId } = target;
+          this.#socket.call({ kind: "send", ...to, what, ...target, at }, (sent) => {
+            if (typeof sent === "string") return;
+            if (--left === 0) this.#results.delete(eventId);
+            if (this.chat.pressed(seq) !== eventId) return;
+            if (left === 0) db.prepare("UPDATE chat_cards SET gone = 1 WHERE seq = ?").run(seq);
+            // A late press can leave the card waiting for a new press at the same address.
+            if (outcome !== "posted" && valueOf<ChatSendOutcome>(sent)?.outcome !== "posted")
+              return;
+            if (left === 0) this.#forget(seq);
+            else {
+              const pending = this.#copies.get(seq)?.filter((copy) => copy.sendId !== sendId);
+              if (pending) this.#copies.set(seq, pending);
+            }
+          });
         }
+        continue;
       }
       db.prepare("UPDATE chat_cards SET gone = 1 WHERE seq = ?").run(seq);
-      const reply = this.#tokens.get(seq)?.token;
-      const card = reply !== undefined ? privateCard : gone;
-      void this.#send({ ...to, ...(reply !== undefined && { reply }) }, card).then((sent) => {
+      void this.#send({ ...to, ...(reply !== undefined && { reply }) }, gone).then((sent) => {
         if (this.#closed || sent === "unsent" || sent.outcome !== "posted") return;
         if (this.chat.outcome(seq) !== undefined) this.#forget(seq);
       });
-      for (const { token, until } of this.#copies.get(seq) ?? [])
-        if (now < until) void this.#send({ ...to, reply: token }, privateCard);
+      for (const { token } of copies) void this.#send({ ...to, reply: token }, gone);
     }
     const next = db
       .prepare("SELECT min(until) AS at FROM chat_cards WHERE gone = 0 AND until > ?")
@@ -1083,7 +1101,7 @@ export class ChatServices {
     if (asked === undefined || shown === undefined) return this.chat.stale(linkId, card);
     if (reply === undefined || reply.until <= this.#options.clock.now()) return "refused";
     const { link, seq } = asked;
-    this.#copies.set(seq, [...(this.#copies.get(seq) ?? []), reply]);
+    this.#copies.set(seq, [...(this.#copies.get(seq) ?? []), { ...reply, sendId: randomUUID() }]);
     this.#db.prepare("UPDATE chat_cards SET until = ? WHERE seq = ?").run(reply.until, seq);
     const to = { linkId, threadId: asked.place.threadId ?? "", reply: reply.token };
     void this.#send(to, cardOf(link.service, asked, this.#written(seq))).then((sent) => {
