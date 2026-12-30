@@ -50,6 +50,8 @@ interface Page {
   edited: boolean;
   /** Null: more than can be told. */
   typed: readonly TypedField[] | null;
+  /** A new start of the page loses some of it. */
+  drops: boolean;
   /** What the page had stored when nothing in it was unfinished. */
   stored: PageValues;
   listeners: Set<() => void>;
@@ -118,9 +120,13 @@ const SWITCHED: Record<string, readonly string[]> = {
 };
 
 /** Every field, unless the page surely stored them all since: its next start fills those in. */
-function onlyTyped(page: Page): readonly TypedField[] {
-  const since = storedBy(page).filter(
-    ([key, value]) => !page.stored.some((was) => was[0] === key && was[1] === value),
+export function onlyTyped(
+  all: readonly TypedField[],
+  before: PageValues,
+  now: PageValues,
+): readonly TypedField[] {
+  const since = now.filter(
+    ([key, value]) => !before.some((was) => was[0] === key && was[1] === value),
   );
   // Whole values only: "20" is no part of "1200". A stored choice answers for one field.
   const has = ([, words, picked]: TypedField) => {
@@ -132,9 +138,9 @@ function onlyTyped(page: Page): readonly TypedField[] {
     if (at >= 0 && picked) since.splice(at, 1);
     return at >= 0;
   };
-  const all = page.typed ?? [];
   return all.every(has) ? [] : all;
 }
+const unstored = (page: Page) => onlyTyped(page.typed ?? [], page.stored, storedBy(page));
 
 export function createKeptPages(lot: () => HTMLElement | null) {
   let pages: readonly Page[] = [];
@@ -153,7 +159,7 @@ export function createKeptPages(lot: () => HTMLElement | null) {
     const words = (page: Page) => {
       if (page.typed === null) return true;
       // The engine has what a page kept as an app stored.
-      const fields = page.view.props.app?.keepsValues ? onlyTyped(page) : page.typed;
+      const fields = page.view.props.app?.keepsValues ? unstored(page) : page.typed;
       return fields.some(([, , picked]) => !picked);
     };
     const holds = left.has(place) || pages.some((page) => page.place === place && words(page));
@@ -169,7 +175,7 @@ export function createKeptPages(lot: () => HTMLElement | null) {
   /** The page goes, and what was typed in it stays. */
   function leave(page: Page) {
     const { place } = page;
-    const fields = place === null ? [] : onlyTyped(page);
+    const fields = place === null ? [] : unstored(page);
     if (place !== null && fields.length > 0) {
       const before = left.get(place);
       const hold = before?.hold ?? pageEditsHere();
@@ -225,6 +231,7 @@ export function createKeptPages(lot: () => HTMLElement | null) {
         if (back.version === version && move(back.host, slot)) {
           back.host.removeAttribute("style");
           show(back, { props, drawn: true });
+          props.onTyped?.(back.typed, back.drops);
           return back;
         }
         leave(back);
@@ -238,6 +245,7 @@ export function createKeptPages(lot: () => HTMLElement | null) {
           view: { props, drawn: true },
           edited: false,
           typed: [],
+          drops: false,
           stored: [],
           listeners: new Set(),
         },
@@ -274,8 +282,10 @@ export function createKeptPages(lot: () => HTMLElement | null) {
       // Saved in the meantime, or it stopped.
       else if (!value) leave(page);
     },
-    typed(page: Page, typed: Page["typed"]) {
+    typed(page: Page, typed: Page["typed"], drops = false) {
       page.typed = typed;
+      page.drops = drops;
+      if (page.view.drawn) page.view.props.onTyped?.(typed, drops);
       if (typed?.length === 0) page.stored = storedBy(page);
       count(page.place);
     },
@@ -350,7 +360,7 @@ function Drawn({ page, store }: { page: Page; store: ReturnType<typeof createKep
       {...(app && { resting: !drawn })}
       putAway={!drawn}
       onEdited={(value) => store.edited(page, value)}
-      onTyped={(typed) => store.typed(page, typed)}
+      onTyped={(typed, drops) => store.typed(page, typed, drops)}
     />
   );
 }

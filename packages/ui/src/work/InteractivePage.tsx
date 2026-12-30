@@ -35,6 +35,7 @@ import {
   pageResult,
   pageStopped,
   pageValues,
+  pageValuesOf,
   type PageValues,
 } from "./page-values.ts";
 import {
@@ -74,7 +75,14 @@ import {
 } from "./page-edits.ts";
 import { OFFERS_SAVE_AS_APP } from "./save-as-app.ts";
 import { PageEditsBar, PageMarks, PageNote, type Box } from "./PageEdits.tsx";
-import { KeptPage, KeptWords, useKeptPages, usePagePlace, type TypedField } from "./KeptPages.tsx";
+import {
+  KeptPage,
+  KeptWords,
+  onlyTyped,
+  useKeptPages,
+  usePagePlace,
+  type TypedField,
+} from "./KeptPages.tsx";
 import { pageRecords } from "./page-records.ts";
 
 /**
@@ -195,8 +203,11 @@ export function PageSurface({
   /** Out of its chat, with something unfinished in it (KeptPages.tsx). */
   putAway?: boolean;
   onEdited?: (edited: boolean) => void;
-  /** What stands in the unfinished fields; null when it is too much to tell. */
-  onTyped?: (typed: TypedField[] | null) => void;
+  /**
+   * What stands in the unfinished fields; null when it is too much to tell. `drops`: the page hasn't
+   * stored all of it, so a new start loses some.
+   */
+  onTyped?: (typed: readonly TypedField[] | null, drops: boolean) => void;
   start?: PageValues;
   marking?: boolean;
   away?: boolean;
@@ -255,7 +266,9 @@ export function PageSurface({
   const [attempt, setAttempt] = useState(0);
   const close = useEffectEvent(onClose);
   const reportEdit = useEffectEvent((value: boolean) => onEdited?.(value));
-  const typedNow = useEffectEvent((typed: TypedField[] | null) => onTyped?.(typed));
+  const typedNow = useEffectEvent((typed: TypedField[] | null, drops: boolean) =>
+    onTyped?.(typed, drops),
+  );
   // What it is to start with wins over what it was left with: it is what the person saw last.
   const [carried] = useState(() => start ?? []);
   useLayoutEffect(() => {
@@ -313,9 +326,19 @@ export function PageSurface({
       result === undefined ? (session.current?.values() ?? []) : pageValues(result);
     let changes: ReturnType<typeof pageValueChanges>;
     let typed: TypedField[] | null = [];
+    // What this page stored itself, now and when nothing in it was unfinished.
+    let own: PageValues = [];
+    let before = own;
+    const tellTyped = () => {
+      if (typed?.length === 0) before = own;
+      typedNow(typed, typed === null || onlyTyped(typed, before, own).length > 0);
+    };
     function open() {
       const kept = started ? undefined : values();
-      if (kept) changes = pageValueChanges(kept);
+      if (kept) {
+        changes = pageValueChanges(kept);
+        before = own = kept;
+      }
       const styles = getComputedStyle(root);
       const color = (name: string) => styles.getPropertyValue(name).trim();
       frame?.contentWindow?.postMessage(
@@ -375,12 +398,15 @@ export function PageSurface({
         return;
       }
       if ("typed" in data) {
-        if (started) typedNow((typed = typedIn(data.typed)));
+        if (!started) return;
+        typed = typedIn(data.typed);
+        tellTyped();
         return;
       }
       if (data.listening) {
         edited(false);
-        typedNow((typed = []));
+        typed = [];
+        tellTyped();
         started = false;
         // What was pressed in the page before is gone.
         pressedIn(frame, false);
@@ -411,8 +437,11 @@ export function PageSurface({
         const kept = to && !to.keepsValues ? changes(values(), data.kept) : data.kept;
         if (result !== undefined) keepPageValues(result, kept);
         else records.receive({ kept });
-        // What it just stored isn't lost by a quit.
-        if (to?.keepsValues) typedNow(typed);
+        // What it just stored isn't lost by a quit or a refresh.
+        if (to?.keepsValues) {
+          own = pageValuesOf(kept) ?? own;
+          tellTyped();
+        }
         return;
       }
       if (data.started && !up) {

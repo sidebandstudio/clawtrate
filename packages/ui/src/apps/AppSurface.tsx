@@ -1,5 +1,6 @@
 import {
   PAGE_REFRESH,
+  PAGE_REFRESH_DROPS,
   type AppCollection,
   type AppSession,
   type AppSource,
@@ -283,6 +284,7 @@ function Running({
   const { status, connected, pending, unsaved, why } = state;
   const [valuesVersion, setValuesVersion] = useState(0);
   const [refresh, setRefresh] = useState<(() => void) | null>(null);
+  const [drops, setDrops] = useState(false);
   const keptPages = useKeptPages();
   useEffect(() => {
     onUnsaved?.(pending);
@@ -305,6 +307,7 @@ function Running({
     ...{ title: name, source, app: session, resting, onEdited },
     fills: height === undefined,
     synced: valuesVersion > 0,
+    onTyped: (_typed: unknown, drops: boolean) => setDrops(drops),
     onRefresh: (offer: (() => void) | null) => {
       setRefresh(() => offer);
       if (offer) return;
@@ -316,6 +319,7 @@ function Running({
     onClose: () => {},
     onHeight: (next: number) => onHeight?.(next),
   };
+  const changed = drops ? PAGE_REFRESH_DROPS : PAGE_REFRESH;
   return (
     <>
       <div className="interactive-content app-surface-page" style={height ? { height } : undefined}>
@@ -407,8 +411,8 @@ function Running({
         <div className="app-surface-bar">
           <p role="status">
             {why && <span>{why}</span>}
-            <b>{PAGE_REFRESH.text}</b>
-            <span>{PAGE_REFRESH.more}</span>
+            <b>{changed.text}</b>
+            <span>{changed.more}</span>
           </p>
           <button type="button" className="button" onClick={refresh}>
             {PAGE_REFRESH.button}

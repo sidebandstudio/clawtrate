@@ -1,6 +1,7 @@
 // The real app surface and session. The frame holds the draft until the page restarts.
 import {
   initialState,
+  PAGE_REFRESH,
   type AppFrame,
   type AppSession,
   type AppSummary,
@@ -202,6 +203,29 @@ it("#7032: a page error leaves the Refresh offer visible", async () => {
   await act(async () => (onRefresh as (offer: () => void) => void)(() => {}));
   expect(tree!.root.findAllByProps({ children: why })).toHaveLength(1);
   expect(app.button("Refresh")).toBeDefined();
+});
+
+it("#8196: the line beside Refresh says when a refresh drops what was typed", async () => {
+  await open();
+  const { onRefresh, onTyped } = tree!.root.findAll(({ props }) => !!props.onRefresh)[0]!.props as {
+    onRefresh(offer: () => void): void;
+    onTyped(typed: unknown, drops: boolean): void;
+  };
+  const line = () =>
+    tree!.root
+      .findAll(({ props }) => props.role === "status")
+      .flatMap((status) => status.findAll(({ type }) => type === "b" || type === "span"))
+      .map(({ props }) => props.children);
+  const stays = [PAGE_REFRESH.text, PAGE_REFRESH.more];
+  await act(async () => onRefresh(() => {}));
+  expect(line()).toEqual(stays);
+  await act(async () => onTyped([["Rain", "On", true]], true));
+  expect(line()).toEqual([
+    "This page changed on another device.",
+    "Refreshing drops what you typed here.",
+  ]);
+  await act(async () => onTyped([], false));
+  expect(line()).toEqual(stays);
 });
 
 // The words live only in the frame above. A new frame with the same source starts empty.

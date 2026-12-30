@@ -211,7 +211,7 @@ describe("a page still starting past its time, where it can't be seen", () => {
 
 describe("what was set on a page whose frame was removed", () => {
   /** A frame with the page of `result`, and what the app has said to it. */
-  async function open(result: string, onEdited = (_edited: boolean) => {}) {
+  async function open(result: string, onEdited = (_edited: boolean) => {}, more: object = {}) {
     loads.failing = 0;
     const { PageSurface } = await import("../src/work/InteractivePage.tsx");
     const told: { source?: string; kept?: unknown }[] = [];
@@ -225,6 +225,7 @@ describe("what was set on a page whose frame was removed", () => {
           onEdited,
           onClose: () => {},
           onHeight: () => {},
+          ...more,
         }),
         { createNodeMock: () => ({ contentWindow: frame }) },
       );
@@ -312,6 +313,37 @@ describe("what was set on a page whose frame was removed", () => {
       stop();
       await act(async () => prompt.unmount());
     }
+  });
+
+  it("#8196: a new start drops what was typed until the page itself has stored it", async () => {
+    let elsewhere: [string, string][] = [["music", "on"]];
+    const app = {
+      ...{ keepsValues: true, state: { connected: true }, values: () => elsewhere },
+      open: () => ({ receive() {}, close() {} }),
+    };
+    let drops: boolean | undefined;
+    const onTyped = (_typed: unknown, now: boolean) => void (drops = now);
+    const page = await open("", undefined, { result: undefined, app, onTyped });
+    expect(drops).toBe(false);
+    await page.say({ typed: [["Rain", "On", true]] });
+    expect(drops).toBe(true);
+    // The same choice made on another device isn't this page's own.
+    elsewhere = [...elsewhere, ["sun", "on"]];
+    await page.say({ typed: [["Rain", "On", true]] });
+    expect(drops).toBe(true);
+    await page.say({
+      kept: [
+        ["music", "on"],
+        ["rain", "on"],
+      ],
+    });
+    expect(drops).toBe(false);
+    await page.say({ typed: [["Note", "beans", false]] });
+    expect(drops).toBe(true);
+    await page.say({ typed: [] });
+    expect(drops).toBe(false);
+    await page.say({ typed: "more than can be told" });
+    expect(drops).toBe(true);
   });
 
   it("#3925 is given back when the page is met again, and the old frame never writes over it", async () => {
