@@ -39,6 +39,7 @@ export interface BotTeamChat {
   members: Pick<BotTeamMember, "botId" | "role">[];
   /** A bot asked from it is given what was said there (`turns/chat-note.ts`), since it began. */
   open?: true;
+  planFirst?: true;
 }
 
 export interface BotTeamChatView {

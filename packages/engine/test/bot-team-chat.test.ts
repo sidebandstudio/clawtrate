@@ -1442,6 +1442,21 @@ describe("a paused helper's waiting work", () => {
   }
 
   it.each(["chat", "lead"])(
+    "#8111: deleting the %s leaves ordinary helper work alone when the team has no hold",
+    (what) => {
+      const e = homes();
+      const chat = e.chat();
+      const lead = e.says(chat);
+      const queued = e.asks(lead, "june");
+      const active = e.begin("otto", e.asks(lead, "otto").taskId);
+      e.ends(lead, "finished");
+      remove(e, chat, what);
+      expect(e.turns(queued.taskId)[0]?.status).toBe("queued");
+      expect(e.turns(active.taskId)[0]?.stopRequested).toBe(false);
+    },
+  );
+
+  it.each(["chat", "lead"])(
     "#8111: deleting the %s stops a running helper from starting another, leaving its own chat alone",
     (what) => {
       const e = homes();
@@ -1450,6 +1465,7 @@ describe("a paused helper's waiting work", () => {
       const june = e.begin("june", e.asks(lead, "june").taskId);
       const own = e.says(e.commit("task.create", { botId: "june" }).receipt.made[0]!, "june");
       e.ends(lead, "finished");
+      e.commit("botTeam.pause", { teamId: e.teamId, botId: "otto", revision: 1, paused: true });
       remove(e, chat, what);
       expect(e.tried("task.start", e.asking(june, "otto")).receipt.status).toBe("refused");
       expect(e.turns(june.taskId)[0]?.stopRequested).toBe(true);

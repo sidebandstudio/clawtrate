@@ -1050,18 +1050,25 @@ export function stopTurn(turn: Turn, reason?: StopReason): Decided {
   };
 }
 
-/** A chat going away takes its team's work with it before the handoffs disappear.
- * The chat's own task is deleted separately. A helper's personal work stays its own. */
+/** Before deleting the handoffs, stop work that could escape a team's restrictions.
+ * Ordinary requests can outlive their chat. A helper's personal work stays its own. */
 export function stopTeamWorkOnDelete(
   state: StateView,
   removing: { chatId: string } | { leadId: string },
 ): Decided {
-  if ("chatId" in removing) {
-    const { chatId } = removing;
-    return state.botTeamChat(chatId)?.taskId === chatId
-      ? stopTeamRuns(state, chatId, "delete")
-      : NOTHING;
+  function stopIfRestricted(chatId: string): Decided {
+    const chat = state.botTeamChat(chatId);
+    if (chat?.taskId !== chatId) return NOTHING;
+    // A running helper can ask another bot, including one added since the chat began.
+    const team = state.botTeams().find(({ id }) => id === chat.teamId);
+    if (
+      !chat.planFirst &&
+      !team?.members.some(({ botId }) => state.helperPaused(chat.teamId, botId))
+    )
+      return NOTHING;
+    return stopTeamRuns(state, chatId, "delete");
   }
+  if ("chatId" in removing) return stopIfRestricted(removing.chatId);
   // A lead may have more than one chat, including ones it no longer leads on the team.
   const chats = new Set<string>();
   for (const taskId of state.tasksAtWork()) {
@@ -1071,7 +1078,7 @@ export function stopTeamWorkOnDelete(
   const events: NewEvent[] = [];
   const effects: NewEffect[] = [];
   for (const chatId of chats) {
-    const stopped = stopTeamRuns(state, chatId, "delete");
+    const stopped = stopIfRestricted(chatId);
     events.push(...stopped.events);
     effects.push(...stopped.effects);
   }
