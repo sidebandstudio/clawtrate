@@ -126,6 +126,9 @@ const captioned = fence("svg preview", "From the car park\n" + ridge(300));
 const missing =
   "## Take the ridge trail\n\nThe bridges are closed for repairs. The ridge takes **20 minutes** longer. I saved the report with the trail crew’s notes.\n\n[Open the Word draft](sandbox:/out/trail-report.docx)";
 
+const tags =
+  "## Take the ridge trail\n\nThe page shows <TrailMap> above **the two notes** and <ClosedBridge> only while a footbridge is shut.";
+
 const workspaceLinks = [
   "## Router and deploy paths",
   "Check [the router config](src/router/config.ts#L42), the [retry window](src/router/config.ts#L42-L50), [deploy notes](./docs/deploy.md), and [the old draft](file:///other/trail-report.docx).",
@@ -239,6 +242,15 @@ for (const size of SIZES.filter((size) => size.phone || size.name === "1440")) {
       await expect(page.getByRole("button", { name: "Ask for file" })).toHaveCount(0);
       await expect(answer).not.toContainText("Path only");
       await expect(page).toHaveScreenshot(`rich-path-dark-${size.name}.png`);
+    });
+    test("#6971: a tag in a bot's sentence shows as text", async ({ page }) => {
+      await reply(page, tags);
+      await expect(page).toHaveScreenshot(`rich-tags-dark-${size.name}.png`);
+      const answer = page.locator('[data-item="answer"]');
+      await expect(answer.locator("p")).toHaveText(
+        "The page shows <TrailMap> above the two notes and <ClosedBridge> only while a footbridge is shut.",
+      );
+      await expect(answer.locator("trailmap, closedbridge")).toHaveCount(0);
     });
     test("F-115: a workspace file link keeps its label and shows its path in code", async ({
       page,

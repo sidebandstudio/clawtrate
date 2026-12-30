@@ -1,7 +1,7 @@
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { tempDir } from "../../../../test/temp-dir.ts";
+import { OWN_HOME, tempDir } from "../../../../test/temp-dir.ts";
 import {
   ClaudeAdapter,
   claudeNormalizer,
@@ -37,6 +37,9 @@ export function fakeClaudeFolder(): {
 
 /** The one fake `claude` of a test file; its folder is the PATH sessions are opened with. */
 export const claude = fakeClaudeFolder();
+
+/** A folder and an environment for a session: its home holds the folder, so nothing above is read. */
+export const OWN = { cwd: claude.dir, env: { PATH: claude.dir, ...OWN_HOME } };
 
 /** Answers `--version` with what `version` gives, as the program prints it, and nothing else. */
 export const saysVersion =
@@ -185,10 +188,13 @@ export async function open(
   input: Partial<OpenSessionInput> = {},
 ): Promise<Watched> {
   const model = played.recording.metadata?.model;
+  const cwd = "/tmp/claude-adapter-test";
+  // One that asks looks for instruction files up to its home, which has to hold its folder.
+  const home = input.permissionMode === "ask" ? cwd : "/nonexistent";
   const session = await played.adapter.openSession({
-    cwd: "/tmp/claude-adapter-test",
+    cwd,
     instructions: "Keep answers short.",
-    env: { PATH: claude.dir, HOME: "/nonexistent" },
+    env: { PATH: claude.dir, HOME: home },
     ...(typeof model === "string" ? { model } : {}),
     ...input,
   });

@@ -1,7 +1,7 @@
 // Skills a bot learns as it works. Its own skills (`listBotFiles`: `skills/<name>/SKILL.md`, or one
 // its agent wrote as a folder of its own where its program looks) are read whole, every file
-// (`skill-files.ts`), as a turn begins and again as it ends; one made or changed between is that
-// turn's, whatever wrote it, and gets a line in the task (`skill-learned`) with Undo. What the
+// (`skill-files.ts`), as a turn begins and again as it ends. An app save updates only what it wrote
+// in the starting copy. A change gets a line in the task (`skill-learned`) with Undo. What the
 // changed files of a changed skill were before is kept in the record (`skill_changes`), never sent.
 // A skill's folder that lost its `SKILL.md` and still has files is read too, so a turn that takes the
 // file away, or puts it back, changed the skill and made none. When both places the agents' programs
@@ -257,6 +257,35 @@ const sumsOf = (files: SkillFiles["files"]): Map<string, string> =>
   new Map([...files].map(([path, { sum }]) => [path, sum]));
 const hashOf = ({ files }: SkillFiles): string => WHOLE + skillHash(sumsOf(files));
 
+/**
+ * A person saved just SKILL.md. Keep the turn's other files and their old bytes, including
+ * the absence of any the turn added. Take the text from the save, even if the bot has already
+ * written again. The listing includes the old file's inode and can no longer be compared.
+ */
+export function withSavedMain(
+  name: string,
+  before: SeenSkill | null | undefined,
+  text: string,
+  now: SeenSkill | null | undefined,
+): SeenSkill | null {
+  if (before === null) return null;
+  const path = `skills/${name}/SKILL.md`;
+  const was = before?.path === path ? before : undefined;
+  const data = Buffer.from(text);
+  const main = sumOf(data, 0); // writeBotFile creates a file with no execute bits.
+  const base = { ...was, path, main, listed: null, listedAll: false };
+  if (typeof was?.whole === "string") return { ...base, whole: was.whole };
+  const files = new Map(was?.whole.files);
+  const folders = was?.whole.folders ?? new Set<string>();
+  const bytes = new Map(was?.whole.bytes);
+  const seen = now?.path === path && typeof now.whole !== "string" ? now.whole : undefined;
+  const saved = seen?.files.get("SKILL.md");
+  files.set("SKILL.md", { sum: main, mode: saved?.sum === main ? saved.mode : 0o600 });
+  bytes.set("SKILL.md", data);
+  const hash = hashOf({ files, folders });
+  return { ...base, whole: { files, folders, bytes, hash } };
+}
+
 /** What Undo needs to bring `was` back from `now`, or why it could not bring it all back. */
 function beforeOf(was: WholeSkill, now: WholeSkill): Before | NotWhole {
   const files: Before["files"] = [];
@@ -431,15 +460,73 @@ export function undoLearned(root: string, id: string, change: LearnedSkill, at: 
   for (const undo of undos) undo();
 }
 
+/** Keep the full name and time. Use one letter for the copy when the longest suffix won't fit. */
+export function archiveKey(name: string, at: number, suffix = ""): string {
+  const stem = `${name}-${Math.floor(at)}`;
+  return stem + (Buffer.byteLength(stem) + "-claude".length > 255 ? suffix.slice(1, 2) : suffix);
+}
+
+/** Two installations of the same name. Only take the second if we can compare every file. */
+export function installedCopies(
+  root: string,
+  id: string,
+  shown: LearnedSkill,
+  other: string,
+  at: number,
+) {
+  const folder = join(root, id);
+  const whole = (path: string) => readWhole(folder, partsOf(shown.name, path).slice(0, -1));
+  let matching: string | undefined;
+  try {
+    const a = whole(shown.path);
+    const b = whole(other);
+    if (
+      a.hash === b.hash &&
+      ![...a.files.values(), ...b.files.values()].some(isOther) &&
+      a.folders.size === b.folders.size &&
+      [...a.folders].every((path) => b.folders.has(path))
+    )
+      matching = a.hash;
+  } catch {
+    // An unreadable copy is never known to match.
+  }
+  const suffix = matching ? "-both" : "-claude";
+  const archived = archiveKey(shown.name, at, suffix);
+  if (!matching) return { archived, move: undoOf(root, id, shown, at, suffix) };
+  // Check both before moving either, and check the whole folder again at each move.
+  if (readBotFile(root, id, shown.path).hash !== shown.hash) throw changedSince();
+  const first = undoOf(root, id, { ...shown, hash: matching }, at, suffix);
+  const second = undoOf(root, id, { ...shown, path: other, hash: matching }, at, "-other");
+  return {
+    archived,
+    move() {
+      first();
+      try {
+        second();
+      } catch (error) {
+        const back = join(folder, ...shown.path.split("/").slice(0, -1));
+        if (!entryAt(back)) renameSync(join(folder, "archive", "skills", archived), back);
+        throw error;
+      }
+    },
+  };
+}
+
 /** What undoes one copy's change once every copy was checked; refused now when it can't be. */
-function undoOf(root: string, id: string, change: LearnedSkill, at: number): () => void {
+function undoOf(
+  root: string,
+  id: string,
+  change: LearnedSkill,
+  at: number,
+  suffix = "",
+): () => void {
   if (change.hash.startsWith(NO_UNDO)) {
     const large = change.hash === `${NO_UNDO}large`;
     throw new BotError("invalid", asMessage(large ? SKILL_TOO_LARGE_TO_UNDO : SKILL_CANT_UNDO));
   }
   const parts = partsOf(change.name, change.path);
   const folder = join(root, id);
-  const kept = `${change.name}-${Math.floor(at)}`;
+  const kept = archiveKey(change.name, at, suffix);
   const whole = change.hash.startsWith(WHOLE);
   const unchanged = () => {
     const hash = whole

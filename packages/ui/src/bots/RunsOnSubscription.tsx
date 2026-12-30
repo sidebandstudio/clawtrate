@@ -1,6 +1,6 @@
 // On the engine, a bot's Runs on row: its agent and subscription, and the tightest limit left on
 // it. Pressing it opens a sheet with every subscription and what is left on each; one press moves
-// the bot, from its next task.
+// the bot, from the next message on, also in the chats it has.
 
 import {
   DEFAULT_MODEL,
@@ -18,8 +18,9 @@ import { AgentLogo } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CheckIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
+import { refusalWords } from "../refusal-words.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
-import { useNow } from "../usage/parts.tsx";
+import { usePlanReadings } from "../usage/limit-clock.ts";
 import { cantGoHere } from "./asks-not-yet.ts";
 import { needsYes } from "./decides-itself.ts";
 import { DecidesItselfConfirm } from "./DecidesItself.tsx";
@@ -29,8 +30,11 @@ import { LookAgain } from "./LookAgain.tsx";
 import { changedSince, leftOut, movedEffort, reviewedStart, typedModel } from "./reviewed-start.ts";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { moveLine } from "./rule-words.ts";
+import { useUsedUpClock } from "./used-up-clock.ts";
 import {
   agentName,
+  canStartOn,
+  endsTriesLine,
   limitLine,
   nextHereLine,
   openLabel,
@@ -42,7 +46,16 @@ import {
   stillRunning,
   subscriptionGroups,
 } from "./runs-on-words.ts";
-import { EFFORT_LABEL, effortFor, firstModel, levelWord, modelsOf, stateWord } from "./words.ts";
+import {
+  canAnswer,
+  EFFORT_LABEL,
+  effortFor,
+  firstModel,
+  levelWord,
+  modelsOf,
+  PICKS_ITS_MODEL,
+  stateWord,
+} from "./words.ts";
 
 /**
  * The line under a subscription: its program not on the computer, signed out, else its limit;
@@ -51,18 +64,18 @@ import { EFFORT_LABEL, effortFor, firstModel, levelWord, modelsOf, stateWord } f
 export function useSubscriptionLine(): (
   account: GatewayAccount,
   bots: number,
+  resetClock?: number,
 ) => { text: string; warn: boolean } | null {
   const { usage, connection } = useClawtrateState();
-  const limits = usage?.limits.providers;
-  const now = useNow();
-  return (account, bots) => {
+  const { limits, now } = usePlanReadings(usage?.limits);
+  return (account, bots, resetClock = now) => {
     if (account.status === "not-found")
       return {
         text: stateWord(account, now, connection.computer ?? "this computer").word,
         warn: true,
       };
     if (signedOut(account)) return { text: signedOutLine(bots), warn: true };
-    const limit = limitLine(account, limits, now);
+    const limit = limitLine(account, limits?.providers, Math.max(now, resetClock));
     return limit === null ? null : { text: limit.text, warn: limit.low };
   };
 }
@@ -168,6 +181,8 @@ export function KeptEffort({ effort }: { effort: string }) {
   );
 }
 
+export type MoveRetry = "manual" | ((subscription: string) => void);
+
 /** Every subscription with what is left on it; pressing one moves the bot onto it. */
 export function RunsOnSheet({
   botId,
@@ -181,6 +196,7 @@ export function RunsOnSheet({
   chosen = true,
   chat,
   to,
+  retryAfterMove,
 }: {
   botId: string;
   botName: string;
@@ -199,10 +215,15 @@ export function RunsOnSheet({
   chat?: string | undefined;
   /** The subscription pressed before this opened: it opens on the model the bot starts on there. */
   to?: GatewayAccount;
+  /** Only the used-up card can offer to retry its message on the chosen plan. */
+  retryAfterMove?: MoveRetry | undefined;
 }) {
   const bridge = useBridge();
   const lineOf = useSubscriptionLine();
+  // Wakes at a reset: a plan is ready again right then.
+  const resetClock = useUsedUpClock(accounts.accounts);
   const state = useClawtrateState();
+  const retry = typeof retryAfterMove === "function" ? retryAfterMove : undefined;
   const bot = state.bots.find((each) => each.id === botId);
   // Said before the press that puts it there: the bot doesn't run where it can't ask first.
   const cantAsk = (agent: string) =>
@@ -221,17 +242,25 @@ export function RunsOnSheet({
     return cantGoHere(accounts, { ...of, name: botName }, account.provider) ?? undefined;
   };
   const [moving, setMoving] = useState<string | null>(null);
-  // The subscription pressed that needs a yes first: what it does in this chat (`nextHereLine`), or
-  // that its agent decides by itself when to ask (`DecidesItselfConfirm`).
+  // The subscription pressed that needs a yes first: what it does in this chat (`nextHereLine`) or
+  // to messages that wait for a reset (`ends`), or that its agent decides by itself when to ask
+  // (`DecidesItselfConfirm`).
   const [asking, setAsking] = useState<GatewayAccount | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // On OpenCode, the model decides who gets the bot's messages and what that costs: the one it is to
-  // start on is shown first, until the person chooses another. So it is wherever a bot can't simply
-  // keep the model it has (`shownStart`). Only what is shown is sent.
+  // On a program that runs only on a chosen model, the one it is to start on is shown first, until
+  // the person chooses another: on OpenCode it decides who gets the bot's messages and what that
+  // costs. So it is wherever a bot can't simply keep the model it has (`shownStart`). Only what is
+  // shown is sent.
   const [starting, setStarting] = useState<Starting | null>(() =>
     to ? shownStart(state, to, binding, bot?.google?.choice !== undefined) : null,
   );
   const title = useRef<HTMLHeadingElement>(null);
+  // Opened before that program had listed any: its own pick, once it has.
+  if (starting?.unlisted) {
+    const on = accounts.accounts.find((each) => each.id === starting.account);
+    const now = on && shownStart(state, on, binding, bot?.google?.choice !== undefined);
+    if (now && !now.unlisted) setStarting(now);
+  }
   const startsOn = accounts.accounts.find((each) => each.id === starting?.account) ?? null;
   const models = useModelList(
     startsOn?.provider ?? "",
@@ -250,13 +279,46 @@ export function RunsOnSheet({
   // Where the list shown was read: a move goes with its stamp.
   const shownOn = accounts.readOn ?? shownStamp(connection);
   // Nothing is promised of a bot whose move here hasn't ended: it goes to none of these yet.
-  const hereLine = (account: GatewayAccount) =>
-    bot?.arriving ? null : nextHereLine(state, chat, providerName(account, accounts.accounts));
-  const moves = W.moves(botName, connection.waitsAsSent === true, chat === undefined);
+  const hereLine = (account: GatewayAccount) => {
+    if (bot?.arriving) return null;
+    const name = providerName(account, accounts.accounts);
+    return retry ? W.retryHere(name) : nextHereLine(state, chat, name);
+  };
+  // What goes back to the bot's with a change to `agent`, said before the press that makes it.
+  const goBack = (agent: string) =>
+    agent !== binding.provider && bot?.ownModels ? W.chatsGoBack(botName, bot.ownModels) : null;
+  /** The model of its own that a program picks for the bot, where the engine knows it. */
+  const picks = (account: GatewayAccount) => {
+    if (account.provider === binding.provider || !PICKS_ITS_MODEL.has(account.provider))
+      return null;
+    const offered = withModelsOf(accounts, account.id);
+    const only = bot?.google?.choice !== undefined;
+    const row = rowFor(
+      offered,
+      account.provider,
+      firstModel(offered, account.provider, false, only),
+    );
+    return (row?.id === DEFAULT_MODEL ? row.today : row?.name) ?? null;
+  };
+  // A move ends each try that waits for a reset, in any chat of the bot's.
+  const ends = (account: GatewayAccount) =>
+    account.id === binding.account ? null : endsTriesLine(state.tasksByBot, [botId]);
+  const inLine = (...lines: (string | null)[]) => lines.filter(Boolean).join(" ");
+  const moves = retry
+    ? W.retryOnMove
+    : retryAfterMove === "manual"
+      ? W.retrySeparately
+      : W.moves(botName, connection.waitsAsSent === true, chat === undefined);
+  const unavailable = (account: GatewayAccount) =>
+    retry !== undefined &&
+    (!account.subscription ||
+      !canStartOn(account, resetClock) ||
+      !canAnswer(account, connection.computer ?? ""));
   const move = async (account: GatewayAccount, yes = false) => {
     if (moving !== null || (chosen && account.id === binding.account)) return;
     // Held since the question opened: the question goes, and the row says why.
-    if (held(account) !== undefined) {
+    const current = accounts.accounts.find((each) => each.id === account.id);
+    if (!current || held(current) !== undefined || unavailable(current)) {
       setAsking(null);
       return setStarting(null);
     }
@@ -270,7 +332,12 @@ export function RunsOnSheet({
       setAsking(null);
       return choosing(start);
     }
-    if (!yes && (needsYes(state, bot, account.provider) || hereLine(account) !== null))
+    if (
+      !yes &&
+      (needsYes(state, bot, account.provider) ||
+        hereLine(account) !== null ||
+        ends(account) !== null)
+    )
       return setAsking(account);
     const allowed = yes && needsYes(state, bot, account.provider);
     setMoving(account.id);
@@ -316,9 +383,11 @@ export function RunsOnSheet({
       if (!allowed && held(account, moved) === undefined && needsYes(now, moved, account.provider))
         return setAsking(account);
       setAsking(null);
-      const said = failure instanceof Error ? failure.message : String(failure);
-      setError(changedSince(said) ?? said);
+      setError(refusalWords(failure instanceof Error ? failure.message : String(failure)));
+      return;
     }
+    // The message goes on the plan the person confirmed.
+    if (account.subscription) retry?.(account.subscription);
   };
   return (
     <Dialog kind="create" labelledBy="b-runs-on-title" onClose={onClose} testId="runs-on">
@@ -346,7 +415,9 @@ export function RunsOnSheet({
               binding={binding}
               list={models}
               held={bot?.google?.choice}
-              choiceOnly={startsOn.provider === "opencode" || binding.modelChoice !== undefined}
+              choiceOnly={!PICKS_ITS_MODEL.has(startsOn.provider)}
+              botName={botName}
+              goBack={goBack(startsOn.provider)}
               busy={moving !== null}
               admin={admin}
               onChange={setStarting}
@@ -358,22 +429,31 @@ export function RunsOnSheet({
           {(startsOn ? [] : subscriptionGroups(accounts.accounts)).map((group) => {
             const stops = cantAsk(group.agent);
             const stopsId = `b-runs-on-stops-${group.agent}`;
+            const back = goBack(group.agent);
+            const backId = `b-runs-on-back-${group.agent}`;
             return (
               <div key={group.agent} role="radiogroup" aria-labelledby={`b-runs-on-${group.agent}`}>
                 <h4 className="b-group" id={`b-runs-on-${group.agent}`}>
                   {agentName(group.accounts[0]!)}
-                  {group.agent !== binding.provider && " · Uses its default model"}
+                  {group.agent !== binding.provider &&
+                    PICKS_ITS_MODEL.has(group.agent) &&
+                    " · Uses its default model"}
                 </h4>
                 {stops && (
                   <p className="b-hint" id={stopsId}>
                     {stops}
                   </p>
                 )}
+                {back && (
+                  <p className="b-hint" id={backId}>
+                    {back}
+                  </p>
+                )}
                 <ul className="b-choices">
                   {group.accounts.map((account) => {
                     const plan = providerPlan(account);
                     const bots = accounts.bindings.filter((each) => each.account === account.id);
-                    const line = lineOf(account, bots.length);
+                    const line = lineOf(account, bots.length, resetClock);
                     // Its plan, then what is left.
                     const parts = [plan, line?.text ?? null];
                     const shown = parts.filter(Boolean).join(" · ");
@@ -389,6 +469,7 @@ export function RunsOnSheet({
                       shownStart(state, account, binding, bot?.google?.choice !== undefined) ===
                         null;
                     const thinks = keeps ? movedEffort(accounts, account, binding) : null;
+                    const model = why === undefined ? picks(account) : null;
                     return (
                       <li key={account.id}>
                         <button
@@ -396,8 +477,16 @@ export function RunsOnSheet({
                           className="b-choice"
                           role="radio"
                           aria-checked={current}
-                          aria-describedby={stops ? stopsId : undefined}
-                          aria-disabled={!admin || why !== undefined || undefined}
+                          aria-describedby={
+                            [stops && stopsId, back && backId].filter(Boolean).join(" ") ||
+                            undefined
+                          }
+                          aria-disabled={
+                            !admin ||
+                            why !== undefined ||
+                            (!current && unavailable(account)) ||
+                            undefined
+                          }
                           data-held={why === undefined ? undefined : ""}
                           data-account={account.id}
                           data-b-focus={current ? "" : undefined}
@@ -413,7 +502,9 @@ export function RunsOnSheet({
                               </span>
                             </span>
                             {shown && (
-                              <span className="b-choice-sub">
+                              <span
+                                className={account.out ? "b-choice-sub b-wrap" : "b-choice-sub"}
+                              >
                                 {line?.warn ? (
                                   <>
                                     {plan ? `${plan} · ` : ""}
@@ -422,6 +513,11 @@ export function RunsOnSheet({
                                 ) : (
                                   shown
                                 )}
+                              </span>
+                            )}
+                            {model && (
+                              <span className="b-choice-sub" data-testid="move-model">
+                                {W.itsModel(model)}
                               </span>
                             )}
                             {thinks && (
@@ -461,7 +557,7 @@ export function RunsOnSheet({
       {asking && !needsYes(state, bot, asking.provider) && (
         <Confirm
           title={W.changeTitle(providerName(asking, accounts.accounts))}
-          text={hereLine(asking) ?? moves}
+          text={inLine(hereLine(asking) ?? moves, ends(asking))}
           action={W.change}
           plain
           busy={moving !== null}
@@ -474,7 +570,7 @@ export function RunsOnSheet({
           bot={botName}
           agent={asking.provider}
           subscription={providerName(asking, accounts.accounts)}
-          here={hereLine(asking)}
+          here={inLine(hereLine(asking), ends(asking)) || null}
           busy={moving !== null}
           onChange={() => void move(asking, true)}
           onCancel={() => setAsking(null)}
@@ -493,14 +589,17 @@ type Starting = {
   typed?: boolean;
   /** What was said of its cost as it was shown: once that changes, the person chooses again. */
   note: string | undefined;
+  /** Its program needs a model chosen and has listed none yet. */
+  unlisted?: true;
 };
 
 /**
- * What a bot would start on, where that is shown before it moves. Another agent's bot moved to
- * OpenCode: OpenCode's pick, by its whole id. On the agent it has, as after the computer it worked
- * on was removed, a bot keeps its model, which needs no showing (null), but for three: it has none,
+ * What a bot would start on, where that is shown before it moves. Another agent's bot moved to one
+ * that needs a model chosen: the model it has, where that one lists it too, else that program's
+ * pick, by its whole id; none while it has listed none. On the agent it has, as after the computer
+ * it worked on was removed, a bot keeps its model, which needs no showing (null), but for three: it has none,
  * and its agent needs one chosen; it isn't listed there; or it is a free one nobody said yes to.
- * Null as well for any other agent, and while there is nothing listed to show.
+ * Null as well for any other agent.
  */
 function shownStart(
   state: ClawtrateState,
@@ -511,7 +610,7 @@ function shownStart(
   const { connection, accounts } = state;
   const { id, provider } = account;
   const stays = provider === binding.provider;
-  if (connection.engine !== true || (provider !== "opencode" && !stays)) return null;
+  if (connection.engine !== true || (PICKS_ITS_MODEL.has(provider) && !stays)) return null;
   const offered = withModelsOf(accounts, id);
   const own = rowFor(offered, provider, binding.model);
   const { effort } = binding;
@@ -525,9 +624,14 @@ function shownStart(
       return null;
     return { account: id, model: binding.model, effort, note: own?.note };
   }
+  const has = binding.model !== DEFAULT_MODEL && !(held && own?.noGoogle) && own?.available;
   const pick = firstModel(offered, provider, false, held);
-  const model = rowFor(offered, provider, pick)?.startingModelId ?? pick;
-  if (model === null || model === DEFAULT_MODEL) return null;
+  const model =
+    !stays && has ? binding.model : (rowFor(offered, provider, pick)?.startingModelId ?? pick);
+  if (model === null || model === DEFAULT_MODEL)
+    return stays
+      ? null
+      : { account: id, model: null, effort: null, note: undefined, unlisted: true };
   const note = rowFor(offered, provider, model)?.note;
   return { account: id, model, effort: stays ? effort : null, note };
 }
@@ -541,6 +645,8 @@ function StartingModel({
   list,
   held,
   choiceOnly,
+  botName,
+  goBack,
   busy,
   admin,
   onChange,
@@ -557,6 +663,9 @@ function StartingModel({
   held: string | undefined;
   /** The agent runs only on a model chosen: its own pick isn't offered. */
   choiceOnly: boolean;
+  botName: string;
+  /** What the move does to the bot's chats, where it does anything. */
+  goBack: string | null;
   busy: boolean;
   admin: boolean;
   onChange: (next: Starting) => void;
@@ -567,6 +676,7 @@ function StartingModel({
   const state = useClawtrateState();
   const { connection } = state;
   const { provider } = account;
+  const { unlisted: _, ...from } = starting;
   const offered = withModelsOf(accounts, account.id);
   const listed = rowFor(offered, provider, starting.model);
   const written = starting.typed && !listed ? typedModel(provider, starting.model) : undefined;
@@ -599,7 +709,7 @@ function StartingModel({
         announce={announce}
         onModel={(model, next) =>
           onChange({
-            ...starting,
+            ...from,
             model,
             effort: effortFor(next, starting.effort),
             typed: next === undefined,
@@ -608,6 +718,11 @@ function StartingModel({
         }
         onEffort={(effort) => onChange({ ...starting, effort })}
       />
+      {starting.unlisted && (
+        <p className="b-hint" role="status" data-testid="no-model-yet">
+          {W.noModelYet(agentName(account), botName)}
+        </p>
+      )}
       {gone && (
         <NotListed
           agent={agentName(account)}
@@ -618,7 +733,7 @@ function StartingModel({
       {!gone && !listed && starting.effort && <KeptEffort effort={starting.effort} />}
       {costs && (
         <p className="b-field-error" role="status">
-          OpenCode changed what this model costs. Choose a model again.
+          {`${agentName(account)} changed what this model costs. Choose a model again.`}
         </p>
       )}
       {written && !costs && (
@@ -633,6 +748,7 @@ function StartingModel({
           disabled={!live || busy}
         />
       )}
+      {goBack && <p className="b-hint">{goBack}</p>}
       <div className="b-actions">
         <button type="button" className="button" disabled={busy} onClick={onBack}>
           Back

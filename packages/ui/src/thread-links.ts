@@ -7,6 +7,16 @@ import {
   type TranscriptItem,
 } from "@clawtrate/core";
 import { clockTime, daysAgo, exactDate, fullDate } from "./format.ts";
+import { nameOf as personOf } from "./others-chat-words.ts";
+
+/** The most chats one message links: the engine refuses a message whole for one more. */
+export const MAX_LINKED_CHATS = 8;
+
+/** What a draft that links more says to do, or null. */
+export const tooManyLinks = (links: number): string | null =>
+  links > MAX_LINKED_CHATS
+    ? `One message can link ${MAX_LINKED_CHATS} chats. Remove ${links - MAX_LINKED_CHATS} to send it.`
+    : null;
 
 /** What has become of a thread, on its chip: a few words, never a sentence and never cut. */
 export const THREAD_STATE_WORDS = {
@@ -48,7 +58,7 @@ export function toldApart(
       return { bot, detail: `Updated ${at}` };
     // Opening one can move it up the sidebar. Only its key stays fixed, even on a second device.
     const number = 1 + own.filter((each) => each.key < task.key).length;
-    return { bot, detail: `Task ${number} of ${own.length + 1}` };
+    return { bot, detail: `Chat ${number} of ${own.length + 1}` };
   }
   const at =
     task.updatedAt !== null && daysAgo(task.updatedAt, now) === 0
@@ -70,10 +80,12 @@ export type LinkingItem = Pick<
  * `handed` for a message to another bot: the copy its chat keeps gives nobody anything, so Unlink
  * there ends nothing. Else the bot can already read what `chat`, its own, links in a person's
  * message and hasn't unlinked there.
+ *
+ * On an engine several people share, a chat that is another person's is named as theirs.
  */
 export function linkReach(
   reader: Pick<Bot, "id" | "name" | "worksOn">,
-  tasks: readonly Pick<Task, "key" | "botId" | "startedByBot">[],
+  tasks: readonly Pick<Task, "key" | "botId" | "startedByBot" | "whose">[],
   botName: (botId: string) => string | null,
   handed: boolean,
   chat?: { items: readonly LinkingItem[]; interSession: Transcript["interSession"] },
@@ -81,7 +93,7 @@ export function linkReach(
   const others = tasks.filter((task) => task.botId !== reader.id);
   if (!others.length) return null;
   if (reader.worksOn !== undefined)
-    return `${reader.name} can only read its own tasks while working on another computer. A link to another bot's task works once it's back.`;
+    return `${reader.name} can only read its own chats while working on another computer. A link to another bot's chat works once it's back.`;
   const linked = new Set<string>();
   if (!handed && chat) {
     const { items, interSession } = chat;
@@ -93,9 +105,14 @@ export function linkReach(
     (task) => task.startedByBot !== reader.id && !linked.has(task.key),
   );
   if (!first) return null;
-  return more.length === 0
-    ? `Sending this link may let ${reader.name} read ${botName(first.botId) ?? "another bot"}'s task, including later messages.${handed ? "" : " You can unlink it."}`
-    : `Sending these links may let ${reader.name} read other bots' tasks, including later messages.${handed ? "" : " You can unlink them."}`;
+  if (more.length === 0) {
+    const bot = botName(first.botId) ?? "another bot";
+    const chat = first.whose ? `${personOf(first.whose)}'s chat with ${bot}` : `${bot}'s chat`;
+    return `Sending this link may let ${reader.name} read ${chat}, including later messages.${handed ? "" : " You can unlink it."}`;
+  }
+  const people = new Set([first, ...more].flatMap(({ whose }) => (whose ? personOf(whose) : [])));
+  const theirs = new Intl.ListFormat("en-US").format([...people].map((name) => `${name}'s`));
+  return `Sending these links may let ${reader.name} read other bots' chats${theirs && `, also ${theirs}`}, including later messages.${handed ? "" : " You can unlink them."}`;
 }
 
 /** The key of the task whose row this window is dragging, while it does. */
@@ -108,3 +125,39 @@ export const draggedThread = (): string | null => dragging;
 export function dragThread(key: string | null): void {
   dragging = key;
 }
+
+/** The message box on screen, for what links a chat there from elsewhere in the window. */
+export type LinkBox = {
+  /** The bot its message goes to, which a link lets read the chat. */
+  bot: string;
+  /** Whether it takes this chat; null for one dragged from another window, which has no key yet. */
+  takes(key: string | null): boolean;
+  /** Whether the person sees it: beside a list or under Search, not behind another page. */
+  shown(): boolean;
+  /** Links the chat of this Markdown link and takes the focus; nothing is sent. */
+  link(markdown: string): void;
+};
+
+let box: LinkBox | null = null;
+
+export const linkBox = (): LinkBox | null => box;
+
+/** The composer's while it is drawn; returns what ends it. */
+export function showLinkBox(next: LinkBox): () => void {
+  box = next;
+  return () => {
+    if (box === next) box = null;
+  };
+}
+
+/** The box that a menu's "Link in this chat" links `key` in, or null where it isn't offered. */
+export const linksHere = (key: string): LinkBox | null =>
+  box !== null && box.shown() && box.takes(key) ? box : null;
+
+export const LINK_CHAT_WORDS = {
+  /** In a chat's menu, and on Search's foot for a chat's result. */
+  here: "Link in this chat",
+  /** Over the chat while another is held there: "Let Otto read this chat". */
+  let: "Let",
+  read: "read this chat",
+} as const;

@@ -17,7 +17,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { ROUTINES_HOME, RoutinesView, type RoutinesNav } from "../src/routines/RoutinesView.tsx";
 import { OpenSettings } from "../src/settings-close.ts";
-import { act, create, setUpRailWorld, textOf, type Instance } from "./rail-harness.ts";
+import { act, create, drawnText, setUpRailWorld, textOf, type Instance } from "./rail-harness.ts";
 
 // No page here: a dialog is drawn in place.
 vi.mock("react-dom", async (actual) => ({
@@ -25,13 +25,6 @@ vi.mock("react-dom", async (actual) => ({
   createPortal: (children: unknown) => children,
 }));
 setUpRailWorld();
-
-/** Every word drawn under `root`: `textOf` reads what one element was given, not what it drew. */
-const drawnText = (root: Instance) =>
-  root
-    .findAll(({ type }) => typeof type === "string")
-    .flatMap(({ props }) => [props.children].flat(9).filter((each) => typeof each === "string"))
-    .join(" ");
 
 /** The same as a person reads it: a link's words where they stand in the sentence. */
 const inOrder = (node: Instance | string): string =>
@@ -398,15 +391,112 @@ describe("a held team routine's page, where the engine can check its chat", () =
     expect([waiting.steps(), waiting.header()]).toEqual([[], ["Edit", ""]]);
   });
 
-  it("#6496: an engine that can't check, or a check that fails, leaves the page and its buttons as before", async () => {
-    for (const check of [
-      { status: "unsupported" } as const,
-      { status: "not-held" } as const,
-      new Error("Not connected."),
-    ])
+  it("#6658: a teammate that may be reached by its lead again, or can work again, is checked at once and brings Resume", async () => {
+    const [otto, june, poppy] = stateOf().bots;
+    const withJune = (fields: Partial<Bot>): ClawtrateState => ({
+      ...stateOf(),
+      bots: [otto!, { ...june!, ...fields }, poppy!],
+    });
+    for (const gone of [
+      { closedTo: ["otto"] },
+      { closedTo: "all" as const },
+      { worksOn: "elsewhere" },
+      { missingFolder: "~/bots/june" },
+      { needsSubscription: true as const },
+      { needsModel: true as const },
+      { arriving: true as const },
+    ]) {
+      const view = await shown(team, { state: withJune(gone) });
+      expect(view.steps()).toEqual(["* Review changes"]);
+      view.answers(usable);
+      // Its name and its last run say nothing of that.
+      await view.become(withJune({ ...gone, name: "Juniper", usedAt: NOW }));
+      expect(view.checks()).toBe(1);
+      await view.become(withJune({}));
+      expect(view.checks(), JSON.stringify(gone)).toBe(2);
+      expect(view.steps()[0]).toBe("* Resume schedule");
+      expect(view.writes()).toEqual([]);
+    }
+    // One that was deleted and is put back.
+    const view = await shown(team, { state: { ...stateOf(), bots: [otto!, poppy!] } });
+    view.answers(usable);
+    await view.become(stateOf());
+    expect(view.steps()[0]).toBe("* Resume schedule");
+  });
+
+  it("#6658: its bot moved to an agent that runs here is checked at once and brings Resume", async () => {
+    const onAgent = (primary: string) =>
+      ({
+        ...stateOf(),
+        accounts: { ...initialState.accounts, bindings: [{ botId: "otto", primary }] },
+      }) as unknown as ClawtrateState;
+    const refusal = "This version of Clawtrate can't run that agent.";
+    const view = await shown(
+      { ...usable, resume: { refused: refusal }, mayRun: false },
+      { state: onAgent("copilot/default@copilot") },
+    );
+    expect(view.words()![1]).toContain(refusal);
+    expect(view.steps()).toEqual(["Open original chat"]);
+    view.answers(usable);
+    await view.become(onAgent("codex/default@codex"));
+    expect(view.checks()).toBe(2);
+    expect(view.text()).not.toContain(refusal);
+    expect(view.steps()[0]).toBe("* Resume schedule");
+  });
+
+  it("#6658: a one-time routine whose time is still to come says why Resume is refused, and one whose time has passed that it has", async () => {
+    const unsupported = "This version of Clawtrate can't run that agent.";
+    const check = { ...usable, resume: { refused: unsupported }, mayRun: false };
+    const passed = "Its one time has passed, so it can't be resumed.";
+    const base = { ...daily, kind: "at" as const, expr: null, tz: null };
+    for (const [at, says, not] of [
+      [NEXT, unsupported, passed],
+      [DUE, passed, unsupported],
+    ] as const) {
+      const schedule = { ...base, at: new Date(at).toISOString() };
+      const view = await shown(check, { state: stateOf({ ...held, schedule }) });
+      expect(view.words()![1]).toBe(`The original team chat can be used again. ${says}`);
+      expect(view.text()).not.toContain(not);
+      expect(view.steps()).toEqual(["Open original chat"]);
+    }
+  });
+
+  it("#6658: a check that fails keeps the page's own words and buttons, says so, and can be tried again", async () => {
+    for (const narrow of [false, true]) {
+      const view = await shown(new Error("Not connected."), { narrow });
+      const failed = () => view.all("read-error");
+      const retry = async () => {
+        const [button] = failed()[0]!.findAll(({ type }) => type === "button");
+        await act(async () => (button!.props.onClick as () => void)());
+        await view.draw();
+      };
+      expect(view.text()).toContain(`Paused. ${CHANGED}`);
+      expect(view.steps()).toEqual(["Open chat"]);
+      expect(view.header()).toEqual(
+        narrow ? ["Run once now", ""] : ["Run once now", "Resume", "Edit", ""],
+      );
+      expect(failed().map(textOf)).toEqual([
+        "Couldn't check the original team chat. Not connected. Try again",
+      ]);
+      // It fails again, and is offered again.
+      await retry();
+      expect([view.checks(), failed().length]).toEqual([2, 1]);
+      // Its button went with the answer: the keyboard is at the heading.
+      expect(view.focused.at(-1)).toBe("h1");
+      view.answers(usable);
+      await retry();
+      expect([view.checks(), failed().length]).toEqual([3, 0]);
+      expect(view.steps()[0]).toBe("* Resume schedule");
+      expect(view.writes()).toEqual([]);
+    }
+  });
+
+  it("#6496: an engine that can't check leaves the page and its buttons as before", async () => {
+    for (const check of [{ status: "unsupported" } as const, { status: "not-held" } as const])
       for (const narrow of [false, true]) {
         const view = await shown(check, { narrow });
         expect(view.text()).toContain(`Paused. ${CHANGED}`);
+        expect(view.all("read-error")).toEqual([]);
         expect(view.steps()).toEqual(["Open chat"]);
         expect(view.header()).toEqual(
           narrow ? ["Run once now", ""] : ["Run once now", "Resume", "Edit", ""],
@@ -527,6 +617,22 @@ it("#6775: only a team check without confirmation advises a new routine on the p
     );
     expect(view.steps()).toEqual([]);
     expect(view.header()).toEqual([""]);
+  }
+});
+
+it("#6658: a first check that failed is tried again on the page, and then offers Keep using this team", async () => {
+  const confirmation = { chat: "Garden", lead: "Otto", proof: "reviewed" };
+  for (const routine of [needsReview, { ...held, pausedReason: "team-lost" as const }]) {
+    const view = await shown(new Error("Not connected."), { state: stateOf(routine) });
+    const [failed] = view.all("read-error");
+    expect(textOf(failed!)).toContain("Couldn't check the original team chat.");
+    expect(view.text()).not.toContain("Keep using this team");
+    view.answers({ ...lost, confirmation });
+    const [again] = failed!.findAll(({ type }) => type === "button");
+    await act(async () => (again!.props.onClick as () => void)());
+    expect(view.all("read-error")).toEqual([]);
+    expect(view.steps()).toEqual(["* Keep using this team"]);
+    expect(view.writes()).toEqual([]);
   }
 });
 

@@ -26,7 +26,7 @@ import {
 import { onTestFinished } from "vitest";
 import { WebSocket } from "ws";
 import { saysWhere } from "../../../test/says-where.ts";
-import { tempDir } from "../../../test/temp-dir.ts";
+import { OWN_HOME, tempDir } from "../../../test/temp-dir.ts";
 import {
   createEngineClient,
   createEngineSession,
@@ -83,6 +83,7 @@ export async function engine(
   turns: (readonly ScriptStep[])[],
   options: {
     home?: string;
+    port?: number;
     agent?: Omit<ScriptedAgentOptions, "turns">;
     look?: AgentAdapter["look"];
     computer?: Computer;
@@ -116,9 +117,10 @@ export async function engine(
   const clock = manualClock();
   const started = await startEngine({
     home,
+    ...(options.port !== undefined && { port: options.port }),
     ownerSecret: SECRET,
     agents: options.agents ?? new Map([["codex", agent]]),
-    env: options.env ?? {},
+    env: options.env ?? OWN_HOME,
     calls: true,
     ...(options.paced ? {} : { liveEveryMs: 0 }),
     ...(options.setUp === undefined ? {} : { setUp: options.setUp }),
@@ -238,13 +240,16 @@ export async function peer(
     rewrite?: (frame: Record<string, unknown>) => void;
     drop?: (frame: Record<string, unknown>) => boolean;
     reconnect?: boolean;
+    cacheClosedTasks?: number;
     fileLimits?: SendLimits;
     showsFiles?: boolean;
+    showsNeedsPlan?: boolean;
     /** Whether its app shows the engine's cards for T3 Code whole; it does by default. */
     showsT3Code?: boolean;
     /** Whether the client asks for the mark on a bot's progress notes; it does by default. */
     readsProgress?: boolean;
     showsServiceWaits?: boolean;
+    showsWidgets?: boolean;
     showsWorkspaces?: boolean;
     /** Its app has the people of a shared engine, whatever `PEOPLE` says. */
     people?: boolean;
@@ -271,10 +276,13 @@ export async function peer(
       : { credential: options.credential ?? SECRET }),
     clock,
     ...(options.reconnect === undefined ? {} : { reconnect: options.reconnect }),
+    ...(options.cacheClosedTasks && { cacheClosedTasks: options.cacheClosedTasks }),
     ...(options.fileLimits === undefined ? {} : { fileLimits: options.fileLimits }),
     ...(options.showsFiles === undefined ? {} : { showsFiles: options.showsFiles }),
+    showsNeedsPlan: options.showsNeedsPlan ?? false,
     showsT3Code: options.showsT3Code ?? true,
     readsProgress: options.readsProgress ?? true,
+    showsWidgets: options.showsWidgets ?? true,
     ...(options.showsServiceWaits && { showsServiceWaits: true }),
     ...(options.showsWorkspaces && { showsWorkspaces: true }),
     ...(options.people === undefined ? {} : { people: options.people }),

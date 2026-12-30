@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { RETRY_FIRST_MS } from "../src/index.ts";
+import { refuse } from "../../engine/test/full-disk.ts";
 import { bot, engine, peer, until } from "./engine.ts";
 
 const PIECES = ["The ferns ", "need water ", "twice a we"];
@@ -222,4 +223,66 @@ describe("a reply under way as the engine quits", () => {
       expect(opened.runs).toHaveLength(1);
     }
   });
+
+  it.each([
+    ["there is room as it closes", true],
+    ["it is full to the end", false],
+  ])(
+    "#5889 #5906: a run still going whose reports a full disk refused keeps them in order when %s, and the engine closes",
+    async (_, hasRoom) => {
+      const work = { type: "work", id: "w", kind: "command", title: "ls" } as const;
+      const first = await engine([], {
+        agents: stopsMidway([
+          { ...work, status: "completed" },
+          { type: "say", pieces: [...PIECES, "ek."] },
+        ]),
+      });
+      const me = await peer(first.address);
+      const botId = await bot(me);
+      const room = refuse(
+        (command) => command?.kind === "turn.item" || command?.kind === "turn.message",
+      );
+      const { key } = await me.apply({ type: "createTask", botId, text: "When?", label: null });
+      await until(me.client, () =>
+        Object.values(me.client.record(key)?.live ?? {}).some(({ text }) => text === SHOWN),
+      );
+      expect(me.client.record(key)!.messages.map(({ role }) => role)).toEqual(["person"]);
+      if (hasRoom) room();
+      await first.close();
+      room();
+
+      const { kinds, statuses } = recordOf(first.home, (db) => ({
+        kinds: db
+          .prepare(
+            `SELECT kind, json_extract(payload_json, '$.text') AS text FROM events
+             WHERE task_id = ? AND kind IN ('item.changed', 'bot.message') ORDER BY sequence`,
+          )
+          .all(key)
+          .map(({ kind, text }) => [kind, text]),
+        statuses: db.prepare("SELECT status FROM turns").all(),
+      }));
+      // What waited, in the order it came, and then the words the run still held.
+      expect(kinds).toEqual(
+        hasRoom
+          ? [
+              ["item.changed", null],
+              ["bot.message", PIECES[0]],
+              ["bot.message", SHOWN],
+            ]
+          : [],
+      );
+      expect(statuses).toMatchObject([{ status: "running" }]);
+
+      const second = await engine([[]], { home: first.home });
+      const anew = await peer(second.address);
+      await anew.apply({ type: "openSession", key });
+      const opened = await until(
+        anew.client,
+        ({ transcripts }) => transcripts[key]?.status === "ready" && transcripts[key],
+      );
+      expect(words(opened)).toEqual(hasRoom ? [SHOWN] : []);
+      expect(opened.runs).toMatchObject([{ state: "stopped" }]);
+      expect(second.agent.prompts).toEqual([]);
+    },
+  );
 });

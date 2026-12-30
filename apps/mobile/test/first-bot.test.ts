@@ -40,6 +40,7 @@ vi.mock("react-native", async () => ({
   },
   useWindowDimensions: () => ({ scale: 3, fontScale: 1, width: 390, height: 844 }),
 }));
+vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 vi.mock("react-native-keyboard-controller", async () =>
   (await import("./legend-list-native.ts")).keyboardController(),
 );
@@ -129,6 +130,7 @@ async function phone(providers = ["codex"], gatewayId = "garden", bar?: NavBarSc
       return {
         botId: command.botId,
         name: bot(command.botId)?.name,
+        seen: 8,
         createdAt: 1,
         listed: true,
         sharedWith: [],
@@ -558,11 +560,12 @@ it.each(["failed", "unconfirmed"])(
         : new OutcomeUnknownError(),
     );
     await act(async () => p.flow.starters!.add(p.capture));
+    p.send.mockClear();
     p.failed.add("scout-2");
     await p.revise({
       bots: [...p.read().bots, plainBot("scout-2", "Scout")],
     });
-    p.send.mockClear();
+    expect(p.send).not.toHaveBeenCalled();
     expect(p.host("starter-retry-scout").props.disabled).toBe(true);
     await act(async () => p.host("starter-confirm-scout").props.onChangeText("Scout"));
     await p.press("starter-retry-scout");
@@ -575,6 +578,7 @@ it.each(["failed", "unconfirmed"])(
       botId: "scout-2",
       deleteFiles: false,
       typed: "Scout",
+      seen: 8,
     });
     expect(p.flow.starters!.rows.scout?.at).toBe("added");
   },

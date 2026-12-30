@@ -106,6 +106,42 @@ const sends = (page: Page) => page.evaluate(() => Number(document.body.dataset.s
 test.describe("reply quotes, with a key held", () => {
   test.use(contextFor(SIZES.find((size) => size.name === "1440")!));
 
+  test("#7440: a quote can only join the draft when another bot is chosen", async ({ page }) => {
+    await open(page);
+    await page.evaluate(() => {
+      const { clawtrateFixture: host } = window as unknown as {
+        clawtrateFixture: Fixture & { invoke: (command: BridgeCommand) => Promise<unknown> };
+      };
+      const invoke = host.invoke.bind(host);
+      const marlow = { kind: "bot", name: "Marlow", description: null, insert: "@Marlow" };
+      host.invoke = (command) =>
+        command.type === "readComposerMenu" && command.trigger === "@"
+          ? Promise.resolve([{ ...marlow, botId: "marlow" }])
+          : invoke(command);
+      host.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, handTo: true },
+      }));
+    });
+    const input = page.getByTestId("composer-input");
+    await input.fill("@Mar");
+    await page.getByTestId("composer-menu-row").filter({ hasText: "Marlow" }).click();
+    await expect(input).toHaveValue("");
+    await expect(page.getByTestId("hand-to-chip")).toContainText("Marlow");
+    await select(page);
+    await quote(page).click();
+    await comment(page).fill("Keep this part");
+    const box = page.getByRole("group", { name: "Quote", exact: true });
+    await expect(box.getByRole("button", { name: "Send" })).toHaveCount(0);
+    await expect(box).toContainText("A message to another bot can carry only words and links.");
+    await comment(page).press("ControlOrMeta+Enter");
+    await expect(comment(page)).toHaveValue("Keep this part");
+    await box.getByRole("button", { name: "Add to draft" }).click();
+    await expect(draft(page)).toContainText("Keep this part");
+    await expect(page.getByTestId("send")).toBeDisabled();
+    expect(await sends(page)).toBe(0);
+  });
+
   test("#5912: an unfinished comment survives Escape, a chat switch and a disconnect, then adds once", async ({
     page,
   }) => {
@@ -330,6 +366,46 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
         .getByRole("button", { name: /Remove the quote/ })
         .click();
       await expect(draft(page)).toHaveCount(0);
+    });
+
+    test("#7274: a long reply that comes while a comment is written leaves its box on screen with the keyboard, and the chat at its end", async ({
+      page,
+    }) => {
+      await open(page);
+      const chat = page.getByTestId("transcript");
+      const fromEnd = () =>
+        chat.evaluate((node) => node.scrollHeight - node.scrollTop - node.clientHeight);
+      await select(page, "second");
+      await chat.evaluate((node) => node.scrollTo({ top: node.scrollHeight }));
+      await expect.poll(fromEnd).toBeLessThan(1);
+      await quote(page).click();
+      await page.keyboard.type("Try ");
+      await page.evaluate((key) => {
+        const { clawtrateFixture: host } = window as unknown as { clawtrateFixture: Fixture };
+        host.setState((state) => {
+          const was = state.transcripts[key]!;
+          const text = Array.from({ length: 60 }, (_, n) => `Step ${n + 1} is slower.`).join(
+            "\n\n",
+          );
+          const reply: TranscriptItem = {
+            ...{ id: "long", messageId: "long", role: "assistant", timestamp: Date.now() },
+            ...{ model: null, blocks: [{ kind: "text", text, messageId: "long" }] },
+          };
+          return {
+            ...state,
+            transcripts: { ...state.transcripts, [key]: { ...was, items: [...was.items, reply] } },
+          };
+        });
+      }, TASK);
+      await expect(page.getByText("Step 60 is slower.")).toBeInViewport();
+      await expect.poll(fromEnd).toBeLessThan(1);
+      await expect(comment(page)).toBeInViewport({ ratio: 1 });
+      await expect(comment(page)).toBeFocused();
+      await page.keyboard.type("slower");
+      await expect(comment(page)).toHaveValue("Try slower");
+      await page.keyboard.press("Enter");
+      await expect(draft(page)).toContainText("Try slower");
+      expect(await fromEnd()).toBeLessThan(1);
     });
 
     test("F-779: Escape in Find leaves the comment open", async ({ page }) => {

@@ -35,6 +35,7 @@ import {
   fchmodSync,
   fstatSync,
   fsyncSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -48,7 +49,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { holdPath } from "./hold-windows.ts";
-import type { BotErrorCode } from "../wire/frames.ts";
+import { FILE_CHANGED_DURING_READ, type BotErrorCode } from "../wire/frames.ts";
 
 export type { BotErrorCode };
 
@@ -74,6 +75,10 @@ export class BotError extends Error {
 }
 
 export const codeOf = (error: unknown): unknown => (error as { code?: unknown }).code;
+
+/** Whether the bot's file could not be read or written now, which says nothing of what it holds. */
+export const isUnavailable = (error: unknown): boolean =>
+  error instanceof BotError && (error.code === "unavailable" || error.code === "disk-full");
 
 const DEVICE_NAME = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$/i;
 /** Whether Windows takes this name for a device, with or without an extension. */
@@ -483,7 +488,12 @@ export function readBytes(
   });
 }
 
+/** Compare writes without sending the host's file identifiers to the app. */
+const pieceVersion = (file: BigIntStats) =>
+  hashText(`${file.dev}:${file.ino}:${file.size}:${file.mtimeNs}:${file.ctimeNs}`);
+
 export interface FilePiece {
+  version: string;
   size: number;
   /** When the file last changed, in milliseconds since the epoch. */
   changedAt: number;
@@ -513,12 +523,17 @@ export function readPiece(
     (fd, opened) => {
       const size = Number(opened.size);
       const from = Math.min(offset, size);
-      return {
-        size,
-        changedAt: Number(opened.mtimeMs),
-        head: readAt(fd, 0, Math.min(HEAD_BYTES, size)),
-        bytes: size > max ? undefined : readAt(fd, from, Math.min(length, size - from)),
-      };
+      const version = pieceVersion(opened);
+      const head = readAt(fd, 0, Math.min(HEAD_BYTES, size));
+      const count = Math.min(length, size - from);
+      const bytes = size > max ? undefined : readAt(fd, from, count);
+      if (
+        (bytes && bytes.length !== count) ||
+        version !== pieceVersion(fstatSync(fd, { bigint: true })) ||
+        !same(opened, idAt(join(lastOf(folders).path, name)))
+      )
+        throw new BotError("unavailable", asMessage(FILE_CHANGED_DURING_READ), name);
+      return { size, changedAt: Number(opened.mtimeMs), version, head, bytes };
     },
     true,
   );
@@ -546,12 +561,14 @@ export function readFile(
  * renamed over it, then the folder flushed. `beforeRename` runs just before the rename, with the
  * write (`writeOf`) the file will be from, and can refuse by throwing. Something there that is not
  * a plain file is refused. `mode`: the new file's permission bits, the system's own without it.
+ * With `onlyNew`, publish the flushed file only if its name is free. A final check before
+ * renaming alone would still let us replace a file the bot created after that check.
  */
 export function writeFile(
   folders: readonly Folder[],
   name: string,
   data: string | Uint8Array,
-  beforeRename?: (write: string) => void,
+  beforeRename?: ((write: string) => void) | { onlyNew: string; check: () => void },
   mode?: number,
 ): void {
   const parent = lastOf(folders).path;
@@ -578,15 +595,28 @@ export function writeFile(
     } finally {
       closeSync(fd);
     }
-    beforeRename?.(write);
+    const fresh = typeof beforeRename === "object" ? beforeRename : undefined;
+    if (typeof beforeRename === "function") beforeRename(write);
+    else fresh?.check();
     confirm(folders);
+    if (fresh && !same(made, idAt(temp))) throw new BotError("invalid", "a file changed");
     try {
-      renameSync(temp, target);
+      if (fresh) linkSync(temp, target);
+      else renameSync(temp, target);
     } catch (error) {
-      // A rename that found no file at the random name went through a folder that changed.
+      // A missing temporary file can mean a folder changed.
       confirm(folders);
+      const code = codeOf(error);
+      if (fresh && code === "EEXIST") throw new BotError("exists", asMessage(fresh.onlyNew));
+      if (
+        fresh &&
+        ["ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EPERM", "EXDEV", "EMLINK"].includes(String(code))
+      )
+        throw new BotError(
+          "unavailable",
+          "this disk doesn't allow the link needed to add a file safely",
+        );
       if (entry !== undefined) {
-        const code = codeOf(error);
         if (code === "EBUSY") throw new BotError("unavailable", asMessage(FILE_HELD));
         if (code === "EACCES" || code === "EPERM") {
           throw new BotError("unavailable", asMessage(FILE_MAY_BE_HELD));
@@ -595,6 +625,11 @@ export function writeFile(
       throw error;
     }
     confirm(folders);
+    if (fresh) {
+      if (!same(made, idAt(target)) || !same(made, idAt(temp)))
+        throw new BotError("invalid", "a file changed");
+      unlinkSync(temp);
+    }
   } catch (error) {
     removeIfMade(temp, made, unlinkSync);
     throw error;

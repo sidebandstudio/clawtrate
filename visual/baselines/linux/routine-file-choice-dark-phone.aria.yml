@@ -96,6 +96,9 @@
         - text: Daily stock
       - text: Bot
       - 'button "Bot: Otto"': Otto
+      - text: Model
+      - paragraph: gpt-5.5
+      - button "Change model"
       - text: Instructions
       - textbox "Instructions":
         - /placeholder: What should Otto do each time?

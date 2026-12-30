@@ -6,6 +6,8 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { listApps, makeApp, readAppTool, reviseApp } from "../src/tools/apps.ts";
 import { createFileStore } from "../src/tools/files.ts";
+import { TOOLS_RULES, TOOLS_RULES_ELSEWHERE, TOOLS_RULES_SENDING } from "../src/tools/index.ts";
+import { previewPage, renderPage } from "../src/tools/page.ts";
 import { pageBrowser } from "../src/tools/page-preview.ts";
 import type { Tool, ToolContext } from "../src/tools/tool.ts";
 import type { Payload } from "../src/types.ts";
@@ -58,7 +60,7 @@ async function run() {
     const result = await tool.run(input as never, context);
     return typeof result === "string" ? result : result.text;
   };
-  return { ...set, record, told };
+  return { ...set, taskId, record, told };
 }
 
 /** The engine as root on Linux, where a browser won't start. */
@@ -86,6 +88,38 @@ it("#6966: example entries that don't fit an app are named to its bot, and only 
   const sample = { drinks: [{ ml: "a lot" }] };
   await expect(e.told(makeApp, { ...WATER, collections: [drinks], sample })).rejects.toMatchObject({
     ...{ message: "sample: drinks[0]: Ml must be a number.", forPerson },
+  });
+});
+
+it("#7242: without a browser the bot can still check the source and publish the page once", async () => {
+  const e = await run();
+  const messages = () => e.record.snapshot(e.taskId).messages;
+  const before = messages().length;
+  const guidance =
+    "If no browser is available for preview, check the layout and controls in the source, fix what you can and publish once with render_page. Don't ask for a browser. Say only what you couldn't try.";
+  for (const text of [
+    TOOLS_RULES,
+    TOOLS_RULES_ELSEWHERE,
+    TOOLS_RULES_SENDING,
+    previewPage.description,
+    renderPage.description,
+  ])
+    expect(text).toContain(guidance);
+
+  const broken = { jsx: "export default (" };
+  await expect(e.told(previewPage, broken)).rejects.toThrow("Fix the JSX");
+  await expect(e.told(renderPage, { title: "Deck", ...broken })).rejects.toThrow("Fix the JSX");
+  const source = { html: "<button>Next card</button>" };
+  await expect(e.told(previewPage, source)).rejects.toMatchObject({
+    message: expect.stringContaining(guidance),
+    forPerson: "This computer couldn't preview the page.",
+  });
+  expect(messages()).toHaveLength(before);
+  expect(await e.told(renderPage, { title: "Deck", ...source })).toContain("Published Deck.html");
+  expect(messages()).toHaveLength(before + 1);
+  expect(messages().at(-1)?.file).toMatchObject({
+    name: "Deck.html",
+    type: "application/vnd.clawtrate.page",
   });
 });
 
