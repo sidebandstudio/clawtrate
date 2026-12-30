@@ -1245,9 +1245,14 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     // A `once` fires at its own time and no other.
     const { schedule } = checkIn;
     if (schedule.kind === "once" && due !== schedule.at) return NOTHING;
-    const slot = slotToFire(schedule, due, command.at, (after) =>
-      state.nextCheckInRun(checkIn, after),
-    );
+    // Use the time we can send for the record, limits and next run. A file check begun
+    // within the grace period keeps that run if there is no current one to send.
+    const slotAt = (at: number) =>
+      slotToFire(schedule, due, at, (after) => state.nextCheckInRun(checkIn, after));
+    const { scanAt } = command.payload;
+    const slot =
+      slotAt(command.at) ??
+      (isTime(scanAt) && scanAt >= due && scanAt < command.at ? slotAt(scanAt) : null);
     // Decide the slot once, before anything can create a replacement chat, end a question
     // or add a line there. No turn or task was started by this attempt. What an earlier run left
     // waiting ends with it, so nothing of it starts once the team is kept or put back.

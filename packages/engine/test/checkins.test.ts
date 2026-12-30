@@ -183,6 +183,55 @@ describe("check-ins", () => {
     }
   });
 
+  it("#8337: waking during a file check sends one late interval run without a second catch-up", async () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 });
+    const scan = Promise.withResolvers<string[]>();
+    const scheduler = createCheckInScheduler({ ...e, lostFiles: () => scan.promise });
+    e.clock.set(T0 + HOUR);
+    scheduler.tick();
+    const awake = T0 + 3 * HOUR + MINUTE;
+    e.clock.set(awake);
+    scan.resolve([]);
+    await scan.promise;
+    await e.worker.drain();
+    scheduler.tick();
+    await scan.promise;
+    expect(sent(e.record, id)).toHaveLength(1);
+    expect(runs(e.record, id)).toMatchObject([{ slot: T0 + HOUR, firedAt: awake }]);
+    expect(checkIn(e.record, id)?.nextRunAt).toBe(T0 + 4 * HOUR);
+  });
+
+  it("#8337: a missed hour does not hide one that came due during the file check", async () => {
+    const e = engine();
+    const id = create(e, { kind: "cron", expression: "0 * * * *", timeZone: "UTC" });
+    const scan = Promise.withResolvers<string[]>();
+    const scheduler = createCheckInScheduler({ ...e, lostFiles: () => scan.promise });
+    e.clock.set(T0 + HOUR + GRACE + 1);
+    scheduler.tick();
+    e.clock.set(T0 + 2 * HOUR);
+    scan.resolve([]);
+    await scan.promise;
+    expect(runs(e.record, id)).toMatchObject([{ slot: T0 + 2 * HOUR, status: "sent" }]);
+    expect(checkIn(e.record, id)?.nextRunAt).toBe(T0 + 3 * HOUR);
+  });
+
+  it("#8337: a file check begun within the ten minutes keeps the scheduled run even if it finishes later", async () => {
+    const e = engine();
+    const id = create(e, { kind: "cron", expression: "0 10 * * *", timeZone: "UTC" });
+    const scan = Promise.withResolvers<string[]>();
+    const scheduler = createCheckInScheduler({ ...e, lostFiles: () => scan.promise });
+    const due = T0 + HOUR;
+    e.clock.set(due + GRACE);
+    scheduler.tick();
+    e.clock.set(due + GRACE + 1);
+    scan.resolve([]);
+    await scan.promise;
+    expect(runs(e.record, id)).toMatchObject([
+      { slot: due, firedAt: due + GRACE + 1, status: "sent" },
+    ]);
+  });
+
   it("#7940: repeated ticks share a pending file check and Stop prevents it from firing", async () => {
     const e = engine();
     const id = create(e, { kind: "every", ms: HOUR, anchor: T0 });

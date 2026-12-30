@@ -70,7 +70,11 @@ export function createCheckInScheduler(options: {
   const checking = new Map<string, AbortController>();
   const retry = new Map<string, number>();
 
-  const fire = (due: Due[], now: number, checked?: string[]): number => {
+  const fire = (
+    due: Due[],
+    now: number,
+    checked?: { lost: string[]; startedAt: number },
+  ): number => {
     let sent = 0;
     for (const { id, botId, nextRunAt: slot } of due) {
       try {
@@ -88,14 +92,15 @@ export function createCheckInScheduler(options: {
         const key = fireCommandId(id, slot);
         if (checking.has(key)) continue;
         const scan = new AbortController();
-        const lost = checked ?? lostFiles?.(id, scan.signal) ?? [];
+        const lost = checked?.lost ?? lostFiles?.(id, scan.signal) ?? [];
         if (!Array.isArray(lost)) {
           checking.set(key, scan);
           void lost.then((ids) => {
             if (scan.signal.aborted) return;
             checking.delete(key);
-            // Keep the original due-time decision even if reading took it past the grace period.
-            if (ids && clock.now() >= slot) fire([{ id, botId, nextRunAt: slot }], now, ids);
+            // A computer can sleep through several runs while the file is being read.
+            if (ids)
+              fire([{ id, botId, nextRunAt: slot }], clock.now(), { lost: ids, startedAt: now });
           });
           continue;
         }
@@ -104,6 +109,7 @@ export function createCheckInScheduler(options: {
           kind: "checkin.fire",
           payload: {
             ...payload,
+            ...(checked && { scanAt: checked.startedAt }),
             ...away?.(botId),
             ...(last !== undefined && mayEnd?.(last) && { ends: last }),
             ...(slept && slot > slept.from && slot <= slept.to && { asleep: true }),
