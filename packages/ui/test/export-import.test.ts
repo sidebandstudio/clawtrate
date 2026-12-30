@@ -3,6 +3,7 @@
 // out, the model and effort this gateway lists or doesn't; and the refusal wrapper. Made up.
 import {
   madeWithout,
+  removedDuringImport,
   mayBeWithout,
   type BotExportRead,
   type BotFile,
@@ -351,6 +352,15 @@ describe("#3870 the files an owner gave the bot", () => {
     expect(shownBytesKey(read(), [], [])).not.toBe(before);
   });
 
+  it("#7247: a removed bot's missing files come without directions to another bot", () => {
+    expect(removedDuringImport("Wren", ["trip.txt", "notes.txt"])).toBe(
+      "Wren was removed during import. Clawtrate didn't add trip.txt and notes.txt.",
+    );
+    expect(removedDuringImport("Wren", ["trip.txt"], true)).toBe(
+      "Wren was removed during import. Clawtrate couldn't confirm it added trip.txt.",
+    );
+  });
+
   it("#3870: a bot made without some of its files says which, one or several", () => {
     expect(madeWithout("Wren", ["trip.txt"])).toBe(
       "Wren was made without trip.txt. Give it again from its Knowledge page.",
@@ -365,10 +375,10 @@ describe("#3870 the files an owner gave the bot", () => {
 
   it("#3870: a bot that may have the files after all isn't said to be without them", () => {
     expect(mayBeWithout("Wren", ["trip.txt"])).toBe(
-      "Wren was made, but trip.txt may not have been added. Look on its Knowledge page.",
+      "Wren was made, but trip.txt may not have been added.",
     );
     expect(mayBeWithout("Wren", ["trip.txt", "notes.txt"])).toBe(
-      "Wren was made, but trip.txt and notes.txt may not have been added. Look on its Knowledge page.",
+      "Wren was made, but trip.txt and notes.txt may not have been added.",
     );
   });
 });

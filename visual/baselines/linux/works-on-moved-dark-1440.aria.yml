@@ -170,8 +170,7 @@
     - paragraph: No skills yet.
     - button "Add skill"
     - heading "Manage" [level=3]
-    - button "Duplicate…" [disabled]
-    - button "About Duplicate"
+    - button "Duplicate…"
     - button "Export…"
     - button "Delete bot…"
   - status: Otto works on MacBook Air from your next message

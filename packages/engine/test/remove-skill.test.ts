@@ -8,6 +8,7 @@ import {
 } from "@clawtrate/agents";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -72,6 +73,7 @@ const openCard = (shown: Frame) =>
 async function engineWith(
   permissions = "full",
   before?: (record: EngineRecord, db: DatabaseSync) => void,
+  agent = "claude",
 ) {
   const home = join(tempDir("remove-skill-"), "h");
   mkdirSync(home, { mode: 0o700 });
@@ -125,7 +127,7 @@ async function engineWith(
   });
   onTestFinished(() => engine.close());
   const peer = await owner(engine.port);
-  const bot = { name: "Ada", job: "Plans.", agent: "claude", permissions };
+  const bot = { name: "Ada", job: "Plans.", agent, permissions };
   const botId = madeBy(await send(peer, "command", "bot.create", bot));
   const shell = async () => {
     peer.send({ t: "follow", stream: "shell" });
@@ -305,6 +307,132 @@ describe("#3873: a bot removes its own skill when the person asks", () => {
     expect(lines(await e.now())).toEqual([REMOVED]);
   });
 
+  it("#7432: one an installer put where its program looks goes too, and Undo puts it in the bot's skills", async () => {
+    const e = await engineWith();
+    const at = join(e.folder, ".claude", "skills", "notes");
+    mkdirSync(at, { recursive: true });
+    writeFileSync(join(at, "SKILL.md"), "---\ndescription: Takes notes\n---\n\nWrite.\n");
+    e.plays[REMOVE] = [remove("notes")];
+    expect(await e.told(REMOVE)).toContain("notes");
+    expect(e.has("notes")).toBe(false);
+    expect(e.has()).toBe(true);
+    expect(await e.undo()).toMatchObject({ ok: true });
+    expect(e.has("notes")).toBe(true);
+    expect(readFileSync(join(e.folder, "skills/notes/SKILL.md"), "utf8")).toContain("Takes notes");
+  });
+
+  it("#8064: a Codex bot names the retained copy and keeps its command when removing the other", async () => {
+    const e = await engineWith("full", undefined, "codex");
+    for (const place of [".claude", ".agents"]) {
+      const at = join(e.folder, place, "skills", "notes");
+      mkdirSync(at, { recursive: true });
+      writeFileSync(join(at, "SKILL.md"), place);
+    }
+    e.plays[REMOVE] = [
+      { type: "commands", commands: [{ kind: "skill", name: "notes" }] },
+      remove("notes"),
+    ];
+    const line = "Ada removed one copy of its skill notes. Codex still has its copy.";
+    const told = await e.told(REMOVE);
+    expect.soft(told).toBe(W.done(line));
+    expect.soft(lines(await e.now())).toEqual([line]);
+    expect(await send(e.peer, "read", "bot.commands", { botId: e.botId })).toMatchObject({
+      value: { commands: [{ name: "notes", kind: "skill" }] },
+    });
+    expect(await e.undo()).toMatchObject({ ok: true });
+    for (const place of [".claude", ".agents"])
+      expect(readFileSync(join(e.folder, place, "skills", "notes", "SKILL.md"), "utf8")).toBe(
+        place,
+      );
+  });
+
+  it.each(["first press", "after the move"])(
+    "#8064: Undo of a bot’s restoration keeps the Codex command and names the remaining copy (%s)",
+    async (when) => {
+      const e = await engineWith("full", undefined, "codex");
+      const file = (place: string) => join(e.folder, place, "skills", "notes", "SKILL.md");
+      for (const place of [".claude", ".agents"]) {
+        mkdirSync(join(e.folder, place, "skills", "notes"), { recursive: true });
+        writeFileSync(file(place), place);
+      }
+      const commands = [{ kind: "skill" as const, name: "notes" }];
+      e.plays[REMOVE] = [{ type: "commands", commands }, remove("notes")];
+      e.plays[BACK] = [back("notes")];
+      const retained = "Ada removed one copy of its skill notes. Codex still has its copy.";
+      expect(await e.told(REMOVE)).toBe(W.done(retained));
+      const archived = e.archive()[0]!;
+      expect(await e.told(BACK)).toBe(W.done("Ada put its skill notes back."));
+      expect(readFileSync(file(".claude"), "utf8")).toBe(".claude");
+      const reported = () => send(e.peer, "read", "bot.commands", { botId: e.botId });
+      expect(await reported()).toMatchObject({ value: { commands } });
+      // The engine stopped after archiving the first copy, before marking the line undone.
+      if (when === "after the move")
+        renameSync(
+          join(e.folder, ".claude", "skills", "notes"),
+          join(e.folder, "archive/skills", archived),
+        );
+      expect(await e.undo()).toMatchObject({ ok: true });
+      expect(e.archive()).toEqual([archived]);
+      expect(existsSync(file(".claude"))).toBe(false);
+      expect(readFileSync(file(".agents"), "utf8")).toBe(".agents");
+      expect.soft(await reported()).toMatchObject({ value: { commands } });
+      expect(messages(await e.now(), "system").at(-1)).toMatchObject({
+        change: { undone: true, undoneText: retained },
+      });
+    },
+  );
+
+  it.each(["between moves", "changed suffix"])(
+    "#8064: retrying Undo finishes a matching pair and keeps a newer Codex copy (%s)",
+    async (stop) => {
+      const e = await engineWith("full", undefined, "codex");
+      const first = join(e.folder, ".claude", "skills", "notes");
+      const other = join(e.folder, ".agents", "skills", "notes");
+      for (const dir of [first, other]) {
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, "SKILL.md"), "Notes.");
+      }
+      e.plays[REMOVE] = [remove("notes")];
+      e.plays[BACK] = [back("notes")];
+      await e.told(REMOVE);
+      const pair = e.archive().find((key) => key.endsWith("-both"))!;
+      await e.told(BACK);
+      const changed = stop === "changed suffix";
+      if (changed) writeFileSync(join(other, "SKILL.md"), "Newer.");
+      const key = changed ? pair.replace(/-both$/, "-claude") : pair;
+      renameSync(first, join(e.folder, "archive/skills", key));
+      expect(await e.undo()).toMatchObject({ ok: true });
+      if (changed) {
+        expect(e.archive()).toEqual([key]);
+        expect(readFileSync(join(other, "SKILL.md"), "utf8")).toBe("Newer.");
+        expect(messages(await e.now(), "system").at(-1)).toMatchObject({
+          change: {
+            undoneText: "Ada removed one copy of its skill notes. Codex still has its copy.",
+          },
+        });
+      } else {
+        expect(e.archive().sort()).toEqual([pair, pair.replace(/-both$/, "-other")]);
+        expect(existsSync(other)).toBe(false);
+      }
+    },
+  );
+
+  it("#8064: a bot can put both installed copies back from the same removal", async () => {
+    const e = await engineWith();
+    const places = [".claude", ".agents"].map((place) => join(e.folder, place, "skills", "notes"));
+    for (const place of places) {
+      mkdirSync(place, { recursive: true });
+      writeFileSync(join(place, "SKILL.md"), "Notes.");
+    }
+    e.plays[REMOVE] = [remove("notes")];
+    e.plays[BACK] = [back("notes")];
+    expect(await e.told(REMOVE)).toContain("notes");
+    expect(e.archive()).toHaveLength(2);
+    expect(await e.told(BACK)).toContain("notes");
+    for (const place of places) expect(lstatSync(place).isDirectory()).toBe(true);
+    expect(e.archive()).toEqual([]);
+  });
+
   it("#5249: of two skills whose names differ in a space at the end, the one it names goes and comes back", async () => {
     // No folder's name ends in a space there.
     if (process.platform === "win32") return;
@@ -465,6 +593,68 @@ describe("#3873: a bot removes its own skill when the person asks", () => {
     });
     const learned = "Learned a skill: tide-table";
     expect(lines(await e.now())).toEqual([REMOVED, REMOVED, THERE, learned]);
+  });
+
+  it("#7308: a run claims neither a skill the person adds nor one they edit while it works", async () => {
+    const e = await engineWith();
+    await e.run(async () => {
+      await e.call("bot.skill.add", { ...TIDE, name: "moon" });
+      const read = await send(e.peer, "read", "bot.skill", { botId: e.botId, name: TIDE.name });
+      const { file: name, hash } = read.value as Frame;
+      await e.call("bot.file.write", { name, hash, text: "My own steps." });
+    });
+    expect(lines(await e.now())).toEqual([]);
+  });
+
+  it("#7308: a person's save leaves the bot's earlier script edits for Undo alone", async () => {
+    const e = await engineWith();
+    const skill = join(e.folder, "skills/tide-table");
+    const prior = join(skill, "script.sh");
+    const added = join(skill, "extra.sh");
+    writeFileSync(prior, "before");
+    await e.run(async () => {
+      writeFileSync(prior, "after");
+      writeFileSync(added, "new");
+      const read = await send(e.peer, "read", "bot.skill", { botId: e.botId, name: TIDE.name });
+      const { file: name, hash } = read.value as Frame;
+      await e.call("bot.file.write", { name, hash, text: "My own steps." });
+    });
+    const [message] = messages(await e.now(), "system");
+    expect(message?.line).toMatchObject({ kind: "skill-learned", change: "changed" });
+    const { changeId } = message!.line as Frame;
+    await e.run(() => e.call("bot.skill.undo", { changeId }));
+    expect(readFileSync(prior, "utf8")).toBe("before");
+    expect(existsSync(added)).toBe(false);
+    expect(readFileSync(join(skill, "SKILL.md"), "utf8")).toBe("My own steps.");
+    expect(messages(await e.now(), "system")).toHaveLength(1);
+  });
+
+  it("#7308: Undo of a bot's later change restores the person's save during that run", async () => {
+    const e = await engineWith();
+    const file = join(e.folder, "skills/tide-table/SKILL.md");
+    await e.run(async () => {
+      const read = await send(e.peer, "read", "bot.skill", { botId: e.botId, name: TIDE.name });
+      const { file: name, hash } = read.value as Frame;
+      await e.call("bot.file.write", { name, hash, text: "My own steps." });
+      writeFileSync(file, "The bot's steps.");
+    });
+    const [message] = messages(await e.now(), "system");
+    expect(message?.line).toMatchObject({ kind: "skill-learned", change: "changed" });
+    const { changeId } = message!.line as Frame;
+    await e.run(() => e.call("bot.skill.undo", { changeId }));
+    expect(readFileSync(file, "utf8")).toBe("My own steps.");
+    expect(messages(await e.now(), "system")).toHaveLength(1);
+  });
+
+  it("#7308: a skill made after the person removes one of that name is new to the run", async () => {
+    const e = await engineWith();
+    const skill = join(e.folder, "skills/tide-table");
+    await e.run(async () => {
+      await e.call("bot.skill.remove", { name: TIDE.name });
+      mkdirSync(skill);
+      writeFileSync(join(skill, "SKILL.md"), "New steps.");
+    });
+    expect(lines(await e.now())).toEqual(["Learned a skill: tide-table"]);
   });
 
   it("#3873: only a skill removed whole is put back, never the files an Undo of a change replaced", async () => {

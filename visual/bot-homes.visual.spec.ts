@@ -14,6 +14,7 @@ import {
 
 type Fixture = {
   switchTarget?: string;
+  studioPairing?: string;
   clawtrateFixture: {
     getState(): ClawtrateState;
     setState(change: (state: ClawtrateState) => ClawtrateState): void;
@@ -26,8 +27,8 @@ type Fixture = {
   };
 };
 
-async function homes(page: Page) {
-  await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on&access=admin`);
+async function homes(page: Page, more = "") {
+  await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on&access=admin${more}`);
   await page.evaluate(() => {
     const fixture = (window as unknown as Fixture).clawtrateFixture;
     const state = fixture.getState();
@@ -69,6 +70,10 @@ async function homes(page: Page) {
       ...state,
       bots,
       tasksByBot,
+      // The library reads each app's maker. These homes have Pip and Otto only.
+      ...(state.apps && {
+        apps: state.apps.map((app) => (app.botId === "marlow" ? { ...app, botId: "pip" } : app)),
+      }),
       botHomeId: here.id,
       botHomes: [here, studio, away],
       connection: { ...state.connection, engine: true, computer: here.name },
@@ -85,8 +90,10 @@ async function homes(page: Page) {
       const home = fixture.getState().botHomes!.find((home) => home.id === command.homeId);
       if (!home?.connected) return false;
       fixture.setState((state) => {
+        const { studioPairing } = window as unknown as Fixture;
         const connection = {
           ...state.connection,
+          ...(studioPairing && { pairingId: home.id === "studio" ? studioPairing : "local" }),
           gatewayId: home.gatewayId!,
           computer: home.name,
           status: "connected" as const,
@@ -211,6 +218,219 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
     });
   });
 }
+
+const pairStudio = (page: Page, id: string) =>
+  page.evaluate((id) => {
+    (window as unknown as Fixture).studioPairing = id;
+  }, id);
+
+async function editGroceries(page: Page) {
+  await homes(page, "&apps=some&updates=ready");
+  await pairStudio(page, "first");
+  // Neither the form nor its app saves the text. Only the frame can keep it.
+  await page.evaluate(() => {
+    const fixture = (window as unknown as Fixture).clawtrateFixture;
+    const { invoke } = fixture;
+    fixture.invoke = async (command) => {
+      const answer = await invoke(command);
+      if (command.type !== "readAppSource" || command.appId !== "app-shopping") return answer;
+      const source = `<label>Item<input id="item"></label><button id="add">Add</button>
+          <script>
+            const item = document.getElementById("item");
+            document.getElementById("add").addEventListener("click", async () => {
+              await app.records("items").add({ name: item.value });
+              item.value = "";
+            });
+          </script>`;
+      return { ...(answer as object), source };
+    };
+  });
+  const groceries = page.locator(".rail-apps").getByRole("button", { name: "Groceries" });
+  const field = page.getByTestId("app-surface").frameLocator("iframe").getByLabel("Item");
+  const back = async () => {
+    await otto(page, "Studio").click();
+    await expect(page.locator(".title-pill")).toHaveAccessibleName(/^Otto, Studio/);
+    await groceries.click();
+  };
+  await back();
+  await field.fill("Green beans");
+  return { groceries, field, back };
+}
+
+async function addOnceInStudio(page: Page) {
+  const field = page.getByTestId("app-surface").frameLocator("iframe").getByLabel("Item");
+  await page.getByTestId("app-surface").frameLocator("iframe").getByText("Add").click();
+  await expect(field).toHaveValue("");
+  const writes = await page.evaluate(() =>
+    (window as unknown as Fixture).clawtrateFixture.sent.filter((c) => c.type === "writeApp"),
+  );
+  expect(writes).toMatchObject([
+    { stamp: { gatewayId: "studio-engine" }, ops: [{ values: { name: "Green beans" } }] },
+  ]);
+}
+
+for (const from of ["Search", "the sidebar"]) {
+  test(`#7959: switching computers from ${from} keeps an unfinished app form only for its pairing`, async ({
+    page,
+  }) => {
+    const { field, back } = await editGroceries(page);
+    if (from === "Search") {
+      await page.locator(".rail-top").getByRole("button", { name: "Search", exact: true }).click();
+      await page.getByRole("combobox", { name: "Search" }).fill("Otto");
+      await page.getByRole("option", { name: /^Bot Otto, .*on [Tt]his Mac$/ }).click();
+    } else await otto(page, "This Mac").click();
+    await expect(page.locator(".title-pill")).toHaveAccessibleName(/^Otto, This Mac/);
+    const parked = page.locator(".a-place[hidden][inert] .a-surface[hidden][inert] iframe");
+    await expect(parked).toHaveCount(1);
+    // The same edit that holds an idle install also warns before a requested restart.
+    await page.getByRole("button", { name: /^Restart to Update/ }).click();
+    await page
+      .locator(":popover-open")
+      .getByRole("button", { name: "Restart", exact: true })
+      .click();
+    const ask = page.getByRole("alertdialog", { name: "Restart to update?" });
+    await expect(ask).toContainText("Restarting may discard changes in an app or on a page.");
+    await ask.getByRole("button", { name: "Cancel" }).click();
+    await back();
+    await expect(field).toHaveValue("Green beans");
+    const sentAway = await page.evaluate(() => {
+      const { sent } = (window as unknown as Fixture).clawtrateFixture;
+      const left = sent.findIndex((c) => c.type === "useBotHome" && c.homeId === "here");
+      const returned = sent.findIndex((c, i) => i > left && c.type === "useBotHome");
+      if (left < 0 || returned < 0) throw new Error("Missing computer switch");
+      return sent.slice(left + 1, returned).filter((c) => "appId" in c);
+    });
+    expect(sentAway).toEqual([]);
+    await addOnceInStudio(page);
+
+    await field.fill("Sweet peas");
+    await otto(page, "This Mac").click();
+    await expect(parked).toHaveCount(1);
+    await pairStudio(page, "replacement");
+    await back();
+    await expect(field).toHaveValue("");
+  });
+}
+
+for (const pairing of ["first", "replacement"]) {
+  test(`#7959: returning to a sleeping computer keeps the form until its ${pairing} pairing connects`, async ({
+    page,
+  }) => {
+    const { groceries, field } = await editGroceries(page);
+    await otto(page, "This Mac").click();
+    await expect(page.locator(".title-pill")).toHaveAccessibleName(/^Otto, This Mac/);
+    await page.evaluate(() => {
+      (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
+        ...state,
+        botHomes: state.botHomes!.map((home) =>
+          home.id === "studio" ? { ...home, connected: false } : home,
+        ),
+      }));
+    });
+    await expect(page.getByRole("button", { name: "Retry Studio" })).toBeVisible();
+
+    // The host selects Studio before its connection has come back.
+    await page.evaluate(() => {
+      (window as unknown as Fixture).clawtrateFixture.setState((state) => {
+        const connection = { ...state.connection };
+        delete connection.pairingId;
+        return {
+          ...state,
+          botHomeId: "studio",
+          botHomes: state.botHomes!.map((home) => ({ ...home, current: home.id === "studio" })),
+          connection: {
+            ...connection,
+            computer: "Studio",
+            status: "reconnecting",
+            gatewayId: null,
+          },
+          discovery: { ...state.discovery, botsRead: null, tasksRead: null },
+        };
+      });
+    });
+    await expect(page.locator(".a-place")).toHaveCount(1);
+    await groceries.click();
+    const offline = page.getByTestId("app-surface").getByText("Not connected");
+    await expect(offline).toBeVisible();
+    await expect(field).toBeVisible();
+    await expect(field).toHaveValue("Green beans");
+
+    await pairStudio(page, pairing);
+    await page.evaluate(async () => {
+      const fixture = (window as unknown as Fixture).clawtrateFixture;
+      await fixture.send({ type: "retryBotHome", homeId: "studio" });
+      await fixture.invoke({ type: "useBotHome", homeId: "studio" });
+    });
+    await expect(offline).toHaveCount(0);
+    if (pairing === "first") {
+      await expect(field).toHaveValue("Green beans");
+      await addOnceInStudio(page);
+    } else {
+      await expect(field).toHaveValue("");
+    }
+  });
+}
+
+for (const paired of ["the same pairing", "a new pairing"])
+  test(`#7990: an app's form in a chat stays on its own computer, and comes back to ${paired}`, async ({
+    page,
+  }) => {
+    await homes(page, "&apps=chat");
+    await pairStudio(page, "first");
+    // Both computers list the same chat with the same app: only the computer tells them apart.
+    await page.evaluate(() => {
+      const fixture = (window as unknown as Fixture).clawtrateFixture;
+      const { invoke } = fixture;
+      fixture.invoke = async (command) => {
+        const answer = await invoke(command);
+        if (command.type !== "readAppSource") return answer;
+        return { ...(answer as object), source: "<label>Draft<input></label>" };
+      };
+    });
+    const to = async (name: string) => {
+      await otto(page, name).click();
+      await expect(page.locator(".title-pill")).toHaveAccessibleName(new RegExp(`^Otto, ${name}`));
+      const chats = page.getByRole("list", { name: `Otto's tasks, ${name}` });
+      await chats.getByRole("button", { name: /^(Disk almost full|Studio storage)/ }).click();
+    };
+    const draft = page.getByTestId("app-card").frameLocator("iframe").getByLabel("Draft");
+    await to("Studio");
+    await draft.fill("Slow squats");
+    await to("This Mac");
+    await expect(page.locator(".kept-pages iframe")).toHaveCount(1);
+    await expect(draft).toHaveValue("");
+    await draft.fill("Here only");
+    if (paired === "a new pairing") await pairStudio(page, "replacement");
+    await to("Studio");
+    await expect(draft).toHaveValue(paired === "a new pairing" ? "" : "Slow squats");
+    await to("This Mac");
+    await expect(draft).toHaveValue("Here only");
+    const writes = await page.evaluate(() =>
+      (window as unknown as Fixture).clawtrateFixture.sent.filter((c) => c.type === "writeApp"),
+    );
+    expect(writes).toEqual([]);
+  });
+
+test("#7959: a fresh pairing cannot refill the form from values the app kept itself", async ({
+  page,
+}) => {
+  await homes(page, "&apps=some");
+  const groceries = page.locator(".rail-apps").getByRole("button", { name: "Groceries" });
+  const field = page.getByTestId("app-surface").frameLocator("iframe").getByLabel("Item");
+  await pairStudio(page, "first");
+  await otto(page, "Studio").click();
+  await expect(selected(page)).toHaveAccessibleName(/Studio/);
+  await groceries.click();
+  await field.fill("Green beans");
+  // The sample Groceries app writes its field to localStorage on every change.
+  await otto(page, "This Mac").click();
+  await expect(selected(page)).toHaveAccessibleName(/This Mac/);
+  await pairStudio(page, "replacement");
+  await otto(page, "Studio").click();
+  await expect(selected(page)).toHaveAccessibleName(/Studio/);
+  await groceries.click();
+  await expect(field).toHaveValue("");
+});
 
 test("#3721: a delayed switch opens the exact task and each engine keeps its draft and keyboard focus", async ({
   page,

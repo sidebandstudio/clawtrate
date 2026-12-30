@@ -41,7 +41,7 @@ describe("bot.created, a read", () => {
     expect(created(record, "wren")).toEqual({
       value: {
         state: "refused",
-        refused: "Its folder couldn't be made. Delete the bot, then make it again.",
+        refused: "Its folder couldn't be made. Try again.",
       },
     });
   });

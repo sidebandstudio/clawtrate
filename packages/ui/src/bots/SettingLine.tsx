@@ -8,7 +8,6 @@
 import {
   gatewayStamp,
   refusedUndoUnfinished,
-  refusedUndoUnknown,
   type EngineLine,
   type LimitLowered,
   type TranscriptItem,
@@ -35,9 +34,12 @@ import {
   addedLineShows,
   canChangeBots,
   levelGone,
+  settingChangeShows,
+  settingUndoRefusal,
   skillLineShows,
   UNDO,
   UNDO_REFUSED,
+  undoRefusedWords,
   type LineUndo,
 } from "./line-words.ts";
 import { needsYes } from "./decides-itself.ts";
@@ -364,26 +366,17 @@ export function SettingChangeLine({
   // What a change still lacks to hold is on a line of its own (#5129).
   const [text = "", more] = whole.split("\n");
   const [pressed, setPressed] = useState<(LineUndo & { changeId: string }) | null>(null);
-  const shows = skillLineShows(
-    { kind: "setting", undone: change.undone },
+  const shows = settingChangeShows(
+    change,
     pressed?.changeId === change.changeId ? pressed : null,
-    // A setting of one device's app is undone by that device's person, whatever else they may change.
-    (change.yours === undefined
-      ? canChangeBots(connection) && connection.ownersAlone !== true
-      : change.yours && connection.status === "connected") && !change.replaced,
+    connection,
   );
   const undo = () => {
     const { changeId } = change;
     setPressed({ changeId, refused: null });
     bridge.invoke({ type: "undoSetting", changeId, stamp: gatewayStamp(connection) }).then(
       () => setPressed(null),
-      (error: unknown) =>
-        setPressed({
-          changeId,
-          refused: error instanceof Error ? error.message : String(error),
-          again: refusedUndoUnfinished(error),
-          whole: refusedUndoUnknown(error),
-        }),
+      (error: unknown) => setPressed({ changeId, ...settingUndoRefusal(error) }),
     );
   };
   return (
@@ -396,8 +389,7 @@ export function SettingChangeLine({
       <p className="name-line-words" role="status">
         {text}
         {more !== undefined && <span className="name-line-more">{more}</span>}
-        {shows.refused !== null &&
-          (pressed?.whole ? ` ${shows.refused}` : ` ${UNDO_REFUSED} ${shows.refused}`)}
+        {shows.refused !== null && ` ${undoRefusedWords(shows.refused, pressed?.whole)}`}
       </p>
       {shows.undo && (
         <div className="name-line-actions">

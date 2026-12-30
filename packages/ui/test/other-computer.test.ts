@@ -34,6 +34,8 @@ import {
   onSavedMachine,
   OTHER_WORDS,
   OtherComputerCover,
+  OtherComputerSheetProvider,
+  SshChoices,
   SavedWait,
   unreachedWords,
   WaitCard,
@@ -543,8 +545,13 @@ describe("Settings › Machines", () => {
       expect(card.split("It shows a different key than the one this Mac knows")).toHaveLength(2);
       expect(card).toContain("<details");
       expect(card).toContain(">-R</span>");
+      expect(card).not.toMatch(/Check name and user|Connect with a code/);
       expect(card).toContain(">Try again<");
     }
+    // An inconclusive retry leaves the changed-key warning in force.
+    const unclear = drawn({ state: "ssh-failed" });
+    expect(unclear).toContain("It shows a different key than the one this Mac knows");
+    expect(unclear).not.toMatch(/Check name and user|Connect with a code/);
     // Try again found it off: said under the card's own title.
     const off = drawn({ state: "unreachable" });
     expect(off).toContain("This may not be studio.");
@@ -556,12 +563,42 @@ describe("Settings › Machines", () => {
       renderToStaticMarkup(
         createElement(BridgeProvider, {
           bridge: bridgeOf({ ...initialState, connection }),
-          children: createElement(OtherComputerCover, {
-            state: { connection, discovery: initialState.discovery },
+          children: createElement(OtherComputerSheetProvider, {
+            here: "this Mac",
+            onSsh: () => {},
+            children: createElement(OtherComputerCover, {
+              state: { connection, discovery: initialState.discovery },
+            }),
           }),
         }),
       ),
     );
+
+  it("#7174: checking the saved SSH name opens it with the user and sends nothing", () => {
+    const onSsh = vi.fn();
+    const bridge = { ...bridgeOf(initialState), invoke: vi.fn(), send: vi.fn() };
+    let drawn!: ReturnType<typeof create>;
+    act(() => {
+      drawn = create(
+        createElement(BridgeProvider, {
+          bridge,
+          children: createElement(OtherComputerSheetProvider, {
+            here: "this Mac",
+            onSsh,
+            children: createElement(SshChoices, { target: "sam@homelab" }),
+          }),
+        }),
+      );
+    });
+    const check = drawn.root
+      .findAllByType("button")
+      .find((each) => each.children[0] === "Check name and user");
+    act(() => check!.props.onClick());
+    expect(onSsh).toHaveBeenCalledExactlyOnceWith("sam@homelab");
+    expect(bridge.invoke).not.toHaveBeenCalled();
+    expect(bridge.send).not.toHaveBeenCalled();
+    act(() => drawn.unmount());
+  });
 
   it("#6053: the window gives the add steps for a locked SSH key and an open chat points to them", () => {
     const refused = (here: string, gaveUp: WaitGaveUp) =>
@@ -600,9 +637,13 @@ describe("Settings › Machines", () => {
     });
     for (const here of ["this Mac", "this computer", "this PC"]) {
       const unknown = refused(here, { why: "sign-in-failed" });
-      const line = "Check that ssh box works in Terminal, then press Try again.";
-      expect(cover(unknown).replace(/<[^>]+>/g, "")).toContain(line);
-      expect(strip(unknown)).toMatchObject({ more: line, action: "tryAgain" });
+      const [main, ways] = cover(unknown).split("<details");
+      expect(main).toContain("studio refused the sign-in.");
+      expect(main).toContain("Check name and user");
+      expect(main).toContain("Connect with a code");
+      expect(main).not.toContain("Terminal");
+      expect(ways?.replace(/<[^>]+>/g, "")).toContain("ssh box");
+      expect(strip(unknown)).toMatchObject({ more: null, action: "computer" });
     }
   });
 
@@ -832,12 +873,12 @@ describe("Settings › Machines", () => {
       });
       expect(words({ why: "key-not-kept" })?.title).toBe("Can't check studio's key");
       expect(lineText(words({ why: "sign-in-failed" })!.line)).toBe(
-        "Check that ssh studio works in Terminal, then press Try again.",
+        "Clawtrate tried studio over SSH.",
       );
       const key = { why: "key", found: "none" } as const;
       expect(words(key)).toMatchObject({
         title: "studio has no key to show",
-        code: "~/.local/bin/clawtrate-engine pair --new-key",
+        others: { code: "~/.local/bin/clawtrate-engine pair --new-key" },
         key: true,
       });
       // A connection that stopped on an error of its own.
@@ -905,8 +946,12 @@ describe("Settings › Machines", () => {
       expect(words({ why: "unreachable" }).title).toBe("Can't reach Den.");
       expect(words({ why: "sign-in-failed" }).title).toContain("Den");
       expect(lineText(words({ why: "sign-in-failed" }).line)).toBe(
-        "Check that ssh homelab works in Terminal, then press Try again.",
+        "Clawtrate tried homelab over SSH.",
       );
+      expect(words({ why: "sign-in-failed" })).toMatchObject({
+        checkSsh: "homelab",
+        others: { code: "ssh homelab" },
+      });
       expect(words({ why: "host-unknown" }).title).toBe("Den is waiting for your OK.");
       const kept = words({ why: "key-not-kept" });
       expect(kept.title).toBe("Can't check Den's key");

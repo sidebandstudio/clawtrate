@@ -29,9 +29,10 @@
   - list:
     - listitem:
       - heading "Clawtrate couldn't use your SSH setup." [level=2]
-      - paragraph:
-        - text: Check that
-        - code: ssh homelab
-        - text: works in Terminal, then press Try again.
+      - paragraph: Clawtrate tried homelab over SSH.
+      - button "Check name and user"
+      - button "Connect with a code"
       - button "Try again"
+      - paragraph: Clawtrate has to be running on that computer already.
+      - group: Other ways
 - status
