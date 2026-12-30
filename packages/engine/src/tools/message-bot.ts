@@ -1,12 +1,13 @@
 import { z } from "zod";
-import { engineToolPrompt } from "@clawtrate/agents";
+import { denyingRule, engineToolPrompt, TOOL_SERVER_NAME } from "@clawtrate/agents";
 import { botCanReceive } from "../bots/index.ts";
 import { sameName, whyNotReady } from "../bots/record.ts";
 import { cantPassOn, keptFromCall } from "../connections/google-models.ts";
 import { cutAtWord } from "../tasks/commands.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { answersReply, cameBack, MAX_TASK_CHAIN } from "./record.ts";
-import { type OutgoingFile, readOutgoing, takeOutgoing } from "./outgoing.ts";
+import { keysReviewed } from "./key-review.ts";
+import { type OutgoingFile, outgoingParts, readOutgoing, takeOutgoing } from "./outgoing.ts";
 import { chatGoing } from "../turns/chat-note.ts";
 import type { StoredEvent } from "../types.ts";
 import {
@@ -82,6 +83,8 @@ function personWrote(context: ToolContext, event: StoredEvent): boolean {
   if (event.taskId !== context.taskId) return false;
   if (event.kind === "message.steered") return event.payload.late !== true;
   if (event.kind !== "message.sent" || event.payload.byClient !== true) return false;
+  // The chat keeps a copy of a message handed to another bot. Only that bot gets a turn.
+  if (event.payload.handedTo !== undefined) return false;
   if (event.payload.status === "steered") return true;
   return context.record.view((state) => state.runningTurn(context.taskId)?.canSteer) === false;
 }
@@ -234,6 +237,21 @@ export const messageBot = defineTool({
         const refused = why() === undefined ? undefined : why(await readOutgoing(context, paths));
         if (refused !== undefined) return refuse(refused);
         taken = await takeOutgoing(context, paths);
+        await keysReviewed(
+          context,
+          taken.files.map(({ hash, size }, at) => ({
+            parts: outgoingParts(context, paths[at]!),
+            bytes: () => context.files.read(hash, 0, size),
+          })),
+          { bot: target.name },
+        );
+        const current = recipient(context, target.id, true);
+        if ("refused" in current) return refuse(current.refused);
+        if (
+          current.target.botSequence !== target.botSequence ||
+          current.target.name !== target.name
+        )
+          return refuse("That bot changed. Nothing was sent.");
         // Reading them takes time: nothing goes out for a run that was stopped or ended meanwhile.
         if (context.signal.aborted || !goesOn(context)) return refuse(RUN_OVER);
       }
@@ -320,12 +338,20 @@ export const messageBot = defineTool({
     if (reply.trim() !== "") context.commit("handoff.replied", { taskId });
     const preview = cutAtWord(reply, MAX_REPLY_CHARS);
     const first = messages[0];
-    if (caller && first && (preview !== reply || reply.length > MAX_TOOL_RESULT_CHARS)) {
+    const cut = preview !== reply || reply.length > MAX_TOOL_RESULT_CHARS;
+    if (caller && first && cut) {
       // A waited reply never lands in the sender's history. Keep just that reply for this turn.
       (caller.replies ??= new Map()).set(first.id, { ...first, text: reply, fromBot: target.id });
       return naming(
         `For the full reply, call read_task with message_id "${first.id}" and no task_id this turn.\n${preview}`,
       );
+    }
+    if (cut && !context.elsewhere) {
+      const deny = context.record.view((state) => state.bot(context.botId)?.rules?.deny) ?? [];
+      const read =
+        !context.work && denyingRule(deny, `mcp__${TOOL_SERVER_NAME}__read_task`) === undefined;
+      const more = read ? ` For the full reply, call read_task with task_id "${taskId}".` : "";
+      return naming(`Only the beginning of the reply is shown.${more}\n${preview}`);
     }
     return naming(preview);
   },

@@ -106,6 +106,7 @@ type Hit = {
   role: string;
   checkInId?: string;
   fromBot?: string;
+  teamAnswerIn?: string | null;
   from?: PersonShown;
   via?: ChatServiceName;
   writerUnknown?: true;
@@ -154,6 +155,13 @@ export const TASK_LIST_COMMANDS = {
     const known = Object.hasOwn(REGENERATE_FAILED, answer.reason);
     const reason = known ? (answer.reason as keyof typeof REGENERATE_FAILED) : "noModel";
     return { status: "failed", reason: REGENERATE_FAILED[reason] };
+  },
+  async dismissSuggestions(command, { client }) {
+    heldTo(client, command.stamp);
+    await client.command("task.suggestions.dismiss", {
+      taskId: command.key,
+      messageId: command.messageId,
+    });
   },
   async pinTask(command, { client }) {
     heldTo(client, command.stamp);
@@ -274,6 +282,14 @@ export const TASK_LIST_COMMANDS = {
       ...(seen !== undefined && { seen }),
       ...(reviewedApps && { reviewedApps }),
     });
+  },
+  async missingTasks({ keys, stamp }, { client }) {
+    heldToHello(client, stamp);
+    const asked = client.readNow("tasks.missing", { taskIds: keys });
+    if (asked === null) throw new Error(NOT_CONNECTED);
+    const { missing } = (await asked) as { missing: unknown };
+    heldToHello(client, stamp);
+    return Array.isArray(missing) ? keys.filter((key) => missing.includes(key)) : [];
   },
   async listArchived({ botId, after, stamp }, { client }) {
     const payload = {
@@ -396,6 +412,7 @@ export const TASK_LIST_COMMANDS = {
           role,
           ...(hit.checkInId === undefined ? {} : { routine: true as const }),
           ...(typeof hit.fromBot === "string" ? { fromBot: hit.fromBot } : {}),
+          ...(hit.teamAnswerIn !== undefined && { teamAnswerIn: hit.teamAnswerIn }),
           ...(hit.from && { from: personOf(hit.from) }),
           ...viaOf(hit),
           ...(hit.writerUnknown === true && { writerUnknown: true as const }),

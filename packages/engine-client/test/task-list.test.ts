@@ -233,6 +233,25 @@ describe("the task list on the engine", () => {
     },
   );
 
+  it("#108: names the turn that runs, also while it waits, without its chat open", async () => {
+    const { address } = await engine([[{ type: "ask", id: "q", kind: "question", prompt: "Go?" }]]);
+    const me = await peer(address);
+    const list = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "One", label: null });
+    const running = await until(list.client, () => {
+      const task = row(list, botId, key);
+      return task?.status === "waiting" && task.running;
+    });
+    const run = await until(me.client, (state) =>
+      state.transcripts[key]?.runs.find(({ id, startedAt }) => id === running.turnId && startedAt),
+    );
+    expect(running.startedAt).toBe(run.startedAt);
+    await me.apply({ type: "stopRun", key, runId: run.id });
+    await until(list.client, () => row(list, botId, key)?.running === undefined);
+    expect(list.client.state.transcripts[key]).toBeUndefined();
+  });
+
   it("archives a task out of the list and into Archived, and restores it", async () => {
     const { address } = await engine([
       [{ type: "ask", id: "q", kind: "question", prompt: "Which bed?" }],

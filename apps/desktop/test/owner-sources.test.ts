@@ -64,7 +64,7 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/host/waiting-files.ts:store>full":
     "local to one call: those of its ids, at most MAX_PENDING_ATTACHMENTS, that found the disk full",
   "apps/desktop/src/main/unsent-words.ts:unsentWords>drafts":
-    "one entry per part of an unsent message in the page's storage, one storage's worth at most",
+    "one entry per part of an unsent message or a theme in the page's storage, one storage's worth at most",
   "apps/desktop/src/main/unsent-words.ts:unsentWords>only":
     "one receipt per app entry kept only on disk, removed with the entry or when browser storage takes it",
   // Static: built once from constants, never grown.
@@ -226,6 +226,7 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/pictures.ts:SIGNATURES.image/gif": "static, two byte signatures",
   "packages/core/src/pictures.ts:SIGNATURES.image/webp": "static, one byte signature",
   "packages/core/src/files.ts:PICTURE_EXTENSIONS": "static, nine extensions",
+  "packages/core/src/draft-copy.ts:THEMES": "static, the eight entries a choice of theme writes",
   "packages/core/src/files.ts:AUDIO_EXTENSIONS": "static, nine extensions",
   "packages/core/src/files.ts:VIDEO_EXTENSIONS": "static, six extensions",
   "packages/core/src/files.ts:SCRIPT_EXTENSIONS": "static, four extensions",
@@ -344,6 +345,16 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/usage.ts:initialUsage.limits.providers":
     "static, an empty list copied on write",
   "packages/core/src/usage.ts:USAGE_RANGES": "static, the four spans a usage history is read for",
+  "packages/core/src/widgets.ts:fill>letters":
+    "one line while it fills, at most two characters past the display limit",
+  "packages/core/src/widgets.ts:LOCK": "static, the Lock Screen's places",
+  "packages/core/src/widgets.ts:WIDGET_ALIGNS": "static, a widget's words for its layout",
+  "packages/core/src/widgets.ts:WIDGET_FILLS": "static, a widget's words for its layout",
+  "packages/core/src/widgets.ts:WIDGET_GAPS": "static, a widget's words for its layout",
+  "packages/core/src/widgets.ts:WIDGET_SIZES": "static, the sizes a widget has",
+  "packages/core/src/widgets.ts:WIDGET_TEXT_STYLES": "static, a widget's words for its layout",
+  "packages/core/src/widgets.ts:WIDGET_TIMES": "static, the ways a widget shows a time",
+  "packages/core/src/widgets.ts:WIDGET_TONES": "static, a widget's words for its layout",
   // Values that go into the bounded state, captured only by an update that runs at once.
   "packages/core/src/runs.ts:applyQuestionRequested>card.settledBy":
     "the new question card's settling records, empty; kept only in the card, under its bound",
@@ -378,11 +389,13 @@ const ALLOWED: Record<string, string> = {
     "renderer; commands awaiting an answer, each answered by the host or rejected when the socket closes",
   "packages/core/src/remote-bridge.ts:createRemoteBridge>wanted":
     "renderer; the tasks the host accepted as open, at most `MAX_VIEWER_OPEN_TASKS`, plus opens in flight",
-  "packages/core/src/remote-bridge.ts:createRemoteBridge>reopenRefusals":
-    "renderer; one per listener for refused reopens, removed by its unsubscribe",
+  "packages/core/src/remote-bridge.ts:createRemoteBridge>reopens":
+    "renderer; one per listener for reopen results, removed by its unsubscribe",
   // Hosts.
   "apps/desktop/src/main/index.ts:<anonymous>>agreed":
     "the bots at work the person agreed to stop for one move to Applications, set anew at each question, gone with the move",
+  "apps/desktop/src/main/menu-bar.ts:restartQuestion>covered":
+    "one restart's; the lost drafts and app entries its last question named, replaced with each answer",
   "apps/desktop/src/main/index.ts:startInterface>sessions":
     "one bridge session per open window, removed when it closes",
   "apps/desktop/src/main/index.ts:startInterface>coveredChats":
@@ -395,6 +408,8 @@ const ALLOWED: Record<string, string> = {
     "one upload's body while it arrives, within its declared length, dropped at the deadline",
   "apps/desktop/src/web-host/server.ts:startWebHost>unasked":
     "one per open connection nothing was asked on yet, so never more than the server's open connections; removed at its first request or upgrade, or when it closes, and the host's close destroys the rest",
+  "apps/desktop/src/engine/computer.ts:computerOnPort>counts":
+    "one per stopped typing request until the Mac replies or its 250 ms timer fires",
   "apps/desktop/src/engine/computer.ts:computerOnPort>retired":
     "weak keys disappear when the engine drops each session’s Stop callback",
   "apps/desktop/src/engine/scripted-agents.ts:openSession>turns":

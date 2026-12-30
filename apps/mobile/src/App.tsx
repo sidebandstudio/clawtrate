@@ -6,6 +6,7 @@
 // and the new-bot sheets open over the stack. The shell stays up through every reconnect once it
 // has something to show.
 
+import { BOT_FILE_FORMAT, MAX_FILE_BYTES } from "@clawtrate/core";
 import type {
   AppSummary,
   Bot,
@@ -88,6 +89,7 @@ import {
 import { Home } from "./screens/Home.tsx";
 import { NewBotSheet } from "./screens/NewBot.tsx";
 import { DuplicateSheet, ImportSheet } from "./components/BotCopy.tsx";
+import { FileBotSheet } from "./components/Attach.tsx";
 import { DeleteBotSheet } from "./components/DeleteBotSheet.tsx";
 import { useFirstBot } from "./presentation/first-bot.ts";
 import { useNewBotDraft } from "./presentation/new-bot.ts";
@@ -135,11 +137,12 @@ import {
   type ProfileRoute,
   type RoutinesRoute,
   type Route,
+  type Shortcut,
   type WorkList,
 } from "./navigation.ts";
 import { chatPane, panes, setupWindowInsets } from "./presentation/panes.ts";
 import { connectingMachine, phoneMachine } from "./presentation/gateway-state.ts";
-import { SEARCH_SCREEN_WORDS } from "./presentation/search.ts";
+import { SEARCH_SCREEN_WORDS, type SearchPlace } from "./presentation/search.ts";
 import type { ReadingPlace } from "./presentation/reading-place.ts";
 import type { MenuActions } from "./presentation/chat-menu.ts";
 import {
@@ -167,7 +170,9 @@ import {
 } from "./runtime.ts";
 import { machineLabel, useMachines } from "./machine.ts";
 import { dismissSheet, showSheet } from "./system-sheet.ts";
+import { openedJson, whenFileCanOpen } from "./host/index.ts";
 import type { PickedFile } from "./host/pickers.ts";
+import { followShortcuts, receiveShortcut } from "./shortcuts.ts";
 import type { NoticeAnswer, Tap } from "./host/push.ts";
 import type { SetupCodeSource } from "./engine-join.ts";
 import { ThemeContext, themeFor, useAppearance, useTheme, type Appearance } from "./theme/index.ts";
@@ -185,9 +190,10 @@ function useMinuteClock(): number {
 
 type TaskRoute = Extract<Route, { name: "task" }>;
 type NewRoute = Extract<Route, { name: "new" }>;
-/** What one visit to a task's chat opens at: a Search result, or a Messaged card's run. */
+/** What one visit to a task's chat opens at: a message from Search or Memory, or a Messaged card's run. */
 type Visit = {
-  at?: Extract<SearchTarget, { kind: "message" }> | null;
+  compose?: true;
+  at?: { key: string; messageId: string; said: string; query?: string } | null;
   arrive?: { key: string; runId: string } | null;
 };
 type StackParams = {
@@ -292,14 +298,29 @@ type Destination =
   | { name: "newBot" }
   | { name: "import"; file: PickedFile }
   | { name: "duplicate"; bot: Bot }
-  | { name: "tap"; tap: Tap };
+  | { name: "tap"; tap: Tap | Shortcut };
 type VisitMachine = (machine: Runtime, destination: Destination) => void;
+
+function machineFor(machines: readonly Runtime[], engineId: string) {
+  return machines.find(
+    (each) => (each.engineSession?.engineId ?? each.client.state.connection.gatewayId) === engineId,
+  );
+}
+
+// Import owns validation, including versions and size. An ordinary JSON file belongs in chat.
+function botJson(text: string) {
+  try {
+    return JSON.parse(text.replace(/^\uFEFF/, ""))?.format === BOT_FILE_FORMAT;
+  } catch {
+    return false;
+  }
+}
 
 function workRoute(state: ClawtrateState, row: WorkRow, from: WorkList): Route {
   return row.task
     ? {
-        ...conversationRoute(state, row.task, from),
-        ...("question" in row ? { question: row.question } : {}),
+        ...conversationRoute(state, row.chat ?? row.task, from),
+        ...(row.chat ? { question: null } : "question" in row ? { question: row.question } : {}),
       }
     : { name: "new", botId: row.bot.id, key: null, from };
 }
@@ -428,7 +449,7 @@ function Screens({
     const { target, gatewayId } = client.store.get().connection;
     goTo({ name: "apps", id: null, target, gatewayId });
   });
-  const openFromSettings = (computer: Runtime, route: Route) => {
+  const openOnMachine = (computer: Runtime, route: Route) => {
     if (computer === runtime) goTo(route);
     else visitMachine(computer, route);
   };
@@ -570,7 +591,10 @@ function Screens({
     setMismatch(null);
     setCodeSource(null);
   }, []);
-  const selectTask = (target: SearchTarget | { botId: string; key?: string }, from?: WorkList) => {
+  const selectTask = (
+    target: Exclude<SearchTarget, SearchPlace> | { botId: string; key?: string },
+    from?: WorkList,
+  ) => {
     const latest = client.store.get();
     setPaneSearching(false);
     if ("kind" in target && target.kind === "app") return openApp(target.id);
@@ -589,17 +613,38 @@ function Screens({
     goTo(mainRoute(client.store.get(), botId));
   });
   // A tapped notification waits for the engine's welcome and its task list (`tappedRoute`).
-  const [tap, setTap] = useState(() =>
+  const [tap, setTap] = useState<Tap | Shortcut | null>(() =>
     destination?.name === "tap" ? destination.tap : (taps?.launched() ?? null),
   );
   useEffect(() => taps?.listen(setTap), [taps]);
+  const shortcuts = runtime.shortcuts;
+  useEffect(() => {
+    if (!shortcuts) return;
+    const subscription = shortcuts.addListener("onShortcut", () => {
+      const failed = () => Alert.alert("Couldn’t open this shortcut. Try again.");
+      void shortcuts.take().then(async (requests) => {
+        for (const request of requests) {
+          const machine = machineFor(runtime.machines?.get() ?? [], request.engineId);
+          try {
+            if (machine) await receiveShortcut(machine, request);
+          } catch {
+            // The phone has already let go of the others, so each still gets its turn.
+            failed();
+            continue;
+          }
+          setAdding(false);
+          setTap({
+            engineId: request.engineId,
+            botId: request.botId,
+            write: request.text !== undefined,
+          });
+        }
+      }, failed);
+    });
+    return () => subscription.remove();
+  }, [runtime, shortcuts]);
   // Delete Bot stays over a tap to say how the delete went: the tap lands once it closes.
-  const target =
-    tap &&
-    machines.find(
-      (each) =>
-        (each.engineSession?.engineId ?? each.client.state.connection.gatewayId) === tap.engineId,
-    );
+  const target = tap && machineFor(machines, tap.engineId);
   const waitingForIdentity =
     multiple &&
     !target &&
@@ -607,26 +652,55 @@ function Screens({
       (each) => !each.engineSession?.engineId && !each.client.state.connection.gatewayId,
     );
   const receiveTap = tap && stackName !== "deleteBot" && !waitingForIdentity;
+  const shortcut = receiveTap && tap && !("taskId" in tap) ? tap : null;
+  const missing =
+    shortcut && (!target || target.client.state.connection.error?.code === DEVICE_SESSION_ENDED);
   useEffect(() => {
-    if (receiveTap && tap && target && target !== runtime) {
+    if (receiveTap && tap && target && !missing && target !== runtime) {
       setTap(null);
       visitMachine(target, { name: "tap", tap });
     }
-  }, [receiveTap, tap, target, runtime, visitMachine]);
-  const tappedTo =
-    receiveTap && tap && (!target || target === runtime) && ready && nav.isReady()
+  }, [receiveTap, tap, target, missing, runtime, visitMachine]);
+  // With several computers, Home stays up instead of the connection screen.
+  const warned = useRef<Shortcut | null>(null);
+  useEffect(() => {
+    if (
+      !shortcut ||
+      missing ||
+      !multiple ||
+      target !== runtime ||
+      engineView !== "cant-reach" ||
+      warned.current === shortcut
+    )
+      return;
+    warned.current = shortcut;
+    Alert.alert(`Can’t reach ${machineLabel(target)}.`, "The chat will open when it reconnects.");
+  }, [shortcut, missing, multiple, target, runtime, engineView]);
+  const tappedTo = missing
+    ? HOME
+    : receiveTap && tap && (!target || target === runtime) && ready && nav.isReady()
       ? tappedRoute(tap, state)
       : null;
   useEffect(() => {
     if (!tappedTo) return;
+    if (tappedTo.name === "home" && shortcut)
+      Alert.alert("This bot is no longer available.", "Choose another bot in Shortcuts.");
+
     setTap(null);
     setSettingsOpen(false);
     setPaneSearching(false);
     // Each tap draws its chat afresh, even when that task was open already.
-    if (tappedTo.name === "task")
+    if (tappedTo.name === "task") {
       setKeptBot((before) => keptAfterOpening(client.store.get(), before, tappedTo.botId));
-    jump(nav, tappedTo, split, client.store.get());
-  }, [tappedTo, nav, client, split]);
+      const say = tap && "say" in tap ? tap.say : undefined;
+      if (say) {
+        // Any app can open this link. Only put the words in the field for review.
+        const { key } = drafts.place(state.connection, tappedTo.key);
+        void drafts.appendMessage(key, say);
+      }
+    }
+    if (nav.isReady()) jump(nav, tappedTo, split, client.store.get());
+  }, [tappedTo, tap, shortcut, drafts, state.connection, nav, client, split]);
   const threadLinks = useMemo(
     () => ({
       ...homeThreadList(state, keptBot),
@@ -678,18 +752,23 @@ function Screens({
   }, []);
   const arriving = useRef(destination);
   const available = (each: Runtime) => {
-    const { state } = each.client;
+    const state = each.client.store.get();
     return (
       state.connection.status === "connected" && canOperate(state.connection) && makesBots(state)
     );
   };
   /** Where a new bot goes: this computer alone, else the one the person picks of those that can. */
-  const chooseMachine = (can: (each: Runtime) => boolean, go: (chosen: Runtime) => void) => {
+  const chooseMachine = (
+    owner: object,
+    can: (each: Runtime) => boolean,
+    go: (chosen: Runtime) => void,
+    cancel?: () => void,
+  ) => {
     if (!multiple) return go(runtime);
     const choices = machines.filter(can);
     if (!choices.length) return;
     showSheet(
-      sheet.current,
+      owner,
       {
         title: "Where should the new bot live?",
         options: [...choices.map(machineLabel), "Cancel"],
@@ -698,27 +777,120 @@ function Screens({
       },
       (index) => {
         const chosen = choices[index];
-        if (chosen && can(chosen)) go(chosen);
+        if (!chosen) cancel?.();
+        else if (runtime.machines?.get().includes(chosen) && can(chosen)) go(chosen);
       },
     );
   };
-  // A file opened in Clawtrate goes to Import on a computer that can add its bot. Coming back from
-  // another app reconnects, and Import keeps the connection it opened on: it waits for that too.
-  const takesFile = (each: Runtime) => !!each.engine && available(each);
-  const fileGoes =
-    !!openedFile && !sample && (multiple ? machines.some(takesFile) : takesFile(runtime));
+  const { pickers } = runtime;
+  const [checked, setChecked] = useState<{
+    file: PickedFile;
+    kind: "bot" | "chat" | "unreadable";
+  } | null>(null);
+  const [offered, setOffered] = useState<PickedFile | null>(null);
+  const file =
+    engine &&
+    !sample &&
+    !adding &&
+    !settingsOpen &&
+    !duplicating &&
+    !SHEETS.includes(stackName) &&
+    ready
+      ? openedFile
+      : null;
+  // One too large for a chat is refused there, unread.
+  const json = file && /\.json$/i.test(file.name) && file.bytes <= MAX_FILE_BYTES;
   useEffect(() => {
-    if (!fileGoes || !openedFile || !nav.isReady()) return;
-    takeFile();
-    chooseMachine(takesFile, (chosen) =>
-      chosen === runtime
-        ? nav.navigate("import", { file: openedFile })
-        : visitMachine(chosen, { name: "import", file: openedFile }),
+    if (!file || !json) return;
+    let live = true;
+    void openedJson(file).then(
+      (text) => {
+        if (live) setChecked({ file, kind: botJson(text) ? "bot" : "chat" });
+      },
+      () => {
+        if (live) setChecked({ file, kind: "unreadable" });
+      },
     );
-    // The machine choice reads the machines and the navigator when it runs; the navigator is ready
-    // again on coming back from connecting another computer.
+    return () => {
+      live = false;
+    };
+  }, [file, json]);
+  const kind = json
+    ? checked?.file === file
+      ? checked.kind
+      : null
+    : file && /\.clawtratebot$/i.test(file.name)
+      ? "bot"
+      : "chat";
+  const takesFile = (each: Runtime) => !!each.engine && available(each);
+  const computers = multiple ? machines : [runtime];
+  // Connection and notification updates can replace the array without changing any choice.
+  const importers =
+    kind === "bot"
+      ? computers
+          .filter(takesFile)
+          .map((each) => String(each.generation))
+          .join(",")
+      : "";
+  const waiting =
+    kind === "bot" &&
+    !importers &&
+    computers.find((each) => each.client.store.get().connection.status !== "connected");
+  useEffect(() => {
+    if (!file || !kind || !nav.isReady() || nav.getCurrentRoute()?.name === "import") return;
+    const offer = () => {
+      if (kind === "chat") return setOffered(file);
+      const discard = () => {
+        pickers.remove(file.uri);
+        takeFile();
+      };
+      if (waiting) {
+        const computer = waiting.engineSession
+          ? machineLabel(waiting)
+          : waiting.client.store.get().connection.computer;
+        return showSheet(
+          file,
+          {
+            title: `Waiting for ${computer ?? "your computer"}…`,
+            options: ["Cancel"],
+            cancelButtonIndex: 0,
+            userInterfaceStyle: theme.scheme,
+          },
+          discard,
+        );
+      }
+      if (!importers) {
+        Alert.alert(
+          kind === "unreadable"
+            ? "The file couldn't be read."
+            : "You can't add bots on any connected computer.",
+        );
+        return discard();
+      }
+      chooseMachine(
+        file,
+        takesFile,
+        (chosen) => {
+          if (chosen === runtime) nav.navigate("import", { file });
+          else visitMachine(chosen, { name: "import", file });
+        },
+        discard,
+      );
+    };
+    let stop: (() => void) | undefined;
+    const present = () => {
+      stop = whenFileCanOpen(offer);
+    };
+    const timer = waiting ? setTimeout(present, 3000) : undefined;
+    if (!waiting) present();
+    return () => {
+      clearTimeout(timer);
+      stop?.();
+      dismissSheet(file);
+    };
+    // The picker reads the current choices again at the press.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fileGoes, openedFile, ready]);
+  }, [file, kind, waiting, importers, multiple, ready]);
   // An ended engine session leaves the shell: nothing it holds can be reached again.
   const ended = !!engineSession && connection.error?.code === DEVICE_SESSION_ENDED;
   if (adding || ended || (!multiple && !inShell(state, keptMismatchNow))) {
@@ -790,6 +962,39 @@ function Screens({
 
   const keepsApps = connection.apps === true;
   const here = { target: connection.target, gatewayId: connection.gatewayId };
+  const openResult = (target: SearchTarget) => {
+    // Search beside an open file or routine: the next one takes its place, so Back is still Search.
+    const found =
+      (shown.name === "profile" && shown.searchFile) ||
+      (shown.name === "routines" && shown.fromSearch);
+    const show = (route: ProfileRoute | RoutinesRoute) =>
+      found ? nav.dispatch(StackActions.replace(route.name, route)) : push(route);
+    if (target.kind === "file")
+      return show({
+        name: "profile",
+        botId: target.botId,
+        page: "files",
+        searchFile: target.path,
+        ...here,
+      });
+    if (target.kind === "routine")
+      return show({
+        name: "routines",
+        botId: target.botId,
+        id: target.id,
+        fromSearch: true,
+        ...here,
+      });
+    if (duo || target.kind === "app") return selectTask(target);
+    if (target.kind === "bot") {
+      setKeptBot(keptAfterOpening(state, keptBot, target.botId));
+      return push(mainRoute(state, target.botId, "search"));
+    }
+    push({
+      ...conversationRoute(state, target, "search"),
+      at: target.kind === "message" ? target : null,
+    });
+  };
   const allApps: AppsRoute = { name: "apps", id: null, ...here };
   const openApp = (id: string) => open({ ...allApps, id });
   /** Over the chat, or back to the app when the chat is over it. */
@@ -996,7 +1201,7 @@ function Screens({
   const listLeft = split ? layout.list.x : 0;
   const chatLeft = split ? chatPane(layout, hidden).x : 0;
   const newBot = () =>
-    chooseMachine(available, (chosen) =>
+    chooseMachine(sheet.current, available, (chosen) =>
       chosen === runtime
         ? nav.dispatch(StackActions.push("newBot"))
         : visitMachine(chosen, { name: "newBot" }),
@@ -1171,7 +1376,12 @@ function Screens({
           question={"question" in route ? route.question : undefined}
           onRead={onRead}
           covered={!focused}
-          autoFocus={route.name === "new" || ("app" in route && !!route.app)}
+          autoFocus={
+            route.name === "new" ||
+            route.compose === true ||
+            ("write" in route && route.write && !openedFile) ||
+            ("app" in route && !!route.app)
+          }
           edit={
             "app" in route && route.app && removeApp
               ? { id: route.app, remove: removeApp }
@@ -1181,6 +1391,14 @@ function Screens({
           arrive={arrive?.key === task.key ? arrive : null}
           onOpenTask={(target: OpenTarget) => {
             if (target.key === task.key) return;
+            if (target.messageId || target.compose) {
+              const { key, messageId } = target;
+              return push({
+                ...conversationRoute(client.store.get(), target, "message"),
+                ...(target.compose && { compose: true }),
+                at: messageId ? { key, messageId, said: "Showing the answer" } : null,
+              });
+            }
             if (
               (under?.name === "task" || under?.name === "new") &&
               (under.params as TaskRoute | NewRoute).key === target.key
@@ -1264,6 +1482,8 @@ function Screens({
   const followShown = () => {
     const route = nav.getCurrentRoute();
     setStackName(route?.name ?? "home");
+    // A different computer mounts a new navigator before Import. Keep the queue still until then.
+    if (route?.name === "import" && openedFile && route.params?.file === openedFile) takeFile();
     // Sending the request or removing its tag leaves the same app under the chat.
     setOverApps(
       (route?.name === "new" || route?.name === "task") &&
@@ -1390,11 +1610,12 @@ function Screens({
         <Search
           besideChat
           state={state}
+          seen={seen}
           kept={keptBot}
           now={now}
           covered={false}
           onCancel={() => setPaneSearching(false)}
-          onOpen={(target: SearchTarget) => selectTask(target)}
+          onOpen={openResult}
         />
       )}
     </VerticalBarScope>
@@ -1587,22 +1808,13 @@ function Screens({
                   (focused) => (
                     <Search
                       state={state}
+                      seen={seen}
                       kept={keptBot}
                       now={now}
                       besideChat={split}
                       covered={!focused}
                       onCancel={() => navigation.goBack()}
-                      onOpen={(target: SearchTarget) => {
-                        if (duo || target.kind === "app") return selectTask(target);
-                        if (target.kind === "bot") {
-                          setKeptBot(keptAfterOpening(state, keptBot, target.botId));
-                          return push(mainRoute(state, target.botId, "search"));
-                        }
-                        push({
-                          ...conversationRoute(state, target, "search"),
-                          at: target.kind === "message" ? target : null,
-                        });
-                      }}
+                      onOpen={openResult}
                     />
                   ),
                   navigation,
@@ -1761,6 +1973,7 @@ function Screens({
                         bot={profileBot}
                         state={state}
                         opened={profile}
+                        searchFile={profile.searchFile}
                         transcript={undefined}
                         left={chatLeft}
                         ownScreen
@@ -1795,6 +2008,13 @@ function Screens({
                             profile,
                           })
                         }
+                        onChat={({ botId, key, messageId, said }) => {
+                          if (!navigation.isFocused()) return;
+                          push({
+                            ...conversationRoute(client.store.get(), { botId, key }),
+                            at: messageId === null ? null : { key, messageId, said },
+                          });
+                        }}
                         onUsage={() => push({ ...profile, page: "usage" })}
                         onFiles={() => push({ ...profile, page: "files" })}
                         onDelete={(name) =>
@@ -1833,11 +2053,16 @@ function Screens({
                         <Routines
                           pane={sections && place.botId === null ? "detail" : undefined}
                           state={state}
-                          bot={routineBot}
+                          // Search uses the all-bots list, even when a bot's own list would read more.
+                          bot={place.fromSearch ? null : routineBot}
                           id={place.id}
                           now={now}
                           onBack={() => navigation.goBack()}
-                          {...(place.profile ? { listBackLabel: "Back to profile" } : {})}
+                          {...(place.fromSearch
+                            ? { listBackLabel: SEARCH_SCREEN_WORDS.back }
+                            : place.profile && place.id === null
+                              ? { listBackLabel: "Back to profile" }
+                              : {})}
                           covered={!focused}
                           {...(inRoutines && place.botId === null
                             ? { barActions: [barListToggle({ hidden, toggle: toggleList })] }
@@ -1973,7 +2198,7 @@ function Screens({
                       visible
                       layout={panes(shape)}
                       onClose={() => navigation.goBack()}
-                      onOpen={openFromSettings}
+                      onOpen={openOnMachine}
                     />
                   ),
                   navigation,
@@ -2063,7 +2288,19 @@ function Screens({
           layout={layout}
           fullScreen={shape?.hasHinge === true}
           onClose={() => setSettingsOpen(false)}
-          onOpen={openFromSettings}
+          onOpen={openOnMachine}
+        />
+      )}
+      {file && offered === file && (
+        <FileBotSheet
+          file={file}
+          machines={computers}
+          onClose={takeFile}
+          onOpen={(machine, route) => {
+            setSettingsOpen(false);
+            setPaneSearching(false);
+            openOnMachine(machine, route);
+          }}
         />
       )}
       {duplicating && (
@@ -2213,6 +2450,7 @@ export function App() {
   useEffect(keepSheetMotion, []);
   const base = useSyncExternalStore(shownRuntime.subscribe, shownRuntime.get);
   const machines = useMachines(base);
+  useEffect(() => base.shortcuts && followShortcuts(base.shortcuts, machines), [base, machines]);
   const [selected, setSelected] = useState<{
     base: Runtime;
     machine: Runtime;
@@ -2243,12 +2481,7 @@ export function App() {
     if (!answers) return;
     const take = (notice: NoticeAnswer) => {
       const all = base.machines?.get() ?? [base];
-      const machine =
-        all.find(
-          (each) =>
-            (each.engineSession?.engineId ?? each.client.state.connection.gatewayId) ===
-            notice.engineId,
-        ) ?? (all.length === 1 ? all[0] : undefined);
+      const machine = machineFor(all, notice.engineId) ?? (all.length === 1 ? all[0] : undefined);
       void machine
         ?.answer?.(notice)
         .then(async (words) => {
@@ -2264,8 +2497,21 @@ export function App() {
     return answers.listen(take);
   }, [base]);
   // Kept over every computer's screens: one paired after the file was opened still takes it.
-  const [openedFile, setOpenedFile] = useState<PickedFile | null>(null);
-  useEffect(() => base.opened?.(setOpenedFile), [base]);
+  const [files, setFiles] = useState<PickedFile[]>([]);
+  const openedFile = files[0] ?? null;
+  useEffect(
+    () =>
+      base.opened?.((file) =>
+        setFiles((before) =>
+          before.some((each) => each.uri === file.uri) ? before : [...before, file],
+        ),
+      ),
+    [base],
+  );
+  const takeFile = useCallback(
+    () => setFiles((before) => (before[0] === openedFile ? before.slice(1) : before)),
+    [openedFile],
+  );
   const [sample, setSample] = useState<Runtime | null>(null);
   const openSample = () => {
     if (runtime.engine) return;
@@ -2305,7 +2551,7 @@ export function App() {
                     visitMachine={visitMachine}
                     destination={current?.destination}
                     openedFile={openedFile}
-                    takeFile={() => setOpenedFile(null)}
+                    takeFile={takeFile}
                   />
                 </StatusAnnouncement.Provider>
               </WindowShapeProvider>

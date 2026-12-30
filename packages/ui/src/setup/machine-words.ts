@@ -92,8 +92,10 @@ export const MACHINE_WORDS = {
   linger: (name: string) =>
     `Your bots there stop when you sign out of ${name}, and ${name} didn't let Clawtrate change that. To keep them running, run this once on ${name}:`,
   // What stopped a run: one line, then the one thing to do.
-  check: "Check that ",
-  worksThen: " works in Terminal, then press Try again.",
+  checkSsh: "Check name and user",
+  connectByCode: "Connect with a code",
+  codeRequiresApp: "Clawtrate has to be running on that computer already.",
+  checkInTerminal: "To check the sign-in in Terminal, run this command.",
   pressTryAgain: "Press Try again.",
   thenTryAgain: "Then press Try again.",
   // A computer whose key isn't known here: its window (`TrustComputer.tsx`), and what it leaves.
@@ -132,7 +134,7 @@ export const MACHINE_WORDS = {
     `Run this once in Terminal and accept ${whose} key, then press Try again.`,
   runToForget: (name: string) =>
     `If you set ${name} up again, run this in Terminal to forget its old key, then press Try again.`,
-  signInFailed: (name: string) => `Couldn't sign in to ${name} over SSH.`,
+  signInFailed: (name: string) => `${name} refused the sign-in.`,
   unreachable: (name: string) => `Can't reach ${name}.`,
   checkOnline: (name: string) => `Check the name, and that ${name} is on and online.`,
   /** The same for one already added: it has no name to check any more. */
@@ -205,6 +207,15 @@ const W = MACHINE_WORDS;
 export const MACHINE_STEPS = ["connected", "installing", "keep-running", "connect"] as const;
 
 /**
+ * How a key is made on a computer added with a setup code: no device may ask for that from here. A
+ * Mac whose bots run without the app has no button for it either.
+ */
+export const keyByHand = (name: string) => ({
+  line: `If Clawtrate on ${name} has no Make a new key, set ${name} up here over SSH and make it from its page. Or run this in Terminal on ${name}:`,
+  code: `${ENGINE_PROGRAM} pair --new-key`,
+});
+
+/**
  * A listed computer whose engine didn't show the key the app knows it by: `list`, at its row's end;
  * `words`, on its page and wherever the app says why it isn't connected; `sheet`, for a setup code.
  */
@@ -219,9 +230,19 @@ export const KEY_FOUND = {
         }
       : {
           title: `${atStart} has no key to show`,
-          line: `Clawtrate checks a computer's key before it signs in. Update and restart Clawtrate on ${name} first. If that doesn't help, make a new key there, in Settings › Computers or with this command in Terminal. Then ${ssh ? "press Connect again" : "paste a new setup code here"}.`,
-          code: `${ENGINE_PROGRAM} pair --new-key`,
+          ...(ssh
+            ? {
+                line: `Clawtrate checks a computer's key before it signs in. Update and restart Clawtrate on ${name} first, then press Connect again. If that doesn't help, make a new key.`,
+                newKey: true as const,
+              }
+            : {
+                line: `Clawtrate checks a computer's key before it signs in. Update and restart Clawtrate on ${name} first. If that doesn't help, make a new key there, in Settings › Computers. Then paste a new setup code here.`,
+                others: keyByHand(name),
+              }),
         },
+  /** The same where a computer is added, away from the page that has Make a new key. */
+  adding: (name: string) =>
+    `Clawtrate checks a computer's key before it signs in. Update and restart Clawtrate on ${name} first. If that doesn't help, open ${name} in Settings › Computers and press Make a new key.`,
   sheet: {
     other: (host: string) => ({
       line: `${host} shows another key than the one in this code.`,
@@ -238,6 +259,16 @@ export const KEY_FOUND = {
 /** A part of a stop's line: words, or the machine's command to run in Terminal, in its face. */
 export type LinePart = string | { command: string };
 
+/** A refused sign-in or a failure without a known cause, never a change of key. */
+export function sshProblem(title: string, target: string) {
+  return {
+    title,
+    line: [`Clawtrate tried ${target} over SSH.`],
+    checkSsh: target,
+    others: { line: MACHINE_WORDS.checkInTerminal, code: `ssh ${target}` },
+  };
+}
+
 /** What a stopped run says: its one line, then the one thing to do. */
 export type StopWords = {
   title: string;
@@ -246,8 +277,12 @@ export type StopWords = {
   code?: string;
   /** The explanation behind an "i". */
   info?: LinePart[];
-  /** What a person who knows why can do in Terminal, behind Other ways: never beside a way on. */
+  /** The SSH name to check, which may differ from the name in Computers. */
+  checkSsh?: string;
+  /** What a person who knows why can do in Terminal, behind Other ways. */
   others?: { line: string; code: string };
+  /** Its engine has no key to show: its page has Make a new key, which asks first. */
+  newKey?: true;
   /** It stopped where its window asks (`TrustComputer.tsx`): that was cancelled, or is still to come. */
   asked?: true;
   button?: "tryAgain" | "installAgain" | "connect";
@@ -311,7 +346,6 @@ export function stopWords(
   name = run.name,
 ): StopWords {
   const { call, result } = stop;
-  const ssh = { command: `ssh ${run.name}` };
   const tryAgain = { button: "tryAgain" } as const;
   const notRunning = W.notRunningTitle(name);
   const nobody = JOIN_WORDS.nobody.there(name, `press ${W.tryAgain}`);
@@ -330,7 +364,7 @@ export function stopWords(
         return { title: W.notConnectedYet(name), asked: true, button: "connect" };
       if (why === "unsaved") return { title: W.keyUnsaved(here, name), ...tryAgain };
       const accept = (whose: string) => ({
-        others: { line: W.runToAccept(whose), code: ssh.command },
+        others: { line: W.runToAccept(whose), code: `ssh ${run.name}` },
       });
       if (why === "settings")
         return { title: W.keySettings(here, name), ...accept(`${name}'s`), ...tryAgain };
@@ -350,7 +384,7 @@ export function stopWords(
           info: [...W.keyLockedInfo],
           ...tryAgain,
         };
-      return { title: W.signInFailed(name), line: [W.check, ssh, W.worksThen], ...tryAgain };
+      return { ...sshProblem(W.signInFailed(name), run.name), ...tryAgain };
     case "unreachable": {
       const online = added ? W.checkOn(name) : W.checkOnline(run.name);
       return {
@@ -382,7 +416,7 @@ export function stopWords(
           info: [W.noSshInfo(here)],
           ...tryAgain,
         };
-      return { title: W.sshFailed, line: [W.check, ssh, W.worksThen], ...tryAgain };
+      return { ...sshProblem(W.sshFailed, run.name), ...tryAgain };
     case "key-not-kept":
       return {
         title: W.keyNotKept(name),
@@ -439,6 +473,7 @@ export function stopWords(
     case "key": {
       const { found } = result as MachineResult & { found: KeyFound };
       const { line, ...words } = KEY_FOUND.words(found, name, true);
+      if (found === "none" && !added) return { title: words.title, line: [KEY_FOUND.adding(name)] };
       return { ...words, line: [line] };
     }
     case "other-version":
@@ -581,6 +616,8 @@ export const MACHINES_WORDS = {
   /** Under it, where a device that joins waits for a yes. */
   removeThisMacBack: (here: string) =>
     `To come back, it needs a yes on another device, or the administrator's command on ${here}.`,
+  /** Said of any computer whose Remove takes along a message typed here for a bot there. */
+  unsentGoes: "Messages you haven't sent there go too, with their files.",
   /** Add a computer, or Remove, pressed while another window's setup runs: nothing else happens. */
   setupElsewhere: "A computer is being set up in another window.",
   /** The same, pressed while a removal runs, or a setup in this window. */

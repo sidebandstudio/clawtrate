@@ -14,6 +14,7 @@ import {
   isDeviceName,
   lanPortTaken,
   NO_PHONE_HOST,
+  NO_SUCH_DEVICE,
   type DeviceSummary,
   type JoinRequest,
   type PersonShown,
@@ -25,7 +26,7 @@ import { pushKeyFrom, type PushKey } from "./brief.ts";
 import { MARK_WORDS } from "./mark-words.ts";
 import type { PersonCode } from "./invites.ts";
 import type { MarkWays } from "./mark.ts";
-import { pushChoicesFrom, type PushChoices } from "./push.ts";
+import { pushChoicesFrom, type KeptActivity, type PushChoices } from "./push.ts";
 import type { Standing } from "./roles.ts";
 import type { DeviceRows, Joined } from "./rows.ts";
 
@@ -182,6 +183,7 @@ interface Session {
   /** Who made the code a person's device joined with (`DeviceRow.madeBy`). */
   madeBy: string | null;
   markVersion?: number;
+  showsWidgets?: boolean;
   /** Where its notifications go while it has no socket open. */
   pushAddress: string | null;
   pushChoices: PushChoices | null;
@@ -302,9 +304,9 @@ export interface Devices {
   ): { id: string; scopes: Scope[]; seenAt: number } | undefined;
   /**
    * A frame from the session's socket: whether it may be served. One past its time is ended
-   * here, before its last use moves. `active` is false for the keep-alive `ping`.
+   * here. A ping extends the session without marking it active. A recheck only verifies access.
    */
-  use(id: string, active?: boolean): boolean;
+  use(id: string, active?: boolean | "recheck"): boolean;
   /** Writes the session's last use, when it is later than the one written: its last socket closed. */
   flush(id: string): void;
   /** Ends the session, a device's or with `machine` a machine's; false for no such session. */
@@ -348,6 +350,10 @@ export interface Devices {
    * True when that changes whether the owner can mark it now (`markOf`).
    */
   setMarkCode(id: string, markCode: boolean): boolean;
+  /** Whether its app says it shows widgets, kept for while it is away. */
+  setShowsWidgets(id: string, shows: boolean): void;
+  /** An iPhone whose app shows widgets. */
+  showsWidgets(id: string): boolean;
   /** Holds only while the same pairing and the same ownership mark remain in force. */
   ownerApproval(id: string): () => boolean;
   /**
@@ -355,10 +361,12 @@ export interface Devices {
    * about its notifications and the key for its briefs; false for no such session.
    */
   setPush(id: string, address: string | null, choices?: PushChoices, key?: PushKey | null): boolean;
-  /** The live sessions that keep a push address, with it, their choices, their key and scopes. */
+  widgetSent(id: string, at: number): void;
+  keepActivity(id: string, turnId: string, keep?: KeptActivity): void;
+  /** A phone can keep widget and activity addresses without an alert address. */
   pushTargets(): {
     id: string;
-    address: string;
+    address: string | null;
     choices: PushChoices | null;
     key: PushKey | null;
     scopes: Scope[];
@@ -398,12 +406,15 @@ export interface DeviceMark {
   mark?: "done" | "can";
 }
 
+const hasScreens = (choices: PushChoices | null | undefined) =>
+  !!(choices?.widgets || choices?.activityStart || choices?.activities?.length);
+
 /**
  * An iPhone: the only app that gives an address for notifications, and by its first name, the one
  * the app gave it as it paired. One renamed with notifications off isn't known as one.
  */
-const isIPhone = ({ name, pushAddress }: Session): boolean =>
-  pushAddress !== null || /^iPhone\b/.test(name);
+const isIPhone = ({ name, pushAddress, pushChoices }: Session): boolean =>
+  pushAddress !== null || hasScreens(pushChoices) || /^iPhone\b/.test(name);
 
 /** The person a listed device belongs to, for who may be told. */
 const personOn = (
@@ -751,7 +762,7 @@ export function createDevices(options: DevicesOptions): Devices {
         end([id]);
         return false;
       }
-      touch(session, active);
+      if (active !== "recheck") touch(session, active);
       return true;
     },
     flush(id) {
@@ -890,6 +901,16 @@ export function createDevices(options: DevicesOptions): Devices {
       session.markCode = markCode;
       return was !== markCode && isIPhone(session);
     },
+    setShowsWidgets(id, shows) {
+      const session = sessions.get(id);
+      if (session === undefined || (session.showsWidgets === true) === shows) return;
+      session.showsWidgets = shows;
+      rows.setShowsWidgets(id, shows);
+    },
+    showsWidgets(id) {
+      const session = sessions.get(id);
+      return session !== undefined && session.showsWidgets === true && isIPhone(session);
+    },
     ownerApproval(id) {
       const session = sessions.get(id);
       const version = session?.markVersion;
@@ -903,31 +924,58 @@ export function createDevices(options: DevicesOptions): Devices {
     setPush(id, address, given, givenKey = null) {
       const session = live().find((each) => each.id === id);
       if (session === undefined) return false;
-      // An address alone keeps no choices and no key, as before the device could give them.
-      const choices =
-        address === null || given === undefined || Object.keys(given).length === 0 ? null : given;
-      const key = address === null ? null : givenKey;
+      // Switching off new activities must leave the engine able to end one already on screen.
+      const activities = session.pushChoices?.activities;
+      if (activities) given = { ...given, activities };
+      const clear = address === null && !hasScreens(given);
+      const widgetSentAt = session.pushChoices?.widgetSentAt;
+      const choices = clear || !given || Object.keys(given).length === 0 ? null : given;
+      const kept = widgetSentAt === undefined ? choices : { ...choices, widgetSentAt };
+      const key = clear ? null : givenKey;
       // The same address, choices and key again write nothing.
       const same =
-        JSON.stringify([session.pushChoices, session.pushKey]) === JSON.stringify([choices, key]);
-      if (session.pushAddress === address && same) return true;
+        JSON.stringify([session.pushChoices, session.pushKey]) === JSON.stringify([kept, key]);
+      if (session.pushAddress === address && same) {
+        // A response to the previous registration must not disable this one.
+        session.pushChoices = kept;
+        return true;
+      }
       session.pushAddress = address;
-      session.pushChoices = choices;
+      session.pushChoices = kept;
       session.pushKey = key;
-      rows.setPush(id, address, choices, key);
+      rows.setPush(id, address, kept, key);
       return true;
+    },
+    widgetSent(id, at) {
+      const session = sessions.get(id);
+      if (!session?.pushChoices) return;
+      session.pushChoices.widgetSentAt = at;
+      rows.setPush(id, session.pushAddress, session.pushChoices, session.pushKey);
+    },
+    keepActivity(id, turnId, keep) {
+      const session = sessions.get(id);
+      const choices = session?.pushChoices;
+      if (!session || !choices) return;
+      const activities = (choices.activities ?? []).filter((each) => each.turnId !== turnId);
+      if (keep) activities.push(keep);
+      if (activities.length) choices.activities = activities;
+      else delete choices.activities;
+      rows.setPush(id, session.pushAddress, choices, session.pushKey);
     },
     pushTargets: () =>
       live().flatMap(({ id, pushAddress: address, pushChoices: choices, pushKey: key, scopes }) =>
-        address === null ? [] : [{ id, address, choices, key, scopes }],
+        address === null && !hasScreens(choices) ? [] : [{ id, address, choices, key, scopes }],
       ),
     dropPush(id, address) {
       const session = sessions.get(id);
       if (session?.pushAddress !== address) return;
       session.pushAddress = null;
-      session.pushChoices = null;
-      session.pushKey = null;
-      rows.setPush(id, null, null, null);
+      if (!hasScreens(session.pushChoices)) {
+        const sent = session.pushChoices?.widgetSentAt;
+        session.pushChoices = sent === undefined ? null : { widgetSentAt: sent };
+        session.pushKey = null;
+      }
+      rows.setPush(id, null, session.pushChoices, session.pushKey);
     },
     list: (connected, view = "devices", since, whose) =>
       live()
@@ -1010,7 +1058,6 @@ export interface Caller {
 type Answered = ReturnType<DirectRequest>;
 export type DeviceCall = (payload: Payload, caller: Caller) => Answered | Promise<Answered>;
 
-const NO_SUCH_DEVICE = "No such device.";
 /** Why another Owner gets no code that doesn't say whose the device is. */
 const NAME_WHOSE =
   "To add a device of yours, use Add a device next to your name in Settings › People.";
@@ -1375,12 +1422,24 @@ export function deviceCalls(
     // calling socket's device, never another's. No answer carries the address back.
     "device.push.set"(payload, caller) {
       if (caller.deviceId === undefined) return { refused: PUSH_NO_DEVICE };
-      if (!isPushAddress(payload.address)) return { refused: PUSH_BAD_ADDRESS };
-      const choices = pushChoicesFrom(payload);
+      const { address, widgets, activityStart, ...rest } = payload;
+      if (address !== undefined && !isPushAddress(address)) return { refused: PUSH_BAD_ADDRESS };
+      if (address === undefined && widgets === undefined && activityStart === undefined)
+        return { refused: PUSH_BAD_ADDRESS };
+      const choices = pushChoicesFrom(rest);
       if (choices === undefined) return { refused: PUSH_BAD_CHOICES };
       const key = payload.key === undefined ? null : pushKeyFrom(payload.key);
-      if (key === undefined) return { refused: PUSH_BAD_KEY };
-      if (!devices.setPush(caller.deviceId, payload.address, choices, key)) {
+      if (key === undefined || (widgets !== undefined && key === null))
+        return { refused: PUSH_BAD_KEY };
+      if (widgets !== undefined) {
+        if (!isPushAddress(widgets)) return { refused: PUSH_BAD_ADDRESS };
+        choices.widgets = widgets;
+      }
+      if (activityStart !== undefined) {
+        if (!isPushAddress(activityStart)) return { refused: PUSH_BAD_ADDRESS };
+        choices.activityStart = activityStart;
+      }
+      if (!devices.setPush(caller.deviceId, address ?? null, choices, key)) {
         return { refused: NO_SUCH_DEVICE };
       }
       return { value: null };

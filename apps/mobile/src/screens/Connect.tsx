@@ -273,14 +273,16 @@ export function ForgetComputer({
   destructive?: boolean;
   disabled?: boolean;
 }) {
-  const { engineSession } = useRuntime();
+  const { engineSession, openApps } = useRuntime();
   const { scheme } = useTheme();
   const [status, setStatus] = useState<"idle" | "forgetting" | "failed">("idle");
   const sheet = useRef({});
   useEffect(() => {
-    const owner = sheet.current;
-    return () => dismissSheet(owner);
-  }, []);
+    return () => {
+      dismissSheet(sheet.current);
+      sheet.current = {};
+    };
+  }, [engineSession]);
   if (!engineSession) return null;
   const forget = async () => {
     setStatus("forgetting");
@@ -292,12 +294,16 @@ export function ForgetComputer({
     }
   };
   const forgetting = status === "forgetting";
-  const confirm = () =>
+  const confirm = async () => {
+    const owner = (sheet.current = {});
+    const count = await openApps.waitingEntries();
+    if (owner !== sheet.current) return;
     showSheet(
-      sheet.current,
+      owner,
       {
         title: (destructive ? M.forgetTitle : E.forgetTitle)(computer),
-        message: destructive ? M.forgetMessage(computer) : E.forgetMessage,
+        message:
+          (destructive ? M.forgetMessage(computer) : E.forgetMessage) + E.forgetEntries(count),
         options: [E.forgetChoice, "Cancel"],
         destructiveButtonIndex: 0,
         cancelButtonIndex: 1,
@@ -307,6 +313,7 @@ export function ForgetComputer({
         if (choice === 0) void forget();
       },
     );
+  };
   const action = {
     label: forgetting ? E.forgetting : destructive ? M.forget(computer) : E.forget,
     busy: forgetting,

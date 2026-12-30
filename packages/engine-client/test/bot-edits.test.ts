@@ -335,7 +335,8 @@ describe("#4320: what a bot asks about first", () => {
     );
     expect(phone.client.bot(ada)?.askFirst).toBeUndefined();
     // Another refusal is said as the engine gives it.
-    const many = Array.from({ length: 65 }, (_, n) => `mcp__server-${n}`);
+    // Also where a tool's name is a word of it.
+    const many = ["mcp__garden__list", ...Array.from({ length: 64 }, (_, n) => `mcp__server-${n}`)];
     await expect(send(phone, { type: "setBotAskFirst", add: many, remove: [] })).rejects.toThrow(
       "The tools a bot asks about are a list of at most 64 names.",
     );
