@@ -2040,7 +2040,8 @@ export function FirstRun({
 
   /**
    * An agent set up by hand where the engine can't: not on the computer, or signed out, its row
-   * says what to run and shows that command, with Check again; there and usable, it is ready.
+   * says what to run and shows that command, with Check again; there and usable, it is ready. Any
+   * agent that no bot runs on there has this row too.
    */
   const byHandRow = (row: EngineAgent, fold?: Fold) => {
     const { agent, state } = row;
@@ -2117,7 +2118,7 @@ export function FirstRun({
       (state === "not-found" && row.canInstall) ||
       (state === "not-signed-in" && startsSignIn(row)) ||
       row.freeModels !== undefined;
-    if (BY_HAND.includes(agent) && (!byEngine || isOff(row))) return byHandRow(row, fold);
+    if (isOff(row) || (BY_HAND.includes(agent) && !byEngine)) return byHandRow(row, fold);
     const facts = AGENT_FACTS[agent];
     const setUpLabel = `${W.setUp} ${facts.name}`;
     const mine = done[agent] ?? {};
