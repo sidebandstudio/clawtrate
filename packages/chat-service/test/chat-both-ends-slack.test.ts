@@ -150,6 +150,41 @@ describe.each(["at once", "late"])("a new chat beside a waiting question, answer
   });
 });
 
+it.each(["alone", "after a question that still shows as at work"])(
+  "#6965: a new chat its computer is slow to take keeps saying that the bot works until it says that it waits, %s",
+  async (what) => {
+    const ends = await bothEnds();
+    const person = atSlack(ends);
+    await ends.link(person, "own");
+    await ends.offline();
+    const own = LINES.working("Maple");
+    const refused = { answer: { ok: false, error: "feature_disabled" } };
+    ends.world.slack.next("agents.sessions.setStatus", refused, refused);
+    let more = {};
+    if (what !== "alone") {
+      more = { thread: await person.types("Is the light on?") };
+      await ends.waits(1);
+      expect(person.sees()).toEqual([own]);
+    }
+    const slowed = slowNewChat();
+    await person.types("new chat", "own", more);
+    await ends.world.host.settled();
+    expect(slowed()).toBe(1);
+    // The earlier question's line is gone, and this one is the new chat's.
+    const lines = ends.world.slack.of("chat.postMessage").filter(({ body }) => body.text === own);
+    const taken = ends.world.slack.of("chat.delete").map(({ body }) => body.ts);
+    expect(person.sees()).toEqual([own]);
+    expect(taken).toEqual(lines.slice(0, -1).map(({ answer }) => answer!.ts));
+    await ends.passes(11_000);
+    expect(person.sees()).toEqual([LINES.held("Maple")]);
+    await ends.online();
+    await soon(() => expect(person.sees()).toEqual(["New chat. What should Maple do?"]));
+    await ends.quiet();
+    expect(person.sees()).toEqual(["New chat. What should Maple do?"]);
+    expect(ends.given).toEqual([]);
+  },
+);
+
 it("#5896: a late new chat at Slack starts the chat before the later question runs", async () => {
   const ends = await bothEnds();
   const person = atSlack(ends);

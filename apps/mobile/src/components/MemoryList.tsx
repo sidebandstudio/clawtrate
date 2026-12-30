@@ -59,6 +59,7 @@ import {
   whoseMemory,
 } from "../../../../packages/ui/src/memory/memory-edits.ts";
 import { refusalWords } from "../presentation/composer.ts";
+import { profileDrafts } from "../profile-drafts.ts";
 import { profileWords } from "../profile-read.ts";
 import type { Runtime } from "../runtime.ts";
 import {
@@ -86,6 +87,7 @@ import {
   sourceShown,
   THIS_CONVERSATION,
 } from "../../../../packages/ui/src/memory/memory-groups.ts";
+import { PREVIEW_CONTEXT } from "../../../../packages/ui/src/memory/context-preview.ts";
 import { findSource, type SourceChat } from "../../../../packages/ui/src/memory/source-chat.ts";
 import type { FolderWords } from "../../../../packages/ui/src/live.ts";
 import { MEMORY_WORDS as W } from "../presentation/memory.ts";
@@ -130,14 +132,13 @@ type Editing = {
 };
 
 const blank: Editing = { busy: false, draft: null, failure: null, forgotten: null, lost: null };
-const drafts = new WeakMap<Runtime["client"], Map<string, Store<Editing>>>();
+const drafts = profileDrafts<Store<Editing>>();
 
 /** Keep the person's words across visits, never an untouched source or a read still out. */
 export function memoryEditor(client: Runtime["client"], key: string) {
-  const kept = drafts.get(client) ?? new Map<string, Store<Editing>>();
+  const kept = drafts(client);
   const existing = kept.get(key);
   if (existing) return existing;
-  drafts.set(client, kept);
   const store = createStore(blank);
   store.subscribe(({ draft }) => {
     if (draft && draft.text !== ("item" in draft ? draft.source : "")) kept.set(key, store);
@@ -197,6 +198,7 @@ export function MemoryList({
     usesProfile: boolean;
     missingFolder: FolderWords | undefined;
     files: readonly MemoryFile[];
+    preview: () => void;
     open: (path: string) => void;
   };
   canEdit: boolean;
@@ -632,6 +634,29 @@ export function MemoryList({
         </Section>
       )}
       {(changed || (items === null && typed)) && <Section modifiers={rows}>{editor}</Section>}
+      {items && bot && !missingFolder && (
+        <Section modifiers={rows}>
+          <UIButton
+            testID="memory-preview"
+            onPress={() => {
+              cancel();
+              bot.preview();
+            }}
+            modifiers={[disabled(busy), accessibilityLabel(PREVIEW_CONTEXT)]}
+          >
+            <HStack spacing={12} modifiers={area}>
+              <Words>{PREVIEW_CONTEXT}</Words>
+              <Spacer />
+              <UIImage
+                systemName="chevron.right"
+                size={13}
+                color={c["text-faint"]}
+                modifiers={[accessibilityHidden()]}
+              />
+            </HStack>
+          </UIButton>
+        </Section>
+      )}
       {items &&
         (groups.personal ? (
           group(

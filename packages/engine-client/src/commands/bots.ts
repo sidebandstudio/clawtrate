@@ -13,6 +13,7 @@ import {
   utf8Bytes,
   EDIT_PERSONALITY,
   jobDigest,
+  randomId,
   MADE_THEN_REMOVED,
   NEEDS_A_JOB,
   renamedElsewhere,
@@ -50,6 +51,7 @@ import {
   CHOICE_REQUIRED,
   isKnown,
   KNOWN_AGENTS,
+  REFERENCE_THERE,
   type BotAgent,
   type BotCommands,
   type BotEdit,
@@ -58,11 +60,11 @@ import {
 import { memoryItems } from "@clawtrate/engine/memory-items";
 import { joinSkill, splitSkill } from "@clawtrate/engine/skill-file";
 import type { EngineClient } from "../client.ts";
-import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
+import { NotAvailable, OutcomeUnknownError, ReadCutOff } from "../errors.ts";
 import { DEFAULT_MODEL } from "../fold/accounts.ts";
 import { allowedActions } from "../fold/shell.ts";
 import { hiddenIn } from "../fold/record.ts";
-import { EngineRefusal } from "../requests.ts";
+import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
 import type { Handlers } from "../session.ts";
 import { deletedSkills, ownSkills, sharedSkills } from "./shared-skills.ts";
 
@@ -716,7 +718,31 @@ export const BOT_COMMANDS = {
   async addBotReference(command, { client }) {
     heldTo(client, command.stamp);
     const { botId, name, text } = command;
-    await client.call("bot.reference.add", { botId, name, text });
+    // As on a retried import, an engine from before bot.created ignores onlyNew. Check
+    // on this connection before giving it any text, even when the list says the file is missing.
+    const hello = client.state.connection.hello;
+    try {
+      const read = client.readNow("bot.created", { commandId: randomId() });
+      if (!read) throw new Error(NOT_CONNECTED);
+      await read;
+    } catch (error) {
+      if (error instanceof ReadCutOff) throw new Error(NOT_CONNECTED, { cause: error });
+      if (error instanceof NotAvailable)
+        throw new Error("Update Clawtrate on your bots' machine before adding a file.", {
+          cause: error,
+        });
+      throw error;
+    }
+    heldToHello(client, { ...command.stamp, hello });
+    try {
+      await client.call("bot.reference.add", { botId, name, text, onlyNew: true });
+    } catch (error) {
+      if (error instanceof EngineRefusal && error.reason === REFERENCE_THERE)
+        throw new Error(`This bot already has a file named ${name}. Give yours another name.`, {
+          cause: error,
+        });
+      throw error;
+    }
   },
   async removeBotReference(command, { client }) {
     heldTo(client, command.stamp);
@@ -754,17 +780,17 @@ export const BOT_COMMANDS = {
       client.read("bot.files", { botId }),
       client.read("bot.commands", { botId }),
       // Beside the list, which is shown without them when they can't be read.
-      library ? sharedSkills(client, botId).catch(() => []) : [],
+      library ? sharedSkills(client, botId).catch(() => null) : null,
       library ? deletedSkills(client, botId).catch(() => []) : [],
       library ? ownSkills(client, botId).catch(() => null) : null,
     ])) as [
       { files: FileEntry[] },
       BotCommands,
-      SharedSkill[],
+      SharedSkill[] | null,
       DeletedSkill[],
       Awaited<ReturnType<typeof ownSkills>> | null,
     ];
-    const left = [...shared, ...deleted].flatMap(({ name, bots }) => {
+    const left = [...(shared ?? []), ...deleted].flatMap(({ name, bots }) => {
       const bot = bots?.find((each) => each.botId === botId);
       return bot?.left === undefined ? [] : [{ name: bot.copyName ?? name, why: bot.left }];
     });
@@ -781,12 +807,19 @@ export const BOT_COMMANDS = {
             .map(({ name, description }) => ({ name, description: description ?? null }));
     // Its copy of a shared skill is in its folder too, and none of its own.
     const isCopy = (name: string) => its?.own.every((each) => each.name !== name) === true;
+    const descriptions = new Map(
+      commands.filter((each) => each.kind === "skill").map((each) => [each.name, each.description]),
+    );
     const found = [...own].map(([name, editable]) => ({
       ...{ name, editable },
+      ...(descriptions.get(name) && { description: descriptions.get(name)! }),
       ...(isCopy(name) && { shared: true as const }),
     }));
     return {
       ...{ own: found, agent },
+      ...(shared && {
+        standings: shared.flatMap(({ id, bots }) => bots.map((each) => ({ ...each, skillId: id }))),
+      }),
       ...(left.length > 0 && { left }),
       ...(its?.waiting && { waiting: its.waiting }),
     };
