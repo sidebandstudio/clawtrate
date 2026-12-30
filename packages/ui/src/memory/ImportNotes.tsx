@@ -1,21 +1,78 @@
-import { type GatewayStamp, type MemoryEntry } from "@clawtrate/core";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { utf8Length, type GatewayStamp, type MemoryEntry } from "@clawtrate/core";
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useBridge } from "../bridge.tsx";
-import { MEMORY_SHOWN } from "./BotMemory.tsx";
+import { useClippedText } from "../clipped-text.ts";
+import { ChevronIcon } from "../icons.tsx";
 import { duplicates, readNotes, type Note } from "./note-files.ts";
 
 type Receipt = { undo: string; count: number };
 export type NoteImport = {
   notes: Note[];
   checked: ReadonlySet<number>;
-  first: number;
+  shown: number;
   receipt: Receipt | null;
 };
-export const EMPTY_IMPORT: NoteImport = { notes: [], checked: new Set(), first: 0, receipt: null };
+export const EMPTY_IMPORT: NoteImport = {
+  notes: [],
+  checked: new Set(),
+  shown: 100,
+  receipt: null,
+};
 
 const countLine = (n: number) => (n === 1 ? "1 note" : `${n} notes`);
 
+function NoteChoice({
+  note,
+  reason,
+  checked,
+  locked,
+  onCheck,
+}: {
+  note: Note;
+  reason: string | null;
+  checked: boolean;
+  locked: boolean;
+  onCheck: (checked: boolean) => void;
+}) {
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const [measure, clipped] = useClippedText(note.text);
+  return (
+    <li className="note-choice">
+      <label>
+        <input
+          type="checkbox"
+          aria-label={[note.text, note.name, reason].filter(Boolean).join(" · ")}
+          disabled={locked || !!reason}
+          checked={checked && !reason}
+          onChange={(event) => onCheck(event.target.checked)}
+        />
+        <span className="note-words">
+          <span id={id} ref={measure} data-open={open || undefined}>
+            {note.text}
+          </span>
+          {reason && <small>{reason}</small>}
+        </span>
+      </label>
+      {(clipped || open) && (
+        <button
+          type="button"
+          className="icon-button"
+          data-variant="quiet"
+          aria-expanded={open}
+          aria-controls={id}
+          aria-label={(open ? "Collapse note" : "Show full note") + " · " + note.text}
+          onClick={() => setOpen(!open)}
+        >
+          <ChevronIcon />
+        </button>
+      )}
+    </li>
+  );
+}
+
 export function ImportNotes({
+  add,
   botId,
   stamp,
   items,
@@ -24,6 +81,7 @@ export function ImportNotes({
   locked,
   write,
 }: {
+  add: ReactNode;
   botId: string;
   stamp: GatewayStamp;
   items: MemoryEntry[];
@@ -42,7 +100,7 @@ export function ImportNotes({
   const button = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const undoButton = useRef<HTMLButtonElement>(null);
-  const { notes, checked, first, receipt } = value;
+  const { notes, checked, shown, receipt } = value;
   const [reading, setReading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<string | null>(null);
@@ -52,7 +110,13 @@ export function ImportNotes({
     if (locked || reading || !focusBack.current) return;
     focusBack.current = false;
     (review ? heading : receipt ? undoButton : button).current?.focus();
-  }, [locked, reading, review, receipt, first]);
+  }, [locked, reading, review, receipt]);
+
+  // The refreshed list can push the focused receipt below the panel after saving.
+  useEffect(() => {
+    if (receipt && undoButton.current === document.activeElement)
+      undoButton.current?.closest(".note-import")?.scrollIntoView({ block: "nearest" });
+  }, [items, receipt]);
 
   async function pick(files: File[]) {
     if (!files.length) return;
@@ -77,12 +141,22 @@ export function ImportNotes({
       ),
     [notes, items],
   );
-  const selection = [...checked]
-    .sort((a, b) => a - b)
-    .flatMap((i) => {
-      const note = notes[i];
-      return note && !repeated[i] ? [{ name: note.name, text: note.text }] : [];
-    });
+  const choices = useMemo(() => repeated.flatMap((reason, i) => (reason ? [] : [i])), [repeated]);
+  const selected = choices.filter((i) => checked.has(i));
+  const all = selected.length > 0 && selected.length === choices.length;
+  const selection =
+    selected.length > 200
+      ? []
+      : selected.map((i) => {
+          const { name, text } = notes[i]!;
+          return { name, text };
+        });
+  const limit =
+    selected.length > 200
+      ? "Choose up to 200 notes at a time."
+      : utf8Length(JSON.stringify(selection)) > 48 * 1024
+        ? "Choose fewer notes. The selection is over 48 KB."
+        : null;
   async function save() {
     setError(null);
     await write(
@@ -117,103 +191,106 @@ export function ImportNotes({
       setError,
     );
   }
-  if (review)
+  if (review) {
+    // Keep the rendered list small even when a text file has thousands of short lines.
+    const files: { name: string; start: number; notes: Note[] }[] = [];
+    for (const [i, note] of notes.slice(0, shown).entries()) {
+      const previous = files.at(-1);
+      if (previous?.name === note.name) previous.notes.push(note);
+      else files.push({ name: note.name, start: i, notes: [note] });
+    }
     return (
-      <div className="note-import">
-        <h5 className="b-group" tabIndex={-1} ref={heading}>
+      <div className="note-review">
+        <h4 className="b-group" tabIndex={-1} ref={heading}>
           Choose notes to remember
-        </h5>
-        <ul className="memory-items">
-          {notes.slice(first, first + MEMORY_SHOWN).map(({ text, name }, offset) => {
-            const i = first + offset;
-            const source = repeated[i] ? name + " · " + repeated[i] : name;
-            return (
-              <li className="b-note memory-item note-choice" key={i}>
-                <input
-                  id={`${prefix}-${i}`}
-                  aria-label={text + " · " + source}
-                  type="checkbox"
-                  disabled={locked || !!repeated[i]}
-                  checked={checked.has(i) && !repeated[i]}
-                  onChange={(event) => {
-                    const next = new Set(checked);
-                    if (event.target.checked) next.add(i);
-                    else next.delete(i);
-                    onChange({ ...value, checked: next });
-                  }}
-                />
-                {text.length > 36 ? (
-                  <details>
-                    <summary title={text}>{text}</summary>
-                  </details>
-                ) : (
-                  <label htmlFor={`${prefix}-${i}`}>{text}</label>
-                )}
-                <small>{source}</small>
-              </li>
-            );
-          })}
-        </ul>
-        {notes.length > MEMORY_SHOWN && (
+        </h4>
+        <div className="note-scroll">
+          <div className="facts note-files">
+            {files.map(({ name, start, notes: rows }) => (
+              <section key={start}>
+                <h5 id={prefix + start} title={name}>
+                  {name}
+                </h5>
+                <ul aria-labelledby={prefix + start}>
+                  {rows.map((note, offset) => {
+                    const i = start + offset;
+                    return (
+                      <NoteChoice
+                        key={i}
+                        note={note}
+                        reason={repeated[i] ?? null}
+                        locked={locked}
+                        checked={checked.has(i)}
+                        onCheck={(check) => {
+                          const next = new Set(checked);
+                          if (check) next.add(i);
+                          else next.delete(i);
+                          onChange({ ...value, checked: next });
+                        }}
+                      />
+                    );
+                  })}
+                </ul>
+              </section>
+            ))}
+            {shown < notes.length && (
+              <button
+                type="button"
+                className="button"
+                data-size="sm"
+                onClick={() => onChange({ ...value, shown: shown + 100 })}
+              >
+                Show more ({shown} of {notes.length})
+              </button>
+            )}
+          </div>
+        </div>
+        {limit && (
+          <p role="status" className="b-hint">
+            {limit}
+          </p>
+        )}
+        {error && <p role="alert">{error}</p>}
+        <div className="b-actions note-foot">
+          <div className="b-actions">
+            <span role="status">{selected.length} selected</span>
+            <button
+              type="button"
+              className="link-button"
+              aria-label={all ? "Clear selection" : undefined}
+              disabled={locked || !choices.length}
+              onClick={() => onChange({ ...value, checked: new Set(all ? [] : choices) })}
+            >
+              {all ? "Clear" : "Select all"}
+            </button>
+          </div>
           <div className="b-actions">
             <button
               type="button"
               className="button"
-              data-size="sm"
-              disabled={locked || !first}
+              disabled={locked}
               onClick={() => {
                 focusBack.current = true;
-                onChange({ ...value, first: first - MEMORY_SHOWN });
+                onChange({ ...EMPTY_IMPORT, receipt });
+                setError(null);
               }}
             >
-              Previous
+              Cancel
             </button>
-            <span>
-              {first + 1}–{Math.min(first + MEMORY_SHOWN, notes.length)} of {notes.length}
-            </span>
             <button
               type="button"
               className="button"
-              data-size="sm"
-              disabled={locked || first + MEMORY_SHOWN >= notes.length}
-              onClick={() => {
-                focusBack.current = true;
-                onChange({ ...value, first: first + MEMORY_SHOWN });
-              }}
+              data-variant="primary"
+              disabled={locked || !selection.length || !!limit}
+              onClick={() => void save()}
             >
-              Next
+              Save selected
             </button>
           </div>
-        )}
-        <p className="b-hint" role="status">
-          {selection.length} selected
-        </p>
-        {error && <p role="alert">{error}</p>}
-        <div className="b-actions">
-          <button
-            type="button"
-            className="button"
-            disabled={locked}
-            onClick={() => {
-              focusBack.current = true;
-              onChange({ ...EMPTY_IMPORT, receipt });
-              setError(null);
-            }}
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="button"
-            data-variant="primary"
-            disabled={locked || !selection.length}
-            onClick={() => void save()}
-          >
-            Save selected
-          </button>
         </div>
       </div>
     );
+  }
   return (
     <div className="note-import">
       <input
@@ -246,16 +323,19 @@ export function ImportNotes({
       {result && <p role="status">{result}</p>}
       {error && <p role="alert">{error}</p>}
       {reading && <p role="status">Reading notes…</p>}
-      <button
-        type="button"
-        ref={button}
-        className="button"
-        data-size="sm"
-        disabled={locked || reading}
-        onClick={() => input.current?.click()}
-      >
-        Import notes
-      </button>
+      <div className="b-actions">
+        {add}
+        <button
+          type="button"
+          ref={button}
+          className="button"
+          data-size="sm"
+          disabled={locked || reading}
+          onClick={() => input.current?.click()}
+        >
+          Add from files
+        </button>
+      </div>
     </div>
   );
 }

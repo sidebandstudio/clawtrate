@@ -616,6 +616,23 @@ export function useMemoryItems({
         Add
       </button>
     );
+    const addFromFiles = key === "bot" &&
+      botId !== null &&
+      items &&
+      canImport &&
+      (canEdit || (!online && importing)) &&
+      !failed.length && (
+        <ImportNotes
+          add={addButton}
+          value={noteImport}
+          onChange={setNoteImport}
+          botId={botId}
+          stamp={gatewayStamp(connection)}
+          items={items}
+          locked={locked || !!draft || !canEdit || connection.gatewayId === null}
+          write={write}
+        />
+      );
     return (
       <section key={key} data-group={key}>
         {scope?.atTitle && canEdit && failed.length === 0 && (
@@ -636,22 +653,6 @@ export function useMemoryItems({
         {heading !== null && <h4 className="b-group">{heading}</h4>}
         <p className="b-hint">{line}</p>
         {couldnt(failed)}
-        {key === "bot" &&
-          botId !== null &&
-          items &&
-          canImport &&
-          (canEdit || (!online && importing)) &&
-          !failed.length && (
-            <ImportNotes
-              value={noteImport}
-              onChange={setNoteImport}
-              botId={botId}
-              stamp={gatewayStamp(connection)}
-              items={items}
-              locked={locked || !!draft || !canEdit || connection.gatewayId === null}
-              write={write}
-            />
-          )}
         {kept(list, (item) => item.scope === key)}
         {list.length > 0 ? (
           <MemoryList rows={list.map(rowOf)} />
@@ -661,12 +662,12 @@ export function useMemoryItems({
             <div className="facts m-empty">
               <div>
                 <span>{NOTHING_SAVED}</span>
-                {addButton}
+                {!addFromFiles && addButton}
               </div>
             </div>
           )
         )}
-        {adding ? form(draft) : list.length > 0 && addButton}
+        {adding ? form(draft) : addFromFiles || (list.length > 0 && addButton)}
       </section>
     );
   };

@@ -402,7 +402,7 @@ test("#8113: review files, cancel, save only checked notes with their sources an
   const memory = await openMemory(page, "Scout");
   const pick = async () => {
     const chooser = page.waitForEvent("filechooser");
-    await memory.getByRole("button", { name: "Import notes" }).click();
+    await memory.getByRole("button", { name: "Add from files" }).click();
     await (
       await chooser
     ).setFiles([
@@ -452,7 +452,10 @@ test("#8113: review files, cancel, save only checked notes with their sources an
       importedFile: name,
     })),
   );
-  await memory.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(memory.getByText(/· weekend.txt/)).toBeVisible();
+  const undo = memory.getByRole("button", { name: "Undo", exact: true });
+  await expect(undo).toBeInViewport();
+  await undo.click();
   await expect(memory.getByText("Import undone.")).toBeVisible();
   await expect(memory.getByText("Bring water.")).toHaveCount(0);
   expect((await seedReadMemory(own.url, id, "MEMORY.md")).content).toBe(before);
@@ -468,7 +471,7 @@ test("#8113: Preview context and reconnect keep both checked notes and the impor
     await page.getByRole("button", { name: "Back to memory" }).click();
   };
   const chooser = page.waitForEvent("filechooser");
-  await memory.getByRole("button", { name: "Import notes" }).click();
+  await memory.getByRole("button", { name: "Add from files" }).click();
   await (
     await chooser
   ).setFiles({

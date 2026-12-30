@@ -142,82 +142,33 @@
     - button "About Otto's memory"
     - paragraph:
       - button "Preview context"
-    - heading "About you" [level=4]
-    - paragraph: Shared with every bot that uses your profile.
-    - list:
-      - listitem:
-        - paragraph: Accepted a summer internship in Lisbon, starting in June.
-        - text: Pip in
-        - button "Open chat Plan the week": Plan the week
-        - text: · 3:10 PM
-        - button "Edit"
-        - button "Forget"
-      - listitem:
-        - paragraph: Prefers short answers with the steps numbered.
-        - text: You · Fri
-        - button "Edit"
-        - button "Forget"
-    - button "Add something about you": Add
-    - heading "Otto remembers" [level=4]
-    - paragraph: Only Otto sees these.
-    - heading "Choose notes to remember" [level=5]
-    - list:
+    - heading "Choose notes to remember" [level=4]
+    - heading "weekly.md" [level=5]
+    - list "weekly.md":
       - listitem:
         - checkbox "Run the checks before opening a pull request. · weekly.md · Already in memory" [disabled]
-        - group: Run the checks before opening a pull request.
-        - text: weekly.md · Already in memory
+        - text: Run the checks before opening a pull request. Already in memory
       - listitem:
         - checkbox "Keep Friday free. · weekly.md" [checked]
-        - text: Keep Friday free. weekly.md
+        - text: Keep Friday free.
       - listitem:
         - checkbox "Leave early. · weekly.md"
-        - text: Leave early. weekly.md
+        - text: Leave early.
+    - heading "plans.txt" [level=5]
+    - list "plans.txt":
       - listitem:
         - checkbox "Leave early. · plans.txt · Also in weekly.md" [disabled]
-        - text: Leave early. plans.txt · Also in weekly.md
+        - text: Leave early. Also in weekly.md
       - listitem:
         - checkbox "Meet by the station. · plans.txt"
-        - text: Meet by the station. plans.txt
+        - text: Meet by the station.
+      - listitem:
+        - checkbox "Take the morning train so there is enough time to walk from the station to the museum before lunch. · plans.txt"
+        - text: Take the morning train so there is enough time to walk from the station to the museum before lunch.
+        - button "Show full note · Take the morning train so there is enough time to walk from the station to the museum before lunch."
     - status: 1 selected
+    - button "Select all"
     - button "Cancel"
     - button "Save selected"
-    - list:
-      - listitem:
-        - paragraph: Run the checks before opening a pull request.
-        - text: Earlier · Nov 4
-        - button "Edit"
-        - button "Forget"
-      - listitem:
-        - paragraph: Keep the media box disk under 80% full.
-        - text: Otto in
-        - button "Open chat Disk almost full on the media box": Disk almost full on the media box
-        - text: · 5:36 PM
-        - button "Edit"
-        - button "Forget"
-    - button "Add something Otto remembers": Add
-    - heading "This conversation" [level=4]
-    - paragraph: Only Otto sees these, and only in the conversation they're from.
-    - heading "Disk almost full on the media box" [level=5]
-    - list:
-      - listitem:
-        - paragraph: Old episodes moved to the archive drive.
-        - text: Otto in
-        - button "Open chat Disk almost full on the media box": Disk almost full on the media box
-        - text: · 5:35 PM
-        - button "Edit"
-        - button "Forget"
-    - heading "Weekly backup check" [level=5]
-    - list:
-      - listitem:
-        - paragraph: The nightly backup finishes around 3:25 AM.
-        - text: Otto in
-        - button "Open chat Weekly backup check": Weekly backup check
-        - text: · 2:34 PM
-        - button "Edit"
-        - button "Forget"
-    - heading "Notes" [level=4]
-    - paragraph: Files Otto wrote for itself.
-    - button "meeting-notes 5:40 PM"
-    - button "Café & market days Fri"
   - status
 - status
