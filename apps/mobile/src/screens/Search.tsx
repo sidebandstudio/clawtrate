@@ -9,7 +9,12 @@
 // otherwise its row says why, in the desktop's words. Once nothing in view is pending, VoiceOver
 // hears how many results there are and of which kinds.
 
-import { listedBots, MAX_SEARCH_QUERY_CHARS, type ClawtrateState } from "@clawtrate/core";
+import {
+  listedBots,
+  MAX_SEARCH_QUERY_CHARS,
+  type ClawtrateState,
+  type Task,
+} from "@clawtrate/core";
 import { Host, Picker, Text as UIText } from "@expo/ui/swift-ui";
 import { ignoreSafeArea, pickerStyle, tag, tint } from "@expo/ui/swift-ui/modifiers";
 import * as Haptics from "expo-haptics";
@@ -18,6 +23,7 @@ import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -61,6 +67,7 @@ import {
   type Opening,
   type SearchRow,
 } from "../presentation/search.ts";
+import { createKept } from "../presentation/kept.ts";
 import { prepareChat } from "../prepare-chat.ts";
 import { useRuntime } from "../runtime.ts";
 import { createSearch, sameConnection, switchedGateway } from "../search.ts";
@@ -132,14 +139,19 @@ export function Search({
   const [closing, setClosing] = useState(false);
   const closed = useRef(false);
   // "Show all" and the result being opened belong to one generation.
-  const [shown, setShown] = useState<SearchInput["shown"]>(() => new Set());
-  const [opening, setOpening] = useState<Opening | null>(null);
-  const [generation, setGeneration] = useState(now_.generation);
-  if (generation !== now_.generation) {
-    setGeneration(now_.generation);
-    setShown(new Set());
-    setOpening(null);
-  }
+  const [expanded, setExpanded] = useState<{
+    generation: number;
+    groups: SearchInput["shown"];
+  } | null>(null);
+  const shown: SearchInput["shown"] =
+    expanded?.generation === now_.generation ? expanded.groups : new Set();
+  const [pending, setPending] = useState<Opening | null>(null);
+  const opening =
+    pending?.generation === now_.generation && sameConnection(pending.from, connection)
+      ? pending
+      : null;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- release all prepared titles with their connection
+  const titles = useMemo(() => createKept<Task, string>(), [connection]);
 
   /**
    * Search's own hold on the task it reads for a message result, one at a time. It goes as soon
@@ -174,7 +186,7 @@ export function Search({
   const asked = useRef<Opening | null>(null);
   const showOpening = (open: Opening | null) => {
     asked.current = open;
-    setOpening(open);
+    setPending(open);
   };
   /** Another result takes the screen, or the search moved on: a pending open never lands. */
   const cancelOpening = () => {
@@ -259,24 +271,27 @@ export function Search({
     return stop;
   }, [bar]);
 
-  const view = searchView({
-    ...(state.connection.engine && { drafts: drafts.list(state.connection.gatewayId) }),
-    query,
-    scope: now_.scope,
-    local,
-    seen,
-    state,
-    kept,
-    messages: now_.messages,
-    files: now_.files,
-    ...(stamp && { routineRead }),
-    on: now_.on,
-    shown,
-    opening,
-    now,
-    redact,
-    redactExcerpt,
-  });
+  const view = searchView(
+    {
+      ...(state.connection.engine && { drafts: drafts.list(state.connection.gatewayId) }),
+      query,
+      scope: now_.scope,
+      local,
+      seen,
+      state,
+      kept,
+      messages: now_.messages,
+      files: now_.files,
+      ...(stamp && { routineRead }),
+      on: now_.on,
+      shown,
+      opening,
+      now,
+      redact,
+      redactExcerpt,
+    },
+    titles,
+  );
 
   // The live region speaks once nothing in view is pending, for the chosen scope only; one
   // waiting is dropped when the text, the scope or what it would say changes. Coming Back to
@@ -447,7 +462,7 @@ export function Search({
         return search.searchEach(action.bots);
       }
       case "show-all":
-        return setShown((was) => new Set([...was, open.group]));
+        return setExpanded({ generation, groups: new Set([...shown, open.group]) });
       case "see-all":
         return search.choose(open.scope);
       case "latest": {
