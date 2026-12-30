@@ -1087,3 +1087,51 @@ it("#8191: the editor shows the recorded skip, warns before clearing it and send
     }),
   );
 });
+
+it("#8193: after a remote skip and deletion, Cancel protects a rename kept under Your version", async () => {
+  send.mockResolvedValue(EMPTY_RUNS);
+  const routine = { ...initialRoutine, change: "first" };
+  const state = fixture({ routines: [routine] });
+  state.connection.routineGuards = true;
+  await render(state, routine.id);
+  await press("routine-edit");
+  await typeText("routine-name", "Garden notes");
+  state.routines.routines = [
+    {
+      ...routine,
+      change: "second",
+      skipAction: "undo",
+      skipAt: NOW + 3_600_000,
+      nextRunAt: NOW + 90_000_000,
+    },
+  ];
+  await render(state, routine.id);
+  await press("routine-editor-show-theirs");
+  expect(fieldText("routine-name")).toBe(routine.name);
+  state.routines.routines = [];
+  state.routines.removed = { id: routine.id, ranOnce: false, runAt: null };
+  await render(state, routine.id);
+  await press("routine-editor-cancel");
+  expect(sheets[0]?.options.title).toBe("Discard changes?");
+  await act(async () => sheets[0]!.choose(1));
+  await expand("routine-your-version");
+  await press("routine-use-mine");
+  expect(fieldText("routine-name")).toBe("Garden notes");
+});
+
+it("#8193: accepting a remote rename without edits lets a deleted routine close without asking", async () => {
+  send.mockResolvedValue(EMPTY_RUNS);
+  const state = fixture();
+  await render(state, initialRoutine.id);
+  await press("routine-edit");
+  state.routines.routines = [{ ...initialRoutine, name: "Evening notes" }];
+  await render(state, initialRoutine.id);
+  await press("routine-editor-show-theirs");
+  expect(fieldText("routine-name")).toBe("Evening notes");
+  state.routines.routines = [];
+  state.routines.removed = { id: initialRoutine.id, ranOnce: false, runAt: null };
+  await render(state, initialRoutine.id);
+  await press("routine-editor-cancel");
+  expect(sheets).toHaveLength(0);
+  expect(allById("routine-editor")).toHaveLength(0);
+});

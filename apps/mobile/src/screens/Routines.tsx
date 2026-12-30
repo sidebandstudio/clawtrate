@@ -44,7 +44,7 @@ import {
   tint,
 } from "@expo/ui/swift-ui/modifiers";
 import * as Haptics from "expo-haptics";
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, useWindowDimensions, View } from "react-native";
 import { DeleteRoutineSheet } from "../components/DeleteRoutineSheet.tsx";
 import { HelpSheet } from "../components/HelpSheet.tsx";
@@ -91,6 +91,7 @@ import {
 import { notAvailable } from "../not-available.ts";
 import { useRunNow } from "../run-now.ts";
 import { useRuntime } from "../runtime.ts";
+import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
 
@@ -598,8 +599,7 @@ function useRoutineActions(
     if (result.status === "refused") void send({ type: "refreshRoutines" }).catch(() => {});
   };
   const busy = asked !== null || pending;
-  // The system bar dispatches by id to the latest render. A menu already open
-  // must never apply its press to a different slot or version.
+  // The Duo bar dispatches by id. SwiftUI gets a new button for each version and slot.
   const choice = target?.skip;
   const skip = choice && {
     id: `routine-skip-${JSON.stringify(choice)}`,
@@ -892,6 +892,29 @@ function RoutineDetail({
     covered,
     rereadBot,
   );
+  // The native header dispatches by position into the latest menu. Ask about the exact
+  // action and time it resolves to, and retire the question if either changes again.
+  const skipSheet = useRef({});
+  useLayoutEffect(() => () => dismissSheet(skipSheet.current), [skip?.id]);
+  const confirmSkip = () => {
+    if (!skip || skip.disabled || !target?.skip) return;
+    const { slot } = target.skip;
+    const time = runTimeWords(routine, slot, now);
+    const zone = nextRunZoneWords(routine, now, engineMachine(connection), slot);
+    showSheet(
+      skipSheet.current,
+      {
+        title: target.skip.skip ? "Skip this run?" : "Undo this skip?",
+        message: zone ? `${time}\n${zone}` : time,
+        options: [skip.label, "Cancel"],
+        cancelButtonIndex: 1,
+        userInterfaceStyle: scheme,
+      },
+      (index) => {
+        if (index === 0) skip.onPress();
+      },
+    );
+  };
   const run = useRunNow(
     routine,
     gone ? null : target,
@@ -978,7 +1001,6 @@ function RoutineDetail({
               symbol: "ellipsis.circle",
               menu: [
                 { id: "routine-edit", label: editLabel, symbol: "pencil", onPress: onEdit },
-                ...(skip ? [skip] : []),
                 {
                   id: "routine-delete",
                   label: "Delete",
@@ -986,6 +1008,8 @@ function RoutineDetail({
                   destructive: true,
                   onPress: onDelete,
                 },
+                // Keep Delete at the same position when Skip comes and goes.
+                ...(skip ? [{ ...skip, onPress: confirmSkip }] : []),
               ],
             },
           ].filter((each) => !theirs || each.id !== "routine-run-now"),

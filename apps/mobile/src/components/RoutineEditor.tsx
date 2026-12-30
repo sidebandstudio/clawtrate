@@ -244,7 +244,7 @@ export function RoutineEditor({
           complete,
         ),
   );
-  const [opened] = useState(draft);
+  const [opened, setOpened] = useState(draft);
   // Bumped when the draft's words are replaced, so the text fields show the new ones.
   const [written, setWritten] = useState(0);
   const offered = bots.filter((each) => shown.includes(each) || each.id === draft.botId);
@@ -489,8 +489,11 @@ export function RoutineEditor({
 
   const showTheirs = (current: Routine) => {
     const shown = { draft, base: original ?? fieldsOfDraft(draft) };
-    setMine(mine ? mineSince(mine, shown) : shown);
-    setDraft(draftOf(current, now));
+    const kept = mine ? mineSince(mine, shown) : shown;
+    setMine(changedFields(kept.base, fieldsOfDraft(kept.draft)).length ? kept : null);
+    const next = draftOf(current, now);
+    setOpened(next);
+    setDraft(next);
     setWritten((each) => each + 1);
     setOriginal(fieldsOf(current));
     setAccepted(current);
@@ -535,7 +538,8 @@ export function RoutineEditor({
 
   // What was typed is never dropped by a stray Cancel or swipe: a changed draft asks first, in the
   // desktop's words (#5864). While a save is on its way nothing closes, as the Cancel it disables.
-  const asks = (admin || deleted) && JSON.stringify(draft) !== JSON.stringify(opened);
+  const asks =
+    (admin || deleted) && (mine !== null || JSON.stringify(draft) !== JSON.stringify(opened));
   const owner = useRef({});
   useEffect(() => () => dismissSheet(owner.current), []);
   const close = () => {

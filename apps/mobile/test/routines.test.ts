@@ -14,7 +14,7 @@ import {
   type Routine,
 } from "@clawtrate/core";
 import "./row-gestures.ts";
-import { createElement } from "react";
+import { createElement, type ComponentType } from "react";
 import { AccessibilityInfo } from "react-native";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
@@ -34,8 +34,24 @@ import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 import { DARK } from "../src/theme/tokens.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
 
+const sheets = vi.hoisted(
+  () => [] as Array<{ options: Record<string, unknown>; choose: (index: number) => void }>,
+);
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
+  Platform: { OS: "ios" },
+  StyleSheet: {
+    ...(await import("./swipe-back-native.ts")).swipeBackNative().StyleSheet,
+    create: (styles: object) => styles,
+  },
+  codegenNativeComponent: (name: string) => name,
+  ActionSheetIOS: {
+    showActionSheetWithOptions: (
+      options: Record<string, unknown>,
+      choose: (index: number) => void,
+    ) => sheets.push({ options, choose }),
+    dismissActionSheet: vi.fn(),
+  },
   View: "View",
   AccessibilityInfo: {
     addEventListener: () => ({ remove: () => {} }),
@@ -128,6 +144,7 @@ const onRoutine = vi.fn();
 afterEach(async () => {
   await act(async () => view?.unmount());
   view = undefined;
+  sheets.length = 0;
   send.mockReset();
   onEngine = false;
   onTask.mockReset();
@@ -1826,4 +1843,70 @@ it("#8191: a More menu left open across a new run can't skip the following one",
   await act(async () => view!.update(next.element));
   await act(async () => action.onPress());
   expect(send.mock.calls.some(([c]) => c.type === "setRoutineSkip")).toBe(false);
+});
+
+it("#8191: a native More press by position asks about the exact run and action before sending", async () => {
+  const { ScreenStackHeaderConfig } = await vi.importActual<{
+    ScreenStackHeaderConfig: ComponentType<{ headerRightBarButtonItems: unknown[] }>;
+  }>("react-native-screens/src/components/ScreenStackHeaderConfig.tsx");
+  send.mockResolvedValue(EMPTY);
+  latest = skippable();
+  let header: ReactTestRenderer;
+  onTestFinished(async () => {
+    await act(async () => header?.unmount());
+  });
+  const show = async (routine: Routine) => {
+    latest.routines.routines = [routine];
+    const page = inNavBar(
+      createElement(Routines, {
+        state: latest,
+        bot,
+        id: active.id,
+        now: NOW,
+        onRoutine,
+        onTask,
+        onBack: vi.fn(),
+      }),
+    );
+    await act(async () => {
+      if (view) view.update(page.element);
+      else view = create(page.element);
+    });
+    const config = createElement(ScreenStackHeaderConfig, {
+      headerRightBarButtonItems: page.items(),
+    });
+    await act(async () => {
+      if (header) header.update(config);
+      else header = create(config);
+    });
+    return header.root.findByType(nativeType("RNSScreenStackHeaderConfig")).props;
+  };
+  const routine = latest.routines.routines[0]!;
+  const opened = await show(routine);
+  const { menuId } = opened.headerRightBarButtonItems[1].menu.items.find(
+    (item: { label: string }) => item.label === "Skip next run",
+  );
+  const slot = NOW + 7_200_000;
+  const advanced = await show({ ...routine, nextRunAt: slot });
+  await act(async () => advanced.onPressHeaderBarButtonMenuItem({ nativeEvent: { menuId } }));
+  const writes = () => send.mock.calls.filter(([c]) => c.type === "setRoutineSkip");
+  expect(writes()).toHaveLength(0);
+  expect(sheets[0]?.options.title).toBe("Skip this run?");
+  expect(sheets[0]?.options.options).toEqual(["Skip next run", "Cancel"]);
+  expect(sheets[0]?.options.message).toMatch(/Sun Nov 29, 9:00\sAM/u);
+  const skipped = await show({
+    ...routine,
+    nextRunAt: slot + 86_400_000,
+    skipAt: slot,
+    skipAction: "undo",
+    change: "second",
+  });
+  await act(async () => sheets[0]!.choose(0));
+  await act(async () => skipped.onPressHeaderBarButtonMenuItem({ nativeEvent: { menuId } }));
+  expect(writes()).toHaveLength(0);
+  expect(sheets[1]?.options.title).toBe("Undo this skip?");
+  expect(sheets[1]?.options.options).toEqual(["Undo skip", "Cancel"]);
+  expect(sheets[1]?.options.message).toMatch(/Sun Nov 29, 9:00\sAM/u);
+  await act(async () => sheets[1]!.choose(0));
+  expect(writes()).toMatchObject([[{ slot, skip: false, ifChange: "second" }]]);
 });
