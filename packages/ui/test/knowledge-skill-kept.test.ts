@@ -174,6 +174,9 @@ it("#5912: a correction goes when its file is cleared, its bot deleted or its co
   };
   const cleared = await correct();
   await cleared.press(clearFile("beds.txt"));
+  expect(cleared.text()).toContain("Clear this file?");
+  expect(isKept("Broad beans.")).toBe(true);
+  await cleared.press("Clear file");
   expect(items.size).toBe(0);
   await cleared.close();
   for (const way of ["bot", "computer"] as const) {

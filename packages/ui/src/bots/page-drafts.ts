@@ -17,6 +17,7 @@ import {
   readDraft,
   removeStoredDraft,
   storage,
+  keptDraft,
   unkeptDrafts,
   writeDraft,
 } from "../kept-drafts.ts";
@@ -220,6 +221,26 @@ export function forgetPageDrafts(engineId: string | null, botId: string): void {
   // A skill's own page is kept by the bot and the skill's name.
   const own = PAGES.map((page) => keyOf(scope, botId, page));
   dropDrafts((key) => own.some((page) => key === page || key.startsWith(`${page}/`)));
+}
+
+/** Check on the press, including words another window kept after the question opened. */
+export function hasPageDraft<T>(
+  kind: DraftKind<T>,
+  connection: ConnectionState,
+  botId: string,
+): boolean {
+  const key = keyOf(draftScopeOf(connection), botId, kind.page);
+  return [readDraft(key), keptDraft(key)].some((words) => {
+    if (!words) return false;
+    try {
+      const value: unknown = JSON.parse(words);
+      if (typeof value !== "object" || value === null) return false;
+      const draft = kind.parse(value as Record<string, unknown>);
+      return draft !== null && kind.typed(draft);
+    } catch {
+      return false;
+    }
+  });
 }
 
 /** Drops the change typed over a bot's own skill that was removed: a later one may have its name. */

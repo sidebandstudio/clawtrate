@@ -290,7 +290,7 @@ export const IMPORT_COMMANDS = {
       bots: result.bots.map(
         ({ source, botId: given, came, left, items, added, refused, made }, at) => {
           const botId = notReady(left) ? null : given;
-          const chats = Object.keys(added ?? {}).length;
+          const chats = Object.keys(added ?? {});
           return {
             source,
             botId,
@@ -301,7 +301,7 @@ export const IMPORT_COMMANDS = {
             ...(paused === undefined
               ? {}
               : { paused: botId === null ? 0 : (paused.get(botId) ?? 0) }),
-            ...(chats > 0 ? { added: chats } : {}),
+            ...(chats.length > 0 ? { added: chats.length, addedKeys: chats } : {}),
             ...(refused ? { refused } : {}),
             ...(made === true && { made: true as const }),
             ...(at >= finished ? { unfinished: true as const } : {}),

@@ -34,6 +34,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { listMemory, memoryChange, revert } from "../src/memory/index.ts";
+import { NotInFront } from "../src/mac/driver.ts";
 import { linkedComputer } from "../src/mac/linked.ts";
 import { macSocket, viaMacSession } from "./mac-session.ts";
 import { botComputer } from "../src/computer.ts";
@@ -102,6 +103,7 @@ import { connect, manualClock, owner, rawRequest, serve, type Frame } from "./so
 import type { DirectCall } from "../src/server.ts";
 import { startToolProxy, type ToolRequest } from "../src/tool-proxy.ts";
 import type { From } from "../src/turns/speaker.ts";
+import { heldBackMac } from "./held-back-mac.ts";
 import { standInMac } from "./stand-in-mac.ts";
 
 /** A turn that waits until the test lets it go, then says `text`. */
@@ -519,6 +521,13 @@ describe("tools for agents", () => {
       expect(JSON.stringify(events)).not.toContain(server.bearerToken);
     },
   );
+
+  it("#7457: a bot without a paired iPhone that shows widgets gets no widget tools", async () => {
+    const e = await engine();
+    const { token } = await e.working();
+    const { mcp } = await e.client(token);
+    expect((await mcp.listTools()).tools.filter(({ name }) => name.includes("widget"))).toEqual([]);
+  });
 
   it("F-141 keeps computer use out of an ordinary launch", async () => {
     const e = await engine();
@@ -2982,6 +2991,9 @@ if (process.argv[2] === "serve") {
       "change_app_records",
       "make_app",
       "revise_app",
+      "widget_guide",
+      "make_widget",
+      "update_widget",
       "make_bot",
       "list_bot_teams",
       "propose_bot_team",
@@ -6469,6 +6481,191 @@ describe("proof that a call is the engine's own", () => {
     return { turnId, report, marks };
   };
 
+  it.each(["this Mac", "linked"] as const)(
+    "#7987: a refused line on %s leaves the completed line on the card and out of the retry",
+    async (way) => {
+      const { mac, host, landed } = standInMac(PNG.toString("base64"));
+      mac.focus = "TextEdit";
+      mac.typing = (piece) => {
+        if (piece === 3) throw new NotInFront();
+      };
+      const e = await engine({ computerHost: heldBackMac(way, host).mac });
+      e.commit("computer.permission", { botId: "ada", on: true });
+      const { taskId, input, token } = await e.working();
+      const { report, turnId } = reporter(e, taskId);
+      await vi.waitFor(() => expect(e.given).toHaveLength(1));
+      const { call } = await e.client(token);
+      await call("computer", { action: "screenshot" });
+      const item = { id: "typing", title: "clawtrate: computer" };
+      report({ ...item, status: "running" });
+      const result = await call("computer", {
+        action: "type",
+        text: "first\nsecond",
+        [ENGINE_TICKET_ARGUMENT]: input.toolServer!.ticket!(turnId, item.id),
+      });
+      expect(landed).toEqual([
+        ["TextEdit", "first"],
+        ["TextEdit", "\n"],
+      ]);
+      expect(result.error).toBe(true);
+      expect.soft(result.text).toContain("Typed the first 6 of 12 characters");
+      expect.soft(result.text).toContain("Don't type that part again.");
+      expect.soft(result.text).toContain("the rest wasn't sent");
+      expect.soft(result.text).not.toContain("The next few characters may have been typed");
+      expect.soft(result.text).not.toContain("this wasn't sent");
+      report({ ...item, status: "failed", detail: result.text });
+      await vi.waitFor(() =>
+        expect(e.record.snapshot(taskId).items.find(({ id }) => id === item.id)).toMatchObject({
+          status: "failed",
+          detail: "Typing stopped after 6 characters because the app wasn't in front.",
+        }),
+      );
+    },
+  );
+
+  it.each([
+    ["this Mac", "task"],
+    ["this Mac", "menu"],
+    ["linked", "task"],
+    ["linked", "menu"],
+  ] as const)(
+    "#8016: Stop on %s from the %s keeps the first part of the text on the card",
+    async (way, from) => {
+      const began = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const { mac, host, landed } = standInMac(PNG.toString("base64"));
+      mac.focus = "TextEdit";
+      mac.typing = () => {
+        mac.checking = () => {
+          began.resolve();
+          return release.promise;
+        };
+      };
+      const activity = vi.fn<NonNullable<ComputerHost["activity"]>>();
+      const transport = heldBackMac(way, {
+        ...host,
+        activity,
+        close() {
+          host.close();
+          release.resolve();
+        },
+      });
+      const e = await engine({ computerHost: transport.mac });
+      e.commit("computer.permission", { botId: "ada", on: true });
+      const { taskId, input, token } = await e.working();
+      const { report, turnId } = reporter(e, taskId);
+      await vi.waitFor(() => expect(e.given).toHaveLength(1));
+      const { call } = await e.client(token);
+      await call("computer", { action: "screenshot" });
+      const item = { id: "typing", title: "clawtrate: computer" };
+      report({ ...item, status: "running" });
+      const typing = call("computer", {
+        action: "type",
+        text: "abcdefghijklmnop and more",
+        [ENGINE_TICKET_ARGUMENT]: input.toolServer!.ticket!(turnId, item.id),
+      });
+      await began.promise;
+      if (from === "menu") activity.mock.lastCall![0]!.stop();
+      else {
+        const stop = e.tools.computer!["computer.stop"] as DirectCall;
+        expect(await stop({ taskId }, new AbortController().signal)).toEqual({ value: true });
+      }
+      const result = await typing;
+      expect(result).toEqual({ error: true, text: "Computer use stopped." });
+      expect(landed).toEqual([["TextEdit", "abcdefghijklmnop"]]);
+      report({ ...item, status: "failed", detail: result.text });
+      await vi.waitFor(() =>
+        expect(e.record.snapshot(taskId).items.find(({ id }) => id === item.id)).toMatchObject({
+          status: "failed",
+          detail: "Typing stopped after 16 characters.",
+        }),
+      );
+    },
+  );
+
+  it.each(["linked", "this Mac"] as const)(
+    "#8016: %s gives up on a missing count and a new session can start immediately",
+    async (way) => {
+      const began = Promise.withResolvers<void>();
+      const { mac } = heldBackMac(way, {
+        async perform(action) {
+          if (action.action !== "type") return { status: "ready" };
+          began.resolve();
+          return new Promise<never>(() => {});
+        },
+        close() {},
+      });
+      const signal = new AbortController();
+      mac.activity!({ kind: "bot", name: "A", stop() {} });
+      const typing = mac.perform({ action: "type", text: "first" }, signal.signal);
+      await began.promise;
+      mac.activity!(null);
+      signal.abort();
+      mac.activity!({ kind: "bot", name: "B", stop() {} });
+      expect(await mac.perform({ action: "check" }, new AbortController().signal)).toEqual({
+        status: "ready",
+      });
+      expect(await typing).toEqual({ status: "failed" });
+      mac.activity!(null);
+    },
+  );
+
+  it.each([
+    [{ count: 4 }, "Typing stopped after 4 characters."],
+    [{ count: 1, unsure: true }, "Typing stopped after at least 1 character."],
+    [{ count: 0, unsure: true }, "Typing stopped, but some text may already be in the field."],
+    [undefined, "Typing stopped, but some text may already be in the field."],
+  ] as const)(
+    "#8016: Stop keeps the Mac's last typing count on the card without quoting the text (%j)",
+    async (typed, detail) => {
+      const began = Promise.withResolvers<void>();
+      const perform = vi.fn<ComputerHost["perform"]>(async (action, signal) => {
+        if (action.action === "screenshot")
+          return { status: "picture", png: "AA==", width: 10, height: 10 };
+        if (action.action !== "type") return { status: "ready" };
+        began.resolve();
+        await new Promise<void>((resolve) =>
+          signal.addEventListener("abort", () => resolve(), { once: true }),
+        );
+        return { status: "failed", typed };
+      });
+      const e = await engine({ computerHost: { perform, close: vi.fn() } });
+      e.commit("computer.permission", { botId: "ada", on: true });
+      const { taskId, input, token } = await e.working();
+      const { report, turnId } = reporter(e, taskId);
+      await vi.waitFor(() => expect(e.given).toHaveLength(1));
+      const { call } = await e.client(token);
+      await call("computer", { action: "screenshot" });
+      const title = "clawtrate: computer";
+      const type = async (id: string) => {
+        report({ id, status: "running", title });
+        const ticket = input.toolServer!.ticket!(turnId, id);
+        const result = await call("computer", {
+          action: "type",
+          text: "a full paragraph",
+          [ENGINE_TICKET_ARGUMENT]: ticket,
+        });
+        expect(result).toEqual({ error: true, text: "Computer use stopped." });
+        const changed = until(
+          e.record,
+          ({ kind, payload }) =>
+            kind === "item.changed" && payload.itemId === id && payload.status === "failed",
+        );
+        report({ id, status: "failed", title, detail: result.text });
+        const row = { status: "failed", detail: id === "during" ? detail : result.text };
+        expect((await changed).payload).toMatchObject(row);
+        expect(e.record.snapshot(taskId).items.find((item) => item.id === id)).toMatchObject(row);
+      };
+      const typing = type("during");
+      await began.promise;
+      const stop = e.tools.computer!["computer.stop"] as DirectCall;
+      expect(await stop({ taskId }, new AbortController().signal)).toEqual({ value: true });
+      await typing;
+      await type("later");
+      expect(perform.mock.calls.filter(([action]) => action.action === "type")).toHaveLength(1);
+    },
+  );
+
   it("#3844: a message refused with no card is marked as one no bot was given; one the person declined, or input the tool won't take, isn't", async () => {
     const e = await engine({ asks: true });
     const { taskId, input, token } = await e.working();
@@ -6636,6 +6833,127 @@ describe("proof that a call is the engine's own", () => {
       ]),
     );
   });
+
+  it.each([false, true])(
+    "#7987: the Mac card distinguishes unsent, uncertain and interrupted input in the live and saved record (receipts %s)",
+    async (receipts) => {
+      const perform = vi.fn<ComputerHost["perform"]>(async ({ action }) => {
+        if (action === "screenshot")
+          return { status: "picture", png: "AA==", width: 10, height: 10 };
+        if (action === "check") return { status: "ready" };
+        return { status: "confirmed" };
+      });
+      const e = await engine({ receipts, computerHost: { perform, close: vi.fn() } });
+      e.commit("computer.permission", { botId: "ada", on: true });
+      const { taskId, input, token } = await e.working();
+      const { report, turnId } = reporter(e, taskId);
+      await vi.waitFor(() => expect(e.given).toHaveLength(1));
+      const { mcp, call } = await e.client(token);
+      const click = { action: "click", x: 1, y: 1 };
+      const check = async (id: string, args: Frame, error: boolean, detail?: string) => {
+        const title = "clawtrate: computer";
+        report({ id, status: "running", title });
+        const ticket = receipts ? undefined : input.toolServer!.ticket!(turnId, id);
+        const result = await mcp.callTool({
+          name: "computer",
+          arguments: { ...args, ...(ticket && { [ENGINE_TICKET_ARGUMENT]: ticket }) },
+        });
+        expect(result.isError === true).toBe(error);
+        const told = (result.content as { text: string }[])[0]!.text;
+        const receipt = (result._meta as Record<string, unknown> | undefined)?.[ENGINE_RECEIPT];
+        const proof = receipts ? { engineReceipt: String(receipt) } : {};
+        const changed = until(
+          e.record,
+          ({ kind, payload }) =>
+            kind === "item.changed" && payload.itemId === id && payload.status !== "running",
+        );
+        report({ id, status: error ? "failed" : "completed", title, detail: told, ...proof });
+        const row = {
+          engineTool: "computer",
+          status: detail ? "failed" : "completed",
+          detail: detail ?? told,
+        };
+        expect.soft((await changed).payload).toMatchObject(row);
+        expect
+          .soft(e.record.snapshot(taskId).items.find((item) => item.id === id))
+          .toMatchObject(row);
+        expect
+          .soft(e.record.readers()["task.item"]!({ taskId, turnId, itemId: id }))
+          .toMatchObject({
+            value: { item: { ...row, detail: told } },
+          });
+      };
+      await check(
+        "first",
+        click,
+        false,
+        "The click wasn't sent because the bot needed a new screenshot.",
+      );
+      await call("computer", { action: "screenshot" });
+      await check("sent", click, false);
+      perform.mockResolvedValueOnce({ status: "slow" });
+      await check(
+        "slow",
+        click,
+        true,
+        "The click wasn't sent because System Settings didn't answer in time.",
+      );
+      perform.mockResolvedValueOnce({ status: "slow", typed: { count: 3 } });
+      await check(
+        "slowRest",
+        { action: "type", text: "abcdef" },
+        true,
+        "Typing stopped after 3 characters because System Settings didn't answer in time.",
+      );
+      perform.mockResolvedValueOnce({ status: "behind" });
+      await check("behind", click, true, "The click wasn't sent because the app wasn't in front.");
+      perform.mockResolvedValueOnce({ status: "elsewhere" });
+      await check(
+        "uncertain",
+        click,
+        true,
+        "The click was sent, but Clawtrate couldn't tell where it landed.",
+      );
+      perform.mockResolvedValueOnce({ status: "own-window" });
+      await check(
+        "own",
+        click,
+        true,
+        "The click wasn't sent because it could have reached Clawtrate's own window.",
+      );
+      perform
+        .mockResolvedValueOnce({ status: "person" })
+        .mockResolvedValueOnce({ status: "stale" });
+      await check("busy", click, true, "The click wasn't sent because someone was using the Mac.");
+      await call("computer", { action: "screenshot" });
+      for (const [status, reason] of [
+        ["recording", "Clawtrate needed Screen Recording access"],
+        ["accessibility", "Clawtrate needed Accessibility access"],
+        ["stale", "the screen may have changed"],
+      ] as const) {
+        perform.mockResolvedValueOnce({ status, typed: { count: 2, unsure: true } });
+        await check(
+          status,
+          { action: "type", text: "abcdef" },
+          true,
+          `Typing stopped after at least 2 characters because ${reason}.`,
+        );
+      }
+      perform.mockResolvedValueOnce({ status: "dialog", typed: { count: 3 } });
+      await check(
+        "part",
+        { action: "type", text: "abcdef" },
+        false,
+        "Typing stopped after 3 characters because a prompt needed your answer.",
+      );
+      await check(
+        "again",
+        click,
+        false,
+        "The click wasn't sent because a prompt needed your answer.",
+      );
+    },
+  );
 
   it("#6966: a refused app's row says its words for the person, by its ticket or its receipt, and only its own read has what the bot was told", async () => {
     for (const receipts of [false, true]) {

@@ -6,6 +6,7 @@
 // and the new-bot sheets open over the stack. The shell stays up through every reconnect once it
 // has something to show.
 
+import { BOT_FILE_FORMAT, MAX_FILE_BYTES } from "@clawtrate/core";
 import type {
   AppSummary,
   Bot,
@@ -88,6 +89,7 @@ import {
 import { Home } from "./screens/Home.tsx";
 import { NewBotSheet } from "./screens/NewBot.tsx";
 import { DuplicateSheet, ImportSheet } from "./components/BotCopy.tsx";
+import { FileBotSheet } from "./components/Attach.tsx";
 import { DeleteBotSheet } from "./components/DeleteBotSheet.tsx";
 import { useFirstBot } from "./presentation/first-bot.ts";
 import { useNewBotDraft } from "./presentation/new-bot.ts";
@@ -168,6 +170,7 @@ import {
 } from "./runtime.ts";
 import { machineLabel, useMachines } from "./machine.ts";
 import { dismissSheet, showSheet } from "./system-sheet.ts";
+import { openedJson, whenFileCanOpen } from "./host/index.ts";
 import type { PickedFile } from "./host/pickers.ts";
 import { followShortcuts, receiveShortcut } from "./shortcuts.ts";
 import type { NoticeAnswer, Tap } from "./host/push.ts";
@@ -187,10 +190,10 @@ function useMinuteClock(): number {
 
 type TaskRoute = Extract<Route, { name: "task" }>;
 type NewRoute = Extract<Route, { name: "new" }>;
-/** What one visit to a task's chat opens at: a Search result, or a Messaged card's run. */
+/** What one visit to a task's chat opens at: a message from Search or Memory, or a Messaged card's run. */
 type Visit = {
   compose?: true;
-  at?: Extract<SearchTarget, { kind: "message" }> | null;
+  at?: { key: string; messageId: string; said: string; query?: string } | null;
   arrive?: { key: string; runId: string } | null;
 };
 type StackParams = {
@@ -302,6 +305,15 @@ function machineFor(machines: readonly Runtime[], engineId: string) {
   return machines.find(
     (each) => (each.engineSession?.engineId ?? each.client.state.connection.gatewayId) === engineId,
   );
+}
+
+// Import owns validation, including versions and size. An ordinary JSON file belongs in chat.
+function botJson(text: string) {
+  try {
+    return JSON.parse(text.replace(/^\uFEFF/, ""))?.format === BOT_FILE_FORMAT;
+  } catch {
+    return false;
+  }
 }
 
 function workRoute(state: ClawtrateState, row: WorkRow, from: WorkList): Route {
@@ -437,7 +449,7 @@ function Screens({
     const { target, gatewayId } = client.store.get().connection;
     goTo({ name: "apps", id: null, target, gatewayId });
   });
-  const openFromSettings = (computer: Runtime, route: Route) => {
+  const openOnMachine = (computer: Runtime, route: Route) => {
     if (computer === runtime) goTo(route);
     else visitMachine(computer, route);
   };
@@ -675,10 +687,17 @@ function Screens({
     setSettingsOpen(false);
     setPaneSearching(false);
     // Each tap draws its chat afresh, even when that task was open already.
-    if (tappedTo.name === "task")
+    if (tappedTo.name === "task") {
       setKeptBot((before) => keptAfterOpening(client.store.get(), before, tappedTo.botId));
+      const say = tap && "say" in tap ? tap.say : undefined;
+      if (say) {
+        // Any app can open this link. Only put the words in the field for review.
+        const { key } = drafts.place(state.connection, tappedTo.key);
+        void drafts.appendMessage(key, say);
+      }
+    }
     if (nav.isReady()) jump(nav, tappedTo, split, client.store.get());
-  }, [tappedTo, shortcut, nav, client, split]);
+  }, [tappedTo, tap, shortcut, drafts, state.connection, nav, client, split]);
   const threadLinks = useMemo(
     () => ({
       ...homeThreadList(state, keptBot),
@@ -730,18 +749,23 @@ function Screens({
   }, []);
   const arriving = useRef(destination);
   const available = (each: Runtime) => {
-    const { state } = each.client;
+    const state = each.client.store.get();
     return (
       state.connection.status === "connected" && canOperate(state.connection) && makesBots(state)
     );
   };
   /** Where a new bot goes: this computer alone, else the one the person picks of those that can. */
-  const chooseMachine = (can: (each: Runtime) => boolean, go: (chosen: Runtime) => void) => {
+  const chooseMachine = (
+    owner: object,
+    can: (each: Runtime) => boolean,
+    go: (chosen: Runtime) => void,
+    cancel?: () => void,
+  ) => {
     if (!multiple) return go(runtime);
     const choices = machines.filter(can);
     if (!choices.length) return;
     showSheet(
-      sheet.current,
+      owner,
       {
         title: "Where should the new bot live?",
         options: [...choices.map(machineLabel), "Cancel"],
@@ -750,27 +774,120 @@ function Screens({
       },
       (index) => {
         const chosen = choices[index];
-        if (chosen && can(chosen)) go(chosen);
+        if (!chosen) cancel?.();
+        else if (runtime.machines?.get().includes(chosen) && can(chosen)) go(chosen);
       },
     );
   };
-  // A file opened in Clawtrate goes to Import on a computer that can add its bot. Coming back from
-  // another app reconnects, and Import keeps the connection it opened on: it waits for that too.
-  const takesFile = (each: Runtime) => !!each.engine && available(each);
-  const fileGoes =
-    !!openedFile && !sample && (multiple ? machines.some(takesFile) : takesFile(runtime));
+  const { pickers } = runtime;
+  const [checked, setChecked] = useState<{
+    file: PickedFile;
+    kind: "bot" | "chat" | "unreadable";
+  } | null>(null);
+  const [offered, setOffered] = useState<PickedFile | null>(null);
+  const file =
+    engine &&
+    !sample &&
+    !adding &&
+    !settingsOpen &&
+    !duplicating &&
+    !SHEETS.includes(stackName) &&
+    ready
+      ? openedFile
+      : null;
+  // One too large for a chat is refused there, unread.
+  const json = file && /\.json$/i.test(file.name) && file.bytes <= MAX_FILE_BYTES;
   useEffect(() => {
-    if (!fileGoes || !openedFile || !nav.isReady()) return;
-    takeFile();
-    chooseMachine(takesFile, (chosen) =>
-      chosen === runtime
-        ? nav.navigate("import", { file: openedFile })
-        : visitMachine(chosen, { name: "import", file: openedFile }),
+    if (!file || !json) return;
+    let live = true;
+    void openedJson(file).then(
+      (text) => {
+        if (live) setChecked({ file, kind: botJson(text) ? "bot" : "chat" });
+      },
+      () => {
+        if (live) setChecked({ file, kind: "unreadable" });
+      },
     );
-    // The machine choice reads the machines and the navigator when it runs; the navigator is ready
-    // again on coming back from connecting another computer.
+    return () => {
+      live = false;
+    };
+  }, [file, json]);
+  const kind = json
+    ? checked?.file === file
+      ? checked.kind
+      : null
+    : file && /\.clawtratebot$/i.test(file.name)
+      ? "bot"
+      : "chat";
+  const takesFile = (each: Runtime) => !!each.engine && available(each);
+  const computers = multiple ? machines : [runtime];
+  // Connection and notification updates can replace the array without changing any choice.
+  const importers =
+    kind === "bot"
+      ? computers
+          .filter(takesFile)
+          .map((each) => String(each.generation))
+          .join(",")
+      : "";
+  const waiting =
+    kind === "bot" &&
+    !importers &&
+    computers.find((each) => each.client.store.get().connection.status !== "connected");
+  useEffect(() => {
+    if (!file || !kind || !nav.isReady() || nav.getCurrentRoute()?.name === "import") return;
+    const offer = () => {
+      if (kind === "chat") return setOffered(file);
+      const discard = () => {
+        pickers.remove(file.uri);
+        takeFile();
+      };
+      if (waiting) {
+        const computer = waiting.engineSession
+          ? machineLabel(waiting)
+          : waiting.client.store.get().connection.computer;
+        return showSheet(
+          file,
+          {
+            title: `Waiting for ${computer ?? "your computer"}…`,
+            options: ["Cancel"],
+            cancelButtonIndex: 0,
+            userInterfaceStyle: theme.scheme,
+          },
+          discard,
+        );
+      }
+      if (!importers) {
+        Alert.alert(
+          kind === "unreadable"
+            ? "The file couldn't be read."
+            : "You can't add bots on any connected computer.",
+        );
+        return discard();
+      }
+      chooseMachine(
+        file,
+        takesFile,
+        (chosen) => {
+          if (chosen === runtime) nav.navigate("import", { file });
+          else visitMachine(chosen, { name: "import", file });
+        },
+        discard,
+      );
+    };
+    let stop: (() => void) | undefined;
+    const present = () => {
+      stop = whenFileCanOpen(offer);
+    };
+    const timer = waiting ? setTimeout(present, 3000) : undefined;
+    if (!waiting) present();
+    return () => {
+      clearTimeout(timer);
+      stop?.();
+      dismissSheet(file);
+    };
+    // The picker reads the current choices again at the press.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fileGoes, openedFile, ready]);
+  }, [file, kind, waiting, importers, multiple, ready]);
   // An ended engine session leaves the shell: nothing it holds can be reached again.
   const ended = !!engineSession && connection.error?.code === DEVICE_SESSION_ENDED;
   if (adding || ended || (!multiple && !inShell(state, keptMismatchNow))) {
@@ -1048,7 +1165,7 @@ function Screens({
   const listLeft = split ? layout.list.x : 0;
   const chatLeft = split ? chatPane(layout, hidden).x : 0;
   const newBot = () =>
-    chooseMachine(available, (chosen) =>
+    chooseMachine(sheet.current, available, (chosen) =>
       chosen === runtime
         ? nav.dispatch(StackActions.push("newBot"))
         : visitMachine(chosen, { name: "newBot" }),
@@ -1226,7 +1343,7 @@ function Screens({
           autoFocus={
             route.name === "new" ||
             route.compose === true ||
-            ("write" in route && route.write) ||
+            ("write" in route && route.write && !openedFile) ||
             ("app" in route && !!route.app)
           }
           edit={
@@ -1239,20 +1356,11 @@ function Screens({
           onOpenTask={(target: OpenTarget) => {
             if (target.key === task.key) return;
             if (target.messageId || target.compose) {
-              const { botId, key, messageId } = target;
+              const { key, messageId } = target;
               return push({
                 ...conversationRoute(client.store.get(), target, "message"),
                 ...(target.compose && { compose: true }),
-                at: messageId
-                  ? {
-                      kind: "message",
-                      botId,
-                      key,
-                      messageId,
-                      said: "Showing the answer",
-                      query: "",
-                    }
-                  : null,
+                at: messageId ? { key, messageId, said: "Showing the answer" } : null,
               });
             }
             if (
@@ -1338,6 +1446,8 @@ function Screens({
   const followShown = () => {
     const route = nav.getCurrentRoute();
     setStackName(route?.name ?? "home");
+    // A different computer mounts a new navigator before Import. Keep the queue still until then.
+    if (route?.name === "import" && openedFile && route.params?.file === openedFile) takeFile();
     // Sending the request or removing its tag leaves the same app under the chat.
     setOverApps(
       (route?.name === "new" || route?.name === "task") &&
@@ -1871,6 +1981,13 @@ function Screens({
                             profile,
                           })
                         }
+                        onChat={({ botId, key, messageId, said }) => {
+                          if (!navigation.isFocused()) return;
+                          push({
+                            ...conversationRoute(client.store.get(), { botId, key }),
+                            at: messageId === null ? null : { key, messageId, said },
+                          });
+                        }}
                         onUsage={() => push({ ...profile, page: "usage" })}
                         onFiles={() => push({ ...profile, page: "files" })}
                         onDelete={(name) =>
@@ -2049,7 +2166,7 @@ function Screens({
                       visible
                       layout={panes(shape)}
                       onClose={() => navigation.goBack()}
-                      onOpen={openFromSettings}
+                      onOpen={openOnMachine}
                     />
                   ),
                   navigation,
@@ -2139,7 +2256,19 @@ function Screens({
           layout={layout}
           fullScreen={shape?.hasHinge === true}
           onClose={() => setSettingsOpen(false)}
-          onOpen={openFromSettings}
+          onOpen={openOnMachine}
+        />
+      )}
+      {file && offered === file && (
+        <FileBotSheet
+          file={file}
+          machines={computers}
+          onClose={takeFile}
+          onOpen={(machine, route) => {
+            setSettingsOpen(false);
+            setPaneSearching(false);
+            openOnMachine(machine, route);
+          }}
         />
       )}
       {duplicating && (
@@ -2336,8 +2465,21 @@ export function App() {
     return answers.listen(take);
   }, [base]);
   // Kept over every computer's screens: one paired after the file was opened still takes it.
-  const [openedFile, setOpenedFile] = useState<PickedFile | null>(null);
-  useEffect(() => base.opened?.(setOpenedFile), [base]);
+  const [files, setFiles] = useState<PickedFile[]>([]);
+  const openedFile = files[0] ?? null;
+  useEffect(
+    () =>
+      base.opened?.((file) =>
+        setFiles((before) =>
+          before.some((each) => each.uri === file.uri) ? before : [...before, file],
+        ),
+      ),
+    [base],
+  );
+  const takeFile = useCallback(
+    () => setFiles((before) => (before[0] === openedFile ? before.slice(1) : before)),
+    [openedFile],
+  );
   const [sample, setSample] = useState<Runtime | null>(null);
   const openSample = () => {
     if (runtime.engine) return;
@@ -2377,7 +2519,7 @@ export function App() {
                     visitMachine={visitMachine}
                     destination={current?.destination}
                     openedFile={openedFile}
-                    takeFile={() => setOpenedFile(null)}
+                    takeFile={takeFile}
                   />
                 </StatusAnnouncement.Provider>
               </WindowShapeProvider>

@@ -65,6 +65,10 @@ const SENTENCES: Record<keyof ReturnType<typeof computerWords>, [string, string]
     "The app there isn't the one in front on studio, so this wasn't sent. Bring it to the front with cmd+tab or cmd+space, then take a fresh screenshot.",
     "The app there isn't the one in front on the bot's computer, so this wasn't sent. Bring it to the front with cmd+tab or cmd+space, then take a fresh screenshot.",
   ],
+  behindRest: [
+    "The app there isn't the one in front on studio, so the rest wasn't sent. Bring it to the front with cmd+tab or cmd+space, then take a fresh screenshot before typing only the rest.",
+    "The app there isn't the one in front on the bot's computer, so the rest wasn't sent. Bring it to the front with cmd+tab or cmd+space, then take a fresh screenshot before typing only the rest.",
+  ],
   slow: [
     "System Settings didn't answer in time, so nothing was sent. Wait a moment, take a fresh screenshot and try again.",
     "System Settings didn't answer in time, so nothing was sent. Wait a moment, take a fresh screenshot and try again.",
