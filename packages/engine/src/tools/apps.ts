@@ -336,8 +336,13 @@ function filterValue(field: AppField, value: AppValue): AppValue {
   const { key, type } = field;
   if (typeof value === "string") {
     const text = value.trim();
-    if (type === "number" && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text))
-      value = Number(text);
+    if (type === "number" && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(text)) {
+      const n = Number(text);
+      // Compare significant digits so rounding or underflow can't select a different entry.
+      const digits = text.replace(".", "").match(/[1-9](?:\d*[1-9])?/)?.[0] ?? "0";
+      const kept = Math.abs(n).toExponential().split("e")[0]!.replace(".", "");
+      if (Math.abs(n) <= Number.MAX_SAFE_INTEGER && digits === kept) value = n;
+    }
     if (type === "yesno" && (text === "true" || text === "false")) value = text === "true";
     if (type === "time") value = /^-?\d+$/.test(text) ? Number(text) : (zonedTime(text) ?? value);
   }
@@ -352,9 +357,6 @@ function filterValue(field: AppField, value: AppValue): AppValue {
   };
   return refuse(`For ${key} (${type}), use ${form[type]}.`);
 }
-
-const RESTART =
-  "Start over without after or changed. If the app keeps changing, use a larger limit or a filter.";
 
 export const readAppRecords = defineTool({
   name: "read_app_records",
@@ -377,8 +379,10 @@ export const readAppRecords = defineTool({
     context,
   ) {
     const found = reach(context, appId, "read");
+    const advice = `Read all pages before changing entries. Try ${limit < ROWS ? "a larger limit or " : ""}a filter.`;
+    const restart = `Start over without after or changed. ${advice}`;
     if (changed !== undefined && changed !== found.app.changed)
-      return refuse(`The app changed. ${RESTART}`);
+      return refuse(`The app changed. ${restart}`);
     const collection = found.app.collections.find((each) => each.key === key);
     const has = found.app.collections.map((each) => each.key).join(", ");
     if (collection === undefined) return refuse(`The app has no ${key}. It has: ${has}.`);
@@ -418,13 +422,13 @@ export const readAppRecords = defineTool({
     sorted.sort((a, b) => way * compare(valueOf(a, by), valueOf(b, by)));
     const start = after === undefined ? 0 : sorted.findIndex(({ id }) => id === after) + 1;
     if (after !== undefined && start === 0)
-      return refuse(`No entry there has the id in after. ${RESTART}`);
+      return refuse(`No entry there has the id in after. ${restart}`);
     const rows = sorted.slice(start, start + limit);
     return JSON.stringify({
       changed: found.app.changed,
       ...(after !== undefined &&
         changed === undefined && {
-          warning: `Compare changed with the last page. If it differs, start over with a larger limit or a filter.`,
+          warning: `Compare changed with the last page. If it differs, start over. ${advice}`,
         }),
       matching: sorted.length,
       ...(leftOut && { left_out: leftOut }),

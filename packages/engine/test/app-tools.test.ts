@@ -285,6 +285,27 @@ describe("#6634: a bot uses an app", () => {
     expect(await read({ side: "Both" })).toMatch(/side.*choice.*Left/);
   });
 
+  it("#8452: a number in text cannot round to another entry's weight", async () => {
+    const e = await tools();
+    const app = e.make();
+    const run = e.asked();
+    e.add(app, "zero", { weight: 0 });
+    e.add(app, "large", { weight: 9007199254740992 });
+    const read = (weight: unknown) =>
+      e.call(run, readAppRecords, { app, collection: "sets", limit: 30, where: { weight } });
+    for (const weight of [
+      "9007199254740993",
+      "9007199254740992",
+      "0.10000000000000001",
+      "1e-400",
+      "1e3",
+      `0.${"0".repeat(400)}1`,
+    ])
+      expect((await read(weight)).refused).toMatch(/weight.*number.*1000/);
+    expect(JSON.parse((await read("-0.00")).text!).matching).toBe(1);
+    expect(JSON.parse((await read({ from: "+000.2500" })).text!).matching).toBe(1);
+  });
+
   it("#8453: paging by weight detects an edit, addition or removal between pages", async () => {
     const e = await tools();
     const app = e.make();
@@ -307,6 +328,22 @@ describe("#6634: a bot uses an app", () => {
       expect(await read({ after, changed })).toMatch(/changed.*Start over.*limit.*filter/);
       if (op.op === "update") expect((await read({ after })).warning).toMatch(/changed/);
     }
+  });
+
+  it("#8453: a bot writing between full pages is told to finish reading before it writes", async () => {
+    const e = await tools();
+    const app = e.make();
+    const run = e.asked();
+    for (let i = 0; i < 101; i++) e.add(app, String(i));
+    const read = (more: Given) =>
+      e.call(run, readAppRecords, { app, collection: "sets", limit: 100, ...more });
+    const { changed, rows } = JSON.parse((await read({})).text!);
+    const after = rows[99][0];
+    await e.call(run, changeAppRecords, { app, ops: [bench()] });
+    const { refused } = await read({ after, changed });
+    expect(refused).toMatch(/Read all pages before changing entries.*filter/);
+    expect(refused).not.toContain("limit");
+    expect(JSON.parse((await read({ after })).text!).warning).not.toContain("limit");
   });
 
   it("#6634: a change is made whole or not at all", async () => {
