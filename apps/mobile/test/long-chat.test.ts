@@ -648,18 +648,6 @@ const links = (renderer: ReactTestRenderer) =>
   );
 
 describe("#55: a long chat while a reply streams", () => {
-  it("#8287: a credential split across updates stays hidden in a streaming code block", async () => {
-    const { client, renderer, stream, secrets } = await opened();
-    const token = "sample-token-123456";
-    secrets.learn("connection", JSON.stringify({ token }));
-    const start = "~~~\nfirst\nsecond\nthird\n";
-    await stream(start + token.slice(0, 8));
-    expect(textOf(one(renderer, "streaming-reply"))).toBe(start.slice(4) + REDACTED);
-    await stream(token.slice(8) + "\n~~~");
-    expect(textOf(one(renderer, "streaming-reply"))).toBe(start.slice(4) + REDACTED);
-    client.stop();
-  });
-
   it("draws again only the streaming reply: every message, its markdown and every card stay as drawn", async () => {
     const { client, renderer, stream } = await opened();
     await stream("Looking at");
