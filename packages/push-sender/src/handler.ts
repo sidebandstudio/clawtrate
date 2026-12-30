@@ -298,7 +298,9 @@ export function createHandler(options: HandlerOptions): Handler {
         const timestamp = Math.floor(now() / 1000);
         const aps = {
           timestamp,
-          ...(event !== "end" && { "stale-date": timestamp + 3600 }),
+          ...(event === "end"
+            ? { "dismissal-date": timestamp + 30 }
+            : { "stale-date": timestamp + 3600 }),
           event,
           "content-state": { state, since },
           ...(start && {

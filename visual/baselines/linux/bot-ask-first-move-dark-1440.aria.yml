@@ -149,7 +149,7 @@
       - button "Knowledge"
     - region "Permissions":
       - heading "Permissions" [level=3]
-      - text: Ask before changes Otto can change or delete files and run commands without checking with you. A rule can still make it ask.
+      - text: Ask before changes Otto can change or delete files and run commands without checking with you. A rule can still make it ask. A change here applies from the next run. To end a run, open its chat and press Stop.
       - switch "Ask before changes"
       - button "Rules 2 ask first"
     - region "Model":

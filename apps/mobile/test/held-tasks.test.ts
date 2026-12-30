@@ -462,6 +462,28 @@ const notice = (drawn: Drawn) => textOf(one(drawn, "task-notice-text"));
 const draftOf = (made: Phone, key: string) => draftKey(made.chat.me.client.state.connection, key);
 
 describe("touching and holding a task on iPhone", () => {
+  it("#8301: Pin and Mark as unread in an open task menu never undo another device's change", async () => {
+    const made = await phone();
+    const { disk } = made;
+    const drawn = await draw(made);
+    const menu = (await hold(drawn, disk))!;
+    const other = await another(made);
+    await act(async () => {
+      const at = stamp(other.client);
+      await other.apply({ type: "pinTask", key: disk, pinned: true, stamp: at });
+      await other.apply({ type: "markTask", key: disk, unread: true, opened: false, stamp: at });
+    });
+    await settle(() => {
+      const titles = heldMenu(row(drawn, disk))?.titles;
+      return !!titles?.includes("Unpin") && titles.includes("Mark as read");
+    });
+    await choose(menu, "Pin");
+    await choose(menu, "Mark as unread");
+    expect(drawn.commands.filter(({ type }) => type === "pinTask" || type === "markTask")).toEqual(
+      [],
+    );
+  });
+
   it("F-056 F-022 F-277 F-278 F-648 F-715 #3417: the context menu and VoiceOver actions offer Rename, Regenerate name, Pin, Mark as unread, Copy link, Archive and Delete", async () => {
     const made = await phone();
     const drawn = await draw(made, { dark: true });
@@ -473,7 +495,7 @@ describe("touching and holding a task on iPhone", () => {
         { id: "task:rename", title: "Rename", symbol: "pencil" },
         { id: "task:regenerate", title: "Regenerate name", symbol: "arrow.triangle.2.circlepath" },
         { id: "task:pin", title: "Pin", symbol: "pin" },
-        { id: "task:mark", title: "Mark as unread", symbol: "message.badge" },
+        { id: "task:mark-unread", title: "Mark as unread", symbol: "message.badge" },
         { id: "task:copy", title: "Copy link", symbol: "link" },
         {
           id: "task:archive",

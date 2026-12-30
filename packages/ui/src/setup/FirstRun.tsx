@@ -28,11 +28,10 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { runsComputer } from "../access.ts";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { ENGINE_AGENT_LOGOS } from "../agent-logos.ts";
 import { Creature } from "../Avatar.tsx";
-import { workingBots } from "../engine-update.ts";
+import { agentUpdate, mayUpdateAgent, type updateByHand } from "./agent-update.ts";
 import { FolderNote } from "../import/BringParts.tsx";
 import { foundByProduct, type ChosenNote, type Found } from "../import/run.ts";
 import { BRING_WORDS as B, foundWords } from "../import/words.ts";
@@ -321,42 +320,22 @@ const canOfferFree = (row: EngineAgent): boolean =>
     ? row.canInstall || row.installCommand !== null
     : row.state === "unknown" && row.freeModels !== undefined && !isOff(row));
 
-/**
- * What an update of `row`'s agent that waits says: the bots at work on it on the engine's computer,
- * of those this person sees, and which of them go on only once somebody answers. One whose run is
- * queued doesn't hold it up. Undefined while no update waits.
- */
-function useUpdateWaits(row: EngineAgent | undefined): string | undefined {
-  const { accounts, bots, tasksByBot } = useClawtrateSelector(
-    (state) => ({ accounts: state.accounts, bots: state.bots, tasksByBot: state.tasksByBot }),
-    shallowEqual,
-  );
-  if (row?.updateWaits !== true) return undefined;
-  const on = bots.filter(
-    ({ id, worksOn }) =>
-      !worksOn &&
-      accounts.bindings.some((each) => each.botId === id && each.provider === row.agent),
-  );
-  const asking = workingBots({ bots: on, tasksByBot }, ["waiting"]);
-  const working = workingBots({ bots: on, tasksByBot }, ["running", "waiting"]);
-  const once = W.updatesOnce(AGENT_FACTS[row.agent].name, working);
-  return asking === null ? once : `${once} ${W.waitForAnswer(asking)}`;
-}
-
 /** Update on the row of an agent too old there, as pressed here or running since elsewhere. */
 function useAgentUpdate(row: EngineAgent | undefined) {
   const bridge = useBridge();
   const [press, setPress] = useState<"pending" | "failed" | null>(null);
-  const waits = useUpdateWaits(row);
-  const running = waits !== undefined || row?.updating === true || press === "pending";
+  const work = useClawtrateSelector(
+    (state) => ({ accounts: state.accounts, bots: state.bots, tasksByBot: state.tasksByBot }),
+    shallowEqual,
+  );
+  const status = agentUpdate(row, work, press);
+  const { running, waits } = status;
   const waited = useRef(false);
   useEffect(() => {
     waited.current = waits !== undefined;
   }, [waits]);
   return {
-    running,
-    waits,
-    failed: (press === "failed" || row?.updateBroke === true) && !running,
+    ...status,
     update: () => {
       if (row === undefined || running) return;
       setPress("pending");
@@ -384,27 +363,23 @@ function LookAgain() {
   );
 }
 
-/** The engine said how a person updates it: one from before says nothing. */
-const saysHow = (row: EngineAgent): boolean =>
-  row.homebrewAhead === true || row.updateTo !== undefined || row.updateCommand !== undefined;
-
-/**
- * What a person runs to update an agent themselves, behind Other ways, or why nothing is there.
- * `inRow`, the agent's own row already has Check again.
- */
-function UpdateByHand({ row, inRow = false }: { row: EngineAgent; inRow?: boolean }) {
-  if (row.homebrewAhead) return <p className="fr-line">{W.homebrewAhead}</p>;
-  if (row.updateTo !== undefined)
+function UpdateByHand({
+  how,
+  inRow = false,
+}: {
+  how: NonNullable<ReturnType<typeof updateByHand>>;
+  inRow?: boolean;
+}) {
+  if (how.command === undefined)
     return (
       <>
-        <p className="fr-line">{W.updateYourself(AGENT_FACTS[row.agent].name, row.updateTo)}</p>
-        {!inRow && <LookAgain />}
+        <p className="fr-line">{how.line}</p>
+        {how.check && !inRow && <LookAgain />}
       </>
     );
-  if (row.updateCommand === undefined) return null;
   return (
-    <OtherWays line={W.updateByHand}>
-      <Code line={row.updateCommand} />
+    <OtherWays line={how.line}>
+      <Code line={how.command} />
       <LookAgain />
     </OtherWays>
   );
@@ -425,10 +400,9 @@ export function AgentUpdate({
   const connection = useClawtrateSelector((state) => state.connection);
   const agents = useClawtrateSelector((state) => state.engineAgents);
   const row = agents?.find((each) => each.agent === agent);
-  const { running, waits, failed, update } = useAgentUpdate(row);
-  if (row?.programNeeds === undefined || !connection.canManage || !runsComputer(connection))
-    return null;
-  if (!running && !failed && !row.canUpdate && !saysHow(row)) return null;
+  const { running, waits, failed, failure, label, byHand, update } = useAgentUpdate(row);
+  if (row?.programNeeds === undefined || !mayUpdateAgent(connection)) return null;
+  if (!running && !failed && !label && !byHand) return null;
   const { name } = AGENT_FACTS[row.agent];
   return (
     <div className={`fr-update ${className}`.trim()} data-testid="agent-update">
@@ -439,20 +413,20 @@ export function AgentUpdate({
       )}
       {failed && (
         <p className="fr-line" role="alert">
-          {row.updateBroke ? W.brokeUpdating(name) : W.didntUpdate(name)}
+          {failure}
         </p>
       )}
       {!running && !failed && row.updateLosesChats && (
         <p className="fr-line">{W.losesChats(name, connection.computer ?? "this computer")}</p>
       )}
-      {!running && row.canUpdate && (
+      {label && (
         <div className="fr-acts">
           <Button primary={false} onClick={update}>
-            {failed ? W.tryAgain : W.update}
+            {label}
           </Button>
         </div>
       )}
-      {!running && (failed || !row.canUpdate) && <UpdateByHand row={row} />}
+      {byHand && <UpdateByHand how={byHand} />}
     </div>
   );
 }
@@ -473,7 +447,7 @@ function OldAgent({
 }) {
   const { agent, state } = row;
   const { name } = AGENT_FACTS[agent];
-  const { running, waits, failed, update } = useAgentUpdate(row);
+  const { running, waits, failed, failure, label, byHand, update } = useAgentUpdate(row);
   return (
     <li className="fr-agent" data-agent={agent} data-state={state} data-fold={fold}>
       <div className="fr-row">
@@ -484,9 +458,7 @@ function OldAgent({
             {running
               ? (waits ?? <span className="fr-shim">{W.updating(name)}</span>)
               : failed
-                ? row.updateBroke
-                  ? W.brokeUpdating(name)
-                  : W.didntUpdate(name)
+                ? failure
                 : W.updateFirst(name, computer)}
           </p>
           {!running && !failed && row.updateLosesChats && (
@@ -495,13 +467,13 @@ function OldAgent({
         </div>
         {!running && (
           <Button primary={primary} onClick={row.canUpdate ? update : checkAgain}>
-            {!row.canUpdate ? W.checkAgain : failed ? W.tryAgain : W.update}
+            {label ?? W.checkAgain}
           </Button>
         )}
       </div>
-      {!running && (failed || !row.canUpdate) && saysHow(row) && (
+      {byHand && (
         <div className="fr-by-hand">
-          <UpdateByHand row={row} inRow />
+          <UpdateByHand how={byHand} inRow />
         </div>
       )}
     </li>
@@ -2393,7 +2365,7 @@ export function FirstRun({
             }
             answer={
               first && !fromNewBot && !agents.some((row) => row.state === "looking")
-                ? firstAnswer(usable, computer, firstAccounts, now, saved)
+                ? firstAnswer(usable, computer, firstAccounts, now, saved, warnings)
                 : null
             }
             gateway={gateway}

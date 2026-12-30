@@ -32,7 +32,6 @@ import {
   font,
   foregroundStyle,
   frame,
-  lineLimit,
   listRowBackground,
   listStyle,
   onSubmit,
@@ -46,6 +45,7 @@ import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { AccessibilityInfo, Linking, Modal, Platform, Share } from "react-native";
 import { signInOf, useAgentSignIn, type Doing } from "../agent-sign-in.ts";
 import { ENGINE_AGENT_NAMES } from "../../../../packages/ui/src/bots/words.ts";
+import { mayUpdateAgent } from "../../../../packages/ui/src/setup/agent-update.ts";
 import { machineName } from "../../../../packages/ui/src/format.ts";
 import { helpAsk, HELP_ASK_WORDS } from "../../../../packages/ui/src/help-ask.ts";
 import { fixLabel, HELP_WORDS, OUTCOME_WORDS } from "../../../../packages/ui/src/help-prompt.ts";
@@ -66,10 +66,11 @@ import { refusalWords } from "../presentation/composer.ts";
 import { useClawtrateState, useRuntime } from "../runtime.ts";
 import { useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
+import { AgentUpdate, helpProgram } from "./AgentUpdate.tsx";
 import { useSheetAnimation } from "./motion.ts";
 import { ScreenFrame } from "./ScreenFrame.tsx";
 import { SheetHeader } from "./SheetHeader.tsx";
-import { mainButton, SHEET_TURNS } from "./ui.tsx";
+import { mainButton, MultilineField, SHEET_TURNS } from "./ui.tsx";
 import { MoveSheet } from "./WhereItWorks.tsx";
 
 const MARKS: Record<
@@ -190,7 +191,10 @@ export function HelpSheet({
     (fix === "model" && onModel !== undefined)
       ? fix
       : undefined;
-  const fixable = (help?.checks ?? []).some((check) => offeredFix(check) !== undefined);
+  const program = helpProgram(state, subject.botId);
+  const fixable =
+    (program?.canUpdate && mayUpdateAgent(state.connection)) ||
+    (help?.checks ?? []).some((check) => offeredFix(check) !== undefined);
   const taker = onOpenTask ? helpAsk(state) : null;
   // The person's own message, in a new chat with the bot. Closed meanwhile, the chat waits in the
   // list.
@@ -340,12 +344,20 @@ export function HelpSheet({
               modifiers={[listRowBackground(c["bg-bubble"])]}
             >
               {(help?.checks ?? []).map((check, index) => {
-                const mark = MARKS[check.outcome];
+                const here = program && check.id === "program";
+                const old = here && program.programNeeds;
+                const outcome = old
+                  ? program.updateWaits || program.updating
+                    ? "waiting"
+                    : "problem"
+                  : check.outcome;
+                const mark = MARKS[outcome];
+                const reason = old && check.outcome === "ok" ? null : check.reason;
                 const from = HELP_WORDS.from(check.source);
                 const { account } = check;
                 const held = doing !== null && doing.key === account ? doing : null;
                 const offered = offeredFix(check);
-                const spoken = [check.line, check.instead, check.reason, from].filter(Boolean);
+                const spoken = [check.line, check.instead, reason, from].filter(Boolean);
                 return (
                   // The engine checks each of its programs under one id.
                   <VStack key={`${check.id}:${index}`} alignment="leading" spacing={8}>
@@ -355,7 +367,7 @@ export function HelpSheet({
                       spacing={MARK_GAP}
                       modifiers={[
                         accessibilityElement("ignore"),
-                        accessibilityLabel(`${OUTCOME_WORDS[check.outcome]}: ${spoken.join(" ")}`),
+                        accessibilityLabel(`${OUTCOME_WORDS[outcome]}: ${spoken.join(" ")}`),
                       ]}
                     >
                       <Image
@@ -366,12 +378,23 @@ export function HelpSheet({
                       <VStack alignment="leading" spacing={2}>
                         <UIText modifiers={[foregroundStyle(c.text)]}>{check.line}</UIText>
                         {check.instead ? note(check.instead, "text") : null}
-                        <UIText modifiers={[font({ textStyle: "subheadline" }), muted]}>
-                          {check.reason}
-                        </UIText>
+                        {reason && (
+                          <UIText modifiers={[font({ textStyle: "subheadline" }), muted]}>
+                            {reason}
+                          </UIText>
+                        )}
                         <UIText modifiers={[font({ textStyle: "footnote" }), muted]}>{from}</UIText>
                       </VStack>
                     </HStack>
+                    {here && (
+                      <AgentUpdate
+                        key={program.agent}
+                        row={program}
+                        state={state}
+                        subject={subject}
+                        busy={busy}
+                      />
+                    )}
                     {offered ? (
                       <VStack
                         alignment="leading"
@@ -515,19 +538,16 @@ function ReportPage({ initial, back }: { initial: string; back: (text: string) =
         >
           <Section modifiers={rows}>
             <UIText modifiers={muted}>{R.edit}</UIText>
-            <TextField
+            <MultilineField
               testID="help-report-text"
-              axis="vertical"
+              min={9}
+              max={16}
               text={field}
               onTextChange={(value) => {
                 setText(value);
                 setStatus("");
               }}
-              modifiers={[
-                accessibilityLabel(R.field),
-                autocorrectionDisabled(),
-                lineLimit({ min: 9, max: 16 }),
-              ]}
+              modifiers={[accessibilityLabel(R.field), autocorrectionDisabled()]}
             />
             {status ? <UIText modifiers={muted}>{status}</UIText> : null}
           </Section>

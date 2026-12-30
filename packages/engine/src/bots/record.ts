@@ -447,7 +447,7 @@ export function withAsksWithout(db: DatabaseSync, bots: ShellBot[]): ShellBot[] 
   return bots.map((bot) => {
     if (bot.agent !== "opencode" || bot.permissions !== "ask") return bot;
     const parts = readMeta(db, saidWithoutOf(bot.id)) ?? "helpers";
-    return { ...bot, asksWithout: asksWithoutText(bot.name, AGENT_NAMES[bot.agent], parts) };
+    return { ...bot, asksWithout: asksWithoutText(parts) };
   });
 }
 

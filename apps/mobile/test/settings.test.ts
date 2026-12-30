@@ -5,6 +5,7 @@
 
 import {
   createStore,
+  ENGINE_UNCONFIRMED,
   figureOf,
   gatewayStamp,
   initialState,
@@ -3586,6 +3587,141 @@ describe("Providers in iPhone Settings on the engine", () => {
       (node) => typeof node.type === "string" && node.props.testID === `provider-${id}`,
     ).props.accessibilityLabel as string;
 
+  const updatingOn = { ...connected, gatewayId: "fixture", target: 1 };
+  const old = {
+    agent: "claude",
+    state: "ready",
+    canUpdate: true,
+    programNeeds: "runs",
+    updateCommand: "update claude-code",
+  } as EngineAgent;
+
+  it("#8258: Subscriptions keeps one update across two plans, leaving the page and reopening on Duo, with a copyable command after failure", async () => {
+    const end = Promise.withResolvers<unknown>();
+    const screen = await usageSettings(
+      async (command) => (command.type === "updateAgent" ? end.promise : undefined),
+      undefined,
+      undefined,
+      true,
+    );
+    onTestFinished(() => {
+      native.window.fontScale = 1;
+      native.app.currentState = "active";
+      screen.dispose();
+    });
+    await screen.render({ accounts, connection: updatingOn, engineAgents: [old] });
+    await screen.button("providers-open");
+    const update = screen.byId("update-claude").props.onPress;
+    native.app.currentState = "background";
+    await screen.button("update-claude");
+    expect(screen.send.mock.calls.flat().some((each) => each.type === "updateAgent")).toBe(false);
+    native.app.currentState = "active";
+    await screen.button("update-claude");
+    await screen.back();
+    await act(async () => update({ nativeEvent: {} }));
+    native.window.fontScale = 3.12;
+    await screen.render(openDuo("horizontal"));
+    await screen.button("providers-open");
+    expect(screen.text()).toContain("Updating Claude Code…");
+    expect(
+      screen.send.mock.calls.flat().filter((each) => each.type === "updateAgent"),
+    ).toHaveLength(1);
+    await act(async () => end.resolve({ result: "failed", reason: "installer-failed" }));
+    expect(screen.text()).toContain("Claude Code didn't update.");
+    expect(textOf(screen.byId("update-claude"))).toBe("Try again");
+    const copy = screen.byId("update-copy-claude");
+    expect(copy.props.style({ pressed: false })).toContainEqual(
+      expect.objectContaining({ alignSelf: "stretch" }),
+    );
+    await screen.button("update-copy-claude");
+    expect(native.copy).toHaveBeenCalledWith(old.updateCommand, "Copied command");
+    await screen.button("update-check-claude");
+    expect(screen.send).toHaveBeenCalledWith({ type: "refreshAccounts", fresh: true });
+  });
+
+  it("#8258: switching computers during an update keeps its answer and its presses on the computer chosen in Settings", async () => {
+    const { renderer, one, two, second } = pairedSettings(true, openDuo("horizontal").layout);
+    onTestFinished(() => void act(() => renderer.unmount()));
+    const choose = (id: number) =>
+      act(() =>
+        renderer.root.findByProps({ testID: "settings-computer" }).props.onSelectionChange(id),
+      );
+    const end = Promise.withResolvers<{ result: "failed"; reason: "installer-failed" }>();
+    act(() => second.update((state) => ({ ...state, accounts, engineAgents: [old] })));
+    choose(2);
+    press(renderer, "providers-open");
+    vi.mocked(two.send).mockImplementationOnce(() => end.promise);
+    press(renderer, "update-claude");
+    choose(1);
+    native.announce.mockClear();
+    await act(async () => end.resolve({ result: "failed", reason: "installer-failed" }));
+    expect(one.send).not.toHaveBeenCalledWith({ type: "updateAgent", agent: "claude" });
+    expect(two.send).toHaveBeenCalledWith({ type: "updateAgent", agent: "claude" });
+    expect(said("Claude Code didn't update.")).toBe(false);
+    expect(shownText(renderer.root)).not.toContain("Claude Code didn't update.");
+    choose(2);
+    expect(shownText(renderer.root)).toContain("Claude Code didn't update.");
+  });
+
+  it("#8258: an unconfirmed update follows the computer through reconnect and a refusal leaves Try again and the command", async () => {
+    const end = Promise.withResolvers<unknown>();
+    let first = true;
+    const screen = await usageSettings(
+      async (command) => {
+        if (command.type !== "updateAgent") return;
+        if (!first) throw new Error("Refused.");
+        first = false;
+        return end.promise;
+      },
+      undefined,
+      undefined,
+      true,
+    );
+    onTestFinished(() => void screen.dispose());
+    await screen.render({ accounts, connection: updatingOn, engineAgents: [old] });
+    await screen.button("providers-open");
+    await screen.button("update-claude");
+    await screen.render({ connection: { status: "disconnected" } });
+    await act(async () => end.reject(Object.assign(new Error(), { name: "OutcomeUnknownError" })));
+    await screen.render({
+      connection: { status: "connected", connectedAt: 2 },
+      engineAgents: [{ ...old, updating: true }],
+    });
+    expect(screen.text()).toContain("Updating Claude Code…");
+    expect(screen.text()).not.toContain(ENGINE_UNCONFIRMED);
+    await screen.render({ engineAgents: [old] });
+    expect(screen.text()).toContain(ENGINE_UNCONFIRMED);
+    expect(screen.byId("update-copy-claude").props.accessibilityLabel).toContain(old.updateCommand);
+    await screen.button("update-claude");
+    expect(screen.text()).toContain("Claude Code didn't update.");
+    expect(textOf(screen.byId("update-claude"))).toBe("Try again");
+    expect(screen.byId("update-copy-claude").props.accessibilityLabel).toContain(old.updateCommand);
+  });
+
+  it("#8258: Subscriptions follows another device's update and shows only the engine's manual routes where it can't update", async () => {
+    const screen = await usageSettings(undefined, undefined, undefined, true);
+    onTestFinished(() => void screen.dispose());
+    await screen.render({
+      accounts,
+      connection: updatingOn,
+      engineAgents: [{ ...old, updateWaits: true }],
+    });
+    await screen.button("providers-open");
+    expect(screen.text()).toContain("Claude Code updates once the bots finish.");
+    await screen.render({ engineAgents: [{ ...old, updating: true }] });
+    expect(screen.text()).toContain("Updating Claude Code…");
+    expect(() => screen.byId("update-claude")).toThrow();
+    const { canUpdate: _canUpdate, ...manual } = old;
+    await screen.render({ engineAgents: [manual] });
+    expect(() => screen.byId("update-claude")).toThrow();
+    expect(screen.byId("update-copy-claude").props.accessibilityLabel).toContain(old.updateCommand);
+    await screen.render({ engineAgents: [{ ...manual, updateTo: "3.1" }] });
+    expect(screen.text()).toContain("Update it to version 3.1");
+    expect(() => screen.byId("update-copy-claude")).toThrow();
+    await screen.render({ engineAgents: [{ ...old, updateBroke: true }] });
+    expect(screen.text()).toContain("Claude Code didn't update, and now it doesn't start.");
+  });
+
   it("F-476 F-477: lists each agent's subscriptions with their state and the bots on each, and a bot opens", () => {
     const gateway = settings(vi.fn(), connected, null, () => {}, undefined, false, {}, extra);
     expect(gateway.renderer.root.findAll((node) => node.props.testID === "providers-open")).toEqual(
@@ -4514,6 +4650,32 @@ describe("F-206: Notifications in iPhone Settings", () => {
     press(renderer, "notifications-open-settings");
     expect(native.openURL).toHaveBeenCalledExactlyOnceWith("app-settings:notifications");
     expect(byRole(renderer, "button", "Turn on notifications")).toEqual([]);
+    act(() => renderer.unmount());
+  });
+
+  it("#7457: the switch names the Lock Screen and Live Activities in a widget build", () => {
+    const { renderer } = open("granted", { on: createStore(false), set: vi.fn(), widgets: true });
+    press(renderer, "notifications");
+    expect(texts(renderer)).toContain(
+      "Turn on for notification previews, Lock Screen widgets, names in Live Activities and widget updates while the app is closed.",
+    );
+    act(() => renderer.unmount());
+  });
+
+  it("#7457: if the phone cannot hide widget words, the switch stays on and says so", async () => {
+    const on = createStore(true);
+    const set = vi.fn(on.set).mockImplementationOnce(() => {
+      throw new Error("unavailable");
+    });
+    const { renderer } = open("granted", { on, set, widgets: true });
+    press(renderer, "notifications");
+    await flip(renderer, "Show what bots say", false);
+    expect(theSwitch(renderer, "Show what bots say").props.isOn).toBe(true);
+    expect(texts(renderer)).toContain("This iPhone couldn't save this choice.");
+    expect(said("This iPhone couldn't save this choice.")).toBe(true);
+    await flip(renderer, "Show what bots say", false);
+    expect(theSwitch(renderer, "Show what bots say").props.isOn).toBe(false);
+    expect(texts(renderer)).not.toContain("This iPhone couldn't save this choice.");
     act(() => renderer.unmount());
   });
 
