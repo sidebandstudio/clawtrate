@@ -3,6 +3,7 @@
 // held, a bot with none yet, and the chat's one row for a call a rule blocked. The rules, statuses
 // and tools are made up, as the engine's shell gives them (packages/engine/src/bots/record.ts).
 import { test, type Page } from "@playwright/test";
+import { ENGINE_AWAY } from "../packages/core/src/failure-words.ts";
 import type { Bot, ClawtrateState, EngineLine } from "../packages/core/src/index.ts";
 import {
   contextFor,
@@ -19,6 +20,7 @@ import { ASKS_HELD, askStatuses, RULES_ENFORCED } from "../packages/agents/src/r
 import { applyEvents, type TaskRecord } from "../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
 import { approvalCard } from "../packages/engine-client/src/fold/cards.ts";
+import { NOT_CONNECTED } from "../packages/engine-client/src/requests.ts";
 import { onEngine, OPEN, TASK, type Fixture } from "./link-chips-helpers.ts";
 
 const PANE = `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings`;
@@ -602,7 +604,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       page,
     }) => {
       await withRules(page, "dark", "claude", undefined, undefined);
-      await page.evaluate(() => {
+      await page.evaluate((reason) => {
         const { clawtrateFixture: fixture } = window as unknown as {
           clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
         };
@@ -611,14 +613,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         fixture.invoke = async (command) => {
           if (command.type !== "listWorkspace" || !away) return invoke(command);
           away = false;
-          throw new Error("Not connected to the engine.");
+          throw new Error(reason);
         };
-      });
+      }, NOT_CONNECTED);
       const tab = await openRules(page);
       const use = tab.getByRole("button", { name: "Use Only these files" });
       await expect(
         tab.getByText(
-          "Couldn't read Otto's folder, so there is nothing to choose from. Not connected to the engine.",
+          `Couldn't read Otto's folder, so there is nothing to choose from. ${ENGINE_AWAY}`,
+          { exact: true },
         ),
       ).toBeVisible();
       await expect(use).toBeDisabled();
