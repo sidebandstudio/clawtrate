@@ -36,7 +36,6 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
-  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -139,14 +138,14 @@ type Notice = {
 
 type NameRequest = {
   sessionId: string;
-  botId: string;
   at: GatewayStamp;
   notice?: Pick<Notice, "text" | "tone">;
 };
 type NameRequests = ReadonlyMap<string, NameRequest>;
+type RequestsByBot = ReadonlyMap<string, NameRequests>;
 
 // A list can close before an answer. Its result stays here until that list shows it.
-const namingByClient = new WeakMap<PhoneClient, Store<NameRequests>>();
+const namingByClient = new WeakMap<PhoneClient, Store<RequestsByBot>>();
 
 /** A line with Restore that a list left behind, for the next list of the bot's tasks. */
 type Handed = { botId: string; at: GatewayStamp; notice: Notice; until: number };
@@ -186,12 +185,36 @@ function putRename(
   store.set(next);
 }
 
-function taskNameRequests(client: PhoneClient): Store<NameRequests> {
+function taskNameRequests(client: PhoneClient): Store<RequestsByBot> {
   const existing = namingByClient.get(client);
   if (existing) return existing;
-  const created = createStore<NameRequests>(new Map());
+  const created = createStore<RequestsByBot>(new Map());
   namingByClient.set(client, created);
   return created;
+}
+
+function putNameRequest(
+  store: Store<RequestsByBot>,
+  botId: string,
+  key: string,
+  request: NameRequest | null,
+) {
+  const next = new Map(store.get());
+  const requests = new Map(next.get(botId));
+  if (request) requests.set(key, request);
+  else requests.delete(key);
+  if (requests.size) next.set(botId, requests);
+  else next.delete(botId);
+  store.set(next);
+}
+
+export function useTaskNames() {
+  const { client } = useRuntime();
+  const sheets = renameSheets(client);
+  const pending = taskNameRequests(client);
+  const renames = useSyncExternalStore(sheets.subscribe, sheets.get);
+  const requests = useSyncExternalStore(pending.subscribe, pending.get);
+  return (id: string) => ({ shared: renames.get(id), nameRequests: requests.get(id) });
 }
 
 function matchesNameRequest(
@@ -216,15 +239,7 @@ export type HeldRow = {
  * A bot's task actions on its list. `openKey` is the task whose chat shows beside the list;
  * `onTaskGone` takes the person back to the list when this phone archived or deleted it.
  */
-export function useTaskActions({
-  state,
-  bot,
-  now,
-  openKey,
-  onTaskGone,
-  onOpenBeside,
-  onOpen,
-}: {
+type TaskList = {
   state: ClawtrateState;
   bot: Bot;
   /** The list's clock, for the archived rows' times. */
@@ -234,6 +249,31 @@ export function useTaskActions({
   onOpenBeside?: ((task: Task) => void) | undefined;
   /** Opens a task's chat: a settled row reopens its task and opens it, as the desktop's does. */
   onOpen?: ((key: string) => void) | undefined;
+};
+
+export function useTaskActions(options: TaskList) {
+  const { client } = useRuntime();
+  const sheets = renameSheets(client);
+  const pending = taskNameRequests(client);
+  const { id } = options.bot;
+  const shared = useSyncExternalStore(sheets.subscribe, () => sheets.get().get(id));
+  const nameRequests = useSyncExternalStore(pending.subscribe, () => pending.get().get(id));
+  return useHostedTaskActions({ ...options, shared, nameRequests });
+}
+
+export function useHostedTaskActions({
+  state,
+  bot,
+  now,
+  openKey,
+  onTaskGone,
+  onOpenBeside,
+  onOpen,
+  shared,
+  nameRequests,
+}: TaskList & {
+  shared: SharedRename | undefined;
+  nameRequests: NameRequests | undefined;
 }) {
   const { send, redact, drafts, questions, attached, client } = useRuntime();
   const { scheme } = useTheme();
@@ -295,8 +335,7 @@ export function useTaskActions({
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [renames, setRenames] = useState<Renaming[]>([]);
-  const sheets = useMemo(() => renameSheets(client), [client]);
-  const shared = useSyncExternalStore(sheets.subscribe, () => sheets.get().get(bot.id));
+  const sheets = renameSheets(client);
   const setRenaming = (open: OpenRename | null) =>
     putRename(sheets, bot.id, open && { open, owner: owner.current, left: 0 });
   useEffect(() => {
@@ -315,8 +354,7 @@ export function useTaskActions({
         putRename(sheets, bot.id, { ...held, owner: rest.at(-1) ?? null, left: Date.now() });
     };
   }, [client, bot.id, sheets]);
-  const pendingNames = useMemo(() => taskNameRequests(client), [client]);
-  const nameRequests = useSyncExternalStore(pendingNames.subscribe, pendingNames.get);
+  const pendingNames = taskNameRequests(client);
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
   // Archived tasks this phone deleted or restored: gone from the group at once.
   const [gone, setGone] = useState<ReadonlyMap<string, number | null>>(() => new Map());
@@ -400,12 +438,11 @@ export function useTaskActions({
   useEffect(() => {
     if (!mounted.current || notice || !stillOn(opened, client.store.get().connection)) return;
     // Read the store at the point of claiming so two lists can never show the same result.
-    const current = pendingNames.get();
+    const current = pendingNames.get().get(bot.id);
+    if (!current) return;
     for (const [key, request] of current) {
-      if (!request.notice || request.botId !== bot.id || !sameStamp(request.at, opened)) continue;
-      const remaining = new Map(current);
-      remaining.delete(key);
-      pendingNames.set(remaining);
+      if (!request.notice || !sameStamp(request.at, opened)) continue;
+      putNameRequest(pendingNames, bot.id, key, null);
       tell(request.notice);
       break;
     }
@@ -554,7 +591,7 @@ export function useTaskActions({
   const regenerate = async (held: HeldTask, at: GatewayStamp) => {
     const { key, sessionId } = held;
     if (!sessionId) return tell({ text: W.taskChanged, tone: "danger" });
-    const current = pendingNames.get().get(key);
+    const current = pendingNames.get().get(bot.id)?.get(key);
     if (!current?.notice && matchesNameRequest(current, sessionId, at)) return;
     const connection = client.store.get().connection;
     if (
@@ -563,8 +600,8 @@ export function useTaskActions({
       !sameStamp(at, gatewayStamp(connection))
     )
       return tell({ text: W.connectionChanged, tone: "danger" });
-    const request = { sessionId, botId: bot.id, at };
-    pendingNames.update((all) => new Map(all).set(key, request));
+    const request = { sessionId, at };
+    putNameRequest(pendingNames, bot.id, key, request);
     setNotice(null);
     say(W.regeneratingName);
 
@@ -585,17 +622,12 @@ export function useTaskActions({
     } finally {
       clearTimeout(timer);
     }
-    pendingNames.update((all) => {
-      if (all.get(key) !== request) return all;
-      const next = new Map(all);
-      if (feedback) next.set(key, { ...request, notice: feedback });
-      else next.delete(key);
-      return next;
-    });
+    if (pendingNames.get().get(bot.id)?.get(key) === request)
+      putNameRequest(pendingNames, bot.id, key, feedback ? { ...request, notice: feedback } : null);
   };
 
   const regenerating = (task: Task) => {
-    const request = nameRequests.get(task.key);
+    const request = nameRequests?.get(task.key);
     return (
       !request?.notice &&
       stillOn(opened, state.connection) &&

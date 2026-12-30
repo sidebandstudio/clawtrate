@@ -248,6 +248,7 @@ import { changesHere, modelChanges } from "../presentation/task-model.ts";
 import type { Attachment } from "../task-files.ts";
 import { Exchange } from "./Exchange.tsx";
 import { TaskInfo } from "./TaskInfo.tsx";
+import { watchMachine } from "../engine.ts";
 import { useRuntime } from "../runtime.ts";
 import { accessibilitySize, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { canLoadHere } from "../presentation/bot-files.ts";
@@ -1025,7 +1026,7 @@ function TeamRequest({
     };
   }, [send, key, pending]);
   const transcript = useSyncExternalStore(
-    client.store.subscribe,
+    watchMachine(client.store),
     () => client.store.get().transcripts[key],
   );
   const ready = held && taskInSync(client.store.get(), key);
