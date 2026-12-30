@@ -44,7 +44,7 @@ export type PushHost = {
   sender: string;
   system: PushSystem;
   briefs: Briefs | null;
-  widgets?: Pick<Widgets, "widgetPush" | "widgetToken" | "addListener">;
+  widgets?: Pick<Widgets, "showWords" | "widgetPush" | "widgetToken" | "addListener">;
   /**
    * Where the phone keeps the address the sender answered: this device's Keychain alone, never
    * backed up or synced, so a phone restored from a backup can't take over this one's alerts.

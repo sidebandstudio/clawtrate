@@ -107,7 +107,7 @@ export type Push = {
   /** This engine was removed: its bots' names go from the extension, and none are written again. */
   forget(engineId: string): void;
   /** "Show what bots say": null in a build without briefs. */
-  showWords: { on: Store<boolean>; set(on: boolean): void } | null;
+  showWords: { on: Store<boolean>; widgets?: boolean; set(on: boolean): void } | null;
   choices: Store<PushChoices>;
   setKind(kind: PushKind, on: boolean): void;
   device: Store<boolean | number>;
@@ -155,6 +155,7 @@ const phones = new WeakMap<
     startToken: string | undefined;
     tokens: Map<string, { token: string; address: Promise<string> }>;
     words: Store<boolean>;
+    wordsSaved: boolean;
     device: Store<boolean | number>;
     forgot: Promise<void>;
     moved: Store<number>;
@@ -177,10 +178,15 @@ export function createPush(
     device: createStore<boolean | number>(
       saved === "off" ? false : stillOff(Number(saved), Date.now()) ? Number(saved) : true,
     ),
+    wordsSaved: !widgets,
     words: createStore(briefs !== null && kept.get(SHOW_WORDS) === "on"),
     forgot: Promise.resolve(),
     moved: createStore(0),
   };
+  const syncWords = () => {
+    if (widgets && !phone.wordsSaved) phone.wordsSaved = widgets.showWords(phone.words.get());
+  };
+  syncWords();
   phones.set(host, phone);
   const { words, device } = phone;
   // Once a launch. Given the address it kept, the sender keeps it with this launch's token; one it
@@ -474,7 +480,11 @@ export function createPush(
     },
     showWords: briefs && {
       on: words,
+      widgets: !!widgets,
       set: (on) => {
+        if (widgets && !widgets.showWords(on))
+          throw new Error("This iPhone couldn't save this choice.");
+        phone.wordsSaved = true;
         kept.set(SHOW_WORDS, on ? "on" : "");
         phone.forgot = on ? Promise.resolve() : briefs.forget();
         words.set(on);
@@ -484,6 +494,7 @@ export function createPush(
     sent: () =>
       quietly((looked ??= now().then((answer) => (answer === "undetermined" ? ask() : undefined)))),
     foreground: (open) => {
+      if (open) syncWords();
       const before = permission.get();
       const moved = zoneSent !== null && zoneSent !== viewerZone();
       quietly(

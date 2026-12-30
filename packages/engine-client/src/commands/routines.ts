@@ -50,7 +50,7 @@ import { shownRecord } from "../fold/record.ts";
 import { transcriptOf } from "../fold/transcript.ts";
 import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
 import type { Handlers } from "../session.ts";
-import { heldTo } from "./bots.ts";
+import { heldTo, heldToHello } from "./bots.ts";
 import { putForRoutine } from "./files.ts";
 
 /** Where a routine's runs go here: a new task each run, or the same task every time. */
@@ -424,7 +424,11 @@ async function readOne(client: EngineClient, id: string): Promise<CheckIn | null
  * Every check-in, or one bot's, as the list gives it: each text cut to a preview. One whose bot was
  * removed is not a routine anyone can have.
  */
-export async function listAll(client: EngineClient, botId?: string, forDelete = false) {
+export async function listAll(
+  client: Pick<EngineClient, "read">,
+  botId?: string,
+  forDelete = false,
+) {
   const listed: CheckIn[] = [];
   let after: Cursor | null = null;
   do {
@@ -457,7 +461,7 @@ const readAll = async (client: EngineClient, botId?: string) =>
 
 /** A run's page, newest first; with `due`, of those due then, which an older engine doesn't heed. */
 const runsPage = (
-  client: EngineClient,
+  client: Pick<EngineClient, "read">,
   id: string,
   after: Cursor | null,
   limit: number,
@@ -911,31 +915,52 @@ export const ROUTINE_COMMANDS = {
   // The engine reads runs a check-in at a time: each routine's due then, newest fired first. One from
   // before `due` (#7256) gives all of them, so they are read back to `from`. A run is placed when it
   // was due. One decided late fired after `to`, maybe days later, and slots needn't keep the order
-  // runs fired in, so only a run fired before `from` ends the walk.
+  // runs fired in, so only a run fired before the earliest time still wanted ends the walk.
   async readCalendarRuns(command, { client }) {
     const { botId } = command;
+    const { connection } = client.state;
+    const here: Pick<EngineClient, "read"> = {
+      async read(kind, payload) {
+        heldToHello(client, connection);
+        const once = client.readNow(kind, payload);
+        if (once === null) throw new Error(NOT_CONNECTED);
+        return once;
+      },
+    };
     const listed: readonly { id: string }[] =
-      botId === undefined ? client.state.routines.routines : await listAll(client, botId);
+      botId === undefined ? client.state.routines.routines : await listAll(here, botId);
     const ids = listed.slice(0, MAX_ROUTINES).map((each) => each.id);
-    const partial =
+    let partial =
       botId === undefined ? client.state.routines.omitted > 0 : listed.length > ids.length;
-    const runs: RoutineRun[] = [];
+    const runs: { at: number; run: CheckInRun }[] = [];
     const due = { from: command.from, to: command.to };
-    for (const id of ids) {
-      let after: Cursor | null = null;
-      do {
-        const page = await runsPage(client, id, after, 200, due);
+    const pending: { id: string; after: Cursor | null }[] = ids.map((id) => ({ id, after: null }));
+    // Leave room on a slow link for other reads. No later batch starts if one page fails.
+    while (pending.length) {
+      const batch = pending.splice(0, 12);
+      const pages = await Promise.all(
+        batch.map(({ id, after }) => runsPage(here, id, after, 200, due)),
+      );
+      for (const page of pages) {
         for (const run of page.runs) {
-          const shown = shownRun(client, run);
-          const at = shown.dueAt ?? shown.runAt;
-          if (at >= command.from && at < command.to) runs.push(shown);
-          if (runs.length >= MAX_CALENDAR_RUNS) return { runs, partial: true, ids };
+          const at = dueOf(run) ?? run.firedAt;
+          if (at >= due.from && at < due.to) runs.push({ at, run });
         }
+      }
+      if (runs.length > MAX_CALENDAR_RUNS) {
+        runs.sort((a, b) => b.at - a.at || a.run.id.localeCompare(b.run.id));
+        runs.length = MAX_CALENDAR_RUNS;
+        partial = true;
+        due.from = runs.at(-1)!.at;
+      }
+      for (const page of pages) {
         const oldest = page.runs.at(-1);
-        after = oldest !== undefined && oldest.firedAt >= command.from ? page.next : null;
-      } while (after !== null);
+        if (page.next && oldest && oldest.firedAt >= due.from)
+          pending.push({ id: oldest.checkInId, after: page.next });
+      }
     }
-    return { runs, partial, ids };
+    heldToHello(client, connection);
+    return { runs: runs.map(({ run }) => shownRun(client, run)), partial, ids };
   },
   async readRunConversation(command, { client, signal }) {
     const taskId = command.sessionKey;

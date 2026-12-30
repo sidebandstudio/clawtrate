@@ -9,6 +9,8 @@
 // gateway answered on another is never in it, and another gateway's view is empty until Search
 // has started again for it.
 
+import { generationOf } from "../host/secrets.ts";
+import { createKept } from "./kept.ts";
 import { teamTitle } from "./bot-teams.ts";
 import type { DraftPreview } from "../drafts.ts";
 import {
@@ -285,7 +287,7 @@ function titledTasks({ tasksByBot, bots, botTeams }: Named) {
   return titled!.byKey;
 }
 
-export function searchView(input: SearchInput): SearchView {
+export function searchView(input: SearchInput, titles = createKept<Task, string>()): SearchView {
   // On the engine, the machine searched.
   const engine = engineMachine(input.state.connection);
   const { query, scope, state, kept, on, redact, redactExcerpt, now } = input;
@@ -309,10 +311,10 @@ export function searchView(input: SearchInput): SearchView {
     input.messages.status === "idle" || sameConnection(on, from)
       ? input.messages
       : { status: from.status === "connected" ? "searching" : "offline" };
-  const botsById = new Map(
-    (unread ? botsToldApart(state.bots) : state.bots).map((bot) => [bot.id, bot]),
+  const botNames = new Map(
+    (unread ? botsToldApart(state.bots) : state.bots).map((bot) => [bot.id, redact(bot.name)]),
   );
-  const botName = (id: string) => redact(botsById.get(id)?.name ?? id);
+  const botName = (id: string) => botNames.get(id) ?? redact(id);
   const taskByKey = unread
     ? titledTasks(state)
     : new Map(
@@ -343,7 +345,7 @@ export function searchView(input: SearchInput): SearchView {
 
   if (shows.includes("bots")) {
     const rows = listed.flatMap((bot): SearchRow[] => {
-      const name = redact(bot.name);
+      const name = botName(bot.id);
       const mark = findIn(name, query);
       if (!mark) return [];
       const label = bot.theme ? redact(bot.theme) : null;
@@ -378,8 +380,7 @@ export function searchView(input: SearchInput): SearchView {
       const name = redact(app.name);
       const mark = findIn(name, query);
       if (!mark) return [];
-      const bot = botsById.get(app.botId);
-      const second = bot ? redact(bot.name) : null;
+      const second = botNames.get(app.botId) ?? null;
       return [
         {
           key: `app:${app.id}`,
@@ -399,10 +400,14 @@ export function searchView(input: SearchInput): SearchView {
   }
 
   if (shows.includes("tasks")) {
+    const generation = generationOf(redact);
     const tasks = unread ?? Object.values(listedTasks(state, kept)).flatMap(tasksUnderBot);
     const rows = tasks.flatMap((task): SearchRow[] => {
       // Core cuts a title, perhaps through a credential, so its edges are scrubbed too.
-      const title = redactExcerpt(teamTitle(state.botTeams, taskByKey.get(task.key)!));
+      const named = taskByKey.get(task.key)!;
+      const title = titles(named, generation, [redactExcerpt, state.botTeams], () =>
+        redactExcerpt(teamTitle(state.botTeams, named)),
+      );
       const mark = findIn(title, query);
       const bot = botName(task.botId);
       if (query && !mark && (scope !== "unread" || !findIn(bot, query))) return [];

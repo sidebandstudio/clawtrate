@@ -4653,6 +4653,32 @@ describe("F-206: Notifications in iPhone Settings", () => {
     act(() => renderer.unmount());
   });
 
+  it("#7457: the switch names the Lock Screen and Live Activities in a widget build", () => {
+    const { renderer } = open("granted", { on: createStore(false), set: vi.fn(), widgets: true });
+    press(renderer, "notifications");
+    expect(texts(renderer)).toContain(
+      "Turn on for notification previews, Lock Screen widgets, names in Live Activities and widget updates while the app is closed.",
+    );
+    act(() => renderer.unmount());
+  });
+
+  it("#7457: if the phone cannot hide widget words, the switch stays on and says so", async () => {
+    const on = createStore(true);
+    const set = vi.fn(on.set).mockImplementationOnce(() => {
+      throw new Error("unavailable");
+    });
+    const { renderer } = open("granted", { on, set, widgets: true });
+    press(renderer, "notifications");
+    await flip(renderer, "Show what bots say", false);
+    expect(theSwitch(renderer, "Show what bots say").props.isOn).toBe(true);
+    expect(texts(renderer)).toContain("This iPhone couldn't save this choice.");
+    expect(said("This iPhone couldn't save this choice.")).toBe(true);
+    await flip(renderer, "Show what bots say", false);
+    expect(theSwitch(renderer, "Show what bots say").props.isOn).toBe(false);
+    expect(texts(renderer)).not.toContain("This iPhone couldn't save this choice.");
+    act(() => renderer.unmount());
+  });
+
   it("F-724: Show what bots say comes first on the Notifications page in a build with briefs, off until turned on, with one grey line", () => {
     const words = (renderer: ReactTestRenderer) => host(renderer, "notifications-words");
     // A build without briefs offers no switch.

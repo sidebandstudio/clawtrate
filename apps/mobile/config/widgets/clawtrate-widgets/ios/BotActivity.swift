@@ -18,6 +18,8 @@ struct BotActivity: ActivityAttributes, Hashable {
   struct ContentState: Codable, Hashable {
     let state: RunState
     let since: Double
+    // Make a local redraw distinct from the last update. Only the Keychain decides what shows.
+    var showWords: Bool?
   }
 }
 

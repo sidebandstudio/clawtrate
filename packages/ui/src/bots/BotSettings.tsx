@@ -965,6 +965,12 @@ export function BotSettings({
               name={name}
               agent={mainProvider}
               permissions={bot.permissions}
+              running={tasks.some(
+                (task) =>
+                  task.botId === bot.id &&
+                  (task.status === "running" ||
+                    (task.status === "waiting" && (task.asking?.live || task.liveHiddenQuestion))),
+              )}
               admin={admin}
               // What is known of its program is of the one on this computer.
               cant={bot.worksOn == null ? cantAskLine(account, computer) : null}

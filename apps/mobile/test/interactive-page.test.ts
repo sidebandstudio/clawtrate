@@ -1020,6 +1020,26 @@ it("#6634: a stopped app starts again with its draft and ignores the old page", 
   expect(web.mounts).toBe(1);
 });
 
+it("#8301: leaving 40 inline apps offline frees their listeners, and none is read on reconnect", async () => {
+  const state = store.get();
+  const inline = (appId: string) =>
+    createElement(AppFrame, { inline: true, appId, version: 1, title: "Counter" });
+  store.set({ ...state, connection: { ...state.connection, status: "reconnecting" } });
+  try {
+    for (let i = 0; i < 40; i++) {
+      await act(async () => {
+        renders.push(create(inline(`app-${i}`)));
+      });
+      await act(async () => renders.pop()!.unmount());
+    }
+    const stop = store.subscribe(() => {});
+    stop();
+  } finally {
+    await act(async () => store.set(state));
+  }
+  expect(send).not.toHaveBeenCalled();
+});
+
 it("#6634: offline entries wait for the connection and save once without a tap", async () => {
   const { say, drawn } = await mountApp();
   const state = store.get();

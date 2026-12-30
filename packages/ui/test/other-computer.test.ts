@@ -295,7 +295,7 @@ describe("Connect to another computer", () => {
       "This code has expired. Make a new one on that computer.",
     );
     expect(connectProblem({ kind: "used" }, "this Mac").line).toBe(
-      "This code couldn't be used. It may have been used already. Make a new one on that computer.",
+      "This code couldn't be used. It may have expired or been used already. Make a new one on that computer.",
     );
     expect(connectProblem({ kind: "unreachable", name: "studio" }, "this PC").line).toBe(
       "Can't reach studio from this PC.",

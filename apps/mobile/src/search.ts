@@ -206,13 +206,13 @@ export function createSearch({ send, read }: SearchDeps) {
   }
 
   /** A new generation: the gateway's answer to the previous query goes at once. */
-  function restart(): number {
+  function restart(text = state.text): number {
     endFiles();
     if (timer !== null) clearTimeout(timer);
     timer = null;
-    const q = query();
-    const asks = q !== "" && asksMessages(state.scope);
+    const asks = text.trim() !== "" && asksMessages(state.scope);
     set({
+      text,
       generation: state.generation + 1,
       files: null,
       messages: { status: !asks ? "idle" : connected() ? "searching" : "offline" },
@@ -264,10 +264,8 @@ export function createSearch({ send, read }: SearchDeps) {
 
     /** The field changed: a changed query starts again, and the gateway is asked after the pause. */
     type(text: string) {
-      const before = query();
-      set({ text });
-      if (query() === before) return;
-      const gen = restart();
+      if (text.trim() === query()) return set({ text });
+      const gen = restart(text);
       if (state.messages.status === "searching")
         timer = setTimeout(() => {
           timer = null;
@@ -347,8 +345,7 @@ export function createSearch({ send, read }: SearchDeps) {
       const before = connection;
       connection = now;
       if (switchedGateway(before, now)) {
-        set({ text: "" });
-        restart();
+        restart("");
         return;
       }
       if (connectionKey(before) === connectionKey(now)) return;
