@@ -15,9 +15,9 @@ export function onFirstPlan(listener: () => void) {
   const changed = ({ key }: StorageEvent) => {
     if (key === null || key.includes("|new-bot")) listener();
   };
-  window.addEventListener("storage", changed);
+  globalThis.addEventListener?.("storage", changed);
   return () => {
-    window.removeEventListener("storage", changed);
+    globalThis.removeEventListener?.("storage", changed);
     stop();
   };
 }
