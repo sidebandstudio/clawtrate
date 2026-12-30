@@ -1,6 +1,12 @@
 // The apps open in a window (packages/ui/src/apps/open-apps.ts): which places share a session, when
 // one is made anew, and what lasts when the last place goes.
-import type { AppSource, BridgeCommand, ClawtrateBridge, ClawtrateState } from "@clawtrate/core";
+import {
+  mergePageValues,
+  type AppSource,
+  type BridgeCommand,
+  type ClawtrateBridge,
+  type ClawtrateState,
+} from "@clawtrate/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   drawApp,
@@ -42,7 +48,7 @@ const state = (connected = true) =>
       ...{ gatewayId: engine, target: 1, ...(pairing && { pairingId: pairing }) },
     },
     discovery: { botsRead: listed ? { gatewayId: engine } : null },
-    apps: Array.from({ length: 60 }, (_, n) => ({ id: `app-${n}`, version: 1, changed: 0 })),
+    apps: Array.from({ length: 100 }, (_, n) => ({ id: `app-${n}`, version: 1, changed: 0 })),
   }) as unknown as ClawtrateState;
 let now = state();
 const go = (connected: boolean) => {
@@ -828,6 +834,99 @@ describe("the entries an earlier start left waiting", () => {
     expect(sent).toEqual([]);
     expect(kept.size).toBe(1);
   });
+
+  it("#7032: editing offline cannot overwrite a retry another window started", async () => {
+    values = [["fruit", "Pear"]];
+    const app = await open();
+    await settled();
+    go(false);
+    const frame = app.session.open(() => {});
+    frame.receive({ kept: [["fruit", "Plum"]] });
+    const [key, raw] = [...kept][0]!;
+    const retry = JSON.stringify({ ...JSON.parse(raw), attempt: "other" });
+    kept.set(key, retry);
+    frame.receive({ kept: [["fruit", "Apple"]] });
+    expect(kept.get(key)).toBe(retry);
+    expect(kept.size).toBe(2);
+    app.stop();
+  });
+
+  it.each(["retry", "second retry", "discard", "stale discard", "delivery"])(
+    "#7032: two windows keep the correction after the original edit (%s)",
+    async (action) => {
+      const apple: [string, string][] = [["fruit", "Apple"]];
+      const plum: [string, string][] = [["fruit", "Plum"]];
+      values = [["fruit", "Pear"]];
+      let deliver = true;
+      const receipts: string[] = [];
+      const shared = {
+        ...bridge,
+        async invoke(command: BridgeCommand) {
+          if (command.type !== "setAppValues") return bridge.invoke(command);
+          receipts.push(command.writeId);
+          if (!deliver) return new Promise(() => {});
+          const result = mergePageValues(values!, command.was, command.set);
+          if ("refused" in result) return { outcome: "refused", why: result.refused };
+          values = result;
+          return { outcome: "taken" };
+        },
+      } as ClawtrateBridge;
+      const a = await openApp(shared, engine, id, 1, false);
+      await settled();
+      const frame = a.session.open(() => {});
+      values = apple;
+      frame.receive({ kept: plum });
+      await settled();
+      frame.receive({ kept: apple });
+      expect(a.session.state.unsaved).toBe(2);
+
+      vi.resetModules();
+      const other = await import("../src/apps/open-apps.ts");
+      const b = await other.openApp(shared, engine, id, 1, false);
+      await settled();
+      if (action === "second retry") {
+        values = [["fruit", "Pear"]];
+        a.session.retry();
+        await settled();
+        expect(a.session.state.unsaved).toBe(2);
+      }
+      deliver = action === "delivery";
+      if (action === "discard") a.session.discard();
+      else a.session.retry();
+      await settled();
+      a.stop();
+
+      deliver = true;
+      const attempt = receipts.at(-1);
+      if (action === "stale discard") b.session.discard();
+      else if (action !== "delivery") b.session.retry();
+      await settled();
+      if (action === "discard") {
+        expect(b.session.state.why).toBe("An earlier change was discarded. Check this one.");
+        b.session.retry();
+      } else if (action !== "delivery") {
+        expect(b.session.state.unsaved).toBe(2);
+        expect(b.session.state.review?.id).toBe(attempt);
+        expect(kept.size).toBe(2);
+        if (action === "second retry") b.session.retry();
+      }
+      if (action === "delivery" || action === "stale discard") {
+        go(false);
+        go(true);
+      }
+      await settled();
+      if (action !== "retry") expect(b.session.state.pending).toBe(0);
+      b.stop();
+
+      const restarted = await openApp(shared, engine, id, 1, false);
+      await settled();
+      if (action !== "delivery" && action !== "discard") expect(receipts.at(-2)).toBe(attempt);
+      expect(values).toEqual(apple);
+      expect(restarted.session.state.pending).toBe(0);
+      expect(kept.size).toBe(0);
+      restarted.stop();
+    },
+  );
 
   it("#7032: a refused page edit stays held after a restart", async () => {
     const change = { before: [["a", "1"]], values: [["a", "2"]] };

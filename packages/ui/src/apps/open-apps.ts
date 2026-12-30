@@ -47,24 +47,28 @@ function storeOf(id: string, pairing?: string) {
     return local?.saved === raw ? local.value : raw;
   }
   return {
-    current(writeId: string) {
+    current(writeId: string, peek = false) {
       try {
         const key = prefix + writeId;
         const raw = stored(key);
         const old = seen.get(key);
         if (!raw || !old) return false;
         if (raw === old) return true;
+        // Checking whether two edits can combine doesn't accept the other window's write.
+        if (peek) return false;
         const entry = JSON.parse(raw);
+        const before = JSON.parse(old);
+        const retry = typeof entry?.attempt === "string" && entry.attempt !== before.attempt;
         if (
           entry?.id !== writeId ||
-          typeof entry.refused !== "string" ||
-          entry.pairing !== JSON.parse(old).pairing
+          entry.pairing !== before.pairing ||
+          (!retry && typeof entry.refused !== "string")
         ) {
           seen.delete(key);
           return false;
         }
         seen.set(key, raw);
-        return { refused: entry.refused as string };
+        return retry ? { replaced: raw } : { refused: entry.refused as string };
       } catch (error) {
         return !(error instanceof SyntaxError);
       }

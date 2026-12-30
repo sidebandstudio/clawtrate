@@ -131,7 +131,7 @@ export interface AppSessionOptions {
     read(): string | null;
     write(kept: string | null): void;
     /** Shared stores only. Another window may already have sent this id. */
-    current?(id: string): boolean | { refused: string };
+    current?(id: string, peek?: boolean): boolean | { refused: string } | { replaced: string };
   };
 }
 
@@ -150,6 +150,8 @@ const CLOSED = "This app isn't available any more.";
 
 interface Write {
   id: string;
+  /** A shared retry needs a fresh engine receipt without ever vacating its place in storage. */
+  slot?: string;
   change: StoredChange;
   /** Storage can return separate entries in any order. */
   order: number;
@@ -287,12 +289,12 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     const kept = [];
     for (const write of writes) {
       if (active?.taken && write === active.write) continue;
-      const { id, order, change, refused, seen } = write;
+      const { id, slot, order, change, refused, seen } = write;
       const keys = "ops" in change ? change.ops.map((op) => op.id) : [""];
       if (write.stands === "queued" || write.stands === "blocked")
         write.stands = keys.some((key) => blocked.has(key)) ? "blocked" : "queued";
       if (held(write)) for (const key of keys) blocked.add(key);
-      kept.push({ id, order, change, refused, seen });
+      kept.push({ id: slot ?? id, ...(slot && { attempt: id }), order, change, refused, seen });
     }
     store?.write(kept.length > 0 ? JSON.stringify(kept) : null);
     showSaved();
@@ -333,6 +335,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       const latest = await link.values();
       if (closed) return;
       savedValues = latest;
+      for (const write of writes) if (held(write)) current(write);
       if (!loaded) {
         loaded = true;
         if (writes.length) keepWrites();
@@ -398,11 +401,18 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     write.reply(error);
   };
 
-  function current(write: Write) {
-    const stored = store?.current?.(write.id) ?? true;
+  function current(write: Write, action?: "discard") {
+    const stored = store?.current?.(write.slot ?? write.id) ?? true;
     if (stored === true) return true;
     if (stored === false) settle(write, DISCARDED);
-    else {
+    else if ("replaced" in stored) {
+      const [next] = restored(`[${stored.replaced}]`);
+      if (next) {
+        Object.assign(write, next, { stands: "held", reply: write.reply, versions: null });
+        keepWrites();
+      } else settle(write, DISCARDED);
+    } else {
+      if (action === "discard") return true;
       write.stands = "held";
       write.refused = stored.refused;
       keepWrites();
@@ -722,7 +732,8 @@ export function createAppSession(options: AppSessionOptions): AppSession {
               "values" in last.change &&
               JSON.stringify(last.change.values) === JSON.stringify(before) &&
               (!store?.current ||
-                (store.current(last.id) === true && canCombine(last.change, values, last.versions)))
+                (store.current(last.id, true) === true &&
+                  canCombine(last.change, values, last.versions)))
             ) {
               // A private queue needs the same receipt if an undo outpaces its storage.
               if (store?.current) {
@@ -778,10 +789,12 @@ export function createAppSession(options: AppSessionOptions): AppSession {
         asked = true;
       } else {
         const one = writes.find((write) => write.id === shown.review?.id);
-        if (!one || !shown.review?.canRetry || !current(one)) return;
+        if (!one || !shown.review?.canRetry) return;
+        if (!current(one)) return void drain();
         if (one.refused !== null) {
           // Only the fields just shown can replace newer values. Other writes keep their
           // original comparisons, including edits queued behind this one.
+          if (store?.current) one.slot ??= one.id;
           one.id = randomId();
           if ("ops" in one.change)
             one.change.ops = one.change.ops.map((op) => {
@@ -803,6 +816,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       const index = writes.findIndex((write) => write.id === shown.review?.id);
       const one = writes[index];
       if (!one || !waiting(one)) return;
+      if (!current(one, "discard")) return void drain();
       // Later edits can expect the discarded value even offline, before a refusal blocks them.
       const ids = new Set("ops" in one.change ? one.change.ops.map((op) => op.id) : [""]);
       for (const other of writes.slice(index + 1)) {
@@ -879,7 +893,7 @@ function restored(kept: string | null): Write[] {
   return entries
     .slice(0, MAX_APP_WRITES)
     .flatMap((each: unknown): Write[] => {
-      const { id, order, change, refused, seen } = asRecord(each) ?? {};
+      const { id, attempt, order, change, refused, seen } = asRecord(each) ?? {};
       const { ops, values, before } = asRecord(change) ?? {};
       const base = pageValuesOf(before);
       if (before !== undefined && !base) return [];
@@ -887,7 +901,9 @@ function restored(kept: string | null): Write[] {
       if (typeof id !== "string" || (set === null && kept === null)) return [];
       return [
         {
-          ...{ id, again: false, reply: () => {} },
+          ...(typeof attempt === "string" ? { id: attempt, slot: id } : { id }),
+          again: false,
+          reply: () => {},
           seen: typeof seen === "string" ? seen : undefined,
           order: typeof order === "number" ? order : 0,
           stands: typeof refused === "string" ? "held" : "queued",
