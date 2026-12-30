@@ -347,6 +347,19 @@ describe("Rename on the engine (F-056)", () => {
     expect(notice(leaky.renderer)).toBe(`Couldn't rename Disk space. rejected for ${REDACTED}`);
   });
 
+  it("#8274: Rename offers the refused chat name again until it is discarded", async () => {
+    const { chat, renderer } = await listed();
+    refuseNextRename(chat);
+    const draft = "Disk  report ";
+    await rename(renderer, chat.key, draft);
+    await settle(() => all(renderer, "task-notice-text").length === 1);
+    await rename(renderer, chat.key);
+    expect(one(renderer, "rename-field").props.value).toBe(draft);
+    await press(one(renderer, "rename-cancel"));
+    await rename(renderer, chat.key);
+    expect(one(renderer, "rename-field").props.value).toBe("Disk space");
+  });
+
   it("F-056: a rename sent while an earlier one is on its way keeps its name when the earlier one is refused", async () => {
     const { chat, renderer, title } = await listed();
     const key = chat.key;

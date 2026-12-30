@@ -460,6 +460,22 @@ describe("a bot's profile on the engine", () => {
     }
   });
 
+  it("#8274: returning from Personality brings back the unfinished job", async () => {
+    const view = await profile(await pip());
+    await waitFor(
+      () => ids(view).includes("bot-job-change") && ids(view).includes("profile-SOUL.md"),
+    );
+    await pressButton(view, "bot-job-change");
+    const field = () => view.root.findByProps({ testID: "bot-job-field" });
+    const draft = "Tends the orchard.";
+    await act(async () => field().props.onChangeText(draft));
+    await pressButton(view, "profile-SOUL.md");
+    await waitFor(() => ids(view).includes("profile-document"));
+    const back = view.root.findAll((node) => (node.type as unknown) === "BackButton").at(-1)!;
+    await act(async () => back.props.onPress({ nativeEvent: {} }));
+    expect(field().props.value).toBe(draft);
+  });
+
   it("#1522: saving a bot's job on its profile reads its personality again", async () => {
     const chosen = await pip();
     const view = await profile(chosen);

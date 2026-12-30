@@ -353,7 +353,7 @@ function NewBot({
                 job,
                 avatar,
                 permissions,
-                ...(draft.suggested && { proposal: draft.suggested }),
+                ...(draft.suggested && !draft.proposalRefused && { proposal: draft.suggested }),
               },
               picture,
               stamp,
@@ -384,12 +384,11 @@ function NewBot({
         else if (submission) setDraft({ submittedJob: { ...submission, botId: result.botId } });
       }
     } catch (error) {
+      if (!active.current || !sameStamp(stamp, client.store.get().connection)) return;
       // Refused: the next press is a new Create.
       if (createOutcome(error) === "refused") setDraft({ tried: null });
-      // Its card can't be used any more: what is filled in stays, as the person's own, and the next
-      // press makes an ordinary bot of it.
       const said = error instanceof Error ? error.message : String(error);
-      if (draft.suggested && isProposalRefused(said)) setDraft({ suggested: undefined });
+      if (draft.suggested && isProposalRefused(said)) setDraft({ proposalRefused: true });
       if (live()) {
         setProblem(engine ? createFailedWords(name, error, redact) : COULD_NOT_CREATE);
         announce("Could not create the bot");

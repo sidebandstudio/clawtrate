@@ -115,8 +115,9 @@ export type NewBotDraft = {
   permissions?: "full" | "ask";
   /** The Create a press sent on the engine and no answer ended (`engineCreate`). */
   tried: TriedCreate | null;
-  /** The card of a bot's suggestion it was opened from, which its Create names. */
+  /** The draft still belongs to its card after a refusal, but Create cannot use it again. */
   suggested?: BotTeamPress | undefined;
+  proposalRefused?: boolean;
 };
 
 export const freshNewBot = (): NewBotDraft => ({

@@ -1490,6 +1490,57 @@ it("#4632: folding or opening the iPhone Duo mid-rename keeps the subscription's
   }
 });
 
+it("#8274: folding keeps a subscription rename busy and a late save leaves the next rename alone", async () => {
+  let save = Promise.withResolvers<void>();
+  const screen = await usageSettings(
+    async (command) => (command.type === "setAccountLabel" ? save.promise : undefined),
+    undefined,
+    () => {},
+    true,
+  );
+  const { renderer } = screen;
+  const field = () => renderer.root.findByProps({ testID: "provider-rename-field" });
+  const duo = openDuo("vertical");
+  try {
+    await screen.render({
+      ...duo,
+      connection: { canManage: true },
+      accounts: {
+        ...twoPlans,
+        accounts: [
+          twoPlans.accounts[1]!,
+          { ...twoPlans.accounts[1]!, id: "claude:work", label: "Work" },
+        ],
+      },
+    });
+    await screen.button("providers-open");
+    press(renderer, "provider-rename-claude:work");
+    act(() => field().props.onChangeText("Studio"));
+    await screen.button("provider-rename-done");
+    await screen.render({
+      layout: { kind: "stack" },
+      shape: { ...duo.shape, width: 390, sizeClass: "compact" },
+    });
+    expect(field().props.editable).toBe(false);
+    await act(async () => save.reject(new Error(UNCONFIRMED)));
+    expect(field().props.editable).toBe(true);
+    expect(field().props.value).toBe("Studio");
+    expect(screen.text()).toContain(UNCONFIRMED);
+
+    save = Promise.withResolvers<void>();
+    await screen.button("provider-rename-done");
+    await screen.render({ visible: false });
+    await screen.render({ visible: true });
+    await screen.button("providers-open");
+    press(renderer, "provider-rename-claude:work");
+    act(() => field().props.onChangeText("Garden"));
+    await act(async () => save.resolve());
+    expect(field().props.value).toBe("Garden");
+  } finally {
+    screen.dispose();
+  }
+});
+
 it("#4632: beside a computer's page on the open iPhone Duo, Settings is for that computer, and choosing another closes the page", () => {
   const { renderer, two } = pairedSettings(true, openDuo("horizontal").layout);
   const picker = () => renderer.root.findByProps({ testID: "settings-computer" });
