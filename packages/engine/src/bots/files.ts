@@ -48,7 +48,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { holdPath } from "./hold-windows.ts";
-import type { BotErrorCode } from "../wire/frames.ts";
+import { FILE_CHANGED_DURING_READ, type BotErrorCode } from "../wire/frames.ts";
 
 export type { BotErrorCode };
 
@@ -487,7 +487,12 @@ export function readBytes(
   });
 }
 
+/** Compare writes without sending the host's file identifiers to the app. */
+const pieceVersion = (file: BigIntStats) =>
+  hashText(`${file.dev}:${file.ino}:${file.size}:${file.mtimeNs}:${file.ctimeNs}`);
+
 export interface FilePiece {
+  version: string;
   size: number;
   /** When the file last changed, in milliseconds since the epoch. */
   changedAt: number;
@@ -517,12 +522,17 @@ export function readPiece(
     (fd, opened) => {
       const size = Number(opened.size);
       const from = Math.min(offset, size);
-      return {
-        size,
-        changedAt: Number(opened.mtimeMs),
-        head: readAt(fd, 0, Math.min(HEAD_BYTES, size)),
-        bytes: size > max ? undefined : readAt(fd, from, Math.min(length, size - from)),
-      };
+      const version = pieceVersion(opened);
+      const head = readAt(fd, 0, Math.min(HEAD_BYTES, size));
+      const count = Math.min(length, size - from);
+      const bytes = size > max ? undefined : readAt(fd, from, count);
+      if (
+        (bytes && bytes.length !== count) ||
+        version !== pieceVersion(fstatSync(fd, { bigint: true })) ||
+        !same(opened, idAt(join(lastOf(folders).path, name)))
+      )
+        throw new BotError("unavailable", asMessage(FILE_CHANGED_DURING_READ), name);
+      return { size, changedAt: Number(opened.mtimeMs), version, head, bytes };
     },
     true,
   );
