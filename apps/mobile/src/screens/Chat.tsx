@@ -2136,10 +2136,11 @@ export function Chat({
     );
     if (!row && "messageId" in goal) {
       const item = itemOf(transcript, goal.messageId);
+      const memory = goal === at && goal.query === undefined;
       row = rows.find((each) =>
         each.kind === "bot" && each.speaker
           ? each.id === item?.id
-          : each.kind === "received" && !each.routine && each.itemId === item?.id,
+          : each.kind === "received" && (!each.routine || memory) && each.itemId === item?.id,
       );
     }
     const key = row ? rowKey(row) : null;

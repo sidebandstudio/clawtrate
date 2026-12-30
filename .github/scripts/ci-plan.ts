@@ -700,6 +700,7 @@ const CLIENT_TESTS = [
   "packages/engine/test/chat-service-read.test.ts",
   "packages/engine/test/chat-service-work.test.ts",
   "packages/engine/test/mac-level.test.ts",
+  "packages/engine/test/tools.test.ts",
   "tools/credits/test/**/*.test.ts",
   "tools/brand/test/**/*.test.ts",
 ];
