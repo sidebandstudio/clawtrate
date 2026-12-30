@@ -61,6 +61,7 @@ import {
   tint,
 } from "@expo/ui/swift-ui/modifiers";
 import {
+  use,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -100,6 +101,7 @@ import {
 } from "../../../../packages/ui/src/routines/schedule.ts";
 import { atStart, machineName } from "../../../../packages/ui/src/format.ts";
 import { allTimeZones, othersRoutine } from "../presentation/routines.ts";
+import type { RoutineDraft } from "../drafts.ts";
 import { useRuntime } from "../runtime.ts";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { useTheme } from "../theme/index.ts";
@@ -127,7 +129,7 @@ type Check =
 
 type Save =
   | { status: "idle" }
-  | { status: "saving" }
+  | { status: "saving"; sent: RoutineFields; asked: Asked }
   | { status: "refused"; error: string }
   | { status: "not-sent"; reason: "admin" | "offline" | "gateway" | "changed" }
   | {
@@ -139,7 +141,19 @@ type Save =
     }
   | { status: "conflict"; current: Routine };
 
-type Asked = { key: string } | { id: string; original: RoutineFields; expected: RoutineFields };
+type Asked = NonNullable<RoutineDraft["pending"]>["asked"];
+
+function resumedSave(left?: RoutineDraft, current?: Routine): Save {
+  if (left?.conflict && current) return { status: "conflict", current };
+  return left?.pending
+    ? {
+        status: "unknown",
+        ...left.pending,
+        error: "This iPhone didn’t get confirmation.",
+        check: { status: "idle" },
+      }
+    : { status: "idle" };
+}
 
 const nowMs = () => Date.now();
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -203,7 +217,8 @@ export function RoutineEditor({
   onSaved: (routine: Routine, created: boolean) => void;
 }) {
   const { c, scheme } = useTheme();
-  const { client, send, redact } = useRuntime();
+  const { client, send, redact, drafts } = useRuntime();
+  use(drafts.ready);
   const { connection, bots, routines: store } = state;
   const shown = listedBots(state);
   const admin = connection.status === "connected" && connection.canManage;
@@ -226,35 +241,40 @@ export function RoutineEditor({
   const theirs = initial && othersRoutine(live ?? initial, connection);
   // In the Bot row's grey, so they don't look like fields to type in.
   const onlyRead = theirs ? [foregroundStyle({ type: "hierarchical", style: "secondary" })] : [];
+  const [pairingId] = useState(connection.pairingId);
+  const [left, setLeft] = useState(() =>
+    drafts.routine({
+      gatewayId: connection.gatewayId,
+      pairingId,
+      botId: target.mode === "new" ? target.botId : target.routine.botId,
+      from: target.mode === "new" ? target.from?.text : undefined,
+      id,
+    }),
+  );
   const [original, setOriginal] = useState<RoutineFields | null>(() =>
-    initial ? fieldsOf(initial) : null,
+    left ? left.original : initial ? fieldsOf(initial) : null,
   );
-  const [accepted, setAccepted] = useState(initial);
+  const [accepted, setAccepted] = useState(() => {
+    if (!initial || !left?.accepted) return initial;
+    // Keep the old guard, even if the engine only started supplying one since the edit.
+    const { change: _change, files: _files, ...current } = initial;
+    return { ...current, ...left.accepted };
+  });
   const complete = store.omitted === 0;
-  const [draft, setDraft] = useState<Draft>(() =>
-    target.mode === "new" && target.from
-      ? target.from
-      : openingDraft(
-          initial,
-          (target.mode === "new" && target.botId) ||
-            (shown.find((each) => each.isDefault) ?? shown[0])?.id ||
-            "main",
-          store.routines,
-          now,
-          complete,
-        ),
-  );
-  const [opened, setOpened] = useState(draft);
+  const [draft, setDraft] = useState<Draft>(() => {
+    if (left) return left.draft;
+    if (target.mode === "new" && target.from) return target.from;
+    const botId = target.mode === "new" ? target.botId : target.routine.botId;
+    return openingDraft(initial, botId, store.routines, now, complete);
+  });
+  const [opened, setOpened] = useState(left?.opened ?? draft);
   // Bumped when the draft's words are replaced, so the text fields show the new ones.
   const [written, setWritten] = useState(0);
   const offered = bots.filter((each) => shown.includes(each) || each.id === draft.botId);
   const tried = useRef<{ key: string; form: string } | null>(null);
-  const [save, setSave] = useState<Save>({ status: "idle" });
+  const [save, setSave] = useState<Save>(() => resumedSave(left, initial));
   const [gone, setGone] = useState(false);
-  const [mine, setMine] = useState<{
-    draft: Draft;
-    base: RoutineFields;
-  } | null>(null);
+  const [mine, setMine] = useState<RoutineDraft["mine"]>(left?.mine ?? null);
   const [gateway, setGateway] = useState(connection.gatewayId);
   const [openedTarget] = useState(connection.target);
   const stamp = { gatewayId: gateway, target: openedTarget };
@@ -296,10 +316,12 @@ export function RoutineEditor({
   useEffect(() => {
     if (gateway === null && connection.connectedAt !== openedAt) onClose();
   }, [gateway, connection.connectedAt, openedAt, onClose]);
+  const replaced =
+    (gateway !== null && connection.gatewayId !== null && connection.gatewayId !== gateway) ||
+    connection.pairingId !== pairingId;
   useEffect(() => {
-    if (gateway !== null && connection.gatewayId !== null && connection.gatewayId !== gateway)
-      onClose();
-  }, [gateway, connection.gatewayId, onClose]);
+    if (replaced) onClose();
+  }, [replaced, onClose]);
 
   const found = problems(draft, nowMs());
   // A field still as it opened, empty on a new routine, asks for nothing yet: Save waits for it.
@@ -316,19 +338,53 @@ export function RoutineEditor({
   const busy = saving || (!deleted && save.status === "unknown");
 
   const newBotMissing = mode.mode === "new" && !busy && !bot;
-  const closeMissingBot =
-    newBotMissing && (bots.length === 0 || (target.mode === "new" && target.botId === draft.botId));
-  const fallbackBotId =
-    newBotMissing && !closeMissingBot
-      ? ((shown.find((each) => each.isDefault) ?? shown[0])?.id ?? null)
-      : null;
   useEffect(() => {
-    if (closeMissingBot) onClose();
-  }, [closeMissingBot, onClose]);
-  if (fallbackBotId) setDraft((each) => forBot(each, fallbackBotId, store.routines, complete));
+    if (newBotMissing) onClose();
+  }, [newBotMissing, onClose]);
   useLayoutEffect(() => {
     if (deleted) attempt.current += 1;
   }, [deleted]);
+
+  const dirty = mine !== null || JSON.stringify(draft) !== JSON.stringify(opened);
+  const keep = !deleted && (dirty || busy);
+  const place = useMemo(
+    () => ({
+      gatewayId: gateway,
+      pairingId,
+      botId: draft.botId,
+      id,
+      from: id === null ? opened.text : undefined,
+    }),
+    [gateway, pairingId, draft.botId, id, opened.text],
+  );
+  useLayoutEffect(() => {
+    if (replaced) return;
+    if (!keep) return drafts.setRoutine(place, null);
+    drafts.setRoutine(place, {
+      draft,
+      opened,
+      original,
+      mine,
+      ...(save.status === "conflict" && { conflict: true }),
+      ...(accepted &&
+        place.id && {
+          accepted: {
+            ...fieldsOf(accepted),
+            payload: accepted.payload,
+            textCut: accepted.textCut,
+            updatedAt: accepted.updatedAt,
+          },
+        }),
+      ...((save.status === "saving" || save.status === "unknown") && {
+        pending: { sent: save.sent, asked: save.asked },
+      }),
+    });
+  }, [drafts, place, draft, opened, original, mine, accepted, save, keep, replaced]);
+
+  const saved = (routine: Routine, created: boolean) => {
+    drafts.setRoutine(place, null);
+    onSaved(routine, created);
+  };
 
   const changed =
     save.status === "conflict"
@@ -360,7 +416,11 @@ export function RoutineEditor({
       if (first === "cron") setMoreOpen(true);
       return;
     }
-    const fields = fieldsOfDraft(draft);
+    const retry =
+      save.status === "unknown" && "key" in save.asked
+        ? { key: save.asked.key, sent: save.sent }
+        : null;
+    const fields = retry ? { ...retry.sent } : fieldsOfDraft(draft);
     if (original && against && (against.payload !== "agentTurn" || against.textCut))
       fields.text = original.text;
     setAccepted(against);
@@ -372,11 +432,10 @@ export function RoutineEditor({
     let asked: Asked;
     const currentAttempt = (attempt.current += 1);
     const sentOn = connection.gatewayId;
-    setSave({ status: "saving" });
     const settle = (result: RoutineWrite) => {
       if (currentAttempt !== attempt.current || sentOn !== client.store.get().connection.gatewayId)
         return;
-      if (result.status === "saved") onSaved(result.routine, asNew);
+      if (result.status === "saved") saved(result.routine, asNew);
       else if (result.status === "deleted") {
         setSave({ status: "idle" });
         setGone(true);
@@ -427,10 +486,12 @@ export function RoutineEditor({
     } else {
       const input = { ...fields, botId: draft.botId };
       const form = JSON.stringify([stamp.gatewayId, input]);
+      if (retry) tried.current = { key: retry.key, form };
       if (tried.current?.form !== form) tried.current = { key: randomId(), form };
       asked = { key: tried.current.key };
       request = send({ type: "createRoutine", input, key: asked.key, reuseKey: true, stamp });
     }
+    setSave({ status: "saving", asked, sent: fields });
     void request
       .then(settle, (error: unknown) => settle({ status: "unknown", error: errorText(error) }))
       .finally(() => {
@@ -474,9 +535,10 @@ export function RoutineEditor({
         return;
       }
       if (found.status === "unchanged") return at({ status: "unchanged" });
-      if (found.status === "matches" && "key" in asked) return onSaved(found.routine, true);
+      if (found.status === "matches" && "key" in asked) return saved(found.routine, true);
       if (found.status === "matches") return at({ status: "matches", routine: found.routine });
       if ("key" in asked) {
+        drafts.setRoutine(place, null);
         setMode({ mode: "edit", routine: found.routine });
         setOriginal(sent);
       }
@@ -538,10 +600,13 @@ export function RoutineEditor({
 
   // What was typed is never dropped by a stray Cancel or swipe: a changed draft asks first, in the
   // desktop's words (#5864). While a save is on its way nothing closes, as the Cancel it disables.
-  const asks =
-    (admin || deleted) && (mine !== null || JSON.stringify(draft) !== JSON.stringify(opened));
+  const asks = (admin || deleted) && (dirty || busy);
   const owner = useRef({});
   useEffect(() => () => dismissSheet(owner.current), []);
+  const discard = () => {
+    drafts.setRoutine(place, null);
+    onClose();
+  };
   const close = () => {
     if (saving) return;
     if (!asks) return onClose();
@@ -556,7 +621,7 @@ export function RoutineEditor({
         userInterfaceStyle: scheme,
       },
       (choice) => {
-        if (choice === 0) onClose();
+        if (choice === 0) discard();
       },
     );
   };
@@ -571,6 +636,13 @@ export function RoutineEditor({
 
   const banners = (
     <>
+      {left && keep && (
+        <Section modifiers={rows}>
+          <Text testID="routine-editor-draft" modifiers={muted}>
+            Your draft from this iPhone.
+          </Text>
+        </Section>
+      )}
       {save.status === "refused" && (
         <Banner tone="danger" testID="routine-editor-refused">
           <Text modifiers={danger}>
@@ -635,7 +707,7 @@ export function RoutineEditor({
               modifiers={[disabled(save.check.status === "checking")]}
             />
           )}
-          {save.check.status === "matches" && <Button label="Close" onPress={onClose} />}
+          {save.check.status === "matches" && <Button label="Close" onPress={discard} />}
           {save.check.status === "missing" && admin && (
             <Button
               testID="routine-editor-save-again"
@@ -939,6 +1011,7 @@ export function RoutineEditor({
     </Section>
   );
 
+  if (replaced || newBotMissing) return null;
   return (
     // React Native's page sheet, not SwiftUI's: on the folded Duo's short screen SwiftUI's sheet
     // rose over the keyboard past the top of the screen and stayed there.
@@ -983,9 +1056,21 @@ export function RoutineEditor({
                     testID="routine-bot-picker"
                     label="Bot"
                     selection={draft.botId}
-                    onSelectionChange={(botId) =>
-                      setDraft((current) => forBot(current, botId, store.routines, complete))
-                    }
+                    onSelectionChange={(botId) => {
+                      if (botId === draft.botId) return;
+                      const next = drafts.routine({ ...place, botId });
+                      if (next) {
+                        setDraft(next.draft);
+                        setOpened(next.opened);
+                        setMine(next.mine);
+                        setSave(resumedSave(next));
+                        setWritten((each) => each + 1);
+                        setLeft(next);
+                      } else {
+                        drafts.setRoutine(place, null);
+                        setDraft(forBot(draft, botId, store.routines, complete));
+                      }
+                    }}
                     modifiers={off}
                   >
                     {offered.map((each) => (
