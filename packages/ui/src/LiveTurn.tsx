@@ -1457,6 +1457,7 @@ function RunEndingCard({
             computer={where}
             away={!connection.scopes.includes("owner")}
             hello={connection.hello}
+            stamp={gatewayStamp(connection)}
             first={false}
             opened={look.agent}
             repair={{
