@@ -18,6 +18,7 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { Composer, followDraft, storeAgain } from "../src/Composer.tsx";
 import { draftCopy } from "../src/draft-copy.ts";
 import { entryOf, entryValue } from "../src/kept-drafts.ts";
+import { addLinkWords } from "../src/link-words.ts";
 import { ThreadLinksContext, type ThreadLinks } from "../src/ThreadLink.tsx";
 import { act, create, setUpRailWorld, storage, textOf } from "./rail-harness.ts";
 
@@ -448,6 +449,18 @@ it.each([true, false])(
     await on.end();
   },
 );
+
+it("#7010: words from a link wait while the answer in the box is on its way", async () => {
+  const on = await box(asked);
+  await on.type(NORTH);
+  await on.enter();
+  expect(on.sent()).toMatchObject(ANSWER());
+  await act(() => addLinkWords({ gatewayId: "e1", taskKey: "t1", text: "Try this" }));
+  expect(on.value()).toBe(NORTH);
+  await on.refuse();
+  expect(on.value()).toBe(`${NORTH}\n\nTry this`);
+  await on.end();
+});
 
 it("#6328: once the box was empty, what is typed answers the open question", async () => {
   const on = await box(working);

@@ -2189,7 +2189,10 @@ export function Composer({
     !holdsContent({ text: "", files, tokens, quotes, linked: taskKeys }) &&
     !quotesKeptAt(gatewayId, taskKey) &&
     !listening;
+  const { question: meantFor, press } = useDraftAnswers(draftKey);
   useEffect(() => {
+    // An answer on its way is still in the box: what is put in now would go with it.
+    if (press) return;
     const words = takeLinkWords(gatewayId, taskKey);
     if (!words) return;
     if (words.once && (text === words.text || text.endsWith(`\n\n${words.text}`))) return;
@@ -2200,7 +2203,7 @@ export function Composer({
     else return setLeftOut({ words: words.text, draft: draftKey });
     setLeftOut(null);
     linkWordsIn.current += 1;
-  }, [linkArrivals, gatewayId, taskKey, draftKey, text, putDraft, appendDraft, textAlone]);
+  }, [linkArrivals, gatewayId, taskKey, draftKey, text, putDraft, appendDraft, textAlone, press]);
   if (leftOut && ((text === "" && textAlone) || draftHome(leftOut.draft) !== draftKey))
     setLeftOut(null);
   /** The example in a task of its own, unsent: this draft stays where it is. */
@@ -2334,7 +2337,6 @@ export function Composer({
   const secretSincePick = useRef(false);
   // Nor do words answer any other question they weren't begun for.
   const boxAsks = boxQuestion(transcript, viewOf);
-  const { question: meantFor, press } = useDraftAnswers(draftKey);
   const boxEmpty = !holdsContent({ text, files, tokens, quotes, linked: taskKeys });
   const asMessage =
     boxAsks !== null &&
@@ -3454,7 +3456,7 @@ export function Composer({
         focusRef.current?.focus();
       } else if (event.key.toLowerCase() === "l" && !event.shiftKey) {
         const selected = globalThis.getSelection?.()?.toString() ?? "";
-        if (!selected.trim() || target === focusRef.current) return;
+        if (!selected.trim() || target === focusRef.current || press) return;
         event.preventDefault();
         setText(text ? `${text}\n${selected}` : selected);
         focusRef.current?.focus();
@@ -3462,7 +3464,7 @@ export function Composer({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [view, mayStop, stop, sendAs, focusRef, setText, text, listening, dictation]);
+  }, [view, mayStop, stop, sendAs, focusRef, setText, text, press, listening, dictation]);
 
   // The "/" and "@" menus (F-071, F-070): read when a menu opens, and again with the typed query
   // when an answer hit MAX_MENU_ROWS or was read for a narrower query. Only the latest read's
