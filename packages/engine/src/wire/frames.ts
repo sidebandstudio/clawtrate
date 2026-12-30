@@ -2541,7 +2541,8 @@ export interface AgentRequest {
   taskId: string;
   kind: "question" | "approval";
   prompt: string;
-  options: { id: string; label: string }[];
+  /** `description`: what the bot's program says of a question's choice. */
+  options: { id: string; label: string; description?: string }[];
   /** open, answered, skipped, or closed when its turn ended first (an approval; a question stays open). */
   status: string;
   /**

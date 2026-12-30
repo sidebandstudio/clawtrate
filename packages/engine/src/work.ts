@@ -512,6 +512,7 @@ function outwardFrom(given: readonly (string | undefined)[]): (event: AgentEvent
         options: event.options.map((option) => ({
           ...option,
           label: asked(option.label, ASK_LABEL_MAX_CHARS),
+          ...(option.description !== undefined && { description: without(option.description) }),
         })),
         ...(event.text !== undefined && { text: without(event.text) }),
       };
