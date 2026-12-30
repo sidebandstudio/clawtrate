@@ -752,6 +752,7 @@ export function Shell({
   // On another machine, confirmed: what "Show in chat" or a search said, and a message still to be
   // shown, go; a reveal begun on the machine before does nothing from then on, even back there.
   const stillOnMachine = useMachineChange(lastVerified, () => {
+    setSearchTerm("");
     setChatNote("");
     setReveal(null);
     setLanded(null);
