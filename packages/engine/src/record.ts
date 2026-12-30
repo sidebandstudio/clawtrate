@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { RequestAnswer } from "@clawtrate/agents";
 import { DECIDERS } from "./commands.ts";
+import { REMOVED_THROUGH, TO_CLOSE, type Said } from "./earlier-answers.ts";
 import { enqueueEffect, RUNNING_EFFECT, settle } from "./effects.ts";
 import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
@@ -95,7 +96,13 @@ import type {
   StateView,
   StoredEvent,
 } from "./types.ts";
-import { createWorker, reportCommandId, type Worker, type WorkerOptions } from "./worker.ts";
+import {
+  createWorker,
+  reportCommandId,
+  type Worker,
+  type WorkerOptions,
+  REPORT_ID_PREFIX,
+} from "./worker.ts";
 
 const ANSWERS = `SELECT m.id AS messageId, m.task_id AS taskId, t.bot_id AS botId, m.text,
   CASE WHEN t.archived_at IS NOT NULL THEN t.title END AS archivedTitle
@@ -1010,6 +1017,26 @@ export class EngineRecord {
       access.pruneAccess(this.#db, now);
       return log.prune(this.#db, now);
     });
+  }
+
+  /**
+   * Closes what still waits to go to a bot of the answers that now say "Answered". Ended before its
+   * list goes, it is done again and finds nothing more.
+   */
+  closeEarlierAnswers(at: number): void {
+    const messages = readMeta(this.#db, TO_CLOSE);
+    if (messages === undefined) return;
+    this.commit({
+      ...{ id: `${REPORT_ID_PREFIX}answers-close:${randomUUID()}`, kind: "answers.close", at },
+      payload: { messages: JSON.parse(messages) as Said[] },
+    });
+    this.#db.prepare("DELETE FROM meta WHERE key = ?").run(TO_CLOSE);
+  }
+
+  /** The last event when private answers were changed to "Answered", if any were. */
+  wordsRemoved(): number | undefined {
+    const through = readMeta(this.#db, REMOVED_THROUGH);
+    return through === undefined ? undefined : Number(through);
   }
 
   /**

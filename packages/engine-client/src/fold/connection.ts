@@ -80,7 +80,7 @@ export function welcomed(
 ): ConnectionState {
   const operate = frame.scopes.includes("operate");
   // Said again by each welcome: one that says nothing of it leaves none from before.
-  const { google: _before, askFirst: _asked, ...held } = connection;
+  const { google: _before, askFirst: _asked, wordsRemoved: _removed, ...held } = connection;
   const google = googleOf(frame);
   return {
     ...held,
@@ -125,6 +125,7 @@ export function welcomed(
     ...(google && { google }),
     unknownAccounts: frame.unknownAccounts === true,
     pageRevisions: frame.pageRevisions === true,
+    ...(frame.wordsRemoved !== undefined && { wordsRemoved: frame.wordsRemoved }),
     botEdits: frame.botEdits === true,
     importFileTarget: frame.importFileTarget === true,
     ...(frame.askFirst && {

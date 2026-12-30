@@ -4522,8 +4522,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     // Only a device that came in over the local network is told the others.
     const lanShown = connection.lan && deviceId !== undefined ? lan?.shown() : undefined;
     const key = options.key?.now();
+    const wordsRemoved = record.wordsRemoved();
     send(connection, {
       t: "welcome",
+      ...(wordsRemoved !== undefined && { wordsRemoved }),
       ...(scopes.includes("owner") && {
         connections: true as const,
         unknownAccounts: true as const,

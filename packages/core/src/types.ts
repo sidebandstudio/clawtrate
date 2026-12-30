@@ -150,6 +150,8 @@ export type ConnectionState = {
    * once it said hello without that; absent before.
    */
   googleAccounts?: boolean;
+  /** Refresh saved chats through this event after an answer changed (`wordsRemoved`). */
+  wordsRemoved?: number;
   /** This device can have codes made that a phone can use (its welcome's `phoneCodes`). */
   phoneCodes?: boolean;
   /** This engine lets paired managers use its Mac. Reset on every welcome. */

@@ -63,6 +63,7 @@ import { createServer as createNetServer, type Server as NetServer } from "node:
 import {
   clearAttempt,
   CLOSED_MS,
+  EARLIER_ANSWERS_FOUND,
   markOpened,
   openForStart,
   removeUnneeded,
@@ -73,9 +74,17 @@ import {
   type HomeLock,
   type Opened,
 } from "./record-switch.ts";
-import { ENGINE_ID, readMeta, SCHEMA_VERSION } from "./schema.ts";
+import { EARLIER_ANSWERS_MIGRATION, ENGINE_ID, readMeta, SCHEMA_VERSION } from "./schema.ts";
 import { ENGINE_VERSION } from "./version.ts";
-import { EXPIRED_LOOK_MS, freeBytes, isFull, noSpaceOr, removeExpired } from "./record-copy.ts";
+import {
+  cleanAsides,
+  EXPIRED_LOOK_MS,
+  freeBytes,
+  isFull,
+  noSpaceOr,
+  removeCopies,
+  removeExpired,
+} from "./record-copy.ts";
 import { lowOnSpace } from "./help.ts";
 import {
   ACTIVATION_LOOK_MS,
@@ -457,8 +466,8 @@ export class EngineHeldError extends Error {
   ) {
     super(
       why === "failing"
-        ? `The engine failed to start ${failures} times in a row after changing its record, and ${copyGone ? "could not put it back: the copy it made first is gone or can't be used" : "put it back as it was"}.${detail === "" ? "" : ` The last failure: ${detail}`}`
-        : `The engine could not keep a copy of its record before changing it${detail === "" ? "" : ` (${detail})`}, and changed nothing.`,
+        ? `The engine failed to start ${failures} times in a row after changing its record, and ${copyGone ? "could not put it back: the copy it made first is gone or can't be used" : "put it back"}.${detail === "" ? "" : ` The last failure: ${detail}`}`
+        : `The engine could not keep a copy of its record before changing it${detail === "" ? "" : ` (${detail})`}, so the update wasn't installed.`,
     );
     this.name = "EngineHeldError";
     this.why = why;
@@ -765,6 +774,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       version,
       now: clock.now(),
       ...(options.programRoot === undefined ? {} : { root: options.programRoot }),
+      ...(log && { log }),
     });
     homeLock = opened.lock;
     if (opened.mode === "held") {
@@ -850,6 +860,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       clearAttempt(folder);
       retireAtCommit(folder, version, options.programRoot);
     }
+    // Retry after a stop at the mark, without shortening the life of a later migration's copy.
+    if (readMeta(opened.db, EARLIER_ANSWERS_FOUND) !== "0")
+      removeCopies(folder, EARLIER_ANSWERS_MIGRATION);
     // Before any app is let in, and while no call of this process can send: an email the process
     // that ended left sending had no answer from Gmail recorded, and ends as not confirmed. A card
     // it left waiting has no call to send it, and closes unanswered. Each email's entry in the access
@@ -1292,9 +1305,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       } catch {
         log?.(WRITERS_LEFT_LINE);
       }
-      // A copy of the record an update kept, and a record it set aside, go at the date in its name:
-      // looked for now, which catches one whose date came while the engine was off, and once a day.
-      // All of them: a record opened to apps never takes a copy back, so none is needed any more.
+      // Check expiry on startup and daily for records set aside and any remaining copies.
       const lookForExpired = (): void => {
         removeExpired(folder, clock.now());
         stopLooking = clock.after(EXPIRED_LOOK_MS, lookForExpired);
@@ -1311,6 +1322,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         stopThinning = clock.after(delay, thin);
       };
       stopThinning = clock.after(1000, thin);
+      cleanAsides(folder, () => log?.("A record set aside could not be cleaned."));
       // This is the engine the update ended on: the bot's task says how it went.
       asked?.sayRestarted(sentBack);
       if (!checked) {

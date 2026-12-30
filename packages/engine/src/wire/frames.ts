@@ -5367,6 +5367,12 @@ export type ServerFrame =
        * disconnected (`connection.disconnect.ask`). Absent from an engine from before it.
        */
       google?: GoogleOffer;
+      /**
+       * The last event this record had when private answers were changed to "Answered". Absent
+       * where none were. An app that keeps chats of an engine lets go of them once this is
+       * another number than it was.
+       */
+      wordsRemoved?: number;
       replyQuotes?: true;
       /** A quote may say `tags`: an app counts the old way for an engine without it. */
       quoteTags?: true;

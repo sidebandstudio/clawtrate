@@ -5064,6 +5064,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   });
 
   for (const { id, kind } of atStart()) record.commit({ id, kind, payload: {}, at: clock.now() });
+  record.closeEarlierAnswers(clock.now());
 
   return {
     handlers,

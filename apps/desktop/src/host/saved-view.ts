@@ -29,9 +29,13 @@ import { join, resolve } from "node:path";
 
 /**
  * What a record says it is: one with another version is never read, and goes. Version 2 leaves out
- * a bot's message in the person's place, which a version 1 record can't tell from theirs.
+ * a bot's message in the person's place, which a version 1 record can't tell from theirs. A
+ * folder of another version is emptied at the first use, read or not, so what is kept here is what
+ * the engine says now.
  */
-export const SAVED_VERSION = 2;
+export const SAVED_VERSION = 3;
+/** The folder's own version, beside the pairings' folders: one without it, or with another, is emptied. */
+const FOLDER_VERSION = "version";
 /** A chat's first window: its latest user turns with their replies, within this many encoded bytes. */
 export const SAVED_TURNS = 10;
 export const SAVED_WINDOW_BYTES = 1_048_576;
@@ -425,8 +429,15 @@ export function savedViews(
   /** The profile a record belongs to: this data folder, so one copied into another is refused. */
   const profile = hash(resolve(dir));
   const sealed = async () => box !== null && (await box.available().catch(() => false));
+  const mark = join(dir, FOLDER_VERSION);
+  /** Everything of another version goes before anything is read or written. */
+  const emptied = (async () => {
+    if ((await readFile(mark, "utf8").catch(() => "")) !== String(SAVED_VERSION))
+      for (const name of await readdir(dir).catch(() => [] as string[]))
+        await rm(join(dir, name), { recursive: true, force: true });
+  })().catch(() => {});
   /** Writes, removals and eviction, one at a time in the order asked. */
-  let chain: Promise<void> = Promise.resolve();
+  let chain: Promise<void> = emptied;
   /** The job's own outcome; the queue goes on after a failure. */
   const queue = (job: () => Promise<void>) => {
     const done = chain.then(job);
@@ -451,6 +462,8 @@ export function savedViews(
   const written = new Map<string, string>();
   const sidebarAt = new Map<string, number>();
   const from = new Map<string, string>();
+  /** The `wordsRemoved` each pairing's engine had said as its records were written. */
+  const heard = new Map<string, number | null>();
   /** The size of each file kept, of every pairing; null until they were counted (`look`). */
   let sizes: Map<string, number> | null = null;
   let sinceLook = 0;
@@ -512,6 +525,17 @@ export function savedViews(
     const engine = connection.gatewayId!;
     const folder = join(dir, id);
     await mkdir(folder, { recursive: true, mode: 0o700 });
+    await writeFile(mark, String(SAVED_VERSION), { mode: 0o600 });
+    // Its engine says another `wordsRemoved` since: the chats kept go, but for those open here, which
+    // are written as they are now. Once, and never for an update alone.
+    if (!heard.has(id)) {
+      const kept = await unseal(join(folder, SIDEBAR), id, SIDEBAR);
+      const said = isObject(kept) ? kept.wordsRemoved : undefined;
+      heard.set(id, typeof said === "number" ? said : null);
+    }
+    const { wordsRemoved } = connection;
+    const since = wordsRemoved !== undefined && heard.get(id) !== wordsRemoved;
+    const current = new Set<string>([SIDEBAR]);
     const base = { v: SAVED_VERSION, profile, pairing: id, engine, at: now() };
     const listed = new Set(
       Object.values(state.tasksByBot).flatMap((tasks) => tasks.map((task) => task.key)),
@@ -537,6 +561,7 @@ export function savedViews(
       const name = taskFile(key);
       const content = JSON.stringify({ engine, items, place });
       const path = join(folder, name);
+      current.add(name);
       if (written.get(path) === content) {
         // Opened again as it was: the last chat to go when room is needed.
         if (key === opened) await utimes(path, new Date(now()), new Date(now())).catch(() => {});
@@ -569,9 +594,22 @@ export function savedViews(
     const sidebar = () => ({
       ...{ engine, url: connection.gatewayUrl, bots, tasksByBot, selected },
       ...(state.cantMakeBots && { cantMakeBots: true }),
+      ...(wordsRemoved !== undefined && { wordsRemoved }),
     });
     while (JSON.stringify(sidebar()).length > SAVED_TASK_GUARD && perBot > 1)
       tasksByBot = tasksOf((perBot = Math.floor(perBot / 2)));
+    // Before the sidebar says what was heard: ended in between, the next write takes them.
+    // A task no longer listed there was deleted there: its chat goes.
+    for (const name of await readdir(folder).catch(() => [] as string[])) {
+      if (since ? current.has(name) : files.has(name)) continue;
+      await rm(join(folder, name), { force: true });
+      sizes?.delete(join(folder, name));
+      // Gone, so written afresh if it is listed and opened again.
+      written.delete(join(folder, name));
+      for (const key of [...from.keys()])
+        if (key.startsWith(`${id}\n`) && taskFile(key.slice(id.length + 1)) === name)
+          from.delete(key);
+    }
     const path = join(folder, SIDEBAR);
     const content = JSON.stringify(sidebar());
     if (
@@ -584,17 +622,7 @@ export function savedViews(
       written.set(path, content);
       sidebarAt.set(path, now());
     }
-    // A task no longer listed there was deleted there: its chat goes.
-    for (const name of await readdir(folder).catch(() => [] as string[])) {
-      if (files.has(name)) continue;
-      await rm(join(folder, name), { force: true });
-      sizes?.delete(join(folder, name));
-      // Gone, so written afresh if it is listed and opened again.
-      written.delete(join(folder, name));
-      for (const key of [...from.keys()])
-        if (key.startsWith(`${id}\n`) && taskFile(key.slice(id.length + 1)) === name)
-          from.delete(key);
-    }
+    if (wordsRemoved !== undefined) heard.set(id, wordsRemoved);
     // Something removed it meanwhile: nothing written stays.
     if (stale()) {
       await rm(folder, { recursive: true, force: true });
@@ -681,6 +709,7 @@ export function savedViews(
 
   return {
     async load(pairing, only) {
+      await emptied;
       if (!(await sealed())) return null;
       const id = pairingId(pairing);
       if (gone.has(id)) return null;
