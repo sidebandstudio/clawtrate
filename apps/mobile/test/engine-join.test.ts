@@ -1241,6 +1241,101 @@ describe("joining an engine by its link", () => {
     }
   });
 
+  async function linkFor(owner: Peer, address: string) {
+    const host = new URL(address).host;
+    const { code } = (await owner.client.call("device.code.create", { host })) as { code: string };
+    return pairLink(host, code);
+  }
+
+  it.each(["a restart", "a new code", "an upgrade"])(
+    "#7032: a waiting page edit saves once after %s, with review for the older format",
+    async (after) => {
+      const { address } = await scriptedEngine([
+        [
+          {
+            type: "tool",
+            id: "page",
+            tool: "render_page",
+            input: { html: "<p>Fruit</p>", title: "Fruit" },
+          },
+          { type: "say", pieces: ["Here."] },
+        ],
+      ]);
+      const owner = await peer(address);
+      const botId = await bot(owner);
+      const { key } = await owner.apply({ type: "createTask", botId, text: "Fruit", label: null });
+      await owner.apply({ type: "openSession", key });
+      const file = await whenState(owner.client.store, ({ transcripts }) =>
+        transcripts[key]?.items.flatMap((item) => item.files ?? []).at(0),
+      );
+      const { appId } = await owner.apply({
+        type: "savePageAsApp",
+        key,
+        artifactId: file.artifactId!,
+        values: [["name", "Pear"]],
+        stamp: stamp(owner.client),
+      });
+      vi.resetModules();
+      let app = await import("../src/runtime.ts");
+      const sent = vi.spyOn(WebSocket.prototype, "send");
+      const writes = () =>
+        sent.mock.calls.filter(
+          ([data]) => typeof data === "string" && data.includes('"kind":"app.values.set"'),
+        );
+      try {
+        expect(await redeem(app.startRuntime().setupCodes!, await linkFor(owner, address))).toBe(
+          "paired",
+        );
+        const old = app.shownRuntime.get();
+        await whenState(old.client.store, (state) => state.apps?.length);
+        const { session } = await old.openApps.hold(appId).opened;
+        await vi.waitFor(() => expect(session.state.status).toBe("ready"));
+        old.away!(true);
+        await whenState(old.client.store, (state) => state.connection.status === "disconnected");
+        const item = "engine.apps." + sessionScope(host.session!);
+        const values = [["name", "Plum"]];
+        session.open(() => {}).receive({ kept: values });
+        expect(await old.openApps.waitingEntries()).toBe(1);
+        await vi.waitFor(() => expect(host.keychain.get(item)).toContain("Plum"));
+        if (after === "a new code") {
+          expect(await redeem(old.setupCodes!, await linkFor(owner, address))).toBe("paired");
+        } else {
+          old.client.stop();
+          if (after === "an upgrade") {
+            const writes = JSON.stringify([{ id: "one", change: { values } }]);
+            host.keychain.set(item, JSON.stringify({ [appId]: { writes } }));
+          }
+          vi.resetModules();
+          app = await import("../src/runtime.ts");
+          app.startRuntime();
+        }
+        const next = app.shownRuntime.get();
+        await whenState(next.client.store, (state) => state.apps?.length);
+        if (after === "an upgrade") {
+          expect(await next.openApps.waitingEntries()).toBe(1);
+          const { session } = await next.openApps.hold(appId).opened;
+          await vi.waitFor(() => expect(session.state.review?.canRetry).toBe(true));
+          expect(writes()).toHaveLength(0);
+          expect(session.state.review?.page).toEqual({ before: [["name", "Pear"]], values });
+          session.retry(session.state);
+        }
+        await vi.waitFor(async () => expect(await next.openApps.waitingEntries()).toBe(0));
+        expect(writes()).toHaveLength(1);
+        expect(
+          (await owner.apply({ type: "readApp", appId, stamp: stamp(owner.client) })).values,
+        ).toEqual(values);
+      } finally {
+        sent.mockRestore();
+        app.shownRuntime.get().client.stop();
+        host.session = null;
+        host.keychain.clear();
+        host.settings.clear();
+        host.opened = [];
+        vi.resetModules();
+      }
+    },
+  );
+
   it("#7851: a fresh code for the same computer keeps waiting entries, fields, drafts and their files", async () => {
     const first = await scriptedEngine([]);
     const maker = await peer(first.address);
@@ -1270,13 +1365,6 @@ describe("joining an engine by its link", () => {
     const { address } = await scriptedEngine([], { home: first.home });
     const owner = await peer(address);
     await connected(owner.client);
-    const link = async () => {
-      const host = new URL(address).host;
-      const { code } = (await owner.client.call("device.code.create", { host })) as {
-        code: string;
-      };
-      return pairLink(host, code);
-    };
     vi.resetModules();
     const ios = (await import("../src/host/index.ts")).createIosHost();
     const sessions = ios.engineSessions;
@@ -1312,7 +1400,7 @@ describe("joining an engine by its link", () => {
     const { startRuntime, shownRuntime } = await import("../src/runtime.ts");
     const phone = startRuntime();
     try {
-      expect(await redeem(phone.setupCodes!, await link())).toBe("paired");
+      expect(await redeem(phone.setupCodes!, await linkFor(owner, address))).toBe("paired");
       const old = shownRuntime.get();
       await whenState(old.client.store, (state) => state.apps?.length);
       const { session, keep } = await old.openApps.hold(appId).opened;
@@ -1341,12 +1429,12 @@ describe("joining an engine by its link", () => {
       host.keychainLocked = true;
       old.drafts.set(draft, "This month");
       keep([["lift", "Benc"]]);
-      expect(await redeem(old.setupCodes!, await link())).toBe("failed");
+      expect(await redeem(old.setupCodes!, await linkFor(owner, address))).toBe("failed");
       expect(shownRuntime.get()).toBe(old);
       expect.soft(await owner.client.read("devices.list", {})).toMatchObject([{ id: previous.id }]);
       host.keychainLocked = false;
       save.mockRejectedValueOnce(new Error("locked"));
-      expect(await redeem(old.setupCodes!, await link())).toBe("failed");
+      expect(await redeem(old.setupCodes!, await linkFor(owner, address))).toBe("failed");
       expect(shownRuntime.get()).toBe(old);
       expect(ios.engineSessions.read()).toEqual([previous]);
       expect.soft(await owner.client.read("devices.list", {})).toMatchObject([{ id: previous.id }]);
@@ -1359,7 +1447,7 @@ describe("joining an engine by its link", () => {
         host.keychainLocked = false;
         stored = value;
       });
-      expect(await redeem(old.setupCodes!, await link())).toBe("paired");
+      expect(await redeem(old.setupCodes!, await linkFor(owner, address))).toBe("paired");
       const next = shownRuntime.get();
       await next.drafts.ready;
       await whenState(next.client.store, (state) => state.apps?.length);

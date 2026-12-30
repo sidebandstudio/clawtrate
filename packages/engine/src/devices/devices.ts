@@ -14,6 +14,7 @@ import {
   isDeviceName,
   lanPortTaken,
   NO_PHONE_HOST,
+  NO_SUCH_DEVICE,
   type DeviceSummary,
   type JoinRequest,
   type PersonShown,
@@ -1057,7 +1058,6 @@ export interface Caller {
 type Answered = ReturnType<DirectRequest>;
 export type DeviceCall = (payload: Payload, caller: Caller) => Answered | Promise<Answered>;
 
-const NO_SUCH_DEVICE = "No such device.";
 /** Why another Owner gets no code that doesn't say whose the device is. */
 const NAME_WHOSE =
   "To add a device of yours, use Add a device next to your name in Settings › People.";

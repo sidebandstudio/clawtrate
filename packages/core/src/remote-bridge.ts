@@ -25,9 +25,13 @@ import { ASK_IMAGE_CHARS, type ClawtrateState } from "./types.ts";
 /** The largest frame a renderer may send over the bridge socket, in UTF-8 bytes. The host enforces the same. */
 export const MAX_BRIDGE_FRAME_BYTES = 64 * 1024;
 
-/** Only preview bytes may exceed the ordinary command budget. */
+/** Preview images and saved page values have their own limits. */
 export const MAX_IMAGE_FRAME_BYTES = MAX_BRIDGE_FRAME_BYTES + ASK_IMAGE_CHARS;
 export function bridgeFrameLimit(command: BridgeCommand): number {
+  if (command.type === "savePageAsApp")
+    return MAX_BRIDGE_FRAME_BYTES + utf8Length(JSON.stringify(command.values));
+  if (command.type === "setAppValues")
+    return MAX_BRIDGE_FRAME_BYTES + utf8Length(JSON.stringify([command.was, command.set]));
   if (command.type !== "askAgent" || !command.images) return MAX_BRIDGE_FRAME_BYTES;
   return (
     MAX_BRIDGE_FRAME_BYTES +

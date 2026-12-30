@@ -5,6 +5,7 @@ export * from "./apps.ts";
 export * from "./widgets.ts";
 export * from "./app-export.ts";
 export * from "./app-session.ts";
+export * from "./page-merge.ts";
 export * from "./open-chat.ts";
 export * from "./store.ts";
 export * from "./gateway-names.ts";

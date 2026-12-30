@@ -1751,6 +1751,7 @@ const connection = object<ConnectionState>()({
   apps: FLAG,
   appsStay: FLAG,
   widgets: FLAG,
+  pageEdits: FLAG,
   engineStartId: ID,
   botTeams: FLAG,
   botTeamProposals: FLAG,

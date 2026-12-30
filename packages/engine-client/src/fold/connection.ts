@@ -102,6 +102,7 @@ export function welcomed(
     apps: frame.apps === true,
     appsStay: frame.appsStay === true,
     widgets: frame.widgets === true,
+    pageEdits: frame.pageEdits === true,
     botTeams: frame.botTeams !== undefined,
     botTeamProposals: frame.botTeams?.proposals === true,
     botTeamOpen: frame.botTeams?.open === true,

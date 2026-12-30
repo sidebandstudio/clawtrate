@@ -220,6 +220,8 @@ export type ConnectionState = {
   /** Deleting a bot keeps its saved apps on this engine. */
   appsStay?: boolean;
   widgets?: boolean;
+  /** Saved pages compare edits with the values they started from. */
+  pageEdits?: boolean;
   engineStartId?: string;
   /** The engine keeps bot teams (its welcome's `botTeams`). False on an engine from before. */
   botTeams?: boolean;

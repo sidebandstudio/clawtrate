@@ -302,7 +302,10 @@ it("#6447: a private answer typed on its card is never in this device's storage,
   expect(here.sent).toMatchObject([{ type: "answerQuestion", answers: { answer: [WORDS] } }]);
   expect(kept()).toBe("[]");
   // Not confirmed: the words are on the card still, for the person to send, and nowhere else.
-  await here.fails("OutcomeUnknownError", "The engine didn't confirm it.");
+  await here.fails(
+    "OutcomeUnknownError",
+    "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+  );
   expect([at.fields(), kept(), here.sent.length]).toEqual([[WORDS], "[]", 1]);
   await at.enter();
   await here.takes();
