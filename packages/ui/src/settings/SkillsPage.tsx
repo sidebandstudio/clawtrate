@@ -119,6 +119,9 @@ type Refused = Place & { text: string; own?: Bot | undefined };
 const message = (failure: unknown) =>
   failure instanceof Error ? failure.message : String(failure);
 
+const skillText = () =>
+  document.querySelector<HTMLTextAreaElement>('[data-testid="settings"] .b-skill-text');
+
 /** Focus on a part of the page just drawn, else on its title. */
 const focusOn = (selector: string) => {
   const page = document.querySelector('[data-testid="settings"]');
@@ -1252,7 +1255,12 @@ export function useSkillsSection({
             onType={(next) => changeDraft((was) => ({ ...was, ...next }))}
           />
           <SaveRow line={single ? W.followsNext(single.name) : W.nextBots}>
-            <NextDraft show={nextDraft} busy={busy.length > 0} />
+            <NextDraft
+              announce={announce}
+              field={skillText}
+              show={nextDraft}
+              busy={busy.length > 0}
+            />
             <button
               type="button"
               className="button"
@@ -1548,7 +1556,12 @@ export function useSkillsSection({
                       : []),
                   ].join(" ")}
                 >
-                  <NextDraft show={nextEdit} busy={busy.length > 0} />
+                  <NextDraft
+                    announce={announce}
+                    field={skillText}
+                    show={nextEdit}
+                    busy={busy.length > 0}
+                  />
                   <button
                     type="button"
                     className="button"

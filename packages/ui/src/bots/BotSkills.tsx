@@ -498,7 +498,12 @@ export function SkillPage({
           )}
           {since && editable && <p className="b-hint">{SKILLS_WORDS.overIt}</p>}
           <div className="b-actions" style={{ marginTop: 8 }}>
-            <NextDraft show={nextDraft} busy={busy} />
+            <NextDraft
+              announce={announce}
+              field={() => textField.current}
+              show={nextDraft}
+              busy={busy}
+            />
             {isTyped && (
               <button
                 type="button"
@@ -586,6 +591,7 @@ export function AddSkillPage({
   onAdded: (skill: string) => void;
 }) {
   const bridge = useBridge();
+  const textField = useRef<HTMLTextAreaElement>(null);
   const [draft, change, , nextDraft] = usePageDraft(SKILL_DRAFT, connection, botId);
   const { skill, description, text } = draft;
   const [busy, setBusy] = useState(false);
@@ -651,6 +657,7 @@ export function AddSkillPage({
       <label className="b-field">
         <span>Instructions</span>
         <textarea
+          ref={textField}
           className="input b-skill-text"
           value={text}
           disabled={busy}
@@ -661,7 +668,12 @@ export function AddSkillPage({
         />
       </label>
       <div className="b-actions" style={{ marginTop: 8 }}>
-        <NextDraft show={nextDraft} busy={busy} />
+        <NextDraft
+          announce={announce}
+          field={() => textField.current}
+          show={nextDraft}
+          busy={busy}
+        />
         <button
           type="button"
           className="button"

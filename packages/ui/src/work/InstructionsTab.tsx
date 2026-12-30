@@ -222,7 +222,7 @@ function Sheet({
   onWide: (wide: boolean) => void;
   startOnPreview?: boolean;
 }) {
-  const { canEdit, saving, outcomes, needsAdmin } = editor;
+  const { canEdit, saving, outcomes, needsAdmin, nextDraft } = editor;
   // A file too long to edit is read only in part, and has no preview.
   const [preview, setPreview] = useState(startOnPreview && !read.tooLong);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -295,7 +295,19 @@ function Sheet({
           <strong id={`${id}-name`}>{read.name}</strong>
           <span>{FILE_ABOUT[read.name]}</span>
         </div>
-        <NextDraft show={editor.nextDraft} busy={saving} />
+        <NextDraft
+          show={
+            nextDraft &&
+            (() => {
+              if (!nextDraft()) return false;
+              if (editable) setPreview(false);
+              return true;
+            })
+          }
+          announce={editor.announce}
+          field={() => area.current ?? reading.current}
+          busy={saving}
+        />
         {editable ? (
           preview ? (
             <button

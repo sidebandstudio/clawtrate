@@ -16,7 +16,7 @@ type Renderer = { root: Instance; unmount(): void };
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
 ) as {
-  create(element: unknown, options?: { createNodeMock(): unknown }): Renderer;
+  create(element: unknown, options?: { createNodeMock(node: Instance): unknown }): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
 const read = (name: InstructionRead["name"], text: string): InstructionRead => ({
@@ -46,6 +46,8 @@ const state = {
   accounts: { bindings: [] },
 };
 const writes: string[] = [];
+const announce = vi.fn();
+const focus = vi.fn();
 const bridge = {
   invoke: async (command: { type: string; name?: InstructionRead["name"]; content?: string }) => {
     if (command.type === "readBotInstructions")
@@ -103,9 +105,14 @@ async function open(createdAt?: number) {
         onBack: () => {},
         connection: connection as never,
         visible: true,
-        announce: () => {},
+        announce,
       }),
-      { createNodeMock: () => ({ focus() {}, querySelector: () => null }) },
+      {
+        createNodeMock: (node) => ({
+          focus: node.props.id === "ins-AGENTS-md" ? focus : () => {},
+          querySelector: () => null,
+        }),
+      },
     );
   });
   return drafts;
@@ -142,8 +149,12 @@ describe("F-739: unsaved instructions are kept across a closed window and a relo
       await open(10);
       expect(field().props.value).toBe("Plans my week.");
       if (action === "keep") {
+        focus.mockClear();
+        announce.mockClear();
         await press("Next draft");
         expect(field().props.value).toBe("Waters the beds twice.");
+        expect(announce).toHaveBeenCalledWith("Switched to the next draft.");
+        await vi.waitFor(() => expect(focus).toHaveBeenCalled());
         await press("Save");
         expect(writes).toEqual(["Waters the beds twice."]);
         await open(10);
@@ -152,6 +163,65 @@ describe("F-739: unsaved instructions are kept across a closed window and a relo
       expect(button("Next draft")).toBeUndefined();
     },
   );
+
+  it("#8353: a refused edit of an older draft stays one draft through recovery and Cancel", async () => {
+    const key = "clawtrate.instructions-draft.engine-a\npip";
+    const old = { text: "Plans my week.", base: read("AGENTS.md", "Waters the beds.") };
+    storage.set(key, JSON.stringify({ "AGENTS.md": old }));
+    const page = await open(10);
+    const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new Error("Full");
+    });
+    try {
+      await act(async () => page.adoptInstructions("engine-a", [{ id: "pip", createdAt: 10 }]));
+      await type("Plans my month.");
+      expect.soft(button("Next draft")).toBeUndefined();
+    } finally {
+      full.mockRestore();
+    }
+    await type("Plans my year.");
+    await press("Cancel");
+    await open(10);
+    expect(field().props.value).toBe("Waters the beds.");
+  });
+
+  it("#8353: switching between refused edits preserves the other window's latest instructions", async () => {
+    const key = "clawtrate.instructions-draft.engine-a\npip";
+    const other = (text: string) =>
+      storage.set(
+        key,
+        JSON.stringify({
+          "AGENTS.md": { text, base: read("AGENTS.md", "Waters the beds."), createdAt: 10 },
+        }),
+      );
+    await open(10);
+    const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new Error("Full");
+    });
+    try {
+      await type("Plans my week.");
+      other("Waters the lawn.");
+      await type("Plans my month.");
+      await press("Next draft");
+      expect(field().props.value).toBe("Waters the lawn.");
+      await type("Waters the roses.");
+      other("Waters the lawn twice.");
+    } finally {
+      full.mockRestore();
+    }
+    await type("Waters the roses daily.");
+    await open(10);
+    const texts = [field().props.value];
+    for (let i = 0; i < 2; i++) {
+      await press("Next draft");
+      texts.push(field().props.value);
+    }
+    expect(texts.sort()).toEqual([
+      "Plans my month.",
+      "Waters the lawn twice.",
+      "Waters the roses daily.",
+    ]);
+  });
 
   it("F-739: a reload opens on the draft with Save and Cancel on, and Cancel drops it", async () => {
     await open();

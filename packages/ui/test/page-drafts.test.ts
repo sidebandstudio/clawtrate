@@ -202,29 +202,98 @@ it("#7952: saving or cancelling in Memory, About you, Knowledge, new bot or shar
   }
 });
 
-it("#8353: both edits follow a skill when it becomes shared, even after the first is cancelled", async () => {
-  const kind = { ...KIND, page: "skill-edit" as const };
-  const connection = { engine: true, gatewayId: "engine-a", gatewayUrl: null } as never;
-  await open("engine-a", "pip/tide", kind);
+const skill = { ...KIND, page: "skill-edit" as const };
+const engine = { engine: true, gatewayId: "engine-a", gatewayUrl: null } as never;
+const own = "clawtrate.draft.engine:engine-a|skill-edit:pip/tide";
+const shared = "clawtrate.draft.engine:engine-a|skill-edit:/shared";
+
+async function twoEdits() {
+  await open("engine-a", "pip/tide", skill);
   await type({ text: "High water" });
-  storage.set(
-    "clawtrate.draft.engine:engine-a|skill-edit:pip/tide",
-    JSON.stringify({ text: "Low water" }),
-  );
+  storage.set(own, JSON.stringify({ text: "Low water" }));
   await type({ text: "High water first" });
   await close();
-  modules.movePageDraft(kind, connection, "pip/tide", "/shared");
+}
+
+it.each([0, 1, 2])(
+  "#8353: both edits follow a shared skill across restart and Cancel (refused write %i)",
+  async (fail) => {
+    await twoEdits();
+    let writes = 0;
+    const full = vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => {
+      if (++writes === fail) throw new Error("Full");
+      storage.set(key, value);
+    });
+    try {
+      modules.movePageDraft(skill, engine, "pip/tide", "/shared");
+    } finally {
+      full.mockRestore();
+    }
+    await reload();
+    expect(modules.hasPageDraft(skill, engine, "pip/tide")).toBe(false);
+    await open("engine-a", "/shared", skill);
+    expect(draft.text).toBe("High water first");
+    await type({ text: "" });
+    await reload();
+    expect(modules.hasPageDraft(skill, engine, "/shared")).toBe(true);
+    await open("engine-a", "/shared", skill);
+    expect(draft.text).toBe("Low water");
+    await type({ text: "" });
+    expect(storage.size).toBe(0);
+  },
+);
+
+it("#8353: sharing leaves every source intact while storage refuses the destination", async () => {
+  await twoEdits();
+  const before = new Map(storage);
+  const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+    throw new Error("Full");
+  });
+  try {
+    modules.movePageDraft(skill, engine, "pip/tide", "/shared");
+  } finally {
+    full.mockRestore();
+  }
   await reload();
-  expect(modules.hasPageDraft(kind, connection, "pip/tide")).toBe(false);
-  await open("engine-a", "/shared", kind);
-  expect(draft.text).toBe("High water first");
+  expect(storage).toEqual(before);
+});
+
+it("#8353: sharing a skill moves the edit left after Cancel", async () => {
+  await twoEdits();
+  await open("engine-a", "pip/tide", skill);
   await type({ text: "" });
+  modules.movePageDraft(skill, engine, "pip/tide", "/shared");
   await reload();
-  expect(modules.hasPageDraft(kind, connection, "/shared")).toBe(true);
-  await open("engine-a", "/shared", kind);
+  await open("engine-a", "/shared", skill);
   expect(draft.text).toBe("Low water");
-  await type({ text: "" });
-  expect(storage.size).toBe(0);
+});
+
+it("#8353: sharing keeps both edits alongside an existing shared draft", async () => {
+  await twoEdits();
+  storage.set(shared, JSON.stringify({ text: "Other tides" }));
+  modules.movePageDraft(skill, engine, "pip/tide", "/shared");
+  const texts = [];
+  for (let i = 0; i < 3; i++) {
+    await reload();
+    await open("engine-a", "/shared", skill);
+    texts.push(draft.text);
+    await type({ text: "" });
+  }
+  expect(texts.sort()).toEqual(["High water first", "Low water", "Other tides"]);
+});
+
+it("#8353: a large skill edit counts once while the skill becomes shared", async () => {
+  const { EDIT_DRAFT } = await import("../src/bots/skill-edit.ts");
+  const words = JSON.stringify({
+    text: "x".repeat(270 * 1024),
+    description: "Tide",
+    base: { text: "Old", description: "Tide", revision: "1" },
+  });
+  storage.set(own, words);
+  modules.movePageDraft(EDIT_DRAFT, engine, "pip/tide", "/shared");
+  await reload();
+  expect(modules.hasPageDraft(EDIT_DRAFT, engine, "/shared")).toBe(true);
+  expect(storage.has(own)).toBe(false);
 });
 
 it("#7952: clearing a reopened draft compares the original copy even when parsing reordered its fields", async () => {

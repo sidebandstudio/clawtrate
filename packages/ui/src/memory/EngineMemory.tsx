@@ -132,7 +132,7 @@ export function useMemoryItems({
   visible: boolean;
   announce: (message: string) => void;
   draft: Draft | null;
-  nextDraft: (() => void) | null;
+  nextDraft: (() => boolean) | null;
   slotOf: (draft: Draft) => (next: (was: Draft | null) => Draft | null) => void;
   /** Said over an edit whose item changed meanwhile. */
   changedLine: string;
@@ -458,7 +458,7 @@ export function useMemoryItems({
       {actionError && <p role="alert">{actionError}</p>}
       {/* With why it wasn't saved, which stands right over them. */}
       <div className="b-actions" ref={actionError ? intoView : undefined}>
-        <NextDraft show={nextDraft} busy={busy} />
+        <NextDraft announce={announce} field={() => editor.current} show={nextDraft} busy={busy} />
         <button
           type="button"
           className="button"

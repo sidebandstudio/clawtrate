@@ -821,12 +821,15 @@ export function KnowledgePage({
               </button>
               {nextDraft && !picked && (
                 <NextDraft
+                  announce={announce}
+                  field={() => page.current?.querySelector<HTMLTextAreaElement>(".kn-text")}
                   busy={busy}
                   show={() => {
+                    if (!nextDraft()) return false;
                     edited();
                     setError(null);
                     setDone(null);
-                    nextDraft();
+                    return true;
                   }}
                 />
               )}

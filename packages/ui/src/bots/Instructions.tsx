@@ -94,16 +94,24 @@ function keptOf(key: string): Copies | undefined {
     if (stored && pending && from !== undefined && from !== JSON.stringify(disk))
       delete pending[slot];
     const local = pending?.[slot];
-    const value = local ? local.draft : disk;
-    if (storedDraft(name, value)) drafts[slot] = value;
-    // A failed edit can hide a later write in the same slot until storage recovers.
+    // Leave another window's copy in its real slot. Only our unwritten edit can move.
     if (
-      local &&
+      pending &&
+      local?.draft &&
       from === undefined &&
       storedDraft(name, disk) &&
-      JSON.stringify(local.replaces) !== JSON.stringify(disk)
-    )
-      drafts[`${slot}/${local.draft?.edit}`] = disk;
+      (!local.replaces ||
+        JSON.stringify(local.replaces) !== JSON.stringify(bound(disk, local.replaces.createdAt)))
+    ) {
+      const own = `${name}/${randomId()}`;
+      pending[own] = { draft: local.draft };
+      delete pending[slot];
+      drafts[own] = local.draft;
+      drafts[slot] = disk;
+    } else {
+      const value = local ? local.draft : disk;
+      if (storedDraft(name, value)) drafts[slot] = value;
+    }
   }
   return Object.keys(drafts).length ? drafts : undefined;
 }
@@ -131,17 +139,22 @@ const CLOCK_ALLOWANCE = 24 * 60 * 60_000;
 
 /** Keep a draft with the bot that was there when it was typed. Older versions kept no
  * time of their own. The file's modification time says nothing about when we typed. */
+function bound(draft: Draft, createdAt?: number): Draft | undefined {
+  if (draft.createdAt === createdAt) return draft;
+  if (
+    draft.createdAt === undefined &&
+    createdAt !== undefined &&
+    (typeof draft.keptAt !== "number" || draft.keptAt + CLOCK_ALLOWANCE >= createdAt)
+  )
+    return { ...draft, createdAt };
+}
+
 function draftsFor(key: string, createdAt?: number, saved = keptOf(key)): Copies | undefined {
   if (!saved) return undefined;
   const drafts: Copies = {};
   for (const [name, draft] of Object.entries(saved)) {
-    if (draft.createdAt === createdAt) drafts[name] = draft;
-    else if (
-      draft.createdAt === undefined &&
-      createdAt !== undefined &&
-      (typeof draft.keptAt !== "number" || draft.keptAt + CLOCK_ALLOWANCE >= createdAt)
-    )
-      drafts[name] = { ...draft, createdAt };
+    const copy = bound(draft, createdAt);
+    if (copy) drafts[name] = copy;
   }
   return Object.keys(drafts).length ? drafts : undefined;
 }
@@ -424,10 +437,11 @@ export function useInstructionsEditor({
   );
   const nextDraft = () => {
     const next = nextCopy();
-    if (!next) return;
+    if (!next) return false;
     revisions.current[shownFile] = (revisions.current[shownFile] ?? 0) + 1;
     setDrafts((current) => ({ ...current, [shownFile]: next }));
     setOutcomes((current) => ({ ...current, [shownFile]: undefined }));
+    return true;
   };
   const settleSaved = (now: InstructionRead) => {
     const file = now.name;

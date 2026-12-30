@@ -164,7 +164,7 @@ export function usePageDraft<T>(
   kind: DraftKind<T>,
   connection: ConnectionState,
   botId: string,
-): [T, (next: (was: T) => T) => void, boolean, (() => void) | null] {
+): [T, (next: (was: T) => T) => void, boolean, (() => boolean) | null] {
   const key = keyOf(draftScopeOf(connection), botId, kind.page);
   const read = () => draftAt(key, kind);
   const here = useSyncExternalStore(watch, read, read);
@@ -213,18 +213,19 @@ export function usePageDraft<T>(
   }, [key, kind, here.key, written]);
   const next = written && other?.from === here.key ? other.to : null;
   const show = () => {
-    if (!next || read() !== here || keptDraft(here.key) !== here.stored) return;
+    if (!next || read() !== here || keptDraft(here.key) !== here.stored) return false;
     const stored = keptDraft(next);
     const draft = parse(kind, stored);
-    if (draft === null) return;
+    if (draft === null) return false;
     letGoTyped(here.key);
     kept.set(key, { key: next, draft, stored });
     for (const read of [...readers]) read();
+    return true;
   };
   return [here.draft, change, isUnkept, next ? show : null];
 }
 
-/** What was typed under one name goes on under another, unless something is typed there already. */
+/** A skill's old page goes away when it becomes shared. Every edit goes with it. */
 export function movePageDraft<T>(
   kind: DraftKind<T>,
   connection: ConnectionState,
@@ -234,19 +235,33 @@ export function movePageDraft<T>(
   const [here, there] = [from, to].map((each) =>
     keyOf(draftScopeOf(connection), each, kind.page),
   ) as [string, string];
-  const [was, other] = [draftAt(here, kind).draft, draftAt(there, kind).draft];
-  if (!kind.typed(was) || kind.typed(other)) return;
-  keep(there, kind, was);
-  keep(here, kind, kind.blank);
-  // The old skill no longer has a page. Move the other windows' copies with it.
-  for (const source of copies(here)) {
+  const was = draftAt(here, kind);
+  if (!kind.typed(draftAt(there, kind).draft)) kept.delete(there);
+  const destination = () =>
+    kept.has(there) || keptDraft(there) ? `${there}//${randomId()}` : there;
+  const pending = unkeptDrafts().has(was.key);
+  let moved: Copy<T> | undefined;
+  // Already counted against the size limit. Copy the exact words before letting go of the source.
+  for (const source of new Set([was.key, ...copies(here)])) {
     const words = keptDraft(source);
     if (!words || parse(kind, words) === null) continue;
-    const key = `${there}//${randomId()}`;
+    const key = destination();
     writeDraft(key, words);
-    if (keptDraft(key) === words) removeStoredDraft(source, words);
+    if (unkeptDrafts().has(key) && !keptDraft(key)) writeDraft(key, words);
     letGoTyped(key);
+    if (keptDraft(key) !== words) continue;
+    removeStoredDraft(source, words);
+    if (source === was.key && words === was.stored) moved = { ...was, key };
+    if (source !== was.key || !pending) letGoTyped(source);
   }
+  if (pending) {
+    // Reapply a change held only here over its last stored copy, if that copy moved too.
+    kept.set(there, moved ?? { key: destination(), draft: was.draft, stored: "" });
+    keep(there, kind, was.draft);
+    letGoTyped(was.key);
+  }
+  kept.delete(here);
+  for (const read of [...readers]) read();
 }
 
 /** Whether a page's give is out, and how many of its gives were answered, refused ones included. */
