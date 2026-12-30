@@ -9068,7 +9068,10 @@ describe("the iOS app", () => {
           capture(`2818-profile-delete-${form}`, "dark"),
           tap({ id: "profile-delete" }),
           waitFor({ id: "bot-delete-title", text: lit("Delete Pip?") }, 30_000),
-          see({ id: "bot-delete-lead", text: lit("Deleting Pip can't be undone.") }),
+          see({
+            id: "bot-delete-lead",
+            text: lit("You can undo this right after you delete Pip."),
+          }),
           // The app names the engine's computer, though it holds the owner's credential.
           see({ text: `${lit(ENGINE_COMPUTER)} removes` }),
           // The folder switch starts off; on, the folder moves to what goes.
@@ -9078,6 +9081,8 @@ describe("the iOS app", () => {
         await picturedSteps("engine-delete-bot-confirm", [
           // The flow's first touch, after the shot: a tap the Simulator drops is tapped again.
           ...tapUntilShown(folder, { ...folder, checked: true }, "Turn on the folder switch"),
+          // With its folder gone there is nothing to bring back.
+          see({ id: "bot-delete-lead", text: lit("Deleting Pip can't be undone.") }),
           scrollTo({ id: "bot-delete-type" }, "DOWN"),
           capture(`2818-delete-sheet-folder-${form}`, "dark"),
           tap({ id: "bot-delete-type" }),
@@ -9187,7 +9192,8 @@ describe("the iOS app", () => {
         const [typingFoot] = typing.get("new-bot-foot")!;
         // Under the header, above the foot that sits on the keyboard, with Next whole in it.
         expect(field!.y1).toBeGreaterThanOrEqual(typing.get("new-bot-close")![0]!.y2);
-        expect(field!.y2).toBeLessThanOrEqual(typingFoot!.y1);
+        // The two meet, and each is read in whole points.
+        expect(field!.y2).toBeLessThanOrEqual(typingFoot!.y1 + 1);
         expect(typing.get("new-bot-next")![0]!.y2).toBeLessThanOrEqual(typingFoot!.y2);
         // A job taller than the room the keyboard leaves: as it grows a line at a time, the line
         // being typed stays above the foot.
