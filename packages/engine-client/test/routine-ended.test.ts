@@ -63,6 +63,21 @@ describe("#5276: how a routine's last run ended", () => {
     },
   );
 
+  it("#8447: a read from before a routine failed leaves the failure in the morning summary", async () => {
+    const { me, paused, chat, ended } = await routine([[{ type: "pause", ms: 1 }, FAILS]]);
+    await ended("running");
+    const { key, readThrough } = chat();
+    paused.resolve();
+    await until(me.client, (state) => state.routines.routines[0]?.lastStatus === "error");
+    const read = { type: "markTask", key, unread: false, opened: true } as const;
+    await me.apply({ ...read, readThrough: readThrough! });
+    expect(chat().unread).toBe(true);
+    const summary = routinesEnded(me.client.state, [{ from: T0, to: T0 + HOUR }]);
+    expect(summary.map(({ notice }) => notice.event)).toEqual(["failed"]);
+    await me.apply(read);
+    expect(chat().unread).toBe(false);
+  });
+
   it("#5276: a skipped run's line in the last run's chat changes nothing of it", async () => {
     const resetsAt = new Date(T0 + 99 * HOUR).toISOString();
     const usedUp = { kind: "usage_limit" as const, message: "Used up.", resetsAt };

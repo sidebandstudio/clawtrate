@@ -45,7 +45,15 @@ import {
   tint,
 } from "@expo/ui/swift-ui/modifiers";
 import * as Haptics from "expo-haptics";
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { AccessibilityInfo, Alert, useWindowDimensions, View } from "react-native";
 import { DeleteRoutineSheet } from "../components/DeleteRoutineSheet.tsx";
 import { HelpSheet } from "../components/HelpSheet.tsx";
@@ -830,9 +838,14 @@ function RoutineDetail({
     setFinished(ranOnce ? { connection: historyConnection, removal: ranOnce } : null);
   const gone = deleted || ranOnce !== null;
   const waits = gone ? null : words.waits;
-  const readKey = runReadKey(connection, routine);
+  // A wait changes the first page, but only a new run moves the older pages.
+  const pageKey = JSON.stringify([drawn, id, routine.lastRunAt, routine.runningAt]);
+  const readKey =
+    connection.status === "connected" && listed && confirmed && !gone
+      ? runReadKey(connection, routine)
+      : null;
   const [first, retry] = useRoutineRead(
-    connection.status === "connected" && listed && confirmed && !gone ? readKey : null,
+    readKey,
     () => {
       if (!sameRoutineConnection(drawn, client.store.get()))
         return Promise.reject(
@@ -846,28 +859,23 @@ function RoutineDetail({
   );
   const [older, setOlder] = useState<{
     base: RoutineRuns;
-    /** The read the first page was for: another one starts the list over. */
     key: string;
     value: RoutineRuns;
     reading: boolean;
     error: string | null;
   } | null>(null);
-  // The same read again (a run's task ended, `useRunRefresh`) keeps the older runs loaded below it.
-  if (
-    first.status === "ready" &&
-    older &&
-    older.base !== first.value &&
-    older.key === readKey &&
-    !older.reading
-  )
-    setOlder({ ...older, base: first.value, value: withOlderRuns(first.value, older.value) });
-  const page = first.status === "ready" && older?.base === first.value ? older : null;
-  const readHistory = page?.value ?? (first.status === "ready" ? first.value : null);
+  const page = older?.key === pageKey ? older : null;
+  const newest = first.status === "ready" ? first.value : null;
+  const readHistory = useMemo(
+    () => (newest && page ? withOlderRuns(newest, page.value) : newest),
+    [newest, page],
+  );
   const [kept, setKept] = useState<{ connection: string; history: RoutineRuns } | null>(null);
   if (readHistory && (kept?.history !== readHistory || kept.connection !== historyConnection))
     setKept({ connection: historyConnection, history: readHistory });
   const previous = useRunRefresh(engine ? state : undefined, readKey, readHistory, retry);
-  const refreshing = first.status === "loading" && previous !== null;
+  const refreshing =
+    first.status === "loading" && readKey !== null && (previous !== null || page !== null);
   const history =
     readHistory ??
     ((ranOnce || refreshing) && kept?.connection === historyConnection ? kept.history : null);
@@ -883,7 +891,7 @@ function RoutineDetail({
     )
       return;
     const base = first.value;
-    setOlder({ base, key: readKey, value: history, reading: true, error: null });
+    setOlder({ base, key: pageKey, value: history, reading: true, error: null });
     const settle = (value: RoutineRuns, error: string | null) =>
       setOlder((held) => (held?.base === base ? { ...held, value, reading: false, error } : held));
     void send({ type: "readRoutineRuns", id, offset: history.nextOffset }).then(

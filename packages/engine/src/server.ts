@@ -5307,20 +5307,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       (event.kind === "request.changed" && event.payload.status === "open") ||
       (event.kind === "turn.ended" && event.payload.stopReason === "limit") ||
       (event.kind === "turn.retry.cancelled" && NOT_TRIED.has(String(event.payload.why)));
-    const failed =
-      event.kind === "turn.ended" &&
-      event.payload.status === "failed" &&
-      event.payload.failureKind !== "machine-away";
+    const failed = event.kind === "turn.ended" && event.payload.status === "failed";
     if ((!arrived && !failed) || taskId === null) return;
     try {
-      if (failed) {
-        // The routine can fail before a reply. Other turns in the same chat aren't its runs.
-        const routine = record.view((state) => {
-          const turn = state.turn(String(event.payload.turnId));
-          return turn && state.message(turn.messageId)?.checkInId;
-        });
-        if (!routine) return;
-      }
+      if (failed && !record.view((state) => state.failedRoutineRun(String(event.payload.turnId))))
+        return;
       const whose = record.view((state) =>
         state.team() ? { person: chatPerson(state, taskId) } : undefined,
       );

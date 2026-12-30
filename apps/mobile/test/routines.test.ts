@@ -1184,6 +1184,34 @@ it("#8448: open run history shows when the run starts and stops waiting for you"
   }
 });
 
+it("#8448: a wait and its answer refresh only the first page and keep older runs visible", async () => {
+  onEngine = true;
+  const state = fixture();
+  const running = { ...active, lastRunAt: NOW, lastTurn: "running" as const };
+  const show = (routine: Routine) =>
+    render({ ...state, routines: { ...state.routines, routines: [routine] } });
+  const first = { ...runIn("running"), nextOffset: 1 };
+  send
+    .mockResolvedValueOnce(first)
+    .mockResolvedValueOnce({ runs: [run(NOW - 60_000)], nextOffset: null });
+  await show(running);
+  await press(labels("Load older runs")[0]!);
+  const older = spoken(routineRows()[1]!);
+  for (const waiting of [true, false]) {
+    const again = deferred<unknown>();
+    send.mockReturnValueOnce(again.promise);
+    await show(waiting ? { ...running, waitingSessionKey: KEY } : running);
+    expect(routineRows()).toHaveLength(2);
+    await act(async () => again.resolve({ ...first, runs: [{ ...first.runs[0], waiting }] }));
+    expect(spoken(routineRows()[0]!)).toContain(waiting ? "Waiting for you" : "Running");
+    expect(spoken(routineRows()[1]!)).toBe(older);
+    expect(labels("Load older runs")).toHaveLength(0);
+  }
+  expect(
+    send.mock.calls.map(([command]) => command.type === "readRoutineRuns" && command.offset),
+  ).toEqual([0, 1, 0, 0]);
+});
+
 /** The runs as `runIn("running")`, until a loop's sixth read, which never answers: counted, not timed out. */
 const stillRunning = () =>
   runReads() > 5 ? new Promise<never>(() => {}) : Promise.resolve(runIn("running"));
