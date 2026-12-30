@@ -186,6 +186,9 @@ export const computerUseWords = {
   approve: "Only you can approve a macOS permission. Choose one to open it in System Settings.",
   session: "During a session",
   watchIt: "Watch",
+  stopIt: "Stop",
+  stopped: "Computer use stopped.",
+  stopFailed: "Couldn’t stop computer use.",
   watch: "Watch, take over or stop",
   watchLine: (mac: string) =>
     `Open Computer beside a bot’s chat to watch. Use Take control to pause a bot immediately. Stop computer use, in the menu bar${mac === "this Mac" ? "" : ` on ${mac}`}, ends its session.`,
@@ -884,14 +887,12 @@ function TaskAccessRow({
 function RunningRow({
   bot,
   task,
-  canStop,
   announce,
   onWatch,
   heading,
 }: {
   bot: Bot;
   task: Task;
-  canStop: boolean;
   announce: (text: string) => void;
   /** Null where this window has no chat to show. */
   onWatch: ((botId: string, key: string) => void) | null;
@@ -948,7 +949,7 @@ function RunningRow({
             {W.watchIt}
           </button>
         )}
-        {canStop && (
+        {connection.scopes.includes("owner") && (
           <button
             type="button"
             className="button"

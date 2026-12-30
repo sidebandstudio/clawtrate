@@ -41,6 +41,8 @@ import type { WindowShape } from "../src/presentation/panes.ts";
 import { S } from "../src/theme/index.ts";
 import { drawOver, engineChat, type EngineChat } from "./fixtures/engine-chat.ts";
 import { sleep } from "./fixtures/waits.ts";
+import { run, transcript } from "./fixtures/run-model.ts";
+import { SETTLE_MS } from "../src/engine.ts";
 
 type Sheet = {
   options: { title?: string; message?: string; options: string[]; cancelButtonIndex?: number };
@@ -420,7 +422,17 @@ describe("Computer use on Home", () => {
       change: Partial<ConnectionState> = {},
       view = false,
     ) => {
-      const connection = { ...original.connection, computer: "Studio", ...change };
+      const connection = {
+        ...original.connection,
+        computer: "Studio",
+        scopes: ["read", "operate", "manage"],
+        ...change,
+      };
+      const active = (id: string) =>
+        transcript(id, [], {
+          loadedAt: connection.connectedAt,
+          runs: key === id ? [run("shown")] : [],
+        });
       const tasks = (id: string) =>
         original.tasksByBot[id]!.map((task) =>
           task.key === key ? { ...task, usesMac: true as const, ...more } : task,
@@ -432,6 +444,7 @@ describe("Computer use on Home", () => {
           discovery: { ...original.discovery, tasksRead: shownStamp(connection) },
           bots: original.bots.map((bot) => (view ? { ...bot, macLevel: "view" } : bot)),
           tasksByBot: { [otto]: tasks(otto), [pip]: tasks(pip) },
+          transcripts: { [disk]: active(disk), [made.plan]: active(made.plan) },
         });
       });
     };
@@ -439,7 +452,10 @@ describe("Computer use on Home", () => {
     const drawn = await draw(made);
     const stop = () => one(drawn, "stop-mac");
     const row = () => one(drawn, "mac-session");
-    const calls = vi.spyOn(chat.me.client, "call");
+    const calls = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+    vi.spyOn(chat.session, "apply").mockImplementation((async (command: BridgeCommand) => {
+      if (command.type === "stopRun" || command.type === "stopBotTeam") await calls();
+    }) as typeof chat.session.apply);
     return { ...made, drawn, show, stop, row, calls, store };
   }
 
@@ -447,7 +463,8 @@ describe("Computer use on Home", () => {
     native.window = { ...native.window, width: 1024, fontScale: 2 };
     const { drawn, row, stop, show, disk, pip, plan } = await home();
     expect(row().props.accessibilityLabel).toBe("Otto may use Studio, Disk space");
-    expect(stop().props.accessibilityLabel).toBe("Stop computer use by Otto on Studio, Disk space");
+    expect(stop().props.accessibilityLabel).toBe("Stop Otto, Studio, Disk space");
+    expect(textOf(stop())).toBe("Stop run");
     await show(disk, { macNeeds: "recording" });
     expect(textOf(row())).toContain("Otto is waiting for Screen Recording on Studio");
     await show(disk, { macNeeds: "accessibility", sawMac: true });
@@ -466,8 +483,8 @@ describe("Computer use on Home", () => {
   });
 
   it("#8250: a double press sends Stop once for the shown task and only the engine ends the row", async () => {
-    const { drawn, calls, chat, disk, show, stop } = await home();
-    const answer = Promise.withResolvers<boolean>();
+    const { drawn, calls, disk, show, stop } = await home();
+    const answer = Promise.withResolvers<void>();
     calls.mockReturnValueOnce(answer.promise);
     const button = stop();
     await act(async () => {
@@ -475,43 +492,69 @@ describe("Computer use on Home", () => {
       button.props.onPress({ nativeEvent: {} });
     });
     expect(stop().props.accessibilityState.busy).toBe(true);
-    expect(drawn.commands).toEqual([{ type: "stopMac", key: disk, stamp: stamp(chat.me.client) }]);
-    expect(calls.mock.calls).toEqual([["computer.stop", { taskId: disk }]]);
-    await act(async () => answer.resolve(true));
-    expect(native.announced).toEqual(["Computer use stopped."]);
+    expect(drawn.commands).toEqual([
+      { type: "openSession", key: disk, preview: true },
+      { type: "stopRun", key: disk, runId: "shown" },
+    ]);
+    await act(async () => answer.resolve());
+    expect(drawn.commands.at(-1)).toEqual({ type: "closeSession", key: disk });
+    expect(native.announced).toEqual([]);
     expect(has(drawn, "mac-session")).toBe(true);
     await show(null);
     expect(has(drawn, "mac-session")).toBe(false);
   });
 
-  it("#8250: a late Stop or a false answer never stops the next bot or says it stopped", async () => {
+  it("#8250: a late press and refusal stay with the bot that had the Mac", async () => {
     const { drawn, calls, show, plan, disk, stop, row } = await home();
     const old = stop().props.onPress;
-    const answer = Promise.withResolvers<boolean>();
+    const answer = Promise.withResolvers<void>();
     calls.mockReturnValueOnce(answer.promise);
     await press(stop());
     await show(plan);
     await act(async () => {
       old({ nativeEvent: {} });
-      answer.resolve(false);
+      answer.reject(new EngineRefusal("Over."));
     });
-    expect(calls.mock.calls).toEqual([["computer.stop", { taskId: disk }]]);
+    expect(drawn.commands.filter((each) => each.type === "stopRun")).toEqual([
+      { type: "stopRun", key: disk, runId: "shown" },
+    ]);
     expect(native.announced).toEqual([]);
     expect(textOf(row())).toContain("Pip may use Studio");
     expect(stop().props.disabled).toBe(false);
-    expect(drawn.commands).toHaveLength(1);
+    expect(calls).toHaveBeenCalledTimes(1);
+  });
+
+  const unknown = "Otto may still be working. Clawtrate couldn't confirm that it stopped.";
+
+  it("#8250: a Stop unanswered on a live connection offers Try again for the same run", async () => {
+    const { drawn, calls, stop } = await home();
+    const late = Promise.withResolvers<void>();
+    calls.mockReturnValueOnce(late.promise);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await press(stop());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(SETTLE_MS);
+      });
+      expect(textOf(stop())).toBe("Try again");
+      expect(native.announced).toEqual([unknown]);
+      expect(stop().props.disabled).toBe(false);
+      await press(stop());
+      await act(async () => late.reject(new EngineRefusal("Too late.")));
+      expect(textOf(stop())).toBe("Stop run");
+      expect(calls).toHaveBeenCalledTimes(2);
+      expect(textOf(drawn.renderer.root)).not.toContain("Too late.");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("#8250: a refusal and a lost answer are visible and spoken, and Stop can be tried again", async () => {
     const { drawn, calls, stop } = await home();
     calls
-      .mockRejectedValueOnce(new EngineRefusal("refused"))
-      .mockRejectedValueOnce(new OutcomeUnknownError())
-      .mockResolvedValueOnce(false);
-    for (const line of [
-      "Couldn’t stop computer use.",
-      "Couldn’t confirm that computer use stopped.",
-    ]) {
+      .mockRejectedValueOnce(new EngineRefusal("That turn does not exist."))
+      .mockRejectedValueOnce(new OutcomeUnknownError());
+    for (const line of ["Couldn't stop Otto. That turn does not exist.", unknown]) {
       await press(stop());
       expect(textOf(drawn.renderer.root)).toContain(line);
       expect(native.announced.at(-1)).toBe(line);
@@ -519,30 +562,37 @@ describe("Computer use on Home", () => {
     }
     await press(stop());
     expect(calls).toHaveBeenCalledTimes(3);
-    expect(textOf(drawn.renderer.root)).not.toContain("Couldn’t");
+    expect(textOf(drawn.renderer.root)).not.toContain("Couldn't");
     expect(native.announced).toHaveLength(2);
   });
 
   it("#8250: Home still says when the connection drops before Stop is confirmed", async () => {
     const { drawn, calls, show, disk, stop } = await home();
-    const answer = Promise.withResolvers<boolean>();
+    const answer = Promise.withResolvers<void>();
     calls.mockReturnValueOnce(answer.promise);
     await press(stop());
     await show(disk, {}, { status: "reconnecting" });
     expect(has(drawn, "mac-session")).toBe(false);
     await act(async () => answer.reject(new OutcomeUnknownError()));
-    const line = "Couldn’t confirm that Otto stopped using Studio.";
-    expect(textOf(one(drawn, "task-notice-text"))).toBe(line);
-    expect(native.announced).toEqual([line]);
+    expect(textOf(one(drawn, "task-notice-text"))).toBe(unknown);
+    expect(native.announced).toEqual([unknown]);
     await show(disk, {}, { hello: 2, connectedAt: 123 });
     expect(stop().props.disabled).toBe(false);
+  });
+
+  it("#8250: a Stop the engine took needs no retry when only the updated list was lost", async () => {
+    const { calls, stop } = await home();
+    calls.mockRejectedValueOnce(new OutcomeUnknownError(undefined, []));
+    await press(stop());
+    expect(native.announced).toEqual([]);
+    expect(textOf(stop())).toBe("Stop run");
   });
 
   it("#8250: old presses and replies stay off another computer and a new connection with the same chat key", async () => {
     const { drawn, calls, store, show, disk, stop, row } = await home();
     const old = stop().props.onPress;
     const open = row().props.onPress;
-    const answer = Promise.withResolvers<boolean>();
+    const answer = Promise.withResolvers<void>();
     calls.mockReturnValueOnce(answer.promise);
     await press(stop());
     await show(disk, {}, { gatewayId: "second", computer: "Office" });
@@ -561,18 +611,72 @@ describe("Computer use on Home", () => {
     await show(disk, {}, connection);
     await act(async () => before({ nativeEvent: {} }));
     expect(stop().props.disabled).toBe(false);
-    expect(drawn.commands).toHaveLength(1);
+    expect(calls).toHaveBeenCalledTimes(1);
   });
 
-  it("#8250: without owner scope the chat still opens but even an earlier Stop cannot run", async () => {
+  it("#8250: a Member or an unmarked device can stop a run the engine shows, as in the chat", async () => {
+    const { drawn, show, disk, stop, calls } = await home();
+    for (const connection of [
+      { scopes: ["read", "operate"], canManage: false, cantRunComputer: true },
+      { onlyReads: true },
+    ] satisfies Partial<ConnectionState>[]) {
+      await show(disk, { cantWrite: true }, connection);
+      await press(stop());
+    }
+    expect(calls).toHaveBeenCalledTimes(2);
+    expect(drawn.commands.filter((each) => each.type === "stopRun")).toHaveLength(2);
+  });
+
+  it("#8250: with read scope alone the chat still opens but even an earlier Stop cannot run", async () => {
     const { drawn, show, disk, stop, row } = await home();
     const old = stop().props.onPress;
-    await show(disk, {}, { scopes: ["read", "operate", "manage"] });
+    await show(disk, {}, { scopes: ["read"], canOperate: false, canManage: false });
     expect(has(drawn, "stop-mac")).toBe(false);
     await act(async () => old({ nativeEvent: {} }));
     await press(row());
     expect(drawn.chats).toHaveLength(1);
     expect(drawn.commands).toEqual([]);
+  });
+
+  it("#8250: a run that ends while Stop opens its preview leaves the next run in that chat alone", async () => {
+    const { chat, drawn, disk, store, stop } = await home();
+    const opening = Promise.withResolvers<void>();
+    vi.mocked(chat.session.apply).mockReturnValueOnce(opening.promise);
+    const old = stop().props.onPress;
+    await press(stop());
+    const change = async (runs: ReturnType<typeof run>[]) => {
+      await act(async () =>
+        store.update((state) => ({
+          ...state,
+          transcripts: {
+            [disk]: transcript(disk, [], { runs, loadedAt: state.connection.connectedAt }),
+          },
+        })),
+      );
+    };
+    await change([run("shown", { state: "completed" })]);
+    expect(has(drawn, "stop-mac")).toBe(false);
+    await change([run("later")]);
+    await act(async () => {
+      opening.resolve();
+      old({ nativeEvent: {} });
+    });
+    expect(drawn.commands).toEqual([
+      { type: "openSession", key: disk, preview: true },
+      { type: "closeSession", key: disk },
+    ]);
+    await press(stop());
+    expect(drawn.commands).toContainEqual({ type: "stopRun", key: disk, runId: "later" });
+  });
+
+  it("#8250: Home stops only the Mac holder's run in a team chat", async () => {
+    const { show, drawn, disk, otto, pip, stop } = await home();
+    await show(disk, {
+      teamChat: { teamId: "garden", route: "open", botIds: [otto, pip], atWork: true },
+    });
+    await press(stop());
+    expect(drawn.commands).toContainEqual({ type: "stopRun", key: disk, runId: "shown" });
+    expect(drawn.commands.some((each) => each.type === "stopBotTeam")).toBe(false);
   });
 
   it("#8250: an older engine with no computer use has no session row or Stop", async () => {

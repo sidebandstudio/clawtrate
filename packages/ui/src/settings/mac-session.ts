@@ -14,23 +14,20 @@ export const macSessionWords = {
     `${bot} is waiting for ${permission} on ${mac}`,
   waits: (mac: string) =>
     mac === "this Mac" ? "Waiting while you use the Mac" : `Waiting while someone uses ${mac}`,
-  stopIt: "Stop",
-  stopped: "Computer use stopped.",
-  stopFailed: "Couldn’t stop computer use.",
 };
 const W = macSessionWords;
 
 /** The chat whose bot has this Mac now, as the engine says it to who may watch; none otherwise. */
 export function macSession(
   state: Pick<ClawtrateState, "connection" | "discovery" | "bots" | "tasksByBot">,
-): { bot: Bot; task: Task; canStop: boolean } | null {
+): { bot: Bot; task: Task } | null {
   const { connection, discovery, bots, tasksByBot } = state;
   // What is running is known only once the engine has given its chats on this very connection: after
   // a reconnect those from before stay in the list. An added Mac's is never shown here.
   if (!liveRead(discovery.tasksRead, connection) || connection.otherComputer?.current) return null;
   for (const bot of bots) {
     const task = tasksByBot[bot.id]?.find((each) => each.usesMac);
-    if (task) return { bot, task, canStop: connection.scopes.includes("owner") };
+    if (task) return { bot, task };
   }
   return null;
 }

@@ -30,7 +30,7 @@ import {
 } from "react-native";
 import { macSession } from "../../../../packages/ui/src/settings/mac-session.ts";
 import { shownStamp } from "../../../../packages/ui/src/stamp.ts";
-import { MacSessionRow } from "../components/MacSessionRow.tsx";
+import { macRun, MacSessionRow } from "../components/MacSessionRow.tsx";
 import { useHomeRefresh } from "../components/HomeRefresh.tsx";
 import { ScreenFrame, useSidePaneIndicators } from "../components/ScreenFrame.tsx";
 import type { FirstBotFlow } from "../presentation/first-bot.ts";
@@ -821,7 +821,12 @@ function useSettledNeeds(state: ClawtrateState) {
 }
 
 type Entry =
-  | { kind: "mac"; id: string; session: NonNullable<ReturnType<typeof macSession>> }
+  | {
+      kind: "mac";
+      id: string;
+      runId: string | null;
+      session: NonNullable<ReturnType<typeof macSession>>;
+    }
   | { kind: "team"; id: string; row: ReturnType<typeof homeTeams>[number] }
   | { kind: "work"; id: string; group: string; row: WorkRow; divided: boolean }
   | {
@@ -1148,14 +1153,17 @@ function HomeInner({
   const session = !all && macSession(state);
   if (session) {
     const { connection } = state;
+    const runId = macRun(state, session.task.key, session.bot.name);
     entries.push({
       kind: "mac",
+      runId,
       id: JSON.stringify([
         runtime.generation,
         shownStamp(connection),
         connection.hello,
         session.bot.id,
         session.task.key,
+        runId,
       ]),
       session,
     });
@@ -1641,6 +1649,7 @@ function HomeInner({
               return (
                 <MacSessionRow
                   {...item.session}
+                  runId={item.runId}
                   connection={state.connection}
                   mac={machine ?? phoneMachine(state.connection, runtime.engineSession)}
                   onOpen={onOpenChat}

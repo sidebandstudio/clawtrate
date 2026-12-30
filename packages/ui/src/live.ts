@@ -1642,6 +1642,14 @@ function listed(words: string[]): string {
     : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
 }
 
+export const stopFailure = (bot: string, refusal: string | null) =>
+  refusal === null
+    ? {
+        title: `${bot} may still be working.`,
+        reason: "Clawtrate couldn't confirm that it stopped.",
+      }
+    : { title: `Couldn't stop ${bot}.`, reason: refusal };
+
 /**
  * The notice of a Stop of `run` that didn't go through (#1313), or null. Its id is that one
  * refusal's, by when it came: once it is dismissed, the next one is said, also in the same words.
@@ -1650,12 +1658,7 @@ export function stopNotice(run: Run, bot: string) {
   if (!run.stopError) return null;
   return {
     id: `${run.id}:${run.stopErrorAt ?? ""}:${run.stopError}`,
-    ...(run.stopUnconfirmed
-      ? {
-          title: `${bot} may still be working.`,
-          reason: "Clawtrate couldn't confirm that it stopped.",
-        }
-      : { title: `Couldn't stop ${bot}.`, reason: run.stopError }),
+    ...stopFailure(bot, run.stopUnconfirmed ? null : run.stopError),
   };
 }
 

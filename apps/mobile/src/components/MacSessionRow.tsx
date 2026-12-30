@@ -1,7 +1,10 @@
-import { gatewayStamp, type ConnectionState } from "@clawtrate/core";
-import { EngineRefusal } from "@clawtrate/engine-client";
+import type { ClawtrateState, ConnectionState } from "@clawtrate/core";
+import { OutcomeUnknownError } from "@clawtrate/engine-client";
 import { useLayoutEffect, useRef, useState } from "react";
 import { AccessibilityInfo, useWindowDimensions, View } from "react-native";
+import { canOperate } from "../../../../packages/ui/src/access.ts";
+import { stopFailure } from "../../../../packages/ui/src/live.ts";
+import { taskInSync } from "../../../../packages/ui/src/live-flags.ts";
 import { railTaskTitle } from "../../../../packages/ui/src/rail-task-title.ts";
 import {
   macSession,
@@ -9,21 +12,30 @@ import {
   sessionTitle,
 } from "../../../../packages/ui/src/settings/mac-session.ts";
 import { sameShown } from "../../../../packages/ui/src/stamp.ts";
+import { SETTLE_MS } from "../engine.ts";
+import { chatStop, composerView, refusalWords } from "../presentation/composer.ts";
+import { NOTICE_WORDS } from "../presentation/endings.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, stacked } from "../theme/index.ts";
 import { SettingsGroup, SettingsRow } from "./SettingsRows.tsx";
 import { Button, Txt } from "./ui.tsx";
 
+export function macRun(state: ClawtrateState, key: string, bot: string) {
+  if (!canOperate(state.connection) || !taskInSync(state, key)) return null;
+  return composerView(state.transcripts[key], bot, true).stoppable?.id ?? null;
+}
+
 export function MacSessionRow({
   bot,
   task,
-  canStop,
+  runId,
   connection,
   mac,
   onOpen,
   onLost,
 }: NonNullable<ReturnType<typeof macSession>> & {
   connection: ConnectionState;
+  runId: string | null;
   mac: string;
   onLost: (words: string) => void;
   onOpen: (target: { botId: string; key: string }) => void;
@@ -48,29 +60,39 @@ export function MacSessionRow({
     const session = macSession(now);
     return session?.bot.id === bot.id && session.task.key === task.key ? session : null;
   };
+  const { key } = task;
+  // A team-wide Stop names only the chat. It could stop a later run before the phone hears of it.
+  const action = chatStop(key, bot.name, runId);
+  const stillRunning = () => current() && macRun(client.store.get(), key, bot.name) === runId;
   const stop = async () => {
-    if (pending.current || !current()?.canStop) return;
+    if (!action || pending.current || !stillRunning()) return;
     pending.current = true;
     setBusy(true);
     setError(null);
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const stopped = await send({
-        type: "stopMac",
-        key: task.key,
-        stamp: gatewayStamp(connection),
-      });
-      if (stopped && current())
-        AccessibilityInfo.announceForAccessibilityWithOptions(W.stopped, { queue: true });
+      // Home already follows running tasks. The bridge also needs a hold, without marking the chat read.
+      await send({ type: "openSession", key, preview: true });
+      try {
+        if (!stillRunning()) return;
+        const late = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new OutcomeUnknownError()), SETTLE_MS);
+        });
+        await Promise.race([send(action.command), late]);
+      } finally {
+        clearTimeout(timer);
+        void send({ type: "closeSession", key }).catch(() => {});
+      }
     } catch (reason) {
-      // A drop takes the row away before the pending call rejects.
+      if (reason instanceof OutcomeUnknownError && reason.made !== undefined) return;
+      const { title, reason: detail } = stopFailure(
+        bot.name,
+        reason instanceof OutcomeUnknownError ? null : refusalWords(reason, redact),
+      );
+      const line = redact(`${title} ${detail}`);
       const now = client.store.get().connection;
-      if (now.status !== "connected" && sameConnection(now))
-        return onLost(`Couldn’t confirm that ${bot.name} stopped using ${mac}.`);
-      if (!current()) return;
-      const line =
-        reason instanceof EngineRefusal
-          ? W.stopFailed
-          : "Couldn’t confirm that computer use stopped.";
+      if (now.status !== "connected" && sameConnection(now)) return onLost(line);
+      if (!stillRunning()) return;
       setError(line);
       AccessibilityInfo.announceForAccessibilityWithOptions(line, { queue: true });
     } finally {
@@ -82,6 +104,9 @@ export function MacSessionRow({
   return (
     <SettingsGroup>
       <View
+        // Drawn anew: turned from a column back into a row, the title kept its old width and pushed
+        // Stop off the screen.
+        key={stack ? "column" : "row"}
         style={{
           flexDirection: stack ? "column" : "row",
           alignItems: stack ? "stretch" : "center",
@@ -97,12 +122,12 @@ export function MacSessionRow({
             onPress={() => current() && onOpen({ botId: bot.id, key: task.key })}
           />
         </View>
-        {canStop && (
+        {action && (
           <Button
             testID="stop-mac"
             small
-            label={W.stopIt}
-            spoken={redact(`Stop computer use by ${bot.name} on ${mac}, ${chat}`)}
+            label={error ? NOTICE_WORDS.tryAgain : "Stop run"}
+            spoken={redact(`${action.name}, ${mac}, ${chat}`)}
             disabled={busy}
             busy={busy}
             onPress={() => void stop()}
