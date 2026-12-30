@@ -2313,7 +2313,11 @@ export function Composer({
     dictatedAt.current = {
       start: field?.selectionStart ?? text.length,
       end: field?.selectionEnd ?? text.length,
-      choices: draftChoices(draftKey),
+      // With no words yet the box can show an app that nothing has written down (`setText`).
+      choices: {
+        ...draftChoices(draftKey),
+        app: readDraftApp(draftKey) ?? restoredApp ?? besideApp ?? null,
+      },
       ...said,
       field,
     };

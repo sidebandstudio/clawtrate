@@ -28,7 +28,7 @@ const CHECK = "Check the dictated words";
 
 let worlds = 0;
 /** A window with one chat's box at a time; `beds` holds `draft`. Its speech goes as `steps` say. */
-async function world(steps: readonly SpeechStep[], draft = DRAFT) {
+async function world(steps: readonly SpeechStep[], draft = DRAFT, appId?: string) {
   const gateway = `engine:left-${++worlds}`;
   const home = (task: string) => `${gateway}|${task}`;
   writeDraft(home("beds"), draft);
@@ -63,7 +63,7 @@ async function world(steps: readonly SpeechStep[], draft = DRAFT) {
       bridge,
       children: createElement(Composer, {
         ...{ key: task, bot: { id: "ada", name: "Ada" }, gateway, gatewayId: "here" },
-        ...{ taskKey: task, connected: true, canAnswer: true, limits: null, needsYou: null },
+        ...{ taskKey: task, connected: true, canAnswer: true, limits: null, needsYou: null, appId },
         // As the conversation hands on what is kept with the draft.
         ...{ notesHost: {}, notices: whyBack(home(task)), focusRef: { current: null } },
         onDismissNotice: (id: string) => endWhy(home(task), id),
@@ -144,6 +144,23 @@ it("#8397: leaving dictation beside another window's words for a different bot a
   expect(fresh.readDraftApp(key)).toBe("");
   expect(needsRecipient(key)).toBe(true);
   expect(other.draftRecipient(key)).toBe(JSON.stringify(desk));
+});
+
+it("#8397: words dictated beside an app keep it when another window's words are for the same app", async () => {
+  const at = await world([heard("Water the beds")], "", "notes");
+  const key = at.home("roses");
+  await at.go("roses");
+  await at.press("dictate");
+  vi.resetModules();
+  const other = await import("../src/kept-drafts.ts");
+  other.changeChoices(key, { app: "notes" });
+  other.writeEntry(key, "Check the list", false, "", null);
+  await at.go("beds");
+  await at.close();
+  vi.resetModules();
+  const fresh = await import("../src/kept-drafts.ts");
+  expect(fresh.readDraft(key)).toBe("Check the list\n\nWater the beds");
+  expect(fresh.readDraftApp(key)).toBe("notes");
 });
 
 it.each([
