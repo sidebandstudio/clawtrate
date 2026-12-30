@@ -102,7 +102,7 @@ export function ChatBar({
       if (event.defaultPrevented || !stops || !reachable(bar.current)) return;
       if (event.key === "." && command(event) && !event.shiftKey) {
         event.preventDefault();
-        stopIt();
+        if (!event.repeat) stopIt();
         return;
       }
       if (event.key !== "Escape") return;

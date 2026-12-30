@@ -145,11 +145,14 @@ async function open(
     draft = {},
     kept = false,
     app = { BridgeProvider, NewBot },
+    answer = () => new Promise(() => {}),
   }: {
     first?: boolean;
     draft?: object;
     kept?: boolean;
     app?: { BridgeProvider: typeof BridgeProvider; NewBot: typeof NewBot };
+    /** What the engine answers a command with; without it, nothing yet. */
+    answer?: (command: BridgeCommand) => Promise<unknown>;
   } = {},
 ) {
   let state = start;
@@ -164,9 +167,10 @@ async function open(
     },
     invoke: (command: BridgeCommand) => {
       sent.push(command);
-      return new Promise(() => {});
+      return answer(command);
     },
   } as unknown as ClawtrateBridge;
+  const onCreated = vi.fn();
   if (!first && !kept)
     remember("new-bot", {
       draft: { name: "Ada", job: "Plans trips.", picture: null, account: null, ...draft },
@@ -176,7 +180,7 @@ async function open(
     createElement(app.BridgeProvider, {
       bridge,
       children: createElement(app.NewBot, {
-        ...{ state, first, canSetUp: true, onClose, onCreated: () => {} },
+        ...{ state, first, canSetUp: true, onClose, onCreated },
       }),
     });
   let tree!: Renderer;
@@ -192,6 +196,7 @@ async function open(
     act(async () => (node.props.onClick as () => void)());
   return {
     onClose,
+    onCreated,
     radio,
     button,
     press,
@@ -227,7 +232,9 @@ async function open(
           )[0]!.props.onChange as (event: object) => void
         )({ target: { value } }),
       ),
-    creates: () => sent.filter((each) => each.type === "createBot"),
+    creates: () => sent.filter((each) => each.type === "createBot" && each.name !== " "),
+    /** What closes a Create's id: it can make no bot, so the engine only says which one it made. */
+    closes: () => sent.filter((each) => each.type === "createBot" && each.name === " "),
     looksAsked: () => sent.filter((each) => each.type === "refreshAccounts"),
     now: (next: ClawtrateState) =>
       act(async () => {
@@ -709,7 +716,9 @@ describe("a Create held for Work", () => {
     // Its last try went on an earlier connection, so it goes again by itself on this one.
     attemptAfter(
       attemptFor(null, "", [], "gw", CHOSE, false, "earlier"),
-      new Error("The engine didn't confirm it."),
+      new Error(
+        "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+      ),
     );
     await act(async () => void drawn.push(create(createElement(Window))));
     return sent;
@@ -730,7 +739,12 @@ describe("a Create held for Work", () => {
   });
 
   it("#6485: New bot opened on it keeps it while Work is being looked at", async () => {
-    attemptAfter(attemptFor(null, "", [], "gw", CHOSE), new Error("The engine didn't confirm it."));
+    attemptAfter(
+      attemptFor(null, "", [], "gw", CHOSE),
+      new Error(
+        "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+      ),
+    );
     const dialog = await open(stateOf(both("ok", "unchecked")));
     expect(dialog.chosen()).toEqual([WORK]);
     expect(dialog.text()).not.toContain("can't be used now");
@@ -738,4 +752,116 @@ describe("a Create held for Work", () => {
     expect(dialog.creates()).toEqual([]);
     expect(keptAttempt("gw")).not.toBeNull();
   });
+
+  for (const first of [false, true]) {
+    const where = first ? "first setup" : "New bot";
+    const UNCHECKED = stateOf(both("ok", "unchecked"));
+    /**
+     * Opened on a Create sent on an earlier connection. Its look of Work ends once `look` does, and
+     * `became` is what the engine says once it is asked to close that Create's id, `kept` what it
+     * then has of it, and `asked` how long it takes to say that it has none yet.
+     */
+    async function lost(
+      became: () => object,
+      look: Promise<unknown> = Promise.resolve(),
+      kept = "refused",
+      asked = async () => {},
+    ) {
+      attemptAfter(
+        attemptFor(null, "Plan Rome.", [], "gw", CHOSE, first, "earlier"),
+        new Error(
+          "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+        ),
+        first,
+      );
+      const { id } = keptAttempt("gw", first)!;
+      let closed = false;
+      const answer = async (command: BridgeCommand): Promise<unknown> => {
+        if (command.type === "refreshAccounts") return look;
+        if (command.type === "readBotMade")
+          return closed ? { kind: kept } : asked().then(() => ({ kind: "none" }));
+        if (command.type !== "createBot" || command.name !== " ") return new Promise(() => {});
+        closed = true;
+        return became();
+      };
+      return { id, dialog: await open(UNCHECKED, { first, answer }) };
+    }
+    const never = () => {
+      throw new Error("A bot's name can't be empty.");
+    };
+    const unsaid = () => {
+      throw new Error(
+        "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+      );
+    };
+
+    it(`#7012: ${where} is free again once Work's look ended with nothing and the engine never got the Create`, async () => {
+      const { id, dialog } = await lost(never);
+      expect(dialog.closes()).toMatchObject([{ commandId: id }]);
+      expect(dialog.creates()).toEqual([]);
+      expect(keptAttempt("gw", first)).toBeNull();
+      if (!first)
+        expect(dialog.text()).toContain(
+          "Couldn't create Ada. Its subscription couldn't be checked.",
+        );
+      await dialog.choose(DEFAULT);
+      expect(dialog.chosen()).toEqual([DEFAULT]);
+      await dialog.press(dialog.create());
+      expect(dialog.creates()).toMatchObject([{ account: DEFAULT }]);
+      expect(dialog.creates()[0]).not.toMatchObject({ commandId: id });
+    });
+
+    it(`#7012: ${where} opens the bot that Create made, and sends no other`, async () => {
+      const { dialog } = await lost(() => ({ botId: "ada", missing: [] }));
+      expect(dialog.creates()).toEqual([]);
+      expect(dialog.onCreated).toHaveBeenCalledTimes(1);
+      expect(dialog.onCreated.mock.calls[0]!.slice(0, 3)).toMatchObject([
+        "ada",
+        undefined,
+        { botId: "ada", text: "Plan Rome." },
+      ]);
+      expect(keptAttempt("gw", first)).toBeNull();
+    });
+
+    it(`#7012: ${where} keeps the Create while Work is looked at, and until the engine has said`, async () => {
+      const look = Promise.withResolvers<void>();
+      const { dialog } = await lost(unsaid, look.promise);
+      expect(dialog.closes()).toEqual([]);
+      await act(async () => look.resolve());
+      expect(dialog.closes()).toHaveLength(1);
+      // Its id may be closed by now: nothing else is chosen, and it never goes again as a Create.
+      await dialog.choose(DEFAULT);
+      expect(dialog.chosen()).toEqual([WORK]);
+      await dialog.now(stateOf(both("ok", "ready"), { at: 2 }));
+      expect(dialog.closes()).toHaveLength(2);
+      expect(dialog.creates()).toEqual([]);
+      expect(keptAttempt("gw", first)).not.toBeNull();
+    });
+
+    it(`#7012: ${where} keeps the Create when the engine refused to close its id without writing that down`, async () => {
+      const { dialog } = await lost(never, undefined, "none");
+      expect(dialog.closes()).toHaveLength(1);
+      await dialog.choose(DEFAULT);
+      expect(dialog.chosen()).toEqual([WORK]);
+      expect(keptAttempt("gw", first)).not.toBeNull();
+    });
+
+    it(`#7012: ${where} never closes the Create's id when what the look found comes after its answer`, async () => {
+      const asked = Promise.withResolvers<void>();
+      const { id, dialog } = await lost(never, undefined, undefined, () => asked.promise);
+      await dialog.now(stateOf(both("ok", "ready")));
+      await act(async () => asked.resolve());
+      expect(dialog.closes()).toEqual([]);
+      expect(dialog.creates()).toMatchObject([{ account: WORK, commandId: id }]);
+    });
+
+    it(`#7012: ${where} finishes the Create under its id when Work's look finds it signed in`, async () => {
+      const look = Promise.withResolvers<void>();
+      const { id, dialog } = await lost(never, look.promise);
+      await dialog.now(stateOf(both("ok", "ready")));
+      await act(async () => look.resolve());
+      expect(dialog.creates()).toMatchObject([{ account: WORK, commandId: id }]);
+      expect(dialog.closes()).toEqual([]);
+    });
+  }
 });

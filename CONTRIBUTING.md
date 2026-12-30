@@ -55,7 +55,7 @@ Some changes need one more:
 
 One issue, one pull request. Start the body with `Closes #123`, or `Part of #123` when the issue needs more than one pull request. Smaller pull requests merge sooner. Every pull request gets a `size:` label, from XS to XXL, so you can see how big yours is.
 
-A draft runs only the quick checks: format, lint, types and unit tests. Mark it ready, or add the `full checks` label, to run everything.
+A draft runs only the quick checks: format, lint, types and unit tests. Mark it ready, or add the `full checks` label, to run everything. The label alone does not start Packaged first run on a draft: mark the pull request ready for that.
 
 Maintainers add ready pull requests to the [merge queue](https://github.com/sidebandstudio/clawtrate/queue/main). GitHub checks your change with the latest `main` and the entries ahead of it. Leave your branch alone when only `main` has moved: pushing to catch up restarts the checks. If GitHub reports a conflict, merge `main` into your branch, resolve the conflict and run the checks again. If a queue check fails, open the failed run on the queue commit. The branch can still show green.
 

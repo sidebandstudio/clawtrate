@@ -645,6 +645,17 @@ async function toolClient(agent: ScriptedAgent) {
 
 // Each starts two engines, one twice, and links them.
 describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
+  it("#7490: a bot on another machine gets its own notes and the app guide without a shell", async () => {
+    const { instructions, call } = await reading();
+    expect(instructions).toContain("Keep notes short.");
+    expect(instructions).toContain("list_apps with making:true");
+    expect(instructions).toContain("Skip shell commands");
+    expect(await call("list_apps", { making: true })).toMatchObject({
+      error: false,
+      text: expect.stringContaining("How to write an app"),
+    });
+  });
+
   it("#2531: a session on another machine gets its bot's memory without the personal profile", async () => {
     const { instructions } = await reading();
     expect(instructions).toContain("Keep notes short.");
@@ -2127,6 +2138,34 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
           );
   });
 
+  it("#5890: a question on another computer that takes only its choices says so here, and words for it never go there", async () => {
+    const question = { type: "ask", kind: "question", prompt: "Which trail?" } as const;
+    const options = [{ id: "lake", label: "Lake loop" }];
+    const at = await machineAndHome(
+      scripted([
+        { ...question, id: "q1", options, optionsOnly: true },
+        { ...question, id: "q2", options },
+      ]),
+    );
+    await at.send("Map a trail.");
+    const asks = (states: object[]) =>
+      settle(async () => expect((await snapshot(at.me, at.taskId)).requests).toMatchObject(states));
+    await asks([{ status: "open", optionsOnly: true }]);
+    const [turn] = await at.turns();
+    const answer = (requestId: string, given: object) =>
+      command(at.me, "request.answer", { turnId: turn!.id, requestId, answer: given });
+    expect(await answer("q1", { text: "Coast path" })).toMatchObject({
+      ok: false,
+      reason: "This question takes only the answers it offers. Pick one of them.",
+    });
+    await asks([{ status: "open", answer: null }]);
+    expect(await answer("q1", { optionId: "lake" })).toMatchObject({ ok: true });
+    await asks([{ status: "answered" }, { status: "open" }]);
+    expect((await snapshot(at.me, at.taskId)).requests[1]).not.toHaveProperty("optionsOnly");
+    expect(await answer("q2", { text: "Coast path" })).toMatchObject({ ok: true });
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+  });
+
   it("#2531: a start the machine never confirms frees the task's lane once its Stop ends the turn", async () => {
     let starts = 0;
     const program = scripted(
@@ -3119,6 +3158,9 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(newer.opened.map((each) => [each.permissionMode, each.asksEveryTime])).toEqual([
       ["ask", true],
     ]);
+
+    expect(newer.opened[0]!.instructions).toContain("Skip shell commands");
+    expect(newer.opened[0]!.instructions).toContain("use your read tool if available");
 
     // A machine on an earlier version of Clawtrate says nothing of it.
     const silent = Object.assign(scripted(), { capabilities: () => before });
@@ -4951,6 +4993,23 @@ describe("the home's remote adapter", () => {
     );
   });
 
+  it("#6629: hears from a machine that a run's model changed, with or without the new one's name", async () => {
+    const { sent, link, adapter } = linked();
+    const opening = adapter.openSession(input);
+    const open = sent[0]!;
+    link.receive({ kind: "answer", id: open.id, ok: true });
+    const seen: AgentEvent[] = [];
+    (await opening).subscribe((event) => seen.push(event));
+    const known = [
+      { type: "turn_settings", turnId: "t1", model: "model-y" },
+      { type: "turn_settings", turnId: "t1" },
+    ];
+    const long = "n".repeat(NAME_CHARS + 1);
+    for (const event of [...known, { ...known[0], model: 7 }, { ...known[0], model: long }])
+      link.receive({ kind: "event", sid: open.sid, event });
+    expect(seen.filter(({ type }) => type === "turn_settings")).toEqual(known);
+  });
+
   it("#5080: takes what a machine says a bot works without only as far as it is known", async () => {
     const { sent, link, adapter } = linked();
     const opening = adapter.openSession(input);
@@ -4995,6 +5054,41 @@ describe("the home's remote adapter", () => {
     for (const event of [{ ...said(true), more: "a word" }, said("yes"), said(false)])
       link.receive({ kind: "event", sid: open.sid, event });
     expect(seen.filter(({ type }) => type === "loading")).toEqual([said(true), said(false)]);
+  });
+
+  it("#7313: a machine says nothing home of a model that is asked again, and all the rest of the run", async () => {
+    const trying = { attempt: 1, of: 10, reason: "rate_limit" } as const;
+    const agent = scripted([
+      { type: "trying_again", trying },
+      { type: "say", pieces: ["Hi."] },
+    ]);
+    const at = await machineAndFakeHome(agent);
+    await at.open("s1")();
+    const turn = { turnId: "t1", text: "Hello.", files: [] };
+    expect(await at.call("s1", "start", turn)).toMatchObject({ ok: true });
+    const events = () =>
+      at.heard.flatMap((body) => (body.kind === "event" ? [body.event as AgentEvent] : []));
+    await settle(() => expect(events().map(({ type }) => type)).toContain("turn_ended"));
+    expect(events().map(({ type }) => type)).toContain("message");
+    expect(events().map(({ type }) => type)).not.toContain("trying_again");
+  });
+
+  it("#7313: takes nothing from a machine of a model that is asked again, and the run goes on", async () => {
+    const { sent, link, adapter } = linked();
+    const opening = adapter.openSession(input);
+    const open = sent[0]!;
+    link.receive({ kind: "answer", id: open.id, ok: true });
+    const seen: AgentEvent[] = [];
+    (await opening).subscribe((event) => seen.push(event));
+    const trying = { attempt: 1, of: 10, reason: "a word" };
+    const word = { type: "message", turnId: "t1", id: "m", text: "Hi.", streaming: false };
+    for (const event of [
+      { type: "trying_again", turnId: "t1", trying },
+      { ...word, whole: true },
+    ])
+      link.receive({ kind: "event", sid: open.sid, event });
+    expect(seen.map(({ type }) => type)).not.toContain("trying_again");
+    expect(seen.at(-1)).toEqual(word);
   });
 
   it("#5080: hears from a machine that a run which needs a sign-in had no plugins", async () => {
@@ -5206,6 +5300,24 @@ describe("the home's remote adapter", () => {
     },
     { type: "session", status: "closed" },
   ];
+
+  it("#5794: a remote approval carries the server and tool even when together they exceed one name", async () => {
+    const at = await opened();
+    await at.start("t1");
+    const action = { kind: "tool", server: "s".repeat(190), tool: "t".repeat(75) };
+    const options = [{ id: "allow_once", label: "Allow" }];
+    at.event({
+      type: "request",
+      turnId: "t1",
+      id: "r1",
+      kind: "approval",
+      status: "open",
+      prompt: "Go?",
+      options,
+      action,
+    });
+    expect(at.seen.find((each) => each.type === "request")).toHaveProperty("action", action);
+  });
 
   it("#5080: reading what tool servers offer on another computer can't be allowed for good", async () => {
     const at = await opened();
@@ -6806,8 +6918,8 @@ describe("Always allow with another computer", () => {
   ];
 
   /** A bot at home, a machine it can work on, and the same command asked for in every run. */
-  async function twoComputers() {
-    const agent = Object.assign(scripted(...Array.from({ length: 8 }, () => run)), {
+  async function twoComputers(steps = run) {
+    const agent = Object.assign(scripted(...Array.from({ length: 8 }, () => steps)), {
       look: async () => ({ found: true as const, signedIn: true }),
     });
     const at = await machineAndHome(agent, null);
@@ -6853,6 +6965,23 @@ describe("Always allow with another computer", () => {
   }
   const always = { optionId: "allow_once", always: true };
   const once = { optionId: "allow_once" };
+
+  it("#5718: moving a bot never takes a folder permission to the other computer", async () => {
+    const readScope = { kind: "read_folder", path: "/work/May" } as const;
+    const first = run[0]!;
+    if (first.type !== "ask") throw new Error();
+    const { next, moveTo, machineId } = await twoComputers([
+      { ...first, action: { kind: "tool", tool: "Read", readScope, readFolders: ["1:2"] } },
+      run[1]!,
+    ]);
+    expect(await next({ ...once, readScope })).toBe("asked");
+    expect(await next(once)).toBe("from the list");
+    await moveTo(machineId);
+    expect(await next({ ...once, readScope })).toBe("asked");
+    expect(await next(once)).toBe("from the list");
+    await moveTo(null);
+    expect(await next(once)).toBe("from the list");
+  });
 
   it("#2531: Always allow counts only on the computer where it was given", async () => {
     const { next, moveTo, remove, list, answers, machineId } = await twoComputers();

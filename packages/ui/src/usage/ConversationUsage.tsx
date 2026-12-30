@@ -15,6 +15,8 @@ import { memo, useState } from "react";
 import { providerName } from "../bots/runs-on-words.ts";
 import { shallowEqual, useClawtrateSelector } from "../bridge.tsx";
 import { CloseIcon } from "../icons.tsx";
+import { usePlanReadings } from "./limit-clock.ts";
+import { hasReset, tooOld } from "./limit-reading.ts";
 import { requestUsagePage } from "./navigation.ts";
 import { useNow } from "./parts.tsx";
 import {
@@ -59,7 +61,7 @@ export const UsageNotes = memo(function UsageNotes({ bot }: { bot: Bot }) {
     }),
     shallowEqual,
   );
-  const now = useNow();
+  const { limits, now } = usePlanReadings(usage?.limits);
   // Each closed note's window and the figure it was closed at.
   const [closed, setClosed] = useState<ReadonlyMap<string, number>>(new Map());
   const own = budgetOf(usage, bot.id, now);
@@ -68,13 +70,17 @@ export const UsageNotes = memo(function UsageNotes({ bot }: { bot: Bot }) {
   // On the engine, only the subscription this bot's next message uses. The limits are of those on
   // the engine's computer: a bot on another machine, or with none chosen, uses none of them.
   const uses = bot.worksOn || bot.needsSubscription ? undefined : binding?.account;
-  const limits = usage?.limits;
   // Every subscription's, so a closed note is still closed after the bot moves away and back.
   const near =
     limits?.status === "ok"
       ? limits.providers.flatMap((each) =>
           each.windows
-            .filter((window) => window.usedPercent >= LIMIT_NOTE_PERCENT)
+            .filter(
+              (window) =>
+                window.usedPercent >= LIMIT_NOTE_PERCENT &&
+                !hasReset(window, now) &&
+                !tooOld(window, now),
+            )
             .map((window) => ({ provider: each, window })),
         )
       : [];

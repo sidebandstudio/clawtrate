@@ -34,13 +34,17 @@ function parsed(raw: string | null): MenuRow[] {
 
 /**
  * The draft's chips, the same ones at every read until they are written again, here or in another
- * window on the same draft.
+ * window on the same draft. Then the other window's are read, and those chosen here that storage
+ * doesn't have, such as one it had no room for, stay beside them.
  */
 export function readDraftChips(key: string): readonly MenuRow[] {
   const raw = stored(key);
   const here = draftChips.get(key);
   if (here?.raw === raw) return here.chips;
-  const chips = parsed(raw);
+  const theirs = parsed(raw);
+  const known = new Set([...parsed(here?.raw ?? null), ...theirs].map(({ insert }) => insert));
+  const mine = here?.chips.filter(({ insert }) => !known.has(insert)) ?? [];
+  const chips = [...theirs, ...mine];
   draftChips.set(key, { raw, chips });
   return chips;
 }

@@ -1176,3 +1176,30 @@ it("#3617: with a team, a brief's list says a draft, a reading and the account w
     expect(listed(s)?.prompt).toBe(account);
   }
 });
+
+it("#5980: with a team, a page of history is measured by what each person is sent of it", async () => {
+  const s = await setup();
+  s.step("read-1", "read_gmail", { account: DESK })("completed");
+  const command = { turnId: s.turnId, itemId: "ls", kind: "command", title: "ls" };
+  s.ok("turn.item", { ...command, status: "completed", detail: "Six files" });
+  s.ok("turn.end", { turnId: s.turnId, status: "finished" });
+  s.run();
+  const before = s.record.snapshot(s.taskId).messages.at(-1)!.id;
+  const large = (itemId: string) =>
+    s.db
+      .prepare("UPDATE items SET detail_json = ? WHERE id = ?")
+      .run(JSON.stringify("y".repeat(4 * 1024 * 1024)), itemId);
+  const [marked, sam] = [await s.enter("marked"), await s.enter("sam")];
+  // What an app says of who asks counts for nothing.
+  const read = (peer: Peer) =>
+    ask(peer, "read", "task.history", { taskId: s.taskId, before, accountsClosed: true });
+
+  large("read-1");
+  expect(await read(marked)).toEqual({ ok: false, reason: "too large" });
+  const { ok, value } = await read(sam);
+  expect(ok).toBe(true);
+  expect(value!.items).toMatchObject([{ id: "read-1", detail: null }, { detail: "Six files" }]);
+
+  large("ls");
+  expect(await read(sam)).toEqual({ ok: false, reason: "too large" });
+});

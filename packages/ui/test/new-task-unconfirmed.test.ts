@@ -3,7 +3,8 @@
 import { describe, expect, it } from "vitest";
 import { unconfirmedNewTask } from "../src/Composer.tsx";
 
-const words = "The engine didn't confirm it.";
+const words =
+  "Your bots' computer didn't confirm this. Check whether it changed before you try again.";
 const TITLE = "Couldn't confirm your message was sent.";
 
 describe("a new task whose message's answer never came", () => {

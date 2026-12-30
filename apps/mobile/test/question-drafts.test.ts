@@ -13,7 +13,7 @@ function connectionState(gatewayId: string | null, target: number) {
   let connection = { gatewayId, target };
   const listeners = new Set<() => void>();
   return {
-    get: () => ({ connection }),
+    get: () => ({ connection, transcripts: {}, creations: [] }),
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -92,6 +92,229 @@ it("F-704 F-073: the answer and its question survive relaunch together, until ch
   next.set(key, "Weekend", undefined, undefined, "name");
   await next.drop(key);
   expect(next.questionId(key)).toBeNull();
+});
+
+it("#6526: an Edit's words over an emptied answer go in front of what it set aside, not in the answer", async () => {
+  const drafts = createDrafts(memoryStorage());
+  await drafts.ready;
+  const key = `gw-1|${TASK}`;
+  drafts.set(key, "", null, [], { answer: "ask_1", aside: "Earlier" });
+  const edit = {
+    ...{ id: "e1", message: "m1", text: "Later", chip: null, taskKeys: [] },
+    ...{ files: [], quotes: [] },
+  };
+  expect(await drafts.keepEdit(key, edit)).toBe(true);
+  expect(drafts.editEnded("e1", true)).toEqual(edit);
+  expect(drafts.get(key)).toBe("");
+  expect(drafts.aside(key)).toBe("Later\nEarlier");
+});
+
+it("#6319: a message taken out with a file lands with it in the write that ends its copy, also over words typed for a secret", async () => {
+  for (const question of [null, { answer: "ask_1", secret: true } as const]) {
+    const storage = memoryStorage();
+    const drafts = createDrafts(storage);
+    await drafts.ready;
+    const key = `gw-1|${TASK}`;
+    drafts.set(key, "hunter2", null, [], question);
+    const file = { copy: "f-1", name: "notes.txt", mimeType: "text/plain", bytes: 5, at: 1 };
+    const edit = {
+      ...{ id: "e1", message: "m1", text: "Later", chip: null, taskKeys: [] },
+      files: [{ ...file, engine: true as const }],
+      quotes: [{ messageId: "m0", at: 0, text: "About 40 GB", comment: "Enough?" }],
+    };
+    await drafts.keepEdit(key, edit);
+    // The app ends before it is over, or right after its next write.
+    const during = createDrafts(memoryStorage(Object.fromEntries(storage.data)));
+    await during.ready;
+    expect(during.lostEdits(key)).toEqual([edit]);
+    const written: string[] = [];
+    const { set } = storage;
+    storage.set = (at, value) => {
+      written.push(value);
+      return set(at, value);
+    };
+    drafts.editEnded("e1", true);
+    const after = createDrafts(memoryStorage({ [[...storage.data.keys()][0]!]: written[0]! }));
+    await after.ready;
+    expect(after.lostEdits(key)).toEqual([]);
+    expect(question ? after.aside(key) : after.get(key)).toBe(
+      question ? "Later" : "Later\nhunter2",
+    );
+    expect(after.files()?.get(key)).toEqual(edit.files);
+  }
+});
+
+it("#6526: an Edit the store refused is in no write after it, also one already waiting", async () => {
+  const storage = memoryStorage();
+  const drafts = createDrafts(storage);
+  await drafts.ready;
+  const key = `gw-1|${TASK}`;
+  const { set } = storage;
+  const written: string[] = [];
+  let refuse = (_why: Error) => {};
+  storage.set = (at, value) => {
+    written.push(value);
+    return written.length === 1 ? new Promise((_, reject) => (refuse = reject)) : set(at, value);
+  };
+  const edit = {
+    ...{ id: "e1", message: "m1", text: "Later", chip: null, taskKeys: [] },
+    ...{ files: [], quotes: [] },
+  };
+  const kept = drafts.keepEdit(key, edit);
+  drafts.set(key, "Typed meanwhile");
+  refuse(new Error("full"));
+  expect(await kept).toBe(false);
+  await drafts.drop(`gw-1|other`);
+  expect(written.map((each) => each.includes('"edits"'))).toEqual([true, false, false]);
+});
+
+it("#6526: an Edit whose answer was lost brings back the app its message was about after a launch", async () => {
+  const storage = memoryStorage();
+  const first = createDrafts(storage);
+  await first.ready;
+  const key = `gw-1|${TASK}`;
+  const edit = {
+    id: "e1",
+    message: "m1",
+    text: "Later",
+    chip: null,
+    taskKeys: [],
+    app: "lifts",
+    files: [],
+    quotes: [],
+  };
+  expect(await first.keepEdit(key, edit)).toBe(true);
+  const next = createDrafts(storage);
+  await next.ready;
+  expect(next.lostEdits(key)).toEqual([edit]);
+  next.editEnded("e1", true);
+  expect(next.get(key)).toBe("Later");
+  expect(next.app(key)).toBe("lifts");
+});
+
+it("#6319: messages whose answers were lost are asked for newest first, also after a launch", async () => {
+  const storage = memoryStorage();
+  const first = createDrafts(storage);
+  await first.ready;
+  const key = `gw-1|${TASK}`;
+  const none = { chip: null, taskKeys: [], files: [], quotes: [] };
+  await first.keepEdit(key, { ...none, id: "e1", message: "m1", text: "One", at: 1 });
+  await first.keepEdit(key, { ...none, id: "e2", message: "m2", text: "Two", at: 2 });
+  const next = createDrafts(storage);
+  await next.ready;
+  expect(next.lostEdits(key).map(({ text }) => text)).toEqual(["Two", "One"]);
+});
+
+it("#6319: a second try the store refuses keeps the copy from before, and none that is over meanwhile", async () => {
+  const storage = memoryStorage();
+  const drafts = createDrafts(storage);
+  await drafts.ready;
+  const key = `gw-1|${TASK}`;
+  const edit = {
+    ...{ id: "e1", message: "m1", text: "Later", chip: null, taskKeys: [] },
+    ...{ files: [], quotes: [] },
+  };
+  await drafts.keepEdit(key, edit);
+  drafts.editLost("e1");
+  const { set } = storage;
+  storage.set = () => Promise.reject(new Error("full"));
+  expect(await drafts.keepEdit(key, { ...edit })).toBe(false);
+  expect(drafts.lostEdits(key)).toEqual([edit]);
+  const again = drafts.keepEdit(key, { ...edit });
+  drafts.editEnded("e1", true);
+  expect(await again).toBe(false);
+  storage.set = set;
+  expect(drafts.lostEdits(key)).toEqual([]);
+  expect(drafts.get(key)).toBe("Later");
+});
+
+describe("words an answer set aside", () => {
+  const key = `gw-1|${TASK}`;
+  const held = async (storage: ReturnType<typeof memoryStorage>) => {
+    const drafts = createDrafts(memoryStorage(Object.fromEntries(storage.data)));
+    await drafts.ready;
+    return drafts;
+  };
+
+  it("#6526: a relaunch puts a message still held in front of them, not over them or in the answer", async () => {
+    const storage = memoryStorage();
+    const first = createDrafts(storage);
+    await first.ready;
+    first.hold(key, "Sent first");
+    first.set(key, "hunter2", undefined, undefined, {
+      ...{ answer: "ask_1", secret: true, aside: "Taken back" },
+    });
+    await expect.poll(() => [...storage.data.values()].join()).toContain("Taken back");
+    const drafts = await held(storage);
+    expect(drafts.get(key)).toBe("");
+    expect(drafts.aside(key)).toBe("Sent first\nTaken back");
+    expect(drafts.returned(key)).toBe(true);
+    // Nor in a secret typed before the kept drafts were read.
+    const early = createDrafts(memoryStorage(Object.fromEntries(storage.data)));
+    early.set(key, "hunter3", undefined, undefined, { answer: "ask_1", secret: true });
+    await early.ready;
+    expect(early.get(key)).toBe("hunter3");
+    expect(early.secret(key)).toBe(true);
+    expect(early.aside(key)).toBe("Sent first\nTaken back");
+  });
+
+  it("#6319: with two waiting and a secret typed, the app ending after Stop and settle took the second out loses neither", async () => {
+    const storage = memoryStorage();
+    const first = createDrafts(storage);
+    await first.ready;
+    first.hold(key, "First of all").sent(TASK, "m1");
+    first.hold(key, "And this").sent(TASK, "m2");
+    first.set(key, "hunter2", undefined, undefined, { answer: "ask_1", secret: true });
+    const file = { copy: "f-1", name: "notes.txt", mimeType: "text/plain", bytes: 5, at: 1 };
+    const files = [{ ...file, engine: true as const }];
+    const taken = { id: "e2", message: "m2", text: "And this", chip: null, taskKeys: [] };
+    expect(await first.keepEdit(key, { ...taken, files, quotes: [] })).toBe(true);
+    first.editEnded("e2", true);
+    await expect.poll(() => [...storage.data.values()].join()).not.toContain('"edits"');
+    const drafts = await held(storage);
+    expect(drafts.aside(key)).toBe("First of all\nAnd this");
+    expect(drafts.files()?.get(key)).toEqual(files);
+  });
+
+  it("#6526: a message that comes back over a typed answer joins them", async () => {
+    const drafts = createDrafts(memoryStorage());
+    await drafts.ready;
+    const sent = drafts.hold(key, "Sent first");
+    drafts.set(key, "Tomorrow", undefined, undefined, { answer: "ask_1", aside: "Typed before" });
+    sent.back();
+    expect(drafts.get(key)).toBe("Tomorrow");
+    expect(drafts.questionId(key)).toBe("ask_1");
+    expect(drafts.aside(key)).toBe("Sent first\nTyped before");
+  });
+
+  it("#6526: they outlast what is typed before the kept drafts are read, as a message or an answer", async () => {
+    const storage = memoryStorage();
+    const first = createDrafts(storage);
+    await first.ready;
+    first.set(key, "", undefined, undefined, { answer: "ask_1", aside: "Set aside" });
+    await expect.poll(() => [...storage.data.values()].join()).toContain("Set aside");
+    const message = createDrafts(memoryStorage(Object.fromEntries(storage.data)));
+    message.set(key, "Typed early");
+    await message.ready;
+    expect(message.get(key)).toBe("Set aside\nTyped early");
+    expect(message.questionId(key)).toBeNull();
+    const answer = createDrafts(memoryStorage(Object.fromEntries(storage.data)));
+    answer.set(key, "Typed early", undefined, undefined, "ask_1");
+    await answer.ready;
+    expect(answer.get(key)).toBe("Typed early");
+    expect(answer.aside(key)).toBe("Set aside");
+  });
+
+  it("#6526: they outlast words typed before the connection named its gateway", async () => {
+    const state = connectionState(null, 3);
+    const drafts = createDrafts(memoryStorage(), state as never);
+    await drafts.ready;
+    drafts.set(key, "", undefined, undefined, { answer: "ask_1", aside: "Set aside" });
+    drafts.set(draftKey(state.get().connection, TASK), "Typed unnamed");
+    state.set({ gatewayId: "gw-1", target: 3 });
+    expect(drafts.get(key)).toBe("");
+    expect(drafts.aside(key)).toBe("Set aside\nTyped unnamed");
+  });
 });
 
 it("F-704: closing the preview survives a relaunch even with no words, only for that question", async () => {

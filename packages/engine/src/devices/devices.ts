@@ -7,12 +7,14 @@ import { isIP } from "node:net";
 import type { DirectRequest } from "../bots/work.ts";
 import { noKeyOf, type EngineKey } from "../lan/key.ts";
 import { LAN_HOST, LAN_NO_ADDRESS, type LanShown } from "../lan/lan.ts";
+import { NothingKept } from "../nothing-kept.ts";
 import type { From } from "../turns/speaker.ts";
 import type { Payload } from "../types.ts";
 import {
   isDeviceName,
   lanPortTaken,
   NO_PHONE_HOST,
+  NO_SUCH_DEVICE,
   type DeviceSummary,
   type JoinRequest,
   type PersonShown,
@@ -942,6 +944,7 @@ export function createDevices(options: DevicesOptions): Devices {
             rows.twoConnected(session.id) && { twoConnected: true as const }),
           ...(view !== "machines" &&
             session.activeAt !== undefined && { activeAt: session.activeAt }),
+          ...(view === "owner" && isIPhone(session) && { iphone: true as const }),
           ...(view === "owner" &&
             (session.ownerDevice
               ? { ownerDevice: true as const }
@@ -949,10 +952,7 @@ export function createDevices(options: DevicesOptions): Devices {
                   mayMark: since === undefined ? ("alone" as const) : ("team" as const),
                   ...(since !== undefined &&
                     session.createdAt >= since && { waits: true as const }),
-                  ...(isIPhone(session) && {
-                    iphone: true as const,
-                    markCode: session.markCode === true,
-                  }),
+                  ...(isIPhone(session) && { markCode: session.markCode === true }),
                 })),
         })),
     offs: () => offs,
@@ -1011,7 +1011,6 @@ export interface Caller {
 type Answered = ReturnType<DirectRequest>;
 export type DeviceCall = (payload: Payload, caller: Caller) => Answered | Promise<Answered>;
 
-const NO_SUCH_DEVICE = "No such device.";
 /** Why another Owner gets no code that doesn't say whose the device is. */
 const NAME_WHOSE =
   "To add a device of yours, use Add a device next to your name in Settings › People.";
@@ -1214,6 +1213,19 @@ export function deviceCalls(
       return way === "not-administrator" ? { refused: MARK_WORDS.notAdministrator } : make();
     });
   };
+  /**
+   * The device is no longer the owner's own; false for no such device. The mark is one write
+   * (`EngineRecord.markDevice`), so a device still marked after a fault had nothing changed.
+   */
+  const unmark = (id: string): boolean => {
+    try {
+      return devices.setOwnerDevice(id, false);
+    } catch (cause) {
+      const now = devices.markOf(id);
+      if (now?.mark !== "done") throw cause;
+      throw new NothingKept(MARK_WORDS.stillYours(now.name), { cause });
+    }
+  };
   return {
     "device.code.create": createOwn,
     ...(people && {
@@ -1283,30 +1295,31 @@ export function deviceCalls(
           return { refused: `This device belongs to ${nameOf?.(person) ?? "someone else"}.` };
         }
         if (!withCode) return { refused: MARK_WORDS.needsCode };
-        if (mark === undefined || devices.markable(id) === undefined)
-          return { refused: NO_SUCH_DEVICE };
+        const asked = devices.markable(id);
+        if (mark === undefined || asked === undefined) return { refused: NO_SUCH_DEVICE };
         const taken = mark.requests.takeFor(id, payload.code);
         if ("left" in taken) return { refused: MARK_WORDS.wrongCode };
         try {
           const marked = devices.setOwnerDevice(id, true);
           taken.told(marked ? "marked" : "gone");
           return marked ? { value: null } : { refused: NO_SUCH_DEVICE };
-        } catch (error) {
+        } catch (cause) {
+          // One write, as in `unmark`: marked all the same, only what came after it failed.
+          if (devices.markOf(id)?.mark === "done") {
+            taken.told("marked");
+            return { value: null };
+          }
           taken.told("failed");
-          throw error;
+          throw new NothingKept(MARK_WORDS.failed(asked.name), { cause });
         }
       }
-      if (!devices.setOwnerDevice(id, false)) return { refused: NO_SUCH_DEVICE };
+      if (!unmark(id)) return { refused: NO_SUCH_DEVICE };
       return { value: null };
     },
     // From any device of the owner's that manages the others, on whichever computer it is.
     "device.owner.unmark"(payload) {
       const id = deviceId(payload);
-      if (
-        id === undefined ||
-        Object.keys(payload).length !== 1 ||
-        !devices.setOwnerDevice(id, false)
-      )
+      if (id === undefined || Object.keys(payload).length !== 1 || !unmark(id))
         return { refused: NO_SUCH_DEVICE };
       return { value: null };
     },
@@ -1331,7 +1344,7 @@ export function deviceCalls(
       const id = caller.deviceId;
       if (id === undefined) return { refused: MARK_WORDS.onlyDevice };
       if (Object.keys(payload).length > 0) return { refused: MARK_WORDS.askNothing };
-      if (!devices.setOwnerDevice(id, false)) return { refused: NO_SUCH_DEVICE };
+      if (!unmark(id)) return { refused: NO_SUCH_DEVICE };
       return { value: null };
     },
     // The calling device asks to be marked as the owner's own: its code, shown to it alone, and

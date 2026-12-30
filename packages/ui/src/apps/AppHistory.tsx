@@ -3,7 +3,6 @@ import {
   cleanFileName,
   fitFileName,
   type AppActivity,
-  type AppActor,
   type AppDetail,
   type GatewayStamp,
   type RemovedApp,
@@ -16,12 +15,9 @@ import { BackIcon, CloseIcon } from "../icons.tsx";
 import { forgetAppWrites } from "../kept-drafts.ts";
 import { browserDownload, hostSave } from "../work/download.ts";
 import { AppTile } from "./AppTile.tsx";
-import { activityValue, entryFacts } from "./words.ts";
+import { activityValue, entryFacts, verb, who } from "./words.ts";
 
 export type HistoryPage = "Designs" | "What changed" | "Export" | "Recently deleted";
-const who = (actor: AppActor) =>
-  actor.kind === "bot" ? actor.name : actor.you ? "You" : (actor.name ?? "Someone");
-const verb = { add: "Added", update: "Changed", remove: "Removed" };
 const undone = { add: "Removed", update: "Reverted changes to", remove: "Restored" };
 
 export function AppHistory({
@@ -113,7 +109,7 @@ export function AppHistory({
         await bridge.invoke(
           remove
             ? { type: "purgeApp", appId: app.id, removedAt: app.removedAt, stamp }
-            : { type: "restoreApp", appId: app.id, stamp },
+            : { type: "restoreApp", appId: app.id, removedAt: app.removedAt, stamp },
         );
         if (remove && gatewayId !== null) forgetAppWrites(gatewayId, app.id);
         setNotice(remove ? `Deleted ${app.name} for good` : `Restored ${app.name}`);

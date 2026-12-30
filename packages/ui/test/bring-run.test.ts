@@ -103,6 +103,8 @@ vi.mock("react", async (original) => ({
 
 /** A bridge's state on engine `machine-<n>`, connected since `since`. */
 const connectedTo = (n: number, since = 1) => ({
+  bots: [],
+  tasksByBot: {},
   connection: {
     engine: true,
     status: "connected",
@@ -693,6 +695,34 @@ describe("a bringing over bound to its engine and its run", () => {
     }
   });
 
+  it("#7363: sends the bots seen here and offers Undo for a bot an older engine made anyway", async () => {
+    const steps: Step[] = [];
+    const bridge = {
+      getState: () => connectedTo(3, 7),
+      invoke(step: Step) {
+        steps.push(step);
+        if (step.type === "importStart") return Promise.resolve({ importId: "import-1" });
+        if (step.type === "importResult") {
+          const outcome = ended("done");
+          outcome.bots[0]!.made = true;
+          return Promise.resolve(outcome);
+        }
+        return Promise.resolve({ removed: 1, notRemoved: 0, unsure: 0 });
+      },
+    } as unknown as ClawtrateBridge;
+    let hold!: ReturnType<typeof useBringOver>;
+    harness.run(() => {
+      hold = useBringOver(bridge, undefined);
+    });
+    hold.start("home", "openclaw", [{ ...BOT, before: true }]);
+    await settle();
+    expect(steps.find((step) => step.type === "importStart")).toMatchObject({
+      existing: [BOT.source],
+    });
+    await hold.undo();
+    expect(steps.find((step) => step.type === "importUndo")?.sources).toEqual([BOT.source]);
+  });
+
   it("sends each start and undo with the connection it was asked on", async () => {
     const steps: Step[] = [];
     const bridge = {
@@ -756,6 +786,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
       };
       return {
         connection: now,
+        tasksByBot: {},
         bots: (on.listed ?? []).map((id) => ({ id })),
         discovery: {
           botsRead:
@@ -1509,7 +1540,12 @@ describe("where a bringing over is shown, and what it says it did", () => {
 
     it("reads it once on the way back to its machine, never on the connection it went on, and offers Prevent only there", async () => {
       const { run, steps } = recovering({
-        [`importStarted ${REF}`]: [new Error("Not connected to the engine."), read("no-receipt")],
+        [`importStarted ${REF}`]: [
+          new Error(
+            "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+          ),
+          read("no-receipt"),
+        ],
       });
       run.hold.start("home", "openclaw", [BOT]);
       await settle();
@@ -1544,7 +1580,11 @@ describe("where a bringing over is shown, and what it says it did", () => {
     it("keeps it from starting later at once on a press, one settle and a read after, and says so with Try again", async () => {
       const { run, steps } = recovering({
         [`importStarted ${REF}`]: [read("no-receipt"), read("settled")],
-        [`importSettle ${REF}`]: [new Error("The engine didn't confirm it.")],
+        [`importSettle ${REF}`]: [
+          new Error(
+            "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+          ),
+        ],
       });
       run.hold.start("home", "openclaw", [BOT, SCOUT]);
       await settle();
@@ -1573,7 +1613,11 @@ describe("where a bringing over is shown, and what it says it did", () => {
     it("after a settle whose answer is lost and still no start, stays unknown, with Prevent again and no Try again", async () => {
       const { run } = recovering({
         [`importStarted ${REF}`]: [read("no-receipt"), read("no-receipt")],
-        [`importSettle ${REF}`]: [new Error("The engine didn't confirm it.")],
+        [`importSettle ${REF}`]: [
+          new Error(
+            "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+          ),
+        ],
       });
       run.hold.start("home", "openclaw", [BOT]);
       await settle();

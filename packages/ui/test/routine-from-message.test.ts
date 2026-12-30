@@ -24,6 +24,7 @@ import { readDraft, writeDraft } from "../src/kept-drafts.ts";
 import { forgetSheets } from "../src/kept-sheets.ts";
 import { Menu, type MenuEntry } from "../src/Menu.tsx";
 import { routineWords } from "../src/message-words.ts";
+import { ROUTINE_FILES } from "../src/routines/words.ts";
 import { act, create, setUpRailWorld, type Instance, type Renderer } from "./rail-harness.ts";
 
 vi.mock("react-dom", async (actual) => ({
@@ -83,7 +84,8 @@ const ITEMS: TranscriptItem[] = [
   },
 ];
 
-function stateFor(canManage: boolean): ClawtrateState {
+/** With `keepsFiles`, an engine that keeps the files of a routine. */
+function stateFor(canManage: boolean, keepsFiles = false): ClawtrateState {
   return {
     ...initialState,
     connection: {
@@ -92,7 +94,8 @@ function stateFor(canManage: boolean): ClawtrateState {
       engine: true,
       canOperate: true,
       canManage,
-      connectedAt: T0,
+      routineFiles: keepsFiles,
+      ...{ gatewayId: "engine-a", target: 1, connectedAt: T0 },
     },
     bots: [OTTO],
     tasksByBot: { otto: [TASK] },
@@ -102,21 +105,38 @@ function stateFor(canManage: boolean): ClawtrateState {
 
 let shown: Renderer | null = null;
 let asked: BridgeCommand[] = [];
-async function mount(state: ClawtrateState) {
+/** What reading a message's files comes to. */
+let readFiles: () => Promise<unknown> = async () => [];
+let now: ClawtrateState;
+const BEDS = { id: "f1", name: "beds.txt", type: "text/plain", size: 4 };
+/** Where the engine has no such chat any more. */
+let gone = false;
+async function mount(state: ClawtrateState, task = TASK, items = ITEMS) {
+  // One left open would still look for files, among what the next one asks.
+  await act(() => shown?.unmount());
   asked = [];
+  now = state;
   const transcript = {
     ...emptyActivity,
-    ...{ linkedRuns: {}, interSession: [], mcpTools: {}, sessionKey: KEY, status: "ready" },
-    ...{ items: ITEMS, runs: [], outbox: [], error: null, hasMore: false, live: null },
+    ...{ linkedRuns: {}, interSession: [], mcpTools: {}, sessionKey: task.key, status: "ready" },
+    ...{ items, runs: [], outbox: [], error: null, hasMore: false, live: null },
     loadedAt: T0,
   } as unknown as Transcript;
   const bridge = {
     info: { kind: "desktop", version: "1.0.0" },
-    getState: () => state,
+    getState: () => now,
     subscribe: () => () => {},
     send: async () => {},
     invoke: (command: BridgeCommand) => {
       asked.push(command);
+      if (command.type === "readMessageFiles") return readFiles();
+      if (command.type === "readRoutineFiles") {
+        if (gone) return Promise.reject(new Error("That task does not exist."));
+        if (!command.text.includes("beds.txt")) return Promise.resolve({ uses: [], choose: [] });
+        const file = { name: "beds.txt", type: "text/plain", size: 4, at: T0, by: "person" };
+        const id = command.key === KEY ? "garden-file" : "main-file";
+        return Promise.resolve({ uses: [{ ...file, id }], choose: [] });
+      }
       if (command.type !== "createRoutine") return new Promise(() => {});
       const { input } = command;
       return Promise.resolve({ status: "saved", routine: { id: "r-1", ...input } as Routine });
@@ -127,7 +147,7 @@ async function mount(state: ClawtrateState) {
       createElement(BridgeProvider, {
         bridge,
         children: createElement(Conversation, {
-          ...{ task: TASK, bot: OTTO, taskCount: 1, discovery: state.discovery, transcript },
+          ...{ task, bot: OTTO, taskCount: 1, discovery: state.discovery, transcript },
           ...{ openError: null, panelOpen: false, strip: null, refreshNote: false },
           ...{ interactive: true, connection: state.connection, online: true, current: true },
           ...{ onTogglePanel() {}, onOpenPanel() {}, onBack() {}, onReload() {} },
@@ -137,8 +157,13 @@ async function mount(state: ClawtrateState) {
   });
 }
 afterEach(async () => {
+  vi.useRealTimers();
+  gone = false;
+  forgetSheets("files");
   await act(() => shown?.unmount());
   shown = null;
+  // An unfinished sheet is kept until the app quits.
+  forgetSheets("engine-a");
 });
 
 const click = (node: Instance) =>
@@ -178,6 +203,13 @@ const textOf = (node: Instance | string): string =>
         .map(textOf)
         .join("");
 
+/** The notices over the message box, in sight. */
+const noticed = () =>
+  shown!.root
+    .findAll((node) => node.type === "div" && node.props.className === "notice-stack")
+    .map(textOf)
+    .join();
+
 describe("#5961: Make routine from your own message on the Mac", () => {
   it("#5961: only your own plain message offers Make routine, and only where you may make routines", async () => {
     await mount(stateFor(true));
@@ -212,6 +244,7 @@ describe("#5961: Make routine from your own message on the Mac", () => {
       { handedTo: { botId: "pip", taskKey: "t", state: "open" } },
       { cut: ["blocks[0].text"] },
       { pictures: [{}] },
+      { app: "workouts" },
     ])
       expect(routineWords({ ...plain, ...extra } as TranscriptItem)).toBeNull();
   });
@@ -261,6 +294,167 @@ describe("#5961: Make routine from your own message on the Mac", () => {
     expect(opened).toEqual(["otto", "otto"]);
     stop();
     forgetSheets("e1");
+  });
+
+  const main: Task = { ...TASK, key: "main", isMain: true };
+  const openFrom = async (tasks: Task[], task = TASK, routineFiles = true) => {
+    if (!vi.isFakeTimers()) vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const state = stateFor(true);
+    await mount(
+      {
+        ...state,
+        connection: { ...state.connection, gatewayId: "files", routineFiles },
+        tasksByBot: { otto: tasks },
+      },
+      task,
+      [item("mine", "Check beds.txt", { directInstruction: true })],
+    );
+    await choose(await more("mine"), "Make routine");
+    await act(async () => void vi.advanceTimersByTime(400));
+  };
+  const nameIt = () =>
+    act(async () =>
+      (byId("e-name").props.onChange as (event: unknown) => void)({ target: { value: "Check" } }),
+    );
+
+  it("#7348: Make routine takes the named file and edits from the message's chat alone", async () => {
+    await openFrom([main, TASK], main);
+    expect(asked.filter(({ type }) => type === "readRoutineFiles")).toMatchObject([
+      { key: "main", text: "Check beds.txt" },
+    ]);
+    await nameIt();
+    await act(() => shown!.unmount());
+    await openFrom([main, TASK]);
+    expect(byId("e-name").props.value).toBe("");
+    expect(asked.filter(({ type }) => type === "readRoutineFiles")).toMatchObject([
+      { key: KEY, text: "Check beds.txt" },
+    ]);
+    await nameIt();
+    await click(button("Create routine"));
+    expect(asked.filter(({ type }) => type === "createRoutine")).toMatchObject([
+      { input: { files: [{ name: "beds.txt", id: "garden-file" }] } },
+    ]);
+  });
+
+  it("#7348: an engine without routine files shows no warning about the original chat", async () => {
+    await openFrom([main, TASK], TASK, false);
+    expect(textOf(editors()[0]!)).not.toContain("Couldn't look for files in the original chat.");
+    expect(asked.some(({ type }) => type === "readRoutineFiles")).toBe(false);
+  });
+
+  it.each(["gone", "read only"])(
+    "#7348: Make routine says the message's chat is unavailable and takes no other file (%s)",
+    async (how) => {
+      gone = how === "gone";
+      await openFrom(gone ? [main] : [main, { ...TASK, cantWrite: true }]);
+      // The engine is asked for a chat no list has: only it knows that the chat is gone.
+      expect(textOf(editors()[0]!)).toContain(
+        gone ? ROUTINE_FILES.failed : "Couldn't look for files in the original chat.",
+      );
+      expect(asked.filter(({ type }) => type === "readRoutineFiles")).toMatchObject(
+        gone ? [{ key: KEY }] : [],
+      );
+      await nameIt();
+      await click(button("Create routine"));
+      const created = asked.find(({ type }) => type === "createRoutine");
+      expect(created).toBeDefined();
+      expect(created).not.toHaveProperty("input.files");
+    },
+  );
+
+  it("#5961: a message with files offers it where the engine keeps them, and the open form has its words and files, looks in this chat, and saves both", async () => {
+    readFiles = async () => [BEDS];
+    await mount(stateFor(true));
+    expect(labels(await more("filed"))).not.toContain("Make routine");
+    await mount(stateFor(true, true));
+    await choose(await more("filed"), "Make routine");
+    expect(editors()).toHaveLength(1);
+    expect(byId("e-text").props.value).toBe("Read this.");
+    const [files] = shown!.root.findAllByProps({ "data-testid": "files" });
+    expect(textOf(files!)).toContain("Uses beds.txt");
+    expect(asked.filter(({ type }) => type === "readMessageFiles")).toEqual([
+      {
+        ...{ type: "readMessageFiles", key: KEY, messageId: "filed" },
+        stamp: { gatewayId: "engine-a", target: 1 },
+      },
+    ]);
+    await vi.waitFor(() =>
+      expect(asked.find(({ type }) => type === "readRoutineFiles")).toMatchObject({ key: KEY }),
+    );
+    await act(async () =>
+      (byId("e-name").props.onChange as (event: unknown) => void)({ target: { value: "Beds" } }),
+    );
+    await click(button("Create routine"));
+    await vi.waitFor(() =>
+      expect(asked.find(({ type }) => type === "createRoutine")).toMatchObject({
+        input: { botId: "otto", name: "Beds", text: "Read this.", files: [BEDS] },
+      }),
+    );
+  });
+
+  it("#5961: the form looks for named files in the message's chat, also one no list has, never in the bot's main chat", async () => {
+    const main = { ...TASK, key: "main", title: "Otto", isMain: true } as Task;
+    await mount({ ...stateFor(true, true), tasksByBot: { otto: [main] } });
+    await choose(await more("mine"), "Make routine");
+    await vi.waitFor(() =>
+      expect(asked.filter(({ type }) => type === "readRoutineFiles")).toMatchObject([{ key: KEY }]),
+    );
+  });
+
+  it("#5961: a file whose bytes are gone is shown as missing, and none is made with it", async () => {
+    readFiles = async () => [{ ...BEDS, lost: true }];
+    await mount(stateFor(true, true));
+    await choose(await more("filed"), "Make routine");
+    const [files] = shown!.root.findAllByProps({ "data-testid": "files" });
+    expect(textOf(files!)).toContain("beds.txt is missing.");
+    await act(async () =>
+      (byId("e-name").props.onChange as (event: unknown) => void)({ target: { value: "Beds" } }),
+    );
+    await click(button("Create routine"));
+    await vi.waitFor(() =>
+      expect(textOf(shown!.root)).toContain("Choose beds.txt again, or remove it."),
+    );
+    expect(asked.filter(({ type }) => type === "createRoutine")).toEqual([]);
+  });
+
+  it("#5961: files that can't be read, or were read as the connection changed, open no form, and the chat says so in sight", async () => {
+    readFiles = () => Promise.reject(new Error("That message is no longer in this chat."));
+    await mount(stateFor(true, true));
+    await choose(await more("filed"), "Make routine");
+    expect(editors()).toHaveLength(0);
+    expect(noticed()).toContain("Couldn't make a routine. That message is no longer in this chat.");
+
+    const read = Promise.withResolvers<unknown>();
+    readFiles = () => read.promise;
+    await mount(stateFor(true, true));
+    await choose(await more("filed"), "Make routine");
+    now = { ...now, connection: { ...now.connection, gatewayId: "engine-b" } };
+    await act(async () => read.resolve([BEDS]));
+    expect(editors()).toHaveLength(0);
+    expect(noticed()).toContain(
+      "Couldn't make a routine. The connection changed meanwhile. Try again.",
+    );
+  });
+
+  it("#5961: an unfinished form of a message isn't shown for one with the same words and other files", async () => {
+    const same = (file: typeof BEDS) => async () => {
+      readFiles = async () => [file];
+      await choose(await more("filed"), "Make routine");
+      const [files] = shown!.root.findAllByProps({ "data-testid": "files" });
+      return textOf(files!);
+    };
+    await mount(stateFor(true, true));
+    expect(await same(BEDS)()).toContain("Uses beds.txt");
+    await act(async () =>
+      (byId("e-name").props.onChange as (event: unknown) => void)({ target: { value: "Beds" } }),
+    );
+    // Something else closes it with its changes, as a notification does.
+    await mount(stateFor(true, true));
+    expect(await same({ ...BEDS, id: "f2", name: "shed.txt" })()).toContain("Uses shed.txt");
+    expect(byId("e-name").props.value).toBe("");
+    await mount(stateFor(true, true));
+    expect(await same(BEDS)()).toContain("Uses beds.txt");
+    expect(byId("e-name").props.value).toBe("Beds");
   });
 
   it("#5961: Create makes exactly one routine for the chat's bot and runs nothing", async () => {

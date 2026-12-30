@@ -8,6 +8,8 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
+import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
+import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import { messageReplyOf } from "../src/LiveTurn.tsx";
 import { reconcileReplyReceipts, repliesTo } from "../src/Messages.tsx";
 
@@ -148,6 +150,42 @@ describe("replies in a thread", () => {
     expect(thread("B")).toEqual(["B only"]);
     expect(thread("m0")).toEqual([]);
     expect(repliesTo(t, "A").count).toBe(1);
+  });
+
+  it("#7782: the bot's answer to a question sent in a thread counts there and stays in the chat", () => {
+    let sequence = 0;
+    const event = (kind: string, payload: Record<string, unknown>) => ({
+      sequence: ++sequence,
+      eventId: `e${sequence}`,
+      commandId: `c${sequence}`,
+      ...{ taskId: "t1", occurredAt: 1000 + sequence, kind, payload },
+    });
+    const person = (messageId: string, ordinal: number, more: Record<string, unknown>) =>
+      event("message.sent", { messageId, role: "person", text: messageId, ordinal, ...more });
+    const run = (turnId: string, messageId: string, ordinal: number) => [
+      event("turn.began", { turnId }),
+      event("bot.message", { turnId, messageId, text: messageId, ordinal, status: "whole" }),
+      event("turn.ended", { turnId, status: "finished" }),
+    ];
+    const empty = fromSnapshot({
+      ...{ t: "task.snapshot", taskId: "t1", sequence: 0, earlier: false },
+      ...{ messages: [], turns: [], items: [], requests: [] },
+    } as never);
+    const inThread = { replyTo: { messageId: "b1", text: "b1", from: "Otto" } };
+    const record = applyEvents(empty, [
+      person("m1", 1, { startsTurn: "u1" }),
+      ...run("u1", "b1", 2),
+      person("m2", 3, { startsTurn: "u2", ...inThread }),
+      ...run("u2", "b2", 4),
+    ]);
+    const t = transcriptOf("t1", record, null);
+    const { history, count } = repliesTo(t, "b1");
+    expect(history.map(({ role, text }) => [role, text])).toEqual([
+      ["user", "m2"],
+      ["assistant", "b2"],
+    ]);
+    expect(count).toBe(2);
+    expect(t.items.map((item) => item.id)).toEqual(["m1", "b1", "m2", "b2"]);
   });
 
   it("#3464 F-067: links share the thread for one snapshot and reflect new replies on the next", () => {

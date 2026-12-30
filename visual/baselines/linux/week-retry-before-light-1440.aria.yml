@@ -129,7 +129,7 @@
       - status
     - paragraph: Otto has reached its weekly limit across all its subscriptions and is paused until Mon, Nov 23, 12:00 AM, so it can't try again at 7:20 PM unless that limit changes.
     - button "Change limit"
-    - button "Try again at 7:20 PM"
+    - button "Try again at 7:20 PM, if this Mac is awake"
     - button "View in Providers"
     - button "Get help"
     - status

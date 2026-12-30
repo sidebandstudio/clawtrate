@@ -2,7 +2,7 @@
 // person took out, chose or added, and what stops a save.
 import { sameRoutineFiles, type RoutineChatFile, type RoutineFile } from "@clawtrate/core";
 import { expect, it } from "vitest";
-import { draftFiles, filesProblem } from "../src/routines/Files.tsx";
+import { draftFiles, fileChoices, filesProblem } from "../src/routines/Files.tsx";
 import { fieldsOfDraft, forBot, mineOver, newDraft, type Draft } from "../src/routines/draft.ts";
 import { ROUTINE_FILES } from "../src/routines/words.ts";
 
@@ -15,6 +15,19 @@ const file = (id: string, name: string, more: Partial<RoutineFile> = {}): Routin
 const draft = (more: Partial<Draft> = {}): Draft => ({ ...newDraft("nova", [], 0), ...more });
 const NONE = { uses: [], choose: [] };
 const ids = (files: RoutineFile[]) => files.map(({ id }) => id);
+
+it("#7408: files that read alike show their place in the chat, newest first", () => {
+  const first = { ...chatFile("b", "Plan.csv"), at: 30000, size: 1210 };
+  const second = { ...chatFile("a", "Plan.csv"), at: 10000, size: 1200 };
+  const bot = { ...second, id: "c", by: "bot" } as const;
+  const choices = fileChoices([first, second, bot], 60000, 2);
+  expect(choices.map(({ file }) => file.id)).toEqual(["b", "a", "c"]);
+  expect(choices.map(({ label }) => label)).toEqual([
+    expect.stringMatching(/From you, .*1 KB · 1 of 5, newest first$/),
+    expect.stringMatching(/From you, .*1 KB · 2 of 5, newest first$/),
+    expect.stringMatching(/From the bot, .*1 KB$/),
+  ]);
+});
 
 it("#6571: a file the words name is used until it is taken out, and never a second of its name", () => {
   const found = { uses: [chatFile("a", "Delivery.xlsx")], choose: [] };

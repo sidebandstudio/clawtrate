@@ -2,7 +2,7 @@
 // design its bot proposes. The page is `AppFrame`'s and stays mounted through a fold.
 
 import { gatewayStamp, type AppSummary, type ClawtrateState } from "@clawtrate/core";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useState } from "react";
 import { useWindowDimensions, View } from "react-native";
 import type { AppActions } from "../app-actions.ts";
 import { ChatBackdrop } from "../components/ChatBackdrop.tsx";
@@ -35,6 +35,7 @@ export function AppPage({
   barActions = [],
   onEdit,
   onAccess,
+  onHistory,
 }: {
   state: ClawtrateState;
   app: AppSummary;
@@ -48,6 +49,7 @@ export function AppPage({
   barActions?: BarAction[] | undefined;
   onEdit: () => void;
   onAccess: () => void;
+  onHistory: (page: typeof W.designs | typeof W.activity, previewing: boolean) => void;
 }) {
   const { c } = useTheme();
   const { fontScale } = useWindowDimensions();
@@ -73,6 +75,8 @@ export function AppPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once each time it opens
   }, [app.id]);
   const [preview, setPreview] = useState<number | null>(null);
+  // Using an earlier design can leave the proposal waiting.
+  useLayoutEffect(() => setPreview(null), [app.version]);
   const trying = preview !== null && preview === app.proposed;
   const rows = [
     ...(use
@@ -85,6 +89,18 @@ export function AppPage({
           },
         ]
       : []),
+    {
+      id: "app-designs" as const,
+      label: W.designs,
+      symbol: "paintpalette",
+      onPress: () => onHistory(W.designs, trying),
+    },
+    {
+      id: "app-activity" as const,
+      label: W.activity,
+      symbol: "clock.arrow.circlepath",
+      onPress: () => onHistory(W.activity, trying),
+    },
     ...(manage
       ? [
           {
@@ -134,9 +150,7 @@ export function AppPage({
                   },
                 ]
               : []),
-            ...(rows.length
-              ? [{ id: "app-more", label: W.more, symbol: "ellipsis.circle", menu: rows }]
-              : []),
+            { id: "app-more", label: W.more, symbol: "ellipsis.circle", menu: rows },
           ]}
         />
       )}
@@ -151,19 +165,15 @@ export function AppPage({
                   }),
                 ]
               : []),
-            ...(rows.length
-              ? [
-                  {
-                    id: "app-more",
-                    symbol: "ellipsis",
-                    title: W.more,
-                    group: "leading" as const,
-                    enabled: true,
-                    menu,
-                    choose,
-                  },
-                ]
-              : []),
+            {
+              id: "app-more",
+              symbol: "ellipsis",
+              title: W.more,
+              group: "leading" as const,
+              enabled: true,
+              menu,
+              choose,
+            },
           ]}
         />
       )}
@@ -195,7 +205,7 @@ export function AppPage({
               <ComposeIcon color={c.text} />
             </RoundButton>
           )}
-          {!vertical && rows.length > 0 && (
+          {!vertical && (
             <ChatMenuButton
               round
               buttonId="app-more"
@@ -208,6 +218,15 @@ export function AppPage({
             />
           )}
         </ClockRow>
+      )}
+      {!app.botId && (
+        <Txt
+          color="text-muted"
+          size={14}
+          style={{ textAlign: "center", paddingVertical: S["space-2"] }}
+        >
+          {W.botDeleted}
+        </Txt>
       )}
       {(trying || (manage && app.proposed !== null)) && (
         <View

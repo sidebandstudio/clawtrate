@@ -47,6 +47,7 @@ export interface BotTeamChat {
   taskId: string;
   /** Whose task the chat is: who leads in it, whoever leads the team now. */
   leadBotId: string;
+  teamId: string;
   /** The team's name and goal as they are now. */
   name: string;
   goal: string | null;
@@ -253,6 +254,7 @@ export const botTeamChatView = (db: DatabaseSync): BotTeamChatView => ({
     return {
       taskId: String(row.task_id),
       leadBotId: String(row.bot_id),
+      teamId: String(row.team_id),
       name: String(row.name),
       goal: row.goal === null ? null : String(row.goal),
       members: began.map(({ botId, role }) => ({ botId, role: now.get(botId) ?? role })),
@@ -361,7 +363,7 @@ export function withTeamChats(db: DatabaseSync, state: StateView, tasks: ShellTa
 }
 
 /**
- * The line a Stop leaves in an open chat: the runs it stopped (`found`), and the bots that had
+ * The line a Stop leaves in an open chat: the runs it asked to stop (`found`), and the bots that had
  * answered what was asked in the same round, since the last message that came to the lead from a
  * person or a routine before the first of those runs was asked for.
  */
@@ -393,7 +395,7 @@ function stoppedLine(
       : [],
   );
   const chatStopped: ChatStopped = { kind: "team-chat-stopped", runs: [...found, ...answered] };
-  const text = "Everyone at work in this chat was stopped.";
+  const text = "Everyone at work in this chat was asked to stop.";
   return {
     kind: "message.sent",
     taskId: chatId,

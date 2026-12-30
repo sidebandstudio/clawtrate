@@ -3716,18 +3716,35 @@ describe("what an app is told of each bot and the shared skills", () => {
     expect(await two()).toEqual({ ...waits, changed: true });
   });
 
+  it("#7333: a skill name clash suggests removal only to people who can change the bot", async () => {
+    const at = setUp();
+    at.put("skills/tide/SKILL.md", MINE);
+    await at.run();
+    const why = async (allowed: "operate" | "manage" | "owner") => {
+      const caller = { deviceId: "d1", host: "", from: { allowed, owner: allowed === "owner" } };
+      const read = at.library.readers["library.skills"];
+      const answer = await read({ botId: "bot-2" }, undefined, caller);
+      const { skills } = valueOf<{ skills: { bots: SkillStanding[] }[] }>(answer);
+      return skills[0]!.bots[0]!.left;
+    };
+    expect(await why("operate")).toBe("This bot has its own skill with this name.");
+    expect(await why("manage")).toBe(LIBRARY_COPY_TAKEN);
+    expect(await why("owner")).toBe(LIBRARY_COPY_TAKEN);
+  });
+
   it("#4860: that a bot has its own skill of the name is said only while it has, and not once a person said it gives way", async () => {
     const at = setUp();
     const two = async () => (await at.stands(at.tide.id)).find((each) => each.botId === "bot-2");
+    const clash = { current: false, left: inShort(LIBRARY_COPY_TAKEN) };
     at.put("skills/Tide/SKILL.md", MINE);
     await at.run();
-    expect(await two()).toMatchObject({ current: false, left: LIBRARY_COPY_TAKEN });
+    expect(await two()).toMatchObject(clash);
     const use = { skillId: at.tide.id, botId: "bot-2", on: true, archiveOwn: true };
     valueOf(at.call("library.switch", use));
     expect(await two()).not.toHaveProperty("left");
     valueOf(at.call("library.undo", { skillId: at.tide.id, botId: "bot-2" }));
     await at.run();
-    expect(await two()).toMatchObject({ current: false, left: LIBRARY_COPY_TAKEN });
+    expect(await two()).toMatchObject(clash);
     rmSync(join(at.folder(), "skills/Tide"), { recursive: true });
     expect(await two()).not.toHaveProperty("left");
 
@@ -3740,7 +3757,7 @@ describe("what an app is told of each bot and the shared skills", () => {
     await at.run();
     expect(await two()).toMatchObject({ current: false, left: LIBRARY_COPY_DISK_FULL });
     at.put("skills/tide/SKILL.md", MINE);
-    expect(await two()).toMatchObject({ current: false, left: LIBRARY_COPY_TAKEN });
+    expect(await two()).toMatchObject(clash);
   });
 
   it("#4860: the reason is about the version that didn't come: not one edited later in that run, and not as the next run copies it", async () => {

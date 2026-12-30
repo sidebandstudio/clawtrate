@@ -28,6 +28,7 @@ import { createEngineSessions, type EngineSessions } from "./engine-session.ts";
 import { createSocketFactory, type PinnedSockets, type WebSocketConstructor } from "./socket.ts";
 import { prepareScanner, type ScannerStatus } from "./scanner.ts";
 import { createKeychainStore } from "./store.ts";
+import type { Shortcuts } from "../shortcuts.ts";
 import { READS_STORE } from "../reads-store.ts";
 import { createDocumentPreviews, type DocumentPreviews, type NativePreview } from "./preview.ts";
 import {
@@ -90,6 +91,7 @@ export type IosHost = {
   push: PushHost | null;
   /** Notifications tapped, for the task each names (`host/push.ts`). */
   taps: Taps;
+  shortcuts: Shortcuts;
   /** Files opened in Clawtrate from another app, such as a shared bot file. */
   opened: Opened;
   /** Approvals answered from their notifications' actions (`host/push.ts`). */
@@ -280,6 +282,7 @@ export function createIosHost(): IosHost {
             keychain,
           },
     taps: iosTaps,
+    shortcuts: requireNativeModule<Shortcuts>("ClawtrateShortcuts"),
     opened: iosOpened,
     answers: iosAnswers,
     createWebSocket: createSocketFactory(WebSocket as unknown as WebSocketConstructor, {
