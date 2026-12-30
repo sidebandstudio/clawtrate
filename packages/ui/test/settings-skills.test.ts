@@ -1572,6 +1572,22 @@ describe("Settings › Skills", () => {
     expect(page.button(W.bringBackOf("old"))).toBeDefined();
   });
 
+  it("#7432: a skill the bot keeps where only it changes it can be deleted, and not edited", async () => {
+    const its = { ...own("wren", "tide"), editable: false };
+    const page = await mount(
+      { shared: [], own: [its] },
+      { state: giving, answer: () => ({ archived: "tide-1" }) },
+    );
+    await page.open("own:wren:tide");
+    expect(page.shown()).toContain(W.onlyIts("Wren"));
+    expect(page.all((node) => node.props["data-edit-skill"] === "")).toEqual([]);
+    await page.press(W.delete);
+    await page.press(W.deleteIt);
+    expect(page.sent.at(-1)).toMatchObject({ type: "removeBotSkill", botId: "wren", name: "tide" });
+    await page.press(W.undo);
+    expect(page.sent.at(-1)).toMatchObject({ type: "restoreBotSkill", archived: "tide-1" });
+  });
+
   it("#4321: a device that only reads has no Join, no Delete and nothing to bring back", async () => {
     const page = await mount(
       {

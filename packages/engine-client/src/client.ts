@@ -514,6 +514,8 @@ export interface EngineClient extends HostClient {
   hideOwn(text: string): string;
   /** `hideOwn` for an excerpt the engine cut, a piece of the credential at its edges too. */
   hideOwnExcerpt(text: string): string;
+  /** Last event covered by the complete list of bots on this connection. */
+  readonly shellSequence: number;
   /** A bot as the engine's latest shell has it, whatever its status. */
   bot(botId: string): ShellBot | undefined;
   /** How far in the engine's record its latest shell goes: what a person who looks now has seen. */
@@ -2469,6 +2471,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       return hideOwn;
     },
     hideOwnExcerpt,
+    get shellSequence() {
+      return shellSequence;
+    },
     bot: (botId) => bots.find((bot) => bot.id === botId),
     seen: () => shellSequence,
     subscriptions: () => subscriptions,

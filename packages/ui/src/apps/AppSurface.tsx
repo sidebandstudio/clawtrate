@@ -35,13 +35,14 @@ export function AppSurface(props: SurfaceProps) {
     }),
     shallowEqual,
   );
-  // Keep the drawn frame through a retry. A welcome confirms both the engine and
-  // the pairing (empty for this Mac's own engine).
+  // A paired engine can come back before its pairing is known. This Mac's own
+  // engine needs no pairing.
   const [place, setPlace] = useState({ engine, pairing });
-  if (connected && (engine !== place.engine || pairing !== place.pairing))
+  const confirmed = connected && (engine !== place.engine || !place.pairing || !!pairing);
+  if (confirmed && (engine !== place.engine || pairing !== place.pairing))
     setPlace({ engine, pairing });
   const key = JSON.stringify([place.engine, place.pairing, props.app.id, props.trial]);
-  return <Surface key={key} {...props} {...place} connected={connected} />;
+  return <Surface key={key} {...props} {...place} connected={confirmed} />;
 }
 
 function Surface({
@@ -146,7 +147,9 @@ function Surface({
             })}
           onUnsaved={onUnsaved}
           {...(trial === undefined &&
-            !running.keepsValues && { result: pageResult("app", app.id) })}
+            !running.keepsValues && {
+              result: pageResult("app", JSON.stringify([engine, pairing || null, app.id])),
+            })}
           {...(height !== undefined && { height })}
           {...(onHeight && { onHeight })}
         />
@@ -215,7 +218,7 @@ function Running({
   resting,
   onEdited,
   offer,
-  result,
+  result: initialResult,
   height,
   onHeight,
   onUnsaved,
@@ -233,6 +236,9 @@ function Running({
   onHeight?: (height: number) => void;
   onUnsaved?: ((count: number) => void) | undefined;
 }) {
+  // Some apps copy unfinished fields into page storage. Keep it with the frame's original
+  // engine and pairing, even while disconnected.
+  const [result] = useState(initialResult);
   const state = useSyncExternalStore(
     session.subscribe,
     () => session.state,

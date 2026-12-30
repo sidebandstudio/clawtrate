@@ -253,3 +253,27 @@ describe("#6556: Undo beside a link with the same name", () => {
     expect(e.read()).toBe(content);
   });
 });
+
+it.each(["bot", "personal"] as const)(
+  "#7909: Forget needs the address of one of two links with the same name in %s",
+  (scope) => {
+    for (const original of [lines(HALL, ANNEX), lines(ANNEX, HALL)]) {
+      const e = setUp(original, scope);
+      expect(() => e.forgets("Hall")).toThrow(
+        "more than one note has those words, each with its own link or formatting, so nothing was forgotten",
+      );
+      expect(e.read()).toBe(original);
+      e.forgets(ANNEX);
+      expect(e.read()).toBe(lines(HALL));
+      e.restores("Hall");
+      expect(e.read()).toBe(original);
+    }
+  },
+);
+
+it("#7909: shortening two matching link notes to one line cannot choose which to forget", () => {
+  const original = lines("Visit\n  " + HALL, "Visit\n  " + ANNEX);
+  const e = setUp(original);
+  expect(() => e.forgets("Visit Hall")).toThrow("nothing was forgotten");
+  expect(e.read()).toBe(original);
+});

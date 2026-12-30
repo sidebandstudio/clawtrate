@@ -931,21 +931,34 @@ function itemNamed(
   done: "forgotten" | "replaced",
 ): MemoryItem | undefined {
   const items = memoryItems(content);
+  let found: MemoryItem | undefined;
   if (exact) {
-    const text = inLines(named);
     // A bot is given its files as they are, so a link's address can tell two apart.
-    return (
-      items.find((each) => sourceText(content, each) === asTyped(named).trim()) ??
-      items.find((each) => each.text === text || idOf(each.text) === text)
-    );
+    const source = asTyped(named).trim();
+    const match = items.find((each) => sourceText(content, each) === source);
+    if (match) return match;
+    const text = inLines(named);
+    found = items.find((each) => each.text === text || idOf(each.text) === text);
+  } else {
+    const line = oneLine(named);
+    const matches = items.filter((each) => oneLine(each.text) === line);
+    found = matches[0];
+    if (matches.some((each) => each.text !== found?.text)) {
+      throw new BotError(
+        "invalid",
+        asMessage(
+          `More than one note reads like that, so nothing was ${done}. Name it with its own line breaks.`,
+        ),
+      );
+    }
   }
-  const line = oneLine(named);
-  const [found, ...others] = items.filter((each) => oneLine(each.text) === line);
-  if (others.some((each) => each.text !== found?.text)) {
+  if (!found) return undefined;
+  const own = sourceText(content, found);
+  if (items.some((each) => each.text === found.text && sourceText(content, each) !== own)) {
     throw new BotError(
       "invalid",
       asMessage(
-        `More than one note reads like that, so nothing was ${done}. Name it with its own line breaks.`,
+        `More than one note has those words, each with its own link or formatting, so nothing was ${done}. Name it just as you were given it, with its link.`,
       ),
     );
   }
@@ -1213,14 +1226,6 @@ export function replace(
             return undefined;
           }
           const sourceOf = (each: MemoryItem) => sourceText(content, each);
-          const mine = sourceOf(found);
-          // Two links with one name: only the note's own source tells which.
-          if (
-            mine !== asTyped(item).trim() &&
-            items.some((each) => each.text === found.text && sourceOf(each) !== mine)
-          ) {
-            throw new BotError("invalid", asMessage(NAMED_TWICE));
-          }
           const saved = keptOf(place, key, content, found, at);
           heldToGiven(place, taskId, key, saved, source);
           // Read as an item, as `remember` reads a save: `Bring **tea**.` is `Bring tea.`.
@@ -2000,9 +2005,6 @@ const SAME_WORDS =
   "Another note already has these words, with a different link or formatting. Change the words, or edit that note.";
 /** Of an edit that would leave two notes just the same. */
 const SAME_NOTE = "Another note already says this. Change the words, or forget one of the two.";
-/** Of a correction by words that two notes with different links or formatting share. */
-const NAMED_TWICE =
-  "More than one note has those words, each with its own link or formatting, so nothing was replaced. Name it just as you were given it, with its link.";
 /** Of an Undo of a correction beside such a note. */
 const NOT_BACK =
   "Another note has the old words now, with a different link or formatting, so nothing was put back.";

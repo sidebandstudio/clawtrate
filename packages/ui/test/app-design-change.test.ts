@@ -112,6 +112,8 @@ it("a drawn form survives a drop and retry until a different pairing connects", 
   expect(app.field().props.value).toBe("beans");
   await app.connect("disconnected", null);
   await app.connect("connecting", "home");
+  await app.connect("connected", "home");
+  expect(app.field().props.value).toBe("beans");
   await app.connect("connected", "home", "first");
   expect(app.field().props.value).toBe("beans");
   await app.connect("connecting", null, "next");
