@@ -44,7 +44,7 @@ import { dismissSuggestions, firstSuggestions } from "./first-suggestions.ts";
 import { markAs, markRead } from "./marks.ts";
 import { isPageTooLarge, SIZED } from "./page-size.ts";
 import { LAST_ROWS, LAST_SAID, LAST_SHOWN, LAST_SHOWN_AT, TIMES_ITS_TASK } from "./shown.ts";
-import { decodeEntity, drawnWords, LONG_RUN } from "./words.ts";
+import { drawnWords, LONG_RUN } from "./words.ts";
 
 /** Length of a message excerpt. A missed run has a complete plain preview. */
 export const PREVIEW_MAX_CHARS = 120;
@@ -133,16 +133,13 @@ const BRIEF = `(tasks.started_by_bot = tasks.bot_id AND messages.role = 'person'
 
 /** Only a message this small gets a second comparison. File names always match as written. */
 const PHRASE_BYTES = 64 * 1024;
-// Visible punctuation can itself look like Markdown. Try the literal query (?1) too when
-// removing its marks gave a different phrase (?2).
 const SEARCHED = `messages.id, messages.task_id, messages.role, messages.created_at,
     messages.check_in_id, messages.from_bot, messages.via, messages.source, messages.line_json,
     tasks.bot_id, tasks.title, tasks.archived_at,
     ${BRIEF} AS brief,
     CASE WHEN instr(fold(${shown("messages")}), ?1) > 0 THEN ${shown("messages")}
       WHEN octet_length(messages.text) <= ${PHRASE_BYTES}
-        AND (instr(fold_phrase(messages.text), ?2) > 0
-          OR (?1 <> ?2 AND instr(fold_phrase(messages.text), ?1) > 0)) THEN '' END AS hit`;
+        AND matches_phrase(messages.text, ?2, ?1) THEN '' END AS hit`;
 const SEARCHED_PAGE = `WHERE messages.role <> 'system' AND (? IS NULL OR tasks.bot_id = ?)
     AND (messages.created_at, messages.id) < (?, ?)
   ORDER BY messages.created_at DESC, messages.id DESC LIMIT ?`;
@@ -885,13 +882,8 @@ const fold = (text: string): string => {
  * A second chance for a phrase split by inline marks. Keep the scan cheap even with unfinished
  * markup: each pattern stops at its own delimiter. Only excerpts get a full Markdown parse.
  */
-function unmark(text: string, references?: Set<string>): string {
+function unmark(text: string): string {
   if (text.includes("](")) text = text.replace(/\[([^[\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, "$1");
-  if (references?.size && text.includes("[")) {
-    text = text.replace(/\[([^[\]]+)\](?:\[([^[\]]*)\])?/g, (link, label: string, id?: string) =>
-      references.has(oneLine(id || label).toUpperCase()) ? label : link,
-    );
-  }
   if (text.includes("*")) {
     // Bold can start partway through a word. Require a matching pair and leave 2*3*4 and globs alone.
     text = text.replace(
@@ -906,59 +898,67 @@ function unmark(text: string, references?: Set<string>): string {
   return text.replace(/\s{2,}|[^\S ]/g, " ");
 }
 
-// Escaped backticks are read alongside inline code, before its placeholders can appear.
-const ESCAPE = /\\([!-/:-@[-_{-~])/g;
-const ENTITY = /&(?:#(?:\d{1,7}|[xX][\da-fA-F]{1,6})|[a-zA-Z][\da-zA-Z]{0,30});/g;
+// Never turn an escape or a character reference into part of a device token.
+const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", apos: "'", nbsp: " " };
+const ESCAPE = /\\([*~[\]#|<>])/g;
 
-function paragraphWords(text: string, references?: Set<string>): string {
-  if (/^(?: {4}|\t)/.test(text)) return "";
-  const entities = text.includes("&") && text.includes(";");
-  if (!/[`*_~\]]/.test(text) && !(entities && text.includes("\\"))) {
-    if (entities) text = text.replace(ENTITY, decodeEntity);
-    else if (text.includes("\\")) text = text.replace(ESCAPE, "$1");
-    return text.replace(/\s{2,}|[^\S ]/g, " ").trim();
-  }
+function paragraphWords(text: string, decode: boolean): string {
   // Keep both ends of emphasis around code in the same pass. Number even unmatched backticks
   // so none can be mistaken for a placeholder. A link address can take a placeholder with it.
   const spans: string[] = [];
   const keep = (value: string) => `\`${spans.push(value) - 1}\``;
   if (text.includes("`")) {
-    text = text.replace(
-      /\\([\\`])|(?<!`)`+([^`]+)`+|`+/g,
-      (ticks, escaped?: string, code?: string) => keep(escaped ?? code ?? ticks),
+    const ticks = decode ? /\\`|(?<!`)`+([^`]+)`+|`+/g : /(?<!`)`+([^`]+)`+|`+/g;
+    text = text.replace(ticks, (mark, code?: string) =>
+      keep(code ?? (mark === "\\`" ? "`" : mark)),
     );
   }
-  // Keep a device token intact for the client, even when drawnWords declines the excerpt.
   if (text.includes("_")) text = text.replace(LONG_RUN, keep);
-  if (text.includes("\\")) text = text.replace(ESCAPE, (_, mark: string) => keep(mark));
-  if (entities) text = text.replace(ENTITY, (ref) => keep(decodeEntity(ref)));
-  const words = unmark(text, references).trim();
-  return spans.length
-    ? words.replace(/`(\d+)`/g, (_, index: string) => spans[Number(index)]!)
-    : words;
+  if (decode && text.includes("\\")) {
+    text = /[*~\]]/.test(text)
+      ? text.replace(ESCAPE, (_, mark: string) => keep(mark))
+      : text.replace(ESCAPE, "$1");
+  }
+  if (decode && text.includes("&"))
+    text = text.replace(
+      /&(amp|lt|gt|quot|#39|apos|nbsp);/g,
+      (_, name: keyof typeof ENTITIES) => ENTITIES[name],
+    );
+  if (!spans.length) return unmark(text).trim();
+  return unmark(text)
+    .replace(/`(\d+)`/g, (_, index: string) => spans[Number(index)]!)
+    .trim();
 }
 
 /** A newline between parts cannot match a space. Fenced code uses the original search alone. */
-function plainPhrase(text: string): string {
-  if (!text.includes("\n") && !text.includes("\r")) return paragraphWords(text);
+function plainPhrase(text: string, decode = false): string {
+  if (!text.includes("\n") && !text.includes("\r")) return paragraphWords(text, decode);
   text = text.replace(/\r\n?/g, "\n");
   if (text.includes("```") || text.includes("~~~")) {
-    text = text
-      .split(/^[ \t]*(?:`{3,}|~{3,}).*$/m)
-      .map((part, i) => (i % 2 ? "" : part))
-      .join("\n\n");
-  }
-  const references = new Set<string>();
-  if (text.includes("]:")) {
-    text = text.replace(/^ {0,3}\[([^[\]\n]{1,999})\]:[ \t]*\S.*$/gm, (_, id: string) => {
-      references.add(oneLine(id).toUpperCase());
+    let fence = "";
+    text = text.replace(/^[ \t]*(`{3,}|~{3,})(.*)$|^.+$/gm, (line, marks: string, rest: string) => {
+      if (!marks) return fence ? "" : line;
+      if (!fence) fence = marks;
+      else if (marks.startsWith(fence) && !rest.trim()) fence = "";
       return "";
     });
   }
   return text
     .split(/\n[^\S\n]*\n/)
-    .map((paragraph) => paragraphWords(paragraph, references))
+    .map((part) => paragraphWords(part, decode))
     .join("\n");
+}
+
+// A formatted query can quote literal code. Keep its marks as written before trying the
+// visible punctuation, which may itself look like Markdown in the query.
+function matchingWords(text: string, phrase: string, literal: string): string | null {
+  const words = plainPhrase(text);
+  if (fold(words).includes(phrase)) return words;
+  if (!text.includes("\\") && !text.includes("&")) return null;
+  const visible = plainPhrase(text, true);
+  const folded = fold(visible);
+  if (folded.includes(phrase)) return visible;
+  return !literal.includes("\n") && folded.includes(literal) ? visible : null;
 }
 
 /** `fold` without accents, for a name, as an app matches the names of the chats it lists. */
@@ -995,7 +995,9 @@ const folding = new WeakSet<DatabaseSync>();
 function withFold(db: DatabaseSync): DatabaseSync {
   if (!folding.has(db)) {
     db.function("fold", { deterministic: true }, (text) => fold(String(text)));
-    db.function("fold_phrase", { deterministic: true }, (text) => fold(plainPhrase(String(text))));
+    db.function("matches_phrase", { deterministic: true }, (text, phrase, literal) =>
+      phrase && matchingWords(String(text), String(phrase), String(literal)) ? 1 : 0,
+    );
     db.function("fold_name", { deterministic: true }, (name) => foldName(String(name)));
     folding.add(db);
   }
@@ -1071,7 +1073,7 @@ export const TASK_READERS: Record<string, Reader> = {
       return { refused: "Bad read." };
     }
     const folded = fold(text);
-    const query = fold(plainPhrase(text));
+    const query = plainPhrase(folded);
     const phrase = query.includes("\n") ? "" : query;
     const line = oneLine(folded);
     const { at, id } = pages.after ?? NEWEST;
@@ -1105,7 +1107,7 @@ export const TASK_READERS: Record<string, Reader> = {
         // phrase beyond the Markdown budget still appears in the excerpt.
         if (row.hit === "")
           return {
-            excerpt: excerpt(plainPhrase(markdown), folded, phrase),
+            excerpt: excerpt(matchingWords(markdown, phrase, folded)!, folded, phrase),
             excerptPlain: true as const,
           };
         return { excerpt: excerpt(String(row.hit), folded) };

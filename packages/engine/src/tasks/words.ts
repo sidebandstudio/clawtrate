@@ -71,17 +71,3 @@ export function drawnWords(markdown: string, typed = false): string | null {
   }
   return lostUnderscores(markdown, words) ? null : words;
 }
-
-// Parse only a single, length-limited character reference on a miss. A search can see the
-// same name thousands of times, and an unlimited number of made-up ones.
-const characters = new Map<string, string>();
-export function decodeEntity(reference: string): string {
-  const known = characters.get(reference);
-  if (known !== undefined) return known;
-  const block = fromMarkdown(reference).children[0];
-  const text = block?.type === "paragraph" && block.children[0];
-  const value = text && text.type === "text" ? text.value : reference;
-  if (characters.size >= 4096) characters.clear();
-  characters.set(reference, value);
-  return value;
-}

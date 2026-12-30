@@ -1117,45 +1117,38 @@ describe("text cut short", () => {
     expect(found(globs, "src//a.ts and test//b.ts")).toBeUndefined();
   });
 
-  it("#8460: Search finds the named and numbered characters the chat shows", () => {
-    const message = "Tidal &amp; lunar &rArr; &#80;ear &#xC9;tude";
-    expect(found(message, "tidal & lunar ⇒ pear étude")).toMatchObject({
-      excerpt: "Tidal & lunar ⇒ Pear Étude",
-      excerptPlain: true,
-    });
-    expect(found("An &unknown; name", "An & name")).toBeUndefined();
+  it("#8460: Search finds common entities outside code", () => {
+    const text = "Tidal &amp; lunar &lt;&gt;&quot;&#39;&apos;&nbsp;now";
+    expect(found(text, "Tidal & lunar <>\"'' now")?.excerpt).toBe("Tidal & lunar <>\"'' now");
+    expect(found("Go `a &amp; b` **now**", "**a &amp; b** now")).toBeDefined();
     expect(found("Keep `a &amp; b` literal", "a & b")).toBeUndefined();
-    expect(found("~~~\na &#38; b\n~~~", "a & b")).toBeUndefined();
+    for (const inner of ["~~~", "````"])
+      expect(found(`~~~~\n${inner}\nA &amp; B\n~~~~`, "A & B")).toBeUndefined();
   });
 
-  it("#8460: Search finds escaped punctuation without reading it as emphasis", () => {
-    expect(found("Price 5 \\* 3 and \\*pear\\*", "Price 5 * 3 and *pear*")?.excerpt).toBe(
-      "Price 5 * 3 and *pear*",
-    );
+  it("#8460: Search finds escaped punctuation outside code", () => {
+    const shown = "Price 5 * 3 and *pear*";
+    expect(found("Price 5 \\* 3 and \\*pear\\*", shown)?.excerpt).toBe(shown);
     expect(found("Write \\*pear\\* here", "Write pear here")).toBeUndefined();
     expect(found("Keep `5 \\* 3` literal", "5 * 3")).toBeUndefined();
   });
 
-  it("#8460: Search finds a phrase across a link by reference only with its definition", () => {
-    const link = "Try [green][g] today.";
-    expect(found(link + "\n\n[G]: https://example.org", "try green today")).toMatchObject({
-      excerpt: "Try green today.",
-      excerptPlain: true,
-    });
-    expect(found(link, "try green today")).toBeUndefined();
-    expect(
-      found(link + "\n\n~~~\n[g]: https://example.org\n~~~", "try green today"),
-    ).toBeUndefined();
-    expect(found("Try `[green][g]` today.\n\n[g]: /go", "try green today")).toBeUndefined();
+  it("#8460: Search never joins parts of a token across a mark", () => {
+    for (const mark of ["&#45;", "\\-", "[-][id]"]) {
+      const text = `Look qX7pZm${mark}test-token-0000-made-up-ABCDEFGHIJKL here.\n\n[id]: /go`;
+      expect(found(text, "Zm-test")).toBeUndefined();
+    }
+    expect(found("_X7pZm&#45;_test_-token-0000-made-up-ABCDEFGHI_", "Zm-test")).toBeUndefined();
   });
 
-  it("#8460: Search reads emphasis beside a long id, also across inline code", () => {
-    const id = "a".repeat(43);
-    for (const gap of [" ", " `and` "]) {
-      expect(found(`${id}${gap}Try _pear_ today.`, "Try pear today")?.excerpt).toContain(
-        "Try pear today",
-      );
-    }
+  it("#8460: Search keeps the words after indentation and leaves reference labels alone", () => {
+    expect(found("    code\nTry **pear** today", "Try pear today")).toBeDefined();
+    expect(found("Try **pear** today\n[g]: /go", "pear today [g]: /go")).toBeDefined();
+    expect(found("See [green][g] today.\n\n`a\n[g]: /go\nb`", "See green today")).toBeUndefined();
+  });
+
+  it("#8460: Search reads emphasis beside a long id", () => {
+    expect(found(`${"a".repeat(43)} Try _pear_ today.`, "Try pear today")).toBeDefined();
   });
 
   it("#7024: Search accepts formatted phrases and keeps literal marks and file names searchable", () => {
