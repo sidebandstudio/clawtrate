@@ -272,7 +272,7 @@ it("#4657: an engine that says nothing of a chat's own yes, as one from before i
 });
 
 it.each(["working", "waiting for Screen Recording", "paused for the person"])(
-  "#8250: a paired phone stopping the run releases the Mac while the bot is %s",
+  "#8250: a paired phone stops a followed run without opening its chat and releases the Mac while the bot is %s",
   async (phase) => {
     let closed = 0;
     const { address } = await engine(
@@ -325,10 +325,10 @@ it.each(["working", "waiting for Screen Recording", "paused for the person"])(
     }
     phone.client.follow(key, true);
     const runId = await until(phone.client, (state) => state.transcripts[key]?.runs[0]?.id);
-    await phone.apply({ type: "openSession", key, preview: true });
+    expect(phone.session.openTasks().has(key)).toBe(false);
     const before = closed;
     await phone.apply({ type: "stopRun", key, runId });
-    await phone.apply({ type: "closeSession", key });
+    expect(phone.session.openTasks().has(key)).toBe(false);
     phone.client.unfollow(key, true);
     await until(phone.client, () => task() && !task()!.usesMac);
     expect(closed).toBeGreaterThan(before);

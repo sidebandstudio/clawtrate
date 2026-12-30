@@ -27,7 +27,6 @@ import type * as StripModule from "../src/components/Strip.tsx";
 import { shownStamp } from "../../../packages/ui/src/stamp.ts";
 import { createArrangements } from "../src/arrangements.ts";
 import { FOLDED_KEY, UNFOLDED_KEY } from "../src/folded.ts";
-import { countedHolds } from "../src/holds.ts";
 import type { NativeStackNavigationOptions } from "@react-navigation/native-stack";
 import { ConversationList } from "../src/screens/ConversationList.tsx";
 import { NavBarScreen } from "../src/components/NavBar.tsx";
@@ -483,7 +482,7 @@ describe("Computer use on Home", () => {
     expect(drawn.commands).toEqual([]);
   });
 
-  it("#8250: a double press sends Stop once for the shown task and only the engine ends the row", async () => {
+  it("#8250: a double press stops the shown run once without opening or closing its chat", async () => {
     const { drawn, calls, disk, show, stop } = await home();
     const answer = Promise.withResolvers<void>();
     calls.mockReturnValueOnce(answer.promise);
@@ -493,12 +492,9 @@ describe("Computer use on Home", () => {
       button.props.onPress({ nativeEvent: {} });
     });
     expect(stop().props.accessibilityState.busy).toBe(true);
-    expect(drawn.commands).toEqual([
-      { type: "openSession", key: disk, preview: true },
-      { type: "stopRun", key: disk, runId: "shown" },
-    ]);
+    expect(calls).toHaveBeenCalledTimes(1);
     await act(async () => answer.resolve());
-    expect(drawn.commands.at(-1)).toEqual({ type: "closeSession", key: disk });
+    expect(drawn.commands).toEqual([{ type: "stopRun", key: disk, runId: "shown" }]);
     expect(native.announced).toEqual([]);
     expect(has(drawn, "mac-session")).toBe(true);
     await show(null);
@@ -609,22 +605,6 @@ describe("Computer use on Home", () => {
     expect(native.announced).toEqual([line]);
   });
 
-  it("#8250: a chat opened during Stop's preview is seen at once and stays seen when Stop lets go", async () => {
-    const chat = await engineChat([]);
-    const { key, session } = chat;
-    await session.apply({ type: "closeSession", key });
-    const { apply } = countedHolds((command) => session.apply(command));
-    await apply({ type: "openSession", key, preview: true });
-    expect(chat.sent("task.unseen").at(-1)).toEqual({ taskId: key, unseen: true });
-    await apply({ type: "openSession", key });
-    expect(chat.sent("task.unseen").at(-1)).toEqual({ taskId: key, unseen: false });
-    await apply({ type: "closeSession", key });
-    expect(session.openTasks().has(key)).toBe(true);
-    expect(chat.sent("task.unseen").at(-1)).toEqual({ taskId: key, unseen: false });
-    await apply({ type: "closeSession", key });
-    expect(session.openTasks().has(key)).toBe(false);
-  });
-
   it("#8250: a Stop the engine took needs no retry when only the updated list was lost", async () => {
     const { calls, stop } = await home();
     calls.mockRejectedValueOnce(new OutcomeUnknownError(undefined, []));
@@ -683,12 +663,9 @@ describe("Computer use on Home", () => {
     expect(drawn.commands).toEqual([]);
   });
 
-  it("#8250: a run that ends while Stop opens its preview leaves the next run in that chat alone", async () => {
-    const { chat, drawn, disk, store, stop } = await home();
-    const opening = Promise.withResolvers<void>();
-    vi.mocked(chat.session.apply).mockReturnValueOnce(opening.promise);
+  it("#8250: a late Stop for an ended run leaves the next run in that chat alone", async () => {
+    const { drawn, disk, store, stop } = await home();
     const old = stop().props.onPress;
-    await press(stop());
     const change = async (runs: ReturnType<typeof run>[]) => {
       await act(async () =>
         store.update((state) => ({
@@ -702,16 +679,10 @@ describe("Computer use on Home", () => {
     await change([run("shown", { state: "completed" })]);
     expect(has(drawn, "stop-mac")).toBe(false);
     await change([run("later")]);
-    await act(async () => {
-      opening.resolve();
-      old({ nativeEvent: {} });
-    });
-    expect(drawn.commands).toEqual([
-      { type: "openSession", key: disk, preview: true },
-      { type: "closeSession", key: disk },
-    ]);
+    await act(async () => old({ nativeEvent: {} }));
+    expect(drawn.commands).toEqual([]);
     await press(stop());
-    expect(drawn.commands).toContainEqual({ type: "stopRun", key: disk, runId: "later" });
+    expect(drawn.commands).toEqual([{ type: "stopRun", key: disk, runId: "later" }]);
   });
 
   it("#8250: Home stops only the Mac holder's run in a team chat", async () => {

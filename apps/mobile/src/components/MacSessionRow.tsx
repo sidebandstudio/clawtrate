@@ -73,18 +73,10 @@ export function MacSessionRow({
     setError(null);
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      // Home already follows running tasks. The bridge also needs a hold, without marking the chat read.
-      await send({ type: "openSession", key, preview: true });
-      try {
-        if (!stillRunning()) return;
-        const late = new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new OutcomeUnknownError()), SETTLE_MS);
-        });
-        await Promise.race([send(action.command), late]);
-      } finally {
-        clearTimeout(timer);
-        void send({ type: "closeSession", key }).catch(() => {});
-      }
+      const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new OutcomeUnknownError()), SETTLE_MS);
+      });
+      await Promise.race([send(action.command), late]);
     } catch (reason) {
       if (reason instanceof OutcomeUnknownError && reason.made !== undefined) return;
       const { title, reason: detail } = stopFailure(
@@ -108,6 +100,7 @@ export function MacSessionRow({
       setError(line);
       AccessibilityInfo.announceForAccessibilityWithOptions(line, { queue: true });
     } finally {
+      clearTimeout(timer);
       pending.current = false;
       setBusy(false);
     }
