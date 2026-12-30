@@ -391,14 +391,15 @@ export function createAttached(
           const back = taken.map((chip): Chip => {
             if (error instanceof Unread && error.chip === chip.key)
               return { ...chip, error: ATTACH_WORDS.unread };
-            const id = chip.engine?.id ?? local.get(chip);
-            const kept = became?.kept.find((each) => each.id === id);
-            if (kept) {
-              pickers.remove(chip.uri);
-              return engineChip(kept.file, chip.key);
+            const engine = chip.engine;
+            if (engine) {
+              const missing = became?.missing.find((each) => each.id === engine.id);
+              return missing ? { ...chip, gone: missing.why === "sent" ? "sent" : true } : chip;
             }
-            const missing = became?.missing.find((each) => each.id === id);
-            return missing ? { ...chip, gone: missing.why === "sent" ? "sent" : true } : chip;
+            const id = local.get(chip);
+            const kept = became?.kept.find((each) => each.id === id);
+            // If saving the new id fails, the stored draft still needs this copy. Let launch sweep it.
+            return kept ? engineChip(kept.file, chip.key) : chip;
           });
           // Each comes back to its place in the order the files were chosen (`next`).
           put(

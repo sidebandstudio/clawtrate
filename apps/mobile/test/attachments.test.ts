@@ -1852,6 +1852,32 @@ describe("a message with files on its way to the engine (F-286)", () => {
 });
 
 describe("a message with files that doesn't go, on the engine", () => {
+  it("#8326: a temporary attachment id expires while reading the next file, and Send again reads and sends both", async () => {
+    let now = 0;
+    const chat = await engineChat([[SAY]], {
+      files: new AttachmentStore({ newId: randomUUID, now: () => now, ...ENGINE_ATTACHMENTS }),
+      fileLimits: ENGINE_SEND_LIMITS,
+    });
+    const drawn = await draw(chat.me.client, {}, { engine: chat });
+    const { pickers } = drawn;
+    const first = chosen(pickers, "first.txt", "text/plain", NOTES);
+    const second = chosen(pickers, "second.txt", "text/plain", NOTES);
+    await choose(drawn, "files", files(first, second));
+    const read = pickers.read;
+    pickers.read = (uri) => {
+      if (uri === second.uri) now = 16 * 60_000;
+      return read(uri);
+    };
+    await press(one(drawn, "send"));
+    await settle(() => all(drawn, "composer-notice").length === 1);
+    expect(chat.sent("message.send")).toEqual([]);
+    expect(chips(drawn)).toEqual(["file: first.txt, 1 KB", "file: second.txt, 1 KB"]);
+    await press(one(drawn, "send"));
+    await settle(() => filesShown(drawn).length === 1 && all(drawn, "outgoing").length === 0);
+    expect(filesShown(drawn)).toEqual([["first.txt", "second.txt"]]);
+    expect(pickers.reads).toEqual([first.uri, second.uri, first.uri, second.uri]);
+  });
+
   it("F-075: a send the engine refuses gives its words and files back to the composer, with the engine's words; sent again, they go", async () => {
     const { chat, drawn, kept, outbox } = await onEngine();
     // The engine refuses it: the message names a task the engine does not hold.
@@ -2119,6 +2145,40 @@ describe("files and the end of the app, on the engine", () => {
     expect(second.attached.get(A)).toEqual([]);
   });
 
+  it("#8326: a failed draft write after the engine keeps a file leaves the phone's copy for the next launch", async () => {
+    const storage = memoryStorage();
+    const { attached, pickers } = await launch(storage);
+    pickers.remove = (uri) => void pickers.unreadable.add(uri);
+    attached.add(A, [chosen(pickers, "notes.txt", "text/plain", NOTES)]);
+    await until(() => keptFiles(storage) !== undefined);
+    await expect(
+      attached.send(A, async ([id]) => {
+        storage.set = async () => {
+          throw new Error("Full");
+        };
+        const file = {
+          id: "new",
+          fileName: "notes.txt",
+          mimeType: "text/plain",
+          sizeBytes: NOTES.length,
+        };
+        throw Object.assign(new Error("Refused"), { files: { missing: [], kept: [{ id, file }] } });
+      }),
+    ).rejects.toThrow("Refused");
+    expect(attached.get(A)[0]?.engine?.id).toBe("new");
+    const drafts = createDrafts(storage);
+    const store = new AttachmentStore({ newId: randomUUID, ...ENGINE_ATTACHMENTS });
+    const again = createAttached(store, pickers, {
+      drafts,
+      pickers,
+      folder: "f",
+      device: "iPhone",
+    });
+    await drafts.ready;
+    const files = await again.send(A, async (ids) => store.get(ids));
+    expect(files).toMatchObject([{ fileName: "notes.txt", content: toBase64(NOTES) }]);
+  });
+
   it("#8326: the draft remembers missing files and the engine's new file id after a restart", async () => {
     const storage = memoryStorage();
     const { attached, pickers } = await launch(storage);
@@ -2128,7 +2188,6 @@ describe("files and the end of the app, on the engine", () => {
       { ...file, id: "sent" },
     ]);
     attached.add(A, [chosen(pickers, file.fileName, file.mimeType, NOTES)]);
-    const copy = attached.get(A)[2]!.uri;
     await expect(
       attached.send(A, async ([old, sent, added]) => {
         throw Object.assign(new Error("Refused"), {
@@ -2142,9 +2201,9 @@ describe("files and the end of the app, on the engine", () => {
         });
       }),
     ).rejects.toThrow("Refused");
-    expect(pickers.removed).toEqual([copy]);
     await until(() => storage.data.get(DRAFTS_KEY)?.includes('"new"') === true);
     const again = await launch(storage);
+    expect(again.pickers.swept).toEqual([["f", []]]);
     const view = attachedView(
       again.attached.get(A),
       { taskKey: A, text: "", steer: false },
