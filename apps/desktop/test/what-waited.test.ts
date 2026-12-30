@@ -30,13 +30,13 @@ const asks = (key: string, createdAt = 1) =>
   });
 
 type State = NoticeState & { botHomeId: string };
-const state = (home: string, tasks: Task[], read = true, connectedAt = 1) => {
+const state = (home: string, tasks: Task[], read = true, connectedAt = 1, pairingId = "me") => {
   const gatewayId = `g-${home[0]}`;
   const tasksByBot: Record<string, Task[]> = {};
   for (const each of tasks) (tasksByBot[each.botId] ??= []).push(each);
   const stamp = read ? { gatewayId, target: 1, connectedAt } : null;
   return {
-    connection: { status: "connected", gatewayId, target: 1, connectedAt },
+    connection: { status: "connected", gatewayId, target: 1, connectedAt, pairingId },
     discovery: { tasksRead: stamp, botsRead: stamp },
     bots: ["otto", "pip"].map((id) => ({ id, name: id === "otto" ? "Otto" : "Pip" })),
     tasksByBot,
@@ -126,13 +126,18 @@ async function host({
     connections.set(home, connections.get(home)! + 1);
     has(tasks, home);
   };
+  /** Connected again with a code of somebody else's. */
+  const asAnother = (tasks: Task[], home = HOME) => {
+    homes.get(home)!.state = state(home, tasks, true, 9, "somebody else");
+    notifications.update(homes.get(app.home)!.state, true);
+  };
   /** It doesn't answer any more: offline, or not read yet. */
   const away = (home = HOME) => void (homes.get(home)!.state = state(home, [], false));
   await settled();
   has([]);
   if (!read) away();
   return {
-    ...{ app, notifications, has, away, back, shown, until },
+    ...{ app, notifications, has, away, back, asAnother, shown, until },
     said: () => shown.map((each) => each.text),
     /** Asleep until `to`: no timer runs on the way, and those due run on waking. */
     async sleep(to: number) {
@@ -663,6 +668,18 @@ describe("what still waits when notifications come on again by the clock", () =>
     run.has([asks(OTTO)]);
     await run.until(at(10, 0, 24));
     expect(run.shown).toHaveLength(1);
+  });
+
+  it("#7235: an alert that is held back belongs to the person and pairing it came for", async () => {
+    const file = Promise.withResolvers<string | null>();
+    const run = await host({ readFile: () => file.promise });
+    run.has([task(OTTO, { status: "running" })]);
+    const failed = task(OTTO, { status: "failed" });
+    run.has([failed]);
+    run.asAnother([{ ...failed, cantWrite: true }]);
+    file.resolve(null);
+    await run.until(run.app.now + LATER);
+    expect(run.said()).toEqual([]);
   });
 
   it("#7235: late switches and the end of quiet hours give one summary across computers", async () => {

@@ -1219,7 +1219,7 @@ export function startNotifications(options: {
   };
   // Keep notices, never a history of whole states. The ordinary notifier still sees
   // the new baseline, without arming one delayed completion per task before the read.
-  type EarlyNotice = TaskNotice & { homeId: string };
+  type EarlyNotice = TaskNotice & { homeId: string; pairing: string | undefined };
   const early: EarlyNotice[] = [];
   const viewOf = (id: string) => {
     const current = !id || options.current().botHomeId === id;
@@ -1239,7 +1239,7 @@ export function startNotifications(options: {
     if (last?.state === state) return;
     if (unread && live && last) {
       for (const notice of noticesBetween(last.state, state, viewOf(id))) {
-        early.push({ ...notice, homeId: id });
+        early.push({ ...notice, homeId: id, pairing: state.connection.pairingId });
         if (early.length > MAX_REQUESTS_KEPT) early.shift();
       }
     }
@@ -1497,7 +1497,8 @@ export function startNotifications(options: {
       const id = notice.homeId;
       const here = notifiers.get(id);
       const state = options.homes ? stateOf(notice) : here?.state;
-      if (!here || !state || !noticeStillOpens(notice, state) || !notifies(notice)) continue;
+      if (!here || !state || state.connection.pairingId !== notice.pairing) continue;
+      if (!noticeStillOpens(notice, state) || !notifies(notice)) continue;
       const view = viewOf(id);
       if (view.focused && view.onScreenBot === notice.botId) continue;
       const task = state.tasksByBot[notice.botId]?.find((each) => each.key === notice.taskKey);
