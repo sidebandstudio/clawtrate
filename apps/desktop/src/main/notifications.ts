@@ -44,6 +44,7 @@ import {
   type OffWhat,
   type QuietHours,
   type QuietSpan,
+  type ReadStamp,
   type SystemNotifications,
   type TaskNotice,
   type TaskNotifyChoice,
@@ -83,7 +84,7 @@ type RequestOf = Pick<
 >;
 
 /** A request, with the card choosing its notification opens. */
-type RequestNotice = RequestOf & Pick<HomeNotice, "card">;
+type RequestNotice = RequestOf & Pick<HomeNotice, "card" | "endsWithRun">;
 
 const REQUEST_ID = "clawtrate-request:";
 /** What the id of one about the app itself starts with in Notification Center (`showOwn`). */
@@ -519,6 +520,11 @@ export const LOOK_AT_ENDS_MS = 60_000;
  */
 export const SAY_WAITING_MS = 15_000;
 export const SAY_WAITING_BY_MS = 120_000;
+/**
+ * How long after a computer is back what was asked there meanwhile is said, in milliseconds: what
+ * was answered on another device by then isn't.
+ */
+export const SAY_MISSED_MS = 10_000;
 
 /** What came on again by the clock, and whose waiting is still to be said. */
 type Owed = {
@@ -531,6 +537,15 @@ type Owed = {
   tasks: NotifyTask[];
   /** Said once every computer has answered, or by whichever has. */
   due: "not yet" | "all answered" | "any answered";
+};
+
+/** What waited on a computer as its tasks were last read, each request by its id here (`requestIdOf`). */
+type WaitingRead = {
+  at: ReadStamp;
+  tasks: NoticeState["tasksByBot"];
+  ids: Set<string>;
+  /** Those of them that came while it couldn't be reached, not said yet. */
+  missed: Set<string>;
 };
 
 /** A notification for several things, with the requests it counts, and whether it tells of routines. */
@@ -549,10 +564,11 @@ export function startNotifications(options: {
     useBotHome(id: string): boolean;
   };
   /**
-   * The engine that stops when the app quits, by its id: an approval there closes with it. Absent,
-   * every approval's notification closes at a quit.
+   * The local engine, by its id. Without that id every approval's notification closes at Quit.
    */
   ownEngine?: string | null;
+  /** The app joined an engine that keeps running after Quit. */
+  joined?: boolean;
   /** The notification that opened the app, by its id: macOS took it out of Notification Center. */
   openedWith?: string | null;
   /** This device's clock, in milliseconds: quiet hours go by it, in its own time zone. */
@@ -1131,19 +1147,48 @@ export function startNotifications(options: {
   };
 
   // Whether a notification stays in Notification Center when the app quits, on macOS: one whose
-  // request still waits then, on a computer this app knows, for the next launch to close or open. A
-  // question outlives a restart of its engine; an approval doesn't, so one on the engine that stops
-  // with the app goes.
+  // request still waits then, on a computer this app knows, for the next launch to close or open.
+  // Only a question that needs its running bot goes when the app stops that bot.
   const outlivesQuit = (notice: RequestNotice) =>
     mac &&
     requestIdOf(notice) !== undefined &&
     (!options.homes || options.homes.homeClients().has(notice.homeId ?? "")) &&
-    (notice.card === "question" ||
-      (options.ownEngine != null && notice.gatewayId !== options.ownEngine));
+    (notice.card === "question"
+      ? !notice.endsWithRun || options.joined === true || notice.gatewayId !== options.ownEngine
+      : options.ownEngine != null && notice.gatewayId !== options.ownEngine);
 
   // Quiet hours are read from the clock at the moment a notification would be shown.
   const clockSaysQuiet = () => inQuietHours(quiet, new Date(options.now()));
-  const notifiers = new Map<string, { notifier: Notifier; state: NoticeState }>();
+  const notifiers = new Map<
+    string,
+    { notifier: Notifier; state: NoticeState; read: WaitingRead | undefined }
+  >();
+  /**
+   * What waits on the computer `id` as `state` has it. Its tasks read on another connection than
+   * before: what waits there now and didn't then was asked while it couldn't be reached, and no
+   * event says so. A first read of a computer in this launch tells nothing of the kind.
+   */
+  const waitingRead = (
+    last: WaitingRead | undefined,
+    id: string,
+    state: NoticeState,
+  ): WaitingRead | undefined => {
+    const at = state.discovery.tasksRead;
+    if (at == null || rowsReadOn(state) === null) return last;
+    const known = last?.at.gatewayId === at.gatewayId ? last : undefined;
+    const again = known?.at.target !== at.target || known.at.connectedAt !== at.connectedAt;
+    if (known && !again && known.tasks === state.tasksByBot) return known;
+    const ids = new Set(
+      (waitingNotices(state) ?? []).map(({ notice }) => requestIdOf({ ...notice, homeId: id })!),
+    );
+    const missed = new Set(
+      [...ids].filter(
+        (each) => known?.missed.has(each) || (known && again && !known.ids.has(each)),
+      ),
+    );
+    if (known && again && missed.size > 0) oweMissed();
+    return { at, tasks: state.tasksByBot, ids, missed };
+  };
   const update = (id: string, state: NoticeState, live: boolean) => {
     const last = notifiers.get(id);
     if (last?.state === state) return;
@@ -1159,6 +1204,8 @@ export function startNotifications(options: {
             focused: options.focused(),
             ...settingsNow(id),
             quiet: clockSaysQuiet(),
+            now: options.now(),
+            ...(options.clock && { clock: options.clock() }),
           };
         },
         settling: (key) => options.settling?.(key) ?? false,
@@ -1166,7 +1213,7 @@ export function startNotifications(options: {
         setTimer: options.setTimer,
         clearTimer: options.clearTimer,
       });
-    notifiers.set(id, { notifier, state });
+    notifiers.set(id, { notifier, state, read: waitingRead(last?.read, id, state) });
     notifier.update(state, live);
     withdraw(id, state);
   };
@@ -1200,7 +1247,15 @@ export function startNotifications(options: {
         sayIn(SAY_WAITING_BY_MS - SAY_WAITING_MS, "any answered");
     }, ms);
   };
-  const oweNothing = () => {
+  // What came while a computer couldn't be reached goes with what is owed already, at its moment.
+  const oweMissed = () => {
+    const alone = owed === null;
+    owe({ since: options.now(), all: false, quiets: [], bots: [], tasks: [] });
+    if (alone) sayIn(SAY_MISSED_MS, "any answered");
+  };
+  /** `of`: the computers it was said for; what was missed on any other is said once that is back. */
+  const oweNothing = (of?: string[]) => {
+    for (const [id, { read }] of notifiers) if (!of || of.includes(id)) read?.missed.clear();
     owed = null;
     if (sayTimer !== null) options.clearTimer(sayTimer);
     sayTimer = null;
@@ -1224,7 +1279,10 @@ export function startNotifications(options: {
     // With none answered in time, the first that does says it.
     if (answered.length < (owed.due === "all answered" ? homes.length : 1)) return;
     const { since, all, quiets, bots, tasks: ended } = owed;
-    oweNothing();
+    const missed = new Set(
+      answered.flatMap(({ homeId }) => [...(notifiers.get(homeId)?.read?.missed ?? [])]),
+    );
+    oweNothing(answered.map(({ homeId }) => homeId));
     // In front of the person, the window shows what waits.
     if (options.focused()) return;
     const silenced = (homeId: string, listed: NoticeState["bots"], { notice }: WaitingNotice) => {
@@ -1235,6 +1293,7 @@ export function startNotifications(options: {
       if ((toldAt.get(requestIdOf({ ...notice, homeId })!) ?? -Infinity) >= since) return false;
       return (
         all ||
+        missed.has(requestIdOf({ ...notice, homeId })!) ||
         ended.some((each) => sameTask(each, task)) ||
         (bots.some((key) => inHome(key, homeId, listed).includes(botId)) &&
           !tasks.some((each) => sameTask(each, task)))

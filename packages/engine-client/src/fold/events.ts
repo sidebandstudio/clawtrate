@@ -362,6 +362,13 @@ const retryNow = (record: TaskRecord, { payload }: StoredEvent, now: Partial<Tur
     turn.retry === undefined ? turn : { ...turn, retry: { ...turn.retry, ...now } },
   );
 
+// A slow connection can drop before the refreshed card follows the answer.
+function settled(request: AgentRequest): AgentRequest {
+  if (request.status === "open" || request.settledPrompt === undefined) return request;
+  const { settledPrompt, byOwner: _, ...rest } = request;
+  return { ...rest, prompt: settledPrompt };
+}
+
 const deliveryIn = ({ payload }: StoredEvent) =>
   payload.delivery as NonNullable<AgentRequest["delivery"]>;
 
@@ -406,7 +413,7 @@ const editRequest = (
     record.requests,
     (request) =>
       request.turnId === text(payload, "turnId") && request.id === text(payload, "requestId"),
-    edit,
+    (request) => settled(edit(request)),
   ),
 });
 
@@ -989,11 +996,14 @@ export const PROJECT: Record<string, Projector> = {
         (request) =>
           request.turnId === turnId && request.status === "open" && request.kind === "approval",
         // As the engine marks it: an approval its restart closed says so.
-        (request) => ({
-          ...request,
-          status: "closed",
-          ...(payload.failureKind === "engine-restarted" ? { closedByRestart: true as const } : {}),
-        }),
+        (request) =>
+          settled({
+            ...request,
+            status: "closed",
+            ...(payload.failureKind === "engine-restarted"
+              ? { closedByRestart: true as const }
+              : {}),
+          }),
       ),
       messages: change(
         ended.messages,
@@ -1020,7 +1030,11 @@ export const PROJECT: Record<string, Projector> = {
         state: "scheduled",
       },
     })),
-  "turn.retry.queued": (record, event) => retryNow(record, event, { state: "queued" }),
+  "turn.retry.queued": (record, event) =>
+    retryNow(record, event, {
+      state: "queued",
+      ...(typeof event.payload.triedAt === "number" && { triedAt: event.payload.triedAt }),
+    }),
   "turn.retry.cancelled": (record, event) =>
     retryNow(record, event, {
       state: "cancelled",
@@ -1278,6 +1292,7 @@ export const PROJECT: Record<string, Projector> = {
         ...(payload.optionsOnly === true ? { optionsOnly: true as const } : {}),
         ...(payload.stopAsking === "asked" ? { stopAsking: "asked" as const } : {}),
         ...(payload.byOwner === true ? { byOwner: true as const } : {}),
+        ...(typeof payload.settledPrompt === "string" && { settledPrompt: payload.settledPrompt }),
         ...(payload.t3Code === "send" || payload.t3Code === "start"
           ? { t3Code: payload.t3Code }
           : {}),

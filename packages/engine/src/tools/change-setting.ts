@@ -24,7 +24,7 @@ import { commandScope } from "../wire/scopes.ts";
 import { AGENT_NAMES } from "../wire/subscription-name.ts";
 import { CHANGED, DECLINED, NOT_ANSWERED, STOPPED } from "./asking.ts";
 import { SUBSCRIPTION_REFUSALS } from "./subscriptions.ts";
-import { defineTool, goesOn, refuse, runningTurn, type ToolContext } from "./tool.ts";
+import { defineTool, goesOn, refuse, runningTurn, ToolRefusal, type ToolContext } from "./tool.ts";
 
 const ALLOW = "allow_once";
 /** Allow and Don't allow, never Always allow: a yes is for this one change. */
@@ -34,6 +34,8 @@ const OPTIONS = [
 ] as const;
 
 const NOT_SAVED = "That setting could not be saved. Nothing was changed.";
+/** The change was accepted, and the setting isn't what was asked for: what the call's row says. */
+const READS_OTHERWISE = "The change was accepted, but the setting reads differently now.";
 
 /**
  * Whether the change asks first: the bot asks before changes, or did when this run began, or the
@@ -110,7 +112,8 @@ export function heldToOwner(context: ToolContext, setting: string): void {
 }
 
 /**
- * Puts the card up and returns once the person allowed it; else refuses, with nothing done. `who`:
+ * Puts the card up and returns once the person allowed it, with the record's sequence as the card
+ * came: what they had seen. Else it refuses, with nothing done. `who`:
  * whose Allow it takes, when that isn't only with a team the owner's alone.
  */
 export async function ask(
@@ -118,7 +121,7 @@ export async function ask(
   key: string,
   words: Pick<SettingWords, "card" | "whole">,
   who?: { ownerOnly: true } | { byOwner: true },
-): Promise<void> {
+): Promise<number> {
   const { record } = context;
   const turnId = runningTurn(context);
   const request = {
@@ -134,11 +137,12 @@ export async function ask(
     // As every tool's card: tied to its call's item when the call is known by one.
     ...(context.itemId !== undefined && { itemId: context.itemId }),
   };
-  const answer = await context.awaitAnswer(
-    turnId,
-    request.requestId,
-    () => context.commit("turn.request", request).events.length > 0,
-  );
+  let seen = 0;
+  const answer = await context.awaitAnswer(turnId, request.requestId, () => {
+    const [shown] = context.commit("turn.request", request).events;
+    seen = shown?.sequence ?? seen;
+    return shown !== undefined;
+  });
   if (answer === undefined) {
     if (record.view((state) => state.request(turnId, request.requestId))?.status === "open")
       context.commit("turn.request", { ...request, status: "dismissed", unanswered: true });
@@ -146,6 +150,7 @@ export async function ask(
   }
   if (!("optionId" in answer) || answer.optionId !== ALLOW) return refuse(DECLINED);
   heldToRun(context);
+  return seen;
 }
 
 /**
@@ -183,7 +188,11 @@ export async function changeSetting(
   if (result.receipt.status === "refused") return refuse(result.receipt.error ?? NOT_SAVED);
   // Read back from the record.
   const read = now(context, setting, of, to);
-  if (!isDeepStrictEqual(read.from, to)) return refuse(NOT_SAVED);
+  if (!isDeepStrictEqual(read.from, to))
+    throw new ToolRefusal(
+      `${READS_OTHERWISE} Read it again before you tell the person or change it again.`,
+      { forPerson: READS_OTHERWISE },
+    );
   // The line's own sentence, as the person reads it.
   const line = result.events.find((event) => event.kind === "message.sent")!;
   return (

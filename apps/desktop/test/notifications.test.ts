@@ -218,6 +218,7 @@ async function host(
     system?: SystemNotifier;
     homes?: Parameters<typeof startNotifications>[0]["homes"];
     ownEngine?: string;
+    joined?: boolean;
     openedWith?: string;
   } = {},
 ) {
@@ -254,6 +255,7 @@ async function host(
     current: () => now,
     ...(options.homes && { homes: options.homes }),
     ...(options.ownEngine && { ownEngine: options.ownEngine }),
+    ...(options.joined && { joined: true }),
     ...(options.openedWith && { openedWith: options.openedWith }),
     now: () => clock.at,
     setTimer: (run, ms) => {
@@ -2998,6 +3000,53 @@ describe("notifications across launches on macOS", () => {
     const base = state([]);
     return { ...base, connection: { ...base.connection, status: "connecting" } } as NoticeState;
   };
+
+  it("#7244: Quit removes only the question that needed the stopped bot, in either order in one chat", async () => {
+    for (const first of ["hidden", "ordinary"]) {
+      const center = notificationCenter();
+      const app = await launch(center, { ownEngine: GATEWAY });
+      const askOne = (id: string) => {
+        const row = askingFor(A, id);
+        app.notifications.update(
+          state([
+            {
+              ...row,
+              liveHiddenQuestion: true,
+              asking: {
+                ...row.asking!,
+                live: true,
+                ...(id === "hidden" && { endsWithRun: true as const }),
+              },
+            },
+          ]),
+          true,
+        );
+      };
+      app.notifications.update(state([task(A)]), false);
+      askOne(first);
+      askOne(first === "hidden" ? "ordinary" : "hidden");
+      expect(center.ids()).toHaveLength(2);
+      const ordinary = center.ids()[first === "ordinary" ? 0 : 1];
+      expect(app.notifications.stop()).toEqual([ordinary]);
+      center.end(app.notifications.stop());
+      expect(center.ids()).toEqual([ordinary]);
+    }
+  });
+
+  it("#7244: a question needing its bot stays when the engine keeps running after Quit", async () => {
+    for (const options of [{ ownEngine: GATEWAY, joined: true }, { ownEngine: "another" }, {}]) {
+      const center = notificationCenter();
+      const app = await launch(center, options);
+      const row = askingFor(A, "q");
+      app.notifications.update(state([task(A)]), false);
+      app.notifications.update(
+        state([{ ...row, asking: { ...row.asking!, endsWithRun: true } }]),
+        true,
+      );
+      center.end(app.notifications.stop());
+      expect(center.bodies()).toEqual([QUESTION]);
+    }
+  });
 
   it("#3938: a quit leaves a waiting question's notification; an approval's on the engine that stops with the app, and every other, closes", async () => {
     const center = notificationCenter();

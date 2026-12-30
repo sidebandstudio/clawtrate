@@ -264,12 +264,18 @@ export function follow(db: DatabaseSync, cursor: FollowCursor): FollowResult {
   }
   const gap = db
     .prepare(
-      `SELECT COUNT(*) AS count, COALESCE(SUM(length(CAST(payload_json AS BLOB))), 0) AS bytes
+      `SELECT COUNT(*) AS count, COALESCE(SUM(octet_length(payload_json)), 0) AS bytes,
+              MIN(kind IN ('item.changed', 'task.pinned')) AS keeps_earlier
        FROM events WHERE sequence > ? AND task_id = ?`,
     )
     .get(cursor.after, cursor.taskId);
   if (Number(gap?.count) > FOLLOW_MAX_EVENTS || Number(gap?.bytes) > FOLLOW_MAX_BYTES) {
-    return { mode: "snapshot", snapshot: snapshot(db, cursor.taskId, cursor.limit) };
+    // A pin changes only the task. With just steps and pins, every changed run is still live.
+    return {
+      mode: "snapshot",
+      snapshot: snapshot(db, cursor.taskId, cursor.limit),
+      ...(gap?.keeps_earlier === 1 && { keepsEarlier: true }),
+    };
   }
   return { mode: "events", events: eventsAfter(db, cursor.after, { taskId: cursor.taskId }) };
 }

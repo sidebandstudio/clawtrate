@@ -138,4 +138,15 @@ describe("#6385: Calendar's recorded runs", () => {
     const { calendar } = engineOf({ fail: "checkins.list" });
     await expect(calendar("pip")).rejects.toThrow("The engine didn't answer in time.");
   });
+
+  it("#7256: each page asks the engine for the runs due on those days alone", async () => {
+    const { calendar, reads } = engineOf({
+      kept: ["r1"],
+      runs: { r1: Array.from({ length: 230 }, (_, n) => run("r1", `${n}`, TO + n * HOUR)) },
+    });
+    await calendar();
+    const asked = reads.filter((each) => each.kind === "checkin.runs");
+    expect(asked).toHaveLength(2);
+    for (const { params } of asked) expect(params.due).toEqual({ from: FROM, to: TO });
+  });
 });

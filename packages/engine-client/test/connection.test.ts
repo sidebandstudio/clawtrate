@@ -2,6 +2,7 @@
 import type { ClawtrateState } from "@clawtrate/core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
+import { freePort } from "../../engine/test/ports.ts";
 import {
   createEngineClient,
   NOT_CONNECTED,
@@ -287,8 +288,9 @@ describe("the connection to the engine", () => {
     await expect(
       me.apply({ type: "sendMessage", key, text: "Three", mode: "auto", attachmentIds: [] }),
     ).rejects.toThrow(NOT_CONNECTED);
+    const port = await freePort();
     await first.close();
-    const again = await engine([[{ type: "say", pieces: ["Two."] }]], { home: first.home });
+    const again = await engine([[{ type: "say", pieces: ["Two."] }]], { home: first.home, port });
     expect(again.address).not.toBe(first.address);
 
     await me.client.connect({ url: again.address });

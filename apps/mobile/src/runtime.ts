@@ -84,7 +84,7 @@ export type Runtime = {
     host: string;
     name: string;
     engineId?: string;
-    forget(replacement?: EngineSession): Promise<void>;
+    forget(replacement?: EngineSession, saved?: () => void): Promise<void>;
   };
   machines?: Store<readonly Runtime[]>;
   send: <C extends BridgeCommand>(
@@ -114,6 +114,7 @@ export type Runtime = {
   prepareScan: IosHost["prepareScan"];
   /** Notifications tapped; absent where nothing can be tapped, such as a check's stand-in host. */
   taps?: IosHost["taps"];
+  shortcuts?: IosHost["shortcuts"];
   /** Files opened in Clawtrate from another app; absent where none can be, as for `taps`. */
   opened?: IosHost["opened"];
   /** Approvals answered from their notifications, where they can be (`host/push.ts`). */
@@ -285,6 +286,8 @@ function createRuntime(
   // Unsent drafts are kept in the Keychain only for an engine session this phone joined, each under
   // its own item; the Simulator's engine and the app before any engine keep them while it runs.
   const scope = joined ? sessionScope(joined) : undefined;
+  // A session can end during a failed replacement while its drafts still belong to this scope.
+  let kept = joined?.kept ?? (joined && { id: joined.id, legacy: !joined.engineId });
   const drafts = createDrafts(joined ? ios.keychain : NOTHING_KEPT, client.store, scope);
   // Files chosen for a draft go with it: kept with it across launches where it is, their copies in
   // a folder of this session's own.
@@ -319,8 +322,8 @@ function createRuntime(
     ended = true;
     if (engine && dials && joined)
       // A computer that wasn't told would keep sending this phone's alerts.
-      return forgetEngine(engine, joined.id, drop, dials, () => push?.renew())
-        .catch(async (error: unknown) => {
+      return forgetEngine(engine, joined.id, drop, dials, () => push?.renew()).catch(
+        async (error: unknown) => {
           // One that failed let go of nothing: the session's own end still clears it then.
           if (client.state.connection.error?.code !== DEVICE_SESSION_ENDED) {
             ended = false;
@@ -332,12 +335,8 @@ function createRuntime(
           dials(0);
           await drop();
           engine.stop();
-        })
-        .then(() => {
-          void drafts.forget().catch(() => {});
-          void openApps.forget().catch(() => {});
-          attached.forget();
-        });
+        },
+      );
     await drop();
     client.stop();
   };
@@ -359,6 +358,7 @@ function createRuntime(
           // The list's own subscription below skips an ended machine.
           if (machines.get().includes(shown)) machines.set([...machines.get()]);
         });
+      kept = null;
       void drafts.forget().catch(() => {});
       void openApps.forget().catch(() => {});
       attached.forget();
@@ -386,7 +386,7 @@ function createRuntime(
     deviceModel: ios.deviceModel,
     loopback: ios.simulator,
     learn: (code) => secrets.learn(ENGINE_CODE, code),
-    joined: async (at, device, name, engineId, pin) => {
+    joined: async (at, device, name, engineId, pin, saved) => {
       const next = {
         host: at,
         id: device.id,
@@ -401,8 +401,9 @@ function createRuntime(
           (each) =>
             (each.engineSession?.engineId ?? each.client.state.connection.gatewayId) === engineId,
         );
-      if (previous) return previous.engineSession!.forget(next);
+      if (previous) return previous.engineSession!.forget(next, saved);
       await ios.engineSessions.save(next);
+      saved();
       addMachine(ios, next, ended ? shown : undefined);
     },
   };
@@ -458,8 +459,9 @@ function createRuntime(
   const away = (background: boolean) => {
     if (!background) {
       leaving?.();
-      // The Keychain refuses drafts while the phone is locked; what it refused then goes again.
+      // The Keychain refuses writes while the phone is locked; what it refused then goes again.
       void drafts.reload().catch(() => {});
+      void openApps.reload().catch(() => {});
       // A socket opened again tells the engine on its own (`push.connected`).
       push?.foreground(!suspended);
       if (suspended) engine!.retry();
@@ -525,15 +527,27 @@ function createRuntime(
           },
           name: joined.name,
           // The next runtime is shown once let go of, so a throw in showing it can't undo that.
-          forget: async (replacement) => {
+          forget: async (replacement, saved) => {
             const engineId = joined.engineId ?? client.state.connection.gatewayId;
-            await letGo(() =>
-              replacement
-                ? ios.engineSessions.save(replacement, joined)
-                : ios.engineSessions.forget(joined),
-            );
+            if (replacement) {
+              if (!engineId || replacement.engineId !== engineId)
+                throw new Error("This is another computer.");
+              const next = kept ? { ...replacement, kept } : replacement;
+              await letGo(async () => {
+                if (next.kept)
+                  await Promise.all([drafts.saveBeforePairing(), openApps.saveBeforePairing()]);
+                await ios.engineSessions.save(next, joined);
+                saved?.();
+              });
+              // A late answer on the old connection must not overwrite the new session's work.
+              await Promise.all([drafts.handOver(), openApps.handOver()]);
+              return addMachine(ios, next, shown);
+            }
+            await letGo(() => ios.engineSessions.forget(joined));
+            void drafts.forget().catch(() => {});
+            void openApps.forget().catch(() => {});
+            attached.forget();
             keepMachine(READS_STORE, scope!, null);
-            if (replacement) return addMachine(ios, replacement, shown);
             forgetKept(engineId);
             documentThumbnails.clear();
             removeMachine(ios, shown);
@@ -553,6 +567,7 @@ function createRuntime(
     pickers,
     prepareScan,
     taps,
+    shortcuts: ios.shortcuts,
     opened,
     answers,
     // Codes join from the welcome screens and from Use another machine; the Simulator's own engine

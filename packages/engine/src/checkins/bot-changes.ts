@@ -19,6 +19,7 @@ import {
   isTooSoonAfter,
   nextRun,
   parseSchedule,
+  sameSchedule,
   scheduleKind,
   type Schedule,
 } from "./schedule.ts";
@@ -101,8 +102,6 @@ export function routineLineText(
       return `${bot} removed ${routine}.`;
   }
 }
-
-const sameSchedule = (a: Schedule, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 /**
  * The run of a routine that led to the turn running in `taskId`: the routine, when its run sent its

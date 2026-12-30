@@ -157,11 +157,12 @@ describe("an engine packaged with apps off", () => {
   it("deletes a bot that has an app, and says why one can't move without a word of apps", async () => {
     const s = await appSetUp();
     const appId = s.make();
+    s.ok("app.save", { appId });
     expect(HAS_APPS).not.toMatch(/\bapps?\b/i);
     expect(s.record().view((state) => state.hasApps("pip"))).toBe(true);
     await s.settled("bot.remove", { botId: "pip" });
     expect(s.record().view((state) => state.bot("pip")?.status)).toBe("removed");
-    // Put back, it has its app again: only deleting the bot for good takes that.
+    expect(s.shell().apps).toMatchObject([{ id: appId, botId: "" }]);
     await s.settled("bot.restore", { botId: "pip" });
     expect(s.shell().apps).toMatchObject([{ id: appId }]);
   });

@@ -126,6 +126,16 @@ describe("#3011: a routine's runs in the task list", () => {
     expect(e.row(next.taskId)).not.toHaveProperty("routineRun");
     for (const how of [{ status: "stopped" }, fails("machine-away")])
       expect(e.row(end(T0 + 4000, how))).not.toHaveProperty("routineRun");
+    // Stopped at the turn limit, it couldn't finish.
+    const over = start(T0 + 5000);
+    e.run("turn.begin", { turnId: over.turnId, canSteer: false }, T0 + 5000);
+    e.run("turn.limit", { turnId: over.turnId, blocked: [] }, T0 + 5004);
+    e.run("turn.end", { turnId: over.turnId, status: "stopped" }, T0 + 5005);
+    e.run("task.mark", { taskId: over.taskId, unread: true }, T0 + 5006);
+    expect(e.row(over.taskId)).toMatchObject({
+      endedAs: "time-limit",
+      routineRun: { id, endedAt: T0 + 5005, failed: true },
+    });
   });
 
   it("#3011: a task a routine keeps its runs in belongs to no routine's row, also once that routine is gone", () => {

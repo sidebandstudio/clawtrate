@@ -17,6 +17,40 @@ const costed = (usd: number): Partial<UsageHistoryRow> => ({
 const onRemoved = (botId: string, more: Partial<UsageHistoryRow> = {}) =>
   used(botId, "shop-1", { accountName: "Shop", ...more });
 
+it("#8131: Usage shows each subscription's own sign-in and remaining allowance", async () => {
+  const page = await openUsage({
+    accounts: [
+      { ...subscription("codex"), status: "missing" },
+      { ...subscription("shop", "Shop"), status: "missing", ownSignIn: "ready" },
+      { ...subscription("older", "Older"), status: "missing" },
+      {
+        ...subscription("away", "Away"),
+        status: "missing",
+        ownSignIn: "not-signed-in",
+        ownSignedOutBecause: "unreachable",
+      },
+    ],
+    bots: { Wren: "codex:shop" },
+    rows: [used("Wren", "codex:shop")],
+  });
+  const plans = (kind: string) =>
+    page
+      .all((node) => node.props["data-testid"] === kind)
+      .map((node) => node.props["data-account"]);
+  expect(plans("limit")).toEqual(["codex:shop", "codex:older", "codex:away"]);
+  expect(plans("limit-silent")).toEqual(["codex:codex"]);
+  expect(page.says("limits")).toContain(`${NOW}60%`);
+  const signedIn = await openUsage({
+    accounts: [
+      subscription("codex"),
+      { ...subscription("home", "Home"), ownSignIn: "not-signed-in" },
+    ],
+    bots: { Wren: "codex:codex" },
+    rows: [used("Wren", "codex:codex")],
+  });
+  expect(signedIn.says("limit-silent")).toContain("Signed out of ChatGPT");
+});
+
 it("#6724: a removed subscription is marked in the list, the filter, the chart and a bot's usage, and a new one of its name isn't", async () => {
   const page = await openUsage({
     accounts: ACCOUNTS,

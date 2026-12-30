@@ -238,6 +238,9 @@ function leftOn(on: string): BotForm[] {
     })
     .sort((a, b) => b.at - a.at);
 }
+/** Read what New bot will open without claiming the form for this window. */
+export const peekForm = (on: string): BotForm | null =>
+  leftOn(on).find(({ create }) => !create) ?? null;
 /** Those whose engine is still to say what became of their Create. */
 export const pressedForms = (on: string): (BotForm & { create: FormCreate })[] =>
   leftOn(on).flatMap((form) => (form.create ? [{ ...form, create: form.create }] : []));

@@ -89,7 +89,7 @@ import {
 } from "../src/index.ts";
 import { MODEL_DESCRIPTION_MAX_CHARS, offerUnreleased } from "../src/wire/frames.ts";
 import { callScope } from "../src/wire/scopes.ts";
-import { recordPath, testRecord } from "./helpers.ts";
+import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
 import { manualClock, owner, SECRET, type Frame } from "./socket.ts";
 
 /** Something a check printed that must never be passed on. */
@@ -128,7 +128,7 @@ function claudeChecks() {
     queries: 0,
     /** What `--version` prints first, and the plan `auth status` names. */
     version: "2.1.326",
-    plan: "max",
+    plan: "max" as string | null,
     /** The look's waits for the models, each released by the test. */
     waits: [] as (() => void)[],
     keychains: SCREEN_KEYCHAINS,
@@ -2474,6 +2474,153 @@ describe("a sign-in", () => {
     expect(row()).not.toHaveProperty("lookedAt");
   });
 
+  /** What the app is told of a missing plan, on the agent's own Claude Code; `look` asks it again. */
+  const unpaid = () => {
+    const e = setUpWork();
+    placeProgram(e.folder, "claude");
+    e.claude.state.signed = "yes";
+    const look = async (plan: string | null) => {
+      e.claude.state.plan = plan;
+      await e.call("agents.look", { subscription: "claude", fresh: true });
+    };
+    const said = () =>
+      e.work.signInOf({ id: "claude", agent: "claude", isDefault: true })!.namesNoPaidPlan === true;
+    const commit = (kind: string, payload: Record<string, unknown>) =>
+      expect(e.record.commit({ id: randomUUID(), kind, payload, at: 5 }).receipt.error).toBeNull();
+    /** A run that ended so, on `subscriptionId` where the record says one. */
+    const ran = (end: Record<string, unknown>, subscriptionId?: string) => {
+      const taskId = taskIdOf(createTask(e.record, randomUUID()));
+      sendMessage(e.record, taskId, randomUUID());
+      const turnId = e.record.snapshot(taskId).turns[0]!.id;
+      commit("turn.begin", { turnId, ...(subscriptionId && { subscriptionId }) });
+      commit("turn.end", { turnId, ...end });
+    };
+    return { ...e, look, said, commit, ran };
+  };
+  const FAILED = { status: "failed", failureKind: "not-signed-in", failureMessage: "No." };
+
+  it("#7464: Setup and fresh and cached looks agree when signed-in Claude Code needs a paid plan", async () => {
+    const e = unpaid();
+    const own = { id: "claude", agent: "claude", isDefault: true } as const;
+    await e.look(null);
+    expect(e.entry("claude").state).toBe("needs-plan");
+    expect(e.work.signInOf(own)).toMatchObject({ state: "needs-plan", namesNoPaidPlan: true });
+    expect(e.work.isSignedIn("claude")).toBe(true);
+    const { id } = e.addSubscription("claude");
+    for (const subscription of ["claude", id]) {
+      for (const fresh of [true, false])
+        expect(
+          await e.call("agents.look", { subscription, ...(fresh && { fresh }) }),
+        ).toMatchObject({
+          value: { state: "needs-plan" },
+        });
+    }
+    await e.look("pro");
+    expect(e.entry("claude")).toMatchObject({ state: "ready", plan: "pro" });
+    expect(e.work.signInOf({ ...own, id, isDefault: false })?.state).toBe("needs-plan");
+    await e.look(null);
+    expect(e.entry("claude").state).toBe("ready");
+  });
+
+  it("#7464: an account for which no paid plan was ever named is said so, also after a run on it failed", async () => {
+    const e = unpaid();
+    expect(e.said()).toBe(false);
+    await e.look(null);
+    expect(e.said()).toBe(true);
+    e.ran(FAILED, "claude");
+    // Another subscription's run says nothing of this one.
+    e.ran({ status: "finished" }, "codex");
+    expect(e.said()).toBe(true);
+    // A named one's own account is its own.
+    const { id } = e.addSubscription("claude");
+    const named = () => e.work.signInOf({ id, agent: "claude", isDefault: false })!;
+    expect(named()).not.toHaveProperty("namesNoPaidPlan");
+    e.claude.state.plan = "pro";
+    await e.call("agents.look", { subscription: id, fresh: true });
+    expect(named()).toMatchObject({ state: "ready", plan: "pro" });
+    expect(named()).not.toHaveProperty("namesNoPaidPlan");
+    expect(e.said()).toBe(true);
+  });
+
+  it.each<[string, (e: ReturnType<typeof unpaid>) => void | Promise<void>]>([
+    ["an earlier look named a plan", (e) => e.look("pro")],
+    [
+      "the engine before this one kept a plan",
+      (e) => {
+        const db = new DatabaseSync(e.path);
+        db.prepare(
+          "INSERT INTO subscription_state (subscription_id, models_seen_json) VALUES ('claude', ?)",
+        ).run(JSON.stringify({ version: "2.1.1", signedIn: true, plan: "max" }));
+        db.close();
+      },
+    ],
+    [
+      "a session's limits named a plan",
+      (e) =>
+        e.commit("subscription.limits", {
+          subscriptionId: "claude",
+          limits: { windows: [{ id: "five_hour", usedPercent: 3 }], plan: "max" },
+        }),
+    ],
+    ["a run on it finished", (e) => e.ran({ status: "finished" }, "claude")],
+    ["a run that doesn't say what it ran on finished", (e) => e.ran({ status: "finished" })],
+  ])("#7464: somebody with a paid plan never gets it, once %s", async (_, before) => {
+    const e = unpaid();
+    await before(e);
+    await e.look(null);
+    expect(e.said()).toBe(false);
+    // What is kept of that account is replaced by later looks, and it still counts.
+    await e.look("free");
+    expect(e.said()).toBe(false);
+  });
+
+  it("#7464: a plan bought meanwhile ends it at the next look, for good", async () => {
+    const e = unpaid();
+    await e.look(null);
+    await e.look("max");
+    expect(e.said()).toBe(false);
+    await e.look(null);
+    expect(e.said()).toBe(false);
+  });
+
+  it("#7464: signed out, or with a look that couldn't finish, nothing is said of a missing plan", async () => {
+    const e = unpaid();
+    await e.look(null);
+    e.claude.state.signed = "no";
+    await e.look(null);
+    expect(e.said()).toBe(false);
+    e.claude.state.signed = "yes";
+    await e.look(null);
+    expect(e.said()).toBe(true);
+    e.claude.state.signed = "slow";
+    const slow = e.look(null);
+    await settle();
+    e.clock.advance(LOOK_DEADLINE_MS);
+    await slow;
+    expect(e.said()).toBe(false);
+  });
+
+  it("#7464: after a failed run only an account with no paid plan named is looked at again, and its newer look is told", async () => {
+    const e = unpaid();
+    await e.look("max");
+    let asked = e.claude.state.calls.length;
+    await e.work.lookAtUnpaid("claude");
+    expect(e.claude.state.calls).toHaveLength(asked);
+
+    const free = unpaid();
+    await free.look(null);
+    asked = free.claude.state.calls.length;
+    const before = free.entry("claude").lookedAt!;
+    let told = 0;
+    free.work.subscribe(() => (told += 1));
+    free.clock.advance(1_000);
+    await free.work.lookAtUnpaid("claude");
+    expect(free.claude.state.calls.length).toBeGreaterThan(asked);
+    expect(free.entry("claude").lookedAt).toBeGreaterThan(before);
+    expect(told).toBeGreaterThan(0);
+    expect(free.said()).toBe(true);
+  });
+
   it("#5858: a sign-in that ended with no one signed in still says so, after one look from after its end", async () => {
     for (const [away, lastSignIn] of [
       [false, "not-finished"],
@@ -3038,6 +3185,18 @@ describe("a look cut short", () => {
   const MODEL = { id: "m-1", name: "M one", isDefault: true, efforts: [], fast: false };
   const never = () => new Promise<AgentLook>(() => {});
   const failing = () => Promise.reject(new Error("The program could not be started."));
+
+  it("#7464: a failed check cannot turn a missing paid plan into Ready", async () => {
+    const { work, entry, look } = stubbed();
+    look.next = async () => ({ found: true, signedIn: true, noPlanNamed: true });
+    await work.lookAll();
+    look.next = failing;
+    await work.lookAll();
+    expect(entry("claude")).toMatchObject({ state: "needs-plan", checkFailed: "failed" });
+    expect(work.signInOf({ id: "claude", agent: "claude", isDefault: true })).not.toHaveProperty(
+      "namesNoPaidPlan",
+    );
+  });
 
   it("keeps a finished ready look's state, plan and models through one cut short, failed or that could not look", async () => {
     const { work, clock, entry, look } = stubbed();

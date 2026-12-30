@@ -171,7 +171,7 @@ export function CreaturePicker({
           }),
         ]),
       )}
-      {group("Colour", [
+      {group("Color", [
         AVATAR_ALL_COLOR_NAMES.map((color) =>
           radio(
             color,

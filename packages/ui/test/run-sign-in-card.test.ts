@@ -204,7 +204,7 @@ it("#7352: a missing app is named before a press sends the message without it", 
       scopes: OWNER,
       app: "lifts",
       told: { apps: [] },
-      connection: { apps: true },
+      connection: { apps: true, retryTargets: true },
       run: { error: { kind: "other", message: "That app is no longer available." } },
     },
     { retryNotRun: over, sendAgain: over },
@@ -213,9 +213,11 @@ it("#7352: a missing app is named before a press sends the message without it", 
   expect(at.asked).toEqual([]);
   await press("Send without app");
   await press("Send once anyway");
+  // Without the app, still only on the plan and computer shown.
+  const retryOn = { subscription: "codex", worksOn: null };
   expect(at.asked).toMatchObject([
-    { withoutApp: "lifts" },
-    { withoutApp: "lifts", pastWeekLimit: true },
+    { withoutApp: "lifts", retryOn },
+    { withoutApp: "lifts", retryOn, pastWeekLimit: true },
   ]);
 });
 
