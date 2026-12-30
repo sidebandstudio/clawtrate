@@ -2843,10 +2843,13 @@ if (process.argv[2] === "serve") {
       unanswered();
       expect(landed).toEqual([]);
       // The turn goes on with the same picture.
-      expect((await call("computer", { action: "click", x: 120, y: 20 })).error).toBe(false);
-      expect(mac.focus).toBe("TextEdit");
-      // The click brought TextEdit to the front, so the bot looks before it types there (#7296).
+      expect((await call("computer", { action: "click", x: 120, y: 20 })).text).toContain(
+        "The app there isn't the one in front",
+      );
+      // Once TextEdit is in front, the bot looks before it clicks and types there (#7296).
+      mac.focus = "TextEdit";
       expect((await call("computer", { action: "screenshot" })).error).toBe(false);
+      expect((await call("computer", { action: "click", x: 120, y: 20 })).error).toBe(false);
       expect((await call("computer", { action: "type", text: "yes" })).error).toBe(false);
       expect(landed).toEqual([
         ["TextEdit", "click"],
@@ -2893,8 +2896,9 @@ if (process.argv[2] === "serve") {
       unanswered();
       expect(landed).toEqual([]);
       const sent = { t: "answer", ok: true, value: true };
+      // The driver sends nothing to an app that isn't in front.
+      mac.focus = "TextEdit";
       expect(await input({ action: "click", x: 0.8, y })).toEqual(sent);
-      expect(mac.focus).toBe("TextEdit");
       expect(await input({ action: "type", text: "y" })).toEqual(sent);
     },
     15000,
@@ -3998,7 +4002,7 @@ if (process.argv[2] === "serve") {
       taskId,
       nextRunAt: 3_610_000,
     });
-    expect(once.first).toBe("1970-01-01T01:00:10.000Z");
+    expect(once.first).toBe("1970-01-01 01:00 (UTC)");
     const every = await scheduled({
       text: "Check the inbox.",
       name: "Inbox",
@@ -4013,6 +4017,7 @@ if (process.argv[2] === "serve") {
       taskId: null,
       nextRunAt: 1_810_000,
     });
+    expect(every.first).toBe("1970-01-01 00:30 (UTC)");
     // 1 January 1970 was a Thursday: 08:00 in Berlin is 07:00 UTC.
     const cron = await scheduled({
       text: "Morning brief.",
@@ -4026,6 +4031,8 @@ if (process.argv[2] === "serve") {
       taskId,
       nextRunAt: 25_200_000,
     });
+    // #7339: in the zone it keeps, as the chat's line says it.
+    expect(cron.first).toBe("1970-01-01 08:00 (Europe/Berlin)");
     expect(
       e.record
         .snapshot(taskId)

@@ -10,7 +10,13 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { createElement } from "react";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { parseBridgeCommand, type ClawtrateBridge, type ClawtrateState } from "@clawtrate/core";
+import {
+  parseBridgeCommand,
+  type BotHome,
+  type ClawtrateBridge,
+  type ClawtrateState,
+} from "@clawtrate/core";
+import { machineName } from "../src/format.ts";
 import { PAUSE_MS } from "../src/search/rules.ts";
 import { createEngineSession, RETRY_FIRST_MS } from "../../engine-client/src/index.ts";
 import { bot, engine, peer, until, type Peer } from "../../engine-client/test/engine.ts";
@@ -148,7 +154,8 @@ async function mount(me: Peer) {
   const asked: string[] = [];
   const replies: Promise<unknown>[] = [];
   let closed = 0;
-  let opened = 0;
+  let botHomes: BotHome[] | undefined;
+  const opened: unknown[] = [];
   bridge = {
     info: { engine: true },
     invoke: (command: { type: string; query?: string }) => {
@@ -161,9 +168,9 @@ async function mount(me: Peer) {
   } as unknown as ClawtrateBridge;
   const view = () =>
     createElement(SearchPalette, {
-      state: me.client.state as ClawtrateState,
+      state: { ...me.client.state, ...(botHomes && { botHomes }) } as ClawtrateState,
       mac: true,
-      onOpen: () => (opened += 1),
+      onOpen: (target: unknown) => void opened.push(target),
       onClose: () => (closed += 1),
     });
   await act(async () => {
@@ -187,7 +194,7 @@ async function mount(me: Peer) {
       }
     },
     closes: () => closed,
-    opens: () => opened,
+    opens: () => opened.length,
     foot: () => texts(tree!.root.findAllByProps({ className: "s-foot" })[0]!).join(""),
     /** Return in the field, with the Mac's command key when `command`. */
     enter: (command: boolean) =>
@@ -196,6 +203,22 @@ async function mount(me: Peer) {
         const at = { key: "Enter", metaKey: command, ctrlKey: false, shiftKey: false };
         const quiet = { preventDefault() {}, stopPropagation() {}, nativeEvent: {} };
         (palette!.props.onKeyDown as (event: unknown) => void)({ ...at, ...quiet, target: null });
+      }),
+    opened,
+    /** Lists other computers beside this one. */
+    beside(homes: BotHome[]) {
+      botHomes = homes;
+      return act(async () => tree!.update(view()));
+    },
+    /** Every result, as a screen reader names it. */
+    results: () =>
+      tree!.root
+        .findAllByProps({ "data-testid": "search-option" })
+        .map((each) => String(each.props["aria-label"])),
+    press: (name: string) =>
+      act(async () => {
+        const [option] = tree!.root.findAllByProps({ "aria-label": name, role: "option" });
+        (option!.props.onClick as () => void)();
       }),
     /** Draws the palette with the client's state as it is now. */
     refresh: () => act(async () => tree!.update(view())),
@@ -220,6 +243,46 @@ function texts(node: Instance | string | unknown): string[] {
   const out = all.flatMap((child) => texts(child));
   return out.length > 0 && typeof children !== "object" ? [out.join("")] : out;
 }
+
+describe("Search with several computers", () => {
+  it("#7325: finds the bots and chats of a connected one by name, says where they are, and what was searched here alone", async () => {
+    const at = await open();
+    const { state } = at.me.client;
+    const on = (id: string, name: string, more: Partial<BotHome>): BotHome =>
+      ({
+        ...{ id, name, kind: "code", current: false, connected: true, gatewayId: `${id}-engine` },
+        ...{ bots: [], tasksByBot: {} },
+        ...more,
+      }) as BotHome;
+    const moss = { ...state.bots[0]!, id: "moss", name: "Moss", theme: null };
+    const chat = { key: "t9", botId: "moss", title: "Mossy roof", status: "idle", updatedAt: null };
+    const there = { bots: [moss], tasksByBot: { moss: [chat] } } as unknown as Partial<BotHome>;
+    const here = on("here", "This Mac", {
+      ...{ kind: "here", current: true, gatewayId: state.connection.gatewayId },
+      ...{ bots: state.bots, tasksByBot: state.tasksByBot },
+    });
+    await at.type("moss");
+    await at.finishSearch();
+    // One computer: nothing to tell apart, and nothing left out.
+    expect([at.results(), at.status().join(" ")]).toEqual([[], "No results for “moss”."]);
+    const only = `Only messages and files on ${machineName(state.connection)} were searched.`;
+    await at.beside([here, on("studio", "Studio", there), on("lab", "Lab", { connected: false })]);
+    expect(at.results()).toEqual(["Bot Moss, on Studio", "Task Mossy roof, Moss on Studio"]);
+    expect(at.status().join(" ")).toBe(only);
+    await at.press("Task Mossy roof, Moss on Studio");
+    await at.press("Bot Moss, on Studio");
+    expect(at.opened).toEqual([
+      { kind: "away", homeId: "studio", botId: "moss", key: "t9" },
+      { kind: "away", homeId: "studio", botId: "moss" },
+    ]);
+    // Nothing by that name anywhere: No results never stands alone.
+    await at.type("kayak");
+    await at.finishSearch();
+    expect(at.status().join(" ")).toContain("No results for “kayak”.");
+    expect(at.status().join(" ")).toContain(only);
+    at.viewer.dispose();
+  });
+});
 
 describe("the palette over the engine client's queue: a query no longer wanted (F-033, #2570)", () => {
   // The Files tab's read is out and its answer held, so the palette's first search waits behind it.

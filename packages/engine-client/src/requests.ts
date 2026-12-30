@@ -133,9 +133,6 @@ export type Committed = {
 
 type Request = Extract<ClientFrame, { t: "command" | "read" | "call" }>;
 
-/** Said when a run can't be tried again only as it ran, on an engine that would run it anywhere. */
-export const UPDATE_TO_TRY_AGAIN = "Update the engine to try this again.";
-
 type Support = Pick<
   ConnectionState,
   | "replyQuotes"

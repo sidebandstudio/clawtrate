@@ -56,10 +56,8 @@ import { clockTime, engineMachine } from "../format.ts";
 import { draftScopeOf } from "../legacy-drafts.ts";
 
 /**
- * Raw for a question: the record as the gateway sent it, which the engine keeps
- * (`question.requested`, or the same record from `question.list`). The engine
- * keeps the answers of a settled question but not the event that settled it,
- * so Raw says so and invents no event.
+ * Raw for a question shows the engine's request with its answer, or the gateway's
+ * original question and any separate records of how it was settled.
  */
 function questionRaw(card: Question, on?: string): RawContent {
   const notes: string[] = [];

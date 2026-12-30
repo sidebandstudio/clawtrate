@@ -11,6 +11,7 @@ import {
   createRef,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -54,6 +55,10 @@ import "./apps.css";
 
 /** With this many apps the library has a search. */
 const FIND_FROM = 9;
+
+const chatHasFocus = () =>
+  typeof document !== "undefined" &&
+  document.getElementById("app-chat")?.contains(document.activeElement);
 
 export function AppsView({
   request,
@@ -133,13 +138,18 @@ export function AppsView({
     ((nav.app === null && (row as HTMLElement | null)) || heading.current)?.focus();
   }, [nav.app, viewRef]);
 
+  // Check while the chat is still in the document. Removing it leaves focus on the body.
+  const fromChat = !nav.chat && app?.botId === "" && chatHasFocus();
+  useLayoutEffect(() => {
+    if (fromChat) heading.current?.focus();
+  }, [fromChat]);
+
   useEffect(() => {
     setAction(null);
     setPreview(null);
     if (!shown) return;
     // Gone while the person writes in the chat beside it: they go on typing there.
-    const writing = document.getElementById("app-chat")?.contains(document.activeElement);
-    if (nav.app && !app && !writing) heading.current?.focus();
+    if (nav.app && !app && !chatHasFocus()) heading.current?.focus();
   }, [shown, nav.app, app?.id]);
 
   useEffect(() => {
@@ -549,7 +559,7 @@ export function AppsView({
   );
 }
 
-/** The two most recently opened apps. Changing their DOM order would reload a moved iframe. */
+/** Keep unfinished forms and the two most recent other apps. Moving an iframe would reload it. */
 function AppPages({
   all,
   connection,
@@ -567,15 +577,17 @@ function AppPages({
 }) {
   const [recent, setRecent] = useState<AppSummary[]>([]);
   const [edited, setEdited] = useState<string[]>([]);
-  const pages = recent.flatMap((old) => {
+  const candidates = recent.flatMap((old) => {
     const app = all.find(({ id }) => id === old.id);
     if (!app || app.id === current?.id || (app.version !== old.version && !edited.includes(app.id)))
       return [];
     return [app];
   });
   // A preview must not reopen the hidden app after its access was reduced.
-  if (current && (!preview || recent.some(({ id }) => id === current.id))) pages.unshift(current);
-  pages.length = Math.min(2, pages.length);
+  if (current && (!preview || recent.some(({ id }) => id === current.id)))
+    candidates.unshift(current);
+  const unedited = candidates.filter(({ id }) => !edited.includes(id)).slice(0, 2);
+  const pages = candidates.filter((app) => edited.includes(app.id) || unedited.includes(app));
   if (pages.length !== recent.length || pages.some((app, i) => app !== recent[i])) setRecent(pages);
   return pages
     .toSorted((a, b) => a.id.localeCompare(b.id))
