@@ -1004,14 +1004,20 @@ function BotRequests({
     if (!pending) return;
     let live = true;
     setHeld(null);
-    const opening = send({ type: "openSession", key, preview: true });
-    void opening.then(
-      () => live && setHeld(true),
+    let ours = false;
+    const release = () => void send({ type: "closeSession", key }).catch(() => {});
+    void send({ type: "openSession", key, preview: true }).then(
+      () => {
+        if (!live) return release();
+        ours = true;
+        setHeld(true);
+      },
       () => live && setHeld(false),
     );
     return () => {
       live = false;
-      void opening.then(() => send({ type: "closeSession", key })).catch(() => {});
+      // At once: a chat opened in the same moment must not take over this preview.
+      if (ours) release();
     };
   }, [send, key, pending]);
   const transcript = state.transcripts[key];

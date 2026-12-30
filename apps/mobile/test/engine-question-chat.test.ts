@@ -819,6 +819,14 @@ describe("a bot's question card in a chat on the engine", () => {
     expect(chat.commands).toEqual([{ type: "openSession", key: target.key, preview: true }]);
   });
 
+  it("#8202: folding a loaded card releases its preview before another screen can take it over", async () => {
+    const { chat, renderer, target } = await helperChat();
+    await waitForScreen(() => all(renderer, "question-own").length === 1);
+    chat.commands.length = 0;
+    act(() => one(renderer, "messaged-toggle").props.onPress({ nativeEvent: {} }));
+    expect(chat.commands).toEqual([{ type: "closeSession", key: target.key }]);
+  });
+
   it("#8202: a preview acquired after folding releases its hold exactly once on success", async () => {
     const { chat, renderer, target } = await helperChat();
     await waitForScreen(() => all(renderer, "question-own").length === 1);
