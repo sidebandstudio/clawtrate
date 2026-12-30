@@ -10,17 +10,29 @@ const CLASS = "class SceneDelegate: ExpoAppSceneDelegate {\n";
 /** Where the scene keeps files opened in the app until ClawtrateShare takes them. */
 export const OPENED_FILE = "clawtrate.openedFile";
 
-// iOS connects the scene of a file that launches the app with no URL, and hands the file over just
-// after, before JavaScript listens: React Native's `url` event drops it, and
-// `Linking.getInitialURL()` never sees it (#6036).
+// On a cold launch Photos handed over the picture at connection, Files just after it.
+// Both can precede JavaScript's URL listener (#6036, #8187).
 const KEEP = `${START}
+  override func scene(
+    _ scene: UIScene,
+    willConnectTo session: UISceneSession,
+    options connectionOptions: UIScene.ConnectionOptions
+  ) {
+    keep(connectionOptions.urlContexts)
+    super.scene(scene, willConnectTo: session, options: connectionOptions)
+  }
+
   override func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+    keep(URLContexts)
+    super.scene(scene, openURLContexts: URLContexts)
+  }
+
+  private func keep(_ URLContexts: Set<UIOpenURLContext>) {
     let files = URLContexts.compactMap { $0.url.isFileURL ? $0.url.absoluteString : nil }
     if !files.isEmpty {
       let waiting = UserDefaults.standard.stringArray(forKey: "${OPENED_FILE}") ?? []
       UserDefaults.standard.set(waiting + files, forKey: "${OPENED_FILE}")
     }
-    super.scene(scene, openURLContexts: URLContexts)
   }
 ${END}
 `;

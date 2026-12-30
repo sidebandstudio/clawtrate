@@ -139,6 +139,7 @@ vi.mock("@react-navigation/native-stack", async () =>
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
   View: "View",
+  Pressable: "Pressable",
   Modal: ({
     visible,
     onDismiss,
@@ -289,6 +290,7 @@ vi.mock("../src/components/BotCopy.tsx", async (load) => ({
     return createElement("DuplicateSheet", { bot, onClose });
   },
 }));
+vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
 vi.mock("../src/components/ui.tsx", () => ({
   SHEET_TURNS: ["portrait", "landscape"],
   Button: "Button",
@@ -1239,7 +1241,7 @@ describe("Files opened from another app", () => {
     native.scheme = "dark";
     const { root } = await draw();
     await openFile(picture);
-    expect(rows(root).map((row) => row.props.spoken)).toEqual([
+    expect(rows(root).map((row) => row.props.accessibilityLabel)).toEqual([
       "Open chat with Spruce · Forge 1",
       "Open chat with Spruce · Forge 2",
     ]);
@@ -1254,6 +1256,47 @@ describe("Files opened from another app", () => {
     expect(two.attached.get(key)).toMatchObject([pdf, picture]);
     expect(one.attached.get(draftKey(one.client.state.connection, mainKey))).toEqual([]);
     expect(native.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: "sendMessage" }));
+  });
+
+  it("#8187: both scene callbacks can deliver the same copy without asking twice or losing another file", async () => {
+    paired();
+    native.launchFile = picture;
+    const { root } = await draw();
+    await openFile({ ...picture });
+    await openFile(pdf);
+    await tap(root.findByProps({ testID: "file-cancel" }));
+    expect(root.findByProps({ children: pdf.name })).toBeDefined();
+    await tap(root.findByProps({ testID: "file-cancel" }));
+    expect(rows(root)).toHaveLength(0);
+    await openFile(picture);
+    expect(rows(root)).toHaveLength(1);
+  });
+
+  it("#8187: opening a chat leaves the keyboard down while the next file waits for a bot", async () => {
+    paired();
+    const { root } = await draw();
+    await openFile(pdf);
+    await openFile(picture);
+    await tap(rows(root)[0]!);
+    expect(root.findByProps({ children: picture.name })).toBeDefined();
+    expect(shown(root, "Chat").props.autoFocus).toBe(false);
+    await tap(rows(root)[0]!);
+    expect(shown(root, "Chat").props.autoFocus).toBe(true);
+  });
+
+  it("#8187: file choices show a picture and name with the computer on a separate line only for multiple computers", async () => {
+    const { machines, one } = paired();
+    const { root } = await draw();
+    await openFile(pdf);
+    const first = rows(root)[0]!;
+    expect(host(first, "Avatar")[0]?.props.bot).toBe(one.client.store.get().bots[0]);
+    expect(host(first, "Txt").map((text) => text.props.children)).toEqual(["Spruce"]);
+    expect(first.props.accessibilityLabel).toBe("Open chat with Spruce");
+    await act(async () => machines.set([one, pair(machines, 2)]));
+    expect(rows(root).map((row) => host(row, "Txt").map((text) => text.props.children))).toEqual([
+      ["Spruce", "Forge 1"],
+      ["Spruce", "Forge 2"],
+    ]);
   });
 
   it("#8187: a second file waits its turn and cancelling removes only the first copy", async () => {

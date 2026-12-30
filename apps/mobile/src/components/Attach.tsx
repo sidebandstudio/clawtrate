@@ -37,7 +37,7 @@ import {
 import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { botListStamp, sameShown } from "../../../../packages/ui/src/stamp.ts";
 import { draftKey } from "../drafts.ts";
-import { machineLabel } from "../machine.ts";
+import { machineLabel, sharedMachineLabel } from "../machine.ts";
 import { shortcutId, tappedRoute, type Route } from "../navigation.ts";
 import { chatHere } from "../presentation/composer.ts";
 import type { MenuActions } from "../presentation/chat-menu.ts";
@@ -58,6 +58,7 @@ import {
 import { SECRET_IN_BOX } from "../question-drafts.ts";
 import { useRuntime, type Runtime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
+import { Avatar } from "./Avatar.tsx";
 import { ChatMenuButton } from "./ChatMenuButton.tsx";
 import { CloseIcon, FileIcon } from "./icons.tsx";
 import { useSheetAnimation } from "./motion.ts";
@@ -311,6 +312,7 @@ function writable(state: ClawtrateState, bot: Bot) {
 type ChooseChat = (machine: Runtime, route: Extract<Route, { name: "task" }>) => void;
 
 function FileBots({ machine, choose }: { machine: Runtime; choose: ChooseChat }) {
+  const { c } = useTheme();
   const { client, drafts, engineSession, redact } = machine;
   const state = useSyncExternalStore(client.store.subscribe, client.store.get);
   const restored = useSyncExternalStore(drafts.subscribe, () => drafts.files() !== null);
@@ -330,22 +332,24 @@ function FileBots({ machine, choose }: { machine: Runtime; choose: ChooseChat })
   const choices = bots.filter((bot) => writable(state, bot));
   if (!choices.length)
     return <Txt color="text-muted">No bots you can message on {computer ?? "this computer"}.</Txt>;
+  const subtitle = sharedMachineLabel(machine);
   return choices.map((bot) => {
     const id = shortcutId(bot);
     const name = redact(bot.name);
-    const label =
-      computer &&
-      ((machine.machines?.get().length ?? 0) > 1 ||
-        bots.some((other) => other !== bot && other.name.toLowerCase() === bot.name.toLowerCase()))
-        ? `${name} · ${computer}`
-        : name;
     return (
-      <Button
+      <Pressable
         key={id}
         testID="file-bot"
-        label={label}
-        spoken={`Open chat with ${label}`}
-        large
+        accessibilityRole="button"
+        accessibilityLabel={`Open chat with ${name}${subtitle ? ` · ${subtitle}` : ""}`}
+        style={({ pressed }) => ({
+          flexDirection: "row",
+          alignItems: "center",
+          gap: S["space-3"],
+          padding: S["space-3"],
+          borderRadius: S["radius-md"],
+          backgroundColor: pressed ? c["bg-selected"] : c["bg-bubble"],
+        })}
         onPress={() => {
           const now = client.store.get();
           if (machine.machines && !machine.machines.get().includes(machine)) return;
@@ -355,7 +359,15 @@ function FileBots({ machine, choose }: { machine: Runtime; choose: ChooseChat })
           const route = tappedRoute({ engineId, botId: id, write: true }, now);
           if (route?.name === "task") choose(machine, route);
         }}
-      />
+      >
+        <Avatar bot={bot} size={TOUCH.avatarRow} primary={bot.isDefault} animate={false} />
+        <View style={{ flex: 1 }}>
+          <Txt weight="strong" size={TOUCH.bodyText}>
+            {name}
+          </Txt>
+          {subtitle && <Txt color="text-muted">{subtitle}</Txt>}
+        </View>
+      </Pressable>
     );
   });
 }

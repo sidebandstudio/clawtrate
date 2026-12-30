@@ -1313,7 +1313,7 @@ function Screens({
           covered={!focused}
           autoFocus={
             route.name === "new" ||
-            ("write" in route && route.write) ||
+            ("write" in route && route.write && !openedFile) ||
             ("app" in route && !!route.app)
           }
           edit={
@@ -2420,7 +2420,15 @@ export function App() {
   // Kept over every computer's screens: one paired after the file was opened still takes it.
   const [files, setFiles] = useState<PickedFile[]>([]);
   const openedFile = files[0] ?? null;
-  useEffect(() => base.opened?.((file) => setFiles((before) => [...before, file])), [base]);
+  useEffect(
+    () =>
+      base.opened?.((file) =>
+        setFiles((before) =>
+          before.some((each) => each.uri === file.uri) ? before : [...before, file],
+        ),
+      ),
+    [base],
+  );
   const takeFile = useCallback(
     () => setFiles((before) => (before[0] === openedFile ? before.slice(1) : before)),
     [openedFile],

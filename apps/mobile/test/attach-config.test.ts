@@ -110,6 +110,15 @@ describe("the app's configuration for files", () => {
     expect(written).toContain("  // Extension point for config plugins.\n}\n");
   });
 
+  it("#8187: a photo in the connecting scene is kept before Expo starts JavaScript", async () => {
+    const { written } = await openedScene();
+    expect(written.match(/willConnectTo session/g)).toHaveLength(1);
+    expect(written).toContain(
+      "keep(connectionOptions.urlContexts)\n    super.scene(scene, willConnectTo: session, options: connectionOptions)",
+    );
+    expect(written).toContain("keep(URLContexts)");
+  });
+
   it("#8187: the scene keeps every file handed over until the main queue takes them together", async () => {
     const { written, OPENED_FILE } = await openedScene();
     expect(written).toContain("URLContexts.compactMap");
