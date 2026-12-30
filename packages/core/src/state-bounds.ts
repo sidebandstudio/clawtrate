@@ -2194,6 +2194,7 @@ const task = flagged<Task>()({
   filesRev: NUMBER,
   noMessages: FLAG,
   cutOff: FLAG,
+  endedAs: ENUM,
   waitsForReset: FLAG,
   notTriedAgain: object<NonNullable<Task["notTriedAgain"]>>()({
     turnId: ID,

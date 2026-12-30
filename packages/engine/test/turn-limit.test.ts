@@ -22,6 +22,7 @@ import {
 } from "../src/index.ts";
 import { MAX_SESSIONS } from "../src/work.ts";
 import { BEFORE_KEPT_COMMANDS, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import { owner, serve } from "./socket.ts";
 
 const BOT: BotSetup = { folder: "/bots/ada", agent: "scripted", instructions: "Be brief." };
 const MINUTE = 60_000;
@@ -216,6 +217,42 @@ describe("the turn limit", () => {
       stopReason: "limit",
     });
     expect(turns(person.record, person.taskId)[0]).toMatchObject({ stopReason: null });
+  });
+
+  it("#7370: the chat's row says that the limit stopped its last run, not a person, and no more once it runs again", async () => {
+    const e = engine([WORKS, WORKS]);
+    const row = () => e.record.shell().tasks.find((task) => task.id === e.taskId)!;
+    e.command("settings.set", { turnLimitMinutes: 3 });
+    e.command("message.send", { taskId: e.taskId, text: "Hello" });
+    await atWork(e);
+    e.clock.advance(3 * MINUTE + TURN_LIMIT_CHECK_MS);
+    await vi.waitFor(() => expect(row().status).toBe("stopped"));
+    expect(row().endedAs).toBe("time-limit");
+    e.command("message.send", { taskId: e.taskId, text: "Go on" });
+    await vi.waitFor(() => expect(row().status).toBe("running"));
+    expect(row()).not.toHaveProperty("endedAs");
+    e.command("turn.stop", { turnId: turns(e.record, e.taskId)[1]?.id });
+    await vi.waitFor(() => expect(row().status).toBe("stopped"));
+    expect(row()).not.toHaveProperty("endedAs");
+  });
+
+  it("#7370: a stop by the limit leaves the chat unread, but not while somebody reads it, and a person's Stop never does", async () => {
+    for (const how of ["limit", "limit, read here", "person"]) {
+      const e = engine([WORKS]);
+      const row = () => e.record.shell().tasks.find((task) => task.id === e.taskId)!;
+      const peer = await owner((await serve(e.record)).port);
+      if (how === "limit, read here") {
+        peer.send({ t: "follow", stream: "task", taskId: e.taskId });
+        expect(await peer.next()).toMatchObject({ t: "task.snapshot" });
+      }
+      e.command("settings.set", { turnLimitMinutes: 3 });
+      e.command("message.send", { taskId: e.taskId, text: "Hello" });
+      await atWork(e);
+      if (how === "person") e.command("turn.stop", { turnId: turns(e.record, e.taskId)[0]?.id });
+      else e.clock.advance(3 * MINUTE + TURN_LIMIT_CHECK_MS);
+      await vi.waitFor(() => expect(row().status).toBe("stopped"));
+      expect(row().unread, how).toBe(how === "limit");
+    }
   });
 
   it("#5623: Stop, and its time limit, end a turn whose Codex is still being looked for", async () => {
