@@ -1934,11 +1934,13 @@ export function Composer({
   const comeBack = useCallback(
     (send: KeptSend, became: Became, behind: boolean) => {
       const home = draftHome(draftNow.current);
-      // Ended before the box was emptied: its words are there still.
-      const there =
-        !send.emptied &&
-        stillHolds(home, send.text) &&
-        readDraftHandTo(home)?.botId === send.handTo?.botId;
+      // A second quit can leave both the restored answer and its copy on the way.
+      const sameWords = send.answerTo && readDraft(home) === send.text && !isSecretDraft(home);
+      const there = send.answerTo
+        ? sameWords && draftAnswers(home) === send.answerTo
+        : !send.emptied &&
+          stillHolds(home, send.text) &&
+          readDraftHandTo(home)?.botId === send.handTo?.botId;
       if (became.found === "sent") {
         letGoIds(heldOf(send.files), bridge);
         if (!there) return null;
@@ -1956,7 +1958,7 @@ export function Composer({
       }
       // One that may have arrived can still be edited there.
       if (became.found !== "unsure") endPrivate(home, send.edit ?? send.id);
-      const why = send.said ?? whyCameBack(became);
+      const why = !send.answerTo && send.said ? send.said : whyCameBack(became);
       const queuedOn = send.queueFor ?? null;
       if (!there && submitting.current) {
         keptOut.current = true;
@@ -1964,9 +1966,11 @@ export function Composer({
       }
       const asking = asksNow.current?.question ?? null;
       const meant = send.answerTo === asking ? asking : null;
-      // A second quit can leave both the restored draft and its copy on the way.
-      if (send.answerTo && readDraft(home) === send.text && draftAnswers(home) === meant)
+      if (sameWords && (there || draftAnswers(home) === meant)) {
+        if (there && !meant) setDraftAnswers(home, null);
+        if (became.found === "unsure") onNotice({ ...why, back: true });
         return null;
+      }
       if (!there && (behind || boxTaken(send.handTo, send.answerTo ? asking : queuedOn)))
         return why;
       if (!there) {
@@ -2827,6 +2831,7 @@ export function Composer({
                 at: Date.now(),
                 text: words,
                 answerTo: question.id,
+                emptied: true,
                 handTo: null,
                 chips: [],
                 tasks: [],
@@ -2836,8 +2841,8 @@ export function Composer({
             : null;
         hideAnswer();
         setAnswering(true);
-        setText("", { answers: null });
-        keptAnswer?.emptied();
+        const inBox = keptAnswer?.kept() === false;
+        if (!inBox) setText("", { answers: null });
         const failed = await pressQuestion(
           bridge,
           bridge.invoke,
@@ -2853,13 +2858,16 @@ export function Composer({
         );
         handedOff();
         setAnswering(false);
-        if (failed === null) onAnnounce("Answer sent");
-        else if (!keptAnswer?.dropped()) {
-          const now = draftHome(draftNow.current);
+        const now = draftHome(draftNow.current);
+        if (failed === null) {
+          if (inBox && readDraft(now) === words && draftAnswers(now) === question.id)
+            setText("", { answers: null });
+          onAnnounce("Answer sent");
+        } else if (!keptAnswer?.dropped()) {
           const alone = readDraft(now).trim() === "" || draftAnswers(now) === question.id;
           // Any other is its answer still, unless words for something else are in the box by now.
           const meant = alone ? question.id : null;
-          restoreMeant({ text: words, handTo: null }, "failed send", answers, meant);
+          if (!inBox) restoreMeant({ text: words, handTo: null }, "failed send", answers, meant);
           onNotice({ title: "Couldn't send this answer.", reason: failed, back: true });
         }
         keptAnswer?.settled();
