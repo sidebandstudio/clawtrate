@@ -19,7 +19,9 @@ export function firstLimits(limits?: ProviderLimits) {
         return [];
       const until = Math.min(resetAt ?? Infinity, readAt + LIMIT_STALE_MS);
       const reset = resetAt === null ? null : fullDate(resetAt);
-      return [{ provider, until, words: limitNoteWords(displayName, window, null, reset, true) }];
+      return [
+        { account, provider, until, words: limitNoteWords(displayName, window, null, reset, true) },
+      ];
     });
   });
 }

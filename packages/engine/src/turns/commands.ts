@@ -278,16 +278,14 @@ export function noticeLineText(line: NoticeLine, bot: string): string {
  * What a bot works without while it asks first, for its settings (`ShellBot.asksWithout`), beside
  * its switch: `parts` as `ASK_PARTS` names them, with commas between.
  */
-export function asksWithoutText(bot: string, agent: string, parts: string): string {
+export function asksWithoutText(parts: string): string {
   const named = parts.split(",");
-  const added = named.filter((part) => part !== "helpers").map((part) => `the ${part}`);
-  const [last, ...before] = added.toReversed();
-  const start = `While ${bot} asks before changes, it`;
-  const alone = `${start} can't hand parts of its work to helper agents on ${agent}.`;
-  if (last === undefined) return alone;
-  const list = before.length === 0 ? last : `${before.toReversed().join(", ")} and ${last}`;
-  const without = `works without ${list} you added to ${agent}.`;
-  return named.includes("helpers") ? `${alone} It also ${without}` : `${start} ${without}`;
+  const groups = named.includes("helpers") ? ["helper agents"] : [];
+  const added = named
+    .filter((part) => part !== "helpers")
+    .map((part) => (part === "agent" ? "agents" : part));
+  if (added.length) groups.push(`your own ${new Intl.ListFormat("en-GB").format(added)}`);
+  return `While this is on, ${groups.join(" and ")} stay off.`;
 }
 
 /** What a chat says of a file that wasn't read because `agent` didn't say which it is. */
@@ -2744,6 +2742,9 @@ const RUNNER: Record<string, Decider> = {
     const callsBefore = known === undefined ? state.callCount(turn.id) : known.callsBefore;
     // A reply to a call's words is the call's too, fixed by its first piece.
     const call = known === undefined ? state.turnCall(turn.id) : known.call?.id;
+    // So is the thread of the person's message it is the first to follow.
+    const after = known === undefined ? state.message(text(command, "after") ?? "") : undefined;
+    const thread = after?.turnId === turn.id ? after.replyTo : known?.thread;
     const payload = {
       messageId,
       turnId: turn.id,
@@ -2752,6 +2753,7 @@ const RUNNER: Record<string, Decider> = {
       ordinal: known?.ordinal ?? nextOrdinal(state, turn.taskId),
       ...(callsBefore === undefined ? {} : { callsBefore }),
       ...(call === undefined ? {} : { call: { id: call } }),
+      ...(thread && { thread }),
     };
     // A reply spoken on a call that ended while it was still being written is cut once it is whole.
     const cut =

@@ -76,20 +76,18 @@ export default function AppFrame({ appId, version, trial = false, ...props }: Pr
   const [reopens, setReopens] = useState(0);
   // The version before it stays drawn until this one is read.
   useEffect(() => {
-    let shown = true;
+    const reading = new AbortController();
     setFailed(false);
     openApps
-      .whenConnected(() => {
+      .whenConnected(reading.signal, () => {
         const { gatewayId, target } = client.store.get().connection;
         return send({ type: "readAppSource", appId, n: version, stamp: { gatewayId, target } });
       })
       .then(
-        (read) => shown && setSource(read),
-        () => shown && setFailed(true),
+        (read) => !reading.signal.aborted && setSource(read),
+        () => !reading.signal.aborted && setFailed(true),
       );
-    return () => {
-      shown = false;
-    };
+    return () => reading.abort();
   }, [appId, version, asks, openApps, send, client]);
   const trialOf = trial ? source?.collections : undefined;
   const waits = trial && !trialOf;

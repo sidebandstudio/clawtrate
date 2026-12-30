@@ -182,6 +182,7 @@
     "removeKeptRule",
     "removePerson",
     "resetFreeModels",
+    "restoreBot",
     "restoreBotTeam",
     "restoreSharedSkill",
     "retry",

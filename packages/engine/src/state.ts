@@ -431,7 +431,9 @@ const toMessage = (
     : { quotes: JSON.parse(String(row.quotes_json)) as NonNullable<Message["quotes"]> }),
   ...(row.reply_json == null
     ? {}
-    : { replyTo: JSON.parse(String(row.reply_json)) as MessageReply }),
+    : row.role === "bot"
+      ? { thread: JSON.parse(String(row.reply_json)) as MessageReply }
+      : { replyTo: JSON.parse(String(row.reply_json)) as MessageReply }),
   ...(row.app_id == null ? {} : { app: String(row.app_id) }),
   ...(row.answers_json == null
     ? {}

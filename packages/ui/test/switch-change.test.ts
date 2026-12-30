@@ -43,7 +43,7 @@ it("#7303: a lost answer to Ask before changes is said until the record has the 
   expect(at.line()).toBe(LOST);
   await at.record("ask");
   expect(at.on()).toBe(true);
-  expect(at.line()).toContain("Otto asks you before");
+  expect(at.line()).toContain("Otto asks before");
   // Back as it was, by whoever: the sentence was about that press alone.
   await at.record("full");
   expect(at.line()).toBe(works);
@@ -55,7 +55,7 @@ it("#7303: a change the record had before its answer was lost says nothing of it
   await at.record("ask");
   await at.fails(LOST);
   expect(at.on()).toBe(true);
-  expect(at.line()).toContain("Otto asks you before");
+  expect(at.line()).toContain("Otto asks before");
 });
 
 it("#7303: a refusal stays until the next press", async () => {
