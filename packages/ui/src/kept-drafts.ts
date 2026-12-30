@@ -26,18 +26,20 @@ export const ENTRY = "clawtrate.draft-entry.";
 const WORDS_ALONE = "clawtrate.draft.";
 /** The words of a draft, and the question they answer, by id; null for a message. */
 export type DraftEntry = { words: string; answers: string | null; sent?: true };
+/** After what an answer is for, once it was sent. An older build reads past a space. */
+const SENT = " ";
 /** A draft as it is kept. Its first line says what it answers, so its words can say nothing of that. */
 export const entryValue = (words: string, answers: string | null, sent = false): string =>
-  `${JSON.stringify(sent ? { sent: answers } : answers)}\n${words}`;
+  `${JSON.stringify(answers)}${sent ? SENT : ""}\n${words}`;
 export function entryOf(value: string): DraftEntry {
   const end = value.indexOf("\n");
   try {
     const answers: unknown = JSON.parse(value.slice(0, end));
-    const sent = (answers as { sent?: unknown } | null)?.sent;
-    if (end > 0 && typeof sent === "string")
-      return { words: value.slice(end + 1), answers: sent, sent: true };
     if (end > 0 && (answers === null || typeof answers === "string"))
-      return { words: value.slice(end + 1), answers };
+      return {
+        ...{ words: value.slice(end + 1), answers },
+        ...(answers !== null && value.startsWith(SENT, end - 1) && { sent: true }),
+      };
   } catch {
     // Not as it was written: a message.
   }
