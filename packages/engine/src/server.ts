@@ -1294,6 +1294,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         shownGoogle(state, { ...bot, worksOn: bot.worksOn ?? null }, { accounts: sees, closed }),
       );
     const joins = devices.joins();
+    const viewer = viewerOf(connection);
+    const speakers =
+      connection.botTeams && botTeams?.length
+        ? record.view((state) =>
+            whoseMessages(
+              state,
+              tasks.flatMap(({ teamPreviewBy: by }) => {
+                return by && "messageId" in by ? [by.messageId] : [];
+              }),
+              viewer,
+            ),
+          )
+        : undefined;
     const links = options.serviceLinks?.shown(fromOf(connection.scopes ?? [], connection.deviceId));
     const member = isMember(connection);
     const askStatus = options.askStatus?.();
@@ -1308,7 +1321,6 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       : managing && connection.allowedReads
         ? listed
         : listed.map(({ allowedReads: _reads, ...bot }) => bot);
-    const viewer = viewerOf(connection);
     const onlyReads = viewer.standing === "unassigned";
     const you = record.view((state) => viewerShown(state, viewer));
     const personAt = tools?.personAtMac?.task();
@@ -1351,11 +1363,21 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
               ...(member && { cantStartMain: true as const }),
             })),
         tasks: chatsFor(
-          waitsFor(told, viewer).map(({ waitsFor: machine, teamChat, ...task }) => ({
-            ...task,
-            ...(managing && machine !== undefined && { waitsFor: machine }),
-            ...(connection.botTeams && teamChat && { teamChat }),
-          })),
+          waitsFor(told, viewer).map(
+            ({ waitsFor: machine, teamChat, askedFromChat, teamPreviewBy, ...task }) => ({
+              ...task,
+              ...(managing && machine !== undefined && { waitsFor: machine }),
+              ...(connection.botTeams && askedFromChat && { askedFromChat }),
+              ...(connection.botTeams && teamChat && { teamChat }),
+              ...(connection.botTeams &&
+                teamPreviewBy && {
+                  teamPreviewBy:
+                    "messageId" in teamPreviewBy
+                      ? { ...teamPreviewBy, from: speakers?.get(teamPreviewBy.messageId)?.from }
+                      : teamPreviewBy,
+                }),
+            }),
+          ),
           viewer,
         ),
         ...(seesAccounts(connection) && accounts && { connections: accounts }),
@@ -2062,7 +2084,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const viewer = viewerOf(to);
     return record.view((state) => {
       const hits = hitsFor(state, found.hits, viewer, () => whoStarted(state));
-      return { ...found, hits };
+      if (!to.botTeams) return { ...found, hits };
+      return {
+        ...found,
+        hits: hits.map((hit) => {
+          const teamAnswerIn = state.teamAnswerIn(hit.messageId);
+          return teamAnswerIn === undefined ? hit : { ...hit, teamAnswerIn };
+        }),
+      };
     });
   };
   /** The chats a read offers to archive many at once: those this person may. */
@@ -2086,6 +2115,21 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     );
     const seen = (turns: Turn[], requests: AgentRequest[]) =>
       heldFor({ turns, messages: [], requests }, connection);
+    const viewer = viewerOf(connection);
+    const canAnswer = (turnId: string) =>
+      record.view(
+        (state) =>
+          !state.team() ||
+          state
+            .requestsOf(turnId)
+            .some(
+              (request) =>
+                request.status === "open" &&
+                request.kind === "question" &&
+                !request.secret &&
+                takenFrom(state, request, viewer).answer,
+            ),
+      );
     return {
       ...value,
       ...(entries && {
@@ -2098,6 +2142,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ...(asked && {
         asked: asked.map((each) => ({
           ...each,
+          ...(each.openQuestion && each.run && { openQuestion: canAnswer(each.run.id) }),
           ...(each.state === "waiting" &&
             !theirs.has(each.run?.id) && { state: "working" as const }),
           run: each.run && seen([each.run], []).turns[0]!,

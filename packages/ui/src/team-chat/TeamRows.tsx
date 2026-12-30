@@ -442,6 +442,7 @@ function SettledRequest({
 function NeedsRow({ item, ask }: { item: TeamItem; ask: TeamAsk }) {
   const env = useCardEnv();
   const bot = useBotOf()(ask.botId);
+  const run = ask.stand?.run;
   const name = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
     const row = name.current?.closest(".team-said");
@@ -462,7 +463,7 @@ function NeedsRow({ item, ask }: { item: TeamItem; ask: TeamAsk }) {
         </Meta>
       }
     >
-      <BotRequests taskKey={ask.taskKey} bot={bot} env={env} />
+      {run && <BotRequests taskKey={ask.taskKey} bot={bot} env={env} runId={run.id} />}
     </Said>
   );
 }

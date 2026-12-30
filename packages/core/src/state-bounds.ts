@@ -2209,6 +2209,13 @@ const task = flagged<Task>()({
   lastRun: object<NonNullable<Task["lastRun"]>>()({ id: ID, status: ENUM, asks: FLAG }),
   waitsFor: ID,
   activityAt: NUMBER,
+  askedFromChat: ID,
+  teamPreviewBy: object<NonNullable<Task["teamPreviewBy"]>>()({
+    botId: ID,
+    messageId: ID,
+    from: person,
+    routine: FLAG,
+  }),
   teamChat: object<TeamChat>()({
     teamId: ID,
     route: ENUM,

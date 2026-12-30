@@ -244,13 +244,13 @@ import {
   type SendMode,
 } from "./live.ts";
 import {
-  AnswersNext,
   TEAM_BOX_WORDS,
   teamAtRows,
   teamSendName,
   whoMaySee,
   type OpenChatBox,
-} from "./team-chat/at-team.tsx";
+} from "./team-chat/at-team.ts";
+import "./team-chat/open-chat.css";
 import { AT_MENU_WORDS, ForeignAnswerError, linkableInBatches, shownAt } from "./at-menu.ts";
 import { menuHasKeyboard } from "./window-keys.ts";
 import { Menu, menuInSight } from "./Menu.tsx";
@@ -4383,7 +4383,7 @@ export function Composer({
     rows.push(
       <div className="shelf-row" data-wrap="" key="choose-bot">
         <span className="shelf-text" role="status">
-          These words come from two drafts. Choose who gets them.
+          {HAND_TO_WORDS.choose}
         </span>
       </div>,
     );
@@ -5369,7 +5369,14 @@ export function Composer({
             )}
             {/* A bot that is gone has no face: Send names it, and nobody else answers. */}
             {openChat && !stopsAll && (handTo === null || toBot) && (
-              <AnswersNext bot={toBot ?? bot} named={handTo !== null} />
+              <span
+                className="composer-answers"
+                data-named={handTo ? "" : undefined}
+                data-testid="composer-answers"
+                aria-hidden="true"
+              >
+                <Avatar key={(toBot ?? bot).id} bot={toBot ?? bot} />
+              </span>
             )}
             <button
               ref={sendRef}

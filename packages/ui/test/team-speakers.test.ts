@@ -11,6 +11,7 @@ import {
 } from "@clawtrate/core";
 import { createElement } from "react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { approvalCard, questionCard } from "../../engine-client/src/fold/cards.ts";
 import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import type { StoredEvent, Task as EngineTask } from "../../engine/src/wire/frames.ts";
@@ -70,6 +71,7 @@ type Given = {
   wordless?: true;
   /** The helper's task that waits on the person, though it answered. */
   waits?: string;
+  request?: "waiting" | "stopped" | "missing";
 };
 
 let shown: Renderer | null = null;
@@ -145,6 +147,12 @@ async function draw({ route = "open", actions = 0, cut, ...given }: Given = {}) 
         state: taskId === given.waits ? "waiting" : "answered",
       }) as TeamAsked,
   );
+  const helper = asked[0]!;
+  if (given.request) {
+    helper.state = given.request === "stopped" ? "stopped" : "waiting";
+    helper.openQuestion = helper.state === "stopped";
+    if (given.request !== "missing") helper.run = { ...transcript.runs[0]!, id: "team" };
+  }
   const entries = answers.map(
     ({ taskId, botId, said }, i) =>
       ({
@@ -176,6 +184,29 @@ async function draw({ route = "open", actions = 0, cut, ...given }: Given = {}) 
       ] as unknown as NonNullable<ClawtrateState["botTeams"]>,
     }),
   };
+  if (given.request) {
+    const request = {
+      id: "ask",
+      taskId: helper.taskKey,
+      status: "open",
+      answer: null,
+      options: [],
+      createdAt: T0,
+    };
+    state.transcripts[helper.taskKey] = {
+      ...transcript,
+      sessionKey: helper.taskKey,
+      questions: [
+        questionCard({ ...request, turnId: "team", kind: "question", prompt: "Which shelf?" }),
+      ],
+      approvals: [
+        approvalCard(
+          { ...request, turnId: "later", kind: "approval", prompt: "Move the labels?" },
+          helper.botId,
+        ),
+      ],
+    };
+  }
   const bridge = {
     info: { kind: "desktop", version: "1.0.0" },
     getState: () => state,
@@ -301,6 +332,19 @@ for (const route of ["open", "lead"] as const) {
     for (const way of waysIn(root)) await press(way);
     expect(new Set(opened)).toEqual(new Set(["moss/moss-2"]));
     if (route === "open") expect(plain(root)).toContain("2 actions");
+  });
+}
+
+for (const request of ["waiting", "stopped", "missing"] as const) {
+  it(`#8155: a helper's ${request} run never shows a later run's approval in the team chat`, async () => {
+    const { root } = await draw({ request });
+    const rows = host(root, (props) => props.className === "team-said");
+    const needs = rows.at(-1)!;
+    expect(waysIn(needs).map(nameOf)).toEqual(["Open in Moss"]);
+    expect(host(needs, (props) => props["data-testid"] === "approval-card")).toHaveLength(0);
+    expect(host(needs, (props) => props["data-testid"] === "question-card")).toHaveLength(
+      request === "missing" ? 0 : 1,
+    );
   });
 }
 
