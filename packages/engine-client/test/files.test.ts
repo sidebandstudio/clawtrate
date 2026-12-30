@@ -136,26 +136,65 @@ describe("files on a message, on the engine", () => {
     expect(() => store.get(ids)).toThrow("A file is no longer available; add it again.");
   });
 
-  it("#8423: opens each sent document by its own id even when names and sizes match", async () => {
+  it("#8423: a PDF sent with a picture's name opens as the PDF the engine recognized", async () => {
     const { me, store, session, key } = await task();
+    const bytes = Buffer.from("%PDF-1.4\nMap\n%%EOF");
+    await send(session, key, "Map", [hold(store, "photo.jpg", "image/jpeg", bytes)]);
+    const file = (await sentItem(me, key)).attachments![0]!;
+    expect(file).toMatchObject({ fileId: expect.any(String), mimeType: "application/pdf" });
+    const read = await session.apply({
+      type: "readChatFile",
+      key,
+      artifactId: file.fileId!,
+      stamp: stamp(me.client),
+    });
+    expect(read.status === "content" && Buffer.from(read.transfer.data, "base64")).toEqual(bytes);
+  });
+
+  it("#8423: opens each sent document by its own id even when names and sizes match", async () => {
+    const { me, store, session, key, address } = await task();
     const copies = [Buffer.from("East"), Buffer.from("West")];
     await send(
       session,
       key,
       "Maps",
-      copies.map((bytes) => hold(store, "map.txt", "text/plain", bytes)),
+      copies.map((bytes) => hold(store, "map.csv", "text/plain", bytes)),
     );
     const { attachments } = await sentItem(me, key);
+    // A citation lookup on a device that hasn't loaded the message must find both copies too.
+    const answer = await until(me.client, (state) =>
+      state.transcripts[key]?.items.find((item) => item.role === "assistant"),
+    );
+    const other = await peer(address, {
+      rewrite(frame) {
+        if (frame.t === "follow" && frame.stream === "task") frame.limit = 1;
+      },
+    });
+    await other.apply({ type: "openSession", key });
+    await until(other.client, (state) => state.transcripts[key]?.hasMore);
+    const named = await other.apply({
+      type: "listHandedFiles",
+      key,
+      stamp: stamp(other.client),
+      named: { title: "map.csv", before: answer.id },
+    });
+    expect(named.files).toMatchObject(
+      attachments!.map(({ fileId }) => ({ artifactId: fileId, own: true })),
+    );
     for (const [index, bytes] of copies.entries()) {
       const artifactId = attachments![index]!.fileId!;
       expect(artifactId).toBe(persons(me, key)[0]!.files[index]!.id);
-      const read = await session.apply({
-        type: "readChatFile",
-        key,
-        artifactId,
-        stamp: stamp(me.client),
-      });
-      expect(read.status === "content" && Buffer.from(read.transfer.data, "base64")).toEqual(bytes);
+      for (const viewer of [{ session, client: me.client }, other]) {
+        const read = await viewer.session.apply({
+          type: "readChatFile",
+          key,
+          artifactId,
+          stamp: stamp(viewer.client),
+        });
+        expect(read.status === "content" && Buffer.from(read.transfer.data, "base64")).toEqual(
+          bytes,
+        );
+      }
     }
   });
 

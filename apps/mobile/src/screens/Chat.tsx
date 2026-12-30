@@ -771,13 +771,15 @@ function RowView({
           taskKey={taskKey}
           messageKey={row.messageKey}
           files={row.files}
+          sentAt={row.sentAt}
           renderDocument={
             files &&
-            ((file) => (
+            ((file, place) => (
               <BotFile
                 key={file.artifactId}
                 taskKey={taskKey}
                 file={file}
+                place={place}
                 {...files}
                 onScreen={onScreen}
                 fill={false}

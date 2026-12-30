@@ -9,9 +9,9 @@ import { BotFile, BotFiles } from "../src/components/BotFiles.tsx";
 import { SHARE_WORDS, type ShareFile } from "../src/host/share.ts";
 import { createInlinePictures, DISPLAY_PIXELS } from "../src/inline-pictures.ts";
 import { DARK } from "../src/theme/tokens.ts";
-import { handedOverFiles } from "../src/transcript.ts";
+import { chatRows, handedOverFiles } from "../src/transcript.ts";
 import { creaturePng } from "./fixtures/creature-png.ts";
-import { said } from "./fixtures/run-model.ts";
+import { said, task, transcript } from "./fixtures/run-model.ts";
 
 const { runtime } = vi.hoisted(() => ({ runtime: vi.fn() }));
 vi.mock("../src/runtime.ts", () => ({ useRuntime: runtime }));
@@ -320,22 +320,34 @@ it.each(["row leaves", "gateway changes"] as const)(
   },
 );
 
-it("#8423: a document you sent opens beside chat by its stored id and offers Save", async () => {
+async function sentPdfs(ids: string[]) {
+  const attachments = ids.map((fileId) => ({
+    fileId,
+    fileName: "Map.pdf",
+    mimeType: "application/pdf",
+    sizeBytes: 4,
+  }));
+  const history = transcript(key, [said("user", "sent", "", { attachments, timestamp: 42 })]);
+  const rows = chatRows(task({ key, botId: "pip" }), history, "Pip", 100, {
+    connected: true,
+    closed: false,
+  });
+  const row = rows.find((each) => each.kind === "user")!;
   const onOpen = vi.fn();
   phone(vi.fn());
   await act(async () => {
     tree = create(
       createElement(SentFiles, {
         taskKey: key,
-        messageKey: "sent",
-        files: [
-          { fileId: artifactId, fileName: "Map.pdf", mimeType: "application/pdf", sizeBytes: 4 },
-        ],
+        messageKey: row.messageKey,
+        files: row.files,
+        sentAt: row.sentAt,
         onScreen: false,
-        renderDocument: (file) =>
+        renderDocument: (file, place) =>
           createElement(BotFile, {
             key: file.artifactId,
             file,
+            place,
             taskKey: key,
             drawnOn: stamp,
             canLoad: true,
@@ -346,6 +358,34 @@ it("#8423: a document you sent opens beside chat by its stored id and offers Sav
       }),
     );
   });
+  return onOpen;
+}
+
+it("#8423: two sent documents of one name and size show and announce their places", async () => {
+  await sentPdfs([artifactId, "second"]);
+  const labels = (id: string) =>
+    tree!.root
+      .findAll((n) => typeof n.type === "string" && n.props.testID === id)
+      .map((node) => node.props.accessibilityLabel);
+  expect(labels("bot-file-info")).toEqual(["Map.pdf, 1 of 2, 1 KB", "Map.pdf, 2 of 2, 1 KB"]);
+  expect(labels("bot-file-save")).toEqual(["Save Map.pdf, 1 of 2", "Save Map.pdf, 2 of 2"]);
+  for (const place of ["1 of 2", "2 of 2"]) {
+    expect(
+      tree!.root.findAll(
+        (n) => (n.type as unknown) === "Text" && n.children.join("").includes(place),
+      ),
+    ).toHaveLength(1);
+  }
+});
+
+it("#8423: the reader gets the time of the message you sent the document with", async () => {
+  const onOpen = await sentPdfs([artifactId]);
+  await act(async () => host("bot-file-info").props.onPress({ nativeEvent: {} }));
+  expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ artifactId, sentAt: 42 }));
+});
+
+it("#8423: a document you sent opens beside chat by its stored id and offers Save", async () => {
+  const onOpen = await sentPdfs([artifactId]);
   await act(async () => host("bot-file-info").props.onPress({ nativeEvent: {} }));
   expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ artifactId, name: "Map.pdf" }));
   expect(host("bot-file-save").props.accessibilityLabel).toBe("Save Map.pdf");

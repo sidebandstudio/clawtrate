@@ -214,15 +214,19 @@ export function kindOf(name: string, mimeType: string | null): Kind {
   return byType ?? "other";
 }
 
-export function sentDocument({
-  fileId,
-  fileName,
-  mimeType,
-  sizeBytes,
-}: SentAttachment): ChatFile | null {
+export function sentDocument(
+  { fileId, fileName, mimeType, sizeBytes }: SentAttachment,
+  messageId?: string | null,
+): ChatFile | null {
   if (!fileId || ["picture", "svg", "audio", "video"].includes(kindOf(fileName, mimeType)))
     return null;
-  return { artifactId: fileId, name: fileName, mimeType, sizeBytes };
+  return {
+    artifactId: fileId,
+    name: fileName,
+    mimeType,
+    sizeBytes,
+    ...(messageId && { messageId }),
+  };
 }
 
 /**

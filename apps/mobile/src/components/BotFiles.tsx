@@ -161,6 +161,7 @@ function usePreview(
 export function BotFile({
   taskKey,
   file,
+  place,
   drawnOn,
   canLoad,
   onScreen,
@@ -169,6 +170,7 @@ export function BotFile({
 }: {
   taskKey: string;
   file: ChatFile;
+  place?: string | undefined;
   drawnOn: ShownStamp;
   canLoad: boolean;
   onScreen: boolean;
@@ -189,6 +191,8 @@ export function BotFile({
   } = usePreview(taskKey, drawnOn, onOpen);
   const view = botFileView(file, phase, canLoad, engine);
   const size = file.sizeBytes === null ? "" : fileSize(file.sizeBytes);
+  const detail = [place, size].filter(Boolean).join(" · ");
+  const name = [file.name, place].filter(Boolean).join(", ");
 
   const { artifactId } = file;
   const canRead = view.action !== null;
@@ -278,7 +282,7 @@ export function BotFile({
           disabled={!canRead || view.busy || previewReading}
           onPress={() => preview()}
           accessibilityLabel={[
-            [file.name, file.updates && "Updated", size].filter(Boolean).join(", "),
+            [name, file.updates && "Updated", size].filter(Boolean).join(", "),
             note,
           ]
             .filter(Boolean)
@@ -310,14 +314,14 @@ export function BotFile({
             )}
             <View style={{ flexShrink: 1 }}>
               <Txt size={S["text-sm"]}>{file.name}</Txt>
-              {size !== "" && (
+              {detail !== "" && (
                 <Txt size={S["text-sm"]} color="text-muted">
                   {file.updates && (
                     <Txt size={S["text-sm"]} color="text-faint">
                       Updated ·{" "}
                     </Txt>
                   )}
-                  {size}
+                  {detail}
                 </Txt>
               )}
             </View>
@@ -331,7 +335,7 @@ export function BotFile({
         {view.action !== null && (
           <Button
             label={view.action === "save" ? W.save : W.tryAgain}
-            spoken={view.action === "save" ? `Save ${file.name}` : `Try again to save ${file.name}`}
+            spoken={view.action === "save" ? `Save ${name}` : `Try again to save ${name}`}
             hint="Opens the share sheet"
             busy={view.busy}
             disabled={previewReading}

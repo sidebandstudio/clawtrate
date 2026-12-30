@@ -112,6 +112,7 @@ export type ChatRow =
       messageKey: string | null;
       /** The files the person sent with it, in the order sent. */
       files: readonly SentAttachment[];
+      sentAt?: number;
       steered?: true;
       /** The gateway's id of its row, what its actions name (`MessageActions`). */
       messageId?: string;
@@ -699,6 +700,7 @@ function rowsOf(
         text,
         messageKey: item.idempotencyKey ?? item.messageId ?? null,
         files,
+        ...(files.length && item.timestamp !== null && { sentAt: item.timestamp }),
         ...(steered ? { steered: true as const } : {}),
         ...(item.messageId ? { messageId: item.messageId } : {}),
         ...(item.replyTo ? { replyTo: item.replyTo } : {}),

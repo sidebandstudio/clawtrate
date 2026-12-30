@@ -97,7 +97,8 @@ export const ownDocument = (message: Message, file: TaskFile) =>
   message.handed !== false &&
   !isShownPictureType(file.type) &&
   file.type !== "application/vnd.clawtrate.page" &&
-  !["audio", "video", "picture"].includes(guessKind(file.name));
+  (file.type === "application/pdf" ||
+    !["audio", "video", "picture"].includes(guessKind(file.name)));
 
 /** The files a person sent with a message, as a screen draws them. */
 const attachmentsOf = (message: Message, delivered: boolean) =>

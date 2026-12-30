@@ -41,6 +41,7 @@ import {
 import { loadSentPicture } from "../sent-pictures.ts";
 import { createViewer } from "../host/share.ts";
 import { S, useTheme, type Theme } from "../theme/index.ts";
+import { messageFilePlaces } from "../../../../packages/ui/src/same-name-files.ts";
 import { sentDocument } from "../../../../packages/ui/src/work/file-kind.ts";
 import { shownStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { CloseIcon, FileIcon, ShareIcon } from "./icons.tsx";
@@ -425,16 +426,19 @@ export function SentFiles({
   files,
   onScreen,
   renderDocument,
+  sentAt,
   children,
 }: {
   taskKey: string;
   messageKey: string | null;
   files: readonly SentAttachment[];
   onScreen: boolean;
-  renderDocument?: ((file: ChatFile) => ReactNode) | undefined;
+  renderDocument?: ((file: ChatFile, place: string | undefined) => ReactNode) | undefined;
+  sentAt?: number | undefined;
   /** The person's words, when the message has them. */
   children?: ReactNode;
 }) {
+  const places = messageFilePlaces(files);
   return (
     <>
       {files.length > 0 && (
@@ -446,7 +450,10 @@ export function SentFiles({
         >
           {files.map((file, index) => {
             const document = sentDocument(file);
-            if (document && renderDocument) return renderDocument(document);
+            if (document && renderDocument) {
+              if (sentAt !== undefined) document.sentAt = sentAt;
+              return renderDocument(document, places[index]);
+            }
             return drawsAsPicture(file) ? (
               <SentPicture
                 key={index}

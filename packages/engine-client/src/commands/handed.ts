@@ -10,6 +10,7 @@ import {
   isReducedPictureSize,
   MAX_CHAT_FILE_BYTES,
   MAX_HANDED_FILES,
+  MAX_HISTORY_ITEMS,
   ownPictureRead,
   type ChatFileRead,
   type ChatPictureRead,
@@ -20,6 +21,7 @@ import {
 import { FILE_GONE, type HandedFile, type Message } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { mailCopiesKept } from "../fold/cards.ts";
+import type { EarlierPage } from "../fold/record.ts";
 import { isHandedPicture, ownDocument } from "../fold/transcript.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers, Viewer } from "../session.ts";
@@ -195,7 +197,44 @@ async function handedPages(
   return { files, whole: false };
 }
 
-/** Every one of them, kept as last read. */
+// task.handed lists only bot files. A citation must also check your older messages before
+// opening a single match. Read without steps, leaving the chat's scroll position alone.
+async function namedDocuments(
+  client: EngineClient,
+  key: string,
+  stamp: GatewayStamp,
+  title: string,
+  until: number,
+) {
+  const record = client.record(key);
+  if (!record || record.skipped?.some((gap) => gap.tooLarge)) throw new Error(LIST_FAILED);
+  const found = new Map<string, HandedFile>();
+  let page: EarlierPage = record;
+  for (let n = 0; ; n++) {
+    for (const message of page.messages) {
+      if (message.role !== "person" || !message.files.length || message.ordinal >= until) continue;
+      if (page.turns.some((turn) => turn.messageId === message.id && turn.status === "queued"))
+        continue;
+      for (const file of message.files) {
+        if (ownDocument(message, file) && quoteTitle(file.name) === title)
+          found.set(file.id, { ...file, ordinal: message.ordinal, at: message.createdAt });
+      }
+    }
+    if (!page.earlier) return found;
+    const before =
+      page.messages.find((message) => !page.apart?.includes(message.id))?.id ?? page.oldest;
+    if (!before || n >= MAX_HANDED_PAGES) throw new Error(LIST_FAILED);
+    heldTo(client, stamp);
+    page = (await client.read("task.history", {
+      taskId: key,
+      before,
+      limit: MAX_HISTORY_ITEMS,
+      steps: false,
+    })) as EarlierPage;
+  }
+}
+
+/** Every file handed over by the bot, kept as last read. */
 async function allHanded(
   client: EngineClient,
   stamp: GatewayStamp,
@@ -360,13 +399,28 @@ export const HANDED_COMMANDS = {
       const asked = placeOf(before);
       if (asked === undefined) throw new Error(LIST_FAILED);
       // With `until` no message held here, the files before `before` are all there is to say.
-      const read = await handedPages(viewer.client, key, Math.max(asked, placeOf(until) ?? asked));
+      const end = Math.max(asked, placeOf(until) ?? asked);
+      const [read, own] = await Promise.all([
+        handedPages(viewer.client, key, end),
+        namedDocuments(viewer.client, key, command.stamp, title, end),
+      ]);
       if (!read.whole) throw new Error(LIST_FAILED);
-      const found = read.files.filter((file) => quoteTitle(entryOf(file).name) === title);
+      heldTo(viewer.client, command.stamp);
+      const found = read.files
+        .filter((file) => quoteTitle(entryOf(file).name) === title)
+        .concat([...own.values()])
+        .sort((a, b) => b.ordinal - a.ordinal);
       // One sent since `before` counts only beside one sent before it: that one was asked about.
       const files = found.some((file) => file.ordinal < asked) ? found : [];
-      keep(viewer.client, command.stamp, key, files);
-      return { files: files.slice(0, MAX_HANDED_FILES).map(entryOf), total: files.length };
+      const shown = files.slice(0, MAX_HANDED_FILES);
+      keep(viewer.client, command.stamp, key, shown);
+      return {
+        files: shown.map((file) => ({
+          ...entryOf(file),
+          ...(own.has(file.id) && { own: true as const }),
+        })),
+        total: files.length,
+      };
     }
     if (command.after !== undefined) {
       const page = (await viewer.client.read("task.handed", {
