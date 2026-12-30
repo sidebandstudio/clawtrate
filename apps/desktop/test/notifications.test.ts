@@ -42,12 +42,12 @@ import {
   TASK_CHOICES_FULL,
   type DeliveredNotification,
   type NotificationSettings,
-  openSystemNotifications,
   serveNotifications,
   startNotifications,
   systemNotifierFor,
   type SystemNotifier,
 } from "../src/main/notifications.ts";
+import { openSystemNotifications } from "../src/main/open-system-notifications.ts";
 import { localHomeOf } from "../../../packages/ui/src/local-home.ts";
 import { pairingId } from "../src/host/saved-view.ts";
 import { notificationCenter } from "./notification-center.ts";

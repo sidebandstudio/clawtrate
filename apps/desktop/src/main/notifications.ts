@@ -4,7 +4,6 @@
 // holds the one the person chose until the window takes it. The system's own notification is
 // behind `SystemNotifier`, so a test uses a stand-in and never shows a real one.
 
-import { APP_ID } from "./identity.ts";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { open, rename, rm, writeFile } from "node:fs/promises";
@@ -1966,26 +1965,6 @@ export function followEngine<State extends NoticeState>(
 ): () => void {
   notifications.update(engine.state, false);
   return engine.store.subscribe((state) => notifications.update(state, engine.handlingEvent()));
-}
-
-/** Only the host picks a destination. Windows exposes the list of notification senders. */
-export async function openSystemNotifications(
-  platform: string,
-  open: (url: string) => Promise<void>,
-): Promise<boolean> {
-  const url =
-    platform === "darwin"
-      ? `x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=${APP_ID}`
-      : platform === "win32"
-        ? "ms-settings:notifications"
-        : null;
-  if (!url) return false;
-  try {
-    await open(url);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /**

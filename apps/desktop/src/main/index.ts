@@ -146,11 +146,11 @@ import {
   followEngine,
   notificationFileAt,
   notificationsOfCopy,
-  openSystemNotifications,
   serveNotifications,
   startNotifications,
   systemNotifierFor,
 } from "./notifications.ts";
+import { openSystemNotifications } from "./open-system-notifications.ts";
 import { removeWindowsToasts } from "./windows-toast-history.ts";
 import { notificationSettings } from "./notification-settings.ts";
 import { OpenedPictures } from "./open-picture.ts";
