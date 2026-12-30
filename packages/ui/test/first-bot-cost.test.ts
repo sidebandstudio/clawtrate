@@ -175,7 +175,9 @@ async function window(first: boolean, became: Became, yes = false) {
     /** The Create's answer is lost with the connection. */
     lose: () =>
       act(async () => {
-        const lost = new Error("The engine didn't confirm it.");
+        const lost = new Error(
+          "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+        );
         answers.at(-1)!.reject(Object.assign(lost, { name: "OutcomeUnknownError" }));
       }),
     answer: () => act(async () => answers.at(-1)!.resolve({ botId: MADE.id, missing: [] })),

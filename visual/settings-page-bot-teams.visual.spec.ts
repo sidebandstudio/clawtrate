@@ -691,7 +691,9 @@ test.describe("bot teams, one size", () => {
     await sheet.getByLabel("Team name").fill("Homes");
     await sheet.getByRole("button", { name: "Set roles" }).click();
     await sheet.getByRole("button", { name: "Save changes" }).click();
-    await expect(sheet.getByRole("alert")).toHaveText("The engine didn't confirm it.");
+    await expect(sheet.getByRole("alert")).toHaveText(
+      "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+    );
     await sheet.getByRole("button", { name: "Save changes" }).click();
     await expect(sheet).toHaveCount(0);
     await expect(settings.getByTestId("rail-notice")).toContainText("Updated Homes");
@@ -708,7 +710,9 @@ test.describe("bot teams, one size", () => {
     await sheet.getByRole("checkbox", { name: "Marlow" }).check();
     await sheet.getByRole("button", { name: "Set roles" }).click();
     await sheet.getByRole("button", { name: "Create team" }).click();
-    await expect(sheet.getByRole("alert")).toHaveText("The engine didn't confirm it.");
+    await expect(sheet.getByRole("alert")).toHaveText(
+      "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+    );
     await sheet.getByRole("button", { name: "Create team" }).click();
     await expect(sheet).toHaveCount(0);
     await expect(settings.getByTestId("rail-notice")).toContainText("Created Release check");

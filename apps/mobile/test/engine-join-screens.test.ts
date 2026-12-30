@@ -867,7 +867,7 @@ describe("the engine's connection screens", () => {
   ])(
     "#7835: Forget counts this computer's waiting entries before connecting (%s)",
     async (destructive, warning) => {
-      const entry = { id: "one", change: { values: [["name", "Squ"]] } };
+      const entry = { id: "one", change: { before: [], values: [["name", "Squ"]] } };
       const sets = { writes: JSON.stringify([entry]) };
       const keychain = memoryStorage({
         "engine.apps.here": JSON.stringify({

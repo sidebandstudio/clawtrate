@@ -10,6 +10,7 @@
 
 import {
   CHANGED_WHILE_CHOOSING,
+  ENGINE_AWAY,
   HostReplyLost,
   MADE_THEN_REMOVED,
   MAX_MESSAGE_CHARS,
@@ -125,7 +126,8 @@ export function createOutcome(error: unknown): "unconfirmed" | "not-sent" | "ref
   )
     return "unconfirmed";
   if (
-    /Not connected to the (engine|preview host)/.test(words) ||
+    words.includes(ENGINE_AWAY) ||
+    words.includes("Not connected to the preview host") ||
     words.includes(CHANGED_WHILE_CHOOSING)
   )
     return "not-sent";
