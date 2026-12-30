@@ -346,20 +346,22 @@ function RenameSheet({
   const { c } = useTheme();
   const sheet = useSheetAnimation();
   const { draft, was, busy = false, error } = rename;
+  const latest = useRef(draft);
   const close = () => onRename((current) => (current === rename ? null : current));
   // Sent once: a second tap before the answer sends nothing more.
   const pending = useRef(false);
   const problem = nameProblem(draft, account.nameMax);
   const save = async () => {
-    if (busy || pending.current || problem !== null) return;
+    const text = latest.current;
+    if (busy || pending.current || nameProblem(text, account.nameMax) !== null) return;
     pending.current = true;
-    const attempt = { id: account.id, draft, was, busy: true };
+    const attempt = { id: account.id, draft: text, was, busy: true };
     onRename(attempt);
     try {
       await send({
         type: "setAccountLabel",
         profileId: account.id,
-        label: draft.trim(),
+        label: text.trim(),
         stamp: opened,
         was,
       });
@@ -371,7 +373,7 @@ function RenameSheet({
       // The field stays with what was typed; Done again renames over the name it has now.
       const now = client.store.get().accounts.accounts.find((each) => each.id === account.id);
       onRename((current) =>
-        current === attempt ? { ...rename, was: now?.label ?? was, error } : current,
+        current === attempt ? { ...rename, draft: text, was: now?.label ?? was, error } : current,
       );
     } finally {
       pending.current = false;
@@ -417,7 +419,9 @@ function RenameSheet({
             testID="provider-rename-field"
             value={draft}
             onChangeText={(text) => {
-              if (!busy && !pending.current) onRename({ id: account.id, draft: text, was });
+              if (busy || pending.current) return;
+              latest.current = text;
+              onRename({ id: account.id, draft: text, was });
             }}
             autoFocus
             // Drawn again with a name half typed, the field goes on from it rather than selecting it.

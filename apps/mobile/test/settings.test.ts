@@ -3187,6 +3187,27 @@ describe("Providers in iPhone Settings on the engine", () => {
     ).toEqual([]);
   });
 
+  it("#8274: Done sends the last subscription name typed before redraw and keeps it on refusal", async () => {
+    const { renderer, send } = open(
+      vi.fn(async (command: BridgeCommand) => {
+        if (command.type === "setAccountLabel") throw new Error("That name is taken.");
+      }),
+    );
+    press(renderer, "providers-open");
+    press(renderer, "provider-rename-claude:work");
+    const field = () => renderer.root.findByProps({ testID: "provider-rename-field" }).props;
+    act(() => field().onChangeText("Studio"));
+    const draft = "Studio work ";
+    await act(async () => {
+      field().onChangeText(draft);
+      field().onSubmitEditing({ nativeEvent: { text: draft } });
+    });
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "setAccountLabel", label: "Studio work" }),
+    );
+    expect(field().value).toBe(draft);
+  });
+
   it("F-476: renames an added subscription over the name it showed, and keeps a refusal's words", async () => {
     let refuse = true;
     const send = vi.fn(async (command: BridgeCommand): Promise<unknown> => {

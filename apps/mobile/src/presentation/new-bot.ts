@@ -115,9 +115,9 @@ export type NewBotDraft = {
   permissions?: "full" | "ask";
   /** The Create a press sent on the engine and no answer ended (`engineCreate`). */
   tried: TriedCreate | null;
-  /** The draft still belongs to its card after a refusal, but Create cannot use it again. */
   suggested?: BotTeamPress | undefined;
-  proposalRefused?: boolean;
+  /** A refused suggestion becomes an ordinary draft, with the earlier one still waiting. */
+  previous?: NewBotDraft | undefined;
 };
 
 export const freshNewBot = (): NewBotDraft => ({
@@ -170,8 +170,6 @@ export function newBotSetup(
 
 export function useNewBotDraft(gatewayId: string | null) {
   const [draft, setDraft] = useState(freshNewBot);
-  // The person's own draft, put by while New bot holds a bot's suggestion.
-  const own = useRef<NewBotDraft | null>(null);
   // Each suggestion as it was when New bot was left, by its card, until its bot is made (#5864).
   const suggestions = useRef(new Map<string, NewBotDraft>());
   const cardOf = ({ messageId, proposalId }: BotTeamPress) =>
@@ -188,34 +186,25 @@ export function useNewBotDraft(gatewayId: string | null) {
         suggested: undefined,
       }));
   }
-  const ownAgain = (current: NewBotDraft, otherwise: NewBotDraft) =>
-    current.suggested ? (own.current ?? freshNewBot()) : otherwise;
   return {
     draft,
     patch: (patch: Partial<NewBotDraft>) => setDraft((current) => ({ ...current, ...patch })),
-    reset: () =>
-      setDraft((current) => {
-        if (current.suggested) suggestions.current.delete(cardOf(current.suggested));
-        return ownAgain(current, freshNewBot());
-      }),
-    /** New bot filled in with a bot's suggestion, as it was left there before. */
-    suggest: ({ name, job, proposal }: Pick<SuggestedBot, "name" | "job" | "proposal">) =>
-      setDraft((current) => {
-        if (!current.suggested) own.current = current;
-        return (
-          suggestions.current.get(cardOf(proposal)) ?? {
-            ...freshNewBot(),
-            name,
-            job,
-            suggested: proposal,
-          }
-        );
-      }),
-    /** New bot was left: a suggestion's draft is put by for its card, and the person's own is back. */
+    reset: () => setDraft((current) => current.previous ?? freshNewBot()),
+    suggest: ({ name, job, proposal }: Pick<SuggestedBot, "name" | "job" | "proposal">) => {
+      const card = cardOf(proposal);
+      const left = suggestions.current.get(card);
+      suggestions.current.delete(card);
+      setDraft((current) => ({
+        ...(left ?? { ...freshNewBot(), name, job, suggested: proposal }),
+        previous: current.suggested ? current.previous : current,
+      }));
+    },
     leave: () =>
       setDraft((current) => {
-        if (current.suggested) suggestions.current.set(cardOf(current.suggested), current);
-        return ownAgain(current, current);
+        if (!current.suggested) return current;
+        const { previous, ...left } = current;
+        suggestions.current.set(cardOf(current.suggested), left);
+        return previous ?? freshNewBot();
       }),
   };
 }

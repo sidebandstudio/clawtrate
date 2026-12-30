@@ -353,7 +353,7 @@ function NewBot({
                 job,
                 avatar,
                 permissions,
-                ...(draft.suggested && !draft.proposalRefused && { proposal: draft.suggested }),
+                ...(draft.suggested && { proposal: draft.suggested }),
               },
               picture,
               stamp,
@@ -388,7 +388,7 @@ function NewBot({
       // Refused: the next press is a new Create.
       if (createOutcome(error) === "refused") setDraft({ tried: null });
       const said = error instanceof Error ? error.message : String(error);
-      if (draft.suggested && isProposalRefused(said)) setDraft({ proposalRefused: true });
+      if (draft.suggested && isProposalRefused(said)) setDraft({ suggested: undefined });
       if (live()) {
         setProblem(engine ? createFailedWords(name, error, redact) : COULD_NOT_CREATE);
         announce("Could not create the bot");

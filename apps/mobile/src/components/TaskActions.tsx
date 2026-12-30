@@ -1272,19 +1272,21 @@ function RenameSheet({
   const { c } = useTheme();
   const sheet = useSheetAnimation();
   const [value, setValue] = useState(draft ?? title);
+  const latest = useRef(value);
   const [error, setError] = useState<string | null>(null);
   // Sent once: a second press before the sheet has gone sends nothing more.
   const sent = useRef(false);
   const save = () => {
     if (sent.current) return;
-    const label = asLabel(value);
+    const text = latest.current;
+    const label = asLabel(text);
     if (!label) {
       setError(W.empty);
       say(W.empty);
       return;
     }
     if (label === title) return onCancel();
-    const waits = onSave(label, value);
+    const waits = onSave(label, text);
     if (waits) {
       setError(waits);
       say(waits);
@@ -1314,6 +1316,7 @@ function RenameSheet({
             testID="rename-field"
             value={value}
             onChangeText={(text) => {
+              latest.current = text;
               setValue(text);
               onDraft(text);
               setError(null);
