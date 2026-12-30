@@ -97,6 +97,17 @@ export function itemText(item: TranscriptItem): string {
     .join("\n\n");
 }
 
+export const BRANCH_TASK = "New task from here";
+
+export function branchReplies(transcript: Transcript): Set<string> {
+  const ids = new Set<string>();
+  for (const item of transcript.items) {
+    if (item.via) return new Set();
+    if (item.branchable && item.messageId) ids.add(item.messageId);
+  }
+  return ids;
+}
+
 export const MAKE_ROUTINE = "Make routine";
 
 /** A line of a block quote, as a pasted quote or an "Ask about this" passage starts. */

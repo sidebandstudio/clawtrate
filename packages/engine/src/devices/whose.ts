@@ -75,6 +75,7 @@ export const WRITES: ReadonlySet<string> = new Set([
   "task.suggestions.dismiss",
   "message.settle",
   "message.at-reset",
+  "task.branch",
   "task.handTo",
   "queued.send-now",
   "queued.send-with",

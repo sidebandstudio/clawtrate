@@ -75,7 +75,7 @@ export async function moveTo(
     undefined,
     true,
     true,
-    [...MOVED_LIMITS, "routineSkip"],
+    [...MOVED_LIMITS, "routineSkip", "readUnproven"],
   );
   const { botId } = moved!;
   const chats = new Map(

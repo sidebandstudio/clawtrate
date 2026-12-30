@@ -329,6 +329,7 @@ function redactRow(
   if (row.kind === "engine-line")
     return {
       ...row,
+      ...(row.branch && { branch: { ...row.branch, title: redact(row.branch.title) } }),
       before: redact(row.before),
       path: row.path && redact(row.path),
       after: redact(row.after),
@@ -944,8 +945,25 @@ function RowView({
           {row.text}
         </Txt>
       );
-    case "engine-line":
-      return <EngineLine words={row} />;
+    case "engine-line": {
+      const { branch, botId } = row;
+      return (
+        <EngineLine
+          words={row}
+          open={
+            branch && botId && messaged?.onOpen
+              ? () =>
+                  messaged.onOpen?.({
+                    botId,
+                    key: branch.taskId,
+                    messageId: branch.messageId,
+                    runId: null,
+                  })
+              : undefined
+          }
+        />
+      );
+    }
     case "brief-proposal":
       return <BriefProposal key={row.line.proposalId} row={row} taskKey={taskKey} />;
     case "bot-proposal":
@@ -1625,6 +1643,10 @@ export function Chat({
     covered,
     replies: replies && may.writes,
     composer: may.writes,
+    branched:
+      state.connection.branchTask && may.writes && !task.teamChat && onOpenTask
+        ? (key) => onOpen({ botId: bot.id, key, runId: null, compose: true })
+        : undefined,
     makeRoutine: routineBot
       ? (text) => {
           const { routines } = state;
