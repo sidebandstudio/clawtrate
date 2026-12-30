@@ -3230,7 +3230,8 @@ export function Conversation({
       ),
     [runs],
   );
-  const here = { machine, key: task?.key, known, alerts: new Set<string>() };
+  const earlier = transcript?.hasMore;
+  const here = { machine, key: task?.key, known, earlier, alerts: new Set<string>() };
   const [read, setRead] = useState(here);
   const before = read.known;
   if (machine !== read.machine || here.key !== read.key) setRead(here);
@@ -3239,7 +3240,8 @@ export function Conversation({
     if (!before) setRead(here);
     else if (runs.some(({ id }) => known.get(id) !== before.get(id))) {
       // Loading earlier messages puts history before the first run already in view.
-      const first = runs.findIndex(({ id }) => before.has(id));
+      // With no run in view and nothing earlier left to load, all are new.
+      const first = before.size || read.earlier ? runs.findIndex(({ id }) => before.has(id)) : 0;
       if (first >= 0)
         for (const run of runs.slice(first))
           if (known.get(run.id) && before.get(run.id) !== run.state) here.alerts.add(run.id);

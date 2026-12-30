@@ -346,12 +346,17 @@ describe("the conversation's polite live region", () => {
     await read(first, second, third);
     await read(first, second, third, later);
     expect(region()).toBe("Copied");
-    // Nor is what loads into a list that held none.
-    await show(view([otto], juniper, "loading"));
-    await show(view([otto], otto, "loading"));
-    await read();
-    await read(first, second);
-    expect(region()).toBe("Copied");
+    // Nor is what loads into a list that held none, unless nothing earlier was left to load.
+    for (const hasMore of [true, false]) {
+      await show(view([otto], juniper, "loading"));
+      await show(view([otto], otto, "loading"));
+      await press(`Copied ${hasMore}`);
+      const empty = view([otto], otto, false);
+      Object.assign(state.transcripts["t-otto"]!, { runs: [], hasMore });
+      await show(empty);
+      await read(first);
+      expect(region()).toBe(hasMore ? "Copied true" : "Otto: First.");
+    }
   });
 
   it("#8425: loading an older failure before a running turn never raises an alert", async () => {
