@@ -212,6 +212,7 @@ describe("the engine through the push sender", () => {
         engineId: record.engineId,
         sequence: record.sequence(),
         startedAt: 0,
+        revision: expect.any(Number),
         widgets: kept,
         working: [],
       });
@@ -244,7 +245,14 @@ describe("the engine through the push sender", () => {
     expect(welcome).toMatchObject({ pushWidgets: true, pushActivities: true });
     const activityStart = await registerFor(url, "activity-start");
     const address = await registerFor(url, "activity");
-    expect(await ask(phone, "call", "device.push.set", { activityStart })).toMatchObject({
+    const own = createECDH("prime256v1");
+    own.generateKeys();
+    const auth = randomBytes(16);
+    const key = {
+      p256dh: own.getPublicKey().toString("base64url"),
+      auth: auth.toString("base64url"),
+    };
+    expect(await ask(phone, "call", "device.push.set", { activityStart, key })).toMatchObject({
       ok: true,
     });
     const taskId = await command(me, "task.create", { botId: "bot-1" });
@@ -275,7 +283,7 @@ describe("the engine through the push sender", () => {
         aps: {
           event,
           "content-state": { state, since: 0 },
-          ...(event === "start" && { attributes: { taskId, turnId } }),
+          ...(event === "start" && { attributes: { route: expect.any(String) } }),
         },
       });
       clock.advance(1_000);

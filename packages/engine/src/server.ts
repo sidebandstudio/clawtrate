@@ -1064,9 +1064,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         });
   const deviceConnected = (id: string): boolean =>
     [...connections].some((connection) => connection.deviceId === id && !connection.refused);
+  const startedAt = clock.now();
+  let revision = 0;
+  const nextWidgetVersion = () => ({ startedAt, revision: ++revision });
   const screens =
     notifier &&
     widgetPushes({
+      version: nextWidgetVersion,
       record,
       devices,
       notifier,
@@ -1359,6 +1363,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       {
         t: "shell" as const,
         ...shared,
+        ...(connection.widgets && { widgetVersion: nextWidgetVersion() }),
         // Which machine a bot works on, was allowed something on, or a run waits for, goes with the
         // machines alone.
         bots: managing
@@ -4233,9 +4238,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       proposalReceipts: true,
       pageRevisions: true,
       botEdits: true,
+      importFileTarget: true,
       askFirst: { tools: [...ASK_FIRST_TOOLS], on: ASKS_HELD },
       queueSends: true,
       sendsAsRun: true,
+      copySource: true,
       ...(seesMachines(connection) && { retryTargets: true as const }),
       waitsAsSent: true,
       ...(given.includes("operate") && { handTo: {} }),

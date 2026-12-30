@@ -54,25 +54,13 @@ struct WidgetRefresh: Decodable {
           BriefKeychain.read("widgetPush.\(engineId)") == data
         else { continue }
 
-        // Repeated fetches of the same snapshot must not restart the clock.
-        let seen = "widgetSeen.\(engineId)"
-        let digest = Data(SHA256.hash(data: Data(sealed.utf8)))
-        let board = "working.\(engineId)"
-        guard BriefKeychain.read(seen) != digest,
-          let updated = list.updatedBoard(BriefKeychain.read(board), at: .now)
+        guard let board = list.updatedBoard(WidgetSnapshot.read(engineId)?.board, at: .now),
+          let item = try? WidgetSnapshot(board: board, list: snapshot)
         else { continue }
-        let widgets = "widgets.\(engineId)"
-        // Forget can run in the app between checking the registration and writing the last item.
-        defer {
-          if BriefKeychain.read("widgetPush.\(engineId)") == nil {
-            for item in [widgets, board, seen] { BriefKeychain.delete(item) }
-          }
+        try? item.publish(engineId)
+        if BriefKeychain.read("widgetPush.\(engineId)") != data || BriefKeychain.read("key") != stored {
+          BriefKeychain.delete(item.account(engineId))
         }
-        do {
-          try BriefKeychain.write(widgets, snapshot)
-          try BriefKeychain.write(board, updated)
-          try BriefKeychain.write(seen, digest)
-        } catch { continue }
       }
     }
   }

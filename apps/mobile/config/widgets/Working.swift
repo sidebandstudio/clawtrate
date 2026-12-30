@@ -4,14 +4,13 @@ import WidgetKit
 
 extension Working {
   static func read(_ engine: String) -> Working {
-    guard let data = BriefKeychain.read("working.\(engine)"),
+    guard let data = WidgetSnapshot.read(engine)?.board,
       let working = try? JSONDecoder().decode(Working.self, from: data)
     else { return Working() }
     return working
   }
 
   func run(_ task: BotActivity, _ state: RunState, since: Double, stale: Bool = false) -> BotRun {
-    // Pushes can name a bot by its private notification code.
     let bot = owners[task.taskId] ?? task.botId
     let face = Faces.read(task.engineId, bot)
     return BotRun(id: "\(task.engineId)/\(task.taskId)/\(task.turnId)", name: names[bot] ?? task.name,
@@ -40,8 +39,7 @@ private struct NowProvider: TimelineProvider {
   func placeholder(in context: Context) -> Runs { Runs() }
   private func current() -> Runs {
     var runs = Runs()
-    for account in BriefKeychain.accounts() where account.hasPrefix("working.") {
-      let engine = String(account.dropFirst("working.".count))
+    for engine in WidgetSnapshot.latest(BriefKeychain.accounts()).keys.sorted() {
       let working = Working.read(engine)
       for item in working.items {
         let task = BotActivity(engineId: engine, botId: item.botId, taskId: item.taskId, turnId: item.turnId)
@@ -57,7 +55,7 @@ private struct NowProvider: TimelineProvider {
         runs.idle = BotRun(id: bot, face: scene)
       }
     }
-    runs.rows.sort { $0.state == .needsYou && $1.state != .needsYou }
+    runs.rows.sort { $0.asking && !$1.asking }
     return runs
   }
 
@@ -148,7 +146,7 @@ struct LiveRun: Widget {
         RunFace(run: run, ink: ink).frame(width: 26, height: 26).padding([.top, .trailing], 4)
       }
       .widgetURL(run.url)
-      .keylineTint(ink.color(run.state.tone))
+      .keylineTint(ink.color(run.tone))
     }
   }
 }

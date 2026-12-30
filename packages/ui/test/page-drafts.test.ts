@@ -51,11 +51,11 @@ const close = async () => {
   if (tree) await act(async () => tree!.unmount());
   tree = null;
 };
-async function open(engineId = "engine-a", botId = "pip") {
+async function open(engineId = "engine-a", botId = "pip", kind = KIND) {
   await close();
   const connection = { engine: true, gatewayId: engineId, gatewayUrl: null } as never;
   function Page() {
-    [draft, change] = modules.usePageDraft(KIND, connection, botId);
+    [draft, change] = modules.usePageDraft(kind, connection, botId);
     return null;
   }
   await act(async () => void (tree = create(createElement(Page))));
@@ -157,6 +157,90 @@ it("#4228: another window with nothing typed never lets go of the text this one 
   await type({ text: "Ferry at 9." });
   await type({ text: "" });
   expect(storage.size).toBe(0);
+});
+
+it("#7952: saving or cancelling in Memory, About you, Knowledge, new bot or shared skills and skill edits leaves another window's draft after reload", async () => {
+  const connection = { engine: true, gatewayId: "engine-a", gatewayUrl: null } as never;
+  for (const page of [
+    "memory",
+    "about-you",
+    "knowledge",
+    "skill",
+    "shared-skill",
+    "skill-edit",
+  ] as const) {
+    const kind = { ...KIND, page };
+    const botId = page === "skill-edit" ? "pip/tide" : "pip";
+    for (const action of ["save", "cancel"]) {
+      // Separate module caches over the same storage. Both fields open before either is typed in.
+      await reload();
+      const first = modules;
+      vi.resetModules();
+      const second = await import("../src/bots/page-drafts.ts");
+      let other: Words;
+      let edit: typeof change;
+      function Both() {
+        [draft, change] = first.usePageDraft(kind, connection, botId);
+        [other, edit] = second.usePageDraft(kind, connection, botId);
+        return null;
+      }
+      await act(async () => void (tree = create(createElement(Both))));
+      expect([draft.text, other!.text]).toEqual(["", ""]);
+      await type({ text: "Friday timetable" });
+      const saving = draft;
+      await act(async () => edit(() => ({ ...kind.blank, text: "Saturday address" })));
+      await act(async () =>
+        change((was) => (action === "cancel" || was === saving ? kind.blank : was)),
+      );
+      expect([draft.text, other!.text]).toEqual(["", "Saturday address"]);
+      await reload();
+      await open("engine-a", botId, kind);
+      expect(draft.text, `${page} ${action}`).toBe("Saturday address");
+      await type({ text: "" });
+      expect(storage.size).toBe(0);
+    }
+  }
+});
+
+it("#7952: clearing a reopened draft compares the original copy even when parsing reordered its fields", async () => {
+  const key = "clawtrate.draft.engine:engine-a|knowledge:pip";
+  storage.set(key, JSON.stringify({ file: null, text: "Friday timetable" }));
+  await open();
+  expect(draft.text).toBe("Friday timetable");
+  await type({ text: "" });
+  expect(storage.has(key)).toBe(false);
+});
+
+it("#7952: after a refused edit, Cancel removes the last copy this window managed to keep", async () => {
+  await open();
+  await type({ text: "Friday timetable" });
+  const refused = vi.spyOn(storage, "set").mockImplementationOnce(() => {
+    throw new Error("Storage full");
+  });
+  try {
+    await type({ text: "Friday timetable and fares" });
+  } finally {
+    refused.mockRestore();
+  }
+  expect(draft.text).toBe("Friday timetable and fares");
+  expect(storage.size).toBe(1);
+  await type({ text: "" });
+  expect(storage.size).toBe(0);
+});
+
+it("#7952: a Knowledge draft too long to keep and its cancellation both leave another window's copy", async () => {
+  await open();
+  await type({ text: "Friday timetable" });
+  const key = "clawtrate.draft.engine:engine-a|knowledge:pip";
+  const newer = JSON.stringify({ ...KIND.blank, text: "Saturday address" });
+  storage.set(key, newer);
+  await type({ text: "x".repeat(600_000) });
+  expect(storage.get(key)).toBe(newer);
+  await type({ text: "" });
+  expect(storage.get(key)).toBe(newer);
+  await reload();
+  await open();
+  expect(draft.text).toBe("Saturday address");
 });
 
 it("#4228: a page opened again waits for its give still out, and learns once it is answered", async () => {

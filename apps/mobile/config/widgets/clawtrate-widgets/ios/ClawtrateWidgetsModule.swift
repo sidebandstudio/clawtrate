@@ -13,13 +13,8 @@ public final class ClawtrateWidgetsModule: Module {
     Name("ClawtrateWidgets")
     Events("activityTokens")
 
-    // shortcut: one keychain item per engine for text, move to an App Group for pictures.
-    AsyncFunction("keep") { (engineId: String, json: String) throws in
-      try BriefKeychain.write("widgets.\(engineId)", Data(json.utf8))
-    }
-
-    AsyncFunction("working") { (engineId: String, json: String) throws in
-      try BriefKeychain.write("working.\(engineId)", Data(json.utf8))
+    AsyncFunction("publish") { (engineId: String, board: String, list: String) throws in
+      try WidgetSnapshot(board: Data(board.utf8), list: Data(list.utf8)).publish(engineId)
     }
 
     AsyncFunction("faces") { (engineId: String, keep: [String], changed: [String: String]) throws in
@@ -48,6 +43,7 @@ public final class ClawtrateWidgetsModule: Module {
 
     Function("storedEngines") { () -> [String] in
       let ids = BriefKeychain.accounts().compactMap { account -> String? in
+        if let engine = WidgetSnapshot.engine(account) { return engine }
         let parts = account.split(separator: ".", maxSplits: 1)
         guard parts.count == 2, ["widgets", "working", "widgetPush", "widgetSeen"].contains(String(parts[0]))
         else { return nil }
@@ -58,7 +54,7 @@ public final class ClawtrateWidgetsModule: Module {
 
     AsyncFunction("forget") { (engineId: String?) async in
       for account in BriefKeychain.accounts() {
-        if ["widgets", "working", "widgetPush", "widgetSeen"].contains(where: { key in
+        if WidgetSnapshot.engine(account).map({ engineId == nil || $0 == engineId }) == true || ["widgets", "working", "widgetPush", "widgetSeen"].contains(where: { key in
           engineId.map { account == "\(key).\($0)" } ?? account.hasPrefix("\(key).")
         }) || account.hasPrefix(engineId.map { "face.\($0)." } ?? "face.") {
           BriefKeychain.delete(account)
@@ -80,10 +76,10 @@ public final class ClawtrateWidgetsModule: Module {
       }
     }
 
-    AsyncFunction("activity") { (engineId: String, botId: String, taskId: String, turnId: String, state: String, since: Double) async throws -> Bool in
+    AsyncFunction("activity") { (engineId: String, botId: String, taskId: String, turnId: String, state: String, since: Double, mayStart: Bool) async throws -> Bool in
       guard #available(iOS 17, *), let state = RunState(rawValue: state) else { return false }
       let attributes = BotActivity(engineId: engineId, botId: botId, taskId: taskId, turnId: turnId)
-      let content = ActivityContent<BotActivity.ContentState>(state: .init(state: state, since: since), staleDate: Date().addingTimeInterval(4 * 3600))
+      let content = ActivityContent<BotActivity.ContentState>(state: .init(state: state, since: since), staleDate: Date().addingTimeInterval(3600))
       // Older engines only identify a running task.
       let run = Run.activities.first {
         $0.attributes.engineId == engineId && $0.attributes.turnId == turnId &&
@@ -93,7 +89,7 @@ public final class ClawtrateWidgetsModule: Module {
         if let run {
           await run.update(content)
         } else {
-          guard ActivityAuthorizationInfo().areActivitiesEnabled else { return false }
+          guard mayStart, ActivityAuthorizationInfo().areActivitiesEnabled else { return false }
           let old = Run.activities.filter {
             $0.attributes.engineId == engineId && $0.attributes.taskId == taskId
           }
