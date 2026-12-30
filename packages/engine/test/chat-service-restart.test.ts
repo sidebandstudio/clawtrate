@@ -195,3 +195,19 @@ it("#5427: a press handed over again after a restart is posted, as nothing of it
   await soon(async () => expect(await engine.waiting()).toEqual([]));
   expect(posts()).toHaveLength(2);
 });
+
+it("#6459: a press handed over again on restart gets just the final result", async () => {
+  const { eventId, home, linkId, press, service } = await pressed();
+  service.calling = (call) => {
+    if (call.kind === "face") service.deliver(linkId, { ...press, eventId } as never);
+    return undefined;
+  };
+  await chatEngine(service, { home });
+  await soon(() =>
+    expect(service.sends.at(-1)).toMatchObject({
+      eventId,
+      what: { as: "card-gone", text: "Posted in this channel." },
+    }),
+  );
+  expect(service.sends.filter(({ what }) => what.as === "card-gone")).toHaveLength(1);
+});

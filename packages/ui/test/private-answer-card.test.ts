@@ -248,6 +248,24 @@ it("#7284: an answer stays masked when the same question returns without its sec
   await at.close();
 });
 
+it("#8105: a slow receipt leaves words typed after reopening the same question", async () => {
+  const here = await app();
+  const pending = chat([asks(false)]);
+  const first = await here.card(pending, { answerOnly: true });
+  await first.type("By the pond");
+  await first.enter();
+  await first.close();
+  const reopened = await here.card(pending);
+  await reopened.type("Beyond the garden gate");
+  await here.takes();
+  await reopened.close();
+  expect(here.sent).toMatchObject([
+    { type: "answerQuestion", answers: { answer: ["By the pond"] } },
+  ]);
+  expect(kept()).toContain("Beyond the garden gate");
+  expect(kept()).not.toContain("By the pond");
+});
+
 it("#7284: a settled question in a Brief or embedded request leaves the unsent answer for its chat", async () => {
   const here = await app();
   // Both views draw the same answer-only card with the source task's key.

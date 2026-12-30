@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { commandTitle, jsonTextLength, MAX_BOT_TOOL_CHARS, pastFolder } from "@clawtrate/core";
 import { cutMiddle, shortAddress, webAddress } from "@clawtrate/core/web-address";
-import { leaveTaskApps } from "../apps/apps.ts";
+import { leaveTaskApps, unsavedOf } from "../apps/apps.ts";
 import { forgetGoogleReadIn } from "../connections/google-models.ts";
 import type { BotAgent } from "../bots/bot.ts";
 import { cancelTaskEffects } from "../effects.ts";
@@ -572,6 +572,8 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
            ORDER BY turns.rowid LIMIT 1) AS waits_for,
          (SELECT turns.subscription_id FROM turns WHERE turns.task_id = tasks.id
            AND turns.status = 'running' AND turns.works_on IS NULL LIMIT 1) AS runs_on,
+         (SELECT json_object('turnId', turns.id, 'startedAt', turns.started_at) FROM turns
+           WHERE turns.task_id = tasks.id AND turns.status = 'running' LIMIT 1) AS running,
          ${ACTIVITY_AT} AS activity_at,
          (tasks.can_use_mac > 0 AND EXISTS (SELECT 1 FROM bots
            WHERE bots.id = tasks.bot_id AND bots.works_on IS NULL)) AS may_use_mac
@@ -612,6 +614,7 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
       ...(row.not_tried_json != null && { notTriedAgain: notTriedOf(row.not_tried_json) }),
       ...(row.waits_for != null && { waitsFor: String(row.waits_for) }),
       ...(row.runs_on != null && { runsOn: runsOn(db, String(row.runs_on)) }),
+      ...(row.running != null && { running: JSON.parse(String(row.running)) }),
       ...(computer && row.may_use_mac === 1 && { mayUseMac: true as const }),
       ...openRequestsOf(row, open.get(String(row.id)) ?? []),
       ...lastRunOf(db, String(row.id), open.get(String(row.id)) ?? []),
@@ -1102,13 +1105,14 @@ export const TASK_READERS: Record<string, Reader> = {
   },
 
   // The count for the question, and at most one message to put ahead of the draft. The question before
-  // a delete asks too: `unsavedApps`, absent for none, go with the task.
-  "task.waiting"(_db, { taskId, messageId }, state) {
+  // a delete asks too: `unsavedApps`, absent for none, go with the task, by their ids too for who may
+  // delete it (`mayDelete`, the engine's word for who asks, never the app's).
+  "task.waiting"(_db, { taskId, messageId, mayDelete }, state) {
     if (typeof taskId !== "string") return { refused: "Bad read." };
     const waiting = waitingToSettle(state, taskId);
     const last = waiting[0] ?? null;
-    const unsavedApps = state.unsavedApps(taskId);
-    const summary = { count: waiting.length, last, ...(unsavedApps > 0 && { unsavedApps }) };
+    const unsaved = unsavedOf(state.unsavedApps(taskId), mayDelete === true);
+    const summary = { count: waiting.length, last, ...unsaved };
     if (last === null || last !== messageId) return { value: summary };
     const { id, text, files, links, quotes, app, createdAt, commandId } = state.message(last)!;
     const said = { id, text, files, links, quotes, createdAt, commandId };

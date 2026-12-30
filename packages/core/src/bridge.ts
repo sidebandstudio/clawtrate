@@ -157,6 +157,7 @@ import {
   type AppWriteOutcome,
   type PageValues,
   type RemovedApp,
+  MAX_APPS,
 } from "./apps.ts";
 import type { WorkCode, WorkMachineRemoval } from "./work-machines.ts";
 import { MOVE_BOTS_MAX, type MoveAllow, type MoveStart } from "./move-bots.ts";
@@ -544,7 +545,7 @@ export type BridgeCommand =
    * `workMachines`, bring at most `bots` of its own.
    */
   | { type: "moveBots"; botIds: string[] }
-  | { type: "moveAllow"; machineId: string; bots: number }
+  | { type: "moveAllow"; machineId: string; bots: number; linkId?: string }
   /** A yes or a no to a device waiting to join the engine in use (`ClawtrateState.joining`). */
   | { type: "answerJoin"; requestId: string; yes: boolean }
   /**
@@ -586,7 +587,8 @@ export type BridgeCommand =
    * for another task, this one is closed first.
    */
   | { type: "openSession"; key: string; preview?: true; spare?: true }
-  | { type: "closeSession"; key: string }
+  /** `preview`: the hold a preview opened, for a host that counts both. */
+  | { type: "closeSession"; key: string; preview?: true }
   /**
    * Read a task this viewer holds again, as the retry of a failed history read.
    * With `failed`, the host reads only if the task is still in `error` with that error.
@@ -1684,6 +1686,7 @@ export type BridgeCommand =
   | {
       type: "setBotWeekLimit";
       botId: string;
+      createdAt?: number;
       limit: WeekLimitAsked | null;
       until?: number;
       stamp: GatewayStamp;
@@ -2040,6 +2043,7 @@ export type BridgeCommand =
       stamp: GatewayStamp;
       seen?: number;
       reviewedApps?: number;
+      reviewedAppIds?: string[];
     }
   /** Of these drafts' chats, which no longer have a row on this engine? */
   | { type: "missingTasks"; keys: string[]; stamp: HelloStamp }
@@ -2270,6 +2274,7 @@ export type BridgeCommand =
   | { type: "openBotTeamChat"; teamId: string; stamp: GatewayStamp }
   /** Stops every bot at work in the team's chat `key` (`Task.teamChat`), its lead's run too. */
   | { type: "stopBotTeam"; key: string }
+  | { type: "removeWidget"; widgetId: string; stamp: GatewayStamp }
   // The apps of an engine that keeps them (`ConnectionState.apps`), listed in the state (`apps.ts`).
   /** Keeps an app a bot made, past the task it was made in. */
   | { type: "saveApp"; appId: string; stamp: GatewayStamp }
@@ -2859,6 +2864,8 @@ export type BridgeResultByType = {
     older?: true;
     /** The apps made in it that nobody saved, which a delete takes. Absent for none, or not known. */
     unsavedApps?: number;
+    /** Which ones, from an engine that says so. */
+    unsavedAppIds?: string[];
   };
   restoreTask: void;
   archiveTasks: ArchivedMany;
@@ -2904,6 +2911,7 @@ export type BridgeResultByType = {
   /** `botId`: whose task it is, who leads the team now, whoever the window showed. */
   openBotTeamChat: { key: string; botId: string };
   stopBotTeam: void;
+  removeWidget: void;
   saveApp: void;
   savePageAsApp: { appId: string };
   renameApp: void;
@@ -4131,6 +4139,19 @@ function flag(value: unknown): boolean {
 const seenOf = (value: unknown): { seen?: number } =>
   value === undefined ? {} : { seen: count(value, Number.MAX_SAFE_INTEGER, "place") };
 
+/** The apps a question before a delete named: how many, and which. */
+function reviewedAppsIn(value: Record<string, unknown>) {
+  const { reviewedApps, reviewedAppIds: ids } = value;
+  if (ids !== undefined && (!Array.isArray(ids) || ids.length > MAX_APPS))
+    throw new Error("invalid apps");
+  return {
+    ...(reviewedApps !== undefined && {
+      reviewedApps: count(reviewedApps, Number.MAX_SAFE_INTEGER, "apps"),
+    }),
+    ...(ids !== undefined && { reviewedAppIds: ids.map((each: unknown) => id(each, "app")) }),
+  };
+}
+
 /** What a delete dialog showed of a bot, field by field. */
 function deleteReview(value: unknown): BotDeleteReview {
   const review = record(value, "review");
@@ -4151,9 +4172,7 @@ function deleteReview(value: unknown): BotDeleteReview {
     folder,
     sharedWith: review.sharedWith.map((v) => shortText(v, MAX_SHOWN_NAME_CHARS, "name")),
     sharedOmitted: count(review.sharedOmitted, Number.MAX_SAFE_INTEGER, "count"),
-    ...(review.reviewedApps !== undefined && {
-      reviewedApps: count(review.reviewedApps, Number.MAX_SAFE_INTEGER, "apps"),
-    }),
+    ...reviewedAppsIn(review),
   };
 }
 
@@ -5427,6 +5446,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "setBotWeekLimit",
         botId: botId(command.botId),
         limit: command.limit === null ? null : weekLimitOf(command.limit),
+        ...(command.createdAt !== undefined && {
+          createdAt: count(command.createdAt, Number.MAX_SAFE_INTEGER, "creation time"),
+        }),
         ...weekLimitEnd(command.until),
         stamp: gatewayStampOf(command.stamp),
       };
@@ -6159,7 +6181,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       const bots = command.bots as number;
       if (!Number.isSafeInteger(bots) || bots < 1 || bots > MOVE_BOTS_MAX)
         throw new Error("invalid bots");
-      return { type: "moveAllow", machineId: id(command.machineId, "machine id"), bots };
+      return {
+        type: "moveAllow",
+        machineId: id(command.machineId, "machine id"),
+        bots,
+        ...(command.linkId !== undefined && { linkId: id(command.linkId, "link id") }),
+      };
     }
     case "answerJoin":
       if (typeof command.yes !== "boolean") throw new Error("invalid answer");
@@ -7046,9 +7073,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "deleteTask":
       return {
         type: "deleteTask",
-        ...(command.reviewedApps !== undefined && {
-          reviewedApps: count(command.reviewedApps, Number.MAX_SAFE_INTEGER, "apps"),
-        }),
+        ...reviewedAppsIn(command),
         key: sessionKey(command.key),
         stamp: gatewayStampOf(command.stamp),
         ...seenOf(command.seen),
@@ -7219,6 +7244,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: command.type,
         teamId: id(command.teamId, "team"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "removeWidget":
+      return {
+        type: command.type,
+        widgetId: id(command.widgetId, "widget"),
         stamp: gatewayStampOf(command.stamp),
       };
     case "saveApp":

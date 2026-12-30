@@ -517,6 +517,36 @@ describe("joining an engine by its link", () => {
     }
   });
 
+  it("#8238: a paired iPhone can rename itself and remove its namesake, never itself", async () => {
+    const { setup, joined } = codes();
+    expect(await redeem(setup, await newLink())).toBe("paired");
+    expect(await redeem(setup, await newLink())).toBe("paired");
+    const [phone, other] = joined;
+    host.session = phone!;
+    const runtime = (await import("../src/runtime.ts")).startRuntime();
+    try {
+      await whenState(runtime.client.store, (state) => state.connection.status === "connected");
+      const paired = runtime.pairedDevices!;
+      const here = () => true;
+      const read = await paired.list(here);
+      if (read.kind !== "listed") throw new Error("No paired devices");
+      expect(read.self).toBe(phone!.id);
+      expect(read.devices.map((each) => each.name)).toEqual([phone!.name, phone!.name]);
+      expect(await paired.remove(read.stamp, phone!.id, here)).toMatchObject({ kind: "failed" });
+      expect(await paired.rename(read.stamp, phone!.id, "Phone", here)).toEqual({ kind: "done" });
+      expect(await paired.remove(read.stamp, other!.id, here)).toEqual({ kind: "done" });
+      expect(await devices()).toEqual([expect.objectContaining({ id: phone!.id, name: "Phone" })]);
+    } finally {
+      runtime.client.stop();
+      host.session = null;
+      host.opened = [];
+      vi.resetModules();
+      await asOwner(async (owner) => {
+        for (const { id } of await devices()) await owner.call("device.revoke", { deviceId: id });
+      });
+    }
+  });
+
   it("keeps its session, is let in by it after a launch, and lets go of it once the engine ends it", async () => {
     const link = await newLink();
     const { setup, joined } = codes();
@@ -1498,10 +1528,19 @@ describe("joining an engine by its link", () => {
     expect(await redeem(first.setup, await newLink())).toBe("paired");
     host.session = first.joined[0]!;
     const { startRuntime, shownRuntime } = await import("../src/runtime.ts");
+    const ios = (await import("../src/host/index.ts")).createIosHost();
+    const forget = vi.fn(async () => {
+      expect(shownRuntime.get()).toBe(runtime);
+    });
+    ios.widgets = { storedEngines: () => [], forget } as unknown as NonNullable<IosHost["widgets"]>;
+    onTestFinished(() => {
+      delete ios.widgets;
+    });
     const runtime = startRuntime();
     try {
       await whenState(runtime.client.store, (state) => state.connection.status === "connected");
       expect(await review(runtime.setupCodes!, await newLink()).redeem()).toBe("paired");
+      expect(forget).toHaveBeenCalledWith(host.session!.engineId);
       const next = shownRuntime.get();
       expect(next).not.toBe(runtime);
       expect(host.session?.id).not.toBe(first.joined[0]!.id);
@@ -2359,4 +2398,19 @@ describe("a Wi-Fi pairing's computer by its own name on the local network", () =
     for (const address of ["localhost:4410", "", "studio local:4410", 4])
       expect(read({ ...record, address })).toEqual([session]);
   });
+});
+
+it("#7457: launch forgets widget records left by an unpaired computer", async () => {
+  vi.resetModules();
+  const ios = (await import("../src/host/index.ts")).createIosHost();
+  const forget = vi.fn(async () => {});
+  ios.widgets = { storedEngines: () => ["old"], forget } as unknown as NonNullable<
+    IosHost["widgets"]
+  >;
+  try {
+    (await import("../src/runtime.ts")).startRuntime();
+    expect(forget).toHaveBeenCalledWith("old");
+  } finally {
+    delete ios.widgets;
+  }
 });

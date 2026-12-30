@@ -31,6 +31,7 @@ import { type AtReset, UsedUp, useNowUntil, WaitsForReset } from "./bots/UsedUp.
 import { useStillRefused, WeekLimitRefusal, type AtWeekLimit } from "./usage/WeekLimitRefusal.tsx";
 import { useWeekOutlasts, WeekStopped } from "./usage/WeekRetry.tsx";
 import { WEEK_LIMIT_WORDS } from "./usage/week-limit-words.ts";
+import { updateForRun } from "./setup/agent-update.ts";
 import { requestAgentsPage } from "./setup/agents-page.ts";
 import { AgentUpdate, FirstRun } from "./setup/FirstRun.tsx";
 import {
@@ -1641,12 +1642,8 @@ function RunEndingCard({
   );
   // On the engine, its program there is too old for this bot, as the record says now: no run of it
   // starts until that is updated, which the last run's card offers.
-  const old = programs.engineAgents?.find((each) => each.agent === binding?.provider)?.programNeeds;
-  const updates =
-    run.error?.kind === "other" &&
-    bot.worksOn == null &&
-    (old === "runs" || (old === "asks" && bot.permissions === "ask")) &&
-    transcript.runs.at(-1)?.id === run.id;
+  const program = programs.engineAgents?.find((each) => each.agent === binding?.provider);
+  const updates = updateForRun(program, bot, run, transcript.runs.at(-1));
   const requestId = run.requestId ?? null;
   // The engine keeps a failed turn's sentence, never its program's raw output: no Raw there.
   const raw = connection?.engine === true ? undefined : run.error?.raw;

@@ -41,6 +41,8 @@ import {
   isActive,
   LIVE_UPDATES_NOT_STARTED,
   makeBotMainChat,
+  sameStamp,
+  widgetsByRun,
   type ActionCall,
   type Bot,
   type ClawtrateState,
@@ -50,6 +52,7 @@ import {
   type ReplyQuote as SentQuote,
   type Step,
   type Task,
+  type WidgetSummary,
 } from "@clawtrate/core";
 import { runningTurn } from "@clawtrate/engine-client";
 import { teamTitle } from "../presentation/bot-teams.ts";
@@ -151,10 +154,15 @@ import { useShelf, type Shelf } from "../components/Shelf.ts";
 import { EngineLine } from "../components/EngineLine.tsx";
 import { BotProposal, type SetUpBot } from "../components/BotProposal.tsx";
 import { BriefProposal } from "../components/BriefProposal.tsx";
-import { BotLine } from "../components/BotLine.tsx";
+import { BotLine, SettingChangeLine } from "../components/BotLine.tsx";
 import { SystemLine } from "../components/SystemLine.tsx";
 import { DraftCard } from "../components/DraftCard.tsx";
-import { MessagedCard, type FoundCard, type OpenTarget } from "../components/MessagedCard.tsx";
+import {
+  MessagedCard,
+  OpenExchange,
+  type FoundCard,
+  type OpenTarget,
+} from "../components/MessagedCard.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { sentThreadLinks } from "../markdown.ts";
 import { ThreadLinksContext } from "../thread-links.ts";
@@ -197,6 +205,7 @@ import {
 } from "../presentation/chat-menu.ts";
 import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
 import { StatusLine, useRunAnnouncement } from "../components/StatusLine.tsx";
+import { WidgetCard } from "../components/WidgetCard.tsx";
 import { MemoryReceipt } from "../components/MemoryReceipt.tsx";
 import {
   RunRecord,
@@ -238,6 +247,7 @@ import {
 } from "../components/SwipeBack.tsx";
 import { changesHere, modelChanges } from "../presentation/task-model.ts";
 import type { Attachment } from "../task-files.ts";
+import { Exchange } from "./Exchange.tsx";
 import { TaskInfo } from "./TaskInfo.tsx";
 import { useRuntime } from "../runtime.ts";
 import { accessibilitySize, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
@@ -1006,13 +1016,21 @@ function TeamRequest({
   useEffect(() => {
     if (!pending) return;
     let live = true;
-    void send({ type: "openSession", key, preview: true }).then(
-      () => live && setHeld(true),
-      () => {},
+    const opened = send({ type: "openSession", key, preview: true }).then(
+      () => {
+        if (live) setHeld(true);
+        return true;
+      },
+      () => false,
     );
     return () => {
       live = false;
-      void send({ type: "closeSession", key }).catch(() => {});
+      // One that failed holds nothing: closing it would let go of another card's.
+      void opened
+        .then(async (held) => {
+          if (held) await send({ type: "closeSession", key, preview: true });
+        })
+        .catch(() => {});
     };
   }, [send, key, pending]);
   const transcript = useSyncExternalStore(
@@ -1464,8 +1482,8 @@ export function Chat({
         recordRunEffort(runEffortKey(where, effortsRead, run.id), task.effort ?? null);
   });
   const effortsRecorded = useRunEffortsVersion();
-  // "task" or "bot": opened at that Model page.
-  const [info, setInfo] = useState<boolean | "task" | "bot">(false);
+  // A bot opens its exchange here. "task" or "bot" opens the corresponding Model page.
+  const [info, setInfo] = useState<boolean | "task" | "bot" | Bot>(false);
   const menuGateway = gatewayStamp(state.connection);
   const canShowInfo = !covered && !elsewhere(opened, menuGateway);
   const showingInfo = info !== false && canShowInfo;
@@ -2127,10 +2145,11 @@ export function Chat({
     );
     if (!row && "messageId" in goal) {
       const item = itemOf(transcript, goal.messageId);
+      const memory = goal === at && goal.query === undefined;
       row = rows.find((each) =>
         each.kind === "bot" && each.speaker
           ? each.id === item?.id
-          : each.kind === "received" && !each.routine && each.itemId === item?.id,
+          : each.kind === "received" && (!each.routine || memory) && each.itemId === item?.id,
       );
     }
     const key = row ? rowKey(row) : null;
@@ -2660,6 +2679,16 @@ export function Chat({
     drawn.keep(activeKeys);
     messaged.view.keep(activeKeys);
   }
+  const byId = useMemo(() => {
+    if (!state.widgets?.length) return;
+    const entries = new Map<string, WidgetSummary>();
+    for (const entry of state.widgets) {
+      if (entry.botId === task.botId) entries.set(entry.id, entry);
+    }
+    return entries;
+  }, [state.widgets, task.botId]);
+  const widgetRuns = byId?.size ? transcript?.runs : undefined;
+  const widgets = useMemo(() => widgetRuns && widgetsByRun(widgetRuns), [widgetRuns]);
   const renderRowRef = useRef<(row: ConversationRow, index: number) => ReactNode>(() => null);
   renderRowRef.current = (row: ConversationRow, index: number): ReactNode => {
     const key = rowKey(row);
@@ -2780,6 +2809,14 @@ export function Chat({
             connection={state.connection}
             onRules={onRules}
           />
+        ) : row.kind === "event" && row.settingChange && sameStamp(files?.drawnOn, opened) ? (
+          <SettingChangeLine
+            change={row.settingChange}
+            text={row.text}
+            taskKey={task.key}
+            connection={state.connection}
+            opened={opened}
+          />
         ) : row.kind === "approval" ? (
           drawn.draw(key, row, [], () => (
             <Txt testID="pending-approval" size={S["text-sm"]} style={{ paddingHorizontal: 14 }}>
@@ -2886,6 +2923,17 @@ export function Chat({
             ),
           )
         )}
+        {row.kind === "activity" &&
+          widgets
+            ?.get(row.id)
+            ?.map((id) => (
+              <WidgetCard
+                key={id}
+                entry={byId?.get(id)}
+                connection={state.connection}
+                readOnly={!may.writes}
+              />
+            ))}
         {parentId && count > 0 && (
           <Button
             label={replyCount(count)}
@@ -2953,6 +3001,8 @@ export function Chat({
       state.bots,
       state.tasksByBot,
       transcript?.runs,
+      widgets,
+      byId,
       transcript?.sessionId,
     ],
     () => ({}),
@@ -3648,7 +3698,9 @@ export function Chat({
   const conversation = (
     <FileLinksContext.Provider value={fileLinks}>
       <ShowPageContext.Provider value={pageShower}>
-        <QuoteJumpContext.Provider value={quoteJumps}>{frame}</QuoteJumpContext.Provider>
+        <OpenExchange.Provider value={canShowInfo ? setInfo : null}>
+          <QuoteJumpContext.Provider value={quoteJumps}>{frame}</QuoteJumpContext.Provider>
+        </OpenExchange.Provider>
       </ShowPageContext.Provider>
     </FileLinksContext.Provider>
   );
@@ -3705,7 +3757,20 @@ export function Chat({
       ) : (
         conversation
       )}
-      {showingInfo && (
+      {showingInfo && typeof info === "object" && (
+        <Exchange
+          key={task.key}
+          state={state}
+          taskKey={task.key}
+          me={bot}
+          other={info}
+          files={files}
+          onBack={() => setInfo(false)}
+          left={backSwipe?.left ?? 0}
+          onPreviewChat={backSwipe ? setInfoReveal : undefined}
+        />
+      )}
+      {showingInfo && typeof info !== "object" && (
         <TaskInfo
           state={state}
           opened={opened}

@@ -33,7 +33,7 @@ export function createLimitReads(options: {
   clock: { now(): number };
 }): LimitReads {
   const { record, clock } = options;
-  const asking = new Set<string>();
+  const asking = new Map<string, () => void>();
   const refusedAt = new Map<string, number>();
   const accounts = new Map<string, number>();
   const account = (id: string): number => accounts.get(id) ?? 0;
@@ -80,9 +80,18 @@ export function createLimitReads(options: {
     take(id) {
       const key = dueKey(id);
       if (key === undefined) return undefined;
-      asking.add(key);
+      // A run can hit its limit while Usage is waiting. Only a fresh ask may undo that stop.
+      let stopped = false;
+      const unsubscribe = record.subscribe((event) => {
+        if (event.kind === "subscription.out" && event.payload.subscriptionId === id)
+          stopped = true;
+      });
+      asking.set(key, unsubscribe);
       return (limits) => {
-        if (!asking.delete(key)) return;
+        if (asking.get(key) !== unsubscribe) return;
+        asking.delete(key);
+        unsubscribe();
+        if (stopped) return;
         if (limits === undefined) return void refusedAt.set(key, clock.now());
         refusedAt.delete(key);
         // Its folder or its account was replaced meanwhile: the answer is of the one before.
@@ -90,6 +99,11 @@ export function createLimitReads(options: {
       };
     },
     forget(id) {
+      const key = current(id);
+      if (key !== undefined) {
+        asking.get(key)?.();
+        asking.delete(key);
+      }
       accounts.set(id, account(id) + 1);
       report(id, { forget: true });
     },

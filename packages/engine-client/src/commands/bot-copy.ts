@@ -234,7 +234,7 @@ function copyFailed({ failure, file }: NonNullable<BotPurged["copy"]>, source: s
     return `${named} changed while ${bot} was being copied. Try again.`;
   if (named !== "" && failure === "unavailable")
     return `${named} can't be read, so ${bot} wasn't copied. Remove it from ${bot}'s Knowledge, or try again.`;
-  return botNotMadeLine(failure, false);
+  return botNotMadeLine(failure);
 }
 
 const nameOf = (client: EngineClient, botId: string) => client.bot(botId)?.name ?? botId;

@@ -76,5 +76,5 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
-  - status: Reconnecting
+  - status: Restarting your bots on this Mac…
 - status

@@ -25,7 +25,7 @@
       - text: Adds up what a trip cost, from its receipts
     - text: Instructions
     - textbox "Instructions": Read every receipt.
-    - paragraph: Juniper follows this from its next run. Marlow keeps its own.
+    - paragraph: Juniper follows this from the next run that starts on its own. Marlow keeps its own.
     - button "Cancel"
     - button "Save"
   - status
