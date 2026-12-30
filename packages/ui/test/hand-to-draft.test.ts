@@ -3,10 +3,13 @@
 import { createElement, type ComponentProps } from "react";
 import { beforeAll, describe, expect, it } from "vitest";
 import { reviewOf, type BridgeCommand, type ClawtrateBridge } from "@clawtrate/core";
-import { bot, engine, peer, until, type Peer } from "../../engine-client/test/engine.ts";
-import { entryValue } from "../src/kept-drafts.ts";
+import { bot, engine, peer, stamp, until, type Peer } from "../../engine-client/test/engine.ts";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
 import { Composer, type Notice } from "../src/Composer.tsx";
+import { ENTRY, entryValue, keptEntry, letGoTyped, readDraft } from "../src/kept-drafts.ts";
+import { waitingSends } from "../src/kept-sends.ts";
+import { useLeftWords } from "../src/left-words.ts";
+import { unsentOf } from "../src/unsent-message.ts";
 import { ThreadLinksContext } from "../src/ThreadLink.tsx";
 import { setReadingAsk } from "../src/work/reading-ask.ts";
 import {
@@ -74,7 +77,7 @@ function composerOf(
     const state = useClawtrateState();
     const composer = createElement(Composer, {
       bot: state.bots.find((each) => each.id === ada)!,
-      gateway: `engine:${key}`,
+      gateway: `engine:${state.connection.gatewayId}`,
       gatewayId: state.connection.gatewayId,
       taskKey: key,
       appId,
@@ -158,7 +161,7 @@ describe("the bot a half-written message goes to (#4324)", () => {
     "#7343: words kept by two versions wait through editing and reopening until @ chooses %s",
     async (name) => {
       const world = await adaAndBo();
-      const key = `engine:${world.key}|${world.key}`;
+      const key = `engine:${world.me.client.state.connection.gatewayId}|${world.key}`;
       storage.set(`clawtrate.draft-entry.${key}`, entryValue(WORDS, null));
       storage.set(`clawtrate.draft.${key}`, "Check the roses.");
       storage.set(
@@ -197,7 +200,7 @@ describe("the bot a half-written message goes to (#4324)", () => {
 
   it("#7343: an ordinary upgrade with just an earlier draft keeps its chosen bot", async () => {
     const world = await adaAndBo();
-    const key = `engine:${world.key}|${world.key}`;
+    const key = `engine:${world.me.client.state.connection.gatewayId}|${world.key}`;
     storage.set(`clawtrate.draft.${key}`, WORDS);
     storage.set(
       `clawtrate.draft-hand-to.${key}`,
@@ -235,6 +238,109 @@ describe("the bot a half-written message goes to (#4324)", () => {
     expect([box.chip(), box.text()]).toEqual([null, ""]);
     await box.leave();
   });
+
+  it("#7345: a refusal after leaving the deleted chat offers the returned words just once", async () => {
+    const world = await adaAndBo();
+    const { me, key } = world;
+    let refuse!: (error: Error) => void;
+    const box = composerOf(world, () => new Promise((_, reject) => (refuse = reject)));
+    await box.open();
+    await box.type(WORDS);
+    await box.press("Enter");
+    expect(box.text()).toBe("");
+    await box.leave();
+    await me.apply({ type: "deleteTask", key, stamp: stamp(me.client) });
+    const bridge = bridgeFor(me);
+    let left!: ReturnType<typeof useLeftWords>;
+    function Window() {
+      left = useLeftWords(me.client.state, bridge, undefined);
+      return null;
+    }
+    let tree!: Renderer;
+    await act(async () => {
+      tree = create(createElement(Window));
+    });
+    expect(left.notice).toBeNull();
+    await act(async () => refuse(new Error("This chat was deleted.")));
+    await waitUntil(() => left.notice !== null, "returned words");
+    await act(() => left.notice!.action!.onSelect());
+    expect(unsentOf(left.open!).text).toBe(WORDS);
+    await act(() => left.close());
+    expect(left.notice).toBeNull();
+    await act(() => tree.unmount());
+  });
+
+  it("#7345: Show and a reload keep the refused words beside a second window's newer draft", async () => {
+    const world = await adaAndBo();
+    const { me, key } = world;
+    const home = `engine:${me.client.state.connection.gatewayId}|${key}`;
+    let refuse!: (error: Error) => void;
+    const box = composerOf(world, () => new Promise((_, reject) => (refuse = reject)));
+    await box.open();
+    await box.type(WORDS);
+    await box.press("Enter");
+    await box.leave();
+    const bridge = bridgeFor(me);
+    let left!: ReturnType<typeof useLeftWords>;
+    function Window() {
+      left = useLeftWords(me.client.state, bridge, undefined);
+      return null;
+    }
+    let tree!: Renderer;
+    await act(async () => {
+      tree = create(createElement(Window));
+    });
+    // The other window writes through the shared storage, leaving this one's empty box in memory.
+    storage.set(ENTRY + home, entryValue("Check the rain gauge.", null));
+    await me.apply({ type: "deleteTask", key, stamp: stamp(me.client) });
+    await act(async () => refuse(new Error("This chat was deleted.")));
+    await waitUntil(() => left.notice !== null, "returned words");
+    await act(() => left.notice!.action!.onSelect());
+    const both = `${WORDS}\nCheck the rain gauge.`;
+    expect(unsentOf(left.open!).text).toBe(both);
+    await act(() => tree.unmount());
+    letGoTyped(home);
+    expect(readDraft(home)).toBe(both);
+  });
+
+  it("#7345: an ordinary refusal in a live chat also keeps what another window typed", async () => {
+    const world = await adaAndBo();
+    const home = `engine:${world.me.client.state.connection.gatewayId}|${world.key}`;
+    let refuse!: (error: Error) => void;
+    const box = composerOf(world, () => new Promise((_, reject) => (refuse = reject)));
+    await box.open();
+    await box.type(WORDS);
+    await box.press("Enter");
+    storage.set(ENTRY + home, entryValue("Check the rain gauge.", null));
+    await act(async () => refuse(new Error("Not now.")));
+    expect(box.text()).toBe(`${WORDS}\nCheck the rain gauge.`);
+    expect(keptEntry(home)).toEqual({ words: box.text(), answers: null });
+    await box.leave();
+  });
+
+  it.each(["answer", "other bot"])(
+    "#7345: a refusal stays separate from another window's %s",
+    async (kind) => {
+      const world = await adaAndBo();
+      const home = `engine:${world.me.client.state.connection.gatewayId}|${world.key}`;
+      let refuse!: (error: Error) => void;
+      const box = composerOf(world, () => new Promise((_, reject) => (refuse = reject)));
+      await box.open();
+      await box.type(WORDS);
+      await box.press("Enter");
+      await box.leave();
+      const answers = kind === "answer" ? "rain" : null;
+      storage.set(ENTRY + home, entryValue("Two inches.", answers));
+      if (!answers)
+        storage.set(
+          `clawtrate.draft-hand-to.${home}`,
+          JSON.stringify({ botId: world.bo, name: "Bo", insert: "@Bo" }),
+        );
+      await act(async () => refuse(new Error("Not now.")));
+      expect(keptEntry(home)).toEqual({ words: "Two inches.", answers });
+      expect(waitingSends([home]).map(({ send }) => send.text)).toEqual([WORDS]);
+    },
+  );
 
   it("#4324: a send refused after the person left brings the words back with their bot", async () => {
     let refuse!: (error: Error) => void;
@@ -366,7 +472,7 @@ describe("the bot a half-written message goes to (#4324)", () => {
       const { me, key } = world;
       await me.apply({ type: "sendMessage", key, mode: "auto", attachmentIds: [], text: WORDS });
       await until(me.client, (state) => state.transcripts[key]?.items[0]);
-      const home = `engine:${key}|${key}`;
+      const home = `engine:${me.client.state.connection.gatewayId}|${key}`;
       if (choice === "task") storage.set(`clawtrate.draft-tasks.${home}`, '["another"]');
       if (choice === "open file")
         setReadingAsk({

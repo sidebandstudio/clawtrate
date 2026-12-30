@@ -49,6 +49,9 @@ class Part extends EventTarget {
   getBoundingClientRect() {
     return { width: 650, height: 500 };
   }
+  getClientRects() {
+    return [this.getBoundingClientRect()];
+  }
 }
 const handlers = new Set<(event: object) => void>();
 let tree: Renderer;

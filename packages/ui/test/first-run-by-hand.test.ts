@@ -516,6 +516,27 @@ describe("Before setup", () => {
     levels: [],
     defaultLevel: null,
   });
+  it("#7464: setup never promises a first bot on an account that named no paid plan", () => {
+    const agents = [row("claude", "ready")];
+    const unpaid = account("claude", { namesNoPaidPlan: true });
+    const accounts = { ...initialAccountsState, accounts: [unpaid] };
+    expect(firstAnswer(agents, "studio", accounts, 0)).toBeNull();
+    expect(firstAnswer(agents, "studio", { ...accounts, models: [model("claude")] }, 0)).toBeNull();
+    const paid = account("claude", { id: "claude:work", label: "Work", startsHere: true });
+    expect(
+      firstAnswer(
+        agents,
+        "studio",
+        {
+          ...accounts,
+          accounts: [unpaid, paid],
+          models: [model("claude")],
+        },
+        0,
+      ),
+    ).toContain("Work");
+  });
+
   it("#6452: the first plan comes from New bot, even when listed second, and never from its title", () => {
     const agents = [row("claude", "ready"), row("codex", "ready")];
     const claude = account("claude", { title: "Your Claude Max plan" });

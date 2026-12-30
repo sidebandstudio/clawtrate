@@ -575,6 +575,7 @@ function Pending({
     questions.update(key, (was) => ({
       ...was,
       choices: { ...was.choices, [item.id]: typedDraft(own) },
+      keepOwn: !!connection.engine && !!live && !items.some((each) => each.secret),
       attempt: null,
       refused: null,
       waiting: false,

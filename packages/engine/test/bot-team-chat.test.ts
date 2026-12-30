@@ -762,6 +762,21 @@ describe("a helper's run that didn't finish", () => {
       .filter(({ fromTask }) => fromTask !== undefined)
       .map(said);
 
+  it("#8155: a preview names the bot that answered and leaves an engine notice in the engine’s words", () => {
+    const e = homes();
+    const { chat, june } = asked(e);
+    const task = () =>
+      e
+        .record()
+        .shell()
+        .tasks.find(({ id }) => id === chat)!;
+    e.ends(june, "failed", LIMIT);
+    expect(task().preview).toBe(LIMIT_LINE);
+    expect(task().teamPreviewBy).toBeUndefined();
+    e.answers(e.begin("pip", chat), "One flat so far");
+    expect(task().teamPreviewBy).toEqual({ botId: "pip" });
+  });
+
   it("#4322: tells the lead, who finishes with what it has, and a late answer after a plan's limit comes back", () => {
     const e = homes();
     const { chat, june } = asked(e);

@@ -13,6 +13,7 @@ import { BACK } from "../../engine-client/src/client.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { CAME_BACK } from "../src/Composer.tsx";
 import type { KeptSend } from "../src/kept-sends.ts";
+import { OpenSettings } from "../src/settings-close.ts";
 import { useWaitingSends, WaitingSends } from "../src/WaitingSends.tsx";
 import { act, create, setUpRailWorld, textOf } from "./rail-harness.ts";
 
@@ -82,6 +83,8 @@ async function rows(
     connected = true,
     inChat = [] as readonly string[],
     retryTargets = true,
+    sendsAsRun = false,
+    openSettings = null as ((section?: string) => void) | null,
     hidden = false,
   } = {},
 ) {
@@ -93,7 +96,13 @@ async function rows(
     sent.push(command);
     return take(command);
   };
-  const connection = { ...initialState.connection, gatewayId: engine, engine: true, retryTargets };
+  const connection = {
+    ...initialState.connection,
+    gatewayId: engine,
+    engine: true,
+    retryTargets,
+    sendsAsRun,
+  };
   const bindings = [{ botId: "ada", provider: "codex", account: "codex:my-plan" }];
   const state = {
     ...initialState,
@@ -122,7 +131,13 @@ async function rows(
   await act(
     async () =>
       void (tree = create(
-        createElement(BridgeProvider, { bridge, children: createElement(Rows) }),
+        createElement(BridgeProvider, {
+          bridge,
+          children: createElement(OpenSettings.Provider, {
+            value: openSettings,
+            children: createElement(Rows),
+          }),
+        }),
       )),
   );
   const settled = () => act(() => new Promise<void>((resolve) => setTimeout(resolve)));
@@ -152,6 +167,26 @@ async function rows(
     close: () => act(() => tree.unmount()),
   };
 }
+
+it("#7860: an unsure request has no run to retry and opens Updates on an older engine", async () => {
+  waits("one", { request: true, unsure: true });
+  const openSettings = vi.fn();
+  const old = await rows("one", undefined, { retryTargets: false, sendsAsRun: true, openSettings });
+  const update = "Update the engine to try this again.";
+  expect(old.offers()).not.toContain("Send again. It may arrive twice.");
+  expect(old.offers()).toContain(update);
+  await old.press(update);
+  expect(openSettings).toHaveBeenCalledWith("updates");
+  expect(old.sent).toEqual([]);
+  await old.close();
+  const member = await rows("one", undefined, {
+    retryTargets: false,
+    sendsAsRun: true,
+    hidden: true,
+  });
+  expect(member.has(update)).toBe(false);
+  await member.close();
+});
 
 it("#7395: Send again for an uncertain first request needs the computer and plan shown", async () => {
   const name = "Send again. It may arrive twice.";
@@ -292,7 +327,12 @@ it("#5864: with no connection one that isn't confirmed says only that", async ()
   try {
     const engine = engineId();
     waits(engine, { said: undefined as never });
-    const gone = () => Promise.reject(new Error("Not connected to the engine."));
+    const gone = () =>
+      Promise.reject(
+        new Error(
+          "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+        ),
+      );
     const at = await rows(engine, gone, { box: false, connected: false });
     await act(async () => void (await vi.advanceTimersByTimeAsync(300_000)));
     const shown = ["This message isn't confirmed yet.", CHECKING, "It may have arrived."];
@@ -312,7 +352,12 @@ it.each([
   try {
     const engine = engineId();
     waits(engine, { said: undefined as never, edit: "m2" });
-    const gone = () => Promise.reject(new Error("Not connected to the engine."));
+    const gone = () =>
+      Promise.reject(
+        new Error(
+          "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+        ),
+      );
     const at = await rows(engine, gone, { box: false, connected: false, inChat });
     await act(async () => void (await vi.advanceTimersByTimeAsync(10_000)));
     expect(at.count()).toBe(count);

@@ -2,6 +2,7 @@
 // among a line's words is one of them, and none is ever HTML.
 import { MAX_MARKDOWN_NESTING } from "@clawtrate/core";
 import type { Code, Nodes, Paragraph, Parents, PhrasingContent, Root, RootContent } from "mdast";
+import { replyDocument } from "./reply-markup.ts";
 
 /** What holds blocks; raw HTML anywhere else stands among a line's words. */
 const HOLDS_BLOCKS = new Set<Nodes["type"]>([
@@ -74,9 +75,9 @@ function inLine(children: PhrasingContent[]): PhrasingContent[] {
  * carries `data-reply-tag` once drawn.
  */
 export function readReplyTags(tree: Root, source: string): void {
-  const whole = /^\s*(?:<!doctype\s+html\s*>\s*)?<(html|svg)\b/i.exec(source);
-  if (whole && /<\/(html|svg)>\s*$/i.exec(source)?.[1]?.toLowerCase() === whole[1]!.toLowerCase()) {
-    tree.children = [shownBlock(whole[1]!.toLowerCase(), source)];
+  const whole = replyDocument(source);
+  if (whole) {
+    tree.children = [shownBlock(whole, source)];
     return;
   }
   const parents: Parents[] = [tree];

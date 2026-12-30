@@ -13,9 +13,9 @@ export function useUsedUpClock(
   const next = Math.min(
     ...deadlines.filter((at) => at > now),
     ...accounts.flatMap((each) =>
-      each.out?.until !== undefined && each.out.until !== null && each.out.until > now
-        ? [each.out.until]
-        : [],
+      [each.out?.until, each.fullUntil].filter(
+        (at): at is number => typeof at === "number" && at > now,
+      ),
     ),
   );
   useEffect(() => {

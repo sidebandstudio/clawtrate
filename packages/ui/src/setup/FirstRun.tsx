@@ -23,6 +23,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type FormEvent,
   type ReactNode,
 } from "react";
@@ -38,7 +39,7 @@ import { BRING_WORDS as B, foundWords } from "../import/words.ts";
 import { useBridge, useClawtrateSelector, shallowEqual } from "../bridge.tsx";
 import { providerName } from "../bots/runs-on-words.ts";
 import { useUsedUpClock } from "../bots/used-up-clock.ts";
-import { firstAnswer } from "./first-answer.ts";
+import { firstAnswer, onFirstPlan, savedFirstPlan } from "./first-answer.ts";
 import { ChevronIcon } from "../icons.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { firstLimits } from "./first-limits.ts";
@@ -307,7 +308,7 @@ const isOff = (row: EngineAgent): boolean =>
   row.state !== "looking";
 
 /** An agent that needs nothing more here: signed in, or its free models are chosen. */
-const isReady = (row: EngineAgent | undefined): boolean =>
+export const isReady = (row: EngineAgent | undefined): boolean =>
   row !== undefined && !isOff(row) && (row.state === "ready" || row.freeModels === "chosen");
 
 /** The engine found free models or offers a way to install OpenCode. */
@@ -1389,8 +1390,8 @@ export function FirstRun({
   folderNote = null,
   gateway = false,
   home,
-  onStart,
-  onClose,
+  onStart: start,
+  onClose: close,
 }: {
   repair?: RunRepair;
   agents: readonly EngineAgent[];
@@ -1432,11 +1433,17 @@ export function FirstRun({
    * in `slot`. `onWaiting` hears whether any does.
    */
   home?: { slot: HTMLElement | null; onWaiting: (waiting: boolean) => void } | undefined;
-  onStart: () => void;
-  onClose: () => void;
+  onStart: (setUp: EngineAgentKind | null) => void;
+  onClose: (setUp: EngineAgentKind | null) => void;
 }) {
   const bridge = useBridge();
+  const previewOn = first && !fromNewBot ? stamp?.gatewayId : null;
+  const readPlan = () => (previewOn ? savedFirstPlan(previewOn) : null);
+  const saved = useSyncExternalStore(onFirstPlan, readPlan, readPlan);
   const [open, setOpen] = useState<EngineAgentKind | null>(opened);
+  const [completed, setCompleted] = useState<EngineAgentKind | null>(null);
+  const onStart = () => start(completed);
+  const onClose = () => close(completed);
   // Offer account-free models first, then installed agents, then the rest. Keep a row in
   // its first group so installing it or enabling free models doesn't move it under the pointer.
   const [placed, setPlaced] = useState<Partial<Record<EngineAgentKind, number>>>({});
@@ -1547,6 +1554,7 @@ export function FirstRun({
   // Signing in can finish without a paid plan. Continue with the next program in either case.
   const doneHere = (row: EngineAgent | undefined) => isReady(row) || row?.state === "needs-plan";
   if (open !== null && doneHere(find(open))) {
+    if (fromNewBot && isReady(find(open))) setCompleted(open);
     setOpen(queue.find((each) => each !== open && !doneHere(find(each))) ?? null);
     setQueue(queue.filter((each) => each !== open));
   }
@@ -1926,10 +1934,7 @@ export function FirstRun({
       second = (
         <Step n={2} at="now" title={W.useFreeModels} line={W.freeModelsLine}>
           {fromNewBot && (
-            <p className="fr-line">
-              Free models will be available to all bots on {computer}. To use one for this bot,
-              choose OpenCode when you return to Runs on.
-            </p>
+            <p className="fr-line">Free models will be available to all bots on {computer}.</p>
           )}
           {refused && (
             <p className="fr-line" role="alert">
@@ -2384,7 +2389,7 @@ export function FirstRun({
             }
             answer={
               first && !fromNewBot && !agents.some((row) => row.state === "looking")
-                ? firstAnswer(usable, computer, firstAccounts, now)
+                ? firstAnswer(usable, computer, firstAccounts, now, saved)
                 : null
             }
             gateway={gateway}
