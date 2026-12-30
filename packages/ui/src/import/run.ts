@@ -1070,12 +1070,14 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
             if (!live(mine) || now?.current !== asked) return;
             failures.current = 0;
             if (result.status !== "running") {
-              // An older engine may have made a bot seen here earlier. Its receipt
-              // decides whether to offer Undo for that bot.
-              const made = new Set(result.bots.filter((bot) => bot.made).map((bot) => bot.source));
-              const bots = now.bots.map((bot) =>
-                bot.before && made.has(bot.source) ? { ...bot, before: false } : bot,
-              );
+              // An older engine may have made a bot seen here earlier. Another window may
+              // have brought a new one over first, leaving only added chats for Undo.
+              const results = new Map(result.bots.map((bot) => [bot.source, bot]));
+              const bots = now.bots.map((bot) => {
+                const landed = results.get(bot.source);
+                if (landed?.made) return { ...bot, before: false };
+                return landed?.added ? { ...bot, before: true } : bot;
+              });
               put({ ...now, bots, result, current: null });
             } else if (shown.current?.id !== asked) again = "unshown";
           } catch {
@@ -1576,7 +1578,9 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     run: away ? null : run,
     start,
     stop,
-    undo,
+    // The shell can already hold another result while the sheet still shows this one.
+    undo: (expected?: BringRun) =>
+      expected && expected !== held.current ? Promise.resolve(false as const) : undo(),
     clear,
     retry,
     /** The starts whose outcome is unknown, on the engine the app is on now: each one's notice. */
