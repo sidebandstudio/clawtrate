@@ -247,6 +247,22 @@ describe("the push sender", () => {
     expect((await post("/", body)).status).toBe(200);
   });
 
+  it("#7457: every final Live Activity leaves the Lock Screen after thirty seconds", async () => {
+    const { register, post, apnsStandIn } = await setUp();
+    const address = await register({
+      apnsToken: TOKEN,
+      environment: "development",
+      for: "activity",
+    });
+    for (const state of ["done", "failed", "stopped"]) {
+      const end = { address, event: "end", state, since: 898, route: "sealed" };
+      expect((await post("/", end)).status).toBe(200);
+      expect(apnsStandIn.pushed.at(-1)!.payload).toMatchObject({
+        aps: { timestamp: 1000, "dismissal-date": 1030 },
+      });
+    }
+  });
+
   it("#108: only starts with a start token, alerts when waiting and ends with the final state", async () => {
     const { register, post, apnsStandIn, pass } = await setUp();
     const phone = { apnsToken: TOKEN, environment: "development" };
@@ -286,7 +302,9 @@ describe("the push sender", () => {
         aps: {
           event,
           timestamp: 999 + apnsStandIn.pushed.length,
-          ...(event !== "end" && { "stale-date": 4599 + apnsStandIn.pushed.length }),
+          ...(event === "end"
+            ? { "dismissal-date": 1029 + apnsStandIn.pushed.length }
+            : { "stale-date": 4599 + apnsStandIn.pushed.length }),
           "content-state": { state, since: 900.5 },
           ...(event === "start" && {
             "attributes-type": "BotActivity",

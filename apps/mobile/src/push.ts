@@ -468,7 +468,8 @@ export function createPush(
       on: words,
       widgets: !!widgets,
       set: (on) => {
-        widgets?.showWords(on);
+        if (widgets && !widgets.showWords(on))
+          throw new Error("This iPhone couldn't save this choice.");
         kept.set(SHOW_WORDS, on ? "on" : "");
         phone.forgot = on ? Promise.resolve() : briefs.forget();
         words.set(on);

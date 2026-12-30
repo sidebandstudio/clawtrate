@@ -518,6 +518,7 @@ function NotificationsGroup({
 
 function ShowWordsRow({ showWords }: { showWords: NonNullable<Push["showWords"]> }) {
   const on = useSyncExternalStore(showWords.on.subscribe, showWords.on.get);
+  const [failed, setFailed] = useState(false);
   return (
     <Group>
       <SwitchRow
@@ -526,10 +527,18 @@ function ShowWordsRow({ showWords }: { showWords: NonNullable<Push["showWords"]>
         on={on}
         line={
           showWords.widgets
-            ? "Shows messages in notifications, and names and widgets on the Lock Screen. Only this phone can read them."
+            ? "Turn on for notification previews, Lock Screen widgets, names in Live Activities and widget updates while the app is closed."
             : "Shows replies, questions and approval requests. Only this phone can read them."
         }
-        onSwitch={showWords.set}
+        failure={failed ? "This iPhone couldn't save this choice." : undefined}
+        onSwitch={(next) => {
+          try {
+            showWords.set(next);
+            setFailed(false);
+          } catch {
+            setFailed(true);
+          }
+        }}
       />
     </Group>
   );

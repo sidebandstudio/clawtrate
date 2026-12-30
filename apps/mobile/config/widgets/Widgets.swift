@@ -90,7 +90,7 @@ private struct Face: View {
 
   var body: some View {
     let place = family.place
-    let show = WidgetSnapshot.showsWords(on: place, read: BriefKeychain.read)
+    let show = WidgetSnapshot.showsWords(on: place, background: background, read: BriefKeychain.read)
     let widget = show ? entry.choice?.widget : nil
     let ink = WidgetInk(tint: widget?.tint ?? "green", dark: scheme == .dark,
       plain: mode != .fullColor || !background, fill: widget?.fill ?? "plain")

@@ -83,15 +83,17 @@ private struct NowProvider: TimelineProvider {
 private struct RunList: View {
   let runs: Runs
   @Environment(\.widgetFamily) var family
+  @Environment(\.showsWidgetContainerBackground) var background
   @Environment(\.widgetRenderingMode) var mode
   @Environment(\.colorScheme) var scheme
 
   var body: some View {
     let dark = scheme == .dark
     let plain = mode != .fullColor
+    let show = WidgetSnapshot.showsWords(on: family.place, background: background, read: BriefKeychain.read)
     Group {
-      if family == .accessoryRectangular {
-        RunLine(runs: runs.rows)
+      if family == .accessoryRectangular || !show {
+        RunLine(runs: runs.rows, showWords: show)
       } else {
         RunBoard(runs: runs.rows, idle: runs.idle, small: family == .systemSmall,
           rows: family == .systemLarge ? 6 : 3, dark: dark, plain: plain)

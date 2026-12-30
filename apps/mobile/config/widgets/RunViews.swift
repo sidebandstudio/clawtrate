@@ -256,6 +256,7 @@ struct RunBoard: View {
 /// "Working now" on the Lock Screen's rectangle.
 struct RunLine: View {
   let runs: [BotRun]
+  let showWords: Bool
 
   var body: some View {
     let ink = WidgetInk(tint: "green", dark: true, plain: true)
@@ -266,7 +267,7 @@ struct RunLine: View {
       }
       VStack(alignment: .leading, spacing: 1) {
         Text(words(asking)).font(.custom("Figtree-SemiBold", size: 16)).widgetAccentable()
-        if !runs.isEmpty && WidgetSnapshot.showsWords(read: BriefKeychain.read) {
+        if !runs.isEmpty && showWords {
           let shown = asking.isEmpty ? runs : asking
           Text(shown.compactMap(\.lastHeard).first ?? shown.map(\.name).joined(separator: ", "))
             .font(.custom("Figtree-Medium", size: 13)).foregroundStyle(ink.color("quiet"))

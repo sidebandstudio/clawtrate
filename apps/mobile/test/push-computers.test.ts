@@ -268,7 +268,12 @@ function widgetPhone() {
       forgetNames,
       forget: async () => {},
     },
-    widgets: { showWords: vi.fn(), addListener, widgetPush, widgetToken: async () => "b2" },
+    widgets: {
+      showWords: vi.fn(() => true),
+      addListener,
+      widgetPush,
+      widgetToken: async () => "b2",
+    },
   };
   const push = createPush(
     host,
@@ -279,6 +284,15 @@ function widgetPhone() {
   const emit = addListener.mock.calls[0]![1];
   return { push, emit, registrations, store, call, host, widgetPush, remove, forgetNames };
 }
+
+it("#7457: an unconfirmed widget change leaves the saved choice and brief key alone", () => {
+  const { push, host } = widgetPhone();
+  const forget = vi.spyOn(host.briefs!, "forget");
+  vi.mocked(host.widgets!.showWords).mockReturnValueOnce(false);
+  expect(() => push.showWords!.set(false)).toThrow();
+  expect(push.showWords!.on.get()).toBe(true);
+  expect(forget).not.toHaveBeenCalled();
+});
 
 it("#7457: widgets get the saved choice and each change immediately, even offline", () => {
   const { push, host, store } = widgetPhone();

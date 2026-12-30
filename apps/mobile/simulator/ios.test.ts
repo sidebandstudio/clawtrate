@@ -4734,7 +4734,7 @@ describe("the iOS app", () => {
         see(
           lit(
             process.env.EXPO_PUBLIC_CLAWTRATE_WIDGETS === "1"
-              ? "Shows messages in notifications, and names and widgets on the Lock Screen. Only this phone can read them."
+              ? "Turn on for notification previews, Lock Screen widgets, names in Live Activities and widget updates while the app is closed."
               : "Shows replies, questions and approval requests. Only this phone can read them.",
           ),
         ),
