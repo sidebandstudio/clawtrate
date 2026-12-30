@@ -1381,10 +1381,12 @@ export function Chat({
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const askingEarlier = useRef(false);
   const askedEarlierFor = useRef<string | null>(null);
+  const measuredFirst = useRef<string | null>(null);
   // An item's id ends in its place in the history, which rows added above change.
   const firstItem = transcript?.items[0]?.id.replace(/:\d+$/, "") ?? "";
   /** With no scroll, once the view, the content and where the chat opens are known, in any order. */
   const earlierByItself = () => {
+    measuredFirst.current = firstItem;
     const { view, content } = extent.current;
     if (showingInfo || !view || !content || resumeAt.current) return;
     // A prepend still reports the old offset until the list moves the reader with the page.
@@ -1486,6 +1488,12 @@ export function Chat({
   const menuGateway = gatewayStamp(state.connection);
   const canShowInfo = !covered && !elsewhere(opened, menuGateway);
   const showingInfo = info !== false && canShowInfo;
+  // A short prepend can finish laying out while its read is still pending. Never go by
+  // the previous page's height if the new rows haven't measured yet.
+  const checkHeight = useEffectEvent(earlierByItself);
+  useEffect(() => {
+    if (!loadingEarlier && measuredFirst.current === firstItem) checkHeight();
+  }, [loadingEarlier, firstItem]);
   if (info && !canShowInfo) setInfo(false);
   const [focusMore, setFocusMore] = useState(false);
   const closeInfo = () => {
@@ -1955,12 +1963,18 @@ export function Chat({
   // Each jump queued for the next frame has its ticket: a new target or the chat closing takes it.
   const jump = useRef(0);
   const reached = useRef<string | null>(null);
+  const [pendingQuote, setPendingQuote] = useState<{
+    quote: SentQuote;
+    anchor: string;
+    first: string;
+  } | null>(null);
   const leaveAppField = () => {
     followedAtShow.current = null;
     beforeApp.current = null;
     setAppField(null);
   };
   const cancelJump = () => {
+    setPendingQuote(null);
     leaveAppField();
     rewrap.current.place = null;
     target.current = null;
@@ -2252,8 +2266,20 @@ export function Chat({
   }, [marked]);
   const openQuote = useRef((_quote: SentQuote, _anchor: string) => {});
   openQuote.current = (quote, anchor) => {
+    setPendingQuote(null);
     const found = transcript ? quoteJump(transcript, quote) : { status: QUOTE_WORDS.notShown };
     if ("status" in found) {
+      if (
+        found.status === QUOTE_WORDS.notShown &&
+        state.connection.engine &&
+        transcript &&
+        wantsEarlier(transcript)
+      ) {
+        setQuoteStatus(null);
+        setPendingQuote({ quote, anchor, first: firstItem });
+        askEarlier(false);
+        return;
+      }
       setQuoteStatus({ anchor, words: found.status });
       return;
     }
@@ -2270,6 +2296,16 @@ export function Chat({
     target.current = { messageId: found.messageId, said: "Quoted passage" };
     bringTarget();
   };
+  useEffect(() => {
+    if (!pendingQuote || loadingEarlier) return;
+    const { quote, anchor, first } = pendingQuote;
+    if (obscured || first === firstItem) {
+      setPendingQuote(null);
+      if (!obscured) setQuoteStatus({ anchor, words: QUOTE_WORDS.notShown });
+      return;
+    }
+    openQuote.current(quote, anchor);
+  }, [pendingQuote, loadingEarlier, firstItem, obscured]);
   // Show page, under a revision drawn in its page's place, goes to that page as Search goes to a
   // message.
   const showPage = useRef((_page: string, _title: string) => {});
