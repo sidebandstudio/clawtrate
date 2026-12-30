@@ -1,4 +1,9 @@
-import type { AppCollection, AppSession, AppSummary } from "@clawtrate/core";
+import {
+  PAGE_REFRESH,
+  type AppCollection,
+  type AppSession,
+  type AppSummary,
+} from "@clawtrate/core";
 import { useEffect, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { shallowEqual, useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { Confirm } from "../bots/Dialog.tsx";
@@ -27,10 +32,28 @@ interface SurfaceProps {
  * `onHeight` tells: a card in the chat.
  */
 export function AppSurface(props: SurfaceProps) {
-  return <Surface key={`${props.app.id}:${props.trial ?? ""}`} {...props} />;
+  const { connected, engine, pairing } = useClawtrateSelector(
+    ({ connection }) => ({
+      connected: connection.status === "connected" && connection.gatewayId !== null,
+      engine: connection.gatewayId ?? connection.saved?.engineId ?? null,
+      pairing: connection.pairingId ?? "",
+    }),
+    shallowEqual,
+  );
+  // A paired engine can come back before its pairing is known. This Mac's own
+  // engine needs no pairing.
+  const [place, setPlace] = useState({ engine, pairing });
+  const confirmed = connected && (engine !== place.engine || !place.pairing || !!pairing);
+  if (confirmed && (engine !== place.engine || pairing !== place.pairing))
+    setPlace({ engine, pairing });
+  const key = JSON.stringify([place.engine, place.pairing, props.app.id, props.trial]);
+  return <Surface key={key} {...props} {...place} connected={confirmed} />;
 }
 
 function Surface({
+  connected,
+  engine,
+  pairing,
   app,
   trial,
   height,
@@ -39,18 +62,11 @@ function Surface({
   resting,
   onEdited,
   fallbackFocus,
-}: SurfaceProps) {
+}: SurfaceProps & { connected: boolean; engine: string | null; pairing: string }) {
   const bridge = useBridge();
-  const { connected, engine } = useClawtrateSelector(
-    ({ connection }) => ({
-      connected: connection.status === "connected",
-      engine: connection.gatewayId ?? connection.saved?.engineId ?? null,
-    }),
-    shallowEqual,
-  );
   const n = trial ?? app.version;
   const [shown, setShown] = useState<{ app: OpenApp; n: number } | null>(() => {
-    const already = trial === undefined && engine ? openAlready(engine, app.id, n) : null;
+    const already = trial === undefined && engine ? openAlready(engine, app.id, n, pairing) : null;
     return already && { app: already, n };
   });
   const [edited, setEdited] = useState(false);
@@ -136,7 +152,9 @@ function Surface({
             })}
           onUnsaved={onUnsaved}
           {...(trial === undefined &&
-            !running.keepsValues && { result: pageResult("app", app.id) })}
+            !running.session.keepsValues && {
+              result: pageResult("app", JSON.stringify([engine, pairing || null, app.id])),
+            })}
           {...(height !== undefined && { height })}
           {...(onHeight && { onHeight })}
         />
@@ -205,7 +223,7 @@ function Running({
   resting,
   onEdited,
   offer,
-  result,
+  result: initialResult,
   height,
   onHeight,
   onUnsaved,
@@ -223,12 +241,17 @@ function Running({
   onHeight?: (height: number) => void;
   onUnsaved?: ((count: number) => void) | undefined;
 }) {
+  // Some apps copy unfinished fields into page storage. Keep it with the frame's original
+  // engine and pairing, even while disconnected.
+  const [result] = useState(initialResult);
   const state = useSyncExternalStore(
     session.subscribe,
     () => session.state,
     () => session.state,
   );
   const { status, connected, pending, unsaved, why } = state;
+  const [valuesVersion, setValuesVersion] = useState(0);
+  const [refresh, setRefresh] = useState<(() => void) | null>(null);
   useEffect(() => {
     onUnsaved?.(pending);
     return () => onUnsaved?.(0);
@@ -238,7 +261,7 @@ function Running({
   const total = lost ? Math.max(lost, pending) : unsaved;
   const count = total === 1 ? "1 entry" : `${total} entries`;
   const details =
-    state.review && (!waiting || unsaved > 1) ? reviewLines(collections, state.review.items) : [];
+    state.review && (!waiting || unsaved > 1) ? reviewLines(collections, state.review) : [];
   const line = waiting ? `${count} waiting` : `${count} not saved`;
   if (status === "closed")
     return (
@@ -250,7 +273,12 @@ function Running({
     <>
       <div className="interactive-content app-surface-page" style={height ? { height } : undefined}>
         <PageSurface
-          key={state.valuesVersion}
+          key={valuesVersion}
+          synced={valuesVersion > 0}
+          onRefresh={(offer) => {
+            setRefresh(() => offer);
+            if (!offer) setValuesVersion((n) => n + 1);
+          }}
           title={name}
           source={source}
           app={session}
@@ -332,6 +360,21 @@ function Running({
           >
             Try again
           </button>
+        </div>
+      ) : refresh ? (
+        <div className="app-surface-bar">
+          <p role="status">
+            {why && <span>{why}</span>}
+            <b>{PAGE_REFRESH.text}</b>
+            <span>{PAGE_REFRESH.more}</span>
+          </p>
+          <button type="button" className="button" onClick={refresh}>
+            {PAGE_REFRESH.button}
+          </button>
+        </div>
+      ) : why ? (
+        <div className="app-surface-bar">
+          <p role="status">{why}</p>
         </div>
       ) : (
         !connected && (

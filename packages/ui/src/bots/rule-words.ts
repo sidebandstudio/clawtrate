@@ -26,6 +26,7 @@ import {
   tooOldToAskLine,
   updateFirst,
 } from "@clawtrate/engine/ask-words";
+import { ruledOut } from "@clawtrate/engine/wire";
 import { ENGINE_AGENT_NAMES } from "./words.ts";
 
 type Rules = NonNullable<Bot["rules"]>;
@@ -405,6 +406,13 @@ export function allowedRow(action: AllowedAction): { title: string; detail: stri
   };
 }
 
+export function allowedFileNote(rules: Bot["rules"], action: AllowedAction): string | null {
+  if (action.kind !== "file_change" || !ruledOut(rules, action)) return null;
+  return rules?.writeOnly !== undefined
+    ? "This answer doesn’t apply while Only these files is on."
+    : "This answer doesn’t apply while a file tool is turned off.";
+}
+
 /** Under each action of a bot allowed something on another computer: each counts only where it was. */
 export const allowedOnlyOn = (computer: string | undefined): string =>
   `Only on ${computer ?? "another computer"}`;
@@ -530,8 +538,10 @@ export const RULE_KINDS = {
 } as const;
 export type RuleChoiceKind = keyof typeof RULE_KINDS;
 
+/** Where a bot asks the person something, for one that has routines. */
+export const ROUTINE_WAITS = "A routine waits until you answer.";
 export const askFirstLead = (name: string): string =>
-  `${name} asks each time, and your yes is for that one use. A routine waits until you answer.`;
+  `${name} asks each time, and your yes is for that one use. ${ROUTINE_WAITS}`;
 /**
  * Behind the group's "i": that only the person answers on Claude Code, where its own hooks don't
  * run while the bot asks first about a tool it asks about, and what asking doesn't cover. Null for

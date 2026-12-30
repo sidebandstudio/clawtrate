@@ -80,6 +80,7 @@ export function botOf(bot: ShellBot & Partial<BotCheckIns>, avatarUrl: string | 
     name: bot.name,
     // With its id, which bot this is: one made again under the same id is another (#3734).
     createdAt: bot.createdAt,
+    ...(bot.botSequence !== undefined && { botSequence: bot.botSequence }),
     ...(bot.missingFolder !== undefined && {
       missingFolder: bot.missingFolder,
     }),
@@ -260,6 +261,7 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
     ...(asking.byOwner === true && { byOwner: true }),
     ...settingAsked(asking.requestId),
     ...(asking.live === true && { live: true }),
+    ...(asking.kind === "question" && asking.endsWithRun === true && { endsWithRun: true }),
     ...(asking.stopAsking === true && { stopAsking: true }),
     ...(asking.inWords === true && { inWords: true }),
     ...(words(asking.title) && { title: asking.title }),
@@ -334,6 +336,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     status: waitsForReset ? "idle" : (TASK_STATUS[task.status] ?? "idle"),
     unread: task.unread,
     readThrough: task.lastSequence,
+    ...(task.suggestionsAfter && { suggestionsAfter: task.suggestionsAfter }),
     ...(task.replyInProgress && { replyInProgress: true }),
     // A person's mark: an open chat's read on opening leaves it (`useGatewayRead`).
     ...(task.markedUnreadAt === undefined ? {} : { unreadMarker: task.markedUnreadAt }),
@@ -350,6 +353,9 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(task.filesRev === undefined ? {} : { filesRev: task.filesRev }),
     ...(task.lastMessageAt === null && { noMessages: true as const }),
     ...(task.cutOff === true && { cutOff: true as const }),
+    ...((task.endedAs === "time-limit" || task.endedAs === "handed-on") && {
+      endedAs: task.endedAs,
+    }),
     ...(waitsForReset && { waitsForReset }),
     ...(task.status === "failed" &&
       task.notTriedAgain !== undefined && { notTriedAgain: task.notTriedAgain }),

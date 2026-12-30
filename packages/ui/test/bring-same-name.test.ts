@@ -69,7 +69,7 @@ async function rows(kind: string, bots: Bot[], found: ImportBotPreview[], run?: 
   const state = {
     connection: { engine: true, status: "connected", gatewayId: "e-1", hello: 1, scopes: [] },
     engineAgents: [CLAUDE],
-    accounts: { models: [], bindings: [] },
+    accounts: { accounts: [], models: [], bindings: [] },
   };
   const bridge = { getState: () => state, subscribe: () => () => {} };
   const homes = [{ id: HOME, product: "openclaw" as const, name: ".openclaw", bots: found }];

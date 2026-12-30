@@ -38,7 +38,33 @@ const areHere = (n: number) =>
 const keysStay = (kept: string) =>
   `The sign-ins and keys that ${kept} keeps stay behind. A key saved in a chat, note, routine or skill can come along.`;
 
+const limitWords = new Map([
+  ["read", "could only read files"],
+  ["allowed", "could only use certain tools"],
+  ["denied", "couldn't use some tools"],
+  ["sandbox", "ran in a sandbox"],
+  ["someChats", "ran some chats in a sandbox"],
+  ["folderOnly", "could only use files in its folder"],
+  ["included", "may have had limits that Clawtrate couldn't read"],
+  ["readOnly", "couldn't change files in its folder"],
+  ["noWorkspace", "couldn't reach its folder"],
+  ["ask", "asked before commands"],
+  ["askSome", "asked before some commands"],
+  ["commands", "could only run certain commands"],
+  ["noCommands", "couldn't run commands"],
+]);
+
+export function limitsLine(name: string, limits: string[]): string {
+  const parts = new Set(
+    limits.map((kind) => limitWords.get(kind) ?? "had limits that Clawtrate couldn't read"),
+  );
+  return `${name} ${new Intl.ListFormat("en").format(parts)}.`;
+}
+
 export const BRING_WORDS = {
+  limitsStay: "These limits don't come along.",
+  chosenFor: (names: string[], possible: boolean) =>
+    `Chosen because ${new Intl.ListFormat("en").format(names)} ${possible ? "may have had" : "had"} limits.`,
   title: "Bring your bots over",
   /** What Search finds it by, each from its first letters on. */
   foundBy: [
@@ -137,6 +163,34 @@ export const BRING_WORDS = {
     `Check ${PRODUCT_NAMES[product]} again to see what's left and bring it over. Nothing already here is copied twice.`,
   open: "Open",
   undo: "Undo",
+  undoTitle: (names: readonly string[]) =>
+    `Remove ${names.length === 1 ? names[0] : many(names.length, "bot")} again?`,
+  keep: "Keep",
+  remove: "Remove",
+  /** `stay`: after Finish, how many bots here from before it this leaves alone. */
+  undoWarning: (
+    n: number,
+    product: ImportProduct,
+    again: boolean,
+    alsoChats: boolean,
+    stay: number,
+  ) => {
+    const program = PRODUCT_NAMES[product];
+    const them = n === 1 ? "it" : "them";
+    return [
+      `Chats, memory, skills, routines, files and unsaved apps go too, also what's new since you brought ${them} over.`,
+      n === 1
+        ? `The original in ${program} stays as it is.`
+        : `The originals in ${program} stay as they are.`,
+      again && `You can bring ${them} over again.`,
+      stay > 0 &&
+        `This removes only the ${n === 1 ? "bot" : "bots"} you just brought over. ${stay === 1 ? "The one from before stays." : "The ones from before stay."}`,
+      alsoChats &&
+        "In bots already here, only chats added this time go, unless they changed since.",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  },
   done: "Done",
   stayedBehind: (n: number) => `${many(n, "thing")} stayed behind`,
   pausedNote: (product: ImportProduct) =>
@@ -334,7 +388,7 @@ export const LEFT_GROUPS: readonly {
   },
   {
     title: "Pictures and files inside messages",
-    line: "The messages came over without them.",
+    line: "Only the words come over. Messages with just pictures or files stay behind.",
     codes: ["messagePictures", "messageFiles"],
   },
   {
@@ -382,6 +436,21 @@ export const LEFT_GROUPS: readonly {
     title: "Files not found",
     line: "Clawtrate couldn't find or read the workspace folder.",
     codes: ["workspacesNotFound"],
+  },
+  {
+    title: "Files Clawtrate couldn't save here",
+    line: "Check that you can save files here, then bring your bots over again.",
+    codes: ["filesUnwritten", "skillFilesUnwritten"],
+  },
+  {
+    title: "Files over the size limit",
+    line: "They stay where they are. Copy the ones your bot needs by hand.",
+    codes: ["filesTooLarge", "skillFilesTooLarge", "pictureTooLarge"],
+  },
+  {
+    title: "Routines with a time zone Clawtrate can't use",
+    line: (product) => `They stay as they are in ${PRODUCT_NAMES[product]}.`,
+    codes: ["scheduleZones"],
   },
 ];
 

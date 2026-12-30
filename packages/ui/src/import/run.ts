@@ -23,6 +23,7 @@ import {
   type ReviewedStart,
 } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { NEW_BOT_ASKS } from "../bots/words.ts";
 import { BY_HAND } from "../setup/first-run-words.ts";
 import { isListed, leavesHere } from "../gone-chat.ts";
 import { botListStamp } from "../stamp.ts";
@@ -97,8 +98,11 @@ const isOff = (row: EngineAgent): boolean =>
  */
 type Starts = { starts?: ReviewedStart; named?: string; unnamed?: true };
 
-/** What a bot brought over runs on besides its model: the agent's own subscription, not asking. */
-const BROUGHT = { effort: null, permissions: "full" as const };
+/**
+ * What a bot brought over runs on besides its model: the agent's own subscription, and New bot's
+ * start for asking, until the person chooses otherwise for the run.
+ */
+const BROUGHT = { effort: null, permissions: NEW_BOT_ASKS } as const;
 
 /** An agent a bot can run on now. `free`: a bot there waits for the computer's yes to free models. */
 export type AgentChoice = Starts & { agent: EngineAgentKind; free: boolean };
@@ -523,6 +527,8 @@ export type BringRun = {
   product: ImportProduct;
   /** The bots chosen, in the home's order, each with what it runs on, as the person saw it. */
   bots: (ImportBotPreview & Pick<AgentChoice, "agent"> & Partial<AgentChoice>)[];
+  /** After Finish: the bots here from the runs it finished, by id. Its own Undo leaves them. */
+  earlier?: string[];
   current: string | null;
   stopped: boolean;
   result?: ImportResult;
@@ -617,7 +623,8 @@ export const endedPartway = (run: BringRun): boolean =>
 /**
  * What Finish brings of a run that ended partway: the bots not whole here, one it began marked as
  * already here. Null with none, or when the result doesn't say how each of them stands, and after a
- * run that failed: another would fail the same way, and only a look at its source says why.
+ * run that failed: another would fail the same way, and only a look at its source says why. Null too
+ * with one already here on an older engine, which would make it again had it been deleted since.
  */
 export function unfinishedOf(run: BringRun): BringRun["bots"] | null {
   if (run.result?.status !== "stopped") return null;
@@ -628,7 +635,8 @@ export function unfinishedOf(run: BringRun): BringRun["bots"] | null {
     if (end === "not-brought") rest.push(bot);
     if (end === "incomplete") rest.push({ ...bot, before: true });
   }
-  return rest.length > 0 ? rest : null;
+  const safe = run.result.leavesRemoved === true || !rest.some((bot) => bot.before);
+  return rest.length > 0 && safe ? rest : null;
 }
 
 /**
@@ -1083,12 +1091,14 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
             if (!live(mine) || now?.current !== asked) return;
             failures.current = 0;
             if (result.status !== "running") {
-              // An older engine may have made a bot seen here earlier. Its receipt
-              // decides whether to offer Undo for that bot.
-              const made = new Set(result.bots.filter((bot) => bot.made).map((bot) => bot.source));
-              const bots = now.bots.map((bot) =>
-                bot.before && made.has(bot.source) ? { ...bot, before: false } : bot,
-              );
+              // An older engine may have made a bot seen here earlier. Another window may
+              // have brought a new one over first, leaving only added chats for Undo.
+              const results = new Map(result.bots.map((bot) => [bot.source, bot]));
+              const bots = now.bots.map((bot) => {
+                const landed = results.get(bot.source);
+                if (landed?.made) return { ...bot, before: false };
+                return landed?.added ? { ...bot, before: true } : bot;
+              });
               put({ ...now, bots, result, current: null });
             } else if (shown.current?.id !== asked) again = "unshown";
           } catch {
@@ -1156,7 +1166,13 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
   }, [unbind, dropUndo]);
 
   const start = useCallback(
-    (home: string, product: ImportProduct, bots: BringRun["bots"], path?: string) => {
+    (
+      home: string,
+      product: ImportProduct,
+      bots: BringRun["bots"],
+      path?: string,
+      earlier?: string[],
+    ) => {
       const on = engineOf(bridge.getState().connection);
       if (on === null || bots.length === 0) return;
       const was: BringRun = {
@@ -1164,6 +1180,7 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
         ...(path === undefined ? {} : { path }),
         product,
         bots,
+        ...(earlier && { earlier }),
         starting: true,
         current: null,
         stopped: false,
@@ -1396,7 +1413,11 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
       (bot) =>
         bot.before || standingOf({ ...bot, free: bot.free ?? false }, rows, true) === "ready",
     );
-    if (same) start(was.home, was.product, rest, was.path);
+    if (same) {
+      const here = was.result?.bots.flatMap((bot) => bot.botId ?? []) ?? [];
+      const earlier = [...(was.earlier ?? []), ...here];
+      start(was.home, was.product, rest, was.path, earlier);
+    }
     return same;
   }, [bridge, start]);
   useEffect(() => {
@@ -1607,7 +1628,9 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     run: away ? null : run,
     start,
     stop,
-    undo,
+    // The shell can already hold another result while the sheet still shows this one.
+    undo: (expected?: BringRun) =>
+      expected && expected !== held.current ? Promise.resolve(false as const) : undo(),
     clear,
     retry,
     finish,

@@ -107,6 +107,7 @@ import {
   type FolderEntry,
   type MemoryScope,
 } from "../wire/frames.ts";
+import { memoryPrefix } from "../memory/items.ts";
 import { isFull } from "../record-copy.ts";
 import { readSkills, skillMarks, skillsChanged, type SkillMarks } from "./learned.ts";
 import { trashFolder, type FolderGone, type TrashPlace } from "./trash.ts";
@@ -213,6 +214,8 @@ export interface NewBot {
    * place of `job`, `instructions`, `instructionsFrom`, `soul` and `picture`.
    */
   copyOf?: string;
+  /** Confirm the original bot again after the last yield and before publishing a copy. */
+  checkSource?: () => void;
   /** Who may not message it, as the record has it; everyone may by default. */
   closedTo?: BotClosedTo | null;
   /**
@@ -783,6 +786,7 @@ function* creating(
       flushFolder(folder);
     }
     writeNewFile(temp, "CLAUDE.md", CLAUDE_MD);
+    input.checkSource?.();
     // From here to the end in one step: nothing comes between taking the name and the rename.
     claim =
       input.id === undefined
@@ -2070,15 +2074,21 @@ export function turnParts(
     const cut: string[] = [];
     for (const { heading, name, scope, file: path, read: readPart, share = left } of memory) {
       const max = Math.min(left, share);
-      const file = readPart(max);
+      // Look just past the limit to tell a continuation from the start of the next note,
+      // even when the last word fits exactly. Never hand on those extra bytes.
+      const file = readPart(max + 64);
       if (file === undefined) continue;
-      // Bytes that are not UTF-8 decode to more bytes than were read: cut back to `max`.
+      // Decoding invalid UTF-8 can also put the text over the limit.
       const over = Buffer.byteLength(file.text) > max;
       const whole = over
         ? new TextDecoder().decode(Buffer.from(file.text).subarray(0, max), { stream: true })
         : file.text;
-      left -= Buffer.byteLength(whole);
-      const text = whole.trim();
+      // Keep the space of an unfinished note reserved. Nothing later should jump the
+      // stopping line in Memory, including notes in a different file.
+      left -= over || file.cut ? max : Buffer.byteLength(whole);
+      const text = (
+        over || file.cut ? memoryPrefix(file.text, whole.length, file.cut) : whole
+      ).trim();
       if (text !== "") {
         shown.push({
           kind: "memory",

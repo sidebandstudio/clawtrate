@@ -7,6 +7,7 @@ import type * as React from "react";
 import { createElement, type FunctionComponent } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
+  Bot,
   BridgeCommand,
   ClawtrateBridge,
   EngineAgent,
@@ -45,6 +46,24 @@ vi.mock("../src/bots/Dialog.tsx", async () => {
   return {
     Dialog: ({ testId, children }: { testId: string; children: React.ReactNode }) =>
       react.createElement("dialog", { "data-testid": testId }, children),
+    Confirm: ({
+      text,
+      details,
+      action,
+      onAction,
+    }: {
+      text: React.ReactNode;
+      details?: string;
+      action: string;
+      onAction: (event: object) => void;
+    }) =>
+      react.createElement(
+        "aside",
+        null,
+        text,
+        details,
+        react.createElement("button", { onClick: () => onAction({ detail: 1 }) }, action),
+      ),
   };
 });
 vi.mock("../src/bots/parts.tsx", async () => {
@@ -149,7 +168,7 @@ function host(first: Now) {
       bots: [],
       tasksByBot: {},
       ...now,
-      accounts: { bindings: [], ...now.accounts },
+      accounts: { accounts: [], bindings: [], ...now.accounts },
     }),
     subscribe: (listener: (state: unknown) => void) => {
       listeners.add(listener);
@@ -637,6 +656,7 @@ async function interrupted(first: Now, product: "openclaw" | "hermes" = "opencla
       return {
         id: command.importId,
         status: "stopped",
+        ...(tells && { leavesRemoved: true }),
         bots: starts
           .at(-1)!
           .bots.filter((source) => tells || source === pebble.source)
@@ -652,6 +672,8 @@ async function interrupted(first: Now, product: "openclaw" | "hermes" = "opencla
               source,
               botId: here,
               ...(second && here !== null ? {} : { unfinished: true }),
+              // The second run only fills Pebble, which the first one made.
+              ...(here !== null && !(second && here === "pebble") && { made: true }),
               came: {},
               left: {},
             };
@@ -664,6 +686,7 @@ async function interrupted(first: Now, product: "openclaw" | "hermes" = "opencla
     throw new Error(command.type);
   });
   let opening = 0;
+  let listed: Bot[] = [];
   const Hold = () =>
     createElement(BringBotsOver, {
       key: opening,
@@ -671,7 +694,7 @@ async function interrupted(first: Now, product: "openclaw" | "hermes" = "opencla
       over: useBringOver(at.bridge, undefined),
       agents: at.now().engineAgents,
       running: undefined,
-      bots: [],
+      bots: listed,
       where: "studio",
       initial: { at: "choose", home },
       onAgain: () => {},
@@ -720,7 +743,19 @@ async function interrupted(first: Now, product: "openclaw" | "hermes" = "opencla
       return click(/^Check again$/);
     },
     finish: () => click(/^Finish$/),
-    undo: () => click(/^Undo$/),
+    /** Undoes it, and gives what the question before it said. */
+    undo: async () => {
+      await click(/^Undo$/);
+      const question = text(all("aside")[0]!);
+      await click(/^Remove$/);
+      return question;
+    },
+    /** The bots the bot list has by now. */
+    list: (...names: string[]) =>
+      act(() => {
+        listed = names.map((name) => ({ id: name.toLowerCase(), name }) as Bot);
+        tree!.update(draw());
+      }),
     offers: (name: string) => all("button").some((node) => text(node) === name),
     reopen: () =>
       act(() => {
@@ -903,6 +938,30 @@ describe.each(["openclaw", "hermes"] as const)("Finish from %s", (product) => {
     await at.finish();
     await at.undo();
     expect(at.undos).toEqual([["2", [at.scout.source]]]);
+  });
+
+  it("#6444: the question before Undo says that the bots from before Finish stay", async () => {
+    const at = await interrupted(both, product, true);
+    await at.submit();
+    await at.finish();
+    await at.list("Pebble", "Scout");
+    expect(await at.undo()).toMatch(
+      / over again\. This removes only the bot you just brought over\. The one from before stays\./,
+    );
+  });
+
+  it("#6444: the question before Undo names no earlier bots without Finish, or once they are gone", async () => {
+    const first = await interrupted(both, product, true);
+    await first.submit();
+    await first.list("Pebble", "Scout");
+    expect(await first.undo()).not.toMatch(/just brought over|from before/);
+    await act(() => tree?.unmount());
+
+    const later = await interrupted(both, product, true);
+    await later.submit();
+    await later.finish();
+    await later.list("Scout");
+    expect(await later.undo()).not.toMatch(/just brought over|from before/);
   });
 
   it("#6444: Finish starts nothing when an agent chosen for a bot is gone, and lets the person choose", async () => {

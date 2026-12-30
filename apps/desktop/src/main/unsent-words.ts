@@ -115,11 +115,14 @@ export type UnsentWords = ReturnType<typeof unsentWords>;
  */
 export function unsentWords(dir: string, told: (state: DraftCopyState) => void) {
   const path = join(dir, NAME);
+  const next = `${path}.next`;
   /** What the page's storage has now, and its id: the file is written as this. */
   let id: string | null = null;
   const drafts = new Map<string, string>();
   const only = new Map<string, Receipt>();
   const snapshot = () => ({ id, drafts: [...drafts], ...(only.size && { only: [...only] }) });
+  /** The app entries it holds, for the page to know which are safe there. */
+  const copied = () => only.size > 0 && { copied: [...only.values()].map(({ token }) => token) };
   let dirty = false;
   let state: DraftCopyState = { id: null, full: false };
   /** The file there holds something that was sent, emptied or deleted since. */
@@ -130,14 +133,14 @@ export function unsentWords(dir: string, told: (state: DraftCopyState) => void) 
   let isHeld = false;
   let again: ReturnType<typeof setTimeout> | undefined;
 
-  const say = (next: DraftCopyState) => {
+  const say = (now: DraftCopyState) => {
     if (
-      next.id === state.id &&
-      next.full === state.full &&
-      JSON.stringify(next.copied) === JSON.stringify(state.copied)
+      now.id === state.id &&
+      now.full === state.full &&
+      JSON.stringify(now.copied) === JSON.stringify(state.copied)
     )
       return;
-    told((state = next));
+    told((state = now));
   };
   const read = () => {
     let text: string;
@@ -153,11 +156,7 @@ export function unsentWords(dir: string, told: (state: DraftCopyState) => void) 
     if (copy === null) return;
     ({ id } = copy);
     for (const [name, token] of copy.only ?? []) only.set(name, token);
-    state = {
-      ...state,
-      id,
-      ...(only.size && { copied: [...only.values()].map(({ token }) => token) }),
-    };
+    state = { ...state, id, ...copied() };
     for (const [name, value] of copy.drafts) drafts.set(name, value);
   };
   const putBy = () => {
@@ -169,18 +168,35 @@ export function unsentWords(dir: string, told: (state: DraftCopyState) => void) 
     }
     putsBy = false;
   };
+  /** The file as it is to be now. */
+  const fileText = () => {
+    const body = JSON.stringify(snapshot());
+    if (body.length > 2 * MAX_CHARS) throw new Error("More than a page keeps");
+    return `${JSON.stringify({ sha256: digestOf(body) })}\n${body}`;
+  };
+  /**
+   * Whether the file is exactly that, by its bytes as they are read now: one that was read or written
+   * before may have changed. What a write cut short left beside it goes, as with a write.
+   */
+  const isWritten = () => {
+    try {
+      if (putsBy || !readFileSync(path).equals(Buffer.from(fileText()))) return false;
+      rmSync(next, { force: true });
+      return true;
+    } catch {
+      return false;
+    }
+  };
   const write = () => {
     clearTimeout(again);
     if (!dirty) return;
-    const next = `${path}.next`;
     try {
-      const body = JSON.stringify(snapshot());
-      if (body.length > 2 * MAX_CHARS) throw new Error("More than a page keeps");
+      const text = fileText();
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       rmSync(next, { force: true });
       const file = openSync(next, "wx", 0o600);
       try {
-        writeFileSync(file, `${JSON.stringify({ sha256: digestOf(body) })}\n${body}`);
+        writeFileSync(file, text);
         fsyncSync(file);
       } finally {
         closeSync(file);
@@ -192,11 +208,7 @@ export function unsentWords(dir: string, told: (state: DraftCopyState) => void) 
       }
       renameSync(next, path);
       dirty = isStale = false;
-      say({
-        id,
-        full: false,
-        ...(only.size && { copied: [...only.values()].map(({ token }) => token) }),
-      });
+      say({ id, full: false, ...copied() });
     } catch (error) {
       // The file from before is whole still, and stays while it only lacks what was typed since.
       // One that holds what was sent or deleted goes, which a full disk allows.
@@ -261,7 +273,11 @@ export function unsentWords(dir: string, told: (state: DraftCopyState) => void) 
       for (const [name, value] of all.drafts) set({ name, value });
       for (const [name, token] of all.only ?? []) if (drafts.has(name)) only.set(name, token);
       id = all.id ?? randomUUID();
-      dirty = true;
+      dirty = !isWritten();
+      if (!dirty) {
+        isStale = false;
+        state = { id, full: false, ...copied() };
+      }
       later.now();
       told(state);
     },

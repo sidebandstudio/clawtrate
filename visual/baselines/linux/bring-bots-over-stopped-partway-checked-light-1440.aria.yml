@@ -55,6 +55,11 @@
     - listitem:
       - checkbox "Pip" [checked]
       - text: Pip New · 2 routines · 1 skill Claude Code
+  - heading "Ask before changes" [level=4]
+  - radiogroup "Ask before changes":
+    - radio "Ask me first"
+    - radio "Let it work without asking" [checked]
   - paragraph: Changes you made to a bot here are kept.
+  - paragraph: The new bots can change or delete files and run commands on this Mac without checking with you.
   - button "Bring over what's new"
 - status

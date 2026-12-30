@@ -7,7 +7,9 @@ export const botGoesLine = (name: string): string =>
 /** Said first of a bot whose move here hasn't ended. */
 export const onlyCopyLine = (name: string): string => `This may be the only full copy of ${name}.`;
 
-export const TASKS_STAY = "Its tasks and routines stay on this computer's disk";
+/** The bot's tasks, on either side: the files in them are the engine's copies, outside its folder. */
+export const TASKS_LINE = "Its tasks, with the files sent in them";
+export const TASKS_STAY = `${TASKS_LINE}, and its routines`;
 
 /** The bot's one folder: what the engine's `BOT_OWN_FILES` and `BOT_OWN_FOLDERS` name. */
 export const FOLDER_LINE = "Its folder, with its job, instructions, memory, skills and files";

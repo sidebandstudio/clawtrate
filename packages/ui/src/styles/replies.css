@@ -769,6 +769,31 @@
   height: 14px;
 }
 
+.first-suggestions,
+.first-suggestions > div {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.first-suggestions {
+  margin-top: var(--space-2);
+}
+
+.first-suggestions > div {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.first-suggestions .button[data-size="sm"] {
+  min-height: 30px;
+  height: auto;
+  padding-block: 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
 /* Under an answer, the files the person gave the bot that it read (#3867), in the same row. It keeps
    a button's height, so nothing below it moves once the engine says which are there to open. */
 .answer-files {

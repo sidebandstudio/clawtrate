@@ -86,7 +86,7 @@ const ended = (
   current: null,
   stopped: false,
   undoing: false,
-  result: { id: "i1", status: "stopped", bots: results },
+  result: { id: "i1", status: "stopped", leavesRemoved: true, bots: results },
   ...more,
 });
 
@@ -321,6 +321,22 @@ describe("a run that ended before it finished every bot", () => {
 });
 
 describe("Finish that can't bring the rest", () => {
+  it("#6444: an older engine that would make a deleted bot again is offered Finish only for bots not here yet", async () => {
+    const older = (results: Result[], bots = [CORAL, DAHLIA]) =>
+      ended(results, { bots, result: { id: "i1", status: "stopped", bots: results } });
+    // Dahlia was begun, and may have been deleted since: only a new look at the source tells.
+    const begun = await open(older([landed(CORAL), under(DAHLIA)]));
+    expect(begun.primary()).toEqual(["Check again"]);
+    await begun.press("Check again");
+    expect(begun.calls).toEqual(["clear", "look again"]);
+    // So may one here from before that the run never reached.
+    const before = { ...DAHLIA, before: true, botId: "dahlia-1" };
+    const waiting = await open(older([landed(CORAL), never(before)], [CORAL, before]));
+    expect(waiting.primary()).toEqual(["Check again"]);
+    const fresh = await open(older([landed(CORAL), never(DAHLIA)]));
+    expect(fresh.primary()).toEqual(["Finish"]);
+  });
+
   it("#6444: after a run that failed, the source is checked again for the reason, and Finish isn't offered", async () => {
     const sheet = await open(
       ended([landed(CORAL), under(DAHLIA)], {
