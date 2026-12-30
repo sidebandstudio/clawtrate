@@ -81,6 +81,8 @@ import { NotificationsRow } from "../components/NotificationsRow.tsx";
 import { refusalWords } from "../presentation/composer.ts";
 import { ProfileFastMode } from "../components/ProfileFastMode.tsx";
 import { ProfileBotMessages } from "../components/ProfileBotMessages.tsx";
+import { KNOWLEDGE } from "../../../../packages/ui/src/bots/knowledge-words.ts";
+import { ProfileKnowledge } from "../components/ProfileKnowledge.tsx";
 import { ProfileRules } from "../components/ProfileRules.tsx";
 import {
   askOffer,
@@ -131,6 +133,7 @@ type Detail =
   /** `inMemories`: opened from the Memory page, which Back goes back to. */
   | { kind: "memory"; path: string; inMemories?: true }
   | { kind: "memories" }
+  | { kind: "knowledge" }
   | { kind: "skill"; key: string }
   | { kind: "rules" }
   | { kind: "model" };
@@ -785,7 +788,9 @@ export function BotProfile({
             ? RULES_LABEL
             : detail?.kind === "model"
               ? MODEL
-              : detail && INSTRUCTION_NAMES[detail.name];
+              : detail?.kind === "knowledge"
+                ? KNOWLEDGE
+                : detail && INSTRUCTION_NAMES[detail.name];
   const usesProfile = bot.usesProfile !== false;
   const memoriesPage = detail?.kind === "memories" && at !== null && pageItems !== null;
   // Memory stays mounted under a note opened from it, as the profile stays under its pages, so Back
@@ -1102,6 +1107,15 @@ export function BotProfile({
                         </RowResult>
                       </>
                     )}
+                  </FormSection>
+                )}
+                {engine && !offline && (
+                  <FormSection modifiers={[surface]}>
+                    <OpenRow
+                      id="profile-knowledge"
+                      name={KNOWLEDGE}
+                      onPress={() => setDetail({ kind: "knowledge" })}
+                    />
                   </FormSection>
                 )}
                 {engine && (
@@ -1454,6 +1468,18 @@ export function BotProfile({
                       <Txt color="text-muted">{notConnected(machine)}</Txt>
                     ) : (
                       <>
+                        {detail.kind === "knowledge" && engine && (
+                          <ProfileKnowledge
+                            bot={bot}
+                            name={name}
+                            shown={visible ? roster : null}
+                            canManage={connection.canManage}
+                            changed={(use) => {
+                              if (use === "memory") setMemorySaves((n) => n + 1);
+                              if (use === "steps") retrySkills();
+                            }}
+                          />
+                        )}
                         {(detail.kind === "instruction" || isRoot) && (
                           <Txt color="text-muted" testID="profile-file-name">
                             {instructionFileLine(

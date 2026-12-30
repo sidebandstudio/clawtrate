@@ -1,5 +1,8 @@
 import {
+  ENGINE_UNCONFIRMED,
+  MAX_REFERENCE_BYTES,
   gatewayStamp,
+  type BotReferences,
   initialState,
   NO_FAST_MODE,
   halfWords,
@@ -12,7 +15,7 @@ import {
 import { createElement, useSyncExternalStore } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import * as Haptics from "expo-haptics";
-import { AccessibilityInfo } from "react-native";
+import { AccessibilityInfo, AppState } from "react-native";
 import { expect, it, vi } from "vitest";
 import { cutText } from "../../../packages/core/src/bounds.ts";
 import { connected, plainBot, plainClient } from "./fixtures/plain-state.ts";
@@ -45,7 +48,12 @@ import { modifierOf } from "./expo-ui-modifiers.ts";
 
 vi.mock("expo-clipboard", () => ({}));
 vi.mock("../src/components/MessageActions.tsx", () => ({ useHeldText: () => undefined }));
+const alert = vi.hoisted(() =>
+  vi.fn<(title: string, line: string, choices: { text: string; onPress?: () => void }[]) => void>(),
+);
 vi.mock("react-native", async () => ({
+  Alert: { alert },
+  Modal: "Modal",
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
   View: "View",
   Text: "Text",
@@ -2152,4 +2160,399 @@ it("#3418: in the system's navigation bar the profile is titled Profile, and a d
   } finally {
     await act(async () => view?.unmount());
   }
+});
+
+const trip = { name: "trip.txt", size: 4, addedAt: 7 };
+async function knowledge(manage = true) {
+  const { client, open } = fixture(manage);
+  const stamp = await open();
+  client.store.update((state) => ({
+    ...state,
+    connection: {
+      ...state.connection,
+      engine: true,
+      scopes: manage ? ["read", "operate", "manage"] : ["read"],
+    },
+  }));
+  const list: BotReferences = { files: [trip], memory: [], steps: [] };
+  const references = vi.fn(async () => list);
+  const read = vi.fn(async () => ({ name: trip.name, text: "Pack" }));
+  const write = vi.fn(async (_command: BridgeCommand) => {});
+  const send = async (command: BridgeCommand) => {
+    switch (command.type) {
+      case "listBotReferences":
+        return references();
+      case "readBotReference":
+        return read();
+      case "addBotReference":
+      case "removeBotReference":
+      case "addBotSkill":
+      case "removeBotSkill":
+      case "addMemoryItem":
+      case "removeMemoryItem":
+        return write(command);
+      case "listMemoryItems":
+        return { items: [] };
+      default:
+        return refuse(command);
+    }
+  };
+  const picked = { name: "Café guide.md", uri: "copy", bytes: 6 };
+  const pickers = {
+    files: vi.fn(async () => ({ status: "picked", files: [picked] })),
+    read: vi.fn(async () => Buffer.from("Pack.\n").toString("base64")),
+    remove: vi.fn(),
+  };
+  runtime.mockReturnValue({
+    client,
+    send,
+    pickers,
+    redact: String,
+    redactExcerpt: String,
+    engine: true,
+  });
+  const reader = createProfileReader();
+  const draw = (visible = true) =>
+    createElement(
+      ThemeContext.Provider,
+      { value: themeFor("dark") },
+      createElement(BotProfile, {
+        state: client.state,
+        stamp: gatewayStamp(client.state.connection),
+        bot: client.state.bots[0]!,
+        reader,
+        visible,
+        left: 0,
+        onBack: vi.fn(),
+        onRoutines: vi.fn(),
+        onUsage: vi.fn(),
+        onFiles: vi.fn(),
+        onDelete: vi.fn(),
+      }),
+    );
+  const view = await mount(draw());
+  const find = (id: string) =>
+    view.root.findAll((node) => typeof node.type === "string" && node.props.testID === id)[0];
+  const press = (id: string, twice = false) =>
+    act(async () => {
+      const button = find(id)!;
+      button.props.onPress({ nativeEvent: {} });
+      if (twice) button.props.onPress({ nativeEvent: {} });
+    });
+  const type = (key: string, value: string) =>
+    act(async () => find("knowledge-" + key)!.props.onChangeText(value));
+  const text = () =>
+    view.root
+      .findAll((node) => node.type === ("Text" as never))
+      .map((node) => node.children.join(""))
+      .join("\n");
+  const redraw = (visible = true) => act(async () => view.update(draw(visible)));
+  const confirm = () => act(async () => alert.mock.calls.at(-1)![2][1]!.onPress!());
+  return {
+    client,
+    stamp,
+    list,
+    references,
+    read,
+    write,
+    picked,
+    pickers,
+    find,
+    press,
+    type,
+    text,
+    redraw,
+    confirm,
+  };
+}
+
+it("#8256: a reader sees who has each reference and where it came from, and can only open files", async () => {
+  const page = await knowledge(false);
+  page.list.files = [{ ...trip, imported: true }];
+  page.list.memory.push({
+    id: "m",
+    scope: "personal",
+    text: "Pack light",
+    from: { kind: "passage" },
+    updatedAt: 1,
+  });
+  page.list.steps.push({
+    name: "pack",
+    description: "Trips",
+    from: { kind: "file", name: trip.name },
+    addedAt: 1,
+  });
+  await page.press("profile-knowledge");
+  expect(page.text()).toContain("File · For Pip · Came with an imported bot");
+  expect(page.text()).toContain(
+    "Remembered · For every bot that uses your profile · From pasted text",
+  );
+  expect(page.text()).toContain("Steps · For Pip · From trip.txt");
+  expect(page.find("knowledge-give")).toBeUndefined();
+  expect(page.text()).not.toContain("Remove");
+  expect(spoken(page.find("knowledge-view-trip.txt")!)).toBe("View file, trip.txt");
+  await page.press("knowledge-view-trip.txt", true);
+  expect(page.read).toHaveBeenCalledTimes(1);
+  expect(page.find("knowledge-file")?.props.children).toBe("Pack");
+  await page.press("knowledge-view-trip.txt");
+  expect(page.find("knowledge-file")).toBeUndefined();
+  page.read.mockRejectedValueOnce(new Error("Read failed"));
+  await page.press("knowledge-view-trip.txt");
+  expect(page.text()).toContain("Couldn't open trip.txt.");
+  expect(page.text()).not.toContain("remove it");
+  expect(spoken(page.find("knowledge-view-trip.txt")!)).toBe("Try again, trip.txt");
+  expect(page.write).not.toHaveBeenCalled();
+});
+
+it("#8256: an older engine offers an update instead of giving files, and a retry reads again", async () => {
+  const page = await knowledge();
+  page.references.mockRejectedValueOnce(new Error("unknown read"));
+  await page.press("profile-knowledge");
+  expect(page.text()).toContain("Update Clawtrate");
+  expect(page.find("knowledge-give")).toBeUndefined();
+  await page.press("knowledge-retry");
+  expect(page.find("knowledge-give")).toBeDefined();
+});
+
+it("#8256: a picked file keeps its text and name after a collision or lost answer and only one save goes out", async () => {
+  const page = await knowledge();
+  await page.press("profile-knowledge");
+  await page.press("knowledge-give");
+  await page.press("knowledge-pick", true);
+  expect(page.pickers.files).toHaveBeenCalledTimes(1);
+  expect(page.pickers.remove).toHaveBeenCalledWith("copy");
+  expect(page.find("knowledge-text")?.props).toMatchObject({
+    value: "Pack.\n",
+    accessibilityLabel: "Or paste text",
+    style: { color: themeFor("dark").c.text },
+  });
+  expect(page.find("knowledge-fileName")?.props.value).toBe("Cafe-guide.md");
+  await page.type("text", "Pack light.");
+  await page.type("fileName", "trip.txt");
+  page.write.mockRejectedValueOnce(
+    new Error(
+      "This bot already has a file named trip.txt. Remove it first, or give yours another name.",
+    ),
+  );
+  await page.press("knowledge-save", true);
+  expect(page.write).toHaveBeenCalledTimes(1);
+  expect(page.text()).toContain("Remove it first");
+  await page.type("fileName", "Next trip.txt");
+  const save = deferred<void>();
+  page.write.mockReturnValueOnce(save.promise);
+  await page.press("knowledge-save");
+  await page.redraw(false);
+  await act(async () => save.reject(new Error(ENGINE_UNCONFIRMED)));
+  await page.redraw();
+  await page.press("knowledge-give");
+  expect(page.text()).toContain(ENGINE_UNCONFIRMED);
+  expect(page.find("knowledge-fileName")?.props.value).toBe("Next trip.txt");
+  expect(page.find("knowledge-text")?.props.value).toBe("Pack light.");
+  expect(spoken(page.find("knowledge-clear")!)).toBe("Clear Cafe-guide.md");
+  page.list.files.push({ ...trip, name: "Next-trip.txt" });
+  await page.press("knowledge-save");
+  expect(page.write).toHaveBeenLastCalledWith({
+    type: "addBotReference",
+    botId,
+    stamp: page.stamp,
+    name: "Next-trip.txt",
+    text: "Pack light.",
+  });
+  expect(page.find("knowledge-view-Next-trip.txt")).toBeDefined();
+  await page.press("knowledge-give");
+  expect(page.find("knowledge-text")?.props.value).toBe("");
+});
+
+it("#8256: an oversized, empty or non-text pick cannot replace a passage", async () => {
+  const page = await knowledge();
+  await page.press("profile-knowledge");
+  await page.press("knowledge-give");
+  await page.type("text", "Keep this.");
+  page.picked.bytes = MAX_REFERENCE_BYTES + 1;
+  await page.press("knowledge-pick");
+  expect(page.text()).toContain("larger than 1 MB");
+  expect(page.pickers.read).not.toHaveBeenCalled();
+  page.picked.bytes = 1;
+  for (const content of ["", "AA==", "/w=="]) {
+    page.pickers.read.mockResolvedValueOnce(content);
+    await page.press("knowledge-pick");
+    expect(page.text()).toContain(content ? "Only a text file" : "Add a file or paste");
+    expect(page.find("knowledge-text")?.props.value).toBe("Keep this.");
+  }
+  expect(page.pickers.remove).toHaveBeenCalledTimes(4);
+  await page.type("text", "é".repeat(MAX_REFERENCE_BYTES / 2 + 1));
+  await page.press("knowledge-save");
+  expect(page.text()).toContain("at most 1 MB");
+  expect(page.write).not.toHaveBeenCalled();
+});
+
+it("#8256: memory follows the profile switch and character limit, and steps take their defaults and origin from Files", async () => {
+  const page = await knowledge();
+  await page.press("profile-knowledge");
+  await page.press("knowledge-give");
+  await page.press("knowledge-use-memory");
+  await page.press("knowledge-scope-personal");
+  await page.type("text", "x".repeat(2001));
+  await page.press("knowledge-save");
+  expect(page.text()).toContain("2,000 characters");
+  expect(page.write).not.toHaveBeenCalled();
+  page.client.store.update((state) => ({
+    ...state,
+    bots: [{ ...state.bots[0]!, usesProfile: false }],
+  }));
+  await page.redraw();
+  expect(page.find("knowledge-scope-personal")).toBeUndefined();
+  await page.type("text", "  Pack light.  ");
+  await page.press("knowledge-save");
+  expect(page.write).toHaveBeenCalledWith({
+    type: "addMemoryItem",
+    botId,
+    stamp: page.stamp,
+    text: "Pack light.",
+    scope: "bot",
+    from: { kind: "passage" },
+  });
+  await page.press("knowledge-give");
+  await page.press("knowledge-use-steps");
+  await page.press("knowledge-pick");
+  expect(page.find("knowledge-stepsName")?.props.value).toBe("cafe-guide");
+  expect(page.find("knowledge-stepsWhen")?.props.value).toBe("Pack.");
+  await page.type("stepsWhen", "Before leaving");
+  await page.press("knowledge-save");
+  expect(page.write).toHaveBeenLastCalledWith({
+    type: "addBotSkill",
+    botId,
+    stamp: page.stamp,
+    name: "cafe-guide",
+    description: "Before leaving",
+    text: "Pack.\n",
+    from: { kind: "file", name: "Cafe-guide.md" },
+  });
+});
+
+it("#8256: a replacement is never opened or removed as the file listed before it", async () => {
+  const page = await knowledge();
+  await page.press("profile-knowledge");
+  const started = deferred<{ name: string; text: string }>();
+  page.read.mockReturnValueOnce(started.promise);
+  await page.press("knowledge-view-trip.txt");
+  page.list.files = [{ ...trip, addedAt: 8 }];
+  await act(async () => started.resolve({ name: trip.name, text: "Replacement" }));
+  expect(page.text()).toContain("trip.txt changed");
+  expect(page.text()).not.toContain("Replacement");
+  const before = alert.mock.calls.length;
+  await page.press("knowledge-remove-trip.txt", true);
+  expect(alert).toHaveBeenCalledTimes(before + 1);
+  expect(alert.mock.calls.at(-1)?.[0]).toBe("Remove trip.txt?");
+  page.list.files = [{ ...trip, addedAt: 9 }];
+  await page.confirm();
+  expect(page.text()).toContain("trip.txt changed, so it wasn't removed.");
+  await page.press("knowledge-remove-trip.txt");
+  page.list.files = [];
+  await page.confirm();
+  expect(page.text()).toContain("trip.txt isn't in Pip's files now.");
+  expect(page.write).not.toHaveBeenCalled();
+});
+
+it("#8256: removal sends the listed file, memory revision or skill hash only after confirmation", async () => {
+  const page = await knowledge();
+  const from = { kind: "file", name: trip.name } as const;
+  page.list.memory.push({
+    id: "m",
+    scope: "bot",
+    text: "Pack light",
+    from,
+    updatedAt: 1,
+    revision: "one",
+    entryId: "entry",
+  });
+  page.list.steps.push({
+    name: "pack",
+    description: "Trips",
+    from,
+    addedAt: 1,
+    hash: "hash",
+    made: "made",
+  });
+  await page.press("profile-knowledge");
+  await page.press("knowledge-remove-trip.txt");
+  expect(alert.mock.calls.at(-1)?.[1]).toContain("The one thing Pip remembers from it stays");
+  expect(page.write).not.toHaveBeenCalled();
+  await page.confirm();
+  await page.press("knowledge-remove-memory:m");
+  await page.confirm();
+  await page.press("knowledge-remove-pack");
+  await page.confirm();
+  const here = { stamp: page.stamp, botId };
+  expect(page.write.mock.calls.map(([command]) => command)).toEqual([
+    {
+      type: "removeBotReference",
+      ...here,
+      name: "trip.txt",
+      listed: { addedAt: 7, missing: false },
+    },
+    { type: "removeMemoryItem", ...here, id: "m", revision: "one", entryId: "entry" },
+    { type: "removeBotSkill", ...here, name: "pack", hash: "hash", made: "made" },
+  ]);
+});
+
+it("#8256: leaving Knowledge or changing bot, computer or foreground retires the removal in flight", async () => {
+  for (const change of ["leave", "bot", "computer", "background", "read-only"]) {
+    const page = await knowledge();
+    await page.press("profile-knowledge");
+    await page.press("knowledge-remove-trip.txt");
+    const waiting = deferred<BotReferences>();
+    page.references.mockReturnValueOnce(waiting.promise);
+    await page.confirm();
+    const calls = page.references.mock.calls.length;
+    try {
+      if (change === "leave") await page.redraw(false);
+      if (change === "background") AppState.currentState = "background";
+      if (change === "bot")
+        page.client.store.update((state) => ({
+          ...state,
+          bots: [{ ...state.bots[0]!, createdAt: 2 }],
+        }));
+      if (change === "computer")
+        page.client.store.update((state) => ({
+          ...state,
+          connection: { ...state.connection, target: 2 },
+        }));
+      if (change === "read-only")
+        page.client.store.update((state) => ({
+          ...state,
+          connection: { ...state.connection, canManage: false },
+        }));
+      await act(async () => waiting.resolve(page.list));
+      expect(page.write).not.toHaveBeenCalled();
+      expect(page.references).toHaveBeenCalledTimes(calls);
+    } finally {
+      AppState.currentState = "active";
+    }
+  }
+});
+
+it("#8256: a late read or pick cannot cross to another profile, even when the bot id matches", async () => {
+  const page = await knowledge();
+  await page.press("profile-knowledge");
+  const waiting = deferred<{ name: string; text: string }>();
+  page.read.mockReturnValueOnce(waiting.promise);
+  await page.press("knowledge-view-trip.txt");
+  await page.redraw(false);
+  await act(async () => waiting.resolve({ name: trip.name, text: "Left behind" }));
+  expect(page.references).toHaveBeenCalledTimes(1);
+  await page.redraw();
+  await page.press("knowledge-give");
+  await page.type("text", "Original");
+  const copy = deferred<string>();
+  page.pickers.read.mockReturnValueOnce(copy.promise);
+  await page.press("knowledge-pick");
+  page.client.store.update((state) => ({ ...state, bots: [{ ...state.bots[0]!, createdAt: 2 }] }));
+  await page.redraw();
+  await act(async () => copy.resolve(Buffer.from("Late").toString("base64")));
+  expect(page.pickers.remove).toHaveBeenCalledWith("copy");
+  await page.press("knowledge-give");
+  expect(page.find("knowledge-text")?.props.value).toBe("");
+  expect(page.text()).not.toContain("Left behind");
+  expect(page.write).not.toHaveBeenCalled();
 });
