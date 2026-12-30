@@ -15,7 +15,7 @@ import {
 } from "@clawtrate/core";
 import "./row-gestures.ts";
 import { createElement, type ComponentType } from "react";
-import { AccessibilityInfo } from "react-native";
+import { AccessibilityInfo, Alert } from "react-native";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { NotAvailable } from "@clawtrate/engine-client";
@@ -45,6 +45,7 @@ vi.mock("react-native", async () => ({
     create: (styles: object) => styles,
   },
   codegenNativeComponent: (name: string) => name,
+  Alert: { alert: vi.fn() },
   ActionSheetIOS: {
     showActionSheetWithOptions: (
       options: Record<string, unknown>,
@@ -1845,6 +1846,25 @@ it("#8191: a More menu left open across a new run can't skip the following one",
   expect(send.mock.calls.some(([c]) => c.type === "setRoutineSkip")).toBe(false);
 });
 
+async function showRoutineInNavBar() {
+  const page = inNavBar(
+    createElement(Routines, {
+      state: latest,
+      bot,
+      id: active.id,
+      now: NOW,
+      onRoutine,
+      onTask,
+      onBack: vi.fn(),
+    }),
+  );
+  await act(async () => {
+    if (view) view.update(page.element);
+    else view = create(page.element);
+  });
+  return page;
+}
+
 it("#8191: a native More press by position asks about the exact run and action before sending", async () => {
   const { ScreenStackHeaderConfig } = await vi.importActual<{
     ScreenStackHeaderConfig: ComponentType<{ headerRightBarButtonItems: unknown[] }>;
@@ -1857,21 +1877,7 @@ it("#8191: a native More press by position asks about the exact run and action b
   });
   const show = async (routine: Routine) => {
     latest.routines.routines = [routine];
-    const page = inNavBar(
-      createElement(Routines, {
-        state: latest,
-        bot,
-        id: active.id,
-        now: NOW,
-        onRoutine,
-        onTask,
-        onBack: vi.fn(),
-      }),
-    );
-    await act(async () => {
-      if (view) view.update(page.element);
-      else view = create(page.element);
-    });
+    const page = await showRoutineInNavBar();
     const config = createElement(ScreenStackHeaderConfig, {
       headerRightBarButtonItems: page.items(),
     });
@@ -1909,4 +1915,52 @@ it("#8191: a native More press by position asks about the exact run and action b
   expect(sheets[1]?.options.message).toMatch(/Sun Nov 29, 9:00\sAM/u);
   await act(async () => sheets[1]!.choose(0));
   expect(writes()).toMatchObject([[{ slot, skip: false, ifChange: "second" }]]);
+});
+
+it("#8191: the skip question survives a bot list reload and checks the refreshed run at confirmation", async () => {
+  latest = skippable();
+  const routine = latest.routines.routines[0]!;
+  latest.routines = { ...latest.routines, routines: [], omitted: 1 };
+  const list = { routines: [routine], omitted: 0 };
+  let read: Promise<unknown> = Promise.resolve(list);
+  send.mockImplementation(async (command) => {
+    if (command.type === "readBotRoutines") return read;
+    if (command.type === "setRoutineSkip") return { status: "saved", routine };
+    return EMPTY;
+  });
+  let page = await showRoutineInNavBar();
+  const reload = async () => {
+    const action = page.items()[1]!.menu!.items.find((item) => item.label === "Skip next run")!;
+    await act(async () => action.onPress());
+    const pending = deferred<unknown>();
+    read = pending.promise;
+    latest = {
+      ...latest,
+      routines: { ...latest.routines, revision: latest.routines.revision + 1 },
+    };
+    page = await showRoutineInNavBar();
+    return pending;
+  };
+  const writes = () => send.mock.calls.filter(([c]) => c.type === "setRoutineSkip");
+  const first = await reload();
+  await act(async () => first.resolve(list));
+  await act(async () => sheets[0]!.choose(0));
+  expect(writes()).toMatchObject([[{ slot: routine.nextRunAt, skip: true, ifChange: "first" }]]);
+
+  const second = await reload();
+  await act(async () => sheets[1]!.choose(0));
+  expect(Alert.alert).toHaveBeenCalledWith(
+    "Nothing was sent",
+    expect.stringContaining("try again"),
+    undefined,
+    { userInterfaceStyle: "light" },
+  );
+  await act(async () => second.resolve(list));
+  const third = await reload();
+  await act(async () =>
+    third.resolve({ ...list, routines: [{ ...routine, nextRunAt: NOW + 7_200_000 }] }),
+  );
+  await act(async () => sheets[2]!.choose(0));
+  expect(Alert.alert).toHaveBeenCalledOnce();
+  expect(writes()).toHaveLength(1);
 });

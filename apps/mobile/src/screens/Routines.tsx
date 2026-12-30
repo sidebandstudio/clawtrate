@@ -45,7 +45,7 @@ import {
 } from "@expo/ui/swift-ui/modifiers";
 import * as Haptics from "expo-haptics";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { AccessibilityInfo, useWindowDimensions, View } from "react-native";
+import { AccessibilityInfo, Alert, useWindowDimensions, View } from "react-native";
 import { DeleteRoutineSheet } from "../components/DeleteRoutineSheet.tsx";
 import { HelpSheet } from "../components/HelpSheet.tsx";
 import { PlusIcon } from "../components/icons.tsx";
@@ -892,26 +892,55 @@ function RoutineDetail({
     covered,
     rereadBot,
   );
-  // The native header dispatches by position into the latest menu. Ask about the exact
-  // action and time it resolves to, and retire the question if either changes again.
+  // The native header dispatches by position. Keep the question tied to the run on
+  // the page, even while the bot's list reloads and its actions are unavailable.
   const skipSheet = useRef({});
-  useLayoutEffect(() => () => dismissSheet(skipSheet.current), [skip?.id]);
+  const action = listed && !gone && (!confirmed || skip) ? routine.skipAction : null;
+  const askedAt = action === "undo" ? routine.skipAt : routine.nextRunAt;
+  useLayoutEffect(
+    () => () => dismissSheet(skipSheet.current),
+    [historyConnection, connection.status, action, askedAt],
+  );
+  const shownSkip = { target, skip, revision: state.routines.revision };
+  const latestSkip = useRef(shownSkip);
+  useLayoutEffect(() => {
+    latestSkip.current = shownSkip;
+  });
   const confirmSkip = () => {
     if (!skip || skip.disabled || !target?.skip) return;
-    const { slot } = target.skip;
+    const { slot, skip: skipping } = target.skip;
     const time = runTimeWords(routine, slot, now);
     const zone = nextRunZoneWords(routine, now, engineMachine(connection), slot);
     showSheet(
       skipSheet.current,
       {
-        title: target.skip.skip ? "Skip this run?" : "Undo this skip?",
+        title: skipping ? "Skip this run?" : "Undo this skip?",
         message: zone ? `${time}\n${zone}` : time,
         options: [skip.label, "Cancel"],
         cancelButtonIndex: 1,
         userInterfaceStyle: scheme,
       },
       (index) => {
-        if (index === 0) skip.onPress();
+        if (index !== 0) return;
+        const latest = client.store.get();
+        const { target: current, skip: button, revision } = latestSkip.current;
+        if (
+          current?.skip?.slot !== slot ||
+          current.skip.skip !== skipping ||
+          !button ||
+          button.disabled ||
+          revision !== latest.routines.revision ||
+          !canActOnRoutine(current, latest)
+        ) {
+          Alert.alert(
+            "Nothing was sent",
+            "Check the next run after routines load, then try again.",
+            undefined,
+            { userInterfaceStyle: scheme },
+          );
+          return;
+        }
+        button.onPress();
       },
     );
   };
