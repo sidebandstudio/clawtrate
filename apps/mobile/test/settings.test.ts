@@ -1780,6 +1780,7 @@ describe("#8257: About you on iPhone", () => {
       loadEarlier: vi.fn(),
       bot: vi.fn(),
       record: vi.fn(),
+      onShell: vi.fn(() => () => {}),
     };
     const release = vi.fn();
     page.two.handOver = vi.fn(() => release);
