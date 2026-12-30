@@ -38,6 +38,7 @@ export function BotJob({
   scope,
   load,
   onPersonality,
+  onEdit,
   onSaved,
 }: {
   active?: boolean;
@@ -46,6 +47,7 @@ export function BotJob({
   scope: string | null;
   load: () => Promise<JobRead>;
   onPersonality?: () => void;
+  onEdit?: (state: "saving" | "changed" | null) => void;
   /** The job is saved: what else shows the files it is kept in reads them again. */
   onSaved?: () => void;
 }) {
@@ -67,10 +69,15 @@ export function BotJob({
   const expected = useMemo(() => jobDigest(job), [job]);
   const masked = job !== null && redact(job) !== job;
   const initial = masked ? "" : (job ?? "");
+  const changed = draft !== null && draft.text !== initial;
+  useLayoutEffect(() => {
+    onEdit?.(busy ? "saving" : changed ? "changed" : null);
+  }, [busy, changed, onEdit]);
   const document = connection.engine === true && isJobDocument(job);
+  // A page over the field blocks new edits, but a Save already sent still belongs to it.
   const canEdit =
-    !document && active && connection.canManage && sameStamp(loaded?.stamp, connection);
-  if (draft && (!active || (connection.status === "connected" && !connection.canManage))) {
+    !document && (active || busy) && connection.canManage && sameStamp(loaded?.stamp, connection);
+  if (draft && connection.status === "connected" && !connection.canManage) {
     setDraft(null);
     setProblem(null);
   } else if (draft && loaded && (document || draft.masked !== masked)) {
@@ -167,7 +174,7 @@ export function BotJob({
       <Txt accessibilityRole="header" size={S["text-lg"]} weight="strong">
         {JOB_ROW}
       </Txt>
-      {draft !== null && canEdit ? (
+      {draft !== null && active && canEdit ? (
         <>
           {conflict && (
             <>
@@ -229,7 +236,7 @@ export function BotJob({
           {value}
           {problem === JOB_CHANGED && <Txt accessibilityRole="alert">{problem}</Txt>}
           {keptDraft}
-          {canEdit && (
+          {active && canEdit && (
             <Button
               label="Change"
               testID="bot-job-change"

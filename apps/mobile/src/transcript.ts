@@ -168,7 +168,13 @@ export type ChatRow =
    */
   | { kind: "received"; id: string; itemId: string; runId: string | null; routine?: true }
   /** A system line, such as the engine's own "Otto scheduled the routine …". */
-  | { kind: "event"; id: string; text: string; missedRun?: MissedRun }
+  | {
+      kind: "event";
+      id: string;
+      text: string;
+      missedRun?: MissedRun;
+      settingChange?: TranscriptItem["settingChange"];
+    }
   /** A message the engine cut or the gateway truncated, or earlier messages not loaded. */
   | { kind: "note"; id: string; text: string }
   /**
@@ -675,6 +681,7 @@ function rowsOf(
         id: item.id,
         text,
         ...(item.missedRun && { missedRun: item.missedRun }),
+        ...(item.settingChange && { settingChange: item.settingChange }),
       });
     rows.push(...noteRow(item));
     return rows;

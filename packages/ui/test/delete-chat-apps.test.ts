@@ -34,6 +34,9 @@ it("#6634: the question before a delete says one or several unsaved apps go too,
   expect(body(2).slice(1)).toEqual([SEVERAL, "Its run is stopped first."]);
   for (const none of [undefined, 0]) expect(body(none)).toHaveLength(2);
   // In someone else's chat the app was theirs to save.
+  expect(deleteQuestion("Lifts", "Otto", false, "this Mac", null, true).body[1]).toBe(
+    "Apps made here that haven't been saved may go too. Saved apps stay in Apps.",
+  );
   expect(deleteQuestion("Lifts", "Otto", false, "this Mac", 2, true).body[1]).toBe(
     "2 apps made here that haven't been saved go too, with everything kept in them. Saved apps stay in Apps.",
   );
@@ -179,16 +182,65 @@ it("#6634: Delete on another person's chat says that its app hasn't been saved, 
   await s.close();
 });
 
-it("#6634: an engine that says nothing of apps leaves the question as it was", async () => {
+it.each([
+  ["can't be read", () => Promise.reject(new Error("unknown read"))],
+  ["are unknown to an older engine", async () => ({ count: 0, last: null, older: true })],
+])("#7342: the question says unsaved apps may go when they %s", async (_, answer) => {
   const s = await chats();
   const apply = s.me.apply.bind(s.me);
-  s.me.apply = ((command: Parameters<typeof apply>[0]) =>
-    command.type === "waitingToSettle"
-      ? Promise.reject(new Error("unknown read"))
-      : apply(command)) as typeof apply;
-  expect(await s.question(s.one)).toHaveLength(1);
+  const sent: object[] = [];
+  s.me.apply = ((command: Parameters<typeof apply>[0]) => {
+    if (command.type === "deleteTask") sent.push(command);
+    return command.type === "waitingToSettle" ? answer() : apply(command);
+  }) as typeof apply;
+  expect((await s.question(s.one)).slice(1)).toEqual([
+    "Apps made here that you haven't saved may go too. Saved apps stay in Apps.",
+  ]);
+  // It told of none, so this engine keeps the chat and its app, and asks no one to update.
+  await s.press("Delete");
+  await waitUntil(() => textOf(s.dialog()[0]!).includes("Check what goes"), "the refusal");
+  expect(textOf(s.dialog()[0]!)).not.toContain("Update Clawtrate");
+  expect(sent).toEqual([expect.objectContaining({ reviewedApps: 0 })]);
+  expect(s.me.client.state.apps!.some((app) => app.id === s.lone)).toBe(true);
   await s.close();
 });
+
+it("#7342: apps that are told too late for the question are in the next one, however late", async () => {
+  const s = await chats();
+  const apply = s.me.apply.bind(s.me);
+  let asked = 0;
+  let answer = () => {};
+  const late = new Promise<void>((go) => (answer = go));
+  s.me.apply = (async (command: Parameters<typeof apply>[0]) => {
+    if (command.type === "waitingToSettle") {
+      asked += 1;
+      await late;
+    }
+    return apply(command);
+  }) as typeof apply;
+  const words = () =>
+    s
+      .dialog()[0]!
+      .findAll(({ type }) => type === "p")
+      .map(textOf);
+  expect((await s.question(s.one)).slice(1)).toEqual([
+    "Apps made here that you haven't saved may go too. Saved apps stay in Apps.",
+  ]);
+  await s.press("Delete");
+  // Longer than the question itself waits.
+  await act(() => new Promise((done) => setTimeout(done, 2_500)));
+  expect(textOf(s.dialog()[0]!)).not.toContain("Update Clawtrate");
+  await act(async () => answer());
+  await waitUntil(() => textOf(s.dialog()[0]!).includes("Check what goes"), "why it asks again");
+  expect(words().slice(1, 2)).toEqual([ONE]);
+  expect(words()).not.toContain("The apps made here have changed since you looked.");
+  expect(asked).toBe(1);
+  const has = () => s.me.client.state.apps!.some((app) => app.id === s.lone);
+  expect(has()).toBe(true);
+  await s.press("Delete");
+  await waitUntil(() => !has(), "the app to go with its chat");
+  await s.close();
+}, 15_000);
 
 for (const [order, first, second] of [
   ["in the order they were asked", "one", "two"],
@@ -261,17 +313,44 @@ it("#7559: deleting a settled chat leaves the keyboard on the other computer whe
   await s.close();
 });
 
-it("#7342: an app made while the question stands is asked about, and goes only then", async () => {
-  const s = await chats();
-  const apply = s.me.apply.bind(s.me);
-  // The bot made the second one after the question was drawn: at first the engine told of one.
+/** What the engine says of the apps as the first question is drawn; after that, as it is. */
+function firstTold(me: Awaited<ReturnType<typeof chats>>["me"], told: object) {
+  const apply = me.apply.bind(me);
   let first = true;
-  s.me.apply = (async (command: Parameters<typeof apply>[0]) => {
+  me.apply = (async (command: Parameters<typeof apply>[0]) => {
     const said = await apply(command);
     if (command.type !== "waitingToSettle" || !first) return said;
     first = false;
-    return { ...(said as object), unsavedApps: 1 };
+    return { ...(said as object), ...told };
   }) as typeof apply;
+}
+
+it.each([
+  ["another app than the one it named", { unsavedApps: 1, unsavedAppIds: ["gone"] }, [ONE]],
+  ["an app where it named none", { unsavedApps: 0, unsavedAppIds: [] }, []],
+])("#7342: Delete that would take %s asks again and says to check", async (_, told, lines) => {
+  const s = await chats();
+  firstTold(s.me, told);
+  const words = () =>
+    s.dialog().map((each) => each.findAll(({ type }) => type === "p").map(textOf))[0]!;
+  expect((await s.question(s.one)).slice(1)).toEqual(lines);
+  await s.press("Delete");
+  await waitUntil(() => textOf(s.dialog()[0]!).includes("Check what goes"), "why it asks again");
+  expect(words()[0]).toBe("The apps made here have changed since you looked.");
+  expect(words()).toContain(ONE);
+  expect(textOf(s.dialog()[0]!)).toContain("Check what goes, then delete again.");
+  expect(textOf(s.dialog()[0]!)).not.toContain("Update Clawtrate");
+  const has = () => s.me.client.state.apps!.some((app) => app.id === s.lone);
+  expect(has()).toBe(true);
+  await s.press("Delete");
+  await waitUntil(() => !has(), "the app to go with its chat");
+  await s.close();
+});
+
+it("#7342: an app made while the question stands is asked about, and goes only then", async () => {
+  const s = await chats();
+  // The bot made the second one after the question was drawn: at first the engine told of one.
+  firstTold(s.me, { unsavedApps: 1 });
   const words = () =>
     s.dialog().map((each) => each.findAll(({ type }) => type === "p").map(textOf))[0]!;
   expect((await s.question(s.two)).slice(1)).toEqual([ONE]);

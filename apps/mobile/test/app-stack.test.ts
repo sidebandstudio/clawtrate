@@ -374,6 +374,7 @@ vi.mock("../src/screens/BotTasks.tsx", () => ({
 vi.mock("../src/screens/BotProfile.tsx", () => ({
   BotProfile: ({
     state,
+    onChat,
     onBack,
     onFiles,
     onRoutines,
@@ -387,6 +388,7 @@ vi.mock("../src/screens/BotProfile.tsx", () => ({
       "BotProfile",
       {
         engineId: state.connection.gatewayId,
+        onChat,
         onBack,
         onFiles,
         onRoutines,
@@ -520,6 +522,8 @@ vi.mock("../src/screens/Search.tsx", () => ({
       onBack: onCancel,
       onPress: () => onOpen({ kind: "task", key: first.key, botId: first.botId }),
       onBot: () => onOpen({ kind: "bot", botId: first.botId }),
+      onFile: () => onOpen({ kind: "file", botId: first.botId, path: "maps/plan.txt" }),
+      onRoutine: () => onOpen({ kind: "routine", botId: first.botId, id: "tidy" }),
       onApp: () => onOpen({ kind: "app", id: workouts.id }),
       onMessage: () =>
         onOpen({
@@ -803,6 +807,42 @@ describe("#3272: screens on the system's stack", () => {
     await back(root);
     expect(shown(root, "Home")).toBeDefined();
     expect(host(root, "Chat")).toHaveLength(0);
+  });
+
+  it.each([false, true])(
+    "#8228: Back from a bot file or routine returns to the same Search (open Duo: %s)",
+    async (split) => {
+      if (split) native.shape = openDuo;
+      const { root } = await engineHome();
+      await press(host(root, "Home")[0]!, "onSearch");
+      const search = () => host(root, "Search")[0]!;
+      const results = search().props.results;
+      await press(search(), "onFile");
+      const file = shown(root, "TaskInfo");
+      expect(file.props).toMatchObject({ bot: { id: first.botId }, searchFile: "maps/plan.txt" });
+      await press(file, "onClose");
+      expect(search().props.results).toBe(results);
+      await press(search(), "onRoutine");
+      expect(shown(root, "Routines").props).toMatchObject({ id: "tidy", bot: null });
+      await back(root);
+      expect(search().props.results).toBe(results);
+      expect(search().props.covered).toBe(false);
+    },
+  );
+
+  it("#8228: on the open Duo, a routine picked beside an open file takes its place", async () => {
+    native.shape = openDuo;
+    const { root } = await engineHome();
+    await press(host(root, "Home")[0]!, "onSearch");
+    const search = () => host(root, "Search")[0]!;
+    await press(search(), "onFile");
+    await press(search(), "onRoutine");
+    expect(shown(root, "Routines").props).toMatchObject({ id: "tidy" });
+    expect(host(root, "TaskInfo")).toHaveLength(0);
+    await press(search(), "onFile");
+    expect(host(root, "Routines")).toHaveLength(0);
+    await press(shown(root, "TaskInfo"), "onClose");
+    expect(host(root, "TaskInfo")).toHaveLength(0);
   });
 
   it("opens a bot result in its main chat and returns to the same Search", async () => {
@@ -1546,6 +1586,27 @@ it("F-627: the app retires a setup when the bot disappears and returns before Re
   expect(shown(root, "Chat").props.setupAsk).toBeNull();
 });
 
+it("#8198: the source chat opens over Memory on its computer at the saving message and Back returns there", async () => {
+  const { root } = await shell();
+  await press(shown(root, "Home"), "onProfile");
+  await press(shown(root, "BotProfile"), "onInner");
+  const profile = shown(root, "BotProfile").props;
+  const at = {
+    key: first.key,
+    botId: first.botId,
+    messageId: "seeds",
+    said: "Showing where Spruce saved this.",
+  };
+  await act(async () => profile.onChat(at));
+  expect(shown(root, "Chat").props).toMatchObject({
+    name: first.key,
+    engineId: profile.engineId,
+    at: { messageId: at.messageId, said: at.said },
+  });
+  await back(root);
+  expect(shown(root, "BotProfile").props.inner).toBe(true);
+});
+
 it("F-242: a profile goes Back to the screen it opened from", async () => {
   const { root } = await shell();
   await press(shown(root, "Home"), "onProfile");
@@ -2020,6 +2081,56 @@ describe("F-207: a tapped notification", () => {
     expect(sheet.options).toEqual(["Forge 1", "Forge 2", "Cancel"]);
     await act(async () => choose(0));
     expect(shown(root, "NewBotSheet").props.state.connection.gatewayId).toBe("engine-1");
+  });
+
+  it("#7457: a widget button fills an empty draft and adds each new line once without sending", async () => {
+    const machines = createStore<readonly Runtime[]>([]);
+    const phone = pair(machines, 1);
+    machines.set([phone]);
+    native.base = phone;
+    const { root } = await draw();
+    const { key } = phone.drafts.place(phone.client.state.connection, first.key);
+    const button = (say: string) => act(async () => native.tapped!({ ...tap, say }));
+    await button("Swap dinner");
+    expect(shown(root, "Chat").props.name).toBe(first.key);
+    expect(phone.drafts.get(key)).toBe("Swap dinner");
+    await button("Show the recipe");
+    await button("Swap dinner");
+    expect(phone.drafts.get(key)).toBe("Swap dinner\nShow the recipe");
+    expect(native.send).not.toHaveBeenCalled();
+  });
+
+  it("#7457: a widget button at launch waits for the task list and the saved draft", async () => {
+    const machines = createStore<readonly Runtime[]>([]);
+    const phone = pair(machines, 1);
+    machines.set([phone]);
+    native.base = phone;
+    const read = Promise.withResolvers<string>();
+    phone.drafts = createDrafts({ ...memoryStorage(), get: () => read.promise });
+    const { drafts, client } = phone;
+    const listed = client.store.get();
+    const { key } = drafts.place(listed.connection, first.key);
+    phone.taps!.launched = () => ({ ...tap, say: "Swap dinner" });
+    const store = createStore<ClawtrateState>({
+      ...listed,
+      discovery: initialState.discovery,
+      tasksByBot: {},
+    });
+    Object.assign(client, { store });
+    const renderer = await draw();
+    expect(host(renderer.root, "Chat")).toHaveLength(0);
+    await act(async () => {
+      store.set(listed);
+      renderer.update(createElement(App, {}));
+    });
+    expect(shown(renderer.root, "Chat").props.name).toBe(first.key);
+    expect(drafts.get(key)).toBe("");
+    await act(async () => {
+      read.resolve(JSON.stringify({ drafts: { [key]: "Use the beans" } }));
+      await drafts.ready;
+    });
+    expect(drafts.get(key)).toBe("Use the beans\nSwap dinner");
+    expect(native.send).not.toHaveBeenCalled();
   });
 
   it("that launched the app opens its task once the engine's welcome and list are in", async () => {

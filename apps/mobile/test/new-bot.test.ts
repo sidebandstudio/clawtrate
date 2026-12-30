@@ -1237,6 +1237,48 @@ describe("New bot on iPhone", () => {
     expect(ui.created).toHaveBeenCalledOnce();
   });
 
+  it("#8274: reopening New bot resumes a refused suggestion before the draft it put aside", async () => {
+    const ui = await sheet("openai/model", true, { engine: true });
+    await ui.type("Fern");
+    await ui.job("Tends the orchard.");
+    await ui.leave();
+    await ui.suggest({ name: "Maple", job: JOB, proposal: SUGGESTION });
+    await ui.type("Willow");
+    await ui.job("Plans the week.");
+    await ui.press("new-bot-next");
+    ui.send.mockRejectedValueOnce(new Error(BOT_PROPOSAL_ANSWERED));
+    await ui.press("new-bot-create");
+    expect(ui.text()).toContain(BOT_PROPOSAL_ANSWERED);
+    await ui.leave();
+    await ui.setOpen(true);
+    await ui.press("new-bot-create");
+    const retry = creates(ui.send).at(-1);
+    expect(retry).toMatchObject({ name: "Willow", job: "Plans the week." });
+    expect(retry).not.toHaveProperty("proposal");
+    await ui.leave();
+    await ui.setOpen(true);
+    expect(ui.host("new-bot-name").props.value).toBe("Fern");
+    expect(ui.host("new-bot-job").props.value).toBe("Tends the orchard.");
+  });
+
+  it("#8274: creating an ordinary bot after a suggestion is refused restores my own New bot draft", async () => {
+    const ui = await sheet("openai/model", true, { engine: true });
+    await ui.type("Fern");
+    await ui.job("Tends the orchard.");
+    await ui.leave();
+    await ui.suggest({ name: "Maple", job: JOB, proposal: SUGGESTION });
+    await ui.press("new-bot-next");
+    ui.send.mockRejectedValueOnce(new Error(BOT_PROPOSAL_ANSWERED));
+    await ui.press("new-bot-create");
+    expect(ui.text()).toContain(BOT_PROPOSAL_ANSWERED);
+    await ui.press("new-bot-create");
+    expect(ui.created).toHaveBeenCalledOnce();
+    await ui.leave();
+    await ui.setOpen(true);
+    expect(ui.host("new-bot-name").props.value).toBe("Fern");
+    expect(ui.host("new-bot-job").props.value).toBe("Tends the orchard.");
+  });
+
   it("#5777: a suggestion goes when New bot is left or makes its bot, and the person's own draft is there again", async () => {
     const ui = await sheet("openai/model", true, { engine: true });
     await ui.type("Fern");

@@ -749,6 +749,32 @@ it("#3617: with a team, a Send from a device nobody marked is answered with who 
   });
 });
 
+it("#7457: only the original owner's devices see widget calls in shared task events, history and item reads", async () => {
+  for (const team of [true, false]) {
+    const s = await setup({ team });
+    const { taskId, turnId } = s;
+    const me = await s.enter("marked");
+    const other = await s.enter(team ? "sam" : "phone");
+    const { sequence } = await chatOf(other, taskId);
+    await chatOf(me, taskId);
+    const tools = ["make_widget", "update_widget", "widget_guide"];
+    const input = { design: { name: LETTER.subject }, values: { next: DESK } };
+    for (const tool of tools) {
+      s.step(tool, tool, input, `clawtrate: ${tool}`)("completed", { engineTitle: LETTER.subject });
+    }
+    s.ok("turn.end", { turnId, status: "finished" });
+    s.run();
+    const { items } = await asksForAll(s, other, sequence);
+    expect(items.map((item) => item.engineTool)).toEqual(tools);
+    expect(words(other)).toEqual([]);
+    for (const itemId of tools) {
+      expect(await ask(me, "read", "task.item", { taskId, turnId, itemId })).toMatchObject({
+        value: { item: { input, detail: FOUND, engineTitle: LETTER.subject } },
+      });
+    }
+  }
+});
+
 it.each(Object.keys(ACCOUNT_TOOLS))(
   "#3617: with a team, everyone else sees that a step of %s happened, live and when they open it, and nothing it was given or found",
   async (tool) => {

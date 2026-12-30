@@ -152,6 +152,15 @@ export function secondaryLine(c: Palette): ViewStyle {
   return { outlineWidth: 1, outlineOffset: -1, outlineColor: c["button-line"] };
 }
 
+export const fieldStyle = (c: Palette) => ({
+  borderRadius: S["radius-md"],
+  backgroundColor: c["bg-inset"],
+  color: c.text,
+  fontFamily: FONTS.regular,
+  fontSize: S["text-base"],
+  padding: S["space-3"],
+});
+
 export type ButtonVariant = "primary" | "default" | "quiet";
 
 /** A pill button. Disabled, it takes the raised fill and faint text, never a faded fill. */

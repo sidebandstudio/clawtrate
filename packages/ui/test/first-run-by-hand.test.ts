@@ -78,11 +78,9 @@ const openCodeRow = (html: string) => {
   return start === -1 ? null : html.slice(start, html.indexOf("</li>", start));
 };
 
-it("#7906: Welcome names a reached limit and its reset, and still offers first setup", () => {
-  const now = Date.now();
-  const resetAt = now + 60 * 60 * 1000;
+function welcomeAtLimit(now: number, resetAt: number) {
   const window = { label: "5-hour", usedPercent: 100, resetAt, readAt: now };
-  function welcome(changes: Partial<typeof window> = {}, account = "codex:codex") {
+  return function welcome(changes: Partial<typeof window> = {}, account = "codex:codex") {
     const limits: ProviderLimits = {
       status: "ok",
       refreshing: false,
@@ -98,7 +96,21 @@ it("#7906: Welcome names a reached limit and its reset, and still offers first s
       ],
     };
     return page(null, true, { claude: "not-found" }, {}, limits).replaceAll("&#x27;", "'");
-  }
+  };
+}
+
+it("#8081: Welcome waits for a reached limit to clear before naming the first bot’s program", () => {
+  const now = Date.now();
+  const welcome = welcomeAtLimit(now, now + 60 * 60 * 1000);
+  expect(welcome()).not.toContain("Your first bot runs on Codex");
+  expect(welcome({ resetAt: now })).toContain("Your first bot runs on Codex");
+  expect(welcome({}, "codex:work")).toContain("Your first bot runs on Codex");
+});
+
+it("#7906: Welcome names a reached limit and its reset, and still offers first setup", () => {
+  const now = Date.now();
+  const resetAt = now + 60 * 60 * 1000;
+  const welcome = welcomeAtLimit(now, resetAt);
   const shown = welcome();
   expect(shown).toContain("Codex reports its 5-hour limit reached. It resets");
   expect(shown).toContain(fullDate(resetAt));
@@ -129,6 +141,12 @@ it("#7464: Setup shows Needs a paid plan without a green dot, and the person can
   const other = page(null, true, { claude: "needs-plan", codex: "ready" });
   expect(other).toContain("Needs a paid plan");
   expect(other).toContain(`data-variant="primary">${W.start}<`);
+});
+
+it("#7409: each Set up button names its program and keeps its short visible text", () => {
+  const html = page(null, true, { claude: "not-found", codex: "not-found" });
+  expect(html).toMatch(/aria-label="Set up Claude Code"[^>]*>Set up<\/button>/);
+  expect(html).toMatch(/aria-label="Set up Codex"[^>]*>Set up<\/button>/);
 });
 
 describe("OpenCode on the first-run page", () => {
@@ -201,6 +219,7 @@ describe("OpenCode with only its free models", () => {
   it("#5467: not chosen, it is never ready: Set up opens what choosing them means, and no bot can start", () => {
     const closed = shown("offered");
     expect(openCodeRow(closed)).toContain(`>${W.setUp}<`);
+    expect(openCodeRow(closed)).toContain('aria-label="Set up OpenCode"');
     expect(openCodeRow(closed)).not.toContain(`>${W.ready}<`);
     expect(start(closed)).toMatch(/^<button[^>]* disabled/);
     const open = shown("offered", "opencode");
@@ -516,6 +535,20 @@ describe("Before setup", () => {
     levels: [],
     defaultLevel: null,
   });
+  it("#8081: Welcome hides a saved plan at its limit and keeps another on the same program", () => {
+    const agents = [row("claude", "ready"), row("codex", "ready")];
+    const work = account("codex", { id: "codex:work", label: "Work" });
+    const accounts = {
+      ...initialAccountsState,
+      models: [model("codex"), model("claude")],
+      accounts: [account("claude"), account("codex"), work],
+    };
+    const warning = [{ account: "codex:codex" }];
+    expect(firstAnswer(agents, "studio", accounts, 0, "codex:codex", warning)).toBeNull();
+    expect(firstAnswer(agents, "studio", accounts, 0, work.id, warning)).toContain("Work");
+    expect(firstAnswer(agents, "studio", accounts, 0, "codex:codex", [])).toContain("Codex");
+  });
+
   it("#7464: setup never promises a first bot on an account that named no paid plan", () => {
     const agents = [row("claude", "ready")];
     const unpaid = account("claude", { namesNoPaidPlan: true });
