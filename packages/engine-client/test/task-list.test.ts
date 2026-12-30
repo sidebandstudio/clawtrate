@@ -42,6 +42,28 @@ const settled = (me: Peer, botId: string, keys: string[]) =>
   );
 
 describe("the task list on the engine", () => {
+  it("#7520: the engine checks the name seen before a chat was renamed on another Mac", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "newTask", botId, label: null });
+    const other = await peer(address);
+    await until(other.client, () => row(other, botId, key)?.title === "New task");
+    await me.apply({
+      type: "renameTask",
+      key,
+      label: "Plants",
+      seen: "New task",
+      stamp: stamp(me.client),
+    });
+    const rename = (seen: string) =>
+      other.apply({ type: "renameTask", key, label: "Beds", seen, stamp: stamp(other.client) });
+    await expect(rename("New task")).rejects.toThrow("changed");
+    expect(row(me, botId, key)?.title).toBe("Plants");
+    await rename("Plants");
+    await until(me.client, () => row(me, botId, key)?.title === "Beds");
+  });
+
   it("renames, pins and marks a task, keeping what did not change the same objects", async () => {
     const { address } = await engine([[{ type: "say", pieces: ["Done."] }]]);
     const me = await peer(address);

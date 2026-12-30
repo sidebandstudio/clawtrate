@@ -688,6 +688,57 @@ describe("opening a message result", () => {
     expect(all(renderer, "search-row-note")).toEqual([]);
   });
 
+  it.each([false, true])(
+    "#5913: Search loads a hit above a short first page unless covered (covered: %s)",
+    async (covered) => {
+      const { client } = await phone([hit()]);
+      client.store.update((now) => ({
+        ...now,
+        connection: { ...now.connection, engine: true },
+        transcripts: {
+          ...now.transcripts,
+          [DISK]: transcript(
+            DISK,
+            [said("user", "u2:2", "Next", { timestamp: AT + 60_000, messageId: "u2" })],
+            { hasMore: true },
+          ),
+        },
+      }));
+      const page = Promise.withResolvers<void>();
+      let reads = 0;
+      const send = client.session;
+      client.session = async (command) => {
+        if (command.type === "loadEarlier") {
+          reads++;
+          await page.promise;
+          client.transcript(DISK, (now) => ({
+            ...now,
+            items: [
+              ...(reads === 1
+                ? [said("user", "u3:1", "Before", { timestamp: AT + 60_000, messageId: "u3" })]
+                : DISK_HISTORY),
+              ...now.items,
+            ],
+            hasMore: reads === 1,
+          }));
+        }
+        return send(command);
+      };
+      const { renderer, opened, cover } = await searchOn(client);
+      await type(renderer, "cache");
+      await act(() => sleep(PAUSE_MS + 50));
+      await settle(() => all(renderer, `search-option-message:${DISK}:b1`).length === 1);
+      await press(option(renderer, `message:${DISK}:b1`));
+      if (covered) await cover(true);
+      await act(async () => page.resolve());
+      if (covered) await cover(false);
+      expect(reads).toBe(covered ? 1 : 2);
+      expect(opened).toMatchObject(
+        covered ? [] : [{ kind: "message", key: DISK, messageId: "b1" }],
+      );
+    },
+  );
+
   it("a second result of a task whose history is still loading keeps the task held for that load, and opens", async () => {
     const asked = hit({
       messageId: "u1",

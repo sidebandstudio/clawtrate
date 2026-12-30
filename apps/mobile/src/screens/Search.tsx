@@ -47,6 +47,7 @@ import {
   SAY_AFTER_MS,
   SEARCH_WORDS,
 } from "../../../../packages/ui/src/search/rules.ts";
+import { findHistory } from "../../../../packages/ui/src/history-page.ts";
 import { stampOf } from "../../../../packages/ui/src/search/files.ts";
 import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
 import { unreadKey, type SeenMap } from "../../../../packages/ui/src/unread.ts";
@@ -196,7 +197,9 @@ export function Search({
     letGo();
   };
 
+  const cancelCovered = useEffectEvent(cancelOpening);
   useLayoutEffect(() => {
+    if (covered && asked.current?.status === "loading") cancelCovered();
     search.cover(covered);
     search.roster(kept);
     search.connection(state.connection);
@@ -332,6 +335,30 @@ export function Search({
     }
     const outcome = openingOutcome(current, botName, open.hit, drawnHere);
     if (outcome === null) return;
+    // A heavy run can leave even a recent hit above the first page. Times can tie.
+    const { key } = open.hit;
+    const page = current.transcripts[key];
+    if (
+      (outcome.status === "earlier" || outcome.status === "missing") &&
+      current.connection.engine &&
+      page &&
+      findHistory(key, page, current.connection.status === "connected") === "searching"
+    ) {
+      const reading = { ...open, reread: true };
+      showOpening(reading);
+      void send({ type: "loadEarlier", key }).then(
+        () => {
+          if (asked.current !== reading) return;
+          const next = client.store.get().transcripts[key];
+          if (next?.hasMore && next.items[0]?.id === page.items[0]?.id)
+            return failedOpen(reading, new Error("Couldn't load earlier messages."));
+          showOpening(open);
+          finishOpening(open);
+        },
+        (error: unknown) => failedOpen(reading, error),
+      );
+      return;
+    }
     if (outcome.status !== "open") {
       letGo();
       return showOpening({ ...open, status: outcome.status, line: outcome.line });

@@ -1459,6 +1459,38 @@ describe("#2284: a task with history before its latest page", () => {
     },
   );
 
+  it("#5913: a second short page measured before the read ends asks once more, stopping without progress", async () => {
+    const page = Promise.withResolvers<void>();
+    const { client } = await phone({ earlier: page.promise });
+    const send = client.send;
+    let reads = 0;
+    client.send = async (command) => {
+      if (command.type !== "loadEarlier") return send(command);
+      reads++;
+      if (reads === 1) await page.promise;
+    };
+    try {
+      const drawn = await draw(client);
+      const view = () => one(drawn, "transcript");
+      await act(async () => {
+        view().props.onLayout({ nativeEvent: { layout: { width: 390, height: 800 } } });
+        view().props.onContentSizeChange(390, 250);
+      });
+      await act(async () =>
+        client.transcript(KEY, (now) => ({ ...now, items: [...EARLIER, ...now.items] })),
+      );
+      await act(async () => view().props.onContentSizeChange(390, 500));
+      expect(reads).toBe(1);
+      await act(async () => page.resolve());
+      expect(reads).toBe(2);
+      await act(async () => view().props.onContentSizeChange(390, 510));
+      expect(reads).toBe(2);
+      expect(view().props.maintainScrollAtEnd).toBe(true);
+    } finally {
+      client.stop();
+    }
+  });
+
   it.each([
     "as the loading line goes",
     "a render before the loading line goes",
@@ -2014,6 +2046,39 @@ it.each(["drag", "Back"])(
       else await press(one(drawn, "quote-back"));
       await press(one(drawn, "quoted-passage"));
       expect(scroll.scrollToKey).toHaveBeenCalledTimes(2);
+    } finally {
+      client.stop();
+    }
+  },
+);
+
+it.each([false, true])(
+  "#5913: a quote above a short page waits for its passage (drag away: %s)",
+  async (drag) => {
+    const page = Promise.withResolvers<void>();
+    const { client, sent } = await phone({ earlier: page.promise });
+    try {
+      client.store.update((now) => ({ ...now, connection: { ...now.connection, engine: true } }));
+      client.transcript(KEY, (now) => ({
+        ...now,
+        items: [
+          ...HISTORY,
+          said("user", "u2:2", "Which tent?", {
+            messageId: "u2",
+            quotes: [
+              { messageId: "b0", at: 0, text: "Tent", comment: "", cut: false, from: "Otto" },
+            ],
+          }),
+        ],
+      }));
+      const drawn = await draw(client);
+      await act(async () => one(drawn, "quoted-passage").props.onPress({ nativeEvent: {} }));
+      expect(sent("loadEarlier")).toHaveLength(1);
+      if (drag) await act(async () => one(drawn, "transcript").props.onScrollBeginDrag());
+      await act(async () => page.resolve());
+      expect(all(drawn, "turn-bot-quoted")).toHaveLength(drag ? 0 : 1);
+      expect(all(drawn, "quote-back")).toHaveLength(drag ? 0 : 1);
+      expect(sent("loadEarlier")).toHaveLength(1);
     } finally {
       client.stop();
     }

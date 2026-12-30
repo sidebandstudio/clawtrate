@@ -235,7 +235,9 @@ export function WorkRemoveSheet({
       kind="confirm"
       labelledBy="work-remove-title"
       describedBy={line ? "work-remove-line" : undefined}
-      onClose={onClose}
+      onClose={() => {
+        if (!busy) onClose();
+      }}
       testId="work-machine-remove"
       fallbackFocus={PAGE_TITLE}
       role="alertdialog"
@@ -263,7 +265,7 @@ export function WorkRemoveSheet({
           </p>
         )}
         <div className="b-actions">
-          <button type="button" className="button" data-b-focus onClick={onClose}>
+          <button type="button" className="button" data-b-focus disabled={busy} onClick={onClose}>
             {W.cancel}
           </button>
           <button

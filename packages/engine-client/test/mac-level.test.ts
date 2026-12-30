@@ -270,3 +270,69 @@ it("#4657: an engine that says nothing of a chat's own yes, as one from before i
   await until(me.client, () => mainOf(me, botId));
   expect(mainOf(me, botId)).not.toHaveProperty("mayUseMac");
 });
+
+it.each(["working", "waiting for Screen Recording", "paused for the person"])(
+  "#8250: a paired phone stops a followed run without opening its chat and releases the Mac while the bot is %s",
+  async (phase) => {
+    let closed = 0;
+    const { address } = await engine(
+      [
+        [
+          {
+            type: "tool",
+            id: "look",
+            tool: "computer",
+            tell: true,
+            input: { action: "screenshot" },
+          },
+          { type: "pause", ms: 1 },
+        ],
+      ],
+      {
+        control: { platform: "darwin" },
+        agent: { clock: { sleep: () => new Promise<void>(() => {}) } },
+        computerHost: {
+          perform: async ({ action }) =>
+            phase === "waiting for Screen Recording"
+              ? { status: "recording" }
+              : action === "screenshot"
+                ? { status: "picture", width: 160, height: 90, png: "AAAA" }
+                : { status: "ready" },
+          preview: async () => ({ status: "frame", jpeg: "screen" }),
+          close: () => {
+            closed++;
+          },
+        },
+      },
+    );
+    const owner = await peer(address);
+    const botId = await bot(owner);
+    await owner.apply({ type: "setBotComputer", botId, on: true, stamp: stamp(owner.client) });
+    const { code } = (await owner.client.call("device.code.create", {})) as { code: string };
+    const phone = await peer(address, { pair: { code, name: "Phone" } });
+    const { key } = await owner.apply({ type: "createTask", botId, text: "Look", label: null });
+    const task = () => phone.client.state.tasksByBot[botId]?.find((each) => each.key === key);
+    await until(phone.client, () => task()?.usesMac);
+    expect(phone.client.state.connection.scopes).toEqual(["read", "operate", "manage"]);
+    if (phase === "waiting for Screen Recording") {
+      await until(phone.client, () => task()?.macNeeds === "recording");
+    } else {
+      await until(phone.client, () => task()?.sawMac);
+      if (phase === "paused for the person") {
+        await owner.client.call("computer.control", { take: true });
+        await until(phone.client, () => task()?.macPaused);
+      }
+    }
+    phone.client.follow(key, true);
+    const runId = await until(phone.client, (state) => state.transcripts[key]?.runs[0]?.id);
+    expect(phone.session.openTasks().has(key)).toBe(false);
+    const before = closed;
+    await phone.apply({ type: "stopRun", key, runId });
+    expect(phone.session.openTasks().has(key)).toBe(false);
+    phone.client.unfollow(key, true);
+    await until(phone.client, () => task() && !task()!.usesMac);
+    expect(closed).toBeGreaterThan(before);
+    expect(task()?.macPaused).toBeUndefined();
+    expect(task()?.macNeeds).toBeUndefined();
+  },
+);

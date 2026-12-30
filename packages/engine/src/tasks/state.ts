@@ -35,8 +35,9 @@ import { keepDeletedRuns } from "../turns/run-limit.ts";
 import { readMadeOn } from "../turns/made-on.ts";
 import { TASK_ONLY } from "../turns/task-result.ts";
 import { titlePerson } from "../turns/speaker.ts";
+import { onAnother } from "../turns/runs-on.ts";
 import { HIDDEN_QUESTION, STILL_ASKS } from "../turns/still-asks.ts";
-import { dropHeldIn, GIVEN_UP, ITEMS, toItem, toldOf } from "../turns/state.ts";
+import { beganOn, dropHeldIn, GIVEN_UP, ITEMS, sendsFor, toItem, toldOf } from "../turns/state.ts";
 import { questionStart } from "../question-words.ts";
 import { cutAtWord, graphemes, waitingToSettle } from "./commands.ts";
 import { dismissSuggestions, firstSuggestions } from "./first-suggestions.ts";
@@ -574,6 +575,8 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
            AND turns.status = 'running' AND turns.works_on IS NULL LIMIT 1) AS runs_on,
          (SELECT json_object('turnId', turns.id, 'startedAt', turns.started_at) FROM turns
            WHERE turns.task_id = tasks.id AND turns.status = 'running' LIMIT 1) AS running,
+         (SELECT turns.id FROM turns WHERE turns.task_id = tasks.id
+           AND turns.status = 'running' LIMIT 1) AS running_turn,
          ${ACTIVITY_AT} AS activity_at,
          (tasks.can_use_mac > 0 AND EXISTS (SELECT 1 FROM bots
            WHERE bots.id = tasks.bot_id AND bots.works_on IS NULL)) AS may_use_mac
@@ -615,6 +618,12 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
       ...(row.waits_for != null && { waitsFor: String(row.waits_for) }),
       ...(row.runs_on != null && { runsOn: runsOn(db, String(row.runs_on)) }),
       ...(row.running != null && { running: JSON.parse(String(row.running)) }),
+      ...(row.running_turn != null &&
+        onAnother(
+          String(row.id),
+          sendsFor(db, String(row.id)),
+          beganOn(db, String(row.running_turn)),
+        ) && { sendsApart: true as const }),
       ...(computer && row.may_use_mac === 1 && { mayUseMac: true as const }),
       ...openRequestsOf(row, open.get(String(row.id)) ?? []),
       ...lastRunOf(db, String(row.id), open.get(String(row.id)) ?? []),
@@ -875,7 +884,10 @@ function unmark(text: string): string {
   if (text.includes("](")) text = text.replace(/\[([^[\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, "$1");
   if (text.includes("*")) {
     // Bold can start partway through a word. Require a matching pair and leave 2*3*4 and globs alone.
-    text = text.replace(/(?<![*/\\])(\*{2,3}|(?<!\w)\*)(?![\s*])([^*]+)(?<!\s)\1(?!\*)/g, "$2");
+    text = text.replace(
+      /(?<![*\\])(?<!\/(?=\*+[^*\p{L}\p{N}]))(\*{2,3}|(?<!\w)\*)(?![\s*])([^*]+)(?<!\s)\1(?!\*)/gu,
+      "$2",
+    );
   }
   // Keep long runs whole, as drawnWords does for a device token.
   if (text.includes("_") && !/[\w-]{43}/.test(text)) {
@@ -1144,9 +1156,14 @@ export const TASK_READERS: Record<string, Reader> = {
          ORDER BY ordinal DESC LIMIT ?`,
       )
       .all(taskId, place.before, place.limit);
+    // Older apps can't retry a refused page. Keep the exact window whenever it fits,
+    // otherwise halve it as the newer apps do, before materializing any large steps.
     const accountsClosed = payload.accountsClosed === true;
-    if (isPageTooLarge(db, state, taskId, rows, { steps, accountsClosed }))
-      return { refused: ANSWER_TOO_LARGE, oldest: String(rows.at(-1)!.id) };
+    while (isPageTooLarge(db, state, taskId, rows, { steps, accountsClosed })) {
+      if (rows.length === 1) return { refused: ANSWER_TOO_LARGE, oldest: String(rows[0]!.id) };
+      place.limit = Math.floor(rows.length / 2);
+      rows.length = place.limit;
+    }
     return { value: page(db, taskId, { ...place, steps }) };
   },
 

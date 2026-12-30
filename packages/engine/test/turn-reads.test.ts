@@ -2070,6 +2070,35 @@ describe("#3617: a phone nobody marked", () => {
     expect(await e.lines(e.phone, taskId)).toEqual([line]);
   });
 
+  it("#5913: a refresh cannot keep an old device name above a short opening page", async () => {
+    const e = await onPhone();
+    const mine = await e.mine();
+    const { taskId } = mine;
+    await e.words.message(mine);
+    e.commit("turn.end", { turnId: mine.turnId, status: "finished" });
+    await e.command(e.phone, "message.send", { taskId, text: "Next" });
+    const turnId = e.record.snapshot(taskId).turns.at(-1)!.id;
+    e.commit("turn.begin", { turnId, subscriptionId: "codex" });
+    e.commit("turn.item", {
+      turnId,
+      itemId: "check",
+      kind: "command",
+      title: "check",
+      status: "completed",
+      detail: "x".repeat(512 * 1024),
+    });
+    e.phone.send({ t: "follow", stream: "task", taskId });
+    const next = async () => {
+      for (;;) {
+        const frame = await e.phone.next();
+        if (frame.t === "task.snapshot") return frame;
+      }
+    };
+    expect(await next()).toMatchObject({ earlier: true, messages: [{ text: "Next" }] });
+    await e.ask("device.rename", { deviceId: e.unmarkedId(), name: "Pocket" });
+    expect(await next()).not.toHaveProperty("upToDate");
+  });
+
   it("#3617: once it is removed, its line says someone else wrote there, as it can't be marked", async () => {
     const e = await onPhone();
     const mine = await e.mine();

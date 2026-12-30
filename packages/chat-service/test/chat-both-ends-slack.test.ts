@@ -444,12 +444,14 @@ describe("Post on a private Slack card", () => {
     slack.next("chat.postMessage", { answer: { ok: false, error: "channel_is_archived" } });
     await person.presses("Post", "channel");
     await soon(() => expect(ends.engine.links()?.links).toMatchObject([{ trouble: "place-gone" }]));
-    await ends.world.host.settled();
-    expect(slack.of("respond").at(-1)?.body).toMatchObject({
-      response_type: "ephemeral",
-      replace_original: true,
-      text: "Not posted. This channel is gone in Slack.",
-    });
+    // The engine tells the service after its own record has the link's end, and then hangs up.
+    await soon(() =>
+      expect(slack.of("respond").at(-1)?.body).toMatchObject({
+        response_type: "ephemeral",
+        replace_original: true,
+        text: "Not posted. This channel is gone in Slack.",
+      }),
+    );
     expect(posts()).toHaveLength(1);
   });
 
