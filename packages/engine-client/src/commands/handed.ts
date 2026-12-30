@@ -157,14 +157,7 @@ async function shownOnceHeld(viewer: Viewer, stamp: GatewayStamp, key: string, i
 const listed = new WeakMap<EngineClient, Map<string, HandedFile>>();
 function keep(client: EngineClient, stamp: GatewayStamp, key: string, files: HandedFile[]) {
   const held = listed.get(client) ?? new Map<string, HandedFile>();
-  // A whole list may exceed the limit. Keep its newest files, the ones the viewer sees.
-  for (let i = Math.min(files.length, MAX_SHOWN_FILES) - 1; i >= 0; i--) {
-    const file = files[i]!;
-    const id = readKey(stamp, key, file.id);
-    held.delete(id);
-    held.set(id, file);
-    if (held.size > MAX_SHOWN_FILES) held.delete(held.keys().next().value!);
-  }
+  for (const file of files) held.set(readKey(stamp, key, file.id), file);
   listed.set(client, held);
 }
 

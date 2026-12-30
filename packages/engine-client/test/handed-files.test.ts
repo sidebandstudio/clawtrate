@@ -474,20 +474,13 @@ describe("the files of one name sent before a message", () => {
     expect(() => parseBridgeCommand({ ...command, after: 0 })).toThrow("invalid place");
   });
 
-  it("#8192: the client drops old file metadata while keeping the newest files available for Save", async () => {
+  it("#8192: a listed file can still be saved after thousands of others were listed", async () => {
     const client = engineOf(
       Array.from({ length: MAX_SHOWN_FILES + 1 }, (_, i) => at(i + 1)),
       600,
     );
     await list(client);
-    const newest = `f${MAX_SHOWN_FILES + 1}`;
-    expect(handedForSave(client, connection, KEY, newest).name).toBe(
-      `note-${MAX_SHOWN_FILES + 1}.txt`,
-    );
-    expect(() => handedForSave(client, connection, KEY, "f1")).toThrow("The file didn't load.");
-    await list(client, { title: "note-1.txt", before: "asked" });
     expect(handedForSave(client, connection, KEY, "f1").name).toBe("note-1.txt");
-    expect(() => handedForSave(client, connection, KEY, "f2")).toThrow("The file didn't load.");
   });
 
   it("#4223: finds an older file of the name past the newest 200 the chat's list shows", async () => {
