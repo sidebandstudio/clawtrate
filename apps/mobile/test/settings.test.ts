@@ -2349,6 +2349,39 @@ describe("Limits on iPhone", () => {
     ]);
   });
 
+  it("#8203: while the new week can't be read, a one-week pause isn't claimed and an ended draft stays ended", async () => {
+    let read: () => unknown = () => week;
+    const screen = await open({ read: () => read() });
+    await screen.weekly();
+    await screen.button("week-limit-open");
+    screen.type("week-tokens", "1000");
+    await screen.button("week-once");
+    await screen.button("week-save");
+    await screen.render({ bots: [fern({ ...saved, tokens: 1000, until: end })] });
+    expect(screen.text()).toContain("New work paused");
+    read = () => {
+      throw new Error("offline");
+    };
+    await screen.render({ now: end + 1 });
+    expect(screen.byId("week-retry")).toBeDefined();
+    expect(screen.text()).not.toContain("New work paused");
+    read = () => week;
+    await screen.button("week-retry");
+    expect(screen.text()).toContain("New work paused");
+
+    await screen.button("week-limit-open");
+    read = () => ({ ...week, from: end, resetsAt: end + 7 * 86_400_000 });
+    await screen.render({ now: end + 2 });
+    expect(screen.text()).toContain("that week is over");
+    read = () => {
+      throw new Error("offline");
+    };
+    await screen.render({ bots: [{ ...fern({ ...saved, tokens: 1000, until: end }), usedAt: 1 }] });
+    expect(screen.byId("week-retry")).toBeDefined();
+    expect(screen.text()).toContain("that week is over");
+    expect(screen.byId("week-once").props.accessibilityState.checked).toBe(false);
+  });
+
   it("#8203: Undo cannot restore a one-week limit after the engine starts the next week", async () => {
     let current = week;
     const screen = await open({ bot: fern({ ...saved, until: end }), read: () => current });

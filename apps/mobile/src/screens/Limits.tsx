@@ -284,7 +284,14 @@ export function TurnLimit({
   );
 }
 
-type Draft = { typed: string; pause: boolean; once: boolean; seen: WeekLimit | null; end: number };
+type Draft = {
+  typed: string;
+  pause: boolean;
+  once: boolean;
+  seen: WeekLimit | null;
+  /** When the week it was opened in ends; null once the engine has said that week is over. */
+  end: number | null;
+};
 
 export function WeeklyLimit({
   connection,
@@ -327,9 +334,12 @@ export function WeeklyLimit({
     }
   }, [now, week, retry]);
   const [draft, setDraft] = useState<Draft | null>(null);
-  const expired = (until?: number) => week !== null && until !== undefined && until <= week.from;
-  if (expired(action.notice?.after?.until)) action.clear();
-  const over = draft?.once === true && expired(draft.end);
+  const expired = (until?: number | null) => week !== null && !!until && until <= week.from;
+  const until = action.notice?.after?.until;
+  if (expired(until)) action.clear();
+  const unsure = week === null && until !== undefined && until <= now;
+  if (draft?.once && expired(draft.end)) setDraft({ ...draft, end: null });
+  const over = draft?.once === true && draft.end === null;
   useFormAlert(over ? W.weekOver : undefined);
   const [history] = useKeyedRead(
     draft && week?.reports ? scope : null,
@@ -374,7 +384,7 @@ export function WeeklyLimit({
     }
     if (sameLimit(to, askedOf(was))) return cancel();
     const until = to?.once ? (restore ? action.notice?.before?.until : draft?.end) : undefined;
-    if (expired(until)) {
+    if (until === null || expired(until)) {
       if (restore) action.clear();
       return action.setError(W.weekOver);
     }
@@ -487,7 +497,7 @@ export function WeeklyLimit({
               />
             )
           )}
-          {(!draft || !reports) && action.feedback}
+          {(!draft || !reports) && !unsure && action.feedback}
           {action.notice?.before !== undefined && !why && week && reports && (
             <Button
               label="Undo"
