@@ -211,4 +211,5 @@ export function followWidgets(
       writing = writing.then(write).catch(() => {});
     }, 250);
   });
+  return () => writing;
 }

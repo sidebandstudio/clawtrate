@@ -3,6 +3,7 @@
 // `delete_bot`. Only the engine's tool endpoint commits these. Only the original owner's words lead
 // to one, in a run a person or a routine began.
 import { notBegun, runOf, settingNotTheOwner } from "../setting-changes.ts";
+import { unseenMessages } from "../tasks/new-messages.ts";
 import { ownersTurn } from "../turns/speaker.ts";
 import type { Decider } from "../types.ts";
 import { BUSY, madeBy, makesNoMore, nameInLine } from "./make.ts";
@@ -56,7 +57,8 @@ export const ASKED_BOT_DECIDERS: Record<string, Decider> = {
   /**
    * `delete_bot`'s, for the run `turnId` of the task `taskId` of the bot `botId`, once the person
    * allowed its card: the bot `targetId` goes as Delete in its settings takes it with its folder
-   * kept, but never with work of its own under way. Its chat says so once that is done
+   * kept, but never with work of its own under way, nor with a message that came after `seen`, the
+   * record's sequence as the card came. Its chat says so once that is done
    * (`deletionLines` in `bots/record.ts`). A bot that failed may have no folder to keep.
    */
   "bot.delete"(state, command) {
@@ -77,6 +79,8 @@ export const ASKED_BOT_DECIDERS: Record<string, Decider> = {
     if (state.botTurnRunning(target.id)) return { refused: WORKING };
     // A delete under way already is one: a second would say the bot is still there.
     if (state.botWorkWaiting(target.id)) return { refused: BUSY };
+    const unseen = unseenMessages(state, command, { botId: target.id });
+    if (unseen !== undefined) return unseen;
     const deletedBy: DeletedBy = { botId: bot.id, taskId: task.id };
     return removal(target, command.at, { requestId: command.id, deletedBy });
   },
