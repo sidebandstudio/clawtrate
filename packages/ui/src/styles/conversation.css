@@ -1633,6 +1633,11 @@ button.status-line[data-tool]:hover > .status-meter {
   white-space: normal;
 }
 
+/* Only the reason is in the danger colour. */
+.chip[data-unread] .chip-apart {
+  color: var(--text-muted);
+}
+
 .chip-remove {
   display: grid;
   place-items: center;

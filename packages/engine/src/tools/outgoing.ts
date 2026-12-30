@@ -7,9 +7,9 @@ import { BotError, hashText, readBytes, walk } from "../bots/files.ts";
 import { shownName } from "../bots/index.ts";
 import {
   MAX_FILE_NAME_BYTES,
+  MAX_MESSAGE_FILE_BYTES,
   MAX_MESSAGE_FILES,
   MAX_SENT_FILE_BYTES,
-  MAX_TASK_FILE_BYTES,
   type FilesRefused,
 } from "../wire/frames.ts";
 import { safeName } from "../turns/files.ts";
@@ -34,7 +34,7 @@ export interface Carrier {
   readonly most: number;
 }
 
-const MESSAGE: Carrier = { a: "a", noun: "message", most: MAX_TASK_FILE_BYTES };
+const MESSAGE: Carrier = { a: "a", noun: "message", most: MAX_MESSAGE_FILE_BYTES };
 /** The files of an email: at most 25 MB together. */
 export const EMAIL: Carrier = { a: "an", noun: "email", most: MAX_MAIL_FILE_BYTES };
 
@@ -75,6 +75,10 @@ function givenAt(context: ToolContext, path: string) {
 /** The name the file at `path` goes by: a given file's own, else the last part of its path. */
 export const outgoingName = (context: ToolContext, path: string): string =>
   givenAt(context, path)?.name ?? basename(path);
+
+/** The names on the way to the file at `path`, its own last: a given file's own alone. */
+export const outgoingParts = (context: ToolContext, path: string): readonly string[] =>
+  isAbsolute(path) ? [outgoingName(context, path)] : path.split(/[\\/]/);
 
 /** The bytes of a file the person gave: never the ones given once the bot's copy of them changed. */
 function givenBytes(

@@ -259,7 +259,12 @@ it.each([
       at.pressForm("e1", { ...form, freeModelChoice: "chosen" }, create);
       return tried;
     };
-    at.attemptAfter(press(moss, null), new Error("Not connected to the engine."));
+    at.attemptAfter(
+      press(moss, null),
+      new Error(
+        "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+      ),
+    );
     const sent = press(fern, at.keptAttempt("e1"));
     const bot = { on: "e1", botId: "fern", made: 6 };
     at.formMade("e1", fern.id, bot, at.firstRequestAsk("fern", fernAsks, stamp, sent));

@@ -7,9 +7,12 @@ import {
   seenThroughUpdateNotice,
   updateNoticeScope,
   waitsForPerson,
+  type Bot,
+  type BotHome,
   type ClawtrateState,
   type Task,
 } from "@clawtrate/core";
+import { transcriptInSync } from "./live-flags.ts";
 
 /**
  * When this viewer last read each task, as the task's activity time at that
@@ -30,6 +33,54 @@ export function isUnread(task: Task, seen: SeenMap): boolean {
   const read = seen[task.key];
   const marker = typeof read === "number" ? undefined : read?.marker;
   return unseen(task, seen) || (task.unreadMarker ?? undefined) !== marker;
+}
+
+// The last words of a streaming reply can arrive without a new timestamp.
+export const unreadKey = (task: Task, home: string | undefined) =>
+  JSON.stringify([
+    "unread",
+    home,
+    task.key,
+    task.sessionId,
+    task.unreadMarker,
+    task.updatedAt,
+    task.readThrough,
+  ]);
+
+/** Oldest listed activity first. A completed task can still have a post waiting in Needs you. */
+export function unreadReplies(
+  bots: readonly Bot[],
+  state: ClawtrateState | BotHome,
+  seen: SeenMap,
+  onScreenKey: string | null,
+): { bot: Bot; task: Task }[] {
+  const replies = [];
+  for (const bot of bots) {
+    if (!Object.hasOwn(state.tasksByBot, bot.id)) continue;
+    for (const task of state.tasksByBot[bot.id]!) {
+      // A reply from another bot leaves this task's run status unchanged, even after Stop.
+      if (
+        task.key === onScreenKey ||
+        !isUnread(task, seen) ||
+        (task.unreadMarker == null && (task.replyInProgress || task.noMessages)) ||
+        (task.cantWrite && (!task.whose || task.unreadMarker == null)) ||
+        task.waitsForOthers ||
+        task.openRequests?.length ||
+        waitsForPerson(task)
+      )
+        continue;
+      if (task.status === "running" || task.status === "queued") {
+        // An older engine or a long list can omit openRequests. Wait for the chat in that case.
+        const chat = "transcripts" in state ? state.transcripts[task.key] : undefined;
+        if (chat && "connection" in state && transcriptInSync(state.connection, chat)) {
+          if ([...chat.questions, ...chat.approvals].some((card) => card.status === "pending"))
+            continue;
+        } else if (!task.openRequests) continue;
+      }
+      replies.push({ bot, task });
+    }
+  }
+  return replies.sort((a, b) => (a.task.updatedAt ?? Infinity) - (b.task.updatedAt ?? Infinity));
 }
 
 /** Record that the viewer has read a task as of its current activity. */
