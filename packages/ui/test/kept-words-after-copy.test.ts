@@ -9,7 +9,7 @@ import type {
   DraftCopyHost,
   DraftCopyState,
 } from "@clawtrate/core";
-import { statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import type * as Files from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -409,6 +409,52 @@ it("#7301: a start that finds the copy as it should be still knows that the entr
   // #7268: nothing was written again for it.
   expect(statSync(join(dir, "words")).ino).toBe(before.ino);
 });
+
+for (const since of [null, "dark"])
+  it(`#7301 #6863: an entry only the copy has comes back to a lost storage with no room for it, beside the theme (chosen since: ${since})`, async () => {
+    const dir = tempDir("app-writes-");
+    const first = await launch(dir);
+    first.store.full = true;
+    localStorage.setItem("clawtrate.theme", "light");
+    (await tracker().open(first)).open(() => {}).receive({ appWrite: set });
+    await first.quit();
+    const lost = storageOf(since ? [["clawtrate.theme", since]] : []);
+    lost.full = true;
+    const again = await launch(dir, lost);
+    expect(again.pendingAppWrites("e1", "gym")).toBe(1);
+    expect(lost.items.get("clawtrate.theme")).toBe(since ?? "light");
+    await again.quit();
+    const copy = await unsentWords(dir, () => {}).copy();
+    expect(copy?.only).toHaveLength(1);
+    expect(copy?.drafts).toContainEqual(["clawtrate.theme", since ?? "light"]);
+  });
+
+for (const how of ["saved", "discarded"])
+  it(`#7301 #6863: an entry ${how} while the disk is full isn't sent again, and drafts nobody saw stay`, async () => {
+    const dir = tempDir("app-writes-");
+    const first = await launch(dir);
+    first.store.setItem("clawtrate.draft.engine:e1|t2", "Never seen");
+    first.store.full = true;
+    (await tracker().open(first)).open(() => {}).receive({ appWrite: set });
+    await first.quit();
+    // The storage was lost, and words were typed in the new one before the copy could be read.
+    disk.full = true;
+    const next = await launch(dir, storageOf([["clawtrate.draft.engine:e1|t1", "More"]]));
+    const here = tracker();
+    here.refuse = how === "discarded";
+    const session = await here.open(next);
+    session.follow(gym("e1"));
+    await settled();
+    expect(here.sent).toHaveLength(1);
+    if (here.refuse) session.discard();
+    await settled();
+    const again = await launch(dir, storageOf(next.store.items));
+    expect(again.pendingAppWrites("e1", "gym")).toBe(0);
+    const files = readdirSync(dir).map((name) => readFileSync(join(dir, name), "utf8"));
+    expect(files.some((text) => text.includes("Never seen"))).toBe(true);
+    disk.full = false;
+    await Promise.all([next.quit(), again.quit()]);
+  });
 
 for (const room of ["disk", "browser"])
   it(`#7301: Quit and updates wait until the ${room} has room, then the entry comes back once`, async () => {

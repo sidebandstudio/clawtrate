@@ -72,7 +72,7 @@ const EVERY: Record<Kind, 0> = {
   saveBotSkill: 0, removeBotSkill: 0, restoreBotSkill: 0, dismissBotName: 0, renameBot: 0, setBotLabel: 0, readBotInstructions: 0,
   writeBotInstruction: 0, startOpenClawUpdate: 0, dismissOpenClawUpdate: 0, checkOpenClawUpdate: 0,
   releaseOpenClawUpdateHold: 0, setBotPicture: 0, readBotPicture: 0,
-  newTask: 0, newMainTask: 0, listTaskModels: 0,
+  branchTask: 0, newTask: 0, newMainTask: 0, listTaskModels: 0,
   setTaskModel: 0, renameTask: 0, regenerateTaskName: 0, pinTask: 0, dismissSuggestions: 0, markTask: 0, archiveTask: 0,
   waitingToSettle: 0, readTaskDelete: 0,
   restoreTask: 0, archiveTasks: 0, restoreTasks: 0, deleteTask: 0, missingTasks: 0, listArchived: 0, changeSidebar: 0, stopMac: 0, viewMac: 0, controlMac: 0, inputMac: 0,

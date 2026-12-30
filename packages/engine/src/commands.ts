@@ -39,6 +39,7 @@ import { IMPORT_SETTLE_DECIDERS } from "./import/started.ts";
 import { MOVE_DECIDERS } from "./move.ts";
 import { PUT_DECIDERS } from "./tools/put.ts";
 import { TOOL_DECIDERS } from "./tools/record.ts";
+import { branchTask } from "./turns/branch.ts";
 import { HAND_TO_DECIDERS } from "./turns/hand-to.ts";
 import { RETRY_DECIDERS } from "./turns/retry.ts";
 import { RUN_LIMIT_DECIDERS } from "./turns/run-limit.ts";
@@ -154,6 +155,7 @@ const BUILT_IN: Record<string, Decider> = {
   ...RETRY_DECIDERS,
   ...RUN_LIMIT_DECIDERS,
   ...HAND_TO_DECIDERS,
+  "task.branch": branchTask,
 
   /** A message reaches only a ready bot's task. */
   "message.send"(state, command, newId) {

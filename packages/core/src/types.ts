@@ -262,6 +262,7 @@ export type ConnectionState = {
    * bot in the message.
    */
   handTo?: boolean;
+  branchTask?: boolean;
   /**
    * The engine keeps skills bots share and lets this connection read them (its welcome's
    * `library`). False on an engine from before, where Settings has no Skills page.
@@ -1503,6 +1504,7 @@ export type TranscriptItem = {
   progress?: true;
   /** For a reply with a run, Save answer must still wait for the run to finish. */
   answerToSave?: true;
+  branchable?: true;
   /**
    * On the engine, a brief a brief routine's run published, kept on its bot's reply beside the
    * reply's words (a whole markdown brief, which is what an app that reads no brief shows). Absent
@@ -2141,6 +2143,14 @@ export type DeletedBots = { bots: DeletedBot[]; wait?: boolean };
  * task's bot renamed itself, which `renameId` undoes. `undone` once the record says so.
  */
 export type EngineLine =
+  | {
+      kind: "branched-from";
+      taskId: string;
+      messageId: string;
+      title: string;
+      state: "open" | "archived" | "gone" | "unlisted";
+      earlier: boolean;
+    }
   /**
    * `fresh-start`: what is above it was brought over from `product`; `at` is when. `goesOn`: the bot
    * is given the last of it; else it can read it.
@@ -2617,6 +2627,8 @@ export type WorkMachine = {
    * until it has said, and from an older engine.
    */
   sendsFiles?: boolean;
+  /** This engine can duplicate a bot on its work computer. */
+  canDuplicate?: true;
   /**
    * Each computer joins with a code of its own: two have connected as this one, `connected` or not,
    * so its bots' runs wait until it is removed.

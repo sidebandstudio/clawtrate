@@ -1064,7 +1064,7 @@ export function createFixtureBridge(
     set({ ...state, transcripts });
     return true;
   };
-  const reopenRefusals = new Set<(key: string, error: string) => void>();
+  const reopens = new Set<(key: string, error: string | null) => void>();
   const linkListeners = new Set<(link: ChatLinkDelivery) => void>();
   let linksOpened = 0;
   const reads: string[] = [];
@@ -2028,16 +2028,16 @@ export function createFixtureBridge(
     sendFrom: async (view, command) => {
       await apply(command, view);
     },
-    onReopenRefused(listener) {
-      reopenRefusals.add(listener);
-      return () => reopenRefusals.delete(listener);
+    onReopen(listener) {
+      reopens.add(listener);
+      return () => reopens.delete(listener);
     },
     refuseReopen(key, error) {
       if (!releaseHold(key, PAGE_VIEW) && key in state.transcripts) {
         pageOmitted.add(key);
         publish();
       }
-      for (const listener of reopenRefusals) listener(key, error);
+      for (const listener of reopens) listener(key, error);
     },
     onChatLink(listener) {
       linkListeners.add(listener);

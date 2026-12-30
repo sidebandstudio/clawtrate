@@ -483,6 +483,7 @@ const machineOf = (
   }),
   ...(machine.bringing === true && { bringing: true }),
   ...(typeof machine.sendsFiles === "boolean" && { sendsFiles: machine.sendsFiles }),
+  ...(machine.canDuplicate === true && { canDuplicate: true }),
   ...(machine.twoConnected === true && { twoConnected: true }),
   ...(models && { models }),
 });
