@@ -967,7 +967,7 @@ it("#3718: the iPhone screens use the installed app’s version", async () => {
 
 async function openedFiles() {
   vi.resetModules();
-  const inbox = "file:///app/tmp/dev.clawtrate.mobile-Inbox";
+  const inbox = "file:///app/Documents/Inbox";
   host.pending.length = 0;
   let deliver!: () => void;
   vi.doMock("expo-notifications", () => ({}));

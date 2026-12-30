@@ -824,16 +824,30 @@ function Screens({
   const waiting =
     kind === "bot" &&
     !importers &&
-    computers.some((each) => each.client.store.get().connection.status !== "connected");
+    computers.find((each) => each.client.store.get().connection.status !== "connected");
   useEffect(() => {
-    if (!file || !kind || waiting || !nav.isReady() || nav.getCurrentRoute()?.name === "import")
-      return;
-    const stop = whenFileCanOpen(() => {
+    if (!file || !kind || !nav.isReady() || nav.getCurrentRoute()?.name === "import") return;
+    const offer = () => {
       if (kind === "chat") return setOffered(file);
       const discard = () => {
         pickers.remove(file.uri);
         takeFile();
       };
+      if (waiting) {
+        const computer = waiting.engineSession
+          ? machineLabel(waiting)
+          : waiting.client.store.get().connection.computer;
+        return showSheet(
+          file,
+          {
+            title: `Waiting for ${computer ?? "your computer"}…`,
+            options: ["Cancel"],
+            cancelButtonIndex: 0,
+            userInterfaceStyle: theme.scheme,
+          },
+          discard,
+        );
+      }
       if (!importers) {
         Alert.alert(
           kind === "unreadable"
@@ -851,9 +865,16 @@ function Screens({
         },
         discard,
       );
-    });
+    };
+    let stop: (() => void) | undefined;
+    const present = () => {
+      stop = whenFileCanOpen(offer);
+    };
+    const timer = waiting ? setTimeout(present, 3000) : undefined;
+    if (!waiting) present();
     return () => {
-      stop();
+      clearTimeout(timer);
+      stop?.();
       dismissSheet(file);
     };
     // The picker reads the current choices again at the press.

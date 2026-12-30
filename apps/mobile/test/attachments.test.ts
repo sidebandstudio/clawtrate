@@ -896,6 +896,21 @@ describe("the system's pickers (host/pickers.ts)", () => {
     expect(native.asked).toEqual([["available", null]]);
   });
 
+  it("#8187: a shared bot stays readable while waiting even if iOS clears its temporary Inbox", async () => {
+    const uri = "file:///app/tmp/dev.clawtrate.mobile-Inbox/rose.clawtratebot";
+    native.exists.add(uri);
+    native.sizes.set(uri, 123);
+    const file = openedFile(uri)!;
+    native.exists.delete(uri);
+    expect(file).toMatchObject({ name: "rose.clawtratebot", bytes: 123 });
+    expect(native.exists.has(file.uri)).toBe(true);
+    expect(openedFile(uri)).toBeNull();
+    const pickers = createPickers(device, paste);
+    expect(await pickers.read(file.uri)).toBe("Ynl0ZXM=");
+    pickers.remove(file.uri);
+    expect(native.exists.has(file.uri)).toBe(false);
+  });
+
   it("#8187: an opened picture keeps its image type and removing it deletes the Inbox copy", () => {
     const uri = "file:///app/Documents/Inbox/blue%20sky.jpg";
     native.exists.add(uri);
@@ -933,7 +948,7 @@ describe("the system's pickers (host/pickers.ts)", () => {
       "file:///cache/DocumentPicker/D4.pdf",
       "file:///elsewhere/lease.pdf",
       "file:///app/tmp/notes.json",
-      "file:///app/tmp/dev.clawtrate.mobile-Inbox/wren.clawtrate-bot.json",
+      "file:///app/Documents/Inbox/wren.clawtrate-bot.json",
       "file:///cache/ImagePicker",
       "file:///cache/DocumentPicker",
     ]);
@@ -941,12 +956,10 @@ describe("the system's pickers (host/pickers.ts)", () => {
     pickers.remove("file:///app/tmp/notes.json");
     pickers.remove("file:///cache/DocumentPicker/D4.pdf");
     // iOS's copy of a file opened in Clawtrate, where iOS put it (#6036).
-    pickers.remove(
-      openedFile("file:///app/tmp/dev.clawtrate.mobile-Inbox/wren.clawtrate-bot.json").uri,
-    );
+    pickers.remove(openedFile("file:///app/Documents/Inbox/wren.clawtrate-bot.json")!.uri);
     expect(native.asked).toEqual([
       ["delete", "file:///cache/DocumentPicker/D4.pdf"],
-      ["delete", "file:///app/tmp/dev.clawtrate.mobile-Inbox/wren.clawtrate-bot.json"],
+      ["delete", "file:///app/Documents/Inbox/wren.clawtrate-bot.json"],
     ]);
     pickers.sweep();
     expect(native.asked.slice(2)).toEqual([

@@ -201,7 +201,9 @@ export type Opened = (listener: (file: PickedFile) => void) => () => void;
 function iosOpened(native: NativeShare, listener: (file: PickedFile) => void) {
   const take = async () => {
     for (const url of await native.takeOpenedFiles()) {
-      if (url.startsWith("file:")) listener(openedFile(url));
+      if (!url.startsWith("file:")) continue;
+      const file = openedFile(url);
+      if (file) listener(file);
     }
   };
   const subscription = Linking.addEventListener("url", () => void take());

@@ -127,11 +127,27 @@ function picked(uri: string, name: string | null | undefined, mimeType: string |
 
 /** iOS's copies of files opened in Clawtrate, in a folder of the app's that iOS chooses. */
 const handedOver = new Set<string>();
+let opened = 0;
 
 /** A file opened in Clawtrate from another app: iOS's copy, as if chosen. */
-export function openedFile(uri: string): PickedFile {
+export function openedFile(uri: string): PickedFile | null {
+  const file = new File(uri);
+  const chosen = picked(uri, null, file.type);
+  // Files can clear its temporary Inbox while the computer is still reconnecting.
+  if (/\/tmp\/[^/]+-Inbox\//.test(uri)) {
+    if (!file.exists) return null;
+    try {
+      const folder = new Directory(Paths.cache, "DocumentPicker");
+      folder.create({ intermediates: true, idempotent: true });
+      const copy = new File(folder, `opened-${Date.now()}-${(opened += 1)}`);
+      file.moveSync(copy);
+      return { ...chosen, uri: copy.uri };
+    } catch {
+      // The original may still be readable if the cache couldn't take it.
+    }
+  }
   handedOver.add(uri);
-  return picked(uri, null, new File(uri).type);
+  return chosen;
 }
 
 export function createPickers(device: CameraCheck, paste: NativePaste): Pickers {

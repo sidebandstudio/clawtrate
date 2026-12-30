@@ -21,7 +21,7 @@ import {
   type ReactNode,
 } from "react";
 import { selectionAsync } from "expo-haptics";
-import { Alert } from "react-native";
+import { ActionSheetIOS, Alert } from "react-native";
 import { act, create, type ReactTestRenderer, type ReactTestInstance } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEVICE_SESSION_ENDED, type EngineSocket } from "@clawtrate/engine-client";
@@ -1080,6 +1080,74 @@ describe("Files opened from another app", () => {
     native.json.mockResolvedValueOnce('{"bot":{"format":"clawtrate.bot"}}');
     await openFile(file("notes.json", "application/json", large));
     expect(rows(root)).toHaveLength(1);
+  });
+
+  function waitingForImport() {
+    const { one, machines } = paired();
+    const two = pair(machines, 2);
+    const online = two.client.store.get();
+    one.client.store.update((state) => ({ ...state, cantMakeBots: true }));
+    two.client.store.set({
+      ...online,
+      connection: { ...online.connection, status: "disconnected" },
+    });
+    machines.set([one, two]);
+    return () => {
+      two.client.store.set(online);
+      machines.set([one, two]);
+    };
+  }
+
+  it("#8187: cancelling a long wait for an offline computer discards the bot and offers the next file", async () => {
+    waitingForImport();
+    const { root } = await draw();
+    vi.useFakeTimers();
+    try {
+      const copy = file("wren.clawtratebot");
+      await openFile(copy);
+      await openFile(pdf);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2999);
+      });
+      expect(native.picker).not.toHaveBeenCalled();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(native.picker.mock.calls[0]?.[0]).toMatchObject({
+        title: "Waiting for Forge 2…",
+        options: ["Cancel"],
+        cancelButtonIndex: 0,
+      });
+      await act(async () => native.picker.mock.calls[0]![1](0));
+      expect(pickers.remove).toHaveBeenCalledExactlyOnceWith(copy.uri);
+      expect(root.findByProps({ children: pdf.name })).toBeDefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("#8187: reconnecting dismisses the wait and resumes the import without a late Cancel losing the file", async () => {
+    const connect = waitingForImport();
+    const { root } = await draw();
+    vi.useFakeTimers();
+    try {
+      const copy = file("wren.clawtratebot");
+      await openFile(copy);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      expect(native.picker).toHaveBeenCalledTimes(1);
+      vi.mocked(ActionSheetIOS.dismissActionSheet).mockClear();
+      await act(async () => connect());
+      expect(ActionSheetIOS.dismissActionSheet).toHaveBeenCalledOnce();
+      expect(native.picker.mock.calls[1]?.[0].options).toEqual(["Forge 2", "Cancel"]);
+      await act(async () => native.picker.mock.calls[0]![1](0));
+      expect(pickers.remove).not.toHaveBeenCalled();
+      await act(async () => native.picker.mock.calls[1]![1](0));
+      expect(shown(root, "ImportSheet").props.opened).toBe(copy);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("#8187: when the last computer connects and none allows adding bots, explain once and offer the next file", async () => {
