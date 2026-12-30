@@ -2,6 +2,7 @@ import type { BridgeCommand, MemoryEntry, MemoryFile } from "@clawtrate/core";
 import { createElement, type ComponentProps } from "react";
 import { act, create, type ReactTestInstance } from "react-test-renderer";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { countedHolds } from "../src/holds.ts";
 import { MemoryList } from "../src/components/MemoryList.tsx";
 import { folderWords } from "../../../packages/ui/src/live.ts";
 import { connected, plainClient, plainBot } from "./fixtures/plain-state.ts";
@@ -190,8 +191,12 @@ async function memories() {
   );
   const onChat = vi.fn();
   const send = vi.fn(async (_command: BridgeCommand) => {});
-  const handOver = vi.fn(() => vi.fn());
-  runtime.mockReturnValue({ client, send, handOver });
+  const work = { follow: vi.fn(), unfollow: vi.fn(), loadEarlier: vi.fn(async () => {}) };
+  const { apply, handOver } = countedHolds(async (command) => {
+    await send(command);
+    return undefined as never;
+  });
+  runtime.mockReturnValue({ client, send: apply, handOver, work });
   const draw = (more: Partial<ComponentProps<typeof MemoryList>> = {}) =>
     list(undefined, {
       items: [saved],
@@ -223,7 +228,8 @@ async function memories() {
     client,
     onChat,
     send,
-    handOver,
+    apply,
+    work,
     update,
     link,
     press,
@@ -237,13 +243,14 @@ it("#8198: a shared memory opens its own bot's exchange after reading earlier me
   const m = await memories();
   await m.press();
   expect(m.text()).toMatch(/Ada in Garden plans · .+ · Opening…/);
-  expect(m.send).toHaveBeenCalledWith({ type: "openSession", key: chat.key, preview: true });
+  expect(m.work.follow).toHaveBeenCalledWith(chat.key, true);
+  expect(m.send).not.toHaveBeenCalled();
   await m.update({ items: [{ ...saved, revision: "two" }, { ...saved }] });
   expect(m.text().split("Opening…")).toHaveLength(2);
   await act(async () =>
     m.read(transcript(chat.key, [said("user", "later", "Later")], { hasMore: true })),
   );
-  expect(m.send).toHaveBeenCalledWith({ type: "loadEarlier", key: chat.key });
+  expect(m.work.loadEarlier).toHaveBeenCalledWith(chat.key);
   await act(async () => m.read());
   expect(m.onChat).toHaveBeenCalledWith({
     key: chat.key,
@@ -251,7 +258,10 @@ it("#8198: a shared memory opens its own bot's exchange after reading earlier me
     messageId: "question",
     said: "Showing where Ada saved this.",
   });
-  expect(m.handOver).toHaveBeenCalledWith(chat.key);
+  expect(m.send).toHaveBeenCalledBefore(m.work.unfollow);
+  await m.apply({ type: "openSession", key: chat.key });
+  expect(m.send.mock.calls).toEqual([[{ type: "openSession", key: chat.key }]]);
+  await m.apply({ type: "closeSession", key: chat.key });
   expect(m.text()).not.toContain("Opening…");
 });
 
@@ -296,12 +306,13 @@ it("#8198: a chat gone during a read stays closed and releases its hold", async 
   await m.update();
   expect(m.text()).toContain("Its chat is settled or deleted");
   expect(m.text()).not.toContain("Opening…");
-  expect(m.send).toHaveBeenCalledWith({ type: "closeSession", key: chat.key });
+  expect(m.work.unfollow).toHaveBeenCalledWith(chat.key, true);
   expect(m.onChat).not.toHaveBeenCalled();
 });
 
 it("#8198: a refusal stays by the reread item and a retry opens the chat", async () => {
   const m = await memories();
+  m.read();
   m.send.mockRejectedValueOnce(new Error("Computer away."));
   await m.press();
   await m.update({ items: [{ ...saved }] });
@@ -331,6 +342,7 @@ it.each(["covered", "edit", "add", "machine", "newer"])(
   "#8198: a slow read cannot take over after %s",
   async (choice) => {
     const m = await memories();
+    m.read();
     const wait = deferred<void>();
     m.send.mockReturnValueOnce(wait.promise);
     await m.press();
@@ -353,11 +365,60 @@ it.each(["covered", "edit", "add", "machine", "newer"])(
       expect(m.onChat).toHaveBeenCalledOnce();
       m.onChat.mockClear();
     }
-    await act(async () => {
-      m.read();
-      wait.resolve();
-    });
+    await act(async () => wait.resolve());
     expect(m.onChat).not.toHaveBeenCalled();
     expect(m.send).toHaveBeenCalledWith({ type: "closeSession", key: chat.key });
+    expect(m.work.unfollow).toHaveBeenCalledWith(chat.key, true);
   },
 );
+
+it("#8198: a refused reader beside Memory leaves no hold behind when the preview closes", async () => {
+  const m = await memories();
+  await m.press();
+  const open = { type: "openSession", key: chat.key } as const;
+  m.send.mockRejectedValueOnce(new Error("Busy."));
+  await expect(m.apply(open)).rejects.toThrow("Busy.");
+  expect(m.text()).toContain("Opening…");
+  await m.update({ visible: false });
+  m.send.mockClear();
+  await m.apply(open);
+  expect(m.send).toHaveBeenCalledWith(open);
+  await m.apply({ type: "closeSession", key: chat.key });
+});
+
+it("#8198: overlapping memory opens share a refusal, stop opening and can retry", async () => {
+  const m = await memories();
+  m.read();
+  const opening = deferred<void>();
+  m.send.mockReturnValueOnce(opening.promise);
+  await m.press();
+  await m.press();
+  await act(async () => opening.reject(new Error("Busy.")));
+  expect(m.text()).toContain("Couldn't open this chat. Busy.");
+  expect(m.text()).not.toContain("Opening…");
+  expect(m.onChat).not.toHaveBeenCalled();
+  expect(m.send).toHaveBeenCalledOnce();
+  await m.press();
+  expect(m.onChat).toHaveBeenCalledOnce();
+});
+
+it("#8198: the last reader closes while Memory still holds its unread preview", async () => {
+  const m = await memories();
+  await m.press();
+  await m.apply({ type: "openSession", key: chat.key });
+  const close = { type: "closeSession", key: chat.key } as const;
+  await m.apply(close);
+  expect(m.send).toHaveBeenLastCalledWith(close);
+  expect(m.work.unfollow).not.toHaveBeenCalled();
+  await m.update({ visible: false });
+  expect(m.work.unfollow).toHaveBeenCalledWith(chat.key, true);
+});
+
+it("#8198: replacing a memory with a person's revision stops the original lookup", async () => {
+  const m = await memories();
+  await m.press();
+  await m.update({ items: [{ ...saved, revision: "two", source: { by: "person" } }] });
+  await act(async () => m.read());
+  expect(m.onChat).not.toHaveBeenCalled();
+  expect(m.work.unfollow).toHaveBeenCalledWith(chat.key, true);
+});

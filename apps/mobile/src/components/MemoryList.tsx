@@ -163,9 +163,12 @@ export function MemoryList({
     going.current = null;
     setTrip(null);
   };
-  const pending =
-    trip?.line === null && trip.item.source.by === "bot" ? trip.item.source.taskId : null;
-  const gone = pending !== null && taskName(pending) === null;
+  const sameItem = (item: MemoryEntry) =>
+    trip?.item.id === item.id && trip.item.revision === item.revision;
+  const gone =
+    trip?.line === null &&
+    (!items.some(sameItem) ||
+      (trip.item.source.by === "bot" && taskName(trip.item.source.taskId) === null));
   useLayoutEffect(() => {
     if (!visible) setTrip((was) => (was?.line === null ? null : was));
     else {
@@ -184,7 +187,7 @@ export function MemoryList({
   async function openSource(item: MemoryEntry) {
     const { source } = item;
     if (!visible || !onChat || source.by !== "bot") return;
-    const { client, send, handOver } = runtime;
+    const { client, work, send, handOver } = runtime;
     const { store } = client;
     const key = source.taskId;
     going.current?.abort();
@@ -194,16 +197,24 @@ export function MemoryList({
     let line = null;
     let messageId = null;
     try {
-      if (!current()) throw new Error("The connection was lost.");
+      if (!current() || !work) throw new Error("The connection was lost.");
       if (source.turnId !== null) {
-        await send({ type: "openSession", key, preview: true });
-        held = true;
-        messageId = await findSource(
-          { getState: store.get, subscribe: store.subscribe, send },
-          key,
-          source.turnId,
-          mine.signal,
-        );
+        // Keep the unseen follow until the reader takes over, so history never reloads.
+        work.follow(key, true);
+        try {
+          messageId = await findSource(
+            { getState: store.get, subscribe: store.subscribe, send: () => work.loadEarlier(key) },
+            key,
+            source.turnId,
+            mine.signal,
+          );
+          if (!mine.signal.aborted && current()) {
+            await send({ type: "openSession", key });
+            held = true;
+          }
+        } finally {
+          work.unfollow(key, true);
+        }
       }
       if (!current()) throw new Error("The connection was lost.");
     } catch (error) {
@@ -297,7 +308,7 @@ export function MemoryList({
   const row = (item: MemoryEntry) => {
     const text = clean(item.text);
     const { before, chat, after } = memorySourceParts(item, names);
-    const here = trip?.item.id === item.id && trip.item.revision === item.revision;
+    const here = trip && sameItem(item);
     const missing = item.source.by === "bot" && chat === null;
     const source =
       clean(before + (chat ?? "") + after) +

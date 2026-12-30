@@ -69,16 +69,12 @@ describe("a task two screens hold", () => {
     expect(sent).toEqual([open("a"), open("a")]);
   });
 
-  it("#8198: only the chat taking Memory's preview starts reading replies, without closing the loaded history", async () => {
-    const { sent, apply, handOver } = counted();
-    const preview = { type: "openSession", key: "a", preview: true } as const;
-    await apply(preview);
-    const takeBack = handOver("a");
-    expect(sent).toEqual([preview]);
-    await apply(open("a"));
-    takeBack();
-    await apply(close("a"));
-    expect(sent).toEqual([preview, open("a"), close("a")]);
+  it("#8198: every reader waiting for the same open hears its refusal", async () => {
+    const { sent, apply, refuse } = counted();
+    refuse.add("a");
+    const answers = await Promise.allSettled([apply(open("a")), apply(open("a"))]);
+    expect(answers.map(({ status }) => status)).toEqual(["rejected", "rejected"]);
+    expect(sent).toEqual([open("a")]);
   });
 
   it("handed over, goes to the next screen to open it: that open sends nothing, and its close closes", async () => {
