@@ -230,7 +230,12 @@ describe("the engine's own tool rows", () => {
       for (const [prefix, status, isError, label] of [
         ["clawtrate: ", "running", false, running],
         ["mcp__clawtrate__", "returned", false, done],
-        ["clawtrate_", "returned", true, `Couldn't ${base}`],
+        [
+          "clawtrate_",
+          "returned",
+          true,
+          name === "computer" ? "Tried to use the computer" : `Couldn't ${base}`,
+        ],
         [
           "@clawtrate/",
           "stopped",
@@ -265,6 +270,21 @@ describe("the engine's own tool rows", () => {
       }
     },
   );
+
+  it("#7987: a Mac action card says whether the click was sent, even after the run stops", () => {
+    for (const text of [
+      "The click wasn't sent because the app wasn't in front.",
+      "The click was sent, but Clawtrate couldn't tell where it landed.",
+    ]) {
+      const row = drawn(
+        { ...own("click", "computer"), isError: true, text, runStopped: true },
+        engine,
+      );
+      const summary = row.findAll((node) => node.type === "summary")[0]!;
+      expect(summary.props["aria-label"]).toBe("Tried to use the computer · Clawtrate");
+      expect(summary.props["aria-description"]).toBe(text);
+    }
+  });
 
   it.each(["failed", "stopped"] as const)(
     "only an ordinary tool repeats %s in a badge",

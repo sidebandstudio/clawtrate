@@ -677,6 +677,29 @@ describe("a version", () => {
     expect(kept).toHaveLength(MAX_APP_VERSIONS);
     expect([kept[0], kept.at(-1)]).toEqual([MAX_APP_VERSIONS + 3, 1]);
   });
+
+  it("#7837: discarded designs make room before one that was used", async () => {
+    const s = await appSetUp();
+    const appId = s.make();
+    s.ok("app.save", { appId });
+    for (const n of [2, 3]) {
+      revise(s, appId);
+      s.ok("app.version.use", { appId, n });
+    }
+    for (let n = 4; n <= MAX_APP_VERSIONS + 5; n += 1) {
+      revise(s, appId);
+      s.ok("app.version.setAside", { appId, n });
+    }
+    const { versions } = s.get(appId);
+    expect(versions).toHaveLength(MAX_APP_VERSIONS);
+    expect(versions.slice(-3).map(({ n, state }) => [n, state])).toEqual([
+      [3, "used"],
+      [2, "used"],
+      [1, "used"],
+    ]);
+    s.ok("app.version.use", { appId, n: 2 });
+    expect(s.get(appId).version).toBe(2);
+  });
 });
 
 describe("undo", () => {

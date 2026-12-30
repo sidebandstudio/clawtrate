@@ -22,10 +22,10 @@ import {
 import { engineMachine } from "../../../packages/ui/src/format.ts";
 
 /** The phone's scopes (search.md §11), less those it has nothing to open for (decisions.md). */
-export type Scope = "all" | "messages" | "bots";
+export type Scope = "all" | "messages" | "bots" | "unread";
 
-/** A scope asks only for what it shows: Bots asks nothing. */
-export const asksMessages = (scope: Scope) => scope !== "bots";
+/** Bots and Unread use only the lists on the phone. */
+export const asksMessages = (scope: Scope) => scope === "all" || scope === "messages";
 
 export type SearchState = {
   /** The field's text, as typed. */
@@ -83,6 +83,7 @@ export function createSearch({ ask, read }: SearchDeps) {
     for (const resume of waiting) resume();
     waiting.clear();
   };
+  const hidden = () => covered || !asksMessages(state.scope);
   const untilVisible = () => new Promise<void>((resume) => waiting.add(resume));
   let timer: ReturnType<typeof setTimeout> | null = null;
   // One message search in flight: the next waits for it, or for its 8 seconds.
@@ -108,7 +109,7 @@ export function createSearch({ ask, read }: SearchDeps) {
     const on = state.on;
     setMessages(gen, () => ({ status: "searching" }));
     await lane;
-    while (covered && gen === state.generation) await untilVisible();
+    while (hidden() && gen === state.generation) await untilVisible();
     if (gen !== state.generation || !sameConnection(on, read().connection)) return;
     const asked = withDeadline(ask(q, null), engineMachine(read().connection));
     lane = asked.then(
@@ -131,7 +132,7 @@ export function createSearch({ ask, read }: SearchDeps) {
   function askNow(gen: number) {
     const q = query();
     if (!q || gen !== state.generation) return;
-    // Bots chosen during the pause: not asked, so another scope asks it later.
+    // A local scope chosen during the pause: not asked, so another scope asks it later.
     if (!asksMessages(state.scope))
       return setMessages(gen, (now) => (now.status === "searching" ? { status: "idle" } : now));
     if (!connected()) return setMessages(gen, () => ({ status: "offline" }), read().connection);
@@ -172,7 +173,7 @@ export function createSearch({ ask, read }: SearchDeps) {
   }
 
   async function searchBot(gen: number, q: string, botId: string) {
-    while (covered && gen === state.generation) await untilVisible();
+    while (hidden() && gen === state.generation) await untilVisible();
     const on = state.on;
     if (gen !== state.generation || !sameConnection(on, read().connection)) return;
     botState(gen, botId, { state: "pending" }, on);
@@ -204,6 +205,7 @@ export function createSearch({ ask, read }: SearchDeps) {
     choose(scope: Scope) {
       if (scope === state.scope) return;
       set({ scope });
+      if (!hidden()) wake();
       if (state.messages.status === "idle") askNow(state.generation);
     },
 
@@ -260,9 +262,9 @@ export function createSearch({ ask, read }: SearchDeps) {
       askNow(restart());
     },
 
-    cover(hidden: boolean) {
-      covered = hidden;
-      if (!hidden) wake();
+    cover(value: boolean) {
+      covered = value;
+      if (!hidden()) wake();
     },
 
     /** Search left the navigation stack: nothing still out changes it. */

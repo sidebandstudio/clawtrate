@@ -944,6 +944,87 @@ describe("the iOS app", () => {
     },
   );
 
+  // Search opens with the keyboard up and its field focused: text typed with no tap on the field
+  // goes into it. A fresh device's first keyboard shows its tip about sliding to type, closed
+  // once it has come.
+  const openSearch: Step[] = [
+    tap(homeBar.search),
+    waitFor(searchField(), 20_000),
+    still,
+    {
+      runFlow: {
+        when: { visible: { text: "Continue" } },
+        commands: [tap({ text: "Continue" })],
+      },
+    },
+    // The keyboard's space bar, once the tip is gone.
+    waitFor({ id: "space" }, 20_000),
+  ];
+
+  it(
+    "on the engine: #6366: Search lists unread tasks across bots and marks only the task opened",
+    { tags: ["engine"] },
+    async () => {
+      const { engine, link, launchThrough } = await cuttableEngine();
+      const { url, credential } = engine;
+      const names = ["Sorrel", "Marigold"];
+      onTestFinished(() => engineRemoveBots(url, credential, names));
+      const [garden, kitchen] = await engineBots(url, credential, names);
+      const reply = async (bot: string, title: string) => {
+        // The usual createTask follows the chat and reads its first reply.
+        const { made } = await engineCommand(url, credential, "task.create", {
+          botId: bot,
+          title,
+          text: title,
+        });
+        const key = made[0]!;
+        const place = () => engineTaskPlace(url, credential, bot, key);
+        await until(title, async () => (await place()).status === "done", 120_000);
+        return { key, place, row: { id: `search-option-task:${lit(key)}` } };
+      };
+      const beans = await reply(garden!, "Plant the beans");
+      const done = await reply(garden!, "Order more seeds");
+      const herbs = await reply(kitchen!, "Dry the herbs");
+      await engineCommand(url, credential, "task.mark", { taskId: done.key, unread: false });
+      await engineCommand(url, credential, "task.mark", { taskId: herbs.key, unread: true });
+      expect((await beans.place()).unread).toBe(true);
+      expect((await done.place()).unread).toBe(false);
+      launchThrough();
+      await steps("search-open-unread", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${kitchen}` }),
+        ...openSearch,
+      ]);
+      await shootPostures("search-start");
+      await steps("search-unread", [
+        tap(searchScope("Unread")),
+        waitFor(beans.row),
+        see(herbs.row),
+        notSee(done.row),
+        still,
+      ]);
+      await shootPostures("search-unread");
+      expect(link.sent.some((frame) => JSON.parse(frame).kind === "messages.search")).toBe(false);
+      expect((await beans.place()).unread).toBe(true);
+      expect((await herbs.place()).unread).toBe(true);
+      if (canUnfold) {
+        try {
+          await duoPosture("wide");
+          const result = { id: `search-option-task:${beans.key}` };
+          await waitForDuoLabels(result);
+          tapDuo(result);
+          await waitForDuoLabels(/^Sorrel$/, /^Plant the beans$/);
+        } finally {
+          await reset(() => duoPosture("folded"), stopDuoTouch);
+        }
+      } else {
+        await steps("search-read-one", [tap(beans.row), waitFor({ id: "transcript" }, 30_000)]);
+      }
+      await until("the selected task read", async () => (await beans.place()).unread === false);
+      expect((await herbs.place()).unread).toBe(true);
+    },
+  );
+
   const searchOnDuo = process.env.CLAWTRATE_IOS_FORM === "duo";
   const searchCheck = searchOnDuo
     ? "on the engine: F-622 F-693: Search opens on iPhone Duo"
@@ -978,22 +1059,6 @@ describe("the iOS app", () => {
         };
         return frame.t === "read" && frame.kind === "messages.search" ? [frame.payload?.text] : [];
       });
-    // Search opens with the keyboard up and its field focused: text typed with no tap on the field
-    // goes into it. A fresh device's first keyboard shows its tip about sliding to type, closed
-    // once it has come.
-    const openSearch: Step[] = [
-      tap(homeBar.search),
-      waitFor(searchField(), 20_000),
-      still,
-      {
-        runFlow: {
-          when: { visible: { text: "Continue" } },
-          commands: [tap({ text: "Continue" })],
-        },
-      },
-      // The keyboard's space bar, once the tip is gone.
-      waitFor({ id: "space" }, 20_000),
-    ];
     await steps("engine-search-home", [
       waitFor({ id: "home" }, 120_000),
       homeRow({ id: `bot-${marram}` }),
