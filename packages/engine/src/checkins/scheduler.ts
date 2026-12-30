@@ -65,7 +65,7 @@ export function createCheckInScheduler(options: {
   let cancel: (() => void) | undefined;
   let lastError: unknown;
   /** The last time the computer slept: two ticks came much further apart than `TICK_MS`. */
-  let slept: { from: number; to: number } | undefined;
+  let lastSleep: { from: number; to: number } | undefined;
 
   const checking = new Map<string, AbortController>();
   const retry = new Map<string, number>();
@@ -94,15 +94,24 @@ export function createCheckInScheduler(options: {
     else drain();
   };
 
-  const fire = (item: Due, now: number, checked?: string[]): number => {
+  const fire = (
+    item: Due,
+    at: number,
+    slept: typeof lastSleep,
+    checked?: { changeId: string | undefined; lost: string[] },
+  ): number => {
     const { id, botId, nextRunAt: slot } = item;
-    // A scan can outlive a clock change or edit. Even an empty commit spends the slot's id.
-    if (slot > now || slot > clock.now()) return 0;
+    // Waiting must neither spend the grace period nor fire a future slot after a clock rollback.
+    const now = Math.min(at, clock.now());
+    if (slot > now) return 0;
     const ready = record.view((state) => {
       const current = state.checkIn(id);
-      if (!current?.enabled || current.nextRunAt !== slot) return false;
+      if (!current?.enabled || current.nextRunAt !== slot) return;
+      // Files can change without moving the slot, even after the scan finished.
+      if (checked && current.changeId !== checked.changeId) return;
       // A one-time routine waits rather than spending its only run on a missing folder.
-      return current.schedule.kind !== "once" || state.bot(botId)?.failure !== "missing";
+      if (current.schedule.kind === "once" && state.bot(botId)?.failure === "missing") return;
+      return current;
     });
     if (!ready) return 0;
     const payload = { checkInId: id, slot };
@@ -110,14 +119,14 @@ export function createCheckInScheduler(options: {
     const key = fireCommandId(id, slot);
     if (checking.has(key)) return 0;
     const scan = new AbortController();
-    const lost = checked ?? lostFiles?.(id, scan.signal) ?? [];
+    const lost = checked?.lost ?? lostFiles?.(id, scan.signal) ?? [];
     if (!Array.isArray(lost)) {
+      const { changeId } = ready;
       checking.set(key, scan);
       void lost.then((ids) => {
         if (scan.signal.aborted) return;
         checking.delete(key);
-        // Keep the original due-time decision even if reading took it past the grace period.
-        if (ids) afterScan(() => fire(item, now, ids));
+        if (ids) afterScan(() => fire(item, now, slept, { changeId, lost: ids }));
       });
       return 0;
     }
@@ -147,6 +156,7 @@ export function createCheckInScheduler(options: {
   const tick = (): number => {
     if (pending.length) return 0;
     const now = clock.now();
+    const slept = lastSleep;
     for (const [slot, at] of retry) if (now >= at) retry.delete(slot);
     const answer = record.readers()["checkins.due"]?.({ now });
     const due = answer !== undefined && "value" in answer ? (answer.value as Due[]) : [];
@@ -162,7 +172,7 @@ export function createCheckInScheduler(options: {
       const scan = new AbortController();
       const checked = recheckBot?.(botId, scan.signal);
       if (!checked) {
-        sent += fire(item, now);
+        sent += fire(item, now, slept);
         return;
       }
       // Only this bot waits. Its other routines share the scan, even across ticks.
@@ -176,7 +186,7 @@ export function createCheckInScheduler(options: {
           for (const each of ready) {
             afterScan(() => {
               if (each === ready.at(-1)) checking.delete(botId);
-              fire(each, at);
+              fire(each, at, slept);
               if (missing && record.view((s) => s.checkIn(each.id)?.schedule.kind === "once"))
                 retry.set(fireCommandId(each.id, each.nextRunAt), at + 10 * 60_000);
             });
@@ -213,7 +223,7 @@ export function createCheckInScheduler(options: {
     const from = clock.now();
     cancel = clock.after(TICK_MS, () => {
       const to = clock.now();
-      if (to - from >= 2 * TICK_MS) slept = { from, to };
+      if (to - from >= 2 * TICK_MS) lastSleep = { from, to };
       try {
         tick();
       } catch (error) {
