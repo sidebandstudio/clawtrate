@@ -396,6 +396,8 @@ export interface StateView
   unreadOf(person: string): ReadonlyMap<string, number | null>;
   /** A new message or request can leave an unread chat's manual mark unchanged. */
   newsAfter(taskId: string, sequence: number): boolean;
+  /** Oldest live Slack or Discord choice by task, when the engine offers those services. */
+  serviceChoices?: () => ReadonlyMap<string, "start" | "post">;
   /** Those of these tasks that may be archived many at once at `now` (`tasks/at-rest.ts`), in order. */
   atRest(taskIds: readonly string[], now: number): string[];
   /** Whether a person or a bot said something there after `sequence` (`tasks/said-after.ts`). */

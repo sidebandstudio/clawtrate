@@ -446,7 +446,7 @@ export function onDropped(listener: Dropped): void {
 }
 /** Drops the drafts whose key `which` picks, a message's files and the like with its words. */
 export function dropDrafts(which: (key: string) => boolean): void {
-  for (const held of [drafts, ours, mine, draftApps])
+  for (const held of [drafts, ours, mine, draftApps, failedParts])
     for (const key of [...held.keys()]) if (which(key)) held.delete(key);
   for (const key of [...unkept.keys()]) if (which(key)) unkept.delete(key);
   for (const tell of unkeptReaders) tell();
@@ -470,26 +470,40 @@ export function dropDrafts(which: (key: string) => boolean): void {
 // never opened again, tells nobody. They go this long after their last change at the latest.
 const KEEP_WORDS_MS = 30 * 24 * 60 * 60_000;
 const WORDS = "kept/";
+// Only the parts this window could not store take precedence over another window's edits.
+const failedParts = new Map<string, Set<string>>();
+export const unkeptParts = (key: string): ReadonlySet<string> | undefined =>
+  failedParts.get(WORDS + key);
 /** The words kept under `key`, "" for none. */
-export function keptWords(key: string): string {
-  const [, at, words = ""] = /^(\d+) (.*)$/s.exec(readDraft(WORDS + key)) ?? [];
+export function keptWords(key: string, raw = readDraft(WORDS + key)): string {
+  const [, at, words = ""] = /^(\d+) (.*)$/s.exec(raw) ?? [];
   if (Date.now() - Number(at) <= KEEP_WORDS_MS) return words;
   if (at !== undefined) {
-    if (drafts.has(WORDS + key)) discardShownWords(key);
+    if (drafts.get(WORDS + key) === raw) discardShownWords(key);
     else removeStoredDraft(WORDS + key, `${at} ${words}`);
   }
   return "";
 }
 /** Keeps `words` under `key`, for 30 days at most from their last change; "" ends them. */
-export function keepWords(key: string, words: string, memoryOnly = false): void {
-  if (keptWords(key) !== words)
-    writeDraft(WORDS + key, words && `${Date.now()} ${words}`, memoryOnly);
+export function keepWords(key: string, words: string, memoryOnly = false, part?: string): void {
+  const name = WORDS + key;
+  if (part !== undefined || keptWords(key) !== words)
+    writeDraft(name, words && `${Date.now()} ${words}`, memoryOnly);
+  if (part !== undefined && unkept.get(name) === Infinity) {
+    const pending = failedParts.get(name) ?? new Set<string>();
+    failedParts.set(name, pending.add(part));
+  } else failedParts.delete(name);
 }
 /** Remember exactly what this window showed, including an empty field. The timestamp
  * belongs to that copy too. Another window can keep a different answer at the same key. */
-export function shownWords(key: string): string {
+export function shownWords(key: string, shared = false): string {
   const at = WORDS + key;
-  if (!drafts.has(at)) drafts.set(at, readDraft(at));
+  if (shared && !isSecretDraft(at)) {
+    const latest = keptDraft(at);
+    // Merge from storage without replacing the parts only this window could keep.
+    if (failedParts.has(at)) return keptWords(key, latest);
+    drafts.set(at, latest);
+  } else if (!drafts.has(at)) drafts.set(at, readDraft(at));
   return keptWords(key);
 }
 
@@ -500,6 +514,7 @@ export function discardShownWords(key: string): void {
   if (shown === undefined) return;
   if (shown) removeStoredDraft(at, shown);
   drafts.set(at, "");
+  failedParts.delete(at);
   keptAfterAll(at);
 }
 

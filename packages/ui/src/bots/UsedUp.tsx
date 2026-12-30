@@ -121,6 +121,7 @@ export function UsedUp({
   accounts,
   connection,
   help,
+  askThere,
   retry,
   retryAfterMove,
   retryUpdate,
@@ -141,6 +142,7 @@ export function UsedUp({
   connection: ConnectionState;
   /** The card's Get help, while the subscription it names is still the bot's. */
   help?: ReactNode;
+  askThere?: string | undefined;
   retry: Retry | null;
   retryAfterMove?: MoveRetry | undefined;
   retryUpdate?: ReactNode;
@@ -193,7 +195,12 @@ export function UsedUp({
   // The selector caches by state. Use the same current destination as the button on each render.
   const transcripts = useClawtrateSelector((state) => state.transcripts);
   const here = other
-    ? nextHereLine({ transcripts, connection }, chat, providerName(other, accounts.accounts))
+    ? nextHereLine(
+        { transcripts, connection },
+        chat,
+        providerName(other, accounts.accounts),
+        "offer",
+      )
     : null;
   const hereId = useId();
   const tasksByBot = useClawtrateSelector((state) => state.tasksByBot);
@@ -267,6 +274,7 @@ export function UsedUp({
   return (
     <div className="card fr-notice" data-testid="used-up" data-run={runId}>
       <p className="fr-name">{line}</p>
+      {askThere && <p className="fr-line">{askThere}</p>}
       {refused && (
         <p className="fr-line" role="alert">
           {refused}

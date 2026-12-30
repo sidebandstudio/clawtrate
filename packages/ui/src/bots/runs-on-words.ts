@@ -51,8 +51,8 @@ export const RUNS_ON_WORDS = {
   retryHere: (name: string) =>
     `Clawtrate resends your unanswered message once on ${name}. The conversation so far goes along.`,
   /** Before a switch, in a chat with something said in it. */
-  nextHere: (name: string) =>
-    `Your next message in this chat uses ${name}. The conversation so far goes along.`,
+  nextHere: (name: string, context?: "offer") =>
+    `${context === "offer" ? "If you move, your" : "Your"} next message in this chat uses ${name}. The conversation so far goes along.`,
   /** Before a move, with `chats` whose message waits for the reset: it ends each of those tries. */
   endsTries: (chats: number, other: boolean) =>
     chats === 1
@@ -363,13 +363,14 @@ export function nextHereLine(
   { transcripts, connection }: Pick<ClawtrateState, "transcripts" | "connection">,
   chat: string | undefined,
   name: string,
+  context?: "offer",
 ): string | null {
   const said = chat === undefined ? undefined : transcripts[chat];
   if (!said?.items.length) return null;
   const joins =
     connection.waitsAsSent !== true &&
     said.runs.some(({ state }) => ["running", "waiting", "stopping"].includes(state));
-  return joins ? null : RUNS_ON_WORDS.nextHere(name);
+  return joins ? null : RUNS_ON_WORDS.nextHere(name, context);
 }
 
 /**

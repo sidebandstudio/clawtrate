@@ -183,20 +183,25 @@ it("#6853: a new bot's form, a question's answers and a quote's comment come bac
   const dir = tempDir("kept-words-");
   const place = { gatewayId: "e1", taskKey: "t1", sessionId: "s1" };
   const quote = { messageId: "m1", at: 0, text: "Left: tomatoes." };
-  const isWords = (value: unknown): value is string => typeof value === "string";
+  const isText = (value: unknown): value is string => typeof value === "string";
+  type Answers = Record<string, string>;
   const answersOf = (app: App) =>
-    app.keptAnswers<string>("answers", (words) => words !== "", isWords);
+    app.keptAnswers<Answers>(
+      "answers",
+      (words) => Object.keys(words).length > 0,
+      (value): value is Answers => app.recordOf(value, isText),
+    );
   const form = { id: "f1", name: "Wren", job: "Checks notes.", request: "Say hello" };
   const first = await launch(dir);
   first.saveForm("e1", form);
-  answersOf(first).set(`${HOME}|q1`, "Tuesday");
-  answersOf(first).set(`${HOME}|q2`, "A made-up code", true);
+  answersOf(first).set(`${HOME}|q1`, { day: "Tuesday" });
+  answersOf(first).set(`${HOME}|q2`, { code: "A made-up code" }, true);
   first.keepQuoteComment(place, quote, "And the beans?");
   await first.quit();
 
   const lost = await launch(dir);
   expect(lost.takeForm("e1")).toMatchObject(form);
-  expect(answersOf(lost).get(`${HOME}|q1`)).toBe("Tuesday");
+  expect(answersOf(lost).get(`${HOME}|q1`)).toEqual({ day: "Tuesday" });
   expect(answersOf(lost).get(`${HOME}|q2`)).toBeUndefined();
   expect(lost.quoteComment(place, quote)).toBe("And the beans?");
   // Made, answered and cleared, none is there for the next start.

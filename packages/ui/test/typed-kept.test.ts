@@ -537,3 +537,25 @@ it("#4124: a note on a page takes no id that a request still on its way carries"
   expect(ids).toHaveLength(2);
   expect(ids).not.toContain(newest!.id);
 });
+
+it("#8000: Add to draft leaves another window's newer comment on the same passage", async () => {
+  const quotes = () => import("../src/quotes.ts");
+  const place = { gatewayId: "e1", taskKey: "t1", sessionId: "s1" };
+  const part = { messageId: "m1", at: 4, text: "the seeds", cut: false };
+  const first = await start(quotes);
+  first.keepQuoteComment(place, part, "How many?");
+  const second = await start(quotes);
+  expect(second.quoteComment(place, part)).toBe("How many?");
+  second.keepQuoteComment(place, part, "When should I plant them?");
+  const quote = {
+    title: "Garden",
+    where: null,
+    text: part.text,
+    cut: part.cut,
+    reply: { messageId: part.messageId, at: part.at, comment: "How many?" },
+  };
+  expect(first.addQuote(place, quote)).toBe("added");
+  expect(first.quotesAt(place)[0]?.reply?.comment).toBe("How many?");
+  const back = await start(quotes);
+  expect(back.quoteComment(place, part)).toBe("When should I plant them?");
+});
