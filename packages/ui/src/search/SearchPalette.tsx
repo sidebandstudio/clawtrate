@@ -98,6 +98,7 @@ import {
   PAUSE_MS,
   POOL,
   reason,
+  refreshedMessages,
   SAY_AFTER_MS,
   SEARCH_WORDS,
   searchStatus,
@@ -124,7 +125,7 @@ import {
 } from "./files.ts";
 import { AppTile } from "../apps/AppTile.tsx";
 import { keptApps } from "../apps/nav.ts";
-import { useChangedChats } from "./changed-chats.ts";
+import { useChangedChats, useNewMessages } from "./changed-chats.ts";
 import "./search.css";
 
 /** Where an opened result goes; the shell takes it there. */
@@ -812,8 +813,8 @@ export function SearchPalette({
   );
 
   const searchMessages = useCallback(
-    async (gen: number, q: string) => {
-      setMessages({ status: "searching" });
+    async (gen: number, q: string, refresh?: MessagesState) => {
+      if (!refresh) setMessages({ status: "searching" });
       await lanes.current.messages;
       if (gen !== generation.current) return;
       const stamped = stampFor(gen);
@@ -841,10 +842,18 @@ export function SearchPalette({
             list.map((task) => task.key),
           ),
         );
+        if (
+          refresh &&
+          (refresh.status !== "done" || refresh.older || refresh.each || refresh.reply.hits.length)
+        ) {
+          setMessages((now) => refreshedMessages(now, reply, keys));
+          return;
+        }
         setMessages({ status: "done", reply, listed: keys, each: null });
         if (reply.searchedTo) void searchOlder(gen, q, reply.searchedTo, false);
       } catch (error) {
-        if (gen === generation.current) setMessages({ status: "failed", error: reason(error) });
+        if (!refresh && gen === generation.current)
+          setMessages({ status: "failed", error: reason(error) });
       }
     },
     [bridge, searchOlder, stampFor, where],
@@ -1063,6 +1072,10 @@ export function SearchPalette({
     bound.current = now;
     callLatest.current.ask(gen);
   }, [connectionKey, restart]);
+
+  useNewMessages(state.transcripts, connected ? query : "", connectionKey, () => {
+    void searchMessages(generation.current, query, rawMessages);
+  });
 
   const searchStamp = useMemo(
     () => (state.connection.engine === true ? stampOf(state.connection) : null),
@@ -2355,9 +2368,16 @@ export function SearchPalette({
     const options: Row[] = [];
     const out = drawn.map((group) => {
       const total = group.sections.reduce((sum, section) => sum + section.rows.length, 0);
-      const full =
-        group.id === "themes" || group.id === "saved" || shown.has(group.id) || total <= FIRST_ROWS;
+      // A new message can push the chosen row just beyond the cut.
       let left = FIRST_ROWS;
+      if (group.id === "messages" && activeKey && !shown.has(group.id)) {
+        const chosen = group.sections
+          .flatMap((section) => section.rows)
+          .findIndex((row) => row.key === activeKey);
+        left = Math.max(left, chosen + 1);
+      }
+      const full =
+        group.id === "themes" || group.id === "saved" || shown.has(group.id) || total <= left;
       const drawnRows = (rows: Row[]) =>
         rows.flatMap((row): Row[] => {
           if (opening?.rowKey !== row.key) return [row];
@@ -2454,7 +2474,7 @@ export function SearchPalette({
       return { group, sections, actions, below: under };
     });
     return { groups: out, options };
-  }, [drawn, shown, opening, goneLine, onOpen, load]);
+  }, [drawn, shown, activeKey, opening, goneLine, onOpen, load]);
 
   const options = view.options;
   const preferred = choosing ? `theme:${current}` : null;

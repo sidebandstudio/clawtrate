@@ -194,6 +194,36 @@ export type MessagesState =
       older?: SearchedOlder;
     };
 
+/** A fresh first page may overlap any page already read. Keep the cursor at the old end. */
+export function refreshedMessages(
+  now: MessagesState,
+  fresh: MessageSearch,
+  listed: ReadonlySet<string>,
+): MessagesState {
+  if (now.status !== "done") return now;
+  const key = (hit: MessageHit) => `${hit.sessionKey}:${hit.messageId}`;
+  const seen = new Set(wholeReply(now.reply, now.older).hits.map(key));
+  const add = (reply: MessageSearch, botId?: string) => {
+    const held = new Set(reply.hits.map(key));
+    const hits = fresh.hits.filter((hit) =>
+      botId ? hit.botId === botId && !held.has(key(hit)) : !seen.has(key(hit)),
+    );
+    return hits.length
+      ? { ...reply, hits: [...hits, ...reply.hits], titles: { ...reply.titles, ...fresh.titles } }
+      : reply;
+  };
+  return {
+    ...now,
+    listed: new Set([...now.listed, ...listed]),
+    reply: add(now.reply),
+    each: now.each && {
+      bots: now.each.bots.map((bot) =>
+        bot.reply ? { ...bot, reply: add(bot.reply, bot.botId) } : bot,
+      ),
+    },
+  };
+}
+
 /** Some of a reply's hits, under the line that goes with them. */
 export type HitSection = {
   line: string | null;
@@ -216,6 +246,7 @@ export type MessagesGroup =
   | {
       drawn: "yes";
       count: number;
+      partial?: boolean;
       lines: string[];
       tone?: "danger";
       sections: HitSection[];
@@ -332,6 +363,7 @@ export function messagesGroup(
     return {
       drawn: "yes",
       count: sections.reduce((sum, section) => sum + section.hits.length, 0),
+      partial: running || actions.length > 0 || each.bots.some((bot) => bot.reply?.truncated),
       lines: [],
       sections,
       actions,
@@ -341,6 +373,7 @@ export function messagesGroup(
   return {
     drawn: "yes",
     count: reply.hits.length,
+    partial: reply.truncated,
     // "No results" or a short list can be untrue while the gateway is still indexing.
     // With no match these are the search's own status lines instead (`searchStatus`).
     lines: reply.hits.length ? replyFlags(reply) : [],
@@ -705,6 +738,7 @@ export type GroupFacts = {
   name: string;
   /** Results it found; drawn after the name. */
   count: number;
+  partial?: boolean;
   lines: readonly string[];
   tone?: "danger";
   sections: ReadonlyArray<{ line: string | null }>;
@@ -800,13 +834,18 @@ export function searchStatus(at: {
 export function announcement(drawn: readonly GroupFacts[], status: readonly string[]): string {
   const found = drawn.filter((group) => group.count > 0);
   const total = found.reduce((sum, group) => sum + group.count, 0);
-  const counts = found.map((group) =>
-    plural(group.count, GROUP_WORD[group.id][0], GROUP_WORD[group.id][1]),
+  const partial = drawn.some((group) => group.partial);
+  const counts = found.map(
+    (group) =>
+      (group.partial ? "at least " : "") +
+      plural(group.count, GROUP_WORD[group.id][0], GROUP_WORD[group.id][1]),
   );
   // Then each drawn group's own lines, as the screen shows them: a source that failed, a bot
   // that failed (Files' lines, Messages' per-bot lines), and what a reply left out.
   return [
-    total > 0 ? `${plural(total, "result")}: ${counts.join(", ")}.` : "",
+    total > 0
+      ? `${partial ? "At least " : ""}${plural(total, "result")}: ${counts.join(", ")}.`
+      : "",
     ...drawn.flatMap((group) =>
       group.tone === "danger"
         ? [`${group.name} couldn't be searched.`]

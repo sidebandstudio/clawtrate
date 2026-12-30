@@ -48,6 +48,7 @@ import {
   SEARCH_WORDS,
 } from "../../../../packages/ui/src/search/rules.ts";
 import { findHistory } from "../../../../packages/ui/src/history-page.ts";
+import { useNewMessages } from "../../../../packages/ui/src/search/changed-chats.ts";
 import { stampOf } from "../../../../packages/ui/src/search/files.ts";
 import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
 import { unreadKey, type SeenMap } from "../../../../packages/ui/src/unread.ts";
@@ -121,6 +122,7 @@ export function Search({
   const now_ = useSyncExternalStore(search.subscribe, search.get);
   const query = now_.text.trim();
   const { connection, routines } = state;
+  useNewMessages(state.transcripts, query, now_.generation, search.refreshMessages);
   const stamp = connection.engine && stampOf(connection);
   const [routineRead, retryRoutines] = useKeyedRead(
     stamp ? JSON.stringify(stamp) : null,
@@ -414,6 +416,7 @@ export function Search({
       open.kind === "routines" ||
       open.kind === "message" ||
       open.kind === "messages" ||
+      open.kind === "older" ||
       open.kind === "latest" ||
       open.kind === "retry-open";
     if (
@@ -486,6 +489,8 @@ export function Search({
         );
         return;
       }
+      case "older":
+        return search.older();
       case "messages": {
         const { action } = open;
         if (action.kind === "retry") return search.retry();

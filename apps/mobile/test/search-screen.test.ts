@@ -383,6 +383,62 @@ const hit = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+it("#8458: Search continues through equal-time messages across three bots and counts them only at the end", async () => {
+  const { client } = await phone();
+  const hits = ["otto", "pip", "fern"].flatMap((botId, i) =>
+    Array.from({ length: i ? 70 : 60 }, (_, n) => hit({ botId, messageId: `${botId}-${n}` })),
+  );
+  const session = client.session;
+  let fail = true;
+  vi.spyOn(client, "session").mockImplementation(async (command) => {
+    if (command.type !== "searchMessages") return session(command);
+    const { after, readsOn } = command;
+    const start = after
+      ? hits.findIndex((row) => row.messageId === after.id && row.timestamp === after.at) + 1
+      : 0;
+    if (start && fail) {
+      fail = false;
+      throw new Error("Read interrupted");
+    }
+    const page = hits.slice(start, start + 25);
+    const truncated = start + page.length < hits.length;
+    const last = page.at(-1)!;
+    return {
+      hits: page,
+      titles: {},
+      indexing: false,
+      archivedExcluded: 0,
+      truncated,
+      ...(truncated && readsOn && { searchedTo: { at: last.timestamp, id: last.messageId } }),
+    };
+  });
+  const { renderer } = await searchOn(client);
+  await act(async () =>
+    renderer.root.findByType("Picker" as never).props.onSelectionChange("messages"),
+  );
+  await type(renderer, "transcode");
+  await settle(() => all(renderer, "search-option-messages:older").length === 1);
+  const group = () => textOf(one(renderer, "search-group-messages"));
+  expect(group()).toContain("Search older messages");
+  expect(group()).not.toContain("Show all");
+  expect(group()).toContain("25+");
+  await settle(() => native.announced.some((line) => line.startsWith("At least 25 results")));
+  hits.unshift(hit({ messageId: "later" }));
+  await press(option(renderer, "messages:older"));
+  expect(group()).toContain("Show all 200 messages");
+  await press(option(renderer, "messages:all"));
+  expect(startsWith(renderer, "search-option-message:").map((row) => row.props.testID)).toEqual(
+    hits.slice(1).map(({ messageId }) => `search-option-message:${DISK}:${messageId}`),
+  );
+  await act(async () =>
+    client.transcript(PLAN, (chat) => ({
+      ...chat,
+      items: [...chat.items, said("user", "later", "transcode", { messageId: "later" })],
+    })),
+  );
+  await settle(() => startsWith(renderer, "search-option-message:").length === 201);
+});
+
 it("#8288: one title scan per key, scrubbing 1,500 chats only when needed", async () => {
   const { client } = await phone();
   const tasks = Array.from({ length: 1500 }, (_, i) =>

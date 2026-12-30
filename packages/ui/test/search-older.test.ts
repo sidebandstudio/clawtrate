@@ -206,6 +206,49 @@ async function open(onOpen: (target: unknown) => void = () => {}) {
   };
 }
 
+it("#8459: open Search adds complete messages in batches, keeping the chosen row and older pages through live pieces", async () => {
+  const at = await open();
+  const news = (items: object[], text = "") =>
+    at.news({
+      transcripts: {
+        chat: {
+          ...emptyActivity,
+          sessionKey: "chat",
+          status: "ready",
+          items,
+          live: { runId: "r", text },
+        },
+      },
+    });
+  const wait = () => act(async () => void (await vi.advanceTimersByTimeAsync(300)));
+  const person = { id: "one", messageId: "one", role: "user", blocks: [], timestamp: NOVEMBER };
+  const bot = { ...person, id: "two", messageId: "two", role: "assistant" };
+  await at.type("plum");
+  await at.answer(part([]));
+  expect(at.shown()).toContain("No results");
+  await news([person]);
+  await wait();
+  expect(at.asked).toHaveLength(2);
+  const first = ["A plum", "Ripe plum", "Big plum", "Red plum"];
+  await at.answer(part([...first, "Other plum"], NOVEMBER));
+  await at.answer(part(["Older plum"]));
+  for (const _ of first) await at.key("ArrowDown");
+  expect(at.rows()).toEqual([...first, "> Other plum", "Older plum"]);
+  for (const text of ["A", "A new", "A new plum"]) {
+    await news([{ ...person }], text);
+    await wait();
+  }
+  expect(at.asked).toHaveLength(3);
+  await news([person, { ...person, id: "three", messageId: "three" }]);
+  await news([person, bot]);
+  await wait();
+  expect(at.asked).toHaveLength(4);
+  expect(at.shown()).not.toMatch(/Searching…|No results/);
+  const fresh = part(["A new plum"]);
+  await at.answer({ ...fresh, hits: [...fresh.hits, ...part(["A plum"]).hits] });
+  expect(at.rows()).toEqual(["A new plum", ...first, "> Other plum", "Older plum"]);
+});
+
 describe("a search that reads on by itself", () => {
   it("#5362: goes on until every message is read, says so meanwhile, and only then that there is nothing", async () => {
     const at = await open();
