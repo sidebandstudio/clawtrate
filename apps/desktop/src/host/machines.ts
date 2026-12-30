@@ -866,7 +866,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
 
   /** A machine's bots, under what it is called here, with its own name. */
   const homeOf = (machine: Machine, used: boolean, state: ClawtrateState): BotHome => ({
-    ...botHome(machine.id, shownName(machine), "ssh", used, state),
+    ...botHome(machine.id, shownName(machine), "ssh", used, state, machine.gaveUp !== null),
     ownName: machine.name,
     ownShown: shownComputer(machine.name, knownNames(machine.id)),
     ...(machine.kept?.called === undefined ? {} : { called: machine.kept.called }),
@@ -1228,6 +1228,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           home.gatewayId !== last.gatewayId ||
           home.engineId !== last.engineId ||
           home.tasksRead !== last.tasksRead ||
+          home.canOperate !== last.canOperate ||
           home.engineVersion !== last.engineVersion ||
           home.engineUpdate !== last.engineUpdate ||
           home.ended !== last.ended ||
@@ -1661,6 +1662,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       showsT3Code: true,
       showsDrafts: true,
       showsNeedsPlan: true,
+      showsWidgets: true,
       readsProgress: true,
       showsServiceWaits: true,
       showsWorkspaces: true,
@@ -1965,16 +1967,13 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     const made = await connect(transport, name, {
       signal,
       onCheck: watching.onCheck,
-      ...(given && { code: false }),
+      ...(why === "remove" && { removing: machine.kept?.engineId ?? engineOf(machine) }),
+      ...((given || (why === "remove" && machine.kept?.key !== undefined)) && { code: false }),
       ...(expectedEngineId !== undefined && { expectedEngineId }),
     });
     if (made.state !== "connected") return made;
     // Nothing kept refers to `made`, which holds the code: only these.
     const { engineId, ended, pair } = made;
-    if (why === "remove" && (machine.kept?.engineId ?? engineOf(machine)) !== engineId) {
-      await made.close();
-      return { state: "installation-unverified" };
-    }
     const way = wayIn(made, watching);
     const url = loopbackEngineUrl(made.enginePort);
     const openMs = pair === undefined ? joinWaitMs : FORWARD_TIMEOUT_MS;
@@ -2160,6 +2159,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         showsT3Code: true,
         showsDrafts: true,
         showsNeedsPlan: true,
+        showsWidgets: true,
         readsProgress: true,
         showsServiceWaits: true,
         showsWorkspaces: true,
@@ -3162,25 +3162,29 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         refresh();
         return unreached;
       }
+      let running = false;
       const watching = watch(machine, Date.now(), signal);
       try {
         const there = await connect(transport, name, {
           signal,
           code: false,
+          removing: engineId,
           onCheck: watching.onCheck,
         });
-        // A stopped service can still be uninstalled. A running engine must identify itself.
+        running = there.state === "connected";
         const canRemove =
-          there.state === "not-running" ||
+          (there.state === "not-running" && there.engineId === engineId) ||
           (there.state === "connected" &&
             (await checkInstallation(there, watching, engineId, expected.key)) === "same");
-        if (!canRemove || signal.aborted) {
+        if (engineId === null || !canRemove || signal.aborted) {
           machine.removal =
             there.state === "connect-failed"
               ? machine.unsure
                 ? { ...UNREACHED, ...UNSURE }
                 : UNREACHED
-              : { state: "installation-unverified" };
+              : there.state === "installation-unverified"
+                ? there
+                : { state: "installation-unverified" };
           refresh();
           return machine.removal;
         }
@@ -3202,13 +3206,13 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       else follow(machine);
       if (was !== null && (await letGo(was, device.id, held))) endPairing(machine);
       else await held?.close();
-      const result = await remove(transport, name, { signal });
+      const result = await remove(transport, name, { engineId, running, signal });
       if (result.state === "removed") return removedThere(machine, { ...result });
       // It stays here. A box `ssh` couldn't reach to revoke and then to remove is said as that.
       const at = (unreached as { at?: unknown } | null)?.at;
       const unreachable =
         unreached?.state === "connect-failed" && (at === "status" || at === "forward");
-      const ended = unreachable ? UNREACHED : { ...result };
+      const ended = unreachable && removalStop(result) !== "half" ? UNREACHED : { ...result };
       const stop = removalStop(ended);
       // Said with a try that couldn't reach it too; one that did shows that Clawtrate is there.
       machine.unsure = stop === "unknown" || (stop === "reach" && machine.unsure);
@@ -3404,8 +3408,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
             refresh();
           }
           // Each window shows one task. The last one opened across the windows is
-          // the one to restore. A sidebar or Search preview changes neither.
-          if (command.type === "openSession" && command.preview !== true) {
+          // the one to restore. Search can cover it without changing the selection.
+          if (command.type === "openSession" && command.preview) {
+            if (held.reading === command.key) held.reading = null;
+          } else if (command.type === "openSession") {
             held.reading = command.key;
             selected = command.key;
             keepViews(command.key);

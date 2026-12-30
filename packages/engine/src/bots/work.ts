@@ -83,7 +83,14 @@ import { SKILL_NOTHING_TO_UNDO, undoLearned, type LearnedSkill } from "./learned
 import { keepChanges, lookOutside } from "./changes.ts";
 import { isKeptAlwaysFile, keptAlways, removeKeptAlways } from "./kept-always.ts";
 import { undoSetting, UndoUnfinished } from "./own-settings.ts";
-import { addSkill, removalId, removeSkill, restoreSkill } from "./skill-edits.ts";
+import {
+  addSkill,
+  archiveKeys,
+  removalId,
+  removalResult,
+  removeSkill,
+  restoreSkill,
+} from "./skill-edits.ts";
 import { splitSkill } from "./skill-file.ts";
 import type { LibraryCopies } from "../library/copies.ts";
 import {
@@ -326,6 +333,9 @@ export function botEffectHandlers(
           ? await copyBot(botsRoot, {
               ...input,
               copyOf,
+              ...(payload.copySource !== undefined && {
+                sourceCreatedAt: (payload.copySource as Bot).createdAt,
+              }),
               checkSource,
               references: () => record.referencesGiven(copyOf),
             }).catch((error: unknown) => {
@@ -1472,8 +1482,8 @@ export function botCallers(options: {
   shared?: LibraryCopies;
   /** Has each of the bot's next turns open a new session of its program. */
   reopen?: (botId: string) => void;
-  /** Tells the bot's running turns that its skill `name` was put back, so none takes it as its own. */
-  skillMoved?: (botId: string, name: string) => void;
+  /** Tells running turns what the person changed, so none takes that skill change as its own. */
+  skillMoved?: (botId: string, name: string, main?: string) => void;
 }): Record<string, DirectRequest> {
   const { record, botsRoot, shared } = options;
   /** Where the engine puts no link: a skill of the bot's own comes back there. */
@@ -1521,14 +1531,20 @@ export function botCallers(options: {
       const at = Date.now();
       const archived =
         shared?.remove(botId, name, at, caller?.from, listed) ??
-        removeSkill(botsRoot, botId, name, at, listed);
+        removeSkill(botsRoot, botId, name, at, listed, (key) => {
+          if (archiveKeys(key).length !== 2) return;
+          const id = removalId(botId, key);
+          record.commit({ id, kind: "skill.removing", payload: { botId, name }, at });
+        });
+      const result = removalResult(archived);
+      options.skillMoved?.(botId, name);
       record.commit({
-        id: removalId(botId, archived),
+        id: removalId(botId, archived) + (archiveKeys(archived).length === 2 ? ":done" : ""),
         kind: "bot.skill.removed",
-        payload: { botId, name },
+        payload: { botId, name, ...(result.keptOther && { keptOther: true }) },
         at,
       });
-      return { archived };
+      return result;
     });
   const callers: Record<string, DirectRequest> = {
     "bot.file.write": aboutReadyBot(record, (botId, payload, caller) => {
@@ -1557,6 +1573,7 @@ export function botCallers(options: {
       );
       // A bot a bot made can no longer be undone once a client has written to it.
       const id = `bot-file-written:${randomUUID()}`;
+      if (skill !== undefined) options.skillMoved?.(botId, skill, text);
       const about = { botId, ...(skill !== undefined && { skill }) };
       record.commit({ id, kind: "bot.file.written", payload: about, at: Date.now() });
       return { hash: written };
@@ -1697,6 +1714,7 @@ export function botCallers(options: {
       };
       addSkill(botsRoot, botId, skill, reported, originOf(payload), noLinkAt(botId));
       const id = `bot-file-written:${randomUUID()}`;
+      options.skillMoved?.(botId, skill.name);
       const written = { botId, skill: skill.name };
       record.commit({ id, kind: "bot.file.written", payload: written, at: Date.now() });
       return {};
@@ -1781,6 +1799,7 @@ export function botCallers(options: {
       const at = Date.now();
       undoLearned(botsRoot, botId, value.change, at);
       const { name, path, change } = value.change;
+      options.skillMoved?.(botId, name);
       if (change === "made" && path === `skills/${name}/SKILL.md`) {
         shared?.undone(botId, name, `${name}-${at}`, at, caller?.from);
         // The whole skill is in the archive now, for the bot to put back when asked.

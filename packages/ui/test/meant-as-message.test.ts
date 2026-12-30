@@ -18,6 +18,7 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { Composer, followDraft, storeAgain } from "../src/Composer.tsx";
 import { draftCopy } from "../src/draft-copy.ts";
 import { entryOf, entryValue } from "../src/kept-drafts.ts";
+import { addLinkWords } from "../src/link-words.ts";
 import { ThreadLinksContext, type ThreadLinks } from "../src/ThreadLink.tsx";
 import { act, create, setUpRailWorld, storage, textOf } from "./rail-harness.ts";
 
@@ -452,8 +453,8 @@ it.each([true, false])(
     const sent = on.sent();
     expect(sent).toMatchObject(ANSWER());
     expect(JSON.stringify(sent)).toContain("The north one");
-    expect([on.value(), on.says()]).toEqual(["", null]);
-    // Refused, it is back in the box, and the answer still, also once the chat was left.
+    // In the box until the engine has it. Refused, it is the answer still, also once the chat was left.
+    expect([on.value(), on.says()]).toEqual(["The north one", null]);
     await on.refuse();
     expect([on.value(), on.says()]).toEqual(["The north one", null]);
     await on.reopen();
@@ -461,6 +462,18 @@ it.each([true, false])(
     await on.end();
   },
 );
+
+it("#7010: words from a link wait while the answer in the box is on its way", async () => {
+  const on = await box(asked);
+  await on.type(NORTH);
+  await on.enter();
+  expect(on.sent()).toMatchObject(ANSWER());
+  await act(() => addLinkWords({ gatewayId: "e1", taskKey: "t1", text: "Try this" }));
+  expect(on.value()).toBe(NORTH);
+  await on.refuse();
+  expect(on.value()).toBe(`${NORTH}\n\nTry this`);
+  await on.end();
+});
 
 it("#6328: once the box was empty, what is typed answers the open question", async () => {
   const on = await box(working);
@@ -868,22 +881,20 @@ it.each([
   },
 );
 
-it("#6864: wherever the app ends as a refused answer is back beside the answer to another question, together they are a message", async () => {
+it("#6864: an answer refused once another question is open is a message, wherever the app ends", async () => {
   const gateway = `engine:meant-${++boxes}`;
   const on = await box(asked, { gateway, on: await openWindow() });
   await on.type(NORTH);
   await on.enter();
   expect(on.sent()).toMatchObject(ANSWER());
   await on.show(askedAgain);
-  await on.type(SOUTH);
   const ends = await endsIn(gateway, () => on.refuse());
+  expect([on.value(), on.says()]).toEqual([NORTH, LINE]);
   await on.end();
-  const all = `${NORTH}\n${SOUTH}`;
-  const joined = ends.filter(({ words }) => words === all);
-  expect(joined.length).toBeGreaterThan(0);
-  for (const { end } of joined)
+  expect(ends.length).toBeGreaterThan(0);
+  for (const { end } of ends)
     expect(await startsWith(gateway, end, askedAgain)).toEqual({
-      ...{ shows: shown(all, false), answered: null },
+      ...{ shows: shown(NORTH, false), answered: null },
     });
 });
 
@@ -1066,7 +1077,7 @@ it("#6864: an answer of several lines comes back from the copy whole, to its own
     // The browser's storage is lost, and the bot has gone on by the next start.
     storage.clear();
     const end = await desktop(dir);
-    const again = await box(now, { gateway, on: await openWindow() });
+    const again = await box(now, { gateway, on: await openWindow(), accept: true });
     expect([again.value(), again.says()]).toEqual([lines, now === askedAgain ? LINE : null]);
     await again.enter();
     const [sent] = again.sent();

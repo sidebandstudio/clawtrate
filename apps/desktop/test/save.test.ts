@@ -26,6 +26,7 @@ import { basename, dirname, join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   ALREADY_SAVING,
+  chosenFolder,
   downloadMark,
   HANDED_SAVE_STALLED,
   MARK_TIMEOUT_MS,
@@ -873,6 +874,32 @@ describe("saving a file into a folder", () => {
     ["a disk with hard links", everything],
     ["a disk without them", noLinks],
   ] as const) {
+    it(`#8096: moving a folder after the file takes its name keeps that save and stops the next on ${disk}`, async () => {
+      const parent = folder();
+      const dir = join(parent, "chosen");
+      const moved = join(parent, "moved");
+      mkdirSync(dir);
+      const check = await chosenFolder(fs, dir);
+      let decoy = "";
+      const moveAfter = (finish: NewFileFs["link"]) => async (from: string, to: string) => {
+        await finish(from, to);
+        renameSync(dir, moved);
+        mkdirSync(dir);
+        decoy = from;
+        writeFileSync(decoy, "another file");
+      };
+      const moving = { ...fs, link: moveAfter(fs.link), rename: moveAfter(fs.rename) };
+      await expect(
+        writeNew(moving, dir, "plan.pdf", bytes.length, inPieces(bytes), noMark, check),
+      ).resolves.toBe("plan.pdf");
+      expect(readFileSync(join(moved, "plan.pdf")).equals(bytes)).toBe(true);
+      expect(readFileSync(decoy, "utf8")).toBe("another file");
+      await expect(
+        writeNew(fs, dir, "next.pdf", bytes.length, inPieces(bytes), noMark, check),
+      ).rejects.toThrow("folder changed");
+      expect(readdirSync(dir)).toEqual([basename(decoy)]);
+    });
+
     it(`#4313: a file saved into a folder never replaces one there, but takes the next free name, on ${disk}`, async () => {
       const dir = folder();
       writeFileSync(join(dir, "plan.pdf"), "the person's own");

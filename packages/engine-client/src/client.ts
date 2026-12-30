@@ -41,6 +41,7 @@ import {
   type DevicePaired,
   type MachineModels,
   type Payload,
+  type ServiceLink,
   type ShellBot,
   type ShellSubscription,
   type ShellTask,
@@ -293,6 +294,8 @@ export type EngineClientOptions = {
   showsDrafts?: boolean;
   /** Setup can show a signed-in program that needs a paid plan. */
   showsNeedsPlan?: boolean;
+  /** Its app draws the widgets bots make: on the iPhone, only then can a bot make one. */
+  showsWidgets?: boolean;
   /**
    * The app reads which of a bot's words were on the way to its answer (`TranscriptItem.progress`),
    * as a call does to leave them out of what it reads aloud. An app says so for itself: without it
@@ -522,8 +525,15 @@ export interface EngineClient extends HostClient {
   bot(botId: string): ShellBot | undefined;
   /** How far in the engine's record its latest shell goes: what a person who looks now has seen. */
   seen(): number;
+  /** Only this connection's shell can confirm the source and support for its computer. */
+  canDuplicateOn(machineId: string | undefined): boolean;
   /** The subscriptions as the engine's latest shell has them; null before its first. */
   subscriptions(): readonly ShellSubscription[] | null;
+  /**
+   * The links to Slack and Discord as the engine's latest shell has them, also past those the state
+   * holds (`MAX_SERVICE_LINKS`). They go with the connection, as the state's do.
+   */
+  serviceLinks(): readonly ServiceLink[];
   /** The engine's own key, as its welcome on this connection named it; null when it named none. */
   readonly engineKey: string | null;
   /** The local network as the welcome on this connection said it; undefined when it said none. */
@@ -535,6 +545,7 @@ export interface EngineClient extends HostClient {
    * offers is listed, made a bot or set up here. Before its first shell, the released ones.
    */
   offers(value: unknown): value is BotAgent;
+  widgetVersion(): { startedAt: number; revision: number } | undefined;
   /** Called after each shell is folded in; what it returns stops that. */
   onShell(listener: () => void): () => void;
   /**
@@ -643,6 +654,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     showsT3Code = false,
     showsDrafts = false,
     showsNeedsPlan = false,
+    showsWidgets = false,
     readsProgress = false,
     showsServiceWaits = false,
     showsWorkspaces = false,
@@ -718,7 +730,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     if (
       record.messages.length === 0 ||
       record.messages.length > MAX_CACHED_MESSAGES ||
-      record.messages.some((message) => message.links.length > 0)
+      record.messages.some(
+        (message) => message.links.length > 0 || message.line?.kind === "branched-from",
+      )
     )
       return;
     // Live pieces are ephemeral to an active follow; drop them before caching.
@@ -735,8 +749,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let bots: readonly ShellBot[] = [];
   let subscriptions: readonly ShellSubscription[] | null = null;
   let offered: (value: unknown) => value is BotAgent = isOffered;
+  let serviceLinks: readonly ServiceLink[] = [];
   /** The sequence of the latest shell, and commands waiting for the shell to reach theirs. */
   let shellSequence = 0;
+  let widgetVersion: { startedAt: number; revision: number } | undefined;
   const shellListeners = new Set<() => void>();
   const pairedListeners = new Set<(paired: DevicePaired) => void>();
   const purgedListeners = new Set<(purged: BotPurged) => void>();
@@ -852,6 +868,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const stopped = new Promise<null>((resolve) => (ended = () => resolve(null)));
   /** Whether each snapshot so far said which command sent a message (`holds`). */
   let namesCommands = true;
+  /** The engine sends one large chat at a time, as one that echoes `settledPrompts` does. */
+  let sendsInTurn = false;
   /** Whether it has shown that it goes by a message's id (`knowsIds`). */
   let showedIds = false;
 
@@ -880,12 +898,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const update = (change: (state: ClawtrateState) => ClawtrateState) =>
     store.update((state) => {
       const next = change(state);
-      if (
-        state.connection.status !== "connected" ||
-        next.connection.status === "connected" ||
-        (next.connections === undefined && next.serviceLinks === undefined)
-      )
+      if (state.connection.status !== "connected" || next.connection.status === "connected")
         return next;
+      serviceLinks = [];
+      if (next.connections === undefined && next.serviceLinks === undefined) return next;
       const { connections: _leftAccounts, serviceLinks: _leftLinks, ...rest } = next;
       return rest;
     });
@@ -1075,6 +1091,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         engineId = frame.engineId;
         shellRead = true;
         unanswered.clear();
+        sendsInTurn = false;
         // The agent kinds this app reads, before the shell: an engine sends nothing of another.
         // And that it reads what a restart did to a turn (`Turn.recovery`), before any task: an
         // engine sends work a restart left unknown as an ordinary stop to an app that doesn't.
@@ -1089,7 +1106,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // And that it reads that a run's model is asked again: no other app is sent it.
         // And whether it shows a code to be marked as the owner's own.
         // And that it joins the pieces of a long frame: any other app is sent it whole.
+        // And that it reads `settledPrompt`: any other app gets the chat again in place of the answer.
         // Its answer is not waited for; an engine from before it answers that it doesn't know it.
+        // It comes before the first shell, which needs to know `sendsInTurn`.
         send({
           t: "call",
           id: KINDS_CALL_ID,
@@ -1111,6 +1130,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             drafts: showsDrafts,
             ...(showsNeedsPlan && { needsPlan: true }),
             parts: true,
+            settledPrompts: true,
           },
         });
         if (device && !saidHere) sayHere(frame.engineId);
@@ -1123,6 +1143,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           ...(frame.botTeams && { botTeams: true as const }),
           ...(frame.apps && { apps: true as const }),
           ...(frame.appsStay && { appsStay: true as const }),
+          ...(frame.widgets && showsWidgets && { widgets: true as const }),
           ...(frame.shellChanges && { changes: true as const }),
         };
         send(shellFollow);
@@ -1174,16 +1195,23 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         const as = pair !== null ? "pairing" : device ? "device" : "owner";
         // Its code is right, and it said why no wait for a yes starts.
         const nobody = pair !== null && frame.nobody === true;
-        connection({
-          status: "error",
-          error: refusal(frame.reason, as, frame.removed === true),
-          retryAt: null,
-          ...(nobody && { join: { expiresAt: clock.now(), ended: "nobody" as const } }),
-        });
+        update(({ widgets: _widgets, ...state }) => ({
+          ...state,
+          connection: {
+            ...state.connection,
+            status: "error",
+            error: refusal(frame.reason, as, frame.removed === true),
+            retryAt: null,
+            ...(nobody && { join: { expiresAt: clock.now(), ended: "nobody" as const } }),
+          },
+        }));
         return failAll();
       }
       case "result":
       case "answer":
+        if (frame.t === "answer" && frame.id === KINDS_CALL_ID && frame.ok)
+          sendsInTurn =
+            (frame.value as { settledPrompts?: unknown } | null)?.settledPrompts === true;
         if (frame.t === "answer" && frame.id === UNSEEN_CALL_ID) {
           if (!frame.ok && frame.reason === "unknown call") connection({ needsUnreadMark: true });
           return;
@@ -1203,13 +1231,34 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         const previousSubscriptions = subscriptions;
         subscriptions = frame.subscriptions;
         offered = offeredBy(frame);
+        serviceLinks = frame.serviceLinks?.links ?? [];
         shellSequence = frame.sequence;
+        widgetVersion = frame.widgetVersion;
         for (const wait of reaching) {
           if (wait.sequence > frame.sequence) continue;
           reaching.delete(wait);
           wait.done();
         }
         const before = store.get();
+        // A team can hide or reveal past steps without moving the chat's cursor. An older engine
+        // sends every chat asked for at once, and would drop a slow connection again and again.
+        if (sendsInTurn && frame.ownersAlone !== before.connection.ownersAlone) {
+          cachedRecords.clear();
+          for (const taskId of records.keys()) client.reload(taskId);
+        } else if (sendsInTurn && frame.ownersDevice !== before.connection.ownersDevice) {
+          cachedRecords.clear();
+          for (const [taskId, held] of records) {
+            // An owner-only card can include the address of a computer.
+            if (held.requests.some((request) => request.ownerOnly)) {
+              client.reload(taskId);
+              continue;
+            }
+            if (frame.ownersDevice || !held.messages.some((message) => message.directInstruction))
+              continue;
+            const messages = held.messages.map(({ directInstruction: _, ...message }) => message);
+            setRecord(taskId, { ...held, messages });
+          }
+        }
         const { gatewayId, target, connectedAt } = before.connection;
         const read = { gatewayId, target, connectedAt };
         // Before the fold, which shows no list whose machine carries no mark now.
@@ -1257,6 +1306,20 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           // From each started task, card or not: an older engine names no recipient, so only
           // the bot that lists the task makes it a Messaged card.
           for (const [taskId, record] of records) {
+            const source = record.messages.find(
+              (message) => message.line?.kind === "branched-from",
+            )?.line;
+            if (source?.kind === "branched-from" && record.task) {
+              const { botId } = record.task;
+              const title = (state: ClawtrateState) =>
+                state.tasksByBot[botId]?.find((task) => task.key === source.taskId)?.title;
+              if (title(before) !== title(after)) {
+                // Only a fresh snapshot distinguishes a deleted source from an archived one.
+                if (title(after) === undefined) client.reload(taskId);
+                else show(taskId);
+                continue;
+              }
+            }
             const changed = record.items.some((item) => {
               const { startedTaskId: targetId, messagedBotId, askedBot } = item;
               if (targetId === undefined) {
@@ -1660,6 +1723,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     modelsOn.forget();
     subscriptions = null;
     shellSequence = 0;
+    widgetVersion = undefined;
     update((state) => ({
       ...initialState,
       transcripts: openTranscripts(),
@@ -1944,6 +2008,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         modelsOn.forget();
         subscriptions = null;
         shellSequence = 0;
+        widgetVersion = undefined;
         // What waits is sent only to the engine it was meant for: another one forgets it.
         if (reconnect) engineId = null;
       }
@@ -2002,6 +2067,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       modelsOn.forget();
       subscriptions = null;
       shellSequence = 0;
+      widgetVersion = undefined;
       engineId = null;
       const { target } = store.get().connection;
       update(() => ({
@@ -2501,9 +2567,17 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     },
     bot: (botId) => bots.find((bot) => bot.id === botId),
     seen: () => shellSequence,
+    canDuplicateOn: (machineId) =>
+      ready &&
+      !shellRead &&
+      (machineId === undefined ||
+        store.get().workMachines?.some((each) => each.id === machineId && each.canDuplicate) ===
+          true),
     subscriptions: () => subscriptions,
+    serviceLinks: () => serviceLinks,
     toldLimits: () => toldLimits(bots),
     offers: (value): value is BotAgent => offered(value),
+    widgetVersion: () => widgetVersion,
     onShell(listener) {
       shellListeners.add(listener);
       return () => shellListeners.delete(listener);

@@ -25,16 +25,21 @@ export const ENTRY = "clawtrate.draft-entry.";
 /** The name of every other draft, and of a message box's from an older build: its words alone. */
 const WORDS_ALONE = "clawtrate.draft.";
 /** The words of a draft, and the question they answer, by id; null for a message. */
-export type DraftEntry = { words: string; answers: string | null };
+export type DraftEntry = { words: string; answers: string | null; sent?: true };
+/** After what an answer is for, once it was sent. An older build reads past a space. */
+const SENT = " ";
 /** A draft as it is kept. Its first line says what it answers, so its words can say nothing of that. */
-export const entryValue = (words: string, answers: string | null): string =>
-  `${JSON.stringify(answers)}\n${words}`;
+export const entryValue = (words: string, answers: string | null, sent = false): string =>
+  `${JSON.stringify(answers)}${sent ? SENT : ""}\n${words}`;
 export function entryOf(value: string): DraftEntry {
   const end = value.indexOf("\n");
   try {
     const answers: unknown = JSON.parse(value.slice(0, end));
     if (end > 0 && (answers === null || typeof answers === "string"))
-      return { words: value.slice(end + 1), answers };
+      return {
+        ...{ words: value.slice(end + 1), answers },
+        ...(answers !== null && value.startsWith(SENT, end - 1) && { sent: true }),
+      };
   } catch {
     // Not as it was written: a message.
   }
@@ -92,22 +97,26 @@ const goesOn = (words: string, others: string): boolean =>
   (words.startsWith(others) && /^\s/.test(words.slice(others.length))) ||
   (words.endsWith(others) && /\s$/.test(words.slice(0, -others.length)));
 /** What `words`, drawn in the box of `key`, are for: only where they are the very words kept there. */
-export function drawnFor(key: string, words: string): string | null {
+export function drawnFor(key: string, words: string): DraftEntry {
   const kept = keptEntry(key);
   if (kept.words !== words) {
     ours.delete(key);
-    return null;
+    return { words, answers: null };
   }
-  ours.set(key, entryValue(words, kept.answers));
-  return kept.answers;
+  ours.set(key, entryValue(words, kept.answers, kept.sent));
+  return kept;
 }
 /** What this window's words at `key` are for has changed. Does nothing where others are kept there. */
-export function keepAnswers(key: string, answers: string | null): void {
+export function keepAnswers(key: string, answers: string | null, sent = false): void {
   const kept = keptEntry(key);
-  if (kept.words === "" || kept.answers === answers) return;
-  if (entryValue(kept.words, kept.answers) !== ours.get(key)) return;
+  if (kept.words === "" || (kept.answers === answers && !!kept.sent === sent)) return;
+  if (entryValue(kept.words, kept.answers, kept.sent) !== ours.get(key)) return;
   try {
-    putEntry(key, kept.words, answers);
+    if (!sent) return putEntry(key, kept.words, answers);
+    // If the mark won't fit, leave the original answer intact.
+    const value = entryValue(kept.words, answers, true);
+    storage().setItem(ENTRY + key, value);
+    ours.set(key, value);
   } catch {
     // Storage may be full or unavailable: what is kept there stays.
   }
@@ -285,7 +294,8 @@ const PARTS = [
   "-held-files",
   "-unread-files",
 ] as const;
-const partAt = (part: (typeof PARTS)[number], key: string) => `clawtrate.draft${part}.${key}`;
+const MOVED = [...PARTS, "-why"] as const;
+const partAt = (part: (typeof MOVED)[number], key: string) => `clawtrate.draft${part}.${key}`;
 
 /** Two versions left words for one box. Its one saved recipient can't speak for both.
  * A stored null in place of the bot means the person still has to pick one with @. */
@@ -400,41 +410,57 @@ export function letGoTyped(key: string): void {
   if (unkept.delete(key)) for (const tell of unkeptReaders) tell();
 }
 
-/**
- * Moves what the browser keeps of the draft `from` to `to` and marks it decided: all of it, or
- * nothing when storage refuses any of that (false), the draft then still where it was. Never
- * throws, also when storage doesn't take that back: a chat is drawn with it.
- */
-export function moveKept(from: string, to: string): boolean {
-  let store: Kept;
-  let parts: (readonly [(typeof PARTS)[number], string])[];
+// Older builds join as soon as they see words. Give them the app and recipient first.
+const COPY_ORDER = new Set(["-app", "-hand-to", ...MOVED] as const);
+
+/** A close after the arrival mark can leave part of the verified copy at the stand-in. */
+export function finishMove(from: string, to: string): void {
   try {
-    store = storage();
-    parts = PARTS.flatMap((part) => {
-      const value = store.getItem(partAt(part, from));
-      return value === null ? [] : [[part, value] as const];
-    });
+    const store = storage();
+    for (const part of MOVED) {
+      const name = partAt(part, from);
+      const value = store.getItem(name);
+      if (value !== null && value === store.getItem(partAt(part, to))) store.removeItem(name);
+    }
   } catch {
-    // Storage is unavailable: the draft is in this window's memory alone.
-    markArrived(from);
-    return true;
+    // Already safe at the destination.
   }
+}
+
+/** Resume an exact partial copy. A different draft still goes through the usual join. */
+export function moveKept(
+  from: string,
+  to: string,
+  occupied = false,
+  ...extra: (readonly [string, string])[]
+): boolean | "join" {
+  const added: string[] = [];
   try {
-    // Taken away first: a full store has room for a draft once, not twice.
-    for (const [part] of parts) store.removeItem(partAt(part, from));
-    for (const [part, value] of parts) store.setItem(partAt(part, to), value);
-    store.setItem(arrivedMark(from), "1");
-    return true;
+    const store = storage();
+    if (!store) return occupied ? "join" : true;
+    const copy = new Map<string, string | null>(extra);
+    for (const part of COPY_ORDER) copy.set(partAt(part, to), store.getItem(partAt(part, from)));
+    let matches = false;
+    for (const [name, value] of copy) {
+      const there = store.getItem(name);
+      if (there === null) continue;
+      if (there !== value) return "join";
+      if (!extra.some(([key]) => key === name)) matches = true;
+    }
+    if (occupied && !matches) return "join";
+    copy.set(arrivedMark(from), "1");
+    for (const [name, value] of copy) {
+      if (value === null || store.getItem(name) === value) continue;
+      store.setItem(name, value);
+      added.push(name);
+      if (store.getItem(name) !== value) throw new Error("Draft copy was not saved");
+    }
   } catch {
-    for (const [part] of parts) store.removeItem(partAt(part, to));
-    for (const [part, value] of parts)
-      try {
-        store.setItem(partAt(part, from), value);
-      } catch {
-        // The caller still holds it.
-      }
+    for (const name of added.reverse()) storage().removeItem(name);
     return false;
   }
+  finishMove(from, to);
+  return true;
 }
 
 /** Told which drafts were dropped, and what the browser kept of them, by its name there. */
@@ -446,7 +472,7 @@ export function onDropped(listener: Dropped): void {
 }
 /** Drops the drafts whose key `which` picks, a message's files and the like with its words. */
 export function dropDrafts(which: (key: string) => boolean): void {
-  for (const held of [drafts, ours, mine, draftApps])
+  for (const held of [drafts, ours, mine, draftApps, failedParts])
     for (const key of [...held.keys()]) if (which(key)) held.delete(key);
   for (const key of [...unkept.keys()]) if (which(key)) unkept.delete(key);
   for (const tell of unkeptReaders) tell();
@@ -470,26 +496,40 @@ export function dropDrafts(which: (key: string) => boolean): void {
 // never opened again, tells nobody. They go this long after their last change at the latest.
 const KEEP_WORDS_MS = 30 * 24 * 60 * 60_000;
 const WORDS = "kept/";
+// Only the parts this window could not store take precedence over another window's edits.
+const failedParts = new Map<string, Set<string>>();
+export const unkeptParts = (key: string): ReadonlySet<string> | undefined =>
+  failedParts.get(WORDS + key);
 /** The words kept under `key`, "" for none. */
-export function keptWords(key: string): string {
-  const [, at, words = ""] = /^(\d+) (.*)$/s.exec(readDraft(WORDS + key)) ?? [];
+export function keptWords(key: string, raw = readDraft(WORDS + key)): string {
+  const [, at, words = ""] = /^(\d+) (.*)$/s.exec(raw) ?? [];
   if (Date.now() - Number(at) <= KEEP_WORDS_MS) return words;
   if (at !== undefined) {
-    if (drafts.has(WORDS + key)) discardShownWords(key);
+    if (drafts.get(WORDS + key) === raw) discardShownWords(key);
     else removeStoredDraft(WORDS + key, `${at} ${words}`);
   }
   return "";
 }
 /** Keeps `words` under `key`, for 30 days at most from their last change; "" ends them. */
-export function keepWords(key: string, words: string, memoryOnly = false): void {
-  if (keptWords(key) !== words)
-    writeDraft(WORDS + key, words && `${Date.now()} ${words}`, memoryOnly);
+export function keepWords(key: string, words: string, memoryOnly = false, part?: string): void {
+  const name = WORDS + key;
+  if (part !== undefined || keptWords(key) !== words)
+    writeDraft(name, words && `${Date.now()} ${words}`, memoryOnly);
+  if (part !== undefined && unkept.get(name) === Infinity) {
+    const pending = failedParts.get(name) ?? new Set<string>();
+    failedParts.set(name, pending.add(part));
+  } else failedParts.delete(name);
 }
 /** Remember exactly what this window showed, including an empty field. The timestamp
  * belongs to that copy too. Another window can keep a different answer at the same key. */
-export function shownWords(key: string): string {
+export function shownWords(key: string, shared = false): string {
   const at = WORDS + key;
-  if (!drafts.has(at)) drafts.set(at, readDraft(at));
+  if (shared && !isSecretDraft(at)) {
+    const latest = keptDraft(at);
+    // Merge from storage without replacing the parts only this window could keep.
+    if (failedParts.has(at)) return keptWords(key, latest);
+    drafts.set(at, latest);
+  } else if (!drafts.has(at)) drafts.set(at, readDraft(at));
   return keptWords(key);
 }
 
@@ -500,6 +540,7 @@ export function discardShownWords(key: string): void {
   if (shown === undefined) return;
   if (shown) removeStoredDraft(at, shown);
   drafts.set(at, "");
+  failedParts.delete(at);
   keptAfterAll(at);
 }
 

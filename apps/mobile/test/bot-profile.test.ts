@@ -529,7 +529,7 @@ it.each([
         }),
       ),
     );
-    expect(JSON.stringify(view.toJSON())).toContain(`You answered Always allow for these. ${lead}`);
+    expect(JSON.stringify(view.toJSON())).toContain(`Answered with Always allow. ${lead}`);
     await act(async () =>
       view.root.findByProps({ label: "Remove" }).props.onPress({ nativeEvent: {} }),
     );
@@ -711,11 +711,10 @@ it("F-034 F-627 #4575: the profile restores a draft only for the same bot and wa
     await act(async () => field()!.props.onChangeText(edited));
     const left = find("bot-job-save")!.props.onPress;
     await draw(changed, changed.connectedAt, false);
+    expect(field()).toBeUndefined();
     await act(async () => left({ nativeEvent: {} }));
     await draw(changed);
-    expect(field()).toBeUndefined();
-    await press("bot-job-change");
-    await act(async () => field()!.props.onChangeText(edited));
+    expect(field()?.props.value).toBe(edited);
     await draw({ ...changed, scopes: ["operator.read"], canManage: false });
     expect(field()).toBeUndefined();
     await draw(changed);

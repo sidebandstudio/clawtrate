@@ -15,7 +15,15 @@ import {
 } from "@clawtrate/core";
 import { useCallback, useSyncExternalStore } from "react";
 import { inOrder } from "./came-back.ts";
-import { keepWords, keptWords, onDropped, storage } from "./kept-drafts.ts";
+import {
+  keepWords,
+  keptWords,
+  letGoTyped,
+  onDropped,
+  readDraft,
+  removeStoredDraft,
+  storage,
+} from "./kept-drafts.ts";
 
 /**
  * Where a passage belongs: the gateway, by its identity, the task, and the gateway's id of the
@@ -277,13 +285,22 @@ export const quotesKeptAt = (gatewayId: string | null, taskKey: string): boolean
   return entryAt(key) !== undefined;
 };
 
+export function quoteCopy(gatewayId: string | null, from: string, to: string) {
+  const key = keyOf({ gatewayId, taskKey: from });
+  if (!key || sending.has(key)) return [];
+  const target = `${gatewayId}\n${to}`;
+  stayed.delete(target);
+  const { quotes } = storedAt(key);
+  return quotes.length ? [[keptAt(target), JSON.stringify({ quotes })] as const] : [];
+}
+
 /**
  * A draft that follows its conversation to another key (`followDraft`): the passages waiting at
  * `from` go to `to`, after any that wait there, for whatever session `to` turns out to be, unless a
  * send of them is on its way. When storage has no room for that they stay kept at `from`, until the
  * next start. A composer reads them at its own key as it draws.
  */
-export function moveQuotes(gatewayId: string | null, from: string, to: string): void {
+export function moveQuotes(gatewayId: string | null, from: string, to: string, stay = false): void {
   const fromKey = keyOf({ gatewayId, taskKey: from });
   const toKey = keyOf({ gatewayId, taskKey: to });
   if (!fromKey || !toKey) return;
@@ -291,8 +308,9 @@ export function moveQuotes(gatewayId: string | null, from: string, to: string): 
   if (!entry || sending.has(fromKey)) return;
   const before = there?.quotes ?? NONE;
   const added = entry.quotes.filter(({ id }) => !before.some((each) => each.id === id));
-  held.delete(fromKey);
   held.set(toKey, { session: there?.session, quotes: [...before, ...added] });
+  if (stay && !unkept.has(fromKey)) return void stayed.set(toKey, fromKey);
+  held.delete(fromKey);
   const [name, kept] = [keptAt(fromKey), unkept.has(fromKey) ? null : storedAt(fromKey)];
   // Taken away first: a full store has room for them once, not twice.
   keep(fromKey, entry.quotes);
@@ -321,7 +339,13 @@ export function addQuote(place: QuotePlace, quote: DraftQuote): "added" | "full"
   store(place, [...now, { ...quote, id: `quote-${born}-${made}` }], true);
   if (quote.reply?.comment) {
     const part = { ...quote.reply, text: quote.text, cut: quote.cut };
-    if (quoteComment(place, part) === part.comment) keepQuoteComment(place, part, "");
+    const key = commentKey(place, part);
+    if (key && quoteComment(place, part) === part.comment) {
+      // The comment just added can be this window's copy while a newer one waits on disk.
+      const at = `kept/${key}`;
+      removeStoredDraft(at, readDraft(at));
+      letGoTyped(at);
+    }
   }
   return "added";
 }

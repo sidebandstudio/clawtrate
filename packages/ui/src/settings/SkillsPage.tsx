@@ -1,6 +1,6 @@
 // Settings › Skills: the skills bots share, first, then each bot's own. A skill's page turns it on
 // for a bot, reads it and changes it; turning a bot's own on for another bot shares it. Everything
-// comes from the engine, which gives a bot the text at its next run; what it doesn't know isn't said.
+// comes from the engine, which places shared skills when a bot starts a run while idle.
 
 import {
   isSkillName,
@@ -763,7 +763,7 @@ export function useSkillsSection({
     flushSync(() => setAsked((was) => was.filter((each) => each.bot.id !== bot.id)));
     if (ask) focusOn(at.page === "list" ? rowFor(ask.key) : switchFor(bot));
   };
-  /** The bot uses this skill from its next run, and its own goes to its archive. */
+  /** The bot uses this skill from its next run while idle, and its own goes to its archive. */
   const takeOther = (of: SkillRow, bot: Bot, where: "ask" | "diff") =>
     press(switchOf(of, bot.id), where, async () => {
       const archive = { archiveOwn: true as const, stamp: await stamp() };
@@ -866,6 +866,7 @@ export function useSkillsSection({
     press(`${place} delete`, "ask", async () => {
       let undoIt: () => Promise<void>;
       let gone: DeletedSkill | undefined;
+      let line = W.deletedNow(of.skill.name);
       const refused = async (failure: unknown): Promise<never> => {
         await load();
         await readText(of).catch(() => null);
@@ -887,7 +888,7 @@ export function useSkillsSection({
       } else {
         const { botId, name } = of.skill;
         const to = { botId, name, stamp: await stamp() };
-        const { archived } = await bridge
+        const { archived, keptOther } = await bridge
           .invoke({
             type: "removeBotSkill",
             ...to,
@@ -895,6 +896,7 @@ export function useSkillsSection({
             ...(seen.made !== undefined && { made: seen.made }),
           })
           .catch(refused);
+        if (keptOther) line = W.keptOther(name);
         undoIt = async () =>
           bridge.invoke({ type: "restoreBotSkill", botId, archived, stamp: await stamp() });
       }
@@ -911,7 +913,7 @@ export function useSkillsSection({
       tell({
         of: list,
         at: "list",
-        text: W.deletedNow(of.skill.name),
+        text: line,
         while: of.kind === "own" ? { botId: of.skill.botId } : { deletedId: of.skill.id },
         undo: async () => {
           await undoIt();
@@ -1051,7 +1053,7 @@ export function useSkillsSection({
     press(`${place} save`, "text", async () => {
       const result = await write(of, over, sent);
       const ids = of.kind === "shared" ? followerIds(of.skill, ownSkills) : [of.skill.botId];
-      const text = W.saved(botsNamed(bots, ids), ids.length);
+      const text = W.saved(botsNamed(bots, ids), ids.length, of.kind);
       if ("there" in result) {
         // A match can settle the draft, but it can't tell us whose write it was.
         const { there } = result;
@@ -1399,7 +1401,7 @@ export function useSkillsSection({
               text={
                 <>
                   {[
-                    W.stops(botsNamed(bots, users), users.length),
+                    W.stops(botsNamed(bots, users), users.length, row.kind),
                     own ? W.canUndoOwn(botsNamed(bots, users)) : W.canUndo,
                     ...(changed.length > 0
                       ? [W.changesGo(botsNamed(bots, changed), changed.length)]
@@ -1535,7 +1537,7 @@ export function useSkillsSection({
                   line={[
                     ...(since && over === since ? [W.overIt] : []),
                     ...(followers.length > 0
-                      ? [W.follow(botsNamed(bots, followers), followers.length)]
+                      ? [W.follow(botsNamed(bots, followers), followers.length, row.kind)]
                       : unknown
                         ? []
                         : [W.followsNone]),

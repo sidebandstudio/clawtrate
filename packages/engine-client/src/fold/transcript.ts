@@ -201,6 +201,8 @@ function changesSaid(said: WireChangesSaid): BotChangesSaid {
  */
 function drawnLine(line: NonNullable<Message["line"]>, messageId: string): EngineLine | null {
   switch (line.kind) {
+    case "branched-from":
+      return line;
     case "fresh-start":
       return {
         kind: line.kind,
@@ -797,12 +799,14 @@ function itemOf(
   handedAnswer?: Message,
   went?: number,
   threadOf?: string,
+  branchable = false,
 ): TranscriptItem {
   const wentAt = went !== undefined && went > message.createdAt ? went : undefined;
   const known = items.get(message);
   const words = known?.blocks[0];
   if (
     known !== undefined &&
+    (known.branchable === true) === branchable &&
     (known.brief === true) === brief &&
     known.followsCall === followsCall &&
     known.wentAt === wentAt &&
@@ -848,6 +852,7 @@ function itemOf(
     ...(sender === "check-in" && message.checkInId !== null && { routineId: message.checkInId }),
     ...whoseOf(message),
     ...(message.directInstruction === true && { directInstruction: true as const }),
+    ...(branchable && { branchable: true }),
     ...(brief ? { brief: true as const } : {}),
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
     ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
@@ -974,7 +979,9 @@ function incomingOf(
 }
 
 /** The tasks the state lists, by their bot's id, each by its key: its id. */
-type Listed = Readonly<Record<string, readonly { key: string; status?: TaskStatus }[]>>;
+type Listed = Readonly<
+  Record<string, readonly { key: string; status?: TaskStatus; title?: string }[]>
+>;
 
 /** The task's run is still to end, as the list says it. */
 export const isGoing = (status: TaskStatus | undefined): boolean =>
@@ -1575,11 +1582,13 @@ function staticFoldOf(
   // The runs each message started: more than one where a run was tried again.
   const startedBy = new Map<string, string[]>();
   // Until a run ends, its words can still turn out to be progress.
+  const finished = new Set<string>();
   const ended = new Set<string>();
   for (const { id, messageId, status } of record.turns) {
     const runs = startedBy.get(messageId);
     if (runs) runs.push(id);
     else startedBy.set(messageId, [id]);
+    if (status === "finished") finished.add(id);
     if (status !== "running" && status !== "queued") ended.add(id);
   }
   // By run, the message whose thread the person last wrote in to it: its answers go there too.
@@ -1653,15 +1662,28 @@ function staticFoldOf(
         answerOf(turnIndexes.requestByKey, message),
         handed.get(message.id),
         wentTo(message, startedAt.get(message.id), shown.at(-1)),
+        message.role !== "bot" || message.turnId === null || message.text.trim() === ""
+          ? undefined
+          : // Said right after the question, it stays there, whatever the run does next.
+            (message.thread?.messageId ??
+              (!message.progress && ended.has(message.turnId)
+                ? threadByTurn.get(message.turnId)
+                : undefined)),
         message.role === "bot" &&
+          message.status === "whole" &&
+          !message.file &&
           !message.progress &&
-          message.turnId !== null &&
+          !message.importedReply &&
+          !message.fromTask &&
           message.text.trim() !== "" &&
-          ended.has(message.turnId)
-          ? threadByTurn.get(message.turnId)
-          : undefined,
+          (message.turnId === null || finished.has(message.turnId)),
       );
-      shown.push(item);
+      const line = item.engineLine;
+      if (line?.kind === "branched-from" && record.task) {
+        const source = tasks[record.task.botId]?.find((each) => each.key === line.taskId);
+        const state = source ? "open" : line.state === "open" ? "unlisted" : line.state;
+        shown.push({ ...item, engineLine: { ...line, state, title: source?.title ?? line.title } });
+      } else shown.push(item);
       drawn.add(item.id);
     }
   }

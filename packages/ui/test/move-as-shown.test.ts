@@ -187,11 +187,11 @@ describe.each(MOVES)("#6462: a move from %s", (_name, open, target) => {
   });
 });
 
-it("#6462: a used-up card says why a model the other subscription no longer lists doesn't move", async () => {
+it("#6462: a used-up card says why a model dropped after the last look doesn't move", async () => {
   const said = `Codex no longer lists gpt-a. ${REVIEW_AGAIN}`;
   const bot = { agent: "codex", model: "gpt-a", effort: null };
   const at = await usedUp(
-    accountsWith(bot, [{ id: "gpt-a" }], [{ id: "gpt-b" }]),
+    accountsWith(bot, [{ id: "gpt-a" }], [{ id: "gpt-a" }]),
     `Error invoking remote method 'clawtrate:command': Error: ${said}`,
   );
   await at.press(at.find("data-testid", "move-to"));
@@ -287,6 +287,20 @@ describe("#6462: Runs on shows the model where it isn't simply the bot's own", (
     expect(paid.moves()).toMatchObject([{ model: "studio/standard" }]);
   });
 
+  it("#7554: Move to a plan without this model lets you choose one there before moving", async () => {
+    const bot = { agent: "codex", model: "gpt-a", effort: null };
+    const at = await usedUp(accountsWith(bot, [{ id: "gpt-a" }], [{ id: "gpt-b" }]));
+    await at.press(at.find("data-testid", "move-to"));
+    expect(at.moves()).toEqual([]);
+    expect(at.text()).toContain("Codex no longer lists this model. Choose another model.");
+    expect(at.button("Move").props.disabled).toBe(true);
+    await choose(at, "gpt-b");
+    await at.press(at.button("Move"));
+    expect(at.moves()).toMatchObject([
+      { account: "codex:work", model: "gpt-b", reviewed: { model: "gpt-b" } },
+    ]);
+  });
+
   it("#6462: a model the other subscription doesn't list isn't sent as one typed: another is chosen, or it is typed", async () => {
     const bot = { agent: "codex", model: "gpt-a", effort: null };
     const accounts = accountsWith(bot, [{ id: "gpt-a" }], [{ id: "gpt-b" }]);
@@ -322,11 +336,36 @@ describe("#6462: Runs on shows the model where it isn't simply the bot's own", (
     ]);
   });
 
+  const offer =
+    "If you move, your next message in this chat uses Codex\u00a0·\u00a0Work. The conversation so far goes along.";
+
+  it("#7946: a refused move still offers the other plan until the binding changes", async () => {
+    const bot = { agent: "codex", model: "gpt-a", effort: null };
+    const accounts = accountsWith(bot, [{ id: "gpt-a" }], [{ id: "gpt-a" }]);
+    const at = await usedUp(accounts, "Unable to move.", CHAT);
+    expect(at.text()).toContain(offer);
+    expect(at.moves()).toEqual([]);
+    await at.press(at.find("data-testid", "move-to"));
+    expect(at.text()).toContain("Unable to move.");
+    expect(at.text()).toContain("Codex is used up for now.");
+    expect(at.text()).toContain(offer);
+    const moved = await usedUp(
+      {
+        ...accounts,
+        bindings: [{ ...bindingOf(accounts), account: "codex:work" }],
+      },
+      undefined,
+      CHAT,
+    );
+    expect(moved.text()).toContain("Otto now runs on Codex\u00a0·\u00a0Work.");
+    expect(moved.text()).not.toContain("If you move");
+  });
+
   it("#6730: a used-up card's Move says first what the chat's next message uses, and only where something was said", async () => {
     const bot = { agent: "codex", model: "gpt-a", effort: null };
     const accounts = accountsWith(bot, [{ id: "gpt-a" }], [{ id: "gpt-a" }]);
     const at = await usedUp(accounts, undefined, CHAT);
-    expect(at.text()).toContain(goesAlong("Codex\u00a0·\u00a0Work"));
+    expect(at.text()).toContain(offer);
     await at.press(at.find("data-testid", "move-to"));
     expect(at.moves()).toMatchObject([{ account: "codex:work", model: "gpt-a" }]);
     expect((await usedUp(accounts, undefined, "agent:otto:empty")).text()).not.toContain(

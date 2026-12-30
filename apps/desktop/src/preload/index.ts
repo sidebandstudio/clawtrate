@@ -8,6 +8,7 @@ import type {
   HapticKind,
   MacPermission,
   ClawtrateState,
+  CopiedTheme,
   DraftCopyState,
   NoticeTarget,
   NotificationsSnapshot,
@@ -218,7 +219,10 @@ const api: DesktopHostApi = {
     const reply = await ipcRenderer.invoke("clawtrate:hello");
     origin ??= reply.origin;
     homeId ??= reply.state.botHomeId;
-    return { info: reply.info, state: reply.state };
+    const name =
+      process.platform === "darwin" ? "macOS" : process.platform === "win32" ? "Windows" : "Linux";
+    const system = { name, version: process.getSystemVersion?.() ?? "" };
+    return { info: { ...reply.info, system }, state: reply.state };
   },
   send: (command) => ipcRenderer.invoke("clawtrate:command", command, origin),
   attach: (file) => ipcRenderer.invoke("clawtrate:attach", file, origin),
@@ -255,6 +259,7 @@ const api: DesktopHostApi = {
     ipcRenderer.on("clawtrate:draft-copy-state", handler);
     return () => ipcRenderer.removeListener("clawtrate:draft-copy-state", handler);
   },
+  copiedTheme: () => ipcRenderer.sendSync("clawtrate:copied-theme") as CopiedTheme | null,
   setBackground: (color) => ipcRenderer.send("clawtrate:background", color),
   computerKeys: (focused) => ipcRenderer.send("clawtrate:computer-keys", focused),
   windowMenu: (at) => ipcRenderer.send("clawtrate:window-menu", at),

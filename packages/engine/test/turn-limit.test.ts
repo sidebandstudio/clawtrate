@@ -47,6 +47,10 @@ function sleepingClock() {
   const timers = new Set<{ at: number; ms: number; fn: () => void }>();
   return {
     now: () => time,
+    elapsed: () => awake,
+    setBack(ms: number) {
+      time -= ms;
+    },
     after(ms: number, fn: () => void) {
       const timer = { at: awake + ms, ms, fn };
       timers.add(timer);
@@ -344,6 +348,34 @@ describe("the turn limit", () => {
     expect(turns(e.record, e.taskId).map((turn) => turn.stopReason)).toEqual([null, null]);
     expect(e.clock.waiting(TURN_LIMIT_CHECK_MS)).toBe(0);
     expect(e.record.eventsAfter(0).filter((event) => event.payload.reason === "limit")).toEqual([]);
+  });
+
+  it("#7503: setting the clock back cannot extend a reply or count time waiting for an answer", async () => {
+    const e = engine([[...ASKS, ...WORKS]]);
+    e.clock.advance(2 * 60 * MINUTE);
+    e.command("settings.set", { turnLimitMinutes: 10 });
+    e.command("message.send", { taskId: e.taskId, text: "Hello" });
+    await vi.waitFor(() => expect(e.record.snapshot(e.taskId).requests).toHaveLength(1));
+    e.clock.advance(20 * MINUTE);
+    e.clock.setBack(30 * MINUTE);
+    const [request] = e.record.snapshot(e.taskId).requests;
+    e.command("request.answer", {
+      turnId: request?.turnId,
+      requestId: request?.id,
+      answer: { text: "That one" },
+    });
+    await atWork(e);
+    e.clock.advance(5 * MINUTE);
+    e.clock.setBack(30 * MINUTE);
+    e.clock.advance(5 * MINUTE - TURN_LIMIT_CHECK_MS);
+    expect(turns(e.record, e.taskId)[0]).toMatchObject({ status: "running", stopRequested: false });
+    e.clock.advance(TURN_LIMIT_CHECK_MS);
+    await vi.waitFor(() =>
+      expect(turns(e.record, e.taskId)[0]).toMatchObject({
+        status: "stopped",
+        stopReason: "limit",
+      }),
+    );
   });
 
   it("stops a turn that slept past its limit soon after it wakes, and leaves no check behind", async () => {

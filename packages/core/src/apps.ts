@@ -287,14 +287,23 @@ const isAppValue = (value: unknown): value is AppValue =>
   (typeof value === "string" && value.length <= APP_TEXT_MAX_CHARS);
 
 /** A record's values by their shape and size alone: which fields there are is the engine's to say. */
-export function appValuesOf(value: unknown): AppValues | null {
+export function appValuesOf(
+  value: unknown,
+  refuse?: (reason: "long" | "total") => void,
+): AppValues | null {
   const given = asRecord(value);
   if (given === null) return null;
   const entries = Object.entries(given);
   if (entries.length > MAX_APP_FIELDS) return null;
-  if (!entries.every(([key, each]) => isAppFieldKey(key) && isAppValue(each))) return null;
+  if (!entries.every(([key, each]) => isAppFieldKey(key) && isAppValue(each))) {
+    if (entries.some(([, v]) => typeof v === "string" && v.length > APP_TEXT_MAX_CHARS))
+      refuse?.("long");
+    return null;
+  }
   const values = Object.fromEntries(entries) as AppValues;
-  return utf8Length(JSON.stringify(values)) <= MAX_APP_RECORD_BYTES ? values : null;
+  if (utf8Length(JSON.stringify(values)) <= MAX_APP_RECORD_BYTES) return values;
+  refuse?.("total");
+  return null;
 }
 
 /** A write's changes by their shape and size alone; null for anything else. */

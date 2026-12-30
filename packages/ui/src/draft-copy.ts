@@ -1,10 +1,11 @@
-// The page's side of the second copy the desktop app keeps of unsent messages (#6853;
-// apps/desktop/src/main/unsent-words.ts). The page's storage is always right, unless it is another
+// The page's side of the second copy the desktop app keeps of unsent messages (#6853) and themes
+// (#6863; apps/desktop/src/main/unsent-words.ts). The page's storage is always right, unless it is another
 // storage than the one the copy is of: Chromium emptied it, or brought an old one back after a
 // session without it. Both have the same id for that, and nothing else of them is compared.
 import {
   copiedDraftOf,
-  isCopiedDraft,
+  isCopied,
+  isThemeEntry,
   type DraftChange,
   type DraftCopy,
   type DraftCopyHost,
@@ -21,9 +22,9 @@ export const OLDER_COPY = {
 };
 
 const ID = "clawtrate.draft-copy-id";
-const draftsHere = (): [string, string][] =>
+const copiedHere = (): [string, string][] =>
   Array.from({ length: localStorage.length }, (_, at) => localStorage.key(at) ?? "")
-    .filter(isCopiedDraft)
+    .filter(isCopied)
     .map((name) => [name, localStorage.getItem(name) ?? ""]);
 
 /** Whether the draft `key` is a chat's own, whose message box can say something of it. */
@@ -33,14 +34,17 @@ const keepId = (id: string) => {
   try {
     localStorage.setItem(ID, id);
   } catch {
-    // No room: with no id its drafts stand.
+    // No room: with no id what it has stands.
   }
 };
 
-/** Puts the copy's drafts in place of the storage's own, with its id. False, and none, if they don't fit. */
-function take({ id, drafts }: DraftCopy): boolean {
+/**
+ * Puts the copy's drafts and themes in place of the storage's own that `goes` names, with its id.
+ * False, and none, if they don't fit.
+ */
+function take({ id, drafts }: DraftCopy, goes: (name: string) => boolean): boolean {
   const empty = () => {
-    for (const [name] of draftsHere()) localStorage.removeItem(name);
+    for (const [name] of copiedHere()) if (goes(name)) localStorage.removeItem(name);
     localStorage.removeItem(ID);
   };
   empty();
@@ -72,7 +76,7 @@ export function draftCopy(host: DraftCopyHost) {
     step.atOnce ||= atOnce;
   };
   return {
-    /** Before the page reads a draft. Whatever goes wrong here, the app starts as it would without. */
+    /** Before the page reads a draft or a theme. Whatever goes wrong here, the app starts as it would without. */
     async start(): Promise<void> {
       let older: string[] = [];
       try {
@@ -83,15 +87,30 @@ export function draftCopy(host: DraftCopyHost) {
         const extra = copy?.drafts.filter(([name]) => only.has(name)) ?? [];
         if (copy && extra.length) copy.drafts = copy.drafts.filter(([name]) => !only.has(name));
         const id = localStorage.getItem(ID);
-        // Drafts with no id were typed since: a storage that was emptied has none.
         const isOther = copy !== null && id !== copy.id;
-        const taken = isOther && (id !== null || draftsHere().length === 0) && take(copy);
-        if (taken) older = copy.drafts.map(([name]) => copiedDraftOf(name)!);
-        const drafts = new Map(draftsHere());
+        // Drafts with no id were typed since: a storage that was emptied has none. So with themes.
+        const stands = [true, false].filter(
+          (themes) => id === null && copiedHere().some(([name]) => isThemeEntry(name) === themes),
+        );
+        // A copy from a version that kept no themes in it leaves the storage's.
+        const hasThemes = copy?.drafts.some(([name]) => isThemeEntry(name)) === true;
+        const goes = (name: string) =>
+          !stands.includes(isThemeEntry(name)) && (hasThemes || !isThemeEntry(name));
+        let drafts = copy?.drafts.filter(([name]) => goes(name)) ?? [];
+        let taken = isOther && stands.length < 2 && take({ id: copy.id, drafts }, goes);
+        let leftThemes = false;
+        if (isOther && !taken && drafts.some(([name]) => isThemeEntry(name))) {
+          // A large theme must not stop smaller message drafts from coming back.
+          drafts = drafts.filter(([name]) => !isThemeEntry(name));
+          taken = drafts.length > 0 && take({ id: copy.id, drafts }, (name) => !isThemeEntry(name));
+          leftThemes = taken;
+        }
+        if (taken) older = drafts.flatMap(([name]) => copiedDraftOf(name) ?? []);
+        const kept = new Map(copiedHere());
         const waiting: NonNullable<DraftCopy["only"]> = [];
         for (const [name, value] of extra) {
           const receipt = only.get(name)!;
-          const saved = drafts.get(name) ?? null;
+          const saved = kept.get(name) ?? null;
           // Don't undo another window's discard or replace a newer refusal.
           if (
             saved === null
@@ -99,7 +118,7 @@ export function draftCopy(host: DraftCopyHost) {
               : receipt.prior !== fingerprint(saved)
           )
             continue;
-          drafts.set(name, value);
+          kept.set(name, value);
           try {
             localStorage.setItem(name, value);
           } catch {
@@ -116,9 +135,10 @@ export function draftCopy(host: DraftCopyHost) {
         host.draftsAre({
           // The emptied storage may come back, with the id it had: this one gets another.
           id: taken && id === null ? null : localStorage.getItem(ID),
-          drafts: [...drafts],
+          drafts: [...kept],
           ...(waiting.length && { only: waiting }),
-          aside: isOther && !taken,
+          // Nobody has seen all of it.
+          aside: isOther && (!taken || leftThemes || stands.length > 0),
         });
         followEntryCopy((entry) => send(entry, true));
       } catch {

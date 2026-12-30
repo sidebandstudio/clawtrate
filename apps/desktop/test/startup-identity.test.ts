@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import type { Bot, ClawtrateState, Store, Task } from "@clawtrate/core";
 import type { ComputerHost } from "@clawtrate/engine";
 import type { MenuItemConstructorOptions, MessageBoxOptions, Rectangle } from "electron";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -101,6 +102,8 @@ const recorded = vi.hoisted(() => ({
   sheet: vi.fn<(window: object, options: MessageBoxOptions) => Promise<{ response: number }>>(),
   tasks: {} as Record<string, Task[]>,
   store: null as Store<ClawtrateState> | null,
+  /** Each number set on the Dock icon. */
+  badges: [] as number[],
   /** What the app asks of its own engine by itself. */
   engineCall: vi.fn<(kind: string, payload: object) => Promise<unknown>>(),
   /** Set by a test: the window's session with the engine. */
@@ -114,10 +117,10 @@ vi.mock("../src/setup/sandbox.ts", async (importOriginal) => {
   const { SANDBOX_SWITCHES } = await import("../src/setup/world.ts");
   return {
     ...actual,
-    resolveSetupLaunch: (options: Parameters<typeof actual.resolveSetupLaunch>[0]) => {
+    resolveSetupLaunch: vi.fn((options: Parameters<typeof actual.resolveSetupLaunch>[0]) => {
       recorded.switchesGiven = SANDBOX_SWITCHES.filter((name) => options.switches(name));
       return actual.resolveSetupLaunch(options);
-    },
+    }),
   };
 });
 
@@ -323,7 +326,7 @@ vi.mock("electron", () => {
       recorded.quits += 1;
     },
     exit: (code: number) => calls.push(`exit ${code}`),
-    setBadgeCount() {},
+    setBadgeCount: (count: number) => recorded.badges.push(count),
     commandLine: {
       hasSwitch: (name: string) => recorded.chromiumSwitches.includes(name),
       getSwitchValue: () => "",
@@ -332,6 +335,7 @@ vi.mock("electron", () => {
   return {
     app,
     BrowserWindow,
+    Notification: { isSupported: () => false },
     screen: {
       getAllDisplays: () => [
         { workArea: { x: 0, y: 24, width: 1440, height: 840 } },
@@ -362,8 +366,10 @@ vi.mock("electron", () => {
       on(channel: string, handler: Listener) {
         if (
           [
+            "clawtrate:badge",
             "clawtrate:chat-on-screen",
             "clawtrate:computer-keys",
+            "clawtrate:copied-theme",
             "clawtrate:storage-written",
             "clawtrate:drafts-changed",
             "clawtrate:drafts-are",
@@ -553,6 +559,7 @@ beforeEach(() => {
   recorded.sheet.mockReset();
   recorded.tasks = {};
   recorded.store = null;
+  recorded.badges.length = 0;
   recorded.session = null;
   recorded.posted.clear();
   dataDir = mkdtempSync(join(tmpdir(), "clawtrate-startup-"));
@@ -1077,6 +1084,25 @@ it.each([
   },
 );
 
+it("#6863: a page's head gets the theme in the second copy at once, and no other frame does", async () => {
+  const body = JSON.stringify({
+    id: "a",
+    drafts: [["clawtrate.draft.engine:e1|t1", "Water the beds"]],
+    themes: [["clawtrate.theme", "light"]],
+  });
+  const sha256 = createHash("sha256").update(body).digest("hex");
+  mkdirSync(join(dataDir, "unsent-words"));
+  writeFileSync(join(dataDir, "unsent-words", "words"), `${JSON.stringify({ sha256 })}\n${body}`);
+  const { webContents } = await startWith("darwin", []);
+  const asked = (senderFrame: unknown) => {
+    const event = { sender: webContents, senderFrame, returnValue: undefined as unknown };
+    recorded.handlers.get("clawtrate:copied-theme")!(event);
+    return event.returnValue;
+  };
+  expect(asked(webContents.mainFrame)).toEqual({ id: "a", theme: "light", paint: null });
+  expect(asked({ ...webContents.mainFrame })).toBeNull();
+});
+
 it("#5865: the app page's word that it wrote something puts it on the disk soon, and no other page's does", async () => {
   const { webContents } = await startWith("darwin", []);
   const wrote = recorded.handlers.get("clawtrate:storage-written")!;
@@ -1536,6 +1562,10 @@ describe("Clawtrate links at startup", () => {
     await vi.waitFor(() => expect(recorded.windows).toHaveLength(1));
     const first = recorded.windows[0]!;
     expect(recorded.loads).toHaveLength(1);
+    // The page's head is answered at once, whatever the engine does (#6863).
+    const head = { sender: first.webContents, senderFrame: first.webContents.mainFrame };
+    expect(recorded.handlers.get("clawtrate:copied-theme")!(head)).toBeUndefined();
+    expect(head).toHaveProperty("returnValue", null);
     const shown = first.listeners.get("ready-to-show")!();
     const hello = vi.fn();
     const reply = recorded.handlers.get("clawtrate:hello")!({ sender: first.webContents });
@@ -3446,6 +3476,61 @@ describe("#4760: the window the person closes on a Mac is put away", () => {
     expect(readFileSync(join(dataDir, "closed-for-update"), "utf8")).toMatch(/^closed \d+ dock$/);
     window.close();
     expect(window.closed).toBe(true);
+  });
+
+  it("#7266: after an update the Dock counts a new request before any window opens", async () => {
+    // Only the packaged app starts closed. Keep the test's engine, paths and Electron doubles.
+    const { resolveSetupLaunch } = await import("../src/setup/sandbox.ts");
+    vi.mocked(resolveSetupLaunch).mockReturnValueOnce({ kind: "production" });
+    recorded.chromiumSwitches.push("use-mock-keychain");
+    const resources = Object.getOwnPropertyDescriptor(process, "resourcesPath");
+    Object.defineProperty(process, "resourcesPath", {
+      configurable: true,
+      value: join(dataDir, "Contents", "Resources"),
+    });
+    onTestFinished(() => {
+      if (resources) Object.defineProperty(process, "resourcesPath", resources);
+      else Reflect.deleteProperty(process, "resourcesPath");
+    });
+    writeFileSync(join(dataDir, "closed-for-update"), `closed ${Date.now()} dock`);
+    await startUp("darwin", true);
+    expect(recorded.windows).toHaveLength(0);
+    const stamp = { gatewayId: "engine-1", target: 1, connectedAt: 1 };
+    recorded.store!.update((state) => ({
+      ...state,
+      connection: { ...state.connection, ...stamp, status: "connected", canOperate: true },
+      discovery: { ...state.discovery, tasksRead: stamp },
+      tasksByBot: { a: [{ key: "one", botId: "a", status: "waiting" } as Task] },
+    }));
+    await vi.waitFor(() => expect(recorded.badges).toEqual([1]));
+    expect(recorded.windows).toHaveLength(0);
+  });
+
+  it("#7266: once a page has gone with its window, the app keeps the Dock's number, and a new window takes it over", async () => {
+    const window = await shown();
+    const badge = recorded.handlers.get("clawtrate:badge")!;
+    badge({ sender: window.webContents }, 0);
+    const stamp = { gatewayId: "engine-1", target: 1, connectedAt: 1 };
+    const waiting = (...keys: string[]) =>
+      recorded.store!.update((state) => ({
+        ...state,
+        connection: { ...state.connection, ...stamp, status: "connected", canOperate: true },
+        discovery: { ...state.discovery, tasksRead: stamp },
+        tasksByBot: { a: keys.map((key) => ({ key, status: "waiting" }) as Task) },
+      }));
+    waiting("one");
+    await vi.waitFor(() => expect(recorded.store!.get().tasksByBot.a).toHaveLength(1));
+    expect(recorded.badges).toEqual([0]);
+    window.webContents.crashed = true;
+    window.close();
+    expect(window.closed).toBe(true);
+    expect(recorded.badges).toEqual([0, 1]);
+    badge({ sender: window.webContents }, 0);
+    waiting("one", "two");
+    await vi.waitFor(() => expect(recorded.badges).toEqual([0, 1, 2]));
+    emit("activate", {}, false);
+    badge({ sender: recorded.windows[1]!.webContents }, 2);
+    expect(recorded.badges).toEqual([0, 1, 2, 2]);
   });
 
   it("#5137: a restart to update with the window open brings the window back", async () => {

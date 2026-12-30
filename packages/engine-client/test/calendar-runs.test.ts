@@ -1,8 +1,8 @@
 // Calendar's recorded runs: each placed when it was due, which a run decided late fired after, and
 // one bot's read from that bot's whole list rather than the first routines the app keeps. A stand-in
 // engine answers the list and the runs a page at a time, newest fired first. Made-up routines.
-import { describe, expect, it } from "vitest";
-import type { EngineClient } from "../src/index.ts";
+import { describe, expect, it, vi } from "vitest";
+import { EngineRefusal } from "../src/index.ts";
 import { ROUTINE_COMMANDS, runOf } from "../src/commands/routines.ts";
 
 const HOUR = 3_600_000;
@@ -27,6 +27,7 @@ function engineOf(over: {
   bots?: Record<string, string[]>;
   runs?: Record<string, Run[]>;
   fail?: string;
+  beforeRuns?: (id: string) => Promise<void>;
 }) {
   const reads: { kind: string; params: Record<string, unknown> }[] = [];
   const page = <T>(all: T[], params: Record<string, unknown>) => {
@@ -37,31 +38,109 @@ function engineOf(over: {
       next: end < all.length ? { at: 0, id: `${end}` } : null,
     };
   };
+  async function read(kind: string, params: Record<string, unknown>) {
+    reads.push({ kind, params });
+    if (kind === over.fail) throw new Error("The engine didn't answer in time.");
+    if (kind === "checkins.list") {
+      const { items, next } = page(over.bots?.[String(params.botId)] ?? [], params);
+      return { checkIns: items.map((id) => ({ id, pausedReason: null })), next };
+    }
+    const id = String(params.checkInId);
+    await over.beforeRuns?.(id);
+    const all = [...(over.runs?.[id] ?? [])].sort(
+      (a, b) => b.firedAt - a.firedAt || b.id.localeCompare(a.id),
+    );
+    const { items, next } = page(all.map(full), params);
+    return { runs: items, next };
+  }
   const client = {
     state: {
+      connection: { gatewayId: "test", target: 1, hello: 1, status: "connected" },
       routines: { routines: (over.kept ?? []).map((id) => ({ id })), omitted: over.omitted ?? 0 },
     },
-    read: async (kind: string, params: Record<string, unknown>) => {
-      reads.push({ kind, params });
-      if (kind === over.fail) throw new Error("The engine didn't answer in time.");
-      if (kind === "checkins.list") {
-        const { items, next } = page(over.bots?.[String(params.botId)] ?? [], params);
-        return { checkIns: items.map((id) => ({ id, pausedReason: null })), next };
-      }
-      const all = [...(over.runs?.[String(params.checkInId)] ?? [])].sort(
-        (a, b) => b.firedAt - a.firedAt || b.id.localeCompare(a.id),
-      );
-      const { items, next } = page(all.map(full), params);
-      return { runs: items, next };
-    },
-  } as unknown as EngineClient;
+    read,
+    readNow: read,
+  };
   const calendar = (botId?: string) =>
     ROUTINE_COMMANDS.readCalendarRuns(
       { type: "readCalendarRuns", from: FROM, to: TO, ...(botId === undefined ? {} : { botId }) },
       { client } as never,
     );
-  return { calendar, reads };
+  return { calendar, reads, client };
 }
+
+const many = Array.from({ length: 200 }, (_, n) => `r${n}`);
+
+it("#8299: 200 empty routines take under a second at 25 ms per read with few reads in flight", async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  let peak = 0;
+  let active = 0;
+  const { calendar, reads } = engineOf({
+    kept: many,
+    async beforeRuns() {
+      peak = Math.max(peak, ++active);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      active--;
+    },
+  });
+  const start = Date.now();
+  const reading = calendar();
+  await vi.runAllTimersAsync();
+  expect(await reading).toEqual({ ids: many, partial: false, runs: [] });
+  expect(reads).toHaveLength(200);
+  expect(Date.now() - start).toBeLessThan(750);
+  expect(peak).toBeLessThanOrEqual(16);
+});
+
+it("#8299: of 1,200 runs the 1,000 due latest include every routine, even when older slots fired late", async () => {
+  const runs = Object.fromEntries(
+    many.map((id) => [
+      id,
+      [
+        run(id, `${id}-late`, TO + HOUR, FROM),
+        ...Array.from({ length: 5 }, (_, n) => run(id, `${id}-${n}`, FROM + (n + 1) * HOUR)),
+      ],
+    ]),
+  );
+  const read = await engineOf({ kept: many, runs }).calendar();
+  expect(read.partial).toBe(true);
+  expect(read.runs).toHaveLength(1_000);
+  expect(new Set(read.runs.map((each) => each.jobId))).toEqual(new Set(many));
+  expect(read.runs.every((each) => each.dueAt !== FROM)).toBe(true);
+});
+
+it("#8299: exactly 1,000 runs are complete even with another page outside the range", async () => {
+  const runs = Array.from({ length: 1_000 }, (_, n) => run("r1", `${n}`, FROM + n));
+  runs.push(run("r1", "before", FROM - 1));
+  const read = await engineOf({ kept: many, runs: { r1: runs } }).calendar();
+  expect(read.runs).toHaveLength(1_000);
+  expect(read.partial).toBe(false);
+});
+
+it("#8299: a new connection cannot finish the previous connection's Calendar read", async () => {
+  const { calendar, client, reads } = engineOf({ kept: many });
+  const reading = calendar();
+  client.state.connection = { ...client.state.connection, hello: 2 };
+  await expect(reading).rejects.toThrow();
+  expect(reads.length).toBeLessThanOrEqual(16);
+});
+
+it("#8299: a refusal after a full routine still fails Calendar for retry and stops further reads", async () => {
+  const { calendar, reads } = engineOf({
+    kept: many,
+    runs: { r0: Array.from({ length: 1_000 }, (_, n) => run("r0", `${n}`, FROM + n)) },
+    async beforeRuns(id) {
+      if (id === "r1") throw new EngineRefusal("No access.");
+    },
+  });
+  await expect(calendar()).rejects.toThrow("No access.");
+  expect(reads.length).toBeLessThanOrEqual(16);
+});
 
 describe("#6385: Calendar's recorded runs", () => {
   it("#6385: a run carries when it was due only when its slot is a time, and keeps when it fired", () => {

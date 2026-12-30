@@ -234,7 +234,7 @@ function copyFailed({ failure, file }: NonNullable<BotPurged["copy"]>, source: s
     return `${named} changed while ${bot} was being copied. Try again.`;
   if (named !== "" && failure === "unavailable")
     return `${named} can't be read, so ${bot} wasn't copied. Remove it from ${bot}'s Knowledge, or try again.`;
-  return botNotMadeLine(failure, false);
+  return botNotMadeLine(failure);
 }
 
 const nameOf = (client: EngineClient, botId: string) => client.bot(botId)?.name ?? botId;
@@ -494,7 +494,12 @@ export const BOT_COPY_COMMANDS = {
     };
   },
   async duplicateBot(command, { client }) {
-    if (!sameRead(client, command.stamp))
+    const { worksOn } = command;
+    if (
+      !sameRead(client, command.stamp) ||
+      !client.canDuplicateOn(worksOn) ||
+      (worksOn === undefined ? client.bot(command.botId)?.worksOn != null : !command.source)
+    )
       return { kind: "not-sent", message: CHANGED_WHILE_CHOOSING, why: "unsent" };
     const name = copyName(command.name);
     if (name === null)
@@ -523,9 +528,9 @@ export const BOT_COPY_COMMANDS = {
       return await sent(
         client,
         "bot.duplicate",
-        { botId, name, copySource },
+        { botId, name, copySource, ...(worksOn && { worksOn }) },
         plan,
-        command.commandId,
+        command.commandId ?? (worksOn ? randomId() : undefined),
         (copyId) => {
           const why = failed.get(copyId);
           return why && copyFailed(why, source);
