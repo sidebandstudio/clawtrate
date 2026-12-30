@@ -1498,10 +1498,19 @@ describe("joining an engine by its link", () => {
     expect(await redeem(first.setup, await newLink())).toBe("paired");
     host.session = first.joined[0]!;
     const { startRuntime, shownRuntime } = await import("../src/runtime.ts");
+    const ios = (await import("../src/host/index.ts")).createIosHost();
+    const forget = vi.fn(async () => {
+      expect(shownRuntime.get()).toBe(runtime);
+    });
+    ios.widgets = { storedEngines: () => [], forget } as unknown as NonNullable<IosHost["widgets"]>;
+    onTestFinished(() => {
+      delete ios.widgets;
+    });
     const runtime = startRuntime();
     try {
       await whenState(runtime.client.store, (state) => state.connection.status === "connected");
       expect(await review(runtime.setupCodes!, await newLink()).redeem()).toBe("paired");
+      expect(forget).toHaveBeenCalledWith(host.session!.engineId);
       const next = shownRuntime.get();
       expect(next).not.toBe(runtime);
       expect(host.session?.id).not.toBe(first.joined[0]!.id);
@@ -2359,4 +2368,19 @@ describe("a Wi-Fi pairing's computer by its own name on the local network", () =
     for (const address of ["localhost:4410", "", "studio local:4410", 4])
       expect(read({ ...record, address })).toEqual([session]);
   });
+});
+
+it("#7457: launch forgets widget records left by an unpaired computer", async () => {
+  vi.resetModules();
+  const ios = (await import("../src/host/index.ts")).createIosHost();
+  const forget = vi.fn(async () => {});
+  ios.widgets = { storedEngines: () => ["old"], forget } as unknown as NonNullable<
+    IosHost["widgets"]
+  >;
+  try {
+    (await import("../src/runtime.ts")).startRuntime();
+    expect(forget).toHaveBeenCalledWith("old");
+  } finally {
+    delete ios.widgets;
+  }
 });

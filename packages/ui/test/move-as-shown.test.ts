@@ -187,11 +187,11 @@ describe.each(MOVES)("#6462: a move from %s", (_name, open, target) => {
   });
 });
 
-it("#6462: a used-up card says why a model the other subscription no longer lists doesn't move", async () => {
+it("#6462: a used-up card says why a model dropped after the last look doesn't move", async () => {
   const said = `Codex no longer lists gpt-a. ${REVIEW_AGAIN}`;
   const bot = { agent: "codex", model: "gpt-a", effort: null };
   const at = await usedUp(
-    accountsWith(bot, [{ id: "gpt-a" }], [{ id: "gpt-b" }]),
+    accountsWith(bot, [{ id: "gpt-a" }], [{ id: "gpt-a" }]),
     `Error invoking remote method 'clawtrate:command': Error: ${said}`,
   );
   await at.press(at.find("data-testid", "move-to"));
@@ -285,6 +285,20 @@ describe("#6462: Runs on shows the model where it isn't simply the bot's own", (
     );
     await paid.press(paid.find("data-account", "opencode:opencode"));
     expect(paid.moves()).toMatchObject([{ model: "studio/standard" }]);
+  });
+
+  it("#7554: Move to a plan without this model lets you choose one there before moving", async () => {
+    const bot = { agent: "codex", model: "gpt-a", effort: null };
+    const at = await usedUp(accountsWith(bot, [{ id: "gpt-a" }], [{ id: "gpt-b" }]));
+    await at.press(at.find("data-testid", "move-to"));
+    expect(at.moves()).toEqual([]);
+    expect(at.text()).toContain("Codex no longer lists this model. Choose another model.");
+    expect(at.button("Move").props.disabled).toBe(true);
+    await choose(at, "gpt-b");
+    await at.press(at.button("Move"));
+    expect(at.moves()).toMatchObject([
+      { account: "codex:work", model: "gpt-b", reviewed: { model: "gpt-b" } },
+    ]);
   });
 
   it("#6462: a model the other subscription doesn't list isn't sent as one typed: another is chosen, or it is typed", async () => {

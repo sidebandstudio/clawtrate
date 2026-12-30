@@ -24,6 +24,7 @@ import { CardEnvContext } from "../cards/context.tsx";
 import { HandedNote, handedNote, useHandedText, type HandedRead } from "../HandedPreview.tsx";
 import { CloseIcon, DownloadIcon, EditIcon, ExpandIcon, EyeIcon, RefreshIcon } from "../icons.tsx";
 import { draftScopeOf } from "../legacy-drafts.ts";
+import { stillMotion } from "../rail-motion.ts";
 import { pressedIn } from "../reading-line.ts";
 import { pageEditsHere } from "../unsent-here.ts";
 import { useLiveFrame } from "./live-frame.ts";
@@ -584,11 +585,14 @@ function RevisedHere({ first, title }: { first: string; title: string }) {
       <button
         type="button"
         className="link-button"
-        onClick={() =>
-          document
-            .querySelector(`[data-page="${CSS.escape(first)}"]`)
-            ?.scrollIntoView({ block: "start", behavior: "smooth" })
-        }
+        onClick={() => {
+          const page = document.querySelector<HTMLElement>(
+            `[data-page="${CSS.escape(first)}"] > [role="group"]`,
+          );
+          if (!page) return;
+          page.focus({ preventScroll: true });
+          page.scrollIntoView({ block: "start", behavior: stillMotion() ? "instant" : "smooth" });
+        }}
       >
         {PAGE_EDIT_WORDS.show}
       </button>
@@ -867,7 +871,13 @@ function PageSheet({
       data-page={first ?? undefined}
       style={expanded ? { height: height + 40 } : undefined}
     >
-      <div ref={inline} className="interactive-sheet" role="group" aria-label={title} />
+      <div
+        ref={inline}
+        className="interactive-sheet"
+        role="group"
+        aria-label={title}
+        tabIndex={-1}
+      />
       <dialog
         ref={dialog}
         aria-label={title}

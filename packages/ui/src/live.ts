@@ -4,6 +4,7 @@
 // (docs/design/conversation.md, sections 4, 5, 15, 16 and 17).
 
 import {
+  widgetCall,
   engineRowTitle,
   newTaskMade,
   neverRan,
@@ -180,6 +181,9 @@ const TOOL_WORDS = new Map<string, ToolWords>([
     ["change a routine's message", "Changing a routine's message", "Changed a routine's message"],
   ],
   ["remove_routine", ["remove a routine", "Removing a routine", "Removed a routine"]],
+  ["widget_guide", ["read the widget guide", "Reading the widget guide", "Read the widget guide"]],
+  ["make_widget", ["make a widget", "Making a widget", "Made a widget"]],
+  ["update_widget", ["update a widget", "Updating a widget", "Updated a widget"]],
   ["list_apps", ["look at your apps", "Looking at your apps", "Looked at your apps"]],
   ["read_app", ["read an app", "Reading an app", "Read an app"]],
   [
@@ -394,6 +398,16 @@ export function clawtrateToolRow(
       done: `Checked whether ${t3} is on`,
       title: t3,
     };
+  if (code === "make_widget" || code === "update_widget") {
+    const title = titleText(widgetCall(call.engineTitle ?? "").name);
+    if (title && !call.existed)
+      return {
+        action,
+        running,
+        done: `${code === "make_widget" ? "Made" : "Updated"} the widget ${title}`,
+        title,
+      };
+  }
   // What changed, in full: "Added Bench press, 185 lb, to Workout tracker".
   const entries = code === "change_app_records" ? titleText(call.engineTitle) : null;
   if (entries !== null) return { action, running, done: entries, title: entries };
@@ -477,6 +491,9 @@ const TOOL_NOUNS: Record<string, string> = {
   change_routine_schedule: "A routine",
   change_routine_message: "A routine",
   remove_routine: "A routine",
+  widget_guide: "Widget guide",
+  make_widget: "A widget",
+  update_widget: "A widget",
   list_apps: "Your apps",
   read_app: "An app",
   read_app_records: "An app's entries",

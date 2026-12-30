@@ -943,6 +943,24 @@ for (const stood of ["words", "themes"])
     expect((await start(dir)).store.getItem(WORDS)).toBe(next.store.getItem(WORDS));
   });
 
+it("#6863: a theme that no longer fits leaves the unsent words available", async () => {
+  const dir = tempDir("unsent-words-");
+  const { store } = await start(dir);
+  store.setItem(WORDS, "Water the beds");
+  themesOn(store).make("Harbour");
+  await quiet();
+  const whole = readFileSync(join(dir, "words"), "utf8");
+
+  const target = storageOf([["unrelated-setting", "kept"]]);
+  target.room = sizeOf([...target.items, [WORDS, "Water the beds"]]) + 100;
+  const { store: reopened } = await start(dir, target);
+
+  expect(reopened.getItem(WORDS)).toBe("Water the beds");
+  expect(themesOn(reopened).names()).toEqual([]);
+  expect(readFileSync(join(dir, asides(dir)[0]!), "utf8")).toBe(whole);
+  expect((await start(dir)).store.getItem(WORDS)).toBe("Water the beds");
+});
+
 it("#6863: another theme chosen while the disk is full leaves the copy from before whole", async () => {
   const dir = tempDir("unsent-words-");
   const { store } = await start(dir);

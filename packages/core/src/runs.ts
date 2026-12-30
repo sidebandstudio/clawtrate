@@ -4,6 +4,7 @@
 // docs/research/grok-bot-flows.md §5.6. Every function here is pure apart from
 // the raw table, which keeps the exact gateway payloads off the state snapshots.
 
+import { widgetCall } from "./widgets.ts";
 import type {
   ApprovalAccess,
   ApprovalCard,
@@ -86,6 +87,24 @@ export const TERMINAL_RUN_STATES: readonly RunState[] = [
 
 export function isTerminal(state: RunState): boolean {
   return TERMINAL_RUN_STATES.includes(state);
+}
+
+export function widgetsByRun(runs: Run[]): Map<string, string[]> {
+  const placed = new Set<string>();
+  const byRun = new Map<string, string[]>();
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const run = runs[i]!;
+    if (!isTerminal(run.state)) continue;
+    for (const { engineTool, engineTitle, status } of run.steps) {
+      if (engineTool !== "make_widget" && engineTool !== "update_widget") continue;
+      if (status !== "done" || !engineTitle) continue;
+      const { id } = widgetCall(engineTitle);
+      if (!id || placed.has(id)) continue;
+      placed.add(id);
+      byRun.set(run.id, [...(byRun.get(run.id) ?? []), id]);
+    }
+  }
+  return byRun;
 }
 
 /** A run that is doing or about to do work: running, waiting or stopping. */

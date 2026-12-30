@@ -1,9 +1,5 @@
-// Holds on a task, counted. The app is one viewer of core's bridge session, which keeps a task open
-// once however many times it is asked and closes it at the first close. Two screens can now hold
-// one task: a chat, and Search reading the task's history to open a message in it
-// (screens/Search.tsx). So the app counts its own holds and sends `openSession` for the first and
-// `closeSession` for the last; every other command goes through as it came. Search hands its hold
-// to the chat it opens (`handOver`), so the task stays open, read once, from one to the other.
+// The bridge closes a task at the first close. Count the screens holding it here, so Search
+// and Memory can read a message and hand the loaded history to the chat that opens there.
 
 import type { BridgeCommand, BridgeResultFor } from "@clawtrate/core";
 
@@ -12,7 +8,7 @@ type Apply = <C extends BridgeCommand>(command: C) => Promise<BridgeResultFor<C>
 export type Holds = {
   apply: Apply;
   /**
-   * Give one hold on `key` to the next screen that opens it: that open sends nothing, and the task
+   * Give one hold on `key` to the next screen that opens it without another read. The task
    * stays open between the two. Returns how to take the hold back while no screen has taken it,
    * which lets go of it as a close would; once taken, or if there is none, it does nothing.
    */
@@ -20,52 +16,48 @@ export type Holds = {
 };
 
 export function countedHolds(apply: Apply): Holds {
-  const holds = new Map<string, number>();
-  // A hold handed over and not taken yet, by its key: what taking it back checks.
-  const handing = new Map<string, object>();
+  const holds = new Map<string, { count: number; opened: Promise<unknown>; handing?: object }>();
   // Opening and closing a task answer nothing.
   const nothing = <C extends BridgeCommand>() => undefined as BridgeResultFor<C>;
   const counted = async <C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>> => {
     if (command.type === "openSession") {
-      // The hold handed over becomes this one's.
-      if (handing.delete(command.key)) return nothing<C>();
-      const count = holds.get(command.key) ?? 0;
-      holds.set(command.key, count + 1);
-      if (count > 0) return nothing<C>();
+      const { key } = command;
+      const hold = holds.get(key);
+      if (hold) {
+        if (hold.handing) delete hold.handing;
+        else hold.count++;
+        await hold.opened;
+        return nothing<C>();
+      }
+      const opened = apply(command);
+      holds.set(key, { count: 1, opened });
       try {
-        return await apply(command);
+        return await opened;
       } catch (error) {
-        // Not open after all: the next hold asks again.
-        holds.delete(command.key);
+        if (holds.get(key)?.opened === opened) holds.delete(key);
         throw error;
       }
     }
     if (command.type === "closeSession") {
-      const count = holds.get(command.key) ?? 0;
-      if (count > 1) {
-        holds.set(command.key, count - 1);
-        return nothing<C>();
-      }
+      const hold = holds.get(command.key);
+      if (hold && --hold.count > 0) return nothing<C>();
       holds.delete(command.key);
-      handing.delete(command.key);
     }
     return apply(command);
   };
   return {
     apply: counted,
     handOver(key) {
-      const count = holds.get(key) ?? 0;
-      if (count === 0 || handing.has(key)) return () => {};
+      const hold = holds.get(key);
+      if (!hold || hold.handing) return () => {};
       // Another screen holds it already: this hold goes now.
-      if (count > 1) {
-        holds.set(key, count - 1);
+      if (hold.count > 1) {
+        hold.count--;
         return () => {};
       }
-      const token = {};
-      handing.set(key, token);
+      const token = (hold.handing = {});
       return () => {
-        if (handing.get(key) !== token) return;
-        handing.delete(key);
+        if (holds.get(key)?.handing !== token) return;
         void counted({ type: "closeSession", key }).catch(() => {});
       };
     },
