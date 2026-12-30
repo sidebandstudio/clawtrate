@@ -5961,7 +5961,6 @@ button.settings-card-open:hover {
   overflow-wrap: anywhere;
 }
 
-/* The AI prompt (GetHelp.tsx, F-677): the exact text Copy prompt copies, scrolling in place. */
 .help-report-text {
   display: block;
   height: clamp(9em, 37dvh, 19em);
@@ -5970,13 +5969,44 @@ button.settings-card-open:hover {
   resize: vertical;
 }
 
-.help-report-notice {
-  flex-basis: 100%;
-  margin: 0 0 var(--space-2);
-  color: var(--text-muted);
-  font-size: var(--text-sm);
+/* Keep each destination with its own explanation, including when the buttons stack. */
+.help-report-actions {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  max-height: 50dvh;
+  overflow-y: auto;
 }
 
+.help-report-actions > .button {
+  grid-column: 1 / -1;
+}
+
+.help-report-destination {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.help-report-destination .button {
+  height: auto;
+  min-height: 40px;
+  white-space: normal;
+  text-align: center;
+}
+
+.help-report-notice {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  text-wrap: pretty;
+}
+
+@media (max-width: 687px) {
+  .help-report-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The AI prompt (GetHelp.tsx, F-677): the exact text Copy prompt copies, scrolling in place. */
 .help-prompt-text {
   max-height: min(360px, calc(100dvh - 320px));
   margin: 0;

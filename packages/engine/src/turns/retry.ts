@@ -651,19 +651,19 @@ export function retryEffectHandlers(record: EngineRecord): Record<string, Effect
       const turnId = String(effect.payload.turnId);
       const retry = record.view((state) => state.retryOf(turnId));
       if (retry?.state !== "scheduled") return undefined;
-      return { kind: "turn.retry", payload: { turnId } };
+      return { kind: "turn.retry", payload: { turnId }, readsOnly: true };
     },
     /** A message's time to go again: only while the record still holds it waiting. */
     async "message.at-reset"(effect) {
       const turnId = String(effect.payload.turnId);
       if (record.view((state) => state.retryOf(turnId))?.state !== "scheduled") return undefined;
-      return { kind: "message.at-reset.send", payload: { turnId } };
+      return { kind: "message.at-reset.send", payload: { turnId }, readsOnly: true };
     },
     /** A handed message's run failed on a limit whose reset has come: only while none was asked. */
     async "turn.retry.over"(effect) {
       const turnId = String(effect.payload.turnId);
       if (record.view((state) => state.retryOf(turnId)) !== undefined) return undefined;
-      return { kind: "turn.retry.over", payload: { turnId } };
+      return { kind: "turn.retry.over", payload: { turnId }, readsOnly: true };
     },
   };
 }
