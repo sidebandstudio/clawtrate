@@ -4904,10 +4904,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   tools?.listening(`http://${local}${MCP_PATH}`);
 
   /**
-   * A bot's whole message, an open request or a promised try that wasn't made
-   * (`ShellTask.notTriedAgain`), in a task no socket follows, or only one that said no one reads it
-   * (`task.unseen`), leaves it unread. With a team it is so for the person whose chat it is, and only
-   * their own sockets count.
+   * A bot's whole message, an open request, a stop by the turn limit or a promised try that wasn't
+   * made (`ShellTask.notTriedAgain`), in a task no socket follows, or only one that said no one
+   * reads it (`task.unseen`), leaves it unread. With a team it is so for the person whose chat it is,
+   * and only their own sockets count.
    */
   const markUnread = (event: StoredEvent): void => {
     const { taskId } = event;
@@ -4917,6 +4917,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         (event.kind === "file.sent" ||
           (event.kind === "message.sent" && event.payload.role === "bot"))) ||
       (event.kind === "request.changed" && event.payload.status === "open") ||
+      (event.kind === "turn.ended" && event.payload.stopReason === "limit") ||
       (event.kind === "turn.retry.cancelled" && NOT_TRIED.has(String(event.payload.why)));
     if (!arrived || taskId === null) return;
     try {

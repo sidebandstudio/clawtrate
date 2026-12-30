@@ -711,6 +711,36 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
     expect(e.said()).toEqual([]);
   });
 
+  it.each(["a chat it had", "a new chat"])(
+    "#7003: a yes to delete_bot's card takes no messages that came to %s after it, and a new card does",
+    async (where) => {
+      const e = await bots();
+      const main = e.mainOf("writer");
+      e.ok("message.send", { taskId: main, text: "Seen before the card" });
+      const over = (taskId: string) => {
+        const turnId = e.record.snapshot(taskId).turns.at(-1)!.id;
+        e.ok("turn.begin", { turnId });
+        e.ok("turn.end", { turnId, status: "finished" });
+      };
+      over(main);
+      e.asked();
+      e.meanwhile.push(() => {
+        const taskId =
+          where === "a new chat"
+            ? String(e.ok("task.create", { botId: "writer" }).events[0]?.taskId)
+            : main;
+        e.ok("message.send", { taskId, text: "Written while the card waited" });
+        over(taskId);
+      });
+      e.answers.push(ALLOW);
+      expect(await e.call(deleteBot, { bot: "Writer" })).toEqual({ refused: CHANGED });
+      expect(e.bot("writer")?.status).toBe("ready");
+      expect(e.said()).toEqual([]);
+      e.answers.push(ALLOW);
+      expect(await e.call(deleteBot, { bot: "Writer" })).toBe(DELETED);
+    },
+  );
+
   it("#3873: a yes to an old card deletes no new bot of the same name and id", async () => {
     const e = await bots();
     e.asked();
