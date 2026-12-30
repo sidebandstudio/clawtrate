@@ -130,6 +130,97 @@ function signedOut(on: "work" | "codex" | "there" = "work") {
   };
 }
 
+it.each(["work", "codex", "there"] as const)(
+  "#7964: a retry without a destination from %s stops after a move, even from an older app",
+  (on) => {
+    const e = signedOut(on);
+    const again = e.last().messageId;
+    if (on === "work") e.ok("bot.update", { botId: "ada", subscription: "codex" });
+    else if (on === "there") e.back();
+    else e.relocate();
+    e.restart();
+    const copy = { taskId: e.taskId, text: "Read the note", again };
+    for (const result of [
+      e.resend({}, 1),
+      e.resend({ pastWeekLimit: true }),
+      e.commit("message.send", copy),
+    ]) {
+      expect(result.receipt.status).toBe("refused");
+      expect(result.receipt.refusedFor).toBe(e.taskId);
+      expect(result.receipt.error).toBe(
+        "This bot has moved to another plan or computer since. Send your message and files again as a new message.",
+      );
+      expect(result.events).toEqual([]);
+    }
+    expect(e.counts()).toEqual([1, 1]);
+    const worksOn = on === "codex" ? "machine-1" : null;
+    e.ok("message.send", { ...copy, retryOn: { subscription: "codex", worksOn } });
+    expect(e.counts()).toEqual([2, 2]);
+  },
+);
+
+it.each(["work", "codex", "there"] as const)(
+  "#7964: an older app can still retry on the same plan and computer from %s",
+  (on) => {
+    const e = signedOut(on);
+    expect(e.resend({}, 1).receipt.status).toBe("accepted");
+    expect(e.counts()).toEqual([2, 2]);
+    expect(e.kept()).toBe(0);
+  },
+);
+
+it.each([true, false])(
+  "#7964: after a usage limit Try again can change plans on the same computer only (names the message: %s)",
+  (namesMessage) => {
+    const e = signedOut("codex");
+    e.ok("message.send", { taskId: e.taskId, text: "Read the note" });
+    const { id: turnId, messageId } = e.last();
+    e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+    e.ok("turn.hand", { turnId });
+    e.ok("turn.end", {
+      turnId,
+      status: "failed",
+      failureKind: "usage-limit",
+      failureMessage: "Limit reached.",
+      resetsAt: 10_000,
+    });
+    const copy = namesMessage ? { again: messageId } : {};
+    e.relocate();
+    const stopped = e.resend(copy, 1);
+    expect(stopped.receipt.status).toBe("refused");
+    expect(stopped.events).toEqual([]);
+    expect(e.counts()).toEqual([2, 2]);
+    e.back();
+    e.ok("bot.update", { botId: "ada", subscription: e.work });
+    expect(e.resend(copy, 2).receipt.status).toBe("accepted");
+    expect(e.counts()).toEqual([3, 3]);
+  },
+);
+
+it("#7964: a failed message and its file stay together when the bot moves to another plan", () => {
+  const e = signedOut();
+  const { taskId } = e;
+  const put = e.ok("file.put", {
+    taskId,
+    name: "note.txt",
+    type: "text/plain",
+    size: 1,
+    hash: "a".repeat(64),
+  });
+  const files = [(put.events[0]!.payload.file as { id: string }).id];
+  e.ok("message.send", { taskId, text: "Read the note", files });
+  const { id: turnId, messageId: again } = e.last();
+  e.ok("turn.begin", { turnId, subscriptionId: e.work });
+  e.ok("turn.end", { turnId, status: "failed", failureKind: "other", failureMessage: "Failed." });
+  e.ok("bot.update", { botId: "ada", subscription: "codex" });
+  expect(e.resend({ files }).receipt.status).toBe("refused");
+  expect(e.resend({ files, again }).receipt.status).toBe("refused");
+  expect(e.counts()).toEqual([2, 2]);
+  const retryOn = { subscription: "codex", worksOn: null };
+  expect(e.resend({ files, again, retryOn }).receipt.status).toBe("accepted");
+  expect(e.counts()).toEqual([3, 3]);
+});
+
 it("#7395: a retry that names another plan or computer than its bot's is refused, also past a limit", () => {
   const e = signedOut();
   const retryOn = { subscription: "codex", worksOn: null };
@@ -332,7 +423,7 @@ it("#6697: a retry stopped before its agent had it is held when it is sent again
   expect(e.resend().receipt.status).toBe("accepted");
 });
 
-it("#6697: only that is held: the person's words sent anew, another chat's message, and a retry its agent had go where the bot works now", async () => {
+it("#6697: a retry its agent had can go to a named new plan, and fresh messages still go", async () => {
   const e = signedOut();
   const other = e.failed();
   e.again();
@@ -342,8 +433,11 @@ it("#6697: only that is held: the person's words sent anew, another chat's messa
   e.ok("turn.end", { turnId, status: "failed", failureKind: "other", failureMessage: "It broke." });
   expect(e.kept()).toBe(0);
   e.ok("bot.update", { botId: "ada", subscription: "codex" });
-  expect(e.resend().receipt.status).toBe("accepted");
-  expect(e.kept()).toBe(0);
+  expect(e.resend().receipt.status).toBe("refused");
+  expect(e.resend({ retryOn: { subscription: "codex", worksOn: null } }).receipt.status).toBe(
+    "accepted",
+  );
+  expect(e.kept()).toBe(1);
   e.ok("message.send", { taskId: e.taskId, text: "Read the note" });
   e.ok("message.send", { taskId: other.taskId, text: "Read the note" });
 });

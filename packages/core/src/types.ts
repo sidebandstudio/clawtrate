@@ -204,6 +204,8 @@ export type ConnectionState = {
    * False on an engine from before, which is sent the whole list.
    */
   botEdits?: boolean;
+  /** A bot imported from a file can receive its files by creation receipt. */
+  importFileTarget?: boolean;
   /**
    * What bots can be made to ask about before each use (its welcome's `askFirst`): its own `tools`,
    * by name, and on each agent program its own (`own`), connected ones (`connected`), running
@@ -238,6 +240,8 @@ export type ConnectionState = {
    * welcome's `sendsAsRun`). False on an engine from before, which runs it wherever the bot is now.
    */
   sendsAsRun?: boolean;
+  /** Duplicate and Export can name the original bot even after its id is reused. */
+  copySource?: boolean;
   /** The engine checks the destination named by a retry before accepting it and at turn start. */
   retryTargets?: boolean;
   /**
@@ -542,6 +546,8 @@ export type Bot = {
    * bot remade under the same id has another.
    */
   createdAt?: number;
+  /** The creation event, distinct even when two bots were made in the same clock tick. */
+  botSequence?: number;
   /** On the engine, the id of the bot's last rename while it can be undone (`bot.rename.undo`). */
   renameId?: string;
   /** On the engine, whether the bot asks before it changes anything ("ask") or never ("full"). */
@@ -2162,6 +2168,7 @@ export type EngineLine =
   | {
       kind: "routine-changed";
       checkInId: string;
+      changeId?: string;
       messageId: string;
       name: string;
       change: "paused" | "resumed" | "schedule" | "message" | "removed";

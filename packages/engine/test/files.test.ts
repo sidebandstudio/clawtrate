@@ -1366,12 +1366,17 @@ describe("a file the task holds, sent again by its id", () => {
         hash: "c".repeat(64),
       }).receipt.error ?? "accepted";
     // A task at its room takes neither.
-    const full = Array.from({ length: MAX_TASK_FILE_BYTES / MAX_SENT_FILE_BYTES }, (_, n) =>
-      put(`${n}.bin`, MAX_SENT_FILE_BYTES),
+    const full: string[] = [];
+    while (full.length < MAX_TASK_FILE_BYTES / MAX_SENT_FILE_BYTES) {
+      full.push(put(`${full.length}.bin`, MAX_SENT_FILE_BYTES));
+      sent(full.slice(-1));
+    }
+    expect(putOf(taskId, MAX_SENT_FILE_BYTES)).toBe(
+      "This chat can't take more files. Send it in a new task.",
     );
-    sent(full);
-    expect(putOf(taskId, MAX_SENT_FILE_BYTES)).toBe("This task has no room for more files.");
-    expect(reason(send([full[0]!]))).toBe("This task has no room for more files.");
+    expect(reason(send([full[0]!]))).toBe(
+      "This chat can't take more files. Send it in a new task.",
+    );
 
     // The files waiting one file short of their limit take it, and one byte more takes neither.
     const big = put("big.bin", MAX_SENT_FILE_BYTES, other);

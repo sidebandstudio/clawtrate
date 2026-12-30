@@ -466,49 +466,45 @@ export function SkillPage({
             </p>
           )}
           {since && editable && <p className="b-hint">{SKILLS_WORDS.overIt}</p>}
-          {(read.editable || isTyped) && (
-            <div className="b-actions" style={{ marginTop: 8 }}>
-              {isTyped && (
-                <button
-                  type="button"
-                  className="button"
-                  data-variant="quiet"
-                  data-size="sm"
-                  disabled={busy}
-                  onClick={() => {
-                    changeEdit(() => null);
-                    setError(null);
-                    textField.current?.focus();
-                  }}
-                >
-                  {SKILLS_WORDS.cancel}
-                </button>
-              )}
-              {read.editable && (
-                <>
-                  <button
-                    type="button"
-                    className="button"
-                    data-variant="primary"
-                    data-size="sm"
-                    disabled={!editable || busy || !changed}
-                    onClick={() => void save(edit!, read)}
-                  >
-                    Save
-                  </button>
-                  <button
-                    type="button"
-                    className="button"
-                    data-size="sm"
-                    disabled={!editable || busy}
-                    onClick={() => void remove(read)}
-                  >
-                    Remove
-                  </button>
-                </>
-              )}
-            </div>
-          )}
+          <div className="b-actions" style={{ marginTop: 8 }}>
+            {isTyped && (
+              <button
+                type="button"
+                className="button"
+                data-variant="quiet"
+                data-size="sm"
+                disabled={busy}
+                onClick={() => {
+                  changeEdit(() => null);
+                  setError(null);
+                  textField.current?.focus();
+                }}
+              >
+                {SKILLS_WORDS.cancel}
+              </button>
+            )}
+            {read.editable && (
+              <button
+                type="button"
+                className="button"
+                data-variant="primary"
+                data-size="sm"
+                disabled={!editable || busy || !changed}
+                onClick={() => void save(edit!, read)}
+              >
+                Save
+              </button>
+            )}
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              disabled={!admin || busy}
+              onClick={() => void remove(read)}
+            >
+              Remove
+            </button>
+          </div>
         </>
       )}
       {error && (

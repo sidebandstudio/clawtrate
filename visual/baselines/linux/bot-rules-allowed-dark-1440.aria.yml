@@ -161,7 +161,7 @@
         - text: Run a command git status Blocked by a rule
         - 'button "Remove Run a command: git status"': Remove
       - listitem:
-        - text: Change plan.md notes/plan.md Blocked by a rule
+        - text: Change plan.md notes/plan.md This answer doesn’t apply while Only these files is on. Blocked by a rule
         - 'button "Remove Change plan.md: notes/plan.md"': Remove
       - listitem:
         - text: Search the web Every search. Earlier

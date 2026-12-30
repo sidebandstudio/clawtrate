@@ -59,10 +59,17 @@ const giveFiles = (page: Page, files: Given[], left: string[] = [], unsure = fal
       };
       w.clawtrateFixture.setState((state) => ({
         ...state,
-        connection: { ...state.connection, engine: true, computer: "this Mac" },
+        connection: {
+          ...state.connection,
+          engine: true,
+          computer: "this Mac",
+          importFileTarget: true,
+        },
       }));
       const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
       w.clawtrateFixture.invoke = (async (command: BridgeCommand) => {
+        if (command.type === "readBotMade" && left.length && !unsure)
+          return { kind: "made", botId: "wren" };
         if (command.type === "readBotReference")
           return files.find((file) => file.name === command.name);
         const answer = (await invoke(command as never)) as { kind?: string };
@@ -76,6 +83,11 @@ const giveFiles = (page: Page, files: Given[], left: string[] = [], unsure = fal
               ...(imported && { imported }),
             })),
           };
+        if (command.type === "importBot" && answer.kind === "made" && left.length > 0)
+          w.clawtrateFixture.setState((state) => ({
+            ...state,
+            bots: state.bots.map((bot) => (bot.id === "wren" ? { ...bot, botSequence: 5 } : bot)),
+          }));
         return command.type === "importBot" && answer.kind === "made" && left.length > 0
           ? { ...answer, notAdded: left, ...(unsure ? { unsure } : {}) }
           : answer;
@@ -552,8 +564,9 @@ for (const size of SHOWN)
       );
       await dialog.getByTestId("import-add").click();
       await expect(dialog.getByTestId("import-not-added")).toHaveText(
-        "Robin was made, but trip.txt may not have been added. Look on its Knowledge page.",
+        "Robin was made, but trip.txt may not have been added.",
       );
+      await expect(dialog.getByRole("button", { name: "Open", exact: true })).toHaveCount(0);
       await settle(page);
       await expect(page).toHaveScreenshot(`import-bot-unsure-${size.name}.png`);
     });
@@ -725,6 +738,16 @@ test.describe("half way", () => {
       await expect(button).toBeDisabled();
     await page.keyboard.press("Escape");
     await expect(dialog).toBeVisible();
+    // The engine lists each bot with its creation event, which Open holds it to.
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        clawtrateFixture: { setState(next: (state: ClawtrateState) => ClawtrateState): void };
+      };
+      w.clawtrateFixture.setState((state) => ({
+        ...state,
+        bots: state.bots.map((bot) => (bot.name === "Wren" ? { ...bot, botSequence: 5 } : bot)),
+      }));
+    });
     await goOn(page);
     await expect(dialog.getByTestId("import-not-added")).toContainText(NOTES.name);
     await expect(dialog.getByRole("button", { name: "Open" })).toBeEnabled();

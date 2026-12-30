@@ -203,6 +203,28 @@ afterEach(async () => {
 });
 
 describe("#4315: Settings › Allowed without asking", () => {
+  it("#7288: a saved file change stays removable but says it does not apply while Only these files is set", () => {
+    const file = { kind: "file_change" as const, path: "/work/notes.md" };
+    const allowed = [file, COMMAND];
+    const rules = {
+      deny: [],
+      writeOnly: ["notes.md"],
+      status: { deny: {}, writeOnly: "enforced" },
+    };
+    const held = draw([bot("ada", "Ada", { allowed, rules })]);
+    expect(held.text).toContain(
+      "Change notes.md /work/notes.md This answer doesn’t apply while Only these files is on. Blocked by a rule Remove",
+    );
+    expect(held.text).toContain("Run a command git status Remove");
+    expect(held.removes).toEqual([
+      ["Ada: Change notes.md: /work/notes.md", true],
+      ["Ada: Run a command: git status", true],
+    ]);
+    expect(draw([bot("ada", "Ada", { allowed })]).text).toContain(
+      "Change notes.md /work/notes.md Remove",
+    );
+  });
+
   it("#4315: lists each bot that has any, with its day, or Earlier where the record can't say", () => {
     const { text, removes } = draw([
       bot("pip", "Pip", { allowed: [COMMAND, SEARCH], allowedAt: [AT, null] }),

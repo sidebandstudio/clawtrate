@@ -185,7 +185,8 @@ const VISIBLE = `FROM apps LEFT JOIN bots ON bots.id = apps.bot_id AND bots.stat
   WHERE (bots.id IS NOT NULL OR apps.saved = 1)`;
 const IN_USE = `${VISIBLE} AND apps.removed_at IS NULL`;
 const DETAIL = `SELECT ${SUMMARY}, apps.collections_json, apps.record_count, apps.file_id ${IN_USE}`;
-export const REMOVED = `SELECT ${SUMMARY}, apps.removed_at, apps.record_count, apps.file_id ${VISIBLE} AND apps.removed_at IS NOT NULL`;
+export const REMOVED = `SELECT ${SUMMARY}, apps.removed_at, apps.record_count, apps.file_id,
+  apps.task_id AS page_task_id ${VISIBLE} AND apps.removed_at IS NOT NULL`;
 
 const PAGE_APP = `SELECT apps.id, apps.bot_id, apps.task_id, apps.file_id, apps.removed_at,
   (SELECT json_extract(messages.file_json, '$.app') FROM files
@@ -733,6 +734,8 @@ export const APP_DECIDERS: Record<string, Decider> = {
     const app = state.removedApp(payload.appId);
     if (app === undefined) return { refused: APP_GONE };
     if (state.movingBots.has(app.botId)) return { refused: APP_BOT_MOVING };
+    if (payload.removedAt !== undefined && payload.removedAt !== app.removedAt)
+      return { refused: "This app was restored and deleted again. Check it before restoring it." };
     if (app.fileId !== null && state.pageKept(app.fileId)) return { refused: APP_PAGE_KEPT };
     return only({ kind: "app.restored", payload: { appId: app.id } }, ...pageChange(app, true));
   },
