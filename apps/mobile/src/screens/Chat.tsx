@@ -136,6 +136,7 @@ import {
   type SetupAsk,
 } from "../../../../packages/ui/src/bots/setup-ask.ts";
 import { BotFiles } from "../components/BotFiles.tsx";
+import { ServiceCard, useServiceCards } from "../components/ServiceCard.tsx";
 import { ApprovalCard } from "../components/ApprovalCard.tsx";
 import { AppTag } from "../components/AppTile.tsx";
 import { Composer, type AppEdit, type ComposerNotice } from "../components/Composer.tsx";
@@ -1214,6 +1215,7 @@ export function Chat({
   backMenu,
   places,
   resume,
+  service,
   question,
   onOpenTask,
   onTasks,
@@ -1249,6 +1251,7 @@ export function Chat({
   places?: Map<string, ReadingPlace> | undefined;
   resume?: boolean;
   question?: string | null | undefined;
+  service?: string | undefined;
   /** "Open in <bot>" on a card: the task it names. */
   onOpenTask?: (target: OpenTarget) => void;
   onTasks?: (() => void) | undefined;
@@ -1329,7 +1332,9 @@ export function Chat({
     resumeAt.current = undefined;
     setRestoring(false);
   };
-  const [startAtEnd] = useState(() => !savedPlace && !question && opensAtLatest(at, arrive));
+  const [startAtEnd] = useState(
+    () => !savedPlace && !question && !service && opensAtLatest(at, arrive),
+  );
   // The list owns following, even during a jump: a scroll event can include a new
   // reply before its size change (#1286). Only a reader's drag interrupts the jump.
   const following = useRef(startAtEnd);
@@ -1785,10 +1790,12 @@ export function Chat({
     !elsewhere(opened, gatewayStamp(state.connection));
   const steers = runningTurn(runtime.work?.record(task.key))?.steers !== false;
   const still = useStillSending(transcript?.outbox, online);
+  const services = useServiceCards(state, covered ? null : task, opened);
   const [lastShownRows] = useState(() => createLast<ReturnType<typeof withQuestions>>());
   const shownRows = lastShownRows(
     [
       teamHistory,
+      services.waits,
       transcript,
       task,
       bot,
@@ -1824,6 +1831,7 @@ export function Chat({
                   machines: state.workMachines,
                   mac: allowedOn(state.connection),
                   modelChanges: visibleChanges,
+                  serviceCards: services.waits.length > 0,
                 }),
                 transcript,
                 online,
@@ -1844,6 +1852,7 @@ export function Chat({
             ),
             transcript,
             state.connection,
+            services.waits,
           )
         : [],
   );
@@ -1889,14 +1898,16 @@ export function Chat({
         : shownRows,
   );
   // Home names a particular question, or passes null for an approval.
-  const pendingCard = question
-    ? { kind: "question", id: question }
-    : transcript
-      ? oldestPending(transcript, {
-          canApprove: state.connection.engine === true,
-          canAnswer: question !== null,
-        })
-      : null;
+  const pendingCard = service
+    ? { kind: "service", id: service }
+    : question
+      ? { kind: "question", id: question }
+      : transcript
+        ? oldestPending(transcript, {
+            canApprove: state.connection.engine === true,
+            canAnswer: question !== null,
+          })
+        : null;
   const bringCard = useRef(
     question !== undefined ||
       (task.status === "waiting" &&
@@ -1911,7 +1922,7 @@ export function Chat({
   );
   const shownCard =
     pendingCard !== null
-      ? `${pendingCard.kind === "approval" ? "approval-card" : "question"}:${pendingCard.id}`
+      ? `${pendingCard.kind === "approval" ? "approval-card" : pendingCard.kind}:${pendingCard.id}`
       : lateCard
         ? rowKey(lateCard)
         : null;
@@ -1964,7 +1975,15 @@ export function Chat({
   const hasConversation =
     items > 0 ||
     rows.some((row) =>
-      ["bot", "outgoing", "question", "approval-card", "late-question", "asked"].includes(row.kind),
+      [
+        "bot",
+        "outgoing",
+        "question",
+        "approval-card",
+        "service",
+        "late-question",
+        "asked",
+      ].includes(row.kind),
     );
   const hasMessages =
     items > 0 || shownRows.some((row) => row.kind === "bot" || row.kind === "outgoing");
@@ -2757,11 +2776,13 @@ export function Chat({
     const changes =
       (previous !== undefined && previous.kind !== "stamp" && mine(previous) !== mine(row)) ||
       row.kind === "approval-card" ||
+      row.kind === "service" ||
       row.kind === "question" ||
       row.kind === "late-question" ||
       row.kind === "asked" ||
       row.kind === "turn-error" ||
       previous?.kind === "approval-card" ||
+      previous?.kind === "service" ||
       previous?.kind === "question" ||
       previous?.kind === "late-question" ||
       previous?.kind === "asked" ||
@@ -2828,6 +2849,12 @@ export function Chat({
           />
         ) : row.kind === "asked" ? (
           <AskedLine row={row} connection={state.connection} />
+        ) : row.kind === "service" ? (
+          <ServiceCard
+            wait={row.wait}
+            services={services}
+            enabled={!obscured && fresh.current && wait === null && services.current}
+          />
         ) : row.kind === "approval-card" ? (
           <ApprovalCard
             card={row.card}
@@ -2996,6 +3023,7 @@ export function Chat({
   const listExtraData = lastExtraData(
     [
       listRows,
+      services,
       note !== null,
       loadingEarlier,
       bot,

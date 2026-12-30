@@ -96,6 +96,7 @@ vi.mock("react", async (load) => {
     },
     useEffectEvent: (callback: unknown) => callback,
     useCallback: (callback: unknown) => callback,
+    useEffectEvent: (callback: unknown) => callback,
     useMemo: (factory: () => unknown) => factory(),
     useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
     useLayoutEffect: (effect: () => void) => effect(),

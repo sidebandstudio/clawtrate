@@ -25,7 +25,7 @@ import { homeWork } from "../src/lists.ts";
 import type { Pasted, Picked, Pickers } from "../src/host/pickers.ts";
 import type { Runtime } from "../src/runtime.ts";
 import { chatScreen, drawAppearing, engineChat, type ScriptStep } from "./fixtures/engine-chat.ts";
-import { memoryStorage, sleep, until } from "./fixtures/waits.ts";
+import { deferred, memoryStorage, sleep, until } from "./fixtures/waits.ts";
 
 type Sheet = {
   options: { title?: string; options: string[]; cancelButtonIndex?: number };
@@ -2320,5 +2320,311 @@ describe("#3617: whose chat it is, on the engine", () => {
     expect(one(renderer, "question-option-A").props.accessibilityState).toMatchObject({
       disabled: false,
     });
+  });
+});
+
+describe("Slack and Discord in the open chat", () => {
+  const reply = {
+    digest: "shown",
+    text: "The rota is ready.",
+    files: [
+      { id: "1", name: "rota.txt", stays: false },
+      { id: "2", name: "schedule.zip", stays: true },
+    ],
+    part: false,
+    why: null,
+    again: false,
+  };
+  const card: core.ServiceWaitCard = {
+    seq: 2,
+    service: "slack",
+    stands: "post",
+    place: "#rota",
+    workspace: "Harbour",
+    at: 10,
+    sentAt: 5,
+    turnId: "turn",
+    messageId: "message",
+    reply,
+  };
+  const late: core.ServiceWaitCard = {
+    seq: 1,
+    service: "discord",
+    stands: "start",
+    place: null,
+    direct: true,
+    at: 4,
+    sentAt: 1,
+    turnId: null,
+    messageId: "late",
+  };
+
+  async function serviceChat(cards = [card], read?: () => Promise<core.ServiceWaitCard[]>) {
+    const chat = await engineChat([]);
+    const { store } = chat.me.client;
+    const sent: core.BridgeCommand[] = [];
+    const engine = {
+      cards,
+      decide: async () => {},
+      read: read ?? (async (): Promise<core.ServiceWaitCard[]> => engine.cards),
+    };
+    const runtime = chat.runtime({
+      redact: (words) => words.replaceAll("phone-key", "[hidden]"),
+      send: (async (command: core.BridgeCommand) => {
+        if (command.type !== "readServiceWaits" && command.type !== "decideServiceWait")
+          return chat.session.apply(command);
+        sent.push(command);
+        return command.type === "readServiceWaits" ? engine.read() : engine.decide();
+      }) as Runtime["send"],
+    });
+    const update = (connection: Partial<ConnectionState> = {}) =>
+      store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, ...connection },
+        serviceLinks: { links: [{ botId: chat.botId, by: null }] } as core.ServiceLinksState,
+        tasksByBot: {
+          [chat.botId]: [
+            {
+              ...chat.task(),
+              serviceWaits: engine.cards.flatMap(({ stands, seq, place, service, at }) =>
+                stands === "post" || stands === "posting" || stands === "start"
+                  ? [{ stands, seq, place, service, at }]
+                  : [],
+              ),
+            },
+          ],
+        },
+      }));
+    update();
+    const screen = chatScreen(chat);
+    const { renderer } = await drawAppearing(
+      chat,
+      (state) => cloneElement(screen(state), { service: "service-2", duo: true }),
+      { runtime, dark: true, createNodeMock },
+    );
+    return {
+      renderer,
+      engine,
+      sent,
+      change: (cards: core.ServiceWaitCard[], connection?: Partial<ConnectionState>) =>
+        act(async () => {
+          engine.cards = cards;
+          update(connection);
+        }),
+      decisions: () => sent.filter(({ type }) => type === "decideServiceWait"),
+      words: () => all(renderer, "service-card").map(textOf).join(" "),
+    };
+  }
+
+  it("#8259: the selected card among several opens at its full reply and files, and two taps post that digest once", async () => {
+    const { renderer, engine, decisions, words } = await serviceChat([late, card]);
+    expect(all(renderer, "service-card")).toHaveLength(2);
+    expect(words()).toContain("Asked in your direct messages on Discord");
+    expect(words()).toContain(
+      "Post this in #rota in Harbour on Slack?Everyone in #rota sees it.The rota is ready.Files that go with itrota.txtschedule.zip can't be sent there. It stays here.Post",
+    );
+    const list = one(renderer, "transcript");
+    let row = all(renderer, "service-card")[1]!.parent!;
+    while (!row.props.onLayout) row = row.parent!;
+    scrollTo.mockClear();
+    await act(async () => {
+      list.props.onLayout({ nativeEvent: { layout: { width: 720, height: 700 } } });
+      list.props.onContentSizeChange(720, 1800);
+      row.props.onLayout({ nativeEvent: { layout: { x: 0, y: 900, width: 640, height: 450 } } });
+    });
+    await settle(() => scrollTo.mock.calls.some(([to]) => to.y > 600));
+    const out = deferred<void>();
+    engine.decide = () => out.promise;
+    const post = one(renderer, "service-post").props.onPress;
+    await act(async () => {
+      post({ nativeEvent: {} });
+      post({ nativeEvent: {} });
+    });
+    expect(decisions()).toMatchObject([{ decision: "post", seq: 2, digest: "shown" }]);
+    expect(words()).not.toContain("Posted in");
+    engine.cards = [late, { ...card, stands: "posted" }];
+    await act(async () => out.resolve());
+    expect(words()).toContain("Posted in #rota.");
+    engine.cards = [];
+    engine.decide = async () => {};
+    await press(one(renderer, "service-answer"));
+    expect(decisions()[1]).toMatchObject({ decision: "answer", seq: 1, digest: null });
+    expect(all(renderer, "service-answer")).toHaveLength(0);
+  });
+
+  it("#8259: a held Post cannot approve replacement words, a renamed place or a retry on release", async () => {
+    const { renderer, change, decisions } = await serviceChat();
+    const revised = { ...card, reply: { ...reply, text: "New rota.", digest: "revised" } };
+    const moved = { ...revised, place: "#next" };
+    // Pressability uses the mounted button's latest handler on release.
+    const held = one(renderer, "service-post");
+    const release = held.props.onPress;
+    await change([revised, late]);
+    const updated = one(renderer, "service-post");
+    expect(updated === held).toBe(false);
+    await act(async () => release({ nativeEvent: {} }));
+    await change([moved, late]);
+    const renamed = one(renderer, "service-post");
+    expect(renamed === updated).toBe(false);
+    await change([{ ...moved, stands: "failed", reply: { ...moved.reply, again: true } }]);
+    expect(one(renderer, "service-again") === renamed).toBe(false);
+    expect(decisions()).toEqual([]);
+  });
+
+  it("#8259: a changed reply folds anew and an old press cannot approve the new words, files or place", async () => {
+    const { renderer, engine, decisions, words } = await serviceChat();
+    const out = deferred<void>();
+    engine.decide = () => out.promise;
+    const post = one(renderer, "service-post").props.onPress;
+    await act(async () => post({ nativeEvent: {} }));
+    const text = "Next week. ".repeat(150);
+    engine.cards = [
+      { ...card, place: "#other", reply: { ...reply, text, files: [], digest: "new" } },
+    ];
+    await act(async () => out.reject(new Error("refused")));
+    expect(words()).toContain("The answer has changed.");
+    expect(words()).toContain("#other");
+    expect(words()).not.toContain("rota.txt");
+    expect(all(renderer, "service-post")).toHaveLength(0);
+    expect(one(renderer, "service-reply").props.accessibilityLabel).toBe(text);
+    await press(one(renderer, "service-all"));
+    expect(textOf(one(renderer, "service-reply"))).toBe(text);
+    await act(async () => post({ nativeEvent: {} }));
+    expect(decisions()).toHaveLength(1);
+    engine.decide = async () => {};
+    await press(one(renderer, "service-post"));
+    expect(decisions()[1]).toMatchObject({ digest: "new" });
+  });
+
+  it("#8259: hidden and phone-redacted words and file names can only be dismissed", async () => {
+    const { renderer, engine, decisions, words } = await serviceChat([
+      { ...card, reply: { ...reply, hidden: true } },
+      {
+        ...card,
+        seq: 3,
+        readFirst: { accounts: ["desk@example.com"], canAllow: true },
+        reply: { ...reply, text: "My phone-key" },
+      },
+      {
+        ...card,
+        seq: 4,
+        reply: { ...reply, files: [{ id: "3", name: "phone-key", stays: false }] },
+      },
+    ]);
+    expect(words()).not.toContain("phone-key");
+    expect(words()).toContain("You asked to read answers with desk@example.com first");
+    expect(all(renderer, "service-post")).toHaveLength(0);
+    expect(all(renderer, "service-dismiss")).toHaveLength(3);
+    engine.cards = [];
+    await press(all(renderer, "service-dismiss")[0]!);
+    expect(decisions()).toMatchObject([{ seq: 2, decision: "dismiss", digest: null }]);
+    expect(words()).toContain("Not posted.");
+  });
+
+  it("#8259: a reconnect holds Post until the new place and files arrive and invalidates the previous button", async () => {
+    const { renderer, engine, change, decisions, words } = await serviceChat();
+    const post = one(renderer, "service-post").props.onPress;
+    await change([card], { status: "reconnecting" });
+    const held = deferred<core.ServiceWaitCard[]>();
+    engine.read = () => held.promise;
+    await change([card], { status: "connected", hello: 2 });
+    expect(one(renderer, "service-post").props.disabled).toBe(true);
+    await act(async () => post({ nativeEvent: {} }));
+    const revised = { ...card, place: "#next", reply: { ...reply, digest: "next", files: [] } };
+    await act(async () => held.resolve([revised]));
+    expect(words()).toContain("#next");
+    expect(words()).not.toContain("rota.txt");
+    await act(async () => post({ nativeEvent: {} }));
+    expect(decisions()).toHaveLength(0);
+    await press(one(renderer, "service-post"));
+    expect(decisions()).toMatchObject([{ digest: "next", stamp: { hello: 2 } }]);
+  });
+
+  it("#8259: a lost Post has no second press, and a reconnect reads how it ended", async () => {
+    const { renderer, engine, change, words } = await serviceChat();
+    engine.decide = () => Promise.reject(new Error("The engine didn't confirm it."));
+    await press(one(renderer, "service-post"));
+    expect(words()).toContain("This may not have gone through.");
+    expect(all(renderer, "service-post")).toHaveLength(0);
+    await change([card], { status: "reconnecting" });
+    await change([{ ...card, stands: "uncertain" }], { status: "connected", hello: 3 });
+    expect(words()).toContain("Slack didn't confirm it");
+    expect(all(renderer, "service-again")).toHaveLength(0);
+  });
+
+  it("#8259: a lost Post stays locked until a read after reconnect confirms the same reply still waits", async () => {
+    const { renderer, engine, change, words } = await serviceChat();
+    engine.decide = () => Promise.reject(new Error("The engine didn't confirm it."));
+    await press(one(renderer, "service-post"));
+    const held = deferred<core.ServiceWaitCard[]>();
+    engine.read = () => held.promise;
+    await change([card], { status: "reconnecting" });
+    await change([card], { status: "connected", hello: 3 });
+    expect(all(renderer, "service-post")).toHaveLength(0);
+    expect(all(renderer, "service-dismiss")).toHaveLength(0);
+    await act(async () => held.resolve([card]));
+    expect(words()).not.toContain("This may not have gone through.");
+    expect(one(renderer, "service-post").props.disabled).toBe(false);
+    expect(one(renderer, "service-dismiss").props.disabled).toBe(false);
+  });
+
+  it("#8259: a failed read after the last wait leaves the list retries to show the final result", async () => {
+    const { engine, change, words } = await serviceChat();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldClearNativeTimers: true });
+    onTestFinished(() => void vi.useRealTimers());
+    engine.read = async () => {
+      throw new Error("away");
+    };
+    await change([{ ...card, stands: "posted" }]);
+    expect(words()).not.toContain("Posted in #rota.");
+    engine.read = async () => engine.cards;
+    await act(async () => void (await vi.advanceTimersByTimeAsync(5_000)));
+    expect(words()).toContain("Posted in #rota.");
+  });
+
+  it("#8259: a decision on another device replaces Post and only a confirmed failure offers Try again", async () => {
+    const { renderer, engine, change, decisions, words } = await serviceChat();
+    const post = one(renderer, "service-post").props.onPress;
+    await change([{ ...card, stands: "posting" }]);
+    expect(words()).toContain("Waiting for Slack to confirm it.");
+    await act(async () => post({ nativeEvent: {} }));
+    expect(decisions()).toHaveLength(0);
+    await change([{ ...card, stands: "failed", reply: { ...reply, why: "refused", again: true } }]);
+    expect(words()).toContain("Slack refused it.");
+    engine.cards = [{ ...card, stands: "expired" }];
+    await press(one(renderer, "service-again"));
+    expect(decisions()).toMatchObject([{ decision: "again", digest: null }]);
+    expect(words()).toContain("Slack stopped waiting");
+  });
+
+  it("#8259: a different computer never gets the words of a late read", async () => {
+    const held = deferred<core.ServiceWaitCard[]>();
+    const { change, words, sent } = await serviceChat([card], () => held.promise);
+    await change([card], { gatewayId: "other" });
+    await act(async () => held.resolve([card]));
+    expect(words()).toBe("");
+    expect(sent).toMatchObject([{ type: "readServiceWaits" }]);
+  });
+
+  it("#8259: changing computers while Post is out discards its result and never reads the other computer", async () => {
+    const { renderer, engine, change, sent, words } = await serviceChat();
+    const held = deferred<void>();
+    engine.decide = () => held.promise;
+    const post = one(renderer, "service-post").props.onPress;
+    await act(async () => post({ nativeEvent: {} }));
+    await change([card], { target: 100 });
+    await act(async () => held.resolve());
+    await act(async () => post({ nativeEvent: {} }));
+    expect(words()).toBe("");
+    expect(sent.map(({ type }) => type)).toEqual(["readServiceWaits", "decideServiceWait"]);
+  });
+
+  it("#8259: an engine without the read command keeps the line about the computer", async () => {
+    const { renderer, words, sent } = await serviceChat([card], async () => {
+      throw new Error("unavailable");
+    });
+    expect(words()).toBe("");
+    expect(sent).toMatchObject([{ type: "readServiceWaits" }]);
+    expect(textOf(renderer.root)).toContain("Open Clawtrate on your computer.");
   });
 });
