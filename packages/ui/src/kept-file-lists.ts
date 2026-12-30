@@ -60,15 +60,34 @@ export const HELD = "clawtrate.draft-held-files.";
 /** What it keeps of those that could not be read, by their chips' keys: no host has them. */
 export const UNREAD = "clawtrate.draft-unread-files.";
 
+/** A removed page is still a question about this file. A damaged page must not invite
+ * the file open in another window to take its place. */
+export function restoredReading(value: unknown): Pick<Attached, "reading" | "missing"> {
+  if (value === undefined) return {};
+  if (value && typeof value === "object") {
+    const { key, page } = value as { key?: unknown; page?: unknown };
+    if (
+      typeof key === "string" &&
+      key &&
+      (page === null || (typeof page === "number" && Number.isSafeInteger(page) && page > 0))
+    )
+      return { reading: { key, page } };
+  }
+  return { reading: { key: "", page: null }, missing: "gone" };
+}
+
 /** What is kept of a file, with the time that tells it from another of its name (#6575). */
-export type StoredFile = SavedFile & Pick<Attached, "changed">;
+export type StoredFile = SavedFile & Pick<Attached, "changed" | "reading" | "missing">;
 function storedFileOf(value: unknown): StoredFile {
   const info = attachmentInfoOf(value);
-  const { besideSecret, changed } = value as { besideSecret?: unknown; changed?: unknown };
+  const { besideSecret, changed, reading, missing } = value as StoredFile;
   if (besideSecret === true) return { ...info, besideSecret };
-  return typeof changed === "number" && Number.isFinite(new Date(changed).getTime())
-    ? { ...info, changed }
-    : info;
+  return {
+    ...info,
+    ...(typeof changed === "number" && Number.isFinite(new Date(changed).getTime()) && { changed }),
+    ...restoredReading(reading),
+    ...(reading && (missing === "gone" || missing === "sent") && { missing }),
+  };
 }
 /** The files kept in the browser under `name`; none it can't read as such. */
 export function storedAt(name: string): StoredFile[] {
@@ -87,7 +106,10 @@ export const keysWithFiles = (start: string): string[] => [
   ),
   ...[ENGINE_FILES, HELD, UNREAD].flatMap((list) =>
     storedNames(list + start)
-      .filter((name) => storedAt(name).length > 0)
+      // A reading in the unread list restores as missing even without a saved reason.
+      .filter((name) =>
+        storedAt(name).some((file) => !file.missing && !(list === UNREAD && file.reading)),
+      )
       .map((name) => name.slice(list.length)),
   ),
 ];
