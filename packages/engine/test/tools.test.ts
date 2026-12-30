@@ -522,6 +522,13 @@ describe("tools for agents", () => {
     },
   );
 
+  it("#7457: a bot without a paired iPhone that shows widgets gets no widget tools", async () => {
+    const e = await engine();
+    const { token } = await e.working();
+    const { mcp } = await e.client(token);
+    expect((await mcp.listTools()).tools.filter(({ name }) => name.includes("widget"))).toEqual([]);
+  });
+
   it("F-141 keeps computer use out of an ordinary launch", async () => {
     const e = await engine();
     const { token } = await e.working();
@@ -2984,6 +2991,9 @@ if (process.argv[2] === "serve") {
       "change_app_records",
       "make_app",
       "revise_app",
+      "widget_guide",
+      "make_widget",
+      "update_widget",
       "make_bot",
       "list_bot_teams",
       "propose_bot_team",

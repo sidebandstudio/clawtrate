@@ -29,6 +29,7 @@ import type {
   ReadScope,
   RuleStatuses,
 } from "@clawtrate/agents/rules";
+import type { WidgetSummary } from "@clawtrate/core";
 import type { AppRecord, AppSummary } from "./apps.ts";
 import type { ServiceCall } from "./service-call.ts";
 import { AGENT_NAMES } from "./subscription-name.ts";
@@ -4078,6 +4079,8 @@ export interface ShellTask extends Task {
    * by this name. Absent while none runs, and from an engine before it.
    */
   runsOn?: { id: string; removed?: { agent: BotAgent; name: string } };
+  /** The turn of it that runs, also while it waits on someone. Absent from an engine before it. */
+  running?: { turnId: string; startedAt: number };
   /**
    * While it waits, runs or is queued: every request of it still open, oldest first, empty when
    * none is. Absent at any other time, from an engine before it, and when it has more open than
@@ -4765,6 +4768,9 @@ export interface Shell {
   /** The apps, in the order they were made, to a client that follows the shell with `apps`. */
   apps?: AppSummary[];
   removedAppsWithoutBot?: true;
+  /** In a changed shell, omitted when unchanged and empty when the device loses access. */
+  widgets?: WidgetSummary[];
+  widgetVersion?: { startedAt: number; revision: number };
   /** The running import's counts, while one runs. */
   import?: ShellImport;
   /** Every subscription, the defaults first, with the limits each last reported. */
@@ -5271,7 +5277,15 @@ export type ClientFrame =
    * whole and each later one has only the tasks that changed (`ShellChanges`). A follow sent again
    * starts with a whole one.
    */
-  | { t: "follow"; stream: "shell"; botTeams?: true; apps?: true; appsStay?: true; changes?: true }
+  | {
+      t: "follow";
+      stream: "shell";
+      botTeams?: true;
+      apps?: true;
+      appsStay?: true;
+      widgets?: true;
+      changes?: true;
+    }
   | { t: "follow"; stream: "task"; taskId: string; after?: number; limit?: number }
   | ({ t: "unfollow" } & StreamName)
   | { t: "ping" }
@@ -5351,6 +5365,10 @@ export type ServerFrame =
       pushOffUntil?: true;
       /** And `botCode`: an engine without it refuses the whole set too. */
       pushBotCode?: true;
+      /** Can read and push the device's widgets. */
+      pushWidgets?: true;
+      /** Accepts activityStart on device.push.set, and device.activity.set. */
+      pushActivities?: true;
       /**
        * A deleted routine is kept for an hour and `checkin.restore` puts it back: an app deletes at
        * once with Undo. An engine without it deletes for good, and an app confirms first.
@@ -5451,6 +5469,7 @@ export type ServerFrame =
       apps?: true;
       /** Deleting a bot keeps its saved apps. */
       appsStay?: true;
+      widgets?: true;
       pageEdits?: true;
       /** It sends a client that asks (`follow` with `changes`) only the tasks that changed. */
       shellChanges?: true;
@@ -5711,6 +5730,7 @@ export function decodeClientFrame(text: string): ClientFrame {
           ...(frame.botTeams === true && { botTeams: true as const }),
           ...(frame.apps === true && { apps: true as const }),
           ...(frame.appsStay === true && { appsStay: true as const }),
+          ...(frame.widgets === true && { widgets: true as const }),
           ...(frame.changes === true && { changes: true as const }),
         };
         exactKeys(frame, ["t", "stream", ...Object.keys(asks)]);

@@ -1677,6 +1677,7 @@ export type BridgeCommand =
   | {
       type: "setBotWeekLimit";
       botId: string;
+      createdAt?: number;
       limit: WeekLimitAsked | null;
       until?: number;
       stamp: GatewayStamp;
@@ -2249,6 +2250,7 @@ export type BridgeCommand =
   | { type: "openBotTeamChat"; teamId: string; stamp: GatewayStamp }
   /** Stops every bot at work in the team's chat `key` (`Task.teamChat`), its lead's run too. */
   | { type: "stopBotTeam"; key: string }
+  | { type: "removeWidget"; widgetId: string; stamp: GatewayStamp }
   // The apps of an engine that keeps them (`ConnectionState.apps`), listed in the state (`apps.ts`).
   /** Keeps an app a bot made, past the task it was made in. */
   | { type: "saveApp"; appId: string; stamp: GatewayStamp }
@@ -2883,6 +2885,7 @@ export type BridgeResultByType = {
   /** `botId`: whose task it is, who leads the team now, whoever the window showed. */
   openBotTeamChat: { key: string; botId: string };
   stopBotTeam: void;
+  removeWidget: void;
   saveApp: void;
   savePageAsApp: { appId: string };
   renameApp: void;
@@ -5402,6 +5405,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "setBotWeekLimit",
         botId: botId(command.botId),
         limit: command.limit === null ? null : weekLimitOf(command.limit),
+        ...(command.createdAt !== undefined && {
+          createdAt: count(command.createdAt, Number.MAX_SAFE_INTEGER, "creation time"),
+        }),
         ...weekLimitEnd(command.until),
         stamp: gatewayStampOf(command.stamp),
       };
@@ -7188,6 +7194,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: command.type,
         teamId: id(command.teamId, "team"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "removeWidget":
+      return {
+        type: command.type,
+        widgetId: id(command.widgetId, "widget"),
         stamp: gatewayStampOf(command.stamp),
       };
     case "saveApp":

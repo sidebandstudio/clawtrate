@@ -146,6 +146,9 @@ import {
   workingBots,
   type UpdatePress,
 } from "../presentation/engine-update.ts";
+import { TURN_LIMIT } from "../../../../packages/ui/src/settings/turn-limit.ts";
+import { Uncovered } from "../components/FormWords.tsx";
+import { minutesText, TurnLimit } from "./Limits.tsx";
 import { Bar, Usage, USAGE_TITLE } from "./Usage.tsx";
 import { OWNER_UPDATES, runsComputer } from "../../../../packages/ui/src/access.ts";
 import { BOT_SETTINGS_SECTIONS } from "../../../../packages/ui/src/bots/settings-sections.ts";
@@ -946,7 +949,9 @@ function PageStack({
         const [opening, page] = held.drawn.get(value) ?? [0, draw(value)];
         return (
           <NavigationDestination key={value} value={value}>
-            <Opening.Provider value={opening}>{page}</Opening.Provider>
+            <Uncovered.Provider value={path.at(-1) === value}>
+              <Opening.Provider value={opening}>{page}</Opening.Provider>
+            </Uncovered.Provider>
           </NavigationDestination>
         );
       })}
@@ -990,6 +995,7 @@ export function Settings({
     | "accounts"
     | "engineAgents"
     | "engineUpdate"
+    | "turnLimitMinutes"
     | "usage"
     | "routines"
     | DeviceSwitch["stateKey"]
@@ -1204,7 +1210,14 @@ export function Settings({
   const usageTitle = engine ? PLAN_SECTION : USAGE_TITLE;
   const plans = engine && !sample ? toldPlans(state.accounts.accounts, state.usage?.limits) : [];
   const planRows = plans.filter(({ name }) => matches(`${redact(name)} plan usage limits reset`));
-  const showUsage = plans.length === 0 && matches(`${usageTitle} usage limits`);
+  const weekly = engine && !sample && state.bots.length > 0;
+  const showUsage =
+    (plans.length === 0 && matches(`${usageTitle} usage limits`)) ||
+    (weekly && planRows.length === 0 && matches("usage weekly limits by bot tokens"));
+  const turnLimit =
+    engine &&
+    !sample &&
+    matches(`General Conversation run time limit minutes ${TURN_LIMIT.title} ${machine}`);
   const subscriptions =
     engine && !sample && matches(`${PROVIDERS_TITLE} accounts sign in Claude Codex`);
   const updateTerms = "Software updates engine version Clawtrate";
@@ -1295,7 +1308,16 @@ export function Settings({
   );
   const sections = [
     engine && !sample && (planRows.length > 0 || showUsage || subscriptions) && (
-      <Group key="plans">
+      <Group
+        key="plans"
+        footer={
+          weekly && planRows.length > 0 ? (
+            <Words style="footnote" color="text-muted">
+              Open a plan to see usage and weekly limits by bot.
+            </Words>
+          ) : undefined
+        }
+      >
         {planRows.map(({ account, name, windows }, at) => {
           const card = planCard(redact(name), windows, now);
           return (
@@ -1311,7 +1333,13 @@ export function Settings({
           );
         })}
         {showUsage && (
-          <LinkRow to="usage" icon="chart.bar" label={usageTitle} testID="usage-open" />
+          <LinkRow
+            to="usage"
+            icon="chart.bar"
+            label={usageTitle}
+            line={weekly ? "Usage and weekly limits by bot" : undefined}
+            testID="usage-open"
+          />
         )}
         {subscriptions && (
           <LinkRow
@@ -1380,6 +1408,20 @@ export function Settings({
             line="Instructions, permissions, model and more"
           />
         )}
+      </Group>
+    ),
+    turnLimit && (
+      <Group key="turn-limit" title="Conversation">
+        <LinkRow
+          to="conversation"
+          icon="timer"
+          testID="turn-limit-open"
+          label={TURN_LIMIT.title}
+          line={machine}
+          value={
+            state.turnLimitMinutes === undefined ? undefined : minutesText(state.turnLimitMinutes)
+          }
+        />
       </Group>
     ),
     (messages || recent) && (
@@ -1554,6 +1596,7 @@ export function Settings({
   const usageBody = (selection: NonNullable<typeof usage>, botId: string | null) =>
     hosted(
       <Usage
+        key={runtime.generation}
         state={state}
         now={now}
         botId={botId}
@@ -1569,7 +1612,7 @@ export function Settings({
     gateway: machine ?? W.gateway,
     messages: MESSAGES,
     notifications: NOTIFICATIONS,
-    conversation: W.conversation,
+    conversation: engine ? "Conversation" : W.conversation,
     licenses: LICENSES_TITLE,
     providers: PROVIDERS_TITLE,
     usage: usageTitle,
@@ -1691,17 +1734,27 @@ export function Settings({
     conversation: () =>
       titled(
         titles.conversation,
-        <Form testID="conversation-settings" modifiers={look}>
-          <Group>
-            {DEVICE_SWITCHES.map((setting) => (
-              <DeviceSwitchRow
-                key={setting.id}
-                setting={setting}
-                shown={state[setting.stateKey] === true}
-              />
-            ))}
-          </Group>
-        </Form>,
+        engine ? (
+          hosted(
+            <TurnLimit
+              key={JSON.stringify([runtime.generation, connection.target, connection.gatewayId])}
+              connection={connection}
+              minutes={state.turnLimitMinutes}
+            />,
+          )
+        ) : (
+          <Form testID="conversation-settings" modifiers={look}>
+            <Group>
+              {DEVICE_SWITCHES.map((setting) => (
+                <DeviceSwitchRow
+                  key={setting.id}
+                  setting={setting}
+                  shown={state[setting.stateKey] === true}
+                />
+              ))}
+            </Group>
+          </Form>
+        ),
       ),
     licenses: () =>
       titled(
