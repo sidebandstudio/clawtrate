@@ -205,6 +205,7 @@ async function render(
   id: string | null = null,
   shape?: WindowShape,
   bot: Bot | null = alder,
+  now = NOW,
 ) {
   latest = state;
   const content = createElement(
@@ -217,7 +218,7 @@ async function render(
         state,
         bot,
         id,
-        now: NOW,
+        now,
         onBack,
         onRoutine,
         onTask,
@@ -674,6 +675,30 @@ it("#5956: a weekly routine chooses its day, named in full, with the system's pi
   expect(created![0]).toMatchObject({
     input: { schedule: { kind: "cron", expr: expect.stringMatching(/ \* \* 3$/u) } },
   });
+});
+
+it("#8449: editing an interval keeps the next half hour the engine scheduled", async () => {
+  const now = new Date(2027, 2, 13, 9, 24).getTime();
+  const routine = makeRoutine({
+    schedule: { kind: "every", everyMs: 30 * 60_000 },
+    state: { nextRunAtMs: now + 6 * 60_000 },
+  });
+  send.mockResolvedValue(EMPTY_RUNS);
+  await render(fixture({ routines: [routine] }), routine.id, undefined, alder, now);
+  await press("routine-edit");
+  expect(textOf(byId("routine-preview"))).toMatch(/Next: Sat Mar 13, 9:30\sAM/u);
+});
+
+it("#8449: the engine runs a daily 2:30 routine at 3:30 on the Sunday the clocks go forward", async () => {
+  const now = Date.parse("2027-03-13T17:00Z");
+  const routine = makeRoutine({
+    schedule: { kind: "cron", expr: "30 2 * * *", tz: "America/New_York" },
+    state: { nextRunAtMs: Date.parse("2027-03-14T07:30Z") },
+  });
+  send.mockResolvedValue(EMPTY_RUNS);
+  await render(fixture({ routines: [routine] }), routine.id, undefined, alder, now);
+  await press("routine-edit");
+  expect(textOf(byId("routine-preview"))).toMatch(/Next: Sun Mar 14, 3:30\sAM/u);
 });
 
 it("F-189: edits an existing routine from its detail screen and sends original and edited fields", async () => {

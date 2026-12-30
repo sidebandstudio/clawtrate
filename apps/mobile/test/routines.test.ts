@@ -1168,6 +1168,22 @@ const runIn = (turn: "running" | "done") => ({
   runs: [{ ...run(NOW), sessionKey: KEY, turn }],
   nextOffset: null,
 });
+
+it("#8448: open run history shows when the run starts and stops waiting for you", async () => {
+  onEngine = true;
+  const state = fixture();
+  const running = { ...active, lastRunAt: NOW, lastTurn: "running" as const };
+  for (const waiting of [false, true, false]) {
+    const routine = waiting ? { ...running, waitingSessionKey: KEY } : running;
+    send.mockResolvedValueOnce({
+      runs: [{ ...runIn("running").runs[0], waiting }],
+      nextOffset: null,
+    });
+    await render({ ...state, routines: { ...state.routines, routines: [routine] } });
+    expect(spoken(routineRows()[0]!)).toContain(waiting ? "Waiting for you" : "Running");
+  }
+});
+
 /** The runs as `runIn("running")`, until a loop's sixth read, which never answers: counted, not timed out. */
 const stillRunning = () =>
   runReads() > 5 ? new Promise<never>(() => {}) : Promise.resolve(runIn("running"));
