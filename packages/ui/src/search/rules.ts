@@ -98,7 +98,7 @@ export const SEARCH_WORDS = {
   /** A saved answer read in Search, as its chat can't show it, and why. */
   readSaved: "Read answer",
   savedNotShown: "The chat can't show this answer in place, so you can read it here.",
-  savedShut: "You can't restore this chat, so you can read its answer here.",
+  savedShut: "You can't reopen this chat, so you can read its answer here.",
   /** After why its chat didn't open. */
   savedReadHere: "You can read its answer here.",
   /** Its computer isn't connected: what Search had read stays, and says so. */

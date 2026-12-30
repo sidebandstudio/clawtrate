@@ -460,7 +460,7 @@ it("#6512: a Member reads a saved answer whose settled chat only others can rest
   await at.saved();
   await at.press("Plan, settled, Ada, saved");
   await waitUntil(
-    () => at.shown().includes("You can't restore this chat"),
+    () => at.shown().includes("You can't reopen this chat"),
     "the answer is read here",
   );
   await waitUntil(() => at.shown().includes("Done."), "its words");
@@ -521,10 +521,10 @@ it("#6512: the second click of a double-click on Remove or Put back does nothing
   expect(await saves()).toEqual([beds[0]!.messageId]);
 });
 
-it("#6512: an answer whose chat doesn't load, or can't be restored, is read in Search, which says why", async () => {
+it("#6512: an answer whose chat doesn't load, or can't be reopened, is read in Search, which says why", async () => {
   for (const [settled, type, why] of [
     [false, "openSession", "Couldn't load this conversation: Timed out. You can read"],
-    [true, "restoreTask", "Couldn't restore"],
+    [true, "restoreTask", "Couldn't reopen Bed 1. Timed out. You can read"],
   ] as const) {
     const { viewer } = await garden(1, settled);
     const at = await search(viewer);
