@@ -46,6 +46,14 @@ export function computerWords(host?: string) {
     behind:
       `The app there isn't the one in front on ${it}, so this wasn't sent. Bring it to the front ` +
       "with cmd+tab or cmd+space, then take a fresh screenshot.",
+    /** While it loads a page. The bot must not take it for a missing permission. */
+    slow:
+      "System Settings didn't answer in time, so nothing was sent. " +
+      "Wait a moment, take a fresh screenshot and try again.",
+    /** The same with a part of a text typed. */
+    slowRest:
+      "System Settings didn't answer in time, so the rest wasn't sent. " +
+      "Wait a moment, take a fresh screenshot and try again.",
     // The person used the keyboard or mouse there: before it, or with a part of a text typed.
     meanwhile: `The person used ${it} meanwhile, so this wasn't sent.`,
     /** While a piece of a text was typed, so nothing is known of the rest of it. */

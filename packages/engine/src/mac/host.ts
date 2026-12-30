@@ -38,8 +38,12 @@ const PIECE = 16;
 const TYPE_MS = 25000;
 // A controlling device still has to hear the answer before its picture expires.
 const REPLY_MS = 200;
+// System Settings can be too slow to answer while it loads a page. Ask it again until it has.
+const SETTINGS_MS = 2000;
+const SETTINGS_STEP_MS = 100;
 type Availability =
   | "failed"
+  | "slow"
   | "dialog"
   | "ready"
   | "locked"
@@ -171,7 +175,7 @@ function typedOf(text: string, sent: string, sending: boolean): Typed | undefine
 }
 
 export function macComputer(
-  check: (botInput?: boolean) => Promise<Availability>,
+  check: (botInput?: boolean, stop?: AbortSignal) => Promise<Availability>,
   outside: OutsideClawtrate,
   start: (signal: AbortSignal) => Promise<Driver>,
   open?: (permission: "recording" | "accessibility") => Promise<void>,
@@ -353,7 +357,7 @@ export function macComputer(
           action.action !== "settings" &&
           action.action !== "quiet" &&
           action.action !== "screenshot";
-        const status = await check(botInput);
+        const status = await check(botInput, stop);
         stop.throwIfAborted();
         if (action.action === "settings") {
           if (status === action.permission) await open?.(status);
@@ -393,7 +397,7 @@ export function macComputer(
         }
         // Starting the driver or checking geometry can span a lock, revocation or new dialog.
         // Check focus again at the last await before sending bot input.
-        const now = await check(botInput);
+        const now = await check(botInput, stop);
         stop.throwIfAborted();
         if (now !== "ready") {
           close();
@@ -469,7 +473,7 @@ export function macComputer(
           return { status: "picture", width, height, png };
         }
         const recheck = async (): Promise<ComputerResult | undefined> => {
-          const now = await check(botInput);
+          const now = await check(botInput, stop);
           stop.throwIfAborted();
           if (now === "ready") return;
           close();
@@ -636,11 +640,25 @@ export function appComputer(
   const preview = screenPreview(join(helpers, "ClawtrateConsole"), userStopped);
   const helper = macPipe(join(helpers, "ClawtrateConsole"), "input");
   const host = macComputer(
-    async () => {
+    async (botInput, stop) => {
       const state = await screenState(helpers);
       if (state === "locked" || state === "display") return state;
       if (state !== "ready" && state !== "recording") return "locked";
-      return accessible() ? state : "accessibility";
+      if (!accessible()) return "accessibility";
+      if (!botInput || state !== "ready") return state;
+      // A prompt or a sheet in System Settings is only the person's, whether or not the bot saw it.
+      const end = macTime() + SETTINGS_MS;
+      let answer = await helper.read("i");
+      while ((answer === "settings" || answer === "nobody") && macTime() < end) {
+        await pause(SETTINGS_STEP_MS, stop!);
+        answer = await helper.read("i");
+      }
+      if (answer === "clear") return state;
+      if (answer === "dialog") return answer;
+      if (answer === "settings") return "slow";
+      // A stray line must never answer the next question.
+      helper.close();
+      return "failed";
     },
     outsideClawtrate(helper),
     (signal) => startDriver(join(helpers, "cua-driver"), signal, { appId }),

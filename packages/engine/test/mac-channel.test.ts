@@ -375,6 +375,8 @@ it("#7296: the linked Mac says that an app isn't in front or a press may have go
     [2_000_000, "elsewhere", "sent"],
     [3_000_000, "behind", "behind"],
     [3_000_000, "elsewhere", "elsewhere"],
+    // Only the app's own engine knows this one.
+    [3_000_000, "slow", "failed"],
   ] as const) {
     perform.mockResolvedValue({ status: answer });
     const [app, peer] = duplexPair();

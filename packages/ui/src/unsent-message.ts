@@ -3,7 +3,7 @@
 // it is never shown nor copied, nor a file added beside it.
 import { composedText, draftHome } from "./Composer.tsx";
 import { readDraftChips, writeDraftChips } from "./draft-chips.ts";
-import { letGoTyped, showsWords, wordsNow } from "./kept-drafts.ts";
+import { letGoTyped, showsWords, takeOver, unkeptDrafts, wordsNow } from "./kept-drafts.ts";
 import { changeKept, keptFilesOf, letGoFiles, type Attached } from "./kept-files.ts";
 import { quotesAt, removeQuote, type HeldQuote } from "./quotes.ts";
 import { secretAnswerTo, takeEarlier, writeWords } from "./secret-draft.ts";
@@ -53,6 +53,9 @@ export function discard(chat: Place, shown: Unsent): void {
   const key = boxOf(chat);
   const now = unsentOf(chat);
   if (now.words === shown.words) {
+    // All that was shown goes, another window's words too. Where storage refused this one's, only
+    // these were shown: the others stay, and are shown next.
+    if (!unkeptDrafts().has(key)) takeOver(key);
     writeWords(key, "", { answers: null });
     showsWords(key, "");
   }
