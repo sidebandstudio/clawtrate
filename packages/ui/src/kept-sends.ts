@@ -4,6 +4,8 @@
 // puts those it doesn't have back in their box. Nothing kept here is ever sent by itself.
 import {
   attachmentInfoOf,
+  TICK_MS,
+  UNSURE_MS,
   type AttachmentInfo,
   type BridgeCommand,
   type BridgeResultFor,
@@ -16,6 +18,7 @@ import type { HandTo } from "./hand-to.ts";
 import { onDropped, storage } from "./kept-drafts.ts";
 import { PRIVATE_FILE, unnamed } from "./private-files.ts";
 import type { HeldQuote } from "./quotes.ts";
+import { holdSend } from "./unsent-here.ts";
 
 /** What became of one, as the host says it. */
 export type Became = BridgeResultFor<Extract<BridgeCommand, { type: "findSent" }>>;
@@ -107,7 +110,11 @@ const withoutNames = (send: KeptSend): KeptSend => ({
 });
 onDropped((which, dropped) => {
   for (const name of dropped.keys()) whole.delete(name);
-  for (const each of here.values()) if (which(each.key)) each.dropped = true;
+  for (const [id, each] of here) {
+    if (!which(each.key)) continue;
+    each.dropped = true;
+    holdSend(id, null);
+  }
   changed();
 });
 /** How often what is kept changed in this window, for a screen that draws what waits. */
@@ -176,6 +183,8 @@ export function keepSend(key: string, send: KeptSend) {
   /** With no room for it, it is written once there is some; till then its row says so (`useNoRoom`). */
   const seekRoom = () => {
     clearTimeout(retry);
+    // One that Edit takes out is still in its chat, or in its box by then.
+    holdSend(send.id, kept || send.edit !== undefined ? null : key);
     if (kept) {
       if (noRoom.delete(send.id)) changed();
       return;
@@ -196,6 +205,7 @@ export function keepSend(key: string, send: KeptSend) {
     ended = true;
     clearTimeout(retry);
     if (noRoom.delete(send.id)) changed();
+    holdSend(send.id, null);
     here.delete(send.id);
     again.delete(send.id);
     free();
@@ -380,10 +390,6 @@ const unsaid = new Map<
   string,
   { since: number; connected: number; lasting?: true; giveUp?: () => void }
 >();
-/** An engine that hasn't said it after this long with a connection isn't waited for any more. */
-const UNSURE_MS = 120_000;
-/** Counted by ticks, as the clock on the wall runs on while the computer sleeps. */
-const TICK_MS = 1_000;
 /** What stands under a first request nobody can say of. */
 export const UNKNOWN: Why = { title: "We couldn't confirm this was sent.", reason: null };
 const CHECKING: Why = {

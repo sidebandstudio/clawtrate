@@ -19,6 +19,23 @@ function menu(platform = "darwin", packaged = true) {
   return { items, group, labels, click, run, open, undo };
 }
 
+it("#7404: View says that its Work Panel command hides the panel as well as shows it", () => {
+  for (const platform of ["darwin", "win32", "linux"]) {
+    const menus = applicationMenu(
+      platform,
+      true,
+      () => {},
+      () => {},
+    );
+    const labels = menus.flatMap(({ submenu }) =>
+      Array.isArray(submenu) ? submenu.map(({ label }) => label) : [],
+    );
+    expect(labels.filter((label) => label?.includes("Work Panel"))).toEqual([
+      "Show or Hide Work Panel",
+    ]);
+  }
+});
+
 it("F-735: the Mac menus offer the window's commands and their shortcuts", () => {
   const { items, group, labels, click, run, open } = menu();
   expect(items.map((item) => item.role)).toEqual([
@@ -62,7 +79,7 @@ it("F-735: the Mac menus offer the window's commands and their shortcuts", () =>
     ["fileMenu", "New Bot…", "N", "KeyN"],
     ["editMenu", "Find", "F", "KeyF"],
     ["editMenu", "Search…", "K", "KeyK"],
-    ["viewMenu", "Show Work Panel", "\\", "Backslash"],
+    ["viewMenu", "Show or Hide Work Panel", "\\", "Backslash"],
     ["help", "Keyboard Shortcuts", "/", "Slash"],
   ] as const) {
     expect(group(name).find((item) => item.label === label)?.accelerator).toBe(`CmdOrCtrl+${key}`);
@@ -179,7 +196,7 @@ it.each(["darwin", "win32", "linux"])(
       "zoomIn",
       "zoomOut",
       "separator",
-      "Show Work Panel",
+      "Show or Hide Work Panel",
       "separator",
       "togglefullscreen",
     ];

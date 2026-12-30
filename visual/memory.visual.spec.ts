@@ -128,6 +128,58 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await expect(row).toBeFocused();
     });
 
+    test("#6692: what came from OpenClaw says so and when it was brought over, or that it changed since, and names no writer", async ({
+      page,
+    }) => {
+      await openSettings(page, "admin");
+      await page.evaluate((old) => {
+        type Item = { text: string; source: { by: string } };
+        type Listed = { items: Item[]; unread: unknown[] };
+        type Notes = { files: Array<{ path: string; modifiedAt: number }> };
+        const fixture = (window as unknown as { clawtrateFixture: Fixture })
+          .clawtrateFixture as Fixture & { invoke(command: { type: string }): Promise<unknown> };
+        const invoke = fixture.invoke.bind(fixture);
+        const from = { broughtFrom: "openclaw" };
+        fixture.invoke = async (command) => {
+          const answer = await invoke(command);
+          if (command.type === "listMemoryItems") {
+            const { items, unread } = answer as Listed;
+            // As just after it was brought over: no bot has saved anything here yet.
+            const there = items.filter(({ source }) => source.by !== "bot");
+            return {
+              items: there.map((item) => (item.text === old ? { ...item, ...from } : item)),
+              unread,
+            };
+          }
+          if (command.type !== "listMemory") return answer;
+          const { files, ...rest } = answer as Notes;
+          // One is as it came, and one was written in since.
+          return {
+            ...rest,
+            files: files.map((file) => ({
+              ...file,
+              ...from,
+              ...(file.path.includes("market") && { broughtAt: file.modifiedAt }),
+            })),
+          };
+        };
+      }, OLD_ITEM);
+      await page.getByRole("button", { name: "Memory", exact: true }).click();
+      await expect(group(page, "About you").locator("small")).toHaveText(["You · Fri"]);
+      await expect(group(page, "Otto remembers").locator("small")).toHaveText([
+        "From OpenClaw · Brought over Nov 4",
+      ]);
+      const notes = group(page, "Notes");
+      await expect(notes.getByText("Files in Otto's memory.")).toBeVisible();
+      await expect(notes.locator("small")).toHaveText([
+        "From OpenClaw · Changed 5:40 PM",
+        "From OpenClaw · Brought over Fri",
+      ]);
+      await notes.getByRole("button").last().scrollIntoViewIfNeeded();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`memory-brought-over-${size.name}.png`);
+    });
+
     test("#5249: a note that can't be read says why and is read again, and a bot with none has no Notes", async ({
       page,
     }) => {
@@ -396,7 +448,11 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await expect(item).toContainText(
         "This note is too large to forget here. Edit the original file to remove it. MEMORY.md",
       );
-      await expect(item.getByRole("button")).toHaveText(["Edit"]);
+      // Its source's chat, and no Forget.
+      await expect(item.getByRole("button")).toHaveText([
+        "Disk almost full on the media box",
+        "Edit",
+      ]);
       await item.scrollIntoViewIfNeeded();
       await settle(page);
       await expect(page).toHaveScreenshot(`memory-too-large-${size.name}.png`);

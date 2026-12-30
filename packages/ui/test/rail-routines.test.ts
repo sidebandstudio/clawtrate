@@ -46,6 +46,7 @@ const routine = (more: Partial<Routine> = {}): Routine =>
     botId: "ada",
     name: "Morning watering",
     enabled: true,
+    schedule: { kind: "cron", expr: "0 8 * * *", tz: null, everyMs: null, at: null, name: null },
     target: "isolated",
     payload: "agentTurn",
     runningAt: null,
@@ -179,6 +180,24 @@ describe("#3011: a routine's row", () => {
     const row = routineRow(tree);
     expect(row.props["aria-label"]).toBe(`Morning watering, routine, ${words}`);
     expect(row.props["data-state"]).toBe(state);
+  });
+
+  it("#7400: a one-time routine isn't called paused once its time has passed, and is while it's to come", async () => {
+    const once = (at: number) =>
+      routine({
+        enabled: false,
+        schedule: {
+          ...{ kind: "at", at: new Date(at).toISOString() },
+          ...{ expr: null, tz: null, everyMs: null, name: null },
+        },
+      });
+    for (const [at, words] of [
+      [NOW - HOUR, "1 run"],
+      [NOW + 48 * HOUR, "1 run, paused"],
+    ] as const) {
+      const { tree } = await list([run("a", HOUR)], [once(at)]);
+      expect(routineRow(tree).props["aria-label"]).toBe(`Morning watering, routine, ${words}`);
+    }
   });
 
   it("#3011: a deleted routine's row stays while its runs are in the list, and names the runs the person named", async () => {

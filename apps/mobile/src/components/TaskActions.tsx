@@ -20,10 +20,12 @@ import {
   CONNECTION_CHANGED_AFTER_SEND,
   createStore,
   gatewayStamp,
+  refusedNewMessages,
   sameStamp,
   type ArchivedList,
   type ArchivedTask,
   type Bot,
+  type BridgeResultByType,
   type ClawtrateState,
   type GatewayStamp,
   type Store,
@@ -56,7 +58,9 @@ import { ScreenFrame } from "./ScreenFrame.tsx";
 import { SheetHeader } from "./SheetHeader.tsx";
 import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { engineMachine, rowTime } from "../../../../packages/ui/src/format.ts";
+import { takeBackWaiting } from "../../../../packages/ui/src/take-back-waiting.ts";
 import {
+  APPS_CHANGED,
   deleteQuestion,
   isActive,
   linkOffered,
@@ -107,6 +111,7 @@ import type { MenuActions } from "../presentation/chat-menu.ts";
 import { useRuntime } from "../runtime.ts";
 import type { PhoneClient } from "../engine.ts";
 import { dismissSheet, showSheet as showSystemSheet } from "../system-sheet.ts";
+import { putEditBack, takeOut } from "../take-out.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { useSheetAnimation } from "./motion.ts";
 import { ChevronIcon, SettleIcon } from "./icons.tsx";
@@ -599,6 +604,30 @@ export function useTaskActions({
   };
 
   /**
+   * The person's own messages waiting in a task on the engine, for Stop and settle to put back
+   * (#6319). Null elsewhere. An engine from before that read refuses unless the open chat shows that
+   * none wait: settling would lose them.
+   */
+  const waitingIn = async (key: string, at: GatewayStamp) =>
+    engine ? send({ type: "waitingToSettle", key, stamp: at }) : null;
+  /** Each ahead of the task's box, as a send that came back: words, tasks, files and quotes. */
+  const putBack = async (
+    key: string,
+    at: GatewayStamp,
+    waiting: BridgeResultByType["waitingToSettle"],
+  ) => {
+    const draft = draftKey(at, key);
+    const place = { gatewayId: at.gatewayId, taskKey: key };
+    await takeBackWaiting({ invoke: send }, key, at, waiting, async (command) => {
+      const { editId } = await takeOut({ send, drafts }, draft, command);
+      // With another's answer lost, the chat asks for both once it is open, and has them back in the
+      // order they were written.
+      if (drafts.lostEdits(draft).length > 0) return drafts.editLost(editId);
+      putEditBack({ drafts, attached }, draft, place, editId);
+    });
+  };
+
+  /**
    * Settle a task. From the menu or a swipe, one with something running, queued or waiting asks
    * "Stop and settle" first; from the circle (`fromCircle`) it settles nothing, stops nothing and
    * says why.
@@ -636,16 +665,31 @@ export function useTaskActions({
       await afterRemoval(held, at, null);
     };
     // The question says the task is working: its answer acts only while the list says so too.
-    const askStop = () => {
-      const held = { ...heldListed(task), active: true };
-      ask(
-        stopAndSettleQuestion(task.title, bot.name),
-        at,
-        held,
-        null,
-        () => void run(TASK_FAILED.archive(task.title), () => act(true, held)),
-      );
-    };
+    // It says how many of the person's messages wait, and those go back in the box first; one that
+    // can't, or one come since, leaves the task as it is, and the question is asked again.
+    const askStop = () =>
+      void run(TASK_FAILED.archive(task.title), async () => {
+        const pending = (asked.current += 1);
+        const waiting = await waitingIn(task.key, at);
+        if (!mounted.current || pending !== asked.current) return;
+        const held = { ...heldListed(task), active: true };
+        ask(
+          stopAndSettleQuestion(task.title, bot.name, waiting?.count),
+          at,
+          held,
+          null,
+          () =>
+            void run(TASK_FAILED.archive(task.title), async () => {
+              try {
+                if (waiting) await putBack(task.key, at, waiting);
+                await act(true, held);
+              } catch (failure) {
+                if (waiting) askStop();
+                throw failure;
+              }
+            }),
+        );
+      });
     // Nothing failed: the ordinary line says why, and goes by itself.
     // The circle shows the working ring again, not its check.
     const busyLine = () => {
@@ -737,22 +781,78 @@ export function useTaskActions({
   };
 
   /** Delete, asked first. A listed task leaves its list; an archived one, the group. */
-  const remove = (
-    task: { key: string; title: string; archivedAt?: number | null },
-    held: HeldTask,
+  const remove = async (
+    original: HeldTask,
     at: GatewayStamp,
-    listed: boolean,
-  ) =>
+    retry?: { failure: unknown; reviewedApps: number | undefined },
+  ): Promise<void> => {
+    const pending = (asked.current += 1);
+    const { key } = original;
+    const opened = engine ? send({ type: "readTaskDelete", key, stamp: at }) : null;
+    // Report a failed read only if the person presses Delete.
+    opened?.catch(() => {});
+    // An older or slow engine may give no count. Only send one the person actually saw.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), 2_000);
+    });
+    const waiting = await Promise.race([waitingIn(key, at).catch(() => null), late]);
+    clearTimeout(timer);
+    const reviewedApps = waiting?.unsavedApps;
+    if (pending !== asked.current) {
+      if (retry) throw retry.failure;
+      return;
+    }
+    const why = changed(at, original);
+    const listed = listedNow().find((each) => each.key === key);
+    const task = listed ?? archivedRead.current?.find((each) => each.key === key);
+    if (why || !task) return tell({ text: why ?? W.taskChanged, tone: "danger" });
+    const held = listed ? heldListed(listed) : original;
+    const question = deleteQuestion(
+      task.title,
+      bot.name,
+      held.active,
+      engineMachine(state.connection),
+      reviewedApps,
+      task.cantWrite === true,
+    );
+    if (state.connection.apps && (!waiting || waiting.older))
+      question.body.push(
+        "Apps made here that you haven't saved may go too. Saved apps stay in Apps.",
+      );
+    if (retry) {
+      if (refusedNewMessages(retry.failure))
+        question.body.unshift(refusalWords(retry.failure, redact));
+      else if (reviewedApps && reviewedApps !== retry.reviewedApps)
+        question.body.unshift(APPS_CHANGED);
+      else throw retry.failure;
+    }
     ask(
-      deleteQuestion(task.title, bot.name, held.active, engineMachine(state.connection)),
+      question,
       at,
       held,
       "danger",
       () =>
         void run(W.deleteFailed(task.title), async () => {
+          const ticket = asked.current;
+          const read = await opened;
+          if (ticket !== asked.current || changed(at, held, { active: true })) return;
           marked(task.key, true);
           try {
-            await send({ type: "deleteTask", key: task.key, stamp: at });
+            await send({
+              type: "deleteTask",
+              key: task.key,
+              stamp: at,
+              ...read,
+              ...(reviewedApps && { reviewedApps }),
+            });
+          } catch (failure) {
+            if (!engine || ticket !== asked.current) throw failure;
+            if (changed(at, held)) {
+              if (refusedNewMessages(failure)) return;
+              throw failure;
+            }
+            return remove(held, at, { failure, reviewedApps });
           } finally {
             marked(task.key, false);
           }
@@ -795,10 +895,12 @@ export function useTaskActions({
             cleared = await clear();
             if (!cleared) tell(keptAgain);
           }
-          if (listed) await afterRemoval(held, at, cleared ? TASK_SAID.deleted(task.title) : null);
+          if (!held.archived)
+            await afterRemoval(held, at, cleared ? TASK_SAID.deleted(task.title) : null);
           else goneFromArchive(task);
         }),
     );
+  };
 
   const copy = async (held: HeldTask, at: GatewayStamp) => {
     const { copyTaskLink } = await import("../screens/SelectText.tsx");
@@ -842,7 +944,7 @@ export function useTaskActions({
       case "archive":
         return archive(task, at);
       case "delete":
-        return remove(task, heldListed(task), at, true);
+        return void remove(held, at);
     }
   };
 
@@ -920,7 +1022,7 @@ export function useTaskActions({
     const why = changed(at, held);
     if (why) return tell({ text: why, tone: "danger" });
     if (action === "restore") restore(task, held, at, false, open);
-    else remove(task, held, at, false);
+    else void remove(held, at);
   };
 
   /** A listed task's circle, or none where it can't be settled from this list. */

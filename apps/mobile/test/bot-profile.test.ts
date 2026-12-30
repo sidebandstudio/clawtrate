@@ -302,6 +302,139 @@ it("F-211: a refused read of the notes says only that they couldn't load, never 
   expect(profileIssue("Refused with private detail", "notes")).toBe("Couldn't load notes.");
 });
 
+async function fileRules() {
+  const { client, open } = fixture(true);
+  const shown = { ...(await open()), connectedAt: client.state.connection.connectedAt };
+  const saved = (deny: string[], writeOnly: string[]) =>
+    client.store.update((state) => ({
+      ...state,
+      bots: [{ ...state.bots[0]!, rules: { deny, writeOnly, status: { deny: {} } } }],
+    }));
+  saved(["shell"], []);
+  const paths = ["one.md", "two.md"];
+  const send = vi.fn(async (command: BridgeCommand) => {
+    if (command.type === "listWorkspace")
+      return { entries: paths.map((path) => ({ path, name: path, kind: "file" })) };
+    if (command.type === "removeAllowedAction") return;
+    if (command.type !== "setBotRules" || !command.rules?.writeOnly) return refuse(command);
+    saved(command.rules.deny, command.rules.writeOnly);
+  });
+  runtime.mockReturnValue({ client, send, redactExcerpt: String });
+  function Rules() {
+    const state = useSyncExternalStore(client.store.subscribe, client.store.get);
+    return createElement(ProfileRules, {
+      bot: state.bots[0]!,
+      agent: "claude",
+      decides: undefined,
+      name: "Pip",
+      shown,
+      offer: undefined,
+      state,
+    });
+  }
+  const view = await mount(
+    createElement(ThemeContext.Provider, { value: themeFor("dark") }, createElement(Rules)),
+  );
+  const button = (id: string) => view.root.findByProps({ testID: id });
+  const press = (id: string) => act(async () => button(id).props.onPress({ nativeEvent: {} }));
+  const ticks = () => paths.map((path) => spoken(button(`profile-rule-file-${path}`)));
+  const save = () => button("profile-rules-files-save");
+  for (const path of paths) await press(`profile-rule-file-${path}`);
+  return { client, view, saved, send, press, ticks, save };
+}
+
+it("#7337: saved answers name their original computer and flag file changes while Only these files is on", async () => {
+  const { client, view, send } = await fileRules();
+  const file = { kind: "file_change", path: "/work/one.md" } as const;
+  const command = { kind: "command", command: "git status", on: "studio" } as const;
+  const answer = (index: number) => view.root.findByProps({ testID: `profile-allowed-${index}` });
+  const row = (index: number) =>
+    answer(index)
+      .findAll((node) => node.type === ("Text" as never))
+      .map((node) => node.props.children)
+      .join(" ");
+  const bot = client.state.bots[0]!;
+  await act(async () => {
+    client.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, computer: "Garden Mac" },
+      bots: [{ ...bot, worksOn: "studio", allowed: [file] }],
+    }));
+  });
+  expect(row(0)).toContain("Only on Garden Mac");
+  expect(row(0)).toContain("This answer doesn’t apply while Only these files is on.");
+  await act(async () => {
+    client.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, computer: "this computer" },
+      workMachines: [{ id: "studio", name: "Studio Mac", connected: true, lastSeenAt: 1 }],
+      bots: [{ ...state.bots[0]!, allowed: [file, command, { ...command, on: "gone" }] }],
+    }));
+  });
+  expect(row(0)).toContain("Only on another computer");
+  expect(row(1)).toContain("Only on Studio Mac");
+  expect(row(1)).not.toContain("doesn’t apply");
+  expect(row(2)).toContain("Only on another computer");
+  expect(row(2)).not.toContain("gone");
+  await act(async () =>
+    answer(1).parent!.findByProps({ label: "Remove" }).props.onPress({ nativeEvent: {} }),
+  );
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ type: "removeAllowedAction", action: command }),
+  );
+  const { rules: _, ...plain } = bot;
+  await act(async () => {
+    client.store.update((state) => ({ ...state, bots: [{ ...plain, allowed: [file] }] }));
+  });
+  expect(row(0)).not.toMatch(/Only on|doesn’t apply/);
+});
+
+it("#7161: adding a rule keeps both ticks until the files are saved", async () => {
+  const { press, ticks, save, send } = await fileRules();
+  await press("profile-rule-add-web");
+  expect(ticks()).toEqual(["one.md, chosen", "two.md, chosen"]);
+  await act(async () => save().props.onPress({ nativeEvent: {} }));
+  expect(modifierOf(save().props, "disabled")).toBe(true);
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      rules: { deny: ["shell", "web"], writeOnly: ["one.md", "two.md"] },
+    }),
+  );
+});
+
+it("#7161: removing another rule keeps both ticks", async () => {
+  const { view, ticks, send } = await fileRules();
+  await act(async () =>
+    view.root.findAllByProps({ label: "Remove" })[0]!.props.onPress({ nativeEvent: {} }),
+  );
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ rules: { deny: [], writeOnly: [] } }),
+  );
+  expect(ticks()).toEqual(["one.md, chosen", "two.md, chosen"]);
+});
+
+it("#7161: changing the saved files elsewhere replaces the ticks", async () => {
+  const { saved, ticks, save, send } = await fileRules();
+  const latePress = save().props.onPress;
+  await act(async () => saved(["shell"], ["two.md"]));
+  expect(ticks()).toEqual(["one.md", "two.md, chosen"]);
+  await act(async () => latePress());
+  expect(send).toHaveBeenCalledTimes(1);
+  await act(async () => saved(["shell"], []));
+  expect(ticks()).toEqual(["one.md", "two.md"]);
+});
+
+it("#7161: a refused file save keeps both ticks for retry after another rule is saved", async () => {
+  const { send, save, ticks, press, view } = await fileRules();
+  send.mockRejectedValueOnce(new Error("Refused"));
+  await act(async () => save().props.onPress({ nativeEvent: {} }));
+  expect(view.root.findByProps({ testID: "profile-rules-failure" })).toBeDefined();
+  expect(ticks()).toEqual(["one.md, chosen", "two.md, chosen"]);
+  await press("profile-rule-add-web");
+  expect(ticks()).toEqual(["one.md, chosen", "two.md, chosen"]);
+  expect(modifierOf(save().props, "disabled")).toBe(false);
+});
+
 it.each(["ask", "full"] as const)(
   "#4553: removing an allowance describes %s permissions",
   async (permissions) => {
@@ -320,7 +453,7 @@ it.each(["ask", "full"] as const)(
           bot: { ...client.state.bots[0]!, permissions, allowed: [action] },
           shown: { ...(await open()), connectedAt: client.state.connection.connectedAt },
           offer: undefined,
-          t3Code: false,
+          state: client.state,
         }),
       ),
     );
@@ -396,7 +529,7 @@ it.each([
         }),
       ),
     );
-    expect(JSON.stringify(view.toJSON())).toContain(`You answered Always allow for these. ${lead}`);
+    expect(JSON.stringify(view.toJSON())).toContain(`Answered with Always allow. ${lead}`);
     await act(async () =>
       view.root.findByProps({ label: "Remove" }).props.onPress({ nativeEvent: {} }),
     );

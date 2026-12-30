@@ -139,7 +139,7 @@ export const computerLabel = (computer: string | undefined): string =>
  * change, whole: any other may be one a person gave ("this old Mac").
  */
 export const atStart = (name: string): string =>
-  /^(this (Mac|PC|computer|iPhone)|your computer)$/.test(name)
+  /^(this (Mac|PC|computer|iPhone)|your computer|the computer it runs on)$/.test(name)
     ? name[0]!.toUpperCase() + name.slice(1)
     : name;
 

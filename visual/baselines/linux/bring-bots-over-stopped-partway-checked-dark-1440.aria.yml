@@ -21,7 +21,7 @@
   - status
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots run on an agent on your computer.
+  - paragraph: Your first bot runs on Claude Code. Clawtrate keeps its chats on this Mac.
   - heading "What your bots run on" [level=3]
   - list:
     - listitem:
@@ -48,13 +48,18 @@
       - text: Otto Already here · nothing new
     - listitem:
       - checkbox "Juniper" [checked]
-      - text: Juniper Already here · 17 new chats · may be incomplete Claude Code
+      - text: Juniper Already here · 17 new chats · not complete yet Claude Code
     - listitem:
       - checkbox "Marlow" [checked]
       - text: Marlow New · 9 chats Claude Code
     - listitem:
       - checkbox "Pip" [checked]
       - text: Pip New · 2 routines · 1 skill Claude Code
+  - heading "Ask before changes" [level=4]
+  - radiogroup "Ask before changes":
+    - radio "Ask me first"
+    - radio "Let it work without asking" [checked]
   - paragraph: Changes you made to a bot here are kept.
+  - paragraph: The new bots can change or delete files and run commands on this Mac without checking with you.
   - button "Bring over what's new"
 - status
