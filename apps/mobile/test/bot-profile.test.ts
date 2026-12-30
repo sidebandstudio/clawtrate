@@ -2355,6 +2355,22 @@ it.each(["bot", "computer", "pairing"])(
   },
 );
 
+it.each<[string, Partial<Bot>]>([
+  ["its profile access is turned off", { usesProfile: false }],
+  ["it moves to another computer", { worksOn: "second" }],
+  ["its folder goes missing", { missingFolder: "missing" }],
+])("#8239: an answer from before %s isn't shown as what the bot gets", async (_, bot) => {
+  const old = deferred<TurnContext>();
+  const read = vi.fn(async () => preview).mockReturnValueOnce(old.promise);
+  const { press, change, texts } = await memoryPreview(read);
+  await press("Preview context");
+  await change(bot);
+  await act(async () => old.resolve({ ...preview, note: "Old answer" }));
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(texts()).not.toContain("Old answer");
+  expect(texts()).toContain("Next");
+});
+
 it("#8239: preview text stays selectable and redacts credentials in parts, the placeholder, note, files and skills", async () => {
   const long = "paragraph\n".repeat(3000);
   const { view, press, texts } = await memoryPreview(async () => ({

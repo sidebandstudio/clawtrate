@@ -1456,7 +1456,17 @@ export function BotProfile({
                       <ContextPreview
                         botId={bot.id}
                         name={name}
-                        scope={engine && visible ? instructionsKey : null}
+                        // What the bot is given changes with these too.
+                        scope={
+                          engine && visible && instructionsKey !== null
+                            ? JSON.stringify([
+                                instructionsKey,
+                                bot.usesProfile,
+                                bot.worksOn,
+                                bot.missingFolder,
+                              ])
+                            : null
+                        }
                         connection={connection}
                         where={machine}
                       />
