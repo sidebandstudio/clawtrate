@@ -98,6 +98,8 @@ import {
   PAUSE_MS,
   POOL,
   reason,
+  readRefresh,
+  readTo,
   refreshedMessages,
   SAY_AFTER_MS,
   SEARCH_WORDS,
@@ -675,9 +677,9 @@ export function SearchPalette({
   // Every change to the text, and every change of connection, starts a new generation: a reply,
   // retry or open from an earlier one is dropped before it changes anything (search.md §6).
   const generation = useRef(0);
-  const latest = useRef({ query, state, connected, kept });
+  const latest = useRef({ query, state, connected, kept, rawMessages });
   useEffect(() => {
-    latest.current = { query, state, connected, kept };
+    latest.current = { query, state, connected, kept, rawMessages };
   });
   const lanes = useRef({ messages: Promise.resolve(), routines: Promise.resolve() });
   const pool = useRef<{ busy: number; queue: Array<() => void> }>({ busy: 0, queue: [] });
@@ -758,67 +760,10 @@ export function SearchPalette({
     [],
   );
 
-  /**
-   * Reads on for older messages after `from`, a part at a time, until all are read or enough: by
-   * itself at first, then as the person asks (`pressed`).
-   */
-  const searchOlder = useCallback(
-    async (gen: number, q: string, from: SearchedTo, pressed: boolean) => {
-      const set = (change: (older: SearchedOlder) => SearchedOlder) =>
-        setMessages((now) =>
-          now.status === "done"
-            ? { ...now, older: change(now.older ?? { replies: [], reading: true }) }
-            : now,
-        );
-      set((older) => ({
-        ...older,
-        reading: true,
-        ...(pressed && { asked: older.asked ?? older.replies.length }),
-      }));
-      let after: SearchedTo | undefined = from;
-      // The first search is one of the parts read by itself.
-      for (let part = pressed ? 0 : 1; after && part < SEARCH_PARTS; part += 1) {
-        const stamped = stampFor(gen);
-        if (stamped === null) return;
-        const asked: Promise<MessageSearch> = withDeadline(
-          bridge.invoke({
-            type: "searchMessages",
-            query: q,
-            botId: null,
-            readsOn: true,
-            settled: true,
-            after,
-            ...stamped,
-          }),
-          where,
-        );
-        lanes.current.messages = asked.then(
-          () => {},
-          () => {},
-        );
-        // One that fails stops here: how far it got is said, with the way to go on.
-        const reply: MessageSearch | null = await asked.catch(() => null);
-        if (gen !== generation.current) return;
-        if (reply === null) break;
-        after = reply.searchedTo;
-        set((older) => ({
-          ...older,
-          replies: [...older.replies, reply],
-          reading: after !== undefined,
-        }));
-      }
-      set((older) => ({ ...older, reading: false }));
-    },
-    [bridge, stampFor, where],
-  );
-
-  const searchMessages = useCallback(
-    async (gen: number, q: string, refresh?: MessagesState) => {
-      if (!refresh) setMessages({ status: "searching" });
-      await lanes.current.messages;
-      if (gen !== generation.current) return;
+  const messagePage = useCallback(
+    (gen: number, q: string, after?: SearchedTo) => {
       const stamped = stampFor(gen);
-      if (stamped === null) return;
+      if (gen !== generation.current || stamped === null) return Promise.resolve(null);
       const asked = withDeadline(
         bridge.invoke({
           type: "searchMessages",
@@ -826,6 +771,7 @@ export function SearchPalette({
           botId: null,
           readsOn: true,
           settled: true,
+          ...(after && { after }),
           ...stamped,
         }),
         where,
@@ -834,29 +780,79 @@ export function SearchPalette({
         () => {},
         () => {},
       );
-      try {
-        const reply = await asked;
+      return asked;
+    },
+    [bridge, stampFor, where],
+  );
+
+  /**
+   * Reads on for older messages after `from`, a part at a time, until all are read or enough: by
+   * itself at first, then as the person asks (`pressed`).
+   */
+  const searchOlder = useCallback(
+    async (gen: number, q: string, from: SearchedTo, pressed: boolean) => {
+      const set = (end: SearchedTo | undefined, change: (older: SearchedOlder) => SearchedOlder) =>
+        setMessages((now) =>
+          now.status === "done" && readTo(now) === end
+            ? { ...now, older: change(now.older ?? { replies: [], reading: true }) }
+            : now,
+        );
+      set(from, (older) => ({
+        ...older,
+        reading: true,
+        ...(pressed && { asked: older.asked ?? older.replies.length }),
+      }));
+      let after: SearchedTo | undefined = from;
+      // The first search is one of the parts read by itself.
+      for (let part = pressed ? 0 : 1; after && part < SEARCH_PARTS; part += 1) {
+        // One that fails stops here: how far it got is said, with the way to go on.
+        const reply: MessageSearch | null = await messagePage(gen, q, after).catch(() => null);
         if (gen !== generation.current) return;
-        const keys = new Set(
+        if (reply === null) break;
+        set(after, (older) => ({
+          ...older,
+          replies: [...older.replies, reply],
+          reading: reply.searchedTo !== undefined,
+        }));
+        after = reply.searchedTo;
+      }
+      set(after, (older) => ({ ...older, reading: false }));
+    },
+    [messagePage],
+  );
+
+  const searchMessages = useCallback(
+    async (gen: number, q: string, refresh = false) => {
+      if (!refresh) setMessages({ status: "searching" });
+      await lanes.current.messages;
+      if (gen !== generation.current) return;
+      const listed = () =>
+        new Set(
           Object.values(latest.current.state.tasksByBot).flatMap((list) =>
             list.map((task) => task.key),
           ),
         );
-        if (
-          refresh &&
-          (refresh.status !== "done" || refresh.older || refresh.each || refresh.reply.hits.length)
-        ) {
-          setMessages((now) => refreshedMessages(now, reply, keys));
-          return;
+      if (refresh) {
+        const fresh = await readRefresh(
+          () => latest.current.rawMessages,
+          (after) => messagePage(gen, q, after),
+        ).catch(() => null);
+        if (fresh && gen === generation.current) {
+          const keys = listed();
+          setMessages((now) => refreshedMessages(now, fresh, keys));
         }
-        setMessages({ status: "done", reply, listed: keys, each: null });
+        return;
+      }
+      try {
+        const reply = await messagePage(gen, q);
+        if (!reply || gen !== generation.current) return;
+        setMessages({ status: "done", reply, listed: listed(), each: null });
         if (reply.searchedTo) void searchOlder(gen, q, reply.searchedTo, false);
       } catch (error) {
-        if (!refresh && gen === generation.current)
-          setMessages({ status: "failed", error: reason(error) });
+        if (gen === generation.current) setMessages({ status: "failed", error: reason(error) });
       }
     },
-    [bridge, searchOlder, stampFor, where],
+    [messagePage, searchOlder],
   );
 
   const routinePage = useCallback(
@@ -1073,9 +1069,9 @@ export function SearchPalette({
     callLatest.current.ask(gen);
   }, [connectionKey, restart]);
 
-  useNewMessages(state.transcripts, connected ? query : "", connectionKey, () => {
-    void searchMessages(generation.current, query, rawMessages);
-  });
+  useNewMessages(state.transcripts, connected ? query : "", connectionKey, () =>
+    searchMessages(generation.current, query, true),
+  );
 
   const searchStamp = useMemo(
     () => (state.connection.engine === true ? stampOf(state.connection) : null),

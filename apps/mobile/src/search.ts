@@ -21,6 +21,8 @@ import {
   PAUSE_MS,
   POOL,
   reason,
+  readRefresh,
+  readTo,
   refreshedMessages,
   SEARCH_PARTS,
   withDeadline,
@@ -183,14 +185,14 @@ export function createSearch({ send, read }: SearchDeps) {
       const now = state.messages;
       if (now.status !== "done" || !now.older || now.older.reading) return;
       const { replies, asked = replies.length } = now.older;
-      after = (replies.at(-1) ?? now.reply).searchedTo;
+      after = readTo(now);
       if (!after) return;
       set({ messages: { ...now, older: { replies, asked, reading: true } } });
     } else if (!refresh) setMessages(gen, () => ({ status: "searching" }));
     await lane;
-    for (let part = 0; part < SEARCH_PARTS; part++) {
+    const page = async (after?: SearchedTo) => {
       while (hidden() && gen === state.generation) await untilVisible();
-      if (!valid()) return;
+      if (!valid()) return null;
       const asked = withDeadline(
         send({
           type: "searchMessages",
@@ -205,31 +207,46 @@ export function createSearch({ send, read }: SearchDeps) {
         () => {},
         () => {},
       );
+      return asked;
+    };
+    const listed = () =>
+      new Set(Object.values(read().tasksByBot).flatMap((list) => list.map((task) => task.key)));
+    if (refresh) {
+      const fresh = await readRefresh(() => state.messages, page).catch(() => null);
+      if (fresh && valid()) set({ messages: refreshedMessages(state.messages, fresh, listed()) });
+      return;
+    }
+    for (let part = 0; part < SEARCH_PARTS; part++) {
       try {
-        const reply = await asked;
-        if (!valid()) return;
+        const reply = await page(after);
+        if (!reply || !valid()) return;
         const now = state.messages;
         const reading = !!reply.searchedTo && part + 1 < SEARCH_PARTS;
-        if (after && now.status === "done" && now.older) {
+        if (after) {
+          if (now.status !== "done" || !now.older || readTo(now) !== after) return;
           const older = { ...now.older, replies: [...now.older.replies, reply], reading };
           set({ messages: { ...now, older } });
         } else {
-          const listed = new Set(
-            Object.values(read().tasksByBot).flatMap((list) => list.map((task) => task.key)),
-          );
-          if (refresh && (now.status !== "done" || now.older || now.each || now.reply.hits.length))
-            return set({ messages: refreshedMessages(now, reply, listed) });
           const older = reply.searchedTo && { replies: [], reading };
-          set({ messages: { status: "done", reply, listed, each: null, ...(older && { older }) } });
+          set({
+            messages: {
+              status: "done",
+              reply,
+              listed: listed(),
+              each: null,
+              ...(older && { older }),
+            },
+          });
         }
         after = reply.searchedTo;
         if (!after) return;
       } catch (error) {
         if (!valid()) return;
         const now = state.messages;
-        if (now.status === "done" && now.older)
-          set({ messages: { ...now, older: { ...now.older, reading: false } } });
-        else if (!refresh) set({ messages: { status: "failed", error: reason(error) } });
+        if (after) {
+          if (now.status === "done" && now.older && readTo(now) === after)
+            set({ messages: { ...now, older: { ...now.older, reading: false } } });
+        } else set({ messages: { status: "failed", error: reason(error) } });
         return;
       }
     }
@@ -343,8 +360,8 @@ export function createSearch({ send, read }: SearchDeps) {
     },
 
     refreshMessages() {
-      if (query() && connected() && !hidden() && timer === null)
-        void searchMessages(state.generation, query(), "refresh");
+      if (query() && connected() && timer === null && state.messages.status !== "idle")
+        return searchMessages(state.generation, query(), "refresh");
     },
 
     older() {

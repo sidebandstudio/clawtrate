@@ -38,6 +38,7 @@ import {
   View,
 } from "react-native";
 import { ClockRow, ScreenFrame, useSidePaneIndicators } from "../components/ScreenFrame.tsx";
+import { useInFront } from "../components/motion.ts";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { NavBarScreen } from "../components/NavBar.tsx";
 import type { SearchBarCommands } from "react-native-screens";
@@ -199,13 +200,23 @@ export function Search({
     letGo();
   };
 
+  const foreground = useInFront(true);
   const cancelCovered = useEffectEvent(cancelOpening);
   useLayoutEffect(() => {
     if (covered && asked.current?.status === "loading") cancelCovered();
-    search.cover(covered);
+    search.cover(covered || !foreground);
     search.roster(kept);
     search.connection(state.connection);
-  }, [search, state.connection, covered, kept, state.bots, state.tasksByBot, state.showGatewayBot]);
+  }, [
+    search,
+    state.connection,
+    covered,
+    foreground,
+    kept,
+    state.bots,
+    state.tasksByBot,
+    state.showGatewayBot,
+  ]);
   // A new query or connection: the result being read for the one before goes, and its task.
   useEffect(() => {
     asked.current = null;

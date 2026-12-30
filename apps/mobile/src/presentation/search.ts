@@ -739,9 +739,10 @@ export function placeLine(
  * A group's first rows and the action that shows the rest: in All, its first 3 and "See all",
  * which chooses its scope; in a scope, its first 5 and "Show all", in place (search.md §7, §11).
  */
-function cut(group: SearchGroup, { scope, shown }: SearchInput): SearchGroup {
+function cut(group: SearchGroup, { scope, shown, messages }: SearchInput): SearchGroup {
   const total = group.sections.reduce((sum, section) => sum + section.rows.length, 0);
-  const first = scope === "all" ? ALL_ROWS : FIRST_ROWS;
+  const added = group.id === "messages" && messages.status === "done" ? (messages.added ?? 0) : 0;
+  const first = (scope === "all" ? ALL_ROWS : FIRST_ROWS) + added;
   const key = scope === "unread" ? "unread" : group.id;
   const seeAll = scope === "all" && SCOPE_OF[group.id];
   if (total <= first || (!seeAll && shown.has(key))) return group;
