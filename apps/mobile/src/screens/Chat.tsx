@@ -1012,7 +1012,7 @@ function TeamRequest({
     );
     return () => {
       live = false;
-      void send({ type: "closeSession", key }).catch(() => {});
+      void send({ type: "closeSession", key, preview: true }).catch(() => {});
     };
   }, [send, key, pending]);
   const transcript = useSyncExternalStore(
