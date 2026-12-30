@@ -19,6 +19,7 @@ import { createElement } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { setBotSettingsOpener } from "../src/bots/settings-request.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { OpenTaskContext } from "../src/cards/context.tsx";
 import { Conversation } from "../src/Conversation.tsx";
 import { readDraft, writeDraft } from "../src/kept-drafts.ts";
 import { forgetSheets } from "../src/kept-sheets.ts";
@@ -111,7 +112,13 @@ let now: ClawtrateState;
 const BEDS = { id: "f1", name: "beds.txt", type: "text/plain", size: 4 };
 /** Where the engine has no such chat any more. */
 let gone = false;
-async function mount(state: ClawtrateState, task = TASK, items = ITEMS) {
+async function mount(
+  state: ClawtrateState,
+  task = TASK,
+  items = ITEMS,
+  open: React.ContextType<typeof OpenTaskContext> = null,
+  pending?: Promise<{ key: string }>,
+) {
   // One left open would still look for files, among what the next one asks.
   await act(() => shown?.unmount());
   asked = [];
@@ -129,6 +136,7 @@ async function mount(state: ClawtrateState, task = TASK, items = ITEMS) {
     send: async () => {},
     invoke: (command: BridgeCommand) => {
       asked.push(command);
+      if (command.type === "branchTask") return pending ?? Promise.resolve({ key: "new" });
       if (command.type === "readMessageFiles") return readFiles();
       if (command.type === "readRoutineFiles") {
         if (gone) return Promise.reject(new Error("That task does not exist."));
@@ -146,12 +154,16 @@ async function mount(state: ClawtrateState, task = TASK, items = ITEMS) {
     shown = create(
       createElement(BridgeProvider, {
         bridge,
-        children: createElement(Conversation, {
-          ...{ task, bot: OTTO, taskCount: 1, discovery: state.discovery, transcript },
-          ...{ openError: null, panelOpen: false, strip: null, refreshNote: false },
-          ...{ interactive: true, connection: state.connection, online: true, current: true },
-          ...{ onTogglePanel() {}, onOpenPanel() {}, onBack() {}, onReload() {} },
-        } as never),
+        children: createElement(
+          OpenTaskContext.Provider,
+          { value: open },
+          createElement(Conversation, {
+            ...{ task, bot: OTTO, taskCount: 1, discovery: state.discovery, transcript },
+            ...{ openError: null, panelOpen: false, strip: null, refreshNote: false },
+            ...{ interactive: true, connection: state.connection, online: true, current: true },
+            ...{ onTogglePanel() {}, onOpenPanel() {}, onBack() {}, onReload() {} },
+          } as never),
+        ),
       }),
     );
   });
@@ -474,4 +486,48 @@ describe("#5961: Make routine from your own message on the Mac", () => {
       input: { botId: "otto", name: "Tomato check", text: ASK },
     });
   });
+});
+
+it("#8156: More offers New task from here on a finished reply only with engine support and opens its new task for typing", async () => {
+  const state = stateFor(true);
+  const items = ITEMS.map((item) =>
+    item.role === "assistant" ? { ...item, branchable: true as const } : item,
+  );
+  const open = vi.fn();
+  await mount(state, TASK, items, open);
+  const label = "New task from here";
+  expect(labels(await more("theirs"))).not.toContain(label);
+  await act(() => shown?.unmount());
+  await mount(
+    { ...state, connection: { ...state.connection, branchTask: true } },
+    TASK,
+    items,
+    open,
+  );
+  expect(labels(await more("mine"))).not.toContain(label);
+  await choose(await more("theirs"), label);
+  expect(asked).toContainEqual({ type: "branchTask", key: KEY, messageId: "theirs" });
+  expect(open).toHaveBeenCalledWith("otto", "new", "compose");
+});
+
+it("#8156: pressing New task from here twice while waiting sends a single Mac command", async () => {
+  const state = stateFor(true);
+  const items = ITEMS.map((item) =>
+    item.role === "assistant" ? { ...item, branchable: true as const } : item,
+  );
+  const pending = Promise.withResolvers<{ key: string }>();
+  const open = vi.fn();
+  await mount(
+    { ...state, connection: { ...state.connection, branchTask: true } },
+    TASK,
+    items,
+    open,
+    pending.promise,
+  );
+  const entries = await more("theirs");
+  await choose(entries, "New task from here");
+  await choose(entries, "New task from here");
+  expect(asked.filter((c) => c.type === "branchTask")).toHaveLength(1);
+  await act(async () => pending.resolve({ key: "made" }));
+  expect(open).toHaveBeenCalledTimes(1);
 });

@@ -16,6 +16,7 @@ import { opened } from "../src/bots/on-top.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { ClosedChat } from "../src/ClosedChat.tsx";
 import { Composer, reachable } from "../src/Composer.tsx";
+import { setDraftAnswers } from "../src/draft-answers.ts";
 import { readDraft, writeDraft } from "../src/kept-drafts.ts";
 import { act, create, setUpRailWorld, type Renderer } from "./rail-harness.ts";
 
@@ -135,6 +136,7 @@ async function chat() {
     )[0];
   return {
     asked,
+    home,
     draft: () => readDraft(home),
     /** Dictate listens, and has heard a word. */
     listen: () =>
@@ -171,6 +173,18 @@ it("#7463: a focused menu, listbox or select keeps the draft, run and Dictate un
   Object.assign(document, { activeElement: null });
   expect(await press(".", COMMAND)).toBe(true);
   expect(at.asked).toEqual(["stopRun"]);
+});
+
+it("#7010: ⌘L adds nothing to an answer on its way", async () => {
+  const at = await chat();
+  vi.stubGlobal("getSelection", () => "A passage");
+  const sent = { gatewayId: "here", target: 1, connectedAt: 1 };
+  await act(() => setDraftAnswers(at.home, "q1", sent));
+  expect(await press("l", COMMAND)).toBe(false);
+  expect(at.draft()).toBe(DRAFT);
+  await act(() => setDraftAnswers(at.home, "q1"));
+  expect(await press("l", COMMAND)).toBe(true);
+  expect(at.draft()).toBe(`${DRAFT}\nA passage`);
 });
 
 describe("#7075: a dialog over the chat keeps the window's keys from it", () => {

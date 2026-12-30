@@ -7,7 +7,7 @@
 import type { TeamAsked, TeamEntry, TeamStopped } from "./bot-teams.ts";
 import { activeRun, isActive, standsAt, type Run, type Step } from "./runs.ts";
 import type { ChatFile, ChatPicture, Transcript, TranscriptItem } from "./types.ts";
-import { onlyOthers } from "./who-answers.ts";
+import { onlyOthers, takesAnswer } from "./who-answers.ts";
 
 /** One bot asked from the chat, by its lead's run or by a person's "@" message. */
 export type TeamAsk = {
@@ -339,8 +339,20 @@ export function openChat(
         : []),
     ];
   });
+  const pending = new Set<string>();
   for (const entry of read.entries) {
-    if (entry.kind === "answer" || entry.card.status === "pending") continue;
+    if (entry.kind === "answer") continue;
+    if (entry.card.status === "pending") {
+      // Older engines only identify these questions on the page that contains them.
+      if (
+        entry.kind === "question" &&
+        entry.card.runId &&
+        takesAnswer(entry.card) &&
+        !entry.card.questions.some((q) => q.secret)
+      )
+        pending.add(entry.card.runId);
+      continue;
+    }
     const ask = asks.get(entry.taskKey);
     if (ask)
       placed.push(
@@ -350,9 +362,14 @@ export function openChat(
   const merged = withPlaced(items, placed);
 
   // The bots that wait on the person, after everything said: as a chat's own waiting cards.
-  for (const ask of asks.values())
-    if (ask.stand?.state === "waiting")
+  for (const ask of asks.values()) {
+    const stand = ask.stand;
+    if (
+      stand?.state === "waiting" ||
+      (stand?.openQuestion ?? (stand?.run && pending.has(stand.run.id)))
+    )
       merged.push(only(needsRow(ask.taskKey), null, { kind: "needs", ask }));
+  }
 
   const rowOf = new Map(
     merged.flatMap((item, at) => {

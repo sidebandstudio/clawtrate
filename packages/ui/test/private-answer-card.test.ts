@@ -248,6 +248,24 @@ it("#7284: an answer stays masked when the same question returns without its sec
   await at.close();
 });
 
+it("#8105: a slow receipt leaves words typed after reopening the same question", async () => {
+  const here = await app();
+  const pending = chat([asks(false)]);
+  const first = await here.card(pending, { answerOnly: true });
+  await first.type("By the pond");
+  await first.enter();
+  await first.close();
+  const reopened = await here.card(pending);
+  await reopened.type("Beyond the garden gate");
+  await here.takes();
+  await reopened.close();
+  expect(here.sent).toMatchObject([
+    { type: "answerQuestion", answers: { answer: ["By the pond"] } },
+  ]);
+  expect(kept()).toContain("Beyond the garden gate");
+  expect(kept()).not.toContain("By the pond");
+});
+
 it("#7284: a settled question in a Brief or embedded request leaves the unsent answer for its chat", async () => {
   const here = await app();
   // Both views draw the same answer-only card with the source task's key.
@@ -545,4 +563,22 @@ it("#7519: one private question keeps the entire card in its own window", async 
   expect(b.fields()[0]).toBe("");
   await b.close();
   await a.close();
+});
+
+it("#8375: a question opened again shows the answer typed in another window since", async () => {
+  const transcript = chat([asks(false)]);
+  const [first, second] = [await app(), await app()];
+  const a = await first.card(transcript);
+  expect(a.fields()).toEqual([""]);
+  await a.close();
+  const b = await second.card(transcript);
+  await b.type("Thursday morning");
+  await b.close();
+  const again = await first.card(transcript);
+  expect(again.fields()).toEqual(["Thursday morning"]);
+  await again.type("Friday");
+  await again.close();
+  const last = await second.card(transcript);
+  expect(last.fields()).toEqual(["Friday"]);
+  await last.close();
 });

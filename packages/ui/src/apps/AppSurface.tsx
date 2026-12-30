@@ -10,7 +10,15 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode, type RefObje
 import { shallowEqual, useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { Confirm } from "../bots/Dialog.tsx";
 import { PageSurface } from "../work/InteractivePage.tsx";
-import { KeptPage, KeptWords, useKeptPages, usePagePlace } from "../work/KeptPages.tsx";
+import {
+  KeptPage,
+  KeptWords,
+  useAppPlace,
+  useDrops,
+  useKeptPages,
+  usePagePlace,
+  type TypedField,
+} from "../work/KeptPages.tsx";
 import { pageResult } from "../work/page-values.ts";
 import { onEntryCopy } from "./entry-copy.ts";
 import { drawApp, openAlready, openApp, type OpenApp } from "./open-apps.ts";
@@ -77,8 +85,13 @@ function Surface({
   fallbackFocus,
 }: SurfaceProps & { connected: boolean; engine: string | null; pairing: string }) {
   const bridge = useBridge();
+  const canUndo = useClawtrateSelector(
+    ({ connection }) =>
+      connection.status === "connected" && connection.canOperate && connection.saved === undefined,
+  );
   const n = trial ?? app.version;
   const keptPages = useKeptPages();
+  const appPlace = useAppPlace(engine, pairing, app.id);
   const place = usePagePlace(keep?.task, keep?.file, app.id);
   // The form put away with the chat comes back in the design it was begun in.
   const [kept] = useState(() => keptPages?.waiting(place)?.about as Kept | undefined);
@@ -144,6 +157,7 @@ function Surface({
           </button>
         </div>
       )}
+      {!running && trial === undefined && <KeptWords place={place} app={appPlace} />}
       {running ? (
         <Running
           key={`${running.key}:${shown.n}`}
@@ -151,7 +165,9 @@ function Surface({
           source={running.sources.get(shown.n)!.source}
           collections={running.sources.get(shown.n)!.collections}
           session={running.session}
+          appPlace={trial === undefined ? appPlace : null}
           atRisk={running.atRisk}
+          canUndo={app.saved && canUndo}
           resting={resting}
           {...(keep && {
             place,
@@ -241,12 +257,33 @@ function SwitchDesign({
   );
 }
 
+const entryCount = (n: number) => (n === 1 ? "1 entry" : `${n} entries`);
+
+// A normal save finishes before this appears. More entries can queue behind the first.
+function AwaitingSave({ count, inline }: { count: number; inline: boolean }) {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setShow(true), 1_000);
+    return () => clearTimeout(timer);
+  }, []);
+  if (!show) return null;
+  const line = `${entryCount(count)} waiting for confirmation`;
+  if (inline) return <span>{line}</span>;
+  return (
+    <div className="app-surface-bar" data-quiet="">
+      <p role="status">{line}</p>
+    </div>
+  );
+}
+
 function Running({
   name,
   source,
   collections,
   session,
+  appPlace,
   atRisk,
+  canUndo,
   resting,
   onEdited,
   offer,
@@ -261,7 +298,9 @@ function Running({
   source: string;
   collections: AppCollection[];
   session: AppSession;
+  appPlace: string | null;
   atRisk: () => number;
+  canUndo: boolean;
   resting: boolean | undefined;
   onEdited: (edited: boolean) => void;
   offer?: ReactNode;
@@ -281,10 +320,15 @@ function Running({
     () => session.state,
     () => session.state,
   );
-  const { status, connected, pending, unsaved, why } = state;
+  const { status, connected, pending, unsaved } = state;
+  const why =
+    state.needsRestore && canUndo
+      ? "An entry was deleted. In Apps, check What changed for Undo."
+      : state.why;
   const [valuesVersion, setValuesVersion] = useState(0);
   const [refresh, setRefresh] = useState<(() => void) | null>(null);
-  const [drops, setDrops] = useState(false);
+  const [unstored, setUnstored] = useState<readonly TypedField[] | null>([]);
+  const drops = useDrops(appPlace, unstored);
   const keptPages = useKeptPages();
   useEffect(() => {
     onUnsaved?.(pending);
@@ -293,7 +337,10 @@ function Running({
   const lost = useSyncExternalStore(onEntryCopy, atRisk, atRisk);
   const waiting = !lost && !connected && why === null;
   const total = lost ? Math.max(lost, pending) : unsaved;
-  const count = total === 1 ? "1 entry" : `${total} entries`;
+  const confirming = connected && !lost && pending > unsaved && (
+    <AwaitingSave count={pending - unsaved} inline={total > 0} />
+  );
+  const count = entryCount(total);
   const details =
     state.review && (!waiting || unsaved > 1) ? reviewLines(collections, state.review) : [];
   const line = waiting ? `${count} waiting` : `${count} not saved`;
@@ -304,13 +351,14 @@ function Running({
       </div>
     );
   const page = {
-    ...{ title: name, source, app: session, resting, onEdited },
+    ...{ title: name, source, app: session, appPlace, resting, onEdited },
     fills: height === undefined,
     synced: valuesVersion > 0,
-    onTyped: (_typed: unknown, drops: boolean) => setDrops(drops),
-    onRefresh: (offer: (() => void) | null) => {
-      setRefresh(() => offer);
-      if (offer) return;
+    onTyped: (_typed: unknown, fields: readonly TypedField[] | null) => setUnstored(fields),
+    onRefresh: (offer?: (() => void) | null) => {
+      setRefresh(() => offer ?? null);
+      // Restarting on frame cleanup would hide the failure and its Try again button.
+      if (offer !== null) return;
       // The page starts over with the saved values: what was unfinished in it was given up.
       keptPages?.forget(place ?? null);
       setValuesVersion((n) => n + 1);
@@ -335,7 +383,7 @@ function Running({
           />
         )}
       </div>
-      {place && <KeptWords place={place} />}
+      <KeptWords place={place ?? null} app={appPlace} />
       {offer}
       {total > 0 ? (
         <div
@@ -350,12 +398,13 @@ function Running({
             {lost > 0 && (
               <span>
                 {lost < total
-                  ? `Quitting now will lose ${lost === 1 ? "1 entry" : `${lost} entries`}.`
+                  ? `Quitting now will lose ${entryCount(lost)}.`
                   : lost === 1
                     ? "Quitting now will lose this entry."
                     : "Quitting now will lose these entries."}
               </span>
             )}
+            {confirming}
             {details.map((detail, index) => (
               <span key={index}>{detail}</span>
             ))}
@@ -379,7 +428,7 @@ function Running({
               Discard
             </button>
           )}
-          {connected && unsaved > 0 && (status === "failed" || state.review?.canRetry) && (
+          {connected && unsaved > 0 && state.canRetry && (
             <button
               type="button"
               className="button"
@@ -422,12 +471,12 @@ function Running({
         <div className="app-surface-bar">
           <p role="status">{why}</p>
         </div>
+      ) : !connected ? (
+        <div className="app-surface-bar" data-quiet="">
+          <p role="status">{NOT_CONNECTED}</p>
+        </div>
       ) : (
-        !connected && (
-          <div className="app-surface-bar" data-quiet="">
-            <p role="status">{NOT_CONNECTED}</p>
-          </div>
-        )
+        confirming
       )}
     </>
   );

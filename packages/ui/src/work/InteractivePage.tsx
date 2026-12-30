@@ -11,6 +11,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import {
+  APP_ENTRY_ERRORS,
   gatewayStamp,
   pageValueChanges,
   type AppSession,
@@ -24,6 +25,7 @@ import { CardEnvContext } from "../cards/context.tsx";
 import { HandedNote, handedNote, useHandedText, type HandedRead } from "../HandedPreview.tsx";
 import { CloseIcon, DownloadIcon, EditIcon, ExpandIcon, EyeIcon, RefreshIcon } from "../icons.tsx";
 import { draftScopeOf } from "../legacy-drafts.ts";
+import { stillMotion } from "../rail-motion.ts";
 import { pressedIn } from "../reading-line.ts";
 import { pageEditsHere } from "../unsent-here.ts";
 import { useLiveFrame } from "./live-frame.ts";
@@ -76,6 +78,7 @@ import {
 import { OFFERS_SAVE_AS_APP } from "./save-as-app.ts";
 import { PageEditsBar, PageMarks, PageNote, type Box } from "./PageEdits.tsx";
 import {
+  MAX_REFUSED_CHARS,
   KeptPage,
   KeptWords,
   onlyTyped,
@@ -114,6 +117,7 @@ type Pin = { key: number; id: number } & PartPlace;
 
 const isBox = (value: unknown): value is Box =>
   Array.isArray(value) && value.length === 4 && value.every(Number.isFinite);
+type Submitted = { fields: unknown; form: number; input?: number };
 const typedIn = (value: unknown): TypedField[] | null =>
   Array.isArray(value) &&
   value.every(
@@ -172,6 +176,7 @@ export function PageSurface({
   title,
   result,
   app,
+  appPlace,
   synced,
   onRefresh,
   fills = false,
@@ -195,8 +200,9 @@ export function PageSurface({
   title: string;
   result?: string;
   app?: AppSession;
+  appPlace?: string | null;
   synced?: boolean;
-  onRefresh?: (offer: (() => void) | null) => void;
+  onRefresh?: (offer?: (() => void) | null) => void;
   fills?: boolean;
   /** A full app kept out of view between visits. */
   resting?: boolean | undefined;
@@ -204,10 +210,10 @@ export function PageSurface({
   putAway?: boolean;
   onEdited?: (edited: boolean) => void;
   /**
-   * What stands in the unfinished fields; null when it is too much to tell. `drops`: the page hasn't
-   * stored all of it, so a new start loses some.
+   * What stands in the unfinished fields, and those of them a new start wouldn't fill in, as the page
+   * hasn't stored them. Null when it is too much to tell.
    */
-  onTyped?: (typed: readonly TypedField[] | null, drops: boolean) => void;
+  onTyped?: (typed: readonly TypedField[] | null, unstored: readonly TypedField[] | null) => void;
   start?: PageValues;
   marking?: boolean;
   away?: boolean;
@@ -232,7 +238,7 @@ export function PageSurface({
   );
   // A page met again goes on as it began: only a new frame starts from newer values.
   const [begunSynced] = useState(synced);
-  const refresh = useEffectEvent((offer: (() => void) | null) => onRefresh?.(offer));
+  const refresh = useEffectEvent((offer?: (() => void) | null) => onRefresh?.(offer));
   const session = useRef(app);
   const isAway = useRef(putAway);
   // Before the rest: a page met again has its records before its clocks go on.
@@ -266,8 +272,18 @@ export function PageSurface({
   const [attempt, setAttempt] = useState(0);
   const close = useEffectEvent(onClose);
   const reportEdit = useEffectEvent((value: boolean) => onEdited?.(value));
-  const typedNow = useEffectEvent((typed: TypedField[] | null, drops: boolean) =>
-    onTyped?.(typed, drops),
+  const keptPages = useKeptPages();
+  const entry = useEffectEvent(
+    (frame: symbol, typed: TypedField[] | null, submitted?: Submitted) => {
+      if (isAway.current || !appPlace || !submitted || !keptPages) return;
+      const { fields, form, input } = submitted;
+      const from = input === undefined ? undefined : typed?.[input];
+      return keptPages.entry(appPlace, typedIn(fields), { frame, form }, from);
+    },
+  );
+  const typedNow = useEffectEvent(
+    (typed: TypedField[] | null, unstored: readonly TypedField[] | null) =>
+      onTyped?.(typed, unstored),
   );
   // What it is to start with wins over what it was left with: it is what the person saw last.
   const [carried] = useState(() => start ?? []);
@@ -320,18 +336,24 @@ export function PageSurface({
       hold(value);
       reportEdit(value);
     };
+    function closeFrame() {
+      edited(false);
+      records.close();
+      refresh();
+    }
     const root = document.documentElement;
     const scheme = window.matchMedia("(prefers-color-scheme: dark)");
     const values = () =>
       result === undefined ? (session.current?.values() ?? []) : pageValues(result);
     let changes: ReturnType<typeof pageValueChanges>;
     let typed: TypedField[] | null = [];
+    let frameKey = Symbol();
     // What this page stored itself, now and when nothing in it was unfinished.
     let own: PageValues = [];
     let before = own;
     const tellTyped = () => {
       if (typed?.length === 0) before = own;
-      typedNow(typed, typed === null || onlyTyped(typed, before, own).length > 0);
+      typedNow(typed, typed && onlyTyped(typed, before, own));
     };
     function open() {
       const kept = started ? undefined : values();
@@ -354,6 +376,7 @@ export function PageSurface({
                   app: {
                     connected: session.current.state.connected,
                     keepsValues: session.current.keepsValues,
+                    copyLimit: MAX_REFUSED_CHARS,
                     synced: begunSynced,
                   },
                   fills,
@@ -404,7 +427,8 @@ export function PageSurface({
         return;
       }
       if (data.listening) {
-        edited(false);
+        closeFrame();
+        frameKey = Symbol();
         typed = [];
         tellTyped();
         started = false;
@@ -412,7 +436,6 @@ export function PageSurface({
         pressedIn(frame, false);
         // A new start of the page: where the last one drew its parts says nothing of this one.
         mark({ pinned: new Map(), lost: new Set() });
-        records.close();
         open();
         records.start();
         return;
@@ -421,8 +444,15 @@ export function PageSurface({
         records.receive({ editing: data.editing });
         return;
       }
+      if (started && typeof data.appRefusal === "string") {
+        const cause = data.appRefusal as keyof typeof APP_ENTRY_ERRORS;
+        if (Object.hasOwn(APP_ENTRY_ERRORS, cause))
+          entry(frameKey, typed, data.appEntry)?.(APP_ENTRY_ERRORS[cause]);
+        return;
+      }
       if (data.appWrite) {
-        records.receive({ appWrite: data.appWrite });
+        const result = entry(frameKey, typed, data.appEntry);
+        records.receive({ appWrite: data.appWrite, ...(result && { result }) });
         return;
       }
       if (data.escape) {
@@ -499,8 +529,7 @@ export function PageSurface({
     scheme.addEventListener("change", update);
     window.addEventListener("message", receive);
     return () => {
-      edited(false);
-      records.close();
+      closeFrame();
       clearTimeout(timeout);
       theme.disconnect();
       scheme.removeEventListener("change", update);
@@ -610,11 +639,14 @@ function RevisedHere({ first, title }: { first: string; title: string }) {
       <button
         type="button"
         className="link-button"
-        onClick={() =>
-          document
-            .querySelector(`[data-page="${CSS.escape(first)}"]`)
-            ?.scrollIntoView({ block: "start", behavior: "smooth" })
-        }
+        onClick={() => {
+          const page = document.querySelector<HTMLElement>(
+            `[data-page="${CSS.escape(first)}"] > [role="group"]`,
+          );
+          if (!page) return;
+          page.focus({ preventScroll: true });
+          page.scrollIntoView({ block: "start", behavior: stillMotion() ? "instant" : "smooth" });
+        }}
       >
         {PAGE_EDIT_WORDS.show}
       </button>
@@ -893,7 +925,13 @@ function PageSheet({
       data-page={first ?? undefined}
       style={expanded ? { height: height + 40 } : undefined}
     >
-      <div ref={inline} className="interactive-sheet" role="group" aria-label={title} />
+      <div
+        ref={inline}
+        className="interactive-sheet"
+        role="group"
+        aria-label={title}
+        tabIndex={-1}
+      />
       <dialog
         ref={dialog}
         aria-label={title}

@@ -79,6 +79,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { AT_CHAT_MS, followAtChat } from "./at-chat.ts";
 import { applyTaskBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
+import { dockCount, type DockCount } from "./dock-count.ts";
 import { lostWords } from "./lost-words.ts";
 import { watchLowPower } from "./low-power.ts";
 import { dictateSwitch, macSpeech, type StartHelper } from "./dictate.ts";
@@ -148,6 +149,7 @@ import {
   startNotifications,
   systemNotifierFor,
 } from "./notifications.ts";
+import { removeWindowsToasts } from "./windows-toast-history.ts";
 import { notificationSettings } from "./notification-settings.ts";
 import { OpenedPictures } from "./open-picture.ts";
 import {
@@ -387,6 +389,8 @@ let endingSession = false;
 /** Takes a quit's question off the window: Clawtrate goes, whatever is answered. */
 const goes = new AbortController();
 let refreshMenuBar: (() => void) | undefined;
+/** The Dock's number while no window counts it (macOS alone: elsewhere it is on a window). */
+let dock: DockCount | undefined;
 
 // A link waits here until the window takes it; the window is told one is waiting.
 const links = new LinkInbox(() => {
@@ -721,6 +725,7 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     serviceSettings = undefined;
     calling = undefined;
     menuItem.windowChanged();
+    dock?.windowGone();
     google.check();
   });
   // After a start at login the Dock icon comes with the first window, and stays (`menu-bar.ts`).
@@ -1506,6 +1511,10 @@ async function startInterface(): Promise<void> {
     autoUpdater.on("before-quit-for-update", ending);
     powerMonitor.on("shutdown", ending);
   }
+  // Asked as the page's head is read, before its window is the app's: a mode and colours only.
+  ipcMain.on("clawtrate:copied-theme", (event) => {
+    event.returnValue = event.senderFrame === event.sender.mainFrame ? words.theme() : null;
+  });
   ipcMain.handle("clawtrate:draft-copy", async (event) => {
     // The page asks as it starts, before its window is the app's.
     await ready.promise;
@@ -1776,14 +1785,16 @@ async function startInterface(): Promise<void> {
       systemPreferences.unsubscribeNotification(saverOn);
       systemPreferences.unsubscribeNotification(saverOff);
     });
+    const idleHere = () => ({
+      away: locked || saver,
+      idleMs: powerMonitor.getSystemIdleTime() * 1000,
+      unsent: unsentHere(),
+      sending: sendsGoing.any(),
+      now: Date.now(),
+    });
     updates.installWhenIdle(
       async () =>
         idleInstallHold({
-          away: locked || saver,
-          idleMs: powerMonitor.getSystemIdleTime() * 1000,
-          engine: thisMac?.state ?? null,
-          unsent: unsentHere(),
-          sending: sendsGoing.any(),
           // A client that can't read the list leaves it unread, so the update waits.
           devices: thisMac
             ? await (thisMac as HostClient & Partial<Pick<EngineClient, "read">>)
@@ -1791,9 +1802,10 @@ async function startInterface(): Promise<void> {
                 .catch(() => undefined)
             : [],
           asksPassword: asksPassword(),
-          now: Date.now(),
+          engine: thisMac?.state ?? null,
+          ...idleHere(),
         }) === null,
-      () => idleInstallQuit(thisMac?.state ?? null),
+      () => idleInstallQuit(thisMac?.state ?? null, idleHere()),
     );
   }
   // The platform, for This Mac in Machines.
@@ -2231,9 +2243,22 @@ async function startInterface(): Promise<void> {
     if (macMode && fromAppPage(event) && (raw === "recording" || raw === "accessibility"))
       void openPermission(helpers(), raw, accessible, (url) => shell.openExternal(url));
   });
-  ipcMain.on("clawtrate:badge", (_event, raw: unknown) => {
+  if (process.platform === "darwin") {
+    dock = dockCount(
+      () => client.state,
+      (count) => app.setBadgeCount(count),
+      firstWindow !== null,
+    );
+    batchSnapshots(client.store.subscribe, dock.look);
+  }
+  ipcMain.on("clawtrate:badge", (event, raw: unknown) => {
     const count = parseBadgeCount(raw);
     if (count === null) return;
+    if (dock) {
+      // A last count from a closed window must not take the Dock back.
+      if (event.sender === window?.webContents) dock.page(count);
+      return;
+    }
     applyTaskBadge(
       {
         platform: process.platform,
@@ -2276,7 +2301,11 @@ async function startInterface(): Promise<void> {
   // Only a person's own packaged app reaches the system: never a development build or a test.
   const notifications = startNotifications({
     system: systemNotifierFor(SETUP.kind, () =>
-      electronNotifier(Notification, addedOnceFile(join(userDir, "request-notified"))),
+      electronNotifier(
+        Notification,
+        addedOnceFile(join(userDir, "request-notified")),
+        appUserModelId ? removeWindowsToasts : undefined,
+      ),
     ),
     file: notificationFileAt(join(userDir, "notifications.json")),
     platform: process.platform,

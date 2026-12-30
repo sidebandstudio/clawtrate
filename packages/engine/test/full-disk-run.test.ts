@@ -1,5 +1,6 @@
 // What a run reports while the record can't take it, as on a full disk, waits until it can, and the
 // bot is never run a second time for it.
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -7,6 +8,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import {
   NOT_SAVED_LINE,
   SAVED_AT_ONCE,
+  STREAM_WRITE_MS,
   UNSAVED_MAX_BYTES,
   WRITE_AGAIN_MS,
 } from "../src/turns/runner.ts";
@@ -288,6 +290,34 @@ it("#5906: what waits is written as the engine closes when there is room by then
   ]);
 });
 
+it.each([-5000, 5000])(
+  "#8332: a clock change of %i ms leaves replies and thoughts on their two-second save interval",
+  async (shift) => {
+    const say = (text: string): ScriptStep => ({
+      type: "say",
+      id: "r",
+      pieces: [text],
+      unfinished: true,
+    });
+    const thought = { type: "work", id: "t", kind: "thinking", title: "Thinking" } as const;
+    const { engine, taskId } = ada([
+      [say("A"), { ...thought, detail: "X" }, HOLD, say("AB"), { ...thought, detail: "XY" }, HOLD],
+    ]);
+    send(engine, taskId, "Go");
+    await settled();
+    const now = engine.clock.now;
+    engine.clock.now = () => now() + shift;
+    engine.clock.advance(500);
+    await goOn(engine);
+    engine.clock.advance(STREAM_WRITE_MS - 501);
+    const before = engine.record.snapshot(taskId);
+    expect([before.messages.at(-1)?.text, before.items[0]?.detail]).toEqual(["A", "X"]);
+    engine.clock.advance(1);
+    const after = killed(engine).record.snapshot(taskId);
+    expect([after.messages.at(-1)?.text, after.items[0]?.detail]).toEqual(["AB", "XY"]);
+  },
+);
+
 it("#5906: an engine that ends with a run's end still waiting never runs the bot again", async () => {
   const { engine, taskId } = ada([[HOLD, ...SAID]]);
   send(engine, taskId, "Start");
@@ -473,4 +503,251 @@ it("#5906: the tries end with a deleted chat, and with the engine's close", asyn
     expect(tries).toBe(0);
     room();
   }
+});
+
+/** The run a chat last started. */
+const lastTurn = (engine: Engine, taskId: string) => engine.record.snapshot(taskId).turns.at(-1)!;
+
+/** Ada's run asks June with `message_bot`, in a chat of June's own. */
+function askJune(engine: Engine, taskId: string) {
+  const startedBy = {
+    botId: "bot-1",
+    taskId,
+    turnId: lastTurn(engine, taskId).id,
+    tool: "message_bot",
+  };
+  const made = engine.person("task.start", { botId: "bot-2", text: "Look around", startedBy });
+  return String(made.events[0]!.taskId);
+}
+
+async function juneAsks(engine: Engine, taskId: string) {
+  await vi.waitFor(() => expect(engine.held).toHaveLength(1));
+  const helper = askJune(engine, taskId);
+  await vi.waitFor(() => expect(engine.held).toHaveLength(2));
+  engine.held[1]!();
+  await vi.waitFor(() => expect(chat(engine, helper).requests).toEqual(["open"]));
+  return helper;
+}
+
+it("#8331: the limit interrupts once with a full disk and leaves an ordinary chat's helper alone", async () => {
+  const { engine, taskId } = ada([[HOLD, ask("approval")]]);
+  engine.person("settings.set", { turnLimitMinutes: 1 });
+  send(engine, taskId, "Go");
+  const helper = await juneAsks(engine, taskId);
+  const slow = Promise.withResolvers<void>();
+  engine.program.stop = () => slow.promise;
+  const room = fill(engine, (command) => command?.kind === "turn.limit");
+  engine.clock.advance(65_000);
+  await settled();
+  expect(engine.program.stopped).toEqual([1]);
+  room();
+  await again(engine);
+  expect(lastTurn(engine, taskId)).toMatchObject({ status: "running", stopReason: "limit" });
+  expect(engine.program.stopped).toEqual([1]);
+  slow.resolve();
+  await settled();
+  expect(lastTurn(engine, taskId)).toMatchObject({ status: "stopped", stopReason: "limit" });
+  expect(chat(engine, helper).requests).toEqual(["open"]);
+});
+
+it("#8331: a routine's limit stops its blocked helper with a full disk and records the reason once", async () => {
+  const { engine } = ada([[HOLD, ask("approval")]]);
+  engine.person("settings.set", { turnLimitMinutes: 1 });
+  const schedule = { kind: "every", ms: 3_600_000, anchor: 0 };
+  const routine = { botId: "bot-1", name: "Morning", text: "Plan.", schedule };
+  const checkInId = engine.person("checkin.create", routine).receipt.made[0];
+  const ran = engine.person("checkin.run", { checkInId });
+  const taskId = String(ran.events.find((event) => event.kind === "message.sent")!.taskId);
+  const helper = await juneAsks(engine, taskId);
+  const room = fill(engine, (command) => command?.kind === "turn.limit");
+  engine.clock.advance(65_000);
+  await settled();
+  expect(engine.program.stopped.toSorted()).toEqual([1, 2]);
+  expect(lastTurn(engine, helper).status).toBe("running");
+  room();
+  await again(engine, 2);
+  expect(lastTurn(engine, taskId)).toMatchObject({
+    status: "stopped",
+    stopReason: "limit",
+    handoffs: [{ taskId: helper, stop: "stopped" }],
+  });
+  expect(lastTurn(engine, helper)).toMatchObject({ status: "stopped", stopReason: null });
+  expect(chat(engine, helper).requests).toEqual(["closed"]);
+  expect(
+    engine.record.eventsAfter(0).filter((event) => event.kind === "turn.stopping"),
+  ).toMatchObject([
+    { taskId, payload: { reason: "limit" } },
+    { taskId: helper, payload: { stoppedFrom: lastTurn(engine, taskId).id } },
+  ]);
+  expect(engine.program.stopped.toSorted()).toEqual([1, 2]);
+});
+
+it("#8331: a run that finishes before its interrupt and the next write keeps its own end", async () => {
+  const { engine, taskId } = ada([[HOLD, ...SAID]]);
+  engine.person("settings.set", { turnLimitMinutes: 1 });
+  send(engine, taskId, "Go");
+  await settled();
+  const slow = Promise.withResolvers<void>();
+  engine.program.stop = () => slow.promise;
+  const room = fill(engine, (command) => command?.kind === "turn.limit");
+  engine.clock.advance(65_000);
+  expect(engine.program.stopped).toEqual([1]);
+  await goOn(engine);
+  slow.resolve();
+  room();
+  await again(engine);
+  expect(lastTurn(engine, taskId)).toMatchObject({ status: "finished", stopReason: null });
+  expect(engine.program.stopped).toEqual([1]);
+});
+
+it("#8331: a kill before the limit can be written leaves the interrupted run stopped on restart", async () => {
+  const { engine, taskId } = ada([[HOLD]]);
+  engine.person("settings.set", { turnLimitMinutes: 1 });
+  send(engine, taskId, "Go");
+  await settled();
+  fill(engine, reports);
+  engine.clock.advance(65_000);
+  await settled();
+  expect(engine.program.stopped).toEqual([1]);
+  const next = killed(engine);
+  await settled();
+  expect(lastTurn(next, taskId)).toMatchObject({
+    status: "stopped",
+    stopReason: null,
+    failureKind: "engine-restarted",
+  });
+  expect(next.agent.prompts).toEqual([]);
+});
+
+/** A person's Stop, as the server takes it: written, or refused by the record and given here. */
+function pressStop(engine: Engine, taskId: string) {
+  const payload = { turnId: lastTurn(engine, taskId).id };
+  const command = { id: randomUUID(), kind: "turn.stop", payload, at: engine.clock.now() };
+  try {
+    engine.record.commit(command);
+  } catch {
+    expect(engine.runner.stopUnsaved(command)).toBe(true);
+  }
+}
+
+/** Ada stopped while June works for her: what each chat is told of it from then on. */
+async function stoppedWithJune(disk: "has room" | "is full" | "has room as they stop") {
+  const says: ScriptStep = { type: "say", pieces: ["I look."] };
+  // Each bot's first run plays it: Ada stays at the first pause.
+  const { engine, taskId } = ada([[HOLD, says, HOLD, ...SAID]]);
+  send(engine, taskId, "Start");
+  await vi.waitFor(() => expect(engine.held).toHaveLength(1));
+  const asked = askJune(engine, taskId);
+  await vi.waitFor(() => expect(engine.held).toHaveLength(2));
+  const room = disk === "has room" ? undefined : fill(engine, (command) => command !== undefined);
+  // What June says waits before the Stop does, so her chat is the first to be written.
+  engine.held[1]!();
+  await vi.waitFor(() => expect(engine.held).toHaveLength(3));
+  const told: [string, string][] = [];
+  engine.record.subscribe((event) => {
+    if (event.kind === "bot.message") return;
+    told.push([event.taskId === asked ? "June" : "Ada", event.kind]);
+  });
+  const slow = Promise.withResolvers<void>();
+  if (disk === "has room as they stop") engine.program.stop = () => slow.promise;
+  pressStop(engine, taskId);
+  await settled();
+  // Both at once, the disk full or not.
+  expect(engine.program.stopped.toSorted()).toEqual([1, 2]);
+  if (disk === "has room as they stop") {
+    room?.();
+    await again(engine);
+    expect(told).toContainEqual(["June", "turn.stopping"]);
+    expect(lastTurn(engine, asked).status).toBe("running");
+    slow.resolve();
+  }
+  await settled();
+  room?.();
+  await again(engine, 2);
+  const of = (name: string) => told.filter(([who]) => who === name).map(([, kind]) => kind);
+  return {
+    stopped: engine.program.stopped.toSorted(),
+    told: { Ada: of("Ada"), June: of("June") },
+    chats: [chat(engine, taskId), chat(engine, asked)],
+    asked: lastTurn(engine, taskId).handoffs?.map(({ botId, stop }) => [botId, stop]),
+  };
+}
+
+it.each(["is full", "has room as they stop"] as const)(
+  "#5957: a Stop when the disk %s stops the bot that was asked for help at once too, and says of it what any Stop says, once",
+  async (disk) => {
+    const usual = await stoppedWithJune("has room");
+    expect(usual.asked).toEqual([["bot-2", "stopped"]]);
+    expect(usual.chats.map(({ messages }) => messages)).toEqual([
+      [["person", "Start", "stopped"]],
+      [
+        ["person", "Look around", "stopped"],
+        ["bot", "I look.", undefined],
+      ],
+    ]);
+    expect(await stoppedWithJune(disk)).toEqual(usual);
+  },
+);
+
+it("#5957: a bot asked for help whose run waits for room never starts once the run that asked is stopped", async () => {
+  const { engine, taskId } = ada([[HOLD], SAID]);
+  send(engine, taskId, "Start");
+  await vi.waitFor(() => expect(engine.held).toHaveLength(1));
+  let full = false;
+  const room = fill(engine, ({ kind } = {} as Command) => (full ? !!kind : kind === "turn.begin"));
+  const asked = askJune(engine, taskId);
+  await settled();
+  full = true;
+  pressStop(engine, taskId);
+  await again(engine);
+  room();
+  await again(engine, 4);
+  expect(engine.agent.prompts).toHaveLength(1);
+  expect(chat(engine, asked)).toEqual({ messages: [], requests: [] });
+  expect(lastTurn(engine, taskId).handoffs).toMatchObject([{ botId: "bot-2", stop: "cancelled" }]);
+});
+
+it("#5957: a Stop that couldn't be written leaves the asked bot's other runs alone, and those begun after it", async () => {
+  const { engine, taskId } = ada([
+    [HOLD, ...SAID],
+    [HOLD, ...SAID],
+  ]);
+  send(engine, taskId, "Start");
+  await vi.waitFor(() => expect(engine.held).toHaveLength(1));
+  // June answered Ada there, and works for the person now.
+  const answered = askJune(engine, taskId);
+  await vi.waitFor(() => expect(engine.held).toHaveLength(2));
+  engine.held[1]!();
+  await vi.waitFor(() => expect(chat(engine, answered).messages.at(-1)?.[1]).toBe("Done."));
+  send(engine, answered, "And this");
+  await vi.waitFor(() => expect(engine.held).toHaveLength(3));
+  const own = String(
+    engine.person("task.create", { botId: "bot-2", title: "Own" }).events[0]!.taskId,
+  );
+  send(engine, own, "Something else");
+  await vi.waitFor(() => expect(engine.held).toHaveLength(4));
+  const helps = askJune(engine, taskId);
+  await vi.waitFor(() => expect(engine.held).toHaveLength(5));
+  const stopped = lastTurn(engine, helps).id;
+
+  const room = fill(engine, (command) => reports(command) || command?.kind === "turn.stop");
+  pressStop(engine, taskId);
+  await settled();
+  // Written, and begun only once the Stop is.
+  send(engine, helps, "Now this");
+  await again(engine);
+  room();
+  await again(engine, 3);
+  await vi.waitFor(() => expect(engine.held).toHaveLength(6));
+  engine.held[5]!();
+  await vi.waitFor(() => expect(chat(engine, helps).messages.at(-1)?.[1]).toBe("Done."));
+  const turns = engine.record.snapshot(helps).turns;
+  expect(turns.map(({ id, status }) => [id === stopped, status])).toEqual([
+    [true, "stopped"],
+    [false, "finished"],
+  ]);
+  expect([answered, own].map((each) => lastTurn(engine, each).status)).toEqual([
+    "running",
+    "running",
+  ]);
 });

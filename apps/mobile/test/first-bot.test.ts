@@ -7,10 +7,12 @@ import {
   type BridgeCommand,
   type ClawtrateState,
   type GatewayAccount,
+  type EngineAgent,
 } from "@clawtrate/core";
 import { OutcomeUnknownError } from "@clawtrate/engine-client";
 import { impactAsync, notificationAsync } from "expo-haptics";
 import { createElement } from "react";
+import { Linking } from "react-native";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createAttached } from "../src/attached.ts";
@@ -26,8 +28,10 @@ import { creates, engineCreates } from "./fixtures/engine-creates.ts";
 import { plainBot } from "./fixtures/plain-state.ts";
 import { memoryStorage } from "./fixtures/waits.ts";
 
+vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn(async () => true) }));
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
+  Linking: { openURL: vi.fn(async () => {}) },
   View: "View",
   Text: "Text",
   Pressable: "Pressable",
@@ -40,6 +44,7 @@ vi.mock("react-native", async () => ({
   },
   useWindowDimensions: () => ({ scale: 3, fontScale: 1, width: 390, height: 844 }),
 }));
+vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 vi.mock("react-native-keyboard-controller", async () =>
   (await import("./legend-list-native.ts")).keyboardController(),
 );
@@ -124,7 +129,7 @@ async function phone(providers = ["codex"], gatewayId = "garden", bar?: NavBarSc
       }
     );
   };
-  const send = vi.fn(async (command: BridgeCommand) => {
+  const send = vi.fn(async (command: BridgeCommand): Promise<unknown> => {
     if (command.type === "readBotDelete")
       return {
         botId: command.botId,
@@ -626,4 +631,84 @@ it("#5740: on a first bot only the owner can choose OpenCode's free models; anyo
   await p.revise({ connection: { ...p.read().connection, cantRunComputer: true } });
   expect(p.free()).toBe("Not set up. Only the owner can do this.");
   expect(() => p.host("first-bot-free-models-use")).toThrow();
+});
+
+it("#8262: the first bot keeps its message, name and picture across the browser and a reconnect, and sends the pasted code once", async () => {
+  const p = await phone(["claude"]);
+  const { accounts, connection } = p.read();
+  const row = { agent: "claude", state: "not-signed-in", canSignIn: true } as EngineAgent;
+  await p.revise({
+    accounts: {
+      ...accounts,
+      accounts: [{ ...account("claude"), id: "claude:claude", status: "missing" }],
+    },
+    engineAgents: [row],
+  });
+  const picture = firstChoice("clawling", "green");
+  await act(async () => p.flow.first!.patch({ name: "Pip", picture }));
+  const url = "https://example.invalid/sign-in";
+  p.send.mockResolvedValueOnce({
+    result: "started",
+    id: "s1",
+    url,
+    way: "paste",
+    expiresAt: Date.now() + 60_000,
+  });
+  await p.press("setup-sign-in-claude");
+  expect(p.send).toHaveBeenLastCalledWith({ type: "signInAgent", agent: "claude", away: true });
+  expect(Linking.openURL).toHaveBeenCalledWith(url);
+  await p.revise({ connection: { ...connection, status: "disconnected" } });
+  expect(p.flow.first).toBeNull();
+  await p.revise({ connection });
+  await act(async () => p.host("setup-paste").props.onChangeText(" code-123 "));
+  const button = p.host("setup-send");
+  await act(async () => {
+    button.props.onPress({ nativeEvent: {} });
+    button.props.onPress({ nativeEvent: {} });
+  });
+  expect(p.send.mock.calls.filter(([cmd]) => cmd.type === "sendAgentSignInCode")).toEqual([
+    [{ type: "sendAgentSignInCode", agent: "claude", code: "code-123" }],
+  ]);
+  await p.revise({
+    accounts,
+    engineAgents: [{ ...row, state: "ready", lastSignIn: "finished", lastSignInId: "s1" }],
+  });
+  expect(p.flow.first).toMatchObject({
+    name: "Pip",
+    picture,
+    account: "claude:plan",
+    disabled: null,
+  });
+  expect(p.host("composer-field").props.value).toBe(text);
+  expect(p.host("send").props.disabled).toBe(false);
+  expect(p.send.mock.calls.some(([cmd]) => cmd.type === "stopAgentSignIn")).toBe(false);
+});
+
+it("#8262: the first bot waits for its device sign-in even when another agent becomes ready", async () => {
+  const p = await phone(["codex", "claude"]);
+  const { accounts } = p.read();
+  const row = { agent: "codex", state: "not-signed-in", canSignIn: true } as EngineAgent;
+  const codex = { ...account("codex"), id: "codex:codex", status: "missing" } as const;
+  await p.revise({ accounts: { ...accounts, accounts: [codex] }, engineAgents: [row] });
+  p.send.mockResolvedValueOnce({
+    result: "started",
+    id: "s1",
+    way: "device",
+    code: "ABCD-5678",
+    url: "https://example.invalid/code",
+    expiresAt: Date.now() + 60_000,
+  });
+  await p.press("setup-sign-in-codex");
+  await p.revise({
+    accounts: { ...accounts, accounts: [codex, account("claude")] },
+    engineAgents: [{ ...row, signingIn: true }],
+  });
+  expect(p.flow.first?.setup?.doing).toMatchObject({ step: "device", code: "ABCD-5678" });
+  expect(p.host("send").props.disabled).toBe(true);
+  await p.revise({
+    accounts,
+    engineAgents: [{ ...row, state: "ready", lastSignIn: "finished", lastSignInId: "s1" }],
+  });
+  expect(p.flow.first?.choices).toHaveLength(2);
+  expect(p.flow.first?.setup).toBeNull();
 });

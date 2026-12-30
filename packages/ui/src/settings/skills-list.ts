@@ -34,8 +34,8 @@ export const onIds = (skill: SharedSkill) =>
 export const changedIds = (skill: SharedSkill) =>
   skill.bots.filter((each) => each.on && each.changed === true).map((each) => each.botId);
 /**
- * The bots known to follow the shared text, from their next run at the latest: not one that changed
- * it or may have, nor one with a skill of its own by that name, which it keeps.
+ * The bots that follow the shared text. A bot that changed it or may have, or one with a skill
+ * of its own by that name, keeps its own.
  */
 export const followerIds = (skill: SharedSkill, own: readonly OwnSkill[]) =>
   skill.bots

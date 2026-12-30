@@ -12,6 +12,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "message.send": "operate",
   // Settles a message.send whose answer never came, by its own id.
   "message.settle": "operate",
+  "task.branch": "operate",
   "task.handTo": "operate",
   "turn.stop": "operate",
   // Scheduling a retry and moving to try again are the engine's own until clients can show a
@@ -74,6 +75,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "app.save-page": "manage",
   "app.rename": "manage",
   "app.remove": "manage",
+  "widget.remove": "manage",
   "app.restore": "manage",
   "app.purge": "manage",
   "app.version.use": "manage",
@@ -92,6 +94,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   // It lets a program run on a folder again: the owner's own press, never a paired device's.
   "subscription.home.confirm": "owner",
   "checkin.create": "manage",
+  "checkin.team.create": "manage",
   "checkin.update": "manage",
   "checkin.enable": "manage",
   "checkin.confirmTeam": "manage",
@@ -178,6 +181,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "checkin.get": "read",
   "checkin.created": "manage",
   "checkin.files": "manage",
+  "checkin.team": "manage",
   // What became of a bot.create or a bot.duplicate, by its command's exact id.
   "bot.created": "manage",
   "checkin.removed": "read",
@@ -416,6 +420,7 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "bots.move": "manage",
   // A device's own push address, set or cleared by that device's socket alone.
   "device.push.set": "read",
+  "device.activity.set": "read",
   "device.push.clear": "read",
   // It turns every device out, and only the owner's own app can let one in again.
   "sharing.off": "owner",

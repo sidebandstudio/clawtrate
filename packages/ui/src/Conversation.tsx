@@ -1,5 +1,5 @@
 import { keepTabInside } from "./chat-focus.ts";
-import { GONE_WORDS, type GoneChat } from "./gone-chat.ts";
+import { GONE_WORDS, goneLine, type GoneChat } from "./gone-chat.ts";
 import { SettledChat } from "./SettledChat.tsx";
 import { BesideAppContext, ChatApps } from "./apps/AppCard.tsx";
 import { AppTag } from "./apps/AppChat.tsx";
@@ -129,6 +129,7 @@ import { TitleHome } from "./TitleHome.tsx";
 import { TeamChatContext, useBotOf } from "./team-chat/context.ts";
 import { TeamBand } from "./team-chat/TeamBand.tsx";
 import { TeamRow } from "./team-chat/TeamRows.tsx";
+import { TeamSchedule } from "./team-chat/TeamSchedule.tsx";
 import { teamReceives, TeamStart, TeamSwitched } from "./team-chat/TeamStart.tsx";
 import { askedFrom, waitsElsewhere } from "./team-chat/reads.ts";
 import { useOpenChat, useSameSet } from "./team-chat/useOpenChat.ts";
@@ -170,6 +171,7 @@ import {
   SHORT_WINDOW,
 } from "./Composer.tsx";
 import { endWhy, sayWhy } from "./draft-why.ts";
+import { restartingSaid } from "./engine-update.ts";
 import { useWaitingSends, WaitingSends } from "./WaitingSends.tsx";
 import { takeCardArrival, type CardArrival } from "./notify.ts";
 import {
@@ -829,6 +831,7 @@ const TranscriptView = memo(function TranscriptView({
     () => ({
       taskKey: task.key,
       transcript,
+      branchBot: connection.branchTask && !task.teamChat && !task.cantWrite ? bot.id : undefined,
       botName: bot.name,
       canOperate: liveOptions.interactive,
       canReact: liveOptions.mayReact,
@@ -842,6 +845,10 @@ const TranscriptView = memo(function TranscriptView({
     [
       task,
       transcript,
+      connection.branchTask,
+      task.teamChat,
+      task.cantWrite,
+      bot.id,
       bot.name,
       liveOptions.interactive,
       liveOptions.mayReact,
@@ -2781,7 +2788,10 @@ export function Conversation({
   onBack: () => void;
   /** The chat is with an open app, not a place of its own: its bar closes it. */
   beside?: { id: string; close: () => void; over: boolean } | undefined;
-  /** The open chat left the engine's lists by no press here (#7283): it stays, and Send waits. */
+  /**
+   * The open chat left the engine's lists by no press here (#7283): it stays, and Send waits. Deleted,
+   * it is the line over the first run, which has its place.
+   */
   gone?: GoneChat | null;
   /** Reload the open task's transcript. */
   onReload: () => void;
@@ -2864,7 +2874,7 @@ export function Conversation({
   // A file of this task in the reading view: its composer floats over the view (rule 6). The
   // composer is drawn once, into an element of its own that moves between its place here and the
   // view's slot, so it is never rebuilt: its files, chips, menu and focus stay as they were.
-  const { callSpeech, voice } = useBridge();
+  const { callSpeech, voice, invoke } = useBridge();
   const readingSlot = useReadingAsk(connection.gatewayId, task?.key ?? "")?.slot ?? null;
   const [composerHost] = useState(() => {
     const host = document.createElement("div");
@@ -2892,8 +2902,10 @@ export function Conversation({
     // This chat's own row, or one linked already, is not taken.
     if (chat ? !linkBox()?.takes(draggedThread()) : !carriesFiles(event)) return;
     event.preventDefault();
-    event.dataTransfer.dropEffect = chat ? "link" : "copy";
-    setOver(chat ? "chat" : "file");
+    // A form over the chat takes none, and neither does the chat behind it (#6499).
+    const covered = Boolean((event.target as Element).closest?.("dialog"));
+    event.dataTransfer.dropEffect = covered ? "none" : chat ? "link" : "copy";
+    setOver(covered ? null : chat ? "chat" : "file");
   };
   // Moving between the conversation's own elements leaves one and enters another: only a leave
   // to somewhere else ends the target. The composer may be over the reading view, outside it.
@@ -3134,7 +3146,7 @@ export function Conversation({
   // What waits here from Slack and Discord, beside the run's own requests (#4187).
   const serviceLinks = useClawtrateSelector((s) => s.serviceLinks);
   const cantMakeBots = useClawtrateSelector((s) => s.cantMakeBots === true);
-  const serviceWaits = useServiceWaits(task, transcript?.runs, connection, serviceLinks);
+  const serviceWaits = useServiceWaits(task, transcript?.runs, connection, serviceLinks, invoke);
   const services = useMemo(() => openWaits(serviceWaits.waits), [serviceWaits.waits]);
   const review = useCallback(() => {
     const oldest = transcript
@@ -3302,7 +3314,7 @@ export function Conversation({
   const heard = [
     lifecycle,
     connection.status === "reconnecting"
-      ? (updatingWords ?? "Reconnecting")
+      ? (updatingWords ?? (restarting ? restartingSaid(connection) : "Reconnecting"))
       : connection.status === "connected"
         ? "Connected"
         : null,
@@ -3484,7 +3496,7 @@ export function Conversation({
   let transcriptState: "normal" | "loading" | null = null;
   if (firstRun) {
     body = (
-      <EmptyState title="Set up your first bot" body={null}>
+      <EmptyState title="Set up your first bot" body={gone && goneLine(gone)}>
         {signInSlot && <div ref={signInSlot} className="fr-home" />}
         <button type="button" className="button" data-variant="primary" onClick={onFirstBot}>
           {signInWaits ? FIRST_RUN_WORDS.resume : "Get started"}
@@ -3973,6 +3985,14 @@ export function Conversation({
           <span />
         )}
         <div className="header-side" data-side="end">
+          {bot && task && !firstRun && (
+            <TeamSchedule
+              key={task.key}
+              botId={bot.id}
+              taskId={task.key}
+              onSaved={() => announcer.say("Routine created")}
+            />
+          )}
           {beside ? (
             <button
               type="button"
@@ -4048,6 +4068,9 @@ export function Conversation({
               gatewayId={connection.gatewayId}
               taskKey={task.key}
               transcript={transcript}
+              recordedQuestions={
+                current && recorded?.status === "ready" ? recorded.questions : undefined
+              }
               // Writable only when connected and not held: while Send waits, every write control is
               // offline too, and the held Send says why itself (`holding`).
               connected={online && held === null}

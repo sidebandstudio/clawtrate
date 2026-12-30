@@ -248,7 +248,8 @@
   text-overflow: ellipsis;
 }
 /* Rule 7: the task's title is cut first; past the whole row, the time, then the sender. */
-.s-first:has(.s-meta) {
+.s-first:has(.s-meta),
+.s-second:has(.s-meta) {
   display: flex;
 }
 .s-title,
@@ -274,6 +275,10 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.s-second:has(.s-computer) {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .s-clamp {
   white-space: normal;
@@ -422,9 +427,21 @@
     padding: 12px 12px 10px;
     gap: 8px;
   }
+  .s-head:has(.s-unread) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .s-unread {
+    grid-row: 2;
+    justify-self: start;
+  }
   .s-glass {
     position: absolute;
     left: 26px;
+  }
+  .s-head:has(.s-unread) .s-glass {
+    top: 34px;
+    translate: 0 -50%;
   }
   .s-field {
     min-height: 44px;

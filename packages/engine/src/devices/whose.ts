@@ -75,6 +75,7 @@ export const WRITES: ReadonlySet<string> = new Set([
   "task.suggestions.dismiss",
   "message.settle",
   "message.at-reset",
+  "task.branch",
   "task.handTo",
   "queued.send-now",
   "queued.send-with",
@@ -91,6 +92,7 @@ export const STARTS: ReadonlySet<string> = new Set([
   "task.main.new",
   "botTeam.chat",
   "checkin.create",
+  "checkin.team.create",
 ]);
 
 /** Someone, null for the original owner, as `viewer` is shown them. */

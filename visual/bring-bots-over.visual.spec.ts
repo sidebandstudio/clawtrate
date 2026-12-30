@@ -122,6 +122,7 @@ const DONE: ImportResult = {
 const PARTWAY: ImportResult = {
   id: "i1",
   status: "stopped",
+  leavesRemoved: true,
   bots: [
     DONE.bots[0]!,
     {
@@ -141,6 +142,39 @@ const PARTWAY: ImportResult = {
       paused: 0,
       unfinished: true as const,
     })),
+  ],
+};
+/** PARTWAY from an older engine, which leaves out the bots it never reached. */
+const PARTWAY_OLDER: ImportResult = { ...PARTWAY, bots: PARTWAY.bots.slice(0, 2) };
+/** What Finish brought after PARTWAY: messages for the bot already here, and the other two. */
+const FINISHED: ImportResult = {
+  id: "i2",
+  status: "done",
+  bots: [
+    {
+      source: FOUR[1]!.source,
+      botId: "juniper",
+      added: 17,
+      came: { chats: 17, messages: 240, skills: 2 },
+      left: {},
+      paused: 1,
+    },
+    {
+      source: FOUR[2]!.source,
+      botId: "marlow",
+      made: true,
+      came: { chats: 9 },
+      left: {},
+      paused: 0,
+    },
+    {
+      source: FOUR[3]!.source,
+      botId: "pip",
+      made: true,
+      came: { schedules: 2, skills: 1 },
+      left: {},
+      paused: 2,
+    },
   ],
 };
 /** The same source read again after PARTWAY. */
@@ -217,6 +251,7 @@ async function answers(page: Page, given: Record<string, unknown>) {
       const host = window as unknown as {
         clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
         importAnswers?: Record<string, unknown>;
+        importSent?: unknown;
         later?: (answer: unknown) => void;
         chosenPaths?: string[];
       };
@@ -224,6 +259,7 @@ async function answers(page: Page, given: Record<string, unknown>) {
         const invoke = host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
         host.importAnswers = {};
         host.clawtrateFixture.invoke = (command) => {
+          if (command.type === "importStart") host.importSent = command;
           const table = host.importAnswers!;
           // A chosen folder's own answer: "refused" as the engine refuses it.
           const path = (command as { path?: string }).path;
@@ -568,6 +604,38 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("in-the-way"));
       });
 
+      test("#7102: after Back, Bring sends only the bot and agent chosen before", async ({
+        page,
+      }) => {
+        const opened = await choose(page, theme, FOUR.slice(0, 2));
+        await page.evaluate(
+          (engineAgents) => {
+            const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+            clawtrateFixture.setState((state) => ({ ...state, engineAgents }));
+          },
+          [agent("claude", "ready"), agent("codex", "ready")],
+        );
+        await opened.getByRole("checkbox", { name: "Juniper" }).uncheck();
+        await opened.getByRole("button", { name: /^Runs on, Otto/ }).click();
+        await page.getByRole("menuitemradio", { name: "Codex" }).click();
+        await opened.getByRole("button", { name: "Back" }).click();
+        await opened.getByRole("button", { name: "Bring over", exact: true }).click();
+        await expect(opened.getByRole("checkbox", { name: "Juniper" })).not.toBeChecked();
+        await expect(opened.getByRole("button", { name: "Runs on, Otto: Codex" })).toBeVisible();
+        await opened.getByRole("button", { name: "Bring 1 bot over" }).click();
+        await expect
+          .poll(() =>
+            page.evaluate(() => (window as unknown as { importSent?: unknown }).importSent),
+          )
+          .toMatchObject({
+            home: OC,
+            bots: [FOUR[0]!.source],
+            agent: {
+              [FOUR[0]!.source]: { agent: "codex", subscription: "codex", permissions: "full" },
+            },
+          });
+      });
+
       test("F-750: every bot ticked, its counts, what it runs on, one press; a press on a row toggles it", async ({
         page,
       }) => {
@@ -870,11 +938,11 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("stop-unsure"));
       });
 
-      test("#6481: stopped partway, the bot that may be incomplete and those not brought over; Check again ticks what's left", async ({
+      test("#6481: stopped partway, the bot that isn't complete and those that couldn't be confirmed; Check again ticks what's left", async ({
         page,
       }) => {
         const opened = await bringing(page, theme);
-        await answers(page, { importResult: PARTWAY });
+        await answers(page, { importResult: PARTWAY_OLDER });
         await running(page, null);
         await expect(opened.getByRole("heading", { name: "Stopped partway" })).toBeVisible();
         await expect(opened).not.toContainText("are here");
@@ -888,6 +956,40 @@ for (const theme of ["dark", "light"] as const) {
         for (const at of [1, 2, 3])
           await expect(opened.getByRole("checkbox").nth(at)).toBeChecked();
         await picture(page, name("stopped-partway-checked"));
+      });
+
+      test("#6444: Finish brings the bots that aren't complete, and says how many new messages came", async ({
+        page,
+      }) => {
+        const opened = await bringing(page, theme);
+        await answers(page, { importResult: PARTWAY });
+        await running(page, null);
+        await expect(opened.getByTestId("bring-here").nth(1)).toContainText("not complete yet");
+        await expect(opened.getByTestId("bring-missing")).toHaveCount(2);
+        await expect(opened.getByRole("button", { name: "Check again" })).toHaveCount(0);
+        await picture(page, name("not-complete"));
+
+        await answers(page, {
+          importStart: { importId: "i2" },
+          importResult: { ...PARTWAY, id: "i2", status: "running", bots: [] },
+        });
+        await opened.getByRole("button", { name: "Finish" }).click();
+        await running(page, { ...RUNNING, id: "i2", bots: { done: 0, total: 3 } });
+        await expect(opened.getByRole("heading", { name: "Bringing 3 bots over" })).toBeVisible();
+        await answers(page, { importResult: FINISHED });
+        await running(page, null);
+        await expect(opened.getByRole("heading", { name: "3 bots are here" })).toBeVisible();
+        await expect(opened.getByTestId("bring-here").first()).toContainText("240 new messages");
+        await expect(opened.getByRole("button", { name: "Undo" })).toBeVisible();
+        await picture(page, name("finished"));
+
+        await listed(page, ["Otto", "Juniper", "Marlow", "Pip"]);
+        await opened.getByRole("button", { name: "Undo" }).click();
+        const question = page.getByRole("alertdialog", { name: "Remove 2 bots again?" });
+        await expect(question).toContainText(
+          "This removes only the bots you just brought over. The ones from before stay.",
+        );
+        await picture(question, name("finished-undo"));
       });
 
       test("an import whose end couldn't be read, with Check again", async ({ page }) => {

@@ -106,7 +106,7 @@ function closedSocket(): EngineSocket {
 export const SETTLE_MS = 10_000;
 
 /** Resolves once `done` holds in the engine's state, or after `SETTLE_MS` with no change. */
-export function settled(engine: Pick<EngineClient, "store">, done: () => boolean): Promise<void> {
+export function settled(engine: Pick<PhoneClient, "store">, done: () => boolean): Promise<void> {
   if (done()) return Promise.resolve();
   return new Promise((resolve) => {
     let unsubscribe = () => {};
@@ -139,6 +139,7 @@ export function engineClient(
   url: string,
   as: { credential: string } | { device: PairedDevice; engineId?: string | undefined },
   attachments: AttachmentStore,
+  showsWidgets = false,
 ): {
   client: PhoneClient;
   session: BridgeSession;
@@ -162,14 +163,15 @@ export function engineClient(
     showsFiles: true,
     // The approval card shows the whole draft a bot asks to save in Gmail.
     showsDrafts: true,
+    showsWidgets,
     // A computer's page shows the code that marks this iPhone as the owner's own (`own-mark.ts`).
     showsMarkCode: true,
     // A message pressed behind one still sending shows at once as waiting (#4719).
     holdsQueued: true,
     // Said after each welcome: only a device on another computer may let a new one in.
     here: false,
-    // Only to say that something waits: its card is answered on the computer for now (#4898).
     showsServiceWaits: true,
+    showsWorkspaces: true,
     // Keep recently visited chats ready for instant reopening via incremental `after` follow.
     cacheClosedTasks: 16,
     // A connection that dies but looks open, after a network change, is let go and dialled again

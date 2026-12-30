@@ -22,13 +22,16 @@ import {
   pastFailures,
   refusedActiveRun,
   refusedNewMessages,
+  reviewedAppsOf,
   routinesUnder,
+  sameApps,
   taskLinkMarkdown,
   threadLinkMarkdown,
   THREAD_DRAG_TYPE,
   tasksUnderBot,
   underRoutine,
   waitsForPerson,
+  type UnsavedApps,
 } from "@clawtrate/core";
 import {
   createContext,
@@ -63,7 +66,7 @@ import {
   shownStamp,
   type ShownStamp,
 } from "./stamp.ts";
-import { focusNextFrame } from "./chat-focus.ts";
+import { focusNextFrame, focusUnmoved } from "./chat-focus.ts";
 import { copyText } from "./clipboard.ts";
 import {
   allowedOn,
@@ -84,6 +87,7 @@ import {
   ArchiveIcon,
   ArrowDownIcon,
   ArrowUpIcon,
+  BellOffIcon,
   CheckIcon,
   ChatsIcon,
   ChevronIcon,
@@ -136,7 +140,7 @@ import {
 import { useNamesFirst } from "./rail-width.ts";
 import { draftGoesElsewhere, takeBackBeforeSettling } from "./settle-waiting.ts";
 import { fromSidebar, type Arrangement } from "./arrangement.ts";
-import { arrange, readRoster, rosterScope, SORT_ORDERS, useRoster } from "./roster.ts";
+import { arrange, readRoster, rosterScope, SORT_ORDERS, startOrder, useRoster } from "./roster.ts";
 import { edgeWords, placeWords, useRowDrag, type DragGroup } from "./row-drag.ts";
 import {
   holdRowPlaces,
@@ -161,13 +165,15 @@ import {
 } from "./selection.ts";
 import type { SettingsSection } from "./Settings.tsx";
 import { TEAMS_NAME } from "./settings-meta.ts";
-import { backgroundFoot, backgroundUpdating } from "./background-engine.ts";
+import { backgroundFoot, backgroundRestarting, backgroundUpdating } from "./background-engine.ts";
+import { restartingOn, restartingSaid, restarts } from "./engine-update.ts";
 import { connectionDot } from "./connection-dot.ts";
 import { ordinaryUpdate, updatingPresence, type UpdatingHere } from "./bots/update-words.ts";
 import { InPlaceField, NEEDS_A_NAME } from "./bots/InPlace.tsx";
 import {
   APPS_CHANGED,
   archivedMenuItems,
+  CHECK_APPS,
   deleteQuestion,
   isActive,
   linkOffered,
@@ -209,6 +215,7 @@ import { draftScopeOf } from "./legacy-drafts.ts";
 import { chatOn, forgetLastRead } from "./return-place.ts";
 import { leavesHere } from "./gone-chat.ts";
 import { dropQuotes } from "./quotes.ts";
+import { QUIET_WORDS, spokenQuiet, useQuiet } from "./quiet-menu.tsx";
 import { taskDeleted } from "./unsent-here.ts";
 import { recordingIn } from "./Composer.tsx";
 import { forgetWords } from "./kept-drafts.ts";
@@ -222,6 +229,8 @@ import { railTaskTitles } from "./rail-task-title.ts";
 
 /** The longest the question before a delete waits to hear of apps that go with the chat. */
 const APPS_WAIT_MS = 2_000;
+/** How long Delete, refused for them, waits for that answer before it says to try again. */
+const APPS_LATE_MS = 10_000;
 
 /** Where a chat link's notice floats in one pane: under the header. */
 const LINK_FLOAT: CSSProperties = {
@@ -551,8 +560,9 @@ type TaskActions = {
   /** The tasks whose name is being made again ("Regenerate name"). */
   naming: ReadonlySet<string>;
   onRename: (task: Task) => void;
-  commitRename: (task: Task, label: string) => Promise<void>;
-  endRename: (task: Task, renamed: boolean) => void;
+  commitRename: (task: Task, label: string, seen: string) => Promise<void>;
+  /** `back`: its row takes the keyboard. */
+  endRename: (task: Task, back: boolean) => void;
   /** The tasks whose settle is on its way: each row fades as it leaves. */
   settling: ReadonlySet<string>;
   /** Settle a task from the circle at its row's left: never one with something running. */
@@ -652,6 +662,7 @@ function TaskRows({
   bot,
   home,
   on,
+  offline,
   tasks,
   routines,
   routineRuns,
@@ -667,12 +678,15 @@ function TaskRows({
   now,
   onScreenKey,
   linkOf,
+  quietOf,
   menuKey,
 }: {
   bot: Bot;
   home: BotHome | undefined;
   /** The name of the computer it is on, where the rows say it. */
   on: string | undefined;
+  /** What the rows say of that computer while it isn't connected; false while it is. */
+  offline: string | false;
   /** Every task of the bot's, its main conversation included. */
   tasks: Task[];
   routines: Routine[];
@@ -707,12 +721,13 @@ function TaskRows({
   onScreenKey: string | null;
   /** A task's link as text, carried by its row's drag onto a composer; null while it has none. */
   linkOf: (task: Task) => string | null;
+  /** That its notifications are off, and until when; null while they are on. */
+  quietOf: (task: Task) => string | null;
   /** The task whose menu is open: its row keeps its "…" in place of its mark. */
   menuKey: string | null;
 }) {
   const local = actions && "renaming" in actions ? actions : null;
   const away = home && !home.current;
-  const offline = home && !home.connected;
   const workMachines = useClawtrateSelector((state) => state.workMachines);
   const currentKey = !away && selection.bot?.id === bot.id ? (selection.task?.key ?? null) : null;
   const seenHere = away ? {} : selection.seen;
@@ -848,7 +863,8 @@ function TaskRows({
       : wholeRuns
         ? placed(under.runs)
         : shortRuns;
-    const more = under.runs.length - shortRuns.length;
+    const later = under.runs.filter((run) => !shortRuns.includes(run));
+    const more = later.length;
     return [
       {
         key: `routine:${under.id}`,
@@ -878,7 +894,7 @@ function TaskRows({
               key: `more:${under.id}`,
               under,
               row: () =>
-                moreRow(wholeRuns, more, (byKey) => {
+                moreRow(wholeRuns, more, later.some(unreadHere), (byKey) => {
                   selection.toggleShowAll(allKey);
                   if (byKey) focusNew(placed(under.runs));
                 }),
@@ -903,7 +919,15 @@ function TaskRows({
     drawn.filter((row) => row.cut).map((row) => row.key),
     (key) => !unfolded || closed.has(key),
   );
-  const hidden = rows.length - shortRows.length + ofRoutines.length - shortRoutines.length;
+  const behind = [
+    ...rows.filter((row) => !shortRows.includes(row)),
+    ...ofRoutines.filter((row) => !shortRoutines.includes(row)),
+  ];
+  const hidden = behind.length;
+  /** A reply waits behind "Show more", where only the bot's own dot would tell of it. */
+  const hiddenUnread = behind.some((row) =>
+    "task" in row ? unreadHere(row.task) : "runs" in row && row.runs.runs.some(unreadHere),
+  );
   useTaskMoves(list, JSON.stringify(drawn.map((row) => row.key)));
   /** "Show more" moves to the end. By key, continue at the first of `rows` newly shown. */
   const focusNew = (next: readonly { key: string }[]) => {
@@ -914,9 +938,11 @@ function TaskRows({
         ?.querySelector<HTMLElement>(".task"),
     );
   };
-  const showTip = (element: HTMLElement, text: string) => {
+  const showTip = (element: HTMLElement, name: string, quiet: string | null) => {
     const title = element.querySelector(".task-title");
-    if (!title || title.scrollWidth <= title.clientWidth) return onTip(null);
+    const cut = title !== null && title.scrollWidth > title.clientWidth;
+    const text = [cut ? name : null, quiet].filter((each) => each !== null).join(" · ");
+    if (text === "") return onTip(null);
     const rect = element.getBoundingClientRect();
     const fits = rect.right + 12 + 280 < window.innerWidth;
     onTip({
@@ -928,15 +954,22 @@ function TaskRows({
   const gatewayRow = (routine: Routine) => (
     <RoutineRow routine={routine} now={now} onOpen={(id, at) => onOpenRoutineRun?.(id, at)} />
   );
-  const moreRow = (whole: boolean, more: number, onToggle: (byKey: boolean) => void) => (
+  const moreRow = (
+    whole: boolean,
+    more: number,
+    unread: boolean,
+    onToggle: (byKey: boolean) => void,
+  ) => (
     <button
       type="button"
       className="task task-more show-all"
       aria-expanded={whole}
+      aria-label={!whole && unread ? `Show ${more} more, unread` : undefined}
       onClick={(event) => onToggle(!whole && event.detail === 0)}
     >
       <ChevronIcon />
       <span className="task-title">{whole ? "Show less" : `Show ${more} more`}</span>
+      {!whole && unread && <span className="unread-dot" />}
     </button>
   );
   const taskRow = (task: Task, under?: RoutineGroup): ReactNode => {
@@ -956,14 +989,18 @@ function TaskRows({
     const run = under && !own ? stampTime(task.routine!.at, now) : null;
     const title = run ?? titleOf(task);
     const name = run === null ? title : `${under!.name}, ${run}`;
+    const quiet = quietOf(task);
     const spoken =
-      name + (task.pinned ? ", pinned" : "") + (state ? SPOKEN[state] : unread ? ", unread" : "");
+      name +
+      (task.pinned ? ", pinned" : "") +
+      (state ? SPOKEN[state] : unread ? ", unread" : "") +
+      (quiet === null ? "" : `, ${spokenQuiet(quiet)}`);
     if (local?.renaming === task.key) {
       return (
         <RenameField
           task={task}
-          onCommit={(label) => local.commitRename(task, label)}
-          onDone={(renamed) => local.endRename(task, renamed)}
+          onCommit={(label, seen) => local.commitRename(task, label, seen)}
+          onDone={(back) => local.endRename(task, back)}
         />
       );
     }
@@ -983,8 +1020,10 @@ function TaskRows({
           data-settling={settling || undefined}
           aria-busy={local?.naming.has(task.key) || settling || undefined}
           aria-current={current ? "true" : undefined}
-          aria-disabled={offline || undefined}
-          aria-label={on ? `${spoken}, ${on}${offline ? ", offline" : ""}` : spoken}
+          aria-disabled={offline !== false || undefined}
+          aria-label={
+            on ? `${spoken}, ${on}${offline ? `, ${offline.toLowerCase()}` : ""}` : spoken
+          }
           aria-description={
             task.updatedAt === null
               ? undefined
@@ -1015,9 +1054,9 @@ function TaskRows({
             onTip(null);
             onTaskMenu(task, event.currentTarget, event.clientX, event.clientY);
           }}
-          onMouseEnter={(event) => showTip(event.currentTarget, title)}
+          onMouseEnter={(event) => showTip(event.currentTarget, title, quiet)}
           onMouseLeave={() => onTip(null)}
-          onFocus={(event) => showTip(event.currentTarget, title)}
+          onFocus={(event) => showTip(event.currentTarget, title, quiet)}
           onBlur={() => onTip(null)}
         >
           <span className="task-title">{title}</span>
@@ -1026,6 +1065,7 @@ function TaskRows({
           ) : task.pinned ? (
             <PinIcon className="task-pin" />
           ) : null}
+          {quiet !== null && <BellOffIcon className="task-pin task-quiet" />}
           {state === "working" && task.runStartedAt !== undefined && (
             <RunTime start={task.runStartedAt} />
           )}
@@ -1096,7 +1136,7 @@ function TaskRows({
       ))}
       {unfolded && hidden > 0 && (
         <li>
-          {moreRow(all, hidden, (byKey) => {
+          {moreRow(all, hidden, hiddenUnread, (byKey) => {
             selection.toggleShowAll(place);
             if (byKey) focusNew(layout(true));
           })}
@@ -1126,6 +1166,15 @@ type MenuState =
   /** "Move to": the sections a bot can go to, in place of its menu. */
   | { kind: "move"; botId: string; trigger: HTMLElement; x: number; y: number }
   | { kind: "task"; botId: string; key: string; trigger: HTMLElement; x: number; y: number }
+  /** "Notifications" of a bot, or of its task `key`, in place of its menu. */
+  | {
+      kind: "quiet";
+      botId: string;
+      key: string | null;
+      trigger: HTMLElement;
+      x: number;
+      y: number;
+    }
   | {
       kind: "archived";
       task: ArchivedTask;
@@ -1487,6 +1536,7 @@ export const Rail = memo(function Rail({
   // One whose session ended isn't offline: no retry works, and its card or page connects it again.
   const offlineHomes = botHomes?.filter((home) => !home.connected && !home.ended) ?? [];
   const {
+    pointing,
     atList,
     holdHomes,
     offlineRows,
@@ -1513,7 +1563,12 @@ export const Rail = memo(function Rail({
       for (const bot of other) homes.set(bot, home);
       const local = readRoster(home.gatewayId ? `gateway:${home.gatewayId}` : null);
       const shared = home.sidebar?.status === "ok" && home.sidebar.prefs;
-      return arrange(other, home.tasksByBot, shared ? fromSidebar(shared, local.sort) : local);
+      const sort = roster.prefs.sort;
+      return arrange(
+        other,
+        home.tasksByBot,
+        shared ? fromSidebar(shared, sort, local.manual) : { ...local, sort },
+      );
     });
     return {
       homes,
@@ -1524,7 +1579,7 @@ export const Rail = memo(function Rail({
         hidden: lists.flatMap((list) => list.hidden),
       },
     };
-  }, [recorded, botHomes, bots]);
+  }, [recorded, botHomes, bots, roster.prefs.sort]);
   const botKeys = [...all.list, ...all.sections.flatMap((section) => section.bots)].map((bot) =>
     rowKey(bot, homes.get(bot)),
   );
@@ -1545,6 +1600,14 @@ export const Rail = memo(function Rail({
   }, [recorded, all, homes, places]);
   const hasBots = botHomes ? homes.size > 0 : bots.length > 0;
   const justOffline = offlineHomes.filter((home) => !offlineRows.includes(home.id));
+  const homeRestarts = (home: BotHome) =>
+    restarts(home) || (home.current && backgroundRestarting(connection));
+  const restartLine = (home: BotHome) =>
+    home.current ? restartingSaid(connection) : restartingOn(homeInside(home));
+  const offlineWord = (home: BotHome | undefined) =>
+    home !== undefined &&
+    !home.connected &&
+    (homeRestarts(home) ? OTHER_WORDS.restartingWord : "Offline");
   const awayFrom = (bot: Bot) => {
     const home = homes.get(bot);
     return home && (!home.current || !home.connected) ? home : undefined;
@@ -1626,6 +1689,20 @@ export const Rail = memo(function Rail({
   const runner = useActionRunner(setAnnouncement);
   // A chat link's own notices, so neither takes the other's place.
   const linkNotices = useActionRunner(setAnnouncement);
+  const quiet = useQuiet({
+    now,
+    connection,
+    tasksRead: discovery.tasksRead,
+    announce: setAnnouncement,
+    refuse: (text) => runner.tell({ text, tone: "danger" }),
+  });
+  /** A menu's "Notifications" shows its choices in the menu's place. */
+  const openQuiet = (key: string | null) => () =>
+    setMenu((current) =>
+      current?.kind === "bot" || current?.kind === "task"
+        ? { ...current, kind: "quiet", key }
+        : current,
+    );
   const [dialog, putDialog] = useState<(DialogSpec & { nth: number }) | null>(null);
   /**
    * The question asked last. One that waits for the engine before it opens takes its number as it is
@@ -1639,9 +1716,14 @@ export const Rail = memo(function Rail({
   useEffect(() => {
     asking.current += 1;
   }, [botHomeId]);
-  if (dialog?.botId && !bots.some((each) => each.id === dialog.botId)) setDialog(null);
+  if (
+    dialog?.botId &&
+    !bots.some((each) => each.id === dialog.botId && (dialog.sameBot?.(each) ?? true))
+  )
+    setDialog(null);
   const menuBotId =
-    menu && (menu.kind === "bot" || menu.kind === "move" || menu.kind === "task")
+    menu &&
+    (menu.kind === "bot" || menu.kind === "move" || menu.kind === "task" || menu.kind === "quiet")
       ? menu.botId
       : menu?.kind === "archived"
         ? menu.task.botId
@@ -1922,21 +2004,26 @@ export const Rail = memo(function Rail({
   };
 
   /**
-   * How many apps go with the task because nobody saved them. The engine alone knows; none are named
-   * when it doesn't say: an older one, a dropped connection, or no answer soon.
+   * The apps that go with the task because nobody saved them. The engine alone knows: null when it
+   * keeps apps and doesn't say, as an older one, on a dropped connection, or with no answer soon.
    */
-  const unsavedApps = async (key: string, shown: ShownStamp): Promise<number> => {
-    if (!connection.engine || connection.status !== "connected") return 0;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<null>((done) => {
-      timer = setTimeout(() => done(null), APPS_WAIT_MS);
-    });
-    const asked = screenStamp(bridge, shown)
+  const askApps = async (key: string, shown: ShownStamp): Promise<UnsavedApps | null> => {
+    if (!connection.engine) return {};
+    if (connection.status !== "connected") return null;
+    const said = await screenStamp(bridge, shown)
       .then((stamp) => bridge.invoke({ type: "waitingToSettle", key, stamp }))
       .catch(() => null);
+    return said && !said.older ? said : null;
+  };
+  /** That answer, or null when it isn't there within `ms`. */
+  const within = async (asked: Promise<UnsavedApps | null>, ms: number) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((done) => {
+      timer = setTimeout(() => done(null), ms);
+    });
     const said = await Promise.race([asked, late]);
     clearTimeout(timer);
-    return said?.unsavedApps ?? 0;
+    return said;
   };
 
   const remove = async (
@@ -1953,7 +2040,9 @@ export const Rail = memo(function Rail({
     // then says why.
     again?: readonly Task[],
     nth = (asking.current += 1),
-    /** The apps that go are others by now. */
+    /** The apps that go now, where the question comes again for them. */
+    appsNow?: UnsavedApps,
+    /** Another question told of others. */
     appsChanged = false,
   ): Promise<void> => {
     const tasks = again ?? tasksByBot[bot.id] ?? [];
@@ -1970,14 +2059,15 @@ export const Rail = memo(function Rail({
       : Promise.resolve({});
     // One that failed is said once Delete is pressed.
     opened.catch(() => {});
-    const reviewedApps = await unsavedApps(task.key, shown);
+    const asked = appsNow ? Promise.resolve(appsNow) : askApps(task.key, shown);
+    const reviewed = await within(asked, APPS_WAIT_MS);
     const discardRecording = recordingIn(shown.gatewayId, task.key);
     const question = deleteQuestion(
       title,
       bot.name,
       task.status !== undefined && isActive({ status: task.status }),
       engineMachine(connection),
-      reviewedApps,
+      reviewed || !connection.apps ? (reviewed?.unsavedApps ?? 0) : null,
       task.cantWrite === true,
       !!discardRecording,
     );
@@ -1996,7 +2086,9 @@ export const Rail = memo(function Rail({
           try {
             await bridge.invoke({
               type: "deleteTask",
-              ...(reviewedApps > 0 && { reviewedApps }),
+              // None told of is said too: an engine that would take one then asks to check again.
+              ...(connection.engine && { reviewedApps: 0 }),
+              ...(reviewed && reviewedAppsOf(reviewed)),
               key: task.key,
               stamp: await screenStamp(bridge, shown),
               ...(await opened),
@@ -2012,10 +2104,14 @@ export const Rail = memo(function Rail({
             }
             // One was made or saved while this stood: it is asked again, with those that go now.
             else {
-              const apps = await unsavedApps(task.key, shown);
-              if (apps > 0 && apps !== reviewedApps) {
+              const reread = () => askApps(task.key, shown);
+              // An answer the question didn't wait for is the first to go by.
+              const late = asked.then((said) => (said?.unsavedApps ? said : reread()));
+              const apps = await within(reviewed ? reread() : late, APPS_LATE_MS);
+              if (apps?.unsavedApps && !sameApps(reviewed ?? {}, apps)) {
                 const its = bridge.getState().tasksByBot[bot.id] ?? [];
-                await remove(bot, task, trigger, listed, shown, its, nth, true);
+                await remove(bot, task, trigger, listed, shown, its, nth, apps, !!reviewed);
+                throw new Error(CHECK_APPS, { cause: failure });
               }
             }
             throw failure;
@@ -2025,6 +2121,7 @@ export const Rail = memo(function Rail({
           dropQuotes(shown.gatewayId, task.key);
           forgetWords(shown.gatewayId, task.key);
           taskDeleted(shown.gatewayId, task.key);
+          if (bridge.getState().botHomeId !== botHomeId) return;
           setAnnouncement(TASK_SAID.deleted(title));
           if (listed) await afterRemoval(bot, task as Task, remaining, next, choice);
           else {
@@ -2063,18 +2160,19 @@ export const Rail = memo(function Rail({
           setTip(null);
           setRenaming({ key: task.key, shown: listedOn() });
         },
-        commitRename: async (task, label) => {
+        commitRename: async (task, label, seen) => {
           await bridge.invoke({
             type: "renameTask",
             key: task.key,
+            seen,
             label,
             stamp: await screenStamp(bridge, renaming?.shown ?? listedOn()),
           });
           setAnnouncement(TASK_SAID.renamed(label));
         },
-        endRename: (task) => {
+        endRename: (task, back) => {
           setRenaming(null);
-          setFocusTask({ key: task.key, bot: task.botId });
+          if (back) setFocusTask({ key: task.key, bot: task.botId });
         },
         settling,
         onSettle: (task, trigger) => {
@@ -2474,7 +2572,20 @@ export const Rail = memo(function Rail({
         .querySelector(`[data-drag-id="${CSS.escape(id)}"]`)
         ?.closest<HTMLElement>(".bot-list") ?? null;
     holdRowPlaces(root);
-    if (restart) roster.setSort("manual");
+    if (restart) {
+      const there = [...combined.list, ...combined.sections.flatMap((each) => each.bots)];
+      for (const home of botHomes ?? []) {
+        if (
+          home.current ||
+          !home.gatewayId ||
+          (home.sidebar?.status === "ok" && home.sidebar.prefs?.order.length)
+        )
+          continue;
+        const ids = there.filter((bot) => homes.get(bot) === home).map((bot) => bot.id);
+        startOrder(`gateway:${home.gatewayId}`, ids);
+      }
+      roster.setSort("manual");
+    }
     // One bot's move: every other bot keeps the place the arrangement holds, so another
     // device's moves made meanwhile survive.
     const write = roster.move(id, before, shown, {
@@ -2840,6 +2951,7 @@ export const Rail = memo(function Rail({
                 },
           ]
         : []),
+      ...quiet.item(bot, openQuiet(null)),
       ...(only && onlyItems.includes("rename")
         ? [
             {
@@ -2849,6 +2961,7 @@ export const Rail = memo(function Rail({
               onSelect: () => {
                 const trigger = menu?.trigger ?? null;
                 setMenu(null);
+                let seen = only.title;
                 setDialog({
                   botId: bot.id,
                   title: `Rename “${only.title}”`,
@@ -2856,9 +2969,19 @@ export const Rail = memo(function Rail({
                   confirm: { label: "Rename" },
                   field: { label: "Name", placeholder: only.title, maxLength: 512 },
                   onConfirm: async (label) => {
+                    const current = bridge
+                      .getState()
+                      .tasksByBot[bot.id]?.find((row) => row.key === only.key);
+                    if (current && current.title !== seen && label.trim() !== current.title) {
+                      seen = current.title;
+                      throw new Error(
+                        `The name changed to “${seen}”. Press Rename again to use your name.`,
+                      );
+                    }
                     await bridge.invoke({
                       type: "renameTask",
                       key: only.key,
+                      seen,
                       label,
                       stamp: await screenStamp(bridge, listedOn()),
                     });
@@ -3110,6 +3233,7 @@ export const Rail = memo(function Rail({
               label: pinWords(task.pinned === true),
               icon: <PinIcon />,
               onSelect: () => {
+                const unmoved = focusUnmoved();
                 close();
                 const pinned = !task.pinned;
                 void runner.run(TASK_FAILED.pin(pinned), async () => {
@@ -3121,7 +3245,7 @@ export const Rail = memo(function Rail({
                   });
                   const title = titleIn(bot.id, task);
                   setAnnouncement(pinned ? TASK_SAID.pinned(title) : TASK_SAID.unpinned(title));
-                  setFocusTask({ key: task.key, bot: bot.id });
+                  if (unmoved()) setFocusTask({ key: task.key, bot: bot.id });
                 });
               },
             },
@@ -3140,6 +3264,7 @@ export const Rail = memo(function Rail({
             },
           ]
         : []),
+      ...quiet.item(bot, openQuiet(task.key), task),
       {
         kind: "item",
         label: TASK_MENU_WORDS.copyLink,
@@ -3411,7 +3536,10 @@ export const Rail = memo(function Rail({
     <p className="visually-hidden" role="status">
       {announcement}
       {justOffline.map((home) => (
-        <span key={home.id}> {homeLabel(home)} offline.</span>
+        <span key={home.id}>
+          {" "}
+          {homeRestarts(home) ? restartLine(home) : `${homeLabel(home)} offline.`}
+        </span>
       ))}
     </p>
   );
@@ -3443,7 +3571,7 @@ export const Rail = memo(function Rail({
   const waiting = needs.length > 0 || joins.length > 0 || computerAsk !== null;
   const [needsAsked, setNeedsAsked] = useState(false);
   const openWaiting = useEffectEvent(() => {
-    if (visit || !onShowWaiting()) return;
+    if (!onShowWaiting()) return;
     setMenu(null);
     setQuery(null);
     if (allBots.open) allBots.close();
@@ -3455,10 +3583,11 @@ export const Rail = memo(function Rail({
   }, [needsAsked]);
   useEffect(() => {
     const delivery = heldLink.link;
-    if (delivery?.status !== "waiting" || (!waiting && pending)) return;
+    // Keep a summary pressed during a switch until the chosen computer is in front.
+    if (delivery?.status !== "waiting" || visit || (!waiting && pending)) return;
     heldLink.done(delivery.id);
     if (waiting) openWaiting();
-  }, [heldLink, waiting, pending]);
+  }, [heldLink, waiting, pending, visit]);
 
   // Found in Search on another computer (#7325): opened as a press on its row is.
   const openFound = useEffectEvent(({ homeId, botId, key }: FoundAway) => {
@@ -3553,6 +3682,7 @@ export const Rail = memo(function Rail({
             bot={bot}
             home={home}
             on={saysHome(bot)}
+            offline={offlineWord(home)}
             tasks={tasks}
             routines={away ? [] : routines}
             routineRuns={away ? [] : runsUnder(bot)}
@@ -3580,32 +3710,38 @@ export const Rail = memo(function Rail({
             now={now}
             onScreenKey={away ? null : onScreenKey}
             linkOf={away ? () => null : linkOf}
-            menuKey={!away && menu?.kind === "task" ? menu.key : null}
+            quietOf={(task) => quiet.words(bot, home, task)}
+            menuKey={!away && (menu?.kind === "task" || menu?.kind === "quiet") ? menu.key : null}
           />
         )}
       </BotChats>
     );
   };
 
+  const summaryOf = (bot: Bot) => {
+    const away = awayFrom(bot);
+    return away
+      ? summarize(away.tasksByBot[bot.id] ?? [], {}, null)
+      : summarize(tasksByBot[bot.id] ?? [], selection.seen, onScreenKey, selection.unreadSeen);
+  };
+  /** Folded, the hidden bots say that one of them has something to read. */
+  const hiddenUnread = !showHidden && combined.hidden.some((bot) => summaryOf(bot).unread);
+
   const renderRow = (bot: Bot, place: DragGroup | "section" | "hidden" | "search") => {
     const home = homes.get(bot);
     const away = awayFrom(bot);
-    const offline = home && !home.connected;
+    const offline = offlineWord(home);
     const tasks = (away?.tasksByBot ?? tasksByBot)[bot.id] ?? [];
-    const summary = away
-      ? summarize(tasks, {}, null)
-      : withRoutine(
-          summarize(tasks, selection.seen, onScreenKey, selection.unreadSeen),
-          runningRoutine(bot.id),
-        );
+    const summary = away ? summaryOf(bot) : withRoutine(summaryOf(bot), runningRoutine(bot.id));
     const selected = !away && bot.id === openBot?.id;
     const unfolded = selection.isOpen(bot.id, home);
     const group =
       !away && draggable && (place === "list" || place === "pinned") ? place : undefined;
     const on = saysHome(bot);
     const where = on === undefined ? null : homeName(on);
-    const machine = on ? `, ${on}${offline ? ", offline" : ""}` : "";
+    const machine = on ? `, ${on}${offline ? `, ${offline.toLowerCase()}` : ""}` : "";
     const chats = `${bot.name}'s chats${machine}`;
+    const quietNow = quiet.words(bot, home);
     return (
       <li
         key={rowKey(bot, home)}
@@ -3618,7 +3754,11 @@ export const Rail = memo(function Rail({
           className="bot-head"
           data-open={selected || undefined}
           data-menu-open={
-            (!away && (menu?.kind === "bot" || menu?.kind === "move") && menu.botId === bot.id) ||
+            (!away &&
+              (menu?.kind === "bot" ||
+                menu?.kind === "move" ||
+                (menu?.kind === "quiet" && menu.key === null)) &&
+              menu.botId === bot.id) ||
             undefined
           }
         >
@@ -3664,7 +3804,7 @@ export const Rail = memo(function Rail({
               data-testid="bot"
               data-bot={bot.id}
               data-row={home && rowKey(bot, home)}
-              aria-disabled={offline || undefined}
+              aria-disabled={offline !== false || undefined}
               data-state={summary.state ?? undefined}
               data-draggable={group ? "true" : undefined}
               onPointerDown={group ? (event) => onDragDown(event, bot.id, group) : undefined}
@@ -3674,25 +3814,33 @@ export const Rail = memo(function Rail({
                   primary: bot.isDefault,
                   label: bot.theme,
                   loading: !away && discovery.status === "loading",
-                }) + machine
+                }) +
+                (quietNow === null ? "" : `, ${spokenQuiet(quietNow)}`) +
+                machine
               }
-              title={on || pictures ? bot.name + machine : undefined}
+              title={
+                [on || pictures ? bot.name + machine : null, quietNow]
+                  .filter((each) => each !== null)
+                  .join(" · ") || undefined
+              }
               onClick={() => resume(bot, Boolean(home))}
               onContextMenu={onContextMenu(bot)}
             >
               <Presence bot={bot} state={summary.state} primary={bot.isDefault} />
               {pictures && summary.unread && <span className="unread-dot rail-unread" />}
+              {pictures && quietNow !== null && <BellOffIcon className="rail-quiet" />}
               {/* The name and a larger picture: no preview and no time (#790). The picture carries
               the state; the dot says something is unread. */}
               <span className="bot-line">
                 <bdi className="bot-name">{bot.name}</bdi>
+                {quietNow !== null && <BellOffIcon className="bot-quiet" />}
                 {bot.theme && <span className="bot-label">{bot.theme}</span>}
                 {summary.unread && <span className="unread-dot" />}
               </span>
               {where && !pictures && (
                 <span className="bot-machine">
                   <bdi>{where.name}</bdi>
-                  {offline && " · Offline"}
+                  {offline && ` · ${offline}`}
                 </span>
               )}
               {where?.until && !pictures && <span className="bot-until">{where.until}</span>}
@@ -3920,9 +4068,14 @@ export const Rail = memo(function Rail({
               open={needs}
               on={allowedOn(connection)}
               asked={needsAsked}
+              pointing={pointing}
+              dragging={drag !== null}
               onOpen={(id, key, home) => {
                 if (!home) return openTask(id, key);
-                const bot = [...homes].find(([each, at]) => at === home && each.id === id)?.[0];
+                // By id: a row held in its place still has its computer as it was drawn (#7423).
+                const bot = [...homes].find(
+                  ([each, at]) => at.id === home.id && each.id === id,
+                )?.[0];
                 const task = home.tasksByBot[id]?.find((each) => each.key === key);
                 if (bot && task) request(bot, { task });
               }}
@@ -3975,26 +4128,34 @@ export const Rail = memo(function Rail({
                         inert={gone}
                         style={gone ? { visibility: "hidden" } : undefined}
                       >
-                        {!pictures && (
-                          <span role="status">
-                            <bdi>{homeLabel(home)}</bdi> offline
+                        {homeRestarts(home) ? (
+                          <span role="status" className={pictures ? "visually-hidden" : undefined}>
+                            {restartLine(home)}
                           </span>
+                        ) : (
+                          <>
+                            {!pictures && (
+                              <span role="status">
+                                <bdi>{homeLabel(home)}</bdi> offline
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              className={pictures ? "icon-button" : "button"}
+                              data-size="sm"
+                              disabled={gone}
+                              aria-label={`Retry ${homeInside(home)}`}
+                              title={`${homeLabel(home)} offline. Retry`}
+                              onClick={() =>
+                                void runner.run(`reconnect to ${homeInside(home)}`, () =>
+                                  send({ type: "retryBotHome", homeId: home.id }),
+                                )
+                              }
+                            >
+                              {pictures ? <RefreshIcon /> : "Retry"}
+                            </button>
+                          </>
                         )}
-                        <button
-                          type="button"
-                          className={pictures ? "icon-button" : "button"}
-                          data-size="sm"
-                          disabled={gone}
-                          aria-label={`Retry ${homeInside(home)}`}
-                          title={`${homeLabel(home)} offline. Retry`}
-                          onClick={() =>
-                            void runner.run(`reconnect to ${homeInside(home)}`, () =>
-                              send({ type: "retryBotHome", homeId: home.id }),
-                            )
-                          }
-                        >
-                          {pictures ? <RefreshIcon /> : "Retry"}
-                        </button>
                       </li>
                     );
                   })}
@@ -4044,7 +4205,9 @@ export const Rail = memo(function Rail({
                           className="hidden-toggle"
                           aria-expanded={showHidden}
                           aria-label={
-                            pictures ? `Hidden bots, ${combined.hidden.length}` : undefined
+                            pictures || hiddenUnread
+                              ? `Hidden bots, ${combined.hidden.length}${hiddenUnread ? ", unread" : ""}`
+                              : undefined
                           }
                           title={pictures ? "Hidden bots" : undefined}
                           onClick={() => setShowHidden((open) => !open)}
@@ -4052,6 +4215,7 @@ export const Rail = memo(function Rail({
                           <ChevronIcon />
                           Hidden bots
                           <span className="hidden-count">{combined.hidden.length}</span>
+                          {hiddenUnread && <span className="unread-dot" />}
                         </button>
                       )}
                       {inline &&
@@ -4237,6 +4401,44 @@ export const Rail = memo(function Rail({
             />
           );
         })()}
+      {menu?.kind === "quiet" &&
+        (() => {
+          const bot = bots.find((b) => b.id === menu.botId);
+          const task =
+            bot && menu.key !== null
+              ? withMain(bot).find((each) => each.key === menu.key)
+              : undefined;
+          if (!bot || (menu.key !== null && !task)) return null;
+          const name = task ? titleIn(bot.id, task) : bot.name;
+          const { trigger } = menu;
+          return (
+            <Menu
+              key={`${bot.id} ${menu.key ?? ""}`}
+              inPlace="close"
+              label={task ? QUIET_WORDS.ofTask(name) : QUIET_WORDS.ofBot(name)}
+              className="rail-menu"
+              style={{
+                left: Math.max(8, Math.min(menu.x, window.innerWidth - 244)),
+                top: Math.max(8, Math.min(menu.y, window.innerHeight - 320)),
+              }}
+              entries={quiet.choices(
+                bot,
+                {
+                  name,
+                  close: () => closeMenu(true),
+                  ask: (spec) => {
+                    setMenu(null);
+                    setDialog({ ...spec, returnTo: trigger });
+                  },
+                },
+                task,
+              )}
+              onClose={closeMenu}
+              trigger={trigger}
+              fitWindow
+            />
+          );
+        })()}
       {menu?.kind === "archived" && (
         <Menu
           label={menu.task.title}
@@ -4250,7 +4452,13 @@ export const Rail = memo(function Rail({
           trigger={menu.trigger}
         />
       )}
-      {dialog && <RailDialog key={dialog.nth} spec={dialog} onClose={() => setDialog(null)} />}
+      {dialog && (
+        <RailDialog
+          key={dialog.nth}
+          spec={dialog}
+          onClose={() => putDialog((open) => (open?.nth === dialog.nth ? null : open))}
+        />
+      )}
       {/* A menu covers the row it belongs to, so its title's tooltip would only get in the way. */}
       {tip && !menu && (
         <div

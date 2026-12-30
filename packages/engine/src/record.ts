@@ -2,9 +2,11 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { RequestAnswer } from "@clawtrate/agents";
 import { DECIDERS } from "./commands.ts";
+import { REMOVED_THROUGH, TO_CLOSE, type Said } from "./earlier-answers.ts";
 import { enqueueEffect, RUNNING_EFFECT, settle } from "./effects.ts";
 import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
+import { followAppWidgets, shellWidgets } from "./widgets.ts";
 import { shellApps } from "./apps/apps.ts";
 import { readApp, type AppReadFor } from "./apps/reads.ts";
 import type { GivenReference } from "./bots/references.ts";
@@ -27,6 +29,7 @@ import {
   toShellBot,
   withAsksWithout,
 } from "./bots/record.ts";
+import { keepLeadOnly } from "./bots/lead-only.ts";
 import { withTeamChats } from "./bots/team-chat.ts";
 import { shellBotTeams } from "./bots/teams.ts";
 import * as access from "./connections/log.ts";
@@ -93,7 +96,13 @@ import type {
   StateView,
   StoredEvent,
 } from "./types.ts";
-import { createWorker, reportCommandId, type Worker, type WorkerOptions } from "./worker.ts";
+import {
+  createWorker,
+  reportCommandId,
+  type Worker,
+  type WorkerOptions,
+  REPORT_ID_PREFIX,
+} from "./worker.ts";
 
 const ANSWERS = `SELECT m.id AS messageId, m.task_id AS taskId, t.bot_id AS botId, m.text,
   CASE WHEN t.archived_at IS NOT NULL THEN t.title END AS archivedTitle
@@ -155,6 +164,7 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
   refusedKind:
     row.refused_kind === "active-run" ||
     row.refused_kind === "new-messages" ||
+    row.refused_kind === "bot-kept" ||
     row.refused_kind === "undo-blocked" ||
     row.refused_kind === "undo-unfinished" ||
     row.refused_kind === "group-unavailable" ||
@@ -221,6 +231,7 @@ export class EngineRecord {
   readonly #accessExpiry: ReturnType<typeof access.expireAccess>;
   readonly #retries = new Set<NodeJS.Timeout>();
   readonly #newId: () => string;
+  readonly #thinned: log.ThinnedReplies = new Map();
   readonly #listeners = new Set<EventListener>();
   readonly #wakers = new Set<() => void>();
   readonly #outbox: StoredEvent[] = [];
@@ -230,6 +241,7 @@ export class EngineRecord {
   constructor(db: DatabaseSync, options: RecordOptions) {
     this.#db = db;
     this.#accessExpiry = access.expireAccess(db);
+    transaction(db, () => keepLeadOnly(db));
     this.#botsRoot = options.botsRoot;
     const { botsRoot } = options;
     if (botsRoot !== undefined) {
@@ -290,6 +302,10 @@ export class EngineRecord {
       for (const row of rows) found.add(String(row.command_id));
     }
     return found;
+  }
+
+  get sequence(): number {
+    return log.headSequence(this.#db);
   }
 
   eventsAfter(sequence: number, options: { taskId?: string } = {}): StoredEvent[] {
@@ -379,12 +395,18 @@ export class EngineRecord {
    * `at`, the time now, leaves out a usage limit whose reset has passed. With several people,
    * `teamChats` takes the matching chats for each team so the server can pick each person's.
    */
-  shell(at = Date.now(), computer = false, apps = false, teamChats?: Map<string, string[]>): Shell {
+  shell(
+    at = Date.now(),
+    computer = false,
+    apps = false,
+    widgets = false,
+    teamChats?: Map<string, string[]>,
+  ): Shell {
     const state = this.#state(this.#db);
     return transaction(
       this.#db,
       () => ({
-        sequence: log.headSequence(this.#db),
+        sequence: this.sequence,
         tasks: withTeamChats(this.#db, state, shellTasks(this.#db, computer)),
         bots: withLastUse(
           this.#db,
@@ -410,6 +432,7 @@ export class EngineRecord {
         ),
         botTeams: shellBotTeams(this.#db, teamChats && state.team() ? teamChats : undefined),
         ...(apps && shellApps(this.#db)),
+        ...(widgets && { widgets: shellWidgets(this.#db) }),
         ...shellImport(this.#db),
         connections: shellConnections(this.#db),
         subscriptions: shellSubscriptions(this.#db, at),
@@ -980,6 +1003,10 @@ export class EngineRecord {
     return () => this.#listeners.delete(listener);
   }
 
+  thin(now: number): boolean {
+    return transaction(this.#db, () => log.thin(this.#db, now, this.#thinned));
+  }
+
   /**
    * Prunes expired account access and returns the number of events deleted. Receipts stay. Nothing
    * calls this today: a chat's `accounts-ended` line learns the device of a message that waits from
@@ -990,6 +1017,26 @@ export class EngineRecord {
       access.pruneAccess(this.#db, now);
       return log.prune(this.#db, now);
     });
+  }
+
+  /**
+   * Closes what still waits to go to a bot of the answers that now say "Answered". Ended before its
+   * list goes, it is done again and finds nothing more.
+   */
+  closeEarlierAnswers(at: number): void {
+    const messages = readMeta(this.#db, TO_CLOSE);
+    if (messages === undefined) return;
+    this.commit({
+      ...{ id: `${REPORT_ID_PREFIX}answers-close:${randomUUID()}`, kind: "answers.close", at },
+      payload: { messages: JSON.parse(messages) as Said[] },
+    });
+    this.#db.prepare("DELETE FROM meta WHERE key = ?").run(TO_CLOSE);
+  }
+
+  /** The last event when private answers were changed to "Answered", if any were. */
+  wordsRemoved(): number | undefined {
+    const through = readMeta(this.#db, REMOVED_THROUGH);
+    return through === undefined ? undefined : Number(through);
   }
 
   /**
@@ -1082,6 +1129,7 @@ export class EngineRecord {
       },
       options,
     );
+    followAppWidgets(this, this.#db, options.now);
     return this.#worker;
   }
 
@@ -1153,7 +1201,9 @@ export class EngineRecord {
   } {
     const db = this.#db;
     const fingerprint =
-      command.kind === "checkin.confirmTeam" || command.kind === "checkin.run.reviewed"
+      command.kind === "checkin.confirmTeam" ||
+      command.kind === "checkin.team.create" ||
+      command.kind === "checkin.run.reviewed"
         ? teamCreateHash(command)
         : connectionHash(command.kind, command.payload);
     const reserved = db

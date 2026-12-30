@@ -749,6 +749,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(row.getByRole("button")).toHaveCount(0);
       await picture(surface, shot("restarting-long-panel"));
       await page.keyboard.press("Escape");
+      // `surface` matches the panel only while it is open, not as it fades.
+      await expect(page.locator('[data-testid="update-panel"]:visible')).toHaveCount(0);
       if (size.phone)
         await page
           .getByTestId("bot")

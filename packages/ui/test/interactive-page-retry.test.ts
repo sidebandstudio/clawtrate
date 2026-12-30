@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { createRequire } from "node:module";
+import type { AppSummary, BridgeCommand, ClawtrateBridge } from "@clawtrate/core";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -244,6 +245,59 @@ describe("what was set on a page whose frame was removed", () => {
     tree = null;
   };
 
+  it("#8163: Refresh leaves with a failed frame and Try again starts a clean page", async () => {
+    loads.failing = 0;
+    const { AppSurface } = await import("../src/apps/AppSurface.tsx");
+    const { BridgeProvider } = await import("../src/bridge.tsx");
+    const app = { id: "budget", name: "Budget", version: 1, changed: 0 } as AppSummary;
+    const state = {
+      connection: { status: "connected", gatewayId: "home", target: 1 },
+      apps: [app],
+    };
+    let follow: () => void;
+    const bridge = {
+      getState: () => state,
+      subscribe(listener: (next: typeof state) => void) {
+        follow = () => listener(state);
+        return () => {};
+      },
+      async invoke(command: BridgeCommand) {
+        if (command.type === "readAppSource") return { source: "<p>Budget</p>", collections: [] };
+        return { values: [["count", String(app.changed)]] };
+      },
+    } as unknown as ClawtrateBridge;
+    const frame = { postMessage() {} };
+    const say = (data: object) =>
+      act(async () => {
+        for (const listener of [...hearing])
+          listener({ source: frame, data: { clawtratePage: true, ...data } });
+      });
+    await act(async () => {
+      tree = create(
+        createElement(BridgeProvider, {
+          bridge,
+          children: createElement(AppSurface, { app }),
+        }),
+        { createNodeMock: () => ({ contentWindow: frame }) },
+      );
+    });
+    await act(() => vi.dynamicImportSettled());
+    await say({ listening: true });
+    await say({ edited: true });
+    await act(async () => {
+      app.changed++;
+      follow();
+    });
+    const buttons = () => all((node) => node.type === "button");
+    expect(buttons().map(text)).toEqual(["Refresh"]);
+    await say({ error: "Stopped" });
+    expect(buttons().map(text)).toEqual(["Try again"]);
+    expect(all((node) => node.type === "iframe")).toHaveLength(0);
+    await act(async () => (buttons()[0]!.props.onClick as () => void)());
+    expect(all((node) => node.type === "iframe")).toHaveLength(1);
+    expect(buttons()).toHaveLength(0);
+  });
+
   it("#7316: the design follows only this frame's edit flag and lets go on restart", async () => {
     const changes: boolean[] = [];
     const frame = await open("design", (edited) => changes.push(edited));
@@ -322,7 +376,8 @@ describe("what was set on a page whose frame was removed", () => {
       open: () => ({ receive() {}, close() {} }),
     };
     let drops: boolean | undefined;
-    const onTyped = (_typed: unknown, now: boolean) => void (drops = now);
+    const onTyped = (_typed: unknown, unstored: readonly unknown[] | null) =>
+      void (drops = unstored === null || unstored.length > 0);
     const page = await open("", undefined, { result: undefined, app, onTyped });
     expect(drops).toBe(false);
     await page.say({ typed: [["Rain", "On", true]] });
@@ -488,6 +543,46 @@ const textField = (id: string, value = "") => ({
   matches: () => false,
   getAttribute: (): string | null => null,
 });
+
+it.each([false, true])(
+  "#7993: typing 4,001 letters without a redraw keeps the title readable, password present %s",
+  (password) => {
+    const script = readFileSync(new URL("../../engine/pages/display.js", import.meta.url), "utf8");
+    const tracking = script.slice(
+      script.indexOf("  const originalFields ="),
+      script.indexOf("  function draw("),
+    );
+    const { observeField, editField, entryOf } = runInNewContext(
+      tracking + "\ncopyLimit = 1000000; ({ observeField, editField, entryOf })",
+      {
+        tell() {},
+        getComputedStyle: (field: { id: string }) => ({
+          webkitTextSecurity: field.id === "Code" ? "disc" : "none",
+        }),
+      },
+    ) as {
+      observeField(field: object): void;
+      editField(event: object): void;
+      entryOf(ops: object[]): { fields: unknown[] };
+    };
+    const type = (label: string, text: string) => {
+      const field = { ...textField(label), getAttribute: () => label };
+      observeField(field);
+      for (const letter of text) {
+        field.value += letter;
+        editField({ type: "input", isTrusted: true, target: field });
+      }
+      return field.value;
+    };
+    const title = type("Title", "Work");
+    const secret = password ? { code: type("Code", "covered") } : {};
+    const note = type("Note", "a".repeat(4001));
+    const { fields } = entryOf([{ op: "add", values: { title, ...secret, note } }]);
+    expect(fields[0]).toEqual(["Title", "Work", false]);
+    if (password) expect(fields[1]).toEqual(["Code", "covered", false, true]);
+    expect(fields.at(-1)).toEqual(["Note", note, false]);
+  },
+);
 
 function pageFields(...fields: object[]) {
   const display = readFileSync(new URL("../../engine/pages/display.js", import.meta.url), "utf8");

@@ -4,6 +4,75 @@ import { MAX_MESSAGE_LINE_CHARS } from "../src/state-bounds.ts";
 import { WEEK_TOKENS_MAX, WEEK_TOKENS_MIN } from "../src/types.ts";
 
 describe("parseBridgeCommand", () => {
+  it("#6499: a team review accepts only an exact chat and a plain message with a schedule it can repeat", () => {
+    const where = {
+      taskId: "invoices",
+      teamId: "team-a",
+      teamRevision: 1,
+      stamp: { gatewayId: "e", target: 1 },
+    };
+    const read = { type: "readTeamRoutine", ...where, botId: "juniper" };
+    const schedule = {
+      kind: "cron",
+      expr: "0 8 * * 1",
+      tz: "America/New_York",
+      at: null,
+      everyMs: null,
+      name: null,
+    };
+    const input = {
+      botId: "juniper",
+      name: "Invoices",
+      text: "  Check it.\nSend nothing outside the team.\n",
+      target: "other",
+      delivery: "none",
+      schedule,
+    };
+    const create = {
+      type: "createTeamRoutine",
+      ...where,
+      commandId: "first",
+      guard: "b".repeat(64),
+      input,
+    };
+    const every = { ...schedule, kind: "every", expr: null, tz: null, everyMs: 3_600_000 };
+    const once = { ...every, kind: "at", everyMs: null, at: "2026-12-29T13:00:00.000Z" };
+    for (const good of [
+      read,
+      create,
+      { ...create, again: true },
+      ...[{ ...every, anchorMs: 1 }, once].map((each) => ({
+        ...create,
+        input: { ...input, schedule: each },
+      })),
+    ])
+      expect(parseBridgeCommand(good)).toEqual(good);
+    for (const bad of [
+      { ...read, teamRevision: 0 },
+      { ...read, stamp: { gatewayId: null, target: 1 } },
+      { ...read, attachments: [] },
+      { ...create, commandId: "a".repeat(257) },
+      { ...create, guard: "b" },
+      { ...create, again: false },
+      { ...create, files: ["invoice.pdf"] },
+      ...[
+        { attachments: ["invoice.pdf"] },
+        { target: "main" },
+        { delivery: "announce" },
+        { text: "  " },
+        { text: "\0x" },
+        { text: "\ud800" },
+        { text: "é".repeat(32769) },
+        { schedule: { ...schedule, tz: null } },
+        { schedule: { ...schedule, staggerMs: 1 } },
+        { schedule: { ...schedule, kind: "other" } },
+        // With no first time of its own, a second try would be another routine.
+        { schedule: every },
+      ].map((patch) => ({ ...create, input: { ...input, ...patch } })),
+    ])
+      expect(() => parseBridgeCommand(bad)).toThrow();
+  });
+
   it("#4223: asks for the files of one name sent before a message, both named or neither", () => {
     const stamp = { gatewayId: "engine-a", target: 1 };
     const command = { type: "listHandedFiles", key: "agent:pip:main", stamp };
@@ -552,6 +621,12 @@ describe("parseBridgeCommand for a bot's daily run limit", () => {
 describe("parseBridgeCommand for a bot's weekly limit", () => {
   const stamp = { gatewayId: "gw", target: 1 };
   const ask = (limit: unknown) => ({ type: "setBotWeekLimit", botId: "otto", limit, stamp });
+  it("#8203: weekly limit writes keep the bot's creation time and refuse a malformed one", () => {
+    const remove = { ...ask(null), createdAt: 12 };
+    expect(parseBridgeCommand(remove)).toEqual(remove);
+    for (const createdAt of ["12", null, NaN])
+      expect(() => parseBridgeCommand({ ...remove, createdAt })).toThrow("invalid creation time");
+  });
   it("#4659: takes whole tokens within the engine's bounds, or none, and nothing else with it", () => {
     for (const tokens of [WEEK_TOKENS_MIN, 2_000_000, WEEK_TOKENS_MAX]) {
       const limit = { tokens, pause: true, once: false };
@@ -869,4 +944,10 @@ describe("parseBridgeCommand for the live conversation", () => {
       ).toThrow("invalid answers");
     }
   });
+});
+
+it("#8156: the bridge takes just the task and reply ids to start a task from here", () => {
+  const command = { type: "branchTask", key: "task-1", messageId: "reply-2" };
+  expect(parseBridgeCommand({ ...command, text: "other words", botId: "other" })).toEqual(command);
+  expect(() => parseBridgeCommand({ ...command, messageId: "" })).toThrow();
 });

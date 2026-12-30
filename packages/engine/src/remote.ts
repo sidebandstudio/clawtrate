@@ -151,9 +151,9 @@ export interface MachineHub {
    * Asks a linked machine that says its sign-ins to look at them again, and settles once it has
    * said them, or after `LOOK_DEADLINE_MS`, or once its link is gone: what it said is then
    * `signIns`. At once for a machine not linked or that says none. True only when it said them.
-   * With `first`, one linked that has said none yet is waited for too, as just after it linked.
+   * `first` also waits for a machine's first report. `fresh` needs a check begun after the request.
    */
-  look(machineId: string, first?: boolean): Promise<boolean>;
+  look(machineId: string, wait?: "first" | "fresh"): Promise<boolean>;
   /** Which agents' bots can't ask before changes there yet, as it last said, also while it is away. */
   asksNotYet(machineId: string): AsksNotYetThere | undefined;
   /** Drops what a machine said, once it no longer works for this engine. */
@@ -178,13 +178,15 @@ export interface MachineHub {
    * `MOVE_ALLOW_MAX_MS` from now. False when it isn't linked.
    */
   allowMoves(machineId: string, bots: number): boolean;
+  /** The current connection and the number allowed on it, even before the first bot lands. */
+  moveLink(machineId: string): { id: string; bots?: number } | undefined;
   /**
    * The machine brings its own engine's bots here now: a part has landed on the link it has now,
    * in an allowing that hasn't run out. It ends with the link, which a move closes once it ends or
    * stops, and with this engine.
    */
   bringing(machineId: string): boolean;
-  /** `listener` is called when `bringing` may have changed. */
+  /** `listener` is called when an allowance or `bringing` may have changed. */
   subscribe(listener: () => void): () => void;
   /**
    * The runner's: the socket `session` was opened on closed while it was open, so how its turn
@@ -450,7 +452,11 @@ function fitsEvent(event: Members): boolean {
         isText(id) &&
         (event.kind === "question" || event.kind === "approval") &&
         isText(event.prompt) &&
-        listOf(event.options, (option) => isName(option.id) && isLine(option.label)) &&
+        listOf(
+          event.options,
+          (option) =>
+            isName(option.id) && isLine(option.label) && maybe(option.description, isText),
+        ) &&
         (event.options as unknown[]).length <= MOST_OPTIONS &&
         ["open", "answered", "dismissed"].includes(event.status as string) &&
         maybe(event.itemId, isName) &&
@@ -687,7 +693,14 @@ function namedFields(event: Members, rules: BotRules | undefined): Members {
       };
     }
     case "request":
-      return { ...named, options: each(event.options, "id", "label") };
+      return {
+        ...named,
+        options: each(event.options, "id", "label", "description").map((option) =>
+          isText(option.description)
+            ? { ...option, description: shortened(option.description) }
+            : option,
+        ),
+      };
     case "turn_ended":
       if (event.outcome !== "failed") return named;
       return { ...named, failure: only(event.failure, FIELDS.failure, FLAGS.failure) };
@@ -820,6 +833,7 @@ interface Remote {
 }
 
 interface Link {
+  readonly moveId: string;
   readonly machineId: string;
   readonly send: (body: Payload) => void;
   readonly ping: ((value: string) => void) | undefined;
@@ -831,8 +845,12 @@ interface Link {
   signIns: Record<string, SignInState> | undefined;
   /** Which programs gave a model list in this link's last look. */
   readonly listed: Set<string>;
-  /** Each look asked of it, waiting for the next sign-ins it says: told whether it said them. */
-  readonly looks: Set<(said: boolean) => void>;
+  /** A machine checks one request at a time. A copy needs a check begun after it was requested. */
+  checking?: { batch: Set<(said: boolean) => void>; earlier: number };
+  /** Upper bound on replies still in flight, including checks that timed out here. */
+  unanswered: number;
+  lookPing?: string;
+  looks: Set<(said: boolean) => void>;
   /** When it last said them. */
   lookedAt: number;
   /** A look for `canAskEveryTimeNow`, which others asking meanwhile share. */
@@ -863,7 +881,7 @@ interface Link {
     bytes: number;
     /** A part has landed in it: the machine brings bots now. */
     landed?: true;
-    /** Says `bringing` changed once it runs out. */
+    /** Says the allowance ended, even when no part has landed. */
     lapse?: ReturnType<typeof setTimeout>;
   };
 }
@@ -928,17 +946,51 @@ const untilEnded = (before: Promise<unknown>, ended: AbortSignal): Promise<void>
     });
   });
 
+function checkSignIns(link: Link): void {
+  if (link.checking || !link.looks.size) return;
+  link.checking = { batch: link.looks, earlier: link.unanswered };
+  link.looks = new Set();
+  sendLook(link);
+}
+
+function sendLook(link: Link): void {
+  link.unanswered++;
+  link.send({ kind: "look" });
+  if (link.unanswered > 1) link.ping?.((link.lookPing = randomUUID()));
+}
+
+function finishLook(link: Link, said: boolean): void {
+  // Reports have no request id. A busy machine may have ignored our retry, so ask again
+  // after each report that could have been on its way before this batch started.
+  if (link.unanswered) link.unanswered--;
+  if (said && link.checking && link.checking.earlier > 0) {
+    link.checking.earlier--;
+    return sendLook(link);
+  }
+  for (const settle of link.checking?.batch ?? []) settle(said);
+  delete link.checking;
+  if (said) checkSignIns(link);
+  else for (const settle of link.looks) settle(false);
+}
+
 /** Asks a linked machine to look at its programs again, and settles as `MachineHub.look` says. */
-const looked = (link: Link): Promise<boolean> =>
+const looked = (link: Link, fresh = false): Promise<boolean> =>
   new Promise((resolve) => {
-    const timer = setTimeout(() => settle(false), LOOK_DEADLINE_MS);
+    const batch = !fresh && link.checking ? link.checking.batch : link.looks;
+    const timer = setTimeout(() => {
+      settle(false);
+      if (link.checking?.batch === batch && !batch.size) {
+        delete link.checking;
+        checkSignIns(link);
+      }
+    }, LOOK_DEADLINE_MS);
     function settle(said: boolean): void {
       clearTimeout(timer);
-      link.looks.delete(settle);
+      batch.delete(settle);
       resolve(said);
     }
-    link.looks.add(settle);
-    link.send({ kind: "look" });
+    batch.add(settle);
+    checkSignIns(link);
   });
 
 export function createMachineHub(options: MachineHubOptions): MachineHub {
@@ -1508,11 +1560,14 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
   return {
     link(machineId, send, ping) {
       const link: Link = {
+        moveId: randomUUID(),
         machineId,
         send,
         ping,
         agents: {},
         signIns: undefined,
+        checking: { batch: new Set(), earlier: 0 },
+        unanswered: 1,
         looks: new Set(),
         listed: new Set(),
         lookedAt: Number.NEGATIVE_INFINITY,
@@ -1538,9 +1593,21 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       links.set(machineId, link);
       sockets.set(machineId, (sockets.get(machineId) ?? new Set()).add(link));
       previous?.replaced.abort();
-      if (previous) for (const remote of previous.sessions.values()) remote.retire();
+      if (previous) {
+        for (const remote of previous.sessions.values()) remote.retire();
+        // What this one says can't confirm a check asked of the other: two computers may share a join.
+        finishLook(previous, false);
+      }
       return {
         answered(value) {
+          // A pong follows every report already sent. At most one look is still running:
+          // a busy machine ignored the others, so don't keep waiting for them on later checks.
+          if (value === link.lookPing) {
+            delete link.lookPing;
+            link.unanswered = Math.min(link.unanswered, 1);
+            if (link.checking) link.checking.earlier = Math.min(link.checking.earlier, 1);
+            return;
+          }
           if (link.closed || value !== link.asked || twoConnected(machineId)) return;
           options.foundTwo?.(machineId);
           // What runs already may end, and a bot already on its way may arrive: nothing else.
@@ -1556,7 +1623,10 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
           switch (body.kind) {
             case "agents": {
               // Counted as a list is: what it says goes to every app that follows the shell.
-              if (link.ready && !heardNow()) return;
+              if (link.ready && !heardNow()) {
+                if (isObject(body.signIns)) finishLook(link, false);
+                return;
+              }
               link.takesFiles = body.takesFiles === true;
               link.oneLink = body.oneLink === true;
               if (links.get(machineId) === link) {
@@ -1611,7 +1681,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                   ),
                 ) as Record<string, SignInState>;
                 link.lookedAt = Date.now();
-                for (const settle of link.looks) settle(true);
+                finishLook(link, true);
               }
               const saidSignIns = () => {
                 if (isObject(body.signIns)) options.saidSignIns?.(machineId);
@@ -1699,7 +1769,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
           if (link.closed) return;
           link.closed = true;
           sockets.get(machineId)?.delete(link);
-          for (const settle of link.looks) settle(false);
+          finishLook(link, false);
           endMoves(link);
           if (links.get(machineId) === link) {
             links.delete(machineId);
@@ -1727,11 +1797,11 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         : listed.get(machineId)?.get(agent),
     allModels: (machineId) => shownLists.get(machineId),
     asksNotYet: (machineId) => options.asksNotYet?.(machineId),
-    look(machineId, first = false) {
+    look(machineId, wait) {
       const link = links.get(machineId);
-      if (link?.ready !== true || (link.signIns === undefined && !first))
+      if (link?.ready !== true || (link.signIns === undefined && wait !== "first"))
         return Promise.resolve(false);
-      return looked(link);
+      return looked(link, wait === "fresh");
     },
     forget(machineId) {
       for (const said of [sending, listed, shownLists]) said.delete(machineId);
@@ -1744,6 +1814,15 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       if (waits && Date.now() - link.lookedAt >= FOLLOW_LOOK_MS)
         await (link.asking ??= looked(link).finally(() => delete link.asking));
     },
+    moveLink(machineId) {
+      const link = links.get(machineId);
+      if (!link || twoConnected(machineId)) return;
+      const allowed = link.moves;
+      return {
+        id: link.moveId,
+        ...(allowed && allowed.until >= Date.now() && { bots: allowed.bots }),
+      };
+    },
     allowMoves(machineId, bots) {
       const link = links.get(machineId);
       if (link?.ready !== true || twoConnected(machineId)) return false;
@@ -1751,7 +1830,10 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       const ends = now + MOVE_ALLOW_MAX_MS;
       endMoves(link);
       const until = now + MOVE_ALLOW_MS;
-      link.moves = { until, ends, bots, sources: new Set(), parts: new Set(), bytes: 0 };
+      const lapse = setTimeout(changed, MOVE_ALLOW_MS + 1);
+      lapse.unref?.();
+      link.moves = { until, ends, bots, sources: new Set(), parts: new Set(), bytes: 0, lapse };
+      changed();
       return true;
     },
     bringing: (machineId) => bringing(links.get(machineId)),

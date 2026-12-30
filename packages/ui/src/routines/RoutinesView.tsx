@@ -11,7 +11,6 @@ import type { RoutinesMode, RoutinesNav } from "./nav.ts";
 export { ROUTINES_HOME, type RoutinesMode, type RoutinesNav } from "./nav.ts";
 import {
   botMainConversationKey,
-  gatewayStamp,
   listedBots,
   type Bot,
   type ClawtrateState,
@@ -52,6 +51,7 @@ import {
 } from "./Actions.tsx";
 import { Editor, type EditorTarget } from "./Editor.tsx";
 import { useNowUntil } from "../bots/UsedUp.tsx";
+import { useMinuteClock } from "../cards/context.tsx";
 import { Avatar } from "../Avatar.tsx";
 import { awayWait } from "../bots/works-on-words.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
@@ -73,17 +73,17 @@ import { Markdown } from "../Markdown.tsx";
 import { Note } from "../bots/parts.tsx";
 import { Calendar } from "./Calendar.tsx";
 import { WaitingChat } from "./WaitingChat.tsx";
-import { draftOf, MAX_NAME_CHARS, newDraft } from "./draft.ts";
+import { draftOf, MAX_NAME_CHARS, newDraft, onceAt } from "./draft.ts";
 import { STARTED_BY_HAND, History } from "./History.tsx";
 import { overWords } from "./over-words.ts";
 import { RECOVERY } from "./recovery-words.ts";
 import { RunNow } from "./RunNow.tsx";
 import { useRunReview } from "./RunReview.tsx";
-import { canManage, failedRunOffer } from "./runnable.ts";
+import { canManage, failedRunOffer, skipCommand, skipLabel } from "./runnable.ts";
 import { ScheduleList, Templates } from "./Schedule.tsx";
 import { heldNotes, TeamRecovery, useTeamCheck } from "./TeamRecovery.tsx";
 import { templateDraft, type RoutineTemplate } from "./templates.ts";
-import { runTask, runTime, useRunRefresh } from "./runHistory.ts";
+import { runRevision, runTask, runTime, useRunRefresh } from "./runHistory.ts";
 import { OldRuns } from "./OldRuns.tsx";
 import { useKeyedRead, type Read } from "./read.ts";
 import { useReadRun, type Reading } from "./readRun.ts";
@@ -961,20 +961,30 @@ export function RoutinesView({
   const gateway = state.connection.gatewayUrl ?? "";
   const [announcer, announce] = useAnnouncer();
   // Kept fewer routines than the gateway has: one bot's are read from the gateway when chosen.
-  const [botRead, retryBot] = useKeyedRead(
-    store.omitted > 0 && nav.bot !== null
-      ? // A host started again starts at another target (a random one, so a repeat is only very
-        // unlikely), so a list read before a host restarted is read again.
-        `${gateway}:${state.connection.target}:${nav.bot}:${store.revision}:${store.omitted}`
+  const calendar = isCalendar(nav.mode) && nav.routine === null;
+  const scope = `${JSON.stringify([state.botHomeId, gateway, shownStamp(state.connection)])}:${nav.bot ?? ""}`;
+  const visible = reading.shown && state.connection.status === "connected";
+  const [botList, retryBot] = useKeyedRead(
+    store.omitted > 0 && nav.bot !== null && (!calendar || visible)
+      ? `${scope}:${store.revision}:${store.omitted}`
       : null,
     () => bridge.invoke({ type: "readBotRoutines", botId: nav.bot! }),
   );
+  // Refreshing a bot's list mustn't unmount its calendar and lose the day in view.
+  const [previous, setPrevious] = useState<{ scope: string; read: typeof botList } | null>(null);
+  if (calendar && botList.status === "ready" && previous?.read !== botList)
+    setPrevious({ scope, read: botList });
+  const botRead =
+    calendar && botList.status === "loading" && previous?.scope === scope ? previous.read : botList;
 
   const fromBot = store.omitted > 0 && botRead.status === "ready" ? botRead.value.routines : [];
   const routine = nav.routine
     ? [...store.routines, ...fromBot].find((each) => each.id === nav.routine)
     : undefined;
+  const clock = useMinuteClock();
   const now = useNowUntil([
+    // Tick on the minute so Calendar drops today's plus as soon as 23:59 starts.
+    Math.floor(clock / 60_000) * 60_000 + 60_000,
     routine?.nextRunAt,
     ...store.routines.map((each) => each.skipAt),
     ...fromBot.map((each) => each.skipAt),
@@ -1304,32 +1314,6 @@ export function RoutinesView({
   useEffect(() => {
     if (recheck !== null) void bridge.invoke({ type: "refreshRoutines" });
   }, [bridge, recheck, live?.id]);
-  const skipCommand = (row: Routine) => {
-    const skip = row.skipAction === "skip";
-    const slot = skip ? row.nextRunAt : row.skipAt;
-    if (
-      !fromOwner ||
-      !admin ||
-      !connection.routineSkip ||
-      store.status !== "loaded" ||
-      store.listedOn !== connection.hello ||
-      !row.skipAction ||
-      (skip && !row.enabled) ||
-      slot == null ||
-      row.purpose === "brief" ||
-      (row.schedule.kind !== "every" && row.schedule.kind !== "cron")
-    )
-      return null;
-    return {
-      type: "setRoutineSkip" as const,
-      id: row.id,
-      slot,
-      skip,
-      ifChange: row.change ?? null,
-      listedOn: store.listedOn,
-      stamp: gatewayStamp(connection),
-    };
-  };
   // An edit elsewhere changes the routine. A tick can move the next time or end Undo without one.
   // Close before paint, while we can still tell whether focus belongs to the menu.
   useLayoutEffect(() => {
@@ -1351,7 +1335,7 @@ export function RoutinesView({
     setMenu(null);
   }, [menu, menuRow, admin]);
   // The retained page can outlive the bot read that supplied it.
-  const choice = routine && !deleted ? skipCommand(routine) : null;
+  const choice = fromOwner && routine && !deleted ? skipCommand(state, routine) : null;
   const pendingSkip = !!(choice && actions.skipping[choice.id]);
   // The same button keeps focus when Skip becomes Undo. A Space held across that change, or
   // across another device replacing the skip at the very same time, belongs to the old command.
@@ -1365,7 +1349,7 @@ export function RoutinesView({
       type="button"
       className="button"
       data-size="sm"
-      aria-label={choice.skip ? undefined : "Undo skip"}
+      aria-label={choice.skip ? undefined : skipLabel(choice.skip)}
       aria-disabled={pendingSkip}
       onKeyDown={(event) => {
         if (event.key === "Enter" && event.repeat) event.preventDefault();
@@ -1381,7 +1365,7 @@ export function RoutinesView({
       }}
       onClick={() => void actions.setSkip(choice)}
     >
-      {choice.skip ? "Skip next run" : UNDO}
+      {choice.skip ? skipLabel(choice.skip) : UNDO}
     </button>
   );
   const openMain = (botId: string) =>
@@ -1420,23 +1404,14 @@ export function RoutinesView({
       from: { ...opened, name: `${routine.name} copy`.slice(0, MAX_NAME_CHARS), from: null },
     });
   };
-  /** A new routine that runs once, at nine on `day`, or in an hour when that has passed. */
-  const onDay = (day: number) => {
+  /** A new routine that runs once at the local time Calendar suggested. */
+  const onDay = (wall: Date) => {
     const botId = startingBot();
     if (!botId) return;
-    const nine = day + 9 * 3_600_000;
-    const at = nine > now ? nine : Math.ceil((now + 1) / 3_600_000) * 3_600_000;
-    const wall = new Date(at);
-    const pad = (value: number) => String(value).padStart(2, "0");
     edit({
       mode: "new",
       botId,
-      from: {
-        ...newDraft(botId, store.routines, now, complete),
-        when: "once",
-        date: `${wall.getFullYear()}-${pad(wall.getMonth() + 1)}-${pad(wall.getDate())}`,
-        time: `${pad(wall.getHours())}:${pad(wall.getMinutes())}`,
-      },
+      from: onceAt(newDraft(botId, store.routines, now, complete), wall),
     });
   };
   const addOnDay = useRowPress(onDay);
@@ -1448,7 +1423,7 @@ export function RoutinesView({
   );
   const runOwner = useCallback((id: string) => ownerOf(bots, id), [bots]);
   const rowEntries = (routine: Routine): MenuEntry[] => {
-    const choice = skipCommand(routine);
+    const choice = fromOwner ? skipCommand(state, routine) : null;
     const item = (label: string, icon: ReactNode, act: () => void, tone?: "danger"): MenuEntry => ({
       kind: "item",
       label,
@@ -1493,7 +1468,7 @@ export function RoutinesView({
         ? [
             {
               kind: "item" as const,
-              label: choice.skip ? "Skip next run" : "Undo skip",
+              label: skipLabel(choice.skip),
               icon: <ClockIcon />,
               note: choice.skip
                 ? skipMenuTime(routine, choice.slot, now)
@@ -1516,13 +1491,6 @@ export function RoutinesView({
     ["Calendar", span],
     ["History", "history"],
   ];
-  // As routines run, History reads its first page again.
-  const ranRevision = store.routines
-    .map(
-      (each) =>
-        `${each.id}:${each.lastRunAt}:${each.lastTurn}:${each.waitsOn}:${each.runsToCome}:${each.runningAt}:${each.waitingSessionKey}`,
-    )
-    .join(",");
   const firstEver = admin && store.routines.length === 0 && store.omitted === 0 && nav.bot === null;
 
   return (
@@ -1863,14 +1831,14 @@ export function RoutinesView({
                 gateway={gateway}
                 target={state.connection.target}
                 bot={nav.bot}
-                revision={ranRevision}
+                revision={store.routines.map(runRevision).join(",")}
                 now={now}
                 ownerOf={runOwner}
                 onOpen={showRun}
               />
             ) : isCalendar(mode) ? (
               <CalendarTab
-                gateway={gateway}
+                scope={visible ? scope : null}
                 routines={listed}
                 botId={nav.bot}
                 bots={bots}
