@@ -3,6 +3,9 @@
 import {
   botMainConversation,
   botMainConversationKey,
+  sha256Hex,
+  utf8Bytes,
+  type Bot,
   type ClawtrateState,
   type ConnectionError,
   type GatewayStamp,
@@ -49,6 +52,7 @@ type TaskConversationRoute = {
   question?: string | null;
   app?: string | undefined;
   main?: true;
+  write?: true;
 };
 
 export type Route =
@@ -79,7 +83,11 @@ export const HOME: Route = { name: "home" };
 type ConversationLists = Pick<ClawtrateState, "tasksByBot">;
 
 /** Home, pinned bots and bot results all address the main conversation directly. */
-export function mainRoute(state: ConversationLists, botId: string, from?: "search"): Route {
+export function mainRoute(
+  state: ConversationLists,
+  botId: string,
+  from?: "search",
+): TaskConversationRoute {
   return {
     name: "task",
     botId,
@@ -100,6 +108,13 @@ export function conversationRoute(
   return { name: "task", botId, key, ...(from ? { from } : {}), ...(main ? { main: true } : {}) };
 }
 
+export type Shortcut = { engineId: string; botId: string; write: boolean };
+
+// A removed bot's id can be used again. Keep the creation identity in the
+// shortcut id, without putting the creation time in the picker.
+export const shortcutId = ({ id, createdAt, botSequence }: Bot) =>
+  sha256Hex(utf8Bytes(JSON.stringify([id, createdAt, botSequence])));
+
 /**
  * Where a tapped notification opens (docs/design/push.md, 4.3): its task, once the engine it names
  * is the one connected and lists it; Home when another is connected or the task is gone; null until
@@ -107,8 +122,8 @@ export function conversationRoute(
  * wrong id from the sender can't open another engine's task.
  */
 export function tappedRoute(
-  tap: Tap,
-  state: Pick<ClawtrateState, "connection" | "discovery" | "tasksByBot" | "apps">,
+  tap: Tap | Shortcut,
+  state: Pick<ClawtrateState, "connection" | "discovery" | "tasksByBot" | "bots" | "apps">,
 ): Route | null {
   const { connection, discovery } = state;
   if (connection.status !== "connected" || connection.gatewayId === null) return null;
@@ -120,6 +135,11 @@ export function tappedRoute(
     read.connectedAt !== connection.connectedAt
   )
     return null;
+  if (!("taskId" in tap)) {
+    const bot = state.bots.find((bot) => shortcutId(bot) === tap.botId);
+    if (!bot) return HOME;
+    return { ...mainRoute(state, bot.id), ...(tap.write && { write: true }) };
+  }
   // By the task alone: a newer engine names the bot by a code or the task's id (#6376).
   const bot = Object.entries(state.tasksByBot).find(([, tasks]) =>
     tasks.some((task) => task.key === tap.taskId),
