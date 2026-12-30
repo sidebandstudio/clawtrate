@@ -28,6 +28,9 @@ import {
 import { subscriptionGroups, subscriptionName } from "../bots/runs-on-words.ts";
 import { clock, ENGINE_AGENT_NAMES, PLAN_SERVICES } from "../bots/words.ts";
 import { daysAgo } from "../format.ts";
+import { hasReset, percentUsed, tooOld } from "./limit-reading.ts";
+
+export { LIMIT_STALE_MS } from "./limit-reading.ts";
 
 /** A count in full: 1,640,000. */
 export const full = (n: number): string => n.toLocaleString("en-US");
@@ -78,7 +81,7 @@ export function limitWords(
   updatedAt: number | null,
   now: number,
 ) {
-  const percent = Math.round(window.usedPercent);
+  const percent = percentUsed(window.usedPercent);
   const when = updatedAt === null ? "" : asOf(updatedAt);
   // In the app's words, never the gateway's label ("168h" is weekly).
   const name = limitName(window.label);
@@ -118,7 +121,7 @@ export function limitNoteWords(
   const when = at === null ? "" : `, ${at}`;
   return window.usedPercent >= 100
     ? `${provider} reports ${limit} reached${when}.${resetDay ? ` It resets ${resetDay}.` : ""}`
-    : `${provider} reports ${Math.round(window.usedPercent)}% of ${limit} used${when}.${known ? "" : ` It doesn't say which of your ${provider} accounts.`}`;
+    : `${provider} reports ${percentUsed(window.usedPercent)}% of ${limit} used${when}.${known ? "" : ` It doesn't say which of your ${provider} accounts.`}`;
 }
 
 /**
@@ -147,17 +150,17 @@ export function plansOf(accounts: readonly GatewayAccount[], limits: ProviderLim
  * window whose reset has passed is left out. Null with none: `noPlanLimits` says so instead.
  */
 export function planCard(name: string, windows: readonly LimitWindow[], now: number) {
-  const live = windows.filter((each) => each.resetAt === null || each.resetAt > now);
+  const live = windows.filter((each) => !hasReset(each, now));
   if (live.length === 0) return null;
   const most = live.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a));
-  const percent = Math.round(most.usedPercent);
+  const percent = percentUsed(most.usedPercent);
   const parts = [
     ...(most.resetAt === null ? [] : [`resets ${resetWhen(most.resetAt, now)}`]),
     ...live
       .filter((each) => each !== most)
       .map(
         (each) =>
-          `${limitName(each.label).word ?? "another"} limit ${Math.round(each.usedPercent)}% used`,
+          `${limitName(each.label).word ?? "another"} limit ${percentUsed(each.usedPercent)}% used`,
       ),
   ];
   const line = parts.join(" · ");
@@ -556,12 +559,6 @@ export function meterTone(used: number, limit: number): "warn" | undefined {
   return limit > 0 && Math.floor((used / limit) * 100) >= 80 ? "warn" : undefined;
 }
 
-/**
- * A limit read longer ago than this is too old to go by: said so, with no figure. So is one whose
- * shown reset has passed, whichever comes first.
- */
-export const LIMIT_STALE_MS = 6 * 3_600_000;
-
 /** When a figure was read: "8:22 PM" the same day, else "Dec 18, 8:22 PM". */
 export function readWhen(at: number, now: number): string {
   const day = new Date(at);
@@ -632,20 +629,18 @@ export function planState({
     return { kind: "stale", line: staleLine(endedAt, now) };
   if (windows.length === 0) return { kind: "missing", line: noReading };
   const card = planCard(name, windows, now);
-  const live = windows.filter((each) => each.resetAt === null || each.resetAt > now);
+  const live = windows.filter((each) => !hasReset(each, now));
   const oldest = Math.min(...live.map((each) => each.readAt ?? now));
   // The figure the card leads with is the most used: once its reset has passed, it is no longer
   // the plan's, and no other window stands in for it. So is a reading older than the limit.
   const most = windows.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a));
-  const reset = card === null || (most.resetAt !== null && most.resetAt <= now);
-  const tooOld = live.filter(
-    (each) => each.readAt !== undefined && now - each.readAt > LIMIT_STALE_MS,
-  );
+  const reset = card === null || hasReset(most, now);
+  const stale = live.filter((each) => tooOld(each, now));
   // The reading that makes it stale is the one the line names: the leading window's whose reset
   // passed, else the oldest of those read too long ago. A fresher window beside it is never it.
   const cause = reset
     ? most
-    : tooOld.reduce<LimitWindow | null>(
+    : stale.reduce<LimitWindow | null>(
         (a, b) => (a === null || (b.readAt ?? 0) < (a.readAt ?? 0) ? b : a),
         null,
       );

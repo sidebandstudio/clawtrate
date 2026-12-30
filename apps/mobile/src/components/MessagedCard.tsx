@@ -11,8 +11,9 @@
 // view's (presentation/messaged.ts). Nothing but the avatars moves, and they hold still with Reduce
 // Motion, as everywhere (`Creature`).
 
+import type { Bot, GatewayStamp } from "@clawtrate/core";
 import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AccessibilityInfo,
   Pressable,
@@ -24,14 +25,17 @@ import { useView } from "../../../../packages/ui/src/actions/view-state.ts";
 import { callRaw } from "../../../../packages/ui/src/cards/model.ts";
 import type { RawContent } from "../../../../packages/ui/src/cards/raw.ts";
 import { copiedWords, rawPlace, RAW_WORDS } from "../../../../packages/ui/src/cards/raw-format.ts";
-import { rawShown } from "../presentation/action-details.ts";
+import { useExchange } from "../exchange.ts";
+import { rawShown, scrubText } from "../presentation/action-details.ts";
 import {
   MESSAGED_WORDS as W,
   rawToCopy,
+  updateExchange,
   type MessagedView,
   type RawSource,
 } from "../presentation/messaged.ts";
 import { useMachine } from "../machine.ts";
+import { notConnected } from "../presentation/gateway-state.ts";
 import { prepareChat } from "../prepare-chat.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
@@ -47,10 +51,16 @@ import { Avatar } from "./Avatar.tsx";
 import { ChevronIcon } from "./icons.tsx";
 import { HOLD_MS, type MessageEnv } from "./MessageActions.tsx";
 import { MessageFiles, type FileOpening } from "./MessageFiles.tsx";
-import { Txt } from "./ui.tsx";
+import { Button, Txt } from "./ui.tsx";
 
 /** Where "Open in <bot>" goes: the task, and the run the message started there, if named. */
-export type OpenTarget = { botId: string; key: string; runId: string | null };
+export type OpenTarget = {
+  botId: string;
+  key: string;
+  runId: string | null;
+  messageId?: string;
+  compose?: true;
+};
 
 /** The state's mark, held still: a ring while under way or not known, else a disc, in its tone. */
 function Mark({ mark, tone }: { mark: string; tone: "accent" | "warn" | "danger" | null }) {
@@ -161,6 +171,38 @@ function rawContent(
     source.running,
     source.truncated,
   );
+}
+
+export const OpenExchange = createContext<((other: Bot) => void) | null>(null);
+
+function ExchangeAction({
+  taskKey,
+  other,
+  startedKey,
+  drawnOn,
+}: {
+  taskKey: string;
+  other: Bot;
+  startedKey: string;
+  drawnOn: GatewayStamp;
+}) {
+  const open = useContext(OpenExchange);
+  const { redact } = useRuntime();
+  const machine = useMachine();
+  const { online, failed, retry, more } = useExchange(taskKey, other.id, drawnOn, startedKey);
+  if (!online) return <Txt color="text-muted">{scrubText(notConnected(machine), redact)}</Txt>;
+  if (failed === "unsupported")
+    return <Txt color="text-muted">{scrubText(updateExchange(machine), redact)}</Txt>;
+  if (failed && !more)
+    return (
+      <View>
+        <Txt accessibilityRole="alert">Couldn't load this exchange.</Txt>
+        <Button small label="Try again" onPress={retry} />
+      </View>
+    );
+  return open && more ? (
+    <Button testID="open-exchange" small label="Open full exchange" onPress={() => open(other)} />
+  ) : null;
 }
 
 export type FoundCard = { query: string; dismiss: () => void };
@@ -467,6 +509,14 @@ export function MessagedCard({
                   {go.label}
                 </Txt>
               </Pressable>
+            )}
+            {view.startedKey && view.who && files && (
+              <ExchangeAction
+                taskKey={taskKey}
+                other={view.who}
+                startedKey={view.startedKey}
+                drawnOn={files.drawnOn}
+              />
             )}
             <Pressable
               testID="messaged-raw-toggle"

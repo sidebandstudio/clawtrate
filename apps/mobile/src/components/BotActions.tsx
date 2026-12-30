@@ -428,7 +428,7 @@ export function useBotActions({
       share: engine && state.connection.status === "connected",
     });
     const offer: Offer = { at: stamp, synced: place.synced, pinned: shown.pinned };
-    const noCopy = duplicateReason(bot, state.connection);
+    const noCopy = duplicateReason(bot, state.connection, state.workMachines);
     const choose = (action: BotAction | undefined) => {
       if (action === "copy") {
         if (main) void copyMain(main, offer.at);

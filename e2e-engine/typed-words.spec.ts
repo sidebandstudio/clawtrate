@@ -9,6 +9,7 @@ import { openBotSettings } from "./bot-settings-page.ts";
 import { startGapsEngine, type GapsEngine } from "./gaps-engine.ts";
 import { seedBot } from "./seed.ts";
 import { settingsPage } from "./settings-page.ts";
+import { openMain, openViewer, sendFrom } from "./viewer.ts";
 
 let own: GapsEngine;
 test.beforeAll(async () => {
@@ -107,6 +108,7 @@ test("#4124: what was typed and not sent is back after a restart, only where it 
   await ownAnswer(page).press("Enter");
   await answeredAs(page, QUESTION, "Coast path");
   await expect.poll(() => kept(page)).not.toContain("Coast path");
+  await expect(page.getByRole("region", { name: "Your unsent answer" })).toHaveCount(0);
   const left = await kept(page);
   expect(left).not.toContain("Fern");
   expect(left).not.toContain("Waters the beds");
@@ -142,6 +144,297 @@ test("#4124: what was typed for a bot goes with it: at once when it can't come b
       await page.reload();
     }
     for (const each of words) await expect.poll(() => kept(page)).not.toContain(each);
+  }
+});
+
+test("#7284: an answer on another device leaves my words to copy or discard and typing on sends nothing", async ({
+  page,
+}) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const botId = await seedBot(own.url, "Betony");
+  const other = await openViewer(own.url);
+  try {
+    await page.goto(own.url);
+    await asks(page, "Betony");
+    const key = await openMain(other, botId);
+    const question = () => other.state().transcripts[key]?.questions[0];
+    await expect.poll(() => question()?.status).toBe("pending");
+    const box = page.getByTestId("composer-input");
+    await box.fill("A separate message");
+    const words = "Along the river\n  past the mil";
+    await ownAnswer(page).fill(words);
+    await expect(ownAnswer(page)).toBeFocused();
+    await other.call({
+      type: "answerQuestion",
+      key,
+      questionId: question()!.id,
+      answers: { answer: [{ option: 0 }] },
+    });
+
+    const unsent = page.getByRole("region", { name: "Your unsent answer" });
+    await expect(unsent.getByRole("status")).toHaveText("This question was answered.");
+    await expect(page.getByTestId("transcript")).toBeFocused();
+    await page.keyboard.type("l");
+    for (const key of ["Enter", "Control+Enter", "Meta+Enter"]) {
+      await page.keyboard.press(key);
+      await expect(box).toHaveValue("A separate message");
+    }
+    await expect(card(page)).toHaveCount(0);
+    await answeredAs(page, QUESTION, "Lake loop");
+    const copy = unsent.getByRole("button", { name: "Copy" });
+    await copy.focus();
+    await page.keyboard.press("Shift+Tab");
+    await expect(unsent.locator(".unsent-answer")).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(copy).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(unsent.locator("[data-copied]")).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(words);
+    await expect(unsent.locator(".unsent-answer")).toHaveText(words);
+    await page.reload();
+    await openBot(page, "Betony");
+    await expect(unsent.locator(".unsent-answer")).toHaveText(words);
+    await unsent.getByRole("button", { name: "Discard" }).click();
+    await expect(unsent).toHaveCount(0);
+    expect(await kept(page)).not.toContain("Along the river");
+    await expect(box).toHaveValue("A separate message");
+  } finally {
+    other.close();
+  }
+});
+
+test("#7284: a send still on its way leaves Enter and Review unable to send the draft or choose the next answer", async ({
+  page,
+}) => {
+  const bot = await seedBot(own.url, "Milkwort");
+  const other = await openViewer(own.url);
+  let release: (() => void) | undefined;
+  await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => {
+      const request = JSON.parse(String(message)) as { command?: { type: string } };
+      if (!release && request.command?.type === "answerQuestion")
+        release = () => server.send(message);
+      else server.send(message);
+    });
+    server.onMessage((message) => ws.send(message));
+  });
+  try {
+    await page.goto(own.url);
+    await asks(page, "Milkwort");
+    const key = await openMain(other, bot);
+    const first = () => other.state().transcripts[key]?.questions[0];
+    await expect.poll(() => first()?.status).toBe("pending");
+    const { id, runId } = first()!;
+    await other.call({ type: "stopRun", key, runId });
+    await expect.poll(() => other.state().transcripts[key]?.runs[0]?.state).toBe("stopped");
+    await sendFrom(other, key, "Please pick a listed trail");
+    await expect(card(page)).toHaveCount(2);
+    const box = page.getByTestId("composer-input");
+    await box.fill("Save this message");
+    await ownAnswer(page).fill("Near the gate");
+    await ownAnswer(page).press("Enter");
+    await expect.poll(() => !!release).toBe(true);
+    await other.call({
+      type: "answerQuestion",
+      key,
+      questionId: id,
+      answers: { answer: [{ option: 0 }] },
+    });
+    await expect(card(page)).toHaveCount(1);
+    const transcript = page.getByTestId("transcript");
+    await expect(transcript).toBeFocused();
+    for (const chord of ["Enter", "Control+Enter", "Meta+Enter", "Control+j", "Meta+j", "Enter"]) {
+      await page.keyboard.press(chord);
+      await expect(transcript).toBeFocused();
+      await expect(box).toHaveValue("Save this message");
+    }
+    release!();
+    await expect(page.getByRole("region", { name: "Your unsent answer" })).toContainText(
+      "Near the gate",
+    );
+    await expect(card(page)).toHaveAttribute("data-state", "pending");
+    // Moving focus by hand restores the usual Review shortcut.
+    await box.focus();
+    await page.keyboard.press("ControlOrMeta+j");
+    await expect(card(page).getByRole("radio").first()).toBeFocused();
+  } finally {
+    other.close();
+  }
+});
+
+test("#7284: Discard and a successful answer in one window spare the other window's different saved words", async ({
+  page,
+  context,
+}) => {
+  for (const send of [false, true]) {
+    const name = send ? "Oxeye" : "Sundew";
+    const bot = await seedBot(own.url, name);
+    const second = await context.newPage();
+    const viewer = await openViewer(own.url);
+    try {
+      await page.goto(own.url);
+      await asks(page, name);
+      await second.goto(own.url);
+      await openBot(second, name);
+      await ownAnswer(page).fill("The first path");
+      if (send) {
+        // Now the first window has only read the saved copy.
+        await page.reload();
+        await openBot(page, name);
+        await expect(ownAnswer(page)).toHaveValue("The first path");
+      }
+      await ownAnswer(second).fill("The second path");
+      const unsent = (at: Page) => at.getByRole("region", { name: "Your unsent answer" });
+      if (send) {
+        await ownAnswer(page).press("Enter");
+        await answeredAs(page, QUESTION, "The first path");
+        await expect(unsent(page)).toHaveCount(0);
+      } else {
+        const key = await openMain(viewer, bot);
+        const first = () => viewer.state().transcripts[key]?.questions[0];
+        await expect.poll(() => first()?.status).toBe("pending");
+        await viewer.call({
+          type: "answerQuestion",
+          key,
+          questionId: first()!.id,
+          answers: { answer: [{ option: 0 }] },
+        });
+        await expect(unsent(page)).toContainText("The first path");
+        await unsent(page).getByRole("button", { name: "Discard" }).click();
+        await expect(unsent(page)).toHaveCount(0);
+      }
+      await expect(unsent(second)).toContainText("The second path");
+      await second.reload();
+      await openBot(second, name);
+      await expect(unsent(second)).toContainText("The second path");
+    } finally {
+      viewer.close();
+      await second.close();
+    }
+  }
+});
+
+async function withholdAnswerReply(page: Page, drop = () => false) {
+  await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
+    const server = ws.connectToServer();
+    let answer: string | undefined;
+    ws.onMessage((message) => {
+      const request = JSON.parse(String(message)) as { id: string; command?: { type: string } };
+      if (request.command?.type === "answerQuestion") {
+        if (drop()) return;
+        answer = request.id;
+      }
+      server.send(message);
+    });
+    server.onMessage((message) => {
+      const response = JSON.parse(String(message)) as { type: string; id?: string };
+      if (response.type !== "result" || response.id !== answer) ws.send(message);
+    });
+  });
+}
+
+test("#7010: after a restart the box returns a lost answer once and forgets one the engine received", async ({
+  page,
+}) => {
+  await seedBot(own.url, "Laurel");
+  let presses = 0;
+  await withholdAnswerReply(page, () => ++presses === 1);
+  await page.goto(own.url);
+  await asks(page, "Laurel");
+  const box = page.getByTestId("composer-input");
+  await box.fill("Along the ridge");
+  await box.press("Enter");
+  await expect.poll(() => presses).toBe(1);
+  await expect(box).toHaveValue("Along the ridge");
+  await expect(box).not.toBeEditable();
+  await expect(page.getByTestId("send")).toBeDisabled();
+  await expect(page.getByRole("button", { name: "How to send: Answer" })).toBeDisabled();
+  await box.press("Enter");
+  await page.reload();
+  await openBot(page, "Laurel");
+  await expect(card(page)).toHaveAttribute("data-state", "pending");
+  await expect(box).toHaveValue("Along the ridge");
+  await expect(page.getByText("Couldn't confirm this message.", { exact: true })).toBeVisible();
+  expect(presses).toBe(1);
+  await box.press("Enter");
+  await answeredAs(page, QUESTION, "Along the ridge");
+  await expect(box).toHaveValue("");
+  await expect(box).toBeEditable();
+  await page.reload();
+  await openBot(page, "Laurel");
+  await answeredAs(page, QUESTION, "Along the ridge");
+  await expect.poll(() => kept(page)).not.toContain("Along the ridge");
+  await expect(box).toHaveValue("");
+  expect(presses).toBe(2);
+});
+
+test("#7284: reloading before the reply to Send never offers the recorded answer as unsent", async ({
+  page,
+}) => {
+  await seedBot(own.url, "Vervain");
+  await withholdAnswerReply(page);
+  await page.goto(own.url);
+  await asks(page, "Vervain");
+  await ownAnswer(page).fill("Along the wall");
+  await ownAnswer(page).press("Enter");
+  await answeredAs(page, QUESTION, "Along the wall");
+  expect(await kept(page)).toContain("Along the wall");
+  await page.reload();
+  await openBot(page, "Vervain");
+  await answeredAs(page, QUESTION, "Along the wall");
+  await expect(page.getByRole("region", { name: "Your unsent answer" })).toHaveCount(0);
+  await expect.poll(() => kept(page)).not.toContain("Along the wall");
+});
+
+test("#7284: Stop leaves an open answer in place and neither Stop nor an answer elsewhere exposes a secret", async ({
+  page,
+}) => {
+  const other = await openViewer(own.url);
+  try {
+    for (const [name, secret, stop] of [
+      ["Teasel", false, true],
+      ["Cowslip", true, true],
+      ["Foxglove", true, false],
+    ] as const) {
+      const botId = await seedBot(own.url, name);
+      await page.goto(own.url);
+      await asks(page, name, secret ? "Please ask for the gate key" : undefined);
+      const key = await openMain(other, botId);
+      const question = () => other.state().transcripts[key]?.questions[0];
+      await expect.poll(() => question()?.status).toBe("pending");
+      const words = secret ? "made-up-fern-key" : "Follow the stream";
+      await ownAnswer(page).fill(words);
+      if (stop) await other.call({ type: "stopRun", key, runId: question()!.runId });
+      else
+        await other.call({
+          type: "answerQuestion",
+          key,
+          questionId: question()!.id,
+          answers: { answer: ["another-made-up-key"] },
+        });
+      if (secret) {
+        await expect(ownAnswer(page)).toHaveCount(0);
+        await expect(page.getByTestId("composer-input")).not.toBeFocused();
+        await expect(page.locator("body")).not.toContainText(words);
+        expect(await kept(page)).not.toContain(words);
+      } else {
+        await expect(card(page)).toContainText("This run was stopped.");
+        // The open question moves from the live run into the transcript. Enter
+        // must not answer it or send a message while the field is replaced.
+        await expect(page.getByTestId("transcript")).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(ownAnswer(page)).toHaveValue(words);
+        await ownAnswer(page).focus();
+        await page.keyboard.press("End");
+        await page.keyboard.type(" uphill");
+        await expect(ownAnswer(page)).toHaveValue(words + " uphill");
+      }
+      await expect(page.getByTestId("composer-input")).toHaveValue("");
+      await expect(page.getByRole("region", { name: "Your unsent answer" })).toHaveCount(0);
+    }
+  } finally {
+    other.close();
   }
 });
 

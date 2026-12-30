@@ -118,7 +118,7 @@ afterEach(async () => {
   shown = null;
 });
 
-async function mount(first: Facts) {
+async function mount(first: Facts, reply?: () => Promise<void>) {
   let facts = first;
   let now = stateOf(facts);
   const listeners = new Set<() => void>();
@@ -133,6 +133,8 @@ async function mount(first: Facts) {
     send: () => new Promise(() => {}),
     invoke: (command: BridgeCommand) => {
       asked.push(command);
+      if (reply && (command.type === "setAccountLabel" || command.type === "disconnectAccount"))
+        return reply();
       return Promise.resolve({ folder: { outcome: "deleted" } });
     },
   } as unknown as ClawtrateBridge;
@@ -184,10 +186,93 @@ const press = (name: string) =>
     (button!.props.onClick as (event: object) => void)({});
   });
 
+const renameButton = () => all((node) => node.props["data-bs"] === "rename")[0]!.props;
+const openRename = () => act(() => (renameButton().onClick as () => void)());
+const nameField = () =>
+  all((node) => node.type === "input" && node.props["aria-label"] === "Name")[0]!.props;
+const typeName = (value: string) =>
+  act(() => (nameField().onChange as (event: unknown) => void)({ target: { value } }));
+const enterName = () =>
+  act(async () => {
+    (nameField().onKeyDown as (event: unknown) => void)({ key: "Enter" });
+  });
+const done = () =>
+  all((node) => node.type === "button" && node.props.children === "Done")[0]!.props;
+
 const DESK = { id: "desk" };
 const GONE = { id: "desk", removed: { agent: "codex", name: "Desk" } };
 const FOLDERS =
   "Clawtrate keeps folders that may contain your files. Sign-in data may stay on studio.";
+
+it("#8029: Enter saves a subscription name once and a refusal leaves it ready to correct", async () => {
+  const first = Promise.withResolvers<void>();
+  const save = vi
+    .fn<() => Promise<void>>()
+    .mockReturnValueOnce(first.promise)
+    .mockResolvedValue(undefined);
+  const at = await mount({ moss: "desk", listed: ["codex", "desk"] }, save);
+  await openRename();
+  await typeName("Studio");
+  await enterName();
+  await enterName();
+  expect(at.asked).toHaveLength(1);
+  expect(nameField().readOnly).toBe(true);
+  await act(async () => first.reject(new Error("That name is taken.")));
+  expect(nameField()).toMatchObject({ value: "Studio", readOnly: false });
+  await typeName("Garden");
+  await enterName();
+  expect(at.asked).toMatchObject([
+    { type: "setAccountLabel", profileId: "codex:desk", label: "Studio", was: "Desk" },
+    { type: "setAccountLabel", profileId: "codex:desk", label: "Garden", was: "Desk" },
+  ]);
+  expect(all((node) => node.props["data-bs"] === "rename")).toHaveLength(1);
+});
+
+it("#8029: you can type the next subscription name while a removal or rename finishes, then save it once", async () => {
+  for (const previous of ["remove", "rename"] as const) {
+    const first = Promise.withResolvers<void>();
+    const reply = vi
+      .fn<() => Promise<void>>()
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue(undefined);
+    const at = await mount({ moss: "codex", listed: ["codex", "desk", "spare"] }, reply);
+    if (previous === "remove") {
+      await press("Remove…");
+      await press("Remove");
+    } else {
+      await openRename();
+      await typeName("Garden");
+      await press("Done");
+    }
+    // The list loses Desk before its folder check finishes, or while another device removes it.
+    await at.becomes({ listed: ["codex", "spare"] });
+    const spare = all(
+      (node) => node.type === "button" && node.props["data-account"] === "codex:spare",
+    )[0]!;
+    await act(() => (spare.props.onClick as () => void)());
+    expect(renameButton().disabled).toBe(false);
+    await openRename();
+    expect(nameField().readOnly).toBe(false);
+    await typeName("Studio");
+    expect(done().disabled).toBe(true);
+    await enterName();
+    expect(at.asked).toHaveLength(1);
+
+    await act(async () => {
+      if (previous === "remove") first.resolve();
+      else first.reject(new Error("Subscription removed."));
+    });
+    expect(nameField()).toMatchObject({ value: "Studio", readOnly: false });
+    expect(done().disabled).toBe(false);
+    await press("Done");
+    expect(at.asked).toMatchObject([
+      { profileId: "codex:desk" },
+      { type: "setAccountLabel", profileId: "codex:spare", label: "Studio", was: "Spare" },
+    ]);
+    expect(renameButton().disabled).toBe(false);
+    await act(() => shown!.unmount());
+  }
+});
 
 it("#6725: before a removal, the job still running, its subscription and where new work goes; Cancel changes nothing", async () => {
   const at = await mount({ moss: "desk", listed: ["codex", "desk"], main: DESK });

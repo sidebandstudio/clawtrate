@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { readBotFile } from "../packages/core/src/bot-file.ts";
 
@@ -9,7 +9,7 @@ const values = (text: string, attr: string) =>
   Array.from(text.matchAll(new RegExp("\\s" + attr + '="([^"]+)"', "g")), (m) => m[1]!);
 
 describe("the studio and the Cloud waitlist", () => {
-  it("connects each tour button, navigation link and media file to its destination", () => {
+  it("connects each tour button to its destination", () => {
     const ids = values(html, "id");
     expect(ids).toEqual([...new Set(ids)]);
     for (const id of [...values(html, "aria-controls"), ...values(html, "aria-labelledby")])
@@ -17,20 +17,6 @@ describe("the studio and the Cloud waitlist", () => {
     expect(values(html, "data-switch")).toEqual(
       expect.arrayContaining(["task", "lead", "prospect", "job", "brief"]),
     );
-    for (const ref of [
-      ...values(html, "href"),
-      ...values(html, "src"),
-      ...values(html, "srcset").flatMap((set) =>
-        set.split(",").map((source) => source.trim().split(/\s+/)[0]!),
-      ),
-    ]) {
-      if (/^https:/.test(ref)) continue;
-      const url = new URL(ref, root);
-      if (url.pathname.endsWith("/")) url.pathname += "index.html";
-      expect(existsSync(url), ref).toBe(true);
-      if (url.hash)
-        expect(values(readFileSync(url, "utf8"), "id"), ref).toContain(url.hash.slice(1));
-    }
   });
 
   it("identifies each employer by its local logo and accessible name", () => {
@@ -145,5 +131,62 @@ it("#3632: every starter job has a prompt, example reply and matching importable
     expect(result.file.name).toBe(name);
     expect(result.file.job?.trim()).toBeTruthy();
     expect(JSON.parse(file.toString("utf8")).bot).toEqual({ name, job: result.file.job });
+  }
+});
+
+it("#8152: every internal link and media file on the site resolves", () => {
+  const origin = "https://clawtrate.dev";
+  for (const path of readdirSync(root, { recursive: true, encoding: "utf8" })) {
+    if (!path.endsWith(".html")) continue;
+    const page = readFileSync(new URL(path, root), "utf8");
+    for (const ref of [
+      ...values(page, "href"),
+      ...values(page, "src"),
+      ...values(page, "srcset").flatMap((set) =>
+        set.split(",").map((source) => source.trim().split(/\s+/)[0]!),
+      ),
+    ]) {
+      // The release feed fills in the installer and release links at deploy time.
+      if (ref.startsWith("__CLAWTRATE_")) continue;
+      const url = new URL(ref, origin + "/" + path);
+      if (url.origin !== origin) continue;
+      if (url.pathname.endsWith("/")) url.pathname += "index.html";
+      const file = new URL(url.pathname.slice(1), root);
+      expect(existsSync(file), path + " " + ref).toBe(true);
+      if (url.hash)
+        expect(values(readFileSync(file, "utf8"), "id"), ref).toContain(url.hash.slice(1));
+    }
+  }
+});
+
+it("#8152: every marketplace task opens the matching example, job and importable file", () => {
+  const market = new URL("marketplace/", root);
+  const index = readFileSync(new URL("index.html", market), "utf8");
+  const list = index.match(/<ul class="bot-list">([\s\S]*?)<\/ul>/)![1]!;
+  const files = readdirSync(new URL("bots/", root)).filter((file) =>
+    file.endsWith(".clawtrate-bot.json"),
+  );
+  const listings = list.match(/<li>[\s\S]*?<\/li>/g)!;
+  expect(files).toHaveLength(7);
+  expect(listings.map((listing) => values(listing, "href")[0]).sort()).toEqual(
+    files.map((file) => file.replace(".clawtrate-bot.json", "/")).sort(),
+  );
+  for (const listing of listings) {
+    const path = values(listing, "href")[0]!;
+    const url = new URL(path, market);
+    const page = readFileSync(new URL("index.html", url), "utf8");
+    const task = listing.match(/<h2>([^<]+)<\/h2>/)![1]!;
+    expect(page).toContain(`<h1>${task}</h1>`);
+    const file = new URL(`bots/${path.slice(0, -1)}.clawtrate-bot.json`, root);
+    const parsed = readBotFile(readFileSync(file));
+    if (!parsed.ok) throw new Error(parsed.reason);
+    const downloads = page.match(/<a\b[^>]*\sdownload\b[^>]*>/g)!;
+    expect(downloads).toHaveLength(1);
+    expect(new URL(values(downloads[0]!, "href")[0]!, url).href).toBe(file.href);
+    const words = page.replace(/\s+/g, " ");
+    expect(words).toContain(`${parsed.file.name} · Example reply`);
+    expect(words).toMatch(/<code\s*>[^<]+<\/code\s*> <button [^>]*data-copy/);
+    const job = words.match(/<section class="bot-job">.*?<p>([^<]+)<\/p>/)![1]!.trim();
+    expect(job).toBe(parsed.file.job);
   }
 });

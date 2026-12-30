@@ -36,7 +36,6 @@ import { LAN_NAME, sessionScope, type EngineSession } from "./host/engine-sessio
 import { createInlinePictures } from "./inline-pictures.ts";
 import { documentThumbnails } from "./presentation/document-previews.ts";
 import { countedHolds } from "./holds.ts";
-import { createQuestionDrafts, type QuestionDrafts } from "./question-drafts.ts";
 import { createPush, type Push } from "./push.ts";
 import type { MarkEngine } from "./own-mark.ts";
 import { answerApproval } from "./approval-answers.ts";
@@ -114,6 +113,7 @@ export type Runtime = {
   prepareScan: IosHost["prepareScan"];
   /** Notifications tapped; absent where nothing can be tapped, such as a check's stand-in host. */
   taps?: IosHost["taps"];
+  shortcuts?: IosHost["shortcuts"];
   /** Files opened in Clawtrate from another app; absent where none can be, as for `taps`. */
   opened?: IosHost["opened"];
   /** Approvals answered from their notifications, where they can be (`host/push.ts`). */
@@ -129,8 +129,7 @@ export type Runtime = {
   attached: Attached;
   /** Core's store of files a command takes by id, such as Add Bot's bot file. */
   attachments: AttachmentStore;
-  /** Question cards' answers so far, kept while the app runs (`question-drafts.ts`). */
-  questions: QuestionDrafts;
+  questions: Drafts["questions"];
   /** This phone's own arrangement of Home, per gateway, where the gateway keeps none (`arrangements.ts`). */
   arrangements: Arrangements;
   /** Forgetting a gateway lets go of what this phone read on it, and its folded bots (`reads.ts`). */
@@ -435,7 +434,6 @@ function createRuntime(
     return result;
   };
   const openApps = createOpenApps(joined ? ios.keychain : NOTHING_KEPT, client, send, scope);
-  const questions = createQuestionDrafts(client.store);
 
   const profilePictures = createStore<readonly ProfilePictureSave[]>([]);
   const inlinePictures = createInlinePictures();
@@ -566,6 +564,7 @@ function createRuntime(
     pickers,
     prepareScan,
     taps,
+    shortcuts: ios.shortcuts,
     opened,
     answers,
     // Codes join from the welcome screens and from Use another machine; the Simulator's own engine
@@ -573,7 +572,7 @@ function createRuntime(
     ...(!devEngine && { setupCodes: engineCodes(join) }),
     attached,
     attachments,
-    questions,
+    questions: drafts.questions,
     arrangements,
     reads: phoneReads,
   };
@@ -660,7 +659,7 @@ export function sampleRuntime(base: Runtime, close: () => void): Runtime {
     threadReads: createStore<readonly string[]>([]),
     profilePictures: createStore<readonly ProfilePictureSave[]>([]),
     saves: createSwitchSaves(send, base.redact),
-    questions: createQuestionDrafts(client.store),
+    questions: drafts.questions,
     arrangements: createArrangements(readsStore),
     reads: createReadsForget(readsStore),
   };

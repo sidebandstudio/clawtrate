@@ -84,7 +84,7 @@ type RequestOf = Pick<
 >;
 
 /** A request, with the card choosing its notification opens. */
-type RequestNotice = RequestOf & Pick<HomeNotice, "card">;
+type RequestNotice = RequestOf & Pick<HomeNotice, "card" | "endsWithRun">;
 
 const REQUEST_ID = "clawtrate-request:";
 /** What the id of one about the app itself starts with in Notification Center (`showOwn`). */
@@ -564,10 +564,11 @@ export function startNotifications(options: {
     useBotHome(id: string): boolean;
   };
   /**
-   * The engine that stops when the app quits, by its id: an approval there closes with it. Absent,
-   * every approval's notification closes at a quit.
+   * The local engine, by its id. Without that id every approval's notification closes at Quit.
    */
   ownEngine?: string | null;
+  /** The app joined an engine that keeps running after Quit. */
+  joined?: boolean;
   /** The notification that opened the app, by its id: macOS took it out of Notification Center. */
   openedWith?: string | null;
   /** This device's clock, in milliseconds: quiet hours go by it, in its own time zone. */
@@ -1146,15 +1147,15 @@ export function startNotifications(options: {
   };
 
   // Whether a notification stays in Notification Center when the app quits, on macOS: one whose
-  // request still waits then, on a computer this app knows, for the next launch to close or open. A
-  // question outlives a restart of its engine; an approval doesn't, so one on the engine that stops
-  // with the app goes.
+  // request still waits then, on a computer this app knows, for the next launch to close or open.
+  // Only a question that needs its running bot goes when the app stops that bot.
   const outlivesQuit = (notice: RequestNotice) =>
     mac &&
     requestIdOf(notice) !== undefined &&
     (!options.homes || options.homes.homeClients().has(notice.homeId ?? "")) &&
-    (notice.card === "question" ||
-      (options.ownEngine != null && notice.gatewayId !== options.ownEngine));
+    (notice.card === "question"
+      ? !notice.endsWithRun || options.joined === true || notice.gatewayId !== options.ownEngine
+      : options.ownEngine != null && notice.gatewayId !== options.ownEngine);
 
   // Quiet hours are read from the clock at the moment a notification would be shown.
   const clockSaysQuiet = () => inQuietHours(quiet, new Date(options.now()));
