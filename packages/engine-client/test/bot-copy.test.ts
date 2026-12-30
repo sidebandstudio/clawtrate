@@ -8,6 +8,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -30,14 +31,27 @@ import { createEngineSession, RETRY_FIRST_MS } from "../src/index.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 /** What a test does as the engine opens a file. */
-const disk = vi.hoisted(() => ({ onOpen: undefined as ((path: string) => void) | undefined }));
+const disk = vi.hoisted(() => ({
+  onOpen: undefined as ((path: string) => void) | undefined,
+  afterList: undefined as ((path: string) => void) | undefined,
+  noLink: false,
+}));
 vi.mock("node:fs", async (importOriginal) => {
   const fs = await importOriginal<typeof Fs>();
   const openSync = ((...args: Parameters<typeof fs.openSync>) => {
     disk.onOpen?.(String(args[0]));
     return fs.openSync(...args);
   }) as typeof fs.openSync;
-  const mocked = { ...fs, openSync };
+  const readdirSync = ((...args: Parameters<typeof fs.readdirSync>) => {
+    const listed = fs.readdirSync(...args);
+    disk.afterList?.(String(args[0]));
+    return listed;
+  }) as typeof fs.readdirSync;
+  const linkSync: typeof fs.linkSync = (source, target) => {
+    if (disk.noLink) throw Object.assign(new Error("Unsupported"), { code: "ENOTSUP" });
+    fs.linkSync(source, target);
+  };
+  const mocked = { ...fs, openSync, readdirSync, linkSync };
   return { ...mocked, default: mocked };
 });
 
@@ -142,6 +156,87 @@ function headOf(width: number, height: number): string {
   bytes.writeUInt32BE(height, 20);
   return `data:image/png;base64,${bytes.toString("base64")}`;
 }
+
+it("#8030: adding a file in Knowledge keeps a changed copy until its name is free", async () => {
+  const { me, home } = await setUp();
+  const botId = await bot(me);
+  const folder = join(home, "bots", botId, "references");
+  const path = join(folder, TRIP.name);
+  const give = (name: string) =>
+    me.apply({ type: "addBotReference", botId, name, text: TRIP.text, stamp: stamp(me.client) });
+  await give(TRIP.name);
+  const correction = "Departs at noon.";
+  writeFileSync(path, correction);
+  expect(await has(me, botId)).toEqual([]);
+  for (const name of [TRIP.name, "Trip.txt"]) {
+    await expect(give(name)).rejects.toThrow("Give yours another name.");
+    expect(readFileSync(path, "utf8")).toBe(correction);
+  }
+  await give("new-trip.txt");
+  expect(readFileSync(join(folder, "new-trip.txt"), "utf8")).toBe(TRIP.text);
+  expect(readFileSync(path, "utf8")).toBe(correction);
+  rmSync(path);
+  await give(TRIP.name);
+  expect(readFileSync(path, "utf8")).toBe(TRIP.text);
+});
+
+it("#8030: a file that arrives after the final directory listing is neither replaced nor registered", async () => {
+  const { me, home } = await setUp();
+  const botId = await bot(me);
+  const folder = join(home, "bots", botId, "references");
+  const path = join(folder, TRIP.name);
+  let staging = false;
+  disk.onOpen = (file) => {
+    if (file.startsWith(join(folder, ".trip.txt."))) staging = true;
+  };
+  disk.afterList = (dir) => {
+    if (staging && dir === folder) {
+      disk.afterList = undefined;
+      writeFileSync(path, "The bot's correction.");
+    }
+  };
+  try {
+    await expect(
+      me.apply({ type: "addBotReference", botId, ...TRIP, stamp: stamp(me.client) }),
+    ).rejects.toThrow("Give yours another name.");
+  } finally {
+    disk.onOpen = undefined;
+    disk.afterList = undefined;
+  }
+  expect(readFileSync(path, "utf8")).toBe("The bot's correction.");
+  expect(readdirSync(folder)).toEqual([TRIP.name]);
+  expect((await me.apply({ type: "listBotReferences", botId })).files).toEqual([]);
+});
+
+it("#8030: a disk without hard links refuses the new file and removes its temporary copy", async () => {
+  const { me, home } = await setUp();
+  const botId = await bot(me);
+  disk.noLink = true;
+  try {
+    await expect(
+      me.apply({ type: "addBotReference", botId, ...TRIP, stamp: stamp(me.client) }),
+    ).rejects.toThrow("disk doesn't allow the link");
+  } finally {
+    disk.noLink = false;
+  }
+  expect(readdirSync(join(home, "bots", botId, "references"))).toEqual([]);
+  expect((await me.apply({ type: "listBotReferences", botId })).files).toEqual([]);
+});
+
+it("#8030: Knowledge sends no file to an older engine that could overwrite another copy", async () => {
+  let sends = 0;
+  const { me } = await setUp({
+    rewrite: (frame) => {
+      if (frame.kind === "bot.created") frame.kind = "bot.unheard-of";
+      if (frame.kind === "bot.reference.add") sends++;
+    },
+  });
+  const botId = await bot(me);
+  await expect(
+    me.apply({ type: "addBotReference", botId, ...TRIP, stamp: stamp(me.client) }),
+  ).rejects.toThrow("Update Clawtrate");
+  expect(sends).toBe(0);
+});
 
 describe("a bot copied, exported and imported on the engine", () => {
   it("#7248: Duplicate and Export stop at a new bot with the same id and creation time", async () => {

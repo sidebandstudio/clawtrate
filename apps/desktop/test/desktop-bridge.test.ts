@@ -16,7 +16,7 @@ afterEach(() => {
 });
 
 /** What a system's preload offers the page, with dictation and calls ready, and the page's bridge. */
-async function windowOn(system: string) {
+async function windowOn(system: string, answer: (channel: string) => unknown = () => undefined) {
   Object.defineProperty(process, "platform", { value: system });
   process.argv = [...argv, "--clawtrate-dictate-ready", "--clawtrate-call-ready"];
   vi.stubGlobal("window", new EventTarget());
@@ -27,7 +27,9 @@ async function windowOn(system: string) {
   vi.doMock("electron", () => ({
     ipcRenderer: {
       send,
-      invoke: vi.fn(async (channel: string) => (channel === "clawtrate:hello" ? hello : undefined)),
+      invoke: vi.fn(async (channel: string) =>
+        channel === "clawtrate:hello" ? hello : answer(channel),
+      ),
       on: vi.fn(),
       removeListener: vi.fn(),
     },
@@ -54,6 +56,7 @@ const PAGE_ONLY = [
   "draftsAre",
   "draftsChanged",
   "onDraftCopyState",
+  "copiedTheme",
   "setBackground",
   "computerKeys",
   "windowMenu",
@@ -81,7 +84,7 @@ describe("the window's bridge to the app", () => {
       },
     });
     const file = { name: "beds.pdf", type: "application/pdf", data: new ArrayBuffer(1) };
-    await expect(bridge.attach(file)).rejects.toThrow(new Error(full));
+    await expect(bridge.attach(file)).rejects.toMatchObject({ name: "Error", message: full });
   });
 
   it.each(["darwin", "win32"])(
@@ -97,6 +100,40 @@ describe("the window's bridge to the app", () => {
       ]);
     },
   );
+
+  it("#7251: a refusal by the app's main process reads in its own words, whatever the page asked", async () => {
+    let thrown: Error;
+    const { bridge } = await windowOn("darwin", (channel) => {
+      // The preload reads speech settings before the page asks for anything.
+      if (channel === "clawtrate:speech-services") return null;
+      // As Electron hands it to the page.
+      throw new Error(`Error invoking remote method '${channel}': ${String(thrown)}`);
+    });
+    const named = (name: string, message: string) => Object.assign(new Error(message), { name });
+    const file = { name: "plan.pdf", type: "application/pdf", data: new ArrayBuffer(1) };
+    const asks: Record<string, () => Promise<unknown>> = {
+      send: () => bridge.send({ type: "retry" }),
+      invoke: () => bridge.invoke({ type: "readRoutine", id: "garden" }),
+      attach: () => bridge.attach(file),
+      save: () => bridge.save!(file),
+      openPicture: () => bridge.openPicture!(file),
+      chooseFolder: () => bridge.chooseFolder!(),
+    };
+    for (const [asked, ask] of Object.entries(asks))
+      for (const each of [
+        named("EngineRefusal", "That bot is not ready."),
+        named("OutcomeUnknownError", "The engine didn't confirm it."),
+        new Error("Choose a file: this one is empty."),
+        // One with a name and no words, as a message taken back has.
+        named("Withdrawn", ""),
+      ]) {
+        thrown = each;
+        await expect(ask(), asked).rejects.toMatchObject({
+          name: each.name,
+          message: each.message,
+        });
+      }
+  });
 
   it.each(["darwin", "win32", "linux"])(
     "#6091: on %s everything the preload offers the interface is on the bridge",

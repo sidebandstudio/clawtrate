@@ -12,7 +12,7 @@ import {
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { Avatar, Creature } from "../Avatar.tsx";
-import { Dialog } from "../bots/Dialog.tsx";
+import { Confirm, Dialog } from "../bots/Dialog.tsx";
 import { Select } from "../bots/parts.tsx";
 import { EnableFreeModels } from "../bots/FreeModels.tsx";
 import { NOT_SET_UP } from "../bots/words.ts";
@@ -43,6 +43,7 @@ import {
   startRows,
   startsOn,
   tickedAtFirst,
+  unfinishedOf,
   unsureLine,
   type BringOver,
   type BringRun,
@@ -91,7 +92,7 @@ export function chooseLine(bot: ImportBotPreview, anyBefore: boolean, as?: strin
           : bot.chats > 0
             ? W.checkMessages
             : unread === 0 && W.nothingNew,
-        bot.unfinished && W.mayBeIncomplete,
+        bot.unfinished && W.notComplete,
       ]
     : [
         anyBefore && W.isNew,
@@ -431,10 +432,12 @@ function Choose({
   agents: found,
   bots,
   where,
-  toggled,
+  kept,
   only,
   asks,
   onAsks,
+  onBack,
+  onClose,
   onSetUp,
   onBring,
 }: {
@@ -444,15 +447,17 @@ function Choose({
   /** The bots here: one a source was brought over to before is drawn as itself. */
   bots: readonly Bot[];
   where: string;
-  /** The bots whose ticks the person had changed when they left for setup. */
-  toggled: readonly string[];
+  /** What was chosen in this home before Back or Set up. */
+  kept: HomeChoices | undefined;
   /** The one bot to tick, where the person chooses again for it alone. */
   only: string | undefined;
   /** Whether the run's new bots ask before changes, as chosen so far. */
   asks: AskChoice | undefined;
   onAsks: (asks: AskChoice) => void;
-  onSetUp: ((agent: EngineAgentKind | null, toggled: string[]) => void) | undefined;
-  onBring: (bots: BringRun["bots"], choice: AskChoice) => void;
+  onBack: (choices: HomeChoices) => void;
+  onClose: () => void;
+  onSetUp: ((agent: EngineAgentKind | null, choices: HomeChoices) => void) | undefined;
+  onBring: (bots: BringRun["bots"], choice: AskChoice, selection: HomeChoices) => void;
 }) {
   // The shell draws the sheet again on each state, as `found` comes from it.
   const state = useBridgeIfAny()?.getState() ?? null;
@@ -466,15 +471,30 @@ function Choose({
     // The new preview can narrow the last press, never widen it.
     const wanted = home.bots.filter((bot) => {
       if (only !== undefined) return bot.source === only;
-      return startsTicked(bot) !== toggled.includes(bot.source);
+      if (!kept) return startsTicked(bot);
+      const was = kept.bots.get(bot.source);
+      if (!was?.ticked || bot.before !== was.before) return false;
+      return !was.unfinished || bot.unfinished === true;
     });
     return new Set(wanted.map((bot) => bot.source));
   });
   // What each bot runs on, given once: a later look at the agents never moves a bot to another.
   // Null means a previous choice lapsed. Neither a default nor a later refresh can restore it.
-  const [held, setHeld] = useState<Record<string, HeldAgent | null>>(recovery?.choices ?? {});
+  const priorChoices = recovery?.choices ?? kept?.choices;
+  const [held, setHeld] = useState<Record<string, HeldAgent | null>>(() => {
+    if (!kept) return priorChoices ?? {};
+    const choices: Record<string, HeldAgent | null> = {};
+    for (const { source, before } of home.bots) {
+      const was = kept.bots.get(source);
+      if (!was) continue;
+      // An update uses the existing bot's agent. A new bot must choose its own.
+      if (before !== was.before) choices[source] = null;
+      else if (Object.hasOwn(kept.choices, source)) choices[source] = kept.choices[source]!;
+    }
+    return choices;
+  });
   const reviewing = (source: string) =>
-    recovery !== undefined && Object.hasOwn(recovery.choices, source);
+    priorChoices !== undefined && Object.hasOwn(priorChoices, source);
   const given = home.bots.flatMap<readonly [string, HeldAgent | null]>((bot) => {
     const prior = held[bot.source];
     if (prior && reviewing(bot.source) && standingOf(prior, agents, true) === null)
@@ -487,6 +507,15 @@ function Choose({
     return start === null ? [] : [[bot.source, start] as const];
   });
   if (given.length > 0) setHeld({ ...held, ...Object.fromEntries(given) });
+  const selection = (): HomeChoices => ({
+    bots: new Map(
+      home.bots.map(({ source, before, unfinished }) => [
+        source,
+        { ticked: ticked.has(source), before, unfinished: unfinished === true },
+      ]),
+    ),
+    choices: held,
+  });
   const choices = agentChoices(agents);
   const standing = (bot: ImportBotPreview) =>
     keepsOn(bot, state)
@@ -543,6 +572,7 @@ function Choose({
     });
   return (
     <>
+      <Head title={W.from(home.product)} onBack={() => onBack(selection())} onClose={onClose} />
       {without.some((bot) => held[bot.source] === null) && (
         <p className="other-fine bring-fine" role="status">
           {W.agentLost}
@@ -601,7 +631,13 @@ function Choose({
                 <Face listed={bot} bot={bots.find((each) => each.id === bot.botId)} />
                 <span className="fr-grow">
                   <span className="fr-name">{bot.name}</span>
-                  <span className="fr-line">{chooseLine(bot, anyBefore, hereAs(bot, bots))}</span>
+                  <span className="fr-line">
+                    {chooseLine(
+                      bot,
+                      anyBefore || (kept !== undefined && !kept.bots.has(bot.source)),
+                      hereAs(bot, bots),
+                    )}
+                  </span>
                 </span>
                 {on && picks ? (
                   <span className="bring-pick" onClick={(event) => event.preventDefault()}>
@@ -721,14 +757,7 @@ function Choose({
             type="button"
             className="button"
             aria-label={nearName && `${FIRST_RUN_WORDS.setUp} ${nearName}`}
-            onClick={() =>
-              onSetUp(
-                near?.agent ?? null,
-                home.bots
-                  .filter((bot) => startsTicked(bot) !== ticked.has(bot.source))
-                  .map((bot) => bot.source),
-              )
-            }
+            onClick={() => onSetUp(near?.agent ?? null, selection())}
           >
             {FIRST_RUN_WORDS.setUp}
           </button>
@@ -754,6 +783,7 @@ function Choose({
                 };
               }),
               choiceOf(asking.asks, chosen),
+              selection(),
             )
           }
         >
@@ -770,22 +800,20 @@ function cameLine(run: BringRun, source: string, bot: ImportBotPreview): string 
   if (result === undefined)
     return countsWords({ chats: bot.chats, routines: bot.schedules, skills: bot.skills });
   const { came, paused } = result;
-  const counts = countsWords(
-    { chats: came.chats ?? 0, routines: came.schedules ?? 0, skills: came.skills ?? 0 },
+  const line = countsWords(
+    {
+      chats: came.chats ?? 0,
+      ...(bot.before && { newMessages: came.messages ?? 0 }),
+      routines: came.schedules ?? 0,
+      skills: came.skills ?? 0,
+    },
     paused,
   );
-  // The preview counts chats without reading them. Only the result knows how many
-  // messages an existing chat gained, including a check that brought none.
-  if (
-    bot.before &&
-    bot.chats > 0 &&
-    !came.chats &&
-    !result.unfinished &&
-    (came.messages || !tickedAtFirst(bot))
-  ) {
-    return [counts, W.newMessages(came.messages ?? 0)].filter(Boolean).join(" · ");
-  }
-  return counts;
+  if (line !== "" || !bot.before || result.unfinished) return line;
+  if (Object.values(came).some((n) => n > 0)) return W.updated;
+  // What stayed behind may be new: only the engine having read it all says that nothing is.
+  if (leftGroups(result.left, run.product).total !== 0) return W.noneNewCame;
+  return bot.chats > 0 && !tickedAtFirst(bot) ? W.newMessages(0) : W.noneNew;
 }
 
 /** Panel 4: each bot as it lands; Close leaves it running, Stop keeps what landed. */
@@ -952,7 +980,7 @@ function Landed({
   onTryAgain: (source: string) => void;
   onLeft: () => void;
   onUndo: () => void;
-  /** Looks at the same source again, for what a run that ended partway didn't bring. */
+  /** Brings what a run that ended partway didn't, or looks at its source again. */
   onFinish: () => void;
   onDone: () => void;
 }) {
@@ -967,9 +995,12 @@ function Landed({
   const canUndo = run.bots.some((bot) => !bot.before && ids.has(bot.source)) || addedChats(run) > 0;
   // Ended partway, with no Undo pressed: every chosen bot is said, one that isn't here too.
   const partway = endedPartway(run) && !run.undoing && !owesUndo(run);
+  const finishes = partway && unfinishedOf(run) !== null;
+  // So is one a finished run says nothing of: its source no longer had it.
   const missing = (bot: ImportBotPreview) => {
+    if (run.result === undefined || run.undoing || owesUndo(run)) return null;
     const end = endingOf(run, bot.source);
-    if (!partway || (end !== "not-brought" && end !== "unknown")) return null;
+    if (end !== "not-brought" && end !== "unknown") return null;
     if (end === "unknown") return W.notConfirmed(bot.before);
     return bot.before ? W.notUpdated : W.notBrought;
   };
@@ -1086,7 +1117,7 @@ function Landed({
       {paused && <p className="other-fine bring-fine">{W.pausedNote(run.product)}</p>}
       {partway && (
         <p className="other-fine bring-fine" data-testid="bring-finish">
-          {W.finishFrom(run.product)}
+          {finishes ? W.finishRest : W.finishFrom(run.product)}
         </p>
       )}
       {unsure.length > 0 && !run.undoing ? (
@@ -1118,7 +1149,7 @@ function Landed({
         </button>
         {partway && (
           <button type="button" className="button" data-variant="primary" onClick={onFinish}>
-            {W.checkAgain}
+            {finishes ? W.finish : W.checkAgain}
           </button>
         )}
       </div>
@@ -1231,8 +1262,18 @@ export type View =
   | { at: "left" }
   | { at: "items" };
 
-/** The bots of a home whose ticks the person changed, by their sources. */
-export type Toggled = { home: string; bots: string[] };
+/** What the person left on a home's page. A fresh preview supplies all the bot details. */
+type HomeChoices = {
+  bots: ReadonlyMap<string, { ticked: boolean; before: boolean; unfinished: boolean }>;
+  choices: Record<string, HeldAgent | null>;
+};
+
+/** The sheet closes for Set up. Take the other sources with it, too. */
+export type Toggled = {
+  home: string;
+  selection: HomeChoices | undefined;
+  previous: Record<string, HomeChoices>;
+};
 
 export function BringBotsOver({
   found,
@@ -1270,7 +1311,7 @@ export function BringBotsOver({
   onTypeFolder?: ((path: string) => Promise<string | null>) | undefined;
   /** What the last folder chosen brought instead of bots. */
   folderNote?: ChosenNote | null;
-  /** The ticks the person had changed in a home when they left for setup, kept for their return. */
+  /** The choices in a home when the person left for setup, kept for their return. */
   toggled?: Toggled | null;
   /** Opens what the bots run on, at an agent's row when one is named, where the person may. */
   onSetUp?: ((agent: EngineAgentKind | null, toggled: Toggled) => void) | undefined;
@@ -1282,19 +1323,25 @@ export function BringBotsOver({
   const [view, setView] = useState<View>(initial);
   // What Undo removed, said under the sources' title until the sheet closes.
   const [removed, setRemoved] = useState(initial.at === "sources" ? initial.removed : undefined);
+  const [asking, setAsking] = useState<BringRun | null>(null);
   const { run } = over;
   const bridge = useBridgeIfAny();
   // The run's own choice, kept for the same bots chosen again; a home chosen anew starts afresh.
   const [asks, setAsks] = useState<AskChoice | undefined>(() => asksOf(run));
+  const connection = bridge?.getState().connection;
+  const keyOf = (home: string) => JSON.stringify([connection?.gatewayId, connection?.target, home]);
+  const [selections, setSelections] = useState<Record<string, HomeChoices>>(() => ({
+    ...toggled?.previous,
+    ...(toggled?.selection && { [keyOf(toggled.home)]: toggled.selection }),
+  }));
   const recovery = view.at === "again" ? view.recovery : undefined;
   const sameEngine = () =>
     recovery?.engine == null || recovery.engine === bridge?.getState().connection.gatewayId;
   const from = view.at === "choose" || view.at === "again" ? view : undefined;
   const named = from && found.homes.find((home) => home.id === from.home);
-  // Check again, and Try again for one bot, wait for a new look, which one that failed isn't: the
-  // list from before the import would call a bot new that is here by now.
+  // A failed refresh keeps the same home object. Never open its old list of bots.
   const waits =
-    (view.at === "again" || (view.at === "choose" && view.only !== undefined)) &&
+    (view.at === "again" || (view.at === "choose" && "was" in view)) &&
     (found.status === "looking" || named === view.was || !sameEngine());
   const choosing = waits ? undefined : named;
   const showHome = (home: string) => {
@@ -1307,8 +1354,9 @@ export function BringBotsOver({
   // A run under way, or ended and not closed, is what the sheet shows.
   const ended = run !== null && runEnded(run);
   const landed = run === null ? 0 : botIds(run).size;
-  let title: string;
+  let title: string | undefined;
   let body: ReactNode;
+  let confirmation: ReactNode;
   let back: (() => void) | undefined;
   if (run !== null && run.unconfirmed === true) {
     // Whether its start went through isn't known: said at once, with nothing to press but Close.
@@ -1361,6 +1409,61 @@ export function BringBotsOver({
         : endedPartway(run) && !none
           ? W.stoppedPartway
           : W.areHere(landed);
+    const ids = botIds(run);
+    // Another window may have brought a bot over after this window's preview.
+    const created = new Set(run.result?.bots.flatMap((bot) => (bot.made ? [bot.source] : [])));
+    const made = run.bots.filter((bot) => created.has(bot.source) && ids.has(bot.source));
+    // A retry never sends a removal again if it went or its answer was lost. Only name
+    // the bots this press can still remove, even if the bot list hasn't caught up yet.
+    const sent = new Set([...(run.went ?? []), ...(run.unsure ?? [])]);
+    const pending = made.filter((bot) => !sent.has(bot.source));
+    const chats = addedChats(run);
+    const undo = () => {
+      // Back to the sources only when every removal is settled.
+      void over.undo(run).then((done) => {
+        if (done === false) return;
+        over.clear();
+        const { kept, changed } = done;
+        setRemoved(W.removed(made.length, chats - kept - changed, kept, changed, run.product));
+        setView({ at: "sources" });
+        onAgain();
+      });
+    };
+    if (asking === run && pending.length > 0) {
+      const names = pending.map(({ source, name, namesakeLabel }) => {
+        const own = bots.find((bot) => bot.id === ids.get(source));
+        const label = own ? hasNamesake(own, own.name, bots) && own.theme : namesakeLabel;
+        const shown = own?.name ?? name;
+        return label ? `${shown} · ${label}` : shown;
+      });
+      const alsoChats = run.result?.bots.some((bot) => bot.added && !sent.has(bot.source));
+      // Bringing a bot over again needs the original. A later look may no longer list it.
+      const home = found.homes.find((each) => each.id === run.home);
+      const originals = new Set(home?.bots?.map((bot) => bot.source));
+      const again = !found.failed && pending.every((bot) => originals.has(bot.source));
+      const going = new Set(pending.map((bot) => ids.get(bot.source)));
+      const stay = bots.filter(({ id }) => run.earlier?.includes(id) && !going.has(id)).length;
+      const warning = W.undoWarning(names.length, run.product, again, alsoChats === true, stay);
+      confirmation = (
+        <Confirm
+          title={W.undoTitle(names)}
+          text={
+            <span className="bring-undo-line">
+              {names.length === 1 ? warning : names.join(", ")}
+            </span>
+          }
+          {...(names.length > 1 && { details: warning })}
+          cancel={W.keep}
+          action={W.remove}
+          onCancel={() => setAsking(null)}
+          onAction={(event) => {
+            if (event.detail > 1) return;
+            setAsking(null);
+            undo();
+          }}
+        />
+      );
+    }
     body = (
       <Landed
         run={run}
@@ -1378,21 +1481,9 @@ export function BringBotsOver({
           onAgain();
         }}
         onLeft={() => setView({ at: "left" })}
-        // Back to the sources, saying what went; the line goes when the sheet closes.
-        onUndo={() => {
-          const made = run.bots.filter((bot) => !bot.before && botIds(run).has(bot.source));
-          const chats = addedChats(run);
-          // Said only once every bot went: an Undo that stopped says so on this panel instead.
-          void over.undo().then((done) => {
-            if (done === false) return;
-            over.clear();
-            const { kept, changed } = done;
-            setRemoved(W.removed(made.length, chats - kept - changed, kept, changed, run.product));
-            setView({ at: "sources" });
-            onAgain();
-          });
-        }}
+        onUndo={() => (pending.length > 0 ? setAsking(run) : undo())}
         onFinish={() => {
+          if (over.finish()) return;
           const { home } = run;
           over.clear();
           setView({
@@ -1410,23 +1501,42 @@ export function BringBotsOver({
       />
     );
   } else if (choosing?.bots) {
-    const connection = bridge?.getState().connection;
     const on = connection && connectionKey(connection);
-    title = W.from(choosing.product);
+    const key = keyOf(choosing.id);
+    const only = view.at === "choose" ? view.only : undefined;
+    // Check again and Try again start from the run, never an earlier visit to this home.
+    const kept = recovery || only !== undefined ? undefined : selections[key];
+    const remember = (selection: HomeChoices) => {
+      if (only === undefined) setSelections((was) => ({ ...was, [key]: selection }));
+    };
     body = (
       <Choose
+        key={key}
         home={{ ...choosing, bots: choosing.bots }}
         recovery={recovery}
         agents={agents}
         bots={bots}
         where={where}
-        toggled={toggled?.home === choosing.id ? toggled.bots : []}
-        only={view.at === "choose" ? view.only : undefined}
         asks={asks}
         onAsks={setAsks}
-        onSetUp={onSetUp && ((agent, bots) => onSetUp(agent, { home: choosing.id, bots }))}
-        onBring={(chosen, choice) => {
-          if (recovery && bridge) {
+        kept={kept}
+        only={only}
+        onBack={(selection) => {
+          remember(selection);
+          setView({ at: "sources" });
+        }}
+        onClose={onClose}
+        onSetUp={
+          onSetUp &&
+          ((agent, selection) =>
+            onSetUp(agent, {
+              home: choosing.id,
+              selection: only === undefined ? selection : undefined,
+              previous: selections,
+            }))
+        }
+        onBring={(chosen, choice, selection) => {
+          if ((recovery || kept) && bridge) {
             const state = bridge.getState();
             const now = state.connection;
             if (connection?.gatewayId !== now.gatewayId || on !== connectionKey(now)) return;
@@ -1441,14 +1551,13 @@ export function BringBotsOver({
             )
               return;
           }
-          if (sameEngine()) {
-            setAsks(choice);
-            over.start(choosing.id, choosing.product, chosen, choosing.path);
-          }
+          if (!sameEngine()) return;
+          setAsks(choice);
+          remember(selection);
+          over.start(choosing.id, choosing.product, chosen, choosing.path);
         }}
       />
     );
-    back = () => setView({ at: "sources" });
   } else {
     title = W.title;
     body = (
@@ -1459,7 +1568,14 @@ export function BringBotsOver({
         ready={found.status === "ready" && found.failed !== true}
         failed={found.failed === true}
         removed={removed}
-        onChoose={(home) => showHome(home.id)}
+        onChoose={(home) => {
+          // A chosen folder has just been read. Listed sources must be checked on every opening.
+          if (!waits || home.id !== from?.home || !sameEngine()) {
+            setAsks(undefined);
+            setView({ at: "choose", home: home.id, was: home });
+          }
+          onAgain();
+        }}
         onAgain={onAgain}
         folderNote={folderNote}
         onChooseFolder={
@@ -1480,11 +1596,14 @@ export function BringBotsOver({
     onClose();
   };
   return (
-    <Dialog kind="confirm" labelledBy="bring-title" onClose={close} testId="bring-bots-over">
-      <div className="b-confirm other-sheet bring-sheet">
-        <Head title={title} onBack={back} onClose={close} />
-        {body}
-      </div>
-    </Dialog>
+    <>
+      <Dialog kind="confirm" labelledBy="bring-title" onClose={close} testId="bring-bots-over">
+        <div className="b-confirm other-sheet bring-sheet">
+          {title !== undefined && <Head title={title} onBack={back} onClose={close} />}
+          {body}
+        </div>
+      </Dialog>
+      {confirmation}
+    </>
   );
 }

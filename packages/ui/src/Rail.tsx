@@ -22,13 +22,16 @@ import {
   pastFailures,
   refusedActiveRun,
   refusedNewMessages,
+  reviewedAppsOf,
   routinesUnder,
+  sameApps,
   taskLinkMarkdown,
   threadLinkMarkdown,
   THREAD_DRAG_TYPE,
   tasksUnderBot,
   underRoutine,
   waitsForPerson,
+  type UnsavedApps,
 } from "@clawtrate/core";
 import {
   createContext,
@@ -63,7 +66,7 @@ import {
   shownStamp,
   type ShownStamp,
 } from "./stamp.ts";
-import { focusNextFrame } from "./chat-focus.ts";
+import { focusNextFrame, focusUnmoved } from "./chat-focus.ts";
 import { copyText } from "./clipboard.ts";
 import {
   allowedOn,
@@ -136,7 +139,7 @@ import {
 import { useNamesFirst } from "./rail-width.ts";
 import { draftGoesElsewhere, takeBackBeforeSettling } from "./settle-waiting.ts";
 import { fromSidebar, type Arrangement } from "./arrangement.ts";
-import { arrange, readRoster, rosterScope, SORT_ORDERS, useRoster } from "./roster.ts";
+import { arrange, readRoster, rosterScope, SORT_ORDERS, startOrder, useRoster } from "./roster.ts";
 import { edgeWords, placeWords, useRowDrag, type DragGroup } from "./row-drag.ts";
 import {
   holdRowPlaces,
@@ -161,13 +164,15 @@ import {
 } from "./selection.ts";
 import type { SettingsSection } from "./Settings.tsx";
 import { TEAMS_NAME } from "./settings-meta.ts";
-import { backgroundFoot, backgroundUpdating } from "./background-engine.ts";
+import { backgroundFoot, backgroundRestarting, backgroundUpdating } from "./background-engine.ts";
+import { restartingOn, restartingSaid, restarts } from "./engine-update.ts";
 import { connectionDot } from "./connection-dot.ts";
 import { ordinaryUpdate, updatingPresence, type UpdatingHere } from "./bots/update-words.ts";
 import { InPlaceField, NEEDS_A_NAME } from "./bots/InPlace.tsx";
 import {
   APPS_CHANGED,
   archivedMenuItems,
+  CHECK_APPS,
   deleteQuestion,
   isActive,
   linkOffered,
@@ -222,6 +227,8 @@ import { railTaskTitles } from "./rail-task-title.ts";
 
 /** The longest the question before a delete waits to hear of apps that go with the chat. */
 const APPS_WAIT_MS = 2_000;
+/** How long Delete, refused for them, waits for that answer before it says to try again. */
+const APPS_LATE_MS = 10_000;
 
 /** Where a chat link's notice floats in one pane: under the header. */
 const LINK_FLOAT: CSSProperties = {
@@ -552,7 +559,8 @@ type TaskActions = {
   naming: ReadonlySet<string>;
   onRename: (task: Task) => void;
   commitRename: (task: Task, label: string) => Promise<void>;
-  endRename: (task: Task, renamed: boolean) => void;
+  /** `back`: its row takes the keyboard. */
+  endRename: (task: Task, back: boolean) => void;
   /** The tasks whose settle is on its way: each row fades as it leaves. */
   settling: ReadonlySet<string>;
   /** Settle a task from the circle at its row's left: never one with something running. */
@@ -652,6 +660,7 @@ function TaskRows({
   bot,
   home,
   on,
+  offline,
   tasks,
   routines,
   routineRuns,
@@ -673,6 +682,8 @@ function TaskRows({
   home: BotHome | undefined;
   /** The name of the computer it is on, where the rows say it. */
   on: string | undefined;
+  /** What the rows say of that computer while it isn't connected; false while it is. */
+  offline: string | false;
   /** Every task of the bot's, its main conversation included. */
   tasks: Task[];
   routines: Routine[];
@@ -712,7 +723,6 @@ function TaskRows({
 }) {
   const local = actions && "renaming" in actions ? actions : null;
   const away = home && !home.current;
-  const offline = home && !home.connected;
   const workMachines = useClawtrateSelector((state) => state.workMachines);
   const currentKey = !away && selection.bot?.id === bot.id ? (selection.task?.key ?? null) : null;
   const seenHere = away ? {} : selection.seen;
@@ -963,7 +973,7 @@ function TaskRows({
         <RenameField
           task={task}
           onCommit={(label) => local.commitRename(task, label)}
-          onDone={(renamed) => local.endRename(task, renamed)}
+          onDone={(back) => local.endRename(task, back)}
         />
       );
     }
@@ -983,8 +993,10 @@ function TaskRows({
           data-settling={settling || undefined}
           aria-busy={local?.naming.has(task.key) || settling || undefined}
           aria-current={current ? "true" : undefined}
-          aria-disabled={offline || undefined}
-          aria-label={on ? `${spoken}, ${on}${offline ? ", offline" : ""}` : spoken}
+          aria-disabled={offline !== false || undefined}
+          aria-label={
+            on ? `${spoken}, ${on}${offline ? `, ${offline.toLowerCase()}` : ""}` : spoken
+          }
           aria-description={
             task.updatedAt === null
               ? undefined
@@ -1513,7 +1525,12 @@ export const Rail = memo(function Rail({
       for (const bot of other) homes.set(bot, home);
       const local = readRoster(home.gatewayId ? `gateway:${home.gatewayId}` : null);
       const shared = home.sidebar?.status === "ok" && home.sidebar.prefs;
-      return arrange(other, home.tasksByBot, shared ? fromSidebar(shared, local.sort) : local);
+      const sort = roster.prefs.sort;
+      return arrange(
+        other,
+        home.tasksByBot,
+        shared ? fromSidebar(shared, sort) : { ...local, sort },
+      );
     });
     return {
       homes,
@@ -1524,7 +1541,7 @@ export const Rail = memo(function Rail({
         hidden: lists.flatMap((list) => list.hidden),
       },
     };
-  }, [recorded, botHomes, bots]);
+  }, [recorded, botHomes, bots, roster.prefs.sort]);
   const botKeys = [...all.list, ...all.sections.flatMap((section) => section.bots)].map((bot) =>
     rowKey(bot, homes.get(bot)),
   );
@@ -1545,6 +1562,14 @@ export const Rail = memo(function Rail({
   }, [recorded, all, homes, places]);
   const hasBots = botHomes ? homes.size > 0 : bots.length > 0;
   const justOffline = offlineHomes.filter((home) => !offlineRows.includes(home.id));
+  const homeRestarts = (home: BotHome) =>
+    restarts(home) || (home.current && backgroundRestarting(connection));
+  const restartLine = (home: BotHome) =>
+    home.current ? restartingSaid(connection) : restartingOn(homeInside(home));
+  const offlineWord = (home: BotHome | undefined) =>
+    home !== undefined &&
+    !home.connected &&
+    (homeRestarts(home) ? OTHER_WORDS.restartingWord : "Offline");
   const awayFrom = (bot: Bot) => {
     const home = homes.get(bot);
     return home && (!home.current || !home.connected) ? home : undefined;
@@ -1922,21 +1947,26 @@ export const Rail = memo(function Rail({
   };
 
   /**
-   * How many apps go with the task because nobody saved them. The engine alone knows; none are named
-   * when it doesn't say: an older one, a dropped connection, or no answer soon.
+   * The apps that go with the task because nobody saved them. The engine alone knows: null when it
+   * keeps apps and doesn't say, as an older one, on a dropped connection, or with no answer soon.
    */
-  const unsavedApps = async (key: string, shown: ShownStamp): Promise<number> => {
-    if (!connection.engine || connection.status !== "connected") return 0;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<null>((done) => {
-      timer = setTimeout(() => done(null), APPS_WAIT_MS);
-    });
-    const asked = screenStamp(bridge, shown)
+  const askApps = async (key: string, shown: ShownStamp): Promise<UnsavedApps | null> => {
+    if (!connection.engine) return {};
+    if (connection.status !== "connected") return null;
+    const said = await screenStamp(bridge, shown)
       .then((stamp) => bridge.invoke({ type: "waitingToSettle", key, stamp }))
       .catch(() => null);
+    return said && !said.older ? said : null;
+  };
+  /** That answer, or null when it isn't there within `ms`. */
+  const within = async (asked: Promise<UnsavedApps | null>, ms: number) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((done) => {
+      timer = setTimeout(() => done(null), ms);
+    });
     const said = await Promise.race([asked, late]);
     clearTimeout(timer);
-    return said?.unsavedApps ?? 0;
+    return said;
   };
 
   const remove = async (
@@ -1953,7 +1983,9 @@ export const Rail = memo(function Rail({
     // then says why.
     again?: readonly Task[],
     nth = (asking.current += 1),
-    /** The apps that go are others by now. */
+    /** The apps that go now, where the question comes again for them. */
+    appsNow?: UnsavedApps,
+    /** Another question told of others. */
     appsChanged = false,
   ): Promise<void> => {
     const tasks = again ?? tasksByBot[bot.id] ?? [];
@@ -1970,14 +2002,15 @@ export const Rail = memo(function Rail({
       : Promise.resolve({});
     // One that failed is said once Delete is pressed.
     opened.catch(() => {});
-    const reviewedApps = await unsavedApps(task.key, shown);
+    const asked = appsNow ? Promise.resolve(appsNow) : askApps(task.key, shown);
+    const reviewed = await within(asked, APPS_WAIT_MS);
     const discardRecording = recordingIn(shown.gatewayId, task.key);
     const question = deleteQuestion(
       title,
       bot.name,
       task.status !== undefined && isActive({ status: task.status }),
       engineMachine(connection),
-      reviewedApps,
+      reviewed || !connection.apps ? (reviewed?.unsavedApps ?? 0) : null,
       task.cantWrite === true,
       !!discardRecording,
     );
@@ -1996,7 +2029,9 @@ export const Rail = memo(function Rail({
           try {
             await bridge.invoke({
               type: "deleteTask",
-              ...(reviewedApps > 0 && { reviewedApps }),
+              // None told of is said too: an engine that would take one then asks to check again.
+              ...(connection.engine && { reviewedApps: 0 }),
+              ...(reviewed && reviewedAppsOf(reviewed)),
               key: task.key,
               stamp: await screenStamp(bridge, shown),
               ...(await opened),
@@ -2012,10 +2047,14 @@ export const Rail = memo(function Rail({
             }
             // One was made or saved while this stood: it is asked again, with those that go now.
             else {
-              const apps = await unsavedApps(task.key, shown);
-              if (apps > 0 && apps !== reviewedApps) {
+              const reread = () => askApps(task.key, shown);
+              // An answer the question didn't wait for is the first to go by.
+              const late = asked.then((said) => (said?.unsavedApps ? said : reread()));
+              const apps = await within(reviewed ? reread() : late, APPS_LATE_MS);
+              if (apps?.unsavedApps && !sameApps(reviewed ?? {}, apps)) {
                 const its = bridge.getState().tasksByBot[bot.id] ?? [];
-                await remove(bot, task, trigger, listed, shown, its, nth, true);
+                await remove(bot, task, trigger, listed, shown, its, nth, apps, !!reviewed);
+                throw new Error(CHECK_APPS, { cause: failure });
               }
             }
             throw failure;
@@ -2025,6 +2064,7 @@ export const Rail = memo(function Rail({
           dropQuotes(shown.gatewayId, task.key);
           forgetWords(shown.gatewayId, task.key);
           taskDeleted(shown.gatewayId, task.key);
+          if (bridge.getState().botHomeId !== botHomeId) return;
           setAnnouncement(TASK_SAID.deleted(title));
           if (listed) await afterRemoval(bot, task as Task, remaining, next, choice);
           else {
@@ -2072,9 +2112,9 @@ export const Rail = memo(function Rail({
           });
           setAnnouncement(TASK_SAID.renamed(label));
         },
-        endRename: (task) => {
+        endRename: (task, back) => {
           setRenaming(null);
-          setFocusTask({ key: task.key, bot: task.botId });
+          if (back) setFocusTask({ key: task.key, bot: task.botId });
         },
         settling,
         onSettle: (task, trigger) => {
@@ -2474,7 +2514,20 @@ export const Rail = memo(function Rail({
         .querySelector(`[data-drag-id="${CSS.escape(id)}"]`)
         ?.closest<HTMLElement>(".bot-list") ?? null;
     holdRowPlaces(root);
-    if (restart) roster.setSort("manual");
+    if (restart) {
+      const there = [...combined.list, ...combined.sections.flatMap((each) => each.bots)];
+      for (const home of botHomes ?? []) {
+        if (
+          home.current ||
+          !home.gatewayId ||
+          (home.sidebar?.status === "ok" && home.sidebar.prefs)
+        )
+          continue;
+        const ids = there.filter((bot) => homes.get(bot) === home).map((bot) => bot.id);
+        startOrder(`gateway:${home.gatewayId}`, ids);
+      }
+      roster.setSort("manual");
+    }
     // One bot's move: every other bot keeps the place the arrangement holds, so another
     // device's moves made meanwhile survive.
     const write = roster.move(id, before, shown, {
@@ -3110,6 +3163,7 @@ export const Rail = memo(function Rail({
               label: pinWords(task.pinned === true),
               icon: <PinIcon />,
               onSelect: () => {
+                const unmoved = focusUnmoved();
                 close();
                 const pinned = !task.pinned;
                 void runner.run(TASK_FAILED.pin(pinned), async () => {
@@ -3121,7 +3175,7 @@ export const Rail = memo(function Rail({
                   });
                   const title = titleIn(bot.id, task);
                   setAnnouncement(pinned ? TASK_SAID.pinned(title) : TASK_SAID.unpinned(title));
-                  setFocusTask({ key: task.key, bot: bot.id });
+                  if (unmoved()) setFocusTask({ key: task.key, bot: bot.id });
                 });
               },
             },
@@ -3411,7 +3465,10 @@ export const Rail = memo(function Rail({
     <p className="visually-hidden" role="status">
       {announcement}
       {justOffline.map((home) => (
-        <span key={home.id}> {homeLabel(home)} offline.</span>
+        <span key={home.id}>
+          {" "}
+          {homeRestarts(home) ? restartLine(home) : `${homeLabel(home)} offline.`}
+        </span>
       ))}
     </p>
   );
@@ -3553,6 +3610,7 @@ export const Rail = memo(function Rail({
             bot={bot}
             home={home}
             on={saysHome(bot)}
+            offline={offlineWord(home)}
             tasks={tasks}
             routines={away ? [] : routines}
             routineRuns={away ? [] : runsUnder(bot)}
@@ -3590,7 +3648,7 @@ export const Rail = memo(function Rail({
   const renderRow = (bot: Bot, place: DragGroup | "section" | "hidden" | "search") => {
     const home = homes.get(bot);
     const away = awayFrom(bot);
-    const offline = home && !home.connected;
+    const offline = offlineWord(home);
     const tasks = (away?.tasksByBot ?? tasksByBot)[bot.id] ?? [];
     const summary = away
       ? summarize(tasks, {}, null)
@@ -3604,7 +3662,7 @@ export const Rail = memo(function Rail({
       !away && draggable && (place === "list" || place === "pinned") ? place : undefined;
     const on = saysHome(bot);
     const where = on === undefined ? null : homeName(on);
-    const machine = on ? `, ${on}${offline ? ", offline" : ""}` : "";
+    const machine = on ? `, ${on}${offline ? `, ${offline.toLowerCase()}` : ""}` : "";
     const chats = `${bot.name}'s chats${machine}`;
     return (
       <li
@@ -3664,7 +3722,7 @@ export const Rail = memo(function Rail({
               data-testid="bot"
               data-bot={bot.id}
               data-row={home && rowKey(bot, home)}
-              aria-disabled={offline || undefined}
+              aria-disabled={offline !== false || undefined}
               data-state={summary.state ?? undefined}
               data-draggable={group ? "true" : undefined}
               onPointerDown={group ? (event) => onDragDown(event, bot.id, group) : undefined}
@@ -3692,7 +3750,7 @@ export const Rail = memo(function Rail({
               {where && !pictures && (
                 <span className="bot-machine">
                   <bdi>{where.name}</bdi>
-                  {offline && " · Offline"}
+                  {offline && ` · ${offline}`}
                 </span>
               )}
               {where?.until && !pictures && <span className="bot-until">{where.until}</span>}
@@ -3975,26 +4033,34 @@ export const Rail = memo(function Rail({
                         inert={gone}
                         style={gone ? { visibility: "hidden" } : undefined}
                       >
-                        {!pictures && (
-                          <span role="status">
-                            <bdi>{homeLabel(home)}</bdi> offline
+                        {homeRestarts(home) ? (
+                          <span role="status" className={pictures ? "visually-hidden" : undefined}>
+                            {restartLine(home)}
                           </span>
+                        ) : (
+                          <>
+                            {!pictures && (
+                              <span role="status">
+                                <bdi>{homeLabel(home)}</bdi> offline
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              className={pictures ? "icon-button" : "button"}
+                              data-size="sm"
+                              disabled={gone}
+                              aria-label={`Retry ${homeInside(home)}`}
+                              title={`${homeLabel(home)} offline. Retry`}
+                              onClick={() =>
+                                void runner.run(`reconnect to ${homeInside(home)}`, () =>
+                                  send({ type: "retryBotHome", homeId: home.id }),
+                                )
+                              }
+                            >
+                              {pictures ? <RefreshIcon /> : "Retry"}
+                            </button>
+                          </>
                         )}
-                        <button
-                          type="button"
-                          className={pictures ? "icon-button" : "button"}
-                          data-size="sm"
-                          disabled={gone}
-                          aria-label={`Retry ${homeInside(home)}`}
-                          title={`${homeLabel(home)} offline. Retry`}
-                          onClick={() =>
-                            void runner.run(`reconnect to ${homeInside(home)}`, () =>
-                              send({ type: "retryBotHome", homeId: home.id }),
-                            )
-                          }
-                        >
-                          {pictures ? <RefreshIcon /> : "Retry"}
-                        </button>
                       </li>
                     );
                   })}

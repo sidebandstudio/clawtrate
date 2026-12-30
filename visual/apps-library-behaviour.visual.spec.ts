@@ -870,6 +870,19 @@ test.describe("apps, desktop", () => {
     await expect(page.getByRole("button", { name: "Show work panel" })).toBeVisible();
   });
 
+  test("#7404: with an app and its chat, the Work Panel command shows Work beside the chat", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&apps=some&panel=closed&${OTTO_DISK}`);
+    await row(page, "Workouts").click();
+    await edit(page).click();
+    await expect(composer(page)).toBeFocused();
+    await page.keyboard.press("ControlOrMeta+\\");
+    await expect(page.getByTestId("work-panel")).toBeVisible();
+    await expect(composer(page)).toBeVisible();
+    await expect(view(page)).toHaveCount(0);
+  });
+
   test("#6634: Rename stays open until its save finishes", async ({ page }) => {
     await openFixture(page, "scene=main&apps=some");
     await row(page, "Workouts").click();
@@ -1066,11 +1079,6 @@ test.describe("apps, desktop", () => {
     await weight.fill("87,5");
     await card.getByRole("button", { name: "Save to Apps" }).click();
     await card.getByRole("button", { name: "Open in Apps" }).click();
-    // The card keeps the weight locally, but the set is still unfinished.
-    await page
-      .getByRole("alertdialog", { name: "Open in Apps?" })
-      .getByRole("button", { name: "Open in Apps" })
-      .click();
     await edit(page).click();
     await expect(card).toBeVisible();
     await expect(card).toHaveText("Workouts", { useInnerText: true });

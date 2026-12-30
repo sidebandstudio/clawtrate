@@ -313,6 +313,8 @@ export type ChatEntry =
       at: number;
       /** Who wrote a message in the person's place, where it is told (`moved-writer.ts`). */
       by?: unknown;
+      /** On the first reply of a moved chat with no person messages, when account reads must ask. */
+      readUnproven?: true;
     }
   | { type: "call"; id: string; title: string; at: number }
   | { type: "result"; id: string; title: string; text: string; failed: boolean; at: number };
@@ -1010,7 +1012,12 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
     const main = command.payload.main === true ? state.mainTask(botId) : undefined;
     if (main !== undefined && state.messages(main.id).length === 0) {
       const claimed: NewEvent = { kind: "import.main", taskId: main.id, payload: { source } };
-      return { events: [claimed], effects: [], made: [main.id] };
+      // The move fills an existing main chat. Someone here may already have named it.
+      const title = command.payload.title;
+      const events = [claimed];
+      if (command.payload.moving === true && !main.title && typeof title === "string" && title)
+        events.push({ kind: "task.titled", taskId: main.id, payload: { title, source: "person" } });
+      return { events, effects: [], made: [main.id] };
     }
     const taskId = newId();
     const { title, createdAt } = command.payload;
@@ -1107,7 +1114,11 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
     const open = end.open?.startsWith(NEW_TURN) ? started.get(end.open) : end.open;
     const next: Carry = { ...end, ...(open === undefined ? {} : { open }) };
     const others = from?.others === true && { others: true };
-    const payload = { turns, messages, items, results, carry: next, ...others };
+    const first = placed[0]!.entry;
+    const unproven = from &&
+      first.type === "message" &&
+      first.readUnproven === true && { readUnproven: true };
+    const payload = { turns, messages, items, results, carry: next, ...others, ...unproven };
     const events: NewEvent[] = [{ kind: "import.messages", taskId, payload }];
     // The page that ends a chat carries its line, in the same commit.
     const ends = command.payload.line as LineFor | undefined;
@@ -1253,13 +1264,15 @@ export const IMPORT_PROJECTORS: Record<string, Projector> = {
     const { turns, messages, items, results } = event.payload as Record<string, Payload[]>;
     const taskId = event.taskId;
     const turn = db.prepare(
-      `INSERT INTO turns (id, task_id, message_id, status, created_at, started_at, ended_at)
-       VALUES (?, ?, ?, 'finished', ?, ?, ?)`,
+      `INSERT INTO turns (id, task_id, message_id, status, created_at, started_at, ended_at, read_unproven)
+       VALUES (?, ?, ?, 'finished', ?, ?, ?, ?)`,
     );
     const ended = db.prepare("UPDATE turns SET ended_at = MAX(ended_at, ?) WHERE id = ?");
+    // The completed history can require approval without restricting the next run's tools.
+    const unproven = Number(event.payload.readUnproven === true);
     for (const each of turns ?? []) {
       const at = Number(each.at);
-      turn.run(String(each.id), taskId, String(each.messageId), at, at, at);
+      turn.run(String(each.id), taskId, String(each.messageId), at, at, at, unproven);
     }
     const message = db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, created_at, ordinal, source,

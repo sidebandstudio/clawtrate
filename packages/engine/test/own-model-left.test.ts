@@ -89,9 +89,7 @@ function left(there?: readonly string[], afterReconnect?: readonly string[] | nu
   const hub = createMachineHub({ names: () => [] });
   const agents = { claude: scripted.capabilities() };
   const connect = () => {
-    const link = hub.link("machine-1", ({ kind }) => {
-      if (kind === "look") queueMicrotask(() => report(afterReconnect ?? undefined));
-    });
+    const link = hub.link("machine-1", () => {});
     const report = (ids?: readonly string[]) =>
       link.receive({
         kind: "agents",
@@ -123,6 +121,12 @@ function left(there?: readonly string[], afterReconnect?: readonly string[] | nu
     env: {},
     machines: {
       ...hub,
+      // A computer looks by itself as it links. That look ends while the message waits for it.
+      look: (machineId, wait) => {
+        const said = hub.look(machineId, wait);
+        current.report(afterReconnect ?? undefined);
+        return said;
+      },
       adapter: () => adapter("claude"),
     },
   });

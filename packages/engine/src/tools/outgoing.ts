@@ -68,13 +68,17 @@ function givenAt(context: ToolContext, path: string) {
     const given = message?.fromBot === null || message?.checkInId != null;
     if (message?.role !== "person" || !given) return undefined;
     if (parts.length !== 2 || copy !== safeName(file.name)) return undefined;
-    return { id, copy, name: file.name, hash: state.fileHash(id) };
+    return { id, copy, name: file.name, hash: state.fileHash(id), messageId: message.id };
   });
 }
 
 /** The name the file at `path` goes by: a given file's own, else the last part of its path. */
 export const outgoingName = (context: ToolContext, path: string): string =>
   givenAt(context, path)?.name ?? basename(path);
+
+/** The names on the way to the file at `path`, its own last: a given file's own alone. */
+export const outgoingParts = (context: ToolContext, path: string): readonly string[] =>
+  isAbsolute(path) ? [outgoingName(context, path)] : path.split(/[\\/]/);
 
 /** The bytes of a file the person gave: never the ones given once the bot's copy of them changed. */
 function givenBytes(
@@ -166,6 +170,13 @@ export async function readOutgoing(
     const badName = hidden ? HIDDEN_IN_NAME : nameRefusal(name);
     if (badName !== undefined) {
       return notSent(`${shown} can't go with ${a} ${noun}. ${badName}`, "bad-name", name, carrier);
+    }
+    if (
+      given &&
+      carrier === MESSAGE &&
+      context.record.view((state) => state.leadOnlyInChat(context.taskId, given.messageId))
+    ) {
+      return refuse(`${shown} was given to the lead while the team was removed. Nothing was sent.`);
     }
     const bytes = given ? givenBytes(context, given, carrier) : ownBytes(context, path, carrier);
     total += bytes.byteLength;

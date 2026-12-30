@@ -88,6 +88,64 @@ it("#6564: a choice to be asked first comes back after a restart, with words or 
   expect((await start(forms)).takeForm("e1")).not.toHaveProperty("permissions");
 });
 
+it("#7101: a job the person wrote, a subscription they chose and starters they ticked come back with every field empty", async () => {
+  const { chooseJob } = await import("../src/bots/job-ideas.ts");
+  const research = chooseJob({ job: "" }, "Research");
+  const wrote = chooseJob({ ...research, job: "Look up seed prices." }, "");
+  expect(wrote.job).toBe("");
+  for (const has of [
+    wrote,
+    { account: "codex:work", model: "default", effort: null },
+    {
+      account: "codex:codex",
+      preset: true,
+      picked: { provider: "codex", model: "m", effort: null },
+    },
+    { starters: ["sol"] },
+  ]) {
+    storage.clear();
+    const at = await start(forms);
+    const form = { id: "a", name: "", job: "", ...has };
+    expect(at.isBlank(form)).toBe(false);
+    at.saveForm("e1", form);
+    const next = await start(forms);
+    const back = next.takeForm("e1");
+    expect(back).toMatchObject(has);
+    // As it came back, so it stays, and with that taken away nothing is left.
+    next.saveForm("e1", back!);
+    expect(storage.size).toBe(1);
+    next.saveForm("e1", { id: "a", name: "", job: "", starters: [] });
+    expect(storage.size).toBe(0);
+  }
+});
+
+it("#7101: a form nobody touched, or that was only filled in with suggestions, keeps nothing", async () => {
+  const { chooseJob } = await import("../src/bots/job-ideas.ts");
+  const looked = chooseJob(chooseJob(chooseJob({ job: "" }, "Research"), "Daily brief"), "");
+  for (const has of [
+    {},
+    looked,
+    // What the field shows counts, not what stood there before.
+    { jobs: { selected: "Research", saved: { Research: "Look up seed prices." } } },
+    { account: "codex:codex", preset: true, model: "default", effort: null },
+    { start: "codex:codex", named: "Your ChatGPT plan", account: null },
+    { starters: [] },
+  ]) {
+    const at = await start(forms);
+    const form = { id: "a", name: "", job: "", ...has };
+    at.saveForm("e1", form);
+    expect([at.isBlank(form), storage.size]).toEqual([true, 0]);
+  }
+  // Beside words of the person's it is kept as the suggestion it was.
+  (await start(forms)).saveForm("e1", {
+    id: "a",
+    name: "Moss",
+    account: "codex:codex",
+    preset: true,
+  });
+  expect((await start(forms)).takeForm("e1")).toMatchObject({ preset: true });
+});
+
 it("#4124: a new bot's form goes with it to another computer under its own id", async () => {
   const at = await start(forms);
   const typed = { id: "a", name: "Moss", job: "Waters the beds", request: "" };
@@ -193,6 +251,27 @@ it("#4124: a message that answers a secret question stays in memory until its fi
   at.writeDraft("engine:e1|beds", "Which bed?");
   expect([...storage.values()]).toEqual(["Which bed?"]);
 });
+
+it.each(["Changed", ""])(
+  "#8008: opening and marking another chat's page leaves the latest note '%s' after restart",
+  async (latest) => {
+    const load = () => import("../src/work/page-edits.ts");
+    const part = { id: 1, kind: "heading", label: "Beds" } as const;
+    const first = await start(load);
+    first.pickPart("v1", part, "engine:e1|beds");
+    first.writeDraft("v1", "Shorter");
+    const second = await start(load);
+    expect(second.draftOf("v1")?.text).toBe("Shorter");
+    if (latest) first.writeDraft("v1", latest);
+    else first.dropDraft("v1");
+    second.startVersion("v2");
+    second.pickPart("v2", part, "engine:e2|beds");
+    second.writeDraft("v2", "Move up");
+    const back = await start(load);
+    expect(back.draftOf("v1")?.text ?? "").toBe(latest);
+    expect(back.draftOf("v2")?.text).toBe("Move up");
+  },
+);
 
 it("#4124: notes on a page, sent or being written, are there after a restart", async () => {
   const load = () => import("../src/work/page-edits.ts");
@@ -536,4 +615,26 @@ it("#4124: a note on a page takes no id that a request still on its way carries"
   expect(run.notes.has(newest!.id)).toBe(true);
   expect(ids).toHaveLength(2);
   expect(ids).not.toContain(newest!.id);
+});
+
+it("#8000: Add to draft leaves another window's newer comment on the same passage", async () => {
+  const quotes = () => import("../src/quotes.ts");
+  const place = { gatewayId: "e1", taskKey: "t1", sessionId: "s1" };
+  const part = { messageId: "m1", at: 4, text: "the seeds", cut: false };
+  const first = await start(quotes);
+  first.keepQuoteComment(place, part, "How many?");
+  const second = await start(quotes);
+  expect(second.quoteComment(place, part)).toBe("How many?");
+  second.keepQuoteComment(place, part, "When should I plant them?");
+  const quote = {
+    title: "Garden",
+    where: null,
+    text: part.text,
+    cut: part.cut,
+    reply: { messageId: part.messageId, at: part.at, comment: "How many?" },
+  };
+  expect(first.addQuote(place, quote)).toBe("added");
+  expect(first.quotesAt(place)[0]?.reply?.comment).toBe("How many?");
+  const back = await start(quotes);
+  expect(back.quoteComment(place, part)).toBe("When should I plant them?");
 });

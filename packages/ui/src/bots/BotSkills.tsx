@@ -26,7 +26,13 @@ import type { ShownChanges } from "./use-changes.ts";
 import { unusedLine } from "./words.ts";
 
 /** A skill Remove archived, and the name Undo puts it back by, of the bot on its engine `on`. */
-export type RemovedSkill = { name: string; archived: string; botId: string; on: string | null };
+export type RemovedSkill = {
+  name: string;
+  archived: string;
+  keptOther?: true;
+  botId: string;
+  on: string | null;
+};
 
 const message = (failure: unknown) =>
   failure instanceof Error ? failure.message : String(failure);
@@ -237,7 +243,9 @@ export function SkillsSection({
           className={retry ? "b-field-error" : "b-hint b-skill-removed"}
           role={retry ? "alert" : "status"}
         >
-          {`Removed ${nameInWords(removed.name)}. It's in ${name}'s archive.`}{" "}
+          {removed.keptOther
+            ? SKILLS_WORDS.keptOther(nameInWords(removed.name))
+            : `Removed ${nameInWords(removed.name)}. It's in ${name}'s archive.`}{" "}
           {retry && `${retry.text} `}
           <button
             type="button"
@@ -399,7 +407,7 @@ export function SkillPage({
   /** Archives the skill as the person has seen it: the engine refuses one that changed since. */
   const remove = ({ revision, folder }: Shown) =>
     run("remove", async () => {
-      const { archived } = await bridge
+      const { archived, keptOther } = await bridge
         .invoke({
           type: "removeBotSkill",
           ...{ botId, name: skill, hash: revision },
@@ -411,8 +419,16 @@ export function SkillPage({
           await load().catch(() => null);
           throw failure;
         });
-      announce(`Removed ${nameInWords(skill)}`);
-      onRemoved({ name: skill, archived, botId, on: connection.gatewayId });
+      announce(
+        keptOther ? SKILLS_WORDS.keptOther(nameInWords(skill)) : `Removed ${nameInWords(skill)}`,
+      );
+      onRemoved({
+        name: skill,
+        archived,
+        ...(keptOther && { keptOther }),
+        botId,
+        on: connection.gatewayId,
+      });
     });
 
   const { edit, since: later, another, settled } = overRead(kept, read);
@@ -425,6 +441,8 @@ export function SkillPage({
     changeEdit((was) => ({
       ...(was && EDIT_DRAFT.typed(was) ? was : { base: read!, ...pick(read!) }),
       ...next,
+      // Even the original words are a new edit while Save is replacing them.
+      ...(working === "save" && { stage: "compare" as const }),
     }));
   useEffect(() => {
     // Saved after all, by a press whose answer never came.

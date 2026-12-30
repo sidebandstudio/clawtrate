@@ -98,6 +98,11 @@ async function addedLater() {
   expect(second.bots[0]!.came.chats).toBe(2);
   expect(second.bots[0]!.added).toBe(2);
   await until(me.client, () => titles().length === earlier.length + 2);
+  // The very chats that came, by the keys the list has them under: Undo in the app takes only these.
+  const listed = me.client.state.tasksByBot[pebble.botId!]!;
+  expect(
+    second.bots[0]!.addedKeys!.map((key) => listed.find((task) => task.key === key)?.title).sort(),
+  ).toEqual(["Eight", "Seven"]);
   return { me, pebble, titles, earlier, path, later, second };
 }
 
@@ -292,6 +297,8 @@ describe("bringing bots over through the client", () => {
         refused: "The bot that was here was removed since. Look again before you choose.",
       }),
     ]);
+    // Said to the app, which offers Finish for such a bot only then (#6444).
+    expect(again.leavesRemoved).toBe(true);
     expect(me.client.state.bots).toHaveLength(1);
     expect(result.bots[0]?.made).toBe(true);
   });

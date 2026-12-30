@@ -51,6 +51,7 @@ import { ChevronIcon, CloseIcon } from "../icons.tsx";
 import { BackTo } from "../settings/parts.tsx";
 import { homeInside, otherInside } from "../computer-title.ts";
 import { BringOverRow } from "../import/BringParts.tsx";
+import { restarts } from "../engine-update.ts";
 import { atStart, hereOf } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { JoinButtons, JoinWaiting } from "../JoinWait.tsx";
@@ -63,6 +64,7 @@ import {
   EndedCard,
   MakeNewKeyThere,
   OtherWays,
+  SshChoices,
   endedLineOf,
   OtherPhone,
   otherState,
@@ -301,9 +303,15 @@ export function stateOf(
   if (machine.state === "trying")
     return waiting === W.notConnected
       ? { tone: "danger", word: W.notConnected }
-      : { word: waiting ?? OTHER_WORDS.trying };
+      : { word: restarts(machine) ? OTHER_WORDS.restartingWord : (waiting ?? OTHER_WORDS.trying) };
   if (machine.state === "offline")
-    return { word: machine.connecting ? OTHER_WORDS.connectingWord : "Offline" };
+    return {
+      word: machine.connecting
+        ? OTHER_WORDS.connectingWord
+        : restarts(machine)
+          ? OTHER_WORDS.restartingWord
+          : "Offline",
+    };
   if (machine.state === "ended") return { tone: "danger", word: W.notConnected };
   return null;
 }
@@ -483,7 +491,8 @@ function AwayCard({
   const enterLink = useEnterLink();
   const ended = machine.state === "ended";
   const stopped = ended || machine.keyFound !== undefined;
-  const failed = stopped && onConnectAgain ? again.failed : null;
+  const changedKey = machine.keyFound === "other" && again.failed?.checkSsh;
+  const failed = stopped && onConnectAgain && !changedKey ? again.failed : null;
   const own = useCheckLine(connection, check);
   // Its check that ended is what failed: said once, with Connect again's own button.
   // One that is connected keeps Switch: only an Add of it asked, and the prompt has its Try again.
@@ -540,7 +549,8 @@ function AwayCard({
                 failed?.button === "installAgain" ? onInstall : onConnectAgain,
               ))
         : machine.state === "offline" && machine.homeId
-          ? button(
+          ? !restarts(machine) &&
+            button(
               locked ? OTHER_WORDS.tryAgain : "Retry",
               () => void bridge.send({ type: "retryBotHome", homeId: machine.homeId! }),
             )
@@ -614,6 +624,7 @@ function AwayCard({
             !again.connecting &&
             !checked &&
             button(KEY_WORDS.make, onNewKey)}
+          {failed?.checkSsh && <SshChoices target={failed.checkSsh} />}
           {main}
         </div>
       )}
@@ -1131,15 +1142,17 @@ export function MachinePage({
   ) : machine.state === "offline" && machine.homeId ? (
     <div className="facts settings-card">
       <div className="settings-card-row">
-        <State>Offline</State>
-        <button
-          type="button"
-          className="button"
-          data-size="sm"
-          onClick={() => void bridge.send({ type: "retryBotHome", homeId: machine.homeId! })}
-        >
-          Retry
-        </button>
+        <State>{restarts(machine) ? OTHER_WORDS.restartingWord : "Offline"}</State>
+        {!restarts(machine) && (
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            onClick={() => void bridge.send({ type: "retryBotHome", homeId: machine.homeId! })}
+          >
+            Retry
+          </button>
+        )}
       </div>
       {nameRow}
     </div>

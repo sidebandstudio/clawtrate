@@ -651,6 +651,21 @@ describe("Settings › Skills", () => {
     expect(settlement(request, "otto", () => null)).toBeNull();
   });
 
+  it("#7311: turning a shared skill off says which run will stop using it", async () => {
+    const page = await mount(
+      { shared: [shared("tide", stands("wren"))], own: [] },
+      {
+        answer: (_command, library) => {
+          library.shared = [shared("tide", stands("wren", { on: false }))];
+        },
+      },
+    );
+    await page.open("shared:s-tide");
+    await page.toggle("wren");
+    expect(page.said).toEqual(["Off for Wren from the next run that starts on its own"]);
+    expect(page.row("wren")).toContain("Off from the next run that starts on its own.");
+  });
+
   it("#4321: a refused press says why where it was made, and changes nothing shown", async () => {
     const page = await mount(
       { shared: [shared("tide", stands("wren"))], own: [] },
@@ -964,6 +979,28 @@ describe("Settings › Skills", () => {
     expect(page.shown()).toContain(W.saved("Wren", 1));
     await page.press(W.undo);
     expect(says.text).toBe("Theirs.");
+  });
+
+  it("#7311: a shared edit takes effect separately for each bot once idle", async () => {
+    const says = { versionId: "v-1", text: "How." };
+    const page = await mount(
+      { shared: [shared("tide", stands("wren"), stands("otto"))], own: [own("wren", "wind")] },
+      { says, answer: keeping(says) },
+    );
+    await page.open("shared:s-tide");
+    await page.press(`${W.edit} tide`);
+    expect(page.shown()).toContain(
+      "Wren and Otto each follow this from the next run that starts on its own.",
+    );
+    await page.type("New steps.");
+    await page.press(W.save);
+    expect(page.shown()).toContain(
+      "Saved. Wren and Otto each follow it from the next run that starts on its own.",
+    );
+    await page.press("Back to Skills");
+    await page.open("own:wren:wind");
+    await page.press(`${W.edit} wind`);
+    expect(page.shown()).toContain("Wren follows this from its next run.");
   });
 
   it("#4321: an edit with nothing typed has the text as it is now, and a change made elsewhere shows as soon as the page reads it", async () => {
@@ -1869,6 +1906,23 @@ describe("Settings › Skills", () => {
     expect(page.shown()).toContain(W.wasOn(""));
     expect(offers()).toBe(1);
     expect(page.button(W.bringBackOf("old"))).toBeDefined();
+  });
+
+  it("#8064: Settings says another copy remains and offers Undo for the one removed", async () => {
+    const page = await mount(
+      { shared: [], own: [{ ...own("wren", "tide"), editable: false }] },
+      { state: giving, answer: () => ({ archived: "tide-1-claude", keptOther: true }) },
+    );
+    await page.open("own:wren:tide");
+    await page.press(W.delete);
+    await page.press(W.deleteIt);
+    expect(page.shown()).toContain("Removed this copy of tide. The other copy is still in place.");
+    await page.press(W.undo);
+    expect(page.sent.at(-1)).toMatchObject({
+      type: "restoreBotSkill",
+      botId: "wren",
+      archived: "tide-1-claude",
+    });
   });
 
   it("#7432: a skill the bot keeps where only it changes it can be deleted, and not edited", async () => {

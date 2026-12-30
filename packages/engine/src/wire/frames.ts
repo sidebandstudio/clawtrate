@@ -29,6 +29,7 @@ import type {
   ReadScope,
   RuleStatuses,
 } from "@clawtrate/agents/rules";
+import type { WidgetSummary } from "@clawtrate/core";
 import type { AppRecord, AppSummary } from "./apps.ts";
 import type { ServiceCall } from "./service-call.ts";
 import { AGENT_NAMES } from "./subscription-name.ts";
@@ -306,6 +307,11 @@ export interface Message {
   reactedBy?: MessageReactions[];
   /** The message of its task a person's message replies to, as it was when sent; absent for none. */
   replyTo?: MessageReply;
+  /**
+   * On the bot's first words after its program took a message a person sent into the running turn
+   * as a reply: what that message replies to, so these words belong in the same thread.
+   */
+  thread?: MessageReply;
   /** On a person's message written from an app (`message.send`'s `app`): that app, by its id. */
   app?: string;
   quotes?: MessageQuote[];
@@ -1039,6 +1045,8 @@ export interface BotTeamAsked {
   taskId: string;
   botId: string;
   asked: BotTeamAskedBy;
+  /** A question this person can still answer after the run ended. Absent on older engines. */
+  openQuestion?: boolean;
   state: BotTeamAskedState;
   /** How many things its run did so far, its thinking left out. */
   actions: number;
@@ -1046,7 +1054,7 @@ export interface BotTeamAsked {
   run: Turn | null;
 }
 
-/** What `botTeam.asked` answers: the newest `BOT_TEAM_ASKED_MAX` requests, oldest first. */
+/** What `botTeam.asked` answers: the newest `BOT_TEAM_ASKED_MAX` requests and any still waiting, oldest first. */
 export interface BotTeamAskedList {
   /** The way of talking the chat began with. */
   route: BotTeamRoute;
@@ -1321,6 +1329,14 @@ export interface DeletedBots {
  * known to have written there, with its answers; else it can read what came over.
  */
 export type TaskLine =
+  | {
+      kind: "branched-from";
+      taskId: string;
+      messageId: string;
+      title: string;
+      state: "open" | "archived" | "gone";
+      earlier: boolean;
+    }
   | {
       kind: "fresh-start";
       product: "openclaw" | "hermes";
@@ -2601,6 +2617,8 @@ export interface AgentRequest {
    * from it. With a team also an open card about a connected account, for everyone but its person.
    */
   byOwner?: true;
+  /** The words to show if an answer arrives before a fresh copy of a hidden account card. */
+  settledPrompt?: string;
   /** On the engine's card for a message to T3 Code: whether a yes sends it or starts a thread with it. */
   t3Code?: "send" | "start";
   /**
@@ -2990,15 +3008,11 @@ export const ROOM_THEN_AGAIN = "Make some room there, then try again.";
 export const FAULT_LINE = "Clawtrate couldn't do this. Try again.";
 /** The same where the engine can't tell whether it was done. */
 export const FAULT_UNKNOWN = "It isn't known whether this was done. Check before you try again.";
-/**
- * Why a bot was not made: its folder could not be. A new bot stays listed then and has its name
- * (`listed`), so it is deleted first; a copy leaves none.
- */
-export const botNotMadeLine = (failure: unknown, listed: boolean): string =>
+/** Why a bot was not made: its folder could not be. Its name is free for the next try. */
+export const botNotMadeLine = (failure: unknown): string =>
   [
     failure === "disk-full" ? `${fullDiskLine(false)} Make some room there.` : "",
-    "Its folder couldn't be made.",
-    listed ? "Delete the bot, then make it again." : "Try again.",
+    "Its folder couldn't be made. Try again.",
   ]
     .filter(Boolean)
     .join(" ");
@@ -3542,6 +3556,9 @@ export interface LimitWindow {
   reading?: { value: number; unit: "percent"; denominator?: number };
 }
 
+/** The windows of a whole plan, by the ids its program gives them; any other is a part's own. */
+export const WHOLE_PLAN: readonly string[] = ["five_hour", "seven_day", "primary", "secondary"];
+
 /** The latest limits a program reported for a subscription, and when they were seen. */
 export interface SubscriptionLimits {
   windows: LimitWindow[];
@@ -3991,6 +4008,8 @@ export interface T3CodeHere {
 
 /** A task as the list shows it. */
 export interface ShellTask extends Task {
+  /** The answer under which to offer editable examples, while they are still available. */
+  suggestionsAfter?: string;
   /** When its last message was stored; null when it has none. */
   lastMessageAt: number | null;
   replyInProgress?: true;
@@ -4061,6 +4080,8 @@ export interface ShellTask extends Task {
    * by this name. Absent while none runs, and from an engine before it.
    */
   runsOn?: { id: string; removed?: { agent: BotAgent; name: string } };
+  /** The turn of it that runs, also while it waits on someone. Absent from an engine before it. */
+  running?: { turnId: string; startedAt: number };
   /**
    * While it waits, runs or is queued: every request of it still open, oldest first, empty when
    * none is. Absent at any other time, from an engine before it, and when it has more open than
@@ -4082,6 +4103,12 @@ export interface ShellTask extends Task {
    * Its own bot leads in it, whoever leads the team now.
    */
   teamChat?: ShellTeamChat;
+  /** The team chat that asked for this task's latest run. */
+  askedFromChat?: string;
+  teamPreviewBy?:
+    | { botId: string }
+    | { messageId: string; from?: PersonShown | undefined }
+    | { routine: true };
   /** The routine one of whose runs made it. Absent on a task a routine keeps all its runs in. */
   routine?: ShellRoutine;
   /**
@@ -4679,6 +4706,8 @@ export interface ShellMachine extends DeviceSummary {
   }[];
   /** As it last said, also while it is away; absent for none, and from older engines. */
   asksNotYet?: AsksNotYetThere;
+  /** This connection and the most bots it may bring now. Older engines omit this. */
+  moveLink?: { id: string; bots?: number };
   /** It brings its own engine's bots here now (`MachineHub.bringing`); absent from older engines. */
   bringing?: true;
   /**
@@ -4686,6 +4715,8 @@ export interface ShellMachine extends DeviceSummary {
    * while it is away. Absent until it has said since this engine started, and from older engines.
    */
   sendsFiles?: boolean;
+  /** This engine can duplicate a bot where it works, including on this machine. */
+  canDuplicate?: true;
   /**
    * The mark of the models its programs last said they list, also while it is away: another once
    * they change, when a client asks for them again (`machine.models`). They are not in the shell,
@@ -4740,6 +4771,9 @@ export interface Shell {
   /** The apps, in the order they were made, to a client that follows the shell with `apps`. */
   apps?: AppSummary[];
   removedAppsWithoutBot?: true;
+  /** In a changed shell, omitted when unchanged and empty when the device loses access. */
+  widgets?: WidgetSummary[];
+  widgetVersion?: { startedAt: number; revision: number };
   /** The running import's counts, while one runs. */
   import?: ShellImport;
   /** Every subscription, the defaults first, with the limits each last reported. */
@@ -4815,6 +4849,12 @@ export interface Shell {
    * ends, the restart next, or once the update ends.
    */
   updateWaits?: true;
+  /**
+   * While this start was made by an update that still watches it, and runs nothing until that ends
+   * (`activation.ts`): a message sent meanwhile waits in the record. Absent otherwise, and from an
+   * engine from before it.
+   */
+  runsHeld?: true;
   /**
    * To a device its owner marked as theirs, while it is marked: what only the owner may do, the
    * engine takes from it. Absent on their own app, which holds `owner`.
@@ -5240,7 +5280,15 @@ export type ClientFrame =
    * whole and each later one has only the tasks that changed (`ShellChanges`). A follow sent again
    * starts with a whole one.
    */
-  | { t: "follow"; stream: "shell"; botTeams?: true; apps?: true; appsStay?: true; changes?: true }
+  | {
+      t: "follow";
+      stream: "shell";
+      botTeams?: true;
+      apps?: true;
+      appsStay?: true;
+      widgets?: true;
+      changes?: true;
+    }
   | { t: "follow"; stream: "task"; taskId: string; after?: number; limit?: number }
   | ({ t: "unfollow" } & StreamName)
   | { t: "ping" }
@@ -5274,6 +5322,8 @@ export type RefusalKind =
   | "active-run"
   // A delete whose `seen` is older than a message there: nothing was deleted, and its app asks again.
   | "new-messages"
+  // A removed bot whose purge would take apps its question didn't tell of: it goes back on the list.
+  | "bot-kept"
   | "undo-blocked"
   | "undo-unfinished"
   | "undo-unknown"
@@ -5320,6 +5370,10 @@ export type ServerFrame =
       pushOffUntil?: true;
       /** And `botCode`: an engine without it refuses the whole set too. */
       pushBotCode?: true;
+      /** Can read and push the device's widgets. */
+      pushWidgets?: true;
+      /** Accepts activityStart on device.push.set, and device.activity.set. */
+      pushActivities?: true;
       /**
        * A deleted routine is kept for an hour and `checkin.restore` puts it back: an app deletes at
        * once with Undo. An engine without it deletes for good, and an app confirms first.
@@ -5407,6 +5461,7 @@ export type ServerFrame =
        * an app sends nothing the engine has not said it takes.
        */
       handTo?: { files?: true };
+      branchTask?: true;
       /**
        * It keeps bot teams: the `botTeam.*` commands, and a shell that carries them to a client that
        * asks (`follow`). An app lists its Bot teams page only after this. What else a team can do is
@@ -5419,6 +5474,7 @@ export type ServerFrame =
       apps?: true;
       /** Deleting a bot keeps its saved apps. */
       appsStay?: true;
+      widgets?: true;
       pageEdits?: true;
       /** It sends a client that asks (`follow` with `changes`) only the tasks that changed. */
       shellChanges?: true;
@@ -5577,7 +5633,7 @@ export type ServerFrame =
       waits?: Message[];
       /** The calls of the messages it carries, and any call on; absent from an engine before calls. */
       calls?: Call[];
-      /** The connection was sent every event before it: the older messages it holds are as they were. */
+      /** The older messages the app holds are still current. */
       upToDate?: true;
     }
   | ({ t: "task.live" } & LivePiece)
@@ -5679,6 +5735,7 @@ export function decodeClientFrame(text: string): ClientFrame {
           ...(frame.botTeams === true && { botTeams: true as const }),
           ...(frame.apps === true && { apps: true as const }),
           ...(frame.appsStay === true && { appsStay: true as const }),
+          ...(frame.widgets === true && { widgets: true as const }),
           ...(frame.changes === true && { changes: true as const }),
         };
         exactKeys(frame, ["t", "stream", ...Object.keys(asks)]);

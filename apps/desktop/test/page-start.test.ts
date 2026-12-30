@@ -1,5 +1,6 @@
 // How the window's page starts: what it asks the app for, and when it draws the interface. The page's
 // own script runs here, with the second copy of unsent words (#6853) and the bridge as they are.
+import { initialState } from "@clawtrate/core";
 import { StrictMode, type ReactElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { DesktopHostApi } from "../src/preload/index.ts";
@@ -14,6 +15,7 @@ vi.mock("../src/renderer/computer-keys.ts", () => ({ followComputerKeys() {} }))
 vi.mock("../src/renderer/menu-shortcut.ts", () => ({ dispatchMenuShortcut() {} }));
 vi.mock("@clawtrate/ui", async () => ({
   ...(await import("../../../packages/ui/src/draft-copy.ts")),
+  ...(await vi.importActual<object>("../../../packages/ui/src/last-chat.ts")),
   App: () => null,
   appearanceStore: () => ({ onBackground() {} }),
   BridgeProvider: () => null,
@@ -32,7 +34,7 @@ afterEach(() => {
 
 const WORDS = "clawtrate.draft.engine:e1|t1";
 const COPY = { id: "a", drafts: [[WORDS, "Water the beds"]] };
-const HELLO = { info: { kind: "desktop", version: "test" }, state: {}, origin: "test" };
+const HELLO = { info: { kind: "desktop", version: "test" }, state: initialState, origin: "test" };
 
 /** A start of the page, with each answer of the app held until the test gives it. */
 async function start(items: [string, string][] = []) {
@@ -71,6 +73,7 @@ async function start(items: [string, string][] = []) {
     },
     draftCopy: ask("copy", copy.promise),
     hello: ask("state", hello.promise),
+    send: ask("send", Promise.resolve()),
   } as unknown as DesktopHostApi;
   vi.stubGlobal("window", Object.assign(new EventTarget(), { clawtrateHost: api }));
   vi.stubGlobal(
@@ -108,11 +111,12 @@ for (const first of ["copy", "state"])
   });
 
 it("#7268: without the copy the app starts on the words its own storage has", async () => {
-  const { copy, hello, draftsAre, kept } = await start([[WORDS, "Still here"]]);
+  const { asked, copy, hello, draftsAre, kept } = await start([[WORDS, "Still here"]]);
   copy.reject(new Error("Not available"));
   hello.resolve(HELLO);
   await settled();
   expect(drawn()).toEqual(["interface"]);
+  expect(asked.toSorted()).toEqual(["copy", "state"]);
   expect(kept.get(WORDS)).toBe("Still here");
   expect(draftsAre).not.toHaveBeenCalled();
 });

@@ -55,7 +55,9 @@ import { Confirm, Dialog } from "./Dialog.tsx";
 import { useFindAccounts } from "./FoundAccounts.tsx";
 import { Note, Select, useAnnouncer, Wait } from "./parts.tsx";
 import { homeInside } from "../computer-title.ts";
+import { restarts } from "../engine-update.ts";
 import { homeLabel } from "../format.ts";
+import { OTHER_WORDS } from "../OtherComputer.tsx";
 import { systemName } from "../help-prompt.ts";
 import { ModelPair, modelMenu, rowFor, useModelList } from "./ModelPair.tsx";
 import "../appearance/appearance.css";
@@ -132,7 +134,14 @@ import {
   unsentDraft,
   type UnsentDraft,
 } from "./first-request-window.ts";
-import { AgentUpdate } from "../setup/FirstRun.tsx";
+import { AgentUpdate, isReady } from "../setup/FirstRun.tsx";
+import {
+  forgetStarters,
+  keepStarters,
+  starterId,
+  starterLeft,
+  type StarterPlan,
+} from "./starter-recovery.ts";
 import { FirstRequestField } from "./FirstRequestField.tsx";
 import { asksNotYetFact } from "@clawtrate/engine/ask-words";
 import { AskFirstChoice } from "./AskFirstChoice.tsx";
@@ -153,6 +162,7 @@ import {
   FIRST_BOT_NAME,
   FIRST_BOT_RECONNECT_WAIT_MS,
   firstEffort,
+  firstBotModel,
   firstBotStart,
   openCodeGoesTo,
   firstModel,
@@ -327,6 +337,7 @@ export function NewBot({
   onClose,
   onCreated,
   canSetUp = false,
+  setUp = null,
 }: {
   state: ClawtrateState;
   /** Unused: it named the gateway's admin request and Connect page. */
@@ -350,9 +361,14 @@ export function NewBot({
   ) => void;
   /** Whether this person may set the engine's agents up: Set up where no account is. */
   canSetUp?: boolean;
+  setUp?: EngineAgentKind | null;
 }) {
   const bridge = useBridge();
   const { accounts, bots, connection, botHomes, botHomeId } = state;
+  // Setup can finish before its subscription and models arrive. Only this return may pick it.
+  const [waitingFor, setWaitingFor] = useState(() =>
+    isReady(state.engineAgents?.find((row) => row.agent === setUp)) ? setUp : null,
+  );
   const [draft, setDraftState] = useState<Draft>(() =>
     first
       ? {
@@ -489,6 +505,7 @@ export function NewBot({
   const starterPictures = useRef<Partial<Record<StarterBotId, string | null>>>({});
   const starterUse = useRef<Required<StarterUse> | null>(null);
   /** What Create sent, which each starter is made on too. */
+  const plan = useRef<StarterPlan | null>(null);
   const starterSent = useRef<CreateChoices | null>(null);
   const rows$ = useRef<Partial<Record<StarterBotId, StarterRow>>>({});
   // Layout effects, so the guard changes as the dialog is committed, before a Create can resume.
@@ -533,7 +550,6 @@ export function NewBot({
     <Wait>{engineWaitLine(why, connection.computer, systemName(globalThis.navigator))}</Wait>
   );
   const cantMake = connection.status === "connected" && !admin ? "no-manage" : "reconnecting";
-  const [now] = useState(() => Date.now());
   const clock = useUsedUpClock(accounts.accounts);
   const keepFirstDraft = (
     typed: Pick<Draft, "id" | "name" | "job" | "jobs" | "picture" | "request" | "permissions"> &
@@ -573,6 +589,7 @@ export function NewBot({
     chosen ? providerName(chosen, accounts.accounts) : undefined;
   const nameAt = (id: string | null) => nameOf(accounts.accounts.find((each) => each.id === id));
   const chooseFirstAccount = (account: string) => {
+    setWaitingFor(null);
     if (stuck) attemptDone(stuck, first);
     setSignedIn(account);
     keepFirstDraft({ ...draft, named: nameAt(account) }, account);
@@ -605,6 +622,7 @@ export function NewBot({
     });
   const chooseHome = async (id: string) => {
     if (pending.current || (id === homeId && canSubmitHere)) return;
+    setWaitingFor(null);
     // Back on the same machine, what was chosen or sent there stays as shown.
     setDraft((was) => ({ ...was, homeId: id, ...(id === homeId ? {} : unchosen) }));
     setCreateRefused(null);
@@ -651,12 +669,14 @@ export function NewBot({
     }
     // Closed while the starters are added, or before the first bot was opened: its request and
     // its unsent words still go to it.
-    if (madeFirst)
+    if (madeFirst) {
+      forgetStarters(plan.current);
       madeAway.give({
         bot: { on: openedOn, botId: madeFirst.botId, made: madeAt.current },
         ask: madeSetup.current,
         draft: madeUnsent.current,
       });
+    }
     onClose();
   };
   // What was changed of a suggestion goes as this closes, so it asks first. A Create that waits keeps
@@ -823,7 +843,8 @@ export function NewBot({
   }, [asks, bridge, openedOn, first, announce]);
   // The engine said after this opened that a Create of an earlier start made no bot: its form is back,
   // whole, while nothing is typed in this one. Before paint, and never over words of the person's.
-  const takesForm = !held && !preparing && isBlank(draft);
+  const untouched = isBlank(first ? { ...draft, account: signedIn, starters: ticked } : draft);
+  const takesForm = !held && !preparing && untouched;
   useLayoutEffect(() => {
     const form = takesForm ? takeForm(openedOn) : null;
     if (form === null) return;
@@ -878,6 +899,19 @@ export function NewBot({
       !accounts.accounts.some((each) => each.id === draft.account))
   )
     setDraft((was) => ({ ...was, ...unchosen, ...(staysHere && { named: was.named }) }));
+  const permitted = draft.permissions ?? NEW_BOT_ASKS;
+  // An automatic choice must never give a bot more freedom than the person chose.
+  const suggestions =
+    permitted === "ask"
+      ? {
+          ...accounts,
+          accounts: accounts.accounts.filter(
+            (each) =>
+              !decidesItself(state.engineAgents, each.provider) &&
+              cantAskLine(each, computer) === null,
+          ),
+        }
+      : accounts;
   // First setup starts on the plan that is signed in, shown chosen for the person to change. With
   // several usable accounts and none of them a signed-in plan, the person chooses: Create never
   // sends through an account picked for them unseen. One goes straight on.
@@ -895,10 +929,10 @@ export function NewBot({
     first &&
     ready &&
     signedIn === null &&
-    !isBlank(draft) &&
-    accounts.accounts.some((each) => each.id === startShown);
+    !untouched &&
+    suggestions.accounts.some((each) => each.id === startShown);
   const { candidates, starting, firstPick, firstChoice } = firstBotStart(
-    first && ready ? accounts : null,
+    first && ready ? (signedIn === null ? suggestions : accounts) : null,
     computer,
     clock,
     {
@@ -916,7 +950,7 @@ export function NewBot({
   if (ready && !held && !preparing && called !== undefined && called !== draft.named)
     setDraftState((was) => ({ ...was, named: called }));
   // Kept beside the person's words also when it was first shown, or renamed, after they were typed.
-  const keepsStart = first && !held && !preparing && madeFirst === null && !isBlank(draft);
+  const keepsStart = first && !held && !preparing && madeFirst === null && !untouched;
   useEffect(() => {
     const kept = recall<FirstDraft>(firstDraft(openedOn));
     if (!keepsStart || ((kept?.start ?? null) === startShown && kept?.named === draft.named))
@@ -990,6 +1024,7 @@ export function NewBot({
   const chooseFirst = (model: string, effort: string | null) => {
     const account = firstChoice?.account.id;
     if (account === undefined) return;
+    setWaitingFor(null);
     showFirst(model, effort);
     setSignedIn(account);
     const shown = { note: rowFor(offered, provider, model)?.note };
@@ -1056,9 +1091,9 @@ export function NewBot({
   const canAskFirst = !decidesItself(state.engineAgents, provider);
   // The agent, where its bots can't ask before changes yet: "Ask me first" is off there.
   const notYet = canAskFirst ? notYetOn({ accounts }, provider, null) : null;
-  const permitted = draft.permissions ?? NEW_BOT_ASKS;
 
   function choose(value: string, preset?: true) {
+    if (!preset) setWaitingFor(null);
     const nextProvider = providerOf(value);
     const next = withModelsOf(accounts, value);
     // One chosen from a list stays only where the next subscription lists it too.
@@ -1125,9 +1160,22 @@ export function NewBot({
     showAccounts &&
     ((draft.account === null && draft.named === undefined) || onlySuggested(draft)) &&
     accounts.status === "ready"
-      ? startingPlan(accounts, computer, clock)
+      ? startingPlan(suggestions, computer, clock)
       : null;
-  if (preset !== null && preset !== draft.account) choose(preset, true);
+  const installed =
+    waitingFor && !holding && canSubmitHere && showAccounts && accounts.status === "ready" && admin
+      ? accounts.accounts.find(
+          (each) =>
+            each.provider === waitingFor &&
+            isAgentsOwn(each) &&
+            newBotState(each, computer) === null,
+        )
+      : null;
+  if (installed) {
+    if (!suggestions.accounts.includes(installed)) setWaitingFor(null);
+    else if (first) chooseFirstAccount(installed.id);
+    else choose(installed.id);
+  } else if (preset !== null && preset !== draft.account) choose(preset, true);
 
   // Only the plan list scrolls to the chosen plan.
   const options = useRef<HTMLDivElement>(null);
@@ -1416,7 +1464,10 @@ export function NewBot({
             connectionKey(connection),
             draft.id,
           );
-    if (tried) setLoaded(tried.id);
+    if (tried) {
+      setLoaded(tried.id);
+      if (first) plan.current = keepStarters(tried);
+    }
     // The form as it is now, with what its press chose, until it is known what became of this
     // Create: its request goes to its bot, or it comes back here whole, should the app end first. A
     // card keeps its own words, but not a question of the person's.
@@ -1569,7 +1620,7 @@ export function NewBot({
     setStartersBusy(true);
     announce(`Created ${botName}. Adding the starter bots`);
   };
-  const makeOne = async (starter: StarterBot): Promise<StarterRow> => {
+  const makeOne = async (starter: StarterBot, retry = false): Promise<StarterRow> => {
     const use = starterUse.current;
     if (!use) return { at: "failed", reason: "Nothing was sent." };
     const pressed = starterSent.current;
@@ -1584,7 +1635,13 @@ export function NewBot({
       starterPictures.current[starter.id] = avatar;
     }
     if (!avatar) return { at: "failed", reason: PICTURE_NOT_DRAWN };
-    return makeStarter(bridge, starter, use, avatar);
+    if (!plan.current) return makeStarter(bridge, starter, use, avatar);
+    const id = retry
+      ? await starterLeft(bridge, use.stamp, plan.current, starter.id)
+      : starterId(plan.current, starter.id);
+    if (id === null) return { at: "added" };
+    if (!id || !stands()) return { at: "failed", reason: NOT_CONFIRMED };
+    return makeStarter(bridge, starter, use, avatar, id);
   };
   const setRow = (id: StarterBotId, row: StarterRow) => {
     rows$.current = { ...rows$.current, [id]: row };
@@ -1598,8 +1655,10 @@ export function NewBot({
     rows$.current = settleCutShort(ticked, rows$.current);
     setStarterRows(rows$.current);
     if (!stands()) return;
-    if (allAdded) opensChat(botId);
-    else announce("Some starter bots weren’t added");
+    if (allAdded) {
+      forgetStarters(plan.current);
+      opensChat(botId);
+    } else announce("Some starter bots weren’t added");
   };
   const retryStarter = async (id: StarterBotId) => {
     if (!madeFirst || pending.current || !stands()) return;
@@ -1610,7 +1669,7 @@ export function NewBot({
     const before = starterRows[id];
     try {
       await tryStarterAgain(id, before, {
-        make: makeOne,
+        make: (starter) => makeOne(starter, true),
         finish: (botId) => finishStarter(bridge, botId, use.stamp),
         report: setRow,
       });
@@ -1862,14 +1921,15 @@ export function NewBot({
         data-size="lg"
         disabled={startersBusy || !canSubmitHere}
         onClick={() => {
-          if (stands())
-            onCreated(
-              madeFirst.botId,
-              undefined,
-              madeSetup.current,
-              madeUnsent.current,
-              madeAt.current,
-            );
+          if (!stands()) return;
+          forgetStarters(plan.current);
+          onCreated(
+            madeFirst.botId,
+            undefined,
+            madeSetup.current,
+            madeUnsent.current,
+            madeAt.current,
+          );
         }}
         data-testid="create"
       >
@@ -1939,8 +1999,8 @@ export function NewBot({
                 onChoose={chooseFirstAccount}
                 disabled={preparing || (held && !stuck)}
                 gatewayLine=""
-                now={now}
-                engine={{ computer, onSetUp, installs }}
+                now={clock}
+                engine={{ computer, onSetUp, installs, showUsedUp: true }}
               />
             </div>
             <div className="b-create-review">
@@ -1998,10 +2058,12 @@ export function NewBot({
     const offered = ready && canSubmitHere && admin;
     const firstAccount =
       firstChoice?.account ?? accounts.accounts.find((each) => each.id === firstPick) ?? null;
+    const anyReady =
+      candidates.length > 0 || (suggestions !== accounts && firstBotModel(accounts, null) !== null);
     const line = offered
-      ? firstGone && !held && draft.named !== undefined && candidates.length > 0
+      ? firstGone && !held && draft.named !== undefined && anyReady
         ? goneLine(draft.named)
-        : (engineCreateLine(firstAccount, candidates.length > 0, computer, nameOf(firstAccount)) ??
+        : (engineCreateLine(firstAccount, anyReady, computer, nameOf(firstAccount)) ??
           (firstOpenCode && firstModelId === null && !held
             ? firstShown
               ? "OpenCode no longer lists that model at that cost. Choose a model again."
@@ -2056,8 +2118,8 @@ export function NewBot({
         )}
         {offered &&
           !preparing &&
-          (signInTo(firstAccount, candidates.length > 0) ||
-            (candidates.length === 0 &&
+          (signInTo(firstAccount, anyReady) ||
+            (!anyReady &&
               !accounts.accounts.some((each) => awaitsLook(each, computer)) &&
               setUpAgents))}
       </>
@@ -2211,7 +2273,9 @@ export function NewBot({
                 none="Choose a machine"
                 choices={machines.map((each) => ({
                   value: each.id,
-                  label: each.connected ? homeLabel(each) : `${homeLabel(each)} · Offline`,
+                  label: each.connected
+                    ? homeLabel(each)
+                    : `${homeLabel(each)} · ${"engineUpdate" in each && restarts(each) ? OTHER_WORDS.restartingWord : "Offline"}`,
                 }))}
                 onChoose={(id) => void chooseHome(id)}
                 disabled={preparing || held}
@@ -2268,8 +2332,8 @@ export function NewBot({
           onChoose={choose}
           disabled={!admin || (holding && !stuck)}
           gatewayLine=""
-          now={now}
-          engine={{ computer, onSetUp, installs }}
+          now={clock}
+          engine={{ computer, onSetUp, installs, showUsedUp: true }}
         />
       </div>
     );
@@ -2296,7 +2360,8 @@ export function NewBot({
               list={list}
               effort={shownEffort}
               disabled={!admin || holding}
-              onModel={(model, row) =>
+              onModel={(model, row) => {
+                setWaitingFor(null);
                 setDraft((was) => {
                   const effort = effortFor(row, was.effort);
                   return {
@@ -2305,10 +2370,11 @@ export function NewBot({
                     effort,
                     picked: { provider, model, effort, typed: row === undefined },
                   };
-                })
-              }
+                });
+              }}
               noteId={NOTE_ID}
-              onEffort={(effort) =>
+              onEffort={(effort) => {
+                setWaitingFor(null);
                 setDraft((was) => {
                   const { model, picked } = was;
                   // Under another model, as where this subscription doesn't list the one picked.
@@ -2317,8 +2383,8 @@ export function NewBot({
                     (picked.provider !== provider || picked.model !== model);
                   if (!model || other) return { ...was, effort };
                   return { ...was, effort, picked: { ...picked, provider, model, effort } };
-                })
-              }
+                });
+              }}
             />
             {modelRow?.today && (
               <p className="b-hint" data-testid="model-today">

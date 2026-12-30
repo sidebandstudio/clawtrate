@@ -24,12 +24,14 @@ import { ENGINE_AGENT_NAMES, modelsOf } from "./bots/words.ts";
 import { useRetryUpdate } from "./bots/retry-update.tsx";
 import { shouldRetryAsRun, retryPlace, retryTarget } from "./bots/retry-target.ts";
 import { ranOnComputer } from "./bots/works-on-words.ts";
+import { SERVICE_NAMES } from "./connections/service-words.ts";
 import { NoPlan } from "./bots/NoPlan.tsx";
 import { didAnything, firstFailurePlan, NO_PLAN_WORDS, wayOn } from "./bots/no-plan.ts";
 import { type AtReset, UsedUp, useNowUntil, WaitsForReset } from "./bots/UsedUp.tsx";
 import { useStillRefused, WeekLimitRefusal, type AtWeekLimit } from "./usage/WeekLimitRefusal.tsx";
 import { useWeekOutlasts, WeekStopped } from "./usage/WeekRetry.tsx";
 import { WEEK_LIMIT_WORDS } from "./usage/week-limit-words.ts";
+import { updateForRun } from "./setup/agent-update.ts";
 import { requestAgentsPage } from "./setup/agents-page.ts";
 import { AgentUpdate, FirstRun } from "./setup/FirstRun.tsx";
 import {
@@ -795,7 +797,9 @@ function RunEndingCard({
   const elses = othersChat || isElses(transcript, run.anchorItemId) || !takesChats(bot);
   // Only the person's own message goes again: never another bot's, nor its bot's own brief.
   const asked = transcript.items[rowAt(transcript.items, run.anchorItemId)];
-  const persons = asked && isPersonsOwn(asked, []) ? asked.id : null;
+  // A service question belongs to its original thread. Resending here would start a separate run.
+  const askThere = asked?.via && `Ask again in ${SERVICE_NAMES[asked.via]}.`;
+  const persons = asked && !askThere && isPersonsOwn(asked, []) ? asked.id : null;
   const about = asked?.app;
   const withoutApp = about && apps && !apps.some((app) => app.id === about) ? about : undefined;
   // On the engine nothing is sent again while the connection is away or this chat hasn't caught up
@@ -868,6 +872,7 @@ function RunEndingCard({
             )}
             {again && runNow?.plain && <> {runNow.plain}</>}
           </p>
+          {again && askThere && <p>{askThere}</p>}
           {available && update && <p>{update}</p>}
           {again && runNow?.under}
           {restart?.lines.map((line) => (
@@ -1072,12 +1077,12 @@ function RunEndingCard({
   // is in the chat, it isn't offered again (`Run.sentAgain`).
   const again = connection?.engine === true ? persons : null;
   const available: Resend | null =
-    elses || runNow || run.sentAgain
+    askThere || elses || runNow || run.sentAgain
       ? null
       : again === null
         ? planned.resend
         : { kind: "again", messageId: again };
-  const retry = again === null && !othersChat && !runNow ? planned.retry : null;
+  const retry = !askThere && again === null && !othersChat && !runNow ? planned.retry : null;
   if (resentAway) return null;
   // The clock alone on the day it failed, however much later it is read.
   const resetTime = run.atReset && untilWords(run.atReset.at, run.endedAt ?? now);
@@ -1108,7 +1113,6 @@ function RunEndingCard({
     connection?.sendsAtReset === true &&
     connection.canOperate &&
     available !== null &&
-    asked?.via === undefined &&
     transcript.runs.at(-1)?.id === run.id;
   // One that waits stands until the engine says what became of it: by this clock its time may have
   // come while the engine still sends it.
@@ -1294,7 +1298,7 @@ function RunEndingCard({
         accounts={accounts}
         connection={connection}
         way={way}
-        retryUpdate={retryUpdate}
+        retryUpdate={askThere ?? retryUpdate}
         runNow={runNow}
         help={askHelp}
         retry={retryOf()}
@@ -1327,6 +1331,7 @@ function RunEndingCard({
             Your next message uses {providerName(current, accounts.accounts)}.
           </p>
         )}
+        {askThere && <p className="fr-line">{askThere}</p>}
         {retryUpdate && <p className="fr-line">{retryUpdate}</p>}
       </div>
     );
@@ -1410,6 +1415,7 @@ function RunEndingCard({
                 : FR.notSignedInOn(name, where)}
           </p>
         )}
+        {askThere && <p className="fr-line">{askThere}</p>}
         {goesAgain && retryError && (
           <p className="fr-line" role="alert">
             {retryError}
@@ -1503,6 +1509,7 @@ function RunEndingCard({
         accounts={accounts}
         connection={connection}
         help={askHelp}
+        askThere={askThere}
         runNow={runNow}
         atReset={atReset}
         notTried={notTried}
@@ -1632,12 +1639,8 @@ function RunEndingCard({
   );
   // On the engine, its program there is too old for this bot, as the record says now: no run of it
   // starts until that is updated, which the last run's card offers.
-  const old = programs.engineAgents?.find((each) => each.agent === binding?.provider)?.programNeeds;
-  const updates =
-    run.error?.kind === "other" &&
-    bot.worksOn == null &&
-    (old === "runs" || (old === "asks" && bot.permissions === "ask")) &&
-    transcript.runs.at(-1)?.id === run.id;
+  const program = programs.engineAgents?.find((each) => each.agent === binding?.provider);
+  const updates = updateForRun(program, bot, run, transcript.runs.at(-1));
   const requestId = run.requestId ?? null;
   // The engine keeps a failed turn's sentence, never its program's raw output: no Raw there.
   const raw = connection?.engine === true ? undefined : run.error?.raw;
@@ -1704,6 +1707,7 @@ function RunEndingCard({
       ) : reasonInView && reason === REASON_UNDER_DETAILS ? null : (
         <p className="turn-error-reason">{short ?? reason}</p>
       )}
+      {askThere && <p className="turn-error-reason">{askThere}</p>}
       {limitResets !== null && (
         <p className="turn-error-reason">
           {RUNS_ON_WORDS.reportedReset(untilWords(limitResets, now))}

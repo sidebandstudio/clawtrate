@@ -89,8 +89,17 @@ function entryOf(client: EngineClient, chatId: string, entry: BotTeamEntry): Tea
   };
 }
 
-const askedOf = ({ taskId, botId, asked, state, actions, run }: BotTeamAsked): TeamAsked => ({
+const askedOf = ({
+  taskId,
+  botId,
+  asked,
+  state,
+  actions,
+  run,
+  openQuestion,
+}: BotTeamAsked): TeamAsked => ({
   ...{ taskKey: taskId, botId, asked: askedBy(asked), state, actions },
+  ...(openQuestion !== undefined && { openQuestion }),
   run: run && runOf(run, [], [], null),
 });
 

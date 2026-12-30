@@ -157,6 +157,7 @@ import {
   type AppWriteOutcome,
   type PageValues,
   type RemovedApp,
+  MAX_APPS,
 } from "./apps.ts";
 import type { WorkCode, WorkMachineRemoval } from "./work-machines.ts";
 import { MOVE_BOTS_MAX, type MoveAllow, type MoveStart } from "./move-bots.ts";
@@ -536,7 +537,7 @@ export type BridgeCommand =
    * `workMachines`, bring at most `bots` of its own.
    */
   | { type: "moveBots"; botIds: string[] }
-  | { type: "moveAllow"; machineId: string; bots: number }
+  | { type: "moveAllow"; machineId: string; bots: number; linkId?: string }
   /** A yes or a no to a device waiting to join the engine in use (`ClawtrateState.joining`). */
   | { type: "answerJoin"; requestId: string; yes: boolean }
   /**
@@ -578,7 +579,8 @@ export type BridgeCommand =
    * for another task, this one is closed first.
    */
   | { type: "openSession"; key: string; preview?: true; spare?: true }
-  | { type: "closeSession"; key: string }
+  /** `preview`: the hold a preview opened, for a host that counts both. */
+  | { type: "closeSession"; key: string; preview?: true }
   /**
    * Read a task this viewer holds again, as the retry of a failed history read.
    * With `failed`, the host reads only if the task is still in `error` with that error.
@@ -882,6 +884,8 @@ export type BridgeCommand =
    */
   | {
       type: "listHandedFiles";
+      /** One page after this message ordinal, null for the newest page. */
+      after?: number | null;
       key: string;
       stamp: GatewayStamp;
       named?: { title: string; before: string; until?: string };
@@ -1162,6 +1166,8 @@ export type BridgeCommand =
       routineId?: string;
       stamp: GatewayStamp;
     }
+  /** The files a person's message carried, as a new routine is given them. */
+  | { type: "readMessageFiles"; key: string; messageId: string; stamp: GatewayStamp }
   /** A file the host holds, sent up for a routine: the save that names it keeps it. */
   | { type: "addRoutineFile"; key: string; attachmentId: string; stamp: GatewayStamp }
   /** After an edit whose answer never came, as `updateRoutine` was sent it. */
@@ -1672,6 +1678,7 @@ export type BridgeCommand =
   | {
       type: "setBotWeekLimit";
       botId: string;
+      createdAt?: number;
       limit: WeekLimitAsked | null;
       until?: number;
       stamp: GatewayStamp;
@@ -1964,6 +1971,7 @@ export type BridgeCommand =
    * lists, open in this view or not, and each stays at `operator.write`.
    * `newTask` answers the new task's key; the viewer opens it as it opens any task.
    */
+  | { type: "branchTask"; key: string; messageId: string }
   | { type: "newTask"; botId: string; label: string | null }
   /** A bot's replacement first task, "Main" (F-424). */
   | { type: "newMainTask"; botId: string }
@@ -1983,6 +1991,7 @@ export type BridgeCommand =
   | { type: "renameTask"; key: string; label: string; stamp: GatewayStamp }
   /** "Regenerate name" (`task-names.ts`): what it did, as `TaskNameOutcome`. `stamp` as for archiving. */
   | { type: "regenerateTaskName"; key: string; sessionId: string; stamp: GatewayStamp }
+  | { type: "dismissSuggestions"; key: string; messageId: string; stamp: GatewayStamp }
   | { type: "pinTask"; key: string; pinned: boolean; stamp: GatewayStamp }
   /**
    * Mark unread or read; `opened` is the read of opening a task, made only while the connection
@@ -2026,6 +2035,7 @@ export type BridgeCommand =
       stamp: GatewayStamp;
       seen?: number;
       reviewedApps?: number;
+      reviewedAppIds?: string[];
     }
   /** Of these drafts' chats, which no longer have a row on this engine? */
   | { type: "missingTasks"; keys: string[]; stamp: HelloStamp }
@@ -2242,6 +2252,7 @@ export type BridgeCommand =
   | { type: "openBotTeamChat"; teamId: string; stamp: GatewayStamp }
   /** Stops every bot at work in the team's chat `key` (`Task.teamChat`), its lead's run too. */
   | { type: "stopBotTeam"; key: string }
+  | { type: "removeWidget"; widgetId: string; stamp: GatewayStamp }
   // The apps of an engine that keeps them (`ConnectionState.apps`), listed in the state (`apps.ts`).
   /** Keeps an app a bot made, past the task it was made in. */
   | { type: "saveApp"; appId: string; stamp: GatewayStamp }
@@ -2387,6 +2398,7 @@ export type BridgeCommand =
    */
   | {
       type: "duplicateBot";
+      worksOn?: string;
       botId: string;
       source?: CopyOrigin;
       /** With the connection it was read on: a press after a reconnect sends nothing. */
@@ -2642,6 +2654,7 @@ export type BridgeResultByType = {
   updateBriefRoutine: RoutineWrite;
   checkRoutineCreate: RoutineSaveCheck;
   readRoutineFiles: RoutineFilesNamed;
+  readMessageFiles: RoutineFile[];
   addRoutineFile: RoutineFile;
   checkRoutineUpdate: RoutineSaveCheck;
   readRoutine: RoutineDetail | null;
@@ -2789,7 +2802,7 @@ export type BridgeResultByType = {
   addBotReference: void;
   removeBotReference: void;
   saveBotSkill: { hash: string } | void;
-  removeBotSkill: { archived: string };
+  removeBotSkill: { archived: string; keptOther?: true };
   restoreBotSkill: void;
   listSharedSkills: SkillLibrary;
   readSharedSkill: SharedSkillRead;
@@ -2812,12 +2825,14 @@ export type BridgeResultByType = {
   releaseOpenClawUpdateHold: void;
   setBotPicture: { confirmed: boolean };
   readBotPicture: { read: string | null };
+  branchTask: { key: string };
   newTask: { key: string };
   newMainTask: { key: string };
   listTaskModels: TaskModels;
   setTaskModel: TaskModelReceipt;
   renameTask: void;
   regenerateTaskName: TaskNameOutcome;
+  dismissSuggestions: void;
   pinTask: void;
   markTask: void;
   archiveTask: ArchiveResult;
@@ -2827,6 +2842,8 @@ export type BridgeResultByType = {
     older?: true;
     /** The apps made in it that nobody saved, which a delete takes. Absent for none, or not known. */
     unsavedApps?: number;
+    /** Which ones, from an engine that says so. */
+    unsavedAppIds?: string[];
   };
   restoreTask: void;
   archiveTasks: ArchivedMany;
@@ -2872,6 +2889,7 @@ export type BridgeResultByType = {
   /** `botId`: whose task it is, who leads the team now, whoever the window showed. */
   openBotTeamChat: { key: string; botId: string };
   stopBotTeam: void;
+  removeWidget: void;
   saveApp: void;
   savePageAsApp: { appId: string };
   renameApp: void;
@@ -2938,6 +2956,8 @@ export type BridgeResultFor<C extends BridgeCommand> = BridgeResultByType[C["typ
 export type HostInfo = {
   kind: "desktop" | "web";
   version: string;
+  /** The app's system, or the web host's kernel, for Get help. */
+  system?: { name: string; version: string };
   /** The name this device gives the gateway when it pairs, for example "Clawtrate Desktop". */
   deviceName?: string;
   /** Set by a host that runs on the person's own computer, for This Mac in Machines and updates. */
@@ -3047,11 +3067,11 @@ export type ClawtrateBridge = {
    */
   openPicture?(file: { name: string; data: ArrayBuffer }): Promise<OpenPictureResult>;
   /**
-   * Hear of a task this view had open that the host refused to open again after the
-   * bridge reconnected on its own: the view no longer holds it, and `error` says why.
+   * After the bridge reconnects, a task is held again only once the host accepts its open.
+   * A refusal includes the host's reason, a successful open has no error.
    * Absent where a bridge never reopens tasks itself (the desktop's IPC).
    */
-  onReopenRefused?(listener: (key: string, error: string) => void): () => void;
+  onReopen?(listener: (key: string, error: string | null) => void): () => void;
   /**
    * Each Clawtrate link the host receives from the system, as validated values or
    * as invalid, never the raw link (`chat-link.ts`). Absent where the host
@@ -4099,6 +4119,19 @@ function flag(value: unknown): boolean {
 const seenOf = (value: unknown): { seen?: number } =>
   value === undefined ? {} : { seen: count(value, Number.MAX_SAFE_INTEGER, "place") };
 
+/** The apps a question before a delete named: how many, and which. */
+function reviewedAppsIn(value: Record<string, unknown>) {
+  const { reviewedApps, reviewedAppIds: ids } = value;
+  if (ids !== undefined && (!Array.isArray(ids) || ids.length > MAX_APPS))
+    throw new Error("invalid apps");
+  return {
+    ...(reviewedApps !== undefined && {
+      reviewedApps: count(reviewedApps, Number.MAX_SAFE_INTEGER, "apps"),
+    }),
+    ...(ids !== undefined && { reviewedAppIds: ids.map((each: unknown) => id(each, "app")) }),
+  };
+}
+
 /** What a delete dialog showed of a bot, field by field. */
 function deleteReview(value: unknown): BotDeleteReview {
   const review = record(value, "review");
@@ -4119,9 +4152,7 @@ function deleteReview(value: unknown): BotDeleteReview {
     folder,
     sharedWith: review.sharedWith.map((v) => shortText(v, MAX_SHOWN_NAME_CHARS, "name")),
     sharedOmitted: count(review.sharedOmitted, Number.MAX_SAFE_INTEGER, "count"),
-    ...(review.reviewedApps !== undefined && {
-      reviewedApps: count(review.reviewedApps, Number.MAX_SAFE_INTEGER, "apps"),
-    }),
+    ...reviewedAppsIn(review),
   };
 }
 
@@ -4897,6 +4928,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           : { routineId: id(command.routineId, "routine id") }),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "readMessageFiles":
+      return {
+        type: "readMessageFiles",
+        key: sessionKey(command.key),
+        messageId: id(command.messageId, "message id"),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "addRoutineFile":
       return {
         type: "addRoutineFile",
@@ -5384,6 +5422,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "setBotWeekLimit",
         botId: botId(command.botId),
         limit: command.limit === null ? null : weekLimitOf(command.limit),
+        ...(command.createdAt !== undefined && {
+          createdAt: count(command.createdAt, Number.MAX_SAFE_INTEGER, "creation time"),
+        }),
         ...weekLimitEnd(command.until),
         stamp: gatewayStampOf(command.stamp),
       };
@@ -6116,7 +6157,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       const bots = command.bots as number;
       if (!Number.isSafeInteger(bots) || bots < 1 || bots > MOVE_BOTS_MAX)
         throw new Error("invalid bots");
-      return { type: "moveAllow", machineId: id(command.machineId, "machine id"), bots };
+      return {
+        type: "moveAllow",
+        machineId: id(command.machineId, "machine id"),
+        bots,
+        ...(command.linkId !== undefined && { linkId: id(command.linkId, "link id") }),
+      };
     }
     case "answerJoin":
       if (typeof command.yes !== "boolean") throw new Error("invalid answer");
@@ -6660,9 +6706,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "listTaskFiles":
       return { type: "listTaskFiles", key: sessionKey(command.key) };
     case "listHandedFiles": {
+      const { after } = command;
+      if (after != null && (typeof after !== "number" || !Number.isSafeInteger(after) || after < 1))
+        throw new Error("invalid place");
       const named = command.named as Record<string, unknown> | null | undefined;
       return {
         type: "listHandedFiles",
+        ...(after !== undefined && { after }),
         key: sessionKey(command.key),
         stamp: gatewayStampOf(command.stamp),
         ...(named != null && {
@@ -6844,6 +6894,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "releaseFile":
       return { type: "releaseFile", id: id(command.id, "transfer id") };
+    case "branchTask":
+      return {
+        type: "branchTask",
+        key: sessionKey(command.key),
+        messageId: id(command.messageId, "message id"),
+      };
     case "newTask": {
       const label = command.label;
       if (
@@ -6942,6 +6998,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         sessionId: id(command.sessionId, "session"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "dismissSuggestions":
+      return {
+        type: command.type,
+        key: sessionKey(command.key),
+        messageId: id(command.messageId, "message"),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "pinTask":
       return {
         type: "pinTask",
@@ -6986,9 +7049,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "deleteTask":
       return {
         type: "deleteTask",
-        ...(command.reviewedApps !== undefined && {
-          reviewedApps: count(command.reviewedApps, Number.MAX_SAFE_INTEGER, "apps"),
-        }),
+        ...reviewedAppsIn(command),
         key: sessionKey(command.key),
         stamp: gatewayStampOf(command.stamp),
         ...seenOf(command.seen),
@@ -7153,6 +7214,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: command.type,
         teamId: id(command.teamId, "team"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "removeWidget":
+      return {
+        type: command.type,
+        widgetId: id(command.widgetId, "widget"),
         stamp: gatewayStampOf(command.stamp),
       };
     case "saveApp":
@@ -7507,6 +7574,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       const copy = command.copy.map((each) => oneOf(each, COPY_ITEMS, "copy"));
       return {
         type: "duplicateBot",
+        ...(command.worksOn === undefined ? {} : { worksOn: id(command.worksOn, "machine") }),
         botId: botId(command.botId),
         ...copyOriginOf(command.source),
         stamp: readStampOf(command.stamp),

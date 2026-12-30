@@ -13,6 +13,7 @@ import type {
   MacPermission,
   ClawtrateState,
   DesktopNotifications,
+  CopiedTheme,
   DraftCopyHost,
   DraftPlaceHost,
   HostInfo,
@@ -50,11 +51,13 @@ export type DesktopHostApi = {
   setUnsent?(unsent: boolean | number, lost: readonly string[], entries: number): void;
   /** The page changed what it keeps in its storage, such as a draft: it goes to the disk soon. */
   storageWritten(atOnce: boolean): void;
-  /** The second copy of its unsent messages (`draft-copy.ts` in packages/ui). */
+  /** The second copy of its unsent messages and themes (`draft-copy.ts` in packages/ui). */
   draftCopy: DraftCopyHost["draftCopy"];
   draftsAre: DraftCopyHost["draftsAre"];
   draftsChanged: DraftCopyHost["draftsChanged"];
   onDraftCopyState: DraftCopyHost["onDraftCopyState"];
+  /** The theme in that copy, at once: the script in the page's head paints from it (index.html). */
+  copiedTheme(): CopiedTheme | null;
   /** The page's background, `#rrggbb`, for the window to show before the page draws. */
   setBackground(color: string): void;
   /** On Windows, leave F10 with the focused computer view while it handles keys. */
