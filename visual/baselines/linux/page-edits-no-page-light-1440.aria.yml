@@ -87,7 +87,7 @@
             - text: The heading “Garden club budget” Shorter, please.
             - button "Remove edit 1"
         - button "Remove all"
-    - button "1 reply"
+    - button "2 replies"
     - toolbar "Actions for Otto's message":
       - button "Add a reaction to Otto's message"
       - button "Reply in a thread to Otto's message"

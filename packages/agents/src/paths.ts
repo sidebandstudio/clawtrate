@@ -242,9 +242,16 @@ export interface Lookups {
    * The entry at `path` itself, never what a link points at; undefined when none can be looked at.
    * Its id is exact: a Windows file's can be past 2^53, where two files' ids can be one number.
    */
-  readonly entry: (
-    path: string,
-  ) => (Pick<Stats, "isSymbolicLink"> & { readonly dev: bigint; readonly ino: bigint }) | undefined;
+  readonly entry: (path: string) =>
+    | (Pick<Stats, "isSymbolicLink"> & {
+        readonly dev: bigint;
+        readonly ino: bigint;
+        readonly isFile?: () => boolean;
+        readonly nlink?: bigint;
+      })
+    | undefined;
+  /** True only when the lookup of this exact path reported ENOENT. */
+  readonly missing?: (path: string) => boolean;
   /** A link's target, as the link holds it. */
   readonly target: (path: string) => string;
   /** Where the bot's own folder is as the system names it, a drive that is a share by its name. */
@@ -512,6 +519,7 @@ export function near(folder: string, look: Lookups = SYSTEM_LOOKUPS, far?: Looku
     return to;
   };
   const guarded = remembered({
+    missing: (path) => plain.missing?.(path) === true,
     entry: (path) => {
       if (other(path) !== undefined && far === undefined) return undefined;
       const tidy = normalize(path);

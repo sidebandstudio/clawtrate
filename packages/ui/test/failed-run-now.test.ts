@@ -36,7 +36,7 @@ const routine = {
 const connection = {
   ...initialState.connection,
   ...{ status: "connected" as const, engine: true as const, computer: "this Mac" },
-  ...{ canOperate: true, canManage: true, gatewayId: "engine-a" },
+  ...{ canOperate: true, canManage: true, gatewayId: "engine-a", retryTargets: true },
 };
 const failed: Run = {
   ...newRun("run-1", { state: "running", origin: "local", bound: true }, 11),
@@ -68,10 +68,16 @@ async function drawn(
   const state = {
     ...initialState,
     connection,
+    workMachines: [],
     bots: [bot],
+    accounts: {
+      ...initialState.accounts,
+      // Keep the ordinary failure card here. Codex and Claude have their own Set up card.
+      bindings: [{ botId: bot.id, provider: "opencode", account: "opencode:opencode" }],
+    },
     routines: { ...initialState.routines, routines: held, listedOn: 4 },
     transcripts: { "chat-1": transcript },
-  } as ClawtrateState;
+  } as unknown as ClawtrateState;
   const sent: BridgeCommand[] = [];
   const bridge = {
     info: { kind: "desktop", version: "0.1.0" },

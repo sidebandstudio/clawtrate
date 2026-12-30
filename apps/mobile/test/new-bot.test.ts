@@ -17,6 +17,7 @@ import {
   type BridgeCommand,
   type ClawtrateState,
   type GatewayAccount,
+  type EngineAgent,
 } from "@clawtrate/core";
 import { defaultModelName } from "@clawtrate/engine-client";
 import { AccessibilityInfo } from "react-native";
@@ -50,8 +51,14 @@ import { BotJob } from "../src/components/BotJob.tsx";
 import { BotJobInput } from "../src/components/BotJobInput.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 
+const chooser = vi.hoisted(() => vi.fn());
 const dimensions = vi.hoisted(() => ({ scale: 3, fontScale: 1 }));
+vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn(async () => true) }));
 vi.mock("react-native", () => ({
+  AppState: { currentState: "active" },
+  Linking: { openURL: vi.fn(async () => {}) },
+  ActionSheetIOS: { showActionSheetWithOptions: chooser, dismissActionSheet: vi.fn() },
+  StyleSheet: { hairlineWidth: 1 },
   AccessibilityInfo: {
     announceForAccessibilityWithOptions: vi.fn(),
     sendAccessibilityEvent: vi.fn(),
@@ -236,7 +243,7 @@ async function sheet(
     missing: [],
   });
   let refreshResult: Promise<void> | null = null;
-  const send = vi.fn(async (command: BridgeCommand) => {
+  const send = vi.fn(async (command: BridgeCommand): Promise<unknown> => {
     if (command.type === "createBot" || command.type === "finishBot") return creation;
     if (command.type === "refreshAccounts" && refreshResult) return refreshResult;
     return undefined;
@@ -312,6 +319,10 @@ async function sheet(
     creation: (next: Promise<{ botId: string; missing: BotCreationState["missing"] }>) => {
       creation = next;
     },
+    status: (status: "connected" | "disconnected") => {
+      state = { ...state, connection: { ...state.connection, status } };
+      return revise();
+    },
     reconnect: (gatewayId: string) => {
       const connection = { ...state.connection, gatewayId, target: state.connection.target + 1 };
       state = {
@@ -325,8 +336,12 @@ async function sheet(
       state = { ...state, accounts: { ...state.accounts, creation: next } };
       return revise();
     },
-    setAccounts: (next: GatewayAccount[]) => {
-      state = { ...state, accounts: { ...state.accounts, accounts: next } };
+    setAccounts: (next: GatewayAccount[], engineAgents = state.engineAgents) => {
+      state = {
+        ...state,
+        ...(engineAgents && { engineAgents }),
+        accounts: { ...state.accounts, accounts: next },
+      };
       return revise();
     },
     refreshResult: (next: Promise<void> | null) => {
@@ -460,7 +475,16 @@ describe("New bot on iPhone", () => {
     expect(100 + bottom - at).toBeLessThanOrEqual(400);
   });
 
-  it("F-035: each family offers its own parts and fourteen colours in order, and every choice reaches the live picture", async () => {
+  it("#7848: Change picture shows Color and gives VoiceOver the same group name", async () => {
+    const ui = await sheet("openai/model");
+    await ui.press("new-bot-picture");
+    const group = drawn
+      .at(-1)!
+      .root.findByProps({ accessibilityRole: "radiogroup", accessibilityLabel: "Color" });
+    expect(group.findByProps({ accessibilityRole: "header" }).props.children).toBe("Color");
+  });
+
+  it("F-035: each family offers its own parts and fourteen colors in order, and every choice reaches the live picture", async () => {
     const ui = await sheet("openai/model");
     expect(ui.face()).toMatchObject({ size: 104, centred: true });
     await ui.press("new-bot-picture");
@@ -1213,6 +1237,48 @@ describe("New bot on iPhone", () => {
     expect(ui.created).toHaveBeenCalledOnce();
   });
 
+  it("#8274: reopening New bot resumes a refused suggestion before the draft it put aside", async () => {
+    const ui = await sheet("openai/model", true, { engine: true });
+    await ui.type("Fern");
+    await ui.job("Tends the orchard.");
+    await ui.leave();
+    await ui.suggest({ name: "Maple", job: JOB, proposal: SUGGESTION });
+    await ui.type("Willow");
+    await ui.job("Plans the week.");
+    await ui.press("new-bot-next");
+    ui.send.mockRejectedValueOnce(new Error(BOT_PROPOSAL_ANSWERED));
+    await ui.press("new-bot-create");
+    expect(ui.text()).toContain(BOT_PROPOSAL_ANSWERED);
+    await ui.leave();
+    await ui.setOpen(true);
+    await ui.press("new-bot-create");
+    const retry = creates(ui.send).at(-1);
+    expect(retry).toMatchObject({ name: "Willow", job: "Plans the week." });
+    expect(retry).not.toHaveProperty("proposal");
+    await ui.leave();
+    await ui.setOpen(true);
+    expect(ui.host("new-bot-name").props.value).toBe("Fern");
+    expect(ui.host("new-bot-job").props.value).toBe("Tends the orchard.");
+  });
+
+  it("#8274: creating an ordinary bot after a suggestion is refused restores my own New bot draft", async () => {
+    const ui = await sheet("openai/model", true, { engine: true });
+    await ui.type("Fern");
+    await ui.job("Tends the orchard.");
+    await ui.leave();
+    await ui.suggest({ name: "Maple", job: JOB, proposal: SUGGESTION });
+    await ui.press("new-bot-next");
+    ui.send.mockRejectedValueOnce(new Error(BOT_PROPOSAL_ANSWERED));
+    await ui.press("new-bot-create");
+    expect(ui.text()).toContain(BOT_PROPOSAL_ANSWERED);
+    await ui.press("new-bot-create");
+    expect(ui.created).toHaveBeenCalledOnce();
+    await ui.leave();
+    await ui.setOpen(true);
+    expect(ui.host("new-bot-name").props.value).toBe("Fern");
+    expect(ui.host("new-bot-job").props.value).toBe("Tends the orchard.");
+  });
+
   it("#5777: a suggestion goes when New bot is left or makes its bot, and the person's own draft is there again", async () => {
     const ui = await sheet("openai/model", true, { engine: true });
     await ui.type("Fern");
@@ -1474,5 +1540,261 @@ describe("#5740: OpenCode's free models in New bot on iPhone", () => {
       "Not set up. Only the owner can do this.",
     );
     expect(ui.text()).not.toContain("Use free models");
+  });
+});
+
+describe("Setting up an agent in New bot", () => {
+  const codex = { ...account, id: "codex:codex", provider: "codex", status: "not-found" } as const;
+  const missing = {
+    agent: "codex",
+    state: "not-found",
+    canInstall: true,
+    installCommand: "install codex",
+  } as EngineAgent;
+  const open = async (engineAgents: EngineAgent[], connection = {}) => {
+    const ui = await sheet(null, true, {
+      engine: true,
+      accounts: [codex],
+      engineAgents,
+      connection,
+      models: [
+        {
+          provider: "codex",
+          id: "model",
+          name: null,
+          available: true,
+          levels: [],
+          defaultLevel: null,
+        },
+      ],
+    });
+    await ui.type("Pip");
+    await ui.job();
+    const face = ui.picture();
+    await ui.press("new-bot-next");
+    return { ...ui, face };
+  };
+
+  it("#8262: choosing Claude after setup keeps that choice when only Codex can answer later", async () => {
+    const ui = await open([missing]);
+    const ready = { ...codex, status: "ok" } as const;
+    const claude = { ...ready, id: "claude:claude", provider: "claude" };
+    await ui.setAccounts([ready, claude]);
+    await act(async () => ui.radio("Claude").props.onPress({ nativeEvent: {} }));
+    expect(ui.radio("Claude").props.accessibilityState.checked).toBe(true);
+    await ui.setAccounts([ready, { ...claude, status: "missing" }]);
+    expect(ui.radio("Claude").props.accessibilityState.checked).toBe(true);
+    expect(ui.radio("Codex").props.accessibilityState.checked).toBe(false);
+    expect(ui.host("new-bot-create").props.disabled).toBe(true);
+  });
+
+  it("#8262: New bot keeps the device code when another agent becomes ready during sign-in", async () => {
+    const row = { ...missing, state: "not-signed-in", canSignIn: true } as const;
+    const ui = await open([row]);
+    ui.send.mockResolvedValueOnce({
+      result: "started",
+      way: "device",
+      id: "s1",
+      code: "ABCD-5678",
+      url: "https://example.invalid/code",
+      expiresAt: Date.now() + 60_000,
+    });
+    await ui.press("setup-sign-in-codex");
+    const claude = { ...codex, id: "claude:claude", provider: "claude", status: "ok" } as const;
+    await ui.setAccounts([{ ...codex, status: "missing" }, claude], [{ ...row, signingIn: true }]);
+    expect(ui.text()).toContain("ABCD-5678");
+    await ui.setAccounts(
+      [{ ...codex, status: "ok" }, claude],
+      [{ ...row, state: "ready", lastSignInId: "s1", lastSignIn: "finished" }],
+    );
+    expect(ui.text()).not.toContain("ABCD-5678");
+    expect(ui.radio("Claude").props.accessibilityState.checked).toBe(false);
+  });
+
+  it("#8262: losing the reply to a pasted code stops that sign-in by reference and offers a fresh start without resending the code", async () => {
+    const row = { agent: "claude", state: "not-signed-in", canSignIn: true } as EngineAgent;
+    const ui = await open([row], { clientId: "phone" });
+    const start = {
+      result: "started",
+      way: "paste",
+      id: "s1",
+      url: "https://example.invalid/sign-in",
+      expiresAt: Date.now() + 60_000,
+    };
+    ui.send.mockResolvedValueOnce(start);
+    await ui.press("setup-sign-in-claude");
+    const sent = (type: BridgeCommand["type"]) =>
+      ui.send.mock.calls.map(([cmd]) => cmd).filter((cmd) => cmd.type === type);
+    const first = sent("signInAgent")[0]!;
+    expect(first).toMatchObject({ agent: "claude", away: true, ref: expect.any(String) });
+    await ui.setAccounts(
+      [{ ...codex, provider: "claude", id: "claude:claude", status: "missing" }],
+      [{ ...row, signingIn: true, signingInId: "s1" }],
+    );
+    await act(async () => ui.host("setup-paste").props.onChangeText("code-456"));
+    const reply = Promise.withResolvers<unknown>();
+    ui.send.mockImplementationOnce(() => reply.promise);
+    await ui.press("setup-send");
+    await ui.status("disconnected");
+    await act(async () => reply.reject(new Error("Connection lost")));
+    await ui.status("connected");
+    expect(sent("stopAgentSignIn")).toEqual([{ ...first, type: "stopAgentSignIn" }]);
+    expect(ui.host("setup-sign-in-claude").props.disabled).toBe(false);
+    ui.send.mockResolvedValueOnce({ ...start, id: "s2" });
+    await ui.press("setup-sign-in-claude");
+    expect(sent("signInAgent")).toHaveLength(2);
+    expect(ui.host("setup-paste").props.value).toBe("");
+    expect(sent("sendAgentSignInCode")).toEqual([
+      { type: "sendAgentSignInCode", agent: "claude", code: "code-456" },
+    ]);
+  });
+
+  it("#8262: New bot installs once, signs in by device code and continues with the same name, job and picture only once ready", async () => {
+    const ui = await open([missing]);
+    expect(ui.text()).not.toContain("in Clawtrate on your computer");
+    const install = ui.host("setup-install-codex");
+    expect(install.props.accessibilityLabel).toBe("Install Codex on Garden Mac");
+    const answer = Promise.withResolvers<unknown>();
+    ui.send.mockImplementationOnce(() => answer.promise);
+    await act(async () => {
+      install.props.onPress({ nativeEvent: {} });
+      install.props.onPress({ nativeEvent: {} });
+    });
+    expect(ui.send.mock.calls.filter(([cmd]) => cmd.type === "installAgent")).toEqual([
+      [{ type: "installAgent", agent: "codex" }],
+    ]);
+    await act(async () => answer.resolve({ result: "installed" }));
+    expect(ui.send).toHaveBeenLastCalledWith({ type: "refreshAccounts", fresh: true });
+    const found = { ...missing, state: "not-signed-in", canSignIn: true } as const;
+    await ui.setAccounts([{ ...codex, status: "missing" }], [found]);
+    ui.send.mockResolvedValueOnce({
+      result: "started",
+      way: "device",
+      id: "s1",
+      url: "https://example.invalid/code",
+      code: "ABCD-1234",
+      expiresAt: Date.now() + 60_000,
+    });
+    const signIn = ui.host("setup-sign-in-codex");
+    await act(async () => {
+      signIn.props.onPress({ nativeEvent: {} });
+      signIn.props.onPress({ nativeEvent: {} });
+    });
+    expect(ui.send.mock.calls.filter(([cmd]) => cmd.type === "signInAgent")).toEqual([
+      [{ type: "signInAgent", agent: "codex", away: true }],
+    ]);
+    expect(ui.text()).toContain("ABCD-1234");
+    expect(ui.host("new-bot-create").props.disabled).toBe(true);
+    await ui.setAccounts(
+      [{ ...codex, status: "ok" }],
+      [{ ...found, state: "ready", lastSignInId: "s1", lastSignIn: "finished" }],
+    );
+    expect(ui.text()).not.toContain("ABCD-1234");
+    expect(ui.radio("Codex").props.accessibilityState.checked).toBe(true);
+    await ui.press("new-bot-create");
+    const [made] = creates(ui.send);
+    expect(made).toMatchObject({ name: "Pip", job: JOB, account: "codex:codex" });
+    expect(choiceFromPicture(made!.avatar)).toEqual(ui.face);
+  });
+
+  it("#8262: Kiro asks which account to sign in with and never starts it on a different computer", async () => {
+    const rows = [
+      {
+        agent: "kiro",
+        state: "not-signed-in",
+        signsInBy: "code",
+        signInAccounts: ["github", "google"],
+      } as EngineAgent,
+    ];
+    const ui = await open(rows);
+    await ui.press("setup-sign-in-kiro");
+    const [sheet, choose] = chooser.mock.calls.at(-1)!;
+    expect(sheet.options).toEqual(["GitHub", "Google", "Cancel"]);
+    await ui.reconnect("another");
+    await act(async () => choose(0));
+    expect(ui.send.mock.calls.some(([cmd]) => cmd.type === "signInAgent")).toBe(false);
+    const back = await open(rows);
+    await back.press("setup-sign-in-kiro");
+    back.send.mockResolvedValueOnce({ result: "failed", reason: "other", line: "Try later." });
+    await act(async () => chooser.mock.calls.at(-1)![1](1));
+    expect(back.send).toHaveBeenLastCalledWith({
+      type: "signInAgent",
+      agent: "kiro",
+      away: true,
+      account: "google",
+    });
+    expect(back.text()).toContain("Try later.");
+  });
+
+  it("#8262: choosing free models in setup goes once and only to the computer that offered them", async () => {
+    const row = { agent: "opencode", state: "unknown", freeModels: "offered" } as EngineAgent;
+    const ui = await open([row]);
+    await ui.setAccounts([
+      {
+        ...codex,
+        provider: "opencode",
+        id: "opencode:opencode",
+        status: "unknown",
+        freeModels: "offered",
+      },
+    ]);
+    const use = ui.host("setup-free-models-use").props;
+    await act(async () => {
+      use.onPress({ nativeEvent: {} });
+      use.onPress({ nativeEvent: {} });
+    });
+    await ui.reconnect("another");
+    await act(async () => use.onPress({ nativeEvent: {} }));
+    expect(ui.send.mock.calls.filter(([cmd]) => cmd.type === "useFreeModels")).toHaveLength(1);
+  });
+
+  it("#8262: manual setup names the computer, offers both commands and checks again, while a manager sees who can set it up", async () => {
+    dimensions.fontScale = 3;
+    const rows = [
+      { ...missing, canInstall: false },
+      { agent: "kiro", state: "not-signed-in", signInCommand: "kiro-cli login" } as EngineAgent,
+    ];
+    const ui = await open(rows);
+    expect(ui.text()).not.toContain("setup-install-codex");
+    expect(ui.text()).not.toContain("setup-sign-in-kiro");
+    expect(ui.host("setup-copy-kiro").props.accessibilityLabel).toBe("Copy kiro-cli login");
+    expect(ui.host("setup-copy-codex").props.accessibilityLabel).toBe("Copy install codex");
+    await ui.press("setup-check");
+    expect(ui.send).toHaveBeenLastCalledWith({ type: "refreshAccounts", fresh: true });
+    for (const access of [{ cantRunComputer: true }, { canManage: false }, { onlyReads: true }]) {
+      const other = await open([missing], access);
+      expect(other.text()).toContain("Only the owner can do this.");
+      expect(other.text()).not.toContain("setup-install-codex");
+    }
+  });
+
+  it("#8262: setup follows an install elsewhere, offers Update before sign-in and leaves a late press on its original computer", async () => {
+    const ui = await open([{ ...missing, installStep: "download" }]);
+    expect(ui.text()).toContain("Downloading Codex");
+    expect(ui.text()).not.toContain("setup-install-codex");
+    await ui.setAccounts(
+      [codex],
+      [
+        {
+          ...missing,
+          state: "not-signed-in",
+          canSignIn: true,
+          programNeeds: "runs",
+          canUpdate: true,
+        },
+      ],
+    );
+    expect(ui.host("update-codex").props.disabled).toBe(false);
+    expect(ui.text()).not.toContain("setup-sign-in-codex");
+    await ui.setAccounts([codex], [missing]);
+    const install = ui.host("setup-install-codex").props;
+    ui.send.mockResolvedValueOnce({ result: "failed", reason: "download-failed" });
+    await ui.press("setup-install-codex");
+    expect(ui.text()).toContain("The download didn't finish.");
+    expect(ui.text()).toContain("Copy install codex");
+    await ui.reconnect("other");
+    ui.send.mockClear();
+    await act(async () => install.onPress({ nativeEvent: {} }));
+    expect(ui.send).not.toHaveBeenCalled();
   });
 });

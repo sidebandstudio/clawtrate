@@ -73,14 +73,15 @@ export async function saveBotFile(
 ): Promise<void> {
   const artifactId = file.artifactId;
   if (artifactId === null) return;
-  const fail = (message: string) => set({ status: "failed", message: redact(message) });
+  const fail = (message: string, retryable = true) =>
+    set({ status: "failed", message: redact(message), retryable });
   const gone = viewer.gone;
   set({ status: "reading" });
   try {
     const read = await readBotFile(send, source, drawnOn, taskKey, artifactId, gone);
     if (read === null) return;
     if (read.status === "too-large") return set({ status: "too-large" });
-    if (read.status === "failed") return fail(read.message);
+    if (read.status === "failed") return fail(read.message, read.retryable);
     const { bytes } = read;
     set({ status: "sharing" });
     const outcome = await shareFile(file.name, bytes, viewer);

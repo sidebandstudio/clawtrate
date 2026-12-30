@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { channel } from "node:diagnostics_channel";
 import {
   chmodSync,
   existsSync,
@@ -11,7 +12,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { duplexPair, type Duplex } from "node:stream";
-import type { ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import {
   ASK_FIRST_TOOLS,
@@ -33,6 +34,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { listMemory, memoryChange, revert } from "../src/memory/index.ts";
+import { NotInFront } from "../src/mac/driver.ts";
 import { linkedComputer } from "../src/mac/linked.ts";
 import { macSocket, viaMacSession } from "./mac-session.ts";
 import { botComputer } from "../src/computer.ts";
@@ -99,7 +101,9 @@ import { asksFirst, DECLINED } from "../src/tools/asking.ts";
 import { RULED_OUT as COMPUTER_RULED_OUT } from "../src/tools/computer.ts";
 import { connect, manualClock, owner, rawRequest, serve, type Frame } from "./socket.ts";
 import type { DirectCall } from "../src/server.ts";
+import { startToolProxy, type ToolRequest } from "../src/tool-proxy.ts";
 import type { From } from "../src/turns/speaker.ts";
+import { heldBackMac } from "./held-back-mac.ts";
 import { standInMac } from "./stand-in-mac.ts";
 
 /** A turn that waits until the test lets it go, then says `text`. */
@@ -402,6 +406,129 @@ const raw = (port: number, headers: string) =>
   );
 
 describe("tools for agents", () => {
+  // Use the engine's own tools on both paths, with a local stand-in for the machine link.
+  async function toolPath(path: "engine" | "proxy") {
+    const e = await engine();
+    const { taskId, input } = await e.working();
+    const turnId = e.record.snapshot(taskId).turns[0]!.id;
+    const grant = e.tools.grant("ada", taskId, { elsewhere: path === "proxy", receipts: true })!;
+    const forwarded: Promise<unknown>[] = [];
+    const here = { e, taskId, turnId, input, grant, forwarded };
+    if (path === "engine") return { ...here, server: grant.toolServer };
+    const send = async ({ headers, body }: ToolRequest) => {
+      const reply = await fetch(grant.toolServer.url, {
+        method: "POST",
+        headers: {
+          ...headers,
+          authorization: `Bearer ${grant.toolServer.bearerToken}`,
+          [CALL_TURN_HEADER]: turnId,
+        },
+        body,
+      });
+      const contentType = reply.headers.get("content-type");
+      return {
+        status: reply.status,
+        body: await reply.text(),
+        ...(contentType && { contentType }),
+      };
+    };
+    const proxy = await startToolProxy(
+      (request) => {
+        const result = send(request);
+        forwarded.push(result);
+        return result;
+      },
+      () => turnId,
+    );
+    onTestFinished(() => proxy.close());
+    return { ...here, server: proxy.server };
+  }
+
+  it.each(["engine", "proxy"] as const)(
+    "#7051: the %s closes each tool reply so the next call cannot reuse an idle connection",
+    async (path) => {
+      const { server, taskId } = await toolPath(path);
+      for (const progress of [false, true]) {
+        const params = {
+          name: "read_task",
+          arguments: {},
+          ...(progress && { _meta: { progressToken: 1 } }),
+        };
+        const reply = await fetch(server.url, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${server.bearerToken}`,
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+          },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params }),
+        });
+        expect(await reply.text()).toContain(taskId);
+        if (path === "engine" && progress)
+          expect(reply.headers.get("content-type")).toContain("text/event-stream");
+        expect(reply.headers.get("connection")).toBe("close");
+      }
+    },
+  );
+
+  it.each(["engine", "proxy"] as const)(
+    "#7051: losing the %s reply after a task starts leaves exactly one new task",
+    async (path) => {
+      const { e, server, taskId, turnId, input, grant, forwarded } = await toolPath(path);
+      // Break the program's connection as soon as the new task is committed, before the reply.
+      const host = new URL(server.url).host;
+      const started = channel("http.server.request.start");
+      let current: IncomingMessage | undefined;
+      const watch = (message: unknown) => {
+        const { request } = message as { request: IncomingMessage };
+        if (request.headers.host === host) current = request;
+      };
+      started.subscribe(watch);
+      const stop = e.record.subscribe((event) => {
+        if (event.kind === "task.created") current?.socket.destroy();
+      });
+      onTestFinished(() => {
+        stop();
+        started.unsubscribe(watch);
+      });
+
+      const start = { handoff: "background", message: "Write the notes" };
+      const agent = new ScriptedAgent({
+        turns: [[{ type: "tool", id: "start", tool: "start_task", input: start }]],
+      });
+      const session = await agent.openSession({ ...input, toolServer: server });
+      onTestFinished(() => session.close());
+      const events: AgentEvent[] = [];
+      const done = Promise.withResolvers<void>();
+      session.subscribe((event) => {
+        events.push(event);
+        if (event.type === "turn_ended") done.resolve();
+      });
+      await session.startTurn({ turnId, text: "Start a task", files: [] });
+      await done.promise;
+      // Let the proxy finish forwarding both the original call and its cancellation.
+      await Promise.all(forwarded);
+      e.release();
+      await e.worker.drain();
+      expect(grant.ran?.()).toBe(1);
+      expect(
+        e.record.shell().tasks.filter((task) => task.startedBy?.taskId === taskId),
+      ).toHaveLength(1);
+      expect(events.findLast((event) => event.type === "work_item")).toMatchObject({
+        status: "failed",
+        detail: expect.stringMatching(/^fetch failed: .+/),
+      });
+      expect(JSON.stringify(events)).not.toContain(server.bearerToken);
+    },
+  );
+
+  it("#7457: a bot without a paired iPhone that shows widgets gets no widget tools", async () => {
+    const e = await engine();
+    const { token } = await e.working();
+    const { mcp } = await e.client(token);
+    expect((await mcp.listTools()).tools.filter(({ name }) => name.includes("widget"))).toEqual([]);
+  });
+
   it("F-141 keeps computer use out of an ordinary launch", async () => {
     const e = await engine();
     const { token } = await e.working();
@@ -1027,6 +1154,10 @@ process.stdin.on("data", command => {
   if (String(command) === "i" && fs.existsSync(file + ".dialog")) return console.log("dialog");
   if (/^[kp]/.test(String(command))) return console.log("clear");
   if (String(command) === "u") return console.log("0 0 0 0 0 0 60.000");
+  if (String(command)[0] === "w") {
+    const hits = ["", "1", "1 1"][String(command)[1]];
+    return console.log("501 1 1 0;1 0 0 9999 9999 1|" + hits + "|0 0 0 0 0 0 60.000");
+  }
   if (String(command) === "a") fs.writeFileSync(file, "ready");
   if (String(command) === "s") fs.appendFileSync(file + ".setup", "s");
   console.log(role === "check" || role === "session" ? fs.readFileSync(file, "utf8") : "/9j/" + role);
@@ -1702,6 +1833,68 @@ if (process.argv[2] === "serve") {
     expect(e.record.view((s) => s.openRequests(taskId))).toEqual([]);
   });
 
+  it("#7267: a view says that the bot looks while it takes a picture and for a second after, and never while it types or only writes", async () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const gates = {
+      screenshot: Promise.withResolvers<void>(),
+      type: Promise.withResolvers<void>(),
+    };
+    const started = {
+      screenshot: Promise.withResolvers<void>(),
+      type: Promise.withResolvers<void>(),
+    };
+    const perform = vi.fn<ComputerHost["perform"]>(async ({ action }) => {
+      if (action === "screenshot" || action === "type") {
+        started[action].resolve();
+        await gates[action].promise;
+      }
+      if (action !== "screenshot") return { status: "confirmed" };
+      return { status: "picture", width: 100, height: 100, png: PNG.toString("base64") };
+    });
+    const preview = async () => ({ status: "frame", jpeg: "view" }) as const;
+    const e = await engine({ computerHost: { perform, preview, close: vi.fn() } });
+    e.commit("computer.permission", { botId: "ada", on: true });
+    const { taskId, token } = await e.working();
+    const bot = await e.client(token);
+    const [desk, other] = [await owner(e.server.port), await owner(e.server.port)];
+    const view = async (peer = desk) => {
+      peer.send({ t: "call", id: "v", kind: "computer.view", payload: { taskId, full: false } });
+      return (await peer.next()).value as Record<string, unknown>;
+    };
+    // Before the bot has the Mac there is nothing to say.
+    expect(await view()).not.toHaveProperty("looks");
+    const looking = bot.call("computer", { action: "screenshot" });
+    await started.screenshot.promise;
+    expect(await view()).toMatchObject({ working: true, looks: true });
+    gates.screenshot.resolve();
+    expect((await looking).error).toBe(false);
+    vi.advanceTimersByTime(900);
+    // Two devices are told the same.
+    for (const peer of [desk, other]) expect(await view(peer)).toMatchObject({ looks: true });
+    vi.advanceTimersByTime(200);
+    // No call is out: the bot thinks or writes, however long.
+    for (const peer of [desk, other]) {
+      const said = await view(peer);
+      expect(said).toMatchObject({ working: true });
+      expect(said).not.toHaveProperty("looks");
+    }
+    expect((await bot.call("computer", { action: "screenshot" })).error).toBe(false);
+    const typing = bot.call("computer", { action: "type", text: "A private word" });
+    await started.type.promise;
+    // At once, though it looked less than a second ago, and with nothing of what is typed.
+    const said = await view();
+    expect(said).not.toHaveProperty("looks");
+    expect(JSON.stringify(said)).not.toContain("private word");
+    gates.type.resolve();
+    expect((await typing).error).toBe(false);
+    expect(JSON.stringify(e.record.eventsAfter(0))).not.toContain('"looks"');
+    // Once its run is stopped it has no more to say, though it had just looked.
+    expect((await bot.call("computer", { action: "screenshot" })).error).toBe(false);
+    e.commit("turn.stop", { turnId: e.record.snapshot(taskId).turns[0]!.id });
+    expect(await view()).not.toHaveProperty("looks");
+  });
+
   it("F-145 taking control waits for current input and holds the next bot until handback", async () => {
     const gate = Promise.withResolvers<void>();
     const started = Promise.withResolvers<void>();
@@ -2103,11 +2296,23 @@ if (process.argv[2] === "serve") {
     const { call } = await e.client((await e.working()).token);
     expect((await call("computer", { action: "screenshot" })).error).toBe(false);
     const ok = { error: false, text: "Input sent. Check the result with a screenshot." };
-    // Each call follows the last at once, before the keyboard has moved.
+    // Each window that comes to the front is looked at once before anything goes into it (#7296).
+    // The calls follow each other at once, before the keyboard has moved.
+    const again = {
+      error: true,
+      text:
+        "The screen may have changed since your last screenshot, so this wasn't sent. " +
+        "Take a fresh screenshot before continuing.",
+    };
+    const looks = async (args: Frame) => {
+      expect(await call("computer", args)).toEqual(again);
+      expect((await call("computer", { action: "screenshot" })).error).toBe(false);
+      expect(await call("computer", args)).toEqual(ok);
+    };
     expect(await call("computer", { action: "key", keys: "cmd+space" })).toEqual(ok);
-    expect(await call("computer", { action: "type", text: "TextEdit" })).toEqual(ok);
+    await looks({ action: "type", text: "TextEdit" });
     expect(await call("computer", { action: "key", keys: "enter" })).toEqual(ok);
-    expect(await call("computer", { action: "type", text: "The garden opens" })).toEqual(ok);
+    await looks({ action: "type", text: "The garden opens" });
     expect(landed).toEqual([
       ["Spotlight", "TextEdit"],
       ["Spotlight", "enter"],
@@ -2119,6 +2324,9 @@ if (process.argv[2] === "serve") {
   const LINE = "The garden opens at nine, and the gate stays open until six.";
   const PART = 'Typed the first 32 of 60 characters, ending in "ne, and th", then stopped. ';
   const REST = "Don't type that part again. ";
+  const NOT_SURE =
+    "The next few characters may have been typed too: " +
+    "look at the field with a screenshot before you go on. ";
 
   /** A bot that has looked, with the keyboard in TextEdit. `typed` is what reached it. */
   async function typing(path = "direct") {
@@ -2138,9 +2346,12 @@ if (process.argv[2] === "serve") {
     "#4192: typing that stops part-way says how much went in, and the rest completes it once (%s)",
     async (path) => {
       const { mac, type, typed } = await typing(path);
-      mac.typing = (count) => {
-        // The keyboard moves once the second piece is in.
-        if (count === 2) queueMicrotask(() => (mac.focus = "Clawtrate"));
+      let pieces = 0;
+      mac.typing = (count) => (pieces = count);
+      // The keyboard moves once the second piece is in.
+      mac.checking = () => {
+        if (pieces === 2) mac.focus = "Clawtrate";
+        pieces = 0;
       };
       expect(await type(LINE)).toEqual({ error: true, text: PART + REST + BOT_OWN_WINDOW });
       expect(typed()).toEqual(["The garden opens", " at nine, and th"]);
@@ -2179,6 +2390,22 @@ if (process.argv[2] === "serve") {
     },
   );
 
+  it("#7296: of a piece that isn't sure the bot hears what surely went in and to look at the field, never that nothing more did", async () => {
+    const { mac, type } = await typing();
+    mac.typing = (count) => {
+      if (count === 2) mac.window = 2;
+    };
+    const { error, text } = await type(LINE);
+    expect({ error, text }).toEqual({
+      error: true,
+      text:
+        'Typed the first 16 of 60 characters, ending in "rden opens", then stopped. ' +
+        REST +
+        NOT_SURE +
+        "The screen may have changed while it was typed.",
+    });
+  });
+
   it("#4192: a driver that fails part-way is counted only up to the piece before", async () => {
     const { mac, type, typed } = await typing();
     mac.typing = (count) => {
@@ -2189,7 +2416,8 @@ if (process.argv[2] === "serve") {
       text:
         'Typed the first 16 of 60 characters, ending in "rden opens", then stopped. ' +
         REST +
-        "The next few characters may have been typed too. The bot's computer couldn't carry out that action.",
+        NOT_SURE +
+        "The bot's computer couldn't carry out that action.",
     });
     expect(typed()).toEqual(["The garden opens"]);
   });
@@ -2307,7 +2535,22 @@ if (process.argv[2] === "serve") {
       activity.mock.calls.map(([actor]) => actor && { ...actor, stop: undefined });
     const quiets = () => perform.mock.calls.filter(([{ action }]) => action === "quiet").length;
     const lose = () => socket!.destroy();
-    return { ...stand, clockMac: mac, e, taskId, mcp, call, told, kinds, activity, quiets, lose };
+    /** The Mac's clock goes on, with nobody waiting. */
+    const later = (ms: number) => void (now += ms);
+    return {
+      ...stand,
+      later,
+      clockMac: mac,
+      e,
+      taskId,
+      mcp,
+      call,
+      told,
+      kinds,
+      activity,
+      quiets,
+      lose,
+    };
   }
   const MEANWHILE = {
     error: true,
@@ -2352,8 +2595,9 @@ if (process.argv[2] === "serve") {
   );
 
   it("#4626: what a bot planned from a picture newer than the person's last key goes in after the wait", async () => {
-    const { use, landed, call, quiets } = await atTheMac();
+    const { later, use, landed, call, quiets } = await atTheMac();
     use("key");
+    later(1);
     expect((await call("computer", { action: "screenshot" })).error).toBe(false);
     expect((await call("computer", KEY)).error).toBe(false);
     expect(quiets()).toBe(3);
@@ -2409,10 +2653,9 @@ if (process.argv[2] === "serve") {
         /^Typed the first 16 of \d+ characters, ending in "[^"]+", then stopped\. /,
       );
       expect(text).toContain(
-        "Don't type that part again. The next few characters may have been typed too. " +
-          "The person used the bot's computer meanwhile, so the rest wasn't sent. " +
-          "Take a fresh screenshot before continuing.",
+        REST + NOT_SURE + "The person used the bot's computer while it was typed.",
       );
+      expect(text).not.toContain("wasn't sent");
       expect(landed).toHaveLength(2);
       expect(quiets()).toBe(10);
       expect(await told()).toBeUndefined();
@@ -2505,7 +2748,7 @@ if (process.argv[2] === "serve") {
   });
 
   it("#4626: a routine that left the Mac after 2 minutes runs again at its next time and uses it", async () => {
-    const { clockMac, use, landed, e, taskId } = await atTheMac();
+    const { later, clockMac, use, landed, e, taskId } = await atTheMac();
     const status = (task: string) => e.record.snapshot(task).turns.at(-1)?.status;
     const end = async (task: string) => {
       for (const resolve of e.held.splice(0)) resolve();
@@ -2539,6 +2782,7 @@ if (process.argv[2] === "serve") {
     await end(first.task);
     expect(landed).toEqual([]);
     delete clockMac.second;
+    later(1);
     const second = await next();
     expect((await second.call("computer", KEY)).error).toBe(false);
     expect(landed).toEqual([["TextEdit", "enter"]]);
@@ -2549,8 +2793,10 @@ if (process.argv[2] === "serve") {
     const { mac, type, typed } = await typing();
     const family = "👨‍👩‍👧‍👦";
     const text = "Planting day " + family.repeat(3) + " é\u0301\nBring gloves";
-    mac.typing = (count) => {
-      if (count === 3) queueMicrotask(() => (mac.focus = "Clawtrate"));
+    let pieces = 0;
+    mac.typing = (count) => (pieces = count);
+    mac.checking = () => {
+      if (pieces === 3) mac.focus = "Clawtrate";
     };
     expect(await type(text)).toEqual({
       error: true,
@@ -2584,6 +2830,11 @@ if (process.argv[2] === "serve") {
     { then: "own window", path: "direct", reason: BOT_OWN_WINDOW },
     { then: "own window", path: "linked", reason: BOT_OWN_WINDOW },
     {
+      then: "own window within the piece",
+      path: "direct",
+      reason: "The screen may have changed while it was typed.",
+    },
+    {
       then: "accessibility",
       path: "direct",
       reason: "Clawtrate needs Accessibility access on the bot's computer.",
@@ -2592,9 +2843,14 @@ if (process.argv[2] === "serve") {
     "#4197: when a long character is cut off after its first part, the bot is told to look first ($then, $path)",
     async ({ then, path, reason }) => {
       const { e, mac, taskId, type, typed } = await typing(path);
-      mac.typing = () => {
+      let pieces = 0;
+      mac.typing = (count) => {
+        pieces = count;
         if (then === "accessibility") mac.check = then;
-        else queueMicrotask(() => (mac.focus = "Clawtrate"));
+        if (then === "own window within the piece") queueMicrotask(() => (mac.focus = "Clawtrate"));
+      };
+      mac.checking = () => {
+        if (then === "own window" && pieces === 1) mac.focus = "Clawtrate";
       };
       // One character of 41 code points. The driver gets 16 at a time.
       const long = "x" + "\u0301".repeat(40);
@@ -2658,8 +2914,13 @@ if (process.argv[2] === "serve") {
       unanswered();
       expect(landed).toEqual([]);
       // The turn goes on with the same picture.
+      expect((await call("computer", { action: "click", x: 120, y: 20 })).text).toContain(
+        "The app there isn't the one in front",
+      );
+      // Once TextEdit is in front, the bot looks before it clicks and types there (#7296).
+      mac.focus = "TextEdit";
+      expect((await call("computer", { action: "screenshot" })).error).toBe(false);
       expect((await call("computer", { action: "click", x: 120, y: 20 })).error).toBe(false);
-      expect(mac.focus).toBe("TextEdit");
       expect((await call("computer", { action: "type", text: "yes" })).error).toBe(false);
       expect(landed).toEqual([
         ["TextEdit", "click"],
@@ -2706,8 +2967,9 @@ if (process.argv[2] === "serve") {
       unanswered();
       expect(landed).toEqual([]);
       const sent = { t: "answer", ok: true, value: true };
+      // The driver sends nothing to an app that isn't in front.
+      mac.focus = "TextEdit";
       expect(await input({ action: "click", x: 0.8, y })).toEqual(sent);
-      expect(mac.focus).toBe("TextEdit");
       expect(await input({ action: "type", text: "y" })).toEqual(sent);
     },
     15000,
@@ -2791,6 +3053,9 @@ if (process.argv[2] === "serve") {
       "change_app_records",
       "make_app",
       "revise_app",
+      "widget_guide",
+      "make_widget",
+      "update_widget",
       "make_bot",
       "list_bot_teams",
       "propose_bot_team",
@@ -3391,6 +3656,89 @@ if (process.argv[2] === "serve") {
     expect(turns.map((turn) => turn.status)).toEqual(["stopped", "finished"]);
   });
 
+  async function waitingLead(canSteer: boolean) {
+    const e = await engine({ canSteer });
+    e.commit("bot.create", { name: "Cy", job: "", agent: "codex", permissions: "full" });
+    await e.worker.drain();
+    const teamId = e.commit("botTeam.create", {
+      name: "Bakery",
+      leadBotId: "ada",
+      route: "open",
+      members: ["ada", "bo", "cy"].map((botId) => ({ botId, role: "" })),
+    }).receipt.made[0]!;
+    const taskId = e.commit("botTeam.chat", { teamId }).receipt.made[0]!;
+    e.commit("message.send", { taskId, text: "Check stock." });
+    const first = e.record.snapshot(taskId).messages[0]!.id;
+    const { call } = await e.client(await e.sessionOf(taskId));
+    const reply = call("message_bot", { bot: "Bo", message: "How many loaves?", wait: true });
+    reply.catch(() => undefined);
+    await vi.waitFor(() => expect(e.held).toHaveLength(2));
+    const bo = e.record.shell().tasks.find((task) => task.botId === "bo" && !task.isMain)!.id;
+    return { e, taskId, first, reply, bo };
+  }
+
+  it.each([false, true])(
+    "#7901: a message to another bot or the helper leaves the lead waiting for the original reply (can steer: %s)",
+    async (canSteer) => {
+      const { e, taskId, reply, bo } = await waitingLead(canSteer);
+      for (const botId of ["cy", "bo"]) {
+        const sent = e.commit("task.handTo", { taskId, botId, text: "Check the flour too." });
+        expect(sent.receipt.status).toBe("accepted");
+      }
+      const scheduled = e.commit("checkin.schedule", {
+        botId: "ada",
+        taskId,
+        target: "one-task",
+        text: "Check again.",
+        schedule: { kind: "once", at: 99_000_000 },
+      });
+      const checkInId = (scheduled.events[0]?.payload.checkIn as { id: string }).id;
+      expect(e.commit("checkin.run", { checkInId }).events).toContainEqual(
+        expect.objectContaining({ kind: "message.sent", taskId }),
+      );
+      if (canSteer) {
+        const queued = e.commit("message.send", { taskId, text: "Next job.", queue: true });
+        expect(queued.receipt.status).toBe("accepted");
+        expect(e.record.snapshot(taskId).turns.at(-1)?.status).toBe("queued");
+      }
+      // Only Bo's original run answers. The lead is still in the same run.
+      e.held.splice(1, 1)[0]!();
+      const answer = await reply;
+      e.release();
+      await e.worker.drain();
+      expect(answer).toEqual({ text: "Done", error: false });
+      e.runner.close();
+      e.record.close();
+      const reopened = testRecord(e.path);
+      expect(reopened.view((state) => state.handoffOf(bo)?.replyLate)).toBe(false);
+      expect(reopened.snapshot(taskId).messages.flatMap((m) => m.handedTo?.botId ?? [])).toEqual([
+        "cy",
+        "bo",
+      ]);
+    },
+  );
+
+  it.each([
+    [false, false],
+    [true, false],
+    [false, true],
+    [true, true],
+  ])(
+    "#7901: writing to the whole chat still ends the lead's wait (can steer: %s, thread reply: %s)",
+    async (canSteer, thread) => {
+      const { e, taskId, first, reply } = await waitingLead(canSteer);
+      const sent = e.commit("message.send", {
+        taskId,
+        text: "Leave the loaves.",
+        ...(thread && { replyTo: first }),
+      });
+      expect(sent.receipt.status).toBe("accepted");
+      expect((await reply).text).toContain("Its reply did not come in time.");
+      e.release();
+      await e.worker.drain();
+    },
+  );
+
   it.each([true, false])(
     "#4255: the person's message ends a wait for another bot, which works on (into the running turn: %s)",
     async (canSteer) => {
@@ -3811,7 +4159,7 @@ if (process.argv[2] === "serve") {
       taskId,
       nextRunAt: 3_610_000,
     });
-    expect(once.first).toBe("1970-01-01T01:00:10.000Z");
+    expect(once.first).toBe("1970-01-01 01:00:10 (UTC)");
     const every = await scheduled({
       text: "Check the inbox.",
       name: "Inbox",
@@ -3826,6 +4174,7 @@ if (process.argv[2] === "serve") {
       taskId: null,
       nextRunAt: 1_810_000,
     });
+    expect(every.first).toBe("1970-01-01 00:30 (UTC)");
     // 1 January 1970 was a Thursday: 08:00 in Berlin is 07:00 UTC.
     const cron = await scheduled({
       text: "Morning brief.",
@@ -3839,6 +4188,8 @@ if (process.argv[2] === "serve") {
       taskId,
       nextRunAt: 25_200_000,
     });
+    // #7339: in the zone it keeps, as the chat's line says it.
+    expect(cron.first).toBe("1970-01-01 08:00 (Europe/Berlin)");
     expect(
       e.record
         .snapshot(taskId)
@@ -4358,6 +4709,40 @@ if (process.argv[2] === "serve") {
     expect(input.instructions).toContain(rule);
     expect(tools.find((tool) => tool.name === "set_bot_picture")?.description).toContain(rule);
   });
+
+  it.each([false, true])(
+    "#7999: a waiting bot can find the end of a long reply when reading is available (blocked: %s)",
+    async (blocked) => {
+      const long = "Details ".repeat(1100) + "Use the blue door.";
+      const e = await engine({ says: long });
+      if (blocked)
+        e.commit("bot.update", { botId: "ada", rules: { deny: ["mcp__clawtrate__read_task"] } });
+      const { token } = await e.working();
+      const { call } = await e.client(token);
+      await vi.waitFor(() => expect(e.held).toHaveLength(1));
+      const answer = call("message_bot", { bot: "Bo", message: "Which door?", wait: true });
+      await vi.waitFor(() => expect(e.held).toHaveLength(2));
+      e.held.pop()!();
+      const { text, error } = await answer;
+      expect(error).toBe(false);
+      expect(text).toContain("Only the beginning of the reply is shown.");
+      expect(text).toContain("Details");
+      expect(text).not.toContain("Use the blue door.");
+      if (blocked) {
+        expect(text).not.toContain("read_task");
+      } else {
+        const task_id = /read_task with task_id "([^"]+)"/.exec(text)?.[1];
+        expect(task_id).toBeTruthy();
+        const read = await call("read_task", { task_id });
+        expect(read.error).toBe(false);
+        expect(JSON.parse(read.text).messages.at(-1).text).toBe(long);
+      }
+      expect(
+        e.record.shell().tasks.filter((task) => task.botId === "bo" && !task.isMain),
+      ).toHaveLength(1);
+      e.release();
+    },
+  );
 
   it("messages another bot, waits for its reply when asked, and stops a loop of bots", async () => {
     const e = await engine();
@@ -5154,6 +5539,10 @@ if (process.argv[2] === "serve") {
     expect(read.messages.at(-1)?.text.startsWith(String(READ_TASK_MESSAGES - 1))).toBe(true);
   });
 
+  // The notice and the reply share the tool's limit. This record gives every task a UUID.
+  const notice = (taskId: string) =>
+    `Only the beginning of the reply is shown. For the full reply, call read_task with task_id "${taskId}".\n`;
+  const room = MAX_TOOL_RESULT_CHARS - notice(randomUUID()).length;
   /** Bo's reply `says`, as `message_bot` hands it to Ada. */
   const replyOf = async (says: string) => {
     const e = await engine({ says });
@@ -5162,7 +5551,8 @@ if (process.argv[2] === "serve") {
     await vi.waitFor(() => expect(e.held).toHaveLength(2));
     // Bo's turn ends; Ada's, which waits for it, runs on.
     e.held.splice(1)[0]!();
-    return reply;
+    const task = e.record.shell().tasks.find((each) => each.botId === "bo" && !each.isMain)!;
+    return { result: await reply, prefix: notice(task.id) };
   };
   const LEFT_OUT = "\n[The rest is left out.]";
 
@@ -5174,19 +5564,23 @@ if (process.argv[2] === "serve") {
     ["a letter with its accents", "xx", "e\u0301\u0323", 4],
     ["emoji that end at the limit", "", "\u{1fab4}", 8],
   ])("#3977: a long tool result ends in whole characters: %s", async (_, before, char, kept) => {
-    // A reply holds at most 8,000 characters, so these are 16 units each: they leave the last 16.
-    const filled = `e${"\u0301".repeat(15)}`.repeat(MAX_TOOL_RESULT_CHARS / 16 - 1) + before;
-    expect(await replyOf(filled + char.repeat(20))).toEqual({
-      text: `${filled}${char.repeat(kept)}${LEFT_OUT}`,
+    // Leave 16 units before adding `before`, with fewer than 8,000 visible characters.
+    const filled =
+      `e${"\u0301".repeat(15)}`.repeat(Math.floor(room / 16) - 1) + "x".repeat(room % 16) + before;
+    // The reply alone must exceed the limit for the notice to be added.
+    const { result, prefix } = await replyOf(filled + char.repeat(100));
+    expect(result).toEqual({
+      text: `${prefix}${filled}${char.repeat(kept)}${LEFT_OUT}`,
       error: false,
     });
   });
 
   it("#3977: a tool result that is one endless character is still cut near the limit, between code points", async () => {
-    const endless = "\u{1f469}\u200d".repeat(30_000);
-    // The limit falls between the two halves of an emoji.
-    expect(await replyOf(endless)).toEqual({
-      text: `${endless.slice(0, MAX_TOOL_RESULT_CHARS - 1)}${LEFT_OUT}`,
+    // Each joined emoji uses three units. Leave one unit for the final emoji at the limit.
+    const endless = "x".repeat((room - 1) % 3) + "\u{1f469}\u200d".repeat(30_000);
+    const { result, prefix } = await replyOf(endless);
+    expect(result).toEqual({
+      text: `${prefix}${endless.slice(0, room - 1)}${LEFT_OUT}`,
       error: false,
     });
   });
@@ -6232,6 +6626,191 @@ describe("proof that a call is the engine's own", () => {
     return { turnId, report, marks };
   };
 
+  it.each(["this Mac", "linked"] as const)(
+    "#7987: a refused line on %s leaves the completed line on the card and out of the retry",
+    async (way) => {
+      const { mac, host, landed } = standInMac(PNG.toString("base64"));
+      mac.focus = "TextEdit";
+      mac.typing = (piece) => {
+        if (piece === 3) throw new NotInFront();
+      };
+      const e = await engine({ computerHost: heldBackMac(way, host).mac });
+      e.commit("computer.permission", { botId: "ada", on: true });
+      const { taskId, input, token } = await e.working();
+      const { report, turnId } = reporter(e, taskId);
+      await vi.waitFor(() => expect(e.given).toHaveLength(1));
+      const { call } = await e.client(token);
+      await call("computer", { action: "screenshot" });
+      const item = { id: "typing", title: "clawtrate: computer" };
+      report({ ...item, status: "running" });
+      const result = await call("computer", {
+        action: "type",
+        text: "first\nsecond",
+        [ENGINE_TICKET_ARGUMENT]: input.toolServer!.ticket!(turnId, item.id),
+      });
+      expect(landed).toEqual([
+        ["TextEdit", "first"],
+        ["TextEdit", "\n"],
+      ]);
+      expect(result.error).toBe(true);
+      expect.soft(result.text).toContain("Typed the first 6 of 12 characters");
+      expect.soft(result.text).toContain("Don't type that part again.");
+      expect.soft(result.text).toContain("the rest wasn't sent");
+      expect.soft(result.text).not.toContain("The next few characters may have been typed");
+      expect.soft(result.text).not.toContain("this wasn't sent");
+      report({ ...item, status: "failed", detail: result.text });
+      await vi.waitFor(() =>
+        expect(e.record.snapshot(taskId).items.find(({ id }) => id === item.id)).toMatchObject({
+          status: "failed",
+          detail: "Typing stopped after 6 characters because the app wasn't in front.",
+        }),
+      );
+    },
+  );
+
+  it.each([
+    ["this Mac", "task"],
+    ["this Mac", "menu"],
+    ["linked", "task"],
+    ["linked", "menu"],
+  ] as const)(
+    "#8016: Stop on %s from the %s keeps the first part of the text on the card",
+    async (way, from) => {
+      const began = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const { mac, host, landed } = standInMac(PNG.toString("base64"));
+      mac.focus = "TextEdit";
+      mac.typing = () => {
+        mac.checking = () => {
+          began.resolve();
+          return release.promise;
+        };
+      };
+      const activity = vi.fn<NonNullable<ComputerHost["activity"]>>();
+      const transport = heldBackMac(way, {
+        ...host,
+        activity,
+        close() {
+          host.close();
+          release.resolve();
+        },
+      });
+      const e = await engine({ computerHost: transport.mac });
+      e.commit("computer.permission", { botId: "ada", on: true });
+      const { taskId, input, token } = await e.working();
+      const { report, turnId } = reporter(e, taskId);
+      await vi.waitFor(() => expect(e.given).toHaveLength(1));
+      const { call } = await e.client(token);
+      await call("computer", { action: "screenshot" });
+      const item = { id: "typing", title: "clawtrate: computer" };
+      report({ ...item, status: "running" });
+      const typing = call("computer", {
+        action: "type",
+        text: "abcdefghijklmnop and more",
+        [ENGINE_TICKET_ARGUMENT]: input.toolServer!.ticket!(turnId, item.id),
+      });
+      await began.promise;
+      if (from === "menu") activity.mock.lastCall![0]!.stop();
+      else {
+        const stop = e.tools.computer!["computer.stop"] as DirectCall;
+        expect(await stop({ taskId }, new AbortController().signal)).toEqual({ value: true });
+      }
+      const result = await typing;
+      expect(result).toEqual({ error: true, text: "Computer use stopped." });
+      expect(landed).toEqual([["TextEdit", "abcdefghijklmnop"]]);
+      report({ ...item, status: "failed", detail: result.text });
+      await vi.waitFor(() =>
+        expect(e.record.snapshot(taskId).items.find(({ id }) => id === item.id)).toMatchObject({
+          status: "failed",
+          detail: "Typing stopped after 16 characters.",
+        }),
+      );
+    },
+  );
+
+  it.each(["linked", "this Mac"] as const)(
+    "#8016: %s gives up on a missing count and a new session can start immediately",
+    async (way) => {
+      const began = Promise.withResolvers<void>();
+      const { mac } = heldBackMac(way, {
+        async perform(action) {
+          if (action.action !== "type") return { status: "ready" };
+          began.resolve();
+          return new Promise<never>(() => {});
+        },
+        close() {},
+      });
+      const signal = new AbortController();
+      mac.activity!({ kind: "bot", name: "A", stop() {} });
+      const typing = mac.perform({ action: "type", text: "first" }, signal.signal);
+      await began.promise;
+      mac.activity!(null);
+      signal.abort();
+      mac.activity!({ kind: "bot", name: "B", stop() {} });
+      expect(await mac.perform({ action: "check" }, new AbortController().signal)).toEqual({
+        status: "ready",
+      });
+      expect(await typing).toEqual({ status: "failed" });
+      mac.activity!(null);
+    },
+  );
+
+  it.each([
+    [{ count: 4 }, "Typing stopped after 4 characters."],
+    [{ count: 1, unsure: true }, "Typing stopped after at least 1 character."],
+    [{ count: 0, unsure: true }, "Typing stopped, but some text may already be in the field."],
+    [undefined, "Typing stopped, but some text may already be in the field."],
+  ] as const)(
+    "#8016: Stop keeps the Mac's last typing count on the card without quoting the text (%j)",
+    async (typed, detail) => {
+      const began = Promise.withResolvers<void>();
+      const perform = vi.fn<ComputerHost["perform"]>(async (action, signal) => {
+        if (action.action === "screenshot")
+          return { status: "picture", png: "AA==", width: 10, height: 10 };
+        if (action.action !== "type") return { status: "ready" };
+        began.resolve();
+        await new Promise<void>((resolve) =>
+          signal.addEventListener("abort", () => resolve(), { once: true }),
+        );
+        return { status: "failed", typed };
+      });
+      const e = await engine({ computerHost: { perform, close: vi.fn() } });
+      e.commit("computer.permission", { botId: "ada", on: true });
+      const { taskId, input, token } = await e.working();
+      const { report, turnId } = reporter(e, taskId);
+      await vi.waitFor(() => expect(e.given).toHaveLength(1));
+      const { call } = await e.client(token);
+      await call("computer", { action: "screenshot" });
+      const title = "clawtrate: computer";
+      const type = async (id: string) => {
+        report({ id, status: "running", title });
+        const ticket = input.toolServer!.ticket!(turnId, id);
+        const result = await call("computer", {
+          action: "type",
+          text: "a full paragraph",
+          [ENGINE_TICKET_ARGUMENT]: ticket,
+        });
+        expect(result).toEqual({ error: true, text: "Computer use stopped." });
+        const changed = until(
+          e.record,
+          ({ kind, payload }) =>
+            kind === "item.changed" && payload.itemId === id && payload.status === "failed",
+        );
+        report({ id, status: "failed", title, detail: result.text });
+        const row = { status: "failed", detail: id === "during" ? detail : result.text };
+        expect((await changed).payload).toMatchObject(row);
+        expect(e.record.snapshot(taskId).items.find((item) => item.id === id)).toMatchObject(row);
+      };
+      const typing = type("during");
+      await began.promise;
+      const stop = e.tools.computer!["computer.stop"] as DirectCall;
+      expect(await stop({ taskId }, new AbortController().signal)).toEqual({ value: true });
+      await typing;
+      await type("later");
+      expect(perform.mock.calls.filter(([action]) => action.action === "type")).toHaveLength(1);
+    },
+  );
+
   it("#3844: a message refused with no card is marked as one no bot was given; one the person declined, or input the tool won't take, isn't", async () => {
     const e = await engine({ asks: true });
     const { taskId, input, token } = await e.working();
@@ -6399,6 +6978,127 @@ describe("proof that a call is the engine's own", () => {
       ]),
     );
   });
+
+  it.each([false, true])(
+    "#7987: the Mac card distinguishes unsent, uncertain and interrupted input in the live and saved record (receipts %s)",
+    async (receipts) => {
+      const perform = vi.fn<ComputerHost["perform"]>(async ({ action }) => {
+        if (action === "screenshot")
+          return { status: "picture", png: "AA==", width: 10, height: 10 };
+        if (action === "check") return { status: "ready" };
+        return { status: "confirmed" };
+      });
+      const e = await engine({ receipts, computerHost: { perform, close: vi.fn() } });
+      e.commit("computer.permission", { botId: "ada", on: true });
+      const { taskId, input, token } = await e.working();
+      const { report, turnId } = reporter(e, taskId);
+      await vi.waitFor(() => expect(e.given).toHaveLength(1));
+      const { mcp, call } = await e.client(token);
+      const click = { action: "click", x: 1, y: 1 };
+      const check = async (id: string, args: Frame, error: boolean, detail?: string) => {
+        const title = "clawtrate: computer";
+        report({ id, status: "running", title });
+        const ticket = receipts ? undefined : input.toolServer!.ticket!(turnId, id);
+        const result = await mcp.callTool({
+          name: "computer",
+          arguments: { ...args, ...(ticket && { [ENGINE_TICKET_ARGUMENT]: ticket }) },
+        });
+        expect(result.isError === true).toBe(error);
+        const told = (result.content as { text: string }[])[0]!.text;
+        const receipt = (result._meta as Record<string, unknown> | undefined)?.[ENGINE_RECEIPT];
+        const proof = receipts ? { engineReceipt: String(receipt) } : {};
+        const changed = until(
+          e.record,
+          ({ kind, payload }) =>
+            kind === "item.changed" && payload.itemId === id && payload.status !== "running",
+        );
+        report({ id, status: error ? "failed" : "completed", title, detail: told, ...proof });
+        const row = {
+          engineTool: "computer",
+          status: detail ? "failed" : "completed",
+          detail: detail ?? told,
+        };
+        expect.soft((await changed).payload).toMatchObject(row);
+        expect
+          .soft(e.record.snapshot(taskId).items.find((item) => item.id === id))
+          .toMatchObject(row);
+        expect
+          .soft(e.record.readers()["task.item"]!({ taskId, turnId, itemId: id }))
+          .toMatchObject({
+            value: { item: { ...row, detail: told } },
+          });
+      };
+      await check(
+        "first",
+        click,
+        false,
+        "The click wasn't sent because the bot needed a new screenshot.",
+      );
+      await call("computer", { action: "screenshot" });
+      await check("sent", click, false);
+      perform.mockResolvedValueOnce({ status: "slow" });
+      await check(
+        "slow",
+        click,
+        true,
+        "The click wasn't sent because System Settings didn't answer in time.",
+      );
+      perform.mockResolvedValueOnce({ status: "slow", typed: { count: 3 } });
+      await check(
+        "slowRest",
+        { action: "type", text: "abcdef" },
+        true,
+        "Typing stopped after 3 characters because System Settings didn't answer in time.",
+      );
+      perform.mockResolvedValueOnce({ status: "behind" });
+      await check("behind", click, true, "The click wasn't sent because the app wasn't in front.");
+      perform.mockResolvedValueOnce({ status: "elsewhere" });
+      await check(
+        "uncertain",
+        click,
+        true,
+        "The click was sent, but Clawtrate couldn't tell where it landed.",
+      );
+      perform.mockResolvedValueOnce({ status: "own-window" });
+      await check(
+        "own",
+        click,
+        true,
+        "The click wasn't sent because it could have reached Clawtrate's own window.",
+      );
+      perform
+        .mockResolvedValueOnce({ status: "person" })
+        .mockResolvedValueOnce({ status: "stale" });
+      await check("busy", click, true, "The click wasn't sent because someone was using the Mac.");
+      await call("computer", { action: "screenshot" });
+      for (const [status, reason] of [
+        ["recording", "Clawtrate needed Screen Recording access"],
+        ["accessibility", "Clawtrate needed Accessibility access"],
+        ["stale", "the screen may have changed"],
+      ] as const) {
+        perform.mockResolvedValueOnce({ status, typed: { count: 2, unsure: true } });
+        await check(
+          status,
+          { action: "type", text: "abcdef" },
+          true,
+          `Typing stopped after at least 2 characters because ${reason}.`,
+        );
+      }
+      perform.mockResolvedValueOnce({ status: "dialog", typed: { count: 3 } });
+      await check(
+        "part",
+        { action: "type", text: "abcdef" },
+        false,
+        "Typing stopped after 3 characters because a prompt needed your answer.",
+      );
+      await check(
+        "again",
+        click,
+        false,
+        "The click wasn't sent because a prompt needed your answer.",
+      );
+    },
+  );
 
   it("#6966: a refused app's row says its words for the person, by its ticket or its receipt, and only its own read has what the bot was told", async () => {
     for (const receipts of [false, true]) {

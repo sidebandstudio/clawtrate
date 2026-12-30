@@ -435,6 +435,8 @@ describe("the plan", () => {
       ...UNIT_ONLY,
       code: true,
     });
+    // Loaded before each unit test file, on the Mac and Windows too.
+    expect(pr(["test/own-folders.ts"])).toMatchObject({ code: true, macos: true, windows: true });
     expect(pr(["test/run-temp.ts"])).toEqual({
       ...UNIT_ONLY,
       code: true,

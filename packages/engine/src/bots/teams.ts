@@ -16,12 +16,12 @@ import {
   reachesComputer,
   type BotClosedTo,
   type BotTeam,
-  type BotTeamLeft,
   type BotTeamMember,
   type BotTeamRoute,
   type ShellBotTeam,
 } from "../wire/frames.ts";
 import { NOT_IN_TEAM } from "../connections/google-models.ts";
+import { keepLeadOnly } from "./lead-only.ts";
 import { isClosedTo } from "./bot.ts";
 import { sameName, whyNotReady } from "./record.ts";
 import {
@@ -210,6 +210,16 @@ function settingsOf(
 const teamNamed = (state: StateView, payload: Payload): KeptBotTeam | undefined =>
   state.botTeams().find((team) => team.id === payload.teamId);
 
+/** Only chats still carrying the team's name follow a rename, including one made by Undo. */
+function renameChats(state: StateView, before: KeptBotTeam, title: string) {
+  if (title === before.name) return [];
+  return state.botTeamChatsCalled(before.id, before.name).map((taskId) => ({
+    kind: "task.titled",
+    taskId,
+    payload: { title, source: "team" },
+  }));
+}
+
 export const BOT_TEAM_PROPOSE_NOT_HERE =
   "A bot team is proposed only in an open chat the person started.";
 export const BOT_TEAM_PROPOSE_NOT_ASKED =
@@ -245,12 +255,7 @@ export const BOT_TEAM_DECIDERS: Record<string, Decider> = {
     const settings = settingsOf(state, payload, before);
     if ("refused" in settings) return settings;
     const team = { id: before.id, ...settings };
-    const chats = team.name === before.name ? [] : state.botTeamChatsCalled(team.id, before.name);
-    const titled = chats.map((taskId) => ({
-      kind: "task.titled",
-      taskId,
-      payload: { title: team.name, source: "team" },
-    }));
+    const titled = renameChats(state, before, team.name);
     const receipt = botTeamReceipt(state, payload, { did: "changed", team });
     return {
       events: [{ kind: "botTeam.changed", payload: { team } }, ...titled, ...receipt],
@@ -308,17 +313,31 @@ export const BOT_TEAM_DECIDERS: Record<string, Decider> = {
     return { events: [{ kind: "botTeam.removed", payload: { teamId: team.id } }], effects: [] };
   },
 
-  /** Puts back a team removed within the hour, as it was but for a bot deleted for good since. */
+  /**
+   * Puts back a team removed within the hour, as it was but for a bot deleted for good since. If
+   * another team took its name, it has a number after it.
+   */
   "botTeam.restore"(state, { payload, at }) {
     const kept =
       typeof payload.teamId === "string" ? state.removedBotTeam(payload.teamId) : undefined;
     if (kept === undefined || at >= kept.removedAt + BOT_TEAM_KEEP_MS) {
       return { refused: BOT_TEAM_NOT_KEPT };
     }
-    if (state.botTeams().length >= BOT_TEAMS_MAX) return { refused: BOT_TEAMS_FULL };
+    const teams = state.botTeams();
+    if (teams.length >= BOT_TEAMS_MAX) return { refused: BOT_TEAMS_FULL };
     const { id, name } = kept.team;
-    if (nameTaken(state, name)) return { refused: BOT_TEAM_NAME_TAKEN };
-    return { events: [{ kind: "botTeam.restored", payload: { teamId: id } }], effects: [] };
+    const back: { teamId: string; name?: string } = { teamId: id };
+    for (let n = 2; teams.some((team) => sameName(team.name, back.name ?? name)); n++) {
+      const suffix = ` ${n}`;
+      let stem = "";
+      for (const character of name) {
+        if (stem.length + character.length + suffix.length > BOT_TEAM_NAME_MAX_CHARS) break;
+        stem += character;
+      }
+      back.name = stem.trimEnd() + suffix;
+    }
+    const titled = renameChats(state, kept.team, back.name ?? name);
+    return { events: [{ kind: "botTeam.restored", payload: back }, ...titled], effects: [] };
   },
 };
 
@@ -363,9 +382,14 @@ export const BOT_TEAM_PROJECTORS: Record<string, Projector> = {
     );
   },
   "botTeam.proposal.receipt": receiptProjector,
-  "botTeam.restored"(db, event) {
-    db.prepare("UPDATE bot_teams SET removed_at = NULL WHERE id = ?").run(
-      String(event.payload.teamId),
+  "botTeam.restored"(db, { payload }) {
+    keepLeadOnly(db);
+    const id = String(payload.teamId);
+    db.prepare("UPDATE bot_teams SET removed_at = NULL WHERE id = ?").run(id);
+    if (typeof payload.name !== "string") return;
+    db.prepare("UPDATE bot_teams SET name = ?, revision = revision + 1 WHERE id = ?").run(
+      payload.name,
+      id,
     );
   },
 };
@@ -417,8 +441,8 @@ function toShown(db: DatabaseSync, team: KeptBotTeam): BotTeam {
 /** The teams not removed, each with what its bots are now. */
 const shownTeams = (db: DatabaseSync): BotTeam[] => teamsOf(db).map((team) => toShown(db, team));
 
-/** The same teams for the shell, each with the chat a person goes on with. */
-export function shellBotTeams(db: DatabaseSync): ShellBotTeam[] {
+/** Record the matching chats newest first, once for all viewers of this shell. */
+export function shellBotTeams(db: DatabaseSync, matching?: Map<string, string[]>): ShellBotTeam[] {
   return shownTeams(db).map((team) => {
     const chats = db
       .prepare(
@@ -428,11 +452,18 @@ export function shellBotTeams(db: DatabaseSync): ShellBotTeam[] {
          ORDER BY chat.rowid DESC`,
       )
       .all(team.id, team.route, team.leadBotId);
-    const now = team.members.map((member) => member.botId).toSorted();
-    const same = chats.find((chat) => {
+    const now = team.members
+      .map((member) => member.botId)
+      .toSorted()
+      .join();
+    const same: string[] = [];
+    for (const chat of chats) {
       const began = (JSON.parse(String(chat.members_json)) as Member[]).map((each) => each.botId);
-      return began.toSorted().join() === now.join();
-    });
+      if (began.toSorted().join() !== now) continue;
+      same.push(String(chat.task_id));
+      if (!matching) break;
+    }
+    if (same.length) matching?.set(team.id, same);
     const members = team.members.map((member) =>
       member.removed
         ? {
@@ -443,32 +474,10 @@ export function shellBotTeams(db: DatabaseSync): ShellBotTeam[] {
           }
         : member,
     );
-    return { ...team, members, chatId: same === undefined ? null : String(same.task_id) };
+    return { ...team, members, chatId: same[0] ?? null };
   });
 }
 
 export const BOT_TEAM_READERS: Record<string, Reader> = {
   "botTeams.list": (db) => ({ value: { teams: shownTeams(db) } }),
-
-  /** What deleting the bot for good would change: the question before it names these. */
-  "bot.teams"(db, { botId }) {
-    if (typeof botId !== "string") return { refused: "Bad read." };
-    const teams = db
-      .prepare(
-        `SELECT id, name, lead_bot_id IS :bot AS leads,
-           (SELECT COUNT(*) FROM bot_team_chats JOIN tasks ON tasks.id = bot_team_chats.task_id
-              WHERE team_id = bot_teams.id AND tasks.bot_id = :bot) AS chats
-         FROM bot_teams WHERE removed_at IS NULL AND (chats > 0
-           OR id IN (SELECT team_id FROM bot_team_members WHERE bot_id = :bot))
-         ORDER BY rowid`,
-      )
-      .all({ bot: botId })
-      .map((row): BotTeamLeft => ({
-        id: String(row.id),
-        name: String(row.name),
-        leads: row.leads === 1,
-        chats: Number(row.chats),
-      }));
-    return { value: { teams } };
-  },
 };

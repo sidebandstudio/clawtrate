@@ -1,0 +1,531 @@
+/* A widget as the iPhone draws it (WidgetFace.tsx), in its own points: an iPhone 17's sizes, the text
+   sizes and colours of apps/mobile/config/widgets/WidgetBlocks.swift. Its look is the phone's, so it
+   follows light and dark and nothing of the person's theme. */
+.widget {
+  --widget-tint: light-dark(var(--widget-light), var(--widget-dark));
+  --widget-ink: light-dark(#111213, #f3f3f2);
+  --widget-quiet: light-dark(#55575b, #b4b6b9);
+  --widget-good: light-dark(#0a6e5c, #3ee6c1);
+  --widget-warn: light-dark(#935600, #f0b45a);
+  --widget-bad: light-dark(#b3261e, #ff8a80);
+  --widget-track: light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.14));
+  --widget-card: light-dark(rgb(0 0 0 / 0.045), rgb(255 255 255 / 0.07));
+  --widget-badge: color-mix(in srgb, var(--widget-tint) 18%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-sizing: border-box;
+  width: 170px;
+  height: 170px;
+  padding: 16px;
+  overflow: hidden;
+  border-radius: 26px;
+  background: light-dark(#fff, #1c1d1f);
+  color: var(--widget-ink);
+  font:
+    500 14px/1.2 "Figtree Variable",
+    sans-serif;
+  text-align: start;
+}
+
+.widget[data-size="medium"] {
+  width: 364px;
+}
+
+.widget[data-size="large"] {
+  width: 364px;
+  height: 382px;
+}
+
+.widget[data-fill="soft"] {
+  background: light-dark(
+    color-mix(in srgb, var(--widget-light) 10%, #fff),
+    color-mix(in srgb, var(--widget-dark) 13%, #1c1d1f)
+  );
+}
+
+.widget[data-fill="tint"] {
+  --widget-tint: #fff;
+  --widget-ink: #fff;
+  --widget-quiet: rgb(255 255 255 / 0.82);
+  --widget-good: #c8ffe8;
+  --widget-warn: #ffe3a6;
+  --widget-bad: #ffd5d0;
+  --widget-track: rgb(255 255 255 / 0.26);
+  --widget-card: rgb(255 255 255 / 0.14);
+  --widget-badge: rgb(255 255 255 / 0.14);
+  background: linear-gradient(transparent, rgb(0 0 0 / 0.22)) var(--widget-light);
+}
+
+/* The Lock Screen gives a widget there its own colour: only weight is left. */
+.widget:is([data-size="circular"], [data-size="rectangular"], [data-size="inline"]) {
+  --widget-tint: #fff;
+  --widget-ink: #fff;
+  --widget-quiet: rgb(255 255 255 / 0.65);
+  --widget-good: #fff;
+  --widget-warn: #fff;
+  --widget-bad: #fff;
+  --widget-track: rgb(255 255 255 / 0.2);
+  justify-content: center;
+  width: 172px;
+  height: 76px;
+  padding: 0;
+  border-radius: 8px;
+  background: #2e2e2e;
+  font-family: system-ui, sans-serif;
+}
+
+.widget[data-size="circular"] {
+  width: 76px;
+  border-radius: 50%;
+  text-align: center;
+}
+
+.widget[data-size="inline"] {
+  width: 260px;
+  height: 24px;
+}
+
+.widget-column,
+.widget-row {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+.widget-column {
+  flex-direction: column;
+}
+
+.widget-row {
+  align-items: center;
+}
+
+.widget > .widget-column,
+.widget > .widget-row[data-grows],
+.widget-row > [data-grows] {
+  flex: 1;
+  align-self: stretch;
+}
+
+.widget > .widget-row:not([data-grows]) {
+  margin-block: auto;
+}
+
+.widget-row > [data-fills] {
+  flex: 1 1 0;
+}
+
+.widget-column > .widget-column[data-grows],
+.widget-column > .widget-row[data-grows] {
+  flex: 1;
+}
+
+[data-gap="small"] {
+  gap: 5px;
+}
+
+[data-gap="medium"] {
+  gap: 10px;
+}
+
+[data-gap="large"] {
+  gap: 18px;
+}
+
+.widget-column[data-align="center"] {
+  align-items: center;
+  text-align: center;
+}
+
+.widget-column[data-align="end"] {
+  align-items: flex-end;
+  text-align: end;
+}
+
+.widget-column > :is(.widget-row, .widget-column, .widget-grid, .widget-chart, .widget-meter, hr) {
+  align-self: stretch;
+}
+
+.widget-row[data-align="start"] {
+  align-items: flex-start;
+}
+
+.widget-row[data-align="end"] {
+  align-items: last baseline;
+}
+
+.widget[data-size="circular"] .widget-column {
+  align-items: center;
+  justify-content: center;
+}
+
+.widget :is([data-card]) {
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--widget-card);
+}
+
+/* A list's rows spread out to fill the height, up to a point (its maxHeight). */
+.widget-column[data-list] {
+  flex: 1 1 auto;
+  min-height: min-content;
+}
+
+.widget-column[data-list] > * {
+  flex: 1 0 auto;
+}
+
+.widget-column[data-list] > .widget-column {
+  justify-content: center;
+}
+
+/* What follows a time or a short word lines up. */
+.widget-column[data-leads] {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 7px;
+}
+
+.widget-led {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  align-items: center;
+}
+
+.widget-grid {
+  display: grid;
+  column-gap: 10px;
+}
+
+.widget-space {
+  flex: 1;
+}
+
+.widget-rule {
+  width: 100%;
+  height: 1px;
+  margin: 0;
+  border: 0;
+  background: var(--widget-track);
+}
+
+.widget-text {
+  display: -webkit-box;
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+}
+
+.widget-text[data-line] {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.widget-row > .widget-text {
+  flex: 0 1 auto;
+}
+
+[data-style="hero"] {
+  font-size: 54px;
+  font-weight: 600;
+}
+
+[data-style="figure"] {
+  font-size: 34px;
+  font-weight: 600;
+}
+
+[data-style="headline"] {
+  font-size: 22px;
+  font-weight: 600;
+}
+
+[data-style="title"] {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+[data-style="label"] {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+[data-style="note"] {
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.widget[data-size="medium"] [data-style="headline"] {
+  font-size: 26px;
+}
+
+.widget[data-size="large"] {
+  & [data-style="hero"] {
+    font-size: 68px;
+  }
+
+  & [data-style="figure"] {
+    font-size: 40px;
+  }
+
+  & [data-style="headline"] {
+    font-size: 32px;
+  }
+
+  & [data-style="title"] {
+    font-size: 20px;
+  }
+}
+
+.widget:is([data-size="circular"], [data-size="rectangular"]) [data-style="title"] {
+  font-size: 15px;
+}
+
+.widget [data-tone="plain"] {
+  color: var(--widget-ink);
+}
+
+.widget [data-tone="quiet"] {
+  color: var(--widget-quiet);
+}
+
+.widget [data-tone="tint"] {
+  color: var(--widget-tint);
+}
+
+.widget [data-tone="good"] {
+  color: var(--widget-good);
+}
+
+.widget [data-tone="warn"] {
+  color: var(--widget-warn);
+}
+
+.widget [data-tone="bad"] {
+  color: var(--widget-bad);
+}
+
+[data-show="timer"] {
+  font-variant-numeric: tabular-nums;
+}
+
+.widget-icon {
+  display: inline-grid;
+  flex: none;
+  place-items: center start;
+  width: 20px;
+}
+
+.widget-button {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  min-width: 0;
+  height: 32px;
+  padding-inline: 13px;
+  border-radius: 16px;
+  background: var(--widget-badge);
+  color: var(--widget-tint);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.widget-button > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.widget-button svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.5;
+}
+
+.widget-icon svg,
+.widget-button svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 2.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.widget-icon[data-large] {
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--widget-badge);
+}
+
+.widget-icon[data-large] svg {
+  width: 19px;
+  height: 19px;
+}
+
+.widget-meter {
+  display: flex;
+  flex: none;
+  gap: 3px;
+  height: 6px;
+}
+
+.widget-meter i {
+  flex: 1;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--widget-track);
+}
+
+.widget-meter b {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: currentcolor;
+}
+
+.widget-ring {
+  display: grid;
+  flex: 1 1 0;
+  place-items: center;
+  align-self: stretch;
+  min-height: 0;
+  color: var(--widget-ink);
+  font-size: 34px;
+  font-weight: 600;
+}
+
+.widget .widget-ring[data-tone] {
+  color: var(--widget-ink);
+}
+
+.widget-ring > * {
+  grid-area: 1 / 1;
+  max-width: 68%;
+  white-space: nowrap;
+}
+
+.widget-ring svg {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  min-height: 0;
+  fill: none;
+  stroke: var(--widget-track);
+  stroke-width: 8;
+}
+
+.widget-ring circle + circle {
+  stroke: var(--widget-tint);
+  stroke-linecap: round;
+  transform: rotate(-90deg);
+  transform-origin: center;
+}
+
+.widget[data-size="circular"] .widget-ring {
+  font-size: 18px;
+}
+
+.widget-chart {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 3px;
+  align-self: stretch;
+  min-width: 0;
+  min-height: 24px;
+}
+
+.widget-ends {
+  display: flex;
+  justify-content: space-between;
+  color: var(--widget-quiet);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.widget-bars {
+  display: flex;
+  flex: 1;
+  gap: 5px;
+  align-items: flex-end;
+  min-height: 0;
+}
+
+.widget-bars i {
+  flex: 1;
+  min-height: 3px;
+  max-width: 28px;
+  border-radius: 4px;
+  background: currentcolor;
+  opacity: 0.45;
+}
+
+.widget-bars i:last-child {
+  opacity: 1;
+}
+
+.widget-line {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  margin-right: 5px;
+}
+
+.widget-line svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.widget-line polygon {
+  fill: currentcolor;
+  opacity: 0.13;
+}
+
+.widget-line polyline {
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.widget-line i {
+  position: absolute;
+  right: -4px;
+  width: 8px;
+  height: 8px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: currentcolor;
+}
+
+.widget-dots {
+  display: grid;
+  grid-auto-flow: column;
+  gap: 3px;
+  justify-content: center;
+  height: 100%;
+}
+
+.widget-dots i {
+  aspect-ratio: 1;
+  min-height: 0;
+  border-radius: 3px;
+  background: currentcolor;
+}
+
+.widget-dots i[data-none] {
+  background: var(--widget-track);
+}

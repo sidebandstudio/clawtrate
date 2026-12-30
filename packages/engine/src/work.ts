@@ -512,6 +512,7 @@ function outwardFrom(given: readonly (string | undefined)[]): (event: AgentEvent
         options: event.options.map((option) => ({
           ...option,
           label: asked(option.label, ASK_LABEL_MAX_CHARS),
+          ...(option.description !== undefined && { description: without(option.description) }),
         })),
         ...(event.text !== undefined && { text: without(event.text) }),
       };
@@ -1260,6 +1261,7 @@ export function startWork(options: WorkOptions): Work {
         moves: boolean;
         /** The home said there too that a bot moved to it keeps its weekly limit. */
         movesWeekLimit: boolean;
+        routineFiles: boolean;
         /** And that a bot moved to it goes on asking before each use of a tool. */
         askFirst: boolean;
         /** Which of `MOVED_LIMITS` it said a bot moved to it arrives with. */
@@ -1548,6 +1550,8 @@ export function startWork(options: WorkOptions): Work {
           return send({ kind: "event", sid, event: { type: "session", status: "closed" } });
         }
         if (held.session === undefined) return;
+        // No home reads it yet.
+        if (event.type === "trying_again") return;
         if (event.type === "request") {
           if (event.status === "open") {
             // A link can change while the home decides. Check again before taking its answer.
@@ -1714,7 +1718,7 @@ export function startWork(options: WorkOptions): Work {
           const response = responseOf(input);
           if (!held.requests.get(response.requestId)?.()) throw new Said(REFUSED);
           const given = await session.respond(response);
-          return given && { given };
+          return { given: given || [response.requestId] };
         }
         case "close":
           dropIncoming(held);
@@ -1966,6 +1970,7 @@ export function startWork(options: WorkOptions): Work {
           served: serving,
           moves: frame.moves === true,
           movesWeekLimit: frame.movesWeekLimit === true,
+          routineFiles: frame.routineFiles === true,
           askFirst: typeof frame.askFirst === "object",
           movesLimits: Array.isArray(frame.movesLimits) ? frame.movesLimits : [],
           names: {
@@ -2078,7 +2083,14 @@ export function startWork(options: WorkOptions): Work {
     // Where this computer runs the home's bots, as `open` names each one's folder.
     const parent = walk(botsRoot, [joined.engineId], true)!.at(-1)!.path;
     const { movesWeekLimit, askFirst, movesLimits, names } = linked;
-    const takes = [movesWeekLimit, askFirst, movesLimits, names, signal] as const;
+    const takes = [
+      movesWeekLimit,
+      askFirst,
+      movesLimits,
+      names,
+      signal,
+      linked.routineFiles,
+    ] as const;
     return { own: options.own, linked, parent, key: joinKey(joined), takes };
   };
 

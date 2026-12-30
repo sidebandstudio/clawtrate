@@ -149,7 +149,7 @@ describe("a bot team's chat", () => {
     const chatOf = (taskId: string) => e.record().view((state) => state.botTeamChat(taskId));
     // The name, the goal and a role are the team's now; who is in it and who leads are the chat's.
     expect(chatOf(first)).toEqual({
-      ...{ taskId: first, leadBotId: "pip", name: "Flats", goal: "Rent one." },
+      ...{ taskId: first, leadBotId: "pip", teamId: e.teamId, name: "Flats", goal: "Rent one." },
       members: [
         { botId: "pip", role: "Reads" },
         { botId: "june", role: "Leads" },
@@ -209,6 +209,34 @@ describe("a bot team's chat", () => {
     expect(titles()).toEqual(["Kept", "Homes", "Friday visits", "Homes", "Homes"]);
     // Any other change of the team names nothing.
     expect(rename("Homes").map(({ kind }) => kind)).toEqual(["botTeam.changed"]);
+  });
+
+  it("#7390: Undo adds the team's number to matching chats and keeps a chosen title", () => {
+    const e = homes();
+    const { teamId } = e;
+    const [first, settled, mine] = [e.chat(), e.chat(), e.chat()];
+    e.commit("task.archive", { taskId: settled });
+    e.commit("task.rename", { taskId: mine, title: "Friday visits" });
+    e.commit("botTeam.remove", { teamId });
+    const other = e.commit("botTeam.create", {
+      name: "Homes",
+      leadBotId: "pip",
+      members: ["pip", "june"].map((botId) => ({ botId, role: "" })),
+    }).receipt.made[0]!;
+    const theirs = e.commit("botTeam.chat", { teamId: other }).receipt.made[0]!;
+    const titles = () =>
+      [first, settled, mine, theirs].map((id) => e.record().snapshot(id).task!.title);
+
+    const restored = e.commit("botTeam.restore", { teamId });
+    expect(titles()).toEqual(["Homes 2", "Homes 2", "Friday visits", "Homes"]);
+    expect(restored.events.map(({ kind, taskId }) => [kind, taskId ?? null])).toEqual([
+      ["botTeam.restored", null],
+      ["task.titled", first],
+      ["task.titled", settled],
+    ]);
+    e.restart();
+    e.commit("botTeam.update", { teamId, revision: 2, name: "Flats" });
+    expect(titles()).toEqual(["Flats", "Flats", "Friday visits", "Homes"]);
   });
 
   it("#6796: a refused rename leaves the team and its chats as they were", () => {
@@ -342,6 +370,89 @@ describe("a bot team's chat", () => {
     expect(tasks).toHaveLength(MAX_TASKS_PER_MESSAGE);
     // The person's next message starts afresh.
     e.asks(e.says(chat), "otto");
+  });
+});
+
+/** Who waits for the bot's answer, as the question before its delete is told (`bot.teams`). */
+const waitingFor = (e: ReturnType<typeof homes>, botId: string) => {
+  const answer = e.record().readers()["bot.teams"]!({ botId }) as {
+    value: { waiting: unknown[] };
+  };
+  return answer.value.waiting;
+};
+
+describe("who waits for a bot that is about to be deleted", () => {
+  it("#6680: names the lead and its team while the helper's answer is still to come, once however often it asked", () => {
+    const e = homes();
+    const team = { id: e.teamId, name: "Homes" };
+    const chat = e.chat();
+    const lead = e.says(chat);
+    expect(waitingFor(e, "june")).toEqual([]);
+    const first = e.asks(lead, "june");
+    const second = e.asks(lead, "june");
+    expect(waitingFor(e, "june")).toEqual([{ botId: "pip", by: "bot", team }]);
+    expect(waitingFor(e, "otto")).toEqual([]);
+    expect(waitingFor(e, "pip")).toEqual([]);
+    // The lead's run is over, and the answer still comes back to it.
+    e.ends(lead, "finished");
+    e.answers(e.begin("june", first.taskId), "Two flats");
+    expect(waitingFor(e, "june")).toEqual([{ botId: "pip", by: "bot", team }]);
+    e.answers(e.begin("june", second.taskId), "One more");
+    expect(waitingFor(e, "june")).toEqual([]);
+  });
+
+  it("#6680: a call that holds for the answer waits, and one that answers a reply is said to only while it is known to", () => {
+    const e = homes();
+    const chat = e.chat();
+    const lead = e.says(chat);
+    const holds = { replyBack: false };
+    const june = e.asks(lead, "june", holds);
+    expect(waitingFor(e, "june")).toMatchObject([{ botId: "pip", by: "bot" }]);
+    // Otto's answer starts a run of Pip's, whose own request may be one nobody waits for.
+    const otto = e.asks(lead, "otto");
+    e.answers(e.begin("june", june.taskId), "Two flats");
+    e.ends(lead, "finished");
+    e.answers(e.begin("otto", otto.taskId), "Booked");
+    const answering = e.begin("pip", chat);
+    const again = e.asks(answering, "june");
+    expect(waitingFor(e, "june")).toEqual([]);
+    e.commit("turn.item", {
+      ...{ turnId: answering.turnId, itemId: "call", kind: "tool", status: "running" },
+      ...{ title: "message_bot", startedTaskId: again.taskId },
+    });
+    expect(waitingFor(e, "june")).toMatchObject([{ botId: "pip", by: "bot" }]);
+  });
+
+  it("#6680: a person's own message to the helper leaves the chat waiting, not its bot, and no team is named outside one", () => {
+    const e = homes();
+    const chat = e.chat();
+    e.commit("task.handTo", { taskId: chat, botId: "june", text: "And the rent?" });
+    const team = { id: e.teamId, name: "Homes" };
+    expect(waitingFor(e, "june")).toEqual([{ botId: "pip", by: "chat", team }]);
+    const own = String(e.commit("task.create", { botId: "kai" }).events[0]?.taskId);
+    const kai = e.says(own, "kai");
+    e.asks(kai, "otto");
+    expect(waitingFor(e, "otto")).toEqual([{ botId: "kai", by: "bot" }]);
+    e.commit("botTeam.remove", { teamId: e.teamId });
+    expect(waitingFor(e, "june")).toEqual([{ botId: "pip", by: "chat" }]);
+  });
+
+  it("#6680: deleting the helper tells the lead its answer won't come, and its Undo asks nothing again", () => {
+    const e = homes();
+    const chat = e.chat();
+    const lead = e.says(chat);
+    const june = e.asks(lead, "june");
+    e.begin("june", june.taskId);
+    e.ends(lead, "finished");
+    e.commit("bot.remove", { botId: "june", stopWork: true });
+    expect(waitingFor(e, "june")).toEqual([]);
+    e.ends(june, "stopped");
+    e.db.exec("UPDATE bots SET status = 'removed', removed_entry = 'june-1' WHERE id = 'june'");
+    e.commit("bot.restore", { botId: "june" });
+    e.db.exec("UPDATE bots SET status = 'ready' WHERE id = 'june'");
+    expect(e.turns(june.taskId).map(({ status }) => status)).toEqual(["stopped"]);
+    expect(e.atWork()).toEqual([]);
+    expect(waitingFor(e, "june")).toEqual([]);
   });
 });
 
@@ -678,6 +789,21 @@ describe("a helper's run that didn't finish", () => {
       .messages(chat)
       .filter(({ fromTask }) => fromTask !== undefined)
       .map(said);
+
+  it("#8155: a preview names the bot that answered and leaves an engine notice in the engine’s words", () => {
+    const e = homes();
+    const { chat, june } = asked(e);
+    const task = () =>
+      e
+        .record()
+        .shell()
+        .tasks.find(({ id }) => id === chat)!;
+    e.ends(june, "failed", LIMIT);
+    expect(task().preview).toBe(LIMIT_LINE);
+    expect(task().teamPreviewBy).toBeUndefined();
+    e.answers(e.begin("pip", chat), "One flat so far");
+    expect(task().teamPreviewBy).toEqual({ botId: "pip" });
+  });
 
   it("#4322: tells the lead, who finishes with what it has, and a late answer after a plan's limit comes back", () => {
     const e = homes();

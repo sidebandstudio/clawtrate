@@ -101,6 +101,19 @@ it("#7306: a number that isn't saved stays with why, and Escape puts the saved o
   expect(at.told).toEqual([]);
 });
 
+it("#7306: submitting the same limit twice keeps the number and its refusal, with one save", async () => {
+  const at = await page();
+  await at.type("20");
+  await at.type("20");
+  expect(at.saves).toHaveLength(1);
+  await at.answer(at.saves[0]!.refuse);
+  expect([at.value(), at.error()]).toEqual(["20", "No room."]);
+  await at.key("Enter");
+  expect(at.saves.map(({ minutes }) => minutes)).toEqual([20, 20]);
+  await at.answer(at.saves[1]!.answer);
+  expect([at.value(), at.error()]).toEqual(["20", ""]);
+});
+
 it("#7306: only the newest of two changes says that it failed, and the saved number typed again is one", async () => {
   const at = await page();
   await at.type("20");

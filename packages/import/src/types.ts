@@ -206,12 +206,18 @@ export type OpenClawBot = {
    * `default`). None when they name none.
    */
   model?: string;
+  /** Kinds of limits only, for the preview. */
+  limits?: string[];
   files: OpenClawFile[];
   skills: OpenClawSkill[];
   chats: OpenClawChat[];
 };
 
+/** One warning for the whole home, independent of which bots the person chooses. */
+export type RoutineWarning = "unchecked" | { withoutBot: number };
+
 export type OpenClawHome = {
+  routineWarning?: RoutineWarning;
   dir: string;
   id: string;
   /** The OpenClaw version that last wrote `openclaw.json`. */

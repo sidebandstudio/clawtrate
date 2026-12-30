@@ -8,6 +8,7 @@ import { useRef, useState } from "react";
 import { runsComputer } from "../access.ts";
 import { decidesItself } from "../bots/decides-itself.ts";
 import { Dialog } from "../bots/Dialog.tsx";
+import { hasAskRule } from "../bots/rule-words.ts";
 import { requestBotSettings } from "../bots/settings-request.ts";
 import { agentWord } from "../bots/works-on-words.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
@@ -27,7 +28,7 @@ import { FIRST_RUN_WORDS } from "./first-run-words.ts";
 import { PAGE_TITLE } from "../settings/parts.tsx";
 import { ServerIcon } from "./machine-icons.tsx";
 import { ENGINE_PROGRAM, MACHINES_WORDS as W } from "./machine-words.ts";
-import { lastSeen } from "./PairedDevices.tsx";
+import { lastSeen } from "./paired-devices.ts";
 
 /** What the row's end, and its grey line at phone width, say of it. */
 export const workState = (machine: WorkMachine): { tone?: "ok"; word: string } =>
@@ -142,7 +143,12 @@ export function WorkPage({
               </div>
             ) : (
               bots.map((bot) => {
-                const line = W.botLine(bot.permissions, bot.routinesOn, decides(bot.id));
+                const line = W.botLine(
+                  bot.permissions,
+                  bot.routinesOn,
+                  decides(bot.id),
+                  hasAskRule(bot),
+                );
                 return (
                   <div key={bot.id} className="settings-card-row mh-row">
                     <button
@@ -229,7 +235,9 @@ export function WorkRemoveSheet({
       kind="confirm"
       labelledBy="work-remove-title"
       describedBy={line ? "work-remove-line" : undefined}
-      onClose={onClose}
+      onClose={() => {
+        if (!busy) onClose();
+      }}
       testId="work-machine-remove"
       fallbackFocus={PAGE_TITLE}
       role="alertdialog"
@@ -257,7 +265,7 @@ export function WorkRemoveSheet({
           </p>
         )}
         <div className="b-actions">
-          <button type="button" className="button" data-b-focus onClick={onClose}>
+          <button type="button" className="button" data-b-focus disabled={busy} onClick={onClose}>
             {W.cancel}
           </button>
           <button

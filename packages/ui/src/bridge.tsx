@@ -1,5 +1,6 @@
 import {
   CONNECTION_CHANGED,
+  noDesktopUpdates,
   type BridgeCommand,
   type ClawtrateBridge,
   type ClawtrateState,
@@ -47,6 +48,7 @@ export function BridgeProvider({
       switch (command.type) {
         case "sendMessage":
         case "createTask":
+        case "branchTask":
         case "newTask":
         case "answerQuestion":
         case "answerLateQuestion":
@@ -74,6 +76,31 @@ export function BridgeProvider({
         current(command) ? bridge.invoke(command) : Promise.reject(new Error(CONNECTION_CHANGED)),
     };
   }, [bridge, home]);
+  return <BridgeContext.Provider value={value}>{children}</BridgeContext.Provider>;
+}
+
+/** Keep the same provider around a resting tree, with no subscription or commands while away. */
+export function RestingBridge({
+  state,
+  children,
+}: {
+  state: ClawtrateState | null;
+  children: ReactNode;
+}) {
+  const live = useBridge();
+  const value = useMemo<ClawtrateBridge>(() => {
+    if (!state) return live;
+    const refuse = () => Promise.reject(new Error(CONNECTION_CHANGED));
+    return {
+      info: live.info,
+      desktopUpdates: noDesktopUpdates,
+      getState: () => state,
+      subscribe: () => () => {},
+      invoke: refuse,
+      send: refuse,
+      attach: refuse,
+    };
+  }, [live, state]);
   return <BridgeContext.Provider value={value}>{children}</BridgeContext.Provider>;
 }
 

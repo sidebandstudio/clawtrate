@@ -15,8 +15,10 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { composing } from "../held-keys.ts";
 import { ArrowDownIcon, ArrowUpIcon, CheckIcon, CloseIcon, SearchIcon } from "../icons.tsx";
 import { focusNextFrame } from "../chat-focus.ts";
+import { menuHasKeyboard } from "../window-keys.ts";
 import { useOutline } from "./MarkdownOutline.tsx";
 import { heldHeight, useHeldHead } from "./reader-head.ts";
 import {
@@ -133,7 +135,9 @@ export function useReaderTools({
   }, [bodyRef]);
 
   const onKeyDown = (event: KeyboardEvent): boolean => {
-    if (!scope || !isFindKey(event, isMac())) return false;
+    if (!scope || composing(event) || !isFindKey(event, isMac())) return false;
+    // Find belongs to this reader's outline too. Other menus keep the shortcut.
+    if (menuHasKeyboard() && !document.activeElement?.closest(".reader-outline-list")) return false;
     // The reader's own: the conversation's Find, which takes the key elsewhere, never sees it.
     event.preventDefault();
     event.stopPropagation();
@@ -382,6 +386,7 @@ export function FindBar({
       role="search"
       data-testid="reader-find"
       onKeyDown={(event) => {
+        if (composing(event)) return;
         if (event.key !== "Escape") return;
         event.preventDefault();
         event.stopPropagation();
@@ -396,7 +401,7 @@ export function FindBar({
           value={query}
           onChange={(event) => onQuery(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+            if (event.key !== "Enter" || composing(event)) return;
             event.preventDefault();
             onStep(event.shiftKey ? -1 : 1);
           }}

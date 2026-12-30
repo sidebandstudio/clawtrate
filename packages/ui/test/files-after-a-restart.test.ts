@@ -8,6 +8,7 @@ import {
   type BridgeCommand,
   type ClawtrateBridge,
   type ClawtrateState,
+  type DraftCopyState,
 } from "@clawtrate/core";
 import { mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import type * as Sync from "node:fs";
@@ -16,6 +17,11 @@ import { join } from "node:path";
 import { createElement, type ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { answerWaitingFiles, WindowFiles } from "../../../apps/desktop/src/host/waiting-files.ts";
+import {
+  allDraftsOf,
+  draftChangesOf,
+  unsentWords,
+} from "../../../apps/desktop/src/main/unsent-words.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
@@ -80,21 +86,31 @@ const kept = new Map<string, string>();
 beforeEach(() => {
   vi.stubGlobal("requestAnimationFrame", () => 1);
   vi.stubGlobal("cancelAnimationFrame", () => {});
-  vi.stubGlobal("localStorage", {
+  openStorage();
+});
+/** That storage as one page has it: what follows its writes there (`followStorageWrites`) ends with it. */
+function openStorage() {
+  class PageStorage {
     get length() {
       return kept.size;
-    },
-    key: (at: number) => [...kept.keys()][at] ?? null,
-    getItem: (name: string) => kept.get(name) ?? null,
+    }
+    key(at: number) {
+      return [...kept.keys()][at] ?? null;
+    }
+    getItem(name: string) {
+      return kept.get(name) ?? null;
+    }
     setItem(name: string, value: string) {
       kept.set(name, value);
       disk.wrote();
-    },
+    }
     removeItem(name: string) {
       if (kept.delete(name)) disk.wrote();
-    },
-  });
-});
+    }
+  }
+  vi.stubGlobal("Storage", PageStorage);
+  vi.stubGlobal("localStorage", new PageStorage());
+}
 afterEach(() => {
   vi.unstubAllGlobals();
   kept.clear();
@@ -169,17 +185,54 @@ function asking(secret: boolean): object {
   return transcriptOf("t1", asked, 50);
 }
 
+/**
+ * The app's second copy of what isn't sent (#6853), in the folder `dir`, as a page that starts takes
+ * it and follows it. What it gives back ends it: the app writes what is left, and hears no more.
+ */
+async function followCopy(dir: string): Promise<() => void> {
+  openStorage();
+  const { draftCopy } = await import("../src/draft-copy.ts");
+  const { followStorageWrites } = await import("../src/storage-writes.ts");
+  let ended = false;
+  const listeners = new Set<(state: DraftCopyState) => void>();
+  const words = unsentWords(dir, (state) => listeners.forEach((listener) => listener(state)));
+  const page = draftCopy({
+    draftCopy: async () => words.copy(),
+    draftsAre: (all) => words.replace(allDraftsOf(all)!),
+    draftsChanged: (all, atOnce) => {
+      if (!ended) words.change(draftChangesOf(all)!, atOnce);
+    },
+    onDraftCopyState(listener) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+  });
+  followStorageWrites(none, page.changed);
+  await page.start();
+  return () => {
+    words.now();
+    ended = true;
+  };
+}
+
 const { store: storeFiles } = WindowFiles.prototype;
 /**
  * The app as it starts on `dir`, null for a disk that takes no file, with the storage as it is. What
  * it still writes as the test ends is waited for before the folder is removed: a file can be in the
  * folder under its first name, or not at all, long before its write is over (#6937).
+ * `copy`: the folder of its second copy of what isn't sent, for a test of that.
  */
-async function start(engine: string, dir: string | null, platform = globalThis.navigator.platform) {
+async function start(
+  engine: string,
+  dir: string | null,
+  platform = globalThis.navigator.platform,
+  copy: string | null = null,
+) {
   vi.resetModules();
   const { userAgent, language, languages } = globalThis.navigator;
   const locks = locksOfAPage();
   vi.stubGlobal("navigator", { platform, userAgent, language, languages, locks });
+  const endCopy = copy === null ? none : await followCopy(copy);
   const { BridgeProvider } = await import("../src/bridge.tsx");
   const { Composer: Box } = await import("../src/Composer.tsx");
   const { ClosedChat } = await import("../src/ClosedChat.tsx");
@@ -201,6 +254,8 @@ async function start(engine: string, dir: string | null, platform = globalThis.n
   const app = {
     sent,
     went,
+    attached: [] as string[],
+    released: [] as string[],
     /** What the engine makes of a message. */
     answer: async (): Promise<unknown> => ({ messageId: "m2" }),
     /** What it says became of one that an app which ended had on its way. */
@@ -261,6 +316,7 @@ async function start(engine: string, dir: string | null, platform = globalThis.n
       case "findSent":
         return { found: command.edit === undefined ? app.found : app.edited, reason: "" };
       case "releaseAttachments":
+        app.released.push(...command.attachmentIds);
         return files.release(command.attachmentIds);
       case "sendMessage": {
         // The engine has those that Edit gave back.
@@ -281,7 +337,9 @@ async function start(engine: string, dir: string | null, platform = globalThis.n
   const attach = async (file: { name: string; type: string; data: ArrayBuffer }) => {
     const meta = { fileName: file.name, mimeType: file.type };
     const encode = () => Buffer.from(file.data).toString("base64");
-    return files.add(meta, file.data.byteLength, encode, undefined, 1);
+    const info = files.add(meta, file.data.byteLength, encode, undefined, 1);
+    app.attached.push(info.id);
+    return info;
   };
   const may = { status: "connected", engine: true, canAnswer: true, canOperate: true };
   const connection = { ...initialState.connection, gatewayId: engine, ...may };
@@ -306,8 +364,16 @@ async function start(engine: string, dir: string | null, platform = globalThis.n
       addEventListener: (_: string, listener: (event: object) => void) => void heard.add(listener),
       click: none,
     };
-    const createNodeMock = ({ props }: { props: { type?: string } }) =>
-      props.type === "file" ? fileInput : null;
+    // So does each chip's own, which takes one file.
+    const heardAgain = new Set<(event: object) => void>();
+    let opened = 0;
+    const againInput = {
+      addEventListener: (_: string, listener: (event: object) => void) =>
+        void heardAgain.add(listener),
+      click: () => void (opened += 1),
+    };
+    const createNodeMock = ({ props }: { props: { type?: string; multiple?: boolean } }) =>
+      props.type !== "file" ? null : props.multiple ? fileInput : againInput;
     /** What was said of files picked once this box was gone. */
     const said: string[] = [];
     const Lost = () => createElement("output", {}, `${useUnsentHere().files}`);
@@ -362,6 +428,32 @@ async function start(engine: string, dir: string | null, platform = globalThis.n
         expect(button!.props.disabled).not.toBe(true);
         await act(() => (button!.props as unknown as { onClick(): void }).onClick());
       },
+      /** How often that picker was opened. */
+      opened: () => opened,
+      /** That picker closed with nothing chosen, as a browser says it: a change to an empty list. */
+      async cancelAgain() {
+        const [input] = tree.root.findAll(
+          ({ type, props }) => type === "input" && props.type === "file" && !props.multiple,
+        );
+        const { onChange } = input!.props as unknown as Pick<Field, "onChange">;
+        await act(() => onChange({ target: { files: [], value: "" } }));
+        await settled();
+      },
+      /** Opens the picker of the one chip that offers Choose again. */
+      async openAgain() {
+        const [button] = tree.root.findAll(
+          ({ type, props }) =>
+            type === "button" && String(props["aria-label"]).startsWith("Choose again for "),
+        );
+        await act(() => (button!.props as unknown as { onClick(): void }).onClick());
+      },
+      /** The choice in that picker, made once this box is gone. */
+      async pickAgain(name: string, words: BlobPart) {
+        const currentTarget = { files: [new File([words], name)], value: "" };
+        await act(() => heardAgain.forEach((listener) => listener({ currentTarget })));
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        await settled();
+      },
       /** The choice in that picker, made while the box is still there. */
       async pickHere(name: string, words: string) {
         const [input] = tree.root.findAll(({ props }) => props.type === "file");
@@ -415,6 +507,23 @@ async function start(engine: string, dir: string | null, platform = globalThis.n
         // Long enough for one to be there that shouldn't.
         else await new Promise((resolve) => setTimeout(resolve, 200));
         await settled();
+      },
+      async drop(file: File) {
+        await act(() => attachFiles.current!([file] as unknown as FileList));
+        await settled();
+      },
+      /** Keep the handler the person opened, even if the task changes before the choice. */
+      chooseAgain(name: string) {
+        const label = { "aria-label": `Choose again for ${name}` };
+        const [chip] = tree.root.findAll(
+          (node) => node.type === "li" && node.findAllByProps(label).length > 0,
+        );
+        const [input] = chip!.findAll(({ type }) => type === "input");
+        const { onChange } = input!.props as unknown as Pick<Field, "onChange">;
+        return async (file: File) => {
+          await act(() => onChange({ target: { files: [file], value: "" } }));
+          await settled();
+        };
       },
       async type(text: string) {
         const target = { value: text, selectionStart: text.length };
@@ -482,6 +591,7 @@ async function start(engine: string, dir: string | null, platform = globalThis.n
   /** The app is gone at once: its page says and writes nothing any more. */
   async function quit() {
     const was = [...kept];
+    endCopy();
     stop();
     for (const tree of open) await act(() => tree.unmount());
     open.clear();
@@ -976,6 +1086,150 @@ it("#6134: with no room on the disk the words are there after a restart, and the
   await later.quit();
 });
 
+function unreadablePlan() {
+  const rejected = new File(["new"], "plan.txt", { type: "text/plain" });
+  rejected.arrayBuffer = async () => {
+    throw new Error("Could not read the file.");
+  };
+  return rejected;
+}
+
+it.each([false, true])(
+  "#8090: reopening still names a file that failed to read unless removed (removed: %s)",
+  async (removed) => {
+    const engine = engineId();
+    const first = await start(engine, null);
+    const at = await first.chat();
+    await at.type("Check the plan");
+    await at.addHeld(unreadablePlan());
+    await waitUntil(() => at.busy() === 0, "the read refused");
+    expect(first.files()[0]?.info).toBeNull();
+    if (removed) await at.takeOff("plan.txt");
+    await first.quit();
+
+    const later = await start(engine, null);
+    const back = await later.chat();
+    expect(back.words()).toBe("Check the plan");
+    // A saved unreadable chip can offer Choose again in place of the reminder.
+    const reminders = [back.has("plan.txt wasn't kept."), back.has("Choose again for plan.txt")];
+    expect(reminders.filter(Boolean)).toHaveLength(removed ? 0 : 1);
+    await later.quit();
+  },
+);
+
+it("#8090: a rejected replacement leaves the missing file reminder until a readable file is added", async () => {
+  const engine = engineId();
+  const first = await start(engine, null);
+  const at = await first.chat();
+  await at.type("Check the plan");
+  await at.add("plan.txt");
+  await first.quit();
+
+  const later = await start(engine, null);
+  const back = await later.chat();
+  const note = "plan.txt wasn't kept.";
+  expect(back.has(note)).toBe(true);
+  await back.addHeld(unreadablePlan());
+  await waitUntil(() => back.busy() === 0, "the read refused");
+  expect(later.files()[0]?.info).toBeNull();
+  expect(back.has(note)).toBe(true);
+  await back.takeOff("plan.txt");
+  expect(back.has(note)).toBe(true);
+  await back.close();
+
+  const again = await later.chat();
+  expect(again.has(note)).toBe(true);
+  await again.add("plan.txt");
+  expect(again.has(note)).toBe(false);
+  await later.quit();
+});
+
+it("#8090: a dropped folder leaves the missing file reminder until a readable file is added", async () => {
+  const engine = engineId();
+  const first = await start(engine, null);
+  const at = await first.chat();
+  await at.type("Check the plan");
+  await at.add("plan.txt");
+  await first.quit();
+
+  const later = await start(engine, null);
+  const back = await later.chat();
+  const note = "plan.txt wasn't kept.";
+  expect(back.has(note)).toBe(true);
+  const { droppedFiles, FOLDER } = await import("../src/file-refusals.ts");
+  const rejected = new File([], "plan.txt");
+  const [folder] = droppedFiles({
+    files: [rejected] as unknown as FileList,
+    items: [
+      { kind: "file", webkitGetAsEntry: () => ({ isDirectory: true }) },
+    ] as unknown as DataTransferItemList,
+  });
+  await back.addHeld(folder!);
+  expect(back.has(FOLDER)).toBe(true);
+  await back.takeOff("plan.txt");
+  expect(back.has(note)).toBe(true);
+  await back.close();
+
+  const again = await later.chat();
+  expect(again.has(note)).toBe(true);
+  await again.add("plan.txt");
+  expect(again.has(note)).toBe(false);
+  await later.quit();
+});
+
+it("#7127: only the file added again leaves the note, even after leaving the chat", async () => {
+  const engine = engineId();
+  const first = await start(engine, null);
+  const at = await first.chat();
+  await at.type("Compare these");
+  await at.add("plan.txt");
+  await at.add("costs.txt");
+  await first.quit();
+
+  const later = await start(engine, null);
+  const back = await later.chat();
+  const both = "plan.txt and costs.txt weren't kept.";
+  const one = "costs.txt wasn't kept.";
+  expect(back.has(both)).toBe(true);
+  await back.add("other.txt");
+  expect(back.has(both)).toBe(true);
+  await back.add("plan.txt");
+  expect(back.has(one)).toBe(true);
+  await back.close();
+
+  const again = await later.chat();
+  expect(again.has(one)).toBe(true);
+  await again.press();
+  expect(later.sent).toHaveLength(1);
+  expect(again.has(one)).toBe(false);
+  await later.quit();
+});
+
+it("#7127: a replacement counts once among namesakes and clearing the draft clears the note", async () => {
+  const engine = engineId();
+  const first = await start(engine, null);
+  const at = await first.chat();
+  await at.type("Compare these");
+  await at.add("plan.txt", "First");
+  await at.add("plan.txt", "Second");
+  await first.quit();
+
+  const later = await start(engine, folder());
+  const back = await later.chat();
+  const one = "plan.txt wasn't kept.";
+  await back.add("plan.txt", "First");
+  expect(back.has(one)).toBe(true);
+  await back.close();
+  const again = await later.chat();
+  expect(again.has(one)).toBe(true);
+  await again.takeOff("plan.txt");
+  await again.type("");
+  expect(again.has(one)).toBe(false);
+  await again.type("New draft");
+  expect(again.has(one)).toBe(false);
+  await later.quit();
+});
+
 it("#6134: a file that is gone from the disk says so on its chip, and its words are there", async () => {
   const [engine, dir] = [engineId(), folder()];
   const first = await start(engine, dir);
@@ -1144,7 +1398,7 @@ describe("#6574: a new file that is still being saved", () => {
     expect(at.chips()).toEqual(["lost.txtSaving…"]);
     lost.read.reject(new Error("It could not be read."));
     await waitUntil(() => at.busy() === 0, "the read refused");
-    expect(at.chips()).toEqual(["lost.txtIt could not be read."]);
+    expect(at.chips()).toEqual([`lost.txt${UNREAD}`]);
 
     const full = held("full.txt");
     await at.addHeld(full.file);
@@ -1677,6 +1931,425 @@ describe("#6804: a file added beside a secret, left in a message that is sent", 
   });
 });
 
+const mapFile = (text: string) => new File([text], "map.txt", { type: "text/plain" });
+
+it.each(["first", "second"] as const)(
+  "#6648: a late %s read cannot undo Choose again after a task switch",
+  async (which) => {
+    const [engine, dir] = [engineId(), folder()];
+    const app = await start(engine, dir);
+    const at = await app.chat();
+    await at.type("North");
+    await at.add("map.txt", "left");
+    const original = mapFile("past");
+    const late = Promise.withResolvers<ArrayBuffer>();
+    const failed = Promise.withResolvers<ArrayBuffer>();
+    const [first, second] = which === "first" ? [late, failed] : [failed, late];
+    const reads = vi
+      .spyOn(original, "arrayBuffer")
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    await at.drop(original);
+    await at.close();
+
+    const other = await app.chat("t2");
+    await other.type("South");
+    // The first task still has a pending read. Wait just for this task's file.
+    await other.drop(mapFile("away"));
+    await waitUntil(() => other.busy() === 0, "the other task's file saved");
+    await other.close();
+
+    const back = await app.chat();
+    expect(reads).toHaveBeenCalledTimes(2);
+    await act(async () => failed.reject(new Error("Can't read")));
+    await waitUntil(() => back.has("Choose again for map.txt, 2 of 2"), "one failed read");
+    const choose = back.chooseAgain("map.txt, 2 of 2");
+    await act(async () => late.resolve(await mapFile("past").arrayBuffer()));
+    await settled();
+    await back.press();
+    expect(app.sent).toEqual([]);
+    expect(back.has("Choose again for map.txt, 2 of 2")).toBe(true);
+    await choose(mapFile("next"));
+    await waitUntil(() => back.loses() === 0, "the replacement saved");
+    const [left, away, past, next] = app.attached;
+    expect(app.attached).toHaveLength(4);
+    expect(app.released).toContain(past);
+    expect(inFolder(dir).sort()).toEqual([left, away, next].sort());
+    await app.quit();
+
+    const later = await start(engine, dir);
+    const north = await later.chat();
+    expect(later.sent).toEqual([]);
+    await north.press();
+    await north.close();
+    const south = await later.chat("t2");
+    await south.press();
+    expect(later.sent).toEqual([
+      { text: "North", files: ["left", "next"] },
+      { text: "South", files: ["away"] },
+    ]);
+    expect(inFolder(dir)).toEqual([]);
+    await later.quit();
+  },
+);
+
+it("#6648: a stale Choose again cannot replace another task's failed file", async () => {
+  const [engine, dir] = [engineId(), folder()];
+  const app = await start(engine, dir);
+  const failed = () => {
+    const file = mapFile("lost");
+    vi.spyOn(file, "arrayBuffer").mockRejectedValue(new Error("Can't read"));
+    return file;
+  };
+  const first = await app.chat();
+  await first.drop(failed());
+  const stale = first.chooseAgain("map.txt");
+  await first.close();
+  const other = await app.chat("t2");
+  await other.drop(failed());
+  await stale(mapFile("late"));
+  expect(other.has("Choose again for map.txt")).toBe(true);
+  expect(app.attached).toEqual([]);
+  const west = mapFile("west");
+  const read = Promise.withResolvers<ArrayBuffer>();
+  vi.spyOn(west, "arrayBuffer").mockReturnValue(read.promise);
+  await other.chooseAgain("map.txt")(west);
+  await other.close();
+  const back = await app.chat();
+  await act(async () => read.resolve(await mapFile("west").arrayBuffer()));
+  await settled();
+  expect(back.has("Choose again for map.txt")).toBe(true);
+  await back.chooseAgain("map.txt")(mapFile("east"));
+  await waitUntil(() => back.loses() === 0, "both replacements saved");
+  await app.quit();
+
+  const later = await start(engine, dir);
+  await (await later.chat()).press();
+  await (await later.chat("t2")).press();
+  expect(later.sent).toEqual([
+    { text: "", files: ["east"] },
+    { text: "", files: ["west"] },
+  ]);
+  await later.quit();
+});
+
+it("#6648: a file that moved, added beside a secret, is written nowhere once it is chosen again", async () => {
+  const [engine, dir] = [engineId(), folder()];
+  const app = await start(engine, dir);
+  const at = await app.chat("t1", asking(true));
+  const read = vi.spyOn(File.prototype, "arrayBuffer").mockRejectedValueOnce(new Error("moved"));
+  await at.add("key.txt", "made-up-gate-key", "text/plain", false);
+  expect(at.chips()[0]).toContain("Couldn't be read.");
+  read.mockRestore();
+  // The question is over by the time the file is found again.
+  await at.ask(QUIET);
+  await at.chooseAgain("key.txt")(new File(["made-up-gate-key"], "key.txt"));
+  await waitUntil(() => at.chips()[0]?.includes(CLOSES) === true, "that it isn't kept");
+  expect(inFolder(dir)).toEqual([]);
+  await app.quit();
+});
+
+/** Adds a file that moves before it is read. */
+async function addMoved(
+  at: Awaited<ReturnType<Awaited<ReturnType<typeof start>>["chat"]>>,
+  name = "map.txt",
+  changed?: number,
+) {
+  const read = vi.spyOn(File.prototype, "arrayBuffer").mockRejectedValueOnce(new Error("moved"));
+  await at.add(name, "East", "text/plain", false, changed);
+  read.mockRestore();
+}
+const UNREAD = "Couldn't be read. It may have moved.";
+
+it("#6648: Choose again opens its picker again after each time it is cancelled", async () => {
+  const app = await start(engineId(), folder());
+  const at = await app.chat();
+  await addMoved(at);
+  for (const times of [1, 2, 3]) {
+    await at.openAgain();
+    expect(at.opened()).toBe(times);
+    await at.cancelAgain();
+    expect(at.has("Choose again for map.txt")).toBe(true);
+  }
+  await app.quit();
+});
+
+it.each(["chosen again", "removed"])(
+  "#6648: after a restart a moved file waits in its place beside its namesake until it is %s",
+  async (how) => {
+    const [engine, dir] = [engineId(), folder()];
+    const first = await start(engine, dir);
+    const at = await first.chat();
+    await at.type("First East, then West");
+    await addMoved(at);
+    await at.add("map.txt", "West", "text/plain", false);
+    await waitUntil(() => first.files().some(({ onDisk }) => onDisk), "West on the disk");
+    await first.quit();
+
+    // Also over a start in which nothing was done about it.
+    await (await start(engine, dir)).quit();
+    const next = await start(engine, dir);
+    const back = await next.chat();
+    expect(back.words()).toBe("First East, then West");
+    expect(back.chips().map((chip) => chip.includes(UNREAD))).toEqual([true, false]);
+    expect(back.has("wasn't kept")).toBe(false);
+    await back.press();
+    expect(next.sent).toEqual([]);
+    if (how === "removed") await back.takeOff("map.txt, 1 of 2");
+    else {
+      await back.chooseAgain("map.txt, 1 of 2")(mapFile("East"));
+      await waitUntil(() => back.loses() === 0, "East on the disk");
+    }
+    await back.press();
+    const files = how === "removed" ? ["West"] : ["East", "West"];
+    expect(next.sent).toEqual([{ text: "First East, then West", files }]);
+    await next.quit();
+
+    const last = await start(engine, dir);
+    expect((await last.chat()).chips()).toEqual([]);
+    await last.quit();
+  },
+);
+
+it.each([
+  ["on its own", "chosen again", ["East"]],
+  ["beside its namesake", "chosen again", ["East", "West"]],
+  ["beside its namesake", "removed", ["West"]],
+] as const)(
+  "#6648: with the browser's storage lost, a moved file %s is back with its words, which wait until it is %s",
+  async (beside, how, files) => {
+    const [engine, dir, copy] = [engineId(), folder(), tempDir("unsent-words-")];
+    const two = beside === "beside its namesake";
+    const first = await start(engine, dir, undefined, copy);
+    const at = await first.chat();
+    await at.type("The map of the beds");
+    await addMoved(at);
+    if (two) {
+      await at.add("map.txt", "West", "text/plain", false);
+      await waitUntil(() => first.files().some(({ onDisk }) => onDisk), "West on the disk");
+    }
+    await first.quit();
+
+    kept.clear();
+    const next = await start(engine, dir, undefined, copy);
+    const back = await next.chat();
+    expect(back.words()).toBe("The map of the beds");
+    const chips = back.chips().map((chip) => chip.includes(UNREAD));
+    // Pressed first: words that went alone say more than a chip that isn't there.
+    await back.press();
+    expect(next.sent).toEqual([]);
+    expect(chips).toEqual(two ? [true, false] : [true]);
+    await back.openAgain();
+    await back.cancelAgain();
+    await back.press();
+    expect(next.sent).toEqual([]);
+    const name = two ? "map.txt, 1 of 2" : "map.txt";
+    if (how === "removed") await back.takeOff(name);
+    else {
+      await back.chooseAgain(name)(mapFile("East"));
+      await waitUntil(() => back.loses() === 0, "East on the disk");
+    }
+    await back.press();
+    expect(next.sent).toEqual([{ text: "The map of the beds", files }]);
+    await next.quit();
+
+    // Nor does what went come back, with the storage lost once more.
+    kept.clear();
+    const last = await start(engine, dir, undefined, copy);
+    const after = await last.chat();
+    expect([after.words(), ...after.chips()]).toEqual([""]);
+    await last.quit();
+  },
+);
+
+it.each([false, true])(
+  "#6575 #6648: a moved file is told from its namesake by its time after a restart (storage lost: %s)",
+  async (lost) => {
+    const [engine, dir, copy] = [engineId(), folder(), tempDir("unsent-words-")];
+    const times = [14, 15].map((day) => new Date(2026, 10, day, 9, 14).getTime());
+    const first = await start(engine, dir, undefined, copy);
+    const at = await first.chat();
+    await addMoved(at, "map.txt", times[0]);
+    await at.add("map.txt", "West", "text/plain", false, times[1]);
+    await waitUntil(() => first.files().some(({ onDisk }) => onDisk), "West on the disk");
+    const was = at.removes();
+    expect(was).toEqual([
+      expect.stringMatching(/^Remove map\.txt, 1 of 2 · Changed /),
+      expect.stringMatching(/^Remove map\.txt, 2 of 2 · Changed /),
+    ]);
+    await first.quit();
+    if (lost) kept.clear();
+    const next = await start(engine, dir, undefined, copy);
+    const back = await next.chat();
+    expect(next.files().map(({ changed }) => changed)).toEqual(times);
+    expect(back.removes()).toEqual(was);
+    expect(back.chips()[0]).toContain(UNREAD);
+    // Both say it on their chips, not only to a screen reader.
+    for (const [place, chip] of back.chips().entries())
+      expect(chip).toContain(/Changed .*/.exec(was[place]!)![0]);
+    await next.quit();
+  },
+);
+
+it("#6648: a moved file added beside a secret is not in the second copy either", async () => {
+  const [engine, dir, copy] = [engineId(), folder(), tempDir("unsent-words-")];
+  const first = await start(engine, dir, undefined, copy);
+  const at = await first.chat("t1", asking(true));
+  const changed = new Date(2026, 10, 14, 9, 14).getTime();
+  await addMoved(at, "made-up-gate-key.txt", changed);
+  // Beside one that is.
+  await at.ask(QUIET);
+  await addMoved(at);
+  await at.type("Which gate?");
+  await first.quit();
+  const said = readFileSync(join(copy, "words"), "utf8");
+  expect(said).toContain("map.txt");
+  expect(said).not.toContain("made-up-gate-key");
+  expect(said).not.toContain(String(changed));
+});
+
+it("#6648: a file chosen again once its chat was left takes its place, and goes once", async () => {
+  const [engine, dir] = [engineId(), folder()];
+  const app = await start(engine, dir);
+  const at = await app.chat();
+  await at.type("First East, then West");
+  await addMoved(at);
+  await at.add("map.txt", "West", "text/plain", false);
+  await at.openAgain();
+  await at.close();
+  await at.pickAgain("map.txt", "East");
+  expect(at.said).toEqual(["map.txt is in your message to Ada in “Garden”."]);
+  const back = await app.chat();
+  // Not by the names in the folder: one half written has its name there as well.
+  await waitUntil(() => back.loses() === 0, "both on the disk");
+  expect(inFolder(dir)).toHaveLength(2);
+  await app.quit();
+  expect(app.sent).toEqual([]);
+  expect(back.has("Choose again")).toBe(false);
+
+  const later = await start(engine, dir);
+  await (await later.chat()).press();
+  expect(later.sent).toEqual([{ text: "First East, then West", files: ["East", "West"] }]);
+  expect(inFolder(dir)).toEqual([]);
+  await later.quit();
+});
+
+it("#6648: a file chosen again once its chat was left isn't added where the moved one was removed", async () => {
+  const [engine, dir] = [engineId(), folder()];
+  const app = await start(engine, dir);
+  const at = await app.chat();
+  await addMoved(at);
+  await at.openAgain();
+  await at.close();
+  const back = await app.chat();
+  await back.takeOff("map.txt");
+  await at.pickAgain("map.txt", "East");
+  expect(at.said).toEqual([
+    "The file wasn't added. The one to replace isn't in your message to Ada any more.",
+  ]);
+  expect(back.chips()).toEqual([]);
+  expect(app.attached).toEqual([]);
+  expect(inFolder(dir)).toEqual([]);
+  await app.quit();
+});
+
+it.each([
+  ["that moved beside a secret", asking(true), QUIET],
+  ["whose chat then asked for a secret", QUIET, asking(true)],
+] as const)(
+  "#6648: a file chosen again for one %s, once its chat was left, is refused, unnamed and written nowhere",
+  async (which, first, then) => {
+    const [engine, dir] = [engineId(), folder()];
+    const app = await start(engine, dir);
+    const at = await app.chat("t1", first);
+    await addMoved(at, "door.txt");
+    if (first !== QUIET) await at.ask(then);
+    await at.openAgain();
+    if (first === QUIET) await at.ask(then);
+    await at.close();
+    let writes = 0;
+    disk.wrote = () => (writes += 1);
+    await at.pickAgain("gate-key.txt", "made-up-gate-key");
+    expect(at.said).toEqual(["The file wasn't added. Choose it again in the chat with Ada."]);
+    expect(writes).toBe(0);
+    const nothing = () => {
+      expect(app.attached).toEqual([]);
+      expect(inFolder(dir)).toEqual([]);
+      expect(JSON.stringify([...kept])).not.toMatch(/gate-key/);
+    };
+    nothing();
+    // The one that moved still waits for its choice, in this window.
+    const back = await app.chat();
+    expect(back.chips()).toHaveLength(1);
+    expect(back.has("Choose again for door.txt")).toBe(true);
+    await back.press();
+    expect(app.sent).toEqual([]);
+    await app.quit();
+    const later = await start(engine, dir);
+    const next = await later.chat();
+    // Only one that moved beside no secret says so after a restart.
+    expect(next.chips()).toHaveLength(which.startsWith("that") ? 0 : 1);
+    expect(later.went).toEqual([]);
+    nothing();
+    await later.quit();
+  },
+);
+
+it("#6648: a file chosen again in the box, after a secret was asked for with the picker open, isn't kept", async () => {
+  const [engine, dir] = [engineId(), folder()];
+  const app = await start(engine, dir);
+  const at = await app.chat();
+  await addMoved(at);
+  await at.openAgain();
+  await at.ask(asking(true));
+  await at.ask(QUIET);
+  await at.chooseAgain("map.txt")(mapFile("made-up-gate-key"));
+  await waitUntil(() => at.chips()[0]?.includes(CLOSES) === true, "that it isn't kept");
+  expect(inFolder(dir)).toEqual([]);
+  await app.quit();
+});
+
+it("#6648: a moved file is there after a restart with no words, and hides no note of another", async () => {
+  const engine = engineId();
+  const first = await start(engine, null);
+  const at = await first.chat();
+  // One whose name no list may hold takes no other with it.
+  await addMoved(at, "a\\b.txt");
+  await addMoved(at);
+  expect(at.loses()).toBe(1);
+  await at.add("plan.txt");
+  await first.quit();
+
+  const next = await start(engine, null);
+  const back = await next.chat();
+  expect(back.chips()).toHaveLength(1);
+  expect(back.chips()[0]).toContain(`map.txt${UNREAD}`);
+  expect(back.has("a\\\\b.txt and plan.txt weren't kept.")).toBe(true);
+  await back.press();
+  expect(next.sent).toEqual([]);
+  await next.quit();
+});
+
+it("#6648: a moved file added beside a secret leaves nothing of itself in the browser's storage", async () => {
+  const [engine, dir] = [engineId(), folder()];
+  const first = await start(engine, dir);
+  const at = await first.chat("t1", asking(true));
+  await addMoved(at, "made-up-gate-key.txt");
+  // Beside one that the next start does have.
+  await at.ask(QUIET);
+  await addMoved(at);
+  await at.type("Which gate?");
+  expect(JSON.stringify([...kept])).toContain("map.txt");
+  expect(JSON.stringify([...kept])).not.toContain("made-up-gate-key");
+  await first.quit();
+
+  const next = await start(engine, dir);
+  const back = await next.chat();
+  expect(back.chips()).toHaveLength(1);
+  expect(back.has("made-up-gate-key")).toBe(false);
+  await next.quit();
+});
+
 it("#6134: a file on the disk that nothing can name for the next start says that it isn't kept", async () => {
   const minute = minutes();
   const app = await start(engineId(), folder());
@@ -1707,6 +2380,31 @@ it("#6134: a file says nothing of it while it is being written", async () => {
   expect(at.chips()[0]).toContain("plan.txt");
   expect(at.chips()[0]).not.toContain(CLOSES);
   await app.quit();
+});
+
+it("#6648: a moved file that the browser has no room to name counts as lost by a restart, until it has", async () => {
+  const minute = minutes();
+  const [engine, dir] = [engineId(), folder()];
+  const app = await start(engine, dir);
+  const at = await app.chat();
+  await at.type("The map of the beds");
+  const { setItem } = localStorage;
+  localStorage.setItem = (name, value) => {
+    if (name.startsWith("clawtrate.draft-unread-files.")) throw new Error("no room in the storage");
+    setItem.call(localStorage, name, value);
+  };
+  await addMoved(at);
+  expect(at.chips()[0]).toContain(UNREAD);
+  await waitUntil(() => at.loses() === 1, "that a restart loses it");
+  // With room in the storage again, it is named by itself, and a restart has it.
+  localStorage.setItem = setItem;
+  await minute();
+  await waitUntil(() => at.loses() === 0, "that it is kept");
+  await app.quit();
+
+  const next = await start(engine, dir);
+  expect((await next.chat()).chips()[0]).toContain(UNREAD);
+  await next.quit();
 });
 
 /** Numbers from 0 up to 1 that are the same for each run of a seed. */

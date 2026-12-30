@@ -43,6 +43,7 @@ const routine = {
   textCut: false,
   target: "isolated",
   enabled: true,
+  schedule: { kind: "cron", expr: "0 8 * * *", tz: null, everyMs: null, at: null, name: null },
   lastStatus: "skipped",
   lastSkip: "missed",
   runningAt: null,
@@ -229,6 +230,10 @@ describe("Run now on a missed run's line", () => {
     await line.now({ lastStatus: "ok", lastSkip: undefined, lastTurn: "running" }, here);
     expect(line.words().at(-1)).toBe("Running Morning brief");
     expect(line.button()).toBeUndefined();
+    // One that hasn't begun says what it waits for (#6700).
+    const waits = { waitsOn: "answer" as const, waitsIn: "Shelf counts" };
+    await line.now({ lastStatus: "ok", lastSkip: undefined, lastTurn: "running", ...waits });
+    expect(line.words().at(-1)).toBe("Waiting for your answer in “Shelf counts”");
     // Over: only the missed line stays.
     await line.now({ lastStatus: "ok", lastSkip: undefined, lastTurn: "done" }, here);
     expect(line.words()).toHaveLength(1);
@@ -244,6 +249,22 @@ describe("Run now on a missed run's line", () => {
     await line.press();
     expect(textOf(line.button()!)).toBe("Run now");
     expect(line.button()!.props.disabled).toBe(false);
+  });
+
+  it("#6700: Run now in chat follows the queued report until it actually starts", async () => {
+    const line = await drawn();
+    await line.press();
+    const busy = { lastTurn: "running", lastSkip: "busy" } as const;
+    await line.now({ ...busy, waitsOn: "work", waitsIn: "Shelf counts" });
+    await line.answer({ status: "already-running" });
+    expect(line.words().at(-1)).toBe("Waiting for earlier work in “Shelf counts”");
+    await line.now({ ...busy, waitsOn: "approval" });
+    expect(line.words().at(-1)).toBe("Waiting for your approval in its chat");
+    await line.now(busy);
+    expect(line.words().at(-1)).toBe("Already running");
+    expect(line.sent.filter(({ type }) => type === "runRoutineNow")).toHaveLength(1);
+    expect(line.opened).toEqual([]);
+    expect(line.said).toEqual([]);
   });
 
   it("#6426: a press that finds it already running says so, and opens no run", async () => {

@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { APPS_OFF } from "../apps/on.ts";
 import {
-  appsOnCardLine,
+  appsStayLine,
   botGoesLine,
   FOLDER_LINE,
   leadLine,
@@ -14,7 +14,7 @@ import {
   TASKS_STAY,
 } from "../bots/delete-words.ts";
 import { nameInLine } from "../bots/make.ts";
-import { BOT_DELETED, sameName, type BotRow } from "../bots/record.ts";
+import { BOT_DELETED, neverMade, sameName, type BotRow } from "../bots/record.ts";
 import type { SettingWords } from "../setting-changes.ts";
 import { settingKey } from "../setting-written.ts";
 import type { Payload } from "../types.ts";
@@ -33,9 +33,12 @@ const FOLDER_AFTER =
 /** The one bot called `named`, removed ones left out; or a refusal. */
 function theBot(context: ToolContext, named: string) {
   const name = named.trim();
-  const [first, second] = context.record.view((state) =>
+  const called = context.record.view((state) =>
     state.bots().filter((bot) => bot.status !== "removed" && sameName(bot.name, name)),
   );
+  // One that was never made is meant only when no other has the name.
+  const there = called.filter((bot) => !neverMade(bot));
+  const [first, second] = there.length > 0 ? there : called;
   if (first === undefined) return refuse("No bot has that name. Nothing was changed.");
   if (second === undefined) return first;
   return refuse(
@@ -125,14 +128,16 @@ export function deleteCard(
   const saved = apps.filter((app) => app.saved && app.botId === id).length;
   const goes = [
     botGoesLine(bot),
-    ...(saved > 0 ? [appsOnCardLine(saved)] : []),
     "Any access to your accounts and any Slack or Discord link; Undo doesn't bring these back",
   ];
+  const appsStay = saved > 0 ? appsStayLine(saved) : "";
   const stays = [TASKS_STAY, FOLDER_LINE, saidElsewhereLine(bot)];
+  if (appsStay) stays.push(appsStay);
   return {
     card:
       `Delete ${bot}? ${arriving ? `${onlyCopyLine(bot)} ` : ""}` +
-      "It leaves your sidebar with its tasks and routines. Its folder stays on this computer, and you can undo this from this chat on your computer.",
+      "It leaves your sidebar with its tasks and routines. Its folder stays on this computer, and you can undo this from this chat on your computer." +
+      (appsStay ? ` ${appsStay}` : ""),
     whole: [
       ...leads.map((team) => leadLine(bot, { team: team.name, chats: team.chats })),
       list("What goes", goes),
@@ -163,13 +168,15 @@ export const deleteBot = defineTool({
     const payload = { botId, taskId, turnId, targetId: target.id };
     heldTo(context, "bot.delete", payload);
     const words = deleteCard(context, target);
-    await ask(context, settingKey(BOT_DELETED, target.id), words);
+    const seen = await ask(context, settingKey(BOT_DELETED, target.id), words);
     // Allow does what the card showed: another name, team or count of apps since isn't covered, nor
     // is a new bot that has the name and id of one deleted for good.
     const now = context.record.view((state) => state.bot(target.id));
     if (now?.createdAt !== target.createdAt || !isDeepStrictEqual(deleteCard(context, now), words))
       refuse(CHANGED);
-    const { receipt } = context.commit("bot.delete", payload);
+    // Nor what was said to the bot since: the delete is refused in its own write.
+    const { receipt } = context.commit("bot.delete", { ...payload, seen });
+    if (receipt.refusedKind === "new-messages") return refuse(CHANGED);
     if (receipt.status === "refused") return refuse(receipt.error ?? NOT_DELETED);
     const settled = await context.nextEvent(
       (event) => event.kind === "bot.settled" && event.payload.requestId === receipt.commandId,

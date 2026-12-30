@@ -42,6 +42,28 @@ const settled = (me: Peer, botId: string, keys: string[]) =>
   );
 
 describe("the task list on the engine", () => {
+  it("#7520: the engine checks the name seen before a chat was renamed on another Mac", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "newTask", botId, label: null });
+    const other = await peer(address);
+    await until(other.client, () => row(other, botId, key)?.title === "New task");
+    await me.apply({
+      type: "renameTask",
+      key,
+      label: "Plants",
+      seen: "New task",
+      stamp: stamp(me.client),
+    });
+    const rename = (seen: string) =>
+      other.apply({ type: "renameTask", key, label: "Beds", seen, stamp: stamp(other.client) });
+    await expect(rename("New task")).rejects.toThrow("changed");
+    expect(row(me, botId, key)?.title).toBe("Plants");
+    await rename("Plants");
+    await until(me.client, () => row(me, botId, key)?.title === "Beds");
+  });
+
   it("renames, pins and marks a task, keeping what did not change the same objects", async () => {
     const { address } = await engine([[{ type: "say", pieces: ["Done."] }]]);
     const me = await peer(address);
@@ -210,6 +232,25 @@ describe("the task list on the engine", () => {
       }
     },
   );
+
+  it("#108: names the turn that runs, also while it waits, without its chat open", async () => {
+    const { address } = await engine([[{ type: "ask", id: "q", kind: "question", prompt: "Go?" }]]);
+    const me = await peer(address);
+    const list = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "One", label: null });
+    const running = await until(list.client, () => {
+      const task = row(list, botId, key);
+      return task?.status === "waiting" && task.running;
+    });
+    const run = await until(me.client, (state) =>
+      state.transcripts[key]?.runs.find(({ id, startedAt }) => id === running.turnId && startedAt),
+    );
+    expect(running.startedAt).toBe(run.startedAt);
+    await me.apply({ type: "stopRun", key, runId: run.id });
+    await until(list.client, () => row(list, botId, key)?.running === undefined);
+    expect(list.client.state.transcripts[key]).toBeUndefined();
+  });
 
   it("archives a task out of the list and into Archived, and restores it", async () => {
     const { address } = await engine([

@@ -27,7 +27,7 @@
             - listitem:
               - button "Disk space watch, routine run": Disk space watch
             - listitem:
-              - button "Show 13 more"
+              - button "Show 13 more, unread": Show 13 more
             - listitem:
               - button "Settled"
         - listitem:
@@ -150,6 +150,9 @@
         - text: Weekly reading list
       - text: Bot
       - 'button "Bot: Otto"': Otto
+      - text: Model
+      - paragraph: gpt-5.5
+      - button "Change model"
       - text: Instructions
       - textbox "Instructions":
         - /placeholder: What should Otto do each time?

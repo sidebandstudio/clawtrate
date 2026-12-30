@@ -25,6 +25,7 @@ import {
   type ComposerView,
   type EngineConnection,
 } from "../../../../packages/ui/src/live.ts";
+import { TEAM_CHAT_WORDS } from "../../../../packages/ui/src/team-chat/words.ts";
 import { TOUCH } from "../theme/tokens.ts";
 
 export const COMPOSER_WORDS = {
@@ -38,9 +39,9 @@ export const COMPOSER_WORDS = {
   unsure: "Couldn't confirm this message.",
   /** Over a send the person took back while it waited for the connection (`takenBackSend`). */
   takenBack: "Message taken back.",
-  /** Under a send that came back while the box holds words typed for a secret (#5923). */
+  /** Under a message that came back and was set aside for an answer (`Drafts.setAside`, #5923). */
   afterAnswer: "It comes back to the box after your answer.",
-  /** In front of `afterAnswer`, under a send that came back unconfirmed (`unsureSend`). */
+  /** In front of `afterAnswer`, under one that came back unconfirmed (`unsureSend`). */
   mayHaveArrived: "It may have arrived.",
   stopNow: "Couldn't ask for Stop.",
   stopNowWhy: "The current turn isn't available to stop here.",
@@ -121,6 +122,14 @@ export function composerView(
         : `Answer on your computer, or ask ${bot}`,
     };
   return view;
+}
+
+export function chatStop(key: string, bot: string, runId: string | null, team?: string) {
+  if (team !== undefined)
+    return { name: TEAM_CHAT_WORDS.stop(team), command: { type: "stopBotTeam", key } } as const;
+  return runId === null
+    ? null
+    : ({ name: `Stop ${bot}`, command: { type: "stopRun", key, runId } } as const);
 }
 
 /**
