@@ -430,11 +430,14 @@ export function savedViews(
   const profile = hash(resolve(dir));
   const sealed = async () => box !== null && (await box.available().catch(() => false));
   const mark = join(dir, FOLDER_VERSION);
+  /** Whether the folder says this version: written once, before the first record in it. */
+  let marked = false;
   /** Everything of another version goes before anything is read or written. */
   const emptied = (async () => {
-    if ((await readFile(mark, "utf8").catch(() => "")) !== String(SAVED_VERSION))
-      for (const name of await readdir(dir).catch(() => [] as string[]))
-        await rm(join(dir, name), { recursive: true, force: true });
+    marked = (await readFile(mark, "utf8").catch(() => "")) === String(SAVED_VERSION);
+    if (marked) return;
+    for (const name of await readdir(dir).catch(() => [] as string[]))
+      await rm(join(dir, name), { recursive: true, force: true });
   })().catch(() => {});
   /** Writes, removals and eviction, one at a time in the order asked. */
   let chain: Promise<void> = emptied;
@@ -462,7 +465,7 @@ export function savedViews(
   const written = new Map<string, string>();
   const sidebarAt = new Map<string, number>();
   const from = new Map<string, string>();
-  /** The `wordsRemoved` each pairing's engine had said as its records were written. */
+  /** The `wordsRemoved` each pairing's engine had said as its records were written; null for none. */
   const heard = new Map<string, number | null>();
   /** The size of each file kept, of every pairing; null until they were counted (`look`). */
   let sizes: Map<string, number> | null = null;
@@ -525,15 +528,19 @@ export function savedViews(
     const engine = connection.gatewayId!;
     const folder = join(dir, id);
     await mkdir(folder, { recursive: true, mode: 0o700 });
-    await writeFile(mark, String(SAVED_VERSION), { mode: 0o600 });
+    // Failed, no record is written: the next start would empty the folder. The next write tries again.
+    if (!marked) {
+      await writeFile(mark, String(SAVED_VERSION), { mode: 0o600 });
+      marked = true;
+    }
     // Its engine says another `wordsRemoved` since: the chats kept go, but for those open here, which
     // are written as they are now. Once, and never for an update alone.
-    if (!heard.has(id)) {
+    const { wordsRemoved } = connection;
+    if (wordsRemoved !== undefined && !heard.has(id)) {
       const kept = await unseal(join(folder, SIDEBAR), id, SIDEBAR);
       const said = isObject(kept) ? kept.wordsRemoved : undefined;
       heard.set(id, typeof said === "number" ? said : null);
     }
-    const { wordsRemoved } = connection;
     const since = wordsRemoved !== undefined && heard.get(id) !== wordsRemoved;
     const current = new Set<string>([SIDEBAR]);
     const base = { v: SAVED_VERSION, profile, pairing: id, engine, at: now() };
@@ -702,6 +709,8 @@ export function savedViews(
       if (path.startsWith(join(dir, id))) written.delete(path);
     for (const key of [...from.keys()]) if (key.startsWith(`${id}\n`)) from.delete(key);
     return queue(async () => {
+      // Here, after a write under way: it notes it again at its end.
+      heard.delete(id);
       await rm(join(dir, id), { recursive: true, force: true });
       uncount(join(dir, id));
     });
