@@ -39,6 +39,12 @@
             "CFBundleTypeRole": "Viewer",
             "LSHandlerRank": "Alternate",
             "LSItemContentTypes": ["public.json"]
+          },
+          {
+            "CFBundleTypeName": "File",
+            "CFBundleTypeRole": "Viewer",
+            "LSHandlerRank": "Alternate",
+            "LSItemContentTypes": ["public.image", "com.adobe.pdf", "public.text", "public.data"]
           }
         ],
         "LSSupportsOpeningDocumentsInPlace": false
