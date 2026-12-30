@@ -119,6 +119,11 @@ export type GatewayAccount = {
     skips?: true;
   };
   /**
+   * On the engine, while the last reading of its plan's own limits has one full, also by use outside
+   * Clawtrate: when the last of those resets (#7386).
+   */
+  fullUntil?: number;
+  /**
    * On the engine, a named one's own sign-in, as its program's last finished look of its own folder
    * found it: `unchecked` until one has finished. Absent on an agent's own, whose `status` is its
    * agent's, and from an engine that doesn't say.

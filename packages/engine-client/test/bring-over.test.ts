@@ -9,9 +9,11 @@ import { describe, expect, it, vi } from "vitest";
 import { listedCreature, listedPictures } from "../../ui/src/import/run.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
+  DECOY,
   makeHome,
   message,
   treeHash,
+  write,
   writeChat,
   writeEvents,
 } from "../../import/test/make-home.ts";
@@ -96,10 +98,56 @@ async function addedLater() {
   expect(second.bots[0]!.came.chats).toBe(2);
   expect(second.bots[0]!.added).toBe(2);
   await until(me.client, () => titles().length === earlier.length + 2);
+  // The very chats that came, by the keys the list has them under: Undo in the app takes only these.
+  const listed = me.client.state.tasksByBot[pebble.botId!]!;
+  expect(
+    second.bots[0]!.addedKeys!.map((key) => listed.find((task) => task.key === key)?.title).sort(),
+  ).toEqual(["Eight", "Seven"]);
   return { me, pebble, titles, earlier, path, later, second };
 }
 
 describe("bringing bots over through the client", () => {
+  it("#7882: the preview names only the kinds of limits a new bot leaves behind and drops them once it is here", async () => {
+    const { root, dir, researchWorkspace } = makeHome();
+    write(
+      join(dir, "openclaw.json"),
+      JSON.stringify({
+        agents: {
+          entries: {
+            main: { default: true, tools: { allow: ["read"] } },
+            research: { workspace: researchWorkspace, tools: { profile: DECOY } },
+          },
+        },
+      }),
+    );
+    const before = treeHash(root);
+    const { address } = await engine([], {
+      importFrom: { home: root, env: { OPENCLAW_STATE_DIR: dir } },
+    });
+    const me = await peer(address);
+    const [found] = await me.apply({ type: "importHomes" });
+    const home = found!.id;
+    const preview = () => me.apply({ type: "importPreview", home });
+    const { bots } = await preview();
+    expect(bots.map((bot) => bot.limits)).toEqual([["read"], ["unknown"]]);
+    expect(JSON.stringify(bots)).not.toContain(DECOY);
+    // A client from before sends just the agent, even with the new engine.
+    const { importId } = await me.apply({
+      type: "importStart",
+      home,
+      bots: [bots[0]!.source],
+      agent: "codex",
+    });
+    if (importId === null) throw new Error("the start was not confirmed");
+    await until(me.client, (state) => state.engineImport === undefined);
+    expect((await me.apply({ type: "importResult", importId })).status).toBe("done");
+    const again = await preview();
+    expect(again.bots[0]!.before).toBe(true);
+    expect(again.bots[0]).not.toHaveProperty("limits");
+    expect(again.bots[1]!.limits).toEqual(["unknown"]);
+    expect(treeHash(root)).toEqual(before);
+  });
+
   async function routineHome() {
     const made = makeHome();
     const { address } = await engine([], {
@@ -313,6 +361,8 @@ describe("bringing bots over through the client", () => {
         refused: "The bot that was here was removed since. Look again before you choose.",
       }),
     ]);
+    // Said to the app, which offers Finish for such a bot only then (#6444).
+    expect(again.leavesRemoved).toBe(true);
     expect(me.client.state.bots).toHaveLength(1);
     expect(result.bots[0]?.made).toBe(true);
   });

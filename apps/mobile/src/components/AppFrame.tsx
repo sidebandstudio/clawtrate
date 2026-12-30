@@ -4,6 +4,7 @@
 // that starts again, or in another place, has its records and what was half typed in it.
 
 import {
+  PAGE_REFRESH,
   pageValueChanges,
   pageValuesOf,
   toBase64,
@@ -21,10 +22,18 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { AccessibilityInfo, ActivityIndicator, useWindowDimensions, View } from "react-native";
+import {
+  AccessibilityInfo,
+  ActivityIndicator,
+  Alert,
+  ScrollView,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import type WebView from "react-native-webview";
 import type { WebViewMessageEvent } from "react-native-webview";
+import { reviewLines } from "../../../../packages/ui/src/apps/words.ts";
 import type { OpenApp } from "../open-apps.ts";
 import { APPS_WORDS as W } from "../presentation/apps.ts";
 import { useRuntime } from "../runtime.ts";
@@ -63,20 +72,18 @@ export default function AppFrame({ appId, version, trial = false, ...props }: Pr
   const [reopens, setReopens] = useState(0);
   // The version before it stays drawn until this one is read.
   useEffect(() => {
-    let shown = true;
+    const reading = new AbortController();
     setFailed(false);
     openApps
-      .whenConnected(() => {
+      .whenConnected(reading.signal, () => {
         const { gatewayId, target } = client.store.get().connection;
         return send({ type: "readAppSource", appId, n: version, stamp: { gatewayId, target } });
       })
       .then(
-        (read) => shown && setSource(read),
-        () => shown && setFailed(true),
+        (read) => !reading.signal.aborted && setSource(read),
+        () => !reading.signal.aborted && setFailed(true),
       );
-    return () => {
-      shown = false;
-    };
+    return () => reading.abort();
   }, [appId, version, asks, openApps, send, client]);
   const trialOf = trial ? source?.collections : undefined;
   const waits = trial && !trialOf;
@@ -113,7 +120,7 @@ export default function AppFrame({ appId, version, trial = false, ...props }: Pr
     </Line>
   );
   return source && opened ? (
-    <Page {...props} app={opened} source={source} warning={warning} />
+    <Page {...props} app={opened} source={source} version={version} warning={warning} />
   ) : (
     <Display show={show}>{warning || <Loading />}</Display>
   );
@@ -166,26 +173,29 @@ function sameDraft(draft: Map<string, string>, values: PageValues) {
 
 function Page({
   app,
-  source,
+  source: latest,
+  version: requested,
   title,
   inline = false,
   onScreen = true,
   show,
   onLost,
   warning,
-}: Pick<Props, "title" | "inline" | "onScreen" | "show" | "onLost"> & {
+}: Pick<Props, "version" | "title" | "inline" | "onScreen" | "show" | "onLost"> & {
   warning: ReactNode;
   app: OpenApp;
   source: AppSource;
 }) {
   const { session } = app;
+  const [edited, setEdited] = useState<AppSource | null>(null);
+  const source = edited ?? latest;
   const { redact } = useRuntime();
   const theme = useTheme();
   const { fontScale } = useWindowDimensions();
-  const { status, connected, unsaved, why, valuesVersion } = useSyncExternalStore(
-    session.subscribe,
-    () => session.state,
-  );
+  const state = useSyncExternalStore(session.subscribe, () => session.state);
+  const { status, connected, unsaved, why, review } = state;
+  const [valuesVersion, setValuesVersion] = useState(0);
+  const [refresh, setRefresh] = useState<(() => void) | null>(null);
   const [ready, setReady] = useState(false);
   const [started, setStarted] = useState(false);
   const [drawn, setDrawn] = useState(false);
@@ -210,12 +220,19 @@ function Page({
   // The other copy may have edited the draft while this one was away.
   useLayoutEffect(() => {
     if (show === null) parkedAt.current = Date.now();
-    else if (onScreen && draft.current && !sameDraft(draft.current, app.values()))
+    else if (
+      onScreen &&
+      !session.keepsValues &&
+      draft.current &&
+      !sameDraft(draft.current, app.values())
+    )
       setStarts((n) => n + 1);
-  }, [app, show, onScreen]);
+  }, [app, show, onScreen, session.keepsValues]);
 
   useEffect(() => {
     if (!ready) return;
+    if (source.n === requested) setEdited(null);
+    setRefresh(null);
     setStarted(false);
     setDrawn(false);
     setTrouble(null);
@@ -225,7 +242,14 @@ function Page({
     pending.current = {};
     const input = {
       ...{ source: toBase64(utf8Bytes(source.source)), title, version, fills: !inline },
-      ...{ app: { connected: session.state.connected }, kept },
+      ...{
+        app: {
+          connected: session.state.connected,
+          keepsValues: session.keepsValues,
+          synced: valuesVersion > 0,
+        },
+        kept,
+      },
     };
     run(`open(${JSON.stringify(input)})`);
     return () => {
@@ -248,13 +272,14 @@ function Page({
   }, [ready, started, trouble, version]);
   const waiting = !connected && why === null;
   const notSaved = unsaved > 0 ? W.unsaved(unsaved, waiting) : null;
-  const said = trouble ?? notSaved;
+  const said = trouble ?? notSaved ?? why ?? (refresh ? PAGE_REFRESH.text : null);
+  const details = review && !waiting ? reviewLines(source.collections, review) : [];
   useEffect(() => {
     if (show !== null && said !== null) AccessibilityInfo.announceForAccessibility(said);
   }, [said, show]);
 
   const keep = (pairs: PageValues) => {
-    const kept = changes.current?.(app.values(), pairs);
+    const kept = session.keepsValues ? pairs : changes.current?.(app.values(), pairs);
     if (!kept) return;
     draft.current = new Map(pairs);
     app.keep(kept);
@@ -280,9 +305,18 @@ function Page({
     }
     if (data.opened === true) {
       frame.current?.close();
-      frame.current = session.open((told) =>
-        run(`tell(${JSON.stringify(told)}, ${JSON.stringify(version)})`),
+      frame.current = session.open(
+        (told) => run(`tell(${JSON.stringify(told)}, ${JSON.stringify(version)})`),
+        (offer) => {
+          setRefresh(() => offer);
+          if (!offer) setValuesVersion((n) => n + 1);
+        },
+        tryEmpty.current ? null : draft.current ? [...draft.current] : undefined,
       );
+    } else if (typeof data.editing === "boolean") frame.current?.receive({ editing: data.editing });
+    else if (typeof data.edited === "boolean") {
+      setEdited(data.edited ? source : null);
+      frame.current?.receive({ edited: data.edited });
     } else if (data.appWrite !== undefined) frame.current?.receive({ appWrite: data.appWrite });
     else if (kept) {
       if (pending.current) pending.current.kept = kept;
@@ -330,35 +364,47 @@ function Page({
     );
   const foot =
     notSaved !== null ? (
-      <View testID="app-unsaved">
-        <Line text={notSaved} more={waiting ? W.savesWhenOnline : why && redact(why)}>
+      <ScrollView key={review?.id} testID="app-unsaved" style={{ maxHeight: 220, flexGrow: 0 }}>
+        <Line
+          text={notSaved}
+          more={waiting ? W.savesWhenOnline : redact([...details, why].filter(Boolean).join("\n"))}
+        >
           <Button
             small
             variant="quiet"
             label={W.discard}
             testID="app-unsaved-discard"
-            onPress={() => session.discard()}
+            onPress={() => session.discard(state)}
           />
-          {connected && (
+          {connected && (status === "failed" || review?.canRetry) && (
             <Button
               small
               variant="primary"
               label={W.tryAgain}
               testID="app-unsaved-retry"
-              onPress={() => session.retry()}
+              onPress={() => session.retry(state)}
             />
           )}
         </Line>
-      </View>
+      </ScrollView>
     ) : status === "failed" ? (
       <Line text={W.notRead}>
         <Button
           small
           label={W.tryAgain}
           testID="app-records-retry"
-          onPress={() => session.retry()}
+          onPress={() => session.retry(state)}
         />
       </Line>
+    ) : why || refresh ? (
+      <>
+        {why && <Line text={why} />}
+        {refresh && (
+          <Line text={PAGE_REFRESH.text} more={PAGE_REFRESH.more}>
+            <Button small label={PAGE_REFRESH.button} testID="app-refresh" onPress={refresh} />
+          </Line>
+        )}
+      </>
     ) : connected ? null : (
       <Txt
         testID="app-not-connected"
@@ -384,6 +430,26 @@ function Page({
       {show !== undefined && <View style={size ?? { flex: 1 }}>{view}</View>}
       <Display show={show}>
         {warning}
+        {source.n !== latest.n && latest.n === requested && (
+          <Line text={W.newDesign}>
+            <Button
+              small
+              label={W.switchDesign}
+              testID="app-switch-design"
+              onPress={() =>
+                Alert.alert(
+                  W.switchQuestion,
+                  W.switchWarning,
+                  [
+                    { text: W.keepEditing, style: "cancel" },
+                    { text: W.switchDesign, style: "destructive", onPress: () => setEdited(null) },
+                  ],
+                  { userInterfaceStyle: theme.scheme },
+                )
+              }
+            />
+          </Line>
+        )}
         <View style={inline ? undefined : { flex: 1 }}>
           {trouble !== null && (
             <Line text={trouble}>

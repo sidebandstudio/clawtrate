@@ -237,6 +237,7 @@ export async function peer(
     rewrite?: (frame: Record<string, unknown>) => void;
     drop?: (frame: Record<string, unknown>) => boolean;
     reconnect?: boolean;
+    cacheClosedTasks?: number;
     fileLimits?: SendLimits;
     showsFiles?: boolean;
     showsNeedsPlan?: boolean;
@@ -245,6 +246,7 @@ export async function peer(
     /** Whether the client asks for the mark on a bot's progress notes; it does by default. */
     readsProgress?: boolean;
     showsServiceWaits?: boolean;
+    showsWidgets?: boolean;
     showsWorkspaces?: boolean;
     /** Its app has the people of a shared engine, whatever `PEOPLE` says. */
     people?: boolean;
@@ -271,11 +273,13 @@ export async function peer(
       : { credential: options.credential ?? SECRET }),
     clock,
     ...(options.reconnect === undefined ? {} : { reconnect: options.reconnect }),
+    ...(options.cacheClosedTasks && { cacheClosedTasks: options.cacheClosedTasks }),
     ...(options.fileLimits === undefined ? {} : { fileLimits: options.fileLimits }),
     ...(options.showsFiles === undefined ? {} : { showsFiles: options.showsFiles }),
     showsNeedsPlan: options.showsNeedsPlan ?? false,
     showsT3Code: options.showsT3Code ?? true,
     readsProgress: options.readsProgress ?? true,
+    showsWidgets: options.showsWidgets ?? true,
     ...(options.showsServiceWaits && { showsServiceWaits: true }),
     ...(options.showsWorkspaces && { showsWorkspaces: true }),
     ...(options.people === undefined ? {} : { people: options.people }),

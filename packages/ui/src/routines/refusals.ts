@@ -52,6 +52,16 @@ export function switchNote(
   }
 }
 
+/** A skip that met another device's change: nothing failed, so it is not in red. */
+export const CHANGED_ELSEWHERE =
+  "This routine changed on another device. Check the new time first.";
+
+export function skipNote(skip: boolean, result: RoutineWrite): string | null {
+  return result.status === "conflict"
+    ? CHANGED_ELSEWHERE
+    : switchNote(skip ? "skip this run" : "undo the skip", result);
+}
+
 /** Keeping a routine nobody reads as it is, in the view's notice; null once it is kept. */
 export function keepNote(name: string, bot: string, result: RoutineKeep): string | null {
   switch (result.status) {

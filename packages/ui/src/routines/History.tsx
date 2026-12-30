@@ -12,7 +12,7 @@ import {
 import { useState } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { awayWait } from "../bots/works-on-words.ts";
-import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { ChevronIcon, ClockIcon } from "../icons.tsx";
 import { useKeyedRead } from "./read.ts";
 import { runTime } from "./runHistory.ts";
@@ -68,7 +68,7 @@ export function History({
   onOpen: (run: RoutineHistoryRun) => void;
 }) {
   const bridge = useBridge();
-  const { workMachines } = useClawtrateState();
+  const workMachines = useClawtrateSelector((state) => state.workMachines);
   const readKey = `${gateway}:${target}:${bot ?? ""}:${revision}`;
   const [first, retry] = useKeyedRead(readKey, () =>
     bridge.invoke({ type: "readRoutineHistory", botId: bot, offset: 0 }),
@@ -131,7 +131,9 @@ export function History({
   const groups = new Map<string, RoutineHistoryRun[]>();
   for (const run of shown.runs) {
     const heading = dayHeading(run.runAt, now);
-    groups.set(heading, [...(groups.get(heading) ?? []), run as RoutineHistoryRun]);
+    const day = groups.get(heading);
+    if (day) day.push(run as RoutineHistoryRun);
+    else groups.set(heading, [run as RoutineHistoryRun]);
   }
   return (
     <div className="r-history" data-testid="history">

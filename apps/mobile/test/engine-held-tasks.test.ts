@@ -347,6 +347,36 @@ describe("Rename on the engine (F-056)", () => {
     expect(notice(leaky.renderer)).toBe(`Couldn't rename Disk space. rejected for ${REDACTED}`);
   });
 
+  it("#8274: Done sends the last chat name typed before redraw and keeps it on refusal", async () => {
+    const { chat, renderer } = await listed();
+    refuseNextRename(chat);
+    await rename(renderer, chat.key);
+    const field = () => one(renderer, "rename-field").props;
+    await act(async () => field().onChangeText("Disk"));
+    const draft = "Disk  report ";
+    await act(async () => {
+      field().onChangeText(draft);
+      field().onSubmitEditing({ nativeEvent: { text: draft } });
+    });
+    await settle(() => all(renderer, "task-notice-text").length === 1);
+    expect(chat.sent("task.rename")).toMatchObject([{ title: "Disk report" }]);
+    await rename(renderer, chat.key);
+    expect(field().value).toBe(draft);
+  });
+
+  it("#8274: Rename offers the refused chat name again until it is discarded", async () => {
+    const { chat, renderer } = await listed();
+    refuseNextRename(chat);
+    const draft = "Disk  report ";
+    await rename(renderer, chat.key, draft);
+    await settle(() => all(renderer, "task-notice-text").length === 1);
+    await rename(renderer, chat.key);
+    expect(one(renderer, "rename-field").props.value).toBe(draft);
+    await press(one(renderer, "rename-cancel"));
+    await rename(renderer, chat.key);
+    expect(one(renderer, "rename-field").props.value).toBe("Disk space");
+  });
+
   it("F-056: a rename sent while an earlier one is on its way keeps its name when the earlier one is refused", async () => {
     const { chat, renderer, title } = await listed();
     const key = chat.key;
@@ -537,7 +567,7 @@ describe("Archive and Restore on the engine (F-277)", () => {
     const sheet = await hold(renderer, chat.key);
     expect(sheet.titles).toContain("Stop and settle…");
     // Under it, the desktop's note: settling ends the run.
-    expect(sheet.menu.rows.find((row) => row.id === "task:archive")?.subtitle).toBe(
+    expect(sheet.menu.rows.find((row) => row.id === "task:stop-archive")?.subtitle).toBe(
       "Ends anything running in this task.",
     );
     await choose(sheet, "Stop and settle…");

@@ -8,6 +8,7 @@
 
 import { useSyncExternalStore } from "react";
 import { atRisk, onEntryCopy } from "./apps/entry-copy.ts";
+import { isPageDraft } from "./bots/page-drafts.ts";
 import { onUnkept, unkeptDrafts } from "./kept-drafts.ts";
 import { heldQuoteCount, onQuotes, quotePlaces } from "./quotes.ts";
 import { followTyped } from "./typed-words.ts";
@@ -28,6 +29,16 @@ const listeners = new Set<() => void>();
 const tellAll = () => {
   for (const listener of [...listeners]) listener();
 };
+
+// Entries refused before they could wait have no disk copy. Count them once per app,
+// however many places show its form.
+const refused = new Map<string, number>();
+export function holdRefused(app: string, count: number) {
+  if ((refused.get(app) ?? 0) === count) return;
+  if (count) refused.set(app, count);
+  else refused.delete(app);
+  tellAll();
+}
 
 /**
  * A composer's files not yet sent, and how many of them a restart loses; zero when it is cleared or
@@ -209,12 +220,18 @@ const hasPlace = (key: string) =>
   /^(?:sheet |suggested-bot$|engine:)/.test(key) && !onDisk.has(key);
 
 /**
- * The keys of the words and passages a restart loses: those the browser's storage didn't take, and
- * those in a sheet that only this window keeps. A secret answer, never kept on purpose, isn't
- * among them.
+ * The drafts this window alone holds, and since when: `Infinity` for one with no room to be kept, as
+ * is a text on a page of Settings that is too long (`NOT_KEPT`). No secret is ever typed there.
+ */
+const unkeptHere = () =>
+  [...unkeptDrafts()].map(([key, at]) => [key, isPageDraft(key) ? Infinity : at] as const);
+
+/**
+ * The keys of the words and passages a restart loses: those there was no room to keep, and those in
+ * a sheet that only this window keeps. A secret answer, never kept on purpose, isn't among them.
  */
 const lostHere = (): string[] => {
-  const drafts = [...unkeptDrafts()].flatMap(([key, at]) => (at === Infinity ? [key] : []));
+  const drafts = unkeptHere().flatMap(([key, at]) => (at === Infinity ? [key] : []));
   const passages = quotePlaces().map(({ gatewayId, taskKey }) => engineKey(gatewayId, taskKey));
   return [
     ...new Set([...drafts, ...passages, ...sends.values(), ...[...words.keys()].filter(hasPlace)]),
@@ -237,10 +254,10 @@ export function followUnsent(
   let toldEntries = 0;
   const typed = doc && followTyped(doc, () => look());
   const look = () => {
-    const unkept = [...unkeptDrafts()].flatMap(([key, at]) => (reachable(key) ? [at] : []));
+    const unkept = unkeptHere().flatMap(([key, at]) => (reachable(key) ? [at] : []));
     const since = Math.max(typed?.since() ?? 0, ...words.values(), ...pages.values(), ...unkept);
     const lost = lostHere();
-    const entries = atRisk();
+    const entries = atRisk() + [...refused.values()].reduce((sum, count) => sum + count, 0);
     const unsent =
       entries > 0 || holdsAny() || since === Infinity || (since > 0 && since - (since % HOUR_MS));
     if (unsent === told && toldLost === lost.join("\n") && toldEntries === entries) return;

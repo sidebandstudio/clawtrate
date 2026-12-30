@@ -206,6 +206,8 @@ export type OpenClawBot = {
    * `default`). None when they name none.
    */
   model?: string;
+  /** Kinds of limits only, for the preview. */
+  limits?: string[];
   files: OpenClawFile[];
   skills: OpenClawSkill[];
   chats: OpenClawChat[];

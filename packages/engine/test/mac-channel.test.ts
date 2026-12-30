@@ -362,6 +362,53 @@ it.each([
   expect(app.destroyed).toBe(true);
 });
 
+it("#8016: Stop still disconnects an older engine immediately while typing", async () => {
+  const [app, peer] = duplexPair();
+  const began = Promise.withResolvers<void>();
+  const perform = vi.fn<ComputerHost["perform"]>(() => {
+    began.resolve();
+    return new Promise<never>(() => {});
+  });
+  const menu = vi.fn<NonNullable<ComputerHost["activity"]>>();
+  const ended = vi.fn();
+  acceptComputer(app, () => ({ perform, close: vi.fn() }), menu, ended);
+  const type = { op: "bot", id: 3_000_000, action: { action: "type", text: "one" } };
+  peer.write(`${JSON.stringify(show)}\n${JSON.stringify(type)}\n`);
+  await began.promise;
+  menu.mock.lastCall![0]!.stop();
+  expect(perform.mock.calls[0]![1].aborted).toBe(true);
+  expect(ended).toHaveBeenCalledOnce();
+  expect(app.destroyed).toBe(true);
+  peer.destroy();
+});
+
+it("#7296: the linked Mac says that an app isn't in front or a press may have gone astray, and an engine from before that hears what it knows", async () => {
+  const perform = vi.fn<ComputerHost["perform"]>(async () => ({ status: "behind" }));
+  const engine = viaMacSession({ perform, close: vi.fn() });
+  const active = actor();
+  engine.activity!(active);
+  expect(await engine.perform(key, signal)).toEqual({ status: "behind" });
+  expect(active.stop).not.toHaveBeenCalled();
+  engine.activity!(null);
+  for (const [id, answer, status] of [
+    [2_000_000, "behind", "failed"],
+    [2_000_000, "elsewhere", "sent"],
+    [3_000_000, "behind", "behind"],
+    [3_000_000, "elsewhere", "elsewhere"],
+    // Only the app's own engine knows this one.
+    [3_000_000, "slow", "failed"],
+  ] as const) {
+    perform.mockResolvedValue({ status: answer });
+    const [app, peer] = duplexPair();
+    acceptComputer(app, () => ({ perform, close: vi.fn() }), vi.fn(), vi.fn());
+    peer.write(`${JSON.stringify(show)}\n${JSON.stringify({ op: "bot", id, action: key })}\n`);
+    let said = "";
+    peer.on("data", (part: Buffer) => (said += part.toString()));
+    await vi.waitFor(() => expect(said).toContain(`{"id":${id},"result":{"status":"${status}"}}`));
+    peer.destroy();
+  }
+});
+
 it("#4192: the linked Mac says when input would land in Clawtrate, and the session stays open", async () => {
   const perform = vi.fn<ComputerHost["perform"]>(async (input) =>
     input.action === "screenshot" ? picture : { status: "own-window" },

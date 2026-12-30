@@ -471,6 +471,7 @@ export function importReaders(options: {
           name: bot.name,
           ...(namesakeLabel === undefined ? {} : { namesakeLabel }),
           ...(model === undefined ? {} : { model }),
+          ...(since === undefined && bot.limits && { limits: bot.limits }),
           picture,
           files,
           skills,
@@ -511,6 +512,8 @@ export function importReaders(options: {
           : undefined;
       if (row === undefined) return { refused: "No such import." };
       const { id, product, status, failure, startedAt, endedAt, progress, bots } = row;
+      // This engine never makes a bot of `existing` again: an app finishes one already here only then.
+      const leavesRemoved = true;
       return {
         value: {
           id,
@@ -521,6 +524,7 @@ export function importReaders(options: {
           endedAt,
           progress,
           bots,
+          leavesRemoved,
           ...(row.routineWarning && { routineWarning: row.routineWarning }),
         },
       };
