@@ -424,6 +424,16 @@ export const OUTSIDE_FOLDER = "Only files in this bot's own folder can be read h
 export const NOT_OWN_SKILL = "Only this bot's own skills can be used here.";
 /** The same for a tool that is neither one of `KEPT_TOOLS` nor the engine's own. */
 export const NOT_KEPT_TOOL = "This tool can't be used here.";
+/**
+ * Why Claude Code itself stops at a delete, also where it never asks: its target is the home
+ * folder, the disk or the like, or may come out as one. An external disk is left to the bot.
+ */
+const STOPS_AT_DELETE = /^Dangerous rm operation on (?!mounted drive path\b)/u;
+/** Told to a bot that works without asking when Claude Code stops at a delete. */
+const stoppedDelete = (reason: string): string =>
+  `This delete didn't run, and nobody was asked. ${reason}. Write out the exact path of what ` +
+  "should go. If that is the one named here, leave it. In your answer, tell the person what you " +
+  "didn't delete, and why.";
 /** Told to a bot that asks of a helper that would work as a program of its own, or elsewhere. */
 export const HELPER_ELSEWHERE =
   "A helper can only be started in this conversation here, on this computer.";
@@ -1390,6 +1400,10 @@ export class Asks {
     if (turnId === null) return { behavior: "deny", message: NO_TURN, toolUseID };
     if (this.#notKept(toolName, options))
       return { behavior: "deny", message: NOT_KEPT_TOOL, toolUseID };
+    const ruleAsked = this.#ruleAsks(toolName, input);
+    const reason = options.decisionReason;
+    if (!this.#asking && !ruleAsked && reason !== undefined && STOPS_AT_DELETE.test(reason))
+      return { behavior: "deny", message: stoppedDelete(reason), toolUseID };
     const letBe = this.#letBe.get(toolUseID);
     if (letBe !== undefined) {
       if (isSame(letBe, { tool: toolName, input }))
@@ -1433,7 +1447,6 @@ export class Asks {
     }
     if (this.#asksOfAll(toolName, input))
       return { behavior: "deny", message: NAME_A_SERVER, toolUseID };
-    const ruleAsked = this.#ruleAsks(toolName, input);
     const held = this.#asking || this.#working || ruleAsked;
     if ((!held && !this.#asksThere) || this.#readsHanded(toolName, input)) {
       return { behavior: "allow", updatedInput: input, toolUseID };

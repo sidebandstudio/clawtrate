@@ -4,6 +4,7 @@ import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs
 import { join } from "node:path";
 import { WHY, findInside, isFile } from "./files.ts";
 import { parseJson5 } from "./json5.ts";
+import { policyOf, type Policy } from "./tool-limits.ts";
 import type { Skipped } from "./types.ts";
 
 export type AgentEntry = {
@@ -15,6 +16,7 @@ export type AgentEntry = {
   agentDir?: string;
   /** The model the entry names: its `model`, or that one's `primary`. */
   model?: string;
+  policy?: Policy;
   isDefault: boolean;
 };
 
@@ -25,6 +27,7 @@ export type HomeConfig = {
   defaultWorkspace?: string;
   /** `agents.defaults.model`: the model of a bot whose entry names none. */
   defaultModel?: string;
+  policy?: Policy;
   explicitOwnership: boolean;
   /** `agents.defaults.systemAgent.agentId`: the bot an explicit roster names as the gateway's own. */
   systemAgent?: string;
@@ -64,6 +67,7 @@ const entryOf = (id: string, value: unknown): AgentEntry => {
     ...pick(value, ["name", "workspace", "agentDir"] as const),
     identity: pick(record(value).identity, ["name", "emoji", "theme", "avatar"] as const),
     ...(model === undefined ? {} : { model }),
+    policy: policyOf(record(value).tools, record(value).sandbox, record(value)),
     isDefault: record(value).default === true,
   };
 };
@@ -138,6 +142,14 @@ export function readConfig(dir: string, skipped: Skipped[]): HomeConfig | undefi
     ...(entries === undefined ? {} : { entries }),
     ...(defaultWorkspace === undefined ? {} : { defaultWorkspace }),
     ...(defaultModel === undefined ? {} : { defaultModel }),
+    policy: policyOf(
+      record(raw).tools,
+      record(agents.defaults).sandbox,
+      record(raw),
+      agents,
+      record(agents.defaults),
+      record(agents.entries),
+    ),
     explicitOwnership: agents.ownership === "explicit",
     ...(systemAgent === undefined ? {} : { systemAgent }),
     ...(cronStore === undefined ? {} : { cronStore }),

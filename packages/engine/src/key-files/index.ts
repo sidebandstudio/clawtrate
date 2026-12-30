@@ -27,6 +27,7 @@ const MAX_DEPTH = 3;
 const WORK_MS = 10;
 const MAX_WORK_MS = 10_000;
 const MAX_WORK_TOGETHER_MS = 60_000;
+const MAX_WORK_NOW_MS = 1000;
 
 /** The work left for files kept together, such as a skill's: each file takes from it. */
 export interface WorkLeft {
@@ -71,6 +72,22 @@ export async function keyKindOf(
     }
     await new Promise<void>((resolve) => setImmediate(resolve));
     if (isStopped()) return "stopped";
+  }
+  return "unreadable";
+}
+
+/** As `keyKindOf`, for a caller that can't wait: at once, and "unreadable" past a second of work. */
+export function keyKindNow(parts: readonly string[], bytes: Uint8Array): Found {
+  const whole = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const work = kindOf(parts, whole, 0, roomToUnpack());
+  const end = performance.now() + MAX_WORK_NOW_MS;
+  try {
+    while (performance.now() < end) {
+      const step = work.next();
+      if (step.done) return step.value;
+    }
+  } catch {
+    // Damaged in a way no step tells: not judged.
   }
   return "unreadable";
 }
