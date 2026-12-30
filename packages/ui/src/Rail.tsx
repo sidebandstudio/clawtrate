@@ -2025,6 +2025,7 @@ export const Rail = memo(function Rail({
           dropQuotes(shown.gatewayId, task.key);
           forgetWords(shown.gatewayId, task.key);
           taskDeleted(shown.gatewayId, task.key);
+          if (bridge.getState().botHomeId !== botHomeId) return;
           setAnnouncement(TASK_SAID.deleted(title));
           if (listed) await afterRemoval(bot, task as Task, remaining, next, choice);
           else {

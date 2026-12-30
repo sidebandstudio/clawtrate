@@ -954,6 +954,12 @@ export type Task = {
   activityAt?: number | null;
   /** On the engine, it is a chat of a bot team, not of one since removed. */
   teamChat?: TeamChat;
+  /** The team chat that asked for this task's latest run. */
+  askedFromChat?: string;
+  teamPreviewBy?:
+    | { botId: string }
+    | { messageId: string; from?: PersonShown | undefined }
+    | { routine: true };
   /** On the engine, the routine one of whose runs made this task (`routine-runs.ts`). */
   routine?: TaskRoutine;
   /**
@@ -1902,6 +1908,8 @@ export type ImportPreview = { product: ImportProduct; bots: ImportBotPreview[] }
 export type ImportResult = {
   id: string;
   status: "running" | "done" | "failed" | "stopped";
+  /** The engine never makes a bot again that `importStart` calls `existing`; an older one may. */
+  leavesRemoved?: true;
   bots: {
     source: string;
     botId: string | null;

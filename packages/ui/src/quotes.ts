@@ -15,7 +15,15 @@ import {
 } from "@clawtrate/core";
 import { useCallback, useSyncExternalStore } from "react";
 import { inOrder } from "./came-back.ts";
-import { keepWords, keptWords, onDropped, storage } from "./kept-drafts.ts";
+import {
+  keepWords,
+  keptWords,
+  letGoTyped,
+  onDropped,
+  readDraft,
+  removeStoredDraft,
+  storage,
+} from "./kept-drafts.ts";
 
 /**
  * Where a passage belongs: the gateway, by its identity, the task, and the gateway's id of the
@@ -321,7 +329,13 @@ export function addQuote(place: QuotePlace, quote: DraftQuote): "added" | "full"
   store(place, [...now, { ...quote, id: `quote-${born}-${made}` }], true);
   if (quote.reply?.comment) {
     const part = { ...quote.reply, text: quote.text, cut: quote.cut };
-    if (quoteComment(place, part) === part.comment) keepQuoteComment(place, part, "");
+    const key = commentKey(place, part);
+    if (key && quoteComment(place, part) === part.comment) {
+      // The comment just added can be this window's copy while a newer one waits on disk.
+      const at = `kept/${key}`;
+      removeStoredDraft(at, readDraft(at));
+      letGoTyped(at);
+    }
   }
   return "added";
 }
