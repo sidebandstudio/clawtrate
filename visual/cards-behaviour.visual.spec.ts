@@ -3,9 +3,10 @@
 // the cards show only what the engine's state establishes.
 // These checks are the cards themselves, Raw included: they open with "Show commands" on
 // (docs/design/conversation.md, 7.11); visual/quiet.visual.spec.ts checks the cards without it.
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import {
   bareButtons,
+  clickDecision,
   contextFor,
   holdClock,
   NOW,
@@ -13,7 +14,6 @@ import {
   passes,
   repeatsAlone,
   settle,
-  settleRow,
   SIZES,
 } from "./fixture.ts";
 import type { Fixture } from "./link-chips-helpers.ts";
@@ -62,15 +62,6 @@ const transcript = (page: Page, key = "agent:otto:transcode-cache") =>
 
 const approvalCard = (page: Page) => page.getByTestId("approval-card");
 const questionCard = (page: Page) => page.getByTestId("question-card");
-
-// A long question can move under the pointer when the browser brings its
-// next option into view. Let that scroll finish before pressing it.
-async function clickDecision(button: Locator) {
-  await settleRow(button);
-  await expect(button).toBeEnabled();
-  await expect(button).not.toHaveAttribute("data-arriving", "");
-  await button.click();
-}
 
 test.describe("approval cards", () => {
   test.use(contextFor(WIDE, "light"));

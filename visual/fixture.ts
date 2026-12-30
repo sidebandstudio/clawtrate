@@ -403,6 +403,14 @@ export async function settleRow(row: Locator, block: "center" | "end" = "center"
     .toBe(true);
 }
 
+/** A decision can move as its card changes or scrolls into view. Wait where it lands. */
+export async function clickDecision(button: Locator) {
+  await settleRow(button);
+  await expect(button).toBeEnabled();
+  await expect(button).not.toHaveAttribute("data-arriving", "");
+  await button.click();
+}
+
 export async function pressRowSettled(
   row: Locator,
   block: "center" | "end" = "center",
