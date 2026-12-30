@@ -900,3 +900,161 @@ describe("the migration that keeps a person's hand-offs (#4324)", () => {
     expect(record.snapshot(taskId).messages[0]).not.toHaveProperty("handedTo");
   });
 });
+
+it("#8156: starting at an earlier reply keeps both sides up to it across restart, once, without starting a run", () => {
+  const e = handing();
+  const { taskId } = e;
+  const say = (text: string, quote?: string) => {
+    const quotes = quote
+      ? [{ messageId: quote, at: 0, text: "Answer", comment: "Why?" }]
+      : undefined;
+    const sent = e.ok("message.send", { taskId, text, quotes }, OWNERS);
+    e.answer(String(sent.events[0]!.payload.startsTurn), "Answer to " + text);
+    return e.record().snapshot(taskId).messages.at(-1)!.id;
+  };
+  const first = say("First topic");
+  const messageId = say("Second topic", first);
+  say("Later topic");
+  const before = e.record().snapshot(taskId);
+  const command = {
+    id: randomUUID(),
+    kind: "task.branch",
+    payload: { taskId, messageId },
+    at: 2000,
+    from: OWNERS,
+  };
+  const made = e.record().commit(command).receipt.made;
+  const key = made[0]!;
+  expect(e.record().snapshot(taskId).messages).toEqual(before.messages);
+  e.reopen();
+  expect(e.record().commit(command)).toMatchObject({ committed: false, receipt: { made } });
+  const copy = e.record().snapshot(key);
+  expect(copy).toMatchObject({
+    task: { botId: "ada", status: "idle" },
+    turns: [],
+    requests: [],
+    items: [],
+  });
+  expect(copy.messages[2]?.quotes?.[0]?.messageId).toBe(copy.messages[1]?.id);
+  const words = before.messages.slice(0, 4).map((m) => m.text);
+  expect(copy.messages.slice(0, -1).map((m) => m.text)).toEqual(words);
+  expect(copy.messages.at(-1)?.line).toMatchObject({
+    kind: "branched-from",
+    taskId,
+    messageId,
+    earlier: false,
+  });
+  for (const person of copy.messages.filter((m) => m.role === "person"))
+    expect(e.record().view((state) => state.given(person.id))).toBe(true);
+  const next = e.ok("message.send", { taskId: key, text: "Follow up" }, OWNERS).receipt.made[0]!;
+  const handoff = taskHandoff(e.record(), {
+    taskId: key,
+    before: next,
+    timeZone: "UTC",
+    readTask: true,
+  });
+  expect(handoff).toContain(
+    "The person started this task from an earlier reply of yours. The conversation up to that reply follows. Their next message starts the work here.",
+  );
+  for (const text of words) expect(handoff).toContain("\n" + text);
+  expect(handoff).not.toMatch(/Later topic|Follow up/);
+  expect(e.record().snapshot(taskId).messages).toEqual(before.messages);
+  const source = () =>
+    e
+      .record()
+      .snapshot(key)
+      .messages.find((m) => m.line)?.line;
+  e.ok("task.rename", { taskId, title: "New name" });
+  expect(source()).toMatchObject({ title: "New name", state: "open" });
+  e.ok("task.archive", { taskId });
+  expect(source()).toMatchObject({ state: "archived" });
+  e.ok("task.delete", { taskId });
+  expect(source()).toMatchObject({ state: "gone" });
+});
+
+it("#8156: a branch keeps copies of files on both sides but no private answer, question or approval", () => {
+  const e = handing();
+  const { taskId } = e;
+  const file = { taskId, type: "text/plain", size: 1, hash: "a".repeat(64) };
+  const first = e.ok("file.put", { ...file, name: "input.txt" }).receipt.made[0]!;
+  const sent = e.ok("message.send", { taskId, text: "Read this", files: [first] }, OWNERS);
+  const turnId = String(sent.events[0]!.payload.startsTurn);
+  e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+  e.ok("turn.hand", { turnId, told: [] });
+  e.ok("turn.request", {
+    turnId,
+    requestId: "q",
+    kind: "question",
+    prompt: "Which?",
+    secret: true,
+    status: "open",
+    options: [],
+  });
+  e.ok("request.answer", { turnId, requestId: "q", answer: { text: "Private sample" } }, OWNERS);
+  e.ok("turn.request", {
+    turnId,
+    requestId: "a",
+    kind: "approval",
+    prompt: "Proceed?",
+    status: "open",
+    options: [{ id: "decline", label: "Decline" }],
+  });
+  e.ok("request.answer", { turnId, requestId: "a", answer: { optionId: "decline" } }, OWNERS);
+  e.ok("file.send", { ...file, turnId, name: "result.txt" });
+  const messageId = randomUUID();
+  e.ok("turn.message", { turnId, messageId, text: "Done", whole: true });
+  expect(e.refusal("task.branch", { taskId, messageId })).toContain("finished reply");
+  e.ok("turn.end", { turnId, status: "finished" });
+  const key = e.ok("task.branch", { taskId, messageId }).receipt.made[0]!;
+  e.ok("task.delete", { taskId });
+  const copy = e.record().snapshot(key);
+  expect(copy.requests).toEqual([]);
+  expect(JSON.stringify(copy)).not.toContain("Private sample");
+  expect(copy.messages[0]?.files[0]).toMatchObject({
+    name: "input.txt",
+    id: expect.not.stringMatching(first),
+  });
+  expect(copy.messages[1]?.file?.name).toBe("result.txt");
+});
+
+it("#8156: a team chat and a conversation from Slack or Discord cannot become ordinary tasks", () => {
+  const e = handing();
+  const teamId = e.ok("botTeam.create", {
+    name: "Garden",
+    goal: "Grow food",
+    leadBotId: "ada",
+    members: [
+      { botId: "ada", role: "Plan" },
+      { botId: "bo", role: "Dig" },
+    ],
+  }).receipt.made[0]!;
+  const chat = e.ok("botTeam.chat", { teamId }).receipt.made[0]!;
+  expect(e.refusal("task.branch", { taskId: chat, messageId: "none" })).toContain("team chat");
+  const { taskId } = e;
+  const sent = e.ok("message.send", { taskId, text: "Hello" });
+  e.answer(String(sent.events[0]!.payload.startsTurn), "Hi");
+  const messageId = e.record().snapshot(taskId).messages.at(-1)!.id;
+  for (const service of ["slack", "discord"]) {
+    e.raw("UPDATE messages SET via = ? WHERE task_id = ? AND role = 'person'", service, taskId);
+    expect(e.refusal("task.branch", { taskId, messageId })).toContain("Slack or Discord");
+  }
+});
+
+it("#8156: a long conversation leaves the oldest messages behind and says so", () => {
+  const e = handing();
+  const { taskId } = e;
+  e.raw(
+    `WITH RECURSIVE older(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM older WHERE n < 200)
+     INSERT INTO messages (id,task_id,role,text,status,created_at,ordinal,handed_at)
+     SELECT 'old-'||n, ?, 'person', 'Topic '||n, 'whole', n, n, n FROM older`,
+    taskId,
+  );
+  const sent = e.ok("message.send", { taskId, text: "Latest topic" }, OWNERS);
+  e.answer(String(sent.events[0]!.payload.startsTurn), "Latest answer");
+  const messageId = e.record().snapshot(taskId).messages.at(-1)!.id;
+  const key = e.ok("task.branch", { taskId, messageId }).receipt.made[0]!;
+  const copy = e.record().snapshot(key).messages;
+  expect(copy[0]?.text).toBe("Topic 5");
+  expect(copy.at(-2)?.text).toBe("Latest answer");
+  expect(copy.at(-1)?.line).toMatchObject({ kind: "branched-from", earlier: true });
+});

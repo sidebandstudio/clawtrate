@@ -1362,6 +1362,12 @@ A message removed by either of them, or by `queued.cancel`, leaves its `message.
 
 `read_task` shows a bot only what its program was given: a message with the person role that was not imported and has no mark (still waiting, or one that could not be started; a check-in's run and another bot's message included) is left out, in a bot's own tasks, those it started and linked ones alike. The messages it gives, up to 20, and `left_out` count only the others.
 
+### Starting a task from a reply
+
+A person who can write in a task can choose **New task from here** on a finished reply. In one write, [`task.branch`](../packages/engine/src/turns/branch.ts) creates a task with the same bot and copies up to 198 messages through that reply. The last line names the source task and reply and says when older messages were left out. Team chats and chats from Slack or Discord stay where they are.
+
+The copies have their own file ids. No runs, questions or approvals come with them. The engine marks the person's copied messages as already given so the first new request gets both sides of the conversation through `taskHandoff`. The source line and that first request fill the two remaining places in its 200-message page.
+
 ### A conversation that can't go on
 
 A task's agent conversation sometimes can't go on: the bot moved to another agent or subscription, the program says the conversation it was asked to resume is gone, or a session opened anew (after a setting or skill change, a closed idle session or a restart) on an agent that can't resume one. The new conversation is then handed the task's conversation so far (`taskHandoff` in `turns/handoff.ts`), whatever agent runs the bot, ahead of the turn's note and message, so the person's newest message comes last:

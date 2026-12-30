@@ -167,7 +167,7 @@ export type ChatRow =
    * A line the engine wrote in the task, its path apart for the code face, and its title above it
    * where it has one (`shownEngineLine`).
    */
-  | ({ kind: "engine-line"; id: string } & ShownEngineLine)
+  | ({ kind: "engine-line"; id: string; botId?: string } & ShownEngineLine)
   | {
       kind: "brief-proposal";
       id: string;
@@ -611,7 +611,8 @@ function rowsOf(
       return rows;
     }
     const words = shownEngineLine(line, botName, machine);
-    if (words) rows.push({ kind: "engine-line", id: item.id, ...words });
+    if (words)
+      rows.push({ kind: "engine-line", id: item.id, ...(words.branch && { botId }), ...words });
     return rows;
   }
   // Another bot's message, or a routine's, is drawn as it came, never as yours or the bot's own

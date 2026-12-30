@@ -136,6 +136,7 @@ export function welcomed(
     copySource: frame.copySource === true,
     retryTargets: frame.retryTargets === true,
     waitsAsSent: frame.waitsAsSent === true,
+    branchTask: operate && frame.branchTask === true,
     handTo: operate && frame.handTo !== undefined,
     library: frame.library === true,
     libraryOwn: frame.libraryOwn === true,

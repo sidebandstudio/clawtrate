@@ -1954,6 +1954,7 @@ export type BridgeCommand =
    * lists, open in this view or not, and each stays at `operator.write`.
    * `newTask` answers the new task's key; the viewer opens it as it opens any task.
    */
+  | { type: "branchTask"; key: string; messageId: string }
   | { type: "newTask"; botId: string; label: string | null }
   /** A bot's replacement first task, "Main" (F-424). */
   | { type: "newMainTask"; botId: string }
@@ -2804,6 +2805,7 @@ export type BridgeResultByType = {
   releaseOpenClawUpdateHold: void;
   setBotPicture: { confirmed: boolean };
   readBotPicture: { read: string | null };
+  branchTask: { key: string };
   newTask: { key: string };
   newMainTask: { key: string };
   listTaskModels: TaskModels;
@@ -6833,6 +6835,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "releaseFile":
       return { type: "releaseFile", id: id(command.id, "transfer id") };
+    case "branchTask":
+      return {
+        type: "branchTask",
+        key: sessionKey(command.key),
+        messageId: id(command.messageId, "message id"),
+      };
     case "newTask": {
       const label = command.label;
       if (

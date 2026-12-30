@@ -1937,7 +1937,11 @@ export function Shell({
   /** From a card: the task at its latest, or at the very message the card names. */
   const openFromCard = useCallback<OpenTask>(
     (id, key, answer) => {
-      if (answer === undefined) {
+      if (answer === "compose") {
+        focusCreatedComposer.current = { botId: id, target: firstTarget };
+        setComposerAsks((n) => n + 1);
+      }
+      if (answer === undefined || answer === "compose") {
         openLinked(id, key);
         return setReveal(null);
       }
@@ -1951,7 +1955,7 @@ export function Shell({
       const shown = mainRef.current?.querySelector<HTMLElement>(".transcript") ?? null;
       if (canFocus(shown)) shown.focus({ preventScroll: true });
     },
-    [openLinked],
+    [openLinked, firstTarget],
   );
   const [, setNoticesChosen] = useState(0);
   const chatAsked = useRef<boolean | "from-larger">(false);

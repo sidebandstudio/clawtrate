@@ -69,6 +69,7 @@ import { OutgoingBubble } from "./LiveTurn.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
 import { MessageWords } from "./MessageBoundary.tsx";
 import { NewerNote } from "./search/found.tsx";
+import { OpenTaskContext } from "./cards/context.tsx";
 import { useMessageFiles } from "./MessageFiles.tsx";
 import { WeekLimitRefusal, type AtWeekLimit } from "./usage/WeekLimitRefusal.tsx";
 import { saveFilesWord } from "./message-files.ts";
@@ -94,6 +95,8 @@ import {
   replyQuoteWords,
   userCut,
   type CutRef,
+  BRANCH_TASK,
+  branchReplies,
   type MessageRef,
 } from "./message-words.ts";
 
@@ -107,6 +110,7 @@ const LONG_PRESS_SLOP = 10;
 
 type MessageEnv = {
   taskKey: string;
+  branchBot?: string | undefined;
   transcript: Transcript;
   botName: string;
   /** This person may write in the chat: reacting and replying are offered. */
@@ -129,6 +133,8 @@ const MessageContext = createContext<MessageEnv | null>(null);
 // Only quotes and the open thread need the whole transcript.
 type MessageControls = Omit<MessageEnv, "transcript" | "connected" | "routineBot"> & {
   reactions: Transcript["reactions"];
+  branch?: ((messageId: string) => void) | undefined;
+  replies: ReadonlySet<string> | undefined;
   /** Opens the routine editor with these words (#5961); absent where no routine can be made. */
   makeRoutine?: ((words: string) => void) | undefined;
 };
@@ -169,6 +175,24 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
         : undefined,
     [routineBot, bridge, taskKey],
   );
+  const open = useContext(OpenTaskContext);
+  const { branchBot, connected } = env;
+  const branch = useMemo(() => {
+    if (!branchBot || !connected || !canOperate || !open) return;
+    return (messageId: string) => {
+      const home = bridge.getState().botHomeId;
+      void bridge.invoke({ type: "branchTask", key: taskKey, messageId }).then(
+        ({ key }) => {
+          if (home === bridge.getState().botHomeId) open(branchBot, key, "compose");
+        },
+        (error: unknown) => announce(error instanceof Error ? error.message : String(error)),
+      );
+    };
+  }, [branchBot, connected, canOperate, open, bridge, taskKey, announce]);
+  const replies = useMemo(
+    () => branch && branchReplies(env.transcript),
+    [branch, env.transcript.items],
+  );
   const closeRoutine = useCallback(() => setRoutine(null), []);
   const controls = useMemo(
     () => ({
@@ -179,9 +203,22 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
       openThread,
       announce,
       reactions,
+      branch,
+      replies,
       makeRoutine,
     }),
-    [taskKey, botName, canOperate, canReact, openThread, announce, reactions, makeRoutine],
+    [
+      taskKey,
+      botName,
+      canOperate,
+      canReact,
+      openThread,
+      announce,
+      reactions,
+      makeRoutine,
+      branch,
+      replies,
+    ],
   );
   // Most chats have no threads. Leave their links asleep as each token arrives.
   const threads = threadsOf(env.transcript);
@@ -1026,6 +1063,9 @@ export function MessageActions({
     ...(givers.length > 0 ? [{ kind: "rule" as const }] : []),
     ...(message
       ? [
+          ...(env.replies?.has(messageId)
+            ? [more(BRANCH_TASK, () => env.branch?.(messageId))]
+            : []),
           more("Copy text", () => void copyWhole(message)),
           ...(forRoutine !== undefined && makeRoutine
             ? [more(MAKE_ROUTINE, () => makeRoutine(forRoutine))]

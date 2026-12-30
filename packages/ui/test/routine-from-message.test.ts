@@ -19,6 +19,7 @@ import { createElement } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { setBotSettingsOpener } from "../src/bots/settings-request.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { OpenTaskContext } from "../src/cards/context.tsx";
 import { Conversation } from "../src/Conversation.tsx";
 import { readDraft, writeDraft } from "../src/kept-drafts.ts";
 import { forgetSheets } from "../src/kept-sheets.ts";
@@ -102,7 +103,12 @@ function stateFor(canManage: boolean): ClawtrateState {
 
 let shown: Renderer | null = null;
 let asked: BridgeCommand[] = [];
-async function mount(state: ClawtrateState, task = TASK, items = ITEMS) {
+async function mount(
+  state: ClawtrateState,
+  task = TASK,
+  items = ITEMS,
+  open: React.ContextType<typeof OpenTaskContext> = null,
+) {
   asked = [];
   const transcript = {
     ...emptyActivity,
@@ -117,6 +123,7 @@ async function mount(state: ClawtrateState, task = TASK, items = ITEMS) {
     send: async () => {},
     invoke: (command: BridgeCommand) => {
       asked.push(command);
+      if (command.type === "branchTask") return Promise.resolve({ key: "new" });
       if (command.type === "readRoutineFiles") {
         const file = { name: "beds.txt", type: "text/plain", size: 4, at: T0, by: "person" };
         const id = command.key === KEY ? "garden-file" : "main-file";
@@ -131,12 +138,16 @@ async function mount(state: ClawtrateState, task = TASK, items = ITEMS) {
     shown = create(
       createElement(BridgeProvider, {
         bridge,
-        children: createElement(Conversation, {
-          ...{ task, bot: OTTO, taskCount: 1, discovery: state.discovery, transcript },
-          ...{ openError: null, panelOpen: false, strip: null, refreshNote: false },
-          ...{ interactive: true, connection: state.connection, online: true, current: true },
-          ...{ onTogglePanel() {}, onOpenPanel() {}, onBack() {}, onReload() {} },
-        } as never),
+        children: createElement(
+          OpenTaskContext.Provider,
+          { value: open },
+          createElement(Conversation, {
+            ...{ task, bot: OTTO, taskCount: 1, discovery: state.discovery, transcript },
+            ...{ openError: null, panelOpen: false, strip: null, refreshNote: false },
+            ...{ interactive: true, connection: state.connection, online: true, current: true },
+            ...{ onTogglePanel() {}, onOpenPanel() {}, onBack() {}, onReload() {} },
+          } as never),
+        ),
       }),
     );
   });
@@ -347,4 +358,26 @@ describe("#5961: Make routine from your own message on the Mac", () => {
       input: { botId: "otto", name: "Tomato check", text: ASK },
     });
   });
+});
+
+it("#8156: More offers New task from here on a finished reply only with engine support and opens its new task for typing", async () => {
+  const state = stateFor(true);
+  const items = ITEMS.map((item) =>
+    item.role === "assistant" ? { ...item, branchable: true as const } : item,
+  );
+  const open = vi.fn();
+  await mount(state, TASK, items, open);
+  const label = "New task from here";
+  expect(labels(await more("theirs"))).not.toContain(label);
+  await act(() => shown?.unmount());
+  await mount(
+    { ...state, connection: { ...state.connection, branchTask: true } },
+    TASK,
+    items,
+    open,
+  );
+  expect(labels(await more("mine"))).not.toContain(label);
+  await choose(await more("theirs"), label);
+  expect(asked).toContainEqual({ type: "branchTask", key: KEY, messageId: "theirs" });
+  expect(open).toHaveBeenCalledWith("otto", "new", "compose");
 });

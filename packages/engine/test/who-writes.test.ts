@@ -1597,3 +1597,19 @@ it("#3617: on an engine with one person nothing of whose a chat is shows and not
     e.end(turnId);
   }
 });
+
+it("#8156: only the person who can write in the source chat can branch it and write in the new one", async () => {
+  const e = await engine();
+  e.team();
+  const { taskId, turnId } = e.running(e.chat(FROM.sam), FROM.sam);
+  e.done("turn.hand", { turnId, told: [] });
+  const messageId = randomUUID();
+  e.done("turn.message", { turnId, messageId, text: "Here", whole: true });
+  e.end(turnId);
+  for (const peer of [e.peers.me, e.peers.kit])
+    expect(await request(peer, "task.branch", { taskId, messageId })).toMatchObject(chatOf("sam"));
+  const result = await request(e.peers.sam, "task.branch", { taskId, messageId });
+  expect(result).toMatchObject({ ok: true });
+  const [key] = result.made as string[];
+  expect(e.record.view((state) => chatPerson(state, key!))).toBe("sam");
+});

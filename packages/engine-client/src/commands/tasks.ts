@@ -211,6 +211,13 @@ export const TASK_COMMANDS = {
       .finally(() => command.aside && client.unfollow(task.key, true));
     return task;
   },
+  async branchTask(command, { client, mine }) {
+    if (!client.state.connection.branchTask)
+      throw new Error("This engine can't start a task from a reply.");
+    const taskId = mine(command.key);
+    const { made } = await client.command("task.branch", { taskId, messageId: command.messageId });
+    return { key: made[0]! };
+  },
   async newTask(command, { client }) {
     return { key: await newTask(client, command.botId, command.label) };
   },

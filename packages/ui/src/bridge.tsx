@@ -48,6 +48,7 @@ export function BridgeProvider({
       switch (command.type) {
         case "sendMessage":
         case "createTask":
+        case "branchTask":
         case "newTask":
         case "answerQuestion":
         case "answerLateQuestion":

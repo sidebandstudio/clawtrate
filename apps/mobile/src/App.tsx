@@ -187,6 +187,7 @@ type TaskRoute = Extract<Route, { name: "task" }>;
 type NewRoute = Extract<Route, { name: "new" }>;
 /** What one visit to a task's chat opens at: a Search result, or a Messaged card's run. */
 type Visit = {
+  compose?: true;
   at?: Extract<SearchTarget, { kind: "message" }> | null;
   arrive?: { key: string; runId: string } | null;
 };
@@ -1171,7 +1172,9 @@ function Screens({
           question={"question" in route ? route.question : undefined}
           onRead={onRead}
           covered={!focused}
-          autoFocus={route.name === "new" || ("app" in route && !!route.app)}
+          autoFocus={
+            route.name === "new" || route.compose === true || ("app" in route && !!route.app)
+          }
           edit={
             "app" in route && route.app && removeApp
               ? { id: route.app, remove: removeApp }
@@ -1181,6 +1184,23 @@ function Screens({
           arrive={arrive?.key === task.key ? arrive : null}
           onOpenTask={(target: OpenTarget) => {
             if (target.key === task.key) return;
+            if (target.messageId || target.compose) {
+              const { botId, key, messageId } = target;
+              return push({
+                ...conversationRoute(client.store.get(), target, "message"),
+                ...(target.compose && { compose: true }),
+                at: messageId
+                  ? {
+                      kind: "message",
+                      botId,
+                      key,
+                      messageId,
+                      said: "Showing the answer",
+                      query: "",
+                    }
+                  : null,
+              });
+            }
             if (
               (under?.name === "task" || under?.name === "new") &&
               (under.params as TaskRoute | NewRoute).key === target.key

@@ -230,6 +230,7 @@ export interface StateView
   /** The bot's tasks with a model or an effort of their own, archived ones too. */
   tasksOnTheirOwn(botId: string): string[];
   messages(taskId: string): Message[];
+  branchMessages(taskId: string, through: number, limit: number): Message[];
   /**
    * Whether the message is a person's own and something below it in its task is part of a turn
    * already: a reply, or a message that has begun a turn or gone into one. As its own turn begins, or

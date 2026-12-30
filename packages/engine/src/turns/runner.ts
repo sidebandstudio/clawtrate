@@ -3582,6 +3582,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     );
     const before = earlier.findLast((each) => each.role === "person");
     const noLine =
+      earlier.at(-1)?.line?.kind === "branched-from" ||
       (before?.via !== undefined &&
         record.view((state) => state.workOf(before.id)) === undefined) ||
       (earlier.some(({ line }) => line?.kind === "fresh-start") &&

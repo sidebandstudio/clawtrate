@@ -360,3 +360,54 @@ describe("a message sent straight to another bot (#4324)", () => {
     });
   });
 });
+
+it("#8156: the new task opens with both messages, no runs and a link to the exact source reply", async () => {
+  const { me, key, ada } = await adaAndBo(REPLY);
+  await me.apply({ type: "sendMessage", key, text: ASK, mode: "auto", attachmentIds: [] });
+  const messageId = await until(
+    me.client,
+    (state) => state.transcripts[key]?.items.find((item) => item.branchable)?.messageId,
+  );
+  const branch = await me.apply({ type: "branchTask", key, messageId });
+  await me.apply({ type: "openSession", key: branch.key });
+  const line = await until(
+    me.client,
+    (state) => state.transcripts[branch.key]?.items.find((item) => item.engineLine)?.engineLine,
+  );
+  expect(line).toMatchObject({
+    kind: "branched-from",
+    taskId: key,
+    messageId,
+    state: "open",
+    earlier: false,
+  });
+  expect(me.client.state.tasksByBot[ada]?.map((t) => t.key)).toContain(branch.key);
+  expect(me.client.state.transcripts[branch.key]).toMatchObject({
+    runs: [],
+    items: [{ role: "user" }, { role: "assistant" }, { role: "system" }],
+  });
+  await me.client.command("task.rename", { taskId: key, title: "Soil tests" });
+  await until(me.client, (state) =>
+    state.transcripts[branch.key]?.items.some(
+      ({ engineLine }) => engineLine?.kind === "branched-from" && engineLine.title === "Soil tests",
+    ),
+  );
+  await me.client.command("task.archive", { taskId: key });
+  await until(me.client, (state) =>
+    state.transcripts[branch.key]?.items.some(
+      ({ engineLine }) => engineLine?.kind === "branched-from" && engineLine.state === "archived",
+    ),
+  );
+});
+
+it("#8156: an older engine never receives a branch command", async () => {
+  const { me, key } = await adaAndBo(REPLY, {
+    reshape: (frame) => {
+      if (frame.t === "welcome") delete frame.branchTask;
+    },
+  });
+  expect(me.client.state.connection.branchTask).toBeFalsy();
+  await expect(me.apply({ type: "branchTask", key, messageId: "m" })).rejects.toThrow(
+    "This engine can't",
+  );
+});

@@ -293,6 +293,11 @@ export function toMessages(db: DatabaseSync, rows: readonly Row[]): Message[] {
   const starts = answerStarts(db, rows);
   return rows.map((row, i) => {
     const message = toMessage(row, states, parsedLinks?.[i] ?? EMPTY_LINKS);
+    if (message.line?.kind === "branched-from") {
+      const source = stmt(db, SQL_TASK_BY_ID).get(message.line.taskId);
+      message.line.state = !source ? "gone" : source.archived_at == null ? "open" : "archived";
+      if (source) message.line.title = String(source.title);
+    }
     const handedTo = handed?.[i];
     if (handedTo !== undefined) return { ...message, handedTo };
     const fromMessage = starts.get(message.id);
@@ -739,6 +744,17 @@ export function stateView(
     messages(taskId) {
       const rows = stmt(db, SQL_MESSAGES_BY_TASK).all(taskId);
       return toMessages(db, rows);
+    },
+    branchMessages(taskId, through, limit) {
+      const rows = db
+        .prepare(`SELECT * FROM messages
+        WHERE task_id = ? AND ordinal <= ? AND source IS NULL AND from_task IS NULL
+          AND ((role = 'person' AND handed_at IS NOT NULL AND from_bot IS NULL
+                AND handed_to_json IS NULL AND check_in_id IS NULL)
+            OR (role = 'bot' AND status = 'whole' AND COALESCE(progress, 0) = 0))
+        ORDER BY ordinal DESC LIMIT ?`)
+        .all(taskId, through, limit);
+      return toMessages(db, rows.reverse());
     },
     overtaken: (messageId) => stmt(db, SQL_OVERTAKEN).get(messageId) !== undefined,
     ownMessages: (taskId) => toMessages(db, stmt(db, SQL_OWN_MESSAGES).all({ taskId })),
