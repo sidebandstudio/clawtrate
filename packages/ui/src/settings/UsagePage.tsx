@@ -38,6 +38,7 @@ import { focusNextFrame } from "../chat-focus.ts";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { canChangeBots } from "../bots/line-words.ts";
 import {
+  isAgentsOwn,
   LOW_LEFT,
   providerName,
   providerPlan,
@@ -1037,6 +1038,19 @@ function Quota({
   );
 }
 
+/** The program's sign-in belongs to its default account. Older engines may omit the others' checks. */
+function planStatus(account: GatewayAccount) {
+  if (isAgentsOwn(account)) return account.status;
+  if (account.ownSignIn === "not-signed-in" && account.ownSignedOutBecause !== "unreachable")
+    return "missing";
+  if (
+    account.ownSignIn === "not-found" ||
+    (account.ownSignIn === undefined && account.status === "not-found")
+  )
+    return "not-found";
+  return null;
+}
+
 /** Each plan's limits on the engine: what is left in each window, and when it resets. */
 export function PlanLimits({
   tone,
@@ -1117,7 +1131,7 @@ export function PlanLimits({
       plan: planState({
         name,
         provider: account.provider,
-        status: account.status,
+        status: planStatus(account),
         windows: live.length > 0 ? live : windows,
         none,
         noReading: noReadingYet(account.provider),
