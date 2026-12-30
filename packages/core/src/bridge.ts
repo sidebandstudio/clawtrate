@@ -157,6 +157,7 @@ import {
   type AppWriteOutcome,
   type PageValues,
   type RemovedApp,
+  MAX_APPS,
 } from "./apps.ts";
 import type { WorkCode, WorkMachineRemoval } from "./work-machines.ts";
 import { MOVE_BOTS_MAX, type MoveAllow, type MoveStart } from "./move-bots.ts";
@@ -536,7 +537,7 @@ export type BridgeCommand =
    * `workMachines`, bring at most `bots` of its own.
    */
   | { type: "moveBots"; botIds: string[] }
-  | { type: "moveAllow"; machineId: string; bots: number }
+  | { type: "moveAllow"; machineId: string; bots: number; linkId?: string }
   /** A yes or a no to a device waiting to join the engine in use (`ClawtrateState.joining`). */
   | { type: "answerJoin"; requestId: string; yes: boolean }
   /**
@@ -2034,6 +2035,7 @@ export type BridgeCommand =
       stamp: GatewayStamp;
       seen?: number;
       reviewedApps?: number;
+      reviewedAppIds?: string[];
     }
   /** Of these drafts' chats, which no longer have a row on this engine? */
   | { type: "missingTasks"; keys: string[]; stamp: HelloStamp }
@@ -2840,6 +2842,8 @@ export type BridgeResultByType = {
     older?: true;
     /** The apps made in it that nobody saved, which a delete takes. Absent for none, or not known. */
     unsavedApps?: number;
+    /** Which ones, from an engine that says so. */
+    unsavedAppIds?: string[];
   };
   restoreTask: void;
   archiveTasks: ArchivedMany;
@@ -4113,6 +4117,19 @@ function flag(value: unknown): boolean {
 const seenOf = (value: unknown): { seen?: number } =>
   value === undefined ? {} : { seen: count(value, Number.MAX_SAFE_INTEGER, "place") };
 
+/** The apps a question before a delete named: how many, and which. */
+function reviewedAppsIn(value: Record<string, unknown>) {
+  const { reviewedApps, reviewedAppIds: ids } = value;
+  if (ids !== undefined && (!Array.isArray(ids) || ids.length > MAX_APPS))
+    throw new Error("invalid apps");
+  return {
+    ...(reviewedApps !== undefined && {
+      reviewedApps: count(reviewedApps, Number.MAX_SAFE_INTEGER, "apps"),
+    }),
+    ...(ids !== undefined && { reviewedAppIds: ids.map((each: unknown) => id(each, "app")) }),
+  };
+}
+
 /** What a delete dialog showed of a bot, field by field. */
 function deleteReview(value: unknown): BotDeleteReview {
   const review = record(value, "review");
@@ -4133,9 +4150,7 @@ function deleteReview(value: unknown): BotDeleteReview {
     folder,
     sharedWith: review.sharedWith.map((v) => shortText(v, MAX_SHOWN_NAME_CHARS, "name")),
     sharedOmitted: count(review.sharedOmitted, Number.MAX_SAFE_INTEGER, "count"),
-    ...(review.reviewedApps !== undefined && {
-      reviewedApps: count(review.reviewedApps, Number.MAX_SAFE_INTEGER, "apps"),
-    }),
+    ...reviewedAppsIn(review),
   };
 }
 
@@ -6140,7 +6155,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       const bots = command.bots as number;
       if (!Number.isSafeInteger(bots) || bots < 1 || bots > MOVE_BOTS_MAX)
         throw new Error("invalid bots");
-      return { type: "moveAllow", machineId: id(command.machineId, "machine id"), bots };
+      return {
+        type: "moveAllow",
+        machineId: id(command.machineId, "machine id"),
+        bots,
+        ...(command.linkId !== undefined && { linkId: id(command.linkId, "link id") }),
+      };
     }
     case "answerJoin":
       if (typeof command.yes !== "boolean") throw new Error("invalid answer");
@@ -7027,9 +7047,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "deleteTask":
       return {
         type: "deleteTask",
-        ...(command.reviewedApps !== undefined && {
-          reviewedApps: count(command.reviewedApps, Number.MAX_SAFE_INTEGER, "apps"),
-        }),
+        ...reviewedAppsIn(command),
         key: sessionKey(command.key),
         stamp: gatewayStampOf(command.stamp),
         ...seenOf(command.seen),

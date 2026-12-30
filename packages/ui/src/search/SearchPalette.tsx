@@ -13,7 +13,6 @@ import {
   THREAD_DRAG_TYPE,
   type Bot,
   type ClawtrateState,
-  type FileSearch,
   type HelloStamp,
   type MessageHit,
   type MessageSearch,
@@ -44,8 +43,8 @@ import { useBridge } from "../bridge.tsx";
 import { modalOver } from "../bots/on-top.ts";
 import { useSpokenReplies } from "../call-offered.ts";
 import { findHistory, searchEarlier } from "../find-history.ts";
-import { homeName, namesHomes } from "../computer-title.ts";
-import { gatewayLabel, rowTime, stampTime } from "../format.ts";
+import { namesHomes } from "../computer-title.ts";
+import { gatewayLabel, homeLabel, rowTime, stampTime } from "../format.ts";
 import { ClockIcon, FileIcon, LinkIcon, PaletteIcon, SearchIcon, SettingsIcon } from "../icons.tsx";
 import { offersLanguage, useLanguages } from "../speech-languages.ts";
 import { useSpeechServices } from "../speech-services.ts";
@@ -80,7 +79,6 @@ import {
   announcement,
   asksRoutines,
   botRowName,
-  Deadline,
   FIRST_ROWS,
   goneLine as goneLineIn,
   GROUP_WORD,
@@ -113,6 +111,15 @@ import {
   wholeReply,
   searchPlace,
 } from "./rules.ts";
+import {
+  FILE_BATCH,
+  fileResult,
+  filesGroup as fileResults,
+  pendingFiles,
+  settledFiles,
+  stampOf,
+  type FilesState,
+} from "./files.ts";
 import { AppTile } from "../apps/AppTile.tsx";
 import { keptApps } from "../apps/nav.ts";
 import { useChangedChats } from "./changed-chats.ts";
@@ -137,9 +144,6 @@ export type SearchTarget =
   /** Bring your bots over, on the machine searched. */
   | { kind: "bring-over" };
 
-/** Bots whose files one batch searches. */
-const FILE_BATCH = 8;
-
 type Idle = { status: "idle" } | { status: "searching" } | { status: "offline" };
 type RoutinesState =
   | Idle
@@ -151,28 +155,6 @@ type RoutinesState =
       revision: string | null;
       more: null | "loading" | "changed" | { error: string };
     };
-type FileBot = {
-  botId: string;
-  state: "pending" | "done" | "failed";
-  result?: FileSearch;
-  error?: string;
-  timedOut?: boolean;
-  /** On the engine: not searched, as another folder read on the connection didn't finish. */
-  unsent?: boolean;
-  /**
-   * On the engine: not searched for lack of a connection, or cut off by its connection ending. It
-   * has no line of its own: the palette's offline line says it, and the same engine's return asks
-   * afresh.
-   */
-  offline?: boolean;
-};
-type FilesState =
-  | { status: "idle" }
-  | { status: "offline" }
-  | { status: "short" }
-  | { status: "unloaded" }
-  | { status: "run"; bots: FileBot[]; roster: string[] };
-
 type Opening = {
   rowKey: string;
   key: string;
@@ -458,12 +440,6 @@ const ALLOWED_FOUND_BY = ["always allow"];
 /** What a bot's own settings call it, macOS's two permissions, and the button that pauses a bot. */
 const COMPUTER_USE_FOUND_BY = ["mac access", "screen recording", "accessibility", "take control"];
 
-/** The connection as a read's stamp, once an engine has welcomed it; else null. */
-const stampOf = (connection: ClawtrateState["connection"]): HelloStamp | null =>
-  connection.status === "connected" && connection.gatewayId !== null
-    ? { gatewayId: connection.gatewayId, target: connection.target, hello: connection.hello }
-    : null;
-
 export function SearchPalette({
   state,
   unreadSeen,
@@ -597,7 +573,7 @@ export function SearchPalette({
             .map((home) => ({
               home,
               id: home.id,
-              on: homeName(home.name).name,
+              on: homeLabel(home),
               bots: listedBots(home),
               names: new Map(botsToldApart(home.bots).map(({ id, name }) => [id, name])),
               tasks: Object.values(listedTasks(home)).flatMap((list) => {
@@ -620,7 +596,7 @@ export function SearchPalette({
       bot,
       task,
       title: taskByKey.get(task.key)!.title,
-      name: others && here ? `${botName(bot.id)} on ${homeName(here.name).name}` : botName(bot.id),
+      name: others && here ? `${botName(bot.id)} on ${homeLabel(here)}` : botName(bot.id),
       homeId: undefined as string | undefined,
     }));
     for (const { home, bots, names, on, tasks } of elsewhere) {
@@ -886,20 +862,13 @@ export function SearchPalette({
 
   const searchFileBots = useCallback(
     (gen: number, q: string, botIds: string[]) => {
-      setFiles((now) => {
-        const bots = now.status === "run" ? [...now.bots] : [];
-        for (const botId of botIds) {
-          const index = bots.findIndex((each) => each.botId === botId);
-          const pending: FileBot = { botId, state: "pending" };
-          if (index >= 0) bots[index] = pending;
-          else bots.push(pending);
-        }
-        const roster =
-          now.status === "run"
-            ? now.roster
-            : listedBots(latest.current.state, latest.current.kept).map((bot) => bot.id);
-        return { status: "run", bots, roster };
-      });
+      setFiles((now) =>
+        pendingFiles(
+          now,
+          botIds,
+          listedBots(latest.current.state, latest.current.kept).map((bot) => bot.id),
+        ),
+      );
       // The engine reads one folder at a time a connection: its searches go one at a time from
       // here, and the engine client times each one's turn and then its answer itself (#2570). A
       // search carries this query's number, so one of an older query still waiting is never sent.
@@ -909,46 +878,23 @@ export function SearchPalette({
       let stuck = false;
       for (const botId of botIds) {
         void pooled(gen, engine ? 1 : POOL, async () => {
-          let settled: FileBot;
-          // Checked as it goes, after its turn in the pool: nothing of `gen` reaches another engine.
           const stamped = stampFor(gen);
           if (stamped === null) return;
-          if (stuck) settled = { botId, state: "failed", unsent: true };
-          else
-            try {
-              const asked = bridge.invoke({
-                type: "searchFiles",
-                query: q,
-                botId,
-                ...(engine ? { search: gen } : {}),
-                ...stamped,
+          const settled = stuck
+            ? { botId, state: "failed" as const, unsent: true }
+            : await fileResult(botId, () => {
+                const asked = bridge.invoke({
+                  type: "searchFiles",
+                  query: q,
+                  botId,
+                  ...(engine ? { search: gen } : {}),
+                  ...stamped,
+                });
+                return engine ? asked : withDeadline(asked, where);
               });
-              const result = engine ? await asked : await withDeadline(asked, where);
-              // No longer wanted before it went: the query changed or the palette closed.
-              if (result.status === "dropped") return;
-              if (result.status === "unsent" || result.status === "timed-out") stuck = true;
-              settled =
-                result.status === "unsent"
-                  ? { botId, state: "failed", unsent: true }
-                  : result.status === "timed-out"
-                    ? { botId, state: "failed", timedOut: true }
-                    : result.status === "not-connected" || result.status === "cut-off"
-                      ? { botId, state: "failed", offline: true }
-                      : { botId, state: "done", result };
-            } catch (error) {
-              settled = {
-                botId,
-                state: "failed",
-                error: reason(error),
-                timedOut: error instanceof Deadline,
-              };
-            }
-          if (gen === generation.current)
-            setFiles((now) =>
-              now.status === "run"
-                ? { ...now, bots: now.bots.map((each) => (each.botId === botId ? settled : each)) }
-                : now,
-            );
+          if (!settled) return;
+          if (settled.unsent || (engine && settled.timedOut)) stuck = true;
+          if (gen === generation.current) setFiles((now) => settledFiles(now, settled));
         });
       }
     },
@@ -1501,34 +1447,40 @@ export function SearchPalette({
       return bot ? <Avatar bot={bot} /> : null;
     };
 
-    const botRows: Row[] = listedBotsNow
-      .filter((bot) => findIn(bot.name, query))
-      .map((bot: Bot) => ({
-        key: `bot:${bot.id}`,
+    const botRow = (bot: Bot, name: string, home?: { id: string; on: string }): Row => {
+      // A shared name already includes its label and, if needed, its place among the others.
+      const theme = name === bot.name ? bot.theme : null;
+      return {
+        ...(home && { remote: true as const }),
+        key: home ? `bot:${home.id}:${bot.id}` : `bot:${bot.id}`,
         kind: "bot",
-        name: botRowName(bot),
+        name: botRowName({ name, theme }) + (home ? `, on ${home.on}` : ""),
         lead: <Avatar bot={bot} />,
-        first: <Marked text={bot.name} query={query} />,
-        second: bot.theme ?? undefined,
+        first: (
+          <span title={name}>
+            <Marked text={name} query={query} />
+          </span>
+        ),
+        second: home ? (
+          <span className="s-computer">{theme ? `${theme} · ${home.on}` : home.on}</span>
+        ) : (
+          theme
+        ),
         hint: "Open",
         ...nameRank(bot.name, query),
-        open: () => onOpen({ kind: "bot", botId: bot.id }),
-      }));
-    for (const { id: homeId, on, bots } of elsewhere)
-      for (const bot of bots)
+        open: () =>
+          home
+            ? onOpen({ kind: "away", homeId: home.id, botId: bot.id })
+            : onOpen({ kind: "bot", botId: bot.id }),
+      };
+    };
+    const botRows = listedBotsNow
+      .filter((bot) => findIn(bot.name, query))
+      .map((bot) => botRow(bot, botName(bot.id)));
+    for (const home of elsewhere)
+      for (const bot of home.bots)
         if (findIn(bot.name, query))
-          botRows.push({
-            key: `bot:${homeId}:${bot.id}`,
-            remote: true,
-            kind: "bot",
-            name: `${botRowName(bot)}, on ${on}`,
-            lead: <Avatar bot={bot} />,
-            first: <Marked text={bot.name} query={query} />,
-            second: bot.theme ? `${bot.theme} · ${on}` : on,
-            hint: "Open",
-            ...nameRank(bot.name, query),
-            open: () => onOpen({ kind: "away", homeId, botId: bot.id }),
-          });
+          botRows.push(botRow(bot, home.names.get(bot.id) ?? bot.name, home));
     out.push({
       id: "bots",
       name: "Bots",
@@ -1603,7 +1555,7 @@ export function SearchPalette({
           first: <Marked text={task.title} query={query} />,
           second: (
             <>
-              {`${name} · ${on}`}
+              <span className="s-computer">{`${name} · ${on}`}</span>
               <ResultAge at={task.updatedAt} />
             </>
           ),
@@ -1994,98 +1946,43 @@ export function SearchPalette({
     }
 
     function filesGroup(): Group {
-      const base = { id: "files" as const, name: "Files" };
-      // Under 2 characters, or before any bot is known, files aren't searched and nothing is drawn.
-      if (files.status === "offline" || files.status === "short" || files.status === "unloaded")
-        return notDrawn(base);
-      if (files.status === "idle") return searching(base);
-      // What is held follows the bots the sidebar lists now (F-562): a bot that left takes its
-      // results, its coverage and its retries with it, and one that came is not asked yet.
-      const listedIds = listedBotsNow.map((bot) => bot.id);
-      const fileBots = files.bots.filter((bot) => listedIds.includes(bot.botId));
-      const roster = [
-        ...files.roster.filter((id) => listedIds.includes(id)),
-        ...listedIds.filter((id) => !files.roster.includes(id)),
-      ];
-      const settled = fileBots.every((bot) => bot.state !== "pending");
-      const rows: Row[] = [];
-      // Only a failure, with its Try again, and a search that stopped early have a line.
-      const lines: string[] = [];
-      const retries: Row[] = [];
-      for (const bot of fileBots) {
-        const name = botName(bot.botId);
-        if (bot.state === "pending") continue;
-        // Cut off with its connection, or never sent for lack of one: the offline line says it.
-        if (bot.state === "failed" && bot.offline) continue;
-        if (bot.state === "failed") {
-          lines.push(
-            bot.unsent
-              ? SEARCH_WORDS.filesUnsent(name)
-              : bot.timedOut
-                ? `${name}: ${where ?? "the gateway"} didn't answer in 8 seconds.`
-                : `${name}: ${where ?? "the gateway"} refused the search: ${bot.error ?? ""}.`,
-          );
-          retries.push(
-            action(`files:retry:${bot.botId}`, `Try again for ${name}`, () =>
-              searchFileBots(gen, query, [bot.botId]),
-            ),
-          );
-          continue;
-        }
-        const result = bot.result!;
-        if (result.status !== "searched") continue;
-        if (result.truncated) lines.push(SEARCH_WORDS.filesCut(name));
-        for (const path of result.paths) {
-          const slash = path.lastIndexOf("/");
-          const file = path.slice(slash + 1);
-          const folder = slash > 0 ? path.slice(0, slash) : "";
-          const rowKey = `file:${bot.botId}:${path}`;
-          rows.push({
-            key: rowKey,
-            kind: "file",
-            name: `File ${path}, ${name}`,
-            lead: (
-              <span className="s-icon">
-                <FileIcon />
-              </span>
-            ),
-            first: middleCut(file),
-            second: folder ? `${folder} · ${name}` : name,
-            hint: where ? "Open" : "Names only",
-            ...(fileNote === rowKey
-              ? {
-                  note: {
-                    text: "Opening a file from search is unavailable until the gateway can bind the read to the workspace searched.",
-                  },
-                }
-              : {}),
-            open: () =>
-              where ? onOpen({ kind: "file", botId: bot.botId, path }) : setFileNote(rowKey),
-          });
-        }
-      }
-      const notAsked = roster.filter((id) => !fileBots.some((bot) => bot.botId === id));
-      const actions = settled
-        ? [
-            ...retries,
-            ...(notAsked.length
-              ? [
-                  action(
-                    "files:next",
-                    `Search the next ${Math.min(FILE_BATCH, notAsked.length)} bots' files`,
-                    () => searchFileBots(gen, query, notAsked.slice(0, FILE_BATCH)),
-                  ),
-                ]
-              : []),
-          ]
-        : [];
+      const group = fileResults(
+        files,
+        listedBotsNow.map((bot) => bot.id),
+        botName,
+        where,
+      );
+      const rows = group.rows.map(({ key, first, second, spoken, open }): Row => ({
+        key,
+        kind: open.kind,
+        name: spoken,
+        second,
+        lead: (
+          <span className="s-icon">
+            <FileIcon />
+          </span>
+        ),
+        first: middleCut(first),
+        hint: where ? "Open" : "Names only",
+        ...(fileNote === key
+          ? {
+              note: {
+                text: "Opening a file from search is unavailable until the gateway can bind the read to the workspace searched.",
+              },
+            }
+          : {}),
+        open: () => (where ? onOpen(open) : setFileNote(key)),
+      }));
       return {
-        ...base,
+        id: "files",
+        name: "Files",
         count: rows.length,
-        lines,
+        lines: group.lines,
+        searching: group.searching,
         sections: [{ line: null, rows }],
-        actions,
-        searching: !settled,
+        actions: group.actions.map(({ key, label, open }) =>
+          action(key, label, () => searchFileBots(gen, query, open.bots)),
+        ),
       };
     }
 

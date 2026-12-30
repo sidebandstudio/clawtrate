@@ -1,5 +1,6 @@
 // The apps as the client keeps them and the page's commands on them, against a real engine in this
 // process; and an app open on two devices (`createAppSession`), each through its own connection.
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import {
   createAppSession,
@@ -77,7 +78,7 @@ async function setUp() {
   const { address } = await engine([], { home });
   const me = await peer(address);
   await until(me.client, ({ apps }) => apps);
-  return { address, me, key, appId };
+  return { address, home, me, key, appId };
 }
 
 async function savedPage(values: PageValues) {
@@ -475,6 +476,124 @@ describe("apps, against an engine", () => {
     });
     expect(me.client.bot(botId)?.status).toBe("ready");
     expect(await send({ ...before, reviewedApps: 1 })).toMatchObject({ kind: "answered" });
+  });
+
+  it("#7342: another app than the one the question told of holds the delete, though as many go", async () => {
+    const { me, key, appId } = await setUp();
+    const { botId } = app(me, appId)!;
+    const read = await me.apply({ type: "readBotDelete", botId });
+    expect(reviewOf(read)).toMatchObject({ reviewedApps: 1, reviewedAppIds: [appId] });
+    const gone = { reviewedApps: 1, reviewedAppIds: ["another-app"] };
+    await expect(me.apply({ type: "deleteTask", key, stamp: read.stamp, ...gone })).rejects.toThrow(
+      "The apps that would go with it have changed.",
+    );
+    expect(
+      await me.apply({
+        ...{ type: "deleteBot", botId, reviewed: { ...reviewOf(read), ...gone } },
+        ...{ deleteFiles: true, stamp: read.stamp, typed: read.confirm.text },
+      }),
+    ).toMatchObject({
+      ...{ kind: "changed", reason: "apps" },
+      read: { listed: true, unsavedApps: 1, unsavedAppIds: [appId] },
+    });
+    expect(app(me, appId)).toBeDefined();
+  });
+
+  it("#7342: apps that change while the bot leaves the list bring it back, and the question comes again with those that go now", async () => {
+    const { me, address, appId } = await setUp();
+    const { botId } = app(me, appId)!;
+    // The engine takes the bot off the list, and by the time its folder is to go one app fewer goes.
+    const other = await peer(address, {
+      rewrite: ({ kind, payload }) => {
+        if (kind === "bot.remove") Object.assign(payload as object, { reviewedApps: 1 });
+      },
+    });
+    await until(other.client, () => app(other, appId));
+    const read = await other.apply({ type: "readBotDelete", botId });
+    const send = (reviewed: ReturnType<typeof reviewOf>) =>
+      other.apply({
+        ...{ type: "deleteBot", botId, reviewed, deleteFiles: true },
+        ...{ stamp: read.stamp, typed: read.confirm.text },
+      });
+    const { reviewedAppIds: _, ...before } = reviewOf(read);
+    const again = await send({ ...before, reviewedApps: 2 });
+    expect(again).toMatchObject({
+      ...{ kind: "changed", reason: "apps" },
+      read: { listed: true, unsavedApps: 1, unsavedAppIds: [appId] },
+    });
+    expect(other.client.bot(botId)?.status).toBe("ready");
+    if (again.kind !== "changed") return;
+    expect(await send(reviewOf(again.read))).toMatchObject({ kind: "answered" });
+  });
+
+  it("#7342: a refused purge that brings no bot back is said at once", async () => {
+    const { address, appId } = await setUp();
+    // Refused before the engine comes to the apps, as for someone whose role changed meanwhile.
+    const other = await peer(address, {
+      rewrite: ({ kind, payload }) => {
+        if (kind === "bot.purge") Object.assign(payload as object, { botId: "none" });
+      },
+    });
+    await until(other.client, () => app(other, appId));
+    const { botId } = app(other, appId)!;
+    const read = await other.apply({ type: "readBotDelete", botId });
+    expect(
+      await other.apply({
+        ...{ type: "deleteBot", botId, reviewed: reviewOf(read), deleteFiles: true },
+        ...{ stamp: read.stamp, typed: read.confirm.text },
+      }),
+    ).toEqual({ kind: "not-sent", message: "That bot does not exist." });
+  });
+
+  it("#7342: a bot that doesn't come back within a few seconds of a refused purge is said to be off the list", async () => {
+    const { address, appId } = await setUp();
+    let isRefused = false;
+    const other = await peer(address, {
+      rewrite: ({ kind, payload }) => {
+        if (kind === "bot.purge") Object.assign(payload as object, { reviewedAppIds: ["gone"] });
+      },
+      // The list it would be back on never comes.
+      drop: (frame) => {
+        if (frame.kind === "bot-kept") isRefused = true;
+        return isRefused && frame.t === "shell";
+      },
+    });
+    await until(other.client, () => app(other, appId));
+    const { botId } = app(other, appId)!;
+    const read = await other.apply({ type: "readBotDelete", botId });
+    expect(
+      await other.apply({
+        ...{ type: "deleteBot", botId, reviewed: reviewOf(read), deleteFiles: true },
+        ...{ stamp: read.stamp, typed: read.confirm.text },
+      }),
+    ).toEqual({
+      ...{ kind: "unconfirmed", deleteFiles: true, listed: false },
+      message: "Its unsaved apps have changed, and it isn't back on the list.",
+    });
+  }, 15_000);
+
+  it("#7342: a bot whose folder is gone comes back on the list with its unsaved app after a refused purge", async () => {
+    const { me, address, home, appId } = await setUp();
+    const { botId } = app(me, appId)!;
+    const { phone, remove } = await iPhone(me, address, true);
+    rmSync(join(home, "bots", botId), { recursive: true });
+    // The first try finds the folder gone, and the bot stays listed as one that failed.
+    expect(await remove(botId)).toMatchObject({ kind: "unconfirmed" });
+    expect(phone.client.bot(botId)?.status).toBe("failed");
+    expect(await remove(botId)).toMatchObject({
+      ...{ kind: "not-sent", message: expect.stringContaining("1 unsaved app") },
+    });
+    for (const { client } of [phone, me])
+      await until(client, ({ apps }) => client.bot(botId)?.status === "failed" && apps?.length);
+    expect(app(me, appId)).toMatchObject({ name: "Lifts" });
+    // And from the list it can be deleted now.
+    const read = await me.apply({ type: "readBotDelete", botId });
+    expect(
+      await me.apply({
+        ...{ type: "deleteBot", botId, reviewed: reviewOf(read), deleteFiles: true },
+        ...{ stamp: read.stamp, typed: read.confirm.text },
+      }),
+    ).toMatchObject({ kind: "answered", purgeFailed: false });
   });
 
   it("#7014: the question before deleting a bot counts and names the apps saved from it, and says nothing of them for a bot without any", async () => {

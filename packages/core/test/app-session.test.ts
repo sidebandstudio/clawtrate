@@ -750,6 +750,32 @@ describe("what a page writes", () => {
     },
   );
 
+  it("#7132: a missing entry can be retried after Undo and does not block other retries", async () => {
+    const { page: here, session, engine, follow } = await opened({ b: { reps: 3 } });
+    const n = here.write({ op: "update", id: "a", seen: { reps: 1 }, set: { reps: 2 } });
+    expect(session.state).toMatchObject({ needsRestore: true, canRetry: false });
+    engine.take({ op: "update", id: "b", was: { reps: 3 }, set: { reps: 4 } });
+    here.write({ op: "update", id: "b", set: { reps: 5 } });
+    await settled();
+    expect(session.state).toMatchObject({ needsRestore: true, canRetry: true });
+    session.retry();
+    await settled();
+    expect(engine.records.get("b")?.values.reps).toBe(5);
+    expect(session.state).toMatchObject({ needsRestore: true, canRetry: false });
+    engine.take({ op: "add", id: "a", collection: "sets", values: { reps: 1 } });
+    follow();
+    await settled();
+    expect(session.state).toMatchObject({
+      needsRestore: false,
+      canRetry: true,
+      why: "The entry is back. Check it before trying again.",
+    });
+    session.retry();
+    await settled();
+    expect(here.seen.replies.get(n)).toEqual([]);
+    expect(engine.records.get("a")?.values.reps).toBe(2);
+  });
+
   it("#6634: a refused change is held, the page has the record as it is now, and Try again is on that one", async () => {
     const { page: here, engine, session } = await opened({ a: { reps: 1, kg: 50 } });
     // Another device was first, and this one hasn't heard.

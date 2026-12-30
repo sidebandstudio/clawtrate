@@ -15,6 +15,8 @@ import { foldShell } from "../../engine-client/src/fold/shell.ts";
 import { useProvidersSection } from "../src/bots/ProvidersSection.tsx";
 import { SubscriptionRow } from "../src/bots/RunsOnSubscription.tsx";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
+import { forgetRemovedSheets, forgetSheets, keepSheet, sheetKey } from "../src/kept-sheets.ts";
+import { followUnsent } from "../src/unsent-here.ts";
 import { act, create, setUpRailWorld, type Instance, type Renderer } from "./rail-harness.ts";
 
 vi.mock("../src/bots/Dialog.tsx", async (actual) => {
@@ -203,6 +205,40 @@ const DESK = { id: "desk" };
 const GONE = { id: "desk", removed: { agent: "codex", name: "Desk" } };
 const FOLDERS =
   "Clawtrate keeps folders that may contain your files. Sign-in data may stay on studio.";
+
+it("#8029: a removed subscription no longer leaves its unfinished rename in the Quit warning", async () => {
+  let lost: readonly string[] = [];
+  const stop = followUnsent((_, keys) => (lost = keys), undefined);
+  try {
+    const pending = Promise.withResolvers<void>();
+    const at = await mount({ moss: "desk", listed: ["codex", "desk"] }, () => pending.promise);
+    await act(() =>
+      (all((node) => node.props["data-bs"] === "rename")[0]!.props.onClick as () => void)(),
+    );
+    const name = all((node) => node.type === "input" && node.props["aria-label"] === "Name")[0]!;
+    await act(() =>
+      (name.props.onChange as (event: unknown) => void)({ target: { value: "Studio" } }),
+    );
+    const rename = sheetKey("gw", null, "subscription-name", "codex:desk");
+    const adding = sheetKey("gw", null, "subscription-name", "");
+    keepSheet(adding, { agent: "codex", name: "Home" });
+    const left = stateOf({ moss: "codex", listed: ["codex"] });
+    forgetRemovedSheets(stateOf({ moss: "desk", listed: ["codex", "desk"] }));
+    forgetRemovedSheets({ ...left, connection: { ...left.connection, connectedAt: 10 } });
+    forgetRemovedSheets(stateOf({ moss: "codex", listed: [] }));
+    expect(lost).toContain(`sheet ${rename}`);
+    await press("Done");
+    await at.becomes({ moss: "codex", listed: ["codex"] });
+    forgetRemovedSheets(left);
+    expect(lost).not.toContain(`sheet ${rename}`);
+    await act(async () => pending.reject(new Error("Subscription removed.")));
+    expect(lost).not.toContain(`sheet ${rename}`);
+    expect(lost).toContain(`sheet ${adding}`);
+  } finally {
+    stop();
+    forgetSheets("gw");
+  }
+});
 
 it("#8029: Enter saves a subscription name once and a refusal leaves it ready to correct", async () => {
   const first = Promise.withResolvers<void>();
