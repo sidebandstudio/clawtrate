@@ -5090,6 +5090,7 @@ export function Composer({
                         <button
                           type="button"
                           className="thread-link-open"
+                          data-apart={!!apart || undefined}
                           aria-label={`Open ${title}${apart && `, ${apart}`}`}
                           title={`Open ${title}. Your draft stays.`}
                           onClick={() => threadLinks!.open(task.botId, key, focusRef.current)}

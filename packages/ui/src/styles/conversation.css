@@ -1873,7 +1873,7 @@ button.status-line[data-tool]:hover > .status-meter {
     padding-block: 4px;
   }
 
-  .attachments .thread-link-open:has(.thread-link-check) {
+  .attachments .thread-link-open[data-apart] {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
     gap: 1px 6px;
@@ -1881,7 +1881,7 @@ button.status-line[data-tool]:hover > .status-meter {
     text-align: left;
   }
 
-  .attachments .thread-link-open:has(.thread-link-check) > :first-child {
+  .attachments .thread-link-open[data-apart] > :first-child {
     grid-row: 1 / 3;
   }
 

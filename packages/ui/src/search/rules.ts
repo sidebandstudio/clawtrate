@@ -13,7 +13,7 @@ import {
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
-import { machineName } from "../format.ts";
+import { dayOfMonth, machineName } from "../format.ts";
 import { messageOf } from "../message-words.ts";
 import { writtenBy, writtenByInside } from "../whose.ts";
 import { plural, type IndexedLink } from "./match.ts";
@@ -454,7 +454,7 @@ export function snippetText(snippet: string): string {
 
 export function dayAndTime(timestamp: number | null): string {
   if (timestamp === null) return "";
-  return new Date(timestamp).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return dayOfMonth(timestamp);
 }
 
 /** A bot row's accessible name. */
