@@ -65,7 +65,9 @@ export function thin(db: DatabaseSync, now: number, replies: ThinnedReplies): bo
        CASE kind WHEN 'bot.message' THEN payload_json ->> '$.status' END AS status
      FROM events WHERE sequence > ? ORDER BY sequence LIMIT 64`,
   ).all(after);
-  const drop = stmt(db, "DELETE FROM events WHERE sequence = ?");
+  const drop = stmt(db, "DELETE FROM events WHERE sequence = ? AND occurred_at < ?");
+  // Replies a crash cut off are never ended. Forgetting any is as safe as a restart.
+  if (replies.size > 1000) replies.clear();
   let through = after;
   let bytes = 0;
   for (const row of rows) {
@@ -80,7 +82,7 @@ export function thin(db: DatabaseSync, now: number, replies: ThinnedReplies): bo
     const met = replies.get(reply);
     // One at or past this row was met in a call that was rolled back.
     const before = met !== undefined && met.sequence < through ? met : undefined;
-    if (before !== undefined && !before.first) drop.run(before.sequence);
+    if (before !== undefined && !before.first) drop.run(before.sequence, old);
     if (row.status === "streaming")
       replies.set(reply, { sequence: through, first: before === undefined });
     else replies.delete(reply);
