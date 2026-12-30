@@ -170,6 +170,7 @@ import { connectionDot } from "./connection-dot.ts";
 import { ordinaryUpdate, updatingPresence, type UpdatingHere } from "./bots/update-words.ts";
 import { InPlaceField, NEEDS_A_NAME } from "./bots/InPlace.tsx";
 import {
+  couldnt,
   APPS_CHANGED,
   archivedMenuItems,
   CHECK_APPS,
@@ -191,6 +192,7 @@ import {
   taskMenuItems,
   UNDO_SETTLE,
 } from "./task-menu.ts";
+import { unsure } from "./task-model.ts";
 import { isUnread } from "./unread.ts";
 import { makesBots, startsChats } from "./whose.ts";
 import {
@@ -1913,6 +1915,12 @@ export const Rail = memo(function Rail({
               await takeBackBeforeSettling(bridge, task.key, stamp, waiting);
               await act(true);
             } catch (failure) {
+              // It may have settled: pressed again, this would stop what started since.
+              if (unsure(failure)) {
+                runner.tell({ text: couldnt(TASK_FAILED.archive(title), failure), tone: "danger" });
+                if (trigger?.isConnected) trigger.focus();
+                return;
+              }
               // A row started or went elsewhere, or a new one arrived before the archive.
               // Ask again about what still waits. A retry never takes a draft back twice.
               await askStop(nth);

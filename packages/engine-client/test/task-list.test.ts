@@ -703,6 +703,7 @@ it("#8366: only the commands that stop whatever runs are never repeated", () => 
   const repeats = (kind: string, payload: Record<string, unknown>) =>
     canRepeat({ frame: { kind, payload } }, {});
   expect(repeats("botTeam.stop", { taskId: "t1" })).toBe(false);
+  expect(repeats("bot.make.undo", { makeId: "m1" })).toBe(false);
   expect(repeats("task.archive", { taskId: "t1", stop: true })).toBe(false);
   // Without `stop` the engine refuses a busy task.
   expect(repeats("task.archive", { taskId: "t1", stop: false })).toBe(true);

@@ -920,6 +920,24 @@ describe("#6319: Stop and settle puts your waiting messages back in the box", ()
     );
   });
 
+  it("#8366: Stop and settle whose answer is lost goes once, keeps the messages once, asks nothing more and doesn't say it failed", async () => {
+    const { chat, renderer, box } = await waiting("First of all", "And this");
+    await stopAndSettle(renderer, chat.key);
+    chat.held.hold((frame) => frame.t === "result" && chat.sent("task.archive").length > 0);
+    await answer("Stop and settle");
+    await settle(() => chat.held.waiting().length === 1);
+    chat.held.drop();
+    chat.me.sockets.at(-1)!.socket.terminate();
+    await settle(() => chat.me.client.state.connection.status === "reconnecting");
+    await reconnected(chat);
+    await settle(() => all(renderer, "task-notice-text").length === 1);
+    expect(notice(renderer)).toMatch(/^Couldn't confirm the change\. Showing what .+ has\.$/);
+    expect(chat.sent("task.archive")).toHaveLength(1);
+    expect(all(renderer, `task-${chat.key}`)).toHaveLength(0);
+    expect(box().text).toBe("First of all\nAnd this\nTyped since");
+    expect(native.alerts).toHaveLength(1);
+  });
+
   it("#6319: over an emptied answer they go, in the order sent, in front of the words it set aside, and none is its answer", async () => {
     const { chat, runtime, renderer, box, draft } = await waiting("First of all", "And this");
     const aside = { answer: "ask_1", aside: "Typed since" };

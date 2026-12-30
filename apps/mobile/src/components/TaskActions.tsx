@@ -76,7 +76,7 @@ import {
   type ArchivedMenuItem,
   type TaskQuestion,
 } from "../../../../packages/ui/src/task-menu.ts";
-import { unconfirmed } from "../../../../packages/ui/src/task-model.ts";
+import { unconfirmed, unsure } from "../../../../packages/ui/src/task-model.ts";
 import { forgetDeletedTask } from "../deleted-task.ts";
 import { draftKey } from "../drafts.ts";
 import { TaskVisit, useOpenedOn } from "../gateway-read.ts";
@@ -421,7 +421,13 @@ export function useTaskActions({
     try {
       await action();
     } catch (failure) {
-      tell({ text: `Couldn't ${what}. ${refusalWords(failure, redact)}`, tone: "danger" });
+      const lost =
+        unsure(failure) ||
+        (failure instanceof Error && failure.message === CONNECTION_CHANGED_AFTER_SEND);
+      const text = lost
+        ? unconfirmed(engineMachine(client.store.get().connection))
+        : `Couldn't ${what}. ${refusalWords(failure, redact)}`;
+      tell({ text, tone: "danger" });
     }
   };
   /** Why a choice opened on `at` sends nothing now: the list gone, behind, elsewhere, or reading only. */
@@ -528,20 +534,10 @@ export function useTaskActions({
   };
 
   const pin = (task: Task, pinned: boolean, at: GatewayStamp) =>
-    void (async () => {
-      try {
-        await send({ type: "pinTask", key: task.key, pinned, stamp: at });
-        say(pinned ? TASK_SAID.pinned(task.title) : TASK_SAID.unpinned(task.title));
-      } catch (failure) {
-        const text =
-          failure instanceof Error &&
-          (failure.name === "OutcomeUnknownError" ||
-            failure.message === CONNECTION_CHANGED_AFTER_SEND)
-            ? unconfirmed(engineMachine(client.store.get().connection))
-            : `Couldn't ${TASK_FAILED.pin(pinned)}. ${refusalWords(failure, redact)}`;
-        tell({ text, tone: "danger" });
-      }
-    })();
+    void run(TASK_FAILED.pin(pinned), async () => {
+      await send({ type: "pinTask", key: task.key, pinned, stamp: at });
+      say(pinned ? TASK_SAID.pinned(task.title) : TASK_SAID.unpinned(task.title));
+    });
 
   const visit = useContext(TaskVisit);
   const mark = (task: Task, unread: boolean, at: GatewayStamp) =>
@@ -690,7 +686,7 @@ export function useTaskActions({
                 if (waiting) await putBack(task.key, at, waiting);
                 await act(true, held);
               } catch (failure) {
-                if (waiting) askStop();
+                if (waiting && !unsure(failure)) askStop();
                 throw failure;
               }
             }),

@@ -873,7 +873,7 @@ export function Composer({
       say(redact(TEAM_CHAT_WORDS.stoppingSaid(team.info.name)));
       void send({ type: "stopBotTeam", key: taskKey }).catch((error) =>
         setNotice({
-          title: redact(TEAM_CHAT_WORDS.notStopped(team.info.name)),
+          title: redact(TEAM_CHAT_WORDS.notStopped(team.info.name, error)),
           reason: refusalWords(error, redact),
         }),
       );

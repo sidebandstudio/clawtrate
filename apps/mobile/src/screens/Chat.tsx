@@ -3648,7 +3648,7 @@ export function Chat({
                     press: () =>
                       void send({ type: "stopBotTeam", key: task.key }).catch((error) =>
                         Alert.alert(
-                          redact(TEAM_CHAT_WORDS.notStopped(team?.name ?? title)),
+                          redact(TEAM_CHAT_WORDS.notStopped(team?.name ?? title, error)),
                           refusalWords(error, redact),
                         ),
                       ),
