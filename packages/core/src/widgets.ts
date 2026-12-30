@@ -367,8 +367,37 @@ const fail = (where: string, what: string): never => {
 
 function fill(text: unknown, scopes: readonly WidgetValues[], where: string): string {
   if (typeof text !== "string") return fail(where, "needs words.");
-  const filled = text.replace(PATHS, (_, path: string) => words(read(path.trim(), scopes)));
-  const letters = Array.from(filled.replace(/\s+/g, " ").trim());
+  const letters: string[] = [];
+  let space = false;
+  function append(part: string) {
+    for (const letter of part) {
+      if (letter === " ") {
+        space = letters.length > 0;
+        continue;
+      }
+      if (space) letters.push(" ");
+      space = false;
+      letters.push(letter);
+      if (letters.length > WIDGET_TEXT_MAX_CHARS) break;
+    }
+  }
+  // A repeated path can otherwise expand a small design into millions of characters.
+  const values = new Map<string, string>();
+  let start = 0;
+  for (const match of text.matchAll(PATHS)) {
+    append(text.slice(start, match.index).replace(/\s+/g, " "));
+    if (letters.length > WIDGET_TEXT_MAX_CHARS) break;
+    const path = match[1]!.trim();
+    let value = values.get(path);
+    if (value === undefined) {
+      value = words(read(path, scopes)).replace(/\s+/g, " ");
+      values.set(path, value);
+    }
+    append(value);
+    if (letters.length > WIDGET_TEXT_MAX_CHARS) break;
+    start = match.index + match[0].length;
+  }
+  if (letters.length <= WIDGET_TEXT_MAX_CHARS) append(text.slice(start).replace(/\s+/g, " "));
   return letters.length > WIDGET_TEXT_MAX_CHARS
     ? `${letters.slice(0, WIDGET_TEXT_MAX_CHARS - 1).join("")}…`
     : letters.join("");
