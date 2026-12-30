@@ -2309,6 +2309,46 @@ describe("Limits on iPhone", () => {
     expect(() => screen.byId("week-remove")).toThrow();
   });
 
+  it("#8203: the engine's new week clears a one-week pause and Undo even when the recorded limit stays", async () => {
+    let current = week;
+    const screen = await open({ read: () => current });
+    await screen.weekly();
+    await screen.button("week-limit-open");
+    screen.type("week-tokens", "1000");
+    await screen.button("week-once");
+    await screen.button("week-save");
+    await screen.render({ bots: [fern({ ...saved, tokens: 1000, until: end })], now: end });
+    expect(screen.text()).toContain("New work paused");
+    expect(screen.byId("week-undo")).toBeDefined();
+    current = { ...week, from: end, resetsAt: end + 7 * 86_400_000 };
+    await screen.render({ now: end + 1 });
+    expect(screen.text()).toContain("No weekly limit");
+    expect(screen.text()).not.toContain("New work paused");
+    expect(() => screen.byId("week-undo")).toThrow();
+  });
+
+  it("#8203: a one-week draft asks for a fresh choice as soon as the engine's week ends", async () => {
+    let current = week;
+    const screen = await open({ read: () => current });
+    await screen.weekly();
+    await screen.button("week-limit-open");
+    screen.type("week-tokens", "1500");
+    await screen.button("week-once");
+    current = { ...week, from: end, resetsAt: end + 7 * 86_400_000 };
+    await screen.render({ now: end });
+    expect(screen.text()).toContain("That limit was for one week only, and that week is over.");
+    expect(screen.text()).not.toContain("Ends ");
+    expect(screen.byId("week-once").props.accessibilityState.checked).toBe(false);
+    expect(screen.byId("week-save").props.disabled).toBe(true);
+    await screen.button("week-once");
+    expect(screen.text()).not.toContain("that week is over");
+    expect(screen.byId("week-save").props.disabled).toBe(false);
+    await screen.button("week-save");
+    expect(screen.writes()).toMatchObject([
+      { limit: { tokens: 1500, once: true }, until: current.resetsAt },
+    ]);
+  });
+
   it("#8203: Undo cannot restore a one-week limit after the engine starts the next week", async () => {
     let current = week;
     const screen = await open({ bot: fern({ ...saved, until: end }), read: () => current });

@@ -327,6 +327,10 @@ export function WeeklyLimit({
     }
   }, [now, week, retry]);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const expired = (until?: number) => week !== null && until !== undefined && until <= week.from;
+  if (expired(action.notice?.after?.until)) action.clear();
+  const over = draft?.once === true && expired(draft.end);
+  useFormAlert(over ? W.weekOver : undefined);
   const [history] = useKeyedRead(
     draft && week?.reports ? scope : null,
     () => send({ type: "readUsageHistory", stamp, range: "30d", timeZone: deviceTimeZone() }),
@@ -370,7 +374,7 @@ export function WeeklyLimit({
     }
     if (sameLimit(to, askedOf(was))) return cancel();
     const until = to?.once ? (restore ? action.notice?.before?.until : draft?.end) : undefined;
-    if (until !== undefined && until <= week.from) {
+    if (expired(until)) {
       if (restore) action.clear();
       return action.setError(W.weekOver);
     }
@@ -525,15 +529,17 @@ export function WeeklyLimit({
           </SettingsGroup>
           <SettingsGroup title={W.duration}>
             {choice("every", !draft.once, () => edit({ once: false }))}
-            {choice("once", draft.once, () =>
+            {choice("once", draft.once && !over, () =>
               edit({ once: true, end: week?.resetsAt ?? draft.end }),
             )}
           </SettingsGroup>
-          <Txt color="text-muted">{limitEnds(draft.once, was, week)}</Txt>
+          <Txt color={over ? "danger" : "text-muted"}>
+            {over ? W.weekOver : limitEnds(draft.once, was, week)}
+          </Txt>
           {action.feedback}
           <LimitButtons
             kind="week"
-            waiting={!week}
+            waiting={!week || over}
             label={was ? W.save : W.set}
             busy={action.busy}
             save={() => (asked ? change(asked) : action.setError(TOKENS_REFUSED))}
