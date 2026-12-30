@@ -522,6 +522,8 @@ describe("F-769: Settle in the rail's task block", () => {
     await until(me.client, (state) =>
       state.tasksByBot[ottoId]?.some((t) => t.key === key && t.status === "waiting"),
     );
+    vi.stubGlobal("CSS", { escape: (value: string) => value });
+    onTestFinished(() => void vi.unstubAllGlobals());
     const focus = vi.fn();
     const createNodeMock = ({ props }: Instance) =>
       props["data-testid"] === "bot-list" ? { querySelector: () => ({ focus }) } : null;
