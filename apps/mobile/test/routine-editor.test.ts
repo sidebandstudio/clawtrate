@@ -9,6 +9,7 @@ import {
 } from "@clawtrate/core";
 import { selectionAsync } from "expo-haptics";
 import { createElement } from "react";
+import { AccessibilityInfo } from "react-native";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
 import { deferred } from "./fixtures/waits.ts";
@@ -40,6 +41,7 @@ vi.mock("react-native", async () => ({
     addEventListener: () => ({ remove: () => {} }),
     announceForAccessibilityWithOptions: vi.fn(),
     isReduceMotionEnabled: async () => true,
+    sendAccessibilityEvent: vi.fn(),
   },
   AppState: {
     currentState: "active",
@@ -193,7 +195,11 @@ async function render(state: ClawtrateState, id: string | null = null, shape?: W
   );
   await act(async () => {
     if (view) view.update(content);
-    else view = create(content);
+    else
+      view = create(content, {
+        createNodeMock: ({ type, props }) =>
+          type === "Pressable" ? { testID: (props as { testID?: string }).testID } : null,
+      });
   });
 }
 
@@ -395,6 +401,41 @@ it("#3617: someone else's routine opens with its name and words only read, in th
   ]);
 });
 
+it("#7172: Save again keeps the unanswered create's key until the entry changes", async () => {
+  const keys: string[] = [];
+  send.mockImplementation(async (command) => {
+    if (command.type === "createRoutine") {
+      keys.push(command.key);
+      return keys.length === 1
+        ? { status: "unknown", error: "No answer." }
+        : { status: "not-sent", reason: "offline" };
+    }
+    if (command.type === "checkRoutineCreate") return { status: "missing" };
+    return EMPTY_RUNS;
+  });
+
+  await render(fixture());
+  await press("new-routine");
+  await typeText("routine-name", "Garden");
+  await typeText("routine-instruction", "Check the garden notes.");
+  await press("routine-editor-save");
+  await press("routine-editor-check");
+  expect(send).toHaveBeenCalledWith(
+    expect.objectContaining({ type: "checkRoutineCreate", key: keys[0], reuseKey: true }),
+  );
+  await press("routine-editor-save-again");
+  await press("routine-editor-save");
+  expect(keys).toEqual([keys[0], keys[0], keys[0]]);
+  await pick("routine-bot-picker", pip.id);
+  await press("routine-editor-save");
+  expect(keys).toHaveLength(4);
+  expect(keys[3]).not.toBe(keys[0]);
+  await typeText("routine-instruction", "Check the greenhouse too.");
+  await press("routine-editor-save");
+  expect(keys).toHaveLength(5);
+  expect(keys[4]).not.toBe(keys[3]);
+});
+
 it("F-189: a refused save explains why, scrubs secrets, and keeps everything typed", async () => {
   send.mockImplementation(async (command) => {
     if (command.type === "createRoutine")
@@ -460,6 +501,39 @@ it("F-189: keeps a locked schedule untouched while editing name and instruction,
   expect(fieldText("routine-name")).toBe("Monthly audit");
 });
 
+it("#6427: what the person typed stays under Your version through two changes made elsewhere, with what they typed on the version shown", async () => {
+  const at = (minute: number, change: string) => ({
+    ...makeRoutine({
+      schedule: { kind: "cron", expr: `${minute} 8 * * *`, tz: "America/New_York" },
+    }),
+    change,
+  });
+  const [first, second, third] = [at(25, "c1"), at(30, "c2"), at(47, "c3")];
+  send.mockImplementation(async (command) =>
+    command.type === "updateRoutine" ? { status: "conflict", current: second } : EMPTY_RUNS,
+  );
+  await render(fixture({ admin: true, routines: [first] }), first.id);
+  await press("routine-edit");
+  await pickTime(8, 40);
+  await press("routine-editor-save");
+  await render(fixture({ admin: true, routines: [second] }), first.id);
+  await press("routine-editor-show-theirs");
+  expect(pickerTime()).toBe("08:30");
+  await typeText("routine-name", "Morning notes, mine");
+
+  // Changed again elsewhere, and shown again.
+  await render(fixture({ admin: true, routines: [third] }), first.id);
+  await press("routine-editor-show-theirs");
+  expect(pickerTime()).toBe("08:47");
+  expect(fieldText("routine-name")).toBe("Morning notes");
+  await expand("routine-your-version");
+  expect(textOf(byId("routine-your-version"))).toContain("Morning notes, mine");
+  expect(textOf(byId("routine-your-version"))).toContain("8:40");
+  await press("routine-use-mine");
+  expect(pickerTime()).toBe("08:40");
+  expect(fieldText("routine-name")).toBe("Morning notes, mine");
+});
+
 it("F-352: deleting a routine asks first, cancels cleanly, and deletes on confirmation", async () => {
   send.mockImplementation(async (command) => {
     if (command.type === "removeRoutine") return { status: "removed" };
@@ -514,6 +588,68 @@ it("F-352: a refused delete shows the scrubbed reason and stays open", async () 
   expect(tree()).toContain(`Denied with ${REDACTED}`);
   expect(tree()).not.toContain(secret);
   expect(onBack).not.toHaveBeenCalled();
+});
+
+it("#6427: Delete is held to the version the sheet showed, and one changed since is asked about again with its new name", async () => {
+  vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions).mockClear();
+  vi.mocked(AccessibilityInfo.sendAccessibilityEvent).mockClear();
+  const shown = { ...initialRoutine, change: "change-1" };
+  const renamed = { ...shown, name: "Evening notes", change: "change-2" };
+  send.mockImplementation(async (command) => {
+    if (command.type !== "removeRoutine") return EMPTY_RUNS;
+    return command.ifChange === shown.change
+      ? { status: "conflict", current: renamed }
+      : { status: "removed" };
+  });
+  const state = fixture({ admin: true, routines: [shown] });
+  await render({ ...state, connection: { ...state.connection, routineGuards: true } }, shown.id);
+  await press("routine-delete");
+  expect(AccessibilityInfo.sendAccessibilityEvent).not.toHaveBeenCalled();
+  await press("routine-delete-confirm");
+
+  // Kept, and nothing says it was deleted: the sheet asks again about the routine as it is now.
+  expect(allById("routine-delete-sheet")).toHaveLength(1);
+  expect(textOf(byId("routine-delete-changed"))).toBe(
+    "This routine changed. Check it before deleting it.",
+  );
+  expect(textOf(allById("routine-delete-title")[0]!)).toBe("Delete Evening notes?");
+  expect(vi.mocked(AccessibilityInfo.sendAccessibilityEvent).mock.calls).toEqual([
+    [{ testID: "routine-delete-cancel" }, "focus"],
+  ]);
+  expect(onBack).not.toHaveBeenCalled();
+  expect(AccessibilityInfo.announceForAccessibilityWithOptions).not.toHaveBeenCalled();
+
+  // Only a new press deletes it, held to the version it asked about.
+  await press("routine-delete-confirm");
+  const removes = send.mock.calls.flatMap(([c]) => (c.type === "removeRoutine" ? [c] : []));
+  expect(removes.map((each) => each.ifChange)).toEqual(["change-1", "change-2"]);
+  expect(allById("routine-delete-sheet")).toHaveLength(0);
+  expect(AccessibilityInfo.announceForAccessibilityWithOptions).toHaveBeenCalledWith(
+    "Deleted Evening notes",
+    { queue: true },
+  );
+  expect(onBack).toHaveBeenCalledTimes(1);
+});
+
+it("#6427: on an engine that doesn't know guards, Delete sends none and deletes as before", async () => {
+  send.mockImplementation(async (command) =>
+    command.type === "removeRoutine" ? { status: "removed" } : EMPTY_RUNS,
+  );
+  const shown = { ...initialRoutine, change: "change-1" };
+  await render(fixture({ admin: true, routines: [shown] }), shown.id);
+  await press("routine-delete");
+  await press("routine-delete-confirm");
+  expect(send.mock.calls.filter(([c]) => c.type === "removeRoutine")).toEqual([
+    [
+      {
+        type: "removeRoutine",
+        id: shown.id,
+        listedOn: 4,
+        stamp: { gatewayId: "engine-alder", target: 7 },
+      },
+    ],
+  ]);
+  expect(onBack).toHaveBeenCalledTimes(1);
 });
 
 it("F-189: offers the Bot as a system choice even with a single bot", async () => {
@@ -621,6 +757,7 @@ it("#3473: Save waits until the routine can be saved, then sends what it sent be
     [
       {
         type: "createRoutine",
+        reuseKey: true,
         input: {
           botId: alder.id,
           name: "Garden notes",

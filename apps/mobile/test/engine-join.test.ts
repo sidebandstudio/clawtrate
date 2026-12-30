@@ -26,8 +26,12 @@ import {
   connected,
   engine as scriptedEngine,
   peer,
+  stamp,
+  type Peer,
 } from "../../../packages/engine-client/test/engine.ts";
 import { startEngine, type Engine } from "../../../packages/engine/src/index.ts";
+import { openRecord } from "../../../packages/engine/src/record.ts";
+import { SETS } from "../../../packages/engine/test/app-record.ts";
 import { pairLink } from "../../../packages/engine/src/serve.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
@@ -67,6 +71,8 @@ import { READS_KEY } from "../src/reads.ts";
 
 /** A dotted address from its parts: test spellings, never a real computer's. */
 const dotted = (...parts: (string | number)[]) => parts.join(".");
+
+const GARDEN = { host: "Garden Mac", os: "macOS 26.1", arch: "arm64" };
 
 /** What the app did through its host: each socket it opened, and the session it keeps. */
 const host = vi.hoisted(() => ({
@@ -433,6 +439,20 @@ describe("an engine's link", () => {
     const secrets = createSecrets();
     secrets.learn(ENGINE_CODE, CODE);
     expect(secrets.redact(`refused ${CODE}`)).toBe("refused •••");
+  });
+
+  it("#2074: scrubs the code it read in whatever case it shows", () => {
+    const secrets = createSecrets();
+    const { setup } = codes({ learn: (code) => secrets.learn(ENGINE_CODE, code) });
+    const typed = "abcdEFGHijklMNOPqrst";
+    setup.inspect(pairLink("127.0.0.1:4410", typed));
+    for (const shown of [typed, CODE, CODE.toLowerCase()]) {
+      expect(secrets.redact(`refused ${shown}, then ${shown}.`)).toBe("refused •••, then •••.");
+      expect(secrets.excerpt(`… sent ${shown} …`)).toBe("… sent ••• …");
+      // Shortened around an ellipsis, and cut by an excerpt's edges.
+      expect(secrets.redact(`sent ${shown.slice(0, 6)}…${shown.slice(-4)}.`)).toBe("sent •••.");
+      expect(secrets.excerpt(`${shown.slice(8)} or ${shown.slice(0, 8)}`)).toBe("••• or •••");
+    }
   });
 
   it("gives the engine its model's name, and iPhone for a model it doesn't know", () => {
@@ -926,20 +946,23 @@ describe("joining an engine by its link", () => {
       settings(),
     );
     const pair = async (phone: Runtime) => {
-      const { address } = await scriptedEngine([
+      const { address } = await scriptedEngine(
         [
-          {
-            type: "ask",
-            id: "water",
-            kind: "approval",
-            prompt: "Water it?",
-            options: [
-              { id: "approved", label: "Allow" },
-              { id: "denied", label: "Deny" },
-            ],
-          },
+          [
+            {
+              type: "ask",
+              id: "water",
+              kind: "approval",
+              prompt: "Water it?",
+              options: [
+                { id: "approved", label: "Allow" },
+                { id: "denied", label: "Deny" },
+              ],
+            },
+          ],
         ],
-      ]);
+        { computer: GARDEN },
+      );
       const owner = await peer(address);
       const botId = await bot(owner);
       const host = new URL(address).host;
@@ -1010,8 +1033,10 @@ describe("joining an engine by its link", () => {
         const key = phone.drafts.place(phone.client.state.connection, "same-task").key;
         expect(phone.drafts.get(key)).toBe(`draft ${index}`);
       }
+      expect(keptMachine(READS_STORE, sessionScope(saved[0]!))).toBe("Garden Mac");
       await first.owner.client.call("device.revoke", { deviceId: saved[0]!.id });
       await vi.waitFor(() => expect(ios.engineSessions.read()).toEqual([saved[1]]));
+      await vi.waitFor(() => expect(keptMachine(READS_STORE, sessionScope(saved[0]!))).toBeNull());
       expect(app.shownRuntime.get()).toBe(phones[1]);
       expect(phones[1]!.client.state.connection.status).toBe("connected");
       await phones[1]!.engineSession!.forget();
@@ -1019,6 +1044,360 @@ describe("joining an engine by its link", () => {
     } finally {
       for (const phone of app.shownRuntime.get().machines?.get() ?? []) phone.client.stop();
       ios.engineSessions = before;
+      host.keychain.clear();
+      host.settings.clear();
+      host.opened = [];
+      vi.resetModules();
+    }
+  });
+
+  it.each([
+    ["another", 0],
+    ["the active", 1],
+  ])(
+    "#2074: keeps listing %s machine whose ended session the Keychain kept, until Forget deletes it",
+    async (_, at) => {
+      vi.resetModules();
+      const ios = (await import("../src/host/index.ts")).createIosHost();
+      const before = ios.engineSessions;
+      let kept: string | null = null;
+      let refused = 0;
+      let refuses = false;
+      const write = async (value: string | null) => {
+        if (refuses) {
+          refused += 1;
+          throw new Error("The Keychain refused the write.");
+        }
+        kept = value;
+      };
+      ios.engineSessions = createEngineSessions(
+        {
+          getItem: () => kept,
+          setItemAsync: (_, value) => write(value),
+          deleteItemAsync: () => write(null),
+        },
+        7,
+        ios.secrets.learn,
+        settings(),
+      );
+      let app = await import("../src/runtime.ts");
+      let phone = app.startRuntime();
+      try {
+        const owners: Peer[] = [];
+        for (let made = 0; made < 2; made += 1) {
+          const { address } = await scriptedEngine([], { computer: GARDEN });
+          const owner = await peer(address);
+          await connected(owner.client);
+          const host = new URL(address).host;
+          const { code } = (await owner.client.call("device.code.create", { host })) as {
+            code: string;
+          };
+          expect(await redeem(phone.setupCodes!, pairLink(host, code))).toBe("paired");
+          phone = app.shownRuntime.get();
+          await whenState(phone.client.store, (state) => state.connection.status === "connected");
+          owners.push(owner);
+        }
+        const listed = phone.machines!.get();
+        const gone = listed[at]!;
+        const other = listed[1 - at]!;
+        expect(phone).toBe(listed[1]);
+        let drawn: string | undefined;
+        phone.machines!.subscribe(() => (drawn = gone.client.state.connection.error?.code));
+        const saved = ios.engineSessions.read();
+        expect(saved).toHaveLength(2);
+
+        refuses = true;
+        await owners[at]!.client.call("device.revoke", { deviceId: saved[at]!.id });
+        await whenState(
+          gone.client.store,
+          (state) => state.connection.error?.code === DEVICE_SESSION_ENDED,
+        );
+        await vi.waitFor(() => expect(refused).toBe(1));
+        // The list says so again, so its rows are drawn with the session ended.
+        await vi.waitFor(() => expect(drawn).toBe(DEVICE_SESSION_ENDED));
+        await expect(gone.engineSession!.forget()).rejects.toThrow(
+          "The Keychain refused the write.",
+        );
+        expect(refused).toBeGreaterThan(1);
+        // Still listed, so Forget can be tried again, beside the one that still answers.
+        expect(phone.machines!.get()).toEqual(listed);
+        expect(ios.engineSessions.read()).toEqual(saved);
+        expect(other.client.state.connection.status).toBe("connected");
+
+        // A relaunch still calls it by its name, not its address.
+        for (const each of listed) each.client.stop();
+        refused = 0;
+        vi.resetModules();
+        app = await import("../src/runtime.ts");
+        phone = app.startRuntime();
+        const again = phone.machines!.get()[at]!;
+        const left = phone.machines!.get()[1 - at]!;
+        await whenState(
+          again.client.store,
+          (state) => state.connection.error?.code === DEVICE_SESSION_ENDED,
+        );
+        expect(again.engineSession).toMatchObject({ computer: "Garden Mac", named: true });
+
+        await vi.waitFor(() => expect(refused).toBe(1));
+        refuses = false;
+        await again.engineSession!.forget();
+        expect(ios.engineSessions.read()).toEqual([saved[1 - at]]);
+        expect(keptMachine(READS_STORE, sessionScope(saved[at]!))).toBeNull();
+        expect(phone.machines!.get()).toEqual([left]);
+        expect(app.shownRuntime.get()).toBe(left);
+      } finally {
+        for (const each of app.shownRuntime.get().machines?.get() ?? []) each.client.stop();
+        phone.client.stop();
+        ios.engineSessions = before;
+        host.keychain.clear();
+        host.settings.clear();
+        host.opened = [];
+        vi.resetModules();
+      }
+    },
+  );
+
+  it("#7851: a failed join leaves a device on the computer only if the phone saved it", async () => {
+    vi.resetModules();
+    const ios = (await import("../src/host/index.ts")).createIosHost();
+    const save = vi.spyOn(ios.engineSessions, "save").mockRejectedValueOnce(new Error("locked"));
+    const { startRuntime, shownRuntime } = await import("../src/runtime.ts");
+    host.session = null;
+    const phone = startRuntime();
+    try {
+      const ids = async () => (await devices()).map(({ id }) => id);
+      const before = await ids();
+      expect(await redeem(phone.setupCodes!, await newLink())).toBe("failed");
+      expect(save).toHaveBeenCalledOnce();
+      expect(await ids()).toEqual(before);
+
+      save.mockImplementationOnce(async ({ id }) => {
+        await asOwner((owner) => owner.call("device.revoke", { deviceId: id }));
+        throw new Error("locked");
+      });
+      expect(await redeem(phone.setupCodes!, await newLink())).toBe("failed");
+      expect(await ids()).toEqual(before);
+
+      const unsubscribe = shownRuntime.subscribe(() => {
+        throw new Error("A screen failed to draw.");
+      });
+      expect(await redeem(phone.setupCodes!, await newLink())).toBe("failed");
+      unsubscribe();
+      expect(await ids()).toContain(ios.engineSessions.read()[0]!.id);
+      await shownRuntime.get().engineSession!.forget();
+    } finally {
+      save.mockRestore();
+      shownRuntime.get().client.stop();
+      host.session = null;
+      host.opened = [];
+      vi.resetModules();
+    }
+  });
+
+  it("#7851: revocation during two refused replacement saves leaves no draft after pairing again and forgetting", async () => {
+    vi.resetModules();
+    const ios = (await import("../src/host/index.ts")).createIosHost();
+    const { startRuntime, shownRuntime } = await import("../src/runtime.ts");
+    host.session = null;
+    const phone = startRuntime();
+    const save = vi.spyOn(ios.engineSessions, "save");
+    try {
+      expect(await redeem(phone.setupCodes!, await newLink())).toBe("paired");
+      const old = shownRuntime.get();
+      const previous = ios.engineSessions.read()[0]!;
+      await whenState(old.client.store, (state) => state.connection.status === "connected");
+      await old.drafts.ready;
+      old.drafts.set(old.drafts.place(old.client.state.connection, "walk").key, "Coast weekend");
+      const item = "engine.drafts." + sessionScope(previous);
+      await vi.waitFor(() => expect(host.keychain.get(item)).toContain("Coast weekend"));
+      save
+        .mockClear()
+        .mockImplementationOnce(async () => {
+          await asOwner((owner) => owner.call("device.revoke", { deviceId: previous.id }));
+          await whenState(
+            old.client.store,
+            (state) => state.connection.error?.code === DEVICE_SESSION_ENDED,
+          );
+          throw new Error("locked");
+        })
+        .mockRejectedValueOnce(new Error("still locked"));
+      expect(await redeem(old.setupCodes!, await newLink())).toBe("failed");
+      expect(save).toHaveBeenCalledTimes(2);
+      expect(await redeem(old.setupCodes!, await newLink())).toBe("paired");
+      const next = shownRuntime.get();
+      await whenState(next.client.store, (state) => state.connection.status === "connected");
+      await next.drafts.ready;
+      expect(sessionScope(ios.engineSessions.read()[0]!)).toBe(sessionScope(previous));
+      await next.engineSession!.forget();
+      await vi.waitFor(() => expect(host.keychain.has(item)).toBe(false));
+    } finally {
+      save.mockRestore();
+      shownRuntime.get().client.stop();
+      host.session = null;
+      host.keychain.clear();
+      host.settings.clear();
+      host.opened = [];
+      vi.resetModules();
+    }
+  });
+
+  it("#7851: a fresh code for the same computer keeps waiting entries, fields, drafts and their files", async () => {
+    const first = await scriptedEngine([]);
+    const maker = await peer(first.address);
+    const botId = await bot(maker);
+    const { key } = await maker.apply({ type: "createTask", botId, text: "Lifts", label: null });
+    maker.client.stop();
+    await first.close();
+    const record = openRecord(join(first.home, "record.sqlite"));
+    const { receipt } = record.commit({
+      id: "make-lifts",
+      kind: "app.make",
+      at: Date.now(),
+      payload: {
+        botId,
+        taskId: key,
+        name: "Lifts",
+        icon: "dumbbell",
+        tint: "green",
+        collections: [SETS],
+        kind: "html",
+        source: "<p>Lifts</p>",
+      },
+    });
+    record.close();
+    expect(receipt.error).toBeNull();
+    const appId = receipt.made[0]!;
+    const { address } = await scriptedEngine([], { home: first.home });
+    const owner = await peer(address);
+    await connected(owner.client);
+    const link = async () => {
+      const host = new URL(address).host;
+      const { code } = (await owner.client.call("device.code.create", { host })) as {
+        code: string;
+      };
+      return pairLink(host, code);
+    };
+    vi.resetModules();
+    const ios = (await import("../src/host/index.ts")).createIosHost();
+    const sessions = ios.engineSessions;
+    let stored: string | null = null;
+    const save = vi.fn(async (_key: string, value: string) => {
+      stored = value;
+    });
+    ios.engineSessions = createEngineSessions(
+      {
+        getItem: () => stored,
+        setItemAsync: save,
+        deleteItemAsync: async () => {
+          stored = null;
+        },
+      },
+      7,
+      ios.secrets.learn,
+      settings(),
+    );
+    const pickers = ios.pickers;
+    const files = new Set<string>();
+    ios.pickers = {
+      ...pickers,
+      keep: (uri, folder) => {
+        const copy = folder + "/" + uri;
+        files.add(copy);
+        return copy;
+      },
+      kept: (folder, names) =>
+        names.map((name) => (files.has(folder + "/" + name) ? folder + "/" + name : null)),
+      remove: (uri) => void files.delete(uri),
+    };
+    const { startRuntime, shownRuntime } = await import("../src/runtime.ts");
+    const phone = startRuntime();
+    try {
+      expect(await redeem(phone.setupCodes!, await link())).toBe("paired");
+      const old = shownRuntime.get();
+      await whenState(old.client.store, (state) => state.apps?.length);
+      const { session, keep } = await old.openApps.hold(appId).opened;
+      await vi.waitFor(() => expect(session.state.status).toBe("ready"));
+      await old.drafts.ready;
+      const draft = old.drafts.place(old.client.state.connection, key).key;
+      old.drafts.set(draft, "This week");
+      old.attached.add(draft, [
+        { uri: "plan", name: "plan.txt", mimeType: "text/plain", bytes: 4 },
+      ]);
+      old.away!(true);
+      await whenState(old.client.store, (state) => state.connection.status === "disconnected");
+      keep([["lift", "Ben"]]);
+      session
+        .open(() => {})
+        .receive({
+          appWrite: {
+            n: 1,
+            ops: [{ op: "add", collection: "sets", values: { exercise: "Squat" } }],
+          },
+        });
+      expect(session.state.unsaved).toBe(1);
+      const previous = ios.engineSessions.read()[0]!;
+      const saved = sessionScope(previous);
+      await vi.waitFor(() => expect(host.keychain.get("engine.apps." + saved)).toContain("Squat"));
+      host.keychainLocked = true;
+      old.drafts.set(draft, "This month");
+      keep([["lift", "Benc"]]);
+      expect(await redeem(old.setupCodes!, await link())).toBe("failed");
+      expect(shownRuntime.get()).toBe(old);
+      expect.soft(await owner.client.read("devices.list", {})).toMatchObject([{ id: previous.id }]);
+      host.keychainLocked = false;
+      save.mockRejectedValueOnce(new Error("locked"));
+      expect(await redeem(old.setupCodes!, await link())).toBe("failed");
+      expect(shownRuntime.get()).toBe(old);
+      expect(ios.engineSessions.read()).toEqual([previous]);
+      expect.soft(await owner.client.read("devices.list", {})).toMatchObject([{ id: previous.id }]);
+      expect(files.size).toBe(1);
+      expect(session.state.unsaved).toBe(1);
+      save.mockImplementationOnce(async (_key, value) => {
+        host.keychainLocked = true;
+        keep([["lift", "Bench"]]);
+        await new Promise((resolve) => setImmediate(resolve));
+        host.keychainLocked = false;
+        stored = value;
+      });
+      expect(await redeem(old.setupCodes!, await link())).toBe("paired");
+      const next = shownRuntime.get();
+      await next.drafts.ready;
+      await whenState(next.client.store, (state) => state.apps?.length);
+      const page = await next.openApps.hold(appId).opened;
+      await vi.waitFor(() =>
+        expect(page.session.state).toMatchObject({ status: "ready", pending: 0 }),
+      );
+      const { records } = await owner.apply({
+        type: "readAppRecords",
+        appId,
+        stamp: stamp(owner.client),
+      });
+      expect.soft(records).toMatchObject([{ values: { exercise: "Squat" } }]);
+      expect.soft(page.values()).toEqual([["lift", "Bench"]]);
+      expect.soft(next.drafts.get(draft)).toBe("This month");
+      expect
+        .soft(next.attached.get(draft))
+        .toMatchObject([{ name: "plan.txt", uri: expect.stringContaining("/plan") }]);
+      expect.soft(files.size).toBe(1);
+      expect.soft(sessionScope(ios.engineSessions.read()[0]!)).toBe(saved);
+      expect.soft(session.state.status).toBe("closed");
+      old.drafts.set(draft, "Late change");
+      keep([["lift", "Late change"]]);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect.soft(host.keychain.get("engine.drafts." + saved)).not.toContain("Late change");
+      expect.soft(host.keychain.get("engine.apps." + saved)).not.toContain("Late change");
+      await expect(
+        next.engineSession!.forget({ ...previous, engineId: "another" }),
+      ).rejects.toThrow();
+      await next.engineSession!.forget();
+      await vi.waitFor(() => expect(host.keychain.size).toBe(0));
+      expect(files.size).toBe(0);
+    } finally {
+      for (const each of shownRuntime.get().machines?.get() ?? []) each.client.stop();
+      shownRuntime.get().client.stop();
+      ios.pickers = pickers;
+      ios.engineSessions = sessions;
+      host.keychainLocked = false;
       host.keychain.clear();
       host.settings.clear();
       host.opened = [];

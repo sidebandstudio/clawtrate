@@ -23,6 +23,7 @@ const { create, act } = createRequire(import.meta.url)(
 let bridge: ClawtrateBridge;
 vi.mock("../src/bridge.tsx", () => ({ useBridge: () => bridge }));
 const { JobRow } = await import("../src/bots/JobRow.tsx");
+const { forgetSheets, keptSheet, sheetKey } = await import("../src/kept-sheets.ts");
 
 const STAMP = { gatewayId: "engine-a", target: 1 };
 const BOT = {
@@ -39,6 +40,7 @@ let tree: Renderer | null = null;
 afterEach(async () => {
   if (tree) await act(async () => tree!.unmount());
   tree = null;
+  forgetSheets("engine-a");
 });
 
 const text = (node: Instance): string =>
@@ -249,5 +251,61 @@ describe("#1718: the job's field open as the person's access goes", () => {
     await drafted();
     await to({ ...ON, gatewayId: "engine-b", connectedAt: 2 });
     expect(input()).toBeUndefined();
+  });
+
+  const KEPT = sheetKey("engine-a", "pip", "bot-job", "pip");
+  const change = () => act(async () => (changeButton()[0]!.props.onClick as () => void)());
+  /** The draft's save refused by `refusal`, then the app on another computer and back. */
+  async function refused(refusal: string, job = "Waters the beds.") {
+    await drafted();
+    const saves: { expected?: string }[] = [];
+    let answer: string | null = refusal;
+    bridge = {
+      invoke: async (command: { type: string; job?: string }) => {
+        if (command.type === "readBotJob") return { job, stamp: STAMP };
+        saves.push(command as never);
+        if (answer !== null) throw new Error(answer);
+        return { job: command.job };
+      },
+    } as unknown as ClawtrateBridge;
+    await to(ON);
+    await enter();
+    await to({ ...ON, gatewayId: "engine-b", connectedAt: 2 });
+    await to({ ...ON, connectedAt: 3 });
+    return { saves, takes: () => (answer = null) };
+  }
+
+  it("#7215: a job whose save was refused is in the field again after another computer, and saves once", async () => {
+    const { saves, takes } = await refused("Not connected to the engine.");
+    // The row says what is saved; the field has what was typed.
+    expect(changeButton().map(text)).toEqual(["Waters the beds."]);
+    await change();
+    expect(input()!.props.value).toBe("Plans my week.");
+    takes();
+    await enter();
+    expect(saves).toHaveLength(2);
+    expect(changeButton().map(text)).toEqual(["Plans my week."]);
+    expect(keptSheet(KEPT)).toBeNull();
+  });
+
+  it("#7215: a kept job is never saved over one changed elsewhere since", async () => {
+    const { saves } = await refused(JOB_CHANGED, "Brisk and exact.");
+    await change();
+    expect(input()!.props.value).toBe("Plans my week.");
+    await enter();
+    expect(saves.map((save) => save.expected)).toEqual([
+      jobDigest("Waters the beds."),
+      jobDigest("Waters the beds."),
+    ]);
+    expect(input()!.props.value).toBe("Plans my week.");
+  });
+
+  it("#7215: Escape lets a kept job go", async () => {
+    await refused("Not connected to the engine.");
+    await change();
+    await act(async () => (input()!.props.onKeyDown as (event: unknown) => void)(key("Escape")));
+    expect(keptSheet(KEPT)).toBeNull();
+    await change();
+    expect(input()!.props.value).toBe("Waters the beds.");
   });
 });

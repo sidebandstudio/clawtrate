@@ -42,6 +42,7 @@ import {
   SEARCH_WORDS,
 } from "../../../../packages/ui/src/search/rules.ts";
 import { unreadKey, type SeenMap } from "../../../../packages/ui/src/unread.ts";
+import { AppTile } from "../components/AppTile.tsx";
 import { Avatar } from "../components/Avatar.tsx";
 import { LinkIcon, SearchIcon } from "../components/icons.tsx";
 import { PriorityRow } from "../components/PriorityRow.tsx";
@@ -64,6 +65,7 @@ import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 
 /** Where a result goes: the app pushes it over Search. */
 export type SearchTarget =
+  | { kind: "app"; id: string }
   | { kind: "bot"; botId: string }
   | { kind: "task"; botId: string; key: string }
   | { kind: "message"; botId: string; key: string; messageId: string; said: string; query: string };
@@ -352,6 +354,10 @@ export function Search({
     )
       return;
     switch (open.kind) {
+      case "app":
+        if (!current.apps?.some((app) => app.id === open.id && app.saved)) return;
+        cancelOpening();
+        return onOpen(open);
       case "bot":
         if (!current.bots.some((bot) => bot.id === open.botId)) return;
         cancelOpening();
@@ -442,7 +448,9 @@ export function Search({
     now_.scope === "unread"
       ? view.status[0]
       : !query
-        ? "Search bots, tasks, links and messages."
+        ? state.apps?.some((app) => app.saved)
+          ? "Search bots, apps, tasks, links and messages."
+          : "Search bots, tasks, links and messages."
         : null;
   const statusLines = view.status.length > 0 && (
     <View testID="search-status" style={{ gap: S["space-1"], padding: S["space-3"] }}>
@@ -651,6 +659,7 @@ function Row({
   const runtime = useRuntime();
   const { redact } = runtime;
   const { open } = row;
+  const app = open.kind === "app" && state.apps?.find((each) => each.id === open.id);
   const bot = row.botId === null ? undefined : state.bots.find((each) => each.id === row.botId);
   const time = row.time ? (
     <Txt size={S["text-xs"]} color="text-faint" numberOfLines={stack ? undefined : 1}>
@@ -736,7 +745,9 @@ function Row({
         backgroundColor: pressed ? c["bg-selected"] : "transparent",
       })}
     >
-      {bot ? (
+      {app ? (
+        <AppTile app={app} size={TOUCH.avatarSearch} />
+      ) : bot ? (
         <Avatar bot={bot} size={TOUCH.avatarSearch} />
       ) : row.kind === "link" ? (
         <View

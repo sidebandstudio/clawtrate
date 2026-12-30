@@ -277,6 +277,7 @@ describe("a person's message handed to another bot (#4324)", () => {
       { quotes: [{ messageId: "m", text: "q" }] },
       { replyTo: "m" },
       { call: { id: "c" } },
+      { app: "app-1" },
     ])
       expect(send(extra)).toBe(CARRIES_ONLY);
     e.raw("UPDATE bots SET status = 'creating' WHERE id = 'bo'");
@@ -676,6 +677,89 @@ describe("a person's message handed to another bot (#4324)", () => {
     const newer = at("message.send", { taskId: boTask, text: "And bed 4?" }, 50_001);
     expect(newer.receipt.status).toBe("accepted");
     expect(told(newer.events)).toEqual([]);
+  });
+
+  it("#6802: the answer names the message it is in the other bot's task, live, after later runs that say the same and after a restart", () => {
+    const e = handing();
+    const first = e.hand();
+    const second = e.hand();
+    /** What a run of Bo's said last, by its id in Bo's task. */
+    const saidIn = (boTask: string, turnId: string) =>
+      e
+        .record()
+        .snapshot(boTask)
+        .messages.find((message) => message.turnId === turnId)!.id;
+    /** The answers in Ada's task, each with the task and the message it came from. */
+    const answers = () =>
+      e
+        .record()
+        .snapshot(e.taskId)
+        .messages.filter((message) => message.fromTask !== undefined)
+        .map(({ text, fromBot, fromTask, fromMessage }) => [text, fromBot, fromTask, fromMessage]);
+    const live: unknown[] = [];
+    for (const { boTask, turnId } of [first, second]) {
+      e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+      e.ok("turn.message", { turnId, messageId: randomUUID(), text: REPLY, whole: true });
+      const back = e
+        .ok("turn.end", { turnId, status: "finished" })
+        .events.find((event) => event.kind === "message.sent")!;
+      expect(back.taskId).toBe(e.taskId);
+      expect(back.payload.messageId).not.toBe(back.payload.fromMessage);
+      live.push([REPLY, "bo", boTask, back.payload.fromMessage]);
+    }
+    const named = [first, second].map(({ boTask, turnId }) => [
+      REPLY,
+      "bo",
+      boTask,
+      saidIn(boTask, turnId),
+    ]);
+    expect(live).toEqual(named);
+    expect(answers()).toEqual(named);
+    // Bo says the very same again there, of something else.
+    e.ok("message.send", { taskId: first.boTask, text: "And once more?" });
+    e.answer(e.record().snapshot(first.boTask).turns.at(-1)!.id, REPLY);
+    expect(answers()).toEqual(named);
+    e.reopen();
+    expect(answers()).toEqual(named);
+  });
+
+  it("#6802: of an answer after progress notes it names the first message of the answer, and of a retry's the retry's", async () => {
+    const e = handing();
+    const { boTask, turnId } = e.hand();
+    e.answer(turnId, "Checking bed 3.", "failed");
+    e.ok("turn.retry.schedule", { turnId });
+    const report = await retryEffectHandlers(e.record())["turn.retry"]!({
+      payload: { turnId },
+    } as unknown as Effect);
+    e.ok(report!.kind, report!.payload);
+    const retry = e
+      .record()
+      .snapshot(boTask)
+      .turns.find((turn) => turn.id !== turnId)!.id;
+    e.ok("turn.begin", { turnId: retry, subscriptionId: "codex" });
+    const [note, answer, more] = [randomUUID(), randomUUID(), randomUUID()];
+    e.ok("turn.message", { turnId: retry, messageId: note, text: "Looking.", whole: true });
+    e.ok("turn.progress", { turnId: retry, messageIds: [note], progress: true });
+    e.ok("turn.message", { turnId: retry, messageId: answer, text: REPLY, whole: true });
+    e.ok("turn.message", { turnId: retry, messageId: more, text: "Bed 4 too.", whole: true });
+    e.ok("turn.end", { turnId: retry, status: "finished" });
+    expect(e.record().snapshot(e.taskId).messages.at(-1)).toMatchObject({
+      fromTask: boTask,
+      fromMessage: answer,
+    });
+  });
+
+  it("#6802: once the message is gone from the other bot's task the answer names none, and nothing stands in for it", () => {
+    const e = handing();
+    const { boTask, turnId } = e.hand();
+    e.answer(turnId, REPLY);
+    e.ok("message.send", { taskId: boTask, text: "And once more?" });
+    e.answer(e.record().snapshot(boTask).turns.at(-1)!.id, REPLY);
+    e.raw("DELETE FROM messages WHERE turn_id = ? AND role = 'bot'", turnId);
+    e.reopen();
+    const back = e.record().snapshot(e.taskId).messages.at(-1)!;
+    expect(back).toMatchObject({ text: REPLY, fromTask: boTask });
+    expect(back).not.toHaveProperty("fromMessage");
   });
 
   it("#4324: read_task gives whole the answer of the retry that gave it, not the words of the attempt that failed", async () => {

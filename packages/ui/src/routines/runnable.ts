@@ -26,6 +26,12 @@ export const routineBotOf = (state: ClawtrateState, task: Task): string | null =
     ? task.botId
     : null;
 
+/** Whether its runs go to a bot team's chat, where the engine lets a routine keep no files. */
+export const inTeamChat = (state: ClawtrateState, routine: Routine): boolean =>
+  state.tasksByBot[routine.botId]?.some(
+    (task) => task.key === routine.sharedSessionKey && task.teamChat !== undefined,
+  ) === true;
+
 export const running = (routine: Routine) =>
   routine.runningAt !== null || routine.lastTurn === "running";
 

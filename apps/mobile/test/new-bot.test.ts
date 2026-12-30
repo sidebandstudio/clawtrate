@@ -460,7 +460,16 @@ describe("New bot on iPhone", () => {
     expect(100 + bottom - at).toBeLessThanOrEqual(400);
   });
 
-  it("F-035: each family offers its own parts and fourteen colours in order, and every choice reaches the live picture", async () => {
+  it("#7848: Change picture shows Color and gives VoiceOver the same group name", async () => {
+    const ui = await sheet("openai/model");
+    await ui.press("new-bot-picture");
+    const group = drawn
+      .at(-1)!
+      .root.findByProps({ accessibilityRole: "radiogroup", accessibilityLabel: "Color" });
+    expect(group.findByProps({ accessibilityRole: "header" }).props.children).toBe("Color");
+  });
+
+  it("F-035: each family offers its own parts and fourteen colors in order, and every choice reaches the live picture", async () => {
     const ui = await sheet("openai/model");
     expect(ui.face()).toMatchObject({ size: 104, centred: true });
     await ui.press("new-bot-picture");

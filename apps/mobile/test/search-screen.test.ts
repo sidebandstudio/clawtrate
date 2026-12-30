@@ -375,6 +375,39 @@ const hit = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+it("#7785: Search opens a saved app without its bot and shows more matches in All", async () => {
+  const { client } = await phone();
+  client.store.set({
+    ...client.store.get(),
+    bots: [],
+    tasksByBot: {},
+    apps: Array.from({ length: 5 }, (_, i) => ({
+      id: String(i),
+      name: `List ${i}`,
+      botId: "",
+      taskId: null,
+      saved: i !== 0,
+      icon: "cart",
+      tint: "green",
+      pinnedAt: null,
+      openedAt: null,
+      version: 1,
+      proposed: null,
+      changed: 0,
+      updatedAt: i,
+    })),
+  });
+  const { renderer, opened } = await searchOn(client);
+  expect(textOf(one(renderer, "search-empty"))).toContain("apps");
+  await type(renderer, "list");
+  await press(option(renderer, "apps:all"));
+  expect(startsWith(renderer, "search-option-app:")).toHaveLength(4);
+  const result = option(renderer, "app:4");
+  expect(result.props.accessibilityLabel).toBe("App List 4");
+  await press(result);
+  expect(opened).toEqual([{ kind: "app", id: "4" }]);
+});
+
 describe("opening a message result", () => {
   it("reads its task's history and opens the chat at that message", async () => {
     const { client } = await phone([hit()]);
@@ -684,7 +717,7 @@ describe("where a result opens", () => {
     );
     await press(option(renderer, `message:${other}:o1`));
     expect(textOf(one(renderer, "search-row-note"))).toBe(
-      "This task isn't in this device's task list, which keeps up to 500 tasks.",
+      "This task isn't in this device's task list.",
     );
     expect(opened).toEqual([]);
     expect(commands).not.toContainEqual({ type: "openSession", key: other });

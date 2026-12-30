@@ -36,7 +36,16 @@ export type XlsxLeft =
   | "connections"
   | "macros";
 
-export type Sheet = { name: string; table: Table; empty: boolean };
+export type Sheet = {
+  name: string;
+  table: Table;
+  empty: boolean;
+  /**
+   * The formulas with no saved result (#6464), each `row:column` in the table's rows, counted from
+   * 0. Their cells hold an empty string, as a blank's do. With no table, counted from A1.
+   */
+  unsaved: ReadonlySet<string>;
+};
 export type Workbook = {
   /** The visible sheets drawn, in the workbook's order: at most `MAX_XLSX_SHEETS`. */
   sheets: Sheet[];
@@ -451,11 +460,12 @@ function sheetOf(
   from1904: boolean,
   left: Set<XlsxLeft>,
   budget: { cells: number; chars: number },
-): { table: Table; empty: boolean } {
+): Omit<Sheet, "name"> {
   const head = sheetHead(full);
   const root = parseXml(head.text);
   const data = elements(root).find((each) => local(each.name) === "sheetData");
   const cells: Cell[] = [];
+  const formulas: Array<Omit<Cell, "text">> = [];
   let nextRow = 1;
   for (const row of data ? elements(data) : []) {
     if (local(row.name) !== "row") continue;
@@ -480,25 +490,30 @@ function sheetOf(
       const col = ref?.col ?? nextCol;
       nextCol = col + 1;
       const value = cellValue(c, strings, styles, from1904, left);
-      if (value !== "") cells.push({ col, row: ref?.row ?? rowNumber, text: value });
+      const at = { col, row: ref?.row ?? rowNumber };
+      if (value !== "") cells.push({ ...at, text: value });
+      else if (noSavedResult(c)) formulas.push(at);
     }
   }
   if (!cells.length)
     return {
       table: { rows: [], columns: 0, totalRows: head.lastRow, widest: 0 },
       empty: !head.truncated,
+      unsaved: new Set(formulas.map(({ col, row }) => `${row - 1}:${col - 1}`)),
     };
-  // The table starts at the first row and column the sheet uses.
+  // The table starts at the first row and column the sheet uses and ends at the last, a formula
+  // with no saved result among them (#6554).
+  const used = formulas.length ? [...cells, ...formulas] : cells;
   let firstRow = Infinity;
   let firstCol = Infinity;
   let lastKeptRow = 0;
   let lastCol = 0;
-  for (const cell of cells) {
+  for (const cell of used) {
     firstRow = Math.min(firstRow, cell.row);
     firstCol = Math.min(firstCol, cell.col);
   }
   const rowsDrawn = Math.min(MAX_TABLE_ROWS, Math.max(head.lastRow, firstRow) - firstRow + 1);
-  for (const cell of cells)
+  for (const cell of used)
     if (cell.row - firstRow < rowsDrawn) {
       lastKeptRow = Math.max(lastKeptRow, cell.row);
       lastCol = Math.max(lastCol, cell.col);
@@ -526,6 +541,10 @@ function sheetOf(
   const rows = Array.from({ length: keptRows }, (_, r) =>
     Array.from({ length: columns }, (_, k) => grid[r]?.[k] ?? ""),
   );
+  const unsaved = new Set<string>();
+  for (const { col, row } of formulas)
+    if (rows[row - firstRow]?.[col - firstCol] === "")
+      unsaved.add(`${row - firstRow}:${col - firstCol}`);
   // A merged range shows its value in its first cell, and nothing in the others.
   const mergeRoot = head.merges ? parseXml(head.merges) : root;
   const mergeList = elements(mergeRoot).find((each) => local(each.name) === "mergeCells");
@@ -541,10 +560,24 @@ function sheetOf(
     const rightmost = Math.min(columns - 1, to.col - firstCol);
     for (let r = top; r <= bottom; r += 1)
       for (let k = leftmost; k <= rightmost; k += 1)
-        if (r !== from.row - firstRow || k !== from.col - firstCol) rows[r]![k] = "";
+        if (r !== from.row - firstRow || k !== from.col - firstCol) {
+          rows[r]![k] = "";
+          unsaved.delete(`${r}:${k}`);
+        }
   }
   const totalRows = Math.max(keptRows, Math.max(head.lastRow, firstRow) - firstRow + 1);
-  return { table: { rows, columns, totalRows, widest }, empty: false };
+  return { table: { rows, columns, totalRows, widest }, empty: false, unsaved };
+}
+
+/**
+ * Whether an empty cell is a formula the file saved no result for. Only text can be saved empty:
+ * a number, TRUE or FALSE, or an error with nothing in it was never saved.
+ */
+function noSavedResult(c: XmlNode): boolean {
+  const child = (name: string) => elements(c).find((each) => local(each.name) === name);
+  if (!child("f")) return false;
+  if (c.attrs.t === "inlineStr") return !child("is");
+  return c.attrs.t === "str" ? !child("v") : textOf(child("v")) === "";
 }
 
 /** A cell's text, as the file stored it. */

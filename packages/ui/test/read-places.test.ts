@@ -103,6 +103,19 @@ describe("F-634: a file reopens at the same place", () => {
     expect(narrow.scroller.scrollTop).toBe(320);
   });
 
+  it("#3463 #6508: a paragraph starting under the title row keeps its start where it was as the sheet is resized", () => {
+    // 48 px are covered. The paragraph starts 40 px down, so 8 px of it are under the row.
+    const pane = fakePane(72, 50, 410, 150);
+    const top = topOf(pane.body, pane.scroller, undefined, 48)!;
+    expect(top).toEqual({ at: 3, within: 0, gap: -8 });
+    const narrow = fakePane(54, 50, 0, 120);
+    scrollToTop(narrow.body, narrow.scroller, top, undefined, 48);
+    expect(narrow.scroller.scrollTop).toBe(320);
+    // One cut off by the pane's own edge is still kept by how far into it the row ends.
+    pane.scroller.scrollTop = 456;
+    expect(topOf(pane.body, pane.scroller, undefined, 48)).toEqual({ at: 3, within: 0.75 });
+  });
+
   it("#3463 F-634: a fast scroll near the end of a long document measures only a few blocks", () => {
     const pane = fakePane(20, 5_000, 99_970);
     expect(topOf(pane.body, pane.scroller)).toEqual({ at: 4_998, within: 0.5 });

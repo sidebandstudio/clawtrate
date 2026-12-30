@@ -15,6 +15,7 @@
   - definition: New York
   - term: Next run
   - definition: Tomorrow, Tue Nov 17, 8:00 AM New York time
+  - paragraph: The next answer will be in a new task under Marlow.
   - region "Runs":
     - heading "Runs" [level=3]
     - list "Runs":
@@ -46,6 +47,9 @@
         - text: Morning digest, short
       - text: Bot
       - paragraph: Marlow
+      - text: Model
+      - paragraph: gpt-5.5
+      - button "Change model"
       - text: Instructions
       - textbox "Instructions":
         - /placeholder: What should Marlow do each time?
@@ -59,5 +63,8 @@
       - text: Time zone
       - 'button "Time zone: New York"': New York
       - group: More
+    - paragraph:
+      - text: The next answer will be in a new task under Marlow. The run may wait for approval.
+      - button "Bot settings"
     - button "Cancel"
 - status

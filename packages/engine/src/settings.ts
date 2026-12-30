@@ -30,7 +30,10 @@ export function readSettings(db: DatabaseSync): EngineSettings {
   return {
     turnLimitMinutes: Number(row?.turn_limit_minutes ?? TURN_LIMIT_DEFAULT_MINUTES),
     ...(row?.t3_code === 1 && { t3Code: true as const }),
-    ...(readMeta(db, FREE_MODELS) !== undefined && { freeModels: true as const }),
+    ...(readMeta(db, FREE_MODELS) !== undefined && {
+      freeModels: true as const,
+      canResetFreeModels: true as const,
+    }),
   };
 }
 
@@ -50,10 +53,17 @@ export const SETTINGS_DECIDERS: Record<string, Decider> = {
    * (`Command.from.owner`), or by the engine itself once the owner allowed it on its card.
    */
   "settings.set"(state, command) {
-    const { turnLimitMinutes, t3Code, freeModels } = command.payload;
+    const { turnLimitMinutes, t3Code, freeModels, resetFreeModels } = command.payload;
+    if (resetFreeModels !== undefined && (resetFreeModels !== true || freeModels !== undefined))
+      return { refused: "Choose whether to use free models or ask again." };
     if (freeModels !== undefined && freeModels !== true)
       return { refused: "The free models can only be chosen." };
-    if (turnLimitMinutes === undefined && t3Code === undefined && freeModels === undefined)
+    if (
+      turnLimitMinutes === undefined &&
+      t3Code === undefined &&
+      freeModels === undefined &&
+      resetFreeModels === undefined
+    )
       return { refused: TURN_LIMIT_REFUSED };
     if (turnLimitMinutes !== undefined && !isTurnLimit(turnLimitMinutes))
       return { refused: TURN_LIMIT_REFUSED };
@@ -67,6 +77,7 @@ export const SETTINGS_DECIDERS: Record<string, Decider> = {
         now.turnLimitMinutes !== turnLimitMinutes && { turnLimitMinutes }),
       ...(t3Code !== undefined && (now.t3Code === true) !== t3Code && { t3Code }),
       ...(freeModels === true && now.freeModels !== true && { freeModels }),
+      ...(resetFreeModels === true && now.freeModels === true && { resetFreeModels }),
     };
     if (Object.keys(changed).length === 0) return { events: [], effects: [] };
     // A bot's line of an earlier change of the limit loses its Undo.
@@ -91,7 +102,8 @@ export const SETTINGS_PROJECTORS: Record<string, Projector> = {
   /** Each setting the event names, and no other. */
   "settings.changed"(db, event) {
     const now = readSettings(db);
-    const { turnLimitMinutes, t3Code, freeModels } = event.payload;
+    const { turnLimitMinutes, t3Code, freeModels, resetFreeModels } = event.payload;
+    if (resetFreeModels === true) db.prepare("DELETE FROM meta WHERE key = ?").run(FREE_MODELS);
     if (freeModels === true) writeMeta(db, FREE_MODELS, 1);
     db.prepare(
       `INSERT INTO settings (id, turn_limit_minutes, t3_code) VALUES (1, ?, ?)

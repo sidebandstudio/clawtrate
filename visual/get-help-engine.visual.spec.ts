@@ -4,9 +4,9 @@
 // (apps/desktop/src/fixture/engine-help.ts): Claude Code signed out, and the run failed for it.
 // Dark, at 1440 and phone width; then each other state once, at 1440, with its repair as the
 // person may make it, or what is said in its place. Every name here is made up.
-import type { ConnectionState } from "../packages/core/src/index.ts";
+import type { ConnectionState, RunError } from "../packages/core/src/index.ts";
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import { contextFor, expect, openFixture, OTTO_DISK, picture, settle, SIZES } from "./fixture.ts";
 import { onEngine, type Fixture } from "./link-chips-helpers.ts";
 
 const SHOWN = SIZES.filter((size) => size.name === "1440" || size.phone === true);
@@ -241,14 +241,18 @@ test.describe("each state", () => {
 /**
  * The bots as an engine that lets one check another has them: Otto on Claude Code, which is signed
  * out, and the rest on Codex, signed in or, with `none`, signed out too. With `limit`, Claude Code is
- * at its limit instead.
+ * at its limit instead; with `ready`, it is signed in.
  */
 const withTakers = (
   page: Page,
-  { none = false, limit = false }: { none?: boolean; limit?: boolean } = {},
+  {
+    none = false,
+    limit = false,
+    ready = false,
+  }: { none?: boolean; limit?: boolean; ready?: boolean } = {},
 ) =>
   page.evaluate(
-    ({ none, limit }) => {
+    ({ none, limit, ready }) => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
       clawtrateFixture.setState((state) => {
         const [account] = state.accounts.accounts;
@@ -268,7 +272,7 @@ const withTakers = (
                     ...own("claude", "ok"),
                     out: { until: Date.parse("2026-11-16T19:20:00-05:00") },
                   }
-                : own("claude", "missing"),
+                : own("claude", ready ? "ok" : "missing"),
               own("codex", none ? "missing" : "ok"),
             ],
             bindings: state.bots.map((bot) => {
@@ -283,8 +287,57 @@ const withTakers = (
         };
       });
     },
-    { none, limit },
+    { none, limit, ready },
   );
+
+/** The failed run's reason, as the engine recorded it. */
+const recorded = (page: Page, error: Partial<RunError>) =>
+  page.evaluate((error) => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => {
+      const { key, runId } = state.help!.subject!.run!;
+      const chat = state.transcripts[key]!;
+      const runs = chat.runs.map((run) =>
+        run.id === runId ? { ...run, error: { message: "", kind: "other", ...error } } : run,
+      );
+      return { ...state, transcripts: { ...state.transcripts, [key]: { ...chat, runs } } };
+    });
+  }, error);
+
+const OPENS = "Asking opens a new chat with Otto, without attaching the error.";
+/** What the panel says of a failed run, by what the engine recorded of it. */
+const WHY: {
+  name: string;
+  title: string;
+  error: Partial<RunError>;
+  line: string;
+  instead?: string;
+  opens: string;
+}[] = [
+  {
+    name: "rules",
+    title: "a run stopped for the bot's rules says so, and where to change them",
+    error: { kind: "other", rules: true },
+    line: "The agent couldn't enforce the bot's rules for this run.",
+    instead: "Review Rules in the bot's settings, then try again.",
+    opens: `${OPENS} The message includes “The agent couldn't enforce the bot's rules for that run.”`,
+  },
+  {
+    name: "free-models",
+    title: "a run at the limit for free models says so, and what to do next",
+    error: { kind: "usage-limit", free: true },
+    line: "This run reached the limit for free models.",
+    instead: "Try again later or choose a model from another provider.",
+    opens: `${OPENS} The message includes “That run reached the limit for free models.”`,
+  },
+  {
+    name: "no-reason",
+    title: "a run with no recorded reason is said to have none, with no guess",
+    error: { kind: "other" },
+    line: "Get help couldn't determine why this run failed.",
+    opens: OPENS,
+  },
+];
 
 for (const size of SHOWN) {
   test.describe(`a bot takes over, ${size.name}`, () => {
@@ -317,6 +370,22 @@ for (const size of SHOWN) {
       await settle(page);
       await expect(page).toHaveScreenshot(`get-help-engine-limit-other-dark-${size.name}.png`);
     });
+
+    for (const { name, title, error, line, instead, opens } of WHY)
+      test(`#6495: ${title}`, async ({ page }) => {
+        const state = error.free ? "free-models" : "failed";
+        const panel = await openHelp(page, { state });
+        await withTakers(page, { ready: true });
+        await recorded(page, error);
+        await panel.getByTestId("help-check").click();
+        await expect(panel.getByTestId("help-attempt")).toContainText(line);
+        const next = panel.getByTestId("help-attempt-instead");
+        if (instead) await expect(next).toHaveText(instead);
+        else await expect(next).toHaveCount(0);
+        await expect(panel.getByTestId("help-ask-opens")).toHaveText(opens);
+        await expect(panel.getByTestId("help-ask")).toHaveText("Ask Otto to fix this");
+        await picture(panel, `get-help-engine-${name}-dark-${size.name}.png`);
+      });
 
     test("#1649: Get help says when no bot can answer, and keeps its own repairs", async ({
       page,

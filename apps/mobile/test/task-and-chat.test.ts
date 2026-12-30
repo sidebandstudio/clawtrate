@@ -224,6 +224,7 @@ async function phone(
     question?: boolean;
     empty?: boolean;
     opened?: Promise<void>;
+    readDelete?: () => { seen: number } | Promise<{ seen: number }>;
     /** Lets the archive that Delete makes first go, or refuses it. */
     archived?: () => Promise<void>;
     deleted?: () => Promise<void>;
@@ -305,6 +306,8 @@ async function phone(
     switch (command.type) {
       case "openSession":
         return options.opened;
+      case "readTaskDelete":
+        return options.readDelete?.();
       case "deleteTask":
         await archived();
         leave(command.key);
@@ -1271,12 +1274,17 @@ describe("#2284: a task with history before its latest page", () => {
     },
   );
 
-  it.each(["as the loading line goes", "a render before the loading line goes"])(
+  it.each([
+    "as the loading line goes",
+    "a render before the loading line goes",
+    "as rows above it measure anew",
+  ])(
     "#3400: an earlier page that shows %s keeps the message being read at its place on screen",
     async (when) => {
       const page = Promise.withResolvers<void>();
       const answered = Promise.withResolvers<void>();
       const early = when === "a render before the loading line goes";
+      const anew = when === "as rows above it measure anew";
       if (!early) answered.resolve();
       const { client, sent } = await phone({ earlier: page.promise, answered: answered.promise });
       try {
@@ -1303,6 +1311,7 @@ describe("#2284: a task with history before its latest page", () => {
         await act(async () => {
           view().props.onScrollBeginDrag();
           reportScroll(drawn, 0, 1540);
+          view().props.onScrollEndDrag();
         });
         expect(sent("loadEarlier")).toHaveLength(1);
         // The loading line shows above the first stamp, the message being read below it.
@@ -1338,11 +1347,18 @@ describe("#2284: a task with history before its latest page", () => {
           layRows(drawn, { [message!]: [565, 40] });
           view().props.onContentSizeChange(390, 2050);
         });
+        // Two rows above come out a point shorter each: the list places the message 2 points higher
+        // at once, and moves the reader with it by a scroll still to come.
+        if (anew) await act(async () => layRows(drawn, { [message!]: [563, 40] }));
         await act(() => new Promise((done) => setTimeout(done, 20)));
-        // 565 - 513 puts it at 52 on screen, 10 points above the 62 it was read at.
-        expect(
-          scroll.setVisibleContentAnchorOffset.mock.calls.map(([change]) => change(100)),
-        ).toEqual([90]);
+        const moves = () =>
+          scroll.setVisibleContentAnchorOffset.mock.calls.map(([change]) => change(100));
+        // 565 - 513 puts it at 52 on screen, 10 points above the 62 it was read at, and 563 at 50.
+        expect(moves()).toEqual([anew ? 88 : 90]);
+        // The pin's move lands as a scroll, with the list's own 2 points when they come late.
+        await act(async () => reportScroll(drawn, anew ? 513 - 12 - 2 : 513 - 10, 2050));
+        await act(() => new Promise((done) => setTimeout(done, 20)));
+        expect(moves()).toEqual(anew ? [88, 102] : [90]);
       } finally {
         client.stop();
       }
@@ -1525,6 +1541,77 @@ it("#4899: a refused setup ask says why above its button, in the engine's words"
 });
 
 describe("a task deleted while its chat is open beside the list", () => {
+  it("#7842: a late refusal names the first chat without replacing the second question", async () => {
+    const step = deferred<void>();
+    const { client, sent } = await phone({
+      readDelete: () => ({ seen: 4 }),
+      archived: () => step.promise,
+    });
+    client.store.update((now) => ({ ...now, connection: { ...now.connection, engine: true } }));
+    const drawn = await draw(client);
+    await choose(await hold(one(drawn, `task-${KEY}`)), "Delete…");
+    await answer("Delete");
+    await choose(await hold(one(drawn, `task-${BACKUPS}`)), "Delete…");
+    await act(async () =>
+      step.reject(
+        Object.assign(new Error("This chat has new messages."), { kind: "new-messages" }),
+      ),
+    );
+    expect(native.alerts.at(-1)?.title).toBe("Delete “Backups”?");
+    expect(sent("deleteTask")).toHaveLength(1);
+    expect(native.announced).toContain("Couldn't delete Saturday. This chat has new messages.");
+    expect(one(drawn, "task-notice-text").children).toEqual([
+      "Couldn't delete Saturday. This chat has new messages.",
+    ]);
+    client.stop();
+  });
+
+  it("#7842: an unanswered read leaves the row available and a late answer cannot delete it after another question", async () => {
+    const read = deferred<{ seen: number }>();
+    const { client, sent } = await phone({ readDelete: () => read.promise });
+    client.store.update((now) => ({ ...now, connection: { ...now.connection, engine: true } }));
+    const drawn = await draw(client);
+    await choose(await hold(one(drawn, `task-${KEY}`)), "Delete…");
+    await answer("Delete");
+    await choose(await hold(one(drawn, `task-${KEY}`)), "Delete…");
+    await answer("Cancel");
+    await act(async () => read.resolve({ seen: 4 }));
+    expect(sent("deleteTask")).toHaveLength(0);
+    client.stop();
+  });
+
+  it("#7842: a chat that disappeared before the refusal is not offered again", async () => {
+    const { client, sent } = await phone({
+      readDelete: () => ({ seen: 4 }),
+      deleted: async () => {
+        throw Object.assign(new Error("This chat has new messages."), { kind: "new-messages" });
+      },
+    });
+    client.store.update((now) => ({ ...now, connection: { ...now.connection, engine: true } }));
+    const drawn = await draw(client);
+    await choose(await hold(one(drawn, `task-${KEY}`)), "Delete…");
+    await answer("Delete");
+    expect(native.alerts).toHaveLength(1);
+    expect(sent("readTaskDelete")).toHaveLength(1);
+    client.stop();
+  });
+
+  it("#7842: a failed opening read reports the error on Delete and keeps the chat", async () => {
+    const { client, sent } = await phone({
+      readDelete: () => {
+        throw new Error("Read failed.");
+      },
+    });
+    client.store.update((now) => ({ ...now, connection: { ...now.connection, engine: true } }));
+    const drawn = await draw(client);
+    await choose(await hold(one(drawn, `task-${KEY}`)), "Delete…");
+    expect(all(drawn, "task-notice-text")).toHaveLength(0);
+    await answer("Delete");
+    expect(sent("deleteTask")).toHaveLength(0);
+    expect(native.announced.at(-1)).toContain("Read failed.");
+    client.stop();
+  });
+
   it("F-278: the chat goes once the list no longer has the task, its message sheet with it, and a late choice on that sheet does nothing", async () => {
     const step = deferred<void>();
     const { client, sent } = await phone({ archived: () => step.promise });

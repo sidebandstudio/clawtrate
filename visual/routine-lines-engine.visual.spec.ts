@@ -94,6 +94,61 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test.describe(`A bot's routine lines on the engine at ${size.name}, ${theme}`, () => {
       test.use(contextFor(size, theme));
 
+      if (!size.phone || theme === "dark") {
+        test("#6711: the scheduled row keeps the original time and opens the renamed routine", async ({
+          page,
+        }) => {
+          await openFixture(page, OPEN + "&routines=on", theme);
+          await onEngine(page);
+          await page.evaluate((key) => {
+            const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+            clawtrateFixture.setState((state) => {
+              const chat = state.transcripts[key]!;
+              const routine = state.routines.routines.find((each) => each.id === "routine-backup")!;
+              const made = {
+                id: "saved-routine",
+                messageId: "saved-routine",
+                role: "system" as const,
+                model: null,
+                timestamp: (chat.items.at(-1)?.timestamp ?? 0) + 60_000,
+                blocks: [],
+                routineMade: {
+                  routineId: routine.id,
+                  name: "Report",
+                  schedule: { ...routine.schedule, expr: "15 8 * * *", tz: "America/New_York" },
+                  firstRunAt: Date.UTC(2027, 0, 1, 13, 15),
+                  text: "Check that the backup finished and compare its size with last week.",
+                },
+              };
+              return {
+                ...state,
+                transcripts: {
+                  ...state.transcripts,
+                  [key]: { ...chat, items: [...chat.items, made] },
+                },
+              };
+            });
+          }, TASK);
+          const line = page.getByTestId("routine-made-line");
+          const summary = line.locator("summary");
+          await expect(summary).toHaveText("Scheduled “Report” · Every day at 8:15 AM, New York");
+          await summary.click();
+          await expect(line).toContainText("First run: Jan 1, 2027 at 8:15 AM");
+          await expect(line).toContainText(
+            "Now “Nightly backup check”: Every day at 3:30 AM, New York",
+          );
+          const open = line.getByRole("button", { name: "Open routine" });
+          await expect(open).toBeVisible();
+          await shoot(page, line, `engine-routine-made-${theme}-${size.name}.png`);
+          await open.click();
+          await expect(
+            page
+              .getByTestId("routines-view")
+              .getByRole("heading", { name: "Nightly backup check", exact: true }),
+          ).toBeVisible();
+        });
+      }
+
       test("#4118: each change of a bot's own routine is Clawtrate's line with Undo", async ({
         page,
       }) => {

@@ -20,6 +20,7 @@ import {
   type SidebarPrefs,
   type Task,
 } from "@clawtrate/core";
+import { botsToldApart } from "../../../../packages/ui/src/connections/bot-words.ts";
 import { canOperate } from "../../../../packages/ui/src/access.ts";
 import {
   gatewayLabel,
@@ -27,7 +28,7 @@ import {
   rowTime,
   stampTime,
 } from "../../../../packages/ui/src/format.ts";
-import { railTaskTitle } from "../../../../packages/ui/src/rail-task-title.ts";
+import { railTaskTitles } from "../../../../packages/ui/src/rail-task-title.ts";
 import { findIn, indexLinks } from "../../../../packages/ui/src/search/match.ts";
 import {
   announcement,
@@ -91,7 +92,7 @@ export const SCOPES: ReadonlyArray<{ id: Scope; label: string }> = [
 
 /** The groups each scope shows, in section 5's order. Tasks and Links sit in Messages. */
 export const SCOPE_GROUPS: Readonly<Record<Scope, readonly GroupId[]>> = {
-  all: ["bots", "tasks", "messages", "links"],
+  all: ["bots", "apps", "tasks", "messages", "links"],
   messages: ["tasks", "messages", "links"],
   bots: ["bots"],
   unread: ["tasks"],
@@ -110,6 +111,7 @@ export const ALL_ROWS = 3;
 
 const GROUP_NAME: Partial<Record<GroupId, string>> = {
   bots: "Bots",
+  apps: "Apps",
   tasks: "Tasks",
   messages: "Messages",
   links: "Links",
@@ -134,6 +136,7 @@ type ShownGroup = GroupId | "unread";
 
 /** What touching a row does. */
 export type SearchOpen =
+  | { kind: "app"; id: string }
   | { kind: "bot"; botId: string }
   | { kind: "task"; botId: string; key: string }
   | { kind: "message"; hit: OpeningHit; said: string }
@@ -146,7 +149,7 @@ export type SearchOpen =
 export type SearchRow = {
   key: string;
   unreadKey?: string;
-  kind: "bot" | "task" | "message" | "link" | "action";
+  kind: "bot" | "app" | "task" | "message" | "link" | "action";
   /** The avatar's bot, for a bot, task or message row. */
   botId: string | null;
   first: string;
@@ -266,10 +269,16 @@ export function searchView(input: SearchInput): SearchView {
     input.messages.status === "idle" || sameConnection(on, from)
       ? input.messages
       : { status: from.status === "connected" ? "searching" : "offline" };
-  const botsById = new Map(state.bots.map((bot) => [bot.id, bot]));
+  const botsById = new Map(
+    (unread ? botsToldApart(state.bots) : state.bots).map((bot) => [bot.id, bot]),
+  );
   const botName = (id: string) => redact(botsById.get(id)?.name ?? id);
   const taskByKey = new Map<string, Task>(
-    Object.values(state.tasksByBot).flatMap((list) => list.map((task) => [task.key, task])),
+    Object.values(state.tasksByBot).flatMap((list) => {
+      if (!unread) return list.map((task) => [task.key, task] as const);
+      const titleOf = railTaskTitles(list, state.bots, state.botTeams);
+      return list.map((task) => [task.key, { ...task, title: titleOf(task) }] as const);
+    }),
   );
   const mainKey = (botId: string) => botMainConversationKey(botId, state.tasksByBot[botId]);
   const listed = listedBots(state, kept);
@@ -325,11 +334,37 @@ export function searchView(input: SearchInput): SearchView {
     });
   }
 
+  if (shows.includes("apps")) {
+    const rows = (state.apps ?? []).flatMap((app): SearchRow[] => {
+      if (!app.saved) return [];
+      const name = redact(app.name);
+      const mark = findIn(name, query);
+      if (!mark) return [];
+      const bot = botsById.get(app.botId);
+      const second = bot ? redact(bot.name) : null;
+      return [
+        {
+          key: `app:${app.id}`,
+          kind: "app",
+          botId: null,
+          first: name,
+          mark,
+          address: null,
+          second,
+          spoken: second ? `App ${name}, ${second}` : `App ${name}`,
+          note: null,
+          open: { kind: "app", id: app.id },
+        },
+      ];
+    });
+    facts("apps", { count: rows.length, lines: [], sections: [{ line: null, rows }], actions: [] });
+  }
+
   if (shows.includes("tasks")) {
     const tasks = unread ?? Object.values(listedTasks(state, kept)).flatMap(tasksUnderBot);
     const rows = tasks.flatMap((task): SearchRow[] => {
       // Core cuts a title, perhaps through a credential, so its edges are scrubbed too.
-      const title = redactExcerpt(railTaskTitle(task));
+      const title = redactExcerpt(taskByKey.get(task.key)!.title);
       const mark = findIn(title, query);
       const bot = botName(task.botId);
       if (query && !mark && (scope !== "unread" || !findIn(bot, query))) return [];
@@ -532,7 +567,8 @@ function cut(group: SearchGroup, { scope, shown }: SearchInput): SearchGroup {
   const total = group.sections.reduce((sum, section) => sum + section.rows.length, 0);
   const first = scope === "all" ? ALL_ROWS : FIRST_ROWS;
   const key = scope === "unread" ? "unread" : group.id;
-  if (total <= first || (scope !== "all" && shown.has(key))) return group;
+  const seeAll = scope === "all" && SCOPE_OF[group.id];
+  if (total <= first || (!seeAll && shown.has(key))) return group;
   let left = first;
   const sections = group.sections.map((section) => {
     const rows = section.rows.slice(0, Math.max(0, left));
@@ -541,16 +577,15 @@ function cut(group: SearchGroup, { scope, shown }: SearchInput): SearchGroup {
   });
   const [one, many] = GROUP_WORD[group.id];
   const word = total === 1 ? one : many;
-  const more =
-    scope === "all"
-      ? action(`${group.id}:see-all`, `See all ${total} ${word}`, {
-          kind: "see-all",
-          scope: SCOPE_OF[group.id] ?? "all",
-        })
-      : action(`${group.id}:all`, `Show all ${total} ${word}`, {
-          kind: "show-all",
-          group: key,
-        });
+  const more = seeAll
+    ? action(`${group.id}:see-all`, `See all ${total} ${word}`, {
+        kind: "see-all",
+        scope: seeAll,
+      })
+    : action(`${group.id}:all`, `Show all ${total} ${word}`, {
+        kind: "show-all",
+        group: key,
+      });
   return { ...group, sections, actions: [more, ...group.actions] };
 }
 

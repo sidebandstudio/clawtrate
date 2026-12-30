@@ -48,10 +48,14 @@ const actor = z.union([
  * The app and an added Mac's engine are updated apart, and each ends the session on a message it
  * doesn't know. An engine that knows `person` numbers its questions from here, which an app from
  * before it takes as any other number. One from before it numbers them from 1, so an app answers it
- * `person` never. An engine asks `quiet` and shows `waiting` only after `person`, which only an app
- * that knows both has answered.
+ * `stale` instead: that bot looks again. An engine asks `quiet` and shows `waiting` only after
+ * `person`, which only an app that knows both has answered.
  */
 export const KNOWS_PERSON_FROM = 1_000_000;
+/** The same for `old`. */
+export const KNOWS_OLD_FROM = 2_000_000;
+/** The same for `behind` and `elsewhere`. */
+export const KNOWS_BEHIND_FROM = 3_000_000;
 
 // Each direction has a closed vocabulary. No paths, launch arguments, raw driver commands
 // or persisted frames cross the private stream.
@@ -92,7 +96,10 @@ const result = z.union([
       "capture-failed",
       "dialog",
       "own-window",
+      "behind",
+      "elsewhere",
       "person",
+      "old",
     ]),
     typed: z.strictObject({ count: z.int().min(0), unsure: z.literal(true).optional() }).optional(),
   }),

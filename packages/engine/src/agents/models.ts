@@ -36,6 +36,11 @@ function nameOf(value: unknown, fallback: string): string {
 export type KeptModel = Omit<ShellModel, "note" | "pickNote" | "noGoogle"> & {
   fastTier?: string;
   free?: boolean;
+  /**
+   * Its price didn't come with this list, and the last one that did said it costs something. Only
+   * `mayUseGoogle` goes by it: a model shown or chosen now has a price that isn't said.
+   */
+  paidBefore?: true;
 };
 
 /**
@@ -49,25 +54,28 @@ export function mayUseGoogle(
   models: readonly KeptModel[] | null | undefined,
 ): boolean {
   if (agent === "claude" || agent === "codex") return true;
-  return (
-    agent === "opencode" &&
-    model?.startsWith("opencode/") === true &&
-    models?.find((each) => each.id === model)?.free === false
-  );
+  if (agent !== "opencode" || model?.startsWith("opencode/") !== true) return false;
+  const listed = models?.find((each) => each.id === model);
+  return listed?.free === false || listed?.paidBefore === true;
 }
 
 /** Whether OpenCode's list says nothing of what a model of its own costs: its prices didn't come. */
 export const lacksPrices = (models: readonly KeptModel[] | null): boolean =>
   models?.some(({ id, free }) => free === undefined && id.startsWith("opencode/")) === true;
 
-/** The list just read, each price that didn't come as `before` had it; none it didn't have. */
+/**
+ * The list just read, each price that didn't come as `before` had it: a free one is still said to be
+ * free, and one that cost something is only `paidBefore`, as it may be free by now.
+ */
 export const withKnownPrices = (
   models: readonly KeptModel[],
   before: readonly KeptModel[] | undefined,
 ): KeptModel[] =>
   models.map((model) => {
-    const free = model.free ?? before?.find(({ id }) => id === model.id)?.free;
-    return free === undefined ? model : { ...model, free };
+    if (model.free !== undefined) return model;
+    const was = before?.find(({ id }) => id === model.id);
+    if (was?.free === true) return { ...model, free: true };
+    return was?.free === false || was?.paidBefore ? { ...model, paidBefore: true } : model;
   });
 
 /** Whether no model of the agent's ever may: what is said of one is then said of the agent itself. */
@@ -140,7 +148,7 @@ export const noModelMayUseGoogle = (agent: string, models: readonly KeptModel[] 
  * `agent`, those a bot that may use a Google account can't run on say so.
  */
 export const shownModels = (models: readonly KeptModel[], agent?: string): ShellModel[] =>
-  models.map(({ fastTier: _fastTier, free, ...kept }) => {
+  models.map(({ fastTier: _fastTier, paidBefore: _paidBefore, free, ...kept }) => {
     const held = agent !== undefined && !mayUseGoogle(agent, kept.id, models);
     const shown: ShellModel = held ? { ...kept, noGoogle: true } : kept;
     const model = { id: shown.id, ...(free === undefined ? {} : { free }) };

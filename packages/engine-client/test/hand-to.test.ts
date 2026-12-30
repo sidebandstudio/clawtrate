@@ -141,11 +141,72 @@ describe("a message sent straight to another bot (#4324)", () => {
       botId: bo,
       taskKey: expect.any(String),
       state: "open",
-      answer: { messageId: answer!.id, at: expect.any(Number) },
+      answer: {
+        messageId: answer!.id,
+        at: expect.any(Number),
+        theirId: expect.any(String),
+      },
     });
     expect(shown.interSession).toMatchObject([{ itemId: answer!.id, text: REPLY }]);
     expect(shown.runs).toEqual([]);
     expect(shown.outbox).toEqual([]);
+  });
+
+  it("#6802: the message that answered is known by its id in that bot's task, after a later reply there with the same words and in an app opened since", async () => {
+    const { address } = await engine([say(REPLY), say(REPLY)]);
+    const me = await peer(address);
+    const ada = await bot(me, "Ada");
+    const bo = await bot(me, "Bo");
+    const { key } = await me.apply({ type: "newTask", botId: ada, label: null });
+    await me.apply({ type: "openSession", key });
+    await until(me.client, (state) => state.transcripts[key]?.status === "ready");
+    await handTo(me, key, bo);
+    const handedOf = (peerOf: Peer) =>
+      until(
+        peerOf.client,
+        (state) => state.transcripts[key]?.items.find((item) => item.handedTo?.answer)?.handedTo,
+      );
+    const handed = await handedOf(me);
+    const theirs = handed.taskKey;
+    await me.apply({ type: "openSession", key: theirs });
+    const replies = (peerOf: Peer) =>
+      peerOf.client.state.transcripts[theirs]!.items.filter((item) => item.role === "assistant");
+    await until(me.client, (state) => state.transcripts[theirs]?.status === "ready");
+    await me.apply({
+      type: "sendMessage",
+      key: theirs,
+      text: "And once more?",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await until(me.client, () => replies(me).length === 2);
+    const [answered, later] = replies(me);
+    expect(handed.answer!.theirId).toBe(answered!.id);
+    expect(handed.answer!.theirId).not.toBe(later!.id);
+    expect(handed.answer!.messageId).not.toBe(answered!.id);
+    const since = await peer(address);
+    await since.apply({ type: "openSession", key });
+    expect((await handedOf(since)).answer).toEqual(handed.answer);
+  });
+
+  it("#6802: an engine that doesn't say which message answered gives the answer with none", async () => {
+    const { me, bo, key } = await adaAndBo(REPLY, {
+      reshape: (frame) => {
+        const messages = [
+          ...((frame.messages as Record<string, unknown>[] | undefined) ?? []),
+          ...((frame.events as { payload: Record<string, unknown> }[] | undefined) ?? []).map(
+            (event) => event.payload,
+          ),
+        ];
+        for (const message of messages) delete message.fromMessage;
+      },
+    });
+    await handTo(me, key, bo);
+    const handed = await until(
+      me.client,
+      (state) => state.transcripts[key]?.items.find((item) => item.handedTo?.answer)?.handedTo,
+    );
+    expect(handed.answer).toEqual({ messageId: expect.any(String), at: expect.any(Number) });
   });
 
   it("#4324: handed to another bot with Queue chosen while this task's turn would take a message, it goes straight there: no steer, and no wait for that turn", async () => {

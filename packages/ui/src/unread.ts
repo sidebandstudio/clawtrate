@@ -8,6 +8,7 @@ import {
   updateNoticeScope,
   waitsForPerson,
   type Bot,
+  type BotHome,
   type ClawtrateState,
   type Task,
 } from "@clawtrate/core";
@@ -49,13 +50,14 @@ export const unreadKey = (task: Task, home: string | undefined) =>
 /** Oldest listed activity first. A completed task can still have a post waiting in Needs you. */
 export function unreadReplies(
   bots: readonly Bot[],
-  { tasksByBot, transcripts, connection }: ClawtrateState,
+  state: ClawtrateState | BotHome,
   seen: SeenMap,
   onScreenKey: string | null,
 ): { bot: Bot; task: Task }[] {
   const replies = [];
   for (const bot of bots) {
-    for (const task of tasksByBot[bot.id] ?? []) {
+    if (!Object.hasOwn(state.tasksByBot, bot.id)) continue;
+    for (const task of state.tasksByBot[bot.id]!) {
       // A reply from another bot leaves this task's run status unchanged, even after Stop.
       if (
         task.key === onScreenKey ||
@@ -69,8 +71,8 @@ export function unreadReplies(
         continue;
       if (task.status === "running" || task.status === "queued") {
         // An older engine or a long list can omit openRequests. Wait for the chat in that case.
-        const chat = transcripts[task.key];
-        if (chat && transcriptInSync(connection, chat)) {
+        const chat = "transcripts" in state ? state.transcripts[task.key] : undefined;
+        if (chat && "connection" in state && transcriptInSync(state.connection, chat)) {
           if ([...chat.questions, ...chat.approvals].some((card) => card.status === "pending"))
             continue;
         } else if (!task.openRequests) continue;

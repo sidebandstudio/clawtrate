@@ -2,12 +2,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest";
-import { tempDir } from "../../../../test/temp-dir.ts";
+import { OWN_HOME, tempDir } from "../../../../test/temp-dir.ts";
 import {
   CantAskEveryTimeError,
   ProgramNeedsError,
   type AgentEvent,
   type Recording,
+  type RecordingEntry,
 } from "../../src/index.ts";
 import type { OpenSessionInput } from "../../src/adapter.ts";
 import { ClaudeAdapter } from "../../src/claude/adapter.ts";
@@ -199,6 +200,7 @@ describe("the Claude Code adapter, against recordings", () => {
         model: "claude-sonnet-4-6",
         tier: "off",
       },
+      { type: "turn_settings", turnId: "t1", model: "claude-sonnet-4-6" },
       {
         type: "message",
         turnId: "t1",
@@ -315,7 +317,7 @@ describe("the Claude Code adapter, against recordings", () => {
       run: replay.run,
       startProgram: saysVersion(() => ((at.asked += 1), at.version)),
     });
-    const input = { env: { PATH: program.dir }, cwd: "/tmp" };
+    const input = { env: { PATH: program.dir, ...OWN_HOME }, cwd: program.dir };
     const look = () => adapter.look({ ...input, signal: new AbortController().signal });
     const can = () => adapter.capabilities().asksEveryTime;
     /** Another file in the program's place, as an update leaves. */
@@ -478,7 +480,7 @@ describe("the Claude Code adapter, against recordings", () => {
           ? { ended: Promise.resolve({ code: 1, stdout: "" }), stop() {} }
           : saysVersion(() => "2.1.355")(call),
     });
-    const input = { env: { PATH: program.dir }, cwd: "/tmp" };
+    const input = { env: { PATH: program.dir, ...OWN_HOME }, cwd: program.dir };
     const open = (cwd = input.cwd) =>
       adapter.openSession({
         ...input,
@@ -513,8 +515,8 @@ describe("the Claude Code adapter, against recordings", () => {
         managedToolServersPath,
       });
     const input: OpenSessionInput = {
-      env: { PATH: at.dir },
-      cwd: "/tmp",
+      env: { PATH: at.dir, ...OWN_HOME },
+      cwd: at.dir,
       instructions: "",
       model: "claude-sonnet-4-6",
       permissionMode: "ask",
@@ -543,7 +545,7 @@ describe("the Claude Code adapter, against recordings", () => {
           hook_event_name: "PreToolUse",
           session_id: "s",
           transcript_path: "/nowhere",
-          cwd: "/tmp",
+          cwd: at.dir,
           tool_name,
           tool_input,
           tool_use_id: "tool-1",
@@ -1268,6 +1270,142 @@ describe("the model a Claude Code session is said to run", () => {
     played.player.finish();
     expect(models(watched.events)).toEqual([]);
   });
+
+  type Frame = Record<string, unknown>;
+  /** A reply `model` gave, a helper's when it names the call that started it. */
+  const reply =
+    (model: string, parent: string | null = null) =>
+    (frame: Frame): Frame => ({
+      ...frame,
+      error: undefined,
+      parent_tool_use_id: parent,
+      message: { ...(frame.message as object), id: `msg_${model}`, model },
+    });
+  /** Claude Code leaving model X; an older one says no scope. */
+  const fallback =
+    (scope?: "session" | "local") =>
+    ({ session_id, uuid }: Frame): Frame => ({
+      type: "system",
+      subtype: "model_refusal_fallback",
+      trigger: "refusal",
+      direction: "retry",
+      ...(scope && { scope }),
+      original_model: "claude-x-1",
+      fallback_model: "claude-y-1",
+      request_id: null,
+      content: "",
+      session_id,
+      uuid,
+    });
+
+  /** What two runs of one session say of their models, each with these frames for its reply. */
+  async function twoRuns(
+    first: ((frame: Frame) => Frame)[],
+    second: ((frame: Frame) => Frame)[],
+    firstFails = false,
+  ) {
+    const recording = loadRecording("claude_result_is_error/claude_transcript.ndjson");
+    const runs = [first, second];
+    const entries = recording.entries.flatMap((entry): RecordingEntry[] => {
+      if (entry.type !== "emit_inbound") return [entry];
+      const frame = entry.frame as Frame;
+      if (frame.type === "assistant")
+        return runs.shift()!.map((made) => ({ ...entry, frame: made(structuredClone(frame)) }));
+      if (frame.type !== "result" || firstFails) return [entry];
+      return [{ ...entry, frame: { ...frame, is_error: false, api_error_status: null } }];
+    });
+    const played = play({ ...recording, entries });
+    const [one, two] = prompts(played.recording);
+    const watched = await open(played);
+    await watched.session.startTurn({ turnId: "t1", text: one!, files: [] });
+    expect(await watched.ended("t1")).toMatchObject({
+      outcome: firstFails ? "failed" : "finished",
+    });
+    await watched.session.startTurn({ turnId: "t2", text: two!, files: [] });
+    await watched.ended("t2");
+    await watched.closed();
+    played.player.finish();
+    return {
+      session: models(watched.events),
+      runs: of(watched.events, "turn_settings").map(({ turnId, model }) => [turnId, model]),
+    };
+  }
+
+  it.each([false, true])(
+    "#6629: is said for each run of a session, by the model that answered it (first run fails: %s)",
+    async (firstFails) => {
+      expect(await twoRuns([reply("claude-x-1")], [reply("claude-y-1")], firstFails)).toEqual({
+        session: ["claude-x-1"],
+        runs: [
+          ["t1", "claude-x-1"],
+          ["t2", "claude-y-1"],
+        ],
+      });
+    },
+  );
+
+  it("#6629: is never a helper's or Claude Code's own message's in a later run", async () => {
+    const helper = reply("claude-z-1", "toolu_task_1");
+    const said = await twoRuns(
+      [reply("claude-x-1"), helper, reply("<synthetic>"), reply("claude-x-1")],
+      [helper],
+    );
+    expect(said.runs).toEqual([["t1", "claude-x-1"]]);
+  });
+
+  it("#6629: is unknown once Claude Code left it, until another model replies", async () => {
+    const left = await twoRuns(
+      [reply("claude-x-1"), fallback("session")],
+      [reply("claude-x-1"), fallback(), reply("claude-y-1")],
+    );
+    expect(left.runs).toEqual([
+      ["t1", "claude-x-1"],
+      ["t1", undefined],
+      ["t2", "claude-x-1"],
+      ["t2", undefined],
+      ["t2", "claude-y-1"],
+    ]);
+    const local = await twoRuns([reply("claude-x-1"), fallback("local")], [reply("claude-x-1")]);
+    expect(local.runs).toEqual([
+      ["t1", "claude-x-1"],
+      ["t2", "claude-x-1"],
+    ]);
+  });
+
+  /** The same reply, said to replace the refused one. */
+  const replacing =
+    (made: (frame: Frame) => Frame) =>
+    (frame: Frame): Frame => ({ ...made(frame), supersedes: [frame.uuid] });
+
+  const dated = reply("claude-y-1-20261101");
+
+  it("#6629: stays the new model's when Claude Code's notice comes after its reply", async () => {
+    const said = await twoRuns(
+      [reply("claude-x-1"), reply("claude-y-1"), fallback("session")],
+      // Named another way in the notice; only the reply's first part says that it replaces.
+      [reply("claude-x-1"), replacing(dated), dated, fallback()],
+    );
+    expect(said.runs).toEqual([
+      ["t1", "claude-x-1"],
+      ["t1", "claude-y-1"],
+      ["t2", "claude-x-1"],
+      ["t2", "claude-y-1-20261101"],
+    ]);
+  });
+
+  it("#6629: is unknown when the last reply before the notice isn't known to be the new model's", async () => {
+    const said = await twoRuns(
+      [dated, fallback("session")],
+      // A reply also replaces one whose tool call couldn't be read, with no other model.
+      [replacing(reply("claude-x-1")), fallback("session")],
+    );
+    expect(said.runs).toEqual([
+      ["t1", "claude-y-1-20261101"],
+      ["t1", undefined],
+      ["t2", "claude-x-1"],
+      ["t2", undefined],
+    ]);
+  });
 });
 
 describe("every ending of a Claude turn settles what it left open", () => {
@@ -1475,6 +1613,8 @@ describe("a person's files, sent to Claude Code", () => {
       .map((file) => `"${file.path.split("/").at(-1)}" at ${JSON.stringify(file.path)}`)
       .join("; ") +
     "</attached-files>";
+  const names = (...given: string[]) =>
+    `<attached-files>Pictures in order: ${given.map((name) => JSON.stringify(name)).join(", ")}</attached-files>`;
   const image = {
     type: "image",
     source: { type: "base64", media_type: "image/png", data: png.toString("base64") },
@@ -1492,10 +1632,34 @@ describe("a person's files, sent to Claude Code", () => {
     return { ...recording, entries };
   };
 
+  it("#7405: names each picture by its original name in image order, even with a document between", async () => {
+    const second = HEADERS.png(320, 240);
+    const firstName = 'North "before".png';
+    const nextName = "South.png";
+    const recording = expecting("simple/claude_transcript.ndjson", "prompt.offer:1", (text) => [
+      image,
+      { ...image, source: { ...image.source, data: second.toString("base64") } },
+      { type: "text", text: `${line(notes)}\n\n${names(firstName, nextName)}\n\n${text}` },
+    ]);
+    const played = play(recording);
+    const watched = await open(played);
+    await watched.session.startTurn({
+      turnId: "t1",
+      text: prompts(recording)[0]!,
+      files: [
+        { ...picture, name: firstName },
+        notes,
+        { ...picture, name: nextName, path: write("second.png", second) },
+      ],
+    });
+    await watched.closed();
+    played.player.finish();
+  });
+
   it("sends a picture as a picture and names any other file ahead of the words", async () => {
     const recording = expecting("simple/claude_transcript.ndjson", "prompt.offer:1", (text) => [
       image,
-      { type: "text", text: `${line(notes)}\n\n${text}` },
+      { type: "text", text: `${line(notes)}\n\n${names("photo.png")}\n\n${text}` },
     ]);
     const played = play(recording);
     const watched = await open(played);
@@ -1509,7 +1673,7 @@ describe("a person's files, sent to Claude Code", () => {
   it("#5080: comes to a bot with rules as to any other", async () => {
     const recording = expecting("simple/claude_transcript.ndjson", "prompt.offer:1", (text) => [
       image,
-      { type: "text", text: `${line(notes)}\n\n${text}` },
+      { type: "text", text: `${line(notes)}\n\n${names("photo.png")}\n\n${text}` },
     ]);
     const played = play(recording);
     const watched = await open(played, { rules: { deny: ["shell", "Read"] } });
@@ -1542,10 +1706,11 @@ describe("a person's files, sent to Claude Code", () => {
         type: "image",
         source: { type: "base64", media_type: each.mimeType, data: each.bytes.toString("base64") },
       }));
+    const shown = cases.filter((each) => each.picture).map((each) => each.name);
     const others = cases.filter((each) => !each.picture);
     const recording = expecting("simple/claude_transcript.ndjson", "prompt.offer:1", (text) => [
       ...pictures,
-      { type: "text", text: `${line(...others)}\n\n${text}` },
+      { type: "text", text: `${line(...others)}\n\n${names(...shown)}\n\n${text}` },
     ]);
     const played = play(recording);
     const watched = await open(played);
@@ -1559,7 +1724,10 @@ describe("a person's files, sent to Claude Code", () => {
     const recording = expecting(
       "message_steering/claude_transcript.ndjson",
       "prompt.offer:2",
-      (text) => [image, { type: "text", text: `${line(notes)}\n\n${text}` }],
+      (text) => [
+        image,
+        { type: "text", text: `${line(notes)}\n\n${names("photo.png")}\n\n${text}` },
+      ],
     );
     const played = play(recording);
     const [initial, steer] = prompts(recording);

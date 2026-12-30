@@ -33,6 +33,7 @@ import {
   RETRY_MAX_MS,
   type EngineClient,
   type EngineLink,
+  workFileForSave,
 } from "@clawtrate/engine-client";
 import {
   askControlWithin,
@@ -1929,8 +1930,10 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       showsMailFiles: true,
       showsT3Code: true,
       showsDrafts: true,
+      showsNeedsPlan: true,
       readsProgress: true,
       showsServiceWaits: true,
+      showsWorkspaces: true,
       liveness: true,
     });
     let attempt = 0;
@@ -2021,6 +2024,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
           recovery,
         ),
       handedFile: (stamp, taskId, fileId) => handedForSave(client, stamp, taskId, fileId),
+      workFile: (stamp, file) => workFileForSave(client, stamp, file),
       // No process of the app's runs it, so nothing tells the client where it went but a look.
       reattach: async () => {},
       detach: () => {},

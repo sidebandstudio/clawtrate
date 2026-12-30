@@ -716,7 +716,42 @@ it("#3617: with a team, a command or a search that names such a tool is sent to 
       input: { command: title },
     });
   const { items } = await chatOf(kit, s.taskId);
-  expect(items).toEqual(JSON.parse(JSON.stringify(s.record.snapshot(s.taskId).items)));
+  const [command, search] = JSON.parse(JSON.stringify(s.record.snapshot(s.taskId).items));
+  expect(items).toEqual([{ ...command, does: { reads: "rg src" } }, search]);
+});
+
+it("#6643: what a command reads goes with the command, and never with a step withheld from someone", async () => {
+  const s = await setup();
+  s.connects();
+  const [me, kit] = [await s.enter("me"), await s.enter("kit")];
+  const title = "cat orders/week.txt && rm orders/old.txt";
+  const step = (itemId: string, more: Frame = {}) =>
+    s.ok("turn.item", {
+      ...{ turnId: s.turnId, itemId, kind: "command", status: "completed", title, detail: "Six" },
+      ...{ input: { command: title, description: "Read the week's orders" }, ...more },
+    });
+  const live = async (peer: Peer, itemId: string) => {
+    await caughtUp(peer);
+    return peer.texts.filter((text) => text.includes(`"${itemId}"`)).join("\n");
+  };
+  for (const peer of [me, kit]) await chatOf(peer, s.taskId);
+  step("open");
+  // One the engine proved to be its own tool that uses a connected account.
+  step("withheld", { engineTool: "read_gmail" });
+  const does = { changes: "Delete orders/old.txt" };
+  for (const peer of [me, kit]) expect(await live(peer, "open")).toContain(JSON.stringify(does));
+  expect(await live(me, "withheld")).toContain(JSON.stringify(does));
+  const sent = await live(kit, "withheld");
+  expect(sent).toMatch(/"title":"mcp__clawtrate__read_gmail"/);
+  const held = async (peer: Peer) => (await chatOf(peer, s.taskId)).items;
+  expect(await held(me)).toMatchObject([{ does }, { does }]);
+  const [open, withheld] = await held(kit);
+  expect(open).toMatchObject({ title, does });
+  expect(withheld).toMatchObject({ title: "mcp__clawtrate__read_gmail", detail: null });
+  for (const said of [sent, JSON.stringify(withheld)])
+    expect(said).not.toMatch(/"does"|orders|old\.txt|Read the week/);
+  // It is worked out as it is sent: the record keeps the call alone.
+  expect(JSON.stringify(s.record.eventsAfter(0))).not.toContain('"does"');
 });
 
 it("#3617: with a team, a step of a program that titles its calls as it likes is sent to everyone else as a tool call alone, once the engine knows an account", async () => {
@@ -1140,4 +1175,31 @@ it("#3617: with a team, a brief's list says a draft, a reading and the account w
     s.asksAccount();
     expect(listed(s)?.prompt).toBe(account);
   }
+});
+
+it("#5980: with a team, a page of history is measured by what each person is sent of it", async () => {
+  const s = await setup();
+  s.step("read-1", "read_gmail", { account: DESK })("completed");
+  const command = { turnId: s.turnId, itemId: "ls", kind: "command", title: "ls" };
+  s.ok("turn.item", { ...command, status: "completed", detail: "Six files" });
+  s.ok("turn.end", { turnId: s.turnId, status: "finished" });
+  s.run();
+  const before = s.record.snapshot(s.taskId).messages.at(-1)!.id;
+  const large = (itemId: string) =>
+    s.db
+      .prepare("UPDATE items SET detail_json = ? WHERE id = ?")
+      .run(JSON.stringify("y".repeat(4 * 1024 * 1024)), itemId);
+  const [marked, sam] = [await s.enter("marked"), await s.enter("sam")];
+  // What an app says of who asks counts for nothing.
+  const read = (peer: Peer) =>
+    ask(peer, "read", "task.history", { taskId: s.taskId, before, accountsClosed: true });
+
+  large("read-1");
+  expect(await read(marked)).toEqual({ ok: false, reason: "too large" });
+  const { ok, value } = await read(sam);
+  expect(ok).toBe(true);
+  expect(value!.items).toMatchObject([{ id: "read-1", detail: null }, { detail: "Six files" }]);
+
+  large("ls");
+  expect(await read(sam)).toEqual({ ok: false, reason: "too large" });
 });

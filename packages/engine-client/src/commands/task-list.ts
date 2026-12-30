@@ -131,6 +131,7 @@ function archived(task: Task): ArchivedTask {
     updatedAt: task.updatedAt,
     ...(task.cantChange === true && { cantChange: true as const }),
     ...(task.cantDelete === true && { cantDelete: true as const }),
+    ...(task.cantWrite === true && { cantWrite: true as const }),
   };
 }
 
@@ -256,17 +257,74 @@ export const TASK_LIST_COMMANDS = {
       }
     return restored;
   },
+  async readTaskDelete({ stamp }, { client }) {
+    heldTo(client, stamp);
+    return { seen: client.seen() };
+  },
   async deleteTask(command, { client }) {
     heldTo(client, command.stamp);
-    await client.command("task.delete", { taskId: command.key });
+    // An engine from before `seen` ignores it and deletes.
+    const { key: taskId, seen, reviewedApps } = command;
+    await client.command("task.delete", {
+      taskId,
+      ...(seen !== undefined && { seen }),
+      ...(reviewedApps && { reviewedApps }),
+    });
   },
-  async listArchived({ botId, after }, { client }) {
-    const { tasks, next } = (await client.read("tasks.archived", {
+  async missingTasks({ keys, stamp }, { client }) {
+    heldToHello(client, stamp);
+    const asked = client.readNow("tasks.missing", { taskIds: keys });
+    if (asked === null) throw new Error(NOT_CONNECTED);
+    const { missing } = (await asked) as { missing: unknown };
+    heldToHello(client, stamp);
+    return Array.isArray(missing) ? keys.filter((key) => missing.includes(key)) : [];
+  },
+  async listArchived({ botId, after, stamp }, { client }) {
+    const payload = {
       botId,
       limit: MAX_ARCHIVED_LISTED,
       ...(after && { after: { at: after.archivedAt, id: after.key } }),
-    })) as { tasks: Task[]; next: unknown };
+    };
+    if (stamp) heldToHello(client, stamp);
+    const asked = stamp
+      ? client.readNow("tasks.archived", payload)
+      : client.read("tasks.archived", payload);
+    if (asked === null) throw new Error(NOT_CONNECTED);
+    const { tasks, next } = (await asked) as { tasks: Task[]; next: unknown };
+    if (stamp) heldToHello(client, stamp);
     return { tasks: tasks.map(archived), more: next !== null };
+  },
+
+  async saveAnswer(command, { client }) {
+    const { stamp, messageId } = command;
+    heldToHello(client, stamp);
+    await client.call("message.save", {
+      messageId,
+      saved: command.saved,
+      ...(!command.saved && { saveId: command.saveId }),
+    });
+    heldToHello(client, stamp);
+  },
+
+  async readSavedAnswers({ stamp, messageId, after, offset }, { client }) {
+    heldToHello(client, stamp);
+    const once = client.readNow("messages.saved", { messageId, after, offset, limit: 20 });
+    if (once === null) throw new Error(NOT_CONNECTED);
+    const { answers, next } = (await once) as BridgeResultByType["readSavedAnswers"];
+    heldToHello(client, stamp);
+    return {
+      answers: answers.map((answer) => ({
+        ...answer,
+        ...(answer.archivedTitle !== undefined && {
+          archivedTitle: titleOf(client.hideOwnExcerpt(answer.archivedTitle)),
+        }),
+        text:
+          offset || answer.nextOffset
+            ? client.hideOwnExcerpt(answer.text)
+            : client.hideOwn(answer.text),
+      })),
+      next,
+    };
   },
 
   /**

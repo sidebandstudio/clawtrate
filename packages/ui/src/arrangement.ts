@@ -4,19 +4,9 @@ import {
   activityOf,
   waitsForPerson,
   type Bot,
-  type ConnectionState,
   type SidebarPrefs,
   type Task,
 } from "@clawtrate/core";
-
-/** Which gateway an arrangement belongs to: its identity, else its address. Null with neither. */
-export function rosterScope(
-  connection: Pick<ConnectionState, "gatewayId" | "gatewayUrl">,
-): string | null {
-  if (connection.gatewayId) return `gateway:${connection.gatewayId}`;
-  if (connection.gatewayUrl) return `address:${connection.gatewayUrl}`;
-  return null;
-}
 
 export type SortOrder = "recent" | "name" | "manual";
 

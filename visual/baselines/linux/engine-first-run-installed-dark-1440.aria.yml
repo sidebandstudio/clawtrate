@@ -26,7 +26,7 @@
   - list:
     - listitem:
       - paragraph: Claude Code
-      - paragraph: Step 2 of 2
+      - paragraph: Step 2 of 2 · Needs a paid Claude plan
       - list:
         - listitem:
           - paragraph: Installed
@@ -39,5 +39,5 @@
       - paragraph: Works with any ChatGPT plan, even the free one. Not on this Mac.
       - button "Set up"
   - button "Skip for now"
-  - button "Start" [disabled]
+  - button "Set up your first bot" [disabled]
 - status

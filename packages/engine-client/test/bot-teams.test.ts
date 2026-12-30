@@ -15,6 +15,7 @@ import {
 import { BOT_TEAM_PROPOSAL_ANSWERED } from "../../engine/src/bots/team-proposal.ts";
 import * as kept from "../../engine/src/bots/teams.ts";
 import * as wire from "@clawtrate/engine/wire";
+import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it } from "vitest";
 import { NotAvailable } from "../src/index.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
@@ -157,6 +158,63 @@ describe("a person's bot teams in the app", () => {
     expect(teams(me)).toEqual([changed]);
   });
 
+  it("#7082: an Owner, Member and Manager each return to their own writable chat with the same bot team", async () => {
+    const { address } = await engine([], { people: true });
+    const owner = await peer(address, { people: true });
+    const lead = await bot(owner, "Pip");
+    const helper = await bot(owner, "June");
+    const members = [lead, helper].map((botId) => ({ botId, role: "Reads" }));
+    const { teamId } = await owner.apply({
+      type: "createBotTeam",
+      team: settings({ members, example: "Compare two." }),
+      stamp: stamp(owner.client),
+    });
+    const join = async (name: string, role: "member" | "manager") => {
+      const { code } = (await owner.client.call("person.invite", { name, role })) as {
+        code: string;
+      };
+      const who = await peer(address, { pair: { code, name }, people: true });
+      await until(who.client, () => teams(who)?.[0]);
+      return who;
+    };
+    const member = await join("Sam", "member");
+    const manager = await join("Kit", "manager");
+    const open = (who: Peer) =>
+      who.apply({ type: "openBotTeamChat", teamId, stamp: stamp(who.client) });
+    const chats = (who: Peer) =>
+      who.client.state.tasksByBot[lead]?.filter((task) => task.teamChat?.teamId === teamId) ?? [];
+    const listed = (who: Peer, key: string) =>
+      until(who.client, () => chats(who).find((task) => task.key === key));
+
+    const first = await open(owner);
+    expect(await listed(member, first.key)).toMatchObject({ cantWrite: true });
+    const second = await open(member);
+    expect(second.key).not.toBe(first.key);
+    expect(await open(member)).toEqual(second);
+    await listed(manager, second.key);
+    const third = await open(manager);
+    expect(new Set([first.key, second.key, third.key]).size).toBe(3);
+    for (const [who, own] of [
+      [owner, first],
+      [member, second],
+      [manager, third],
+    ] as const) {
+      await listed(who, third.key);
+      expect(chats(who)).toHaveLength(3);
+      expect(teams(who)?.[0]?.chatKey).toBe(own.key);
+      expect(await open(who)).toEqual(own);
+      for (const task of chats(who)) {
+        if (task.key === own.key) expect(task.cantWrite).not.toBe(true);
+        else {
+          expect(task.cantWrite).toBe(true);
+          await expect(
+            who.client.command("message.send", { taskId: task.key, text: "Compare two." }),
+          ).rejects.toThrow(/can write here/);
+        }
+      }
+    }
+  });
+
   it("#4322: Open chat makes the team's chat once, a task of its lead, and goes back to it after", async () => {
     const { me, pip, members } = await setUp();
     const { teamId } = await me.apply({
@@ -268,6 +326,24 @@ describe("a person's bot teams in the app", () => {
     });
   });
 
+  it("#6682: a helper renamed before it is deleted is recorded by its last name in its team, until Undo", async () => {
+    const { me, june, members } = await setUp();
+    await me.apply({
+      ...{ type: "createBotTeam", team: settings({ members }), stamp: stamp(me.client) },
+    });
+    const recorded = () => teams(me)?.[0]?.members.find((each) => each.botId === june);
+    await me.client.command("bot.rename", { botId: june, name: "Reed", was: "June" });
+    await until(me.client, (state) => state.bots.some((each) => each.name === "Reed"));
+    expect(recorded()?.removed).toBeUndefined();
+    await me.client.command("bot.remove", { botId: june });
+    await until(me.client, () => recorded()?.removed !== undefined);
+    expect(recorded()?.removed).toBe("Reed");
+    expect(me.client.state.bots.some((each) => each.id === june)).toBe(false);
+    await me.client.command("bot.restore", { botId: june });
+    await until(me.client, () => recorded()?.removed === undefined);
+    expect(me.client.state.bots.find((each) => each.id === june)?.name).toBe("Reed");
+  });
+
   it("#4322: deleting a lead says what its teams lose, and they lose just that, its folder removed or not", async () => {
     for (const deleteFiles of [false, true]) {
       const { me, pip, june, members } = await setUp();
@@ -311,6 +387,153 @@ describe("a person's bot teams in the app", () => {
       const tasks = Object.values(me.client.state.tasksByBot).flat();
       expect(tasks.map((task) => task?.key)).not.toContain(key);
     }
+  });
+
+  /** Pip leads June in the team Homes; `ask` has Pip ask her in its chat, where she waits on a question. */
+  async function leadAndHelper() {
+    const input = { bot: "June", message: "How many?", wait: true };
+    const lead = new ScriptedAgent({
+      turns: [[{ type: "tool", id: "ask", tool: "message_bot", input }]],
+    });
+    const turns: ScriptStep[][] = [
+      [{ type: "ask", id: "which", kind: "question", prompt: "Which shelf?" }],
+    ];
+    const helper = new ScriptedAgent({ turns });
+    const { address, clock } = await engine([], {
+      agents: new Map([
+        ["codex", lead],
+        ["claude", helper],
+      ]),
+    });
+    const me = await peer(address);
+    const pip = await bot(me, "Pip", undefined, "full");
+    const { botId: june } = await me.apply({
+      ...{ type: "createBot", name: "June", avatar: null, account: null, provider: "claude" },
+      ...{ model: "", effort: null, job: "Counts.", stamp: stamp(me.client) },
+    });
+    await until(me.client, (state) => state.bots.some((each) => each.id === june));
+    const { teamId } = await me.apply({
+      type: "createBotTeam",
+      team: settings({ members: [pip, june].map((botId) => ({ botId, role: "" })) }),
+      stamp: stamp(me.client),
+    });
+    const facts = (botId: string) => me.apply({ type: "readBotDelete", botId });
+    const ask = async () => {
+      const { key } = await me.apply({ type: "openBotTeamChat", teamId, stamp: stamp(me.client) });
+      await me.apply({ type: "openSession", key });
+      await me.apply({
+        ...{ type: "sendMessage", key, text: "Count the shelf", mode: "auto", attachmentIds: [] },
+      });
+      await until(me.client, (state) =>
+        state.tasksByBot[june]?.some((task) => task.status === "waiting"),
+      );
+      return key;
+    };
+    return { me, clock, pip, june, facts, ask, lead, helper, turns };
+  }
+
+  it("#6680: deleting a helper names the lead that waits for it and the team, by the bot's own id", async () => {
+    const { me, pip, june, facts, ask } = await leadAndHelper();
+    expect((await facts(june)).waiting).toEqual([]);
+    await ask();
+    expect((await facts(june)).waiting).toEqual([{ bot: "Pip", by: "bot", team: "Homes" }]);
+    expect((await facts(pip)).waiting).toEqual([]);
+    // Renamed, it is still the same bot.
+    await me.client.command("bot.rename", { botId: pip, name: "Quill", was: "Pip" });
+    await until(me.client, (state) => state.bots.some((each) => each.name === "Quill"));
+    expect((await facts(june)).waiting).toEqual([{ bot: "Quill", by: "bot", team: "Homes" }]);
+  });
+
+  it("#6680: answering the helper's question after Undo runs only in its own chat and leaves the lead finished", async () => {
+    const { me, june, facts, ask, lead, helper, turns } = await leadAndHelper();
+    const chat = await ask();
+    const task = me.client.state.tasksByBot[june]!.find((each) => each.asking)!;
+    const { key } = task;
+    const questionId = task.asking!.requestId;
+    const shown = await facts(june);
+    await me.apply({
+      type: "deleteBot",
+      ...{ botId: june, stamp: shown.stamp, deleteFiles: false, typed: "June" },
+      reviewed: reviewOf(shown),
+    });
+    const runs = (id: string) => me.client.record(id)?.turns.map((turn) => turn.status);
+    await until(me.client, () => runs(chat)?.[0] === "finished");
+    await me.apply({ type: "restoreBot", botId: june, stamp: shown.stamp });
+    const restored = await until(
+      me.client,
+      (state) => state.tasksByBot[june]?.find((each) => each.key === key)?.asking,
+    );
+    expect(restored.requestId).toBe(questionId);
+    expect(restored.live).toBeUndefined();
+    await me.apply({ type: "openSession", key });
+    await until(me.client, () => me.client.record(key));
+    expect(runs(key)).toEqual(["stopped"]);
+    expect([helper.started.length, lead.started.length]).toEqual([1, 1]);
+
+    // Answering the old question starts a fresh session with June.
+    turns[0] = [{ type: "say", pieces: ["Seven."] }];
+    await me.apply({
+      ...{ type: "answerQuestion", key, questionId },
+      answers: { answer: ["The top one"] },
+    });
+    await until(me.client, () => runs(key)?.[1] === "finished");
+    expect(runs(key)).toEqual(["stopped", "finished"]);
+    expect(me.client.record(key)!.requests.map((request) => request.status)).toEqual(["answered"]);
+    expect(runs(chat)).toEqual(["finished"]);
+    expect([helper.started.length, lead.started.length]).toEqual([2, 1]);
+  });
+
+  it("#6680: a helper with a report is told with both, and Undo brings back the report and its name, not the request", async () => {
+    const { me, clock, pip, june, facts, ask } = await leadAndHelper();
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const made = await me.apply({
+      ...{ type: "createRoutine", key: "report", stamp: stamp(me.client) },
+      input: {
+        ...{ botId: june, name: "Stock report", text: "Count.", target: "isolated" },
+        delivery: "none",
+        schedule: {
+          ...{ kind: "cron", expr: "15 8 * * *", tz: "UTC", everyMs: null, at: null, name: null },
+        },
+      },
+    });
+    if (made.status !== "saved") throw new Error("not saved");
+    const { id, name, schedule, nextRunAt } = made.routine;
+    const report = { id, name, schedule, nextRunAt };
+    const lead = await ask();
+    const shown = await facts(june);
+    expect(shown).toMatchObject({
+      waiting: [{ bot: "Pip", by: "bot", team: "Homes" }],
+      routines: { on: [report], paused: 0 },
+    });
+
+    const chats = () => me.client.state.tasksByBot[june]!.map((task) => task.key).sort();
+    const before = chats();
+    const asked = me.client.state.tasksByBot[june]!.find((task) => task.status === "waiting")!.key;
+    const member = () => teams(me)![0]!.members.find((each) => each.botId === june)!;
+    await me.apply({
+      type: "deleteBot",
+      ...{ botId: june, stamp: shown.stamp, deleteFiles: false, typed: "June" },
+      reviewed: reviewOf(shown),
+    });
+    // Its team still has its name, and the lead's run doesn't wait for it any more.
+    await until(me.client, () => member().removed === "June");
+    const leads = () => me.client.state.tasksByBot[pip]!.find((task) => task.key === lead)!;
+    await until(me.client, () => !["running", "waiting"].includes(leads().status));
+    clock.advance(nextRunAt! - clock.now() + 60_000);
+    expect(await me.apply({ type: "restoreBot", botId: june, stamp: shown.stamp })).toEqual({
+      kind: "restored",
+    });
+
+    await until(me.client, () => member().removed === undefined);
+    expect(await facts(june)).toMatchObject({
+      waiting: [],
+      routines: { on: [{ ...report, nextRunAt: nextRunAt! + 86_400_000 }], paused: 0 },
+    });
+    // Nobody asked it again: the same chats, and in the one asked the one run, still stopped.
+    expect(chats()).toEqual(before);
+    await me.apply({ type: "openSession", key: asked });
+    await until(me.client, () => me.client.record(asked) !== undefined);
+    expect(me.client.record(asked)!.turns.map((turn) => turn.status)).toEqual(["stopped"]);
   });
 
   it("#4322: an engine from before the teams is asked for none, and its app has none", async () => {

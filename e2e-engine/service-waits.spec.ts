@@ -4,7 +4,12 @@
 // (packages/engine/test/chat-service-stand-in.ts): no workspace, channel or person is real.
 
 import { expect, test, type Page } from "@playwright/test";
-import { CHANNEL, chatService } from "../packages/engine/test/chat-service-stand-in.ts";
+import {
+  CHANNEL,
+  chatService,
+  OTHER_CHANNEL,
+  OTHER_DIRECT,
+} from "../packages/engine/test/chat-service-stand-in.ts";
 import { REPLY, startAccountsEngine } from "./accounts-engine.ts";
 
 const transcript = (page: Page) => page.getByTestId("transcript");
@@ -28,22 +33,29 @@ async function linked() {
   await expect.poll(() => owner.bot(botId)?.status).toBe("ready");
   const call = (kind: string, payload: Record<string, unknown>) =>
     owner.call(`serviceLinks.${kind}`, payload);
-  const { request } = (await call("start", { service: "slack" })) as { request: string };
-  await call("finish", { request, code: "good" });
-  service.mention(request, CHANNEL);
-  const { placeId } = CHANNEL;
-  // Their direct messages stand to confirm first, until the mention gets here.
-  await expect
-    .poll(() => owner.state.serviceLinks?.linking)
-    .toMatchObject({ step: "confirm", placeId });
-  const { linkId } = (await call("confirm", { request, placeId, botId, replaces: null })) as {
-    linkId: string;
+  const link = async (channel: typeof CHANNEL) => {
+    const { request } = (await call("start", { service: "slack" })) as { request: string };
+    await call("finish", { request, code: "good" });
+    service.mention(request, channel);
+    const { placeId } = channel;
+    // Their direct messages stand to confirm first, until the mention gets here.
+    await expect
+      .poll(() => owner.state.serviceLinks?.linking)
+      .toMatchObject({ step: "confirm", placeId });
+    const made = await call("confirm", { request, placeId, botId, replaces: null });
+    return (made as { linkId: string }).linkId;
+  };
+  const linkId = await link(CHANNEL);
+  /** The same bot in a channel of the same name, in another workspace. */
+  const linkOther = () => {
+    service.slack = { workspace: "Bakery", direct: OTHER_DIRECT };
+    return link(OTHER_CHANNEL);
   };
   const close = async () => {
     await engine.remove();
     stop();
   };
-  return { close, engine, linkId, service };
+  return { close, engine, linkId, linkOther, service };
 }
 
 test("#4187: an answer that waits for Slack is found in the list, shown whole in its chat and posted once; another person's app has no sign of it", async ({
@@ -60,13 +72,13 @@ test("#4187: an answer that waits for Slack is found in the list, shown whole in
 
     // Found without opening the bot, and opened from there.
     await expect(need(page)).toHaveAccessibleName(
-      /^Approval: Post this in #rota on Slack\? Posting lets everyone in #rota see it\. From Wren · /,
+      /^Approval: Post this in #rota in Harbour on Slack\? Posting lets everyone in #rota see it\. From Wren · /,
     );
     await need(page).click();
     const card = cardsIn(page);
     await expect(transcript(page).getByTestId("message-via")).toHaveText("Your Slack account");
     await expect(card.getByRole("heading", { level: 2 })).toHaveText(
-      "Post this in #rota on Slack?",
+      "Post this in #rota in Harbour on Slack?",
     );
     await expect(card).toContainText("Everyone in #rota sees it.");
     await expect(card.getByRole("article", { name: "The reply" })).toHaveText(REPLY);
@@ -93,7 +105,7 @@ test("#4187: an answer that waits for Slack is found in the list, shown whole in
     await expect(cardsIn(page)).toHaveCount(2);
     const next = cardsIn(page).nth(1);
     await expect(next.getByRole("heading", { level: 2 })).toHaveText(
-      "Post this in #rota on Slack?",
+      "Post this in #rota in Harbour on Slack?",
     );
     await expect.poll(() => service.cards().length).toBe(2);
     const pressed = { kind: "press", card: service.cards()[1]!.card, press: "post", threadId: "" };
@@ -117,7 +129,7 @@ test("#4187: an engine that stops in the middle of Post never posts twice, and t
     await need(page).click();
     const card = cardsIn(page);
     await expect(card.getByRole("heading", { level: 2 })).toHaveText(
-      "Post this in #rota on Slack?",
+      "Post this in #rota in Harbour on Slack?",
     );
     // Slack takes the post, and no word of it ever comes back.
     service.sending = ({ what }) => (what.as === "post" ? "silent" : { outcome: "posted" });
@@ -131,6 +143,47 @@ test("#4187: an engine that stops in the middle of Post never posts twice, and t
     await expect(card).toContainText("Look in #rota before you post it yourself.");
     await expect(card.getByRole("button")).toHaveCount(0);
     expect(service.texts()).toEqual([REPLY]);
+  } finally {
+    await close();
+  }
+});
+
+test("#6454: answers for two channels of one name say their workspace in the list and on the card, through switching and reopening, and Post goes to its own", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { close, engine, linkId, linkOther, service } = await linked();
+  try {
+    await engine.openAsOwner(page);
+    const other = await linkOther();
+    service.deliver(linkId, { threadId: "100.1" });
+    await expect(need(page)).toHaveCount(1);
+    service.deliver(other, { threadId: "200.1" });
+    await expect(need(page)).toHaveCount(2);
+    const rowOf = (workspace: string) =>
+      page.getByRole("button", {
+        name: new RegExp(`^Approval: Post this in #rota in ${workspace} on Slack\\?`),
+      });
+    const title = cardsIn(page).getByRole("heading", { level: 2 });
+    const opens = async (workspace: string) => {
+      await rowOf(workspace).click();
+      await expect(title).toHaveText([`Post this in #rota in ${workspace} on Slack?`]);
+    };
+    for (const workspace of ["Harbour", "Bakery", "Harbour"]) await opens(workspace);
+
+    await page.reload();
+    await expect(need(page)).toHaveCount(2);
+    for (const workspace of ["Harbour", "Bakery"]) await opens(workspace);
+    expect(service.texts()).toEqual([]);
+
+    await cardsIn(page).getByRole("button", { name: "Post", exact: true }).click();
+    await expect(cardsIn(page)).toHaveText("Posted in #rota.");
+    const posts = service.posted.filter(({ what }) => what.as === "post");
+    expect(posts.map((sent) => sent.linkId)).toEqual([other]);
+    // The other one still waits, in its own chat.
+    await expect(rowOf("Bakery")).toHaveCount(0);
+    await opens("Harbour");
+    await expect(cardsIn(page).getByRole("button", { name: "Post", exact: true })).toBeEnabled();
   } finally {
     await close();
   }

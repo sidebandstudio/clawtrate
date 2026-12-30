@@ -89,6 +89,8 @@ export type SpeechServiceUse = { used: boolean; says: string | null };
  * the person is done, `cancel` for anything else.
  */
 export type SpeechListening = {
+  /** The host bounds the wait and reports its end in order, after any pending words. */
+  reportsFinish?: true;
   /**
    * The person pressed Done: stop taking audio and let go of the microphone at once. The source
    * may still report the settled words (`final`), and then nothing more.

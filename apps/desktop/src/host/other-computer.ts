@@ -52,6 +52,7 @@ import {
   type EngineSocket,
   type PairedDevice,
   type StartRecovery,
+  workFileForSave,
 } from "@clawtrate/engine-client";
 import { shownComputer } from "@clawtrate/engine/computer-name";
 import { isDeviceName, NO_PHONE_HOST } from "@clawtrate/engine/wire";
@@ -736,6 +737,7 @@ export type OtherComputerRuntime = EngineHostRuntime & {
    * while another change runs; `not-found`; or `save-failed`, with nothing changed.
    */
   forget(homeId?: string): Promise<MachineResult>;
+  savePairing(homeId: string): Promise<boolean>;
   /**
    * Calls the computer `homeId` `name` here, or by its own name again (null, or that name): nothing
    * of it is told to that computer. `renamed`; `not-found`; or `save-failed`, with nothing changed.
@@ -1107,8 +1109,10 @@ export async function pairByCode(options: {
       showsMailFiles: true,
       showsT3Code: true,
       showsDrafts: true,
+      showsNeedsPlan: true,
       readsProgress: true,
       showsServiceWaits: true,
+      showsWorkspaces: true,
       here,
       waits: true,
       pair: { code, name: deviceName },
@@ -1391,8 +1395,17 @@ export async function withOtherComputer(
           return false;
         });
       if (gone !== undefined && needed && !kept) return false;
+      // A later write (for example, switching computers) can save a temporary connection too.
+      const savedPairing =
+        kept &&
+        next.some(
+          (each) =>
+            !inFile.has(each.device.id) &&
+            remotes.get(idOf(each))?.kept.device.id === each.device.id,
+        );
       if (kept) inFile = new Set(next.map((each) => each.device.id));
       listed = next;
+      if (savedPairing) refresh();
       if (kept) for (const remote of remotes.values()) void endReplaced(remote);
       return kept || gone !== undefined;
     });
@@ -1504,6 +1517,7 @@ export async function withOtherComputer(
         ...(remote.kept.called !== undefined && { called: remote.kept.called }),
         ...(gone ? { ended: true as const } : remote.fresh && { connecting: true as const }),
         ...(gone && remote.kept.replaced && { replaced: true as const }),
+        ...(!gone && !inFile.has(remote.kept.device.id) && { unsavedPairing: true as const }),
         ...(remote.wait?.gaveUp?.why === "key" && { keyFound: remote.wait.gaveUp.found }),
       });
     }
@@ -1693,8 +1707,10 @@ export async function withOtherComputer(
       showsMailFiles: true,
       showsT3Code: true,
       showsDrafts: true,
+      showsNeedsPlan: true,
       readsProgress: true,
       showsServiceWaits: true,
+      showsWorkspaces: true,
       liveness: true,
     });
     const remote: Remote = {
@@ -2227,6 +2243,10 @@ export async function withOtherComputer(
       current() === localClient
         ? local.handedFile(stamp, taskId, fileId)
         : handedForSave(current(), stamp, taskId, fileId),
+    workFile: (stamp, file) =>
+      current() === localClient
+        ? local.workFile(stamp, file)
+        : workFileForSave(current(), stamp, file),
     reattach: (engine) => local.reattach(engine),
     detach: () => local.detach(),
     async stop() {
@@ -2332,6 +2352,15 @@ export async function withOtherComputer(
         true,
       );
       return (await forgetting) ?? BUSY;
+    },
+    async savePairing(homeId) {
+      const remote = remotes.get(homeId);
+      if (closed || !remote || ended(remote)) return false;
+      const id = remote.kept.device.id;
+      if (inFile.has(id)) return true;
+      // Read the current list inside the write queue. A removal that got there first must stand.
+      const saved = await keep((list) => [...list]).catch(() => false);
+      return saved && inFile.has(id) && remotes.get(homeId) === remote;
     },
     async rename(homeId, name, was, replaced) {
       if (closed || !remotes.has(homeId)) return NOT_FOUND;

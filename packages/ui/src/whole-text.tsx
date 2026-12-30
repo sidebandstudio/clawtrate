@@ -276,10 +276,10 @@ export function CutMarkdown({
     if (itemId && shown.whole && reads?.takeFocus(itemId))
       box.current?.focus({ preventScroll: true });
   }, [itemId, shown.whole, reads]);
-  if (!cut) return <Markdown text={text} reply={role === "assistant"} />;
+  if (!cut) return <Markdown text={text} reply={role === "assistant"} typed={role === "user"} />;
   return (
     <div className="cut-text" tabIndex={-1} ref={box} data-testid="cut-text">
-      <Markdown text={shown.text} reply={role === "assistant"} />
+      <Markdown text={shown.text} reply={role === "assistant"} typed={role === "user"} />
     </div>
   );
 }
@@ -324,7 +324,7 @@ export function PersonText({
           inPart && rest.startsWith("> Quoting ") ? (
             <p className="cut-quote">{rest}</p>
           ) : (
-            <Markdown text={rest} />
+            <Markdown text={rest} typed />
           );
         return bubble(
           cut ? (

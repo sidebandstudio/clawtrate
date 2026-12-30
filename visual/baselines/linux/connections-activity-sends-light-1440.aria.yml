@@ -32,6 +32,7 @@
   - paragraph: Only you can see this. It leaves out what was read or written.
   - group "Today":
     - heading "Today" [level=4]
+    - text: Updated at 5:40 PM
     - list:
       - listitem: Kitchen iPad · Send Pip's email desk@example.com · 5:39 PM Refused
       - listitem: Pip · Send email desk@example.com · 5:38 PM. Gmail didn't say whether it went, so check Sent in Gmail before sending it again. Not confirmed

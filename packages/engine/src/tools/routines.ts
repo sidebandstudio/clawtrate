@@ -183,6 +183,14 @@ const entryOf = (each: ListedCheckIn) => ({
     each.enabled && each.nextRunAt !== null
       ? clockTime(each.nextRunAt, lineZone(each.schedule))
       : null,
+  // A missed one is noted once the computer is back, so later than it was due.
+  ...(each.lastRunAt !== null &&
+    each.lastStatus !== null && {
+      last_run: {
+        state: each.lastStatus,
+        noted: clockTime(each.lastRunAt, lineZone(each.schedule)),
+      },
+    }),
   made_by: MADE_BY[each.madeBy] ?? each.madeBy,
   ...(each.purpose === "brief" ? { brief: true } : {}),
   message: within(each.preview),
@@ -193,7 +201,8 @@ export const listRoutines = defineTool({
   description:
     "Lists your routines: the messages you are sent at set times, which the person sees on the " +
     "Routines page, whoever made them, oldest first. Returns JSON: routines, each one's id, name, " +
-    "whether it is on or paused, when it runs, its next run and the start of its message, as many " +
+    "whether it is on or paused, when it runs, its next run, how its last one went (sent, " +
+    "skipped or failed) and when that was noted, and the start of its message, as many " +
     "whole ones as fit; left_out, how many more did not; and next, where this part stopped while " +
     "any are left out, else null: call again with it as after for the rest. A routine added or put " +
     "back between two parts comes in the next one, so by the last part you were given every one " +
@@ -314,7 +323,7 @@ export const changeRoutineSchedule = defineTool({
     "Changes when one of your routines runs: on the days given, at one time of day, in one time " +
     "zone, as the Routines page sets it. This task shows a line saying so, and the person can " +
     "undo it. Its next run comes no sooner than " +
-    `${BOT_MIN_EVERY_MS / 60_000} minutes after its last run, nor after a routine's run that led ` +
+    `${BOT_MIN_EVERY_MS / 60_000} minutes after its last planned run, nor after a routine's run that led ` +
     "to this turn. Returns when it runs and its next run, read back after the change, or why it " +
     "was refused.",
   input: {

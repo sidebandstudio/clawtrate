@@ -190,6 +190,10 @@ export function unconfirmedLine(name: string, listed: boolean | null, on?: strin
     : `Couldn't confirm creation. ${who} doesn't list a bot called ${name}.`;
 }
 
+/** Above a form that stays while the app is on another computer than `on`, the one it is for. */
+export const keptForLine = (on: string): string =>
+  `Clawtrate is now connected to another computer. What you typed stays here. Go back to ${on} to finish.`;
+
 /** Why Duplicate's dialog no longer applies: another computer, or a new connection. */
 export function elsewhereLine(where: "gateway" | "connection"): string {
   return where === "gateway"

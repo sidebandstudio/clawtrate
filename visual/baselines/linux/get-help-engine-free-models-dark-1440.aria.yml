@@ -1,0 +1,30 @@
+- dialog "Get help":
+  - banner:
+    - heading "Get help" [level=2]
+    - button "Close"
+  - paragraph: These checks read what your bots' engine recorded and last saw of their programs. They ask no model anything, and send nothing anywhere else.
+  - list:
+    - listitem:
+      - text: "Fine: Clawtrate is connected to your bots' engine."
+      - button "About Clawtrate is connected to your bots' engine."
+    - listitem:
+      - text: "Fine: Claude Code is installed and signed in."
+      - button "About Claude Code is installed and signed in."
+    - listitem:
+      - text: "Fine: Claude Code isn't at a usage limit."
+      - button "About Claude Code isn't at a usage limit."
+    - listitem:
+      - text: "Fine: This bot's folder is in place."
+      - button "About This bot's folder is in place."
+    - listitem:
+      - text: "Fine: This Mac has room for the bots' work."
+      - button "About This Mac has room for the bots' work."
+    - listitem:
+      - text: "Problem: This run reached the limit for free models."
+      - button "About This run reached the limit for free models."
+      - text: Try again later or choose a model from another provider.
+  - paragraph: Asking opens a new chat with Otto, without attaching the error. The message includes “That run reached the limit for free models.”
+  - status
+  - contentinfo:
+    - button "Ask Otto to fix this"
+    - button "Check again"

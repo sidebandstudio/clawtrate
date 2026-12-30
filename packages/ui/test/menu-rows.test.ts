@@ -1,7 +1,18 @@
 // The composer menus' rules the desktop and the iPhone share (`menu-rows.ts`).
 import type { MenuRow } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { chipTag, chosenText, matches, menuAt, sentText, shown, TAG } from "../src/menu-rows.ts";
+import {
+  chipTag,
+  chosenText,
+  DESKTOP_AT_WORDS,
+  DESKTOP_TAG,
+  matches,
+  MENU_WORDS,
+  menuAt,
+  sentText,
+  shown,
+  TAG,
+} from "../src/menu-rows.ts";
 
 const weather: MenuRow = {
   kind: "command",
@@ -107,6 +118,20 @@ describe("the composer menus' rules (F-071, F-070)", () => {
       caret: 8,
     });
     expect(chosenText("@tri", menuAt("@tri", false)!, 4, trip)).toEqual({ text: "", caret: 0 });
+  });
+
+  it("#7262: the desktop's @ menu calls a chat a chat, and the iPhone's words stay", () => {
+    expect([DESKTOP_TAG.thread, DESKTOP_AT_WORDS.label, DESKTOP_AT_WORDS.loading]).toEqual([
+      "Chat",
+      "Mention a bot, routine or chat",
+      "Loading bots, routines and chats…",
+    ]);
+    expect([TAG.thread, MENU_WORDS.label["@"], MENU_WORDS.loading["@"]]).toEqual([
+      "Task",
+      "Mention a bot, routine or task",
+      "Loading bots, routines and tasks…",
+    ]);
+    expect({ ...DESKTOP_TAG, thread: TAG.thread }).toEqual(TAG);
   });
 
   it("shows a file by its name, its folder as the detail, and leaves its path where it was typed", () => {

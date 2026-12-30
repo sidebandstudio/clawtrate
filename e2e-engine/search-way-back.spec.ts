@@ -308,7 +308,7 @@ test("#4271: the way back is at the same text when Show all, opened above it in 
 
 for (const reading of [false, true]) {
   const other = reading ? "another window is reading" : "no other window is reading";
-  test(`F-022: a reply while Search covers the chat and ${other}`, async ({ page }) => {
+  test(`#6366: a reply while Search covers the chat and ${other}`, async ({ page }) => {
     const name = reading ? "Garden plans" : "Garden notes";
     const key = await seedTask(own.url, heron, name);
     await openBot(page, own.url, "Heron", name);
@@ -338,7 +338,7 @@ for (const reading of [false, true]) {
   });
 }
 
-test("F-022: the way back leaves a reply read when another window is reading", async ({ page }) => {
+test("#6366: the way back leaves a reply read when another window is reading", async ({ page }) => {
   const key = await leaveWorking(page, "Herb count");
   const viewer = await openViewer(own.url);
   const row = () => viewer.state().tasksByBot[heron]?.find((each) => each.key === key);
@@ -361,7 +361,7 @@ for (const cover of [
   "the Work drawer",
   "a picture",
 ]) {
-  test(`F-022: ${cover} leaves a new reply unread`, async ({ page }) => {
+  test(`#6366: ${cover} leaves a new reply unread`, async ({ page }) => {
     const name = `Rose count (${cover})`;
     const key = await seedTask(own.url, heron, name);
     await openBot(page, own.url, "Heron", name);

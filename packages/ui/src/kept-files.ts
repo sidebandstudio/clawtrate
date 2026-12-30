@@ -6,7 +6,9 @@
 // (#6134): never by this page, which knows its id. One the engine keeps with the draft (a message
 // taken back or refused, #4791) needs only the engine's id. Of both, the id and what the file is
 // are kept in the browser's storage beside the draft's words, and outlive the window. A file that
-// the disk doesn't have goes with it.
+// the disk doesn't have goes with it, but one that could not be read leaves what it was (#6648), so
+// it is chosen again or removed in its place. The names of all, in the order the box shows them, are
+// kept as well: Remove at a place takes off the same file after a restart.
 
 import {
   ATTACHMENT_TTL_MS,
@@ -18,6 +20,7 @@ import {
 } from "@clawtrate/core";
 import { onDropped, storage } from "./kept-drafts.ts";
 import { isKeptSend, type KeptSendFile } from "./kept-sends.ts";
+import { unnamed, type SavedFile } from "./private-files.ts";
 import { holdFiles, reachable } from "./unsent-here.ts";
 
 export type Attached = {
@@ -25,24 +28,33 @@ export type Attached = {
   key: string;
   name: string;
   bytes: number;
+  /** When the file was last changed, as this device had it: it tells files of one name apart. */
+  changed?: number;
   /** Its type, as the request will name it. */
   mimeType: string;
   /** The file itself, while the host does not hold it: handed over once the limits admit it. */
   file: File | null;
   /** The host's id once it holds the file, or the engine's (`onEngine`). */
   info: AttachmentInfo | null;
+  /** A question refused at the weekly limit keeps the file and page it was written for. */
+  reading?: { key: string; page: number | null };
   /** The engine keeps it with this draft, under `info`'s id. */
   onEngine?: true;
   /** This device's disk has it under `info`'s id: it is there after a restart. */
   onDisk?: true;
   /** Back with a message that named it for the disk: the draft names it before the host has said. */
   wasNamed?: true;
-  /** Added while a secret was asked for: it is never written to the disk. */
+  /** Added while a secret was asked for: neither it nor its name is ever written to the disk. */
   besideSecret?: true;
-  /** It is not kept over a restart: the disk is `full`, or can't take it for another reason. */
+  /**
+   * It is not kept over a restart: the disk is `full`, or can't take it for another reason, or the
+   * browser has no room for what one that could not be read was.
+   */
   unkept?: "full" | "other" | undefined;
   /** Nothing is left of it to send: gone from where it was kept, or sent with another message. */
   missing?: "gone" | "sent";
+  /** It could not be read, so the host never got it: only the person can choose it again. */
+  unreadable?: true;
   /** Why the host did not take it. The gateway's limits are checked as the chip is drawn. */
   error: string | null;
   /** A picture's thumbnail (`previewOf`): it is shown as a tile, not a chip. */
@@ -59,7 +71,7 @@ export type Attached = {
 };
 
 /** A file given back to a draft, held where `info` names it. */
-export const attachedAs = (info: AttachmentInfo): Attached => ({
+export const attachedAs = ({ besideSecret, ...info }: SavedFile): Attached => ({
   key: info.id,
   name: info.fileName,
   bytes: info.sizeBytes,
@@ -70,13 +82,37 @@ export const attachedAs = (info: AttachmentInfo): Attached => ({
   preview: null,
   drawing: null,
   picture: null,
+  ...(besideSecret && { besideSecret }),
 });
 
+/** What the browser keeps of a file: as the engine or the host holds it, or as one never read was. */
+function entryOf(file: Attached): AttachmentInfo | null {
+  if (!file.unreadable) return file.info;
+  try {
+    return attachmentInfoOf({
+      ...{ id: file.key, fileName: file.name },
+      ...{ mimeType: file.mimeType, sizeBytes: file.bytes },
+    });
+  } catch {
+    // A name no list may hold: with it there, none of the others would be read back.
+    return null;
+  }
+}
+/** One that could not be read, and says so after a restart too; never one added beside a secret. */
+const staysUnread = (file: Attached) =>
+  file.unreadable === true && !file.besideSecret && entryOf(file) !== null;
 /** A file that lives in this window alone: a restart loses it. */
 export const isOnlyHere = (file: Attached) =>
-  !file.onEngine && (!file.onDisk || file.unkept !== undefined);
+  !file.onEngine && (file.unkept !== undefined || (!file.onDisk && !staysUnread(file)));
 /** One that waits on this device, and is still there. */
 export const isHere = (file: Attached) => !file.onEngine && !file.missing;
+/** Still being read or written: the host hasn't confirmed a local copy for the next start. */
+export const savingFile = (file: Attached, from: Pick<ClawtrateBridge, "info"> | null) =>
+  from?.info.kind === "desktop" &&
+  isHere(file) &&
+  !file.onDisk &&
+  !file.besideSecret &&
+  !file.unkept;
 /** Tells what a restart holds back for, and loses, of a draft's files (`holdFiles`). */
 export const holdFilesOf = (key: string, files: readonly Attached[]) => {
   const here = files.filter(isHere);
@@ -124,10 +160,17 @@ export const keepsFilesAway = (scope: string | null | undefined): boolean =>
 
 /** What the browser keeps of a draft's files, under a name each: the engine's, and the disk's. */
 const HELD = "clawtrate.draft-held-files.";
+export const isHeldFileList = (name: string): boolean => name.startsWith(HELD);
+/** What it keeps of those that could not be read, by their chips' keys: no host has them. */
+const UNREAD = "clawtrate.draft-unread-files.";
+export const isUnreadFileList = (name: string): boolean => name.startsWith(UNREAD);
+/** The ids of all of them, as the box shows them. */
+const ORDER = "clawtrate.draft-file-order.";
+export const isFileOrder = (name: string): boolean => name.startsWith(ORDER);
 const LASTING: readonly {
   start: string;
   lasts(file: Attached): boolean;
-  as: Pick<Attached, "onEngine" | "onDisk">;
+  as: Partial<Attached>;
 }[] = [
   {
     start: "clawtrate.draft-engine-files.",
@@ -136,23 +179,56 @@ const LASTING: readonly {
   },
   {
     start: HELD,
-    lasts: (file) => (file.onDisk === true || file.wasNamed === true) && isHere(file),
+    // Named before each try to write it, also after one that failed: the app can end between the
+    // write and its answer. Only the answer counts as proof that the file is safe.
+    lasts: (file) =>
+      isHere(file) &&
+      !file.besideSecret &&
+      (file.onDisk === true || file.wasNamed === true || (hasDisk() && file.info !== null)),
     as: { onDisk: true },
   },
+  { start: UNREAD, lasts: staysUnread, as: { info: null, unreadable: true } },
 ];
 
+/** What is kept of a file, with the time that tells it from another of its name (#6575). */
+type StoredFile = SavedFile & Pick<Attached, "changed">;
+function storedFileOf(value: unknown): StoredFile {
+  const info = attachmentInfoOf(value);
+  const { besideSecret, changed } = value as { besideSecret?: unknown; changed?: unknown };
+  if (besideSecret === true) return { ...info, besideSecret };
+  return typeof changed === "number" && Number.isFinite(new Date(changed).getTime())
+    ? { ...info, changed }
+    : info;
+}
 /** The files kept in the browser under `name`; none it can't read as such. */
-function storedAt(name: string): AttachmentInfo[] {
+function storedAt(name: string): StoredFile[] {
   try {
     const list: unknown = JSON.parse(localStorage.getItem(name) ?? "[]");
-    return Array.isArray(list) ? list.map(attachmentInfoOf) : [];
+    return Array.isArray(list) ? list.map(storedFileOf) : [];
   } catch {
     return [];
   }
 }
 
-const infosOf = (files: readonly Attached[]) => files.flatMap(({ info }) => (info ? [info] : []));
-const without = (files: readonly AttachmentInfo[], gone: readonly AttachmentInfo[]) =>
+function storedOrder(key: string): string[] {
+  try {
+    const ids: unknown = JSON.parse(localStorage.getItem(ORDER + key) ?? "[]");
+    return Array.isArray(ids) ? ids.filter((id) => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+const infosOf = (files: readonly Attached[]) => files.flatMap((file) => entryOf(file) ?? []);
+/** The same as they are kept: one added beside a secret, which the engine has, without its name. */
+const savedOf = (files: readonly Attached[]): StoredFile[] =>
+  files.flatMap((file) =>
+    infosOf([file]).map((info) => {
+      if (file.besideSecret) return { ...unnamed(info), besideSecret: true as const };
+      return file.changed === undefined ? info : { ...info, changed: file.changed };
+    }),
+  );
+const without = <T extends AttachmentInfo>(files: readonly T[], gone: readonly AttachmentInfo[]) =>
   files.filter(({ id }) => !gone.some((each) => each.id === id));
 
 /** The files kept for the draft of `taskKey` in `scope`; none outside an engine's scope. */
@@ -161,11 +237,20 @@ export function keptFilesOf(scope: string | null | undefined, taskKey: string): 
   const key = `${scope}|${taskKey}`;
   const here = kept.get(key) ?? [];
   const stored = LASTING.flatMap(({ start, as }) =>
-    without(storedAt(start + key), infosOf(here)).map((info) => ({ ...attachedAs(info), ...as })),
+    without(storedAt(start + key), infosOf(here)).map(({ changed, ...info }) => ({
+      ...attachedAs(info),
+      ...(changed !== undefined && { changed }),
+      ...as,
+    })),
   );
   if (stored.length === 0) return [...here];
   // Known here from now on, so a change this window makes (taken off, sent, moved) counts for them.
-  const files = [...stored, ...here];
+  const order = storedOrder(key);
+  // One from before the order was kept has no place there: it stays where it was, after the rest.
+  const placeOf = (file: Attached) => order.indexOf(entryOf(file)?.id ?? "") + 1 || Infinity;
+  const files = [...stored, ...here].toSorted((a, b) =>
+    placeOf(a) === placeOf(b) ? 0 : placeOf(a) - placeOf(b),
+  );
   kept.set(key, files);
   askSoon();
   return files;
@@ -182,25 +267,68 @@ export function keepFiles(
     keepsFilesAway(scope) ? limitPreviews(scope, taskKey, files) : [],
   );
 }
+/** Writes a list the browser keeps, where it changed; none when it is empty. */
+function put(name: string, list: readonly unknown[]): void {
+  try {
+    const now = list.length > 0 ? JSON.stringify(list) : null;
+    if (localStorage.getItem(name) === now) return;
+    if (now === null) localStorage.removeItem(name);
+    else localStorage.setItem(name, now);
+  } catch {
+    // Storage may be unavailable; the draft still lives for this page.
+  }
+}
+/**
+ * The order kept so far with `mine` in this window's order, in the places those had, and the new
+ * ones after. The others the lists name (`listed`), another window's or just taken off, stay put.
+ */
+function inPlace(order: readonly string[], listed: readonly string[], mine: readonly string[]) {
+  const before = [...new Set([...order.filter((id) => listed.includes(id)), ...listed])];
+  const next = [...mine];
+  const placed = before.map((id) => (mine.includes(id) ? next.shift()! : id));
+  return [...placed, ...next];
+}
 function setKept(key: string, files: readonly Attached[]): void {
   const were = kept.get(key) ?? [];
   if (files.length > 0) kept.set(key, files);
   else kept.delete(key);
-  for (const { start, lasts } of LASTING) {
-    const [was, now] = [infosOf(were.filter(lasts)), infosOf(files.filter(lasts))];
-    if (was.length === 0 && now.length === 0) continue;
+  const had = infosOf(were);
+  const lists = LASTING.map(({ start, lasts }) => {
+    const now = savedOf(files.filter(lasts));
+    const was = storedAt(start + key);
     // Only this window's own change: a file another window put in the same draft stays there.
-    const stored = [...without(without(storedAt(start + key), was), now), ...now];
-    try {
-      if (stored.length > 0) localStorage.setItem(start + key, JSON.stringify(stored));
-      else localStorage.removeItem(start + key);
-    } catch {
-      // Storage may be unavailable; the draft still lives for this page.
-    }
-  }
+    return { name: start + key, was, now: [...without(without(was, had), now), ...now] };
+  });
+  const last = infosOf(files.filter((file) => LASTING.some(({ lasts }) => lasts(file))));
+  const order = inPlace(
+    storedOrder(key),
+    lists.flatMap(({ was }) => was.map(({ id }) => id)),
+    last.map(({ id }) => id),
+  );
+  // Ahead of the lists: where the app ends in between, each file named by then has its place.
+  if (order.length > 1) put(ORDER + key, order);
+  for (const { name, was, now } of lists) if (was.length + now.length > 0) put(name, now);
+  if (lists.every(({ now }) => now.length === 0)) put(ORDER + key, []);
+  markUnread(key, files);
   storeFiles();
   // One that is new here may have come back with its message: whether it is there still.
   if (without(infosOf(files.filter(isHere)), infosOf(were)).length > 0) askSoon();
+}
+
+/** Marks those that could not be read by whether the browser took what they were just now. */
+function markUnread(key: string, files: readonly Attached[]): void {
+  const named = storedAt(UNREAD + key).map(({ id }) => id);
+  const isWrong = (file: Attached) =>
+    staysUnread(file) && named.includes(file.key) === (file.unkept !== undefined);
+  if (!files.some(isWrong)) return;
+  // Once what called this is through: a box is being drawn with them.
+  void Promise.resolve().then(() =>
+    changeKept(key, (all) =>
+      all.map((file) =>
+        isWrong(file) ? { ...file, unkept: file.unkept ? undefined : "other" } : file,
+      ),
+    ),
+  );
 }
 
 /** Writes what the browser keeps of the draft `key`'s files once more, as it has room again. */
@@ -213,7 +341,8 @@ export function onFilesChanged(reader: (key: string, change: Change) => void): (
   readers.add(reader);
   return () => void readers.delete(reader);
 }
-function changeKept(key: string, change: Change) {
+/** Changes the files kept for the draft `key`, drawn or not. */
+export function changeKept(key: string, change: Change): void {
   const files = change([...(kept.get(key) ?? [])]);
   setKept(key, files);
   holdFilesOf(key, files);
@@ -235,6 +364,9 @@ function markKept(
 
 type Host = Pick<ClawtrateBridge, "invoke" | "send" | "info">;
 let host: Host | null = null;
+/** The host said that it has no folder to write them to. */
+let diskless = false;
+const hasDisk = () => host?.info.kind === "desktop" && !diskless;
 /** The host lets go of the files `ids`: nothing here sends them any more. */
 export function letGoIds(ids: readonly string[], from: Pick<Host, "send"> | null = host): void {
   for (let at = 0; at < ids.length; at += MAX_PENDING_ATTACHMENTS) {
@@ -248,7 +380,7 @@ export const letGoFiles = (files: readonly Attached[], from?: Pick<Host, "send">
 
 /** The ids of the files on this device that what the browser keeps under `name` names. */
 function idsIn(name: string, value: string): string[] {
-  if (name.startsWith(HELD)) return (JSON.parse(value) as AttachmentInfo[]).map(({ id }) => id);
+  if (isHeldFileList(name)) return (JSON.parse(value) as AttachmentInfo[]).map(({ id }) => id);
   return isKeptSend(name) ? heldOf((JSON.parse(value) as { files: KeptSendFile[] }).files) : [];
 }
 // A draft's files go with it, with its chat, its bot or its computer, and so do those of its
@@ -258,7 +390,7 @@ onDropped((which, dropped) => {
     try {
       letGoIds(idsIn(name, value));
     } catch {
-      // Not as this app wrote it: the next start finds nothing that names its files.
+      // Unreadable draft data gives no evidence that any of its files can be removed.
     }
   for (const [key, files] of [...kept]) {
     if (!which(key)) continue;
@@ -282,32 +414,43 @@ function storeFiles(): void {
   const secret = heldIds(all.filter((file) => file.besideSecret && !file.unkept));
   // On the disk before, and named for the next start only now.
   const named = heldIds(every.filter((file) => file.onDisk && file.unkept)).filter(isNamed);
+  const others = heldIds(all.filter((file) => !file.besideSecret));
+  // None is written that the next start couldn't find.
+  const nameless = diskless ? [] : others.filter((id) => !isNamed(id));
   // Once what called this is through: a box is being drawn with them.
-  if (secret.length + named.length > 0)
+  if (secret.length + named.length + nameless.length > 0)
     void Promise.resolve().then(() => {
       markKept(secret, { unkept: "other" });
       markKept(named, { unkept: undefined });
+      markKept(nameless, { unkept: "other" });
     });
-  for (const id of heldIds(all.filter((file) => !file.besideSecret))) {
+  for (const id of others) {
+    if (nameless.includes(id)) continue;
     if (storing.has(id)) continue;
     storing.add(id);
     void host
       .invoke({ type: "storeAttachments", attachmentIds: [id] })
       .then((stored) => {
-        if (stored === null) return;
+        if (stored === null) {
+          diskless = true;
+          markKept([id], { unkept: "other" });
+          return;
+        }
         const { there, full } = stored;
         // Only now a restart finds it.
         if (there.includes(id)) markKept([id], { onDisk: true, unkept: undefined });
         if (!there.includes(id) || !isNamed(id))
           markKept([id], { unkept: full.includes(id) ? "full" : "other" });
       })
-      .catch(() => {})
+      .catch(() => markKept([id], { unkept: "other" }))
       .finally(() => storing.delete(id));
   }
 }
 
 let swept = false;
-/** Once in a page: files on the disk that nothing the browser keeps names any more go. */
+/**
+ * Tell the host which files this page still names. Only those files can expire.
+ */
 function sweepFiles(bridge: Host): void {
   if (swept || bridge.info.kind !== "desktop") return;
   swept = true;
@@ -355,12 +498,13 @@ const askSoon = () => void Promise.resolve().then(() => ask());
  */
 export function followHeldFiles(bridge: Host): () => void {
   host = bridge;
+  diskless = false;
   sweepFiles(bridge);
   const look = async () => {
     letGoOfGoneChats(Date.now());
-    // Those on the disk that the browser didn't take the names of: it may by now.
+    // Those the browser didn't take the names of: it may by now, and only then are they written.
     for (const [key, files] of [...kept])
-      if (files.some((file) => file.onDisk && file.unkept)) setKept(key, files);
+      if (files.some((file) => isHere(file) && (file.unkept || !file.onDisk))) setKept(key, files);
     storeFiles();
     // Past what a host holds at most, the first are ones it lost: the next look asks for the rest.
     const attachmentIds = [...kept.values()].flatMap(heldIds).slice(0, MAX_PENDING_ATTACHMENTS);

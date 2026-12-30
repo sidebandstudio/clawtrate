@@ -122,11 +122,24 @@ export const settleNote = (task: Pick<Task, "status">) =>
 
 export type TaskQuestion = { title: string; body: string[]; confirm: string };
 
-export function stopAndSettleQuestion(title: string, botName: string, waiting = 0): TaskQuestion {
+export function stopAndSettleQuestion(
+  title: string,
+  botName: string,
+  waiting = 0,
+  /** The draft in this chat's box goes to another bot. */
+  apart = false,
+): TaskQuestion {
   const body = [`${botName} is still working on this task. Settling it will stop this run.`];
-  if (waiting === 1) body.push("Your waiting message goes back into this chat's message box.");
-  if (waiting > 1)
-    body.push(`Your ${waiting} waiting messages go back into this chat's message box.`);
+  const [messages, go, appear] =
+    waiting === 1
+      ? ["Your waiting message", "goes", "appears"]
+      : [`Your ${waiting} waiting messages`, "go", "appear"];
+  if (waiting > 0)
+    body.push(
+      apart
+        ? `Your draft stays in the message box. ${messages} ${appear} above it.`
+        : `${messages} ${go} back into this chat's message box.`,
+    );
   return {
     title: `Stop and settle “${title}”?`,
     body,
@@ -134,6 +147,8 @@ export function stopAndSettleQuestion(title: string, botName: string, waiting = 
   };
 }
 
+/** First in that question where it is asked again, as it said another number of apps. */
+export const APPS_CHANGED = "The apps made here have changed since you looked.";
 /** The question before deleting a task (F-278); `active` when its run is stopped first. */
 export function deleteQuestion(
   title: string,
@@ -141,11 +156,22 @@ export function deleteQuestion(
   active: boolean,
   /** On the engine, the machine the task is on. */
   on?: string,
+  /** The apps made in it that nobody saved: they go with it, and a saved one stays. */
+  unsavedApps = 0,
+  /** It is another person's chat, whose apps were theirs to save. */
+  theirs = false,
+  recording = false,
 ): TaskQuestion {
+  const apps =
+    unsavedApps === 1
+      ? `1 app made here that ${theirs ? "hasn't been saved" : "you haven't saved"} goes too, with everything kept in it.`
+      : `${unsavedApps} apps made here that ${theirs ? "haven't been saved" : "you haven't saved"} go too, with everything kept in them.`;
   return {
     title: `Delete “${title}”?`,
     body: [
       `This removes the task and its conversation from ${on ?? "the gateway"}. It can't be undone. What ${botName} saved to memory during it stays.`,
+      ...(unsavedApps > 0 ? [`${apps} Saved apps stay in Apps.`] : []),
+      ...(recording ? ["Your Dictate recording in this task goes too."] : []),
       ...(active ? ["Its run is stopped first."] : []),
     ],
     confirm: "Delete",

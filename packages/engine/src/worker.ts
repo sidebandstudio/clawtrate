@@ -22,14 +22,18 @@ export interface EffectReport {
  * Runs an effect. `rest` says whether it waits on a person now: while it does, a task's lane takes
  * no place among `MAX_LANES`. One with no task that rests has done its work and only waits to hear
  * what came of it: it takes no place among `MAX_TASKLESS_LANES` from then on.
+ * After waiting, a handler can call `deferIfPaused` before starting work. It throws to put the
+ * claim back if its kind is now paused.
  */
 export type EffectHandler = (
   effect: Effect,
   rest?: (resting: boolean) => void,
+  deferIfPaused?: () => void,
 ) => Promise<EffectReport | undefined>;
 
-/** The longest a timer can wait: past it, Node fires at once. */
-export const MAX_WAIT_MS = 2 ** 31 - 1;
+/** A timer can pause while the computer sleeps. Look at the wall clock again this soon
+ * while work waits for a deadline, even if nothing else wakes the worker. */
+export const MAX_WAIT_MS = 30_000;
 
 export interface WorkerOptions {
   /** One an effect kind. An effect with none is marked failed. */
@@ -55,7 +59,7 @@ export interface Worker {
   drain(): Promise<void>;
   /**
    * From here on starts no effect of these kinds: each stays queued, its lane behind it. The ones
-   * running go on. With none, what waited starts at once.
+   * running go on unless they call `deferIfPaused`. With none, what waited starts at once.
    */
   pause(kinds: readonly string[]): void;
   /** Lets the effects in hand finish, then runs no more. */
@@ -70,11 +74,11 @@ export interface WorkerHost {
   onQueued(wake: () => void): () => void;
 }
 
-/**
- * What a handler throws when its work could not be finished because the engine is closing. The
- * effect is put back as it was, its attempt not counted, and runs at the next start.
- */
-export class EngineClosingError extends Error {
+/** Put the effect back as it was, without counting the attempt. */
+export class EffectDeferredError extends Error {}
+
+/** A handler couldn't finish because the engine is closing. It runs at the next start. */
+export class EngineClosingError extends EffectDeferredError {
   constructor() {
     super("The engine is closing.");
     this.name = "EngineClosingError";
@@ -129,7 +133,8 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
   const marks = new Map<string, () => void>();
   /** The effect each busy lane is running. */
   const busy = new Map<string, Promise<void>>();
-  const pools = options.pools ?? {};
+  // Steers can occupy every taskless lane waiting for the very turn a Stop needs to end.
+  const pools: Readonly<Record<string, number>> = { "turn.interrupt": 1, ...options.pools };
   /** An effect's own pool, if its kind has one. */
   const poolOf = (effect: Effect): string | undefined =>
     Object.hasOwn(pools, effect.kind) ? effect.kind : undefined;
@@ -187,12 +192,14 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
     }
     let report: EffectReport | undefined;
     try {
-      report = await handler(effect, rest);
+      report = await handler(effect, rest, () => {
+        if (paused.includes(effect.kind)) throw new EffectDeferredError();
+      });
     } catch (error) {
-      const isClosing = error instanceof EngineClosingError;
+      const deferred = error instanceof EffectDeferredError;
       const why = reason(error);
       marks.set(effect.effectId, () =>
-        isClosing ? putBack(db, effect.effectId, now()) : retryOrFail(db, effect, now(), why),
+        deferred ? putBack(db, effect.effectId, now()) : retryOrFail(db, effect, now(), why),
       );
       return writeMarks();
     }
@@ -308,8 +315,6 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
             }
           }
           if (delay !== Infinity) {
-            // No longer than a timer can hold: a far deadline is waited for in steps, each waking to
-            // look again, and nothing is run before it is due.
             const step = Math.min(delay, MAX_WAIT_MS);
             const until = now() + step;
             if (armedUntil === null || until < armedUntil) {

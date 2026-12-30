@@ -1,6 +1,6 @@
 // The composer's dictation bar, the line above it that says where the words go, and the line under
-// the composer after one that couldn't go on. Only the level moves with the voice, by transform
-// alone, and the line above fades in; under reduced motion both are still.
+// the composer after one that couldn't go on or may have missed words. Only the level moves with
+// the voice, by transform alone, and the line above fades in; under reduced motion both are still.
 import { MAX_RECORDING_MS, type SpeechAccess, type SpeechSource } from "@clawtrate/core";
 import {
   useContext,
@@ -162,7 +162,7 @@ export function DictationBar({
           <span className="dictation-dot" aria-hidden="true" />
           {view.phase === "starting"
             ? DICTATION_WORDS.starting
-            : finishing && view.service
+            : finishing
               ? DICTATION_WORDS.transcribing
               : DICTATION_WORDS.dictating}
         </span>
@@ -237,8 +237,9 @@ function ChangeKey() {
 }
 
 /**
- * The line under the composer after a refusal or a stop, with the way to settings. A recording whose
- * words didn't come can be sent again from here, or let go.
+ * The line under the composer after a refusal or a stop, with the way to settings, or after words
+ * that were never settled. A recording whose words didn't come can be sent again from here, or let
+ * go.
  */
 export function DictationNote({
   line,
@@ -269,6 +270,8 @@ export function DictationNote({
             </>
           )}
         </>
+      ) : line.kind !== "failed" ? (
+        DICTATION_WORDS[line.kind]
       ) : (
         <>
           {DICTATION_WORDS.failed(line.message, line.started)}

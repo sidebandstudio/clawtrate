@@ -150,6 +150,12 @@ export const ALLOWED: Record<string, Partial<Record<LiteralKind, AllowedLiterals
       },
     },
   },
+  "apps/tile.css": {
+    paint: {
+      reason: "The icon stays dark against the app's own tint in either theme.",
+      literals: { black: 1 },
+    },
+  },
   "bots/bots.css": {
     shadow: {
       reason: "A switch's knob: its slight lift, the same in every theme.",
