@@ -344,6 +344,8 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/usage.ts:initialUsage.limits.providers":
     "static, an empty list copied on write",
   "packages/core/src/usage.ts:USAGE_RANGES": "static, the four spans a usage history is read for",
+  "packages/core/src/widgets.ts:fill>letters":
+    "one line while it fills, at most two characters past the display limit",
   "packages/core/src/widgets.ts:LOCK": "static, the Lock Screen's places",
   "packages/core/src/widgets.ts:WIDGET_ALIGNS": "static, a widget's words for its layout",
   "packages/core/src/widgets.ts:WIDGET_FILLS": "static, a widget's words for its layout",

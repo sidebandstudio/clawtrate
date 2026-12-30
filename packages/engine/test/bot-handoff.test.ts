@@ -20,7 +20,11 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { startEngine } from "../src/index.ts";
 import { LAST_MESSAGE_TEXT, MOVED_ON_TEXT, NAMED_FILE_TEXT } from "../src/situation.ts";
-import { MAX_MESSAGE_FILES } from "../src/wire/frames.ts";
+import {
+  MAX_MESSAGE_FILE_BYTES,
+  MAX_MESSAGE_FILES,
+  MAX_SENT_FILE_BYTES,
+} from "../src/wire/frames.ts";
 import {
   briefIntro,
   briefTurnText,
@@ -647,23 +651,22 @@ describe("files from a steer, in a request handed to a task of the same bot", ()
       return result;
     };
     const taskId = String(commit("task.create", { botId: "ada" }).events[0]?.taskId);
-    const put = (name: string) => {
-      const payload = { taskId, name, type: "text/plain", size: 5, hash: "a".repeat(64) };
+    const put = (name: string, size: number) => {
+      const payload = { taskId, name, type: "text/plain", size, hash: "a".repeat(64) };
       return String((commit("file.put", payload).events[0]?.payload.file as Frame).id);
     };
     /** A message of the person's with a file of each name: its id. */
-    const send = (text: string, files: string[] = []) =>
-      String(
-        commit("message.send", { taskId, text, files: files.map(put) }).events[0]?.payload
-          .messageId,
-      );
+    const send = (text: string, named: string[] = [], size = 5) => {
+      const files = named.map((name) => put(name, size));
+      return String(commit("message.send", { taskId, text, files }).events[0]?.payload.messageId);
+    };
     const request = send("Get ready.");
     const turnId = String(record.snapshot(taskId).turns[0]?.id);
     commit("turn.begin", { turnId, canSteer: true });
     commit("message.hand", { messageId: request });
     /** A steer given to the agent's program, as the runner marks it before it gives it. */
-    const steer = (text: string, files: string[]) => {
-      const messageId = send(text, files);
+    const steer = (text: string, files: string[], size?: number) => {
+      const messageId = send(text, files, size);
       expect(record.view((state) => state.message(messageId)?.status)).toBe("steered");
       commit("message.hand", { messageId });
       return messageId;
@@ -721,6 +724,16 @@ describe("files from a steer, in a request handed to a task of the same bot", ()
           "second-3.txt, second-4.txt.",
       },
     ]);
+  });
+
+  it("#7025: hands on no more than 256 MB, though a chat holds more, and names the rest", () => {
+    const s = steering();
+    const all = Array.from({ length: MAX_MESSAGE_FILES }, (_, i) => `scan-${i + 1}.txt`);
+    s.steer("Here are the scans.", all, MAX_SENT_FILE_BYTES);
+    const { messages } = s.start("task");
+    const fit = MAX_MESSAGE_FILE_BYTES / MAX_SENT_FILE_BYTES;
+    expect(names(messages[0])).toEqual(all.slice(0, fit));
+    expect(messages[1]?.text).toContain(all.slice(fit).join(", "));
   });
 });
 

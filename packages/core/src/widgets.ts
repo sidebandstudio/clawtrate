@@ -17,7 +17,7 @@ export type WidgetSize = (typeof WIDGET_SIZES)[number];
 
 export const WIDGET_NAME_MAX_CHARS = 40;
 export const WIDGET_TEXT_MAX_CHARS = 200;
-export const WIDGET_BUTTON_CONTROLS = /[\p{Cc}\u202a-\u202e\u2066-\u2069]/u;
+export const WIDGET_BUTTON_CONTROLS = /[\p{Cc}\p{Bidi_Control}]/u;
 export const MAX_WIDGET_DESIGN_BYTES = 16 * 1024;
 export const MAX_WIDGET_DATA_BYTES = 8 * 1024;
 /** The most blocks one size may have once its lists are filled in. */
@@ -369,15 +369,51 @@ const fail = (where: string, what: string): never => {
   throw new WidgetProblem(`${where}: ${what}`);
 };
 
-const filled = (text: string, scopes: readonly WidgetValues[]) =>
-  text
-    .replace(PATHS, (_, path: string) => words(read(path.trim(), scopes)))
-    .replace(/\s+/g, " ")
-    .trim();
-
-function fill(text: unknown, scopes: readonly WidgetValues[], where: string): string {
+function fill(
+  text: unknown,
+  scopes: readonly WidgetValues[],
+  where: string,
+  button?: "label" | "say",
+): string {
   if (typeof text !== "string") return fail(where, "needs words.");
-  const letters = Array.from(filled(text, scopes));
+  function clean(part: string) {
+    if (button && WIDGET_BUTTON_CONTROLS.test(part))
+      return fail(where, "needs button words without control characters.");
+    return part.replace(/\s+/g, " ");
+  }
+  const letters: string[] = [];
+  let space = false;
+  function append(part: string) {
+    for (const letter of part) {
+      if (letter === " ") {
+        space = letters.length > 0;
+        continue;
+      }
+      if (space) letters.push(" ");
+      space = false;
+      letters.push(letter);
+      if (letters.length > WIDGET_TEXT_MAX_CHARS) break;
+    }
+  }
+  // A repeated path can otherwise expand a small design into millions of characters.
+  const values = new Map<string, string>();
+  let start = 0;
+  for (const match of text.matchAll(PATHS)) {
+    append(clean(text.slice(start, match.index)));
+    if (letters.length > WIDGET_TEXT_MAX_CHARS) break;
+    const path = match[1]!.trim();
+    let value = values.get(path);
+    if (value === undefined) {
+      value = clean(words(read(path, scopes)));
+      values.set(path, value);
+    }
+    append(value);
+    if (letters.length > WIDGET_TEXT_MAX_CHARS) break;
+    start = match.index + match[0].length;
+  }
+  if (letters.length <= WIDGET_TEXT_MAX_CHARS) append(clean(text.slice(start)));
+  if (button === "say" && letters.length > WIDGET_TEXT_MAX_CHARS)
+    return fail(where, `is over ${WIDGET_TEXT_MAX_CHARS} letters with its values in it.`);
   return letters.length > WIDGET_TEXT_MAX_CHARS
     ? `${letters.slice(0, WIDGET_TEXT_MAX_CHARS - 1).join("")}…`
     : letters.join("");
@@ -602,14 +638,9 @@ function show(
     case "button": {
       if (size !== "medium" && size !== "large")
         return fail(at, `is for medium and large. A tap on a ${size} widget opens the chat.`);
-      const text = fill(block.text, scopes, `${at}.text`);
-      const say = fill(block.say, scopes, `${at}.say`);
+      const text = fill(block.text, scopes, `${at}.text`, "label");
+      const say = fill(block.say, scopes, `${at}.say`, "say");
       if (text === "" || say === "") return fail(at, "needs words on it and words to say.");
-      if (WIDGET_BUTTON_CONTROLS.test(text) || WIDGET_BUTTON_CONTROLS.test(say))
-        return fail(at, "needs button words without control characters.");
-      // Cut short it would ask for something else.
-      if (Array.from(filled(String(block.say), scopes)).length > WIDGET_TEXT_MAX_CHARS)
-        return fail(`${at}.say`, `is over ${WIDGET_TEXT_MAX_CHARS} letters with its values in it.`);
       const icon =
         block.icon === undefined
           ? undefined

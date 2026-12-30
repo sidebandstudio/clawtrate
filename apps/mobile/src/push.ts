@@ -57,6 +57,21 @@ export type PushChoices = {
   quiet: QuietHours;
 };
 
+export function canStartActivity(
+  device: boolean | number,
+  choices: PushChoices,
+  botId: string,
+  now: number,
+) {
+  return (
+    device !== false &&
+    !(typeof device === "number" && stillOff(device, now)) &&
+    !choices.off.includes(botId) &&
+    !choices.bots?.some(({ id, until }) => id === botId && stillOff(until, now)) &&
+    !inQuietHours(choices.quiet, new Date(now))
+  );
+}
+
 const NONE_OFF: PushChoices = { offKinds: [], off: [], quiet: QUIET_HOURS_DEFAULT };
 
 /** The bot's code in a notification, as the engine's `botCodeOf` makes it from the key's `auth`. */

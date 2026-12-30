@@ -271,6 +271,14 @@ export const TASK_LIST_COMMANDS = {
       ...(reviewedApps && { reviewedApps }),
     });
   },
+  async missingTasks({ keys, stamp }, { client }) {
+    heldToHello(client, stamp);
+    const asked = client.readNow("tasks.missing", { taskIds: keys });
+    if (asked === null) throw new Error(NOT_CONNECTED);
+    const { missing } = (await asked) as { missing: unknown };
+    heldToHello(client, stamp);
+    return Array.isArray(missing) ? keys.filter((key) => missing.includes(key)) : [];
+  },
   async listArchived({ botId, after, stamp }, { client }) {
     const payload = {
       botId,

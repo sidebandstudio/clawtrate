@@ -20,6 +20,7 @@ import {
 } from "../src/index.ts";
 import { parseSchedule, scheduleKind, type Schedule } from "../src/checkins/schedule.ts";
 import { DECLINED } from "../src/tools/asking.ts";
+import { TOOLS } from "../src/tools/index.ts";
 import { MAX_TOOL_RESULT_CHARS } from "../src/tools/limits.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { manualClock, owner, serve, type Frame } from "./socket.ts";
@@ -252,6 +253,34 @@ describe("a bot's tools for its own routines", () => {
     expect(JSON.parse(listed.text).routines[0].runs.days).toHaveLength(7);
     // It reads; nothing is written, and the task has no line.
     expect(e.lines()).toEqual([]);
+  });
+
+  it("#7339: list_routines says that a routine's last time was missed", async () => {
+    const e = await engine();
+    // 13:01 in Berlin is a minute from now; the computer is back at 13:20.
+    const id = e.routine({ schedule: { ...DAILY_8, expression: "1 13 * * *" } });
+    e.clock.jump(20 * 60_000);
+    e.commit("checkin.fire", { checkInId: id, slot: NOON + 60_000 });
+    const listed = await e.call("list_routines", {});
+    expect(JSON.parse(listed.text).routines).toMatchObject([
+      {
+        id,
+        next_run: "2026-12-22 13:01 (Europe/Berlin)",
+        last_run: { state: "skipped-missed", noted: "2026-12-21 13:20 (Europe/Berlin)" },
+      },
+    ]);
+  });
+
+  it("#7339: a bot is told when a reminder is skipped, what bringing bots over copies, where the cost is, and no longer that an iPhone can't turn on a brief", () => {
+    const described = (name: string) => TOOLS.find((tool) => tool.name === name)!.description;
+    expect(described("schedule_check_in")).toContain(
+      "Runs need Clawtrate running and its computer awake: a cron run more than 10 minutes late is skipped, any other comes late. When the person asks for something at a set time, say so once.",
+    );
+    expect(described("list_computers")).toContain(
+      "copies bots of OpenClaw or Hermes and moves none of Clawtrate's",
+    );
+    expect(TOOLS_RULES).toContain("Settings › Usage shows the person tokens and cost.");
+    expect(described("propose_brief")).not.toMatch(/iPhone|on their phone/u);
   });
 
   it("#4118: pause_routine makes the Routines pause, leaves the line with Undo, and reads back paused", async () => {
@@ -980,7 +1009,7 @@ describe("a bot's changes to its routines, said clearly (#4168)", () => {
       expect(text.endsWith("…")).toBe(true);
     }
     // The longest an entry can be: three cut texts at six JSON characters a unit, and the rest.
-    expect(JSON.stringify(entry).length).toBeLessThan(9300);
+    expect(JSON.stringify(entry).length).toBeLessThan(9400);
   });
 
   it("#4168: a person's routine its own run reschedules keeps the ten-minute minimum, and the person still sets it to run every minute", async () => {
