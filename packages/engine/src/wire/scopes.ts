@@ -30,6 +30,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "request.answer": "operate",
   "request.skip": "operate",
   "task.rename": "operate",
+  "task.suggestions.dismiss": "operate",
   "task.pin": "operate",
   "task.mark": "operate",
   "task.archive": "operate",

@@ -290,8 +290,11 @@ export function failureOf(
   const message = text.trim() === "" ? {} : { message: text };
   const status = result.subtype === "success" ? result.api_error_status : undefined;
   if (status === 529 || lastError === "overloaded") return { kind: "busy", ...message };
-  if (status === 429 || lastError === "rate_limit" || limit?.status === "rejected") {
-    // A limit told of while it still allowed says when it resets, not when this refusal ends.
+  const tooMany = status === 429 || lastError === "rate_limit";
+  // Too many requests at once, while the plan's limit was last said to allow more.
+  if (tooMany && (limit?.status === "allowed" || limit?.status === "allowed_warning"))
+    return { kind: "busy", ...message };
+  if (tooMany || limit?.status === "rejected") {
     const resetsAt = limit?.status === "rejected" ? isoFromSeconds(limit.resetsAt) : undefined;
     return {
       kind: "usage_limit",

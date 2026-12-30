@@ -271,10 +271,24 @@ describe("a bot's tools for its own routines", () => {
     ]);
   });
 
+  it("#7996: scheduling and listing a one-time reminder keep its seconds and fraction", async () => {
+    const e = await engine();
+    const answer = await e.call("schedule_check_in", {
+      text: "Check the tide.",
+      at: "2026-12-21T14:00:45.125+01:00",
+    });
+    const when = "2026-12-21 13:00:45.125 (UTC)";
+    expect(answer.text).toContain(`Its first run is at ${when}.`);
+    const listed = await e.call("list_routines", {});
+    expect(JSON.parse(listed.text).routines).toMatchObject([
+      { runs: { once_at: when }, next_run: when },
+    ]);
+  });
+
   it("#7339: a bot is told when a reminder is skipped, what bringing bots over copies, where the cost is, and no longer that an iPhone can't turn on a brief", () => {
     const described = (name: string) => TOOLS.find((tool) => tool.name === name)!.description;
     expect(described("schedule_check_in")).toContain(
-      "Runs need Clawtrate running and its computer awake: a cron run more than 10 minutes late is skipped, any other comes late. When the person asks for something at a set time, say so once.",
+      "Runs need Clawtrate running and its computer awake. After sleep, a one-time or repeating reminder can run late. A cron run more than 10 minutes late is skipped. When the person asks for something at a set time, say so once.",
     );
     expect(described("list_computers")).toContain(
       "copies bots of OpenClaw or Hermes and moves none of Clawtrate's",
