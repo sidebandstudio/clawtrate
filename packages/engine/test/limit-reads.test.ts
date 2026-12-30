@@ -245,6 +245,26 @@ describe("what is kept of an answer", () => {
       expect(out()).not.toBeNull();
     });
 
+    it("#7384: a reading already under way cannot reopen a plan a run just used up", () => {
+      const { reads, clock, record, commit, limits } = setUp();
+      const earlier = reads.take("claude")!;
+      const other = reads.take("codex")!;
+      const until = Date.parse(resetsAt);
+      commit("subscription.limits", { subscriptionId: "claude", limits: used(100) });
+      commit("subscription.out", { subscriptionId: "claude", until });
+      clock.advance(1);
+      earlier(used(42));
+      other(used(7, "primary"));
+      const out = () =>
+        record.shell(clock.now()).subscriptions.find((row) => row.id === "claude")?.out;
+      expect(out()).toEqual({ until, skips: true });
+      expect(limits()?.windows[0]?.usedPercent).toBe(100);
+      expect(limits("codex")?.windows[0]?.usedPercent).toBe(7);
+      // A fresh ask can still clear the stop.
+      reads.take("claude")!(used(3));
+      expect(out()).toBeNull();
+    });
+
     it("#7384: room read before it stopped doesn't end it, beside an answer of one model alone", () => {
       const e = setUp();
       e.reads.take("claude")!(used(42));
