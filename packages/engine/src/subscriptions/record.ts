@@ -42,6 +42,7 @@ import {
   SUBSCRIPTION_NAME_MAX_CHARS,
   type LimitWindow,
   type ShellSubscription,
+  WHOLE_PLAN,
 } from "../wire/frames.ts";
 import { ownPart, programNameOf } from "../wire/subscription-name.ts";
 import { settingKey, settingWritten } from "../setting-written.ts";
@@ -146,6 +147,8 @@ export interface SubscriptionView {
   subscriptionUsed(id: string): boolean;
   /** Whether it is in a folder the engine made and, as far as the record knows, never signed in. */
   neverSignedIn(id: string): boolean;
+  /** Whether its program ever named a plan for it, or a run on it ever finished. */
+  everWorked(id: string): boolean;
 }
 
 /**
@@ -236,6 +239,22 @@ const forgetNeverSignedIn = (db: DatabaseSync, id: string): void => {
   db.prepare("DELETE FROM meta WHERE key = ?").run(neverSignedInKey(id));
 };
 
+/** The meta key that stays once a subscription's program named a plan for it, whatever it says since. */
+const hadPlanKey = (id: string): string => `subscription_had_plan:${id}`;
+
+/** Keeps that a plan was named, by what is kept of the subscription now: before that is replaced. */
+function keepHadPlan(db: DatabaseSync, id: string): void {
+  const row = db
+    .prepare(
+      "SELECT limits_json, models_seen_json FROM subscription_state WHERE subscription_id = ?",
+    )
+    .get(id);
+  const named = [row?.limits_json, row?.models_seen_json].some(
+    (json) => json != null && isLimitName((JSON.parse(String(json)) as Payload).plan),
+  );
+  if (named) writeMeta(db, hadPlanKey(id), 1);
+}
+
 const newBotSubscription = (db: DatabaseSync, agent: BotAgent): string | null =>
   readMeta(db, startsHereKey(agent)) ?? null;
 
@@ -305,6 +324,21 @@ export function subscriptionView(db: DatabaseSync): SubscriptionView {
       return turn !== undefined || state !== undefined;
     },
     neverSignedIn: (id) => readMeta(db, neverSignedInKey(id)) !== undefined,
+    everWorked(id) {
+      if (readMeta(db, hadPlanKey(id)) !== undefined) return true;
+      const state = db
+        .prepare(
+          `SELECT 1 FROM subscription_state WHERE subscription_id = ?
+             AND (json_extract(limits_json, '$.plan') IS NOT NULL
+               OR json_extract(models_seen_json, '$.plan') IS NOT NULL)`,
+        )
+        .get(id);
+      // An older run that doesn't say what it ran on may have been on this one.
+      const finished = db.prepare(
+        "SELECT 1 FROM turns WHERE status = 'finished' AND (subscription_id = ? OR subscription_id IS NULL) LIMIT 1",
+      );
+      return state !== undefined || finished.get(id) !== undefined;
+    },
   };
 }
 
@@ -611,9 +645,6 @@ function storedLimits(json: string, at: number): StoredLimits {
   };
 }
 
-/** The windows of a whole plan, by the ids its program gives them; any other is a part's own. */
-const WHOLE_PLAN = ["five_hour", "seven_day", "primary", "secondary"];
-
 /**
  * When a subscription resets, while all of it is used up at `at`: a turn stopped on its limit, its
  * reset is known and still ahead, and a window of the whole plan is full. With no limits read since
@@ -630,6 +661,14 @@ export function planOutUntil(
   const out = full.some(({ id }) => WHOLE_PLAN.includes(id)) || (!readSince && full.length === 0);
   return out ? kept.outUntil : undefined;
 }
+
+/**
+ * Whether `limits`, read at `at`, say that a plan has room (#7384): a window of its own was read then,
+ * not only kept from before, and none is full, one model's or another quota's included.
+ */
+const hasRoom = ({ windows }: StoredLimits, at: number): boolean =>
+  windows.some(({ id, recordedAt }) => WHOLE_PLAN.includes(id) && recordedAt === at) &&
+  windows.every(({ usedPercent }) => (usedPercent ?? 0) < 100);
 
 /** Whether windows were kept at all, those that have reset since included. */
 const hadWindows = (json: string): boolean => {
@@ -1040,8 +1079,9 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
     /**
      * What the turn runner reports: the limits a session on it said, merged into those stored;
      * nothing when the merge changes nothing. `asked`: its program's answer to the engine's own ask
-     * (`limit-reads.ts`), always kept, with its time. `forget`: another account may be signed in,
-     * so what was kept goes, and with it a usage limit it was marked with.
+     * (`limit-reads.ts`), always kept, with its time; one with room in it ends a usage limit it was
+     * marked with. `forget`: another account may be signed in, so what was kept goes, and with it
+     * that mark.
      */
     "subscription.limits"(state, command) {
       const { subscriptionId, limits: reported, asked, forget } = command.payload;
@@ -1066,7 +1106,10 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
           : mergeLimits(before, reported as Payload, command.at);
       if (limits === null) return NOTHING;
       const payload = { subscriptionId, limits };
-      return { events: [{ kind: "subscription.limits.seen", payload }], effects: [] };
+      const events: NewEvent[] = [{ kind: "subscription.limits.seen", payload }];
+      if (asked === true && kept?.outAt != null && hasRoom(limits, command.at))
+        events.push({ kind: "subscription.back", payload: { subscriptionId } });
+      return { events, effects: [] };
     },
 
     /** A turn on it stopped on a usage limit; `until` when it resets, if the agent said. */
@@ -1133,7 +1176,7 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
       return { events: [{ kind: "subscription.home.kept", payload }], effects: [] };
     },
 
-    /** A turn on it got an answer: a usage limit it was marked with is over. */
+    /** A turn on it got an answer: a usage limit it was marked with is over, as after a reading with room. */
     "subscription.back"(state, command) {
       const { subscriptionId } = command.payload;
       if (typeof subscriptionId !== "string") return NOTHING;
@@ -1225,6 +1268,7 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
 
 const idOf = (payload: Payload): string => String(payload.subscriptionId);
 const clearLimits = (db: DatabaseSync, id: string): void => {
+  keepHadPlan(db, id);
   db.prepare(
     "UPDATE subscription_state SET limits_json = NULL, limits_seen_at = NULL WHERE subscription_id = ?",
   ).run(id);
@@ -1232,6 +1276,7 @@ const clearLimits = (db: DatabaseSync, id: string): void => {
 
 /** A subscription's saved models and what was read of them, cleared. */
 function clearModels(db: DatabaseSync, id: string): void {
+  keepHadPlan(db, id);
   db.prepare(
     `UPDATE subscription_state SET models_json = NULL, models_at = NULL, models_seen_json = NULL
      WHERE subscription_id = ?`,
@@ -1320,6 +1365,7 @@ export const SUBSCRIPTION_PROJECTORS: Record<string, Projector> = {
       );
     }
     forgetNeverSignedIn(db, id);
+    db.prepare("DELETE FROM meta WHERE key = ?").run(hadPlanKey(id));
     keepSubscriptionName(db, id);
     db.prepare("DELETE FROM subscription_state WHERE subscription_id = ?").run(id);
     db.prepare("DELETE FROM subscriptions WHERE id = ?").run(id);
@@ -1352,11 +1398,13 @@ export const SUBSCRIPTION_PROJECTORS: Record<string, Projector> = {
     else writeMeta(db, startsHereKey(agent), id);
   },
   "subscription.limits.seen"(db, event) {
+    keepHadPlan(db, idOf(event.payload));
     db.prepare(
       `INSERT INTO subscription_state (subscription_id, limits_json, limits_seen_at) VALUES (?, ?, ?)
        ON CONFLICT (subscription_id) DO UPDATE SET limits_json = excluded.limits_json,
          limits_seen_at = excluded.limits_seen_at`,
     ).run(idOf(event.payload), JSON.stringify(event.payload.limits), event.occurredAt);
+    keepHadPlan(db, idOf(event.payload));
     forgetNeverSignedIn(db, idOf(event.payload));
   },
   "subscription.limits.forgotten"(db, event) {
@@ -1364,6 +1412,7 @@ export const SUBSCRIPTION_PROJECTORS: Record<string, Projector> = {
   },
   "subscription.models.seen"(db, event) {
     const { models, seen } = event.payload;
+    keepHadPlan(db, idOf(event.payload));
     db.prepare(
       `INSERT INTO subscription_state (subscription_id, models_json, models_at, models_seen_json)
        VALUES (?, ?, ?, ?)
@@ -1375,6 +1424,7 @@ export const SUBSCRIPTION_PROJECTORS: Record<string, Projector> = {
       event.occurredAt,
       typeof seen === "object" && seen !== null ? JSON.stringify(seen) : null,
     );
+    keepHadPlan(db, idOf(event.payload));
     if ((seen as Payload | null)?.signedIn === true) forgetNeverSignedIn(db, idOf(event.payload));
   },
   "subscription.out"(db, event) {

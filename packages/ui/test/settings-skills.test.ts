@@ -17,7 +17,7 @@ import {
 import { createRequire } from "node:module";
 import { createElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { SkillsSection } from "../src/bots/BotSkills.tsx";
+import { SkillsSection, type RemovedSkill } from "../src/bots/BotSkills.tsx";
 import { setBotSettingsOpener, settlement } from "../src/bots/settings-request.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { readDraft, writeDraft } from "../src/kept-drafts.ts";
@@ -79,7 +79,11 @@ afterEach(async () => {
 });
 
 /** The skills on Wren's own page. */
-async function botPage(state: ClawtrateState, bridge: ClawtrateBridge) {
+async function botPage(
+  state: ClawtrateState,
+  bridge: ClawtrateBridge,
+  removed: RemovedSkill | null = null,
+) {
   const children = createElement(SkillsSection, {
     botId: "wren",
     name: "Wren",
@@ -89,7 +93,7 @@ async function botPage(state: ClawtrateState, bridge: ClawtrateBridge) {
     runs: "",
     admin: true,
     connection: state.connection,
-    removed: null,
+    removed,
     changes: { by: () => null, gone: () => [] },
     onOpen: vi.fn(),
     onAdd: vi.fn(),
@@ -105,6 +109,46 @@ async function botPage(state: ClawtrateState, bridge: ClawtrateBridge) {
   opened = tree;
   return tree;
 }
+
+it.each(["restoreBotSkill", "listBotSkills"] as const)(
+  "#7494: Try again in a bot's skills repeats the failed %s request",
+  async (failed) => {
+    const state = stateOf(BOTS);
+    const sent: BridgeCommand[] = [];
+    const bridge = {
+      getState: () => state,
+      subscribe: () => () => {},
+      invoke: async (command: BridgeCommand) => {
+        sent.push(command);
+        if (command.type !== failed) return { own: [], agent: [] };
+        if (sent.filter(({ type }) => type === failed).length === 1)
+          throw new Error("Not connected.");
+        return failed === "listBotSkills" ? { own: [], agent: [] } : undefined;
+      },
+    } as unknown as ClawtrateBridge;
+    const tree = await botPage(state, bridge, {
+      name: "tide",
+      botId: "wren",
+      archived: "tide-1",
+      on: "engine-1",
+    });
+    const press = (label: string) =>
+      act(async () => {
+        const [button] = tree.root.findAll(
+          (node) => node.type === "button" && node.children[0] === label,
+        );
+        await (button!.props.onClick as () => void)();
+      });
+    if (failed === "restoreBotSkill") await press("Undo");
+    await press("Try again");
+    const attempts = sent.filter(({ type }) => type === failed);
+    expect(attempts).toHaveLength(2);
+    expect(attempts[1]).toEqual(attempts[0]);
+    if (failed === "restoreBotSkill")
+      expect(attempts[1]).toMatchObject({ botId: "wren", archived: "tide-1" });
+    expect(tree.root.findAll((node) => node.props.role === "alert")).toHaveLength(0);
+  },
+);
 
 it.each([true, false])(
   "#2112: the bot shows both reasons once under the old skill name, with a local copy %s",
@@ -630,6 +674,261 @@ describe("Settings › Skills", () => {
     says.versionId += "+";
     return { versionId: says.versionId };
   };
+
+  it.each([
+    ["shared", "Undo"],
+    ["bot’s own", "Undo"],
+    ["shared", "continued typing"],
+    ["bot’s own", "continued typing"],
+    ["shared", "reopened draft"],
+    ["shared", "matching text"],
+  ])(
+    "#7071: for a %s skill, %s uses the saved version even when the next read is newer",
+    async (kind, action) => {
+      const sharedSkill = kind === "shared";
+      const name = (sharedSkill ? "shared-" : "own-") + action.split(" ")[0]!.toLowerCase();
+      const says = { versionId: "v1", text: "Before." };
+      const reply = Promise.withResolvers<void>();
+      const page = await mount(
+        sharedSkill
+          ? { shared: [shared(name)], own: [] }
+          : { shared: [], own: [own("wren", name)] },
+        {
+          says,
+          answer: async (command) => {
+            if (command.type !== "saveSharedSkill" && command.type !== "saveBotSkill") return;
+            const expected = command.type === "saveSharedSkill" ? command.versionId : command.hash;
+            if (expected !== says.versionId) throw new Error("This skill changed since.");
+            const revision = expected === "v1" ? "v2" : "v4";
+            Object.assign(says, { versionId: revision, text: command.text });
+            await reply.promise;
+            return sharedSkill ? { versionId: revision } : { hash: revision };
+          },
+        },
+      );
+      await page.open(sharedSkill ? `shared:s-${name}` : `own:wren:${name}`);
+      await page.press(`${W.edit} ${name}`);
+      await page.type("Mine.");
+      await page.press(W.save);
+      expect(says.versionId).toBe("v2");
+      if (action !== "Undo") await page.type("More.");
+      const theirs = action === "matching text" ? "Mine." : "Theirs.";
+      Object.assign(says, { versionId: "v3", text: theirs });
+      await page.settle(reply.resolve);
+      if (action !== "matching text") expect(page.shown()).toContain(theirs);
+      if (action === "reopened draft") {
+        await page.press("Back to Skills");
+        await page.open(`shared:s-${name}`);
+      }
+      await page.press(action === "Undo" ? W.undo : W.save);
+      expect(page.sent.at(-1)).toMatchObject(sharedSkill ? { versionId: "v2" } : { hash: "v2" });
+      expect(says.text).toBe(theirs);
+      expect(page.said).not.toContain(W.undone);
+      expect(page.shown()).toContain(W.overIt);
+      expect(page.shown()).toContain(W.changedSince);
+      expect(page.shown()).toContain(theirs);
+      expect(page.typed()).toBe(action === "Undo" ? "Before." : "More.");
+      // Only a deliberate Save over the conflict can replace the newer words.
+      await page.press(W.save);
+      expect(says.text).toBe(action === "Undo" ? "Before." : "More.");
+    },
+  );
+
+  it.each(["refused", "lost", "unversioned"])(
+    "#7071: after a save is %s, matching text alone never offers Undo",
+    async (result) => {
+      const name = "match-" + result;
+      const says = { versionId: "v1", text: "Before." };
+      const page = await mount(
+        { shared: [shared(name)], own: [] },
+        {
+          says,
+          answer: () => {
+            Object.assign(says, { versionId: "v4", text: "Mine." });
+            if (result !== "unversioned") throw new Error(result);
+          },
+        },
+      );
+      await page.open(`shared:s-${name}`);
+      await page.press(`${W.edit} ${name}`);
+      await page.type("Mine.");
+      await page.press(W.save);
+      expect(page.shown()).not.toContain(W.undo);
+      expect(page.sent).toHaveLength(1);
+    },
+  );
+
+  it("#7071: without a save receipt, continued typing is compared with the version now there", async () => {
+    const says = { versionId: "v1", text: "Before." };
+    const reply = Promise.withResolvers<void>();
+    const page = await mount(
+      { shared: [shared("compare")], own: [] },
+      {
+        says,
+        answer: async () => {
+          await reply.promise;
+          Object.assign(says, { versionId: "v4", text: "Mine." });
+        },
+      },
+    );
+    await page.open("shared:s-compare");
+    await page.press(`${W.edit} compare`);
+    await page.type("Mine.");
+    await page.press(W.save);
+    await page.type("More.");
+    await page.settle(reply.resolve);
+    expect(page.shown()).not.toContain(W.undo);
+    expect(page.shown()).toContain(W.changedSince);
+    expect(page.shown()).toContain(W.overIt);
+    expect(page.shown()).toContain("Mine.");
+    expect(page.typed()).toBe("More.");
+  });
+
+  it("#7071: leaving during Save keeps typing that returns to the original text", async () => {
+    const says = { versionId: "v1", text: "Before.\n" };
+    const reply = Promise.withResolvers<void>();
+    const page = await mount(
+      { shared: [shared("return")], own: [] },
+      {
+        says,
+        answer: async (command) => {
+          await reply.promise;
+          return keeping(says)(command);
+        },
+      },
+    );
+    await page.open("shared:s-return");
+    await page.press(`${W.edit} return`);
+    await page.type("Mine.");
+    await page.press(W.save);
+    await page.type("Before.\n");
+    await page.press("Back to Skills");
+    await page.settle(reply.resolve);
+    await page.open("shared:s-return");
+    expect(says.text).toBe("Mine.");
+    expect(page.typed()).toBe("Before.\n");
+    await page.press(W.save);
+    expect(says.text).toBe("Before.\n");
+  });
+
+  it("#7071: a refused Undo shows the proposed restoration even when someone saved the continued typing", async () => {
+    const says = { versionId: "v1", text: "Before." };
+    const reply = Promise.withResolvers<void>();
+    const page = await mount(
+      { shared: [shared("restore")], own: [] },
+      {
+        says,
+        answer: async (command) => {
+          await reply.promise;
+          return keeping(says)(command);
+        },
+      },
+    );
+    await page.open("shared:s-restore");
+    await page.press(`${W.edit} restore`);
+    await page.type("Mine.");
+    await page.press(W.save);
+    await page.type("More.");
+    await page.settle(reply.resolve);
+    Object.assign(says, { versionId: "v3", text: "More." });
+    const beforeUndo = page.said.length;
+    await page.press(W.undo);
+    expect(page.typed()).toBe("Before.");
+    expect(page.shown()).toContain("More.");
+    expect(page.shown()).toContain(W.changedSince);
+    expect(page.shown()).not.toContain(W.saved("", 0));
+    expect(page.said.slice(beforeUndo)).not.toContain(W.saved("", 0));
+    expect(says.text).toBe("More.");
+  });
+
+  it.each(["Undo", "Save"])(
+    "#7071: %s cannot silently write into another skill with identical text",
+    async (action) => {
+      const name = "replace-" + action.toLowerCase();
+      const says = { versionId: "v1", text: "Before.", made: "100" };
+      const reply = Promise.withResolvers<void>();
+      const page = await mount(
+        { shared: [], own: [own("wren", name)] },
+        {
+          says,
+          answer: async (command) => {
+            if (command.type !== "saveBotSkill") return;
+            await reply.promise;
+            Object.assign(says, { versionId: "v2", text: command.text });
+            return { hash: "v2" };
+          },
+        },
+      );
+      await page.open(`own:wren:${name}`);
+      await page.press(`${W.edit} ${name}`);
+      await page.type("Mine.");
+      await page.press(W.save);
+      if (action === "Save") await page.type("More.");
+      await page.settle(reply.resolve);
+      says.made = "200";
+      if (action === "Save") {
+        await page.press("Back to Skills");
+        await page.open(`own:wren:${name}`);
+      }
+      await page.press(action === "Save" ? W.save : W.undo);
+      expect(page.sent).toHaveLength(1);
+      expect(page.sent[0]).toMatchObject({ made: "100" });
+      expect(says.text).toBe("Mine.");
+      expect(page.typed()).toBe(action === "Save" ? "More." : "Before.");
+      expect(page.shown()).toContain(W.changedSince);
+    },
+  );
+
+  it("#7071: an older engine preserves indentation differences and never offers Undo from text alone", async () => {
+    const says = { versionId: "v1", text: "Before." };
+    const page = await mount(
+      { shared: [shared("indent")], own: [] },
+      {
+        says,
+        answer: (command) => {
+          if (command.type !== "saveSharedSkill") return;
+          Object.assign(
+            says,
+            says.versionId === "v1"
+              ? { versionId: "v2", text: "  Mine.\n" }
+              : { versionId: "v3", text: command.text + "\n" },
+          );
+        },
+      },
+    );
+    await page.open("shared:s-indent");
+    await page.press(`${W.edit} indent`);
+    await page.type("Mine.");
+    await page.press(W.save);
+    expect(page.shown()).toContain(W.changedSince);
+    expect(page.typed()).toBe("Mine.");
+    expect(page.shown()).not.toContain(W.undo);
+    await page.type("  Mine again.");
+    await page.press(W.save);
+    expect(page.typed()).toBeUndefined();
+    expect(page.shown()).not.toContain(W.undo);
+  });
+
+  it("#7071: without a receipt a different skill read back stays beside the draft, with no Undo", async () => {
+    const says = { versionId: "v1", text: "Before." };
+    const page = await mount(
+      { shared: [], own: [own("wren", "older")] },
+      {
+        says,
+        answer: () => {
+          Object.assign(says, { versionId: "v3", text: "Theirs." });
+        },
+      },
+    );
+    await page.open("own:wren:older");
+    await page.press(`${W.edit} older`);
+    await page.type("Mine.");
+    await page.press(W.save);
+    expect(page.typed()).toBe("Mine.");
+    expect(page.shown()).toContain(W.changedSince);
+    expect(page.shown()).toContain("Theirs.");
+    expect(page.shown()).not.toContain(W.undo);
+  });
 
   it("#4321: a refused save keeps what was typed; where the skill changed since, its text now stands beside it, and Save puts the typed one over that, with Undo", async () => {
     const says = { versionId: "v-1", text: "How." };
@@ -1390,6 +1689,33 @@ describe("Settings › Skills", () => {
     expect(page.switched("pip")).toEqual([true, false]);
   });
 
+  it("#7149: a refused Delete reads the skill again before a new question", async () => {
+    for (const ownOnly of [true, false]) {
+      const says = { versionId: "v-1", text: "How." };
+      const library = ownOnly
+        ? { shared: [], own: [own("wren", "tide")] }
+        : { shared: [shared("tide", stands("wren"))], own: [] };
+      const page = await mount(library, {
+        state: giving,
+        says,
+        answer: () => {
+          throw new Error("This skill changed.");
+        },
+      });
+      await page.open(ownOnly ? "own:wren:tide" : "shared:s-tide");
+      await page.press(W.delete);
+      Object.assign(says, { versionId: "v-2", text: "The new instructions." });
+      await page.press(W.deleteIt);
+      expect(page.sent[0]).toMatchObject(ownOnly ? { hash: "v-1" } : { versionId: "v-1" });
+      expect(page.shown()).toContain(says.text);
+      expect(page.shown()).toContain("This skill changed.");
+      expect(page.all((node) => node.props["data-testid"] === "confirm")).toHaveLength(0);
+      await page.press(W.delete);
+      await page.press(W.deleteIt);
+      expect(page.sent[1]).toMatchObject(ownOnly ? { hash: "v-2" } : { versionId: "v-2" });
+    }
+  });
+
   const deletes = (library: SkillLibrary, skill: SharedSkill) => (command: BridgeCommand) => {
     const gone = command.type === "deleteSharedSkill";
     library.shared = gone ? [] : [skill];
@@ -1543,6 +1869,39 @@ describe("Settings › Skills", () => {
     expect(page.shown()).toContain(W.wasOn(""));
     expect(offers()).toBe(1);
     expect(page.button(W.bringBackOf("old"))).toBeDefined();
+  });
+
+  it("#8064: Settings says another copy remains and offers Undo for the one removed", async () => {
+    const page = await mount(
+      { shared: [], own: [{ ...own("wren", "tide"), editable: false }] },
+      { state: giving, answer: () => ({ archived: "tide-1-claude", keptOther: true }) },
+    );
+    await page.open("own:wren:tide");
+    await page.press(W.delete);
+    await page.press(W.deleteIt);
+    expect(page.shown()).toContain("Removed this copy of tide. The other copy is still in place.");
+    await page.press(W.undo);
+    expect(page.sent.at(-1)).toMatchObject({
+      type: "restoreBotSkill",
+      botId: "wren",
+      archived: "tide-1-claude",
+    });
+  });
+
+  it("#7432: a skill the bot keeps where only it changes it can be deleted, and not edited", async () => {
+    const its = { ...own("wren", "tide"), editable: false };
+    const page = await mount(
+      { shared: [], own: [its] },
+      { state: giving, answer: () => ({ archived: "tide-1" }) },
+    );
+    await page.open("own:wren:tide");
+    expect(page.shown()).toContain(W.onlyIts("Wren"));
+    expect(page.all((node) => node.props["data-edit-skill"] === "")).toEqual([]);
+    await page.press(W.delete);
+    await page.press(W.deleteIt);
+    expect(page.sent.at(-1)).toMatchObject({ type: "removeBotSkill", botId: "wren", name: "tide" });
+    await page.press(W.undo);
+    expect(page.sent.at(-1)).toMatchObject({ type: "restoreBotSkill", archived: "tide-1" });
   });
 
   it("#4321: a device that only reads has no Join, no Delete and nothing to bring back", async () => {

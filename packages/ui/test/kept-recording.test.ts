@@ -16,9 +16,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { ChatCovered } from "../src/settings-close.ts";
 import type { CallScope } from "../src/Call.tsx";
-import { Composer, recordingIn } from "../src/Composer.tsx";
+import { Composer, keepTakenBack, recordingIn } from "../src/Composer.tsx";
 import { DICTATION_WORDS } from "../src/dictation.ts";
+import { readDraftApp, writeEntry } from "../src/kept-drafts.ts";
 import { deleteQuestion } from "../src/task-menu.ts";
 import { followUnsent, tasksGone, tasksListed } from "../src/unsent-here.ts";
 import { SECRET_WORDS } from "../src/secret-draft.ts";
@@ -76,10 +78,12 @@ const ELSEWHERE = event(4, "request.answered", {
 let worlds = 0;
 /** A window with one composer at a time, for the task named, on a host that listens with OpenAI. */
 function world({
+  afterReady = [],
   finish = REFUSED,
   again = [WORDS],
   chat,
 }: {
+  afterReady?: readonly SpeechStep[];
   finish?: readonly SpeechStep[];
   /** What comes of each Try again, in turn. */
   again?: readonly (readonly SpeechStep[])[];
@@ -94,7 +98,7 @@ function world({
   const state = chat ? ({ ...initialState, connection } as typeof initialState) : initialState;
   const answers = [...again];
   const number = ++worlds;
-  const source = scriptedSpeech([{ after: 0, event: { kind: "ready" } }], {
+  const source = scriptedSpeech([{ after: 0, event: { kind: "ready" } }, ...afterReady], {
     onFinish: () => finish,
     onAgain: () => answers.shift() ?? WORDS,
   });
@@ -138,11 +142,14 @@ function world({
     speech: source,
   } as unknown as ClawtrateBridge;
   let tree: Renderer;
-  const draw = (task: string) =>
+  const focusRef = { current: null as unknown };
+  const scope = `engine:${number}`;
+  const composer = (task: string, appId?: string) =>
     createElement(BridgeProvider, {
       bridge,
       children: createElement(Composer, {
         key: task,
+        appId,
         bot: { id: "ada", name: "Ada" },
         // Drafts outlive a composer too: each world has its own.
         gateway: `engine:${number}`,
@@ -158,11 +165,13 @@ function world({
         onDismissNotice: () => {},
         onClearNotices: () => {},
         onAnnounce: () => {},
-        focusRef: { current: null },
+        focusRef,
         limits: null,
         canAnswer: true,
       } as unknown as ComponentProps<typeof Composer>),
     });
+  const draw = (task: string, covered = false, appId?: string) =>
+    createElement(ChatCovered.Provider, { value: covered }, composer(task, appId));
   const found = (testId: string) =>
     tree.root.findAll(
       (node) => typeof node.type === "string" && node.props["data-testid"] === testId,
@@ -186,11 +195,30 @@ function world({
     press,
     line,
     text: () => found("composer-input")!.props.value,
+    draft: (text: string) => writeEntry(`${scope}|beds`, text, false, "", null),
+    select: (selectionStart: number, selectionEnd: number) => {
+      focusRef.current = { selectionStart, selectionEnd, focus() {}, setSelectionRange() {} };
+    },
+    takeBack: (text: string) =>
+      act(() =>
+        keepTakenBack(
+          scope,
+          { gatewayId: String(number), taskKey: "beds" },
+          { id: text },
+          { text, attachments: [] },
+        ),
+      ),
     open: (task = "beds") =>
       act(() => {
         tree = create(draw(task));
       }),
-    go: (task: string) => act(() => tree.update(draw(task))),
+    go: (task: string, appId?: string) => act(() => tree.update(draw(task, false, appId))),
+    removeApp: () =>
+      act(() => {
+        const [button] = tree.root.findAllByProps({ "aria-label": "Remove app" });
+        (button!.props.onClick as () => void)();
+      }),
+    app: () => readDraftApp(`engine:${number}|beds`),
     sent,
     /** What is in the chat is `now` from here on. */
     async tell(now: Chat) {
@@ -241,6 +269,7 @@ function world({
         now = { ...now, dictation: "device", keys: [] };
         tell();
       }),
+    settings: (covered: boolean) => act(() => tree.update(draw("beds", covered))),
     hideWindow: () => act(() => hide()),
     /** Dictate for `ms`, then Done: no words come. */
     async fail(ms = 2_000) {
@@ -257,6 +286,49 @@ const FOR = (name: string) =>
   `Dictation stopped. This recording is for ${name}. To transcribe it, choose ${name} in Settings › Voice. Discard`;
 
 describe("a recording that waits", () => {
+  it("#7380: a late transcription replaces only the selection below messages returned while settling", async () => {
+    const at = world({
+      finish: [{ after: 100, event: { kind: "words", text: "Water bed 3.", final: true } }],
+    });
+    at.draft("Today: weed. Then rest.");
+    await at.open();
+    at.select(7, 12);
+    await at.press("dictate");
+    await at.run(2_000);
+    await at.press("dictation-done");
+    await at.takeBack("Second message");
+    await at.takeBack("First message");
+    await at.run(100);
+    expect(at.text()).toBe("First message\n\nSecond message\n\nToday: Water bed 3. Then rest.");
+    await at.close();
+  });
+
+  it("#7380: words begun in an empty box go after the message that comes back", async () => {
+    const at = world({ finish: WORDS });
+    await at.open();
+    await at.press("dictate");
+    await at.run(2_000);
+    await at.takeBack("First.");
+    await at.press("dictation-done");
+    expect(at.text()).toBe("First. Water bed 3.");
+    await at.close();
+  });
+
+  it("#7380: leaving a settling chat puts words heard on the Mac after the returned message", async () => {
+    const at = world({ afterReady: WORDS });
+    at.draft("weed.");
+    await at.open();
+    await at.choose("device");
+    at.select(0, 5);
+    await at.press("dictate");
+    await at.takeBack("Leave this intact.");
+    await at.go("roses");
+    expect(at.text()).toBe("");
+    await at.go("beds");
+    expect(at.text()).toBe("Leave this intact.\n\nWater bed 3.");
+    await at.close();
+  });
+
   it("#7367: deleting the task names its recording and drops it even after leaving the task", async () => {
     const at = world();
     await at.open();
@@ -298,6 +370,35 @@ describe("a recording that waits", () => {
     await at.press("dictate-discard");
     expect(at.source.kept.drops).toBe(1);
     await at.fail();
+    await at.close();
+  });
+
+  it("#7376: taking the app off while speaking keeps Dictate going and leaves it off the message", async () => {
+    const at = world({ finish: WORDS });
+    await at.open();
+    await at.go("beds", "garden");
+    await at.press("dictate");
+    await at.run(2_000);
+    await at.removeApp();
+    expect(at.source.microphoneOn).toBe(true);
+    await at.press("dictation-done");
+    expect(at.text()).toBe("Water bed 3.");
+    expect(at.app()).toBe("");
+    expect(at.source.listens).toBe(1);
+    await at.close();
+  });
+
+  it("#7376: adding the app while the Mac listens keeps the same dictation and tags its words", async () => {
+    const at = world({ finish: WORDS });
+    await at.open();
+    await at.choose("device");
+    await at.press("dictate");
+    await at.go("beds", "garden");
+    expect(at.source.microphoneOn).toBe(true);
+    await at.press("dictation-done");
+    expect(at.text()).toBe("Water bed 3.");
+    expect(at.app()).toBe("garden");
+    expect(at.source.listens).toBe(1);
     await at.close();
   });
 
@@ -466,6 +567,62 @@ describe("a recording that waits", () => {
     }
   });
 
+  it("#7245: Settings stops a service recording and keeps it for Transcribe or Discard", async () => {
+    for (const transcribe of [true, false]) {
+      const at = world({
+        afterReady: [
+          { after: MAX_RECORDING_MS, event: { kind: "limit" } },
+          { after: 0, event: { kind: "sending" } },
+          ...WORDS,
+        ],
+      });
+      await at.open();
+      await at.press("dictate");
+      await at.run(2_000);
+      expect(at.source.microphoneOn).toBe(true);
+      await at.settings(true);
+      expect(at.source.microphoneOn).toBe(false);
+      await at.run(MAX_RECORDING_MS);
+      await at.settings(false);
+      expect(at.source.finishes).toBe(0);
+      expect(at.source.kept).toEqual({ keeps: 1, agains: 0, drops: 0 });
+      expect(at.line()).toContain("Transcribe Discard");
+      await at.press(transcribe ? "dictate-again" : "dictate-discard");
+      expect(at.source.kept.agains).toBe(transcribe ? 1 : 0);
+      expect(at.source.kept.drops).toBe(transcribe ? 0 : 1);
+      expect(at.text()).toBe(transcribe ? "Water bed 3." : "");
+      expect(at.line()).toBeNull();
+      await at.close();
+    }
+  });
+
+  it("#7245: on-device dictation continues while Settings is open", async () => {
+    const at = world({ finish: WORDS });
+    await at.open();
+    await at.choose("device");
+    await at.press("dictate");
+    await at.settings(true);
+    expect(at.source.microphoneOn).toBe(true);
+    await at.settings(false);
+    await at.press("dictation-done");
+    expect(at.text()).toBe("Water bed 3.");
+    await at.close();
+  });
+
+  it("#7245: opening Settings after Done lets the requested transcription finish", async () => {
+    const at = world({ finish: [{ ...WORDS[0]!, after: 1_000 }] });
+    await at.open();
+    await at.press("dictate");
+    await at.run(2_000);
+    await at.press("dictation-done");
+    await at.settings(true);
+    await at.run(1_000);
+    await at.settings(false);
+    expect(at.text()).toBe("Water bed 3.");
+    expect(at.source.kept.keeps).toBe(0);
+    await at.close();
+  });
+
   it("#4658: hiding or closing the window keeps it", async () => {
     const at = world();
     await at.open();
@@ -632,6 +789,30 @@ describe("what a recording was said for", () => {
       expect(JSON.stringify([...storage])).not.toContain(SAID);
       await at.enter();
       expect(at.sent).toMatchObject([{ type: "answerQuestion", questionId: "u1:q1" }]);
+      await at.close();
+    },
+  );
+
+  it.each(between)(
+    "#4124: a recording made while the run that asks for a secret is being stopped is the person's to send once its card has closed, after %s",
+    async (name, happens) => {
+      storage.clear();
+      const stopping = applyEvents(SECRET, [event(4, "turn.stopping", { turnId: "u1" })]);
+      const at = world({ chat: stopping, again: tries(name) });
+      await at.open();
+      await at.fail();
+      await at.tell(
+        applyEvents(stopping, [
+          event(5, "request.skipped", { turnId: "u1", requestId: "q1" }),
+          event(6, "turn.ended", { turnId: "u1", status: "stopped" }),
+        ]),
+      );
+      await happens(at);
+      await at.press("dictate-again");
+      expect([at.text(), at.found("secret-stays")]).toEqual([SAID, undefined]);
+      expect(JSON.stringify([...storage])).not.toContain(SAID);
+      await at.enter();
+      expect(at.sent).toMatchObject([{ type: "sendMessage", text: SAID }]);
       await at.close();
     },
   );

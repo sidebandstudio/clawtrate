@@ -14,7 +14,6 @@ import { SentLinksContext, ThreadLinkChip } from "../ThreadLink.tsx";
 import { writtenBy } from "../whose.ts";
 import { BotRequests, useOpenWhile, WAITING_WORD } from "./BotRequests.tsx";
 import { useCardEnv, type CardEnv } from "./context.tsx";
-import { HANDED_WORDS } from "./handed-words.ts";
 import { BotWords, LineSummary, NoteItem, rememberReturn, useLanded } from "./MessagedCard.tsx";
 import {
   botFor,
@@ -24,7 +23,10 @@ import {
   listedTask,
   spokenLine,
 } from "./model.ts";
+import { HANDED_WORDS } from "./handed-words.ts";
 import { Glyph } from "./parts.tsx";
+
+export { HANDED_WORDS };
 
 /** What the card says has become of the message. */
 type HandedKey =

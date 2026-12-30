@@ -6,6 +6,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import * as wire from "@clawtrate/engine/wire";
 import * as text from "@clawtrate/agents/text";
 import * as engine from "../src/index.ts";
+import { sendFile } from "../src/tools/send-file.ts";
 
 const LIMITS = [
   "MAX_SENT_FILE_BYTES",
@@ -37,6 +38,12 @@ describe("the limits a client must know", () => {
         return LIMITS.filter((name) => new RegExp(`\\b(?:const|let|var)\\s+${name}\\b`).test(text));
       });
     expect(defined).toEqual([]);
+  });
+
+  it("#7025: a chat holds 1 GB of files, one message of a bot 256 MB, and send_file says so", () => {
+    expect(wire.MAX_TASK_FILE_BYTES).toBe(1024 ** 3);
+    expect(wire.MAX_MESSAGE_FILE_BYTES).toBe(256 * 1024 ** 2);
+    expect(sendFile.description).toContain("At most 32 MB a file and 1 GB in one task.");
   });
 });
 

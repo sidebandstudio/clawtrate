@@ -759,6 +759,34 @@ describe("another person's chat on a shared engine", () => {
     expect(nobodys).not.toContain('data-testid="review-team"');
   });
 
+  it("#7496: a newer change in Routines takes Undo off the bot's pause in chat", () => {
+    const pause: EngineLine = {
+      kind: "routine-changed",
+      checkInId: "r1",
+      messageId: "n0",
+      name: "Tides",
+      change: "paused",
+      changeId: "pause",
+      undone: false,
+    };
+    const offered = (change?: string, listedOn = engine.hello, line = pause) =>
+      withItems({}, [{ engineLine: line }], {
+        routines: {
+          ...initialState.routines,
+          status: "loaded",
+          listedOn,
+          routines: [{ id: "r1", name: "Tides", change } as Routine],
+        },
+      }).includes('aria-label="Undo: ');
+    expect(offered("pause")).toBe(true);
+    expect(offered("resume")).toBe(false);
+    expect(offered()).toBe(true);
+    expect(offered("resume", engine.hello - 1)).toBe(true);
+    const older = { ...pause };
+    delete older.changeId;
+    expect(offered("resume", engine.hello, older)).toBe(true);
+  });
+
   it("#3617: a routine's line has no Undo that would put back another person's words, and still its Undo of a time or a pause", () => {
     const line = (change: "message" | "schedule" | "paused"): Partial<TranscriptItem> => ({
       engineLine: {

@@ -115,7 +115,9 @@ function open(
   permissions: Bot["permissions"] = "ask",
   /** On an agent that decides by itself when it asks. */
   decides = false,
+  more: Partial<Bot> = {},
 ) {
+  const said: string[] = [];
   // The keyboard is on the Remove pressed while its row is there, and then nowhere until it is put.
   let keyboard: { isConnected: boolean } | "heading" | null = null;
   vi.stubGlobal("document", {
@@ -127,7 +129,7 @@ function open(
   });
   const on = (gatewayId: string, target: number): ClawtrateState => ({
     ...initialState,
-    bots: [bot("scout", "Scout", { permissions, keptAlways: ["claude"] })],
+    bots: [bot("scout", "Scout", { permissions, keptAlways: ["claude"], ...more })],
     ...(decides && onKiro("scout")),
     connection: {
       ...initialState.connection,
@@ -154,6 +156,7 @@ function open(
   const text = (node: Instance | string): string =>
     typeof node === "string" ? node : node.children.map(text).join(" ");
   return {
+    said,
     async draw() {
       await act(async () => {
         tree = create(
@@ -161,7 +164,7 @@ function open(
             bridge,
             children: createElement(AllowedSection, {
               bots: state.bots,
-              announce: () => {},
+              announce: (line) => said.push(line),
               onClose: () => {},
             }),
           }),
@@ -203,6 +206,28 @@ afterEach(async () => {
 });
 
 describe("#4315: Settings › Allowed without asking", () => {
+  it("#7288: a saved file change stays removable but says it does not apply while Only these files is set", () => {
+    const file = { kind: "file_change" as const, path: "/work/notes.md" };
+    const allowed = [file, COMMAND];
+    const rules = {
+      deny: [],
+      writeOnly: ["notes.md"],
+      status: { deny: {}, writeOnly: "enforced" },
+    };
+    const held = draw([bot("ada", "Ada", { allowed, rules })]);
+    expect(held.text).toContain(
+      "Change notes.md /work/notes.md This answer doesn’t apply while Only these files is on. Blocked by a rule Remove",
+    );
+    expect(held.text).toContain("Run a command git status Remove");
+    expect(held.removes).toEqual([
+      ["Ada: Change notes.md: /work/notes.md", true],
+      ["Ada: Run a command: git status", true],
+    ]);
+    expect(draw([bot("ada", "Ada", { allowed })]).text).toContain(
+      "Change notes.md /work/notes.md Remove",
+    );
+  });
+
   it("#4315: lists each bot that has any, with its day, or Earlier where the record can't say", () => {
     const { text, removes } = draw([
       bot("pip", "Pip", { allowed: [COMMAND, SEARCH], allowedAt: [AT, null] }),
@@ -221,6 +246,55 @@ describe("#4315: Settings › Allowed without asking", () => {
       ["Pip: Search the web: Every search.", true],
       ["Otto: Run a command: git status", true],
     ]);
+  });
+
+  it("#8079: only removing the unblocked permission says Scout will ask again", async () => {
+    const page = open(async () => ({ rules: [], hash: "a" }), undefined, "ask", false, {
+      allowed: [COMMAND, SEARCH],
+      rules: { deny: ["shell"], status: { deny: { shell: "enforced" } } },
+    });
+    await page.draw();
+    expect(page.text()).toContain("Remove one to take back that answer.");
+    await page.press("Remove from Scout: Run a command: git status");
+    await page.press("Remove from Scout: Search the web: Every search.");
+    expect(page.said).toEqual(["Removed", "Scout asks again next time"]);
+  });
+
+  it("#8079: a blocked read offers Remove without promising another prompt", () => {
+    const pip = bot("pip", "Pip", {
+      allowed: [{ kind: "tool", tool: "Read" }],
+      rules: { deny: ["Read"], status: { deny: { Read: "enforced" } } },
+    });
+    const { text, removes } = draw([pip]);
+    expect(text).toContain("Read any file Every file. Blocked by a rule Remove");
+    expect(text).not.toMatch(/asks? again/i);
+    expect(removes).toEqual([["Pip: Read any file: Every file.", true]]);
+  });
+
+  it("#7290: a rule replaces only the blocked permission’s date and leaves Remove available", () => {
+    const rules = { deny: ["shell"], status: { deny: { shell: "enforced" } } };
+    const pip = bot("pip", "Pip", { allowed: [COMMAND, SEARCH], allowedAt: [AT, AT], rules });
+    const { text, removes } = draw([pip]);
+    expect(text).toContain(
+      `git status Blocked by a rule Remove Search the web Every search. ${listDay(AT)} Remove`,
+    );
+    expect(removes).toEqual([
+      ["Pip: Run a command: git status", true],
+      ["Pip: Search the web: Every search.", true],
+    ]);
+    expect(draw([{ ...pip, rules: { deny: [], status: { deny: {} } } }]).text).toContain(
+      `git status ${listDay(AT)} Remove`,
+    );
+    const older = bot("pip", "Pip", { allowed: [COMMAND], rules });
+    expect(draw([older], ["read"]).text).toContain("git status Blocked by a rule Remove");
+    expect(draw([older], ["read"]).removes).toEqual([["Pip: Run a command: git status", false]]);
+  });
+
+  it("#7292: a bot working elsewhere still names the home computer on its only saved answer", () => {
+    const away = draw([bot("pip", "Pip", { allowed: [COMMAND], worksOn: "other" })]);
+    expect(away.text).toContain("Run a command git status Only on studio Remove");
+    expect(away.removes).toEqual([["Pip: Run a command: git status (Only on studio)", true]]);
+    expect(draw([bot("pip", "Pip", { allowed: [COMMAND] })]).text).not.toContain("Only on");
   });
 
   it("#4315: a bot that may use the Mac has a row for it, which only the owner can remove", () => {
@@ -389,7 +463,7 @@ describe("#4315: Settings › Allowed without asking", () => {
         }),
       );
     expect(rules("kiro")).toContain(
-      "You answered Always allow for these. Kiro decides by itself when it asks, whatever is on this list.",
+      "Answered with Always allow. Kiro decides by itself when it asks, whatever is on this list.",
     );
     expect(rules("kiro")).not.toContain("asks again");
     expect(rules(undefined)).toContain("Remove one and Otto asks again.");
