@@ -1437,10 +1437,15 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           }),
           uploads: uploads!,
           bytes: fileBytes,
-          // What waits for a yes, or an answer that is in Clawtrate alone.
-          notify: ({ taskId, what }, personId) => {
+          // A choice, an answer kept here or one that may not have arrived.
+          notify: ({ taskId, what, brief }, personId) => {
             if (personId !== undefined)
-              server?.notifyPerson(personId, taskId, what === "here" ? "finished" : "approval");
+              server?.notifyPerson(
+                personId,
+                taskId,
+                what === "here" ? "finished" : "approval",
+                brief,
+              );
           },
           changed: () => {
             for (const changed of chatsChanged) changed();
@@ -1453,6 +1458,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     };
     if (mayRunWork(folder, version, options.programRoot)) runWork();
     else {
+      const { holdRuns } = server;
+      holdRuns(true);
       // Running as the update watching it needs, its health said, but held until it decides.
       const look = (): void => {
         stopWaiting = () => {};
@@ -1463,7 +1470,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           // Looked at again next time.
         }
         // Once: a failure here ends the process, and its service starts it again, decided.
-        if (may) return runWork();
+        if (may) {
+          holdRuns(false);
+          return runWork();
+        }
         stopWaiting = clock.after(ACTIVATION_LOOK_MS, look);
       };
       stopWaiting = clock.after(ACTIVATION_LOOK_MS, look);

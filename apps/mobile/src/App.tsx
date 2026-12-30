@@ -306,8 +306,8 @@ function machineFor(machines: readonly Runtime[], engineId: string) {
 function workRoute(state: ClawtrateState, row: WorkRow, from: WorkList): Route {
   return row.task
     ? {
-        ...conversationRoute(state, row.task, from),
-        ...("question" in row ? { question: row.question } : {}),
+        ...conversationRoute(state, row.chat ?? row.task, from),
+        ...(row.chat ? { question: null } : "question" in row ? { question: row.question } : {}),
       }
     : { name: "new", botId: row.bot.id, key: null, from };
 }

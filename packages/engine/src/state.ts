@@ -36,6 +36,7 @@ import type { Role } from "./devices/roles.ts";
 import { SETTINGS_PROJECTORS, settingsView } from "./settings.ts";
 import { T3_PROJECTORS, t3View } from "./t3code/record.ts";
 import { SUBSCRIPTION_PROJECTORS, subscriptionView } from "./subscriptions/record.ts";
+import { countSend, firstSuggestions } from "./tasks/first-suggestions.ts";
 import { atRest } from "./tasks/at-rest.ts";
 import { saidAfter } from "./tasks/said-after.ts";
 import { chainOf } from "./tasks/chain.ts";
@@ -50,7 +51,8 @@ import {
 import { askingFrom, noBriefSql, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools/put.ts";
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
-import { forgetAgain, keepAgain, sentAgain } from "./turns/again-kept.ts";
+import { forgetAgain, keepAgain, keepInstruction, sentAgain } from "./turns/again-kept.ts";
+import { repeatsAnswer } from "./turns/repeats-answer.ts";
 import { writtenFrom } from "./tools/written.ts";
 import {
   givenLate,
@@ -596,12 +598,17 @@ const SQL_UNKNOWN_FROM = `SELECT CASE WHEN messages.line_json IS NULL THEN (
            UNION SELECT NULL FROM handoffs
            WHERE source_task_id = ?1 AND reply_back = ${REPLY_GIVEN}
              AND person_id IS NULL AND ${UNKNOWN_REPLY}`;
-const SQL_MOVED_LINES = `SELECT id FROM messages WHERE task_id = ?
-             AND json_extract(line_json, '$.kind') = 'bot-moved'
-             AND COALESCE(json_extract(line_json, '$.from'), json_extract(line_json, '$.notYet')) IS NOT NULL`;
+const SQL_MESSAGES_BY_ROLE = `SELECT id FROM messages WHERE task_id = ?1 AND (
+             (json_extract(line_json, '$.kind') = 'bot-moved'
+              AND COALESCE(json_extract(line_json, '$.from'), json_extract(line_json, '$.notYet')) IS NOT NULL)
+             OR (source IS NOT NULL AND json_extract(line_json, '$.on') IS NOT NULL)
+             OR links_json IS NOT NULL
+             OR id IN (SELECT message_id FROM turns WHERE task_id = ?1 AND status = 'queued'))`;
+const SQL_TURNS_ASKING = "SELECT turn_id AS id FROM requests WHERE task_id = ? AND status = 'open'";
 const SQL_FAILURES = `SELECT id, failure_message AS why FROM turns WHERE task_id = ?
              AND status = 'failed' AND failure_message IS NOT NULL`;
-const SQL_ROLE_SINCE = `SELECT 1 FROM events WHERE sequence > ? AND kind = 'person.role.changed'
+const SQL_ROLE_SINCE = `SELECT 1 FROM events WHERE task_id IS NULL AND sequence > ?
+             AND kind = 'person.role.changed'
              AND json_extract(payload_json, '$.personId') = ? LIMIT 1`;
 const SQL_ENDED_BY_DEVICE = `SELECT person_id FROM messages WHERE task_id = ?
              AND json_extract(line_json, '$.kind') = 'accounts-ended'
@@ -713,6 +720,7 @@ export function stateView(
     get engineId() {
       return readMeta(db, ENGINE_ID) ?? "";
     },
+    firstSuggestions: () => firstSuggestions(db),
     task(id) {
       const row = stmt(db, SQL_TASK_BY_ID).get(id);
       return row === undefined ? undefined : toTask(row);
@@ -860,7 +868,10 @@ export function stateView(
       return id == null ? undefined : String(id);
     },
     saidByRole: (taskId) => [
-      ...stmt(db, SQL_MOVED_LINES)
+      ...stmt(db, SQL_MESSAGES_BY_ROLE)
+        .all(taskId)
+        .map(({ id }) => String(id)),
+      ...stmt(db, SQL_TURNS_ASKING)
         .all(taskId)
         .map(({ id }) => String(id)),
       ...stmt(db, SQL_FAILURES)
@@ -966,6 +977,7 @@ export function stateView(
       );
     },
     sentAgain: (messageId) => sentAgain(db, messageId),
+    repeatsAnswer: (messageIds) => repeatsAnswer(db, messageIds),
     broughtFrom: (taskId) => broughtFrom(db, taskId),
     anewFrom: (taskId) => anewFrom(db, taskId),
     membersIn: (taskId) =>
@@ -1206,6 +1218,7 @@ export const PROJECTORS: Record<string, Projector> = {
     );
   },
   "message.sent"(db, event) {
+    countSend(db, event);
     const { missedRun, routineMade, runsUsed, change } = event.payload;
     const routine =
       routineMade == null ? missedRun : { kind: ROUTINE_MADE, ...(routineMade as Payload) };
@@ -1281,6 +1294,8 @@ export const PROJECTORS: Record<string, Projector> = {
     if (typeof event.payload.via === "string") writeMeta(db, HEARD_SERVICE, 1);
     if (typeof event.payload.again === "string")
       keepAgain(db, text(event, "messageId"), event.payload.again);
+    if (typeof event.payload.instruction === "boolean")
+      keepInstruction(db, text(event, "messageId"), event.payload.instruction);
     copyFiles(db, event);
     linkFiles(db, text(event, "messageId"), files);
     touchTask(db, event);

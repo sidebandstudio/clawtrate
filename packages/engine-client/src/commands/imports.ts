@@ -97,6 +97,7 @@ interface Result {
   id: string;
   status: "running" | "done" | "failed" | "stopped";
   startedAt: number;
+  leavesRemoved?: true;
   /** The first `bots.done` of `bots` are finished. */
   progress?: { bots: { done: number } };
   /** `made` when that run made the bot, absent when it only filled one already here. */
@@ -283,6 +284,7 @@ export const IMPORT_COMMANDS = {
     return {
       id: result.id,
       status: result.status,
+      ...(result.leavesRemoved === true && { leavesRemoved: true as const }),
       // A bot the run made but that isn't ready (`left` has its `bot<Status>`) isn't here to open,
       // though the engine gives its id for Undo.
       bots: result.bots.map(

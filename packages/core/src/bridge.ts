@@ -1162,6 +1162,8 @@ export type BridgeCommand =
       routineId?: string;
       stamp: GatewayStamp;
     }
+  /** The files a person's message carried, as a new routine is given them. */
+  | { type: "readMessageFiles"; key: string; messageId: string; stamp: GatewayStamp }
   /** A file the host holds, sent up for a routine: the save that names it keeps it. */
   | { type: "addRoutineFile"; key: string; attachmentId: string; stamp: GatewayStamp }
   /** After an edit whose answer never came, as `updateRoutine` was sent it. */
@@ -1983,6 +1985,7 @@ export type BridgeCommand =
   | { type: "renameTask"; key: string; label: string; stamp: GatewayStamp }
   /** "Regenerate name" (`task-names.ts`): what it did, as `TaskNameOutcome`. `stamp` as for archiving. */
   | { type: "regenerateTaskName"; key: string; sessionId: string; stamp: GatewayStamp }
+  | { type: "dismissSuggestions"; key: string; messageId: string; stamp: GatewayStamp }
   | { type: "pinTask"; key: string; pinned: boolean; stamp: GatewayStamp }
   /**
    * Mark unread or read; `opened` is the read of opening a task, made only while the connection
@@ -2642,6 +2645,7 @@ export type BridgeResultByType = {
   updateBriefRoutine: RoutineWrite;
   checkRoutineCreate: RoutineSaveCheck;
   readRoutineFiles: RoutineFilesNamed;
+  readMessageFiles: RoutineFile[];
   addRoutineFile: RoutineFile;
   checkRoutineUpdate: RoutineSaveCheck;
   readRoutine: RoutineDetail | null;
@@ -2789,7 +2793,7 @@ export type BridgeResultByType = {
   addBotReference: void;
   removeBotReference: void;
   saveBotSkill: { hash: string } | void;
-  removeBotSkill: { archived: string };
+  removeBotSkill: { archived: string; keptOther?: true };
   restoreBotSkill: void;
   listSharedSkills: SkillLibrary;
   readSharedSkill: SharedSkillRead;
@@ -2818,6 +2822,7 @@ export type BridgeResultByType = {
   setTaskModel: TaskModelReceipt;
   renameTask: void;
   regenerateTaskName: TaskNameOutcome;
+  dismissSuggestions: void;
   pinTask: void;
   markTask: void;
   archiveTask: ArchiveResult;
@@ -2938,6 +2943,8 @@ export type BridgeResultFor<C extends BridgeCommand> = BridgeResultByType[C["typ
 export type HostInfo = {
   kind: "desktop" | "web";
   version: string;
+  /** The app's system, or the web host's kernel, for Get help. */
+  system?: { name: string; version: string };
   /** The name this device gives the gateway when it pairs, for example "Clawtrate Desktop". */
   deviceName?: string;
   /** Set by a host that runs on the person's own computer, for This Mac in Machines and updates. */
@@ -4893,6 +4900,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.routineId === undefined
           ? {}
           : { routineId: id(command.routineId, "routine id") }),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "readMessageFiles":
+      return {
+        type: "readMessageFiles",
+        key: sessionKey(command.key),
+        messageId: id(command.messageId, "message id"),
         stamp: gatewayStampOf(command.stamp),
       };
     case "addRoutineFile":
@@ -6938,6 +6952,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "regenerateTaskName",
         key: sessionKey(command.key),
         sessionId: id(command.sessionId, "session"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "dismissSuggestions":
+      return {
+        type: command.type,
+        key: sessionKey(command.key),
+        messageId: id(command.messageId, "message"),
         stamp: gatewayStampOf(command.stamp),
       };
     case "pinTask":

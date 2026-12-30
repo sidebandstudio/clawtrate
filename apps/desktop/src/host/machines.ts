@@ -866,7 +866,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
 
   /** A machine's bots, under what it is called here, with its own name. */
   const homeOf = (machine: Machine, used: boolean, state: ClawtrateState): BotHome => ({
-    ...botHome(machine.id, shownName(machine), "ssh", used, state),
+    ...botHome(machine.id, shownName(machine), "ssh", used, state, machine.gaveUp !== null),
     ownName: machine.name,
     ownShown: shownComputer(machine.name, knownNames(machine.id)),
     ...(machine.kept?.called === undefined ? {} : { called: machine.kept.called }),

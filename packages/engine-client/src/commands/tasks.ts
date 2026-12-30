@@ -445,6 +445,20 @@ export const TASK_COMMANDS = {
     const given = command.answers[ANSWER];
     if (keys.length !== 1 || given?.length !== 1) throw new Error(ONE_ANSWER);
     const answer = answerOf(request, given[0]);
+    // Codex appends Skip to its choices. A normal answer would become a new message
+    // if the run ends before it arrives. An option or typed answer named Skip still counts.
+    const choice = given[0];
+    if (
+      request.kind === "question" &&
+      typeof choice === "object" &&
+      choice.option === request.options.length - 1 &&
+      "optionId" in answer &&
+      answer.optionId === "decline" &&
+      request.options[choice.option]?.label === "Skip"
+    ) {
+      await client.command("request.skip", { turnId: request.turnId, requestId: request.id });
+      return;
+    }
     const payload = { turnId: request.turnId, requestId: request.id, answer };
     // A private one goes once. After a drop its question says whether it is needed again.
     if (request.secret)

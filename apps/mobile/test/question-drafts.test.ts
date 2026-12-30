@@ -276,6 +276,29 @@ describe("words an answer set aside", () => {
     expect(drafts.files()?.get(key)).toEqual(files);
   });
 
+  it("#8155: a refused direct message set aside during an answer still needs a recipient on relaunch", async () => {
+    const storage = memoryStorage();
+    const drafts = createDrafts(storage);
+    await drafts.ready;
+    const sent = drafts.hold(key, "First", undefined, 0, {
+      kind: "bot",
+      name: "June",
+      botId: "june",
+      insert: "@June",
+      description: null,
+    });
+    drafts.set(key, "Tomorrow", undefined, undefined, { answer: "ask_1", aside: "For Otto" });
+    sent.back();
+    expect(drafts.get(key)).toBe("Tomorrow");
+    expect(drafts.chip(key)).toBeNull();
+    drafts.set(key, "");
+    await drafts.saveBeforePairing();
+    const again = await held(storage);
+    again.set(key, again.aside(key), undefined, undefined, null);
+    expect(again.get(key)).toBe("@June First\nFor Otto");
+    expect(again.chip(key)).toMatchObject({ kind: "bot", insert: "@" });
+  });
+
   it("#6526: a message that comes back over a typed answer joins them", async () => {
     const drafts = createDrafts(memoryStorage());
     await drafts.ready;
@@ -335,4 +358,115 @@ it("F-704: closing the preview survives a relaunch even with no words, only for 
   next.set(key, "", undefined, undefined, { separateFor: "route" });
   await next.drop(key);
   expect(next.separateFor(key)).toBeNull();
+});
+
+it("#8155: loading a draft, refusing a send and relaunching keep answers separate from messages", async () => {
+  const key = `gw-1|${TASK}`;
+  const june = {
+    kind: "bot",
+    name: "June",
+    botId: "june",
+    insert: "@June",
+    description: null,
+  } as const;
+  const kinds = ["plain", "direct", "answer", "secret"] as const;
+  type Kind = (typeof kinds)[number];
+  const question = (kind: Kind) =>
+    kind === "secret"
+      ? { answer: "private", secret: true as const }
+      : kind === "answer"
+        ? "ask_1"
+        : null;
+  const chip = (kind: Kind) => (kind === "direct" ? june : null);
+  const type = (drafts: ReturnType<typeof createDrafts>, kind: Kind, words: string) =>
+    drafts.set(key, words, chip(kind), undefined, question(kind));
+
+  for (const first of kinds)
+    for (const second of kinds) {
+      // Only messages leave the box on Send. An answer stays there until accepted.
+      const paths = ["load", "reload", ...(question(first) ? [] : ["refused", "relaunch"])];
+      for (const via of paths) {
+        const storage = memoryStorage();
+        const writes: string[] = [];
+        const { set } = storage;
+        storage.set = (at, value) => {
+          writes.push(value);
+          return set(at, value);
+        };
+        const before = createDrafts(storage);
+        await before.ready;
+        const one = first + " one";
+        const two = second + " two";
+        let drafts = before;
+        if (via === "load" || via === "reload") {
+          type(before, first, one);
+          await before.saveBeforePairing();
+          drafts = createDrafts(storage);
+          type(drafts, second, two);
+          await drafts.ready;
+          if (via === "reload") {
+            await drafts.saveBeforePairing();
+            drafts = createDrafts(storage);
+            await drafts.ready;
+          }
+        } else {
+          const held = before.hold(key, one, undefined, 0, chip(first));
+          type(before, second, two);
+          if (via === "refused") held.back();
+          else {
+            await before.saveBeforePairing();
+            drafts = createDrafts(storage);
+            await drafts.ready;
+          }
+        }
+        const label = [first, second, via].join(" / ");
+        const parts = [
+          // A newer answer to another question leaves the older words in the message.
+          {
+            kind: first === "answer" && second === "secret" ? ("plain" as const) : first,
+            text: one,
+          },
+          { kind: second, text: two },
+        ].filter(
+          ({ kind, text }) =>
+            kind !== "secret" || (text === two && (via === "load" || via === "refused")),
+        );
+        const messages = parts.filter(({ kind }) => !question(kind));
+        const answers = parts.filter(({ kind }) => question(kind));
+        const current = answers.at(-1);
+        if (current) {
+          expect.soft(drafts.chip(key), label).toBeNull();
+          expect
+            .soft(drafts.questionId(key), label)
+            .toBe(current.kind === "secret" ? "private" : "ask_1");
+          expect.soft(drafts.get(key), label).toBe(
+            answers
+              .filter((a) => a.kind === current.kind)
+              .map((a) => a.text)
+              .join("\n"),
+          );
+          expect
+            .soft(drafts.aside(key), label)
+            .toBe(
+              messages.map((m) => (m.kind === "direct" ? "@June " + m.text : m.text)).join("\n"),
+            );
+          await drafts.saveBeforePairing();
+          drafts.set(key, "");
+        }
+        const parked = drafts.aside(key);
+        if (parked) drafts.set(key, parked, undefined, undefined, null);
+        if (messages.length) {
+          expect.soft(drafts.questionId(key), label).toBeNull();
+          for (const m of messages) expect.soft(drafts.get(key), label).toContain(m.text);
+          if (messages.some((m) => m.kind === "direct")) {
+            expect.soft(drafts.chip(key)?.kind, label).toBe("bot");
+            if (parked || messages.some((m) => m.kind === "plain"))
+              expect.soft(drafts.chip(key)?.botId, label).toBeUndefined();
+            else expect.soft(drafts.chip(key)?.botId, label).toBe("june");
+          } else expect.soft(drafts.chip(key), label).toBeNull();
+        }
+        await drafts.saveBeforePairing();
+        expect.soft(writes.join(""), label).not.toMatch(/secret (one|two)/);
+      }
+    }
 });

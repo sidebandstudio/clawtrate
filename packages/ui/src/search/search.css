@@ -211,6 +211,11 @@
 .s-row[aria-selected="true"] {
   background: var(--bg-selected);
 }
+/* Focus stays in Search, so a theme whose selected fill can't be seen needs another mark. */
+:root[data-selected-fill="unseen"] .s-row[aria-selected="true"] {
+  outline: 2px solid var(--accent-line);
+  outline-offset: -2px;
+}
 .s-lead {
   flex: none;
   display: inline-flex;
