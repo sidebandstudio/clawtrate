@@ -492,12 +492,13 @@ function PendingQuestion({
     setPressing(true);
     setRefused(null);
     const over = card.error;
+    const clear = keptDrafts.clearOnReceipt(draftKey);
     // Sent through the card's own `invoke`, which sends nothing this connection may not answer.
     const result = pressQuestion(bridge, env.invoke, shown, command);
     presses.set(draftKey, result);
     void result.then((reason) => {
       if (presses.get(draftKey) === result) presses.delete(draftKey);
-      if (reason === null) keptDrafts.delete(draftKey);
+      if (reason === null) clear();
       setRefused(reason === null ? null : { words: reason, over });
       setPressing(false);
     });
