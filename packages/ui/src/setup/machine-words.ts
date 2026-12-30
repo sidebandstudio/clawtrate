@@ -92,6 +92,7 @@ export const MACHINE_WORDS = {
   linger: (name: string) =>
     `Your bots there stop when you sign out of ${name}, and ${name} didn't let Clawtrate change that. To keep them running, run this once on ${name}:`,
   // What stopped a run: one line, then the one thing to do.
+  checkAgain: "Check again",
   checkSsh: "Check name and user",
   connectByCode: "Connect with a code",
   codeRequiresApp: "Clawtrate has to be running on that computer already.",
@@ -148,19 +149,13 @@ export const MACHINE_WORDS = {
     "Type Optional features in Start and open it. In Settings, add OpenSSH Client, then press Try again.",
   noSshInfo: (here: string) =>
     `Clawtrate reaches other computers with OpenSSH, an optional part of Windows. Adding it takes an administrator of ${here}.`,
+  keyLocked: (name: string) => `Your SSH key for ${name} is locked`,
+  keyLockedLine:
+    "It needs its passphrase. Connect with a code instead, or unlock the key and press Check again.",
   // The steps: https://learn.microsoft.com/windows-server/administration/openssh/openssh_keymanagement
-  keyLocked: (name: string) => `Your SSH key for ${name} needs its passphrase.`,
-  keyLockedLine: [
-    "Run the command below in PowerShell as an administrator. Then run ",
-    { command: "ssh-add" },
-    " in a normal PowerShell window, type the passphrase and press Try again.",
-  ],
+  unlockOnWindows:
+    "To unlock the key, run this in PowerShell as an administrator. Then run ssh-add in a normal PowerShell window and type the passphrase. If your key's file has a name of its own, add its path after ssh-add.",
   agentOn: "Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent",
-  keyLockedInfo: [
-    "Clawtrate can't ask for a passphrase, so Windows' SSH agent has to hold the key. It is off until an administrator turns it on. ",
-    { command: "ssh-add" },
-    " finds a key with a usual name, like id_ed25519. For any other key, add its file's path after it.",
-  ],
   rootTitle: "Clawtrate doesn't run bots as root.",
   rootLine: (name: string) => `Sign in to ${name} as your own user, or add one.`,
   keyNotKept: (name: string) => `Can't check ${name}'s key`,
@@ -269,6 +264,17 @@ export function sshProblem(title: string, target: string) {
   };
 }
 
+/** A locked key, as an add and a lost connection say it. `here` is the computer that holds the key. */
+export const passphraseWords = (name: string, here: string) => ({
+  title: MACHINE_WORDS.keyLocked(name),
+  line: [MACHINE_WORDS.keyLockedLine],
+  byCode: true as const,
+  button: "checkAgain" as const,
+  ...(here === "this PC" && {
+    others: { line: MACHINE_WORDS.unlockOnWindows, code: MACHINE_WORDS.agentOn },
+  }),
+});
+
 /** What a stopped run says: its one line, then the one thing to do. */
 export type StopWords = {
   title: string;
@@ -279,13 +285,15 @@ export type StopWords = {
   info?: LinePart[];
   /** The SSH name to check, which may differ from the name in Computers. */
   checkSsh?: string;
+  /** A setup code is the first way on. */
+  byCode?: true;
   /** What a person who knows why can do in Terminal, behind Other ways. */
   others?: { line: string; code: string };
   /** Its engine has no key to show: its page has Make a new key, which asks first. */
   newKey?: true;
   /** It stopped where its window asks (`TrustComputer.tsx`): that was cancelled, or is still to come. */
   asked?: true;
-  button?: "tryAgain" | "installAgain" | "connect";
+  button?: "tryAgain" | "checkAgain" | "installAgain" | "connect";
   /**
    * Said under Add a machine's field instead, where another name can be typed: `refused`, a name
    * ssh can't use; `said`, a machine Clawtrate can't run bots on, which isn't a wrong name.
@@ -376,14 +384,7 @@ export function stopWords(
       return { title: W.keyUnread(name), line: [W.keyUnreadLine], ...tryAgain };
     }
     case "sign-in-failed":
-      if ((result as { why?: unknown }).why === "passphrase")
-        return {
-          title: W.keyLocked(name),
-          line: [...W.keyLockedLine],
-          code: W.agentOn,
-          info: [...W.keyLockedInfo],
-          ...tryAgain,
-        };
+      if ((result as { why?: unknown }).why === "passphrase") return passphraseWords(name, here);
       return { ...sshProblem(W.signInFailed(name), run.name), ...tryAgain };
     case "unreachable": {
       const online = added ? W.checkOn(name) : W.checkOnline(run.name);
@@ -525,6 +526,7 @@ export const MACHINES_WORDS = {
   notConnected: "Not connected",
   /** This computer's own line: where the bots live, and where they don't yet (its row ends it). */
   hereOn: (here: string, inApp: boolean) => `Bots work while ${awake(here, inApp)}.`,
+  /** In its place where this computer's bots came with a copy and don't work here (`CopiedRow`). */
   hereOff: (here: string, inApp: boolean) => `Bots here work while ${awake(here, inApp)}`,
   /** A machine added over SSH that the app isn't working with, and that didn't let it go. */
   notInUse: "Not in use",
@@ -605,6 +607,23 @@ export const MACHINES_WORDS = {
   removeCodeTitle: (name: string, here: string) => `Remove ${name} from ${here}?`,
   removeCodeLine: (name: string) => `Clawtrate and your bots keep running on ${name}.`,
   removedCode: (name: string, here: string) => `Removed ${name} from ${here}.`,
+  /** Under what any of these removals does, while something typed for its bots goes with it (#6468). */
+  removeTyped: (
+    { chats, entries, unsaved }: { chats: number; entries: number; unsaved: boolean },
+    from: string,
+  ) => {
+    const what = [
+      ...(chats === 0
+        ? []
+        : [`unsent words or files in ${chats} ${chats === 1 ? "chat" : "chats"}`]),
+      ...(entries === 0 ? [] : [`${entries} unsaved app ${entries === 1 ? "entry" : "entries"}`]),
+      ...(unsaved ? ["unsaved changes for its bots"] : []),
+    ];
+    const last = what.pop()!;
+    const all = what.length === 0 ? last : `${what.join(", ")} and ${last}`;
+    return `${all[0]!.toUpperCase()}${all.slice(1)} will be deleted from ${from}. To keep any, go back and copy them first.`;
+  },
+  removeWithTyped: "Delete and remove",
   /**
    * This Mac's background engine (#4124): its row's grey line, and what Remove says of it, which
    * takes it from this app, not from this Mac.
@@ -617,8 +636,6 @@ export const MACHINES_WORDS = {
   /** Under it, where a device that joins waits for a yes. */
   removeThisMacBack: (here: string) =>
     `To come back, it needs a yes on another device, or the administrator's command on ${here}.`,
-  /** Said of any computer whose Remove takes along a message typed here for a bot there. */
-  unsentGoes: "Messages you haven't sent there go too, with their files.",
   /** Add a computer, or Remove, pressed while another window's setup runs: nothing else happens. */
   setupElsewhere: "A computer is being set up in another window.",
   /** The same, pressed while a removal runs, or a setup in this window. */
@@ -694,6 +711,16 @@ export const MACHINES_WORDS = {
   noBotsThere: (name: string, home: string) => `${name} stops running bots for ${home}.`,
   noSubscription: "No subscription chosen",
   removeWorkFailed: (name: string) => `Couldn't remove ${name}. Press Try again.`,
+  /** Remove's sheet, first: the bots with a run in progress on `name`; `maybe`, one that may be. */
+  runsThere: (bots: readonly string[], name: string, maybe: boolean) =>
+    `${namesInLine(bots)} ${bots.length === 1 ? "has a run" : "have runs"} in progress${maybe ? ", which may be" : ""} on ${name}. Removing that computer can interrupt ${bots.length === 1 ? "it" : "them"}.`,
+  /** The same where Remove stops the engine on `name` itself, so every run of its bots. */
+  runsStopped: (bots: readonly string[], name: string) =>
+    `${namesInLine(bots)} ${bots.length === 1 ? "has a run" : "have runs"} in progress. Removing ${name} can interrupt ${bots.length === 1 ? "it" : "them"}.`,
+  stopUnknown: (name: string) =>
+    `Clawtrate can't tell right now if a run is in progress on ${name}. Removing that computer can interrupt one.`,
+  runsUnknown: (name: string) =>
+    `Clawtrate isn't connected to your bots right now, so it can't tell if a run is in progress on ${name}. Removing that computer can interrupt one.`,
   // Add a computer: a code for one to join, and setting one up over SSH.
   workTitle: "Run your bots on another computer",
   workLine: (home: string) =>

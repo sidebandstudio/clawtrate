@@ -114,8 +114,6 @@ export const APPS_WORDS = {
   restore: "Restore",
   purge: "Delete for good",
   purgeTitle: (name: string) => `Delete “${name}” for good?`,
-  purgeBody: (count: number) =>
-    `The app and its ${count.toLocaleString()} ${count === 1 ? "entry" : "entries"} will be lost. This can’t be undone.`,
   current: "Current",
   design: (n: number) => (n === 1 ? "Original design" : `Design ${n}`),
   noDesigns: "No other designs yet",

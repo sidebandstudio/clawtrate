@@ -506,6 +506,10 @@ const SQL_HELD_FILE = `SELECT files.* FROM files
              JOIN messages ON messages.id = files.message_id AND messages.task_id = files.task_id
            WHERE files.id = ? AND files.task_id = ? AND messages.by_client = 1 AND ${PERSON_WROTE}`;
 const SQL_SENT_BY_CLIENT = "SELECT by_client FROM messages WHERE id = ?";
+// A routine can fail before a reply. Other turns in the same chat aren't its runs.
+const SQL_FAILED_ROUTINE_RUN = `SELECT 1 FROM turns JOIN messages ON messages.id = turns.message_id
+  WHERE turns.status = 'failed' AND turns.failure_kind IS NOT 'machine-away'
+    AND messages.check_in_id IS NOT NULL`;
 // The task's first message says what the task is, so it moves only when the next is a person's too.
 const SQL_OVERTAKEN = `SELECT 1 FROM messages AS own
   WHERE own.id = ? AND ${ownWords("own")}
@@ -963,11 +967,16 @@ export function stateView(
     },
     askingFrom: (taskId, takes) => askingFrom(db, taskId, takes),
     unreadOf: (person) => unreadOf(db, person),
+    failedRoutineRun: (turnId) =>
+      stmt(db, `${SQL_FAILED_ROUTINE_RUN} AND turns.id = ?`).get(turnId) !== undefined,
     newsAfter: (taskId, sequence) =>
       stmt(
         db,
         `SELECT 1 FROM events WHERE task_id = ? AND sequence > ?
-           AND kind IN ('bot.message', 'message.sent', 'file.sent', 'request.changed') LIMIT 1`,
+           AND (kind IN ('bot.message', 'message.sent', 'file.sent', 'request.changed')
+             OR (kind = 'turn.ended' AND EXISTS (
+               ${SQL_FAILED_ROUTINE_RUN} AND turns.id = json_extract(events.payload_json, '$.turnId')
+             ))) LIMIT 1`,
       ).get(taskId, sequence) !== undefined,
     atRest: (taskIds, now) => atRest(db, taskIds, now),
     saidAfter: (sequence, where) => saidAfter(db, sequence, where),

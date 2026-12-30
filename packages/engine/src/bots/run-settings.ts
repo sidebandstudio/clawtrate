@@ -8,6 +8,7 @@
 // tokens (#4659), of which it sets the number alone.
 // A newer change of the setting marks the line (`replacedBy`, in the record's `bot.set`), so an
 // older Undo never replaces it, whatever it set.
+import { settingRefusal } from "../setting-refusal.ts";
 import { levelName } from "@clawtrate/agents";
 import { effortOn, shownList } from "../agents/models.ts";
 import type { BotRow } from "./record.ts";
@@ -54,11 +55,12 @@ export const effortGoneRefusal = (level: string) =>
   `That bot's model doesn't offer ${levelName(level)} now, so it was left as it is.`;
 
 /** Why a bot's own change of its daily run limit is refused, in words it can pass on. */
-export const ONLY_LOWER = (now: number) => ({
-  refused:
-    "Only the person can raise your daily run limit or turn it off, in your settings. It is " +
-    `${now} now. Nothing was changed.`,
-});
+export const ONLY_LOWER = (now: number) =>
+  settingRefusal(
+    "Only the person can raise your daily run limit or turn it off. It is " +
+      `${now} now. Nothing was changed.`,
+    { part: "run-limit" },
+  );
 const LIMIT_NOT_ASKED = {
   refused:
     "You can lower your daily run limit only when the person asks you to in the chat. Nothing was " +
@@ -70,12 +72,13 @@ export const weekLimitText = ({ tokens, pause, until }: KeptWeekLimit): string =
   `${tokensText(tokens)} tokens ${until === null ? "every week" : "this week only"}, and ` +
   (pause ? "pauses new work" : "only warns");
 /** Why a bot's own change of its weekly limit is refused, with the limit as it is `now`. */
-const ONLY_LOWER_WEEK = (now: KeptWeekLimit | undefined) => ({
-  refused:
+const ONLY_LOWER_WEEK = (now: KeptWeekLimit | undefined) =>
+  settingRefusal(
     "Only a person can raise or remove your weekly limit, or change what it does or how long it " +
-    `holds, in Settings › Usage. ${now ? `It is ${weekLimitText(now)}` : "You have none now"}. ` +
-    "Nothing was changed.",
-});
+      `holds. ${now ? `It is ${weekLimitText(now)}` : "You have none now"}. ` +
+      "Nothing was changed.",
+    { part: "week-limit" },
+  );
 const WEEK_NOT_ASKED = {
   refused:
     "You can set your weekly limit only when the person asks you to in the chat. Nothing was " +

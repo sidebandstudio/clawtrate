@@ -389,8 +389,7 @@ describe("#3873: a bot copies a bot when the person asks", () => {
 
 const DELETED =
   "Deleted Writer. Its folder stays on this computer. The task shows a line saying so, and the " +
-  "person can undo this from this chat on their computer. To delete its folder too, the person undoes " +
-  "this first and then deletes it in its settings.";
+  "person can undo this from this chat on their computer. Only the person can delete its folder, after Undo.";
 
 describe("#3873: a bot deletes a bot when the person asks, once they allow it", () => {
   /** The change its line keeps, in Ana's chat. */
@@ -431,8 +430,6 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
         "- Its tasks, with the files sent in them, and its routines",
         "- Its folder, with its job, instructions, memory, skills and files",
         "- What Writer said in other bots' tasks",
-        "",
-        "To delete the folder too, use Delete in Writer's settings instead.",
       ].join("\n"),
     });
     // Only who may delete a bot in Settings may allow it.
@@ -666,7 +663,7 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
     e.asked();
     expect(await e.call(deleteBot, { bot: "Ana" })).toEqual({
       refused:
-        "You can't delete yourself: this chat would go with you. The person can do it in your settings.",
+        "You can't delete yourself: this chat would go with you. Only the person can delete you.",
     });
     e.asked("writer");
     expect(await e.call(deleteBot, { bot: "Writer" })).toEqual({
@@ -674,7 +671,7 @@ describe("#3873: a bot deletes a bot when the person asks, once they allow it", 
     });
     e.sql("UPDATE bots SET status = 'failed', failure = 'missing' WHERE id = 'kit'");
     expect(await e.call(deleteBot, { bot: "Kit" })).toEqual({
-      refused: "Kit's folder is missing. The person can delete it in its settings.",
+      refused: "Kit's folder is missing. Only the person can delete it.",
     });
     e.sql("UPDATE bots SET status = 'ready', works_on = 'elsewhere' WHERE id = 'kit'");
     expect(await e.call(deleteBot, { bot: "Kit" })).toEqual({

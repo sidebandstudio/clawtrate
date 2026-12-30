@@ -67,7 +67,7 @@ export function NoConnections({
   /** No account can be connected here: the computer its bots run on, for the line that says so. */
   notHere?: string | undefined;
   /** Null for a Member, who connects none. */
-  onAdd: (() => void) | null;
+  onAdd: React.MouseEventHandler<HTMLButtonElement> | null;
 }) {
   return (
     <SettingsPage>

@@ -22,7 +22,8 @@ export const ask = (kind: "question" | "approval"): ScriptStep => ({
 /** An engine on the record at `path`, whose bot plays `turns`. */
 export function start(path: string, turns: ScriptStep[][]) {
   const record = testRecord(path, { newId: randomUUID });
-  const clock = manualClock();
+  const time = manualClock();
+  const clock = { ...time, elapsed: time.now };
   clock.advance(10_000);
   const held: (() => void)[] = [];
   const sleep = () => new Promise<void>((resolve) => held.push(resolve));

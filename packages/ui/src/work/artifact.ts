@@ -29,7 +29,7 @@ import {
   typeWords,
   type Kind,
 } from "./file-kind.ts";
-import type { Table } from "./table.ts";
+import { EXCEL_SEPARATOR, type Table } from "./table.ts";
 
 /** What the pane draws for a file's bytes. */
 export type ArtifactBody =
@@ -80,15 +80,31 @@ export function looksLikePdf(bytes: Uint8Array): boolean {
   return head.includes("%PDF-");
 }
 
-/** The bytes as text, strictly UTF-8 and without NUL characters; null when they aren't text. */
-export function textOf(bytes: Uint8Array): string | null {
+/** Only plain text and tables may fall back to a different encoding. */
+export function textOf(bytes: Uint8Array, kind?: Kind): { text: string; encoding?: string } | null {
   let text: string;
+  let encoding: string | undefined;
   try {
     text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch {
-    return null;
+    if (kind !== "text" && kind !== "csv" && kind !== "tsv") return null;
+    const label =
+      bytes[0] === 0xff && bytes[1] === 0xfe
+        ? "utf-16le"
+        : bytes[0] === 0xfe && bytes[1] === 0xff
+          ? "utf-16be"
+          : "windows-1252";
+    try {
+      text = new TextDecoder(label, { fatal: true }).decode(bytes);
+    } catch {
+      return null;
+    }
+    encoding = label === "windows-1252" ? "Windows-1252" : "UTF-16";
   }
-  return text.includes("\u0000") ? null : text;
+  // Any bytes decode as Windows-1252, so a control character there says it is no text. In UTF-8 a
+  // log's colours and an old source's page breaks are text.
+  if (encoding ? /(?![\t\r\n])\p{Cc}/u.test(text) : text.includes("\u0000")) return null;
+  return encoding ? { text, encoding } : { text };
 }
 
 const PREVIEWED_PICTURE_NAMES = new Set(["gif", "jpeg", "jpg", "png", "svg", "webp"]);
@@ -116,7 +132,7 @@ export function comparisonKind(name: string, mimeType: string | null) {
 /**
  * What the pane draws, from the file's name, the type the gateway served it as (else the type
  * its message gave) and its bytes. A name or type is never enough by itself: a PDF must start as
- * one, a picture as its type does, and text must be UTF-8. A file named as nothing in particular
+ * one, a picture as its type does, and text must decode. A file named as nothing in particular
  * whose bytes are text is shown as text. It is first what the row's words say (`kindOf`), when
  * the bytes are one; when they aren't (a PDF served as a zip, a report served as a PDF), it is
  * what the name says, when the bytes are that, so nothing the name alone opened loses its preview.
@@ -147,7 +163,7 @@ function bodyAs(kind: Kind, type: string | null, bytes: Uint8Array): ArtifactBod
   // An SVG is a picture made of text: drawn only when its bytes are an SVG document.
   if (kind === "svg") {
     const text = textOf(bytes);
-    if (text !== null && looksLikeSvg(text)) return "svg";
+    if (text !== null && looksLikeSvg(text.text)) return "svg";
     if (type === "image/svg+xml") return "none";
   }
   if (kind === "picture") {
@@ -165,7 +181,7 @@ function bodyAs(kind: Kind, type: string | null, bytes: Uint8Array): ArtifactBod
       : "none";
   // Text of any kind, or a file its name and type say nothing of, shown as text when it is text.
   const unknown = kind === "other" && (type === null || GENERIC_TYPES.has(type));
-  if ((TEXT_KINDS.has(kind) || unknown) && textOf(bytes) !== null) {
+  if ((TEXT_KINDS.has(kind) || unknown) && textOf(bytes, kind) !== null) {
     if (kind === "markdown") return "markdown";
     if (kind === "html") return "html";
     if (kind === "csv" || kind === "tsv") return "table";
@@ -218,10 +234,40 @@ const TEXT_KINDS = new Set<Kind>(["markdown", "html", "csv", "tsv", "json", "svg
  * The delimiter of a file the pane draws as a table: from the same decision as its words and its
  * body (`kindOf`, the type's parameters aside), else from its name, as `bodyOf` falls back to it.
  */
-export function delimiterOf(name: string, mimeType: string | null): "," | "\t" {
+export function delimiterOf(
+  name: string,
+  mimeType: string | null,
+  preview?: Preview,
+): "," | ";" | "\t" {
   const kind = kindOf(name, mimeType);
   const table = kind === "csv" || kind === "tsv" ? kind : kindOfName(name);
-  return table === "tsv" ? "\t" : ",";
+  if (table === "tsv") return "\t";
+  if (!preview?.text.includes(";")) return ",";
+  if (EXCEL_SEPARATOR.test(preview.text)) return ";";
+
+  // The preview normalises line ends. A cut can leave its last record incomplete.
+  const text = preview.cut || preview.text.endsWith("\n") ? preview.text : preview.text + "\n";
+  let quoted = false;
+  let commas = 0;
+  let semicolons = 0;
+  let width = 0;
+  let rows = 0;
+  const commaCounts = new Set<number>();
+  for (const c of text) {
+    // A doubled quote switches out and straight back in.
+    if (c === '"') quoted = !quoted;
+    if (quoted) continue;
+    if (c === ",") commas++;
+    if (c === ";") semicolons++;
+    if (c !== "\n") continue;
+    if (!semicolons || (width && semicolons !== width)) return ",";
+    width = semicolons;
+    commaCounts.add(commas);
+    rows++;
+    commas = semicolons = 0;
+  }
+  const evenCommas = commaCounts.size === 1 && !commaCounts.has(0);
+  return rows > 1 && !evenCommas && (!quoted || preview.cut) ? ";" : ",";
 }
 
 /**
@@ -322,6 +368,7 @@ export const ARTIFACT_WORDS = {
   notHandedOver: "The gateway didn't hand this file over, so it can't be opened or saved here.",
   elsewhere: (host: string) =>
     `This file is at ${host}, outside the gateway. Opening it leaves the app, and it may have changed since it was sent.`,
+  encoding: (name: string) => `Shown as ${name}.`,
   noPreview: "There's no preview for this kind of file.",
   pictureNotDrawn: "This picture couldn't be drawn.",
   /** A PDF that couldn't be opened, whatever the reason: it may be cut off, locked or not a PDF. */

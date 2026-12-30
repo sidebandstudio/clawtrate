@@ -314,8 +314,10 @@ export const TASK_COMMANDS = {
     });
     return going;
   },
-  async stopRun(command, { client, mine }) {
-    await client.stopTurn(mine(command.key), command.runId);
+  async stopRun({ key, runId }, { client, mine }) {
+    // Home follows running chats without opening them so replies stay unread.
+    const runs = client.state.transcripts[key]?.runs;
+    await client.stopTurn(runs?.some((run) => run.id === runId) ? key : mine(key), runId);
   },
   // One still waiting here behind the ones before it (`Shown.queue`) never reaches the engine.
   async cancelQueued(command, { client, mine }) {

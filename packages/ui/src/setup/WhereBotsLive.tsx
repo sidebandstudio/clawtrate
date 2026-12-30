@@ -476,6 +476,7 @@ export function RunStopped({
 }) {
   const infoId = useId();
   const { button } = words;
+  const offersCode = words.checkSsh || words.byCode;
   const oneLine = !words.line && !words.code && !button;
   return (
     <ul className="fr-card">
@@ -503,15 +504,15 @@ export function RunStopped({
             {words.code && <Code line={words.code} />}
             {button && (
               <div className="fr-acts">
-                {words.checkSsh && (
+                {offersCode && (
                   <SshChoices target={words.checkSsh} onCheck={onCheck} onConnected={onConnected} />
                 )}
-                <Button primary onClick={onAgain}>
+                <Button primary={!words.byCode} onClick={onAgain}>
                   {W[button]}
                 </Button>
               </div>
             )}
-            {button && words.checkSsh && <p className="fr-line">{W.codeRequiresApp}</p>}
+            {button && offersCode && <p className="fr-line">{W.codeRequiresApp}</p>}
             {words.others && <OtherWays others={words.others} />}
           </div>
         </div>

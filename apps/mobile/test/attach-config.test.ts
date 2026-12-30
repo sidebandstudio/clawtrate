@@ -119,19 +119,36 @@ describe("the app's configuration for files", () => {
     expect(written).toContain("keep(URLContexts)");
   });
 
-  it("#8187: the scene keeps every file handed over until the main queue takes them together", async () => {
+  it("#8325: reading the scene queue leaves every file in order until its own delivery is finished", async () => {
     const { written, OPENED_FILE } = await openedScene();
     expect(written).toContain("URLContexts.compactMap");
-    expect(written).toContain(`stringArray(forKey: "${OPENED_FILE}")`);
+    expect(written).toContain(`array(forKey: "${OPENED_FILE}")`);
+    expect(written).toContain('"id": UUID().uuidString');
     expect(written).toContain("set(waiting + files,");
     const share = readFileSync(
       join(import.meta.dirname, "../modules/clawtrate-share/ios/ClawtrateShareModule.swift"),
       "utf8",
     );
     expect(share).toContain(`let key = "${OPENED_FILE}"`);
-    expect(share).toMatch(
-      /takeOpenedFiles[\s\S]*stringArray\(forKey: key\)[\s\S]*removeObject\(forKey: key\)[\s\S]*return files\s*\}.runOnQueue\(.main\)/,
+    const [read, finish] = share.split('AsyncFunction("finishOpenedFile")');
+    expect(read).toContain('AsyncFunction("openedFiles")');
+    expect(read).not.toContain("removeObject(forKey: key)");
+    expect(finish).toContain('files.filter { $0["id"] != id }');
+    expect(finish).toContain("if waiting.isEmpty { defaults.removeObject(forKey: key) }");
+    expect(finish).toContain("defaults.set(waiting, forKey: key)");
+  });
+
+  it("#8325: the scene stores relative Inbox paths and the share module excludes waiting copies from backup", async () => {
+    const { written } = await openedScene();
+    expect(written).toContain("Documents/Inbox|tmp/[^/]+-Inbox");
+    expect(written).toContain("String(url[$0].dropFirst())");
+    const share = readFileSync(
+      join(import.meta.dirname, "../modules/clawtrate-share/ios/ClawtrateShareModule.swift"),
+      "utf8",
     );
+    expect(share).toContain('URL.applicationSupportDirectory.appending(path: "Opened")');
+    expect(share).toContain("values.isExcludedFromBackup = true");
+    expect(share).toContain("try directory.setResourceValues(values)");
   });
 
   it("F-284: asks only for the camera, in plain words, and gives the reason the file picker reads a file's date", () => {

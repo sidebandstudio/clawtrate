@@ -181,7 +181,7 @@ const fromCode = (where: string | null) => where !== null && /^lines? /.test(whe
 export function QuotedText({ text, words }: { text: string; words: (rest: string) => ReactNode }) {
   const { command, quotes, words: said } = splitQuotes(text);
   // The command a quoting message began with is drawn with the words, where it is without quotes.
-  const rest = quotes.length > 0 ? [command, said.trim()].filter(Boolean).join(" ") : said;
+  const rest = quotes.length > 0 ? [command, said].filter(Boolean).join(" ") : said;
   return (
     <>
       {quotes.length > 0 && (

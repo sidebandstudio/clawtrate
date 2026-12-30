@@ -7,7 +7,7 @@ const START = "  // BEGIN Clawtrate opened files";
 const END = "  // END Clawtrate opened files";
 const CLASS = "class SceneDelegate: ExpoAppSceneDelegate {\n";
 
-/** Where the scene keeps files opened in the app until ClawtrateShare takes them. */
+/** Where the scene keeps files opened in the app until each is settled. */
 export const OPENED_FILE = "clawtrate.openedFile";
 
 // On a cold launch Photos handed over the picture at connection, Files just after it.
@@ -28,9 +28,14 @@ const KEEP = `${START}
   }
 
   private func keep(_ URLContexts: Set<UIOpenURLContext>) {
-    let files = URLContexts.compactMap { $0.url.isFileURL ? $0.url.absoluteString : nil }
+    let files = URLContexts.compactMap { context -> [String: String]? in
+      guard context.url.isFileURL else { return nil }
+      let url = context.url.absoluteString
+      let inbox = url.range(of: "/(Documents/Inbox|tmp/[^/]+-Inbox)/[^/]+$", options: .regularExpression)
+      return ["id": UUID().uuidString, "uri": inbox.map { String(url[$0].dropFirst()) } ?? url]
+    }
     if !files.isEmpty {
-      let waiting = UserDefaults.standard.stringArray(forKey: "${OPENED_FILE}") ?? []
+      let waiting = UserDefaults.standard.array(forKey: "${OPENED_FILE}") ?? []
       UserDefaults.standard.set(waiting + files, forKey: "${OPENED_FILE}")
     }
   }
