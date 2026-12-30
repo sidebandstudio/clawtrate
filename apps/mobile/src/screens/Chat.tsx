@@ -41,6 +41,7 @@ import {
   isActive,
   LIVE_UPDATES_NOT_STARTED,
   makeBotMainChat,
+  sameStamp,
   widgetsByRun,
   type ActionCall,
   type Bot,
@@ -154,7 +155,7 @@ import { useShelf, type Shelf } from "../components/Shelf.ts";
 import { EngineLine } from "../components/EngineLine.tsx";
 import { BotProposal, type SetUpBot } from "../components/BotProposal.tsx";
 import { BriefProposal } from "../components/BriefProposal.tsx";
-import { BotLine } from "../components/BotLine.tsx";
+import { BotLine, SettingChangeLine } from "../components/BotLine.tsx";
 import { SystemLine } from "../components/SystemLine.tsx";
 import { DraftCard } from "../components/DraftCard.tsx";
 import {
@@ -1016,13 +1017,21 @@ function TeamRequest({
   useEffect(() => {
     if (!pending) return;
     let live = true;
-    void send({ type: "openSession", key, preview: true }).then(
-      () => live && setHeld(true),
-      () => {},
+    const opened = send({ type: "openSession", key, preview: true }).then(
+      () => {
+        if (live) setHeld(true);
+        return true;
+      },
+      () => false,
     );
     return () => {
       live = false;
-      void send({ type: "closeSession", key }).catch(() => {});
+      // One that failed holds nothing: closing it would let go of another card's.
+      void opened
+        .then(async (held) => {
+          if (held) await send({ type: "closeSession", key, preview: true });
+        })
+        .catch(() => {});
     };
   }, [send, key, pending]);
   const transcript = useSyncExternalStore(
@@ -2826,6 +2835,14 @@ export function Chat({
             enabled={decides && link.canApprove && fresh.current}
             connection={state.connection}
             onRules={onRules}
+          />
+        ) : row.kind === "event" && row.settingChange && sameStamp(files?.drawnOn, opened) ? (
+          <SettingChangeLine
+            change={row.settingChange}
+            text={row.text}
+            taskKey={task.key}
+            connection={state.connection}
+            opened={opened}
           />
         ) : row.kind === "approval" ? (
           drawn.draw(key, row, [], () => (

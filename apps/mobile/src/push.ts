@@ -227,6 +227,8 @@ export function createPush(
   const waiting = createStore(typeof device.get() === "number" && kept.get(waitingKey) === "on");
   waiting.subscribe(() => kept.set(waitingKey, waiting.get() ? "on" : ""));
   const choices = createStore(keptChoices(kept.get(choicesKey)));
+  // What this computer last took of the pause (`device`).
+  let taken = waiting.get() ? null : device.get();
   // The zone quiet hours last went in, or null when none went.
   let zoneSent: string | null = null;
   const updates = new Map<string, { token: string; sending: boolean }>();
@@ -281,7 +283,11 @@ export function createPush(
         ...(zoneSent && { quiet: { ...quiet, timeZone: zoneSent } }),
         ...(pushBotCode && { botCode: true }),
       });
-      if (pushOffUntil && on === device.get()) waiting.set(false);
+      if (pushOffUntil) taken = on;
+      if (pushOffUntil && on === device.get()) {
+        waiting.set(false);
+        kept.set(waitingKey, "");
+      }
       writeNames();
     } else if (answer === "denied" || on === false) await engine.call("device.push.clear", {});
     if (widgets && gatewayId && !forgotten) {
@@ -306,6 +312,7 @@ export function createPush(
     return tell(answer).catch((error: unknown) => {
       if (mine !== tells) throw error;
       missed = true;
+      if (typeof device.get() === "number" && taken !== device.get()) waiting.set(true);
       if (error instanceof EngineRefusal) {
         const next = Math.min(wait * 2, PUSH_RETRY_MAX_MS);
         retry = setTimeout(() => quietly(told(permission.get() ?? answer, next)), wait);
@@ -372,6 +379,8 @@ export function createPush(
   const stopDevice = device.subscribe(() => {
     const connected = engine.store.get().connection.status === "connected";
     waiting.set(!connected && typeof device.get() === "number");
+    // The app may close before this computer answers.
+    if (typeof device.get() === "number") kept.set(waitingKey, "on");
     if (connected && canTell()) quietly(told(permission.get()!));
   });
   // A computer not connected now is given the new address with its next connection.
