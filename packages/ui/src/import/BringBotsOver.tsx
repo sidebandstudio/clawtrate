@@ -21,6 +21,9 @@ import { useBridgeIfAny } from "../bridge.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { AGENT_FACTS, FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
+import { decidesItself } from "../bots/decides-itself.ts";
+import { NEW_BOT_ASKS } from "../bots/words.ts";
+import { BringAsks, askingOf, asksOf, type Asks } from "./AskFirst.tsx";
 import { FolderNote } from "./BringParts.tsx";
 export { BringNotice, BringOverRow, FolderNote, type StartNotices } from "./BringParts.tsx";
 import {
@@ -79,7 +82,9 @@ export function chooseLine(bot: ImportBotPreview, anyBefore: boolean, as?: strin
         as === undefined ? W.alreadyHere : W.alreadyHereAs(as),
         tickedAtFirst(bot)
           ? bot.new !== undefined && bot.new.chats > 0 && W.newChats(bot.new.chats)
-          : unread === 0 && W.nothingNew,
+          : bot.chats > 0
+            ? W.checkMessages
+            : unread === 0 && W.nothingNew,
         bot.unfinished && W.mayBeIncomplete,
       ]
     : [
@@ -422,6 +427,8 @@ function Choose({
   where,
   toggled,
   only,
+  asks,
+  onAsks,
   onSetUp,
   onBring,
 }: {
@@ -435,6 +442,9 @@ function Choose({
   toggled: readonly string[];
   /** The one bot to tick, where the person chooses again for it alone. */
   only: string | undefined;
+  /** Whether the run's new bots ask before changes, as chosen so far. */
+  asks: Asks;
+  onAsks: (asks: Asks) => void;
   onSetUp: ((agent: EngineAgentKind | null, toggled: string[]) => void) | undefined;
   onBring: (bots: BringRun["bots"]) => void;
 }) {
@@ -510,6 +520,15 @@ function Choose({
           : near?.freeModels === "offered"
             ? W.freeModelsOff(nearName, where)
             : W.signedOut(nearName, where);
+  const asking = askingOf(
+    chosen.flatMap((bot) => {
+      const agent = bot.before || standing(bot) === null ? undefined : held[bot.source]?.agent;
+      return agent === undefined ? [] : { name: bot.name, agent, schedules: bot.schedules };
+    }),
+    state,
+    asks,
+    where,
+  );
   const toggle = (source: string) =>
     setTicked((was) => {
       const next = new Set(was);
@@ -620,6 +639,7 @@ function Choose({
           );
         })}
       </ul>
+      <BringAsks asking={asking} asks={asks} onAsks={onAsks} />
       {anyBefore ? (
         <p className="other-fine bring-fine">{W.keptHere}</p>
       ) : (
@@ -661,6 +681,11 @@ function Choose({
           />
         </div>
       )}
+      {asking.free !== null && (
+        <p className="other-fine bring-fine bring-say" data-testid="bring-works-free">
+          {asking.free}
+        </p>
+      )}
       {next !== null && (
         <p className="other-fine bring-fine bring-say" role="status" data-testid="bring-next-step">
           {next}
@@ -689,7 +714,7 @@ function Choose({
           type="button"
           className="button"
           data-variant="primary"
-          disabled={chosen.length === 0 || next !== null}
+          disabled={chosen.length === 0 || next !== null || asking.waits}
           onClick={() =>
             // Each with what its agent starts a bot on as this sheet shows it.
             onBring(
@@ -697,7 +722,12 @@ function Choose({
                 const keeps = keepsOn(bot, state);
                 if (keeps !== undefined) return { ...bot, agent: keeps };
                 const { agent } = held[bot.source]!;
-                return { ...bot, ...choices.find((each) => each.agent === agent)! };
+                const choice = choices.find((each) => each.agent === agent)!;
+                const permissions = decidesItself(agents, agent) ? "full" : asks;
+                return {
+                  ...{ ...bot, ...choice },
+                  ...(choice.starts && { starts: { ...choice.starts, permissions } }),
+                };
               }),
             )
           }
@@ -715,10 +745,22 @@ function cameLine(run: BringRun, source: string, bot: ImportBotPreview): string 
   if (result === undefined)
     return countsWords({ chats: bot.chats, routines: bot.schedules, skills: bot.skills });
   const { came, paused } = result;
-  return countsWords(
+  const counts = countsWords(
     { chats: came.chats ?? 0, routines: came.schedules ?? 0, skills: came.skills ?? 0 },
     paused,
   );
+  // The preview counts chats without reading them. Only the result knows how many
+  // messages an existing chat gained, including a check that brought none.
+  if (
+    bot.before &&
+    bot.chats > 0 &&
+    !came.chats &&
+    !result.unfinished &&
+    (came.messages || !tickedAtFirst(bot))
+  ) {
+    return [counts, W.newMessages(came.messages ?? 0)].filter(Boolean).join(" · ");
+  }
+  return counts;
 }
 
 /** Panel 4: each bot as it lands; Close leaves it running, Stop keeps what landed. */
@@ -1217,6 +1259,8 @@ export function BringBotsOver({
   const [removed, setRemoved] = useState(initial.at === "sources" ? initial.removed : undefined);
   const { run } = over;
   const bridge = useBridgeIfAny();
+  // The run's own choice, kept for the same bots chosen again; a home chosen anew starts afresh.
+  const [asks, setAsks] = useState<Asks>(() => asksOf(run));
   const recovery = view.at === "again" ? view.recovery : undefined;
   const sameEngine = () =>
     recovery?.engine == null || recovery.engine === bridge?.getState().connection.gatewayId;
@@ -1230,7 +1274,10 @@ export function BringBotsOver({
   const choosing = waits ? undefined : named;
   const showHome = (home: string) => {
     if (waits && home === from?.home && sameEngine()) onAgain();
-    else setView({ at: "choose", home });
+    else {
+      setAsks(NEW_BOT_ASKS);
+      setView({ at: "choose", home });
+    }
   };
   // A run under way, or ended and not closed, is what the sheet shows.
   const ended = run !== null && runEnded(run);
@@ -1350,6 +1397,8 @@ export function BringBotsOver({
         where={where}
         toggled={toggled?.home === choosing.id ? toggled.bots : []}
         only={view.at === "choose" ? view.only : undefined}
+        asks={asks}
+        onAsks={setAsks}
         onSetUp={onSetUp && ((agent, bots) => onSetUp(agent, { home: choosing.id, bots }))}
         onBring={(chosen) => {
           if (recovery && bridge) {

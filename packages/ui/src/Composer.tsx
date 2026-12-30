@@ -1,6 +1,7 @@
 import { AppTag } from "./apps/AppChat.tsx";
 import {
   atMenuRows,
+  mentionRows,
   computerOn,
   isPersonsOwn,
   isSpeechService,
@@ -36,6 +37,7 @@ import {
   type AttachmentInfo,
   type BridgeResultByType,
   type LinkedThread,
+  type ThreadLink,
   type Bot,
   type MenuRow,
   type MeantFor,
@@ -61,7 +63,6 @@ import {
   useSyncExternalStore,
   type ChangeEvent,
   type ClipboardEvent,
-  type DragEvent,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
@@ -71,6 +72,7 @@ import { Avatar } from "./Avatar.tsx";
 import { readDraftChips, writeDraftChips } from "./draft-chips.ts";
 import { useAnswerMask } from "./answer-mask.tsx";
 import { useDraftsFull } from "./draft-copy.ts";
+import { arrivedAt, draftHome } from "./draft-home.ts";
 import { NextRun } from "./NextRun.tsx";
 import {
   givenBack,
@@ -81,7 +83,7 @@ import {
   writeDraftHandTo,
   type HandTo,
 } from "./hand-to.ts";
-import { opened } from "./bots/on-top.ts";
+import { modalOver } from "./bots/on-top.ts";
 import { askedWhere, waitingComputer } from "./bots/works-on-words.ts";
 import { checkDictated, endWhy, moveWhy, onWhy, sayWhy, whyBack, type Why } from "./draft-why.ts";
 import { Glyph } from "./cards/parts.tsx";
@@ -96,6 +98,8 @@ import {
   othersWords,
   putAside,
   SECRET_WORDS,
+  isPassing,
+  letPass,
   secretAnswerTo,
   stillHolds,
   takeEarlier,
@@ -109,14 +113,18 @@ import {
   draftAnew,
   draftArrived,
   isSecretDraft,
+  keepHere,
   keptAfterAll,
   keptDraft,
   letGoTyped,
+  showsWords,
   markArrived,
   moveKept,
+  needsRecipient,
   readDraft,
   readDraftApp,
   returnDraftApp,
+  takeOver,
   writeDraftApp,
   onUnkept,
   unkeptDrafts,
@@ -124,6 +132,16 @@ import {
 } from "./kept-drafts.ts";
 import { asPressed, cameBack, inOrder } from "./came-back.ts";
 import { pastedFrom } from "./pasted.ts";
+import {
+  awayLine,
+  dismissedLinks,
+  dismissLinks,
+  keepDismissed,
+  LINK_OFFER,
+  linksAway,
+  linksIn,
+  onlyLink,
+} from "./pasted-links.ts";
 import {
   attachedAs,
   heldOf,
@@ -170,8 +188,9 @@ import {
   movePrivate,
   privateSent,
 } from "./private-files.ts";
-import { holdRecording } from "./unsent-here.ts";
+import { holdRecording, useWaitingRecording } from "./unsent-here.ts";
 import { attachedSize, DEFAULT_LIMITS, messageRefusal, refusalFor } from "./file-limits.ts";
+import { refusedFilesReason } from "./file-refusals.ts";
 import { atStart } from "./format.ts";
 import {
   ArrowUpIcon,
@@ -189,6 +208,7 @@ import {
   DICTATION_WORDS,
   OFF,
   placeWords,
+  type Dictation,
   type KeptLine,
   type DictationView,
 } from "./dictation.ts";
@@ -213,6 +233,7 @@ import {
   folderExplains,
   folderWords,
   openQuestion,
+  mustChoose,
   secretAsked,
   sendName,
   shelfMessages,
@@ -229,10 +250,14 @@ import {
   type OpenChatBox,
 } from "./team-chat/at-team.tsx";
 import { AT_MENU_WORDS, ForeignAnswerError, linkableInBatches, shownAt } from "./at-menu.ts";
+import { menuHasKeyboard } from "./window-keys.ts";
 import { Menu, menuInSight, type MenuEntry } from "./Menu.tsx";
 import {
+  CHAT_COMMAND_REFUSED,
   chipTag,
   chosenText,
+  DESKTOP_AT_WORDS,
+  DESKTOP_TAG,
   leadingCommand,
   tasksRefusal,
   matches,
@@ -241,7 +266,6 @@ import {
   OWN_MARK,
   sentText,
   shown,
-  TAG,
 } from "./menu-rows.ts";
 import { tileOf } from "./picture-preview.ts";
 import { OpenableAttachment } from "./PictureViewer.tsx";
@@ -264,6 +288,7 @@ import {
   type QuotePlace,
 } from "./quotes.ts";
 import { OpenTaskContext } from "./cards/context.tsx";
+import { ChatCovered } from "./settings-close.ts";
 import { QuoteAction } from "./ReplyQuotes.tsx";
 import { QuoteChips, QUOTE_WORDS } from "./SentQuotes.tsx";
 import { ShelfFiles } from "./ShelfFiles.tsx";
@@ -279,11 +304,12 @@ import {
 import { ARTIFACT_WORDS } from "./work/artifact.ts";
 import { TEAM_CHAT_WORDS } from "./TeamChat.tsx";
 import { ThreadChipFace, ThreadLinksContext, ThreadStateFace } from "./ThreadLink.tsx";
+import { canFocus } from "./chat-focus.ts";
 import { goneLinksNote, useGoneLinks } from "./gone-links.ts";
-import { draggedThread, linkReach, toldApart } from "./thread-links.ts";
+import { linkReach, showLinkBox, toldApart, tooManyLinks } from "./thread-links.ts";
 import type { PageRequest } from "./work/InteractivePage.tsx";
 import { WeekLimitRefusal } from "./usage/WeekLimitRefusal.tsx";
-import { namedAfter, takesChats } from "./whose.ts";
+import { namedAfter, sentBy, takesChats } from "./whose.ts";
 import { chatScope } from "./appearance/designer/theme-chat.ts";
 import {
   THEME_ROW,
@@ -292,6 +318,7 @@ import {
   withThemeRow,
 } from "./appearance/designer/theme-command.ts";
 
+export { draftHome } from "./draft-home.ts";
 export { messageRefusal, refusalFor, size } from "./file-limits.ts";
 
 /** How long a touch on Send is held before its menu opens. */
@@ -315,36 +342,65 @@ function writeDraftTasks(key: string, keys: string[]): void {
 }
 
 /**
- * Where a stand-in's draft went once its conversation arrived (`followDraft`), by draft key: what
- * the stand-in's composer writes after that, an answer or a recognised word it was still waiting
- * for, goes there. A stand-in whose draft stayed apart, for one kept there already, has none. While
- * the browser's storage has no room for the move, it is the other way round: the arrived
- * conversation's draft is the one kept at the stand-in.
- */
-const arrivedAt = new Map<string, string>();
-/** The draft key a write for `key` lands under now. */
-export const draftHome = (key: string): string => arrivedAt.get(key) ?? key;
-/**
  * The drafts whose press waits for what it reads before its message can go. A second press is the
  * same one, also in a box drawn anew as the chat was left and opened again.
  */
 const looking = new Set<string>();
 const isLooking = (key: string) => [...looking].some((each) => draftHome(each) === draftHome(key));
+/**
+ * The chats being looked up for a draft and the bot its message goes to. What answers once that
+ * message has gone, or goes to another bot, links nothing: it would go with the next one.
+ */
+const lookups = new Set<{ draft: string; to: string | undefined }>();
+const endLookups = (draft: string): void => {
+  for (const each of lookups) if (draftHome(each.draft) === draftHome(draft)) lookups.delete(each);
+};
 /** The stand-ins whose conversation arrived in this window, each with that conversation's key. */
 const listedAs = new Map<string, string>();
 /**
  * What words are said for, as Dictate is pressed: the question they are the secret answer to, and the
  * one the box was for as it began, which words that find the box empty answer. Null for a message.
+ * `passing`: the run that asks was being stopped by then, as for words typed (`Written.passing`).
  */
-type SaidFor = { answers: string | null; begun: string | null };
+type SaidFor = { answers: string | null; begun: string | null; passing: true | undefined };
 /**
  * The recording that waits for a draft while its composer isn't drawn. One at most, as the host
  * holds one.
  */
-let keptRecording: ({ home: string; line: KeptLine } & SaidFor) | null = null;
+let keptRecording:
+  | ({ home: string; line: KeptLine; drop: (() => void) | undefined } & SaidFor)
+  | null = null;
+let shownDictation: { home: () => string; session: Dictation } | null = null;
+
+/** The question names the recording. Only a successful deletion gives it up, wherever it waits then. */
+export function recordingIn(engineId: string | null, taskKey: string): (() => void) | null {
+  if (!engineId) return null;
+  const home = draftHome(`engine:${engineId}|${taskKey}`);
+  const shown = () =>
+    shownDictation?.home() === home && shownDictation.session.hasRecording()
+      ? shownDictation.session
+      : null;
+  const waiting = () =>
+    keptRecording && draftHome(keptRecording.home) === home ? keptRecording : null;
+  if (!shown() && !waiting()) return null;
+  return () => {
+    const here = shown();
+    if (here) {
+      here.discard();
+      here.drop();
+    }
+    const parked = waiting();
+    if (parked) {
+      keptRecording = null;
+      parked.drop?.();
+      holdRecording(!!shownDictation && shownDictation.session.view().phase !== "off");
+    }
+  };
+}
 /** The composers drawn for each draft key, told when its words or tasks are written for them. */
-const draftReaders = new Map<string, Set<() => void>>();
-function onDraftWritten(key: string, read: () => void): () => void {
+type DraftReader = (returnedAbove?: number | null) => void;
+const draftReaders = new Map<string, Set<DraftReader>>();
+export function onDraftWritten(key: string, read: DraftReader): () => void {
   const readers = draftReaders.get(key) ?? new Set();
   draftReaders.set(key, readers);
   readers.add(read);
@@ -353,8 +409,8 @@ function onDraftWritten(key: string, read: () => void): () => void {
     if (readers.size === 0) draftReaders.delete(key);
   };
 }
-const draftWritten = (key: string): void => {
-  for (const read of [...(draftReaders.get(key) ?? [])]) read();
+const draftWritten = (key: string, returnedAbove?: number | null): void => {
+  for (const read of [...(draftReaders.get(key) ?? [])]) read(returnedAbove);
 };
 
 /** Whether a chat's message field holds no words, followed as they are typed or put there. */
@@ -439,6 +495,8 @@ export function followDraft(
   movePrivate(was, now);
   listedAs.set(was, now);
   const [box, there] = [draftAt(was, from), draftAt(now, to)];
+  /** What is kept there goes in too, unless storage didn't take this window's own. */
+  const takesAll = secretAnswerTo(now) !== null || !unkeptDrafts().has(now);
   /** What the words that go in with the stand-in's are for. */
   const theirs: (string | null)[] = [];
   // With what another window keeps there, unless storage didn't take this one's own.
@@ -481,6 +539,7 @@ export function followDraft(
     arrivedAt.delete(was);
     arrivedAt.set(now, was);
     movePrivate(now, was);
+    takeOver(was);
     // As one draft there, and in this window whatever storage does.
     writeWords(was, mine.text, { answers, ...mixed, meant: own });
     writeDraftHandTo(was, box.handTo);
@@ -490,6 +549,7 @@ export function followDraft(
     return mine.text === box.text;
   }
   arrivedAt.set(was, now);
+  if (takesAll) takeOver(now);
   // What went there of a draft that holds a secret answer is what is set aside from it.
   if (answers !== null && !holds(there)) writeEntry(now, "", false, earlierWords(was), own);
   // Taken away first: a full store has room for a draft once, not twice.
@@ -499,6 +559,7 @@ export function followDraft(
     if (box.text) returnDraftApp(now, box.app ?? undefined);
     writeDraftApp(was, null);
   } else if (box.app !== readDraftApp(now)) writeDraftApp(now, box.app);
+  takeOver(was);
   writeEntry(was, "", false, "", null);
   writeDraftHandTo(was, null);
   writeDraftChips(was, []);
@@ -634,7 +695,11 @@ export function keepTakenBack(
   ]);
   endPrivate(home, message.id);
   // A box already open, or drawn again meanwhile, reads the draft before the chat closes.
-  draftWritten(home);
+  // The earlier draft is now below the message and possibly a bot's name. A blank one was replaced.
+  draftWritten(
+    home,
+    typed.text.trim() ? front.length + kept.typed.length - typed.text.length : null,
+  );
   draftWritten(`files:${home}`);
 }
 
@@ -682,6 +747,54 @@ export const MISSING_CHIP = {
   sent: "Already sent. Add it again to send it twice.",
 };
 
+/** What a file's own chip says when it could not be read. */
+const UNREAD_CHIP = "Couldn't be read. It may have moved.";
+
+/** Has the person choose one file, for the one named `name` that could not be read. */
+function ChooseAgain({
+  name,
+  onOpen,
+  choose,
+  chooseLate,
+}: {
+  name: string;
+  /** The picker is about to open. */
+  onOpen: () => void;
+  choose: (files: FileList) => void;
+  /** The same once the box is gone, which React no longer hears: the first one drawn is kept. */
+  chooseLate: (event: Event) => void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const late = useRef(chooseLate);
+  useEffect(() => input.current?.addEventListener("change", late.current), []);
+  return (
+    <>
+      <button
+        type="button"
+        className="button"
+        data-size="sm"
+        aria-label={`Choose again for ${name}`}
+        onClick={() => {
+          onOpen();
+          input.current?.click();
+        }}
+      >
+        Choose again
+      </button>
+      <input
+        ref={input}
+        type="file"
+        hidden
+        onChange={(event: ChangeEvent<HTMLInputElement>) => {
+          // None: the picker was cancelled.
+          if (event.target.files?.length) choose(event.target.files);
+          event.target.value = "";
+        }}
+      />
+    </>
+  );
+}
+
 /** The computer the app runs on, by what its browser says of it. */
 const here = () => {
   const system = globalThis.navigator?.platform ?? "";
@@ -718,7 +831,7 @@ const replacedIn = (home: string, draft: string, { start, end }: { start: number
   start < end && secretAnswerTo(home) === null ? draft : null;
 
 export type AddDraft = (words: string, keys: readonly string[]) => void;
-export type AttachFiles = (files: FileList) => void;
+export type AttachFiles = (files: FileList | File[]) => void;
 
 /** True on a Mac, where ⌘ is the command key; elsewhere Ctrl stands for it. */
 const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
@@ -806,7 +919,10 @@ export type Notice = {
    * Refused at a bot's weekly limit: Change limit, and Send once anyway, which is `again`, or
    * what the composer holds sent as it was (`how`).
    */
-  week?: { refused: WeekLimitRefused } & ({ again: () => void } | { how: SendMode | "new-task" });
+  week?: { refused: WeekLimitRefused } & (
+    | { again: () => void }
+    | { how: SendMode | "new-task"; file?: Pick<Attached, "key" | "name"> }
+  );
   /** A page's edits that weren't sent, by the message whose version they were made on. */
   edits?: string;
   /** Said of words that are back in the box: kept with them (`draft-why.ts`). */
@@ -915,7 +1031,8 @@ export function MenuRowTag({
   outside?: boolean;
 }) {
   if (outside) return <span className="composer-menu-tag">{TEAM_BOX_WORDS.outside}</span>;
-  if (row.source === undefined) return <span className="composer-menu-tag">{TAG[row.kind]}</span>;
+  if (row.source === undefined)
+    return <span className="composer-menu-tag">{DESKTOP_TAG[row.kind]}</span>;
   if (row.source === "agent") return null;
   return (
     <span className="composer-menu-tag own">
@@ -1019,6 +1136,7 @@ export function Composer({
   gateway,
   gatewayId,
   quoteWrap,
+  quoteTags = false,
   taskKey,
   transcript,
   connected,
@@ -1033,6 +1151,7 @@ export function Composer({
   focusRef,
   addDraft,
   attachFiles,
+  chatOver = false,
   onLateFiles,
   pageRequest,
   limits,
@@ -1048,6 +1167,8 @@ export function Composer({
   /** The gateway's identity: passages quoted with "Ask about this" are kept per gateway and task. */
   gatewayId: string | null;
   quoteWrap?: HTMLElement | null;
+  /** The engine takes a quote whose place counts the reply's tags. */
+  quoteTags?: boolean;
   taskKey: string;
   transcript: Transcript | undefined;
   connected: boolean;
@@ -1064,6 +1185,8 @@ export function Composer({
   addDraft?: React.RefObject<AddDraft | null>;
   /** Attaches files through the same checks as "+" and paste: nothing is sent. */
   attachFiles?: React.RefObject<AttachFiles | null>;
+  /** Another chat is held over the conversation, and let go it is linked here. */
+  chatOver?: boolean;
   /** Told what became of files picked once this box was gone. */
   onLateFiles?: ((said: LateFiles) => void) | undefined;
   /** Sends a page's edits as one message of this task, the draft left as it is (#3866). */
@@ -1143,19 +1266,27 @@ export function Composer({
   // The question that what is typed now is the secret answer to. Words put back say themselves
   // whether they were one, whatever is asked by then.
   const secretNow = useRef<string | null>(null);
+  /** And whether the run that asks for it is being stopped. */
+  const passingNow = useRef<true | undefined>(undefined);
   /** What this field held as a secret answer: what Undo brings back of that is one again. */
-  const wereSecret = useRef(new Map<string, { answers: string; mixed?: true }>());
+  const wereSecret = useRef(
+    new Map<string, Pick<Written, "mixed" | "passing"> & { answers: string }>(),
+  );
   useLayoutEffect(() => {
     const answers = secretAnswerTo(draftKey);
     if (answers !== null)
-      wereSecret.current.set(text, { answers, ...(isMixed(draftKey) && { mixed: true }) });
+      wereSecret.current.set(text, {
+        answers,
+        ...(isMixed(draftKey) && { mixed: true }),
+        ...(isPassing(draftKey) && { passing: true }),
+      });
   }, [text, draftKey]);
   /** Where the field's selection starts, and in which words: what is typed next replaces that. */
   const selected = useRef<{ from: number; of: string } | null>(null);
   // The question that words in the box answer now, by the id "Queue" goes by; null for none.
   const asksNow = useRef<{ question: string | null; secret: boolean } | null>(null);
   const setText = useCallback(
-    (next: string, how: Written = { answers: secretNow.current }) => {
+    (next: string, how: Written = { answers: secretNow.current, passing: passingNow.current }) => {
       setTextState(next);
       const home = homeToWrite();
       writeWords(home, next, how);
@@ -1166,6 +1297,11 @@ export function Composer({
     },
     [homeToWrite, appId, besideApp, restoredApp],
   );
+  // An answer meant as a secret is shown nowhere else.
+  useLayoutEffect(() => {
+    const home = draftHome(draftKey);
+    showsWords(home, secretAnswerTo(home) === null ? text : "");
+  }, [draftKey, text]);
   // A chip whose thread the engine refused to link, with its words, until it is removed or the
   // composer moves to another task.
   const [refusedLinks, setRefusedLinks] = useState<
@@ -1199,9 +1335,13 @@ export function Composer({
       const scope = home.slice(0, at);
       const task = home.slice(at + 1);
       // Kept at once, not only once it is drawn: the copy of its message goes right after.
-      keepFiles(scope, task, change(keptFilesOf(scope, task)));
+      const current = keptFilesOf(scope, task);
+      const next = change(current);
+      keepFiles(scope, task, next);
       if (here.current && home === draftNow.current) return setFiles(change);
-      draftWritten(`files:${home}`);
+      // A late read discarded by the old box changed nothing. Reloading that list can
+      // overwrite the replacement's saved id before the new box has drawn it.
+      if (next !== current) draftWritten(`files:${home}`);
     },
     [homeToWrite, setFiles],
   );
@@ -1236,7 +1376,16 @@ export function Composer({
   const quotes = useQuotes(place);
   // A file open in the reading view over this conversation: the field asks about it (its page as a
   // chip), and a message takes the file with it.
-  const reading = useReadingAsk(gatewayId, taskKey);
+  const openFile = useReadingAsk(gatewayId, taskKey);
+  // After a weekly refusal the file is already in the box, even if another one is open now.
+  const readers = files.filter((file) => file.reading);
+  const chooseFile =
+    readers.length > 1
+      ? "More than one message came back with a file. Keep one file and check the words before sending."
+      : null;
+  const returned = chooseFile ? undefined : readers[0];
+  const reading = readers.length > 0 ? null : openFile;
+  const page = returned?.reading ? returned.reading.page : reading?.chip ? reading.page : null;
   // Focus a visible field at once. Only a drawer has to give the window back
   // first, and its delayed focus must not steal a selection after a quick send.
   useEffect(() => {
@@ -1276,11 +1425,12 @@ export function Composer({
   );
   // The bot chosen with "@" at the very start, which the message goes to instead of this task's: kept
   // with the draft and written where it is now, as its words are.
+  const [chooseBot, setChooseBot] = useState(() => needsRecipient(draftKey));
   const [chosenTo, setHandToState] = useState(() => readDraftHandTo(draftKey));
   const setHandTo = useCallback(
-    (next: HandTo | null) => {
+    (next: HandTo | null, picked = false) => {
       const home = homeToWrite();
-      writeDraftHandTo(home, next);
+      writeDraftHandTo(home, next, picked);
       draftWritten(home);
     },
     [homeToWrite],
@@ -1346,13 +1496,14 @@ export function Composer({
   const clearSecret = useCallback(() => {
     const home = homeToWrite();
     // With what another window keeps there, which may hold that message too.
-    const others = othersWords(home);
+    const [others, all] = [othersWords(home), keptDraft(home)];
     const meant = together(draftAnswers(home), ...(others === "" ? [] : [keptAnswers(home)]));
     setText("", { answers: null });
     let earlier = takeEarlier(home);
-    if (`\n${others}\n`.includes(`\n${earlier}\n`)) earlier = others;
-    else if (others !== "") earlier = joined(earlier, others);
+    if (others !== "")
+      earlier = `\n${all}\n`.includes(`\n${earlier}\n`) ? all : joined(earlier, others);
     if (earlier === "") return;
+    takeOver(home);
     setText(earlier, { answers: null, meant });
     caretAt.current = earlier.length;
   }, [homeToWrite, setText]);
@@ -1400,13 +1551,28 @@ export function Composer({
     },
     [homeToWrite],
   );
+  // Where the words of Dictate go, and what they are said for (`SaidFor`).
+  const dictatedAt = useRef({
+    ...{ start: 0, end: 0, answers: null as string | null, begun: null as string | null },
+    passing: undefined as true | undefined,
+    field: null as HTMLTextAreaElement | null,
+  });
   // What is written for this draft from elsewhere is drawn here: its words, its bot, its chips and
   // its tasks.
   useEffect(() => {
-    const read = () => {
+    const read: DraftReader = (returnedAbove) => {
       const words = readDraft(draftKey);
+      if (returnedAbove !== undefined) {
+        // Move both together. A speech result or the chat closing can precede the next drawing.
+        const at = dictatedAt.current;
+        const moved = (offset: number) =>
+          returnedAbove === null ? words.length : returnedAbove + offset;
+        dictatedAt.current = { ...at, start: moved(at.start), end: moved(at.end) };
+        boxNow.current = words;
+      }
       setTextState((current) => (current === words ? current : words));
       setRestoredApp(readDraftApp(draftKey));
+      setChooseBot(needsRecipient(draftKey));
       const goesTo = readDraftHandTo(draftKey);
       setHandToState((current) => (current?.botId === goesTo?.botId ? current : goesTo));
       setTokensState(readDraftChips(draftKey));
@@ -1503,6 +1669,17 @@ export function Composer({
   // Those the message can't go with, and the line that says to take them off.
   const linksGone = useGoneLinks(taskKeys, refusedLinks);
   const linksGoneNote = goneLinksNote(linksGone.map((key) => titlesSeen[key]));
+  // More than one message links, however they came: each stays, and the person says which goes.
+  const linksOver = engine ? tooManyLinks(taskKeys.length) : null;
+  const linksNote = linksGoneNote ?? linksOver;
+  /** The chats the client links of `keys`, for this draft as it is now; none once that has gone. */
+  const lookUp = async (keys: string[]): Promise<LinkedThread[]> => {
+    const goesTo = () => readDraftHandTo(draftHome(draftNow.current))?.botId;
+    const asked = { draft: draftKey, to: goesTo() };
+    lookups.add(asked);
+    const listed = await bridge.invoke({ type: "linkTasks", keys }).catch(() => []);
+    return lookups.delete(asked) && asked.to === goesTo() ? listed : [];
+  };
   /**
    * A task's link from a row's drag or an "@" row: its key, once, only for a task the list holds
    * on this gateway. Anything else (another key or gateway, a title, text) adds nothing.
@@ -1511,16 +1688,17 @@ export function Composer({
     const link = parseThreadLinkMarkdown(markdown)?.link;
     const task = link && link.gateway === gatewayNow ? listedTask(link.key) : undefined;
     // A message never links its own thread.
-    if (!task || task.key === taskKey) return null;
+    if (!task || task.key === taskKey || readDraftTasks(draftKey).includes(task.key)) return null;
     // And the client would link it: listed there too.
-    const linkable = await bridge.invoke({ type: "linkTasks", keys: [task.key] }).catch(() => []);
-    if (linkable.length === 0) return null;
+    if ((await lookUp([task.key])).length === 0) return null;
     setTaskKeys((current) => (current.includes(task.key) ? current : [...current, task.key]));
     focusRef.current?.focus();
     return task.title || UNTITLED_THREAD;
   };
-  // A thread's row held over the field.
-  const [threadOver, setThreadOver] = useState(false);
+  /** The chat whose pasted link is becoming a chip. */
+  const [turning, setTurning] = useState<string | null>(null);
+  /** The pastes that became a chip: the words with the link and without, for Undo and Redo. */
+  const turned = useRef<{ words: string; without: string; key: string; undone: boolean }[]>([]);
   const modeRef = useRef<HTMLButtonElement>(null);
   const sendRef = useRef<HTMLButtonElement>(null);
   // Dictate, where the host turns speech into text on this device: the bar stands in for the row
@@ -1529,13 +1707,9 @@ export function Composer({
   const speech = useSpeechOn(bridge.speech) ? bridge.speech : undefined;
   const [dictating, setDictating] = useState<DictationView>(OFF);
   const doneRef = useRef<HTMLButtonElement>(null);
-  const dictatedAt = useRef({
-    ...{ start: 0, end: 0, answers: null as string | null, begun: null as string | null },
-    field: null as HTMLTextAreaElement | null,
-  });
   // The same of the recording that waits, which stays with it: a Dictate on this device meanwhile
   // is for what is asked by then.
-  const recordedFor = useRef<SaidFor>({ answers: null, begun: null });
+  const recordedFor = useRef<SaidFor>({ answers: null, begun: null, passing: undefined });
   // A queued Edit or a refused send can come back after listening starts. Move the selection
   // with the draft it belongs to, before a speech result or a task switch can use it.
   const restoreWords = useCallback(
@@ -1751,7 +1925,8 @@ export function Composer({
         const chips = send.chips.map(({ insert }) => insert);
         setTokens((current) => current.filter(({ insert }) => !chips.includes(insert)));
         setTaskKeys((current) => current.filter((key) => !send.tasks.includes(key)));
-        for (const { id } of send.quotes) removeQuote(place, id);
+        const shown = quotesAt(place);
+        for (const { id } of send.quotes) removeQuote(place, id, shown);
         return null;
       }
       // One that may have arrived can still be edited there.
@@ -1854,13 +2029,13 @@ export function Composer({
   const placing = useRef<Written | null>(null);
   const putWords = useCallback(
     (words: string) => {
-      const { start, end, answers, begun, field } = dictatedAt.current;
+      const { start, end, answers, begun, passing, field } = dictatedAt.current;
       const home = draftHome(draftNow.current);
       const draft = readDraft(home);
       const placed = placeWords(draft, start, end, words);
       // Said as no answer, it holds a secret one in the box back.
       const how: Written = {
-        ...{ answers, ...(answers === null && { mixed: true }) },
+        ...{ answers, passing, ...(answers === null && { mixed: true }) },
         ...(draft.trim() === "" && { meant: begun }),
       };
       placing.current = how;
@@ -1877,9 +2052,15 @@ export function Composer({
     },
     [setText],
   );
+  // Changing the app tag changes how the words are saved, even while the same microphone listens.
+  const putHere = useRef(putWords);
+  useLayoutEffect(() => {
+    putHere.current = putWords;
+  }, [putWords]);
   const dictation = useMemo(
-    () => (speech ? createDictation(speech, setDictating, putWords) : null),
-    [speech, putWords],
+    () =>
+      speech ? createDictation(speech, setDictating, (words) => putHere.current(words)) : null,
+    [speech],
   );
   // Another task or bot opened, or the conversation left: the words heard so far go into this
   // task's draft, written as the composer goes, and the microphone is let go. A stand-in's
@@ -1889,13 +2070,15 @@ export function Composer({
     if (!dictation) return;
     const at = dictatedAt;
     const now = draftNow;
+    shownDictation = { home: () => draftHome(now.current), session: dictation };
     if (keptRecording && draftHome(keptRecording.home) === draftHome(now.current)) {
       dictation.restore(keptRecording.line);
-      const { answers, begun } = keptRecording;
-      recordedFor.current = { answers, begun };
+      const { answers, begun, passing } = keptRecording;
+      recordedFor.current = { answers, begun, passing };
       keptRecording = null;
     }
     return () => {
+      if (shownDictation?.session === dictation) shownDictation = null;
       const unsure = dictation.provisional();
       const words = dictation.leave();
       const left = dictation.view();
@@ -1904,6 +2087,7 @@ export function Composer({
         keptRecording = {
           home: listedAs.get(now.current) ?? now.current,
           line: left.kept,
+          drop: speech?.drop?.bind(speech),
           ...recordedFor.current,
         };
       if (!words) return;
@@ -1916,16 +2100,16 @@ export function Composer({
         ? placeWords(draft, under + at.current.start, under + at.current.end, words).text
         : joined(draft, words);
       draftAnew(home);
-      const { answers, begun } = at.current;
+      const { answers, begun, passing } = at.current;
       const there = draftAnswers(home);
       // Beside words that aren't this box's, they are an answer only where both are, to one question.
       const beside = placed ? there : together(there, begun);
       const meant = draft.trim() === "" ? begun : beside;
-      writeWords(home, text, { answers, ...(answers === null && { mixed: true }), meant });
+      writeWords(home, text, { answers, passing, ...(answers === null && { mixed: true }), meant });
       draftWritten(home);
       if (unsure) sayWhy(home, checkDictated(replacedIn(home, draft, at.current)));
     };
-  }, [dictation]);
+  }, [dictation, speech]);
   const listening = dictating.phase !== "off";
   const dictationLine = dictating.phase === "off" ? dictating.line : null;
   // What Done says of words never settled holds for the draft as it left it: a change of the words,
@@ -1938,6 +2122,7 @@ export function Composer({
   const kept = (dictation && dictating.phase === "off" && dictating.kept) || null;
   const listensWith = useSpeechServices(bridge.speech?.services)?.dictation;
   const keptRef = useRef<HTMLDivElement>(null);
+  const waitingRecording = useWaitingRecording();
   const [keptElsewhere, setKeptElsewhere] = useState(false);
   // An update doesn't install by itself over one, nor over a dictation under way.
   useEffect(() => {
@@ -2010,13 +2195,21 @@ export function Composer({
       startingExample.current = false;
     }
   };
+  // A service sends at the recording limit. Keep it instead if Settings hides Done and Discard.
+  const settingsOpen = useContext(ChatCovered);
+  const recordingForService =
+    (dictating.phase === "starting" || dictating.phase === "listening") &&
+    dictating.service !== null;
+  useLayoutEffect(() => {
+    if (settingsOpen && recordingForService) dictation?.leave();
+  }, [settingsOpen, recordingForService, dictation]);
   // Focus is on Done while the bar is up, and back in the field after it.
   const wasListening = useRef(false);
   useLayoutEffect(() => {
     if (listening && !wasListening.current) doneRef.current?.focus();
-    if (!listening && wasListening.current) focusRef.current?.focus();
+    if (!settingsOpen && !listening && wasListening.current) focusRef.current?.focus();
     wasListening.current = listening;
-  }, [listening, focusRef]);
+  }, [listening, focusRef, settingsOpen]);
   // Call, where the host listens and speaks on this device and the engine keeps calls. During one
   // the microphone is the call's: Dictate is not offered, and pressing Call again nudges the strip.
   // During a dictation the bar stands in for the row, Call with it.
@@ -2027,7 +2220,7 @@ export function Composer({
     reportDictation?.(listening);
     return () => reportDictation?.(false);
   }, [listening, reportDictation]);
-  // Settings covers this composer and leaves it listening: its page asks whether it does.
+  // Settings checks whether on-device dictation is still listening before playing a sample.
   useLayoutEffect(() => {
     setDictatingNow(listening);
     return () => setDictatingNow(false);
@@ -2060,6 +2253,7 @@ export function Composer({
     const said = {
       answers: secretNow.current,
       begun: draftAnswers(draftHome(draftNow.current)),
+      passing: passingNow.current,
     };
     markCaret(said);
     if (!kept) recordedFor.current = said;
@@ -2075,8 +2269,15 @@ export function Composer({
   // one that takes it, both are offered once the engine takes `queue`; an engine from before steers
   // it whatever is asked, so there only that is offered, as on the iPhone.
   const queueSends = useClawtrateSelector((state) => state.connection.queueSends === true);
-  const decided =
-    live?.steerable === undefined ? null : !live.steerable ? "queue" : queueSends ? null : "steer";
+  // The running turn decides, even if the bot has moved since it began. Each waiting
+  // message has its own files, independent of what's in the box.
+  const canJoin = (withFiles: boolean) =>
+    live?.steerable !== false && !(withFiles && live?.filesWait);
+  const decided = !canJoin(files.length > 0 || reading !== null)
+    ? "queue"
+    : live?.steerable && !queueSends
+      ? "steer"
+      : null;
   // The engine keeps no message for later: while it is away, Send waits as a held chat's does,
   // its reason on Send alone (`holding` is the chat's own, with its line).
   const engineAway = away !== null && holding === null;
@@ -2126,7 +2327,7 @@ export function Composer({
             placeholder: `Message ${bot.name}`,
           };
   // Said with the way back, while the words could be the answer from here.
-  const saysMessage = !!behind?.answers && handTo === null && holding === null;
+  const saysMessage = !chooseBot && !!behind?.answers && handTo === null && holding === null;
   // The run that words typed now go on in: they answer what it asked. Once it has ended, its question
   // is answered by a message like any other.
   const answered = handTo === null && view.mode === "hold" && live?.id === view.answers?.runId;
@@ -2174,8 +2375,16 @@ export function Composer({
   };
   useLayoutEffect(() => {
     secretNow.current = secret;
+    passingNow.current = secret !== null && view.stopping ? true : undefined;
     if (secret !== null) secretSincePick.current = true;
-  }, [secret]);
+  }, [secret, view.stopping]);
+  // Typed as the run was being stopped, the words are the person's to send once its question closed.
+  const [, setLetGo] = useState(0);
+  const closed = transcript !== undefined && secret === null;
+  useLayoutEffect(() => {
+    if (closed && letPass(draftKey)) setLetGo((count) => count + 1);
+  }, [closed, draftKey, text]);
+  const waitsForStop = secret !== null && isPassing(draftKey);
   // Said from the moment its question goes, until the box is empty. While one still asks, whatever
   // keeps every message back is why Send waits.
   const secretTo = secretAnswerTo(draftKey);
@@ -2191,18 +2400,20 @@ export function Composer({
       id === secretTo && status === "pending" && (!engine || by === runId),
   );
   // Nothing asks for a secret any more: the message set aside for one is back, but never into it.
-  const comesBack = transcript !== undefined && secret === null && secretTo === null;
+  const comesBack = closed && secretTo === null && !(text !== "" && isSecretDraft(draftKey));
   useLayoutEffect(() => {
     if (comesBack && earlierWords(draftKey)) restoreWords(takeEarlier(draftKey), "failed send");
   }, [comesBack, draftKey, restoreWords]);
   const secretStays =
-    !transcript || mayGo(draftKey, view.mode, handTo === null ? view.answers : null)
+    !transcript || waitsForStop || mayGo(draftKey, view.mode, handTo === null ? view.answers : null)
       ? null
       : !secretAsks
         ? SECRET_WORDS.closed
         : view.offline || holding !== null
           ? null
-          : SECRET_WORDS.open;
+          : mustChoose(transcript, engine === true)
+            ? SECRET_WORDS.choose
+            : SECRET_WORDS.open;
   // While a secret is asked for, whatever else keeps the box from answering now.
   const asks = secret !== null || (view.answers !== null && view.mode === "hold");
   const { queueQuestion } = view;
@@ -2252,6 +2463,7 @@ export function Composer({
   // a command chip's text in front, and each file as the request names it.
   const refusalOf = (file: Attached) =>
     (file.missing && MISSING_CHIP[file.missing]) ??
+    (file.unreadable && UNREAD_CHIP) ??
     file.error ??
     refusalFor({ size: file.bytes, type: file.mimeType, name: file.name }, ceilings);
   // The reading view's file goes with the message as a chosen file does, and is checked as one.
@@ -2286,15 +2498,17 @@ export function Composer({
   const slashRows = menuRows?.trigger === "/" ? menuRows.rows : null;
   const quotesRefused =
     quotesRefusal(tokens, quotes, withThreadLinks(text, linked), slashRows) ??
-    tasksRefusal(tokens, linked.length, text, slashRows);
+    (tasksRefusal(tokens, linked.length, text, slashRows) && CHAT_COMMAND_REFUSED);
   const linkRefused = taskKeys.map((key) => refusedLinks[key]?.reason).find(Boolean) ?? null;
   // A message to another bot takes words and links only: nothing else waits behind Send unsaid.
   const handCarries =
     handTo !== null && (files.length > 0 || quotes.length > 0 || readingFile !== null);
   const refused =
+    chooseFile !== null ||
     secretStays !== null ||
     handCarries ||
     linkRefused !== null ||
+    linksOver !== null ||
     files.some((file) => refusalOf(file) !== null) ||
     readingRefused !== null ||
     tooMuch ||
@@ -2317,26 +2531,36 @@ export function Composer({
   const attaching = tokens.some((token) => token.attach || token.insert === detaching);
   const hasContent = holdsContent({ text, files, tokens, quotes, linked });
   const ready =
+    !chooseBot &&
     !bot.missingFolder &&
     !bot.needsSubscription &&
     !refused &&
     !uploading &&
     !attaching &&
+    !waitsForStop &&
     holding === null &&
     !engineAway;
   const canSend = hasContent && ready;
+  const unreadAt = files.findIndex((file) => file.unreadable);
+  const unread = files[unreadAt];
+  const unreadPlace = twins[unreadAt]?.place;
   const refusalReason =
     holding ??
     (engineAway ? away : null) ??
     (refused
-      ? ((secretStays && `${secretStays.title} ${secretStays.text}`) ??
+      ? ((secretStays && `${secretStays.title} ${secretStays.text}`.trim()) ??
+        chooseFile ??
         (handCarries ? HAND_TO_WORDS.carriesOnly : null) ??
         (linkRefused && (linksGoneNote ?? linkRefused)) ??
+        linksOver ??
         quotesRefused ??
         readingRefused ??
         whole ??
+        refusedFilesReason(files) ??
         missingFilesReason(files) ??
-        "Remove the files that are too large to send.")
+        (unread
+          ? `Choose ${unread.name}${unreadPlace ? ` (${unreadPlace})` : ""} again, or remove it to send without it.`
+          : "Remove the files that are too large to send."))
       : null);
 
   const teamName = team?.name ?? null;
@@ -2365,6 +2589,7 @@ export function Composer({
   /** The draft goes: a notice that it is still in the composer, or was refused, no longer holds. */
   const takeDraft = useCallback(() => {
     submitting.current = true;
+    endLookups(draftNow.current);
     // Sending words alone takes the refusal too, even though the file count stays at zero.
     setAttachments((current) =>
       current.batchRefusal ? { ...current, batchRefusal: null } : current,
@@ -2469,11 +2694,12 @@ export function Composer({
   const newTasks = takesChats(bot) && !app;
   const sendAs = useCallback(
     async (how: SendMode | "new-task", quoteOnly = false, pastWeek = false, asAnswer = false) => {
+      if (chooseBot) return;
       const question = (asAnswer ? behind : view)?.answers ?? null;
       const home = draftHome(draftNow.current);
       if (!mayGo(home, quoteOnly ? "send" : how, handTo === null ? question : null)) {
         // Said above the box already, unless another key or the menu asked for this.
-        if (!secretStays && !view.offline && holding === null)
+        if (!secretStays && !waitsForStop && !view.offline && holding === null)
           onNotice({ title: SECRET_WORDS.open.title, reason: SECRET_WORDS.open.text });
         return;
       }
@@ -2591,7 +2817,7 @@ export function Composer({
         }
         return;
       }
-      if (how === "new-task" && files.length > 0) {
+      if (how === "new-task" && (files.length > 0 || reading !== null)) {
         // Task creation takes no files yet; nothing is sent, and nothing is lost.
         onNotice({
           title: "Couldn't start a new task.",
@@ -2635,19 +2861,20 @@ export function Composer({
       // A command typed by hand whose kind isn't known yet: the "/" menu's rows are read first, so
       // quotes and tasks never go behind one of the gateway's own commands, which would drop them,
       // and a page's line goes with a skill and not with one of those.
-      const paging = how !== "new-task" && reading?.chip === true && reading.page !== null;
+      const paging = how !== "new-task" && page !== null;
       let rows = slashRows;
       if (
         (quotes.length > 0 || linked.length > 0 || paging) &&
         leadingCommand(tokens, text, slashRows)?.kind === "unknown"
       ) {
         const read = { type: "readComposerMenu", key: taskKey, trigger: "/" } as const;
+        endLookups(draftKey);
         rows = await look(bridge.invoke(read).catch(() => null));
         // A page's edits may have gone meanwhile.
         if (!sameCommand() || goes()) return;
         const refusal =
           quotesRefusal(tokens, quotes, text, rows) ??
-          tasksRefusal(tokens, linked.length, text, rows);
+          (tasksRefusal(tokens, linked.length, text, rows) && CHAT_COMMAND_REFUSED);
         if (refusal) {
           onNotice({ title: "Couldn't send this message.", reason: refusal });
           return;
@@ -2674,6 +2901,9 @@ export function Composer({
       const withIt = how === "new-task" ? null : (reading?.file ?? null);
       // Meant as a message, it doesn't come back as an answer.
       const queuedOn = how === "hold" ? null : view.queueQuestion;
+      // The chats linked as Send was pressed, less any taken off since. One added since stays.
+      const keysLeft = readDraftTasks(draftKey);
+      const keysNow = taskKeys.filter((key) => keysLeft.includes(key));
       const asKept = (file: Attached): KeptSendFile => ({
         ...{ name: file.name, mimeType: file.mimeType, bytes: file.bytes },
         info: file.onEngine && !file.missing ? file.info : null,
@@ -2700,7 +2930,7 @@ export function Composer({
               ...(how === "new-task" && { newTask: true }),
               ...(queuedOn !== null && { queueFor: queuedOn }),
               chips: chips.map(({ kind, name, insert }) => ({ kind, name, insert })),
-              tasks: readDraftTasks(draftKey),
+              tasks: keysNow,
               files: [
                 ...files.map(asKept),
                 ...(withIt
@@ -2715,6 +2945,7 @@ export function Composer({
        * meanwhile: in front of the new ones, or beside the box where they can't go in with them.
        */
       const stays = (reason: string) => {
+        if (secretly) keepHere(draftHome(draftNow.current));
         neverWent();
         tookOut.current = null;
         const there = stillHolds(draftHome(draftNow.current), words);
@@ -2729,13 +2960,12 @@ export function Composer({
         keptSend?.settled();
         if (back) storeDraft();
       };
-      // The tasks as they stand now, after any wait: the draft's keys and the client's list read
-      // again, and each link built by the client. What is cleared is exactly what is sent, and
-      // what the message links is exactly what its text shows. On the engine every chip goes, or
-      // the message waits: a chip whose task the list no longer holds says why on itself.
-      const keysNow = readDraftTasks(draftKey);
+      // The client's list as it stands now, after any wait, and each link built by the client. What
+      // is cleared is exactly what is sent, and what the message links is exactly what its text
+      // shows. On the engine every chip goes, or the message waits: a chip whose task the list no
+      // longer holds says why on itself.
       let sent: LinkedThread[] | null | undefined = [];
-      let refusal = "Its tasks couldn't be read. Send it again.";
+      let refusal = "Its linked chats couldn't be read. Send it again.";
       if (keysNow.length > 0) {
         const read = { type: "linkTasks", keys: keysNow } as const;
         const links = bridge.invoke(engine ? { ...read, refuseUnlisted: true } : read);
@@ -2791,24 +3021,25 @@ export function Composer({
       setPicker(null);
       keptSend?.emptied();
       /** Its files after a refusal, as they go back to the box. */
-      const refusedWith = (error: unknown): Attached[] => {
+      const refusedWith = (error: unknown, reader?: Attached): Attached[] => {
         // What the engine keeps of them now is named by its ids, and what is gone says so.
         const became = refusedFiles(error);
-        const back = taken.map((file): Attached => {
+        const returning = reader ? [...taken, reader] : taken;
+        const back = returning.map((file): Attached => {
           const now = became?.kept.find((each) => each.id === file.info?.id);
           if (now) return { ...file, info: now.file, onEngine: true };
           const lost = became?.missing.find((each) => each.id === file.info?.id);
           return lost ? { ...file, missing: lost.why } : file;
         });
-        // The reading view's own file is attached anew by the next send, so this one goes.
-        const drawn = new Set(taken.map((file) => file.info?.id));
+        // Release only what isn't going back to the box.
+        const drawn = new Set(returning.map((file) => file.info?.id));
         const extra = became?.kept.filter((each) => !drawn.has(each.id)) ?? [];
         if (extra.length > 0)
           void bridge.send({
             type: "releaseAttachments",
             attachmentIds: extra.map((each) => each.file.id),
           });
-        else if (asked) letGoFiles([attachedAs(asked)], bridge);
+        else if (asked && !reader) letGoFiles([attachedAs(asked)], bridge);
         return back;
       };
       // A send that doesn't go puts back what it took where the draft is now: the field as it was
@@ -2822,6 +3053,7 @@ export function Composer({
           return false;
         }
         const home = draftHome(draftNow.current);
+        if (secretly) keepHere(home);
         // Only where its words were taken from in front of those: else they'd be lost with it.
         const partLeft = left !== "" && was !== null && toSame;
         const asBefore = partLeft && readDraft(home) === left && readDraftHandTo(home) === null;
@@ -2873,10 +3105,9 @@ export function Composer({
         if (inBox) onNotice(said);
         return;
       }
-      const body =
-        asking?.chip && asking.page !== null
-          ? pagedText(composed, pageChip(asking.page), leadingCommand(chips, linkedWords, rows))
-          : composed;
+      const body = paging
+        ? pagedText(composed, pageChip(page), leadingCommand(chips, linkedWords, rows))
+        : composed;
       const attachmentIds = [
         ...taken.flatMap((file) => (file.info ? [file.info.id] : [])),
         ...(asked ? [asked.id] : []),
@@ -2955,13 +3186,12 @@ export function Composer({
         // file is still the one open. A step to another file meanwhile keeps that one.
         const open = currentReadingAsk();
         if (
-          asking &&
-          open?.taskKey === asking.taskKey &&
-          open.gatewayId === asking.gatewayId &&
-          open.file.key === asking.file.key
+          open?.taskKey === taskKey &&
+          open.gatewayId === gatewayId &&
+          open.file.key === (asking?.file.key ?? returned?.reading?.key)
         ) {
           readingSent(taskKey);
-          asking.onSent();
+          open.onSent();
         }
         if (view.mode === "hold") onAnnounce(engine ? "Message accepted" : "Held until you answer");
         else if (how === "queue" || view.stopping) onAnnounce("Sends when it's done");
@@ -2976,8 +3206,14 @@ export function Composer({
         const cut = error instanceof HostReplyLost;
         if (cut && keptSend?.leaves()) return;
         if (!cut && !unsureSend(error)) neverWent();
-        const back = refusedWith(error);
         const week = refusedWeekLimit(error);
+        const reader =
+          week && asking && asked
+            ? { ...attachedAs(asked), reading: { key: asking.file.key, page } }
+            : undefined;
+        const back = refusedWith(error, reader);
+        const original = reader ?? returned;
+        const file = original && { key: original.key, name: original.name };
         // Beside the limit's buttons stands its own sentence: a missing file says so on its chip.
         const reason =
           (week ? null : missingFilesReason(back)) ??
@@ -2998,7 +3234,9 @@ export function Composer({
         else
           onNotice({
             ...said,
-            ...(week ? { week: { refused: week, how } } : { back: true as const }),
+            ...(week
+              ? { week: { refused: week, how, ...(file && { file }) } }
+              : { back: true as const }),
             ...(isPrivate && { private: true as const }),
           });
       } finally {
@@ -3014,7 +3252,11 @@ export function Composer({
       transcript,
       focusRef,
       reading,
+      returned,
+      page,
+      gatewayId,
       ready,
+      chooseBot,
       holding,
       engineAway,
       hasContent,
@@ -3029,9 +3271,10 @@ export function Composer({
       handTo,
       hideAnswer,
       secretStays,
+      waitsForStop,
       linked,
       engine,
-      taskKeys.length,
+      taskKeys,
       setTaskKeys,
       quotes,
       place,
@@ -3096,7 +3339,7 @@ export function Composer({
         if (event.key === "." && !event.shiftKey) {
           if (mayStop) {
             event.preventDefault();
-            stop();
+            if (!event.repeat) stop();
           }
         } else if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
           event.preventDefault();
@@ -3109,7 +3352,7 @@ export function Composer({
       if (event.key === "." && !event.shiftKey) {
         if (mayStop) {
           event.preventDefault();
-          stop();
+          if (!event.repeat) stop();
         }
       } else if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
         if (target === focusRef.current) return;
@@ -3261,9 +3504,24 @@ export function Composer({
       : menuRows?.rows && menuRows.trigger === "@" && picksBot && picker
         ? teamAtRows(menuRows.rows, openChat.botIds, team!.members, bots, picker.query)
         : menuRows?.rows;
+  // The ordinary @ list leaves out this chat's own bot. Here it too is a choice.
+  const choices =
+    chooseBot && picker?.trigger === "@" && listedRows
+      ? [
+          ...mentionRows([bot], null),
+          ...listedRows.filter(
+            (row) =>
+              row.kind === "bot" &&
+              row.botId !== bot.id &&
+              handToOffered &&
+              !tokens.length &&
+              bots.some((each) => each.id === row.botId && takesChats(each)),
+          ),
+        ]
+      : listedRows;
   const matchedRows =
-    picker && !queryTooLong && menuRows?.trigger === picker.trigger && listedRows
-      ? listedRows.filter((row) => {
+    picker && !queryTooLong && menuRows?.trigger === picker.trigger && choices
+      ? choices.filter((row) => {
           // While Undo takes a skill off, nothing is attached: its late answer would undo that too.
           if (row.attach && detaching !== null) return false;
           return matches(row, picker.query);
@@ -3362,11 +3620,12 @@ export function Composer({
     }
     const caret = focusRef.current?.selectionStart ?? text.length;
     // In a team's open chat a bot named anywhere is the one that answers; its lead does unnamed.
-    if (picksBot && row.kind === "bot") {
-      setText(`${text.slice(0, picker.start)}${text.slice(caret).trimStart()}`);
+    if ((picksBot || chooseBot) && row.kind === "bot") {
+      const rest = text.slice(caret);
+      setText(text.slice(0, picker.start) + (chooseBot ? rest : rest.trimStart()));
       caretAt.current = picker.start;
       const to = row.botId === bot.id ? null : { ...row, botId: row.botId! };
-      setHandTo(to);
+      setHandTo(to, true);
       setPicker(null);
       onAnnounce(to === null ? TEAM_BOX_WORDS.answers(bot.name) : goesToLine(to));
       focusRef.current?.focus();
@@ -3392,13 +3651,16 @@ export function Composer({
     // The caret goes after a mention, or where a thread's "@" was, as the new text is drawn,
     // before any later key lands.
     if (chosen.caret !== null) caretAt.current = chosen.caret;
-    if (row.kind === "thread") void addTask(row.insert);
+    if (row.kind === "thread")
+      void addTask(row.insert).then((title) => {
+        if (title) onAnnounce(MENU_WORDS.added(row));
+      });
     else if (chosen.caret === null) {
       setTokens((current) => [...current, row]);
       if (row.attach) attach(row, row.attach);
     }
     setPicker(null);
-    onAnnounce(MENU_WORDS.added(row));
+    if (row.kind !== "thread") onAnnounce(MENU_WORDS.added(row));
     focusRef.current?.focus();
   };
   // The message goes to this task's bot after all, the other bot named in front of the words.
@@ -3585,10 +3847,15 @@ export function Composer({
       // One that went straight to another bot comes back with that bot, so only while it can.
       const returns = (botId?: string) => botId === undefined || goesBackTo(botId) !== null;
       const pending = transcript?.outbox.findLast(
-        (message) => !shelf.includes(message) && returns(message.handTo),
+        (message) =>
+          !shelf.includes(message) && sentBy(message.from) === null && returns(message.handTo),
       );
       const item = transcript?.items.findLast(
-        (item) => isPersonsOwn(item, transcript.interSession) && returns(item.handedTo?.botId),
+        (item) =>
+          isPersonsOwn(item, transcript.interSession) &&
+          !item.writerUnknown &&
+          sentBy(item.from) === null &&
+          returns(item.handedTo?.botId),
       );
       const wentTo = pending ? pending.handTo : item?.handedTo?.botId;
       const last =
@@ -3654,8 +3921,9 @@ export function Composer({
   if (batchRefusal && batchRefusal.limit !== fileLimit)
     setAttachments({ files, batchRefusal: null });
   const room = Math.max(0, fileLimit - files.length);
+  const pickerOpens = () => void (secretSincePick.current = secretNow.current !== null);
   const addFiles = useCallback(
-    (list: FileList | File[], asked = false) => {
+    (list: FileList | File[], asked = false, insteadOf?: string) => {
       // Added while a secret is asked for (`asked`: since the picker opened), or typed: it may be part of that.
       const beside =
         asked || secretNow.current !== null || isSecretDraft(draftHome(draftNow.current));
@@ -3663,7 +3931,7 @@ export function Composer({
       const added = list.length > fileLimit ? null : attachedOf(list, beside);
       // Check against the latest draft, even for two pastes before a render.
       setAttachments(({ files, batchRefusal }) => {
-        const next = added && withAdded(files, added, fileLimit);
+        const next = added && withAdded(files, added, fileLimit, insteadOf);
         if (!next)
           return {
             files,
@@ -3677,9 +3945,9 @@ export function Composer({
   useImperativeHandle(attachFiles, () => (list) => addFiles(list), [addFiles]);
   // A picker still open as this box goes answers the input it was opened from, which React no longer
   // hears (#6789): that input keeps this listener of its own.
-  const addLate = useRef<(list: FileList) => void>(() => {});
+  const addLate = useRef<(list: FileList, insteadOf?: string) => void>(() => {});
   useLayoutEffect(() => {
-    addLate.current = (list) => {
+    addLate.current = (list, insteadOf) => {
       const home = draftHome(draftNow.current);
       const task = home.slice(home.indexOf("|") + 1);
       const state = bridge.getState();
@@ -3690,15 +3958,17 @@ export function Composer({
         isSecretDraft(home) ||
         secretAnswerTo(home) !== null ||
         maySecretAsk(row, [transcript, state.transcripts[task]]);
-      onLateFiles?.(addLateFiles(home, list, { bot: bot.name, limit: fileLimit, secret, chat }));
+      const to = { bot: bot.name, limit: fileLimit, secret, chat, insteadOf };
+      onLateFiles?.(addLateFiles(home, list, to));
     };
   });
-  const picked = useRef((event: Event) => {
+  const pickedLate = (event: Event, insteadOf?: string) => {
     const input = event.currentTarget as HTMLInputElement;
     if (here.current || !input.files?.length) return;
-    addLate.current(input.files);
+    addLate.current(input.files, insteadOf);
     input.value = "";
-  });
+  };
+  const picked = useRef((event: Event) => pickedLate(event));
   useEffect(() => fileInput.current?.addEventListener("change", picked.current), []);
 
   // Pictures are drawn one at a time, in the order they are listed: a decode at full size can be
@@ -3750,9 +4020,10 @@ export function Composer({
       const settle = (change: Partial<Attached>, taken?: AttachmentInfo) => {
         const settled = (current: Attached[]) => {
           // Removed while it was on its way, or handed over by the composer drawn since as well:
-          // what the host took for it here is let go at once.
+          // what the host took for it here is let go at once. So is a late read of one that could
+          // not be read: the person chooses that again, and may be doing so.
           const at = current.find((each) => each.key === key);
-          if (at && !at.info)
+          if (at && !at.info && !at.unreadable)
             return current.map((each) => (each === at ? { ...each, ...change } : each));
           if (taken && at?.info?.id !== taken.id) letGoFiles([attachedAs(taken)], bridge);
           return current;
@@ -3765,57 +4036,141 @@ export function Composer({
       // The host keeps a file for the computer in front. One read as another came there waits with
       // its draft: the composer drawn once its chat is open again hands it over.
       const { botHomeId } = bridge.getState();
-      void file
-        .arrayBuffer()
-        .then((data) =>
-          bridge.getState().botHomeId === botHomeId
-            ? bridge.attach({ name: file.name, type: chip.mimeType, data })
-            : null,
-        )
-        .then(
-          (info) => info && settle({ info, file: null, error: null }, info),
-          (error: unknown) =>
-            settle({ error: error instanceof Error ? error.message : String(error) }),
-        );
+      void file.arrayBuffer().then(
+        async (data) => {
+          if (bridge.getState().botHomeId !== botHomeId) return;
+          try {
+            const info = await bridge.attach({ name: file.name, type: chip.mimeType, data });
+            settle({ info, file: null, error: null }, info);
+          } catch (error) {
+            settle({ error: error instanceof Error ? error.message : String(error) });
+          }
+        },
+        () => settle({ file: null, unreadable: true }),
+      );
     }
   }, [files, ceilings, bridge, setFiles, changeFiles]);
 
+  // A link beside the words would make an answer a message, and an answer that is a secret is never
+  // looked through. A gateway's bot reads the link in the words by itself.
+  const offersLinks =
+    engine &&
+    connected &&
+    secret === null &&
+    !isSecretDraft(draftKey) &&
+    !(view.mode === "hold" && view.answers !== null);
+  /** Whether a link in the words is of a chat listed here, other than this one. */
+  const linkable = ({ gateway: on, key }: ThreadLink) =>
+    on === gatewayNow && key !== taskKey && listedTask(key) !== undefined;
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     const { files, text } = pastedFrom(event.clipboardData);
     if (!text) event.preventDefault();
     if (files.length > 0) addFiles(files);
-  };
-  const carriesThread = (event: DragEvent<HTMLDivElement>) =>
-    event.dataTransfer.types.includes(THREAD_DRAG_TYPE);
-  const onDragOver = (event: DragEvent<HTMLDivElement>) => {
-    // This task's own row is not taken: no highlight, and the drop does nothing.
-    if (carriesThread(event) && draggedThread() === taskKey) return;
-    event.preventDefault();
-    if (!carriesThread(event)) return;
-    event.dataTransfer.dropEffect = "link";
-    setThreadOver(true);
-  };
-  const onDragLeave = (event: DragEvent<HTMLDivElement>) => {
-    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setThreadOver(false);
-  };
-  // A drag cancelled over the composer ends with no leave here: the highlight ends with the drag.
-  useEffect(() => {
-    if (!threadOver) return;
-    const end = () => setThreadOver(false);
-    window.addEventListener("dragend", end);
-    return () => window.removeEventListener("dragend", end);
-  }, [threadOver]);
-  const onDrop = (event: DragEvent<HTMLDivElement>) => {
-    setThreadOver(false);
-    if (carriesThread(event)) {
-      event.preventDefault();
-      // The person goes on typing where the task went.
-      focusRef.current?.focus();
-      void addTask(event.dataTransfer.getData(THREAD_DRAG_TYPE)).then((title) => {
-        if (title) onAnnounce(`${title} added`);
-      });
+    else if (offersLinks) {
+      const pasted = event.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n");
+      const link = onlyLink(pasted);
+      if (link && linkable(link)) {
+        setTurning(link.key);
+        void turnIntoChip(link.key, pasted, event.currentTarget.selectionStart).finally(() =>
+          setTurning(null),
+        );
+      }
     }
-    // A file goes on to the conversation, which takes it anywhere over it (`attachFiles`).
+  };
+  /**
+   * A chat's link, pasted alone at `start`, as its chip. The browser's own paste is let through first
+   * and the link then taken out as an edit of its own, so Undo gives the text back and nothing is
+   * lost where the chat can't be linked after all, or something was typed into it meanwhile: the
+   * text stays then, with the offer for it.
+   */
+  const turnIntoChip = async (key: string, pasted: string, start: number) => {
+    await new Promise((done) => setTimeout(done));
+    const listed = await lookUp([key]);
+    const home = draftHome(draftNow.current);
+    const words = readDraft(home);
+    const end = start + pasted.length;
+    if (listed.length === 0 || !here.current || words.slice(start, end) !== pasted) return;
+    const without = words.slice(0, start) + words.slice(end);
+    const field = focusRef.current;
+    const caret = field?.selectionStart ?? end;
+    caretAt.current = caret >= end ? caret - pasted.length : Math.min(caret, start);
+    const how: Written = { answers: secretNow.current, passing: passingNow.current };
+    placing.current = how;
+    if (field?.value === words) editField(field, start, end, "");
+    placing.current = null;
+    if (readDraft(home) !== without) setText(without, how);
+    if (!readDraftTasks(home).includes(key)) {
+      endRedo();
+      turned.current.push({ words, without, key, undone: false });
+      setTaskKeys((current) => [...current, key]);
+    }
+    onAnnounce(`${listed[0]!.title || UNTITLED_THREAD} added`);
+  };
+  /** After any other edit, Redo brings back none that was undone. */
+  const endRedo = () => void (turned.current = turned.current.filter(({ undone }) => !undone));
+  /**
+   * Undo of such a paste takes the chip off as the text comes back, and Redo the other way round:
+   * only a chip that Undo took off, since the same words can go and come back by another edit.
+   */
+  const turnBack = (how: string, value: string) => {
+    const undone = how === "historyUndo";
+    const paste = turned.current.findLast(
+      (each) =>
+        each.undone !== undone &&
+        (undone
+          ? value === each.words && text === each.without
+          : value === each.without && text === each.words),
+    );
+    if (!paste || (undone && !taskKeys.includes(paste.key))) return;
+    paste.undone = undone;
+    setTaskKeys((current) => {
+      const others = current.filter((key) => key !== paste.key);
+      return undone ? others : [...others, paste.key];
+    });
+  };
+  const botsById = new Map(bots.map((each) => [each.id, each]));
+  const toBot = handTo === null ? undefined : botsById.get(handTo.botId);
+  // A chat dropped anywhere on the conversation, or linked from its menu or from Search.
+  useLayoutEffect(() =>
+    showLinkBox({
+      bot: (handTo ?? bot).name,
+      // Without a connection the client links none.
+      takes: (key) =>
+        connected &&
+        (key === null ||
+          (key !== taskKey && !taskKeys.includes(key) && listedTask(key) !== undefined)),
+      shown: () => {
+        const field = focusRef.current;
+        // Settings leaves the chat in its place, hidden.
+        return canFocus(field) && field.checkVisibility({ visibilityProperty: true });
+      },
+      link: (markdown) => {
+        // The person goes on typing where the chat went.
+        focusRef.current?.focus();
+        void addTask(markdown).then((title) => {
+          if (title) onAnnounce(`${title} added`);
+        });
+      },
+    }),
+  );
+
+  const allInWords = offersLinks ? linksIn(text, linkable) : [];
+  const inWords = allInWords.filter(linkable);
+  const linkedAway = linksAway(allInWords, gatewayNow);
+  const offered = inWords
+    .map(({ key }) => key)
+    .filter(
+      (key) => key !== turning && !taskKeys.includes(key) && !dismissedLinks(draftKey).has(key),
+    );
+  const wordsLink = inWords.map(({ key }) => key).join("\n");
+  useEffect(() => keepDismissed(draftKey, wordsLink.split("\n")), [draftKey, wordsLink]);
+  const [, setDismissals] = useState(0);
+  const linkOffered = async () => {
+    const listed = await lookUp(offered);
+    const keys = listed.map(({ link }) => link.key);
+    if (keys.length === 0) return;
+    setTaskKeys((current) => [...current, ...keys.filter((key) => !current.includes(key))]);
+    onAnnounce(`${listed.map(({ title }) => title || UNTITLED_THREAD).join(", ")} added`);
   };
 
   /**
@@ -3857,7 +4212,7 @@ export function Composer({
         taskKey={taskKey}
         stopping={view.stopping}
         asking={asking}
-        steers={decided !== "queue"}
+        steers={canJoin(message.attachments.length > 0)}
         act={act}
         engine={engine}
         offline={!connected}
@@ -3912,7 +4267,9 @@ export function Composer({
     );
   }
   // What to remove is all that is said of a question whose secret answer can't go to it yet.
-  const asksAbove = needsYou?.kind === "question" && secretStays === SECRET_WORDS.open;
+  const asksAbove =
+    needsYou?.kind === "question" &&
+    (secretStays === SECRET_WORDS.open || secretStays === SECRET_WORDS.choose);
   if (needsYou && !asksAbove) {
     let notice = needsYou.text;
     if (needsYou.kind === "question" && asking) {
@@ -3952,7 +4309,8 @@ export function Composer({
         data-testid="secret-stays"
       >
         <span className="shelf-text" role="status">
-          <b data-wrap="">{secretStays.title}</b> <span>{secretStays.text}</span>
+          <b data-wrap="">{secretStays.title}</b>{" "}
+          {secretStays.text && <span>{secretStays.text}</span>}
         </span>
         {asksAbove && (
           <button type="button" className="button" data-size="sm" onClick={onReview}>
@@ -3995,9 +4353,60 @@ export function Composer({
       </div>,
     );
   }
+  if (chooseBot) {
+    rows.push(
+      <div className="shelf-row" data-wrap="" key="choose-bot">
+        <span className="shelf-text" role="status">
+          These words come from two drafts. Choose who gets them.
+        </span>
+      </div>,
+    );
+  }
+  if (offered.length > 0) {
+    const titles = offered.map((key) => listedTask(key)?.title || UNTITLED_THREAD);
+    rows.push(
+      <div className="shelf-row" data-wrap="" key="link-offer" data-testid="link-offer">
+        <span className="shelf-text" role="status">
+          {LINK_OFFER.line((toBot ?? bot).name, titles)}
+        </span>
+        <button type="button" className="button" data-size="sm" onClick={() => act(linkOffered)}>
+          {LINK_OFFER.link(offered.length)}
+        </button>
+        <button
+          type="button"
+          className="icon-button"
+          data-variant="quiet"
+          aria-label="Dismiss"
+          title="Dismiss"
+          onClick={() =>
+            act(() => {
+              dismissLinks(draftKey, offered);
+              setDismissals((count) => count + 1);
+            })
+          }
+        >
+          <CloseIcon />
+        </button>
+      </div>,
+    );
+  }
+  if (linkedAway.length > 0) {
+    rows.push(
+      <div className="shelf-row" data-wrap="" key="link-away" data-testid="link-away">
+        <span className="shelf-text" role="status">
+          {awayLine((toBot ?? bot).name, linkedAway)}
+        </span>
+      </div>,
+    );
+  }
   if (saysMessage) {
     rows.push(
-      <div className="shelf-row" data-wrap="" key="as-message" data-testid="as-message">
+      <div
+        className="shelf-row"
+        data-wrap=""
+        key={`as-message:${boxAsks}`}
+        data-testid="as-message"
+      >
         <span className="shelf-text" role="status">
           {MEANT_WORDS.line}
         </span>
@@ -4088,14 +4497,25 @@ export function Composer({
     const { week } = notice;
     if (week) {
       const drop = () => onDismissNotice(notice.id);
+      const original = "how" in week ? week.file : undefined;
+      const removed =
+        original && !readers.some((file) => file.key === original.key) ? original : null;
       noticeRows.push(
         <WeekLimitRefusal
           key={notice.id}
           shelf
-          at={{ refused: week.refused, reason: notice.reason ?? "" }}
+          at={{
+            refused: week.refused,
+            reason: removed
+              ? returned?.name === removed.name
+                ? "You removed this message’s copy of the file."
+                : `${removed.name} is no longer attached.`
+              : (notice.reason ?? ""),
+          }}
           title={notice.title}
+          hideSend={"how" in week && (chooseFile !== null || (!!removed && !!returned))}
           // Nothing is written while the connection is away or this chat not caught up.
-          disabled={!connected || ("how" in week && !canSend)}
+          disabled={!connected || removed !== null || ("how" in week && !canSend)}
           announce={onAnnounce}
           fallbackFocus={focusRef}
           onSend={() => {
@@ -4275,8 +4695,6 @@ export function Composer({
     holding !== null ? holdingId : missingFiles.length ? missingId : undefined,
   );
   const showMode = view.modeWord !== null && text.trim().length > 0 && handTo === null;
-  const botsById = new Map(bots.map((each) => [each.id, each]));
-  const toBot = handTo === null ? undefined : botsById.get(handTo.botId);
   // Only the engine says what a link lets its reader read; a link it refused lets it read nothing.
   const reach = engine
     ? linkReach(
@@ -4304,13 +4722,15 @@ export function Composer({
 
   return (
     <footer className="composer" data-testid="composer" data-keeps-words="">
-      {connected && quoteWrap && gatewayId && !reading && (
+      {connected && quoteWrap && gatewayId && !openFile && (
         <QuoteAction
           wrap={quoteWrap}
           place={place}
           bot={bot.name}
           empty={ready && !hasContent && !text && !missingFiles.length && !taskKeys.length}
+          reason={handTo === null ? null : HAND_TO_WORDS.carriesOnly}
           full={quotes.length >= MAX_QUOTES}
+          tags={quoteTags}
           send={() => (listening ? finishDictation() : void sendAs(view.mode, true))}
         />
       )}
@@ -4327,11 +4747,12 @@ export function Composer({
         </NoticeShelf>
         <div
           className="composer-box"
-          data-drop={threadOver ? "thread" : undefined}
+          data-drop={chatOver ? "thread" : undefined}
           data-dictating={dictating.phase !== "off" || undefined}
-          onDragOver={onDragOver}
-          onDragLeave={onDragLeave}
-          onDrop={onDrop}
+          // The conversation takes a chat or a file anywhere over it; nothing else lands here.
+          onDragOver={(event) => {
+            if (!event.dataTransfer.types.includes(THREAD_DRAG_TYPE)) event.preventDefault();
+          }}
         >
           {pickerOpen && (
             <div
@@ -4343,7 +4764,7 @@ export function Composer({
               menuRows.rows === null ||
               (menuRows.loading && shownRows.length === 0) ? (
                 <p className="composer-menu-note" aria-busy="true">
-                  {MENU_WORDS.loading[picker!.trigger]}
+                  {picker!.trigger === "@" ? DESKTOP_AT_WORDS.loading : MENU_WORDS.loading["/"]}
                 </p>
               ) : menuRows.error ? (
                 <MenuFailed error={menuRows.error} failure={menuRows.failure} />
@@ -4351,7 +4772,9 @@ export function Composer({
                 <ul
                   id="composer-menu"
                   role="listbox"
-                  aria-label={MENU_WORDS.label[picker!.trigger]}
+                  aria-label={
+                    picker!.trigger === "@" ? DESKTOP_AT_WORDS.label : MENU_WORDS.label["/"]
+                  }
                 >
                   {shownRows.map((row, index) => {
                     const detail = detailOf(row);
@@ -4545,12 +4968,21 @@ export function Composer({
                 {files.map((file, at) => {
                   const twin = twins[at];
                   const named = twin ? `${file.name}, ${twin.place}` : file.name;
-                  const apart = twin && [twin.place, twin.changed].filter(Boolean).join(" · ");
+                  const apart = [
+                    twin?.place,
+                    twin?.changed,
+                    chooseFile && file.reading && file.reading.page !== null
+                      ? pageChip(file.reading.page)
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ");
                   const size = saving(file) ? "Saving…" : attachedSize(file.bytes);
                   return (
                     <li
                       key={file.key}
                       className="chip"
+                      data-unread={file.unreadable ? "" : undefined}
                       data-tone={refusalOf(file) ? "danger" : undefined}
                       data-note={!refusalOf(file) && file.unkept ? "" : undefined}
                       data-preview={asTile(file) ? "" : undefined}
@@ -4599,6 +5031,25 @@ export function Composer({
                             {[file.name, apart, size].filter(Boolean).join(" ")}
                           </span>
                         </>
+                      ) : file.unreadable ? (
+                        <>
+                          <FileIcon />
+                          <div className="chip-unread" role="alert">
+                            <b title={named}>{named}</b>
+                            {twin?.changed && <span className="chip-apart">{twin.changed}</span>}
+                            <span>{refusalOf(file)}</span>
+                          </div>
+                          <ChooseAgain
+                            name={named}
+                            onOpen={pickerOpens}
+                            choose={(chosen) => {
+                              addFiles(chosen, secretSincePick.current, file.key);
+                              // The button goes with what it was for.
+                              focusRef.current?.focus();
+                            }}
+                            chooseLate={(event) => pickedLate(event, file.key)}
+                          />
+                        </>
                       ) : (
                         <>
                           <FileIcon />
@@ -4634,13 +5085,20 @@ export function Composer({
                   {reach}
                 </p>
               )}
-              {linksGoneNote && (
+              {chooseFile && (
+                <p className="attachments-note" role="alert">
+                  {chooseFile}
+                </p>
+              )}
+              {linksNote && (
                 <p className="attachments-note" role="status">
-                  {linksGoneNote}
+                  {linksNote}
                 </p>
               )}
               {tooMuch && (
-                <p className="attachments-note">{linksGoneNote ? whole : refusalReason}</p>
+                <p className="attachments-note">
+                  {linksNote || chooseFile ? whole : refusalReason}
+                </p>
               )}
             </div>
           )}
@@ -4676,7 +5134,7 @@ export function Composer({
               aria-label="Attach files"
               title="Attach files"
               onClick={() => {
-                secretSincePick.current = secretNow.current !== null;
+                pickerOpens();
                 fileInput.current?.click();
               }}
             >
@@ -4713,8 +5171,10 @@ export function Composer({
                 selected.current = null;
                 const how = (event.nativeEvent as InputEvent | undefined)?.inputType;
                 if (value === "") hideAnswer();
+                if (how?.startsWith("history")) turnBack(how, value);
+                else endRedo();
                 setText(value, {
-                  answers: secretNow.current,
+                  ...{ answers: secretNow.current, passing: passingNow.current },
                   // Undo or Redo.
                   ...(how?.startsWith("history") && wereSecret.current.get(value)),
                   ...(boxEmpty && how?.startsWith("history") && undoEmptied(value)),
@@ -4746,15 +5206,23 @@ export function Composer({
                 {holding}
               </span>
             )}
-            {reading?.chip && reading.page !== null && (
+            {page !== null && (
               <span className="chip page-chip" data-testid="page-chip">
-                {pageChip(reading.page)}
+                {pageChip(page)}
                 <button
                   type="button"
                   className="chip-remove"
-                  aria-label={`Remove ${pageChip(reading.page)}`}
+                  aria-label={`Remove ${pageChip(page)}`}
                   onClick={() => {
-                    dropReadingChip();
+                    if (returned)
+                      setFiles((current) =>
+                        current.map((file) =>
+                          file.key === returned.key && file.reading
+                            ? { ...file, reading: { ...file.reading, page: null } }
+                            : file,
+                        ),
+                      );
+                    else dropReadingChip();
                     focusRef.current?.focus();
                   }}
                 >
@@ -4959,9 +5427,9 @@ export function Composer({
             )}
           </div>
         )}
-        {dictation && keptElsewhere && !listening && !onCall && (
+        {dictation && keptElsewhere && waitingRecording && !listening && !onCall && (
           <DictationNote
-            line={{ kind: "failed", message: DICTATION_WORDS.elsewhere, started: false }}
+            line={{ kind: "failed", message: DICTATION_WORDS[waitingRecording], started: false }}
             openSettings={undefined}
             onDiscard={() => {
               keptRecording = null;
@@ -4989,30 +5457,13 @@ export function Composer({
 
 /**
  * Whether the window's shortcuts may act on this conversation: it is shown,
- * not inert behind a drawer, and no modal dialog is open over it.
+ * not inert behind a drawer, and neither a menu nor a dialog takes its keys.
  */
 export function reachable(element: Element | null): boolean {
-  if (!element || !element.isConnected) return false;
+  if (!element || !element.isConnected || menuHasKeyboard()) return false;
   if (element.closest("[inert]")) return false;
   if (!element.checkVisibility()) return false;
-  const modal = document.querySelector('[aria-modal="true"]');
-  if (modal && !modal.contains(element)) return false;
-  if (!document.querySelector("dialog:modal")) return true;
-  return dialogOnTop()?.contains(element) === true;
-}
-
-/**
- * The dialog opened with `showModal()`, which has no `aria-modal`; of several the one on top: where the
- * keyboard is, as the browser keeps it there, else the last opened.
- */
-function dialogOnTop(): Element | undefined {
-  const modals = [...document.querySelectorAll<HTMLDialogElement>("dialog:modal")];
-  if (modals.length < 2) return modals[0];
-  return (
-    document.activeElement?.closest("dialog:modal") ??
-    opened.findLast((dialog) => modals.includes(dialog)) ??
-    modals.at(-1)
-  );
+  return !modalOver(element);
 }
 
 /**
@@ -5028,7 +5479,8 @@ function editField(field: HTMLTextAreaElement, start: number, end: number, words
   // The edit goes where the keyboard is: never into another field that kept it.
   if (document.activeElement !== field) return;
   field.setSelectionRange(start, end);
-  document.execCommand("insertText", false, words);
+  if (words === "") document.execCommand("delete");
+  else document.execCommand("insertText", false, words);
 }
 
 function isLive(run: Run): boolean {

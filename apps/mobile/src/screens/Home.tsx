@@ -837,6 +837,7 @@ type Entry =
 function HomeInner({
   state,
   embedded = false,
+  onSessionEnded,
   otherMachines,
   firstBot,
   work,
@@ -862,6 +863,7 @@ function HomeInner({
 }: {
   state: ClawtrateState;
   embedded?: boolean;
+  onSessionEnded?: (() => void) | undefined;
   otherMachines?: ReactNode;
   firstBot?: FirstBotFlow | undefined;
   work?: Work | undefined;
@@ -1272,16 +1274,25 @@ function HomeInner({
       >
         <Dot tone={dot === "disconnected" ? "off" : dot} />
         <Txt size={S["text-sm"]} color="text-muted" style={{ flexShrink: 1 }}>
-          {status}
+          {onSessionEnded ? "Session ended" : status}
         </Txt>
       </View>
-      {(link === "trying" || dot === "error" || dot === "disconnected") && (
+      {onSessionEnded ? (
         <Button
           small
-          label="Reconnect"
-          spoken={`Reconnect to ${machine}`}
-          onPress={() => void send({ type: "retry" }).catch(() => {})}
+          label="Options"
+          spoken={`Session options for ${machine}`}
+          onPress={onSessionEnded}
         />
+      ) : (
+        (link === "trying" || dot === "error" || dot === "disconnected") && (
+          <Button
+            small
+            label="Reconnect"
+            spoken={`Reconnect to ${machine}`}
+            onPress={() => void send({ type: "retry" }).catch(() => {})}
+          />
+        )
       )}
     </View>
   );

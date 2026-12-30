@@ -1613,6 +1613,8 @@ describe("a person's files, sent to Claude Code", () => {
       .map((file) => `"${file.path.split("/").at(-1)}" at ${JSON.stringify(file.path)}`)
       .join("; ") +
     "</attached-files>";
+  const names = (...given: string[]) =>
+    `<attached-files>Pictures in order: ${given.map((name) => JSON.stringify(name)).join(", ")}</attached-files>`;
   const image = {
     type: "image",
     source: { type: "base64", media_type: "image/png", data: png.toString("base64") },
@@ -1630,10 +1632,34 @@ describe("a person's files, sent to Claude Code", () => {
     return { ...recording, entries };
   };
 
+  it("#7405: names each picture by its original name in image order, even with a document between", async () => {
+    const second = HEADERS.png(320, 240);
+    const firstName = 'North "before".png';
+    const nextName = "South.png";
+    const recording = expecting("simple/claude_transcript.ndjson", "prompt.offer:1", (text) => [
+      image,
+      { ...image, source: { ...image.source, data: second.toString("base64") } },
+      { type: "text", text: `${line(notes)}\n\n${names(firstName, nextName)}\n\n${text}` },
+    ]);
+    const played = play(recording);
+    const watched = await open(played);
+    await watched.session.startTurn({
+      turnId: "t1",
+      text: prompts(recording)[0]!,
+      files: [
+        { ...picture, name: firstName },
+        notes,
+        { ...picture, name: nextName, path: write("second.png", second) },
+      ],
+    });
+    await watched.closed();
+    played.player.finish();
+  });
+
   it("sends a picture as a picture and names any other file ahead of the words", async () => {
     const recording = expecting("simple/claude_transcript.ndjson", "prompt.offer:1", (text) => [
       image,
-      { type: "text", text: `${line(notes)}\n\n${text}` },
+      { type: "text", text: `${line(notes)}\n\n${names("photo.png")}\n\n${text}` },
     ]);
     const played = play(recording);
     const watched = await open(played);
@@ -1647,7 +1673,7 @@ describe("a person's files, sent to Claude Code", () => {
   it("#5080: comes to a bot with rules as to any other", async () => {
     const recording = expecting("simple/claude_transcript.ndjson", "prompt.offer:1", (text) => [
       image,
-      { type: "text", text: `${line(notes)}\n\n${text}` },
+      { type: "text", text: `${line(notes)}\n\n${names("photo.png")}\n\n${text}` },
     ]);
     const played = play(recording);
     const watched = await open(played, { rules: { deny: ["shell", "Read"] } });
@@ -1680,10 +1706,11 @@ describe("a person's files, sent to Claude Code", () => {
         type: "image",
         source: { type: "base64", media_type: each.mimeType, data: each.bytes.toString("base64") },
       }));
+    const shown = cases.filter((each) => each.picture).map((each) => each.name);
     const others = cases.filter((each) => !each.picture);
     const recording = expecting("simple/claude_transcript.ndjson", "prompt.offer:1", (text) => [
       ...pictures,
-      { type: "text", text: `${line(...others)}\n\n${text}` },
+      { type: "text", text: `${line(...others)}\n\n${names(...shown)}\n\n${text}` },
     ]);
     const played = play(recording);
     const watched = await open(played);
@@ -1697,7 +1724,10 @@ describe("a person's files, sent to Claude Code", () => {
     const recording = expecting(
       "message_steering/claude_transcript.ndjson",
       "prompt.offer:2",
-      (text) => [image, { type: "text", text: `${line(notes)}\n\n${text}` }],
+      (text) => [
+        image,
+        { type: "text", text: `${line(notes)}\n\n${names("photo.png")}\n\n${text}` },
+      ],
     );
     const played = play(recording);
     const [initial, steer] = prompts(recording);

@@ -294,6 +294,21 @@ describe("#3548: a bot's rules in words", () => {
     });
   });
 
+  it("#5718: Rules distinguishes every file from one file and all reads below a folder", () => {
+    expect(allowedRow({ kind: "tool", tool: "Read" })).toEqual({
+      title: "Read any file",
+      detail: "Every file.",
+    });
+    expect(allowedRow({ kind: "read_folder", path: "/work/May" })).toEqual({
+      title: "Read files in this folder and its subfolders",
+      detail: "/work/May",
+    });
+    expect(allowedRow({ kind: "read_file", path: "/work/notes.txt" })).toEqual({
+      title: "Read this file only",
+      detail: "/work/notes.txt",
+    });
+  });
+
   it("#3548: offers Rules only on an agent the engine can hold a rule on, or to a bot that has rules", () => {
     expect([...RULES_AGENTS].sort()).toEqual(Object.keys(RULES_ENFORCED).sort());
     expect(rulesOffered({}, "claude")).toBe(true);

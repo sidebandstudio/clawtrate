@@ -224,6 +224,7 @@ async function phone(
     question?: boolean;
     empty?: boolean;
     opened?: Promise<void>;
+    readDelete?: () => { seen: number } | Promise<{ seen: number }>;
     /** Lets the archive that Delete makes first go, or refuses it. */
     archived?: () => Promise<void>;
     deleted?: () => Promise<void>;
@@ -305,6 +306,8 @@ async function phone(
     switch (command.type) {
       case "openSession":
         return options.opened;
+      case "readTaskDelete":
+        return options.readDelete?.();
       case "deleteTask":
         await archived();
         leave(command.key);
@@ -1538,6 +1541,77 @@ it("#4899: a refused setup ask says why above its button, in the engine's words"
 });
 
 describe("a task deleted while its chat is open beside the list", () => {
+  it("#7842: a late refusal names the first chat without replacing the second question", async () => {
+    const step = deferred<void>();
+    const { client, sent } = await phone({
+      readDelete: () => ({ seen: 4 }),
+      archived: () => step.promise,
+    });
+    client.store.update((now) => ({ ...now, connection: { ...now.connection, engine: true } }));
+    const drawn = await draw(client);
+    await choose(await hold(one(drawn, `task-${KEY}`)), "Delete…");
+    await answer("Delete");
+    await choose(await hold(one(drawn, `task-${BACKUPS}`)), "Delete…");
+    await act(async () =>
+      step.reject(
+        Object.assign(new Error("This chat has new messages."), { kind: "new-messages" }),
+      ),
+    );
+    expect(native.alerts.at(-1)?.title).toBe("Delete “Backups”?");
+    expect(sent("deleteTask")).toHaveLength(1);
+    expect(native.announced).toContain("Couldn't delete Saturday. This chat has new messages.");
+    expect(one(drawn, "task-notice-text").children).toEqual([
+      "Couldn't delete Saturday. This chat has new messages.",
+    ]);
+    client.stop();
+  });
+
+  it("#7842: an unanswered read leaves the row available and a late answer cannot delete it after another question", async () => {
+    const read = deferred<{ seen: number }>();
+    const { client, sent } = await phone({ readDelete: () => read.promise });
+    client.store.update((now) => ({ ...now, connection: { ...now.connection, engine: true } }));
+    const drawn = await draw(client);
+    await choose(await hold(one(drawn, `task-${KEY}`)), "Delete…");
+    await answer("Delete");
+    await choose(await hold(one(drawn, `task-${KEY}`)), "Delete…");
+    await answer("Cancel");
+    await act(async () => read.resolve({ seen: 4 }));
+    expect(sent("deleteTask")).toHaveLength(0);
+    client.stop();
+  });
+
+  it("#7842: a chat that disappeared before the refusal is not offered again", async () => {
+    const { client, sent } = await phone({
+      readDelete: () => ({ seen: 4 }),
+      deleted: async () => {
+        throw Object.assign(new Error("This chat has new messages."), { kind: "new-messages" });
+      },
+    });
+    client.store.update((now) => ({ ...now, connection: { ...now.connection, engine: true } }));
+    const drawn = await draw(client);
+    await choose(await hold(one(drawn, `task-${KEY}`)), "Delete…");
+    await answer("Delete");
+    expect(native.alerts).toHaveLength(1);
+    expect(sent("readTaskDelete")).toHaveLength(1);
+    client.stop();
+  });
+
+  it("#7842: a failed opening read reports the error on Delete and keeps the chat", async () => {
+    const { client, sent } = await phone({
+      readDelete: () => {
+        throw new Error("Read failed.");
+      },
+    });
+    client.store.update((now) => ({ ...now, connection: { ...now.connection, engine: true } }));
+    const drawn = await draw(client);
+    await choose(await hold(one(drawn, `task-${KEY}`)), "Delete…");
+    expect(all(drawn, "task-notice-text")).toHaveLength(0);
+    await answer("Delete");
+    expect(sent("deleteTask")).toHaveLength(0);
+    expect(native.announced.at(-1)).toContain("Read failed.");
+    client.stop();
+  });
+
   it("F-278: the chat goes once the list no longer has the task, its message sheet with it, and a late choice on that sheet does nothing", async () => {
     const step = deferred<void>();
     const { client, sent } = await phone({ archived: () => step.promise });

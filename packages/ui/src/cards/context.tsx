@@ -39,8 +39,11 @@ export const StepHandoverContext = createContext<StepHandover | null>(null);
 
 export const useStepHandover = () => useContext(StepHandoverContext);
 
-/** Moving to another task, for "Open in <bot>". The shell supplies it. */
-export type OpenTask = (botId: string, key: string) => void;
+/**
+ * Moving to another task, for "Open in <bot>". The shell supplies it. `answer`: the message of that
+ * task to open at, known by its id; without one the task opens at its latest.
+ */
+export type OpenTask = (botId: string, key: string, answer?: { messageId: string }) => void;
 
 export const OpenTaskContext = createContext<OpenTask | null>(null);
 

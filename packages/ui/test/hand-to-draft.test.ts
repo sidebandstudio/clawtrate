@@ -4,6 +4,7 @@ import { createElement, type ComponentProps } from "react";
 import { beforeAll, describe, expect, it } from "vitest";
 import { reviewOf, type BridgeCommand, type ClawtrateBridge } from "@clawtrate/core";
 import { bot, engine, peer, until, type Peer } from "../../engine-client/test/engine.ts";
+import { entryValue } from "../src/kept-drafts.ts";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
 import { Composer, type Notice } from "../src/Composer.tsx";
 import { ThreadLinksContext } from "../src/ThreadLink.tsx";
@@ -128,6 +129,18 @@ function composerOf(
       await waitUntil(() => row() !== undefined, `${query} in the list`);
       await act(() => (row()!.props.onClick as () => void)());
     },
+    waiting: () =>
+      tree.root.findAll(
+        (node) =>
+          node.type === "span" &&
+          textOf(node) === "These words come from two drafts. Choose who gets them.",
+      ).length,
+    async chooseBot(name = "Bo", before = "") {
+      await this.type(`${before}@${name}`);
+      const row = () => tree.root.findAllByProps({ "data-name": name })[0];
+      await waitUntil(() => row() !== undefined, `${name} in the @ list`);
+      await act(() => (row()!.props.onClick as () => void)());
+    },
     chooseBo() {
       return this.choose("@Bo");
     },
@@ -141,11 +154,72 @@ function composerOf(
 }
 
 describe("the bot a half-written message goes to (#4324)", () => {
+  it.each(["Ada", "Bo"])(
+    "#7343: words kept by two versions wait through editing and reopening until @ chooses %s",
+    async (name) => {
+      const world = await adaAndBo();
+      const key = `engine:${world.key}|${world.key}`;
+      storage.set(`clawtrate.draft-entry.${key}`, entryValue(WORDS, null));
+      storage.set(`clawtrate.draft.${key}`, "Check the roses.");
+      storage.set(
+        `clawtrate.draft-hand-to.${key}`,
+        JSON.stringify({
+          botId: world.bo,
+          name: "Bo",
+          insert: "@Bo",
+        }),
+      );
+      const box = composerOf(world, async () => ({}));
+      await box.open();
+      const both = `${WORDS}\nCheck the roses.`;
+      expect([box.text(), box.chip(), box.waiting()]).toEqual([both, null, 1]);
+      await box.press("Enter");
+      expect(box.sent).toEqual([]);
+      await box.type(both + " Today.");
+      expect(storage.has(`clawtrate.draft.${key}`)).toBe(false);
+      expect(storage.get(`clawtrate.draft-hand-to.${key}`)).toBe("null");
+      await box.leave();
+      await box.open();
+      expect([box.text(), box.chip(), box.waiting()]).toEqual([both + " Today.", null, 1]);
+      await box.press("Enter", { altKey: true });
+      expect(box.sent).toEqual([]);
+      await box.chooseBot(name, box.text() + " ");
+      expect(box.waiting()).toBe(0);
+      expect(box.sent).toEqual([]);
+      await box.press("Enter");
+      expect(box.sent).toHaveLength(1);
+      expect(box.sent[0]!.text.trim()).toBe(both + " Today.");
+      expect(box.sent[0]!.handTo).toBe(name === "Bo" ? world.bo : undefined);
+      expect(storage.has(`clawtrate.draft-hand-to.${key}`)).toBe(false);
+      await box.leave();
+    },
+  );
+
+  it("#7343: an ordinary upgrade with just an earlier draft keeps its chosen bot", async () => {
+    const world = await adaAndBo();
+    const key = `engine:${world.key}|${world.key}`;
+    storage.set(`clawtrate.draft.${key}`, WORDS);
+    storage.set(
+      `clawtrate.draft-hand-to.${key}`,
+      JSON.stringify({
+        botId: world.bo,
+        name: "Bo",
+        insert: "@Bo",
+      }),
+    );
+    const box = composerOf(world, async () => ({}));
+    await box.open();
+    expect([box.text(), box.chip(), box.waiting()]).toEqual([WORDS, "Bo", 0]);
+    await box.press("Enter");
+    expect(box.sent).toMatchObject([{ text: WORDS, handTo: world.bo }]);
+    await box.leave();
+  });
+
   it("#4324: leaving the task and coming back keeps the chosen bot with the words, and Enter sends to it", async () => {
     const world = await adaAndBo();
     const box = composerOf(world);
     await box.open();
-    await box.chooseBo();
+    await box.chooseBot();
     await box.type(WORDS);
     await box.leave();
     await box.open();
@@ -166,7 +240,7 @@ describe("the bot a half-written message goes to (#4324)", () => {
     let refuse!: (error: Error) => void;
     const box = composerOf(await adaAndBo(), () => new Promise((_, reject) => (refuse = reject)));
     await box.open();
-    await box.chooseBo();
+    await box.chooseBot();
     await box.type(WORDS);
     await box.press("Enter");
     expect([box.chip(), box.text()]).toEqual([null, ""]);
@@ -181,7 +255,7 @@ describe("the bot a half-written message goes to (#4324)", () => {
     let refuse!: (error: Error) => void;
     const box = composerOf(await adaAndBo(), () => new Promise((_, reject) => (refuse = reject)));
     await box.open();
-    await box.chooseBo();
+    await box.chooseBot();
     await box.type(WORDS);
     await box.press("Enter");
     await box.type("Thanks.");
@@ -212,7 +286,7 @@ describe("the bot a half-written message goes to (#4324)", () => {
     await send("Then the pots.");
     const box = composerOf(world);
     await box.open();
-    await box.chooseBo();
+    await box.chooseBot();
     await box.type(WORDS);
     await waitUntil(() => box.edit() !== undefined, "the queued message");
     await act(async () => (box.edit()!.props.onClick as () => void)());
@@ -225,7 +299,7 @@ describe("the bot a half-written message goes to (#4324)", () => {
     const world = await adaAndBo();
     const box = composerOf(world);
     await box.open();
-    await box.chooseBo();
+    await box.chooseBot();
     await box.type(WORDS);
     await box.leave();
     const read = await world.me.apply({ type: "readBotDelete", botId: world.bo });
@@ -323,7 +397,7 @@ describe("the bot a half-written message goes to (#4324)", () => {
     const world = await adaAndBo();
     const box = composerOf(world);
     await box.open();
-    await box.chooseBo();
+    await box.chooseBot();
     await box.type(WORDS);
     await box.press("Enter");
     await until(world.me.client, (state) =>
@@ -346,7 +420,7 @@ describe("the bot a half-written message goes to (#4324)", () => {
     await box.leave();
     await box.open();
     await box.type("");
-    await box.chooseBo();
+    await box.chooseBot();
     await box.type(WORDS);
     await box.openSendMenu();
     expect(offered().join()).not.toContain("Start as new task");

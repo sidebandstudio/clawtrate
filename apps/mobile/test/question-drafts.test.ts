@@ -99,11 +99,49 @@ it("#6526: an Edit's words over an emptied answer go in front of what it set asi
   await drafts.ready;
   const key = `gw-1|${TASK}`;
   drafts.set(key, "", null, [], { answer: "ask_1", aside: "Earlier" });
-  const edit = { id: "e1", message: "m1", text: "Later", chip: null, taskKeys: [] };
+  const edit = {
+    ...{ id: "e1", message: "m1", text: "Later", chip: null, taskKeys: [] },
+    ...{ files: [], quotes: [] },
+  };
   expect(await drafts.keepEdit(key, edit)).toBe(true);
-  expect(drafts.editEnded("e1", true)).toBe(true);
+  expect(drafts.editEnded("e1", true)).toEqual(edit);
   expect(drafts.get(key)).toBe("");
   expect(drafts.aside(key)).toBe("Later\nEarlier");
+});
+
+it("#6319: a message taken out with a file lands with it in the write that ends its copy, also over words typed for a secret", async () => {
+  for (const question of [null, { answer: "ask_1", secret: true } as const]) {
+    const storage = memoryStorage();
+    const drafts = createDrafts(storage);
+    await drafts.ready;
+    const key = `gw-1|${TASK}`;
+    drafts.set(key, "hunter2", null, [], question);
+    const file = { copy: "f-1", name: "notes.txt", mimeType: "text/plain", bytes: 5, at: 1 };
+    const edit = {
+      ...{ id: "e1", message: "m1", text: "Later", chip: null, taskKeys: [] },
+      files: [{ ...file, engine: true as const }],
+      quotes: [{ messageId: "m0", at: 0, text: "About 40 GB", comment: "Enough?" }],
+    };
+    await drafts.keepEdit(key, edit);
+    // The app ends before it is over, or right after its next write.
+    const during = createDrafts(memoryStorage(Object.fromEntries(storage.data)));
+    await during.ready;
+    expect(during.lostEdits(key)).toEqual([edit]);
+    const written: string[] = [];
+    const { set } = storage;
+    storage.set = (at, value) => {
+      written.push(value);
+      return set(at, value);
+    };
+    drafts.editEnded("e1", true);
+    const after = createDrafts(memoryStorage({ [[...storage.data.keys()][0]!]: written[0]! }));
+    await after.ready;
+    expect(after.lostEdits(key)).toEqual([]);
+    expect(question ? after.aside(key) : after.get(key)).toBe(
+      question ? "Later" : "Later\nhunter2",
+    );
+    expect(after.files()?.get(key)).toEqual(edit.files);
+  }
 });
 
 it("#6526: an Edit the store refused is in no write after it, also one already waiting", async () => {
@@ -118,7 +156,10 @@ it("#6526: an Edit the store refused is in no write after it, also one already w
     written.push(value);
     return written.length === 1 ? new Promise((_, reject) => (refuse = reject)) : set(at, value);
   };
-  const edit = { id: "e1", message: "m1", text: "Later", chip: null, taskKeys: [] };
+  const edit = {
+    ...{ id: "e1", message: "m1", text: "Later", chip: null, taskKeys: [] },
+    ...{ files: [], quotes: [] },
+  };
   const kept = drafts.keepEdit(key, edit);
   drafts.set(key, "Typed meanwhile");
   refuse(new Error("full"));
@@ -132,7 +173,16 @@ it("#6526: an Edit whose answer was lost brings back the app its message was abo
   const first = createDrafts(storage);
   await first.ready;
   const key = `gw-1|${TASK}`;
-  const edit = { id: "e1", message: "m1", text: "Later", chip: null, taskKeys: [], app: "lifts" };
+  const edit = {
+    id: "e1",
+    message: "m1",
+    text: "Later",
+    chip: null,
+    taskKeys: [],
+    app: "lifts",
+    files: [],
+    quotes: [],
+  };
   expect(await first.keepEdit(key, edit)).toBe(true);
   const next = createDrafts(storage);
   await next.ready;
@@ -140,6 +190,42 @@ it("#6526: an Edit whose answer was lost brings back the app its message was abo
   next.editEnded("e1", true);
   expect(next.get(key)).toBe("Later");
   expect(next.app(key)).toBe("lifts");
+});
+
+it("#6319: messages whose answers were lost are asked for newest first, also after a launch", async () => {
+  const storage = memoryStorage();
+  const first = createDrafts(storage);
+  await first.ready;
+  const key = `gw-1|${TASK}`;
+  const none = { chip: null, taskKeys: [], files: [], quotes: [] };
+  await first.keepEdit(key, { ...none, id: "e1", message: "m1", text: "One", at: 1 });
+  await first.keepEdit(key, { ...none, id: "e2", message: "m2", text: "Two", at: 2 });
+  const next = createDrafts(storage);
+  await next.ready;
+  expect(next.lostEdits(key).map(({ text }) => text)).toEqual(["Two", "One"]);
+});
+
+it("#6319: a second try the store refuses keeps the copy from before, and none that is over meanwhile", async () => {
+  const storage = memoryStorage();
+  const drafts = createDrafts(storage);
+  await drafts.ready;
+  const key = `gw-1|${TASK}`;
+  const edit = {
+    ...{ id: "e1", message: "m1", text: "Later", chip: null, taskKeys: [] },
+    ...{ files: [], quotes: [] },
+  };
+  await drafts.keepEdit(key, edit);
+  drafts.editLost("e1");
+  const { set } = storage;
+  storage.set = () => Promise.reject(new Error("full"));
+  expect(await drafts.keepEdit(key, { ...edit })).toBe(false);
+  expect(drafts.lostEdits(key)).toEqual([edit]);
+  const again = drafts.keepEdit(key, { ...edit });
+  drafts.editEnded("e1", true);
+  expect(await again).toBe(false);
+  storage.set = set;
+  expect(drafts.lostEdits(key)).toEqual([]);
+  expect(drafts.get(key)).toBe("Later");
 });
 
 describe("words an answer set aside", () => {
@@ -170,6 +256,24 @@ describe("words an answer set aside", () => {
     expect(early.get(key)).toBe("hunter3");
     expect(early.secret(key)).toBe(true);
     expect(early.aside(key)).toBe("Sent first\nTaken back");
+  });
+
+  it("#6319: with two waiting and a secret typed, the app ending after Stop and settle took the second out loses neither", async () => {
+    const storage = memoryStorage();
+    const first = createDrafts(storage);
+    await first.ready;
+    first.hold(key, "First of all").sent(TASK, "m1");
+    first.hold(key, "And this").sent(TASK, "m2");
+    first.set(key, "hunter2", undefined, undefined, { answer: "ask_1", secret: true });
+    const file = { copy: "f-1", name: "notes.txt", mimeType: "text/plain", bytes: 5, at: 1 };
+    const files = [{ ...file, engine: true as const }];
+    const taken = { id: "e2", message: "m2", text: "And this", chip: null, taskKeys: [] };
+    expect(await first.keepEdit(key, { ...taken, files, quotes: [] })).toBe(true);
+    first.editEnded("e2", true);
+    await expect.poll(() => [...storage.data.values()].join()).not.toContain('"edits"');
+    const drafts = await held(storage);
+    expect(drafts.aside(key)).toBe("First of all\nAnd this");
+    expect(drafts.files()?.get(key)).toEqual(files);
   });
 
   it("#6526: a message that comes back over a typed answer joins them", async () => {

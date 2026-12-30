@@ -6,6 +6,7 @@ import {
   initialRoutinesState,
   initialState,
   botMainConversationKey,
+  isCopiedDraft,
   type Bot,
   type BotTeam,
   type BridgeCommand,
@@ -18,6 +19,7 @@ import {
 } from "@clawtrate/core";
 import { createElement, useCallback, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { lostWords, whereLost } from "../../../apps/desktop/src/main/lost-words.ts";
 import { openedDraft, openSuggested } from "../src/bots/first-request-window.ts";
 import { recall, remember } from "../src/bots/memory.ts";
 import { ModelPair } from "../src/bots/ModelPair.tsx";
@@ -25,6 +27,7 @@ import { NewBot } from "../src/bots/NewBot.tsx";
 import { TeamProposal } from "../src/bots/TeamProposal.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { CardEnvContext } from "../src/cards/context.tsx";
+import { dropDrafts } from "../src/kept-drafts.ts";
 import { forgetRemovedSheets, forgetSheets } from "../src/kept-sheets.ts";
 import { takeLinkWords } from "../src/link-words.ts";
 import { newDraft } from "../src/routines/draft.ts";
@@ -35,6 +38,7 @@ import {
   act,
   create,
   setUpRailWorld,
+  storage,
   textOf,
   type Instance,
   type Renderer,
@@ -319,6 +323,39 @@ describe("a routine's sheet", () => {
     expect(page.button("Save changes")).toBeUndefined();
   });
 
+  for (const [target, action, write, check] of [
+    [NEW, "Create routine", "createRoutine", "checkRoutineCreate"],
+    [EDIT, "Save changes", "updateRoutine", "checkRoutineUpdate"],
+  ] as const)
+    it(`#7049: ${action} and Check now follow the same engine across new connections`, async () => {
+      const page = await editor(target, stateOf(), async ({ type }) =>
+        type === write ? { status: "unknown", error: "Offline" } : { status: "missing" },
+      );
+      if (target.mode === "new") await page.type("e-name", "Beds");
+      await page.type("e-text", "Water only bed three.");
+      await page.now(stateOf(AWAY));
+      await page.now(stateOf({ target: 2, connectedAt: 2 }));
+      await page.press(action);
+      expect.soft(page.sent.find((each) => each.type === write)).toMatchObject({
+        stamp: { gatewayId: "e1", target: 2 },
+        ...(target.mode === "edit" && { expected: { text: ROUTINE.text } }),
+      });
+      await page.now(stateOf({ target: 3, connectedAt: 3 }));
+      await page.press("Check now");
+      expect(page.sent.find((each) => each.type === check)).toMatchObject({
+        stamp: { gatewayId: "e1", target: 3 },
+      });
+    });
+
+  it("#7049: another engine at the new connection closes the editor without a save", async () => {
+    const page = await editor(EDIT);
+    await page.type("e-text", "Water only bed three.");
+    await page.now(stateOf({ gatewayId: "e2", target: 2, connectedAt: 2 }));
+    expect(page.gone.closed).toBe(1);
+    expect(page.button("Save changes")).toBeUndefined();
+    expect(page.sent).toEqual([]);
+  });
+
   it("#5912: a save leaves nothing kept, also when its answer comes after something else closed the sheet", async () => {
     let answer: (result: unknown) => void = () => {};
     const page = await editor(EDIT, stateOf(), ({ type }) =>
@@ -335,8 +372,8 @@ describe("a routine's sheet", () => {
 
   const PLAN = { id: "f1", name: "Beds.txt", type: "text/plain", size: 4 };
   /** The sheet on an engine that keeps a routine's files; `give` lets the one on its way arrive. */
-  const withFiles = async () => {
-    const main = { botId: "pip", key: "main", title: "Pip", isMain: true } as Task;
+  const withFiles = async (key = "main") => {
+    const main = { botId: "pip", key, title: "Pip", isMain: true } as Task;
     let give: (file: object) => void = () => {};
     const page = await editor(
       EDIT,
@@ -358,6 +395,389 @@ describe("a routine's sheet", () => {
     const arrive = () => act(async () => give(PLAN));
     return { ...page, choose, arrive };
   };
+
+  // Only what was already written survives a forced end. An orderly quit unmounts first.
+  const restart = async (forced = true) => {
+    if (!forced) await leaveAll();
+    const copy = [...storage].filter(([name]) => isCopiedDraft(name));
+    await leaveAll();
+    forgetSheets("e1");
+    dropDrafts(() => true);
+    storage.clear();
+    for (const [name, value] of copy) storage.set(name, value);
+    vi.stubGlobal("localStorage", {
+      ...localStorage,
+      get length() {
+        return storage.size;
+      },
+      key: (at: number) => [...storage.keys()][at] ?? null,
+    });
+  };
+
+  const createLater = async () => {
+    let answer!: (result: unknown) => void;
+    const first = await editor(NEW, stateOf(), ({ type }) =>
+      type === "createRoutine"
+        ? new Promise((resolve) => (answer = resolve))
+        : new Promise(() => {}),
+    );
+    await first.type("e-name", "Water");
+    await first.type("e-text", "Water the beds.");
+    await first.press("Create routine");
+    expect(first.sent.some((command) => command.type === "createRoutine")).toBe(true);
+    return () => act(async () => answer({ status: "saved", routine: ROUTINE }));
+  };
+
+  it("#7036: a late Create reply leaves newer words in a second window on disk", async () => {
+    const second = await editor(NEW);
+    const saved = await createLater();
+    await second.type("e-name", "Prune");
+    await second.type("e-text", "Prune the vines.");
+    await saved();
+    expect(second.value("e-text")).toBe("Prune the vines.");
+    await restart();
+    expect((await editor(NEW)).value("e-text")).toBe("Prune the vines.");
+  });
+
+  it("#7036: a late reply after leaving a sheet does not erase the next routine", async () => {
+    const saved = await createLater();
+    await leaveAll();
+    const back = await editor(NEW);
+    await back.escape();
+    await back.press("Discard");
+    const next = await editor(NEW);
+    await next.type("e-text", "Prune the vines.");
+    await saved();
+    await leaveAll();
+    expect.soft((await editor(NEW)).value("e-text")).toBe("Prune the vines.");
+    await restart();
+    expect((await editor(NEW)).value("e-text")).toBe("Prune the vines.");
+  });
+
+  it("#7036: a late reply clears its own sheet but leaves another window’s stored words", async () => {
+    await (await editor(NEW)).type("e-text", "Prune the vines.");
+    const other = [...storage].find(([key]) => key.includes("|routine-form|"))!;
+    await leaveAll();
+    forgetSheets("e1");
+    const saved = await createLater();
+    // Another window shares storage but has its own in-memory sheets.
+    storage.set(...other);
+    await saved();
+    await leaveAll();
+    expect((await editor(NEW)).value("e-text")).toBe("Prune the vines.");
+  });
+
+  it("#7036: a late reply clears its disk copy but leaves a newer sheet that storage refused", async () => {
+    const second = await editor(NEW);
+    const saved = await createLater();
+    const write = vi.spyOn(localStorage, "setItem").mockImplementation(full);
+    await second.type("e-text", "Prune the vines.");
+    await saved();
+    write.mockRestore();
+    expect([...storage.keys()].some((key) => key.includes("|routine-form|"))).toBe(false);
+    await leaveAll();
+    expect((await editor(NEW)).value("e-text")).toBe("Prune the vines.");
+  });
+
+  for (const forced of [true, false])
+    it(`#7036: New routine keeps its words and time over a ${forced ? "forced end" : "quit"} until discarded`, async () => {
+      const page = await editor(NEW);
+      await page.type("e-name", "Early beds");
+      await page.type("e-text", "Water only bed three.");
+      await page.type("e-time", "07:15");
+      await restart(forced);
+      const back = await editor(NEW);
+      expect(back.value("e-name")).toBe("Early beds");
+      expect(back.value("e-text")).toBe("Water only bed three.");
+      expect(back.value("e-time")).toBe("07:15");
+      await back.escape();
+      await back.press("Discard");
+      await restart();
+      expect((await editor(NEW)).value("e-name")).toBe("");
+    });
+
+  it("#7036: a change of version alone is still caught after a restart", async () => {
+    const old = { ...ROUTINE, change: "first" };
+    const open = (routine: Routine) =>
+      editor(
+        { mode: "edit", routine },
+        stateOf(
+          { routineGuards: true },
+          { routines: { ...initialRoutinesState, status: "loaded", routines: [routine] } },
+        ),
+        async () => ({ status: "saved", routine }),
+      );
+    await (await open(old)).type("e-text", "Water only bed three.");
+    await restart();
+    const current = { ...old, change: "second" };
+    const page = await open(current);
+    expect(page.value("e-text")).toBe("Water only bed three.");
+    expect(page.byId("editor-changed")).toHaveLength(1);
+    expect(page.button("Save changes")).toBeUndefined();
+    await page.press("Show the new version");
+    await restart();
+    const back = await open(current);
+    await back.press("Use my version");
+    expect(back.value("e-text")).toBe("Water only bed three.");
+    await back.press("Save changes");
+    expect(back.sent).toMatchObject([{ type: "updateRoutine", expected: { change: "second" } }]);
+    await restart();
+    expect((await open(current)).value("e-text")).toBe(ROUTINE.text);
+  });
+
+  const full = () => {
+    throw new Error("QuotaExceededError");
+  };
+  it("#7036: a full store warns without losing the open form and the next change tries again", async () => {
+    const page = await editor(NEW);
+    const write = vi.spyOn(localStorage, "setItem").mockImplementationOnce(full);
+    await page.type("e-name", "Early beds");
+    write.mockRestore();
+    expect(page.value("e-name")).toBe("Early beds");
+    expect(page.byId("editor-unkept")).toHaveLength(1);
+    await page.type("e-text", "Water only bed three.");
+    expect(page.byId("editor-unkept")).toHaveLength(0);
+    await restart();
+    expect((await editor(NEW)).value("e-name")).toBe("Early beds");
+  });
+
+  it("#7036: a quit asks about a routine's words only while the disk doesn't have them", async () => {
+    let lost: readonly string[] = [];
+    const stop = followUnsent((_unsent, keys) => (lost = keys), undefined);
+    const where = () => whereLost(lostWords(lost, stateOf()));
+    const page = await editor(EDIT, stateOf(), () => new Promise(() => {}));
+    await page.type("e-text", "Water bed three.");
+    expect(lost).toEqual([]);
+    const write = vi.spyOn(localStorage, "setItem").mockImplementation(full);
+    await page.type("e-text", "Water the beds and the pots.");
+    expect(where()).toBe("They're in a routine for Pip.");
+    write.mockRestore();
+    // More than the disk copy may hold is refused before any write.
+    await page.type("e-text", "x".repeat(1024 * 1024));
+    expect(where()).toBe("They're in a routine for Pip.");
+    await page.type("e-text", "Water the pots.");
+    expect(lost).toEqual([]);
+    await page.press("Save changes");
+    expect(lost).toEqual([]);
+    await leaveAll();
+    expect(lost).toEqual([]);
+    stop();
+  });
+
+  it("#7792: words changed back to what the disk already has aren't asked about after a refused write", async () => {
+    let lost: readonly string[] = [];
+    const stop = followUnsent((_unsent, keys) => (lost = keys), undefined);
+    const page = await editor(EDIT);
+    await page.type("e-text", "Water bed three.");
+    const write = vi.spyOn(localStorage, "setItem").mockImplementation(full);
+    await page.type("e-text", "Water bed four.");
+    expect(lost).not.toEqual([]);
+    await page.type("e-text", "Water bed three.");
+    expect(lost).toEqual([]);
+    write.mockRestore();
+    await restart();
+    expect((await editor(EDIT)).value("e-text")).toBe("Water bed three.");
+    stop();
+  });
+
+  it("#7036: only a complete current list removes an unopened edit after a restart", async () => {
+    await (await editor(EDIT)).type("e-text", "Water only bed three.");
+    await restart();
+    const list = { ...initialRoutinesState, status: "loaded" as const, listedOn: 2 };
+    const remove = (hello: number, omitted: number) =>
+      forgetRemovedSheets(stateOf({ hello }, { routines: { ...list, omitted } }));
+    remove(1, 0);
+    remove(2, 1);
+    expect((await editor(EDIT)).value("e-text")).toBe("Water only bed three.");
+    await restart();
+    remove(2, 0);
+    expect((await editor(EDIT)).value("e-text")).toBe(ROUTINE.text);
+  });
+
+  it("#7817: with 33 bots, an edit goes with its deleted bot by the engine's own list alone", async () => {
+    await (await editor(EDIT)).type("e-text", "Water only bed three.");
+    await leaveAll();
+    const others = Array.from({ length: 33 }, (_, at) => bot(`bot-${at}`, `Bot ${at}`));
+    const read = { gatewayId: "e1", target: 1, connectedAt: 1 };
+    const list = { ...initialState.discovery, status: "ready" as const, botsRead: read };
+    const look = async (bots: Bot[], discovery: Partial<typeof list> = {}, connection = {}) => {
+      forgetRemovedSheets(stateOf(connection, { bots, discovery: { ...list, ...discovery } }));
+      const text = (await editor(EDIT)).value("e-text");
+      await leaveAll();
+      return text;
+    };
+    // Listed last, it is there.
+    expect(await look([...others, PIP])).toBe("Water only bed three.");
+    expect(await look(others, { partial: true })).toBe("Water only bed three.");
+    expect(await look([JUNE], { botsRead: { ...read, connectedAt: 0 } })).toBe(
+      "Water only bed three.",
+    );
+    // A device that waits to be marked is shown none.
+    expect(await look([], {}, { hello: 1, scopes: [] })).toBe("Water only bed three.");
+    expect(await look(others)).toBe(ROUTINE.text);
+  });
+
+  for (const what of ["bot", "computer"])
+    it(`#7036: removing the ${what} also removes a new routine left unopened since restart`, async () => {
+      const allBots: EditorTarget = { mode: "new", botId: null, from: newDraft("pip", [], 0) };
+      await (await editor(allBots)).type("e-name", "Early beds");
+      await restart();
+      if (what === "bot") forgetRemovedSheets(stateOf({}, { bots: [JUNE] }));
+      else forgetSheets("e1");
+      expect((await editor(allBots)).value("e-name")).toBe("");
+    });
+
+  it("#7172: Save again keeps the first command and interval through an interrupted retry", async () => {
+    const from = { ...newDraft("pip", [], Date.now()), when: "every" as const };
+    const target = { mode: "new" as const, botId: "pip", from };
+    const state = stateOf({ routineGuards: true });
+    const page = await editor(target, state, async () => ({ status: "unknown", error: "Away" }));
+    await page.type("e-name", "Beds");
+    await page.type("e-text", "Water.");
+    await page.press("Create routine");
+    const first = page.sent.find((each) => each.type === "createRoutine")!;
+    await leaveAll();
+    const back = await editor(target, state, async ({ type }) =>
+      type === "checkRoutineCreate"
+        ? { status: "missing" }
+        : { status: "not-sent", reason: "offline" },
+    );
+    await back.press("Check now");
+    expect(back.sent.some((each) => each.type === "createRoutine")).toBe(false);
+    await back.press("Save again");
+    expect(back.sent.find((each) => each.type === "createRoutine")).toEqual(first);
+    expect(first.input.schedule.anchorMs).toEqual(expect.any(Number));
+    expect(back.button("Create routine")).toBeUndefined();
+    expect(back.byId("editor-unknown")).toHaveLength(1);
+  });
+
+  it("#7036: a create is marked before sending and comes back only to copy or discard", async () => {
+    let marked = false;
+    const page = await editor(NEW, stateOf(), async () => {
+      marked = [...storage.values()].some((value) => value.includes('"pending":true'));
+      return { status: "unknown", error: "Offline" };
+    });
+    await page.type("e-name", "Beds");
+    await page.type("e-text", "Water.");
+    await page.press("Create routine");
+    expect.soft(marked).toBe(true);
+    await restart();
+    const back = await editor(NEW);
+    expect(back.value("e-text")).toBe("Water.");
+    expect(back.text()).toContain("Look in Routines");
+    expect(back.button("Check now") ?? back.button("Create routine")).toBeUndefined();
+    await back.press("Discard");
+    await restart();
+    expect((await editor(NEW)).value("e-text")).toBe("");
+  });
+
+  it("#7172: after restarting, only this create’s receipt can confirm it and nothing is resent", async () => {
+    const state = stateOf({ routineGuards: true });
+    const page = await editor(NEW, state);
+    await page.type("e-name", "Beds");
+    await page.type("e-text", "Water.");
+    await page.press("Create routine");
+    const first = page.sent.find((each) => each.type === "createRoutine")!;
+    await restart();
+    const back = await editor(NEW, state, async () => null);
+    expect(back.text()).toContain("Clawtrate closed while this was being saved.");
+    expect(back.sent).toEqual([
+      { type: "readRoutineCreate", commandId: first.key, stamp: first.stamp },
+    ]);
+    await restart();
+    const confirmed = await editor(NEW, state, async () => "r9");
+    expect(confirmed.text()).toContain("This routine was created.");
+    expect(confirmed.sent).toEqual(back.sent);
+    expect(confirmed.button("Save again") ?? confirmed.button("Create routine")).toBeUndefined();
+  });
+
+  it("#7036: an unwritable create marker leaves no draft to send again", async () => {
+    const page = await editor(NEW);
+    await page.type("e-name", "Beds");
+    await page.type("e-text", "Water.");
+    const write = vi.spyOn(localStorage, "setItem").mockImplementation(full);
+    await page.press("Create routine");
+    write.mockRestore();
+    await restart();
+    expect((await editor(NEW)).value("e-text")).toBe("");
+  });
+
+  it("#7036: an untouched window leaves another's draft and Discard survives a failed removal", async () => {
+    const blank = await editor(NEW);
+    await (await editor(NEW)).type("e-name", "Beds");
+    await blank.press("Cancel");
+    await restart();
+    const back = await editor(NEW);
+    expect(back.value("e-name")).toBe("Beds");
+    await back.escape();
+    const remove = vi.spyOn(localStorage, "removeItem").mockImplementation(full);
+    await back.press("Discard");
+    remove.mockRestore();
+    await restart();
+    expect((await editor(NEW)).value("e-name")).toBe("");
+  });
+
+  it("#7036: a draft started on a saved computer stays through its first welcome and a restart", async () => {
+    const saved = { at: 1, tasks: [], url: null, engineId: "e1" };
+    const page = await editor(
+      NEW,
+      stateOf({ ...AWAY, pairingId: "one", gatewayId: null, connectedAt: null, saved }),
+    );
+    await page.type("e-name", "Beds");
+    await page.now(stateOf({ pairingId: "one" }));
+    expect(page.value("e-name")).toBe("Beds");
+    await restart();
+    const back = await editor(NEW, stateOf({ pairingId: "one" }));
+    expect(back.value("e-name")).toBe("Beds");
+    await back.now(stateOf({ pairingId: "two" }));
+    expect(back.gone.closed).toBe(1);
+  });
+
+  it("#7036: only the same pairing and the same source routine reopen a copy", async () => {
+    const copy = (source: string, pairingId: string) =>
+      editor({ mode: "new", botId: "pip", source: { routine: source } }, stateOf({ pairingId }));
+    await (await copy("r1", "one")).type("e-name", "Beds");
+    await restart();
+    expect((await copy("r1", "two")).value("e-name")).toBe("");
+    expect((await copy("r2", "one")).value("e-name")).toBe("");
+    expect((await copy("r1", "one")).value("e-name")).toBe("Beds");
+  });
+
+  it("#7348: a form from a message outlives a restart for its own chat, and Discard ends it", async () => {
+    const from = { ...newDraft("pip", [], 0), text: "Water the beds." };
+    const make = (chat: string) =>
+      editor({ mode: "new", botId: "pip", from, source: { chat } }, stateOf());
+    await (await make("beds")).type("e-name", "Beds");
+    await restart();
+    expect((await make("garden")).value("e-name")).toBe("");
+    const back = await make("beds");
+    expect(back.value("e-name")).toBe("Beds");
+    await back.escape();
+    await back.press("Discard");
+    await restart();
+    expect((await make("beds")).value("e-name")).toBe("");
+  });
+
+  it("#7036: after a restart the form says when a file needs choosing again", async () => {
+    const page = await withFiles();
+    await page.type("e-text", "Read Beds.txt");
+    await page.choose();
+    await page.arrive();
+    await restart();
+    vi.useFakeTimers();
+    const back = await withFiles("other");
+    try {
+      await vi.runOnlyPendingTimersAsync();
+      expect(back.sent).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(back.button("Remove Beds.txt")).toBeUndefined();
+    expect(back.text()).toContain("Choose the files again");
+    await back.choose();
+    await back.arrive();
+    expect(back.text()).not.toContain("Choose the files again");
+  });
 
   it("#5912: a file chosen for a routine counts as a change, is there when the sheet opens again, and none once it is taken out", async () => {
     const page = await withFiles();

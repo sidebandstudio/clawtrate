@@ -21,17 +21,19 @@ import { Avatar } from "../Avatar.tsx";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { SKILL_DRAFT } from "../bots/BotSkills.tsx";
 import { Confirm, Dialog } from "../bots/Dialog.tsx";
-import {
-  anotherSkill,
-  forgetSkillEdits,
-  movePageDraft,
-  usePageDraft,
-  type DraftKind,
-} from "../bots/page-drafts.ts";
+import { movePageDraft, NOT_KEPT, usePageDraft } from "../bots/page-drafts.ts";
 import { requestBotSettings } from "../bots/settings-request.ts";
+import {
+  EDIT_DRAFT,
+  overRead,
+  pick,
+  sameWords,
+  type Edit,
+  type Read,
+  type Typed,
+} from "../bots/skill-edit.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
-import { ChevronIcon, FileIcon, SearchIcon } from "../icons.tsx";
-import { Markdown } from "../Markdown.tsx";
+import { ChevronIcon, SearchIcon } from "../icons.tsx";
 import { SKILLS_TITLE } from "../settings-meta.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import {
@@ -45,6 +47,7 @@ import {
   SettingsSwitchRow,
 } from "./parts.tsx";
 import { SkillDiffView } from "./SkillDiff.tsx";
+import { Says, SaysNow } from "./SkillSays.tsx";
 import { skillDiff, type Sides, type SkillDiff } from "./skills-diff.ts";
 import {
   botsNamed,
@@ -68,8 +71,6 @@ import "./skills.css";
 const FIND_FROM = 10;
 /** The most faces on a row; the row's line counts the rest. */
 const FACES = 6;
-/** Instructions longer than this are shown as they are written, not laid out. */
-const MAX_LAID_OUT = 100_000;
 /** How soon the list is read once more when the engine didn't know yet what a bot changed. */
 const AGAIN_MS = 2_000;
 
@@ -86,10 +87,6 @@ type At =
   /** With `diff`, What's different: between the skill and that bot's own. */
   | { page: "skill"; row: SkillRow; diff?: string | undefined };
 const pageKey = (at: At) => (at.page === "skill" ? at.row.key : at.page);
-/** A skill's text as read, with what a save of it names: a version, or a bot's file's hash. */
-type Read = { revision: string; description: string; text: string; made?: string | undefined };
-/** What a person typed over a skill's text, and that text as it was when they began. */
-type Edit = { base: Read; description: string; text: string };
 /** Where on which page something is said: `of` is the page, with its engine. */
 type Place = { of: string; at: "list" | "top" | "bots" | "text" | "ask" | "diff" };
 /** What a press just did, until the next press on that page. `undo` answers the page it leaves. */
@@ -281,33 +278,6 @@ function ListRow({
   );
 }
 
-/** What the skill says, laid out as it reads. */
-function Says({ read, files }: { read: Read; files: SharedSkill["files"] }) {
-  const others = files.filter((file) => file.path !== "SKILL.md");
-  return (
-    <SettingsCard testId="skill-says">
-      <div className="sk-says">
-        {read.description && <p className="sk-when">{read.description}</p>}
-        {read.text.length > MAX_LAID_OUT ? (
-          <div className="md">
-            <pre className="md-plain">{read.text}</pre>
-          </div>
-        ) : (
-          <Markdown text={read.text} />
-        )}
-        {others.length > 0 && (
-          <p className="sk-files">
-            <FileIcon />
-            <span>{others.map((file) => W.file(file.path, file.executable)).join("; ")}</span>
-          </p>
-        )}
-      </div>
-    </SettingsCard>
-  );
-}
-
-type Typed = { description: string; text: string };
-
 /** The two fields of a skill's text, on New skill and while it is changed. */
 function TextFields({ typed, onType }: { typed: Typed; onType: (next: Partial<Typed>) => void }) {
   return (
@@ -373,8 +343,8 @@ export function useSkillsSection({
   const [uncompared, setUncompared] = useState<{ of: string; text: string } | null>(null);
   /** The bots asked about, one after another: each has its own skill of the name turned on for it. */
   const [asked, setAsked] = useState<readonly Asked[]>([]);
-  /** The page whose skill is asked about before it is deleted. */
-  const [deleting, setDeleting] = useState<string | null>(null);
+  /** The skill as the person saw it when the question opened. */
+  const [deleting, setDeleting] = useState<{ place: string; read: Read } | null>(null);
   const [textUnread, setTextUnread] = useState<{ of: string; text: string } | null>(null);
   /** The presses still on their way, one after another. */
   const [busy, setBusy] = useState<readonly string[]>([]);
@@ -382,7 +352,7 @@ export function useSkillsSection({
   const [said, setSaid] = useState<Told | null>(null);
   const [draft, changeDraft] = usePageDraft(NEW_SKILL, connection, "");
   const key = at.page === "skill" ? at.row.key : null;
-  const [kept, changeEdit] = usePageDraft(EDIT_DRAFT, connection, editOf(at));
+  const [kept, changeEdit, isUnkept] = usePageDraft(EDIT_DRAFT, connection, editOf(at));
   // Another engine's skills: nothing of the one before stays.
   const [engine, setEngine] = useState(engineId);
   if (engine !== engineId) {
@@ -417,7 +387,6 @@ export function useSkillsSection({
       (answer) => {
         if (mine !== latest.current) return latest.current ?? null;
         setLibrary({ ...answer, of: engineId });
-        if (engineId !== null) endSkillEdits(engineId, answer, bridge.getState().bots);
         setUnread(null);
         return answer;
       },
@@ -580,17 +549,18 @@ export function useSkillsSection({
   }, [shown, now, showText]);
   const read = texts[place] ?? null;
   // A change over a bot's own skill is kept by the bot and the name. Another skill made there since
-  // may have that name: the change isn't shown over it, nor before the page has read which it is.
+  // may have that name: the change is shown once the page has read which it is, and says so.
   const which = now?.kind === "own" ? kept?.base.made : undefined;
-  const another = which !== undefined && read !== null && anotherSkill(kept!.base, read);
-  const typed = another || (which !== undefined && read === null) ? null : kept;
-  useEffect(() => {
-    if (another) changeEdit(() => null);
-  }, [another, changeEdit]);
+  const typed = which !== undefined && read === null ? null : kept;
   const comparing = beside && differs ? `${place} ${beside.id}` : null;
   const besideId = comparing === null ? undefined : beside!.id;
   const leftName = now?.kind === "own" ? W.whose(botsNamed(bots, [now.skill.botId])) : W.theShared;
   const rightName = beside ? W.whose(beside.name) : "";
+  useEffect(() => {
+    if (!deleting || deleting.place !== place || !read) return;
+    if (deleting.read.revision !== read.revision || deleting.read.made !== read.made)
+      setDeleting(null);
+  }, [deleting, place, read]);
   const [lookAgain, setLookAgain] = useState(0);
   /** The engine gives a skill's files to a device that may open a bot's files, and to no other. */
   const opensFiles = canOperate(connection);
@@ -641,20 +611,9 @@ export function useSkillsSection({
     leftName,
     rightName,
   ]);
-  // Over a text with nothing typed yet the fields have what it says now.
-  const edit: Edit | null =
-    typed && read && !EDIT_DRAFT.typed(typed) ? { base: read, ...pick(read) } : typed;
+  const { edit, since: later, another } = overRead(typed, read);
   const saving = busy.includes(`${place} save`);
-  /** What the skill says now, where that is neither what the person began on nor what they typed. */
-  const since =
-    !saving &&
-    edit &&
-    read &&
-    read.revision !== edit.base.revision &&
-    !sameWords(read, edit.base) &&
-    !sameWords(read, edit)
-      ? read
-      : null;
+  const since = saving ? null : later;
   useEffect(() => {
     // Saved after all, by a press whose answer never came.
     if (saving || !typed || !read || !EDIT_DRAFT.typed(typed)) return;
@@ -901,20 +860,39 @@ export function useSkillsSection({
     const of = placeOf("list");
     setAsked((was) => [...was, ...asks.map((bot) => ({ of, key: sharedKey(id), bot }))]);
   };
-  const remove = (of: SkillRow) =>
+  const remove = (of: SkillRow, seen: Read) =>
     press(`${place} delete`, "ask", async () => {
       let undoIt: () => Promise<void>;
       let gone: DeletedSkill | undefined;
+      const refused = async (failure: unknown): Promise<never> => {
+        await load();
+        await readText(of).catch(() => null);
+        throw failure;
+      };
       if (of.kind === "shared") {
         const { id: skillId, name } = of.skill;
         gone = { id: skillId, name, wasOn: onIds(of.skill) };
-        await bridge.invoke({ type: "deleteSharedSkill", skillId, stamp: await stamp() });
+        await bridge
+          .invoke({
+            type: "deleteSharedSkill",
+            skillId,
+            versionId: seen.revision,
+            stamp: await stamp(),
+          })
+          .catch(refused);
         undoIt = async () =>
           bridge.invoke({ type: "restoreSharedSkill", skillId, stamp: await stamp() });
       } else {
         const { botId, name } = of.skill;
         const to = { botId, name, stamp: await stamp() };
-        const { archived } = await bridge.invoke({ type: "removeBotSkill", ...to });
+        const { archived } = await bridge
+          .invoke({
+            type: "removeBotSkill",
+            ...to,
+            hash: seen.revision,
+            ...(seen.made !== undefined && { made: seen.made }),
+          })
+          .catch(refused);
         undoIt = async () =>
           bridge.invoke({ type: "restoreBotSkill", botId, archived, stamp: await stamp() });
       }
@@ -1340,7 +1318,7 @@ export function useSkillsSection({
   if (row) {
     const { skill } = row;
     const ask = asked.find((each) => each.of === place);
-    const confirming = deleting === place;
+    const confirming = deleting?.place === place;
     const sharedNow = row.kind === "shared" ? row.skill : null;
     const own = row.kind === "own" ? row.skill : null;
     const editable = canManage && (own === null || own.editable);
@@ -1362,7 +1340,7 @@ export function useSkillsSection({
                 <>
                   {[
                     W.stops(botsNamed(bots, users), users.length),
-                    W.canUndo,
+                    own ? W.canUndoOwn(botsNamed(bots, users)) : W.canUndo,
                     ...(changed.length > 0
                       ? [W.changesGo(botsNamed(bots, changed), changed.length)]
                       : []),
@@ -1372,7 +1350,7 @@ export function useSkillsSection({
               }
               action={W.deleteIt}
               busy={busy.includes(`${place} delete`)}
-              onAction={() => remove(row)}
+              onAction={() => remove(row, deleting.read)}
               onCancel={() => setDeleting(null)}
             />
           )}
@@ -1477,12 +1455,7 @@ export function useSkillsSection({
           >
             {edit ? (
               <div className="sk-edit" data-keeps-words="" data-testid="skill-edit">
-                {since && (
-                  <div className="sk-since" data-testid="skill-since">
-                    <p role="alert">{W.changedSince}</p>
-                    <Says read={since} files={[]} />
-                  </div>
-                )}
+                {since && <SaysNow read={since} another={another} />}
                 <TextFields
                   typed={edit}
                   onType={(next) =>
@@ -1492,6 +1465,11 @@ export function useSkillsSection({
                     }))
                   }
                 />
+                {isUnkept && (
+                  <p className="b-hint" role="status">
+                    {NOT_KEPT}
+                  </p>
+                )}
                 <SaveRow
                   line={[
                     ...(since ? [W.overIt] : []),
@@ -1556,17 +1534,17 @@ export function useSkillsSection({
             {toldAt("text")}
             {errorAt("text")}
           </SettingsGroup>
-          {editable && !edit && (
+          {canManage && !edit && (
             <button
               type="button"
               className="button sk-delete"
               data-variant="quiet"
               data-tone="danger"
-              aria-disabled={waits}
+              aria-disabled={waits || !read || textUnread?.of === place}
               onClick={() => {
-                if (waits) return;
+                if (waits || !read || textUnread?.of === place) return;
                 hush();
-                setDeleting(place);
+                setDeleting({ place, read });
               }}
             >
               {W.delete}
@@ -1744,46 +1722,6 @@ export function useSkillsSection({
 const joinable = ({ skill, twins, alike, shared }: SkillRow & { kind: "own" }) =>
   alike && shared === undefined && [skill, ...twins].every((each) => each.editable);
 const NEW_SKILL = { ...SKILL_DRAFT, page: "shared-skill" as const };
-const pick = ({ description, text }: Typed): Typed => ({ description, text });
-/** The same text; what is around it is the file's. */
-const sameWords = (a: Typed, b: Typed) =>
-  a.description.trim() === b.description.trim() && a.text.trim() === b.text.trim();
-/** A change being typed on a skill's page, kept as a new skill is; null while it is only read. */
-const EDIT_DRAFT: DraftKind<Edit | null> = {
-  page: "skill-edit",
-  blank: null,
-  typed: (edit) =>
-    edit !== null && (edit.text !== edit.base.text || edit.description !== edit.base.description),
-  parse: ({ base, description, text }) => {
-    const was = (typeof base === "object" && base !== null ? base : {}) as Record<string, unknown>;
-    return [was.revision, was.description, was.text, description, text].every(
-      (each) => typeof each === "string",
-    )
-      ? ({ base: was, description, text } as Edit)
-      : null;
-  },
-};
-/** The engines whose skills this start has listed. */
-const listedOnce = new Set<string>();
-/**
- * An engine's skills, first listed in this start: the change typed over one that isn't there any
- * more goes, also for one removed by its bot or on another device. No Undo outlives a start.
- */
-function endSkillEdits(
-  engineId: string,
-  { shared, own, deleted }: SkillLibrary,
-  bots: readonly Bot[],
-) {
-  if (listedOnce.has(engineId)) return;
-  listedOnce.add(engineId);
-  const there = new Set([
-    ...[...shared, ...deleted].map(({ id }) => `/${id}`),
-    ...own.map(({ botId, name }) => `${botId}/${name}`),
-  ]);
-  // A bot that works on another computer lists none here.
-  const away = (of: string) => bots.some((bot) => bot.worksOn && of.startsWith(`${bot.id}/`));
-  forgetSkillEdits(engineId, (of) => there.has(of) || away(of));
-}
 /** What a change is kept by: the shared skill, or the bot and its skill's name. */
 const editOf = (at: At): string =>
   at.page !== "skill"

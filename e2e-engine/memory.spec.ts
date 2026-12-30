@@ -325,9 +325,11 @@ test("#6451: Add keeps line breaks, spacing and links in both places, for that b
   await expect(editor).toHaveValue(note);
   await memory.getByRole("button", { name: "Cancel", exact: true }).click();
 
-  /** What a new task of the bot is given as it starts. */
+  // Start both tasks from Otto. Opening Planner first folds Otto's list and moves
+  // Planner's New task button out from under the pointer.
+  const ottoRow = page.getByTestId("bot-list").getByRole("button", { name: /^Otto(,|$)/ });
   const given = async (name: string) => {
-    await openBot(page, name);
+    await expect(ottoRow).toHaveAttribute("aria-current", "true");
     await page.getByRole("button", { name: `New task with ${name}`, exact: true }).click();
     await expect(
       page

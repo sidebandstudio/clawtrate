@@ -436,7 +436,8 @@ describe("what a page writes", () => {
       expect(session.state.unsaved).toBe(1);
       session.retry();
       await settled();
-      expect(here.reps()).toEqual([4, 6]);
+      expect(here.reps()).toEqual([8, 4, 6]);
+      expect(session.state.review?.canRetry).toBe(false);
     },
   );
 
@@ -676,6 +677,10 @@ describe("what a page writes", () => {
       expect(session.state.unsaved).toBe(2);
       session[action]();
       await settled();
+      if (action === "discard") {
+        expect(session.state.unsaved).toBe(1);
+        session.discard();
+      }
       expect(here.reps()).toEqual([action === "retry" ? 3 : 4]);
       expect(session.state.unsaved).toBe(0);
     },
@@ -1071,3 +1076,107 @@ describe("a version being tried", () => {
     expect(here.reps()).toEqual([9]);
   });
 });
+
+it("#7302: Try again changes just the shown entry and keeps the other comparison through a restart", async () => {
+  let kept: string | null = null;
+  const store = { read: () => kept, write: (value: string | null) => void (kept = value) };
+  const {
+    engine,
+    link,
+    session,
+    page: here,
+    follow,
+  } = await opened(
+    {
+      a: { day: "Monday", reps: 1 },
+      b: { day: "Tuesday", reps: 2 },
+    },
+    { store },
+  );
+  follow(false);
+  for (const [id, reps] of [
+    ["a", 1],
+    ["b", 2],
+  ] as const) {
+    here.write({ op: "update", id, set: { reps: reps + 2 } });
+    engine.take({ op: "update", id, was: { reps }, set: { reps: reps + 4 } });
+  }
+  follow();
+  await settled();
+  const shown = session.state;
+  expect(shown).toMatchObject({
+    unsaved: 2,
+    review: { items: [{ now: { values: { day: "Monday", reps: 5 } }, op: { set: { reps: 3 } } }] },
+  });
+  session.retry(shown);
+  await settled();
+  expect(engine.records.get("a")!.values.reps).toBe(3);
+  expect(engine.records.get("b")!.values.reps).toBe(6);
+  expect(engine.writes).toHaveLength(3);
+  expect(JSON.parse(kept!)).toMatchObject([{ change: { ops: [{ id: "b", was: { reps: 2 } }] } }]);
+  session.retry(shown);
+  session.discard(shown);
+  expect(session.state.unsaved).toBe(1);
+  session.close();
+  const again = createAppSession({ gatewayId: "g", appId: "app", link, store });
+  again.follow(known(engine.changed));
+  await settled();
+  expect(again.state.review?.items).toMatchObject([
+    { now: { values: { day: "Tuesday", reps: 6 } } },
+  ]);
+  again.retry(again.state);
+  await settled();
+  expect(engine.records.get("b")!.values.reps).toBe(4);
+  expect(kept).toBeNull();
+});
+
+it("#7302: a newer value must be shown before a retry can replace it", async () => {
+  const { engine, session, page: here, follow } = await opened({ a: { reps: 1 }, b: { reps: 1 } });
+  for (const id of ["a", "b"]) {
+    engine.take({ op: "update", id, was: { reps: 1 }, set: { reps: 3 } });
+    here.write({ op: "update", id, set: { reps: 2 } });
+  }
+  await settled();
+  const first = session.state;
+  engine.take({ op: "update", id: "a", was: { reps: 3 }, set: { reps: 4 } });
+  follow();
+  await settled();
+  session.retry(first);
+  await settled();
+  expect(engine.writes).toHaveLength(2);
+  expect(session.state.review?.items).toMatchObject([{ now: { values: { reps: 4 } } }]);
+  session.discard(session.state);
+  expect(session.state.review?.items).toMatchObject([{ op: { id: "b" } }]);
+  expect(engine.records.get("a")!.values.reps).toBe(4);
+});
+
+it.each(["alone", "in a batch"])(
+  "#7302: a refused deletion %s shows the current entry and cannot be retried",
+  async (kind) => {
+    const {
+      engine,
+      session,
+      page: here,
+      follow,
+    } = await opened({ a: { reps: 1 }, b: { reps: 2 } });
+    follow(false);
+    const remove = { op: "remove", id: "a" };
+    const update = { op: "update", id: "b", set: { reps: 3 } };
+    const n = here.write(...(kind === "alone" ? [remove] : [remove, update]));
+    engine.take({ op: "update", id: "a", was: { reps: 1 }, set: { reps: 4 } });
+    follow();
+    await settled();
+    expect(session.state.review?.canRetry).toBe(false);
+    expect(session.state.review?.items[0]?.now?.values.reps).toBe(4);
+    session.retry(session.state);
+    await settled();
+    expect(engine.writes).toHaveLength(1);
+    expect(engine.records.get("b")?.values.reps).toBe(2);
+    session.discard(session.state);
+    expect(here.seen.replies.get(n)).toBe("The entry was discarded.");
+    here.write(remove);
+    await settled();
+    expect(engine.records.has("a")).toBe(false);
+    expect(engine.records.get("b")?.values.reps).toBe(2);
+  },
+);

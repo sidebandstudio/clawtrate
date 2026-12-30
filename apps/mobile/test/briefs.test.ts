@@ -35,6 +35,7 @@ afterEach(() => {
 const engineStore = (gatewayId: string, name: string, botId = "bot-otto", pushBotCode?: true) =>
   createStore({
     connection: { gatewayId, pushBotCode },
+    tasksByBot: {},
     bots: [{ id: botId, name }],
   } as unknown as ClawtrateState);
 
@@ -231,6 +232,19 @@ function titleOf(items: Map<string, string>, sealedTo: PushKey | undefined) {
 }
 
 describe("#6376: a notification names the bot by a code only this phone can match", () => {
+  it("#7632: a paused bot’s code silences a local approval note before its task arrives", async () => {
+    const { push } = setUp(fakeBriefs(), new Map(), coded());
+    push.showWords!.set(true);
+    const note = {
+      engineId: "engine-1",
+      taskId: "task",
+      botId: botCodeOf(VECTOR.auth, "engine-1", "bot-otto"),
+    };
+    push.setBot("bot-otto", Date.now() + 60_000);
+    expect(await push.allowsApprovalNote(note)).toBe(false);
+    expect(await push.allowsApprovalNote({ ...note, botId: "other" })).toBe(true);
+  });
+
   it("asks for the code only from an engine whose welcome says it takes it", async () => {
     const sent = [
       [coded(), { address: "address-1", botCode: true }],

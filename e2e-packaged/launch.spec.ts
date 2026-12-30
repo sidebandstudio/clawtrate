@@ -8,11 +8,14 @@ import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_pr
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import {
+  closeSync,
+  constants,
   cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -38,7 +41,7 @@ import { HANDED_OVER, twoPagePdf } from "../e2e-engine/handed.ts";
 import { appsAskedOff } from "../packages/engine/src/apps/on.ts";
 import { CALLS } from "../packages/engine/src/calls/on.ts";
 import { RECORD as ENGINE_RECORD } from "../packages/engine/src/record-copy.ts";
-import { CLOSED_MS } from "../packages/engine/src/record-switch.ts";
+import { ATTEMPT_FILE, CLOSED_MS } from "../packages/engine/src/record-switch.ts";
 import { migrateTo, SCHEMA_VERSION } from "../packages/engine/src/schema.ts";
 import { checkCall, checkNoCall } from "./call.ts";
 import { checkDictate, checkKeptDictate } from "./dictate.ts";
@@ -1303,6 +1306,18 @@ test("#5901: a long start shows the small window first, then a chat with every r
   const dir = realpathSync.native(
     mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "long-start-")),
   );
+  let pending: { path: string; fd: number } | undefined;
+  // Also release the reader if the copy never opens its debugging port.
+  const releaseMigration = () => {
+    if (!pending) return;
+    const { path, fd } = pending;
+    pending = undefined;
+    try {
+      rmSync(path);
+    } finally {
+      closeSync(fd);
+    }
+  };
   let port = 0;
   /** The titles of the app's pages, from Chromium itself: none of them is asked anything. */
   const titles = async () => {
@@ -1322,6 +1337,14 @@ test("#5901: a long start shows the small window first, then a chat with every r
         migrateTo(record, SCHEMA_VERSION - 1);
       } finally {
         record.close();
+      }
+      // On a busy Mac the small window can come and go between two looks at Chromium.
+      // Hold this copy at its read of the previous migration attempt until we see the window.
+      // Removing the pipe and closing the writer leaves it with no previous attempt.
+      if (!WINDOWS) {
+        const path = join(home, ATTEMPT_FILE);
+        execFileSync("/usr/bin/mkfifo", [path]);
+        pending = { path, fd: openSync(path, constants.O_RDWR | constants.O_NONBLOCK) };
       }
     },
     async (shown) => {
@@ -1346,9 +1369,13 @@ test("#5901: a long start shows the small window first, then a chat with every r
     },
     async (opened) => {
       port = opened;
-      await expect.poll(titles, { timeout: 20_000, intervals: [100] }).toContain(STARTING_TITLE);
+      try {
+        await expect.poll(titles, { timeout: 20_000, intervals: [100] }).toContain(STARTING_TITLE);
+      } finally {
+        releaseMigration();
+      }
     },
-  );
+  ).finally(releaseMigration);
 });
 
 test("#6134: a message's words and files are there after a quit and after a forced end, and go with it", async () => {

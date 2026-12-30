@@ -128,7 +128,7 @@ it("#6503: new engine schedules shift the missing hour and gateways skip it", ()
   const london = timed("30 1 * * *", at("2027-03-28T01:30Z"), "Europe/London");
   const now = at("2027-03-27T12:00Z");
   expect(plain(nextRunLine(draftOf(london, now), now, "this Mac", true).text)).toBe(
-    "Next run · Sun Mar 28 at 2:30 AM (9:30 PM your time)",
+    "Next run · Sun Mar 28 at 2:30 AM (Sat 9:30 PM your time)",
   );
 });
 
@@ -146,6 +146,8 @@ it("#6503: only an unchanged active schedule keeps the engine's exact next insta
   expect(nextRuns({ ...draft, time: "03:45" }, now, true, edit)[0]).toBe(at("2027-03-14T07:45Z"));
   const changed = { ...draft, tz: "America/Phoenix" };
   expect(nextRuns(changed, now, true, edit)[0]).toBe(at("2027-03-14T09:30Z"));
+  // A fresh search at 3:05 still finds Sunday's shifted 3:30. Only the saved
+  // schedule above keeps the more precise 3:31:30 the engine gave us.
   for (const current of [
     { ...saved, nextRunAt: null },
     { ...saved, nextRunAt: now - 1 },
@@ -153,7 +155,7 @@ it("#6503: only an unchanged active schedule keeps the engine's exact next insta
     { ...saved, gated: true },
     { ...saved, schedule: daily().schedule },
   ])
-    expect(nextRuns(draft, now, true, { ...edit, current })[0]).toBe(monday);
+    expect(nextRuns(draft, now, true, { ...edit, current })[0]).toBe(sunday);
 });
 
 it("#6503: autumn runs once at the first 1:30 and advances past the second hour", () => {

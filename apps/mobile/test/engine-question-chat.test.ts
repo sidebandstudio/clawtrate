@@ -1189,7 +1189,10 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
     await press(one(renderer, "question-own"));
     await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
     await act(async () => one(renderer, "composer-field").props.onChangeText(""));
-    const edit = { id: "e1", message: "m1", text: "Bring the map", chip: null, taskKeys: [] };
+    const edit = {
+      ...{ id: "e1", message: "m1", text: "Bring the map", chip: null, taskKeys: [] },
+      ...{ files: [], quotes: [] },
+    };
     await act(async () => {
       await runtime.drafts.keepEdit(draftOf(drawn), edit);
       runtime.drafts.editEnded("e1", true);
@@ -1272,7 +1275,15 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
     const { renderer, runtime } = drawn;
     const message = await waiting(drawn);
     await emptied(drawn);
-    const edit = { id: "e1", message, text: "Bring the map", chip: null, taskKeys: [] };
+    const edit = {
+      id: "e1",
+      message,
+      text: "Bring the map",
+      chip: null,
+      taskKeys: [],
+      files: [],
+      quotes: [],
+    };
     await act(async () => {
       await runtime.drafts.keepEdit(draftOf(drawn), edit);
       runtime.drafts.editLost("e1");
@@ -1290,7 +1301,15 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
     chat.held.hold((frame) => frame.t === "result");
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"], shouldClearNativeTimers: true });
     onTestFinished(() => void vi.useRealTimers());
-    const edit = { id: "e2", message, text: "Bring the map", chip: null, taskKeys: [] };
+    const edit = {
+      id: "e2",
+      message,
+      text: "Bring the map",
+      chip: null,
+      taskKeys: [],
+      files: [],
+      quotes: [],
+    };
     await act(async () => {
       await runtime.drafts.keepEdit(draftOf(drawn), edit);
       runtime.drafts.editLost("e2");

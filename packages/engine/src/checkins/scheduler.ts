@@ -68,13 +68,15 @@ export function createCheckInScheduler(options: {
     let sent = 0;
     for (const { id, botId, nextRunAt: slot } of due) {
       try {
-        // A one-time routine waits for its bot's folder, as fired it would spend its only run on
-        // a failure; it stays due, so it runs once the bot is ready again.
-        const waits = record.view(
-          (state) =>
-            state.bot(botId)?.failure === "missing" && state.checkIn(id)?.schedule.kind === "once",
-        );
-        if (waits) continue;
+        // A scan can outlive a clock change or edit. Even an empty commit spends the slot's id.
+        if (slot > now) continue;
+        const ready = record.view((state) => {
+          const current = state.checkIn(id);
+          if (!current?.enabled || current.nextRunAt !== slot) return false;
+          // A one-time routine waits rather than spending its only run on a missing folder.
+          return current.schedule.kind !== "once" || state.bot(botId)?.failure !== "missing";
+        });
+        if (!ready) continue;
         const payload = { checkInId: id, slot };
         const last = record.view((state) => state.lastSentRun(id)?.turnId) ?? undefined;
         const lost = lostFiles?.(id) ?? [];

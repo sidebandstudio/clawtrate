@@ -2,10 +2,14 @@
 // the result and each time the list is shown, with Try again for it alone, and a bot that came whole
 // says nothing of it.
 import { createRequire } from "node:module";
+import { join } from "node:path";
 import type * as React from "react";
 import { createElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ClawtrateBridge, EngineAgent, ImportBotPreview } from "@clawtrate/core";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { engine, peer, until } from "../../engine-client/test/engine.ts";
+import { message, write } from "../../import/test/make-home.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { BringBotsOver, chooseLine } from "../src/import/BringBotsOver.tsx";
 import { useFound, type BringOver, type BringRun, type Found } from "../src/import/run.ts";
@@ -130,6 +134,65 @@ async function open(run: BringRun | null, bots: ImportBotPreview[]) {
   };
 }
 
+it("#7359: an existing file chat offers a check, stays unticked and reports the new reply after import", async () => {
+  const root = tempDir("chat-");
+  const dir = join(root, "source");
+  write(join(dir, "openclaw.json"), "{}");
+  write(join(dir, "workspace/SOUL.md"), "Garden");
+  const sessions = join(dir, "agents/main/sessions");
+  write(
+    join(sessions, "sessions.json"),
+    JSON.stringify({ "agent:main:garden": { sessionId: "garden" } }),
+  );
+  const events: object[] = [
+    { type: "session", version: 3, id: "garden" },
+    { ...message("m1", "user", "When?"), parentId: null },
+  ];
+  const save = () =>
+    write(
+      join(sessions, "garden.jsonl"),
+      events.map((row) => JSON.stringify(row)).join("\n") + "\n",
+    );
+  save();
+  const { address } = await engine([], {
+    importFrom: { home: root, env: { OPENCLAW_STATE_DIR: dir } },
+  });
+  const me = await peer(address);
+  const [found] = await me.apply({ type: "importHomes" });
+  const home = found!.id;
+  const look = async () => (await me.apply({ type: "importPreview", home })).bots[0]!;
+  const bring = async (source: string) => {
+    const { importId } = await me.apply({
+      type: "importStart",
+      home,
+      bots: [source],
+      agent: "codex",
+    });
+    if (importId === null) throw new Error("the start was not confirmed");
+    await until(me.client, (state) => state.engineImport === undefined);
+    return me.apply({ type: "importResult", importId });
+  };
+  await bring((await look()).source);
+  events.push({ ...message("m2", "assistant", "Tomorrow."), parentId: "m1" });
+  save();
+  const again = await look();
+  expect(again.new?.chats).toBe(0);
+  const sheet = await open(null, [again]);
+  expect(sheet.ticked()).toEqual([]);
+  expect(sheet.rows("bring-bot")[0]).toContain("Already here · Check for new messages");
+  expect(chooseLine({ ...again, chats: 0 }, true)).toBe("Already here · nothing new");
+  const result = await bring(again.source);
+  expect(result.bots[0]?.came.messages).toBe(1);
+  const done = await open(ended({}, { result, bots: [{ ...again, agent: "codex" }] }), [again]);
+  expect(done.rows("bring-here")[0]).toContain("1 new message");
+  const repeat = await bring(again.source);
+  const unchanged = await open(
+    ended({}, { result: repeat, bots: [{ ...again, agent: "codex" }] }),
+    [again],
+  );
+  expect(unchanged.rows("bring-here")[0]).toContain("No new messages came over");
+});
+
 const HOW = "Check that your user can open it, then press Try again.";
 
 it("#6691: the result names the bot with a missing note, how to try again, and a clean bot without either", async () => {
@@ -159,8 +222,8 @@ it("#6691: Try again waits for a new look, ticks that bot alone and keeps its wa
   await at.look("ready", [here("Pebble"), here("Scout", { unread: 1 })]);
   expect(at.ticked()).toEqual(["Scout"]);
   expect(at.rows("bring-bot").map((row) => row.replace("Claude Code", ""))).toEqual([
-    "PebbleAlready here · nothing new",
-    "ScoutAlready here · 1 file can't be read",
+    "PebbleAlready here · Check for new messages",
+    "ScoutAlready here · Check for new messages · 1 file can't be read",
   ]);
   await at.press(/^Bring over/);
   const [, , chosen] = at.start.mock.calls[0]!;
@@ -228,7 +291,7 @@ it("#6691: Try again never shows the list from before the import when the new lo
   bots = [here("Pebble"), here("Scout", { files: 1 })];
   await press(/^Bring over$/);
   expect(rows().map((row) => row.replace("Claude Code", ""))).toEqual([
-    "PebbleAlready here · nothing new",
+    "PebbleAlready here · Check for new messages",
     "ScoutAlready here",
   ]);
   await press(/^Bring over/);
@@ -242,7 +305,7 @@ it("#6691: the list says it at the bot, new or here, and clears it once the note
   expect(chooseLine(here("Scout", { unread: 2, chats: 1 }), true)).toBe(
     "Already here · 1 new chat · 2 files can't be read",
   );
-  // Nothing new: not ticked for it, as pressing brings it nothing until it can be read.
+  // An unreadable file alone leaves the bot unticked.
   const still = await open(null, [here("Pebble"), here("Scout", { unread: 1 })]);
   expect(still.ticked()).toEqual([]);
   const readable = await open(null, [here("Pebble"), here("Scout", { files: 1 })]);
@@ -283,7 +346,7 @@ it("#6481: after a stop, Try again stays with the bot that misses a note, and wh
   ]);
   expect(at.ticked()).toEqual(["Scout"]);
   expect(at.rows("bring-bot").map((row) => row.replace("Claude Code", ""))).toEqual([
-    "PebbleAlready here · nothing new",
+    "PebbleAlready here · Check for new messages",
     "ScoutAlready here · may be incomplete · 1 file can't be read",
     "FernNew · 2 chats",
   ]);

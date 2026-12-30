@@ -202,19 +202,19 @@ const entryIdsOf = (place: MemoryPlace, key: string): ((text: string) => string 
 /**
  * What names one item in one version of its file (#6382): the file, the bot it belongs to, the
  * file's hash, where the item stands in it and its lasting id, as the same words saved in its place
- * can leave the same file (#6687). The same however the profile was reached.
+ * can leave the same file (#6687). The same however the profile was reached. `made` is when the bot
+ * was made (`madeAt`), which its caller reads once for all the items it names.
  */
 function revisionOf(
-  place: MemoryPlace,
   botId: string,
+  made: number | null,
   file: MemoryFile,
   hash: string | null,
   { start, end }: MemoryItem,
   entryId: string | undefined,
 ): string {
-  const made =
-    file.scope === "personal" ? null : place.record.view((state) => state.bot(botId)?.createdAt);
-  const version = [keyOf(botId, file), made ?? null, file.scope, hash, start, end, entryId];
+  const of = file.scope === "personal" ? null : made;
+  const version = [keyOf(botId, file), of, file.scope, hash, start, end, entryId];
   return createHash("sha256").update(JSON.stringify(version)).digest("base64url").slice(0, 22);
 }
 
@@ -466,7 +466,9 @@ export function remember(
   at: number,
   entryId?: string,
 ): { text: string; existed: boolean } {
-  const line = itemText(text);
+  // Knowledge supplies the origin of the person's own words. Keep them as in Memory.
+  const reference = source.by === "person" && source.from !== undefined;
+  const line = reference ? typedBody(text) : itemText(text);
   const file = fileFor(scope, taskId);
   let saved = { text: line, existed: false };
   change(
@@ -475,11 +477,13 @@ export function remember(
     file,
     (content) => {
       const items = memoryItems(content);
-      const next = addMemoryItem(content, line);
+      const next = reference ? appendTypedNote(content, line) : addMemoryItem(content, line);
       const after = memoryItems(next);
       // Compared as it would be saved: `**Likes tea.**` is saved as `Likes tea.`.
       const added = after.length === items.length + 1 ? after.at(-1)!.text : undefined;
-      const there = items.find((item) => oneLine(item.text) === oneLine(added ?? line));
+      const there = items.find((item) =>
+        reference ? item.text === added : oneLine(item.text) === oneLine(added ?? line),
+      );
       if (there !== undefined) {
         saved = { text: there.text, existed: true };
         return undefined;
@@ -503,13 +507,14 @@ export function remember(
     false,
     () => entryId,
   );
+  if (!saved.existed) savedByTurn(place, keyOf(botId, file), source, entryId);
   if (saved.existed && source.by === "person" && source.from !== undefined) {
     place.record.memoryRows().label(keyOf(botId, file), saved.text, source, at);
   }
   return saved;
 }
 
-/** The block with its line ending, its file's hash and the two sides of the gap it left. */
+/** The removed bytes as text, the file's hash and the two sides of the gap it left. */
 interface ArchivedCut {
   text: string;
   key: string;
@@ -881,12 +886,27 @@ function keptOf(
 }
 
 /**
- * By record, task and the key of each file looked at as its turn began: the lasting ids of the items
- * there then.
+ * Each task's view of its memory files when the turn began. The lasting id follows an
+ * edit, so hold it to the source too, even if only a link's address changed.
  */
-const givenItems = new WeakMap<EngineRecord, Map<string, Map<string, Set<string>>>>();
+type GivenFiles = Map<string, Map<string, string>>;
+const givenItems = new WeakMap<EngineRecord, Map<string, GivenFiles>>();
 const SAVED_SINCE =
   "That note was saved by someone else after this run began, so it isn't the one you were given, and nothing was changed. Ask the person before you change it.";
+
+/** Advance only the note the turn itself saved. An Undo can carry an older turn's source. */
+function savedByTurn(
+  place: MemoryPlace,
+  key: string,
+  source: MemorySource,
+  entryId: string | undefined,
+): void {
+  if (source.by !== "bot" || entryId === undefined) return;
+  const given = givenItems.get(place.record)?.get(source.taskId)?.get(key);
+  if (given === undefined) return;
+  const hash = place.record.memoryRows().entrySources(key).get(entryId);
+  if (hash !== undefined) given.set(entryId, hash);
+}
 
 /**
  * Refuses a bot's change of an item somebody else saved since its turn began (#6687). A bot names an
@@ -901,9 +921,13 @@ function heldToGiven(
 ): void {
   const given = givenItems.get(place.record)?.get(taskId)?.get(key);
   if (by.by !== "bot" || given === undefined || kept.entryId === undefined) return;
-  // What its own turn saved, and what its program wrote in the file itself, is no one else's.
-  if (given.has(kept.entryId) || kept.source.by === "earlier" || sameSource(kept.source, by))
+  const hash = given.get(kept.entryId);
+  if (hash !== undefined) {
+    if (place.record.memoryRows().entrySources(key).get(kept.entryId) === hash) return;
+  } else if (kept.source.by === "earlier" || sameSource(kept.source, by)) {
+    // A new note the program wrote in its file or the turn saved itself.
     return;
+  }
   throw new BotError("invalid", asMessage(SAVED_SINCE));
 }
 
@@ -927,21 +951,34 @@ function itemNamed(
   done: "forgotten" | "replaced",
 ): MemoryItem | undefined {
   const items = memoryItems(content);
+  let found: MemoryItem | undefined;
   if (exact) {
-    const text = inLines(named);
     // A bot is given its files as they are, so a link's address can tell two apart.
-    return (
-      items.find((each) => sourceText(content, each) === asTyped(named).trim()) ??
-      items.find((each) => each.text === text || idOf(each.text) === text)
-    );
+    const source = asTyped(named).trim();
+    const match = items.find((each) => sourceText(content, each) === source);
+    if (match) return match;
+    const text = inLines(named);
+    found = items.find((each) => each.text === text || idOf(each.text) === text);
+  } else {
+    const line = oneLine(named);
+    const matches = items.filter((each) => oneLine(each.text) === line);
+    found = matches[0];
+    if (matches.some((each) => each.text !== found?.text)) {
+      throw new BotError(
+        "invalid",
+        asMessage(
+          `More than one note reads like that, so nothing was ${done}. Name it with its own line breaks.`,
+        ),
+      );
+    }
   }
-  const line = oneLine(named);
-  const [found, ...others] = items.filter((each) => oneLine(each.text) === line);
-  if (others.some((each) => each.text !== found?.text)) {
+  if (!found) return undefined;
+  const own = sourceText(content, found);
+  if (items.some((each) => each.text === found.text && sourceText(content, each) !== own)) {
     throw new BotError(
       "invalid",
       asMessage(
-        `More than one note reads like that, so nothing was ${done}. Name it with its own line breaks.`,
+        `More than one note has those words, each with its own link or formatting, so nothing was ${done}. Name it just as you were given it, with its link.`,
       ),
     );
   }
@@ -982,7 +1019,7 @@ export function forget(
           if (found === undefined) return undefined;
           const saved = keptOf(place, key, content, found, at);
           heldToGiven(place, taskId, key, saved, source);
-          const rest = cutMemoryItem(content, found);
+          const rest = cutMemoryItem(content, found, "archive");
           if (rest !== undefined && holdsExactly(place, botId, file, content)) {
             const { start } = found;
             const tail = rest.length - start;
@@ -1209,14 +1246,6 @@ export function replace(
             return undefined;
           }
           const sourceOf = (each: MemoryItem) => sourceText(content, each);
-          const mine = sourceOf(found);
-          // Two links with one name: only the note's own source tells which.
-          if (
-            mine !== asTyped(item).trim() &&
-            items.some((each) => each.text === found.text && sourceOf(each) !== mine)
-          ) {
-            throw new BotError("invalid", asMessage(NAMED_TWICE));
-          }
           const saved = keptOf(place, key, content, found, at);
           heldToGiven(place, taskId, key, saved, source);
           // Read as an item, as `remember` reads a save: `Bring **tea**.` is `Bring tea.`.
@@ -1296,7 +1325,10 @@ export function replace(
       if (entry !== undefined) dropEntry(place, botId, file, entry);
       throw error;
     }
-    if (done !== undefined) return done;
+    if (done !== undefined) {
+      savedByTurn(place, key, source, entryId);
+      return done;
+    }
   }
   if (current !== undefined) {
     throw new BotError(
@@ -1796,6 +1828,7 @@ export function listMemory(
   files = filesOf(place, botId),
 ): { items: MemoryEntry[]; unread: MemoryUnread[] } {
   const turning = place.record.turnRunningFor(botId);
+  const made = madeAt(place, botId);
   const [imported, imports] = place.record.view((state) => [
     state.importedFiles(botId),
     state.broughtFiles(botId),
@@ -1830,7 +1863,7 @@ export function listMemory(
       const from = known?.source.by === "earlier" ? broughtAt(brought, known.updatedAt) : undefined;
       return {
         id: itemId(key, item.text, known?.entryId),
-        revision: revisionOf(place, botId, file, hash, item, known?.entryId),
+        revision: revisionOf(botId, made, file, hash, item, known?.entryId),
         scope: file.scope,
         ...(file.taskId === undefined ? {} : { taskId: file.taskId }),
         ...(shut && { cantChange: true as const }),
@@ -1995,9 +2028,6 @@ const SAME_WORDS =
   "Another note already has these words, with a different link or formatting. Change the words, or edit that note.";
 /** Of an edit that would leave two notes just the same. */
 const SAME_NOTE = "Another note already says this. Change the words, or forget one of the two.";
-/** Of a correction by words that two notes with different links or formatting share. */
-const NAMED_TWICE =
-  "More than one note has those words, each with its own link or formatting, so nothing was replaced. Name it just as you were given it, with its link.";
 /** Of an Undo of a correction beside such a note. */
 const NOT_BACK =
   "Another note has the old words now, with a different link or formatting, so nothing was put back.";
@@ -2028,11 +2058,12 @@ function theListed(
   listed: Listed,
 ): MemoryItem | undefined {
   const entryIdOf = entryIdsOf(place, keyOf(botId, file));
+  const made = madeAt(place, botId);
   return found.find((each) => {
     const entryId = entryIdOf(each.text);
     return (
       (listed.entryId === undefined || listed.entryId === entryId) &&
-      revisionOf(place, botId, file, hash, each, entryId) === listed.revision
+      revisionOf(botId, made, file, hash, each, entryId) === listed.revision
     );
   });
 }
@@ -2088,6 +2119,25 @@ export function itemSource(
   throw changedSinceListed(place, botId, id);
 }
 
+function typedBody(text: string): string {
+  const body = withoutBlankEnds(asTyped(text));
+  if (body === "") throw new BotError("invalid", "a memory needs some text");
+  if (body.length > MEMORY_ITEM_MAX_CHARS) {
+    throw new BotError("invalid", `a memory is at most ${MEMORY_ITEM_MAX_CHARS} characters`);
+  }
+  return body;
+}
+
+function appendTypedNote(content: string, body: string): string {
+  const added = addTypedItem(content, body);
+  if ("refused" in added) {
+    throw added.refused === "hidden"
+      ? new BotError("invalid", "the end of that file would hide a new item")
+      : new BotError("invalid", asMessage(NOT_ONE[added.refused]));
+  }
+  return added.next;
+}
+
 /**
  * Adds the person's `text` to the scope's file as one item with every line break, space, link and
  * code mark they typed (#6451), and says whether it wrote: the very same note is not added twice.
@@ -2102,24 +2152,15 @@ export function writeItem(
   at: number,
 ): boolean {
   const file = fileToAddTo(place, botId, scope, taskId);
-  const body = withoutBlankEnds(asTyped(text));
-  if (body === "") throw new BotError("invalid", "a memory needs some text");
-  if (body.length > MEMORY_ITEM_MAX_CHARS) {
-    throw new BotError("invalid", `a memory is at most ${MEMORY_ITEM_MAX_CHARS} characters`);
-  }
+  const body = typedBody(text);
   let wrote = false;
   change(
     place,
     botId,
     file,
     (content) => {
-      const added = addTypedItem(content, body);
-      if ("refused" in added) {
-        throw added.refused === "hidden"
-          ? new BotError("invalid", "the end of that file would hide a new item")
-          : new BotError("invalid", asMessage(NOT_ONE[added.refused]));
-      }
-      const shown = memoryItems(added.next).at(-1)?.text;
+      const next = appendTypedNote(content, body);
+      const shown = memoryItems(next).at(-1)?.text;
       const alike = memoryItems(content).filter((item) => item.text === shown);
       const same = (item: MemoryItem) => sourceText(content, item) === body.trim();
       if (alike.some(same)) return undefined;
@@ -2134,7 +2175,7 @@ export function writeItem(
         throw new BotError("invalid", asMessage(NOT_TEXT));
       }
       wrote = true;
-      return added.next;
+      return next;
     },
     PERSON,
     at,
@@ -2560,10 +2601,10 @@ export function seeMemory(
   }
   if (by !== undefined || taskId === undefined) return;
   const rows = place.record.memoryRows();
-  const tasks = givenItems.get(place.record) ?? new Map<string, Map<string, Set<string>>>();
+  const tasks = givenItems.get(place.record) ?? new Map<string, GivenFiles>();
   givenItems.set(place.record, tasks);
   const keys = files.map((file) => keyOf(botId, file));
-  tasks.set(taskId, new Map(keys.map((key) => [key, new Set(rows.entryIds(key))])));
+  tasks.set(taskId, new Map(keys.map((key) => [key, rows.entrySources(key)])));
 }
 
 /**
