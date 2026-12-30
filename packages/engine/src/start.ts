@@ -1140,7 +1140,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...botCallers({
           ...{ record, botsRoot, profile, shared: library.copies },
           reopen: (botId) => runner?.reopen(botId),
-          skillMoved: (botId, name) => runner?.skillMoved(botId, name),
+          skillMoved: (botId, name, main) => runner?.skillMoved(botId, name, main),
         }),
         ...library.callers,
         // A host may come without a view, so one that has it, or a virtual screen, takes this over.
@@ -1152,7 +1152,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...heldUntilWorking(asker.callers),
         ...heldUntilWorking(programs.callers),
         // A person here lets a machine bring its own engine's bots, while it is linked.
-        "machine.move.allow": async ({ machineId, bots }: Payload) => {
+        "machine.move.allow": async ({ machineId, bots, linkId }: Payload) => {
           if (!machines) return { refused: REMOTE_TURNS_OFF };
           if (
             !Number.isSafeInteger(bots) ||
@@ -1162,6 +1162,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
             return { refused: `Allow from 1 to ${MOVE_BOTS_MAX} bots.` };
           }
           if (typeof machineId === "string") {
+            if (linkId !== undefined && machines.moveLink(machineId)?.id !== linkId)
+              return { refused: "The connection changed. Press Allow again." };
             if (machines.allowMoves(machineId, bots as number)) return { value: null };
             if (joinRows.twoConnected(machineId))
               return { refused: moveFromTwoLine(names.machine(machineId)) };

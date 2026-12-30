@@ -111,6 +111,7 @@ import { googleRunRefused } from "../connections/google-models.ts";
 import type { lookAt } from "../bots/changes.ts";
 import {
   learnedSkills,
+  withSavedMain,
   skillMarks,
   skillsChanged,
   type SeenSkill,
@@ -153,6 +154,7 @@ import {
   runsWithoutModel,
   saysNo,
   stoppedUnsaidLine,
+  stopReaches,
   movedSince,
   subscriptionLeft,
   whyNotRunnable,
@@ -732,8 +734,9 @@ export interface TurnRunner {
   save(): void;
   /**
    * A person's Stop (`turn.stop`) the record refused, as on a full disk: the run's bot is stopped
-   * now, and one not begun never begins. The Stop is kept until it is written, ahead of how the run
-   * ended. False when there is nothing to stop, or the engine is closing.
+   * now, and one not begun never begins. So are the runs its `message_bot` calls started. The Stop
+   * is kept until it is written, ahead of how each of them ended. False when there is nothing to
+   * stop, or the engine is closing.
    */
   stopUnsaved(command: Command): boolean;
   /**
@@ -755,10 +758,10 @@ export interface TurnRunner {
    */
   reopen(botId: string): void;
   /**
-   * Has the bot's running turns take its skill `name`, which was moved out of its skills or back into
-   * them, as it is now: none of them made or changed what the move did.
+   * Exclude the app's write from each running turn. A save of SKILL.md alone leaves
+   * changes to the rest of the skill for the turn's Undo.
    */
-  skillMoved(botId: string, name: string): void;
+  skillMoved(botId: string, name: string, main?: string): void;
   /**
    * What the bot gets when its next turn starts in the task, built as a turn builds it, with the
    * setup it runs on: the text its session opens with, in parts, and the note ahead of the turn's
@@ -1611,7 +1614,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     record.view((state) => state.task(taskId) === undefined);
 
   /** A report the record refused, as on a full disk; `key` when a later one can stand for it. */
-  type Unsaved = { command: Command; key: string | undefined; bytes: number };
+  type Unsaved = {
+    command: Command;
+    key: string | undefined;
+    bytes: number;
+    /** Of a Stop in another chat, whose run asked for this one's: what waits there goes first. */
+    from: string | undefined;
+  };
   /** By task: what waits to be written, in order. Nothing of the task is written ahead of it. */
   const unsaved = new Map<string, { list: Unsaved[]; saved: PromiseWithResolvers<void> }>();
   let unsavedBytes = 0;
@@ -1637,6 +1646,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (gone) continue;
       written += 1;
       try {
+        if (next.from !== undefined) saveNow(next.from);
         record.commit(next.command);
       } catch (error) {
         if (!isRefusedWrite(error)) continue; // Never to be written: as any report is dropped.
@@ -1678,7 +1688,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   };
 
   /** Keeps a refused report until it is written. False: too much waits already, and it is lost. */
-  const keepUnsaved = (taskId: string, command: Command, key: string | undefined): boolean => {
+  const keepUnsaved = (
+    taskId: string,
+    command: Command,
+    key: string | undefined,
+    from?: string,
+  ): boolean => {
     const waiting = unsaved.get(taskId) ?? { list: [], saved: Promise.withResolvers<void>() };
     const { list } = waiting;
     const at = key === undefined ? -1 : list.findIndex((each) => each.key === key);
@@ -1698,8 +1713,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const always = command.kind === "turn.end" || command.kind === "turn.stop";
     if (total > UNSAVED_MAX_BYTES && !always) return false;
     unsavedBytes = total;
-    if (before === undefined) list.push({ command: next, key, bytes });
-    else list[at] = { command: next, key, bytes };
+    if (before === undefined) list.push({ command: next, key, bytes, from });
+    else list[at] = { command: next, key, bytes, from };
     unsaved.set(taskId, waiting);
     saveLater();
     return true;
@@ -1887,8 +1902,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
 
   /**
    * Tells the turn's task of each skill of its bot's own the turn made or changed, by any tool.
-   * shortcut: a person's edit of a skill while the turn runs, or another task's of the same bot, is
-   * taken as this turn's; upgrade to a look before each write the app makes if that shows up.
+   * The app's changes reset the comparison for that skill. A write outside the app, including
+   * another task's, can still count as this turn's.
    */
   const sayLearned = (turn: Running): void => {
     const before = turn.skillsBefore;
@@ -4753,7 +4768,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
 
     async "turn.interrupt"(effect) {
       const turn = runningFor(effect.payload);
-      if (turn !== undefined) stopNow(turn);
+      // Its program was told already when the record refused that Stop (`stopUnsaved`).
+      if (turn !== undefined && !turn.stopRequested) stopNow(turn);
       return undefined;
     },
 
@@ -5048,7 +5064,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     closeBot,
     reopen,
     lookAtHeld,
-    skillMoved(botId, name) {
+    skillMoved(botId, name, main) {
       const turns = [...active.values()].filter((turn) => turn.skillsBefore?.botId === botId);
       if (turns.length === 0) return;
       const seen = readSkills(botId);
@@ -5056,7 +5072,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const now = seen === undefined ? null : seen.get(name);
       for (const turn of turns) {
         const skills = new Map(turn.skillsBefore!.skills);
-        if (now === undefined) skills.delete(name);
+        if (main !== undefined) skills.set(name, withSavedMain(name, skills.get(name), main, now));
+        else if (now === undefined) skills.delete(name);
         else skills.set(name, now);
         turn.skillsBefore = { botId, skills };
       }
@@ -5104,9 +5121,24 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     stopUnsaved(command) {
       const turn = record.view((state) => state.turn(String(command.payload.turnId)));
       if (closing || (turn?.status !== "queued" && turn?.status !== "running")) return false;
-      keepUnsaved(turn.taskId, command, `stop:${turn.id}`);
-      const running = active.get(turn.taskId);
-      if (running?.id === turn.id && !running.ended && !running.stopRequested) stopNow(running);
+      const { id: turnId, taskId } = turn;
+      const key = `stop:${turnId}`;
+      keepUnsaved(taskId, command, key);
+      const running = runningFor({ taskId, turnId });
+      if (running === undefined || running.stopRequested) return true;
+      // As the Stop does once it is written (`stopHandoffs`), and written ahead of what they report.
+      const reached = record.view((state) =>
+        (turn.stopRequested ? [] : stopReaches(state, turnId)).filter((asked) => {
+          const status = asked.turnId === null ? undefined : state.turn(asked.turnId)?.status;
+          return status === "queued" || status === "running";
+        }),
+      );
+      for (const asked of reached) keepUnsaved(asked.taskId, command, key, taskId);
+      stopNow(running);
+      for (const asked of reached) {
+        const other = runningFor({ taskId: asked.taskId, turnId: asked.turnId });
+        if (other !== undefined && !other.stopRequested) stopNow(other);
+      }
       return true;
     },
     async close() {

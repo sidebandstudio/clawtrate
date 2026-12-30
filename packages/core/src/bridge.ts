@@ -536,7 +536,7 @@ export type BridgeCommand =
    * `workMachines`, bring at most `bots` of its own.
    */
   | { type: "moveBots"; botIds: string[] }
-  | { type: "moveAllow"; machineId: string; bots: number }
+  | { type: "moveAllow"; machineId: string; bots: number; linkId?: string }
   /** A yes or a no to a device waiting to join the engine in use (`ClawtrateState.joining`). */
   | { type: "answerJoin"; requestId: string; yes: boolean }
   /**
@@ -6139,7 +6139,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       const bots = command.bots as number;
       if (!Number.isSafeInteger(bots) || bots < 1 || bots > MOVE_BOTS_MAX)
         throw new Error("invalid bots");
-      return { type: "moveAllow", machineId: id(command.machineId, "machine id"), bots };
+      return {
+        type: "moveAllow",
+        machineId: id(command.machineId, "machine id"),
+        bots,
+        ...(command.linkId !== undefined && { linkId: id(command.linkId, "link id") }),
+      };
     }
     case "answerJoin":
       if (typeof command.yes !== "boolean") throw new Error("invalid answer");
