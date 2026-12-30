@@ -84,6 +84,7 @@ const native = vi.hoisted(() => ({
   scheme: "light" as "light" | "dark",
   read: vi.fn(),
   appChanged: null as ((status: string) => void) | null,
+  keyboard: new Map<string, (event: object) => void>(),
   /** The runtime's cancel: true when the code page stays to say the code went. */
   cancelSetup: vi.fn(async (): Promise<boolean | void> => {}),
   send: vi.fn(async (_command: object): Promise<unknown> => undefined),
@@ -115,7 +116,14 @@ vi.mock("react-native", async () => ({
   Image: "Image",
   useWindowDimensions: () => ({ width: 390, height: 600, fontScale: 1, scale: 3 }),
   StatusBar: "StatusBar",
-  Keyboard: { dismiss: () => {} },
+  Keyboard: {
+    dismiss: () => {},
+    metrics: () => undefined,
+    addListener: (name: string, listener: (event: object) => void) => {
+      native.keyboard.set(name, listener);
+      return { remove: () => native.keyboard.delete(name) };
+    },
+  },
   ActionSheetIOS: { showActionSheetWithOptions: native.picker, dismissActionSheet: vi.fn() },
   AppState: {
     currentState: "active",
@@ -1243,6 +1251,17 @@ describe("Undo after deleting a bot", () => {
       { queue: true },
     );
     expect(undo()).toBeUndefined();
+  });
+
+  it("#8229: the line makes room for the keyboard, and Undo is still there after it", async () => {
+    const { undo, words } = await deleted();
+    await act(async () =>
+      native.keyboard.get("keyboardWillShow")!({ endCoordinates: { height: 300 } }),
+    );
+    expect(words()).toBeUndefined();
+    await act(async () => native.keyboard.get("keyboardWillHide")!({}));
+    expect(words()).toBe("Spruce was deleted");
+    expect(undo()).toBeDefined();
   });
 
   it("#8229: deleting the same bot while its return is still shown offers Undo again", async () => {

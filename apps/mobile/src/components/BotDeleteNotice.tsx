@@ -7,6 +7,7 @@ import { couldnt, NOTICE_MS } from "../../../../packages/ui/src/task-menu.ts";
 import type { Route } from "../navigation.ts";
 import { useRuntime } from "../runtime.ts";
 import { S } from "../theme/index.ts";
+import { useKeyboardHeight } from "./ComposerMenu.tsx";
 import { useInFront } from "./motion.ts";
 import { ScreenFrame } from "./ScreenFrame.tsx";
 import { TaskNotice } from "./TaskActions.tsx";
@@ -24,7 +25,7 @@ export function BotDeleteNotice({
   deleted,
   work,
   screen,
-  covered,
+  covered: under,
   onOpen,
   onDismiss,
 }: {
@@ -44,6 +45,8 @@ export function BotDeleteNotice({
     tone: "info",
     again: true,
   });
+  // The keyboard would cover it, and it would push the message box up out of sight.
+  const covered = useKeyboardHeight() > 0 || under;
   const restoring = useRef(false);
   // A late reply still gets its line, but must not take the person out of another screen.
   useLayoutEffect(
