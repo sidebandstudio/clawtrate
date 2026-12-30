@@ -968,6 +968,8 @@ export function Shell({
       read.connection.hello,
       allBots,
       read.bots,
+      read.accounts.accounts,
+      read.accounts.readOn,
       teamsRead,
       routinesRead,
     ],
