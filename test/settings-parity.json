@@ -365,6 +365,7 @@
       "appearance.undoPick",
       "appearance.uninstallTheme",
       "dictate.set",
+      "notifications.openSystem",
       "speechLanguage.choose",
       "speechServices.disconnect",
       "speechServices.leave",

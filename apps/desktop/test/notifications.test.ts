@@ -42,6 +42,7 @@ import {
   TASK_CHOICES_FULL,
   type DeliveredNotification,
   type NotificationSettings,
+  openSystemNotifications,
   serveNotifications,
   startNotifications,
   systemNotifierFor,
@@ -1524,13 +1525,34 @@ describe("the desktop host's notifications", () => {
     expect(writes).toEqual([fileOf(["marlow", "pip"])]);
   });
 
-  it("F-202 F-203 F-367 F-788 each of the eight channels answers only the app's own page; anything else gets nothing", async () => {
+  it("#8502: Turn on opens only the system notification controls and reports a failed launch", async () => {
+    const open = vi.fn(async (_url: string) => {});
+    expect(await openSystemNotifications("darwin", open)).toBe(true);
+    expect(await openSystemNotifications("win32", open)).toBe(true);
+    expect(await openSystemNotifications("linux", open)).toBe(false);
+    expect(open.mock.calls).toEqual([
+      [
+        "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=dev.clawtrate.desktop",
+      ],
+      ["ms-settings:notifications"],
+    ]);
+    open.mockRejectedValueOnce(new Error("Unavailable"));
+    expect(await openSystemNotifications("win32", open)).toBe(false);
+  });
+
+  it("F-202 F-203 F-367 F-788 each of the channels answers only the app's own page; anything else gets nothing", async () => {
     const run = await host({ focused: true });
     const handlers = new Map<string, (caller: string, ...args: unknown[]) => unknown>();
-    serveNotifications(run.notifications, (caller: string) => caller === "app", {
-      handle: (channel, answer) => void handlers.set(channel, answer),
-      on: (channel, listen) => void handlers.set(channel, listen),
-    });
+    const open = vi.fn(async () => true);
+    serveNotifications(
+      run.notifications,
+      (caller: string) => caller === "app",
+      {
+        handle: (channel, answer) => void handlers.set(channel, answer),
+        on: (channel, listen) => void handlers.set(channel, listen),
+      },
+      open,
+    );
     const call = (channel: string, caller: string, ...args: unknown[]) =>
       handlers.get(`clawtrate:notifications:${channel}`)!(caller, ...args);
     expect([...handlers.keys()].sort()).toEqual([
@@ -1541,10 +1563,15 @@ describe("the desktop host's notifications", () => {
       "clawtrate:notifications:quiet",
       "clawtrate:notifications:set",
       "clawtrate:notifications:showing",
+      "clawtrate:notifications:system",
       "clawtrate:notifications:take",
       "clawtrate:notifications:task",
     ]);
     // Another page: nothing read, nothing switched, nothing silenced, nothing taken.
+    expect(call("system", "other")).toBeNull();
+    expect(open).not.toHaveBeenCalled();
+    expect(await call("system", "app", "ignored")).toBe(true);
+    expect(open.mock.calls).toEqual([[]]);
     expect(call("get", "other")).toBeNull();
     expect(call("enabled", "other", false)).toBeNull();
     expect(call("set", "other", "pip", false)).toBeNull();

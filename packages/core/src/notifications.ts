@@ -178,6 +178,8 @@ export type NotificationsSnapshot = {
  * Absent where the host shows none: the web preview and the iPhone app.
  */
 export type DesktopNotifications = {
+  /** Open the system's notification controls, without changing a switch. */
+  openSystem?(): Promise<boolean>;
   get(): Promise<NotificationsSnapshot>;
   setEnabled(on: boolean): Promise<NotificationsSnapshot>;
   setBot(botId: string, on: boolean): Promise<NotificationsSnapshot>;

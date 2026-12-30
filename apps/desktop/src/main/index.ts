@@ -146,6 +146,7 @@ import {
   followEngine,
   notificationFileAt,
   notificationsOfCopy,
+  openSystemNotifications,
   serveNotifications,
   startNotifications,
   systemNotifierFor,
@@ -2404,10 +2405,15 @@ async function startInterface(): Promise<void> {
     const left = notifications.stop();
     if (!updates.handedOff) keepNotices?.(left);
   });
-  serveNotifications(notifications, fromAppPage, {
-    handle: (channel, answer) => ipcMain.handle(channel, answer),
-    on: (channel, listen) => void ipcMain.on(channel, listen),
-  });
+  serveNotifications(
+    notifications,
+    fromAppPage,
+    {
+      handle: (channel, answer) => ipcMain.handle(channel, answer),
+      on: (channel, listen) => void ipcMain.on(channel, listen),
+    },
+    () => openSystemNotifications(process.platform, (url) => shell.openExternal(url)),
+  );
   // The chat somebody is at here: its answers don't also go to their phones (#5276). Never from a
   // Mac build that isn't told when a bot has the Mac. No bot or paired device has a Windows PC.
   const windows = process.platform === "win32";

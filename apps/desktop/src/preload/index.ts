@@ -254,6 +254,7 @@ const api: DesktopHostApi = {
     : {}),
   zoomFactor: () => webFrame.getZoomFactor(),
   notifications: {
+    openSystem: () => ipcRenderer.invoke("clawtrate:notifications:system"),
     get: () => ipcRenderer.invoke("clawtrate:notifications:get"),
     setEnabled: (on) => ipcRenderer.invoke("clawtrate:notifications:enabled", on),
     setBot: (botId, on) => ipcRenderer.invoke("clawtrate:notifications:set", botId, on, homeId),
