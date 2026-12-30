@@ -37,6 +37,7 @@ import {
   type Machine,
   type Refused,
 } from "../src/setup/MachinesSection.tsx";
+import { writeDraft } from "../src/kept-drafts.ts";
 import { joinedWith } from "../src/ThisMacPhone.tsx";
 
 vi.mock("react", async (importOriginal) => {
@@ -1111,6 +1112,38 @@ describe("#4082: removing any computer", () => {
     // Another computer's bots are shown: what is known is that one's.
     expect(sheet(null, { thisMac: true, kind: "code" }, { joining })).not.toContain(back);
     expect(sheet(null, { current: true }, { joining })).not.toContain(back);
+  });
+
+  it("#7086: with a message typed there and not sent, Remove says it goes too, for each kind of computer, and never otherwise", () => {
+    const goes = "Messages you haven't sent there go too, with their files.";
+    const homes = ["e-studio", "e-other"].map((gatewayId) => ({ id: gatewayId, gatewayId }));
+    const state = { botHomes: homes as unknown as NonNullable<ClawtrateState["botHomes"]> };
+    const kinds: Partial<Machine>[] = [
+      { kind: "ssh" },
+      { kind: "code" },
+      { kind: "code", thisMac: true },
+    ];
+    const says = (home: string) =>
+      kinds.map((each) => sheet(null, { ...each, homeId: home }, state).includes(goes));
+    expect(says("e-studio")).toEqual([false, false, false]);
+    writeDraft("engine:e-studio|t1", "Water the beds");
+    try {
+      expect(says("e-studio")).toEqual([true, true, true]);
+      expect(says("e-other")).toEqual([false, false, false]);
+      // After one that failed, Only remove it from here takes them along as well.
+      const failed = sheet(
+        { state: "remove-failed", at: "reach" } as MachineResult,
+        { homeId: "e-studio" },
+        state,
+      );
+      expect(failed).toContain("Only remove it from this Mac");
+      expect(failed).toContain(goes);
+      // The same engine added twice: its other entry keeps them.
+      const twice = [...homes, { id: "again", gatewayId: "e-studio" }] as unknown as BotHome[];
+      expect(sheet(null, { homeId: "e-studio" }, { botHomes: twice })).not.toContain(goes);
+    } finally {
+      writeDraft("engine:e-studio|t1", "");
+    }
   });
 
   it("#5163: this Mac is small in the question, and has its capital where it begins a sentence", () => {
