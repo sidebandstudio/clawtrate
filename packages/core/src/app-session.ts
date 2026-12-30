@@ -250,7 +250,8 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       ...(one && {
         review: {
           id: one.id,
-          canRetry: !update && !reading && !asked && retryable(one) && (!page || !!next),
+          canRetry:
+            !update && !reading && !asked && retryable(one) && (!page || (!active && !!next)),
           ...(next && { page: { before: savedValues, values: next } }),
           items:
             "ops" in one.change
@@ -828,7 +829,13 @@ export function createAppSession(options: AppSessionOptions): AppSession {
           other.refused = "An earlier change was discarded. Check this one.";
         }
       }
-      settle(one, DISCARDED);
+      if (one.slot && one.refused === null && "values" in one.change) {
+        // Claim the retry's receipt without changing the page, or read back what won the race.
+        one.change = { before: savedValues, values: savedValues };
+        one.stands = "queued";
+        keepWrites();
+        void drain();
+      } else settle(one, DISCARDED);
     },
     close() {
       if (!closed) end();

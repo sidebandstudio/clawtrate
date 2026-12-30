@@ -172,7 +172,7 @@ export function PageSurface({
   result?: string;
   app?: AppSession;
   synced?: boolean;
-  onRefresh?: (offer: (() => void) | null) => void;
+  onRefresh?: (offer?: (() => void) | null) => void;
   fills?: boolean;
   /** A full app kept out of view between visits. */
   resting?: boolean | undefined;
@@ -218,7 +218,7 @@ export function PageSurface({
   // Each Try again: a runtime that didn't load is loaded again, and the frame starts afresh.
   const [attempt, setAttempt] = useState(0);
   const close = useEffectEvent(onClose);
-  const refresh = useEffectEvent((offer: (() => void) | null) => onRefresh?.(offer));
+  const refresh = useEffectEvent((offer?: (() => void) | null) => onRefresh?.(offer));
   const reportEdit = useEffectEvent((value: boolean) => onEdited?.(value));
   // What it is to start with wins over what it was left with: it is what the person saw last.
   const [carried] = useState(() => start ?? []);
@@ -272,6 +272,11 @@ export function PageSurface({
       reportEdit(value);
     };
     let records: AppFrame | null = null;
+    function closeFrame() {
+      edited(false);
+      records?.close();
+      refresh();
+    }
     const root = document.documentElement;
     const scheme = window.matchMedia("(prefers-color-scheme: dark)");
     const values = () => (result === undefined ? (app?.values() ?? []) : pageValues(result));
@@ -338,13 +343,12 @@ export function PageSurface({
         return;
       }
       if (data.listening) {
-        edited(false);
+        closeFrame();
         started = false;
         // What was pressed in the page before is gone.
         pressedIn(frame, false);
         // A new start of the page: where the last one drew its parts says nothing of this one.
         mark({ pinned: new Map(), lost: new Set() });
-        records?.close();
         open();
         records =
           app?.open(
@@ -427,8 +431,7 @@ export function PageSurface({
     scheme.addEventListener("change", update);
     window.addEventListener("message", receive);
     return () => {
-      edited(false);
-      records?.close();
+      closeFrame();
       clearTimeout(timeout);
       theme.disconnect();
       scheme.removeEventListener("change", update);

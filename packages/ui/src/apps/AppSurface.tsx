@@ -276,8 +276,9 @@ function Running({
           key={valuesVersion}
           synced={valuesVersion > 0}
           onRefresh={(offer) => {
-            setRefresh(() => offer);
-            if (!offer) setValuesVersion((n) => n + 1);
+            setRefresh(() => offer ?? null);
+            // Restarting on frame cleanup would hide the failure and its Try again button.
+            if (offer === null) setValuesVersion((n) => n + 1);
           }}
           title={name}
           source={source}
