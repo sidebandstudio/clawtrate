@@ -489,7 +489,7 @@ describe("#3873: a bot removes its own skill when the person asks", () => {
       [BACK, back("invoices")],
     ] as const) {
       e.plays[said] = [play];
-      const told = await e.told(said);
+      const told = String(await e.told(said));
       expect(told.split("\n")[0]).toBe(W.shared("invoices"));
       // The bot is given the link to that very switch.
       expect(told).toMatch(
