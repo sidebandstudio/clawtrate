@@ -557,21 +557,29 @@ async function slash(drawn: Drawn) {
 describe("pasted chat links on iPhone", () => {
   const away = threadLinkHref({ gateway: "22222222-2222-4222-8222-222222222222", key: "trip" })!;
 
-  it("#8190: a copied chat replaces a selection with a chip, survives relaunch and goes to the engine", async () => {
+  it("#8190: pasting over a selection offers the same chat whether the selection arrives before or after the edit", async () => {
     const store = memoryStorage();
     const { chat, drawn, backups, mine, sent } = await onEngine(
       {},
       { drafts: (chat) => createDrafts(store, chat.me.client.store) },
     );
     const link = { gateway: chat.me.client.state.connection.gatewayId!, key: backups };
+    const words = `See ${threadLinkMarkdown(link, "Old title")} now`;
     await focus(drawn);
-    await typeAt(drawn, "See this now");
-    await act(async () =>
-      field(drawn).props.onSelectionChange({ nativeEvent: { selection: { start: 4, end: 8 } } }),
-    );
-    await typeAt(drawn, `See ${threadLinkMarkdown(link, "Old title")}\n now`);
-    expect(field(drawn).props.value).toBe("See  now");
-    expect(input.setSelection).toHaveBeenLastCalledWith(4, 4);
+    for (const selectionFirst of [false, true]) {
+      await typeAt(drawn, "See this now");
+      if (selectionFirst)
+        await act(async () =>
+          field(drawn).props.onSelectionChange({
+            nativeEvent: { selection: { start: 4, end: 8 } },
+          }),
+        );
+      await typeAt(drawn, words, words.length - 4);
+      expect(field(drawn).props.value).toBe(words);
+      expect(drawn.drafts.taskKeys(mine())).toEqual([]);
+      expect(textOf(one(drawn, "link-offer"))).toBe("Link “Backups” for Otto to read?");
+    }
+    await press(one(drawn, "link-chat"));
     expect(one(drawn, "composer-task-remove").props.accessibilityLabel).toBe(
       "Remove task, Backups",
     );
@@ -579,27 +587,31 @@ describe("pasted chat links on iPhone", () => {
     await flush();
     const restored = createDrafts(store);
     await restored.ready;
-    expect(restored.get(mine())).toBe("See  now");
+    expect(restored.get(mine())).toBe(words);
     expect(restored.taskKeys(mine())).toEqual([backups]);
     await press(one(drawn, "send"));
     await drawn.answered();
     expect(sent()).toMatchObject([
-      { links: [backups], text: withThreadLinks("See  now", [{ link, title: "Backups" }]) },
+      { links: [backups], text: withThreadLinks(words, [{ link, title: "Backups" }]) },
     ]);
   });
 
-  it("#8190: a bare address pasted into words links once and stays text when already linked or full", async () => {
+  it("#8190: a lone address waits for Link chat and stays text when already linked or full", async () => {
     const { chat, drawn, backups, trip, mine } = await onEngine();
     const gateway = chat.me.client.state.connection.gatewayId!;
     const address = threadLinkHref({ gateway, key: backups })!;
     await focus(drawn);
     await typeAt(drawn, address);
-    expect(field(drawn).props.value).toBe("");
+    expect(field(drawn).props.value).toBe(address);
+    expect(drawn.drafts.taskKeys(mine())).toEqual([]);
+    await press(one(drawn, "link-chat"));
+    expect(field(drawn).props.value).toBe(address);
     expect(drawn.drafts.taskKeys(mine())).toEqual([backups]);
     await press(one(drawn, "composer-task-remove"));
-    await typeAt(drawn, "Read later", 5);
-    await typeAt(drawn, `Read ${address}later`);
-    expect(field(drawn).props.value).toBe("Read later");
+    await typeAt(drawn, "Read  later", 5);
+    await typeAt(drawn, `Read ${address} later`);
+    expect(field(drawn).props.value).toBe(`Read ${address} later`);
+    await press(one(drawn, "link-chat"));
     await typeAt(drawn, `Read later ${address}`);
     expect(drawn.drafts.taskKeys(mine())).toEqual([backups]);
     expect(field(drawn).props.value).toBe(`Read later ${address}`);
@@ -616,6 +628,74 @@ describe("pasted chat links on iPhone", () => {
     expect(textOf(one(drawn, "task-command-refusal"))).toBe(
       "One message can link 8 chats. Remove 1 to send it.",
     );
+  });
+
+  it("#8190: undoing a deletion restores the dismissed address as words without granting access", async () => {
+    const { chat, drawn, backups, mine, sent } = await onEngine();
+    const address = threadLinkHref({
+      gateway: chat.me.client.state.connection.gatewayId!,
+      key: backups,
+    })!;
+    const words = `See ${address}`;
+    await focus(drawn);
+    await typeAt(drawn, words);
+    await press(one(drawn, "link-dismiss"));
+    await typeAt(drawn, "See ");
+    await typeAt(drawn, words);
+    expect(field(drawn).props.value).toBe(words);
+    expect(drawn.drafts.taskKeys(mine())).toEqual([]);
+    expect(one(drawn, "link-chat").props.accessibilityLabel).toBe("Link chat");
+    await press(one(drawn, "send"));
+    await drawn.answered();
+    expect(sent()[0]?.text).toBe(words);
+    expect(sent()[0]?.links).toBeUndefined();
+  });
+
+  it("#8190: a stale selection and one typed space never link a chat", async () => {
+    const { chat, drawn, backups, mine } = await onEngine();
+    const address = threadLinkHref({
+      gateway: chat.me.client.state.connection.gatewayId!,
+      key: backups,
+    })!;
+    const words = `See ${address}`;
+    await focus(drawn);
+    await typeAt(drawn, words);
+    await press(one(drawn, "link-dismiss"));
+    await act(async () =>
+      field(drawn).props.onSelectionChange({
+        nativeEvent: { selection: { start: 4, end: words.length } },
+      }),
+    );
+    await typeAt(drawn, `${words} `);
+    expect(field(drawn).props.value).toBe(`${words} `);
+    expect(drawn.drafts.taskKeys(mine())).toEqual([]);
+    expect(all(drawn, "link-offer")).toHaveLength(0);
+  });
+
+  it("#8190: reconnecting and reloading the chat list keep a dismissal until the address leaves the draft", async () => {
+    const { chat, drawn, backups } = await onEngine();
+    const address = threadLinkHref({
+      gateway: chat.me.client.state.connection.gatewayId!,
+      key: backups,
+    })!;
+    const words = `See ${address}`;
+    const screen = { live: chat.key, bot: chat.bot() as typeof BOT, engine: true };
+    await focus(drawn);
+    await typeAt(drawn, words);
+    await press(one(drawn, "link-dismiss"));
+    await drawn.update({
+      ...screen,
+      state: (state) => ({ ...state, connection: { ...state.connection, status: "reconnecting" } }),
+    });
+    await drawn.update({
+      ...screen,
+      state: (state) => ({ ...state, discovery: { ...state.discovery, tasksRead: null } }),
+    });
+    await drawn.update(screen);
+    expect(all(drawn, "link-offer")).toHaveLength(0);
+    await typeAt(drawn, "");
+    await typeAt(drawn, words);
+    expect(textOf(one(drawn, "link-offer"))).toBe("Link “Backups” for Otto to read?");
   });
 
   it("#8190: typing offers a chat without taking the words, and dismissal lasts until the link leaves the draft", async () => {

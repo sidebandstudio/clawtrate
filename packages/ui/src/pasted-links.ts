@@ -1,6 +1,6 @@
 // The chats a message's own words link. Only a link beside the words lets a bot read a chat:
-// the engine never looks for one in them. So a paste that is one chat's link becomes that, and for
-// any other link in the words the box offers it, with the words left as they are.
+// the engine never looks for one in them. The Mac turns a lone pasted link into a chip.
+// For links in the words, both apps offer to link the chat and leave the words as they are.
 import {
   parseThreadLink,
   parseThreadLinkMarkdown,
@@ -83,7 +83,8 @@ export function usePastedLinks({
   turning,
   bot,
 }: {
-  text: string;
+  /** Null while offers are unavailable so a reconnect keeps the draft's dismissals. */
+  text: string | null;
   draftKey: string;
   gateway: string | null;
   taskKey: string | null;
@@ -94,14 +95,16 @@ export function usePastedLinks({
 }) {
   const linkable = ({ gateway: on, key }: ThreadLink) =>
     on === gateway && key !== taskKey && listedTask(key) !== undefined;
-  const all = linksIn(text, linkable);
+  const all = text === null ? [] : linksIn(text, linkable);
   const away = linksAway(all, gateway);
   const keys = all.filter(linkable).map(({ key }) => key);
   const offered = keys.filter(
     (key) => key !== turning && !taskKeys.includes(key) && !dismissedLinks(draftKey).has(key),
   );
-  const wordsLink = keys.join("\n");
-  useEffect(() => keepDismissed(draftKey, wordsLink.split("\n")), [draftKey, wordsLink]);
+  const wordsLink = text === null ? null : keys.join("\n");
+  useEffect(() => {
+    if (wordsLink !== null) keepDismissed(draftKey, wordsLink.split("\n"));
+  }, [draftKey, wordsLink]);
   const [, setDismissals] = useState(0);
   const dismissOffer = () => {
     dismissLinks(draftKey, offered);

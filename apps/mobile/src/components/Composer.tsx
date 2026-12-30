@@ -104,7 +104,7 @@ import {
   tasksRefusal,
 } from "../../../../packages/ui/src/menu-rows.ts";
 import { LINK_OFFER, usePastedLinks } from "../../../../packages/ui/src/pasted-links.ts";
-import { MAX_LINKED_CHATS, tooManyLinks } from "../../../../packages/ui/src/thread-links.ts";
+import { tooManyLinks } from "../../../../packages/ui/src/thread-links.ts";
 import {
   backTitle,
   COMPOSER_WORDS as W,
@@ -112,7 +112,6 @@ import {
   draftExcerpt,
   draftPlace,
   fieldMaxHeight,
-  pastedChat,
   refusalWords,
   sendWait,
   tuckable,
@@ -666,9 +665,13 @@ export function Composer({
     caretAt.current = null;
   });
   const offersLinks =
-    writingMessage && connection.engine && connected && links?.gatewayId === opened.gatewayId;
+    writingMessage &&
+    connection.engine &&
+    connected &&
+    links?.read &&
+    links.gatewayId === opened.gatewayId;
   const { linkable, offered, dismissOffer, offer, elsewhere } = usePastedLinks({
-    text: offersLinks ? text : "",
+    text: offersLinks ? text : null,
     draftKey,
     gateway: opened.gatewayId,
     taskKey,
@@ -700,21 +703,6 @@ export function Composer({
     drafts.set(draftKey, words, undefined, [...current, ...added]);
     say(LINK_OFFER.added(listed));
     return true;
-  };
-  const changeText = (next: string) => {
-    setClosed(false);
-    if (notice?.answer) setNotice(null);
-    const paste =
-      offersLinks && taskKeys.length < MAX_LINKED_CHATS && pastedChat(text, next, selection);
-    if (
-      paste &&
-      linkable(paste.link) &&
-      !taskKeys.includes(paste.link.key) &&
-      addTasks([paste.link.key], paste.text)
-    ) {
-      caretAt.current = { start: paste.start, end: paste.start };
-      setSelection(caretAt.current);
-    } else setText(next);
   };
   const choose = (picked: MenuRow) => {
     // The host may have learned a credential since this row was drawn.
@@ -1905,7 +1893,12 @@ export function Composer({
             placeholder={redact(placeholder)}
             placeholderTextColor={c["text-faint"]}
             value={text}
-            onChangeText={changeText}
+            // Undo and dictation also insert whole links. Only a press grants read access.
+            onChangeText={(next) => {
+              setClosed(false);
+              if (notice?.answer) setNotice(null);
+              setText(next);
+            }}
             onSelectionChange={({ nativeEvent }) => setSelection(nativeEvent.selection)}
             // Backspace at the start of the words takes the chip away, as on the desktop.
             onKeyPress={({ nativeEvent }) => {
