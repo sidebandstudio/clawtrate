@@ -9,7 +9,14 @@ import { type By, keepChanges, lookOutside } from "./changes.ts";
 import { BotError, entryAt, walk } from "./files.ts";
 import { ownSkillFiles } from "./index.ts";
 import { sentence } from "./record.ts";
-import { ARCHIVED, removalId, removeSkill, restoreSkill } from "./skill-edits.ts";
+import {
+  ARCHIVED,
+  archiveKeys,
+  removalId,
+  removalResult,
+  removeSkill,
+  restoreSkill,
+} from "./skill-edits.ts";
 
 /** What records a removal: a bot's own or an Undo of one it learned, and a person's Remove. */
 const REMOVALS: ReadonlySet<string | undefined> = new Set(["skill.removing", "bot.skill.removed"]);
@@ -30,7 +37,7 @@ export interface OwnSkills {
     name: string,
     by: By,
     archived?: string,
-  ): { archived: string } | { refused: string };
+  ): { archived: string; keptOther?: true } | { refused: string };
   /** Whether the archive has the folder of a removed skill. */
   inArchive(botId: string, archived: string): boolean;
   /** Puts a folder of the archive back. */
@@ -68,6 +75,7 @@ export function createOwnSkills(options: {
       const kept = walk(join(botsRoot, botId), ["archive", "skills"], false);
       if (kept === undefined) return undefined;
       return readdirSync(kept.at(-1)!.path)
+        .map((key) => key.replace(/-other$/, "-both"))
         .map((archived) => ({ archived, parts: ARCHIVED.exec(archived) }))
         .filter(
           ({ archived, parts }) =>
@@ -79,10 +87,12 @@ export function createOwnSkills(options: {
     },
     inArchive(botId, archived) {
       try {
-        const kept = walk(join(botsRoot, botId), ["archive", "skills", archived], false);
-        return (
-          kept !== undefined && entryAt(join(kept.at(-1)!.path, "SKILL.md"))?.isFile() === true
-        );
+        return archiveKeys(archived).some((key) => {
+          const kept = walk(join(botsRoot, botId), ["archive", "skills", key], false);
+          return (
+            kept !== undefined && entryAt(join(kept.at(-1)!.path, "SKILL.md"))?.isFile() === true
+          );
+        });
       } catch {
         return false; // A link in the way: the move itself says why it is refused.
       }
@@ -92,9 +102,11 @@ export function createOwnSkills(options: {
         if (!has(botId, name)) throw new BotError("not-found", "that bot has no such skill");
         const at = as === undefined ? Date.now() : Number(ARCHIVED.exec(as)?.[2]);
         // Recorded first, so a folder that moved as the engine stopped is known for what it is.
-        const id = removalId(botId, `${name}-${at}`);
-        record.commit({ id, kind: "skill.removing", payload: { botId, name }, at });
-        return { name, archived: removeSkill(botsRoot, botId, name, at) };
+        const archived = removeSkill(botsRoot, botId, name, at, undefined, (key) => {
+          const id = removalId(botId, key);
+          record.commit({ id, kind: "skill.removing", payload: { botId, name }, at });
+        });
+        return { name, ...removalResult(archived) };
       }),
     putBack: (botId, archived, by) =>
       move(botId, by, false, () => ({

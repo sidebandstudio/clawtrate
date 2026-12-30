@@ -845,7 +845,7 @@ export const BOT_COMMANDS = {
             hash,
             ...(made !== undefined && { made }),
           });
-    return (await remove.catch(skillRemovalRefused)) as { archived: string };
+    return (await remove.catch(skillRemovalRefused)) as { archived: string; keptOther?: true };
   },
   async restoreBotSkill(command, { client }) {
     heldTo(client, command.stamp);

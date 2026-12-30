@@ -2588,6 +2588,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
 
+  type PutBack = boolean | "keptOther";
   const command = (
     scopes: readonly Scope[],
     frame: ClientFrame & { t: "command" },
@@ -2595,7 +2596,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     localOwner: boolean,
     role: Standing | undefined,
     connection: Connection,
-    putBack = false,
+    putBack: PutBack = false,
     /** For the Undo of an app's own setting alone: whether it is this person's (`isTheirApp`). */
     theirs?: boolean,
   ): ServerFrame => {
@@ -2850,9 +2851,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ? { ...payload, startedBy: deviceId ?? null }
           : kind === "bot.relocate"
             ? { ...payload, there: thereNow(payload.worksOn) }
-            : // Only the server knows whether the person's app has put a computer's name back.
+            : // Only the server can confirm the move and whether a second skill copy remains.
               kind === "setting.undo"
-              ? { ...payload, putBack }
+              ? { ...payload, putBack: !!putBack, keptOther: putBack === "keptOther" }
               : kind === "request.answer"
                 ? {
                     ...payload,
@@ -4295,7 +4296,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         // The Undo of an app's own setting goes by whose device that app is on.
         const own = frame.kind === "setting.undo" ? appChange(frame.payload) : undefined;
         const theirs = own && isTheirApp(connection, own);
-        const answer = (role: Standing | undefined, putBack = false): void => {
+        const answer = (role: Standing | undefined, putBack: PutBack = false): void => {
           if (role === "removed") return refuseRemoved(connection);
           const scopes = scopesFor(role, most);
           const local = isLocalOwner(connection, scopes, deviceId);
@@ -4345,7 +4346,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           may && frame.kind === "setting.undo"
             ? (deviceNameBack(frame.payload) ?? skillBack(frame.payload, fromOf(scopes, deviceId)))
             : undefined;
-        if (back === true) return answer(role, true);
+        if (back === true || back === "keptOther") return answer(role, back);
         if (back !== undefined)
           return send(connection, { t: "result", id: frame.id, ok: false, ...back });
         // The Undo of a computer's new name waits for the app that has the name to put it back.

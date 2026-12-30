@@ -1572,6 +1572,23 @@ describe("Settings › Skills", () => {
     expect(page.button(W.bringBackOf("old"))).toBeDefined();
   });
 
+  it("#8064: Settings says another copy remains and offers Undo for the one removed", async () => {
+    const page = await mount(
+      { shared: [], own: [{ ...own("wren", "tide"), editable: false }] },
+      { state: giving, answer: () => ({ archived: "tide-1-claude", keptOther: true }) },
+    );
+    await page.open("own:wren:tide");
+    await page.press(W.delete);
+    await page.press(W.deleteIt);
+    expect(page.shown()).toContain("Removed this copy of tide. The other copy is still in place.");
+    await page.press(W.undo);
+    expect(page.sent.at(-1)).toMatchObject({
+      type: "restoreBotSkill",
+      botId: "wren",
+      archived: "tide-1-claude",
+    });
+  });
+
   it("#7432: a skill the bot keeps where only it changes it can be deleted, and not edited", async () => {
     const its = { ...own("wren", "tide"), editable: false };
     const page = await mount(

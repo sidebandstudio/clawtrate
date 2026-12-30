@@ -83,7 +83,7 @@ import { SKILL_NOTHING_TO_UNDO, undoLearned, type LearnedSkill } from "./learned
 import { keepChanges, lookOutside } from "./changes.ts";
 import { isKeptAlwaysFile, keptAlways, removeKeptAlways } from "./kept-always.ts";
 import { undoSetting, UndoUnfinished } from "./own-settings.ts";
-import { addSkill, removalId, removeSkill, restoreSkill } from "./skill-edits.ts";
+import { addSkill, removalId, removalResult, removeSkill, restoreSkill } from "./skill-edits.ts";
 import { splitSkill } from "./skill-file.ts";
 import type { LibraryCopies } from "../library/copies.ts";
 import {
@@ -1521,14 +1521,19 @@ export function botCallers(options: {
       const at = Date.now();
       const archived =
         shared?.remove(botId, name, at, caller?.from, listed) ??
-        removeSkill(botsRoot, botId, name, at, listed);
+        removeSkill(botsRoot, botId, name, at, listed, (key) => {
+          if (!key.endsWith("-both")) return;
+          const id = removalId(botId, key);
+          record.commit({ id, kind: "skill.removing", payload: { botId, name }, at });
+        });
+      const result = removalResult(archived);
       record.commit({
-        id: removalId(botId, archived),
+        id: removalId(botId, archived) + (archived.endsWith("-both") ? ":done" : ""),
         kind: "bot.skill.removed",
-        payload: { botId, name },
+        payload: { botId, name, ...(result.keptOther && { keptOther: true }) },
         at,
       });
-      return { archived };
+      return result;
     });
   const callers: Record<string, DirectRequest> = {
     "bot.file.write": aboutReadyBot(record, (botId, payload, caller) => {

@@ -26,7 +26,13 @@ import type { ShownChanges } from "./use-changes.ts";
 import { unusedLine } from "./words.ts";
 
 /** A skill Remove archived, and the name Undo puts it back by, of the bot on its engine `on`. */
-export type RemovedSkill = { name: string; archived: string; botId: string; on: string | null };
+export type RemovedSkill = {
+  name: string;
+  archived: string;
+  keptOther?: true;
+  botId: string;
+  on: string | null;
+};
 
 const message = (failure: unknown) =>
   failure instanceof Error ? failure.message : String(failure);
@@ -232,7 +238,9 @@ export function SkillsSection({
         ))}
       {removed && (
         <p className="b-hint b-skill-removed" role="status">
-          {`Removed ${nameInWords(removed.name)}. It's in ${name}'s archive.`}{" "}
+          {removed.keptOther
+            ? SKILLS_WORDS.keptOther(nameInWords(removed.name))
+            : `Removed ${nameInWords(removed.name)}. It's in ${name}'s archive.`}{" "}
           <button
             type="button"
             className="button"
@@ -390,7 +398,7 @@ export function SkillPage({
   /** Archives the skill as the person has seen it: the engine refuses one that changed since. */
   const remove = ({ revision, folder }: Shown) =>
     run("remove", async () => {
-      const { archived } = await bridge
+      const { archived, keptOther } = await bridge
         .invoke({
           type: "removeBotSkill",
           ...{ botId, name: skill, hash: revision },
@@ -402,8 +410,16 @@ export function SkillPage({
           await load().catch(() => null);
           throw failure;
         });
-      announce(`Removed ${nameInWords(skill)}`);
-      onRemoved({ name: skill, archived, botId, on: connection.gatewayId });
+      announce(
+        keptOther ? SKILLS_WORDS.keptOther(nameInWords(skill)) : `Removed ${nameInWords(skill)}`,
+      );
+      onRemoved({
+        name: skill,
+        archived,
+        ...(keptOther && { keptOther }),
+        botId,
+        on: connection.gatewayId,
+      });
     });
 
   const { edit, since: later, another } = overRead(kept, read);
