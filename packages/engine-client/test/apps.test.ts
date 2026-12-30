@@ -3,6 +3,7 @@
 import { join } from "node:path";
 import {
   createAppSession,
+  parseBridgeCommand,
   reviewOf,
   type AppCollection,
   type AppLink,
@@ -224,6 +225,21 @@ describe("apps, against an engine", () => {
     } finally {
       wait.resolve();
     }
+  });
+
+  it("#7130: a stale Restore is refused through the bridge and the refreshed row restores", async () => {
+    const { me, appId } = await setUp();
+    await me.apply({ type: "removeApp", ...on(me, appId) });
+    const removed = () => me.apply({ type: "listRemovedApps", stamp: stamp(me.client) });
+    const [row] = await removed();
+    const restore = { type: "restoreApp", ...on(me, appId), removedAt: row!.removedAt } as const;
+    expect(parseBridgeCommand(restore)).toEqual(restore);
+    await expect(me.apply({ ...restore, removedAt: row!.removedAt - 1 })).rejects.toThrow(
+      "deleted again",
+    );
+    expect(await removed()).toEqual([row]);
+    await me.apply(restore);
+    expect(app(me, appId)?.name).toBe("Lifts");
   });
 
   it("#6634: the state lists them, and each press on one is what the engine then has", async () => {

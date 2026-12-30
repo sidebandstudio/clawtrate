@@ -1757,6 +1757,13 @@ const PERSON: Record<string, Decider> = {
     }
     const held = as.length > 0 || target !== undefined;
     if (!as.every((each) => runsAsItRan(state, taskId, each))) return { refused: NOT_AS_IT_RAN };
+    if (!held && state.retriesAfterMove(taskId, command.id, again))
+      return {
+        // A task refusal crosses the desktop bridge with just its own words.
+        refusedFor: taskId,
+        refused:
+          "This bot has moved to another plan or computer since. Send your message and files again as a new message.",
+      };
     const checked = checkedMessage(state, taskId, command.payload, { task, from: command.from });
     if ("refused" in checked) return checked;
     const { body } = checked;

@@ -7,6 +7,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { TURN_MEMORY_MAX_BYTES } from "../src/bots/index.ts";
 import { startEngine } from "../src/index.ts";
 import type { MemoryChange, MemoryEntry, TurnContext } from "../src/wire/frames.ts";
 import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
@@ -162,6 +163,39 @@ describe("#5363: a memory longer than a turn is given", () => {
       .map((item) => item.text.split(" ").slice(0, 2).join(" "));
   const SHORTEN =
     "But your memory is too long. At the start of a turn you get only its first part, so you won't see this note next time. Shorten your memory now: put notes that belong together into one with replace_memory, and forget what is no longer true. Forgotten notes go to the archive, and the person can put them back. Ask the person before you drop something they told you to keep.";
+
+  it("#7954: Preview context and a new chat stop before the same whole note as Memory", async () => {
+    const e = await setUp();
+    const botId = await bot(e.peer, "Fern");
+    const path = join(e.home, "bots", botId, "MEMORY.md");
+    const first = "- Meet at the café.";
+    const next = "- Take the ferry";
+    const rest = " only on Sundays. On weekdays take the train.";
+    const prefix = (last: string) =>
+      "x".repeat(TURN_MEMORY_MAX_BYTES - Buffer.byteLength(`\n${last}`)) + "\n" + last;
+    // At the end of the first note, inside the next, and before its continuation line.
+    for (const [fits, more] of [
+      [first, `\n${next}${rest}`],
+      [`${first}\n${next}`, rest],
+      [`${first}\n${next}\n`, rest],
+      // The entire look ahead is indentation, with the condition still to come.
+      [`${first}\n${next}\n`, " ".repeat(64) + rest.trimStart()],
+      [`${first}\n~~~\nTake the ferry`, `${rest}\n~~~`],
+    ] as const) {
+      const taskId = await task(e.peer, botId, "Trip");
+      writeFileSync(path, prefix(fits) + more + "\n");
+      expect(await cutOf(e.peer, botId)).toEqual(["Take the"]);
+      const context = (await ask(e.peer, "read", "task.context", {
+        botId,
+        taskId,
+      })) as unknown as TurnContext;
+      const preview = context.parts.map((part) => part.text).join("");
+      expect(preview).toContain(first);
+      expect(preview).not.toContain("Take the ferry");
+      expect(preview).toContain("[Left out to fit: the rest of MEMORY.md.]");
+      expect((await given(e, taskId, "Hello")).text).toBe(preview);
+    }
+  });
 
   it("#5363: a bot that saves or corrects a note it won't be given hears so, with what to do, and isn't given it", async () => {
     const e = await setUp();

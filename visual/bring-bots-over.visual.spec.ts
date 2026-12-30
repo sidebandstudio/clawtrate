@@ -376,6 +376,7 @@ async function firstRun(
           scopes: ["read", "operate", "manage", "owner"],
         },
         engineAgents: agents,
+        reviewsStarts: true,
       }));
     },
     {
@@ -444,6 +445,7 @@ async function readyPage(page: Page, theme: Theme, bots: ImportBotPreview[]) {
         },
       },
       engineAgents: agents,
+      reviewsStarts: true,
     }));
   }, AGENTS);
   const shown = page.getByTestId("first-run");
@@ -584,6 +586,23 @@ for (const theme of ["dark", "light"] as const) {
         await expect(box).toBeChecked();
         await page.mouse.move(0, 0);
         await picture(page, name("choose"));
+      });
+
+      test("#5850: the new bots start on working without asking, and with Ask me first a routine waits", async ({
+        page,
+      }) => {
+        const opened = await choose(page, theme);
+        const asks = opened.getByRole("radiogroup", { name: "Ask before changes" });
+        await expect(asks.getByRole("radio", { name: "Let it work without asking" })).toBeChecked();
+        await expect(opened.getByTestId("bring-works-free")).toHaveText(
+          "The new bots can change or delete files and run commands on this Mac without checking with you.",
+        );
+        await asks.getByRole("radio", { name: "Ask me first" }).click();
+        await expect(opened.getByText("A routine waits until you answer.")).toBeVisible();
+        await expect(opened.getByTestId("bring-works-free")).toHaveCount(0);
+        await expect(opened.getByRole("button", { name: "Bring 4 bots over" })).toBeEnabled();
+        await page.mouse.move(0, 0);
+        await picture(page, name("choose-ask-first"));
       });
 
       test("#6688: the “i” says which files come with a bot before the press", async ({ page }) => {
@@ -1815,6 +1834,7 @@ async function onTheMachine(page: Page) {
         },
       },
       engineAgents: agents,
+      reviewsStarts: true,
     }));
   }, AGENTS);
 }
@@ -1962,6 +1982,7 @@ test.describe("Bring your bots over, from a machine's page in Settings", () => {
           },
         },
         engineAgents: agents,
+        reviewsStarts: true,
       }));
     }, AGENTS);
     const sheet = await openFromSettings(page);

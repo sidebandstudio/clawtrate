@@ -232,6 +232,20 @@ it("#5912: a correction too long to keep says so, holds a restart back, and leav
   expect(new Map(read?.drafts).get(CHAT)).toBe(draft);
 });
 
+it("#7830: a quit asks about a correction too long to be kept, and no update installs over it", async () => {
+  const s = await ada();
+  const page = await s.open("knowledge");
+  const { followUnsent } = await import("../src/unsent-here.ts");
+  const told: [unsent: unknown, lost: readonly string[]][] = [];
+  onTestFinished(followUnsent((unsent, lost) => told.push([unsent, lost]), undefined));
+  await page.pick("beds.txt", "Beans.");
+  await page.type(`Broad beans. ${"x".repeat(900_000)}`);
+  expect(told.at(-1)).toEqual([true, [`engine:${s.engineId}|knowledge:${s.botId}`]]);
+  // Cut to what fits, it is kept.
+  await page.type("Broad beans.");
+  expect(told.at(-1)).toEqual([false, []]);
+});
+
 it("#5912: corrections of several bots share one room, and none is kept once drafts have half of all of it", async () => {
   const s = await ada();
   const page = await s.open("knowledge");

@@ -147,6 +147,7 @@ import {
   useTaskHighlight,
 } from "./rail-motion.ts";
 import { lastFailed } from "./routines/schedule.ts";
+import { isOver } from "./routines/words.ts";
 import {
   botRowLabel,
   listKey,
@@ -485,7 +486,7 @@ function RoutineRunsRow({
         `${count} ${count === 1 ? "run" : "runs"}`,
         ...(mark ? [SPOKEN[mark].slice(2)] : []),
         ...(unread > 0 ? [`${unread} unread`] : []),
-        ...(routine?.enabled === false ? ["paused"] : []),
+        ...(routine?.enabled === false && !isOver(routine, now) ? ["paused"] : []),
       ].join(", ")}
       onClick={onToggle}
     >
@@ -1156,11 +1157,14 @@ function tidy(entries: MenuEntry[]): MenuEntry[] {
   );
 }
 
+export type FoundAway = { homeId: string; botId: string; key?: string };
+
 export const Rail = memo(function Rail({
   id,
   pictures = false,
   botHomes,
   botHomeId,
+  foundAway,
   bots,
   knownBotIds,
   tasksByBot,
@@ -1212,6 +1216,8 @@ export const Rail = memo(function Rail({
   pictures?: boolean;
   botHomes?: BotHome[] | undefined;
   botHomeId?: string | undefined;
+  /** A result of Search on another computer, a new object each time one is pressed. */
+  foundAway?: FoundAway | null;
   bots: Bot[];
   /**
    * Every bot the gateway lists, those this device leaves out of `bots` included (the gateway's
@@ -2171,7 +2177,10 @@ export const Rail = memo(function Rail({
     focus: "row" | "composer" | null;
   };
   const [visit, setVisit] = useState<Visit | null>(null);
-  const request = (bot: Bot, action: Pick<Visit, "task" | "menu" | "action" | "words"> = {}) => {
+  const request = (
+    bot: Bot,
+    action: Pick<Visit, "task" | "menu" | "action" | "words"> & Partial<Pick<Visit, "focus">> = {},
+  ) => {
     const home = homes.get(bot);
     if (!home) return false;
     if (!home.connected) return true;
@@ -2181,11 +2190,13 @@ export const Rail = memo(function Rail({
       home,
       bot,
       ...action,
-      focus: element?.matches(".composer-input")
-        ? "composer"
-        : listRef.current?.contains(element) || query !== null
-          ? "row"
-          : null,
+      focus:
+        action.focus ??
+        (element?.matches(".composer-input")
+          ? "composer"
+          : listRef.current?.contains(element) || query !== null
+            ? "row"
+            : null),
     };
     setVisit(next);
     selection.setOpeningHome(home.id);
@@ -3450,6 +3461,31 @@ export const Rail = memo(function Rail({
     heldLink.done(delivery.id);
     if (waiting) openWaiting();
   }, [heldLink, waiting, pending]);
+
+  // Found in Search on another computer (#7325): opened as a press on its row is.
+  const openFound = useEffectEvent(({ homeId, botId, key }: FoundAway) => {
+    const [bot, home] =
+      [...homes].find(([bot, home]) => home.id === homeId && bot.id === botId) ?? [];
+    const task =
+      key === undefined ? undefined : home?.tasksByBot[botId]?.find((each) => each.key === key);
+    if (!bot || !home?.connected || (key !== undefined && !task)) {
+      const on = botHomes?.find((each) => each.id === homeId);
+      const text = `Couldn't open ${on ? homeInside(on) : "that computer"}.`;
+      return runner.tell({ text, tone: "danger" });
+    }
+    if (request(bot, { ...(task && { task }), focus: "composer" })) return;
+    // It came into use meanwhile.
+    if (task?.isMain) openMain(bot);
+    else if (task) openTask(bot.id, task.key);
+    else resumeHere(bot, true);
+  });
+  // A sidebar drawn anew opens nothing that was pressed before.
+  const opened = useRef(foundAway);
+  useEffect(() => {
+    if (!foundAway || foundAway === opened.current) return;
+    opened.current = foundAway;
+    openFound(foundAway);
+  }, [foundAway]);
 
   // The state and the command reply can arrive in either order. A superseded press,
   // a different engine on that machine or a replaced task must never receive the action.

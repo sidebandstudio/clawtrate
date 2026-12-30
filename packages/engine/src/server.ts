@@ -72,6 +72,7 @@ import {
   failureFor,
   movedLineFor,
   namesComputer,
+  sentLineFor,
   cantWrite,
   notTheirs,
   notWritten,
@@ -2006,7 +2007,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         return missing?.has(turn.id) ? { ...shown, noBrief: true as const } : shown;
       }),
       messages: lines.map((message) => ({
-        ...movedLineFor(message, sees),
+        ...movedLineFor(sentLineFor(message), sees),
         ...labels.get(message.id),
       })),
     };
@@ -2158,7 +2159,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         : {
             ...seen,
             payload: {
-              ...movedLineFor(seen.payload, seesMachines(to)),
+              ...movedLineFor(sentLineFor(seen.payload), seesMachines(to)),
               ...(change !== undefined && { change: changeFor(change as SettingChange, to) }),
             },
           };
@@ -4163,9 +4164,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       proposalReceipts: true,
       pageRevisions: true,
       botEdits: true,
+      importFileTarget: true,
       askFirst: { tools: [...ASK_FIRST_TOOLS], on: ASKS_HELD },
       queueSends: true,
       sendsAsRun: true,
+      copySource: true,
       ...(seesMachines(connection) && { retryTargets: true as const }),
       waitsAsSent: true,
       ...(given.includes("operate") && { handTo: {} }),
