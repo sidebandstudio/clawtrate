@@ -73,6 +73,7 @@ import { Calendar } from "./Calendar.tsx";
 import { WaitingChat } from "./WaitingChat.tsx";
 import { draftOf, MAX_NAME_CHARS, newDraft } from "./draft.ts";
 import { STARTED_BY_HAND, History } from "./History.tsx";
+import { overWords } from "./over-words.ts";
 import { RECOVERY } from "./recovery-words.ts";
 import { RunNow } from "./RunNow.tsx";
 import { useRunReview } from "./RunReview.tsx";
@@ -102,10 +103,12 @@ import {
   CAME_OFF,
   deleteGuard,
   folderWaitWords,
+  isOver,
   nextRunWords,
   nextRunZoneWords,
   omittedWords,
   ofBot,
+  PAUSED,
   ROUTINE_SAID,
   ROUTINE_FILES,
   ROUTINES_EMPTY,
@@ -438,6 +441,7 @@ function Page({
   const viewer = viewerZone();
   const { workMachines } = useClawtrateState();
   const lost = routine.files?.some((file) => file.lost) === true;
+  const over = isOver(routine, now);
   const nextZone = routine.schedule.kind === "at" ? null : nextRunZoneWords(routine, now, on);
   const { skipAt } = routine;
   const skipping = routine.skipAction === "undo";
@@ -461,7 +465,7 @@ function Page({
               <span className="glyph" data-state="working" aria-hidden="true" />
               Running since {when(routine.runningAt, now, viewer)}
             </>
-          ) : !routine.enabled ? (
+          ) : !routine.enabled && !over ? (
             routine.pausedReason === "imported" ? (
               routine.movedHere ? (
                 CAME_OFF
@@ -469,7 +473,7 @@ function Page({
                 BRING_WORDS.routinePaused(routine.importedFrom)
               )
             ) : (
-              "Paused. It won't run until resumed."
+              PAUSED
             )
           ) : lastCutOff(routine) ? (
             <>
@@ -481,6 +485,8 @@ function Page({
               <span className="glyph" data-state="failed" aria-hidden="true" />
               The last run failed.
             </>
+          ) : over ? (
+            overWords(routine, now, awayWait(workMachines, routine))
           ) : routine.schedule.kind === "at" ? (
             "Runs once."
           ) : (
@@ -1564,6 +1570,7 @@ export function RoutinesView({
             actions={actions}
             narrow={narrow}
             held={team.owns}
+            over={isOver(live, now)}
             onEdit={() => edit({ mode: "edit", routine: live })}
             onDelete={() => remove(live)}
             removesNow={deletesAtOnce(state.connection)}
@@ -1643,7 +1650,13 @@ export function RoutinesView({
                 </p>
               )}
               {live && <SwitchNoteLine note={said?.note} />}
-              {live && <RunNoteLine note={said?.run} routine={live} />}
+              {live && (
+                <RunNoteLine
+                  note={said?.run}
+                  routine={live}
+                  paused={!live.enabled && !isOver(live, now)}
+                />
+              )}
               {live && <RunAtLimit key={live.id} routine={live} actions={actions} />}
               {team.failed !== null && (
                 <Retry
@@ -2015,6 +2028,7 @@ function PageActions({
   actions,
   narrow,
   held,
+  over,
   onEdit,
   onDelete,
   removesNow,
@@ -2024,6 +2038,8 @@ function PageActions({
   narrow: boolean;
   /** Its page has Resume and Run once now itself, once they work (`TeamRecovery`). */
   held: boolean;
+  /** One-time, and its time has passed: there is nothing to resume (`isOver`). */
+  over: boolean;
   onEdit: () => void;
   onDelete: () => void;
   /** Delete goes at once, with Undo after (`ConnectionState.routineRestore`). */
@@ -2049,7 +2065,7 @@ function PageActions({
       )}
       {!narrow && (
         <>
-          {!held && (
+          {!held && !over && (
             <button
               type="button"
               className="button"
@@ -2089,7 +2105,7 @@ function PageActions({
             actions,
             { edit: onEdit, remove: onDelete, removesNow },
             () => setMore(null),
-            narrow ? [...(held ? [] : ["pause" as const]), "edit", "delete"] : ["delete"],
+            narrow ? [...(held || over ? [] : ["pause" as const]), "edit", "delete"] : ["delete"],
           )}
           onClose={(refocus) => {
             if (refocus) more.focus();

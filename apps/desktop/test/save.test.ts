@@ -1731,6 +1731,43 @@ describe("the main process's save handler", () => {
         expect(electron.pickers).toHaveLength(0);
       });
 
+      it("#7509: a batch stops if a different folder takes the chosen folder’s name", async () => {
+        const served = servingAll({
+          first: { name: "first.txt", pieces: [piece(6, 1)] },
+          second: { name: "second.txt", pieces: ["wait", piece(5, 2)] },
+          last: { name: "last.txt", pieces: [piece(4, 3)] },
+        });
+        const dir = join(folder(), "chosen");
+        mkdirSync(dir);
+        const pending = saveAll(await opened(), ["first", "second", "last"]);
+        await pickerOpened();
+        choose(dir);
+        await vi.waitFor(() => expect(served.read).toContain("second"));
+        let other = "";
+        // The stream is closed by the time the mark is applied, even on Windows.
+        marking.during = () => {
+          const temp = marks.at(-1)!.path;
+          renameSync(dir, dir + "-moved");
+          mkdirSync(dir);
+          other = basename(temp);
+          writeFileSync(temp, "unrelated");
+        };
+        served.go();
+        const message = "The file or its folder changed. Choose where to save it again.";
+        expect(await pending).toEqual({
+          status: "done",
+          files: [
+            { status: "saved", name: "first.txt" },
+            { status: "failed", message },
+            { status: "failed", message },
+          ],
+        });
+        expect(served.read).not.toContain("last");
+        expect(readdirSync(dir)).toEqual([other]);
+        expect(readFileSync(join(dir, other), "utf8")).toBe("unrelated");
+        expect(readFileSync(join(dir + "-moved", "first.txt"))).toEqual(Buffer.from(piece(6, 1)));
+      });
+
       it("#4313: a closed folder picker reads and writes nothing", async () => {
         const served = servingAll({ a: { name: "a.bin", pieces: [piece(5, 1)] } });
         const pending = saveAll(await opened(), ["a", "a"]);

@@ -129,6 +129,24 @@ describe("an app", () => {
     expect(s.get(appId).pinnedAt).toBeNull();
   });
 
+  it("#7130: Restore acts only on the deletion shown and still takes an older client’s request", async () => {
+    const s = await appSetUp();
+    const appId = s.make();
+    s.ok("app.remove", { appId });
+    const removedAt = s.clock.now;
+    s.ok("app.restore", { appId });
+    s.ok("app.rename", { appId, name: "Bills" });
+    s.add(appId, "new");
+    s.ok("app.remove", { appId });
+    const latest = s.clock.now;
+    expect(s.send("app.restore", { appId, removedAt }).status).toBe("refused");
+    expect(s.read("apps.removed", {})).toMatchObject({
+      apps: [{ name: "Bills", removedAt: latest, recordCount: 1 }],
+    });
+    s.ok("app.restore", { appId, removedAt: latest });
+    expect(s.records(appId).records[0]!.id).toBe("new");
+  });
+
   it("#6634: an earlier confirmation cannot purge an app removed again with new entries", async () => {
     const s = await appSetUp();
     const appId = s.make();
@@ -1269,6 +1287,23 @@ describe("what goes with an app's chat and bot", () => {
 });
 
 describe("a page kept as an app", () => {
+  it("#7850: a removed page stays read-only outside its person's chat when its bot is gone", async () => {
+    const s = await appSetUp();
+    const id = s.ok("app.save-page", {
+      taskId: s.taskId,
+      fileId: s.page(),
+      source: "<p>Budget</p>",
+    });
+    s.ok("app.remove", { appId: id });
+    addPerson(s.db, "sam");
+    await s.settled("bot.remove", { botId: "pip" });
+    const other = { viewer: { owner: false, person: "sam" } };
+    expect(s.read("apps.removed", {}, other)).toMatchObject({
+      apps: [{ id, botId: "", taskId: null, readOnly: true }],
+    });
+    expect(s.read("apps.removed", {})).not.toHaveProperty("apps.0.readOnly");
+  });
+
   it("#7785: a saved page still loads, takes values and exports them after its bot and folder go", async () => {
     const s = await appSetUp();
     const fileId = s.page();

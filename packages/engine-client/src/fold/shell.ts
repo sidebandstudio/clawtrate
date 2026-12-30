@@ -80,6 +80,7 @@ export function botOf(bot: ShellBot & Partial<BotCheckIns>, avatarUrl: string | 
     name: bot.name,
     // With its id, which bot this is: one made again under the same id is another (#3734).
     createdAt: bot.createdAt,
+    ...(bot.botSequence !== undefined && { botSequence: bot.botSequence }),
     ...(bot.missingFolder !== undefined && {
       missingFolder: bot.missingFolder,
     }),
@@ -260,6 +261,7 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
     ...(asking.byOwner === true && { byOwner: true }),
     ...settingAsked(asking.requestId),
     ...(asking.live === true && { live: true }),
+    ...(asking.kind === "question" && asking.endsWithRun === true && { endsWithRun: true }),
     ...(asking.stopAsking === true && { stopAsking: true }),
     ...(asking.inWords === true && { inWords: true }),
     ...(words(asking.title) && { title: asking.title }),

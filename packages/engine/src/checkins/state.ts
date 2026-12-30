@@ -664,7 +664,7 @@ export function withCheckIns<T extends { id: string }>(
 /**
  * What a bot's change does to its check-ins, inside the change's transaction, at `at`. Removed,
  * the ones on are turned off with no next run; restored, those come back with their next run
- * from `at` (a `once` whose time has gone stays off, and the app shows it as Paused); purged,
+ * from `at` (a `once` whose time has gone stays off, and the app says nothing is scheduled); purged,
  * they and their runs are deleted.
  */
 export function botChanged(
