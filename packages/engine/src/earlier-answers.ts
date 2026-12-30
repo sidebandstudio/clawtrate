@@ -13,6 +13,7 @@ import { dirname } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { cleanText } from "@clawtrate/agents";
 import { sendAgainPrefix } from "@clawtrate/core";
+import { EARLIER_ANSWERS_MIGRATION, readMeta } from "./schema.ts";
 import { TITLE_MAX_CHARS, titleFrom, UNTITLED } from "./tasks/title.ts";
 import { REPLY_PREVIEW_CHARS } from "./wire/frames.ts";
 
@@ -96,7 +97,11 @@ interface Plan {
   typed: string[];
 }
 
-/** The changes that take the words out of `db`'s rows; none when it has no such answer. */
+/**
+ * The changes that take the words out of `db`'s rows; none when it has no such answer. A record is
+ * looked through until it is past the migration of this. From then on the engine keeps no such
+ * answer, so what only looks like one is the person's own.
+ */
 export function planned(db: DatabaseSync): Plan {
   const plan: Plan = { edits: [], messages: [], typed: [] };
   for (const [table, columns] of Object.entries(NEEDS)) {
@@ -108,6 +113,7 @@ export function planned(db: DatabaseSync): Plan {
     );
     if (columns.some((column) => !has.has(column))) return plan;
   }
+  if (Number(readMeta(db, "schema_version")) >= EARLIER_ANSWERS_MIGRATION) return plan;
   const all = (sql: string) => db.prepare(sql).all() as Row[];
   const secret = new Map(
     all(
@@ -361,15 +367,24 @@ function copiedBy(
 }
 
 /**
+ * An id that a message sent again has (`sendAgainId`): its count is at the end, or it is no random
+ * UUID, which a message's own is (`newSendId`).
+ */
+const SENT_AGAIN = /^message-send:(?:[0-9a-f]{24}0000000[1-4]|(?!.{12}4.{3}[89ab])[0-9a-f]{32})$/;
+
+/**
  * The messages that say such an answer: the person's own, and each one sent again from it, by Try
  * again or at a limit's reset, however often. What says so, the surest first:
  *
  * - its link: the question it answers, or, sent again, its command's id, made of the first's id
  *   (`sendAgainId`), which is known for a day after that one is deleted;
- * - the exact words of an answer before it, a secret or an ordinary one;
- * - how it begins. An answer names its question once it has a run of its own (`answerBody`), and
- *   only such a one is ever sent again. This is all there is of one whose first message is gone, or
- *   whose words the person changed as they sent it again.
+ * - the exact words of an answer before it, its question with them. Where an ordinary one says the
+ *   same, it is ordinary;
+ * - how it begins, and only under an id that a message sent again has (`SENT_AGAIN`). An answer
+ *   names its question once it has a run of its own (`answerBody`), and only such a one is ever sent
+ *   again. This is all there is of one whose first message is gone.
+ *
+ * Any other message stays as it is, also one that begins so: a person or a bot can write that too.
  *
  * The bare words of an answer that the asking run took are no message's sign: an ordinary one can
  * say as much. Only in a task started from a reply (`branchTask`) they are: its copies don't say what
@@ -403,12 +418,8 @@ function saidIn(db: DatabaseSync, secret: ReadonlyMap<string, Row>): SaidIn {
     copies.set(taskId, String(chat));
     begins.set(taskId, new Set([...(begins.get(taskId) ?? []), ...those]));
   }
-  const beginsIn = (text: string, taskId: string, of = (each: string) => each) =>
-    [...(begins.get(taskId) ?? [])].find((each) => {
-      const kept = of(each);
-      // Where the question itself was cut, or is more than the one line kept, no answer follows.
-      return /": ?$/.test(kept) && text.startsWith(kept);
-    });
+  const beginsIn = (text: string, taskId: string) =>
+    [...(begins.get(taskId) ?? [])].find((each) => text.startsWith(each));
   const chats = JSON.stringify([...begins.keys()]);
 
   const sourceOf = ({ turnId, requestId }: Row): Source => {
@@ -457,12 +468,11 @@ function saidIn(db: DatabaseSync, secret: ReadonlyMap<string, Row>): SaidIn {
     if (source === undefined) {
       if (begun === undefined) continue;
       const same = said.filter((each) => each.text === words);
-      source = same.findLast((each) => each.secret) ??
-        same.at(-1) ?? {
-          secret: true,
-          question:
-            said.findLast((each) => each.secret && each.text.startsWith(begun))?.question ?? null,
-        };
+      const guessed = same.length === 0 && SENT_AGAIN.test(String(command_id));
+      const like = guessed && said.findLast((each) => each.secret && each.text.startsWith(begun));
+      // Kept as ordinary, so what sends it again and what repeats its words stay with it.
+      source = same.findLast((each) => !each.secret) ??
+        same.at(-1) ?? { secret: guessed, question: like ? like.question : null };
     }
     again.set(sendAgainPrefix(messageId), source);
     if (begun !== undefined) said.push({ ...source, text: words });
@@ -488,12 +498,13 @@ function saidIn(db: DatabaseSync, secret: ReadonlyMap<string, Row>): SaidIn {
     }
   }
 
-  /** Whether `text`, kept elsewhere as `of` keeps words, is such an answer of the chat `taskId`. */
+  /**
+   * Whether `text`, kept elsewhere as `of` keeps words, is such an answer of the chat `taskId`: only
+   * where a message there says so and no ordinary one does.
+   */
   const isSaid = (text: string, taskId: string, of: (text: string) => string): boolean => {
     const same = (bodies.get(taskId) ?? []).filter((each) => of(each.text) === text);
-    if (same.length > 0) return same.some((each) => each.secret);
-    const begun = beginsIn(text, taskId, of);
-    return begun !== undefined && text.length > of(begun).length;
+    return same.length > 0 && same.every((each) => each.secret);
   };
   const there = db.prepare("SELECT 1 FROM messages WHERE id = ?");
   const read = db.prepare(
