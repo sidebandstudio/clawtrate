@@ -1375,8 +1375,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
           sid,
           ...bot,
           instructions:
-            references !== undefined && !link.checksReferences
-              ? `${instructions}\n\nThe owner gave you files, but it's not known whether they're on this computer. Don't say you checked a file you haven't opened.`
+            references?.length && !link.checksReferences
+              ? `${instructions}\n\nYou were given files, but it's not known whether they're on this computer. Don't say you checked a file you haven't opened.`
               : instructions,
           ...(link.checksReferences && references !== undefined && { references }),
           ...(resumeSessionId !== undefined && { resumeSessionId }),

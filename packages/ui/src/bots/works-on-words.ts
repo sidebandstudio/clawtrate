@@ -37,12 +37,12 @@ export function useWhatStays(invoke: ClawtrateBridge["invoke"], bot: Bot, to: st
     key,
     async () => {
       const [skills, references] = await Promise.all([
-        invoke({ type: "listBotSkills", botId }),
-        invoke({ type: "listBotReferences", botId }),
+        invoke({ type: "listBotSkills", botId }).catch(() => null),
+        invoke({ type: "listBotReferences", botId }).catch(() => null),
       ]);
       return {
-        skills: skills.own.length > 0,
-        files: references.files.some((file) => !file.missing),
+        skills: !!skills?.own.length,
+        files: !!references?.files.some((file) => !file.missing),
       };
     },
     invoke,

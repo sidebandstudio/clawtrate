@@ -2924,7 +2924,7 @@ describe("moving this computer's bots to the engine it joined", () => {
     writeFileSync(join(folder, "references/prices.csv"), "A,C");
     rmSync(join(folder, "references/trip.txt"));
     const told = await toldAfterMove(at, botId);
-    expect(told).toContain("The files the owner gave you aren't on this computer.");
+    expect(told).toContain("The files you were given aren't on this computer.");
     expect(told).not.toMatch(/prices\.csv|trip\.txt|given you no files/);
   });
 

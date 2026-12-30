@@ -528,13 +528,13 @@ export function referencesText(
   const named = files.filter((file) => !file.missing);
   if (named.length === 0) {
     if (elsewhere && files.length > 0)
-      return `The files the owner gave you aren't on this computer. Say you can't check them here. ${tail}`;
+      return `The files you were given aren't on this computer. Say you can't check them here. ${tail}`;
     return `The owner has given you no files in ${REFERENCES_FOLDER}/. ${tail}`;
   }
   const read = "Read one when it helps with what you're asked.";
   const others =
     elsewhere && named.length < files.length
-      ? " The owner gave you other files that aren't on this computer. Say you can't check them here."
+      ? " You were given other files that aren't on this computer. Say you can't check them here."
       : "";
   const lists = [
     { lead: `Files the owner gave you, in ${REFERENCES_FOLDER}/.`, imported: false },

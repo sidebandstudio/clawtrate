@@ -2525,7 +2525,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     await at.send("Hello.");
     await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
     const { instructions } = agent.opened[0]!;
-    expect(instructions).toContain("The files the owner gave you aren't on this computer.");
+    expect(instructions).toContain("The files you were given aren't on this computer.");
     expect(instructions).not.toMatch(/trip\.txt|Train at 9|given you no files/);
   });
 
