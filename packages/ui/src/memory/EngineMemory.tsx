@@ -297,7 +297,7 @@ export function useMemoryItems({
     }
   }
 
-  const edits = memoryEdits(bridge.invoke, botId, connection);
+  const edits = memoryEdits((command) => bridge.invoke(command), botId, connection);
 
   /** Opens an item's editor on what its file holds, its links, code and line breaks among it. */
   async function edit(item: MemoryEntry) {
