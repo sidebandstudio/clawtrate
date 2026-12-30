@@ -117,7 +117,7 @@ import {
   type SeenSkill,
   type SkillMarks,
 } from "../bots/learned.ts";
-import { givenFilesRead } from "../bots/references.ts";
+import { givenFilesRead, type GivenReference } from "../bots/references.ts";
 import {
   AGENT_NAMES,
   CHOICE_NEEDED_LINE,
@@ -465,6 +465,8 @@ export interface BotSetup {
   readonly instructions: string;
   /** That text in its labelled parts, when the resolver gives them. */
   readonly parts?: readonly ContextPart[];
+  /** Checked where the session opens. A change here opens a new session there (`keyOf`). */
+  readonly remoteReferences?: readonly GivenReference[];
   /**
    * On Codex, the bot's `AGENTS.md` where its program loads it itself, not in that text: it does
    * so only as a conversation begins, so the engine reads it too, to tell one of a change.
@@ -4131,6 +4133,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         botId: task.botId,
         agent: bot.agent,
         subscription: bound,
+        ...(bot.remoteReferences !== undefined && { references: bot.remoteReferences }),
       });
       if (adapter === undefined) return;
       // Its subscription's sign-in is that machine's: nothing of one here goes with it.

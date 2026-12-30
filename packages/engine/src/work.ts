@@ -63,6 +63,12 @@ import { partsInside, type DiskNames } from "./bots/index.ts";
 import { hashText, isDeviceName as isWindowsDevice, readSteadyBytes, walk } from "./bots/files.ts";
 import { RECEIVED_FOLDER, receiveFiles } from "./bots/received.ts";
 import {
+  areGivenReferences,
+  referenceFiles,
+  referencesText,
+  type GivenReference,
+} from "./bots/references.ts";
+import {
   type CarriedFile,
   carriedFilesOf,
   NotCarriedError,
@@ -1106,6 +1112,7 @@ export interface WorkSessionAsked {
   botId: string;
   agent: string;
   instructions: string;
+  references?: GivenReference[];
   /** The bot's own setting; none runs as the agent's program does by default. */
   permissionMode?: PermissionMode;
   /** Every change is asked about, whatever this computer's program is set to. */
@@ -1405,6 +1412,10 @@ export function startWork(options: WorkOptions): Work {
         throw new Said(REFUSED);
       }
       const asked: WorkSessionAsked = { botId, agent, subscription, instructions };
+      if (body.references !== undefined) {
+        if (!areGivenReferences(body.references)) throw new Said(REFUSED);
+        asked.references = body.references;
+      }
       for (const key of ["resumeSessionId", "model", "effort"] as const) {
         const value = body[key];
         if (value === undefined) continue;
@@ -1990,7 +2001,13 @@ export function startWork(options: WorkOptions): Work {
         // This computer tells its program to ask when the home's `open` says so (`asksEveryTime`).
         // It takes the files of a message (`takeFiles`), and offers a file its bot sends (`offerIn`).
         // It closes one link before it dials the next, whichever program here does (`holdLink`).
-        const does = { asksWhenTold: true, takesFiles: true, sendsFiles: true, oneLink: true };
+        const does = {
+          asksWhenTold: true,
+          takesFiles: true,
+          sendsFiles: true,
+          checksReferences: true,
+          oneLink: true,
+        };
         /** Its programs, and whether its limit leaves out full access: said again once that changes. */
         const says = (more: object = {}) => {
           const fullNotAllowed = pastLimit("full-access", now()?.limit ?? null);
@@ -2174,9 +2191,14 @@ export function startWork(options: WorkOptions): Work {
       let session: AgentSession;
       try {
         let timedOut = false;
+        const given =
+          asked.references === undefined
+            ? undefined
+            : referencesText(referenceFiles(cwd, asked.references), true, true);
         const pending = adapter.openSession({
           cwd,
-          instructions: asked.instructions,
+          instructions:
+            given === undefined ? asked.instructions : `${asked.instructions}\n\n${given}`,
           env: { ...env },
           ...(permissionMode && { permissionMode }),
           ...(asked.asksEveryTime === true && { asksEveryTime: true }),

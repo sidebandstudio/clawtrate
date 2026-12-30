@@ -551,6 +551,27 @@ describe("files with a message to a bot moved to another computer", { timeout: 6
     await nothingLeft(at);
   });
 
+  it("#8361: an older computer gets a warning without a list of given files", async () => {
+    const at = await movedBot();
+    await done(at.me, "call", "bot.reference.add", {
+      botId: at.botId,
+      name: "trip.txt",
+      text: "Train at 9.",
+    });
+    at.relay.toHome = ({ checksReferences: _, ...body }) => body;
+    const sent: Payload[] = [];
+    at.relay.toMachine = (body) => (sent.push(body), body);
+    at.relay.cut();
+    await at.connected();
+    await at.send("Hello.");
+    await at.ends({ status: "finished" });
+    const open = sent.find((body) => body.kind === "open");
+    expect(open).not.toHaveProperty("references");
+    const { instructions } = at.agent.opened[0]!;
+    expect(instructions).toContain("Don't say you checked a file you haven't opened.");
+    expect(instructions).not.toContain("trip.txt");
+  });
+
   it("#2531: a computer whose engine is from before says so, and the message never runs without its files", async () => {
     const at = await movedBot();
     at.relay.toHome = ({ takesFiles: _, ...body }) => body;
