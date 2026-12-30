@@ -724,7 +724,8 @@ describe("references a person gives a bot", () => {
       expect(add({ ...file, text: "Leaves at ten.\n" })).toEqual({ refused: REFERENCE_THERE });
       expect(readFileSync(at, "utf8")).toBe(TRIP);
       expect(add(file)).toEqual({ value: {} });
-      expect(botReaders(place)["bot.references"]!({ botId: "bot-1" })).toEqual({
+      const list = botReaders(place)["bot.references"] as (payload: object) => unknown;
+      expect(list({ botId: "bot-1" })).toEqual({
         value: {
           memory: [],
           steps: [],
