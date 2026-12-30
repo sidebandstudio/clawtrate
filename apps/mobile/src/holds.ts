@@ -1,9 +1,5 @@
-// Holds on a task, counted. The app is one viewer of core's bridge session, which keeps a task open
-// once however many times it is asked and closes it at the first close. Two screens can now hold
-// one task: a chat, and Search reading the task's history to open a message in it
-// (screens/Search.tsx). So the app counts its own holds and sends `openSession` for the first and
-// `closeSession` for the last; every other command goes through as it came. Search hands its hold
-// to the chat it opens (`handOver`), so the task stays open, read once, from one to the other.
+// The bridge closes a task at the first close. Count the screens holding it here, so Search
+// and Memory can read a message and hand the loaded history to the chat that opens there.
 
 import type { BridgeCommand, BridgeResultFor } from "@clawtrate/core";
 
@@ -12,7 +8,7 @@ type Apply = <C extends BridgeCommand>(command: C) => Promise<BridgeResultFor<C>
 export type Holds = {
   apply: Apply;
   /**
-   * Give one hold on `key` to the next screen that opens it: that open sends nothing, and the task
+   * Give one hold on `key` to the next screen that opens it: a preview becomes a read, and the task
    * stays open between the two. Returns how to take the hold back while no screen has taken it,
    * which lets go of it as a close would; once taken, or if there is none, it does nothing.
    */
@@ -21,6 +17,7 @@ export type Holds = {
 
 export function countedHolds(apply: Apply): Holds {
   const holds = new Map<string, number>();
+  const previews = new Set<string>();
   // A hold handed over and not taken yet, by its key: what taking it back checks.
   const handing = new Map<string, object>();
   // Opening and closing a task answer nothing.
@@ -28,14 +25,19 @@ export function countedHolds(apply: Apply): Holds {
   const counted = async <C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>> => {
     if (command.type === "openSession") {
       // The hold handed over becomes this one's.
-      if (handing.delete(command.key)) return nothing<C>();
       const count = holds.get(command.key) ?? 0;
-      holds.set(command.key, count + 1);
-      if (count > 0) return nothing<C>();
+      if (!handing.delete(command.key)) holds.set(command.key, count + 1);
+      if (count > 0) {
+        // A memory lookup leaves replies unread until someone opens the chat.
+        if (!command.preview && previews.delete(command.key)) return apply(command);
+        return nothing<C>();
+      }
+      if (command.preview) previews.add(command.key);
       try {
         return await apply(command);
       } catch (error) {
         // Not open after all: the next hold asks again.
+        previews.delete(command.key);
         holds.delete(command.key);
         throw error;
       }
@@ -47,6 +49,7 @@ export function countedHolds(apply: Apply): Holds {
         return nothing<C>();
       }
       holds.delete(command.key);
+      previews.delete(command.key);
       handing.delete(command.key);
     }
     return apply(command);

@@ -24,6 +24,7 @@ import {
   buttonStyle,
   contentShape,
   disabled,
+  fixedSize,
   font,
   foregroundStyle,
   frame,
@@ -34,7 +35,7 @@ import {
   shapes,
   tint,
 } from "@expo/ui/swift-ui/modifiers";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, Alert } from "react-native";
 import {
   ABOUT_YOU,
@@ -43,21 +44,27 @@ import {
   conversationLine,
   forgotLine,
   memoryGroups,
-  memorySourceLine,
+  memorySourceParts,
   noteName,
   NOTES,
   notesLine,
   noteTime,
+  OPENING_CHAT,
   ownNotes,
   profileOffLine,
   remembersGroup,
+  SOURCE_CHAT_GONE,
+  SOURCE_NOT_FOUND,
+  sourceShown,
   THIS_CONVERSATION,
 } from "../../../../packages/ui/src/memory/memory-groups.ts";
+import { findSource, type SourceChat } from "../../../../packages/ui/src/memory/source-chat.ts";
 import type { FolderWords } from "../../../../packages/ui/src/live.ts";
 import { MEMORY_WORDS as W } from "../presentation/memory.ts";
+import { useRuntime } from "../runtime.ts";
 import { useTheme } from "../theme/index.ts";
 
-type Tone = "text" | "text-muted" | "danger";
+type Tone = "accent" | "text" | "text-muted" | "danger";
 
 function Words({
   children,
@@ -105,6 +112,9 @@ function ask(title: string, value: string, save: (text: string) => void) {
 
 export function MemoryList({
   items,
+  visible,
+  current,
+  onChat,
   bot,
   usesProfile,
   canEdit,
@@ -119,6 +129,9 @@ export function MemoryList({
   open,
 }: {
   items: readonly MemoryEntry[];
+  visible: boolean;
+  current: () => boolean;
+  onChat?: ((chat: SourceChat) => void) | undefined;
   /** The bot's name, as the profile shows it. */
   bot: string;
   usesProfile: boolean;
@@ -141,6 +154,84 @@ export function MemoryList({
   open: (path: string) => void;
 }) {
   const { c, scheme } = useTheme();
+  const runtime = useRuntime();
+  const [trip, setTrip] = useState<{ item: MemoryEntry; line: string | null } | null>(null);
+  const going = useRef<AbortController | null>(null);
+  const handed = useRef<(() => void) | null>(null);
+  const cancel = () => {
+    going.current?.abort();
+    going.current = null;
+    setTrip(null);
+  };
+  const pending =
+    trip?.line === null && trip.item.source.by === "bot" ? trip.item.source.taskId : null;
+  const gone = pending !== null && taskName(pending) === null;
+  useLayoutEffect(() => {
+    if (!visible) setTrip((was) => (was?.line === null ? null : was));
+    else {
+      handed.current?.();
+      handed.current = null;
+    }
+    return () => {
+      going.current?.abort();
+      going.current = null;
+    };
+  }, [visible]);
+  useEffect(() => () => handed.current?.(), []);
+  useLayoutEffect(() => {
+    if (gone) going.current?.abort();
+  }, [gone]);
+  async function openSource(item: MemoryEntry) {
+    const { source } = item;
+    if (!visible || !onChat || source.by !== "bot") return;
+    const { client, send, handOver } = runtime;
+    const { store } = client;
+    const key = source.taskId;
+    going.current?.abort();
+    const mine = (going.current = new AbortController());
+    setTrip({ item, line: null });
+    let held = false;
+    let line = null;
+    let messageId = null;
+    try {
+      if (!current()) throw new Error("The connection was lost.");
+      if (source.turnId !== null) {
+        await send({ type: "openSession", key, preview: true });
+        held = true;
+        messageId = await findSource(
+          { getState: store.get, subscribe: store.subscribe, send },
+          key,
+          source.turnId,
+          mine.signal,
+        );
+      }
+      if (!current()) throw new Error("The connection was lost.");
+    } catch (error) {
+      line = clean(
+        `Couldn't open this chat. ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    const [botId] =
+      Object.entries(store.get().tasksByBot).find(([, tasks]) =>
+        tasks.some((task) => task.key === key),
+      ) ?? [];
+    if (going.current === mine) {
+      if (botId === undefined && current()) {
+        line = null;
+        AccessibilityInfo.announceForAccessibility(`${SOURCE_CHAT_GONE}.`);
+      } else if (mine.signal.aborted) {
+        line = null;
+      } else if (botId !== undefined && line === null) {
+        if (held) handed.current = handOver(key);
+        held = false;
+        onChat({ botId, key, messageId, said: sourceShown(botName(source.botId) ?? "") });
+        if (messageId === null) line = SOURCE_NOT_FOUND;
+      }
+      if (line) AccessibilityInfo.announceForAccessibilityWithOptions(line, { queue: true });
+      setTrip(line ? { item, line } : null);
+    }
+    if (held) void send({ type: "closeSession", key }).catch(() => {});
+  }
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   // The engine deletes a forgotten item outright: Undo adds it back, as the person's, as on the Mac.
@@ -149,6 +240,7 @@ export function MemoryList({
     if (failure) AccessibilityInfo.announceForAccessibilityWithOptions(failure, { queue: true });
   }, [failure]);
   const run = (work: Promise<void>) => {
+    cancel();
     setBusy(true);
     setFailure(null);
     work
@@ -193,31 +285,62 @@ export function MemoryList({
       </HStack>
     );
   const names = { bot: botName, task: taskName };
-  const edit = (item: MemoryEntry) =>
+  const edit = (item: MemoryEntry) => {
+    cancel();
     ask(W.edit, clean(item.text), (text) => run(change(item.id, text)));
+  };
+  const area = [
+    fixedSize({ horizontal: false, vertical: true }),
+    frame({ maxWidth: Infinity, minHeight: 44, alignment: "leading" }),
+    contentShape(shapes.rectangle()),
+  ];
   const row = (item: MemoryEntry) => {
     const text = clean(item.text);
-    const source = clean(memorySourceLine(item, names));
+    const { before, chat, after } = memorySourceParts(item, names);
+    const here = trip?.item.id === item.id && trip.item.revision === item.revision;
+    const missing = item.source.by === "bot" && chat === null;
+    const source =
+      clean(before + (chat ?? "") + after) +
+      (missing ? ` · ${SOURCE_CHAT_GONE}` : here && trip.line === null ? ` · ${OPENING_CHAT}` : "");
+    const linked = chat !== null && onChat;
     return (
-      <SwipeActions key={item.id}>
-        <UIButton
-          onPress={() => edit(item)}
-          modifiers={[buttonStyle("plain"), off, accessibilityLabel(`${text}, ${source}`)]}
-        >
-          <VStack
-            alignment="leading"
-            spacing={2}
-            modifiers={[
-              frame({ maxWidth: Infinity, alignment: "leading" }),
-              contentShape(shapes.rectangle()),
-            ]}
+      <SwipeActions key={item.revision ?? item.id}>
+        <VStack alignment="leading" spacing={2}>
+          <UIButton
+            onPress={() => edit(item)}
+            modifiers={[buttonStyle("plain"), off, accessibilityLabel(`${text}, ${source}`)]}
           >
-            <Words>{text}</Words>
-            <Words style="subheadline" color="text-muted">
-              {source}
+            <VStack alignment="leading" spacing={2} modifiers={area}>
+              <Words>{text}</Words>
+              {!linked && (
+                <Words style="subheadline" color="text-muted">
+                  {source}
+                </Words>
+              )}
+            </VStack>
+          </UIButton>
+          {linked && (
+            <UIButton
+              onPress={() => void openSource(item)}
+              modifiers={[
+                buttonStyle("plain"),
+                disabled(busy),
+                accessibilityLabel(`Open chat ${clean(chat)}`),
+              ]}
+            >
+              <VStack alignment="leading" modifiers={area}>
+                <Words style="subheadline" color="accent">
+                  {source}
+                </Words>
+              </VStack>
+            </UIButton>
+          )}
+          {here && trip.line && !missing && (
+            <Words style="subheadline" color="danger">
+              {trip.line}
             </Words>
-          </VStack>
-        </UIButton>
+          )}
+        </VStack>
         {canEdit && (
           <SwipeActions.Actions edge="leading">
             <UIButton
@@ -278,7 +401,10 @@ export function MemoryList({
           testID={`memory-add-${scope}`}
           label={W.add}
           systemImage="plus"
-          onPress={() => ask(addTitle, "", (text) => run(add(scope, text)))}
+          onPress={() => {
+            cancel();
+            ask(addTitle, "", (text) => run(add(scope, text)));
+          }}
           modifiers={[off, accessibilityLabel(addTitle)]}
         />
       )}
