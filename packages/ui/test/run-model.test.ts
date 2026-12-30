@@ -485,6 +485,30 @@ describe("a run whose agent was missing or signed out on another computer", () =
       },
     );
 
+  it("#7963: after a move the old computer still names the program that failed there", async () => {
+    const here = onCodex();
+    const original = { worksOn: "m1", subscription: "claude" };
+    const missing = await card({ ...original, kind: "not-found" }, here);
+    expect(missing.said()).toContain(
+      "Claude Code was missing on Spare laptop when this run started.",
+    );
+    const out = await card({ ...original, kind: "not-signed-in" }, here);
+    expect(out.said()).toContain("Claude Code isn't signed in on Spare laptop.");
+    expect(out.buttons()).not.toContain("Sign in");
+  });
+
+  it("#7963: a rejected model keeps its name from the original computer and program", async () => {
+    const models = MODELS.map((each) => ({ ...each, name: "Garden model" }));
+    const here = onCodex({
+      workMachines: [{ id: "m1", name: "Spare laptop", connected: true, lastSeenAt: NOW, models }],
+    });
+    const run = await card(
+      { kind: "model-refused", worksOn: "m1", subscription: "opencode", choice: "bravo/small" },
+      here,
+    );
+    expect(run.said()).toContain("The agent wouldn't run Garden model for this turn.");
+  });
+
   it("#5230: names that computer, and offers no setup of this one", async () => {
     for (const [kind, line, way] of [
       ["not-found", "Codex isn't on Spare laptop.", "Set up"],

@@ -188,6 +188,17 @@ describe("who sees the way on without a paid plan", () => {
     expect((await card({ run: { error: other } })).offered()).toBe(true);
   });
 
+  it("#7963: a failure on another computer never borrows the Claude plan here after a move home", async () => {
+    const error = { kind: "other" as const, message: "No.", subscription: "claude" };
+    const at = await card({
+      run: { failedOn: "air", error },
+      others: [[account("codex"), agent("codex")]],
+    });
+    expect(at.offered()).toBe(false);
+    expect(at.text()).not.toContain(NO_PLAN_WORDS.line);
+    expect(at.buttons()).not.toContain("Use Codex instead");
+  });
+
   it("#7464: without an alternative, the card explains the missing plan and offers Check again and Try again", async () => {
     for (const state of ["needs-plan", "ready"] as const) {
       const at = await card({ others: [], look: { state } });
@@ -368,6 +379,27 @@ describe("what a press does", () => {
     expect(at.disabled("Try again")).toBe(true);
   });
 
+  it("#7962: after a move an ordinary failure keeps its reason and retries on the named program", async () => {
+    const error = {
+      kind: "other" as const,
+      message: "Service unavailable.",
+      subscription: "claude",
+    };
+    const at = await card({
+      run: { error, startSaid: true, reportedStartAt: ENDED - 1 },
+      claude: account("claude", { plan: "pro" }),
+      others: [FREE],
+      on: "opencode:opencode",
+    });
+    expect(at.offered()).toBe(false);
+    expect(at.text()).toContain(error.message);
+    expect(at.text()).toContain("The bot uses OpenCode on this Mac.");
+    expect(at.buttons()).toContain("Try again");
+    await at.press("Try again");
+    expect(at.sent).toMatchObject([{ retryOn: { subscription: "opencode", worksOn: null } }]);
+    expect(at.sent[0]).not.toHaveProperty("asRun");
+  });
+
   it("#7464: reopened between the move and the press, the app says the same and sends the same, once", async () => {
     // Drawn anew from the record alone: nothing of the card that moved the bot is left.
     const at = await card({ others: [[account("codex"), agent("codex")]], on: "codex:codex" });
@@ -381,6 +413,36 @@ describe("what a press does", () => {
     expect(at.sent[0]).not.toHaveProperty("asRun");
     expect(at.sent[0]).toMatchObject({ retryOn: { subscription: "codex", worksOn: null } });
     expect(at.disabled("Try again")).toBe(true);
+  });
+
+  it("#7860: the missing plan card asks for an update when the engine cannot retry the run", async () => {
+    const at = await card({ retryTargets: false, sendsAsRun: false });
+    expect(at.offered()).toBe(true);
+    expect(at.text()).toContain("Update the engine to try this again.");
+    expect(at.buttons()).toEqual(["Use Codex instead", "View in Providers"]);
+    expect(at.sent).toEqual([]);
+  });
+
+  it("#7860: an older engine can retry on the original plan and needs an update after a move", async () => {
+    const error = { kind: "other" as const, message: "No.", subscription: "claude" };
+    const at = await card({
+      others: [[account("codex"), agent("codex")]],
+      retryTargets: false,
+      run: { error },
+    });
+    const update = "Update the engine to try this again.";
+    expect(at.buttons()).toContain("Try again");
+    expect(at.text()).not.toContain(update);
+    await at.becomes({ on: "codex:codex" });
+    expect(at.text()).toContain("Pip now runs on Codex.");
+    expect(at.text()).toContain(update);
+    expect(at.buttons()).not.toContain("Try again");
+    expect(at.sent).toEqual([]);
+    await at.becomes({ on: UNPAID.id });
+    expect(at.text()).not.toContain(update);
+    await at.press("Try again");
+    expect(at.sent).toMatchObject([{ asRun: "run-1" }]);
+    expect(at.sent[0]).not.toHaveProperty("retryOn");
   });
 
   it("#7464: the new plan stays named without Try again on an engine that cannot check the destination", async () => {

@@ -41,8 +41,9 @@ function Surface({
   fallbackFocus,
 }: SurfaceProps) {
   const bridge = useBridge();
-  const { connected, engine, canUndo } = useClawtrateSelector(
+  const { connected, engine, pairing, canUndo } = useClawtrateSelector(
     ({ connection }) => ({
+      pairing: connection.pairingId,
       connected: connection.status === "connected",
       canUndo:
         connection.status === "connected" &&
@@ -141,7 +142,9 @@ function Surface({
             })}
           onUnsaved={onUnsaved}
           {...(trial === undefined &&
-            !running.keepsValues && { result: pageResult("app", app.id) })}
+            !running.keepsValues && {
+              result: pageResult("app", JSON.stringify([engine, pairing, app.id])),
+            })}
           {...(height !== undefined && { height })}
           {...(onHeight && { onHeight })}
         />
@@ -211,7 +214,7 @@ function Running({
   resting,
   onEdited,
   offer,
-  result,
+  result: initialResult,
   height,
   onHeight,
   onUnsaved,
@@ -230,6 +233,9 @@ function Running({
   onHeight?: (height: number) => void;
   onUnsaved?: ((count: number) => void) | undefined;
 }) {
+  // Some apps copy unfinished fields into page storage. Keep it with the frame's original
+  // engine and pairing, even while disconnected.
+  const [result] = useState(initialResult);
   const state = useSyncExternalStore(
     session.subscribe,
     () => session.state,
