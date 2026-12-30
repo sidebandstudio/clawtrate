@@ -581,6 +581,8 @@ export const MACHINES_WORDS = {
   /** Under it, where a device that joins waits for a yes. */
   removeThisMacBack: (here: string) =>
     `To come back, it needs a yes on another device, or the administrator's command on ${here}.`,
+  /** Said of any computer whose Remove takes along a message typed here for a bot there. */
+  unsentGoes: "Messages you haven't sent there go too, with their files.",
   /** Add a computer, or Remove, pressed while another window's setup runs: nothing else happens. */
   setupElsewhere: "A computer is being set up in another window.",
   /** The same, pressed while a removal runs, or a setup in this window. */

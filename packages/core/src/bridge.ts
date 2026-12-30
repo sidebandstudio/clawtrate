@@ -1791,6 +1791,8 @@ export type BridgeCommand =
       description: string;
       text: string;
       hash: string;
+      /** The identity of the skill folder, when the engine supplied it. */
+      made?: string;
       stamp: GatewayStamp;
     }
   /** On the engine: one of the bot's own skills archived; `restoreBotSkill` puts it back. */
@@ -2015,6 +2017,8 @@ export type BridgeCommand =
       seen?: number;
       reviewedApps?: number;
     }
+  /** Of these drafts' chats, which no longer have a row on this engine? */
+  | { type: "missingTasks"; keys: string[]; stamp: HelloStamp }
   /** A bot's archived tasks, read now, the newest first; with `after`, those archived before it. */
   | { type: "listArchived"; botId: string; after?: ArchivedPlace; stamp?: HelloStamp }
   /**
@@ -2263,12 +2267,20 @@ export type BridgeCommand =
    * Changes its records, all of `ops` or none. `writeId` is the command's own: sent again under the
    * same one, with the same `ops`, it lands once.
    */
-  | { type: "writeApp"; appId: string; writeId: string; ops: AppOp[]; stamp: GatewayStamp }
+  | {
+      type: "writeApp";
+      appId: string;
+      writeId: string;
+      pairingId?: string | null;
+      ops: AppOp[];
+      stamp: GatewayStamp;
+    }
   /** Sets the whole of `AppDetail.values`; the last one wins. `writeId` as for `writeApp`. */
   | {
       type: "setAppValues";
       appId: string;
       writeId: string;
+      pairingId?: string | null;
       values: PageValues;
       stamp: GatewayStamp;
     }
@@ -2768,7 +2780,7 @@ export type BridgeResultByType = {
   readBotReference: { name: string; text: string };
   addBotReference: void;
   removeBotReference: void;
-  saveBotSkill: void;
+  saveBotSkill: { hash: string } | void;
   removeBotSkill: { archived: string; keptOther?: true };
   restoreBotSkill: void;
   listSharedSkills: SkillLibrary;
@@ -2813,6 +2825,7 @@ export type BridgeResultByType = {
   restoreTasks: string[];
   readTaskDelete: { seen: number };
   deleteTask: void;
+  missingTasks: string[];
   listArchived: ArchivedList;
   changeSidebar: void;
   /** False when that bot no longer had the Mac, so nothing was stopped. */
@@ -4535,6 +4548,10 @@ function deviceIdOf(value: unknown): string {
   return value;
 }
 
+function appPairing(value: unknown) {
+  return value === undefined ? {} : { pairingId: value === null ? null : deviceIdOf(value) };
+}
+
 function copyOriginOf(value: unknown): { source?: CopyOrigin } {
   if (value === undefined) return {};
   const seen = record(value, "copy source");
@@ -5522,6 +5539,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         description: skillDescription(command.description),
         text: skillFileText(command.text),
         hash: command.hash,
+        ...(command.made !== undefined && {
+          made: shortText(command.made, MAX_ID_CHARS, "skill folder"),
+        }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "removeBotSkill":
@@ -6825,6 +6845,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     }
     case "newMainTask":
       return { type: command.type, botId: botId(command.botId) };
+    case "missingTasks": {
+      const { keys } = command;
+      if (!Array.isArray(keys) || !keys.length || keys.length > 100)
+        throw new Error("invalid tasks");
+      return { type: command.type, keys: keys.map(sessionKey), stamp: phoneStampOf(command.stamp) };
+    }
     case "listArchived": {
       const list = {
         type: command.type,
@@ -7174,6 +7200,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         appId: id(command.appId, "app"),
         writeId: id(command.writeId, "write"),
+        ...appPairing(command.pairingId),
         ops,
         stamp: gatewayStampOf(command.stamp),
       };
@@ -7183,6 +7210,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         appId: id(command.appId, "app"),
         writeId: id(command.writeId, "write"),
+        ...appPairing(command.pairingId),
         values: givenValues(command.values),
         stamp: gatewayStampOf(command.stamp),
       };

@@ -249,14 +249,20 @@ export function notOneItem(
 }
 
 /**
- * The file without one item, taken out with its own line ending, or undefined when another item
- * would then not read as it did: the two around it would run together.
+ * Remove one note only if the others still read as before. A bot can leave the line ending
+ * in the file when removing it would join the notes on either side of a fenced block.
  */
-export function cutMemoryItem(content: string, item: MemoryItem): string | undefined {
+export function cutMemoryItem(
+  content: string,
+  item: MemoryItem,
+  mode: "remove" | "archive" = "remove",
+): string | undefined {
+  const whole = memoryItems(content);
   const next = changeMemoryItem(content, item, null);
-  return sameExcept(memoryItems(content), item, next, content.length - next.length)
-    ? next
-    : undefined;
+  if (sameExcept(whole, item, next, content.length - next.length)) return next;
+  if (mode !== "archive") return undefined;
+  const apart = content.slice(0, item.start) + content.slice(item.end);
+  return sameExcept(whole, item, apart, item.end - item.start) ? apart : undefined;
 }
 
 /** In either direction, the other notes must still stand in order, shifted only by the gap. */

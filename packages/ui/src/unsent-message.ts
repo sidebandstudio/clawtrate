@@ -3,13 +3,12 @@
 // it is never shown nor copied, nor a file added beside it.
 import { composedText, draftHome } from "./Composer.tsx";
 import { readDraftChips, writeDraftChips } from "./draft-chips.ts";
-import type { GoneChat } from "./gone-chat.ts";
 import { letGoTyped, showsWords, takeOver, unkeptDrafts, wordsNow } from "./kept-drafts.ts";
 import { changeKept, keptFilesOf, letGoFiles, type Attached } from "./kept-files.ts";
 import { quotesAt, removeQuote, type HeldQuote } from "./quotes.ts";
 import { secretAnswerTo, takeEarlier, writeWords } from "./secret-draft.ts";
 
-type Place = Pick<GoneChat, "gatewayId" | "task">;
+export type Place = { gatewayId: string; task: { key: string } };
 const scopeOf = ({ gatewayId }: Place) => `engine:${gatewayId}`;
 /** Where the words are kept. */
 export const boxOf = (chat: Place): string => draftHome(`${scopeOf(chat)}|${chat.task.key}`);
@@ -65,7 +64,7 @@ export function discard(chat: Place, shown: Unsent): void {
   if (now.chips === shown.chips) writeDraftChips(key, []);
   const was = new Set(shown.quotes.map((quote) => JSON.stringify(quote)));
   for (const quote of now.quotes)
-    if (was.has(JSON.stringify(quote))) removeQuote(placeOf(chat), quote.id);
+    if (was.has(JSON.stringify(quote))) removeQuote(placeOf(chat), quote.id, shown.quotes);
   const gone = now.files.filter((file) => shown.files.some((each) => each.key === file.key));
   letGoFiles(gone);
   if (gone.length > 0)

@@ -189,6 +189,44 @@ describe("a bot's files on the engine", () => {
     expect((await third.apply(read)).content).toBe("- Plant beans.");
   });
 
+  it("#7071: saving a bot's skill returns the hash of the file that save wrote", async () => {
+    const me = await peer((await engine([])).address);
+    const botId = await bot(me);
+    const read = { type: "readBotSkill", botId, name: "notes" } as const;
+    const skill = { botId, name: read.name, description: "Notes", stamp: stamp(me.client) };
+    await me.apply({ type: "addBotSkill", ...skill, text: "Before." });
+    const { hash, made } = await me.apply(read);
+    const saved = await me.apply({
+      type: "saveBotSkill",
+      ...skill,
+      hash,
+      ...(made !== undefined && { made }),
+      text: "After.",
+    });
+    const after = await me.apply(read);
+    expect(after.hash).not.toBe(hash);
+    expect(saved).toEqual({ hash: after.hash });
+  });
+
+  it("#7071: a matching skill hash cannot replace a different folder's copy", async () => {
+    const me = await peer((await engine([])).address);
+    const botId = await bot(me);
+    const skill = { botId, name: "notes", description: "Notes", stamp: stamp(me.client) };
+    await me.apply({ type: "addBotSkill", ...skill, text: "Before." });
+    const read = { type: "readBotSkill", botId, name: skill.name } as const;
+    const { hash } = await me.apply(read);
+    await expect(
+      me.apply({
+        type: "saveBotSkill",
+        ...skill,
+        hash,
+        made: "1",
+        text: "After.",
+      }),
+    ).rejects.toThrow(CHANGED_SINCE_READ);
+    expect((await me.apply(read)).hash).toBe(hash);
+  });
+
   it("#5249: lists and opens notes and skills under names in any language, and saves, removes and puts back such a skill", async () => {
     const { address, home } = await engine([]);
     const me = await peer(address);

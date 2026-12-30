@@ -1279,7 +1279,18 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
                 going(before) !== going(after)
               );
             });
-            if (changed) show(taskId);
+            // A rule changed elsewhere can put a saved answer on hold while the card is open.
+            const rules = (state: ClawtrateState) =>
+              state.bots.find((bot) => bot.id === record.task?.botId)?.rules;
+            if (
+              changed ||
+              (before.bots !== after.bots &&
+                record.requests.some(
+                  (request) => request.status === "open" && request.action?.exact,
+                ) &&
+                rules(before) !== rules(after))
+            )
+              show(taskId);
           }
         }
         pictures.follow(frame.bots);

@@ -99,7 +99,7 @@ import { AllowMovesRow, MoveBotsRow } from "./MoveBots.tsx";
 import { RemoveAllDevices } from "./RemoveAllDevices.tsx";
 import { KEY_FOUND, MACHINE_WORDS, MACHINES_WORDS as W, removeFailed } from "./machine-words.ts";
 import { namesNone, opensOnRun, tailscaleName, WhereBotsLive } from "./WhereBotsLive.tsx";
-import { engineToForget, forgetComputer } from "../bots/forget-typed.ts";
+import { engineToForget, forgetComputer, useUnsentAt } from "../bots/forget-typed.ts";
 import { AddPage, WorkPage, WorkRemoveSheet } from "./WorkMachines.tsx";
 import { AddComputer, ComputerBots, ComputersList } from "../settings/ComputersPage.tsx";
 import { ComputerDetails, MacUse, type ComputerPages } from "../settings/ComputerDetails.tsx";
@@ -1371,6 +1371,7 @@ export function RemoveSheet({
   const [engineId] = useState(() =>
     engineToForget(machine.homeId, botHomes, machine.current ? connection.gatewayId : null),
   );
+  const unsent = useUnsentAt(engineId);
   // This Mac's background engine as the sheet opened on it: the host does nothing once that isn't
   // so any more.
   const [drawn] = useState<BackgroundEngineDrawn | null>(() => {
@@ -1476,11 +1477,11 @@ export function RemoveSheet({
     <Dialog
       kind="confirm"
       labelledBy="machine-remove-title"
-      describedBy={
-        machine.called === undefined
-          ? "machine-remove-line"
-          : "machine-remove-own machine-remove-line"
-      }
+      describedBy={[
+        ...(machine.called === undefined ? [] : ["machine-remove-own"]),
+        "machine-remove-line",
+        ...(unsent ? ["machine-remove-unsent"] : []),
+      ].join(" ")}
       onClose={onClose}
       testId="machine-remove"
       role="alertdialog"
@@ -1521,6 +1522,8 @@ export function RemoveSheet({
                 : W.removeCodeLine(name)}
           </p>
         )}
+        {/* Also under a failure: Try again and Only remove it from here take them along too. */}
+        {unsent && <p id="machine-remove-unsent">{W.unsentGoes}</p>}
         {refused !== null && (
           <p className="form-error" role="alert" data-testid="setup-elsewhere">
             {refused}

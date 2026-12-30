@@ -541,6 +541,19 @@ describe("apps, against an engine", () => {
     expect(collections[0]!.fields).toContainEqual({ ...SETS.fields.at(-1), label: "Weight unit" });
   });
 
+  it("the client checks an app entry’s pairing at dispatch", async () => {
+    const { me, appId } = await setUp();
+    const before = app(me, appId)?.changed;
+    const entry = { ...on(me, appId), pairingId: "device-a", writeId: "first" };
+    expect(await me.apply({ type: "writeApp", ...entry, ops: [add("a")] })).toEqual({
+      outcome: "unsent",
+    });
+    expect(await me.apply({ type: "setAppValues", ...entry, values: [] })).toEqual({
+      outcome: "unsent",
+    });
+    expect(app(me, appId)?.changed).toBe(before);
+  });
+
   it("#6634: a write says what became of it, and one sent again under its id lands once", async () => {
     const { me, appId } = await setUp();
     const write = (writeId: string, ops: object[]) =>

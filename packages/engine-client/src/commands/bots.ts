@@ -91,7 +91,7 @@ const asBefore =
     }
     return add();
   };
-/** Throws a memory's refusal again: one for a file that changed, in the words screens show. */
+/** Throws a refusal again: one for a file that changed, in the words screens show. */
 const asChanged = (error: unknown): never => {
   throw error instanceof EngineRefusal && error.reason === STALE
     ? new Error(CHANGED_SINCE_READ)
@@ -819,19 +819,28 @@ export const BOT_COMMANDS = {
   },
   async saveBotSkill(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, name, description, text, hash } = command;
+    const { botId, name, description, text, hash, made } = command;
     const path = `skills/${name}/SKILL.md`;
     // The rest of its front matter, as it was when the page read it: the write is held to that hash.
     const now = await readFile(client, botId, path);
     if (now.hash !== hash) throw new Error(CHANGED_SINCE_READ);
     const whole = joinSkill(now.text, name, { description, body: text });
-    await client
-      .call("bot.file.write", { botId, name: path, text: whole, hash })
-      .catch((error: unknown) => {
-        throw error instanceof EngineRefusal && error.reason === STALE
-          ? new Error(CHANGED_SINCE_READ)
-          : error;
-      });
+    const written = await client
+      .call("bot.file.write", {
+        botId,
+        name: path,
+        text: whole,
+        hash,
+        ...(made !== undefined && { skillMade: made }),
+      })
+      .catch(asChanged);
+    if (
+      written &&
+      typeof written === "object" &&
+      "hash" in written &&
+      typeof written.hash === "string"
+    )
+      return { hash: written.hash };
   },
   async removeBotSkill(command, { client }) {
     heldTo(client, command.stamp);
