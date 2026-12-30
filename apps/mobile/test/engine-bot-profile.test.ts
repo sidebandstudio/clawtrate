@@ -871,10 +871,12 @@ describe("a bot's profile on the engine", () => {
     expect(toggle().props.isOn).toBe(false);
   });
 
-  it("has no Usage row, since one bot's usage is counts the engine doesn't keep; Routines and Files stay", async () => {
-    const view = await profile(await pip());
-    await waitFor(() => ids(view).includes("profile-routines"));
-    expect(ids(view)).not.toContain("profile-usage");
+  it("#8279: an engine that grants history adds Usage to the profile beside Routines and Files", async () => {
+    const chosen = await pip();
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes("profile-usage"));
+    expect(chosen.reads("usage.buckets")).toEqual([{ range: "24h", zone: expect.any(String) }]);
+    expect(ids(view)).toContain("profile-routines");
     expect(ids(view)).toContain("profile-files");
   });
 

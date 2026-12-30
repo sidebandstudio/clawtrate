@@ -4,6 +4,8 @@ import {
   OFF_FOR_A_WHILE,
   gatewayStamp,
   listedBots,
+  sameStamp,
+  type GatewayStamp,
   type ClawtrateState,
   type ConnectionState,
   type UsagePeriod,
@@ -146,7 +148,7 @@ import {
   workingBots,
   type UpdatePress,
 } from "../presentation/engine-update.ts";
-import { Bar, Usage, USAGE_TITLE } from "./Usage.tsx";
+import { Bar, Usage, USAGE_TITLE, useUsageHistory } from "./Usage.tsx";
 import { OWNER_UPDATES, runsComputer } from "../../../../packages/ui/src/access.ts";
 import { BOT_SETTINGS_SECTIONS } from "../../../../packages/ui/src/bots/settings-sections.ts";
 import { computersWords } from "../../../../packages/ui/src/settings/computers-words.ts";
@@ -1039,6 +1041,7 @@ export function Settings({
   const [usage, setUsage] = useState<{
     botId: string | null;
     botName?: string;
+    stamp: GatewayStamp;
     period: UsagePeriod;
   } | null>(null);
   const [rename, setRename] = useState<Rename | null>(null);
@@ -1140,7 +1143,11 @@ export function Settings({
     setRoute(next.filter((value) => value !== "usage" && value !== "usage-bot"));
     if (!next.includes("usage")) setUsage(null);
     else if (!next.includes("usage-bot"))
-      setUsage((held) => (held ? { ...held, botId: null } : USAGE_START));
+      setUsage((held) =>
+        held
+          ? { ...held, botId: null }
+          : { botId: null, period: "week", stamp: gatewayStamp(connection) },
+      );
   };
   // On the rail the frame already keeps Settings clear of the bar; the list's own inset would
   // narrow it again. Each Form reads the safe area itself, so the stack's modifier misses it.
@@ -1200,8 +1207,12 @@ export function Settings({
   const searching = query.trim() !== "";
   const terms = query.trim().toLowerCase().split(/\s+/);
   const matches = (words: string) => terms.every((term) => words.toLowerCase().includes(term));
-  // On the engine, Usage is the plans: its title, and a row a plan on top of Settings.
-  const usageTitle = engine ? PLAN_SECTION : USAGE_TITLE;
+  const history = useUsageHistory(
+    runtime,
+    connection,
+    visible && usage !== null && sameStamp(usage.stamp, gatewayStamp(connection)),
+  );
+  const usageTitle = engine && !history?.reading ? PLAN_SECTION : USAGE_TITLE;
   const plans = engine && !sample ? toldPlans(state.accounts.accounts, state.usage?.limits) : [];
   const planRows = plans.filter(({ name }) => matches(`${redact(name)} plan usage limits reset`));
   const showUsage = plans.length === 0 && matches(`${usageTitle} usage limits`);
@@ -1554,6 +1565,7 @@ export function Settings({
   const usageBody = (selection: NonNullable<typeof usage>, botId: string | null) =>
     hosted(
       <Usage
+        history={history}
         state={state}
         now={now}
         botId={botId}
@@ -1892,5 +1904,3 @@ export function Settings({
     </Modal>
   );
 }
-
-const USAGE_START = { botId: null, period: "week" } as const;

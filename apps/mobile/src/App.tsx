@@ -1937,6 +1937,7 @@ function Screens({
                     profileBot &&
                     (profile.page === "usage" ? (
                       <ProfileUsage
+                        stamp={profile}
                         bot={profileBot}
                         state={state}
                         now={now}

@@ -43,11 +43,9 @@ import {
   providerName,
   providerPlan,
   REMOVED,
-  removedName,
   subscriptionGroups,
 } from "../bots/runs-on-words.ts";
 import { fullDate, machineName } from "../format.ts";
-import { isNotAvailable } from "../NotAvailable.tsx";
 import { railTaskTitle } from "../rail-task-title.ts";
 import { ChevronIcon, ClockIcon, InfoIcon, RowsIcon } from "../icons.tsx";
 import { InfoSheet } from "./InfoSheet.tsx";
@@ -83,26 +81,37 @@ import {
   ROUTINES_SHARE,
 } from "../usage/words.ts";
 import {
+  accountNamer,
+  botNamer,
   bucketName,
+  chartReading,
   costOnlyLine,
   countedFromLine,
+  cutLine,
   drawnLines,
   FIGURE_NAMES,
+  FIGURES,
   fullCount,
+  GROUPINGS,
+  historyFailed,
+  HISTORY_LOADING,
   limitColumns,
   linePath,
   MISSING_WORDS,
+  OLD_READING_MS,
   OTHERS,
-  scaleTop,
   ownTone,
+  reportWords,
   tonesOf,
+  unread,
   untilReset,
+  USAGE_REFUSED,
   usageReport,
   valueText,
   windowTitle,
   type ChartLine,
   type Drawn,
-  type Missing,
+  type Names,
   type UsageFigureKind,
 } from "./usage-chart.ts";
 import "../usage/week-limit.css";
@@ -111,33 +120,10 @@ import "./usage-page.css";
 const RANGE_NAMES: ReadonlyArray<readonly [UsageRange, string]> = USAGE_RANGES.map(
   (range) => [range, range] as const,
 );
-const GROUPINGS: ReadonlyArray<readonly [UsageGrouping, string]> = [
-  ["account", "Providers"],
-  ["bot", "Bots"],
-];
-const FIGURES: readonly UsageFigureKind[] = ["total", "cost", "cached"];
 /** The section, as a page inside it says the way back. */
 const USAGE = "Usage";
-/** A reading older than this says so where it is shown, not only behind the "i". */
-const OLD_READING_MS = 15 * 60_000;
-/** The engine's refusal of what its runs used, to who may not see it (its `USAGE_REFUSED`). */
-export const USAGE_REFUSED = "Only a Manager or the owner can see this.";
-/**
- * What a read of it that wasn't answered comes to: null from an engine that doesn't keep it, a
- * refusal by the engine's own sentence, which arrives inside the message over the desktop's IPC,
- * else a failure, which can be tried again.
- */
-export function unread(error: unknown): null | "refused" | "failed" {
-  if (isNotAvailable(error)) return null;
-  return error instanceof Error && error.message.includes(USAGE_REFUSED) ? "refused" : "failed";
-}
 /** Read again when a run ends, at most this often. */
 const READ_AGAIN_MS = 60_000;
-
-type Names = {
-  account: (key: string, removed?: { agent: string; name?: string | undefined }) => string;
-  bot: (key: string) => string;
-};
 
 /**
  * The read of what runs used: once each time the page is opened, the range or the connection
@@ -244,28 +230,6 @@ function ReadAgain({ at, onRead }: { at: number; onRead: () => void }) {
   return null;
 }
 
-/**
- * What a subscription is called: its agent's program, and the name a person gave it; a removed one
- * by its last name, marked, as a new one can have the same; one not recorded.
- */
-function accountNamer(accounts: readonly GatewayAccount[]): Names["account"] {
-  return (key, removed) => {
-    const account = accounts.find((each) => each.id === key);
-    if (account) return providerName(account, accounts);
-    if (key === UNKNOWN_ACCOUNT) return "Provider not recorded";
-    if (!removed?.agent) return "A removed provider";
-    const { agent, name } = removed;
-    // An agent's own can't be removed: it isn't listed while its program isn't there.
-    const own = key === agent || key === `${agent}:${agent}`;
-    return `${removedName(agent, name)}${own ? "" : REMOVED}`;
-  };
-}
-
-const botNamer = (bots: readonly Bot[]) => (key: string) =>
-  key === DELETED_BOTS
-    ? "Deleted bots"
-    : (bots.find((bot) => bot.id === key)?.name ?? "A removed bot");
-
 /** One of the lines' colours, and its dash where colour alone isn't enough (usage-page.css). */
 const toneStyle = (tone: number) =>
   ({ "--tone": `var(--u-tone-${tone})`, "--dash": `var(--u-dash-${tone})` }) as CSSProperties;
@@ -291,10 +255,6 @@ function Face({ bot, className }: { bot: Bot | undefined; className: string }) {
   );
 }
 
-/** A value, or in its place why there is none. */
-const saidValue = (kind: UsageFigureKind, value: number | null, missing: Missing | null) =>
-  value === null && missing ? MISSING_WORDS[missing].toLowerCase() : valueText(kind, value, true);
-
 /** The line chart: a line each, the scale, the days or hours; pointer and arrow keys give values. */
 function Chart({
   lines,
@@ -310,23 +270,12 @@ function Chart({
   const [at, setAt] = useState<number | null>(null);
   const count = view.known.length;
   const last = count - 1;
-  const peak = Math.max(0, ...lines.flatMap((line) => line.values.map((v) => v ?? 0)));
-  const top = scaleTop(peak);
+  const { top, when, gap, shown, spoken } = chartReading(lines, view, kind, zone);
   const ticks = [4, 3, 2, 1, 0].map((n) => (top * n) / 4);
   const xs = Array.from({ length: Math.min(7, count) }, (_, i) =>
     Math.round((i * last) / Math.max(1, Math.min(6, last))),
   );
   const shownAt = at ?? last;
-  const when = (i: number) => bucketName(view.starts[i]!, view.every, zone, true);
-  // A gap in the whole range has the same reason on every line.
-  const gap = (i: number) => MISSING_WORDS[lines[0]?.missing[i] ?? "uncounted"];
-  const spoken = (i: number) =>
-    [
-      when(i),
-      ...(view.known[i]
-        ? lines.map((line) => `${line.name} ${saidValue(kind, line.values[i]!, line.missing[i]!)}`)
-        : [gap(i).toLowerCase()]),
-    ].join(", ");
   const pick = (clientX: number, box: DOMRect) =>
     setAt(Math.min(last, Math.max(0, Math.round((last * (clientX - box.left)) / box.width))));
   return (
@@ -435,11 +384,7 @@ function Chart({
               <div key={line.key}>
                 <Swatch tone={line.tone} />
                 <span>{line.name}</span>
-                <b>
-                  {line.values[at] === null && line.missing[at]
-                    ? MISSING_WORDS[line.missing[at]]
-                    : valueText(kind, line.values[at]!, true)}
-                </b>
+                <b>{shown(line, at)}</b>
               </div>
             ))
           ) : (
@@ -532,17 +477,6 @@ function Spark({ values, tone }: { values: readonly (number | null)[]; tone: num
 }
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
-
-/** A cut is a boundary in the requested range, even when no rows fit. */
-function cutLine({ starts, cut, range }: UsageHistory) {
-  if (cut === undefined) return null;
-  const unit = range === "24h" ? "hour" : "day";
-  const count = starts.indexOf(cut);
-  if (count === starts.length - 1) return `Even the latest ${unit} has too much data to show.`;
-  return count === 1
-    ? `The first ${unit} is missing from this range.`
-    : `The first ${count} ${unit}s are missing from this range.`;
-}
 
 /** Behind the "i": what the figures count, the tokens in full, the price and what is missing. */
 function Measured({
@@ -651,12 +585,6 @@ const PRICES_READ = new Date(`${PRICE_SOURCES.claude.read}T12:00:00`).toLocaleDa
   year: "numeric",
 });
 
-/** Under the API equivalent: that nobody owes it, and how much of the use it covers, unless all. */
-export const costNote = (covered: number) =>
-  covered < 1
-    ? `Not a bill · Prices cover ${Math.min(99, Math.max(covered > 0 ? 1 : 0, Math.floor(covered * 100)))}% of tokens`
-    : "Not a bill";
-
 /**
  * The large figures, each choosing what the chart shows; the lines; the chart; its range and View
  * data. What the figures count, and what is missing from them, is behind the "i".
@@ -694,47 +622,15 @@ export function Report({
   const [measured, setMeasured] = useState(false);
   const tableId = useId();
   const now = useNow();
-  const { view, tokens, cost, none } = report;
-  const empty = tokens.totals.runs === 0;
-  const value: Record<UsageFigureKind, number | null> = {
-    total: tokens.totals.total,
-    cost: cost?.usd ?? (empty ? 0 : null),
-    cached: tokens.totals.cached,
-  };
-  const note = (kind: UsageFigureKind) =>
-    none[kind]
-      ? MISSING_WORDS[none[kind]]
-      : kind === "cost" && cost
-        ? costNote(cost.covered)
-        : undefined;
-  const bucket = (start: number) => bucketName(start, view.every, zone, view.every === "hour");
-  const counted = history.countedFrom;
-  const foot = [
-    view.every === "hour" ? "Hourly" : "Daily",
-    `${bucket(view.starts[0]!)} – ${bucket(view.starts.at(-1)! - 1)}`,
-    // The whole sentence is behind the "i".
-    counted !== null && counted > view.starts[0]!
-      ? `Counted from ${bucketName(counted, "day", zone)}`
-      : null,
-    now - at > OLD_READING_MS ? `Read ${readWhen(at, now)}` : null,
-  ].filter((each) => each !== null);
-  const cut = cutLine(history);
-  const nothing = empty
-    ? cut
-      ? (["Usage unavailable", cut] as const)
-      : history.ran === false
-        ? (["Nothing used yet", "What your bots use shows here after their first reply."] as const)
-        : (["No recorded usage", "Try a different account or date range."] as const)
-    : none[figure] === "unreported"
-      ? ([
-          "Not reported",
-          tokens.totals.costOnly
-            ? "The work in this range didn't report its tokens."
-            : "The work in this range didn't report what it used.",
-        ] as const)
-      : none[figure] === "unpriced"
-        ? (["No published price", "The models used in this range have none."] as const)
-        : null;
+  const { view, tokens, none } = report;
+  const { empty, value, note, foot, cut, nothing } = reportWords(
+    report,
+    history,
+    figure,
+    zone,
+    at,
+    now,
+  );
   return (
     <div className="u-report" data-testid="usage-report">
       <div className="u-figures" role="group" aria-label="Choose a metric to chart">
@@ -857,7 +753,7 @@ function Reading({ figure }: { figure: UsageFigureKind }) {
     <>
       <div className="u-report" data-testid="usage-reading">
         <p className="visually-hidden" role="status">
-          Reading what your bots used…
+          {HISTORY_LOADING}
         </p>
         <div className="u-figures" aria-hidden="true">
           {FIGURES.map((kind) => (
@@ -1828,7 +1724,7 @@ export function Status({
         USAGE_REFUSED
       ) : read.online ? (
         <>
-          Couldn't read what your bots used from {machine}.{" "}
+          {historyFailed(machine)}{" "}
           <button type="button" className="link-button" onClick={read.retry}>
             Try again
           </button>

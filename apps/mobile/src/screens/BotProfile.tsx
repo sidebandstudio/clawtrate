@@ -118,7 +118,9 @@ import { useMachine } from "../machine.ts";
 import { notConnected } from "../presentation/gateway-state.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { BotModel } from "./TaskModel.tsx";
-import { Usage } from "./Usage.tsx";
+import { Usage, useUsageHistory } from "./Usage.tsx";
+import { readHistory } from "../usage-read.ts";
+import { deviceTimeZone } from "../../../../packages/ui/src/usage/words.ts";
 import { barBack } from "../presentation/vertical-bar.ts";
 
 const IDLE_EFFORT: EffortSave = { busy: false, problem: null };
@@ -531,6 +533,10 @@ export function BotProfile({
       }
     }
   };
+  // Only the read itself says whether this engine grants usage. Ask for the shortest span.
+  const [usage] = useKeyedRead(engine && !runtime.sample ? scope : null, () =>
+    ask("usage", async () => (await readHistory(send, stamp, "24h", deviceTimeZone())) !== null),
+  );
   const [identity, retryIdentity] = useKeyedRead(scope, () =>
     ask("identity", () => client.refreshProfileBot(bot.id, stamp)),
   );
@@ -1287,8 +1293,11 @@ export function BotProfile({
                       />
                     </Native>
                   )}
-                  {/* One bot's usage is its counts, which the engine doesn't keep: no row to an empty page. */}
-                  {!engine && <OpenRow name="Usage" onPress={onUsage} id="profile-usage" />}
+                  {(!engine ||
+                    usage.status === "error" ||
+                    (usage.status === "ready" && usage.value)) && (
+                    <OpenRow name="Usage" onPress={onUsage} id="profile-usage" />
+                  )}
                 </FormSection>
                 {!offline && (
                   <FormSection {...titled("Skills")}>
@@ -1562,6 +1571,7 @@ export function BotProfile({
 }
 
 export function ProfileUsage({
+  stamp,
   bot,
   state,
   now,
@@ -1569,6 +1579,7 @@ export function ProfileUsage({
   left,
   rail,
 }: {
+  stamp: GatewayStamp;
   bot: Bot;
   state: ClawtrateState;
   now: number;
@@ -1582,6 +1593,11 @@ export function ProfileUsage({
   const folded = useFoldedVerticalBar();
   const foldedBar = folded && !navBar;
   const [period, setPeriod] = useState<UsagePeriod>("week");
+  const history = useUsageHistory(
+    runtime,
+    state.connection,
+    profileConnection(state, stamp, bot.id) !== null,
+  );
   return (
     <ScreenFrame
       top={!navBar}
@@ -1592,6 +1608,7 @@ export function ProfileUsage({
       {foldedBar && <VerticalBar actions={[barBack("Back to profile", onBack)]} />}
       <Header title="Usage" back="Back to profile" onBack={onBack} inRail={foldedBar} />
       <Usage
+        history={history}
         state={state}
         now={now}
         botId={bot.id}

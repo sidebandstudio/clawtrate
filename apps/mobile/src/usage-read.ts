@@ -6,19 +6,36 @@ import {
   type ProviderLimits,
   type UsagePeriod,
   type UsageReport,
+  type UsageRange,
 } from "@clawtrate/core";
+import { unread } from "../../../packages/ui/src/settings/usage-chart.ts";
 import { isNotAvailable } from "./not-available.ts";
 
 type Send = <C extends BridgeCommand>(
   command: C,
   current?: () => boolean,
 ) => Promise<BridgeResultFor<C>>;
+
+export async function readHistory(
+  send: Send,
+  stamp: GatewayStamp,
+  range: UsageRange,
+  timeZone: string,
+) {
+  try {
+    return await send({ type: "readUsageHistory", stamp, range, timeZone });
+  } catch (error) {
+    if (unread(error) === "failed") throw error;
+    return null;
+  }
+}
+
 type Request = {
   stamp: GatewayStamp;
   botId: string | null;
   period: UsagePeriod;
   timeZone: string;
-  /** False on an engine, which keeps no counts: only the limits are read. */
+  /** False on an engine, whose history is read separately. */
   counts?: boolean;
 };
 export type UsageResult<T> =

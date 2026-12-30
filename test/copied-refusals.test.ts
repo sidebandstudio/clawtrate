@@ -96,7 +96,7 @@ const COPIES: ReadonlyArray<readonly [copy: At, engine: At]> = [
     ],
   ],
   [
-    [`${UI}/settings/UsagePage.tsx`, "USAGE_REFUSED"],
+    [`${UI}/settings/usage-chart.ts`, "USAGE_REFUSED"],
     [`${ENGINE}/devices/roles.ts`, "USAGE_REFUSED"],
   ],
   [
