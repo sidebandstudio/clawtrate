@@ -209,6 +209,16 @@ function settingsOf(
 const teamNamed = (state: StateView, payload: Payload): KeptBotTeam | undefined =>
   state.botTeams().find((team) => team.id === payload.teamId);
 
+/** Only chats still carrying the team's name follow a rename, including one made by Undo. */
+function renameChats(state: StateView, before: KeptBotTeam, title: string) {
+  if (title === before.name) return [];
+  return state.botTeamChatsCalled(before.id, before.name).map((taskId) => ({
+    kind: "task.titled",
+    taskId,
+    payload: { title, source: "team" },
+  }));
+}
+
 export const BOT_TEAM_PROPOSE_NOT_HERE =
   "A bot team is proposed only in an open chat the person started.";
 export const BOT_TEAM_PROPOSE_NOT_ASKED =
@@ -244,12 +254,7 @@ export const BOT_TEAM_DECIDERS: Record<string, Decider> = {
     const settings = settingsOf(state, payload, before);
     if ("refused" in settings) return settings;
     const team = { id: before.id, ...settings };
-    const chats = team.name === before.name ? [] : state.botTeamChatsCalled(team.id, before.name);
-    const titled = chats.map((taskId) => ({
-      kind: "task.titled",
-      taskId,
-      payload: { title: team.name, source: "team" },
-    }));
+    const titled = renameChats(state, before, team.name);
     const receipt = botTeamReceipt(state, payload, { did: "changed", team });
     return {
       events: [{ kind: "botTeam.changed", payload: { team } }, ...titled, ...receipt],
@@ -330,7 +335,8 @@ export const BOT_TEAM_DECIDERS: Record<string, Decider> = {
       }
       back.name = stem.trimEnd() + suffix;
     }
-    return { events: [{ kind: "botTeam.restored", payload: back }], effects: [] };
+    const titled = renameChats(state, kept.team, back.name ?? name);
+    return { events: [{ kind: "botTeam.restored", payload: back }, ...titled], effects: [] };
   },
 };
 
