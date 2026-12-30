@@ -102,6 +102,32 @@ it("#8352: clearing an older draft leaves the app off after it was removed on re
   expect((await openWindow()).readDraftApp(HOME)).toBe("");
 });
 
+it("#8350: a stand-in moves the words and bot another window put in place of those shown", async () => {
+  const first = await openWindow();
+  first.set("Old");
+  first.boxLeft(HOME);
+  const [a, b] = [await openWindow(), await openWindow()];
+  expect(a.drawn).toBe("Old");
+  b.set("New");
+  b.writeDraftHandTo(HOME, bo);
+  b.boxLeft(HOME);
+  expect(a.followDraft("engine:e1", "e1", "t1", "t2")).toBe(false);
+  const moved = "engine:e1|t2";
+  expect([a.readDraft(moved), a.readDraftHandTo(moved)]).toEqual(["New", bo]);
+});
+
+it("#8350: a stand-in's words cleared in another window don't come back in its conversation", async () => {
+  const first = await openWindow();
+  first.set("Old");
+  first.boxLeft(HOME);
+  const [a, b] = [await openWindow(), await openWindow()];
+  b.set("");
+  b.boxLeft(HOME);
+  // The box still shows the old words, so it has to be drawn anew.
+  expect(a.followDraft("engine:e1", "e1", "t1", "t2")).toBe(false);
+  expect(a.readDraft("engine:e1|t2")).toBe("");
+});
+
 it("#8350: an empty stand-in moves the words and bot left by a closed window", async () => {
   const [a, b] = [await openWindow(), await openWindow()];
   b.writeDraftHandTo(HOME, bo);

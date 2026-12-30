@@ -503,9 +503,10 @@ export function followDraft(
   // Left at the stand-in when storage had no room: tried again.
   if (arrivedAt.get(now) === was) arrivedAt.delete(now);
   listedAs.set(was, now);
-  // An untouched stand-in can be empty here while another window has left a draft to move.
+  // Nothing typed here: what goes is what storage holds now, also where another window changed it.
   const drawn = readDraft(was);
-  if (!drawn && !readDraftHandTo(was) && readDraftApp(was) === null) drawnNoMore(was);
+  const chosen = readDraftHandTo(was) !== null || readDraftApp(was) !== null;
+  if (drawn ? keptDraft(was) !== drawn : !chosen) drawnNoMore(was);
   const [box, there] = [draftAt(was, from), draftAt(now, to)];
   /** What is kept there goes in too, unless storage didn't take this window's own. */
   const takesAll = secretAnswerTo(now) !== null || !unkeptDrafts().has(now);
@@ -533,7 +534,7 @@ export function followDraft(
     moveQuotes(gatewayId, from, to);
     // With nothing at either, the box stays too: a file picker may be open over it (#6789).
     const empty = !holds(box) && !holds(there) && there.names.length === 0;
-    return empty || (box.text !== "" && box.text === there.text);
+    return drawn === "" ? empty : drawn === there.text;
   }
   const answers = secretAnswerTo(was);
   const mixed = isMixed(was) ? ({ mixed: true } as const) : {};
