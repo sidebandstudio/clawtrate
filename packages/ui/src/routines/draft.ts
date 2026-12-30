@@ -26,7 +26,7 @@ import {
   zonedTime,
   type Cron as ParsedCron,
 } from "./schedule.ts";
-import { PAUSED } from "./words.ts";
+import { nextRunWords, PAUSED, previewTime } from "./words.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -518,6 +518,29 @@ export function problems(draft: Draft, now: number, engine = false): Problems {
 
 /** Only an edit can keep a recorded run. Creates and receipt checks calculate it independently. */
 export type PreviewEdit = { original: RoutineFields; current: Routine };
+
+export function skipPreview(
+  edit: PreviewEdit | undefined,
+  schedule: RoutineSchedule,
+  now: number,
+  clearsSkip: boolean,
+) {
+  if (!edit || edit.current.skipAction !== "undo" || edit.current.skipAt === undefined) return null;
+  const { current, original } = edit;
+  // Save mine anyway writes only fields changed since opening. A name-only edit
+  // keeps the other device's schedule and its pending skip.
+  if (!sameSchedule(current.schedule, schedule) && !sameSchedule(original.schedule, schedule))
+    return {
+      line: clearsSkip
+        ? "Saving this schedule clears the skip."
+        : "Undo the skip before changing the schedule.",
+    };
+  const next = current.enabled ? current.nextRunAt : null;
+  return {
+    next: `Next run · ${next === null ? nextRunWords(current, now) : previewTime(current, next, now)}`,
+    line: `Skipping · ${previewTime(current, edit.current.skipAt, now)}`,
+  };
+}
 
 /** The next three runs of what the draft writes, using the connected scheduler's clock rules. */
 export function nextRuns(draft: Draft, now: number, engine = false, edit?: PreviewEdit): number[] {
