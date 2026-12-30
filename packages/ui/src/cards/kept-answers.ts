@@ -31,7 +31,8 @@ export function keptAnswers<T extends object>(
   };
   return {
     get(key: string, shared = false): T | undefined {
-      const latest = read(key, shared);
+      // Another window may have typed here since this one last showed it.
+      const latest = read(key, true);
       const pending = shared && unkeptParts(at(key));
       if (!pending) return latest;
       const here = Object.entries(read(key, false) ?? {}).filter(([id]) => pending.has(id));

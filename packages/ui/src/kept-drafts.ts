@@ -528,7 +528,7 @@ export function shownWords(key: string, shared = false): string {
     const latest = keptDraft(at);
     // Merge from storage without replacing the parts only this window could keep.
     if (failedParts.has(at)) return keptWords(key, latest);
-    drafts.set(at, latest);
+    if (!unkept.has(at)) drafts.set(at, latest);
   } else if (!drafts.has(at)) drafts.set(at, readDraft(at));
   return keptWords(key);
 }
