@@ -98,6 +98,7 @@ import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
 import { useChatCovered } from "./open-over-window.ts";
 import { leavingLoses } from "./typed-words.ts";
 import { choseElsewhere } from "./chat-link-ready.ts";
+import { ChatOrigin, useChatOrigin } from "./chat-origin.ts";
 import { canFocus, focusChat, focusUnmoved } from "./chat-focus.ts";
 import { leaveDraft, messageBox, resumeDraft, takeCaret } from "./draft-caret.ts";
 import {
@@ -1139,8 +1140,9 @@ export function Shell({
     });
   /** A chat of one's own with the bot, from another person's: open, with the cursor in its composer. */
   const newChat = async ({ id }: { id: string }) => {
+    const stillHere = captureChat();
     const { key } = await bridge.invoke({ type: "newTask", botId: id, label: null });
-    if (bridge.getState().botHomeId !== botHomeId) return;
+    if (!stillHere()) return;
     focusCreatedComposer.current = { botId: id, target: firstTarget };
     setComposerAsks((n) => n + 1);
     selection.selectTask(id, key);
@@ -1151,13 +1153,15 @@ export function Shell({
     const action = { label: UNDO, undo: true, onSelect: () => void restore() };
     const on = stamp.gatewayId === null ? {} : { on: stamp.gatewayId };
     const restore = async () => {
+      const stillHere = captureChat();
       const outcome = await restoreDeletedBot(
         bridge.invoke,
         { botId: gone.id, name, stamp },
         () => {
           botRestored(stamp.gatewayId, gone.id);
           haptic("return");
-          if (gone.open !== null) latestSelection.current.selectTask(gone.id, gone.open);
+          if (gone.open !== null && stillHere())
+            latestSelection.current.selectTask(gone.id, gone.open);
         },
       );
       if (outcome.kind === "refused")
@@ -1477,6 +1481,21 @@ export function Shell({
     listShown: onePane && view === "list",
   });
   const conversationVisible = showingBot !== null;
+  const captureChat = useChatOrigin(
+    bot?.id,
+    task?.key,
+    conversationVisible
+      ? "chat"
+      : settingsShown
+        ? "settings"
+        : routinesOpen
+          ? "routines"
+          : apps
+            ? "apps"
+            : onePane && view === "list"
+              ? "list"
+              : "covered",
+  );
 
   // Older hosts can keep following a hidden chat as read. Remember its last visible activity
   // for the badge, without losing an unread reply that arrived before the window hid.
@@ -3300,7 +3319,7 @@ export function Shell({
       />
     );
 
-  const pages = (
+  const content = (
     <KeptPages>
       <div
         className="shell"
@@ -4042,5 +4061,9 @@ export function Shell({
       </div>
     </KeptPages>
   );
-  return <TellInRail.Provider value={themeNotice.tell}>{pages}</TellInRail.Provider>;
+  return (
+    <ChatOrigin.Provider value={captureChat}>
+      <TellInRail.Provider value={themeNotice.tell}>{content}</TellInRail.Provider>
+    </ChatOrigin.Provider>
+  );
 }

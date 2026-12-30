@@ -4091,6 +4091,12 @@ export interface ShellTask extends Task {
    */
   sendsApart?: true;
   /**
+   * While a run of it is in progress, one a request holds included: the machine bots work on it runs
+   * on, by its session's id, whatever its bot moved to since; null for this engine's own computer.
+   * To a connection with `manage` alone, as `waitsFor` is. An app from before it ignores it.
+   */
+  runningOn?: string | null;
+  /**
    * While it waits, runs or is queued: every request of it still open, oldest first, empty when
    * none is. Absent at any other time, from an engine before it, and when it has more open than
    * `OPEN_REQUESTS_MAX`: a request it doesn't list may still be open.

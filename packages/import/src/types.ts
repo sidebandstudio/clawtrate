@@ -145,6 +145,8 @@ export type OpenClawToolCall = { id: string; name: string; arguments: unknown };
 
 export type OpenClawMessage = {
   source: SourceId;
+  /** The event within this session, even if the transcript moves from a file to the database. */
+  eventId?: string;
   role: "user" | "assistant" | "toolResult";
   /** Milliseconds since the epoch. */
   at: number;

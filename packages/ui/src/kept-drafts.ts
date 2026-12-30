@@ -613,9 +613,27 @@ export function forgetWords(engineId: string | null, taskKey?: string): void {
   );
 }
 
+/** The names in the browser's storage that start with `start`; none where it is unavailable. */
+export function storedNames(start: string): string[] {
+  try {
+    const kept = storage();
+    return Array.from({ length: kept.length }, (_, at) => kept.key(at) ?? "").filter((name) =>
+      name.startsWith(start),
+    );
+  } catch {
+    return [];
+  }
+}
+/** Whether words wait at `key`, in this window or, from another, in the browser. */
+export const hasWords = (key: string): boolean =>
+  [readDraft(key), keptDraft(key)].some((words) => words.trim() !== "");
+
+/** How the entries start that wait for that app, or for any app of an engine. */
+export const appWritesOf = (engineId: string, appId?: string): string =>
+  `clawtrate.app-writes.${engineId}.${appId === undefined ? "" : `${appId}:`}`;
 /** The entries waiting for that app, or for any app of an engine that was removed, go for good. */
 export function forgetAppWrites(engineId: string, appId?: string): void {
-  const start = `clawtrate.app-writes.${engineId}.${appId === undefined ? "" : `${appId}:`}`;
+  const start = appWritesOf(engineId, appId);
   for (const [name] of extraEntries()) if (name.startsWith(start)) dropEntry(name);
   try {
     const local = storage();

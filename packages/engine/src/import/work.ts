@@ -610,7 +610,12 @@ function entriesOf(
   if (message.text.trim() !== "") {
     const role = message.role === "user" ? "person" : "bot";
     const by = message.writer && writtenIn(message.writer, product);
-    entries.push({ type: "message", source, role, text: message.text, at, ...(by && { by }) });
+    const key =
+      product === "openclaw"
+        ? "event-" +
+          hash(JSON.stringify([message.source.session, message.eventId ?? message.source.seq]))
+        : source;
+    entries.push({ type: "message", source: key, role, text: message.text, at, ...(by && { by }) });
   }
   message.toolCalls.forEach((call, index) => {
     const title = cut(call.name || "Tool", TITLE_MAX_CHARS);
@@ -1075,6 +1080,22 @@ export function importEffectHandlers(options: {
             };
         };
         wrote();
+        // An older file key identified the chat, not the history. After a move into the
+        // database even its line number can change. Match equal messages one for one,
+        // across page boundaries, keeping just the keys and fingerprints in memory.
+        const older = new Map<string, string[]>();
+        const fingerprint = (prefix: string, role: string, text: string, at: number) =>
+          hash(JSON.stringify([prefix, role, text, at]));
+        if (product === "openclaw") {
+          record.view((state) =>
+            state.oldChatMessages(taskId, (source, role, text, at) => {
+              const key = fingerprint(source.slice(0, source.lastIndexOf(":")), role, text, at);
+              const rows = older.get(key) ?? [];
+              rows.push(source);
+              older.set(key, rows);
+            }),
+          );
+        }
         // Entries before any message of the chat belong to the task's first turn.
         const firstTurn = record.view((state) => state.firstTurn(taskId));
         let carry: Carry = firstTurn === undefined ? {} : { known: firstTurn };
@@ -1129,6 +1150,20 @@ export function importEffectHandlers(options: {
             leave(result, code, named, by),
           );
           if (entries.length === 0) continue;
+          const entry = entries[0];
+          if (older.size && entry?.type === "message") {
+            const { role, text, at } = entry;
+            const session = next.value.source.session ?? "";
+            const match =
+              older.get(fingerprint(session, role, text, at)) ??
+              older.get(fingerprint(chat.key, role, text, at));
+            if (
+              match?.length &&
+              !record.view((state) => state.knownMessages(taskId, [entry.source]).has(entry.source))
+            ) {
+              entry.source = match.pop()!;
+            }
+          }
           if (page.length === 0) first = messageSource(next.value);
           page.push(...entries);
           bytes += entries.reduce(

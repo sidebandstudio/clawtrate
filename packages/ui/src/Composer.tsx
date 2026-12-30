@@ -309,6 +309,7 @@ import { ARTIFACT_WORDS } from "./work/artifact.ts";
 import { TEAM_CHAT_WORDS } from "./TeamChat.tsx";
 import { ThreadChipFace, ThreadLinksContext, ThreadStateFace } from "./ThreadLink.tsx";
 import { canFocus } from "./chat-focus.ts";
+import { ChatOrigin } from "./chat-origin.ts";
 import { useGoneLinks } from "./gone-links.ts";
 import { goneLinksNote, linkReach, showLinkBox, toldApart, tooManyLinks } from "./thread-links.ts";
 import type { PageRequest } from "./work/InteractivePage.tsx";
@@ -2256,16 +2257,18 @@ export function Composer({
   if (leftOut && ((text === "" && textAlone) || draftHome(leftOut.draft) !== draftKey))
     setLeftOut(null);
   /** The example in a task of its own, unsent: this draft stays where it is. */
+  const captureChat = useContext(ChatOrigin);
   const startingExample = useRef(false);
   const exampleInNewTask = async () => {
     if (!leftOut || !openTask || gatewayId === null || !connected || startingExample.current)
       return;
     startingExample.current = true;
+    const stillHere = captureChat();
     try {
       const { key } = await bridge.invoke({ type: "newTask", botId: bot.id, label: null });
       // The person went elsewhere meanwhile: they stay there.
-      if (!here.current || bridge.getState().connection.gatewayId !== gatewayId) return;
-      setLeftOut(null);
+      if (!stillHere() || bridge.getState().connection.gatewayId !== gatewayId) return;
+      if (here.current) setLeftOut(null);
       addLinkWords({ gatewayId, taskKey: key, text: leftOut.words, onlyEmpty: true });
       openTask(bot.id, key);
     } catch (error) {

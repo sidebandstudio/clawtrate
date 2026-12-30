@@ -179,10 +179,14 @@ export function tasksGone(engineId: string, keys: readonly string[]): void {
   if (keys.length > 0) tellAll();
 }
 
+/** Whether the chat of a draft was deleted, here or elsewhere. */
+export const isDeleted = (key: string): boolean =>
+  [...deleted.keys(), ...gone].some((task) => under(key, task));
+
 /** Whether the person can still open the chat of a draft: only then does it hold anything back. */
 export const reachable = (key: string): boolean => {
   const engineId = /^(?:kept\/)?engine:([^|]*)\|/.exec(key)?.[1];
-  if ([...deleted.keys(), ...gone].some((task) => under(key, task))) return false;
+  if (isDeleted(key)) return false;
   return engineId === undefined || listed === null || listed.has(engineId);
 };
 

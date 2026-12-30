@@ -29,6 +29,7 @@ import { PAGE_TITLE } from "../settings/parts.tsx";
 import { ServerIcon } from "./machine-icons.tsx";
 import { ENGINE_PROGRAM, MACHINES_WORDS as W } from "./machine-words.ts";
 import { lastSeen } from "./paired-devices.ts";
+import { runWarning } from "./work-runs.ts";
 
 /** What the row's end, and its grey line at phone width, say of it. */
 export const workState = (machine: WorkMachine): { tone?: "ok"; word: string } =>
@@ -185,9 +186,24 @@ export function WorkPage({
 }
 
 /**
+ * What Remove's sheet says of a run it can interrupt. What it opened with is read out as the sheet's
+ * description; once that changes, what comes is read out by itself, the same words again included.
+ */
+export function RunWarning({ lineId, warning }: { lineId: string; warning: string | undefined }) {
+  const [described, setDescribed] = useState(warning);
+  if (described !== undefined && described !== warning) setDescribed(undefined);
+  if (warning === undefined) return null;
+  return (
+    <p id={lineId} className="mh-remove-warning" role={warning === described ? undefined : "alert"}>
+      {warning}
+    </p>
+  );
+}
+
+/**
  * Remove: it takes effect at once, while the computer is away too, and chooses no subscription.
  * Every bot that works there needs one chosen on the engine's computer: nothing chosen before
- * counts (`machine.gone`).
+ * counts (`machine.gone`). A run in progress there can be interrupted, so that is said first.
  */
 export function WorkRemoveSheet({
   machine,
@@ -201,7 +217,9 @@ export function WorkRemoveSheet({
   onClose: () => void;
 }) {
   const bridge = useBridge();
-  const { botsElsewhere } = useClawtrateState();
+  const state = useClawtrateState();
+  const { botsElsewhere } = state;
+  const warning = runWarning(state, machine);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const rows = useBotsOn(machine);
@@ -234,7 +252,10 @@ export function WorkRemoveSheet({
     <Dialog
       kind="confirm"
       labelledBy="work-remove-title"
-      describedBy={line ? "work-remove-line" : undefined}
+      describedBy={
+        [warning && "work-remove-run", line && "work-remove-line"].filter(Boolean).join(" ") ||
+        undefined
+      }
       onClose={() => {
         if (!busy) onClose();
       }}
@@ -246,6 +267,7 @@ export function WorkRemoveSheet({
         <h2 id="work-remove-title" tabIndex={-1}>
           {W.removeCodeTitle(machine.name, home)}
         </h2>
+        <RunWarning lineId="work-remove-run" warning={warning} />
         {line && <p id="work-remove-line">{line}</p>}
         {rows.length > 0 && (
           <div className="facts settings-card mh-work-bots" data-testid="work-remove-bots">

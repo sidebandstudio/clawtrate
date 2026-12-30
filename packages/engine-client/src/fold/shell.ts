@@ -370,6 +370,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(task.running && { running: task.running }),
     ...(task.waitsFor !== undefined && { waitsFor: task.waitsFor }),
     ...(task.sendsApart === true && { sendsApart: true as const }),
+    ...(task.runningOn !== undefined && { runningOn: task.runningOn }),
     ...(task.activityAt !== undefined &&
       task.activityAt !== updatedAt && { activityAt: task.activityAt }),
     ...(task.teamPreviewBy && { teamPreviewBy: task.teamPreviewBy }),

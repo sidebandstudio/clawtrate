@@ -2850,6 +2850,72 @@ describe("a bot's main chat", () => {
 
   const taskNamed = (e: Engine, title: string) =>
     e.record.shell().tasks.find((task) => task.title === title) as ShellTask;
+  it("#7360: restarting a file chat keeps new messages once, even across older imports and a move to the database", async () => {
+    const made = makeHome();
+    const folder = join(made.dir, "agents/main/sessions");
+    const key = "agent:main:garden";
+    const file = (sessionId: string, events: ReturnType<typeof message>[]) => {
+      write(
+        join(folder, "sessions.json"),
+        JSON.stringify({ [key]: { sessionId, label: "Garden" } }),
+      );
+      const lines = [
+        { type: "session", version: 3, id: sessionId },
+        ...events.map((event, index) => ({ ...event, parentId: events[index - 1]?.id ?? null })),
+      ];
+      write(
+        join(folder, sessionId + ".jsonl"),
+        lines.map((line) => JSON.stringify(line)).join("\n") + "\n",
+      );
+    };
+    const repeated = (id: string) => message(id, "user", "Water now?");
+    file("first", [repeated("a1"), repeated("b1"), message("c2", "assistant", "Tomorrow.")]);
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    await importAll(e);
+    const { id } = taskNamed(e, "Garden");
+    const words = () =>
+      e.record
+        .snapshot(id)
+        .messages.filter((m) => m.role !== "system")
+        .map((m) => m.text);
+    expect(words()).toEqual(["Water now?", "Water now?", "Tomorrow."]);
+    // A previous release recorded only the chat key and the physical line.
+    const record = new DatabaseSync(join(e.home, "record.sqlite"));
+    const rows = record
+      .prepare("SELECT id FROM messages WHERE task_id = ? AND role != 'system' ORDER BY ordinal")
+      .all(id);
+    rows.forEach((row, index) =>
+      record
+        .prepare("UPDATE messages SET source = ? WHERE id = ?")
+        .run(key + ":" + (index + 2), String(row.id)),
+    );
+    record.close();
+    await importAll(e);
+    expect(words()).toHaveLength(3);
+
+    const next = [
+      repeated("a1"),
+      repeated("b1"),
+      repeated("c1"),
+      message("d2", "assistant", "Today."),
+    ];
+    file("second", next);
+    await importAll(e);
+    const expected = ["Water now?", "Water now?", "Tomorrow.", "Water now?", "Today."];
+    expect(words()).toEqual(expected);
+    await importAll(e);
+    expect(words()).toEqual(expected);
+
+    // The database numbers its events without the header line.
+    const db = new DatabaseSync(agentDatabase(made), { enableForeignKeyConstraints: false });
+    writeChat(db, key, { sessionId: "second", label: "Garden" }, [
+      { id: "second", rows: next.map((event, i) => ({ seq: i + 1, event })) },
+    ]);
+    db.close();
+    await importAll(e);
+    expect(words()).toEqual(expected);
+  });
+
   /** The person's `texts` at the end of the Discord chat, which holds `c1` to the one before `from`. */
   const addToDiscord = (made: MadeHome, from: number, texts: string[], more = {}) => {
     const db = new DatabaseSync(agentDatabase(made), { enableForeignKeyConstraints: false });
