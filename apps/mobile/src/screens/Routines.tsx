@@ -1,5 +1,6 @@
 import {
   botMainConversationKey,
+  listedBots,
   MAX_SHOWN_RUNS,
   withOlderRuns,
   type Bot,
@@ -210,8 +211,10 @@ export function Routines({
       (routines.status === "loaded" && !list.loading && !list.error && !list.omitted));
   const title = detail ? redactExcerpt(detail.name) : "Routines";
   const admin = connection.status === "connected" && connection.canManage;
+  const listed = listedBots(state);
+  const startingBot = bot ?? listed.find((each) => each.isDefault) ?? listed[0];
   const canCreate =
-    bot !== null &&
+    startingBot !== undefined &&
     admin &&
     connection.gatewayId !== null &&
     !stale &&
@@ -227,7 +230,7 @@ export function Routines({
   }
   if (!admin && deleting) setDeleting(null);
   const openNew = () => {
-    if (canCreate) setEditor({ mode: "new", botId: bot.id });
+    if (canCreate) setEditor({ mode: "new", botId: startingBot.id });
   };
   const openEdit = (item: Routine) => {
     if (admin) setEditor({ mode: "edit", routine: item });
@@ -498,7 +501,7 @@ export function Routines({
             );
             if (scoped) retryBot();
             if (created) {
-              if (saved.botId === bot?.id) onRoutine(saved.id);
+              if (!bot || saved.botId === bot.id) onRoutine(saved.id);
               else onRoutine(saved.id, saved.botId);
             }
           }}

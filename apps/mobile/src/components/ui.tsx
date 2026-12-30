@@ -2,10 +2,27 @@
 // sections 3 and 4): text in one family and two weights, pill buttons, round
 // icon buttons and the status dot.
 
-import { buttonStyle, foregroundStyle, tint } from "@expo/ui/swift-ui/modifiers";
-import type { ComponentProps, ComponentRef, ReactNode, Ref } from "react";
+import { Background, Text as UIText, TextField, type TextFieldProps } from "@expo/ui/swift-ui";
+import {
+  accessibilityHidden,
+  buttonStyle,
+  fixedSize,
+  foregroundStyle,
+  lineLimit,
+  onGeometryChange,
+  tint,
+} from "@expo/ui/swift-ui/modifiers";
+import {
+  useEffect,
+  useState,
+  type ComponentProps,
+  type ComponentRef,
+  type ReactNode,
+  type Ref,
+} from "react";
 import {
   type ColorValue,
+  Keyboard,
   Pressable,
   Text,
   type ModalProps,
@@ -16,6 +33,7 @@ import {
   type TextStyle,
   type ViewStyle,
 } from "react-native";
+import { keyboardNow } from "../keyboard-now.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { DARK, LIGHT, type ColorToken, type Palette } from "../theme/tokens.ts";
 
@@ -35,6 +53,68 @@ export const SHEET_TURNS: ModalProps["supportedOrientations"] = ["portrait", "la
 export const NATIVE_ACCENT = {
   dynamic: { light: LIGHT.accent, dark: DARK.accent },
 } as unknown as ColorValue;
+
+function useKeyboardTop(focused: boolean) {
+  const [top, setTop] = useState<number>();
+  useEffect(() => {
+    if (!focused) return;
+    // iOS includes the keyboard toolbar in the reported frame.
+    const update = () => setTop(keyboardNow()?.screenY);
+    update();
+    const shown = Keyboard.addListener("keyboardWillShow", update);
+    const changed = Keyboard.addListener("keyboardWillChangeFrame", update);
+    const hidden = Keyboard.addListener("keyboardWillHide", update);
+    return () => {
+      shown.remove();
+      changed.remove();
+      hidden.remove();
+    };
+  }, [focused]);
+  return focused ? top : undefined;
+}
+
+export function MultilineField({
+  min,
+  max,
+  modifiers = [],
+  ...props
+}: Omit<TextFieldProps, "axis" | "onFocusChange"> & {
+  min: number;
+  max: number;
+}) {
+  const [focused, onFocusChange] = useState(false);
+  const keyboard = useKeyboardTop(focused);
+  const [top, setTop] = useState(0);
+  const [line, setLine] = useState(0);
+  const lines =
+    keyboard && line ? Math.max(1, Math.min(max, Math.floor((keyboard - top) / line))) : null;
+  const limit = lineLimit(lines ? { min: lines, max: lines } : { min, max });
+  return (
+    <Background alignment="top">
+      <TextField
+        {...props}
+        axis="vertical"
+        onFocusChange={onFocusChange}
+        modifiers={[...modifiers, limit]}
+      />
+      {/* Blank lines measure the native line spacing at this text size, independently of the field's own limit. */}
+      <Background.Content>
+        <UIText
+          modifiers={[
+            accessibilityHidden(),
+            fixedSize(),
+            onGeometryChange(({ y, height }) => {
+              setTop(y);
+              setLine(Math.round(height / max));
+            }),
+          ]}
+        >
+          {"\n".repeat(max - 1)}
+        </UIText>
+      </Background.Content>
+    </Background>
+  );
+}
 
 type Weight = "regular" | "medium" | "strong";
 

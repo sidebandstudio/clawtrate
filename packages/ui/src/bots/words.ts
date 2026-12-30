@@ -65,7 +65,7 @@ export const FIRST_PERMISSION = {
  * no agent given, only what every agent asks about.
  */
 export const askFirstLine = (name: string, agent?: string | null, isNew = false): string =>
-  `${name} asks you before it changes anything or ${asksAboutCommands(agent ?? "", isNew || !agent)}.`;
+  `${name} asks${isNew ? " you" : ""} before it changes anything or ${asksAboutCommands(agent ?? "", isNew || !agent)}.`;
 /** After it, where the bot's apps are and it changes their entries with no card. */
 export const APPS_UNASKED =
   "It can change entries in its apps without asking. You can undo that under What changed.";
@@ -342,6 +342,9 @@ export function engineCreateLine(
 export const goneLine = (name: string): string =>
   `${name} isn't available right now. Choose a subscription.`;
 
+export const updateToAsk = (name: string, computer: string) =>
+  `Update ${name} on ${computer} to use ${ASK_FIRST_LABEL}.`;
+
 /**
  * On the engine, why the bot `name` can't ask before changes on `account`: its agent doesn't do that
  * there yet, or its program on `computer` is too old for it. Null for one it can, and on an account
@@ -355,7 +358,10 @@ export const cantAskLine = (
   account?.asksNotYet
     ? asksNotYetLine(ENGINE_AGENT_NAMES[account.provider] ?? providerName(account.provider), name)
     : account?.programNeeds === "asks"
-      ? `Update ${ENGINE_AGENT_NAMES[account.provider] ?? providerName(account.provider)} on ${computer} to use ${ASK_FIRST_LABEL}.`
+      ? updateToAsk(
+          ENGINE_AGENT_NAMES[account.provider] ?? providerName(account.provider),
+          computer,
+        )
       : null;
 
 /** How old a lock's evidence is, against the connection it is shown on. */

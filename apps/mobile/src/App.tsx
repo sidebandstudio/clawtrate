@@ -6,14 +6,16 @@
 // and the new-bot sheets open over the stack. The shell stays up through every reconnect once it
 // has something to show.
 
-import { BOT_FILE_FORMAT, MAX_FILE_BYTES } from "@clawtrate/core";
-import type {
-  AppSummary,
-  Bot,
-  ClawtrateState,
-  ConnectionError,
-  Task,
-  ThreadLink,
+import {
+  BOT_FILE_FORMAT,
+  MAX_FILE_BYTES,
+  serviceWaitId,
+  type AppSummary,
+  type Bot,
+  type ClawtrateState,
+  type ConnectionError,
+  type Task,
+  type ThreadLink,
 } from "@clawtrate/core";
 import * as Haptics from "expo-haptics";
 import { DEVICE_SESSION_ENDED } from "@clawtrate/engine-client";
@@ -89,6 +91,7 @@ import {
 import { Home } from "./screens/Home.tsx";
 import { NewBotSheet } from "./screens/NewBot.tsx";
 import { DuplicateSheet, ImportSheet } from "./components/BotCopy.tsx";
+import { BotDeleteNotice, type DeletedBot } from "./components/BotDeleteNotice.tsx";
 import { FileBotSheet } from "./components/Attach.tsx";
 import { DeleteBotSheet } from "./components/DeleteBotSheet.tsx";
 import { useFirstBot } from "./presentation/first-bot.ts";
@@ -213,7 +216,7 @@ type StackParams = {
   settings: undefined;
   newBot: undefined;
   import: { file?: PickedFile } | undefined;
-  deleteBot: { bot: Bot; name: string };
+  deleteBot: { bot: Bot; name: string; open: string | null };
 };
 type StackRoute = { name: keyof StackParams; key?: string; params?: object | undefined };
 /** The open Duo's list pane: its root shows Home or the list beside the chat, its pages go over it. */
@@ -320,6 +323,7 @@ function workRoute(state: ClawtrateState, row: WorkRow, from: WorkList): Route {
   return row.task
     ? {
         ...conversationRoute(state, row.chat ?? row.task, from),
+        ...(row.card?.startsWith(serviceWaitId("")) && { service: row.card }),
         ...(row.chat ? { question: null } : "question" in row ? { question: row.question } : {}),
       }
     : { name: "new", botId: row.bot.id, key: null, from };
@@ -374,6 +378,9 @@ function Screens({
   const shown =
     routeShown.name === "task" && !routeTask(state, routeShown) ? back(routeShown) : routeShown;
   const [overApps, setOverApps] = useState(false);
+  const [deleted, setDeleted] = useState<DeletedBot | null>(null);
+  const dismissDeleted = useCallback(() => setDeleted(null), []);
+  if (deleted && deleted.stamp.gatewayId !== state.connection.gatewayId) setDeleted(null);
   const [stackName, setStackName] = useState<string>("home");
   const [ready, becameReady] = useReducer((count: number) => count + 1, 0);
   const workFirst = !!engine;
@@ -1372,7 +1379,8 @@ function Screens({
           onBack={goBack}
           backMenu={backMenu}
           places={workFirst ? places : undefined}
-          resume={route.from === "home" && !("question" in route)}
+          resume={route.from === "home" && !("question" in route) && !("service" in route)}
+          service={"service" in route ? route.service : undefined}
           question={"question" in route ? route.question : undefined}
           onRead={onRead}
           covered={!focused}
@@ -1961,6 +1969,7 @@ function Screens({
                     profileBot &&
                     (profile.page === "usage" ? (
                       <ProfileUsage
+                        stamp={profile}
                         bot={profileBot}
                         state={state}
                         now={now}
@@ -2018,7 +2027,13 @@ function Screens({
                         onUsage={() => push({ ...profile, page: "usage" })}
                         onFiles={() => push({ ...profile, page: "files" })}
                         onDelete={(name) =>
-                          nav.dispatch(StackActions.push("deleteBot", { bot: profileBot, name }))
+                          nav.dispatch(
+                            StackActions.push("deleteBot", {
+                              bot: profileBot,
+                              name,
+                              open: profile.fromChat?.key ?? null,
+                            }),
+                          )
                         }
                         tasks={{
                           seen,
@@ -2264,6 +2279,11 @@ function Screens({
                       state={state}
                       onClose={() => navigation.goBack()}
                       onStack={{
+                        deleted: (stamp) => {
+                          const { bot, name, open } = route.params;
+                          navigation.goBack();
+                          setDeleted({ sheet: route.key, botId: bot.id, name, open, stamp });
+                        },
                         short: () =>
                           navigation.setOptions({ sheetAllowedDetents: "fitToContents" }),
                       }}
@@ -2275,6 +2295,17 @@ function Screens({
             </Stack.Screen>
           </Stack.Navigator>
         </NavigationContainer>
+        {deleted && workClient && (
+          <BotDeleteNotice
+            key={deleted.sheet}
+            deleted={deleted}
+            work={workClient}
+            screen={searching || paneSearching ? "search" : routeShown}
+            covered={SHEETS.includes(stackName) || settingsOpen || !!duplicating}
+            onOpen={selectTask}
+            onDismiss={dismissDeleted}
+          />
+        )}
       </View>
       {/* Home's gear opens it, and a chat's Mark as yours wherever the chat is. */}
       {!settingsOnStack && (show.list === "home" || settingsOpen) && (

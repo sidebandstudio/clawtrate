@@ -23,6 +23,7 @@ import {
 import { asksNotYetLine, notYetOn } from "../../../../packages/ui/src/bots/asks-not-yet.ts";
 import { botListStamp, editStamp } from "../../../../packages/ui/src/stamp.ts";
 import { makesBots } from "../../../../packages/ui/src/whose.ts";
+import { useAgentSignIn } from "../agent-sign-in.ts";
 import { READS_STORE } from "../reads-store.ts";
 import { useRuntime } from "../runtime.ts";
 import type { PhoneAsk } from "../setup-asks.ts";
@@ -96,6 +97,8 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
   const tried = useRef<TriedCreate | null>(null);
   const pending = useRef(false);
   const shown = !sample && canMake(state);
+  // Opening the browser can drop the connection and unmount Home until the phone comes back.
+  const signIn = useAgentSignIn(state);
   const { connection, accounts } = state;
   const key = "clawtrate.starters." + connection.gatewayId;
 
@@ -281,7 +284,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
     state.apps?.some((app) => app.saved)
   )
     return { first: null, starters };
-  const { on, shared, answering, failed, ready } = botAccounts(state, shown);
+  const { on, shared, answering, failed, ready, setup } = botAccounts(state, shown, signIn.busy);
   const agents = new Map<string, (typeof answering)[number]>();
   for (const account of answering) {
     if (account.startsHere || !agents.has(account.provider)) agents.set(account.provider, account);
@@ -301,7 +304,8 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
   else if (!name) disabled = "Enter a name.";
   else if (failed) disabled = `Couldn't load the accounts on ${machine}.`;
   else if (!ready) disabled = "Loading accounts…";
-  else if (!choices.length) disabled = noAccountsOn(machine, accounts);
+  else if (!choices.length)
+    disabled = setup ? engineCreateLine(null, false, machine) : noAccountsOn(machine, accounts);
   else if (!choice) disabled = engineCreateLine(null, true, machine);
   else if (!plan) disabled = "Loading accounts…";
   // Nothing is chosen for them: the screen has the choice.
@@ -365,6 +369,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
       ...draft,
       account: choice?.id ?? null,
       choices,
+      setup: setup && { ...setup, ...signIn },
       notYet,
       free,
       on: machine,

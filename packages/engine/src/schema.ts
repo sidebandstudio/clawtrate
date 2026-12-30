@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { stmt } from "./statements.ts";
 
 /** The migration that made the shared skills' tables (`library/rows.ts`). */
 export const LIBRARY_MIGRATION = 93;
@@ -2816,7 +2817,7 @@ export function transaction<T>(
 }
 
 export function readMeta(db: DatabaseSync, key: string): string | undefined {
-  const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(key);
+  const row = stmt(db, "SELECT value FROM meta WHERE key = ?").get(key);
   return row === undefined ? undefined : String(row.value);
 }
 

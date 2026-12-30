@@ -19,7 +19,8 @@ import {
 } from "./computer-requests.ts";
 import { computerNames } from "./computer-names.ts";
 import type { DirectRequest } from "./bots/work.ts";
-import { reviewGuard } from "./checkins/commands.ts";
+import { CHANGED, reviewGuard } from "./checkins/commands.ts";
+import type { CheckFiles } from "./checkins/scheduler.ts";
 import type { ListedCheckIn, ShownCheckIn } from "./checkins/state.ts";
 import {
   createDevices,
@@ -130,6 +131,7 @@ import { createKeyWay, KEY_PATH } from "./key-way.ts";
 import { noKeyOf, type EngineKey } from "./lan/key.ts";
 import { LAN_HOST, type Lan } from "./lan/lan.ts";
 import { readHelp, type HelpThere } from "./help.ts";
+import { unsavedOf } from "./apps/apps.ts";
 import { APPS_OFF } from "./apps/on.ts";
 import { compiledSources } from "./apps/source.ts";
 import type { KeptAppSource } from "./apps/reads.ts";
@@ -204,6 +206,7 @@ import {
   DECLINE,
   MAIL_SEND,
   STILL_ARRIVING,
+  waitsForWords,
 } from "./turns/commands.ts";
 import { isOfImport } from "./import/record.ts";
 import { NOT_SETTLEABLE } from "./import/started.ts";
@@ -426,7 +429,7 @@ export interface EngineServerOptions {
   ownerSecret: string;
   host?: string;
   /** The ids of a routine's files whose bytes are gone, of those not known to be; none without it. */
-  lostFiles?: (checkInId: string) => string[];
+  lostFiles?: CheckFiles;
   /** The engine's own key: `/key` answers with it, and every `welcome` names it. */
   key?: EngineKey;
   /** 0, the default, lets the system pick. */
@@ -1382,6 +1385,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    */
   const shellFrame = (
     connection: Connection,
+    apart: readonly string[] = [],
     { shell, teamChats } = readShell(connection.apps, needsWidgets(connection)),
   ): ShellFrame => {
     if (isUnclaimed(connection))
@@ -1487,6 +1491,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             ({ waitsFor: machine, teamChat, askedFromChat, teamPreviewBy, ...task }) => ({
               ...task,
               ...(managing && machine !== undefined && { waitsFor: machine }),
+              ...(apart.includes(task.id) && { sendsApart: true as const }),
               ...(connection.botTeams && askedFromChat && { askedFromChat }),
               ...(connection.botTeams && teamChat && { teamChat }),
               ...(connection.botTeams &&
@@ -2535,8 +2540,16 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ? ""
       : `${from.allowed} ${from.owner} ${from.person ?? ""} ${from.device ?? ""}`;
   };
+  /** The chats whose running turn doesn't take the connection's words, by whose it holds. */
+  const apartFor = (connection: Connection): string[] => {
+    const { scopes = [], deviceId } = connection;
+    const from = fromOf(scopes, deviceId);
+    if (from === undefined) return [];
+    const isTheirs = (device: string | null) => isTheirCall(device, scopes, deviceId);
+    return record.view((state) => waitsForWords(state, { from, isTheirs }));
+  };
   /** All that decides what of the list of chats a connection is sent, a part on each line. */
-  const shellKey = (connection: Connection): string =>
+  const shellKey = (connection: Connection, apart: readonly string[]): string =>
     [
       seesAccounts(connection),
       seesFolders(connection),
@@ -2563,6 +2576,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       seesPeople(connection),
       whoseLinks(connection),
       connection.needsPlan,
+      apart,
       [...connection.kinds].sort(),
     ]
       .map(String)
@@ -2649,8 +2663,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const shellViews = new Map<string, ShellView>();
   /** The shell `connection` is sent next: whole, or what changed since the one before (`changes`). */
   const nextShell = (connection: Connection, shell?: ReturnType<typeof readShell>): string => {
-    const key = shellKey(connection);
-    const view = shellViews.get(key) ?? { frame: shellFrame(connection, shell) };
+    const apart = apartFor(connection);
+    const key = shellKey(connection, apart);
+    const view = shellViews.get(key) ?? { frame: shellFrame(connection, apart, shell) };
     shellViews.set(key, view);
     const { frame } = view;
     const held = connection.rows;
@@ -2792,6 +2807,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
 
+  // A checked Run now goes through receive again for fresh permissions, without a second read.
+  const checked = new WeakMap<ClientFrame, string[]>();
   type PutBack = boolean | "keptOther";
   const command = (
     scopes: readonly Scope[],
@@ -2804,7 +2821,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     /** For the Undo of an app's own setting alone: whether it is this person's (`isTheirApp`). */
     theirs?: boolean,
     looked = false,
-  ): ServerFrame => {
+  ): ServerFrame | undefined => {
     const { id, kind, payload } = frame;
     const viewer = viewerOf(connection);
     if (id.startsWith(REPORT_ID_PREFIX))
@@ -3077,9 +3094,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const from = fromOf(scopes, deviceId);
       // Run now never starts without a file of the routine: one gone is found and named first.
       const lost =
-        kind === "checkin.run" || kind === "checkin.run.reviewed"
-          ? (options.lostFiles?.(String(payload.checkInId)) ?? [])
+        (kind === "checkin.run" || kind === "checkin.run.reviewed") && !record.decided([id]).has(id)
+          ? (checked.get(frame) ??
+            options.lostFiles?.(String(payload.checkInId), connection.gone.signal) ??
+            [])
           : [];
+      if (!Array.isArray(lost))
+        return void lost.then((ids) => {
+          if (closing || connection.gone.signal.aborted) return;
+          if (!ids)
+            return send(connection, { t: "result", id, ok: false, reason: CHANGED.refused });
+          checked.set(frame, ids);
+          receive(connection, frame);
+        });
       if (lost.length > 0)
         record.commit({
           id: `${REPORT_ID_PREFIX}checkin-lost:${randomUUID()}`,
@@ -3118,12 +3145,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (committed && receipt.status === "refused" && kind === "bot.purge") {
         const botId = String(payload.botId);
         const isKept = record.view(
-          (state) => state.bot(botId)?.status === "removed" && state.botAppCount(botId) > 0,
+          (state) =>
+            state.bot(botId)?.status === "removed" && state.botUnsavedApps(botId).length > 0,
         );
         if (isKept)
           record.commit({
             id: `${REPORT_ID_PREFIX}bot-kept:${randomUUID()}`,
-            ...{ kind: "bot.restore", payload: { botId }, at: clock.now() },
+            ...{ kind: "bot.kept", payload: { botId }, at: clock.now() },
           });
       }
       // It changed nothing in the shell, and its answer waits in the app on one with its `sequence`.
@@ -3264,11 +3292,26 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     role: Standing | undefined,
   ): ServerFrame | Promise<ServerFrame> => {
     const { id, kind } = frame;
+    // Which apps would go with a chat or a bot is told only to who may delete it.
+    const deletes =
+      kind === "task.waiting" ? "task.delete" : kind === "bot.teams" ? "bot.purge" : undefined;
+    let mayDelete = false;
+    if (deletes !== undefined) {
+      const viewer = viewerOf(connection);
+      const own = names.own();
+      mayDelete =
+        scopes.includes(commandScope(deletes)!) &&
+        roleRefusal(role, deletes) === undefined &&
+        record.view((state) => notWritten(state, viewer, deletes, frame.payload, own)) ===
+          undefined;
+    }
     // What runs used isn't a Member's to see: they get the counts alone, as from an engine before it.
     const payload =
       role === "member" && kind === "work.counts"
         ? { ...frame.payload, use: false }
-        : frame.payload;
+        : deletes !== undefined
+          ? { ...frame.payload, mayDelete }
+          : frame.payload;
     const [needs, table] =
       frame.t === "read"
         ? [readScope(kind), readTable]
@@ -3307,8 +3350,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       caller.cantWrite?.(String(payload.taskId))
     ) {
       // Nothing of theirs waits there. One who may delete it is still told what goes with it.
-      const unsavedApps = record.view((state) => state.unsavedApps(String(payload.taskId)));
-      const value = { count: 0, last: null, ...(unsavedApps > 0 && { unsavedApps }) };
+      const apps = record.view((state) => state.unsavedApps(String(payload.taskId)));
+      const value = { count: 0, last: null, ...unsavedOf(apps, mayDelete) };
       return { t: "answer", id, ok: true, value };
     }
     // A routine takes files only from a chat of its person's (`chosenFiles`): none is offered
@@ -4027,6 +4070,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const { sequence, task, waits, ...rest } = snapshot;
     connection.tasks.set(taskId, sequence);
     connection.refreshes.delete(taskId);
+    // A device may have changed while the app held the line that names it above this page.
+    if (
+      upToDate &&
+      rest.earlier &&
+      !rest.messages.some(({ line }) => line?.kind === "accounts-ended")
+    )
+      upToDate = record.view((state) => state.endedByDevice(taskId) === undefined);
     const held = heldFor(rest, connection);
     const waiting = waits && heldFor({ messages: waits, turns: [] }, connection).messages;
     const shown = task && chatsFor([task], viewerOf(connection))[0];
@@ -4665,6 +4715,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             theirs,
             looked,
           );
+          if (!result) return;
           // Which app a message came from, a new task's first one and an answer to a bot's question
           // too, so a bot's list of computers asks that one, and the app's own settings only that
           // one (#3873).
@@ -4848,10 +4899,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           );
           const deliver = readingPage ? writeText : sendText;
           if (Buffer.byteLength(text) <= MAX_ANSWER_BYTES) return deliver(connection, text);
-          const oldest =
+          const messages =
             history && answer.t === "answer" && answer.ok
-              ? (answer.value as { messages: Message[] }).messages[0]?.id
+              ? (answer.value as { messages: Message[] }).messages
               : undefined;
+          // Escaping and the viewer's fields can put a page over the limit after its size check.
+          if (messages && messages.length > 1) {
+            const payload = { ...request.payload, limit: Math.floor(messages.length / 2) };
+            const smaller = direct(scopes, { ...request, payload }, connection, caller, role);
+            if (smaller instanceof Promise) return void smaller.then(reply);
+            return reply(smaller);
+          }
+          const oldest = messages?.[0]?.id;
           const tooLarge: ServerFrame = {
             t: "answer",
             id: frame.id,

@@ -28,6 +28,7 @@ import {
   toShellBot,
   withAsksWithout,
 } from "./bots/record.ts";
+import { keepLeadOnly } from "./bots/lead-only.ts";
 import { withTeamChats } from "./bots/team-chat.ts";
 import { shellBotTeams } from "./bots/teams.ts";
 import * as access from "./connections/log.ts";
@@ -157,6 +158,7 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
   refusedKind:
     row.refused_kind === "active-run" ||
     row.refused_kind === "new-messages" ||
+    row.refused_kind === "bot-kept" ||
     row.refused_kind === "undo-blocked" ||
     row.refused_kind === "undo-unfinished" ||
     row.refused_kind === "group-unavailable" ||
@@ -223,6 +225,7 @@ export class EngineRecord {
   readonly #accessExpiry: ReturnType<typeof access.expireAccess>;
   readonly #retries = new Set<NodeJS.Timeout>();
   readonly #newId: () => string;
+  readonly #thinned: log.ThinnedReplies = new Map();
   readonly #listeners = new Set<EventListener>();
   readonly #wakers = new Set<() => void>();
   readonly #outbox: StoredEvent[] = [];
@@ -234,6 +237,7 @@ export class EngineRecord {
   constructor(db: DatabaseSync, options: RecordOptions) {
     this.#db = db;
     this.#accessExpiry = access.expireAccess(db);
+    transaction(db, () => keepLeadOnly(db));
     this.#botsRoot = options.botsRoot;
     const { botsRoot } = options;
     if (botsRoot !== undefined) {
@@ -994,6 +998,10 @@ export class EngineRecord {
   subscribe(listener: EventListener): () => void {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
+  }
+
+  thin(now: number): boolean {
+    return transaction(this.#db, () => log.thin(this.#db, now, this.#thinned));
   }
 
   /**

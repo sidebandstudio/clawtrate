@@ -18,6 +18,7 @@ import {
   uncheckedAgent,
 } from "../../../../packages/ui/src/bots/words.ts";
 import { atStart } from "../../../../packages/ui/src/format.ts";
+import { AgentSetup } from "../components/AgentSetup.tsx";
 import { Composer } from "../components/Composer.tsx";
 import {
   capturePicture,
@@ -279,6 +280,8 @@ export function FirstBot({
             <Txt size={S["text-sm"]} color="text-muted">
               You can change the name and picture in Profile.
             </Txt>
+          ) : first.setup ? (
+            <AgentSetup state={state} setup={first.setup} />
           ) : first.free ? (
             <FreeModels
               account={first.free}

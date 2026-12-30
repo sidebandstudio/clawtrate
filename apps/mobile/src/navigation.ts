@@ -3,6 +3,8 @@
 import {
   botMainConversation,
   botMainConversationKey,
+  openServiceWaits,
+  serviceWaitId,
   sha256Hex,
   utf8Bytes,
   type Bot,
@@ -53,6 +55,7 @@ type TaskConversationRoute = {
   key: string;
   from?: "search" | "message" | WorkList;
   question?: string | null;
+  service?: string;
   app?: string | undefined;
   main?: true;
   write?: true;
@@ -146,7 +149,13 @@ export function tappedRoute(
   // By the task alone: a newer engine names the bot by a code or the task's id (#6376).
   const tasks = Object.values(state.tasksByBot).flat();
   const task = tasks.find((task) => task.key === tap.taskId);
-  const chat = task && conversationRoute(state, teamSource(tasks, task) ?? task);
+  // The notification names only the task, so open its oldest waiting card.
+  const wait = task && openServiceWaits(task)[0];
+  const chat =
+    task &&
+    (wait
+      ? { ...conversationRoute(state, task), service: serviceWaitId(wait.seq) }
+      : conversationRoute(state, teamSource(tasks, task) ?? task));
   if (
     tap.appId &&
     !tap.say &&

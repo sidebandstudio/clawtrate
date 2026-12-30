@@ -39,6 +39,7 @@ import { MANAGING, OWNERS_CHANGES, TOOLS } from "../src/tools/server.ts";
 import { T3_CODE_TOOLS } from "../src/tools/t3code.ts";
 import { ToolRefusal, type Tool, type ToolContext } from "../src/tools/tool.ts";
 import { createUploads } from "../src/tools/uploads.ts";
+import { waitsForWords } from "../src/turns/commands.ts";
 import {
   askedBy,
   asksForWords,
@@ -627,7 +628,45 @@ describe("#3617: what each role may ask for", () => {
       },
     });
     expect(receipt.error).toBeNull();
-    expect((await read()).value).toEqual({ count: 0, last: null, unsavedApps: 1 });
+    expect((await read()).value).toEqual({
+      ...{ count: 0, last: null, unsavedApps: 1 },
+      unsavedAppIds: receipt.made,
+    });
+  });
+
+  it("#7342: which unsaved apps go with a chat or a bot is told only to who may delete it, also once the bot was removed with its folder kept", async () => {
+    const e = engine();
+    const { sam, kit, nobody, me } = await apps(e);
+    const taskId = e.chat(e.ada, MEMBERS);
+    const { receipt } = e.record.commit({
+      ...{ id: "make-lifts", kind: "app.make", at: 5_000 },
+      payload: {
+        ...{ botId: e.ada, taskId, name: "Lifts", icon: "dumbbell", tint: "green" },
+        ...{ collections: [], kind: "html", source: "<p>Lifts</p>" },
+      },
+    });
+    const ids = receipt.made;
+    // What a device says of itself changes nothing.
+    const told = async (peer: Peer) => {
+      const said = async (kind: string, payload: Frame) =>
+        (await request(peer, "read", kind, { ...payload, mayDelete: true })).value;
+      return [
+        await said("task.waiting", { taskId }),
+        await said("bot.teams", { botId: e.ada, deleting: true }),
+      ];
+    };
+    const check = async () => {
+      for (const peer of [sam, nobody]) {
+        const said = await told(peer);
+        expect(said).toMatchObject([{ unsavedApps: 1 }, { appCount: 1 }]);
+        expect(JSON.stringify(said)).not.toContain(ids[0]);
+      }
+      for (const peer of [kit, me])
+        expect(await told(peer)).toMatchObject([{ unsavedAppIds: ids }, { appIds: ids }]);
+    };
+    await check();
+    e.db.prepare("UPDATE bots SET status = 'removed' WHERE id = ?").run(e.ada);
+    await check();
   });
 
   /** Sam, a Member, Kit, a Manager, and the owner, each on their app, once there is a team. */
@@ -3848,6 +3887,119 @@ describe("#3617: a turn that holds a Member's words", () => {
     // A turn another's words joined is nobody's to join.
     e.joins(mine!, MEMBERS);
     expect(joined(OWNERS)).toEqual([false, false, false, false]);
+  });
+});
+
+describe("#6968: whose message waits, said before it is sent", () => {
+  /** A device for each of `people`, all following the list of chats. */
+  async function lists(
+    e: ReturnType<typeof engine>,
+    people: (string | null)[],
+    scopes: Scope[] = DEVICES,
+  ) {
+    const tokens = people.map((person) => deviceOf(e, person, scopes));
+    const { port } = await serve(e.record);
+    const peers = [await owner(port)];
+    for (const credential of tokens) peers.push((await welcomed(port, { credential })).peer);
+    const last = new Map<Peer, Frame>();
+    for (const peer of peers) peer.send({ t: "follow", stream: "shell" });
+    /** The chat as each connection was last sent it, by what it was sent on its own. */
+    const rows = async (taskId: string) => {
+      const found: Frame[] = [];
+      for (const peer of peers) {
+        peer.send({ t: "ping" });
+        await until(peer, (frame) => {
+          if (frame.t === "shell") last.set(peer, frame);
+          return frame.t === "pong";
+        });
+        const { tasks } = last.get(peer)!;
+        found.push((tasks as Frame[]).find(({ id }) => id === taskId)!);
+      }
+      return found;
+    };
+    const waits = async (taskId: string) =>
+      (await rows(taskId)).map(({ sendsApart }) => sendsApart === true);
+    /** Whether a message sent there now waits. */
+    const sent = async (peer: Peer, taskId: string) => {
+      const { made } = await request(peer, "command", "message.send", { taskId, text: "And?" });
+      const id = (made as string[])[0]!;
+      return e.record.view((state) => state.turnOfMessage(id)?.status === "queued");
+    };
+    return { peers, rows, waits, sent };
+  }
+
+  it("#6968: each person is told as the run's words change, on every device of theirs, and only in a chat they can write in", async () => {
+    const e = engine();
+    addPerson(e.db);
+    const sams = e.working(e.ada, MEMBERS);
+    const { peers, waits, sent } = await lists(e, ["sam", "sam", null]);
+    expect(await waits(sams.taskId)).toEqual([false, false, false, false]);
+    expect(await sent(peers[1]!, sams.taskId)).toBe(false);
+    // The owner's answer is in the run now: it is nobody's to add to.
+    e.joins(sams, OWNERS);
+    expect(await waits(sams.taskId)).toEqual([false, true, true, false]);
+    expect(await sent(peers[2]!, sams.taskId)).toBe(true);
+    e.end(sams.turnId);
+    expect(await waits(sams.taskId)).toEqual([false, false, false, false]);
+    // The one that waited is all Sam's.
+    e.begin(e.record.view((state) => state.activeTurns(sams.taskId))[0]!.id);
+    expect(await waits(sams.taskId)).toEqual([false, false, false, false]);
+  });
+
+  it("#6968: a Member isn't told that the owner's run holds someone else's words, nor why their own message waits", async () => {
+    const e = engine();
+    addPerson(e.db);
+    const mine = e.working(e.ada, OWNERS);
+    const sams = e.working(e.ada, MEMBERS);
+    const { rows, waits } = await lists(e, ["sam"]);
+    const before = (await rows(sams.taskId))[1]!;
+    const seen = (await rows(mine.taskId))[1]!;
+    e.joins(mine, MEMBERS);
+    e.joins(sams, OWNERS);
+    expect(await waits(mine.taskId)).toEqual([true, false]);
+    expect(Object.keys((await rows(mine.taskId))[1]!).sort()).toEqual(Object.keys(seen).sort());
+    const now = (await rows(sams.taskId))[1]!;
+    const { sendsApart, ...rest } = now;
+    expect(sendsApart).toBe(true);
+    expect(Object.keys(rest).sort()).toEqual(Object.keys(before).sort());
+  });
+
+  it("#6968: a message waits beside a run of words nobody is recorded for, and beside one begun with more rights than it is sent with", async () => {
+    const e = engine();
+    addPerson(e.db);
+    addPerson(e.db, "kit", "manager");
+    // The owner is known by what they send first.
+    e.working(e.ada, OWNERS);
+    const carried = e.send(e.chat(e.ada, OWNERS));
+    const kits = e.working(e.ada, MANAGERS);
+    // A device of Kit's that may only send messages.
+    const { peers, waits, sent } = await lists(e, ["kit"], ["read", "operate"]);
+    expect(await waits(carried.taskId)).toEqual([true, false]);
+    expect(await sent(peers[0]!, carried.taskId)).toBe(true);
+    expect(await waits(kits.taskId)).toEqual([false, true]);
+    expect(await sent(peers[1]!, kits.taskId)).toBe(true);
+    // Once Kit is a Member, so are the words of that run.
+    e.db.exec("UPDATE people SET role = 'member' WHERE id = 'kit'");
+    e.chat(e.ada, OWNERS);
+    expect(await waits(kits.taskId)).toEqual([false, false]);
+    expect(await sent(peers[1]!, kits.taskId)).toBe(false);
+  });
+
+  it("#6968: only chats with a run under way are looked at, and none with one person and no call", () => {
+    const e = engine();
+    for (let n = 0; n < 20; n++) e.chat(e.ada, OWNERS);
+    const mine = e.working(e.ada, OWNERS);
+    const looked = () =>
+      e.record.view((state) => {
+        const at: string[] = [];
+        const runningTurn = (id: string) => (at.push(id), state.runningTurn(id));
+        const sender = { from: OWNERS, isTheirs: () => true };
+        expect(waitsForWords({ ...state, runningTurn }, sender)).toEqual([]);
+        return at;
+      });
+    expect(looked()).toEqual([]);
+    addPerson(e.db);
+    expect(looked()).toEqual([mine.taskId]);
   });
 });
 

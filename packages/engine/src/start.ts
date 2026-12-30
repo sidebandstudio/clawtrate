@@ -598,6 +598,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   // What the control socket says of this start (`ControlEngine`).
   const start = randomUUID();
   let running = false;
+  let stopThinning = (): void => {};
   let stopLooking = (): void => {};
   /** Stops a start held for an update's decision from looking again (`activation.ts`). */
   let stopWaiting = (): void => {};
@@ -626,6 +627,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     folderChecks.abort();
     running = false;
     stopLooking();
+    stopThinning();
     stopWaiting();
     asked?.close();
     // From here no folder read waits for a helper to start.
@@ -887,11 +889,20 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     // one store in the home. A file a sweep can't remove is told to `log`, or with none on standard
     // error, never thrown from the record's listener or an upload's end.
     const files = createFileStore(folder, { log: log ?? fileNotRemovedToStderr });
-    const lostFiles = (checkInId: string) =>
-      newlyLost(
-        held.view((state) => state.keptFiles(checkInId)),
-        files.path,
-      );
+    const lostFiles = (checkInId: string, stop: AbortSignal) => {
+      const kept = held.view((state) => state.keptFiles(checkInId));
+      if (!kept.length || kept.some((file) => file.lost)) return [];
+      const edit = new AbortController();
+      const unsubscribe = held.subscribe(({ kind, payload }) => {
+        if (
+          payload.checkInId === checkInId &&
+          (kind === "checkin.changed" || kind === "checkin.removed")
+        )
+          edit.abort();
+      });
+      const signal = AbortSignal.any([stop, edit.signal]);
+      return newlyLost(kept, files.path, signal).finally(unsubscribe);
+    };
     accounts = googleAccounts(record, options.google);
     const { setUp } = options;
     // Before the tools: a bot's Subscriptions tools reach the programs as the app's calls do.
@@ -1138,7 +1149,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...botCallers({
           ...{ record, botsRoot, profile, shared: library.copies },
           reopen: (botId) => runner?.reopen(botId),
-          skillMoved: (botId, name) => runner?.skillMoved(botId, name),
+          skillMoved: (botId, name, main) => runner?.skillMoved(botId, name, main),
         }),
         ...library.callers,
         // A host may come without a view, so one that has it, or a virtual screen, takes this over.
@@ -1289,6 +1300,17 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         stopLooking = clock.after(EXPIRED_LOOK_MS, lookForExpired);
       };
       lookForExpired();
+      // Yield to sockets and turns between batches, even with years of events to clear.
+      const thin = (): void => {
+        let delay = 60_000;
+        try {
+          if (record.thin(clock.now())) delay = 25;
+        } catch {
+          log?.("Could not remove old reply pieces. Will try again in a minute.");
+        }
+        stopThinning = clock.after(delay, thin);
+      };
+      stopThinning = clock.after(1000, thin);
       // This is the engine the update ended on: the bot's task says how it went.
       asked?.sayRestarted(sentBack);
       if (!checked) {
