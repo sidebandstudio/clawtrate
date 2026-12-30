@@ -6,6 +6,7 @@ import { ScriptedAgent } from "@clawtrate/agents";
 import { botMainConversation, type ClawtrateState } from "@clawtrate/core";
 import { startEngine } from "@clawtrate/engine";
 import { askControlWithin } from "@clawtrate/engine/control";
+import type { DeviceSummary } from "@clawtrate/engine/wire";
 import {
   createEngineClient,
   createEngineSession,
@@ -332,8 +333,7 @@ export async function engineBox(
   onTestFinished(() => owner.stop());
   void owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
   await until(owner.store, (state) => state.connection.status === "connected");
-  const devices = async () =>
-    (await owner.read("devices.list", {})) as { id: string; name: string }[];
+  const devices = async () => (await owner.read("devices.list", {})) as DeviceSummary[];
   /**
    * The engine goes and starts again on the same home and port, as its own update restarts it: the
    * forward in front of it stays, and a dial meanwhile is ended, as one to an engine that isn't

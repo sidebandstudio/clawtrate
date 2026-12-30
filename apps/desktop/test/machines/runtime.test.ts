@@ -1933,14 +1933,23 @@ describe("a machine reached over SSH", () => {
       runtime.add("box");
       expect((await ended(runtime)).status).toBe("done");
       await onMachine(runtime);
-      const devices = await box.devices();
-      expect(devices).toHaveLength(1);
+      // A frame on the live connection can advance both activity times.
+      const pairings = async () =>
+        (await box.devices()).map(({ activeAt: _active, lastSeenAt: _seen, ...device }) => device);
+      const devices = await pairings();
+      const { client, self } = runtime.devicesOn()!;
+      const { hello } = client.state.connection;
+      expect(devices).toMatchObject([{ id: self, connected: true }]);
       const before = fake.calls.length;
       expect(await runtime.makeKey()).toEqual({ state: "done" });
       expect(fake.say.key).toBeDefined();
       expect(fake.calls.slice(before)).toEqual(["new-key", "status", "forward", "pair", "close"]);
       expect(runtime.client.state.connection.status).toBe("connected");
-      expect(await box.devices()).toEqual(devices);
+      const live = runtime.devicesOn()!;
+      expect(live.client).toBe(client);
+      expect(live.client.state.connection.hello).toBe(hello);
+      expect(live.self).toBe(self);
+      expect(await pairings()).toEqual(devices);
     });
 
     it("#7445: a new key made for a phone's code leaves the connection there as it is", async () => {
