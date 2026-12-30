@@ -25,6 +25,7 @@ import {
   accountNeeds,
   accountState,
   allowedFor,
+  answerLost,
   attemptName,
   attemptWords,
   changeFailed,
@@ -261,6 +262,13 @@ describe("Connections words", () => {
     // The same from an engine before it had words for that.
     expect(over("EngineRefusal", "failed")).toBe(ACCESS_WORDS.unknown);
     expect(changeFailed(new Error("failed"))).toBe(ACCESS_WORDS.unknown);
+  });
+
+  it("#7303: a change the engine can't tell the outcome of counts as one with no answer, a refusal doesn't", () => {
+    for (const before of ["", "Error invoking remote method 'x': EngineRefusal: "]) {
+      expect(answerLost(new Error(before + FAULT_UNKNOWN))).toBe(true);
+      expect(answerLost(new Error(`${before}Nothing was changed.`))).toBe(false);
+    }
   });
 
   it("says an attempt was allowed or refused, Ask among the refused", () => {

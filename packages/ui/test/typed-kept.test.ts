@@ -88,6 +88,64 @@ it("#6564: a choice to be asked first comes back after a restart, with words or 
   expect((await start(forms)).takeForm("e1")).not.toHaveProperty("permissions");
 });
 
+it("#7101: a job the person wrote, a subscription they chose and starters they ticked come back with every field empty", async () => {
+  const { chooseJob } = await import("../src/bots/job-ideas.ts");
+  const research = chooseJob({ job: "" }, "Research");
+  const wrote = chooseJob({ ...research, job: "Look up seed prices." }, "");
+  expect(wrote.job).toBe("");
+  for (const has of [
+    wrote,
+    { account: "codex:work", model: "default", effort: null },
+    {
+      account: "codex:codex",
+      preset: true,
+      picked: { provider: "codex", model: "m", effort: null },
+    },
+    { starters: ["sol"] },
+  ]) {
+    storage.clear();
+    const at = await start(forms);
+    const form = { id: "a", name: "", job: "", ...has };
+    expect(at.isBlank(form)).toBe(false);
+    at.saveForm("e1", form);
+    const next = await start(forms);
+    const back = next.takeForm("e1");
+    expect(back).toMatchObject(has);
+    // As it came back, so it stays, and with that taken away nothing is left.
+    next.saveForm("e1", back!);
+    expect(storage.size).toBe(1);
+    next.saveForm("e1", { id: "a", name: "", job: "", starters: [] });
+    expect(storage.size).toBe(0);
+  }
+});
+
+it("#7101: a form nobody touched, or that was only filled in with suggestions, keeps nothing", async () => {
+  const { chooseJob } = await import("../src/bots/job-ideas.ts");
+  const looked = chooseJob(chooseJob(chooseJob({ job: "" }, "Research"), "Daily brief"), "");
+  for (const has of [
+    {},
+    looked,
+    // What the field shows counts, not what stood there before.
+    { jobs: { selected: "Research", saved: { Research: "Look up seed prices." } } },
+    { account: "codex:codex", preset: true, model: "default", effort: null },
+    { start: "codex:codex", named: "Your ChatGPT plan", account: null },
+    { starters: [] },
+  ]) {
+    const at = await start(forms);
+    const form = { id: "a", name: "", job: "", ...has };
+    at.saveForm("e1", form);
+    expect([at.isBlank(form), storage.size]).toEqual([true, 0]);
+  }
+  // Beside words of the person's it is kept as the suggestion it was.
+  (await start(forms)).saveForm("e1", {
+    id: "a",
+    name: "Moss",
+    account: "codex:codex",
+    preset: true,
+  });
+  expect((await start(forms)).takeForm("e1")).toMatchObject({ preset: true });
+});
+
 it("#4124: a new bot's form goes with it to another computer under its own id", async () => {
   const at = await start(forms);
   const typed = { id: "a", name: "Moss", job: "Waters the beds", request: "" };

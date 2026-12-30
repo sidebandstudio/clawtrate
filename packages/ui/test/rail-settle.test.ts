@@ -311,6 +311,106 @@ describe("F-769: Settle in the rail's task block", () => {
     await act(async () => tree.unmount());
   });
 
+  it("#7422: a renamed chat's row takes the keyboard back only while nobody moved it elsewhere", async () => {
+    storage.clear();
+    const { address } = await engine([[{ type: "say", pieces: ["Done."] }]]);
+    const me = await peer(address);
+    const botId = await bot(me, "Otto");
+    const { key } = await me.apply({ type: "createTask", botId, text: "Beds", label: "Beds" });
+    await until(me.client, (state) =>
+      state.tasksByBot[botId]?.some((task) => task.key === key && task.status === "done"),
+    );
+    let release!: () => void;
+    let refused = false;
+    const focus = vi.fn();
+    vi.stubGlobal("CSS", { escape: (text: string) => text });
+    const page = document as unknown as { activeElement: unknown };
+    const at = (element: unknown) => (page.activeElement = element);
+    onTestFinished(() => {
+      at(null);
+      vi.unstubAllGlobals();
+    });
+    const field = { focus: vi.fn(), select: () => {} };
+    const createNodeMock = ({ type, props }: Instance) =>
+      props["data-testid"] === "bot-list"
+        ? { querySelector: () => ({ focus }) }
+        : type === "input"
+          ? field
+          : null;
+    const tree = await drawRail(
+      {
+        ...me,
+        apply: async (command) => {
+          if (command.type !== "renameTask") return me.apply(command);
+          await new Promise<void>((resolve) => (release = resolve));
+          if (refused) throw new Error("Another task of this bot is already called that.");
+          return me.apply(command);
+        },
+      },
+      {},
+      { createNodeMock },
+    );
+    await pressBot(tree, botId);
+    const box = { closest: () => null };
+    const input = () =>
+      tree.root
+        .findAllByProps({ "data-testid": "task-rename" })[0]
+        ?.findAll(({ type }) => type === "input")[0];
+    const rename = async (label: string) => {
+      const [row] = rowOf(tree, key);
+      await act(async () => (row!.props.onDoubleClick as () => void)());
+      at(field);
+      await act(async () =>
+        (input()!.props.onChange as (event: object) => void)({ target: { value: label } }),
+      );
+      focus.mockClear();
+      field.focus.mockClear();
+    };
+    /** A press in the message box: the field loses the keyboard first. */
+    const leave = async () => {
+      at(null);
+      await act(async () => (input()!.props.onBlur as () => void)());
+      at(box);
+    };
+    const answer = () => act(async () => release());
+
+    await rename("Borders");
+    await leave();
+    await answer();
+    await waitUntil(() => input() === undefined, "the new name");
+    expect(focus).not.toHaveBeenCalled();
+
+    // Left as it was, it gives way at once.
+    await rename("Borders");
+    await leave();
+    expect(input()).toBeUndefined();
+    expect(focus).not.toHaveBeenCalled();
+
+    // By Enter, with the keyboard still there, the row has it back.
+    await rename("Hedges");
+    await act(async () =>
+      (input()!.props.onKeyDown as (event: object) => void)({
+        ...{ key: "Enter", nativeEvent: {}, stopPropagation() {}, preventDefault() {} },
+      }),
+    );
+    await answer();
+    await waitUntil(() => focus.mock.calls.length > 0, "the row to have the keyboard");
+    expect(focus).toHaveBeenCalledTimes(1);
+
+    // A refusal is said in the field, and takes no keyboard from the message box.
+    refused = true;
+    await rename("Taken");
+    await leave();
+    await answer();
+    await waitUntil(
+      () => tree.root.findAllByProps({ className: "task-rename-error" }).length > 0,
+      "the refusal",
+    );
+    expect(field.focus).not.toHaveBeenCalled();
+    expect(focus).not.toHaveBeenCalled();
+    await act(async () => tree.unmount());
+  });
+
   it("#6744: a settled task reopened from Search takes its notice and its Undo with it, and no other task's", async () => {
     storage.clear();
     const { address } = await engine([

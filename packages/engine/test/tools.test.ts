@@ -3594,6 +3594,89 @@ if (process.argv[2] === "serve") {
     expect(turns.map((turn) => turn.status)).toEqual(["stopped", "finished"]);
   });
 
+  async function waitingLead(canSteer: boolean) {
+    const e = await engine({ canSteer });
+    e.commit("bot.create", { name: "Cy", job: "", agent: "codex", permissions: "full" });
+    await e.worker.drain();
+    const teamId = e.commit("botTeam.create", {
+      name: "Bakery",
+      leadBotId: "ada",
+      route: "open",
+      members: ["ada", "bo", "cy"].map((botId) => ({ botId, role: "" })),
+    }).receipt.made[0]!;
+    const taskId = e.commit("botTeam.chat", { teamId }).receipt.made[0]!;
+    e.commit("message.send", { taskId, text: "Check stock." });
+    const first = e.record.snapshot(taskId).messages[0]!.id;
+    const { call } = await e.client(await e.sessionOf(taskId));
+    const reply = call("message_bot", { bot: "Bo", message: "How many loaves?", wait: true });
+    reply.catch(() => undefined);
+    await vi.waitFor(() => expect(e.held).toHaveLength(2));
+    const bo = e.record.shell().tasks.find((task) => task.botId === "bo" && !task.isMain)!.id;
+    return { e, taskId, first, reply, bo };
+  }
+
+  it.each([false, true])(
+    "#7901: a message to another bot or the helper leaves the lead waiting for the original reply (can steer: %s)",
+    async (canSteer) => {
+      const { e, taskId, reply, bo } = await waitingLead(canSteer);
+      for (const botId of ["cy", "bo"]) {
+        const sent = e.commit("task.handTo", { taskId, botId, text: "Check the flour too." });
+        expect(sent.receipt.status).toBe("accepted");
+      }
+      const scheduled = e.commit("checkin.schedule", {
+        botId: "ada",
+        taskId,
+        target: "one-task",
+        text: "Check again.",
+        schedule: { kind: "once", at: 99_000_000 },
+      });
+      const checkInId = (scheduled.events[0]?.payload.checkIn as { id: string }).id;
+      expect(e.commit("checkin.run", { checkInId }).events).toContainEqual(
+        expect.objectContaining({ kind: "message.sent", taskId }),
+      );
+      if (canSteer) {
+        const queued = e.commit("message.send", { taskId, text: "Next job.", queue: true });
+        expect(queued.receipt.status).toBe("accepted");
+        expect(e.record.snapshot(taskId).turns.at(-1)?.status).toBe("queued");
+      }
+      // Only Bo's original run answers. The lead is still in the same run.
+      e.held.splice(1, 1)[0]!();
+      const answer = await reply;
+      e.release();
+      await e.worker.drain();
+      expect(answer).toEqual({ text: "Done", error: false });
+      e.runner.close();
+      e.record.close();
+      const reopened = testRecord(e.path);
+      expect(reopened.view((state) => state.handoffOf(bo)?.replyLate)).toBe(false);
+      expect(reopened.snapshot(taskId).messages.flatMap((m) => m.handedTo?.botId ?? [])).toEqual([
+        "cy",
+        "bo",
+      ]);
+    },
+  );
+
+  it.each([
+    [false, false],
+    [true, false],
+    [false, true],
+    [true, true],
+  ])(
+    "#7901: writing to the whole chat still ends the lead's wait (can steer: %s, thread reply: %s)",
+    async (canSteer, thread) => {
+      const { e, taskId, first, reply } = await waitingLead(canSteer);
+      const sent = e.commit("message.send", {
+        taskId,
+        text: "Leave the loaves.",
+        ...(thread && { replyTo: first }),
+      });
+      expect(sent.receipt.status).toBe("accepted");
+      expect((await reply).text).toContain("Its reply did not come in time.");
+      e.release();
+      await e.worker.drain();
+    },
+  );
+
   it.each([true, false])(
     "#4255: the person's message ends a wait for another bot, which works on (into the running turn: %s)",
     async (canSteer) => {

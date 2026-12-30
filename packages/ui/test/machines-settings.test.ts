@@ -718,9 +718,11 @@ describe("#3973: several computers over SSH", () => {
         wait: { ...wait, gaveUp: { why: "sign-in-failed" } },
       }),
     );
-    expect(unknown).toContain(
-      "Check that <code>ssh box</code> works in Terminal, then press Try again.",
-    );
+    const [main, ways] = unknown.split("<details");
+    expect(main).toContain("homelab refused the sign-in.");
+    expect(main).toContain("Connect with a code");
+    expect(main).not.toContain("Terminal");
+    expect(ways?.replace(/<[^>]+>/g, "")).toContain("ssh box");
     expect(unknown).not.toMatch(/passphrase|PowerShell/);
   });
 
@@ -924,6 +926,12 @@ describe("#3973: several computers over SSH", () => {
         const html = page(connection, row);
         expect(html).toContain(`${title}<`);
         expect(html).toContain(`${line}<`);
+        if (kind === "ssh" && found === "other") {
+          const retry = { ...kept, failed: { state: "ssh-failed" } };
+          const warning = page({ ...connection, machine: { kept, list: [retry], run: null } }, row);
+          expect(warning).toContain(line);
+          expect(warning).not.toMatch(/Connect with a code|Check name and user/);
+        }
         expect(html).toContain(kind === "code" ? ">Paste a setup code<" : ">Connect again<");
         const command = "clawtrate-engine pair --new-key";
         // Over SSH its key is made from here; else the command stands behind Other ways alone.
@@ -1351,7 +1359,9 @@ describe("#4178: a name of the person's own for another computer", () => {
     );
     const html = page(connection, ssh(machines));
     expect(html).toContain("Den");
-    expect(html).toContain("<code>ssh homelab</code>");
+    expect(html).toContain("Den refused the sign-in.");
+    expect(html.split("<details")[0]).not.toContain("Terminal");
+    expect(html.replace(/<[^>]+>/g, "")).toContain("ssh homelab");
     expect(html).not.toContain("ssh Den");
   });
 
