@@ -21,6 +21,7 @@ import { taskHandoff } from "../src/turns/handoff.ts";
 import type { From } from "../src/turns/speaker.ts";
 import { googleServer } from "./google-server.ts";
 import { addDevice, addPerson, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import { leavingFor, MOVE_NO_LIMITS, MOVED_LIMITS, ownBots } from "../src/move.ts";
 import { moveTo, otherComputer } from "./moved.ts";
 import { connect, owner, serve, SECRET, type Frame, type Peer } from "./socket.ts";
 
@@ -2199,6 +2200,13 @@ it.each([
     commit("task.delete", { taskId: first });
     commit("task.rename", { taskId: next, title: "Branch" });
     expect(record.view((state) => state.allFrom(next, state.ownerPerson()!))).toBe(!read);
+    const leave = leavingFor(
+      ownBots({ ...there, closeBot: async () => {} }),
+      ...([there.botsRoot, "join", there.botId, true, true, MOVED_LIMITS] as const),
+    );
+    // An older home ignores the mark, so the bot stays until that computer is updated.
+    if (!person && read) await expect(leave).rejects.toThrow(MOVE_NO_LIMITS);
+    else await leave;
     const { botId, chatOf } = await moveTo(s, there);
     s.db.prepare(HERE).run(botId);
     s.grant("calendar-read", "allow", DESK, botId);

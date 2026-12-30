@@ -354,6 +354,8 @@ export interface Leaving {
   weekLimited: boolean;
   /** Some of this engine's bots may not message it, and others may (`Moved.closedToAll`). */
   closedToSome: boolean;
+  /** A chat of it holds only replies that must ask before an account is read (`readUnproven`). */
+  readUnproven: boolean;
   /** The join it was dropped for, when it was: only that one finishes it. */
   joinKey: string | null;
   /** Its folder here; none once dropped. */
@@ -759,9 +761,11 @@ export function ownBots(options: {
       digest.update(text);
     };
     goes(JSON.stringify({ bot, tasks, routines }));
+    let readUnproven = false;
     for (const task of tasks) {
       const entries = entriesOf(record, task.from);
       if (typeof entries === "string") return entries;
+      if (entries[0]?.type === "message" && entries[0].readUnproven) readUnproven = true;
       for (const entry of entries) {
         goes(JSON.stringify(entry));
         if (bytes > MOVE_BYTES_MAX) return BOT_TOO_LARGE;
@@ -811,6 +815,7 @@ export function ownBots(options: {
       dropped,
       weekLimited: row.weekLimit !== null && now() < (row.weekLimit.until ?? Infinity),
       closedToSome: Array.isArray(row.closedTo),
+      readUnproven,
       joinKey: row.arrivalJoin,
       ...(here && { folder }),
       digest: digest.digest("hex"),
@@ -1010,6 +1015,9 @@ export async function leavingFor(
       leaving.routines.some((each) => each.skipThrough !== undefined)
     )
       throw new MoveRefused("Update Clawtrate on the other computer to keep the skipped run.");
+    // An older home would read an account from that chat without asking.
+    if (leaving.readUnproven && !limits.includes("readUnproven"))
+      throw new MoveRefused(MOVE_NO_LIMITS);
     if (leaving.bot.askFirst !== undefined && !askFirst) throw new MoveRefused(MOVE_NO_ASK_FIRST);
     if (missing.some((limit) => limit !== "weekLimit")) throw new MoveRefused(MOVE_NO_LIMITS);
     if (leaving.weekLimited && !weekLimits) throw new MoveRefused(MOVE_NO_WEEK_LIMIT);
