@@ -2747,6 +2747,28 @@ async function opening(s: Setup, botId = "ada", args: Frame = note) {
   return { taskId, call, reply, request, state };
 }
 
+it("#8140: losing permission to send while Gmail stays connected closes the waiting email", async () => {
+  const s = await setup();
+  await choices(s).set("send", "ask");
+  await choices(s).set("read", "allow");
+  const card = await opening(s);
+
+  const { keychain } = s.google;
+  await keychain.set(s.desk, { ...(await keychain.get(s.desk))!, expires: 1 });
+  s.fake.granted = ["gmail.readonly"];
+  await refreshed(s);
+  expect(s.record.shell().connections).toMatchObject([
+    { id: s.desk, state: "connected", grants: [{ capability: "read", mode: "allow" }] },
+  ]);
+  const state = card.state();
+  const late = await s.send(card.request);
+  expect(state).toBe("refused");
+  expect(late).toMatchObject({ ok: false, reason: CARD_CLOSED });
+  expect(await card.reply).toEqual(SENDING_OFF);
+  expect(s.history()).toEqual([{ capability: "send", outcome: "blocked", count: 0 }]);
+  expect(s.fake.sent).toEqual([]);
+});
+
 for (const [what, turnOff] of TURNED_OFF) {
   it(`#4244: ${what} closes that bot's waiting email on that account at once and for good, and no other`, async () => {
     const s = await setup();
@@ -3619,6 +3641,35 @@ async function withFiles() {
 /** What the bot is told when a file it named changed or went before the email did. */
 const CHANGED = (name: string) =>
   `${name} changed or was removed since the person saw this email, so it was not sent. Ask again if it should still go.`;
+
+it("#5965: a key waits for the computer owner before the account holder can approve the email", async () => {
+  const s = await withFiles();
+  const { taskId, call } = await s.working();
+  s.write("harbour.key", Buffer.from("inert sample"));
+  const opened = until(
+    s.record,
+    (event) =>
+      event.kind === "request.changed" &&
+      event.taskId === taskId &&
+      event.payload.status === "open",
+  );
+  const reply = call({ ...note, files: ["harbour.key"] });
+  const review = await opened;
+  expect(review.payload).toMatchObject({
+    ownerOnly: true,
+    files: [{ name: "harbour.key" }],
+    address: note.to.join(", "),
+  });
+  const asked = s.asked(taskId);
+  expect(
+    await s.answer(s.me, "request.answer", review, { answer: { optionId: "allow_once" } }),
+  ).toMatchObject({ ok: true });
+  const email = await asked;
+  expect(s.fake.sent).toEqual([]);
+  expect(await s.send(email)).toMatchObject({ ok: true });
+  expect(await reply).toMatchObject({ error: false });
+  expect(s.fake.sent).toHaveLength(1);
+});
 
 it("#4176: an email's files are on its card from the engine's copies, and Send uploads that exact email with the same bytes, once", async () => {
   const s = await withFiles();

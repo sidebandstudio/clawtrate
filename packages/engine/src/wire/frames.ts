@@ -2603,6 +2603,8 @@ export interface AgentRequest {
    * from it. With a team also an open card about a connected account, for everyone but its person.
    */
   byOwner?: true;
+  /** The words to show if an answer arrives before a fresh copy of a hidden account card. */
+  settledPrompt?: string;
   /** On the engine's card for a message to T3 Code: whether a yes sends it or starts a thread with it. */
   t3Code?: "send" | "start";
   /**
@@ -3544,6 +3546,9 @@ export interface LimitWindow {
   reading?: { value: number; unit: "percent"; denominator?: number };
 }
 
+/** The windows of a whole plan, by the ids its program gives them; any other is a part's own. */
+export const WHOLE_PLAN: readonly string[] = ["five_hour", "seven_day", "primary", "secondary"];
+
 /** The latest limits a program reported for a subscription, and when they were seen. */
 export interface SubscriptionLimits {
   windows: LimitWindow[];
@@ -3993,6 +3998,8 @@ export interface T3CodeHere {
 
 /** A task as the list shows it. */
 export interface ShellTask extends Task {
+  /** The answer under which to offer editable examples, while they are still available. */
+  suggestionsAfter?: string;
   /** When its last message was stored; null when it has none. */
   lastMessageAt: number | null;
   replyInProgress?: true;
@@ -4824,6 +4831,12 @@ export interface Shell {
    */
   updateWaits?: true;
   /**
+   * While this start was made by an update that still watches it, and runs nothing until that ends
+   * (`activation.ts`): a message sent meanwhile waits in the record. Absent otherwise, and from an
+   * engine from before it.
+   */
+  runsHeld?: true;
+  /**
    * To a device its owner marked as theirs, while it is marked: what only the owner may do, the
    * engine takes from it. Absent on their own app, which holds `owner`.
    */
@@ -5585,7 +5598,7 @@ export type ServerFrame =
       waits?: Message[];
       /** The calls of the messages it carries, and any call on; absent from an engine before calls. */
       calls?: Call[];
-      /** The connection was sent every event before it: the older messages it holds are as they were. */
+      /** The older messages the app holds are still current. */
       upToDate?: true;
     }
   | ({ t: "task.live" } & LivePiece)

@@ -872,6 +872,8 @@ export type Task = {
   unreadMarker?: number | null;
   /** The last event this viewer saw for the task, before sending its read. */
   readThrough?: number;
+  /** The first answer still offering editable examples. */
+  suggestionsAfter?: string;
   /** The last reply can grow without changing the time it was first shown. */
   replyInProgress?: true;
   /**
@@ -1906,6 +1908,8 @@ export type ImportPreview = { product: ImportProduct; bots: ImportBotPreview[] }
 export type ImportResult = {
   id: string;
   status: "running" | "done" | "failed" | "stopped";
+  /** The engine never makes a bot again that `importStart` calls `existing`; an older one may. */
+  leavesRemoved?: true;
   bots: {
     source: string;
     botId: string | null;
@@ -2749,6 +2753,11 @@ export type ClawtrateState = {
   botsElsewhere?: true;
   /** With a team, this person makes no bot on this engine, also where it has none yet. */
   cantMakeBots?: true;
+  /**
+   * On an engine an update just started, which runs nothing until that update has seen it stay up:
+   * a message sent meanwhile waits there.
+   */
+  runsHeld?: true;
   /** The engine holds a bot to what the person saw (`ReviewedStart`); absent from one before that. */
   reviewsStarts?: true;
   /** On the engine, the import running there, while one runs. */

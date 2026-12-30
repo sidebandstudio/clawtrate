@@ -745,7 +745,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(newBot(page)).toHaveCount(0);
       await expect(firstRun.getByRole("button", { name: "Enable free models" })).toBeVisible();
       await expect(firstRun).toContainText(
-        "To use one for this bot, choose OpenCode when you return to Runs on.",
+        "Free models will be available to all bots on this Mac.",
       );
       await firstRun.getByRole("button", { name: "Done" }).click();
       await expect(newBot(page).getByRole("heading", { name: "Runs on", level: 2 })).toBeVisible();
@@ -769,17 +769,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(row.getByRole("button", { name: "Set up" })).toBeVisible();
       await picture(firstRun, `new-bot-engine-set-up-missing-dark-${size.name}.png`);
       await firstRun.getByRole("button", { name: "Done" }).click();
+      await expect(choices.getByRole("radio", { name: CODEX })).toBeChecked();
       // In a low window the rows above it don't keep it out of sight.
       await page.setViewportSize({ width: size.width, height: 420 });
       await setUp.click();
       await expect(row.getByRole("button", { name: "Set up" })).toBeInViewport();
-      // It is ready by the time the person comes back: theirs to choose, and not chosen for them.
       await openCodeIs(page, "ready");
       await firstRun.getByRole("button", { name: "Done" }).click();
       await expect(request).toHaveValue("Plan a walk.");
-      await expect(choices.getByRole("radio", { name: CODEX })).toBeChecked();
       await expect(setUp).toHaveCount(0);
-      await openCode.click();
       await expect(openCode).toBeChecked();
       await expect(newBot(page).getByTestId("create")).toBeEnabled();
     });
