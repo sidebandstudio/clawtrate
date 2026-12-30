@@ -10,7 +10,7 @@ import {
   useSyncExternalStore,
   type ComponentRef,
 } from "react";
-import { AccessibilityInfo, Image, Pressable, View } from "react-native";
+import { AccessibilityInfo, Image, Pressable, useWindowDimensions, View } from "react-native";
 import type { Attachment } from "../task-files.ts";
 import { readBotFile, saveBotFile } from "../bot-files.ts";
 import { FileLinksContext, fileReference } from "../file-links.ts";
@@ -32,7 +32,7 @@ import { fileSize } from "../presentation/sent-files.ts";
 import { stampTime } from "../../../../packages/ui/src/format.ts";
 import { readFailedTitle } from "../../../../packages/ui/src/bots/knowledge-words.ts";
 import { useRuntime } from "../runtime.ts";
-import { S, TOUCH, useTheme } from "../theme/index.ts";
+import { accessibilitySize, S, TOUCH, useTheme } from "../theme/index.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import type { BotAttachment } from "../transcript.ts";
 import { BotPicture } from "./BotPicture.tsx";
@@ -179,6 +179,8 @@ export function BotFile({
 }) {
   const { send, client, shareFile, redact, engine } = useRuntime();
   const { c } = useTheme();
+  const { fontScale } = useWindowDimensions();
+  const stack = accessibilitySize(fontScale);
   const [phase, setPhase] = useState<BotFilePhase>({ status: "ready" });
   const {
     viewer,
@@ -271,7 +273,16 @@ export function BotFile({
         backgroundColor: c["bg-inset"],
       }}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+      <View
+        // iOS keeps the old widths when the text size changes.
+        key={fontScale}
+        testID="bot-file-row"
+        style={{
+          flexDirection: stack ? "column" : "row",
+          alignItems: stack ? "flex-start" : "center",
+          gap: 10,
+        }}
+      >
         <Pressable
           ref={opener}
           testID="bot-file-info"
@@ -343,7 +354,7 @@ export function BotFile({
             testID={view.action === "save" ? "bot-file-save" : "bot-file-retry"}
             fill="bg"
             // 44 points, the least a touch target takes, rather than the pill's 40.
-            style={{ marginLeft: "auto", minHeight: TOUCH.taskRow }}
+            style={{ ...(!stack && { marginLeft: "auto" }), minHeight: TOUCH.taskRow }}
           />
         )}
       </View>

@@ -26,7 +26,6 @@ import {
   type ViewStyle,
 } from "react-native";
 import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
-import { NameValueRow } from "./NameValueRow.tsx";
 import { useRuntime } from "../runtime.ts";
 import { useHeldPress, useHeldText } from "./MessageActions.tsx";
 import {
@@ -101,13 +100,13 @@ function FileLine({
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <FileIcon color={c["text-muted"]} />
-          <View style={{ flexGrow: 1, flexShrink: 1 }}>
-            <NameValueRow
-              label={file.fileName}
-              labelProps={{ size: S["text-sm"], testID: `${testID}-name` }}
-              value={size}
-              valueProps={{ testID: `${testID}-size` }}
-            />
+          <View style={{ flexShrink: 1 }}>
+            <Txt size={S["text-sm"]}>{file.fileName}</Txt>
+            {size !== "" && (
+              <Txt size={S["text-sm"]} color="text-muted">
+                {size}
+              </Txt>
+            )}
           </View>
         </View>
         {line !== null && (

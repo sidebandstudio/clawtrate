@@ -15,6 +15,7 @@ import { said, task, transcript } from "./fixtures/run-model.ts";
 
 const { runtime } = vi.hoisted(() => ({ runtime: vi.fn() }));
 vi.mock("../src/runtime.ts", () => ({ useRuntime: runtime }));
+const screen = vi.hoisted(() => ({ fontScale: 1 }));
 vi.mock("react-native", () => ({
   AccessibilityInfo: {
     announceForAccessibility: () => {},
@@ -28,7 +29,7 @@ vi.mock("react-native", () => ({
   Pressable: "Pressable",
   ScrollView: "ScrollView",
   StyleSheet: { absoluteFill: {} },
-  useWindowDimensions: () => ({ fontScale: 1 }),
+  useWindowDimensions: () => screen,
 }));
 vi.mock("react-native-safe-area-context", () => ({
   SafeAreaView: "SafeAreaView",
@@ -376,6 +377,16 @@ it("#8423: two sent documents of one name and size show and announce their place
       ),
     ).toHaveLength(1);
   }
+});
+
+it.each([
+  [1.35, "row"],
+  [1.65, "column"],
+])("#8423: at %s times the text size a file's name and Save stand in a %s", async (scale, way) => {
+  screen.fontScale = scale;
+  onTestFinished(() => void (screen.fontScale = 1));
+  await sentPdfs([artifactId]);
+  expect(host("bot-file-row").props.style.flexDirection).toBe(way);
 });
 
 it("#8423: the reader gets the time of the message you sent the document with", async () => {
