@@ -65,6 +65,7 @@ export type ToldTeam = {
         readonly role: string;
         /** The lead can't message it from here. */
         readonly away?: true;
+        readonly paused?: true;
       }[];
       /** A bot it messages may also get an excerpt from the chat. */
       readonly open?: true;
@@ -301,11 +302,13 @@ function teamText(team: ToldTeam | undefined): string {
   if (team.role !== "") lines.push(`Your part in it: ${words(team.role)}`);
   if ("lead" in team) return lines.join("\n");
   lines.push(
-    "The other bots on it, each with its part. Ask each for its part with message_bot, then " +
-      "answer the person yourself:",
+    team.others.some((bot) => bot.paused)
+      ? "Continue without paused bots. Their work waits until resumed. Ask the others with message_bot, then answer the person yourself:"
+      : "The other bots on it, each with its part. Ask each for its part with message_bot, then " +
+          "answer the person yourself:",
   );
-  const others = team.others.map(({ name, role, away }) => {
-    const who = `${value(name)}${away ? " (you can't message it from here)" : ""}`;
+  const others = team.others.map(({ name, role, away, paused }) => {
+    const who = `${value(name)}${paused ? " (paused)" : ""}${away ? " (you can't message it from here)" : ""}`;
     return cutBytes(role === "" ? who : `${who}: ${data(role)}`, TEAM_VALUE_MAX_BYTES);
   });
   const end = team.open ? [OPEN_CHAT_TEXT] : [];
@@ -698,7 +701,15 @@ export function createSituation(options: {
       const other = botId === leadBotId ? undefined : named(botId);
       if (other === undefined) return [];
       const away = !reached.some((bot) => bot.id === botId);
-      return [{ name: other, role, ...(away && { away: true as const }) }];
+      const paused = record.view((state) => state.helperPaused(chat.teamId, botId));
+      return [
+        {
+          name: other,
+          role,
+          ...(away && { away: true as const }),
+          ...(paused && { paused: true as const }),
+        },
+      ];
     });
     // Only from the chat itself: a task under it hands on nothing but its words.
     const open = chat.open === true && chat.taskId === task.id;

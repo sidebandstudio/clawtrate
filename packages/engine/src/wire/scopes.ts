@@ -58,6 +58,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   // A bot team's settings: its bots gain nothing by it, but who works together is a setting.
   "botTeam.create": "manage",
   "botTeam.update": "manage",
+  "botTeam.pause": "manage",
   "botTeam.remove": "manage",
   "botTeam.restore": "manage",
   // Its chat is a task of its lead's, opened and stopped as any task is.

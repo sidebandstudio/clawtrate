@@ -576,3 +576,30 @@ describe("a person's bot teams in the app", () => {
     });
   });
 });
+
+it("#8111: an engine without helper pauses receives no pause request", async () => {
+  const { me, june, members } = await setUp({
+    reshape: (frame) => {
+      if (frame.t === "welcome") frame.botTeams = { open: true };
+    },
+  });
+  const at = stamp(me.client);
+  const { teamId } = await me.apply({
+    type: "createBotTeam",
+    team: settings({ members }),
+    stamp: at,
+  });
+  await expect(
+    me.apply({
+      type: "pauseBotTeamHelper",
+      teamId,
+      botId: june,
+      revision: 1,
+      paused: true,
+      stamp: at,
+    }),
+  ).rejects.toThrow(NotAvailable);
+  expect(
+    me.sockets.flatMap(({ sent }) => sent).some((frame) => frame.kind === "botTeam.pause"),
+  ).toBe(false);
+});

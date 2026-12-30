@@ -308,3 +308,48 @@ test("#4322: a team that changes to a Team chat keeps its old chat as it was, wh
     ]),
   );
 });
+
+test("#8111: a paused helper waits through reload while another answers, then resumes the same request", async ({
+  page,
+}) => {
+  await talk(page, "Visit plans");
+  const settings = async () => {
+    await page.getByTestId("team-heading").click();
+    await page.getByTestId("who-can-see").getByRole("button", { name: "Bot teams" }).click();
+    return page.getByTestId("team-roles");
+  };
+  const pause = (await settings()).getByRole("button", { name: "Pause Otto in this team" });
+  await pause.press("Enter");
+  const resume = page.getByRole("button", { name: "Resume Otto in this team" });
+  await expect(resume).toBeFocused();
+  await page.getByTestId("open-team-chat").click();
+  await expect(page.getByTestId("team-receives")).toContainText("Otto is paused");
+  const before = own.turns.length;
+  await box(page).focus();
+  await page.keyboard.type("How many rooms? @ot");
+  await expect(page.getByTestId("composer-menu-row").first()).toContainText("Only Otto answers");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("send")).toHaveAccessibleName("Send to Otto");
+  await expect(page.getByTestId("hand-to")).toContainText(
+    "Otto is paused. This message will wait.",
+  );
+  await page.keyboard.press("Enter");
+  await expect(band(page)).toContainText("Otto is paused");
+  await page.reload();
+  await expect(page.getByTestId("team-receives")).toContainText("Otto is paused");
+  await box(page).focus();
+  await page.keyboard.type("How many rooms? @ju");
+  await expect(page.getByTestId("composer-menu-row").first()).toContainText("Only June answers");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("send")).toHaveAccessibleName("Send to June");
+  await page.keyboard.press("Enter");
+  await expect(said(page, "June")).toContainText("It has three rooms.");
+  expect(own.turns).toHaveLength(before + 1);
+  await settings();
+  await resume.click();
+  await expect(pause).toBeVisible();
+  await page.getByTestId("open-team-chat").click();
+  await expect(page.getByTestId("team-receives")).toHaveCount(0);
+  await expect(said(page, "Otto")).toContainText("It has three rooms.");
+  expect(own.turns).toHaveLength(before + 2);
+});

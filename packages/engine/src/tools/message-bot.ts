@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { engineToolPrompt } from "@clawtrate/agents";
+import { heldForTeam } from "../bots/team-stop.ts";
 import { botCanReceive } from "../bots/index.ts";
 import { sameName, whyNotReady } from "../bots/record.ts";
 import { cantPassOn, keptFromCall } from "../connections/google-models.ts";
@@ -220,6 +221,7 @@ export const messageBot = defineTool({
     let asked;
     let ended;
     let waited = false;
+    let paused = false;
     try {
       if (paths.length > 0) {
         const why = (files?: readonly OutgoingFile[]) =>
@@ -255,7 +257,10 @@ export const messageBot = defineTool({
       if (asked.found && (waited || ended !== undefined)) {
         context.commit("handoff.take", { taskId: asked.taskId });
       }
-      if (waited) {
+      const held = () =>
+        turnId !== undefined && context.record.view((state) => heldForTeam(state, turnId));
+      paused = held();
+      if (waited && !paused) {
         // Its first turn's end, or that turn cancelled before it started (by a Stop of this turn).
         // This run being stopped by what leaves the other bot working, as the run limit does, ends
         // the wait too: its program may leave the call open, and a reply given to it would never
@@ -270,6 +275,7 @@ export const messageBot = defineTool({
             (event.kind === "turn.stopping" &&
               event.payload.turnId === context.turnId &&
               context.record.view((state) => state.handoffOf(id)?.stop === null)) ||
+            (event.kind === "botTeam.pauseChanged" && event.payload.paused === true && held()) ||
             personWrote(context, event),
         );
       }
@@ -281,6 +287,12 @@ export const messageBot = defineTool({
     const started = `Started task ${taskId} of ${target.name}.`;
     // A task an earlier attempt of this turn started is named by the call that started it alone.
     const naming = (text: string) => (found ? text : { text, startedTaskId: taskId });
+    if (paused || ended?.kind === "botTeam.pauseChanged") {
+      if (waited || found) context.commit("handoff.late", { taskId, back: true });
+      return naming(
+        `${target.name} is paused on this team. Task ${taskId} is queued. Continue without waiting. Its reply will come back here.`,
+      );
+    }
     if (ended === undefined && !waited) {
       // Found, its reply comes back here when it comes, as the wait it was asked with gave out.
       if (found) context.commit("handoff.late", { taskId });

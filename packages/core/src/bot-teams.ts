@@ -35,6 +35,7 @@ export interface BotTeam {
 }
 
 export interface BotTeamMember {
+  paused?: true;
   botId: string;
   /** What it does in the team; empty for none. */
   role: string;

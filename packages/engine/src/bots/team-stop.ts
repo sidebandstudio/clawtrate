@@ -38,6 +38,26 @@ function ownWork(
   return first.checkInId !== null || state.sentByClient(first.id);
 }
 
+/** A paused helper keeps its place in the task queue, including retries and nested requests. */
+export function heldForTeam(state: StateView, turnId: string): boolean {
+  const turn = state.turn(turnId);
+  if (!turn || turn.stopRequested) return false;
+  // An attempt put back before its input went out is queued even if the turn had begun.
+  if (
+    turn.status !== "queued" &&
+    !(turn.status === "running" && state.attempt(turn.id)?.phase === "queued")
+  )
+    return false;
+  const chat = state.botTeamChat(turn.taskId);
+  if (!chat || chat.taskId === turn.taskId) return false;
+  const botId = state.task(turn.taskId)?.botId;
+  return (
+    botId !== undefined &&
+    state.helperPaused(chat.teamId, botId) &&
+    !ownWork(state, chat.taskId, turn)
+  );
+}
+
 /**
  * The runs at work in `taskId`, the chat or a task under it, that a Stop of the chat ends: not a
  * message the person has waiting there, nor work that is a helper's own (`ownWork`). A retry's run

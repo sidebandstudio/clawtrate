@@ -2221,6 +2221,14 @@ export type BridgeCommand =
       proposal?: BotTeamPress;
       stamp: GatewayStamp;
     }
+  | {
+      type: "pauseBotTeamHelper";
+      teamId: string;
+      botId: string;
+      revision: number;
+      paused: boolean;
+      stamp: GatewayStamp;
+    }
   /** Removes one, kept for an hour for `restoreBotTeam`. Its bots and chats stay. */
   | { type: "removeBotTeam"; teamId: string; stamp: GatewayStamp }
   | { type: "restoreBotTeam"; teamId: string; stamp: GatewayStamp }
@@ -2846,6 +2854,7 @@ export type BridgeResultByType = {
   decideServiceWait: void;
   createBotTeam: { teamId: string };
   updateBotTeam: void;
+  pauseBotTeamHelper: void;
   removeBotTeam: void;
   restoreBotTeam: void;
   /** `botId`: whose task it is, who leads the team now, whoever the window showed. */
@@ -7110,6 +7119,15 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "stopBotTeam":
       return { type: command.type, key: sessionKey(command.key) };
+    case "pauseBotTeamHelper":
+      return {
+        type: command.type,
+        teamId: id(command.teamId, "team"),
+        botId: botId(command.botId),
+        revision: count(command.revision, Number.MAX_SAFE_INTEGER, "revision"),
+        paused: flag(command.paused),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "removeBotTeam":
     case "restoreBotTeam":
     case "openBotTeamChat":

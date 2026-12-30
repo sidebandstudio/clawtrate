@@ -4420,6 +4420,8 @@ export interface BotTeam {
 }
 
 export interface BotTeamMember {
+  /** New work from this team waits until resumed. */
+  paused?: true;
   botId: string;
   /** What it does in the team, in the person's words: it allows the bot nothing. Empty for none. */
   role: string;
@@ -5375,9 +5377,10 @@ export type ServerFrame =
        * asks (`follow`). An app lists its Bot teams page only after this. What else a team can do is
        * told inside: `proposals`, that a bot can propose one, and `botTeam.create` and
        * `botTeam.update` take the `proposal` they were reviewed from and write its receipt or refuse
-       * whole; `open`, that a team can talk in the open (`BotTeamRoute`).
+       * whole; `open`, that a team can talk in the open (`BotTeamRoute`), and `pause`, that a
+       * helper can wait without changing who is on the team.
        */
-      botTeams?: { proposals?: true; open?: true };
+      botTeams?: { proposals?: true; open?: true; pause?: true };
       /** It keeps apps: the `app.*` commands and reads, and a shell that carries them (`follow`). */
       apps?: true;
       /** Deleting a bot keeps its saved apps. */

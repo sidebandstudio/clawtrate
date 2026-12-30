@@ -28,7 +28,8 @@ import {
   withAsksWithout,
 } from "./bots/record.ts";
 import { withTeamChats } from "./bots/team-chat.ts";
-import { shellBotTeams } from "./bots/teams.ts";
+import { heldForTeam } from "./bots/team-stop.ts";
+import { anyHelperPaused, shellBotTeams } from "./bots/teams.ts";
 import * as access from "./connections/log.ts";
 import {
   bindConnectionSubject,
@@ -1073,6 +1074,11 @@ export class EngineRecord {
       {
         db: this.#db,
         commitInside: (command, alsoInside) => this.#commit(command, alsoInside),
+        // Avoid walking task ancestry when no helper is paused. Rechecked just before turn.begin.
+        held: (effect) =>
+          effect.kind === "turn.start" &&
+          anyHelperPaused(this.#db) &&
+          this.view((state) => heldForTeam(state, String(effect.payload.turnId))),
         onQueued: (wake) => {
           this.#wakers.add(wake);
           return () => this.#wakers.delete(wake);
@@ -1138,7 +1144,12 @@ export class EngineRecord {
       this.#accessExpiry.schedule();
     if (privateAnswer) this.holdPrivateAnswer?.(privateAnswer);
     if (result.committed) this.#announce(result.events);
-    if (queued) for (const wake of [...this.#wakers]) wake();
+    // Resume releases a pending effect without enqueuing another. Stop can remove the last one.
+    if (
+      queued ||
+      result.events.some(({ kind }) => kind === "botTeam.pauseChanged" || kind === "turn.cancelled")
+    )
+      for (const wake of [...this.#wakers]) wake();
     return result;
   }
 

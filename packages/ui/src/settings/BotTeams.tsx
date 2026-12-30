@@ -621,7 +621,35 @@ export function BotTeamsSection({
               {team.goal && <p className="sp-team-goal">{team.goal}</p>}
               <SettingsCard testId="team-roles">
                 {rows.map((row) => (
-                  <TeamBot key={row.botId} row={row} lead={lead} />
+                  <TeamBot
+                    key={row.botId}
+                    row={row}
+                    lead={lead}
+                    busy={busy}
+                    onPause={
+                      canManage &&
+                      connection.botTeamPause &&
+                      connection.status === "connected" &&
+                      !connection.saved &&
+                      !row.lead &&
+                      (row.bot || row.paused)
+                        ? () =>
+                            void once(
+                              row.paused ? "resume this bot" : "pause this bot",
+                              async () => {
+                                await bridge.invoke({
+                                  type: "pauseBotTeamHelper",
+                                  teamId: team.id,
+                                  revision: team.revision,
+                                  botId: row.botId,
+                                  paused: !row.paused,
+                                  stamp: await stamp(),
+                                });
+                              },
+                            )
+                        : null
+                    }
+                  />
                 ))}
               </SettingsCard>
               {lead?.bot && (
@@ -747,13 +775,38 @@ export function BotTeamsSection({
   );
 }
 
-function TeamBot({ row, lead }: { row: BotTeamRow; lead: BotTeamRow | null }) {
+function TeamBot({
+  row,
+  lead,
+  busy,
+  onPause,
+}: {
+  row: BotTeamRow;
+  lead: BotTeamRow | null;
+  busy: boolean;
+  onPause: (() => void) | null;
+}) {
+  const action = row.paused ? "Resume" : "Pause";
+  const control = onPause && (
+    <button
+      type="button"
+      className="button"
+      data-size="sm"
+      aria-label={`${action} ${row.name} in this team`}
+      aria-disabled={busy}
+      onClick={onPause}
+    >
+      {action}
+    </button>
+  );
   if (row.bot === null)
     return (
       <SettingsRow
         icon={<span className="sp-team-gone" />}
         title={<span className="sp-team-why">{TEAM_PAGE_WORDS.botRemoved(row.name)}</span>}
-      />
+      >
+        {control}
+      </SettingsRow>
     );
   const why =
     lead === null || row.unreachable === undefined
@@ -769,6 +822,12 @@ function TeamBot({ row, lead }: { row: BotTeamRow; lead: BotTeamRow | null }) {
           {row.name}
           {row.lead && " "}
           {row.lead && <small className="sp-team-tag">Lead</small>}
+          {row.paused && (
+            <small className="sp-team-tag" role="status">
+              {" "}
+              Paused
+            </small>
+          )}
         </>
       }
       line={
@@ -781,7 +840,9 @@ function TeamBot({ row, lead }: { row: BotTeamRow; lead: BotTeamRow | null }) {
           row.bot.theme
         )
       }
-    />
+    >
+      {control}
+    </SettingsRow>
   );
 }
 

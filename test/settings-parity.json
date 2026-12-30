@@ -170,6 +170,7 @@
     "ownMarkEnd",
     "ownMarkTerminal",
     "pairedDeviceMark",
+    "pauseBotTeamHelper",
     "personCode",
     "phoneAddressCode",
     "phoneTailscaleCode",

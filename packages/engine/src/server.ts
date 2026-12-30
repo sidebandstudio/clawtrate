@@ -4172,7 +4172,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ...(seesMachines(connection) && { retryTargets: true as const }),
       waitsAsSent: true,
       ...(given.includes("operate") && { handTo: {} }),
-      botTeams: { proposals: true, open: true },
+      botTeams: { proposals: true, open: true, pause: true },
       ...(APPS_OFF === undefined && { apps: true as const, appsStay: true as const }),
       shellChanges: true,
       // A machine's own bots may be moved here on its link (`move.ts`), while this takes them.

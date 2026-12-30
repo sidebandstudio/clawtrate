@@ -25,6 +25,7 @@ const ENGINE = `scene=main&${OTTO_DISK}&access=admin&panel=closed&engine=on`;
 /** What another window, or the engine, changed while the page is open. */
 type Changed =
   | "pip-removed"
+  | "helper-paused"
   | "teams-unknown"
   | "keeps-none"
   | "member"
@@ -37,6 +38,17 @@ const changes = (page: Page, what: Changed) =>
     const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
     clawtrateFixture.setState((state) => {
       const { botTeams = [], ...rest } = state;
+      if (what === "helper-paused")
+        return {
+          ...state,
+          connection: { ...state.connection, botTeamPause: true },
+          botTeams: botTeams.map((team) => ({
+            ...team,
+            members: team.members.map((member) =>
+              member.botId === "otto" ? { ...member, paused: true } : member,
+            ),
+          })),
+        };
       if (what === "teams-unknown") return rest;
       if (what === "keeps-none")
         return { ...rest, connection: { ...state.connection, botTeams: false } };
@@ -135,6 +147,22 @@ for (const [size, theme] of [
 
   test.describe(`bot teams ${size.name} ${theme}`, () => {
     test.use(contextFor(size, theme));
+
+    test("#8111: the team shows who is paused and offers Resume only with permission", async ({
+      page,
+    }) => {
+      const settings = await open(page, theme, "one");
+      const roles = settings.getByTestId("team-roles");
+      await expect(roles.getByRole("button")).toHaveCount(0);
+      await changes(page, "helper-paused");
+      await expect(roles.getByRole("button", { name: "Resume Otto in this team" })).toBeVisible();
+      await expect(roles.getByRole("button", { name: "Pause Marlow in this team" })).toBeVisible();
+      await expect(roles.getByRole("button")).toHaveCount(2);
+      await shot(page, "helper-paused");
+      await changes(page, "member");
+      await expect(roles.getByText("Paused", { exact: true })).toBeVisible();
+      await expect(roles.getByRole("button")).toHaveCount(0);
+    });
 
     test("#4322: the page shows a team, who leads, what each bot does and its example task", async ({
       page,

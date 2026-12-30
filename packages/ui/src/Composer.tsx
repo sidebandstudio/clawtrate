@@ -1209,6 +1209,7 @@ export function Composer({
     name: string;
     atWork: boolean;
     members: readonly string[];
+    paused?: readonly string[];
     open?: OpenChatBox | null;
     /** Who gets what is written here, where the team has changed since the chat began. */
     receives?: string | null;
@@ -3588,6 +3589,7 @@ export function Composer({
     const line = openChat
       ? TEAM_BOX_WORDS.goesTo(name, whoMaySee(openChat.botIds, team!.members))
       : HAND_TO_WORDS.line(name, bot.name);
+    if (team?.paused?.includes(botId)) return `${name} is paused. This message will wait. ${line}`;
     return outsideTeam(botId) ? `${TEAM_BOX_WORDS.outsideLine(name)} ${line}` : line;
   };
   const choose = (row: MenuRow) => {
@@ -4430,7 +4432,9 @@ export function Composer({
   } else if (team?.receives && connected)
     rows.push(
       <div className="shelf-row" data-wrap="" key="team-receives" data-testid="team-receives">
-        <span className="shelf-text">{team.receives}</span>
+        <span className="shelf-text" role={team.paused?.length ? "status" : undefined}>
+          {team.receives}
+        </span>
       </div>,
     );
   else if (openChat?.empty && connected)

@@ -230,6 +230,8 @@ export type ConnectionState = {
    * (its welcome's `botTeams.open`). False on an engine from before: the choice isn't offered.
    */
   botTeamOpen?: boolean;
+  /** A helper can be paused in just one team. */
+  botTeamPause?: boolean;
   /**
    * A message can be sent to wait for the running turn even when that turn would take it (its
    * welcome's `queueSends`). False on an engine from before, which steers such a message.

@@ -2415,6 +2415,7 @@ describe("#3617: what each role may ask for", () => {
       "bot.setting.undo",
       "botTeam.create",
       "botTeam.update",
+      "botTeam.pause",
       "botTeam.remove",
       "botTeam.restore",
       "app.save",
