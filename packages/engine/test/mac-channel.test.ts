@@ -362,6 +362,26 @@ it.each([
   expect(app.destroyed).toBe(true);
 });
 
+it("#8016: Stop still disconnects an older engine immediately while typing", async () => {
+  const [app, peer] = duplexPair();
+  const began = Promise.withResolvers<void>();
+  const perform = vi.fn<ComputerHost["perform"]>(() => {
+    began.resolve();
+    return new Promise<never>(() => {});
+  });
+  const menu = vi.fn<NonNullable<ComputerHost["activity"]>>();
+  const ended = vi.fn();
+  acceptComputer(app, () => ({ perform, close: vi.fn() }), menu, ended);
+  const type = { op: "bot", id: 3_000_000, action: { action: "type", text: "one" } };
+  peer.write(`${JSON.stringify(show)}\n${JSON.stringify(type)}\n`);
+  await began.promise;
+  menu.mock.lastCall![0]!.stop();
+  expect(perform.mock.calls[0]![1].aborted).toBe(true);
+  expect(ended).toHaveBeenCalledOnce();
+  expect(app.destroyed).toBe(true);
+  peer.destroy();
+});
+
 it("#7296: the linked Mac says that an app isn't in front or a press may have gone astray, and an engine from before that hears what it knows", async () => {
   const perform = vi.fn<ComputerHost["perform"]>(async () => ({ status: "behind" }));
   const engine = viaMacSession({ perform, close: vi.fn() });

@@ -28,6 +28,7 @@ import { Composer } from "../src/components/Composer.tsx";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import { NavBarScreen, type NavBarScreenValue } from "../src/components/NavBar.tsx";
+import { createArrangements } from "../src/arrangements.ts";
 import { createDrafts } from "../src/drafts.ts";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { countedHolds } from "../src/holds.ts";
@@ -140,6 +141,7 @@ const DISK_HISTORY = [
 const PLAN_HISTORY = [said("user", "p1:0", "Plan the week", { timestamp: AT, messageId: "p1" })];
 
 beforeEach(() => {
+  native.window.fontScale = 1;
   native.announced = [];
   native.focused = [];
   native.reduceMotion = false;
@@ -268,6 +270,7 @@ function runtimeOf(client: SearchClient) {
     redact: secrets.redact,
     redactExcerpt: secrets.excerpt,
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
+    arrangements: createArrangements({ get: () => null, set: () => {} }),
     drafts: createDrafts(memoryStorage(), client.store),
     questions: createQuestionDrafts(client.store),
     attached: createAttached(new AttachmentStore({ newId: () => "file" }), {
@@ -320,6 +323,8 @@ async function searchOn(client: SearchClient, bar?: NavBarScreenValue) {
     const state = useSyncExternalStore(client.store.subscribe, client.store.get);
     return createElement(Search, {
       state,
+      seen: {},
+      besideChat: !bar,
       kept: null,
       now: AT + 120_000,
       covered,
@@ -752,7 +757,8 @@ describe("#3483: Search under the system navigation bar", () => {
     });
     expect(options()).toMatchObject({
       placeholder: "Search",
-      placement: "stacked",
+      placement: "integrated",
+      allowToolbarIntegration: false,
       hideWhenScrolling: false,
       autoCapitalize: "none",
     });
@@ -779,7 +785,113 @@ describe("#3483: Search under the system navigation bar", () => {
       ["All", "all"],
       ["Messages", "messages"],
       ["Bots", "bots"],
+      ["Unread", "unread"],
     ]);
+  });
+
+  it("#8180: beside a chat, larger text keeps the query and choices and turns Cancel into a close icon", async () => {
+    const { client } = await phone();
+    const { renderer, cover, cancelled } = await searchOn(client);
+    await type(renderer, "Pip");
+    const cancel = () => one(renderer, "search-cancel");
+    expect(textOf(cancel())).toBe("Cancel");
+    native.window.fontScale = 3.12;
+    await cover(false);
+    expect(cancel().findByProps({ name: "xmark" })).toBeDefined();
+    expect(cancel().props.accessibilityLabel).toBe("Cancel");
+    expect(one(renderer, "search-field").props.value).toBe("Pip");
+    expect(textOf(scopes(renderer))).toBe("AllChatsBotsUnread");
+    await press(cancel());
+    expect(cancelled).toEqual([1]);
+  });
+
+  it("#6366: Unread opens a task through Search and stays current without reading or fetching on its own", async () => {
+    const { client } = await phone();
+    client.store.update((state) => ({
+      ...state,
+      discovery: { ...state.discovery, status: "ready" },
+    }));
+    client.task("otto", DISK, (row) => ({ ...row, unread: true }));
+    const { renderer, commands, opened, cancelled, cover } = await searchOn(client);
+    expect(textOf(scopes(renderer))).toBe("AllChatsBotsUnread");
+    await choose(renderer, "messages");
+    expect(one(renderer, "search-results").props.accessibilityLabel).toBe("Chats");
+    await choose(renderer, "unread");
+    expect(one(renderer, "search-results").props.accessibilityLabel).toBe("Unread");
+    expect(all(renderer, "search-empty")).toHaveLength(0);
+    expect(option(renderer, `task:${DISK}`).props.accessibilityLabel).toContain(
+      "Disk almost full, Otto",
+    );
+    await type(renderer, "disk");
+    await act(() => sleep(PAUSE_MS + 50));
+    expect(commands).toEqual([]);
+    await type(renderer, "");
+    await press(option(renderer, `task:${DISK}`));
+    expect(opened).toEqual([{ kind: "task", botId: "otto", key: DISK }]);
+    await cover(true);
+    await act(async () => client.task("otto", DISK, (row) => ({ ...row, unread: false })));
+    await cover(false);
+    expect(textOf(one(renderer, "search-empty"))).toBe("No unread tasks.");
+    await press(one(renderer, "search-cancel"));
+    expect(cancelled).toHaveLength(1);
+    expect(commands).toEqual([]);
+  });
+
+  it.each(["choosing Unread", "changing the query"])(
+    "#6366: a late tap on a message does not open a chat after %s",
+    async (change) => {
+      const { renderer, bridge, opened } = await found("cache", [hit()]);
+      const tap = option(renderer, MESSAGE).props.onPress;
+      if (change === "choosing Unread") await choose(renderer, "unread");
+      else await type(renderer, "photos");
+      await act(async () => tap({ nativeEvent: {} }));
+      expect(bridge.filter((command) => command.type === "openSession")).toEqual([]);
+      expect(opened).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["moved to Needs you", { status: "waiting", waitingFor: "question" }],
+    ["was marked unread again", { unreadMarker: 20 }],
+    ["started another conversation", { sessionId: "s-other" }],
+    ["got a newer reply", { updatedAt: AT + 180_000 }],
+    ["finished streaming at the same time", { readThrough: 18 }],
+  ] as const)("#6366: ignores an old tap when the unread task %s", async (_, change) => {
+    const { client } = await phone();
+    client.store.update((state) => ({
+      ...state,
+      discovery: { ...state.discovery, status: "ready" },
+    }));
+    client.task("otto", DISK, (row) => ({ ...row, unread: true, unreadMarker: 10 }));
+    const { renderer, commands, opened } = await searchOn(client);
+    await choose(renderer, "unread");
+    const held = option(renderer, "task:" + DISK);
+    const tap = held.props.onPress;
+    await act(async () => {
+      client.task("otto", DISK, (row) => ({ ...row, ...change }));
+      tap({ nativeEvent: {} });
+    });
+    expect(opened).toEqual([]);
+    expect(all(renderer, "search-option-task:" + DISK)).not.toContain(held);
+    expect(commands).toEqual([]);
+  });
+
+  it("#6366: a press cannot follow a matching task to another query or scope", async () => {
+    const { client } = await phone();
+    client.store.update((state) => ({
+      ...state,
+      discovery: { ...state.discovery, status: "ready" },
+    }));
+    client.task("otto", DISK, (row) => ({ ...row, unread: true }));
+    const { renderer } = await searchOn(client);
+    await choose(renderer, "unread");
+    const held = () => option(renderer, "task:" + DISK);
+    const first = held();
+    await type(renderer, "disk");
+    expect(held()).not.toBe(first);
+    const filtered = held();
+    await choose(renderer, "all");
+    expect(held()).not.toBe(filtered);
   });
 
   it("#3820: a result covering Search before the push ends keeps the keyboard down through Back", async () => {
@@ -893,7 +1005,7 @@ describe("the chat a message result opened", () => {
   };
   const SAID = "Opened Disk almost full, at Otto's reply of Nov 16";
 
-  type At = { messageId: string; said: string } | null;
+  type At = { messageId: string; said: string; query?: string } | null;
   /**
    * The chat on Otto's task, opened at its reply, laid out 600 points tall over 3,000: the view
    * and its content first, or its rows first. `then` runs in the same moment, before the next
@@ -907,8 +1019,20 @@ describe("the chat a message result opened", () => {
       | "content a frame late"
       | "row a frame late" = "view first",
     then: (renderer: ReactTestRenderer, openAt: (at: At) => void) => void = () => {},
+    routine?: At,
   ) {
-    const { client } = await phone();
+    const { client } = await phone(
+      [],
+      routine
+        ? {
+            history: {
+              [DISK]: Promise.resolve([
+                said("user", "daily", "Check the disk", { sender: "check-in", messageId: "daily" }),
+              ]),
+            },
+          }
+        : {},
+    );
     const { runtime } = runtimeOf(client);
     function Live({ at }: { at: At }) {
       const state = useSyncExternalStore(client.store.subscribe, client.store.get);
@@ -924,16 +1048,17 @@ describe("the chat a message result opened", () => {
     }
     const renderer = await mount(
       runtime,
-      createElement(Live, { at: { messageId: "b1", said: SAID } }),
+      createElement(Live, { at: routine ?? { messageId: "b1", said: SAID } }),
     );
     const openAt = (at: At) => renderer.update(within(runtime, createElement(Live, { at })));
-    await settle(() => all(renderer, "turn-bot").length === 1);
+    const target = routine ? "messaged-card" : "turn-bot";
+    await settle(() => all(renderer, target).length === 1);
     const laidOut = (node: ReactTestInstance) => {
       let up = node.parent;
       while (up && !(isHost(up) && typeof up.props.onLayout === "function")) up = up.parent;
       return up!;
     };
-    const row = laidOut(one(renderer, "turn-bot"));
+    const row = laidOut(one(renderer, target));
     scroll.scrollTo.mockClear();
     scroll.scrollToEnd.mockClear();
     const layout = (y: number, height: number) => ({
@@ -988,6 +1113,16 @@ describe("the chat a message result opened", () => {
   }
   const moves = () => scroll.scrollTo.mock.calls.map(([to]) => to);
   const REVEAL = { y: 60 + 1_500 + 120 + S["space-2"] - 600, animated: false };
+
+  it("#8198: a memory jumps to its routine's message while Search leaves that row alone", async () => {
+    const at = { messageId: "daily", said: "Showing where Otto saved this." };
+    await openedAt("view first", undefined, { ...at, query: "disk" });
+    expect(moves()).toEqual([]);
+    const { renderer } = await openedAt("view first", undefined, at);
+    expect(moves()).toEqual([REVEAL]);
+    expect(all(renderer, "message-ring")).toHaveLength(1);
+    expect(native.announced).toEqual([at.said]);
+  });
 
   it("jumps once its row, the view and the content have each reported, whichever comes last", async () => {
     const { renderer } = await openedAt("rows first");

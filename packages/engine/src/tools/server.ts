@@ -1127,7 +1127,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             ...(unheld && { unheld }),
           });
           keepChanges(record, botsRoot, before, { turnId });
-          ({ text, startedTaskId, png, title, existed, placed } =
+          ({ text, startedTaskId, png, title, existed, placed, forPerson } =
             typeof result === "string" ? { text: result } : result);
         } catch (error) {
           isError = true;

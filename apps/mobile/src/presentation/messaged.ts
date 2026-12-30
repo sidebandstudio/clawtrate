@@ -63,6 +63,9 @@ import { createLast } from "./kept.ts";
 /** Any credential this device holds, scrubbed out of a text (`Secrets.redact`). */
 type Redact = (text: string) => string;
 
+export const updateExchange = (machine: string | undefined) =>
+  `Update Clawtrate on ${machine ?? "the computer"} to read this exchange.`;
+
 export const MESSAGED_WORDS = {
   messaged: "Messaged",
   from: "Message from",
@@ -188,6 +191,7 @@ export type MessagedView = {
     /** The files that went with it, or would have. */
     files?: MessageFile[] | undefined;
   };
+  startedKey?: string | undefined;
   back: CameBack | null;
   open: OpenIn | null;
   /** What "Copy message" copies. */
@@ -329,6 +333,10 @@ export function messagedView(
       text,
       files: scrubbedFiles(card.files, env),
     },
+    startedKey:
+      engine && recipient.id !== null && card.recipient.source === "result"
+        ? (card.recipient.sessionKey ?? undefined)
+        : undefined,
     back,
     open: openIn(target, recipientBot.name, mainKey ? null : card.recipientRunId, env),
     message: text,
