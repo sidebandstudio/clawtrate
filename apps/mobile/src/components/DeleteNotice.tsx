@@ -23,7 +23,7 @@ export type DeletedRoutine = {
   until: number;
 };
 
-export type Deletion =
+type Deletion =
   | DeletedRoutine
   | {
       sheet: string;
@@ -34,8 +34,31 @@ export type Deletion =
     };
 type Line = { text: string; tone: "info" | "danger"; again: boolean };
 
+export function useDeleteNotices(gatewayId: string | null) {
+  const [notices, setNotices] = useState<{ deleted: Deletion; failure?: Line }[]>([]);
+  if (notices.some(({ deleted }) => deleted.stamp.gatewayId !== gatewayId))
+    setNotices(notices.filter(({ deleted }) => deleted.stamp.gatewayId === gatewayId));
+
+  // A late refusal gets the line first. Keep the newer Undo mounted underneath it.
+  const show = (deleted: Deletion) =>
+    setNotices((all) => [...all.filter((each) => each.failure), { deleted }]);
+  const dismiss = (deleted: Deletion) =>
+    setNotices((all) => all.filter((each) => each.deleted !== deleted));
+  const result = (deleted: Deletion, line: Line) =>
+    setNotices((all) => {
+      if (line.tone === "danger") {
+        const rest = all.filter((each) => each.deleted !== deleted);
+        return [{ deleted, failure: line }, ...rest];
+      }
+      return all.map((each) => (each.deleted === deleted ? { deleted } : each));
+    });
+  return { notices, show, dismiss, result };
+}
+
 export function DeleteNotice({
   deleted,
+  failure,
+  onResult,
   work,
   screen,
   covered: under,
@@ -43,6 +66,8 @@ export function DeleteNotice({
   onDismiss,
 }: {
   deleted: Deletion;
+  failure?: Line;
+  onResult?: (deleted: Deletion, line: Line) => void;
   work: Pick<EngineClient, "bot" | "onShell">;
   screen: Route | "search";
   covered: boolean;
@@ -56,13 +81,15 @@ export function DeleteNotice({
   const status = useSyncExternalStore(work.onShell, () =>
     "botId" in deleted ? work.bot(deleted.botId)?.status : undefined,
   );
-  const [line, setLine] = useState<Line | null>({
-    text: routine ? ROUTINE_SAID.deleted(name, routine.bot) : UNDO_DELETE.deleted(name),
-    tone: "info",
-    again: true,
-  });
+  const [line, setLine] = useState<Line | null>(
+    failure ?? {
+      text: routine ? ROUTINE_SAID.deleted(name, routine.bot) : UNDO_DELETE.deleted(name),
+      tone: "info",
+      again: true,
+    },
+  );
   // The keyboard would cover it, and it would push the message box up out of sight.
-  const covered = useKeyboardHeight() > 0 || under;
+  const covered = useKeyboardHeight(!under) > 0 || under;
   const restoring = useRef(false);
   // A late reply still gets its line, but must not take the person out of another screen.
   useLayoutEffect(
@@ -108,10 +135,15 @@ export function DeleteNotice({
   }, [front, line, onDismiss, redact, until]);
   if (covered || !line) return null;
 
+  const finish = (next: Line) => {
+    restoring.current = false;
+    setLine(next);
+    onResult?.(deleted, next);
+  };
   const restore = async () => {
     if (restoring.current || client.state.connection.gatewayId !== stamp.gatewayId) return;
     if ("botId" in deleted && work.bot(deleted.botId)?.status !== "removed") return;
-    if (routine && Date.now() >= routine.until) return;
+    if (routine && Date.now() >= routine.until) return onDismiss();
     restoring.current = true;
     setLine(null);
     if ("change" in deleted) {
@@ -131,8 +163,7 @@ export function DeleteNotice({
           }))
         : { status: "not-sent" as const, reason: "gateway" as const };
       const note = restoreNote(name, bot, result);
-      restoring.current = false;
-      setLine(
+      finish(
         note === null
           ? { text: ROUTINE_SAID.putBack(name, bot), tone: "info", again: false }
           : {
@@ -152,8 +183,7 @@ export function DeleteNotice({
       )
         onOpen({ botId, key: open });
     });
-    restoring.current = false;
-    setLine(
+    finish(
       result.kind === "refused"
         ? { text: result.text, tone: "danger", again: result.again }
         : { text: result.next ?? UNDO_DELETE.back(name), tone: "info", again: false },

@@ -26,6 +26,7 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 
 type Question = {
   routine: Routine;
+  listedOn: number;
   changed?: boolean;
   status?: "deleting" | "unknown" | "checking" | "present";
   error?: string;
@@ -39,26 +40,42 @@ export function useRoutineDelete(
   const { send, client, redact } = useRuntime();
   const { connection, routines } = state;
   const { listedOn } = routines;
-  const [question, ask] = useState<Question | null>(null);
-  const sending = useRef(false);
+  const [questions, setQuestions] = useState<Question[]>([]);
+  const question = questions[0];
+  const sending = useRef(new Set<string>());
   const stamp = gatewayStamp(connection);
   const admin = canManage(connection);
   const immediate = deletesAtOnce(connection);
   useLayoutEffect(() => {
-    ask(null);
-  }, [connection.gatewayId, connection.target, listedOn, admin]);
+    setQuestions([]);
+  }, [connection.gatewayId, connection.target]);
 
+  // A second row can answer while the first is still asking what to do.
+  const ask = (next: Question) =>
+    setQuestions((all) =>
+      all[0]?.routine.id === next.routine.id ? [next, ...all.slice(1)] : [...all, next],
+    );
+  const close = (id: string) => setQuestions((all) => all.filter((each) => each.routine.id !== id));
+  const here = () => sameStamp(stamp, client.store.get().connection);
   const current = () => {
     const latest = client.store.get();
     return (
-      canManage(latest.connection) &&
       sameStamp(stamp, latest.connection) &&
+      latest.connection.status === "connected" &&
+      latest.connection.hello === connection.hello &&
       latest.routines.listedOn === listedOn
     );
   };
+  const canDelete = admin && (!question || question.listedOn === listedOn);
   const submit = async (routine: Routine) => {
-    if (sending.current || !current()) return;
-    sending.current = true;
+    if (
+      sending.current.has(routine.id) ||
+      !canDelete ||
+      !current() ||
+      !client.store.get().connection.canManage
+    )
+      return;
+    sending.current.add(routine.id);
     if (question) ask({ ...question, status: "deleting" });
     // Count from the press so a slow answer can't extend the engine's hour.
     const until = Date.now() + 3_600_000;
@@ -69,21 +86,22 @@ export function useRoutineDelete(
       listedOn,
       stamp,
     }).catch(() => ({ status: "unknown" as const }));
-    sending.current = false;
+    sending.current.delete(routine.id);
     if (result.status === "removed") {
-      ask(null);
+      if (question && here()) close(routine.id);
       onDeleted(
         routine,
         result.restorable && result.change ? { change: result.change, until } : undefined,
       );
       return;
     }
-    if (!current()) return;
-    if (result.status === "conflict") ask({ routine: result.current, changed: true });
-    else if (result.status === "unknown") ask({ routine, status: "unknown" });
+    if (!here()) return;
+    if (result.status === "conflict") ask({ routine: result.current, listedOn, changed: true });
+    else if (result.status === "unknown") ask({ routine, listedOn, status: "unknown" });
     else
       ask({
         routine,
+        listedOn,
         changed: question?.changed ?? false,
         error: result.status === "not-sent" ? notSentDelete(result.reason) : redact(result.error),
       });
@@ -91,35 +109,39 @@ export function useRoutineDelete(
   const remove = (routine: Routine) => {
     if (!admin || question) return;
     if (immediate) void submit(routine);
-    else ask({ routine });
+    else ask({ routine, listedOn });
   };
   const check = async (routine: Routine) => {
-    if (sending.current || !current()) return;
-    sending.current = true;
-    ask({ routine, status: "checking" });
+    if (sending.current.has(routine.id) || !current()) return;
+    sending.current.add(routine.id);
+    ask({ routine, listedOn, status: "checking" });
     try {
-      const fresh = await send({ type: "readRoutine", id: routine.id });
-      if (!current()) return;
-      if (fresh === null) {
-        ask(null);
+      const fresh = await send({ type: "readRoutine", id: routine.id, stamp });
+      if (!here()) return;
+      if (!current()) ask({ routine, listedOn, status: "unknown" });
+      else if (fresh === null) {
+        close(routine.id);
         onDeleted(routine);
-      } else ask({ routine, status: "present" });
+      } else ask({ routine: fresh, listedOn, status: "present" });
     } catch (failure) {
-      if (current()) ask({ routine, status: "unknown", error: redact(errorText(failure)) });
+      if (here()) ask({ routine, listedOn, status: "unknown", error: redact(errorText(failure)) });
     } finally {
-      sending.current = false;
+      sending.current.delete(routine.id);
     }
   };
   return {
     remove,
     sheet: question && (
       <DeleteRoutineSheet
+        key={question.routine.id}
         question={question}
+        connected={connection.status === "connected"}
+        canDelete={canDelete}
         now={now}
         who={atStart(redact(machineName(connection)))}
         immediate={immediate}
         close={() => {
-          if (!sending.current) ask(null);
+          if (!sending.current.has(question.routine.id)) close(question.routine.id);
         }}
         remove={() => void submit(question.routine)}
         check={() => void check(question.routine)}
@@ -130,6 +152,8 @@ export function useRoutineDelete(
 
 function DeleteRoutineSheet({
   question: { routine: asked, changed: askedAgain, status, error },
+  connected,
+  canDelete,
   now: openedNow,
   who,
   immediate,
@@ -138,6 +162,8 @@ function DeleteRoutineSheet({
   check,
 }: {
   question: Question;
+  connected: boolean;
+  canDelete: boolean;
   now: number;
   who: string;
   immediate: boolean;
@@ -288,7 +314,7 @@ function DeleteRoutineSheet({
                       }
                       variant="primary"
                       large={stack}
-                      disabled={status === "checking"}
+                      disabled={!connected || status === "checking"}
                       busy={status === "checking"}
                       onPress={check}
                     />
@@ -303,30 +329,32 @@ function DeleteRoutineSheet({
                       disabled={status === "deleting"}
                       onPress={close}
                     />
-                    <Button
-                      testID="routine-delete-confirm"
-                      label={
-                        status === "deleting"
-                          ? "Deleting…"
-                          : status === "present"
-                            ? "Delete again"
-                            : "Delete"
-                      }
-                      labelColor="danger"
-                      large={stack}
-                      disabled={status === "deleting"}
-                      busy={status === "deleting"}
-                      onPress={remove}
-                      style={
-                        status === "deleting"
-                          ? undefined
-                          : {
-                              backgroundColor: c["danger-soft"],
-                              borderWidth: 1,
-                              borderColor: c["danger-line"],
-                            }
-                      }
-                    />
+                    {canDelete && (
+                      <Button
+                        testID="routine-delete-confirm"
+                        label={
+                          status === "deleting"
+                            ? "Deleting…"
+                            : status === "present"
+                              ? "Delete again"
+                              : "Delete"
+                        }
+                        labelColor="danger"
+                        large={stack}
+                        disabled={status === "deleting"}
+                        busy={status === "deleting"}
+                        onPress={remove}
+                        style={
+                          status === "deleting"
+                            ? undefined
+                            : {
+                                backgroundColor: c["danger-soft"],
+                                borderWidth: 1,
+                                borderColor: c["danger-line"],
+                              }
+                        }
+                      />
+                    )}
                   </>
                 )}
               </View>

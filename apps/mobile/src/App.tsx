@@ -88,7 +88,7 @@ import {
 import { Home } from "./screens/Home.tsx";
 import { NewBotSheet } from "./screens/NewBot.tsx";
 import { DuplicateSheet, ImportSheet } from "./components/BotCopy.tsx";
-import { DeleteNotice, type Deletion } from "./components/DeleteNotice.tsx";
+import { DeleteNotice, useDeleteNotices } from "./components/DeleteNotice.tsx";
 import { DeleteBotSheet } from "./components/DeleteBotSheet.tsx";
 import { useFirstBot } from "./presentation/first-bot.ts";
 import { useNewBotDraft } from "./presentation/new-bot.ts";
@@ -363,9 +363,7 @@ function Screens({
   const shown =
     routeShown.name === "task" && !routeTask(state, routeShown) ? back(routeShown) : routeShown;
   const [overApps, setOverApps] = useState(false);
-  const [deleted, setDeleted] = useState<Deletion | null>(null);
-  const dismissDeleted = useCallback(() => setDeleted(null), []);
-  if (deleted && deleted.stamp.gatewayId !== state.connection.gatewayId) setDeleted(null);
+  const deletions = useDeleteNotices(state.connection.gatewayId);
   const [stackName, setStackName] = useState<string>("home");
   const [ready, becameReady] = useReducer((count: number) => count + 1, 0);
   const workFirst = !!engine;
@@ -1424,7 +1422,7 @@ function Screens({
     />
   ) : inRoutines ? (
     <Routines
-      onDeleted={setDeleted}
+      onDeleted={deletions.show}
       state={state}
       bot={null}
       id={null}
@@ -1918,7 +1916,7 @@ function Screens({
                     ) : (
                       routineBot !== undefined && (
                         <Routines
-                          onDeleted={setDeleted}
+                          onDeleted={deletions.show}
                           pane={sections && place.botId === null ? "detail" : undefined}
                           state={state}
                           bot={routineBot}
@@ -2130,7 +2128,7 @@ function Screens({
                         deleted: (stamp) => {
                           const { bot, name, open } = route.params;
                           navigation.goBack();
-                          setDeleted({ sheet: route.key, botId: bot.id, name, open, stamp });
+                          deletions.show({ sheet: route.key, botId: bot.id, name, open, stamp });
                         },
                         short: () =>
                           navigation.setOptions({ sheetAllowedDetents: "fitToContents" }),
@@ -2143,17 +2141,19 @@ function Screens({
             </Stack.Screen>
           </Stack.Navigator>
         </NavigationContainer>
-        {deleted && workClient && (
-          <DeleteNotice
-            key={"change" in deleted ? deleted.change : deleted.sheet}
-            deleted={deleted}
-            work={workClient}
-            screen={searching || paneSearching ? "search" : routeShown}
-            covered={SHEETS.includes(stackName) || settingsOpen || !!duplicating}
-            onOpen={selectTask}
-            onDismiss={dismissDeleted}
-          />
-        )}
+        {workClient &&
+          deletions.notices.map((notice, index) => (
+            <DeleteNotice
+              key={"change" in notice.deleted ? notice.deleted.change : notice.deleted.sheet}
+              {...notice}
+              onResult={deletions.result}
+              work={workClient}
+              screen={searching || paneSearching ? "search" : routeShown}
+              covered={index > 0 || SHEETS.includes(stackName) || settingsOpen || !!duplicating}
+              onOpen={selectTask}
+              onDismiss={() => deletions.dismiss(notice.deleted)}
+            />
+          ))}
       </View>
       {/* Home's gear opens it, and a chat's Mark as yours wherever the chat is. */}
       {!settingsOnStack && (show.list === "home" || settingsOpen) && (

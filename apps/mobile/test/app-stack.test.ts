@@ -1324,6 +1324,40 @@ describe("Undo after deleting a routine", () => {
     expect(say).toHaveBeenCalledExactlyOnceWith("Put back “Tidy” for Spruce", { queue: true });
   });
 
+  it("#8240: a late refusal takes the line until dismissed and the newer Undo still works", async () => {
+    const { root, remove, undo, words } = await deleted();
+    const answer = Promise.withResolvers<unknown>();
+    native.send.mockReturnValueOnce(answer.promise);
+    await press(undo()!);
+    await remove("second");
+    const say = vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions);
+    say.mockClear();
+    await act(async () => answer.resolve({ status: "refused", error: "Full." }));
+    expect(words()).toBe("Couldn't put back “Tidy” for Spruce: Full.");
+    expect(say).toHaveBeenCalledExactlyOnceWith(words(), { queue: true });
+    expect(undo()).toBeUndefined();
+    await press(host(root, "Button").find((each) => each.props.label === "Dismiss")!);
+    expect(words()).toBe("Deleted “Tidy” for Spruce");
+    native.send.mockResolvedValueOnce({ status: "restored" });
+    await press(undo()!);
+    expect(native.send).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: "restoreRoutine", ifChange: "second" }),
+    );
+  });
+
+  it("#8240: pressing Undo after a forward clock change clears the expired line", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const { undo, words } = await deleted();
+      vi.setSystemTime(Date.now() + 3_600_001);
+      await press(undo()!);
+      expect(words()).toBeUndefined();
+      expect(native.send).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("#8240: a later delete replaces a pending Undo and its hour includes time under the keyboard", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     try {
@@ -1382,6 +1416,33 @@ describe("Undo after deleting a bot", () => {
     );
     return { root, before, stamp, update, undo, words };
   }
+
+  it("#8240: an unconfirmed bot restore waits under Settings and leaves a newer routine Undo intact", async () => {
+    const { root, stamp, undo, words } = await deleted();
+    const answer = Promise.withResolvers<unknown>();
+    native.send.mockReturnValueOnce(answer.promise);
+    await press(undo()!);
+    await press(shown(root, "Home"), "onRoutines");
+    await act(async () =>
+      shown(root, "Routines").props.onDeleted({
+        stamp,
+        id: "tidy",
+        change: "next",
+        name: "Tidy",
+        bot: bot.name,
+        until: Date.now() + 3_600_000,
+      }),
+    );
+    await back(root);
+    await press(shown(root, "Home"), "onSettings");
+    await act(async () => answer.resolve({ kind: "refused", message: "No answer.", again: true }));
+    expect(words()).toBeUndefined();
+    await press(shown(root, "Settings"), "onClose");
+    expect(words()).toContain("No answer.");
+    await press(host(root, "Button").find((each) => each.props.label === "Dismiss")!);
+    expect(words()).toBe("Deleted “Tidy” for Spruce");
+    expect(undo()).toBeDefined();
+  });
 
   it("#8229: two Undo presses restore once, reopen the same chat and announce the newly scheduled routine", async () => {
     const { root, before, stamp, undo, words, update } = await deleted(true);
