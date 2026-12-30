@@ -36,6 +36,7 @@ import { contextBridge, ipcRenderer, webFrame, type IpcRendererEvent } from "ele
 import { desktopCall } from "./call.ts";
 import { desktopSpeech, dictatePress } from "./dictate.ts";
 import { desktopServices } from "./speech-services.ts";
+import type { PageEdits } from "../page-edits.ts";
 import type { MenuShortcut } from "../main/application-menu.ts";
 
 export type DesktopHostApi = {
@@ -58,7 +59,12 @@ export type DesktopHostApi = {
    * passages and recordings not yet sent, or since when words stand in a field that keeps them
    * nowhere. A Mac's only: absent on other systems.
    */
-  setUnsent?(unsent: boolean | number, lost: readonly string[], entries: number): void;
+  setUnsent?(
+    unsent: boolean | number,
+    lost: readonly string[],
+    entries: number,
+    edits: PageEdits,
+  ): void;
   /** The page changed what it keeps in its storage, such as a draft: it goes to the disk soon. */
   storageWritten(atOnce: boolean): void;
   /** The second copy of its unsent messages and themes (`draft-copy.ts` in packages/ui). */
@@ -433,8 +439,12 @@ const api: DesktopHostApi = {
   ...(process.platform === "darwin"
     ? {
         haptic: (kind: HapticKind) => ipcRenderer.send("clawtrate:haptic", kind),
-        setUnsent: (unsent: boolean | number, lost: readonly string[], entries: number) =>
-          ipcRenderer.send("clawtrate:unsent", unsent, lost, entries),
+        setUnsent: (
+          unsent: boolean | number,
+          lost: readonly string[],
+          entries: number,
+          edits: PageEdits,
+        ) => ipcRenderer.send("clawtrate:unsent", unsent, lost, entries, edits),
         macPermissions: {
           read: () => ipcRenderer.invoke("clawtrate:mac-permissions:get"),
           open: (permission: MacPermission) =>

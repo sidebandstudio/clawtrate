@@ -337,7 +337,7 @@ describe("what was set on a page whose frame was removed", () => {
       expect(told).toEqual([false]);
       await first.say({ edited: true });
       expect(told).toEqual([false, start]);
-      expect(details()).toEqual(["Restarting may discard changes in an app or on a page."]);
+      expect(details()).toEqual(["Restarting discards changes on 1 page."]);
       vi.setSystemTime(start + 23 * hour);
       await first.say({ edited: true });
       expect(told.at(-1)).toBe(start + 23 * hour);

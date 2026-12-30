@@ -36,7 +36,7 @@ import { designerProgress } from "./appearance/designer/progress.ts";
 import { ignoreHeldKeys } from "./held-keys.ts";
 import { screenFor } from "./screen.ts";
 import { keepsSend } from "./kept-sends.ts";
-import { chatStillSending, restartWaitingMessages } from "./update-restart.ts";
+import { chatStillSending, misplacedLines, restartWaitingMessages } from "./update-restart.ts";
 import { useUnsentHere } from "./unsent-here.ts";
 import { Settings, type SettingsSection } from "./Settings.tsx";
 import type { Machine } from "./setup/MachinesSection.tsx";
@@ -353,7 +353,11 @@ export function App({
   // connection (#592).
   const lost = status !== "connected";
   const unsentHere = useUnsentHere();
-  const waitingMessages = restartWaitingMessages(state, unsentHere, keepsSend);
+  // Move asks about a waiting recording with other draft losses before copying and checks
+  // again before quitting. Restart to Update asks about it here in the window.
+  const moving = updated.snapshot && misplacedLines(updated.snapshot.install);
+  const atRisk = moving ? { ...unsentHere, recording: null } : unsentHere;
+  const waitingMessages = restartWaitingMessages(state, atRisk, keepsSend);
   const openUpdates = useCallback(
     (row?: "update-changes") => openSettings("updates", false, row),
     [openSettings],

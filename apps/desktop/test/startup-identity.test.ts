@@ -2860,9 +2860,12 @@ describe("quitting with bots on this Mac", () => {
     recorded.tasks = { a: [open, other], b: [{ ...open, botId: "b", key: "third" }] };
     recorded.ask.mockReturnValue(1);
     await startWith("darwin", []);
+    const answered = new Promise<void>((done) => setImmediate(done));
     expect(quit()).toBe(true);
+    await answered;
+    expect(recorded.quits).toBe(0);
     await vi.waitFor(() => expect(recorded.quits).toBe(1));
-    expect(quit()).toBe(false);
+    await gone();
     expect(recorded.ask).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         message: "2 bots are still working. Quit and stop them?",
@@ -3033,6 +3036,33 @@ describe("quitting with bots on this Mac", () => {
       true,
       lost,
     );
+  it("#7988: Quit asks once for the current window's edited pages and attachments and Cancel keeps the window", async () => {
+    recorded.tasks = { a: [{ ...open, status: "done" }] };
+    const window = await startWith("darwin", []);
+    const { webContents } = window;
+    recorded.handlers.get("clawtrate:unsent")!(
+      { sender: webContents, senderFrame: webContents.mainFrame },
+      true,
+      [],
+      0,
+      { pages: 2, files: 1 },
+    );
+    expect(quit()).toBe(true);
+    expect(recorded.ask).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: "Quit and lose 1 unsent attachment and changes on 2 pages?",
+        buttons: ["Cancel", "Quit anyway"],
+        defaultId: 0,
+        cancelId: 0,
+      }),
+    );
+    expect([window.closed, recorded.quits]).toEqual([false, 0]);
+    webContents.emit("render-process-gone", {}, { reason: "crashed" });
+    quit();
+    expect(recorded.ask).toHaveBeenCalledOnce();
+    await gone();
+  });
+
   const LOSES = "Some of your words can't be kept. Quit and lose them?";
 
   it("#6988: Quit asks about words that can't be kept, and Cancel, its default, leaves the app as it is", async () => {
@@ -3127,9 +3157,13 @@ describe("the notifications a quit leaves on a Mac", () => {
     expect(stop).not.toHaveBeenCalled();
     recorded.ask.mockReturnValue(1);
     quit();
+    expect(stop).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    // Electron asks again once the engine has caught up.
+    expect(quit()).toBe(true);
     expect(stop).toHaveBeenCalledOnce();
     expect(recorded.runtimeUse).not.toContain("engine.stop");
-    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    await vi.waitFor(() => expect(recorded.quits).toBe(2));
   });
 
   /** The app started on `os`, with one question's notification to leave, and what it holds at a quit. */
@@ -3162,7 +3196,9 @@ describe("the notifications a quit leaves on a Mac", () => {
     recorded.ask.mockReturnValue(1);
     quit();
     await vi.waitFor(() => expect(recorded.quits).toBe(1));
-    quit();
+    expect(quit()).toBe(true);
+    await vi.waitFor(() => expect(recorded.quits).toBe(2));
+    expect(quit()).toBe(false);
     expect(held).not.toHaveBeenCalled();
     emit("quit");
     expect(held).toHaveBeenCalledExactlyOnceWith(["the question's"]);
