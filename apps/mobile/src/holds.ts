@@ -15,33 +15,61 @@ export type Holds = {
   handOver(key: string): () => void;
 };
 
+type Kind = "reading" | "previews";
+type Hold = Record<Kind, number> & {
+  /** What the holds of each kind waited for. */
+  opened: Partial<Record<Kind, Promise<unknown>>>;
+  handing?: object;
+};
+
 export function countedHolds(apply: Apply): Holds {
-  const holds = new Map<string, { count: number; opened: Promise<unknown>; handing?: object }>();
+  const holds = new Map<string, Hold>();
   // Opening and closing a task answer nothing.
   const nothing = <C extends BridgeCommand>() => undefined as BridgeResultFor<C>;
   const counted = async <C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>> => {
     if (command.type === "openSession") {
       const { key } = command;
-      const hold = holds.get(key);
-      if (hold) {
-        if (hold.handing) delete hold.handing;
-        else hold.count++;
-        await hold.opened;
-        return nothing<C>();
-      }
-      const opened = apply(command);
-      holds.set(key, { count: 1, opened });
+      const kind: Kind = command.preview ? "previews" : "reading";
+      const hold: Hold = holds.get(key) ?? { reading: 0, previews: 0, opened: {} };
+      holds.set(key, hold);
+      const overPreview = kind === "reading" && hold.previews > 0;
+      if (kind === "reading" && hold.handing) delete hold.handing;
+      else hold[kind]++;
+      // Nobody reads a task only a preview holds (#4268), so a chat over one is opened again.
+      const opened = (hold.opened[kind] ??= hold.opened.reading ?? apply(command));
       try {
-        return await opened;
+        await opened;
+        return nothing<C>();
       } catch (error) {
-        if (holds.get(key)?.opened === opened) holds.delete(key);
+        for (const each of ["reading", "previews"] as const)
+          if (hold.opened[each] === opened) {
+            hold[each] = 0;
+            delete hold.opened[each];
+          }
+        if (holds.get(key) === hold && !hold.reading && !hold.previews) {
+          holds.delete(key);
+          // The preview under it had opened the task, and left meanwhile.
+          if (overPreview) void apply({ type: "closeSession", key }).catch(() => {});
+        }
         throw error;
       }
     }
     if (command.type === "closeSession") {
-      const hold = holds.get(command.key);
-      if (hold && --hold.count > 0) return nothing<C>();
-      holds.delete(command.key);
+      const { key } = command;
+      const kind: Kind = command.preview ? "previews" : "reading";
+      const hold = holds.get(key);
+      if (hold) {
+        // Its open failed: what is held is another screen's.
+        if (!hold[kind] || --hold[kind] > 0) return nothing<C>();
+        delete hold.opened[kind];
+        if (kind === "reading") delete hold.handing;
+        if (hold.reading) return nothing<C>();
+        if (hold.previews) {
+          await apply({ type: "openSession", key, preview: true });
+          return nothing<C>();
+        }
+        holds.delete(key);
+      }
     }
     return apply(command);
   };
@@ -49,10 +77,10 @@ export function countedHolds(apply: Apply): Holds {
     apply: counted,
     handOver(key) {
       const hold = holds.get(key);
-      if (!hold || hold.handing) return () => {};
+      if (!hold?.reading || hold.handing) return () => {};
       // Another screen holds it already: this hold goes now.
-      if (hold.count > 1) {
-        hold.count--;
+      if (hold.reading > 1) {
+        hold.reading--;
         return () => {};
       }
       const token = (hold.handing = {});
