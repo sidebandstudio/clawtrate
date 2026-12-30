@@ -398,6 +398,7 @@ test("#8113: review files, cancel, save only checked notes with their sources an
   const id = await seedBot(own.url, "Scout");
   const before = "- Leave early.\n";
   await seedWriteMemory(own.url, id, "MEMORY.md", before);
+  const otherNotes = (await itemsOf(id)).filter((item) => item.scope !== "bot");
   const memory = await openMemory(page, "Scout");
   const pick = async () => {
     const chooser = page.waitForEvent("filechooser");
@@ -437,7 +438,9 @@ test("#8113: review files, cancel, save only checked notes with their sources an
   expect((await seedReadMemory(own.url, id, "MEMORY.md")).content).toBe(before);
   await save.click();
   await expect(memory.getByText("Saved 2 notes.")).toBeVisible();
-  const items = await itemsOf(id);
+  const saved = await itemsOf(id);
+  expect(saved.filter((item) => item.scope !== "bot")).toEqual(otherNotes);
+  const items = saved.filter((item) => item.scope === "bot");
   expect(items.map((item) => item.text)).toEqual([
     "Leave early.",
     "Meet by the station.",

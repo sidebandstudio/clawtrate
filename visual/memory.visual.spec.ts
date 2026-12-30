@@ -88,6 +88,52 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await expect(page).toHaveScreenshot(`memory-items-${size.name}.png`);
     });
 
+    test("#8113: review shows each file and duplicate, and Cancel returns to Import notes", async ({
+      page,
+    }) => {
+      await openSettings(page, "admin");
+      await page.evaluate(() => {
+        const fixture = (window as unknown as { clawtrateFixture: Fixture })
+          .clawtrateFixture as Fixture & {
+          invoke(command: { type: string }): Promise<unknown>;
+        };
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = async (command) => {
+          const reply = await invoke(command);
+          return command.type === "listMemoryItems"
+            ? { ...(reply as object), importNotes: true }
+            : reply;
+        };
+      });
+      await page.getByRole("button", { name: "Memory", exact: true }).click();
+      const memory = page.getByTestId("memory-page");
+      const open = memory.getByRole("button", { name: "Import notes" });
+      const picker = page.waitForEvent("filechooser");
+      await open.click();
+      await (
+        await picker
+      ).setFiles([
+        {
+          name: "weekly.md",
+          mimeType: "text/markdown",
+          buffer: Buffer.from(`- ${OLD_ITEM}\n- Keep Friday free.\n- Leave early.`),
+        },
+        {
+          name: "plans.txt",
+          mimeType: "text/plain",
+          buffer: Buffer.from("Leave early.\nMeet by the station."),
+        },
+      ]);
+      const friday = memory.getByRole("checkbox", { name: /Keep Friday free/ });
+      await expect(memory.getByRole("button", { name: "Save selected" })).toBeDisabled();
+      await friday.press("Space");
+      await expect(friday).toBeChecked();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`memory-import-${size.name}.png`);
+      await memory.getByRole("button", { name: "Cancel", exact: true }).press("Enter");
+      await expect(open).toBeFocused();
+    });
+
     test("#5249: last are the notes the bot wrote for itself, newest first, and one opens to be read", async ({
       page,
     }) => {
