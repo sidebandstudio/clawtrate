@@ -107,6 +107,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
   const key = "clawtrate.starters." + connection.gatewayId;
   const { pairingId } = connection;
   const field = drafts.place(connection, FIRST_DRAFT).key;
+  const save = (form: FirstBotDraft | null) => drafts.setFirstBot(field, form, redact);
   const saved = useSyncExternalStore(drafts.subscribe, () => drafts.firstBot(field));
   const hasWords = useSyncExternalStore(drafts.subscribe, () => !!drafts.get(field));
   const onPhone = (form: FirstBotDraft | null | undefined) =>
@@ -132,7 +133,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
       held,
     });
     if (drafts.get(field) === text) drafts.set(field, "");
-    drafts.setFirstBot(field, null);
+    save(null);
     setBlank(initial(firstLook(simulator)));
     setProblem(null);
     // Starter bots ask before changes, so none is offered where they can't yet.
@@ -316,14 +317,14 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
     if (!options) return;
     // One from an earlier pairing isn't shown, so it gives way.
     if (!saved || saved.pairingId !== pairingId) {
-      if (hasWords) drafts.setFirstBot(field, draft);
+      if (hasWords) save(draft);
     } else if (
       options.ready &&
       !signIn.busy &&
       draft.account &&
       (choice?.id !== draft.account || draft.full !== full)
     ) {
-      drafts.setFirstBot(field, {
+      save({
         ...draft,
         account: choice?.id === draft.account ? draft.account : null,
         full,
@@ -378,7 +379,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
         stamp,
       );
       tried.current = made.tried;
-      drafts.setFirstBot(field, { ...draft, creating: true });
+      save({ ...draft, creating: true });
       const { botId } = await send(made.command);
       const latest = client.store.get();
       if (
@@ -399,7 +400,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
       if (attempt && (botId || error instanceof OutcomeUnknownError))
         interrupted.current = { ...attempt, botId };
       else if (attempt && outcome !== "unconfirmed" && !interrupted.current)
-        drafts.setFirstBot(field, { ...draft, creating: false });
+        save({ ...draft, creating: false });
       setProblem(createFailedWords(name, error, redact));
     } finally {
       pending.current = false;
@@ -440,7 +441,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
           interrupted.current = null;
           tried.current = null;
         }
-        drafts.setFirstBot(field, { ...next, creating: same && !!before.creating });
+        save({ ...next, creating: same && !!before.creating });
       },
       submit,
     },

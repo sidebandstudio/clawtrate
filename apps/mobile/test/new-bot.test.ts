@@ -445,6 +445,20 @@ describe("New bot after a restart", () => {
     expect(storage.data.size).toBe(0);
   });
 
+  it("#8387: a successful Keychain read saves edits made while it was unavailable without another edit", async () => {
+    const storage = memoryStorage();
+    const read = vi.spyOn(storage, "get").mockRejectedValue(new Error("Unavailable"));
+    const ui = await open(storage);
+    await ui.type("Fern");
+    await ui.job();
+    expect(storage.data.size).toBe(0);
+    read.mockRestore();
+    await act(async () => ui.kept.reload());
+    const back = await open(storage);
+    expect(back.host("new-bot-name").props.value).toBe("Fern");
+    expect(back.host("new-bot-job").props.value).toBe(JOB);
+  });
+
   it("#8387: a credential in one card leaves another card and the personal draft on disk", async () => {
     const storage = memoryStorage();
     const ui = await open(storage, { redact: (text) => text.replaceAll("held-code", "••••") });

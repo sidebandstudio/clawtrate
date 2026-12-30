@@ -336,7 +336,7 @@ export type Drafts = {
   ): void;
   /** Wait for the Keychain (undefined) before offering a new random look (null). */
   firstBot(key: string): FirstBotDraft | null | undefined;
-  setFirstBot(key: string, form: FirstBotDraft | null): void;
+  setFirstBot(key: string, form: FirstBotDraft | null, redact: (text: string) => string): void;
   newBots(key: string): readonly NewBotDraft[] | undefined;
   setNewBots(key: string, forms: NewBotDraft[], redact: (text: string) => string): Promise<boolean>;
   app(key: string): string | null;
@@ -790,7 +790,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
   /** Each named gateway's drafts' chips. */
   const chips = new Map<string, MenuRow>();
   const newBots = new Map<string, KeptNewBot[]>();
-  const firstBots = new Map<string, FirstBotDraft>();
+  const firstBots = new Map<string, FirstBotDraft & { secret?: boolean }>();
   const tasks = new Map<string, readonly string[]>();
   const getTaskKeys = (key: string) => tasks.get(key) ?? NO_TASKS;
   /** Each named gateway's drafts' files. Never given way past `MAX_DRAFTS`: a file is never lost. */
@@ -814,6 +814,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     earlyOrder.add(key);
   };
   let read = false;
+  let readFailed = false;
   // Deleted before the kept drafts were read: what was kept of these goes too.
   const dropped = new Set<string>();
   let forgotten = false;
@@ -875,8 +876,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       return rows.length ? [[key, rows]] : [];
     });
     const forms = [...firstBots].flatMap(
-      ([key, { pairingId, name, picture, account, full, creating }]) =>
-        creating
+      ([key, { pairingId, name, picture, account, full, creating, secret }]) =>
+        creating || secret
           ? []
           : [[key, { pairingId, name, picture: encodeAvatarChoice(picture), account, full }]],
     );
@@ -1214,7 +1215,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       }
       for (const [key, value] of Object.entries(kept.firstBots ?? {})) {
         const form = firstBotOf(value);
-        if (form && named(key) && !dropped.has(key)) firstBots.set(key, form);
+        if (form && named(key) && !dropped.has(key) && !firstBots.has(key))
+          firstBots.set(key, form);
       }
       last ??= kept.last;
       for (const [key, text, question] of kept.drafts) {
@@ -1291,7 +1293,10 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       reading = null;
     }));
   };
-  const ready = reload().catch(() => {});
+  const ready = reload().catch(() => {
+    readFailed = true;
+    notify();
+  });
   questions.subscribe(() => void write());
 
   const bringBack = (
@@ -1595,7 +1600,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     setNewBots: (key, forms, redact) => {
       if (forgotten || handedOver) return Promise.resolve(false);
       const before = newBots.get(key);
-      const store = read && named(key);
+      const store = named(key);
       // Only cards give way to newer cards, including ones refused and now ordinary drafts.
       let cards = 0;
       const rows = forms
@@ -1612,16 +1617,21 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       if (newBots.size > MAX_DRAFTS) newBots.delete(newBots.keys().next().value!);
       notify();
       // A failed read leaves the old drafts alone and this sheet usable in memory.
-      if (!store) return Promise.resolve(false);
+      if (store && !read) again = true;
+      if (!store || !read) return Promise.resolve(false);
       const current = rows.find(({ draft }) => !draft.parked);
       return write().then((saved) => saved && current?.v1 !== null);
     },
-    firstBot: (key) => (read ? (firstBots.get(key) ?? null) : undefined),
-    setFirstBot: (key, form) => {
-      if (!read || forgotten || handedOver || !named(key)) return;
-      if (form) firstBots.set(key, form);
-      else firstBots.delete(key);
-      void write();
+    firstBot: (key) => (read || readFailed ? (firstBots.get(key) ?? null) : undefined),
+    setFirstBot: (key, form, redact) => {
+      if (forgotten || handedOver || !named(key)) return;
+      if (form) firstBots.set(key, { ...form, secret: redact(form.name) !== form.name });
+      else {
+        firstBots.delete(key);
+        if (!read) dropped.add(key);
+      }
+      if (read) void write();
+      else again = true;
       notify();
     },
     chip: (key) => chips.get(key) ?? null,

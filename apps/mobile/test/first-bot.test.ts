@@ -87,9 +87,15 @@ async function phone(
   bar?: NavBarScreenValue,
   {
     kept,
+    storage = memoryStorage(kept && Object.fromEntries(kept.data)),
     pairingId,
     cant = [],
-  }: { kept?: ReturnType<typeof memoryStorage>; pairingId?: string; cant?: string[] } = {},
+  }: {
+    kept?: ReturnType<typeof memoryStorage>;
+    storage?: ReturnType<typeof memoryStorage>;
+    pairingId?: string;
+    cant?: string[];
+  } = {},
 ) {
   const stamp = { gatewayId, target: 1, connectedAt: 3 };
   let state: ClawtrateState = {
@@ -125,7 +131,6 @@ async function phone(
     },
   };
   const read = () => state;
-  const storage = memoryStorage(kept && Object.fromEntries(kept.data));
   // As the app's: following the client's state, so a message that went is no longer kept.
   const drafts = createDrafts(storage, { get: read, subscribe: () => () => {} });
   await drafts.ready;
@@ -179,7 +184,7 @@ async function phone(
     }),
     drafts,
     send,
-    redact: String,
+    redact: (value: string) => value.replaceAll("held-code", "••••"),
     engine: true,
   });
   const asks = createSetupAsks(read, send as Parameters<typeof createSetupAsks>[1], vi.fn());
@@ -314,6 +319,32 @@ it("F-005: two ready agents need a choice and a fold keeps the picture, name, ch
   expect(p.send).toHaveBeenCalledWith(
     expect.objectContaining({ name: "Pip", account: "claude:plan" }),
   );
+});
+
+it("#8387: a held credential in the first bot's name stays in memory only", async () => {
+  const p = await phone();
+  await act(async () => p.host("first-bot-name").props.onChangeText("Pip held-code"));
+  expect(p.flow.first?.name).toBe("Pip held-code");
+  expect(p.storage.data.get(DRAFTS_KEY)).not.toContain("held-code");
+  const back = await phone(["codex"], "garden", undefined, { kept: p.storage });
+  expect(back.flow.first?.name).toBe("Juniper");
+  expect(back.words()).toBe(text);
+});
+
+it("#8387: a failed Keychain read leaves first bot setup usable and recovery keeps the new name", async () => {
+  const storage = memoryStorage();
+  const read = vi.spyOn(storage, "get").mockRejectedValue(new Error("Unavailable"));
+  const p = await phone([], "garden", undefined, { storage });
+  const row = { agent: "codex", state: "not-signed-in", canSignIn: true } as EngineAgent;
+  await p.revise({ engineAgents: [row] });
+  expect(p.flow.first?.setup?.rows).toEqual([row]);
+  await act(async () => p.host("first-bot-name").props.onChangeText("Pip"));
+  expect(p.flow.first?.name).toBe("Pip");
+  expect(storage.data.size).toBe(0);
+  read.mockRestore();
+  await act(async () => p.drafts.reload());
+  const back = await phone(["codex"], "garden", undefined, { kept: storage });
+  expect(back.flow.first?.name).toBe("Pip");
 });
 
 it("#8313: naming the first bot without a message leaves all fifty message drafts on disk", async () => {
