@@ -728,7 +728,7 @@ describe("a bot's question card in a chat on the engine", () => {
     await press(one(renderer, "messaged-toggle"));
     expect(textOf(one(renderer, "messaged-state"))).toBe("Waiting for you");
     expect(all(renderer, "question-card")).toHaveLength(0);
-    expect(chat.commands).toContainEqual({ type: "closeSession", key: target.key });
+    expect(chat.commands).toContainEqual({ type: "closeSession", key: target.key, preview: true });
     await press(one(renderer, "messaged-toggle"));
     await waitForScreen(() => all(renderer, "question-own").length === 1);
     expect(one(renderer, "question-own").props.value).toBe("Old bridge");
@@ -830,7 +830,7 @@ describe("a bot's question card in a chat on the engine", () => {
     await waitForScreen(() => all(renderer, "question-own").length === 1);
     chat.commands.length = 0;
     act(() => one(renderer, "messaged-toggle").props.onPress({ nativeEvent: {} }));
-    expect(chat.commands).toEqual([{ type: "closeSession", key: target.key }]);
+    expect(chat.commands).toEqual([{ type: "closeSession", key: target.key, preview: true }]);
   });
 
   it("#8202: a preview acquired after folding releases its hold exactly once on success", async () => {
@@ -850,7 +850,7 @@ describe("a bot's question card in a chat on the engine", () => {
     expect(closes()).toHaveLength(0);
     await act(async () => opening.resolve());
     await waitForScreen(() => closes().length > 0);
-    expect(closes()).toEqual([{ type: "closeSession", key: target.key }]);
+    expect(closes()).toEqual([{ type: "closeSession", key: target.key, preview: true }]);
   });
 
   it("#8202: only the messaged run's ordinary open questions appear, and a read-only helper has no controls", async () => {
@@ -952,7 +952,7 @@ describe("a bot's question card in a chat on the engine", () => {
     );
     await waitForScreen(() => all(renderer, "messaged-body").length === 0);
     expect(chat.sent("request.answer")).toHaveLength(0);
-    expect(chat.commands).toContainEqual({ type: "closeSession", key: target.key });
+    expect(chat.commands).toContainEqual({ type: "closeSession", key: target.key, preview: true });
   });
 
   it("#8202: June's command, details and authority checks precede a single approval in her task", async () => {
@@ -1021,7 +1021,7 @@ describe("a bot's question card in a chat on the engine", () => {
     const runId = chat.me.client.state.transcripts[target.key]!.approvals[0]!.runId!;
     await act(async () => chat.session.apply({ type: "stopRun", key: target.key, runId }));
     await waitForScreen(() => all(renderer, "messaged-body").length === 0);
-    expect(chat.commands).toContainEqual({ type: "closeSession", key: target.key });
+    expect(chat.commands).toContainEqual({ type: "closeSession", key: target.key, preview: true });
     expect(chat.sent("request.answer")).toHaveLength(0);
   });
 
