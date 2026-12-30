@@ -3340,7 +3340,10 @@ describe("notifications across launches on macOS", () => {
     const read = Promise.withResolvers<string | null>();
     const row = (task: Task, botHomeId: string) => ({ ...state([task]), botHomeId });
     const clients = new Map(
-      ["here", "there"].map((id) => [id, { state: row(task(A), id), handlingEvent: () => true }]),
+      ["here", "there"].map((id) => [
+        id,
+        { state: row(task(A), id), handlingEvent: (): boolean => true },
+      ]),
     );
     const homes = { homeClients: () => clients, useBotHome: () => true };
     const app = await host({ homes, read: () => read.promise, late: true });
