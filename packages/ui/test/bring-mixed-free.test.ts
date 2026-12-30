@@ -19,6 +19,8 @@ import { BringBotsOver } from "../src/import/BringBotsOver.tsx";
 import { setBringOverHandler } from "../src/import/door.ts";
 import {
   ENGINE_CANT_REVIEW,
+  connectedEngine,
+  useFound,
   noticeOf,
   useBringOver,
   type BringOver,
@@ -644,10 +646,16 @@ async function interrupted(first: Now, product: "openclaw" | "hermes" = "opencla
   const pebble = bot("Pebble");
   const scout = bot("Scout");
   const fern = bot("Fern");
-  let bots: ImportBotPreview[] = [pebble, scout, fern];
+  let bots: ImportBotPreview[] | null = [pebble, scout, fern];
   const starts: Extract<BridgeCommand, { type: "importStart" }>[] = [];
   const undos: unknown[] = [];
   at.invoke.mockImplementation(async (command) => {
+    if (command.type === "importHomes")
+      return [home, "other"].map((id) => ({ id, product, name: id, readable: true }));
+    if (command.type === "importPreview") {
+      if (!bots) throw new Error("Could not read this source.");
+      return { bots };
+    }
     if (command.type === "importStart") {
       starts.push(command);
       return { importId: String(starts.length) };
@@ -675,7 +683,7 @@ async function interrupted(first: Now, product: "openclaw" | "hermes" = "opencla
               // The second run only fills Pebble, which the first one made.
               ...(here !== null && !(second && here === "pebble") && { made: true }),
               came: {},
-              left: {},
+              left: source === pebble.source ? { filesUnreadable: 1 } : {},
             };
           }),
       };
@@ -687,23 +695,29 @@ async function interrupted(first: Now, product: "openclaw" | "hermes" = "opencla
   });
   let opening = 0;
   let listed: Bot[] = [];
-  const Hold = () =>
-    createElement(BringBotsOver, {
+  const Hold = () => {
+    const { found, again } = useFound(
+      at.bridge,
+      true,
+      connectedEngine(at.bridge.getState().connection),
+    );
+    return createElement(BringBotsOver, {
       key: opening,
-      found: { status: "ready", homes: [{ id: home, product, name: product, bots }] },
+      found,
       over: useBringOver(at.bridge, undefined),
       agents: at.now().engineAgents,
       running: undefined,
       bots: listed,
       where: "studio",
       initial: { at: "choose", home },
-      onAgain: () => {},
+      onAgain: again,
       onOpen: () => {},
       onClose: () => {},
     });
+  };
   const draw = () =>
     createElement(BridgeProvider, { bridge: at.bridge, children: createElement(Hold) });
-  await act(() => {
+  await act(async () => {
     // The sources, which Undo goes back to, measure their rows.
     tree = create(draw(), {
       createNodeMock: () => ({
@@ -764,10 +778,29 @@ async function interrupted(first: Now, product: "openclaw" | "hermes" = "opencla
       }),
     set: at.set,
     become: (next: Now) =>
-      act(() => {
+      act(async () => {
         at.set(next);
         tree!.update(draw());
       }),
+    back: () =>
+      act(() => {
+        const back = all("button").find((node) => node.props["aria-label"] === "Back")!;
+        (back.props.onClick as () => void)();
+      }),
+    open: (index = 0) =>
+      act(async () => {
+        const source = all("button").filter((node) => text(node) === "Bring over")[index]!;
+        (source.props.onClick as () => void)();
+      }),
+    // Change the engine's next answer without drawing a new preview in the sheet.
+    preview: (next: ImportBotPreview[] | null) => {
+      bots = next;
+    },
+    retry: () => click(/^Try again$/),
+    lines: () =>
+      all("span")
+        .filter((node) => node.props.className === "fr-line")
+        .map(text),
     ticks: () => all("input").map((node) => node.props.checked),
     picks: () => all("pick").map((node) => node.props.value),
     words: () =>
@@ -788,6 +821,143 @@ async function interrupted(first: Now, product: "openclaw" | "hermes" = "opencla
       }),
   };
 }
+
+describe("Back from a source", () => {
+  const both = paid({ engineAgents: [row("codex", "ready"), row("claude", "ready")] });
+
+  it("#7102: Bring sends the ticks and agents kept by source after Back, even after a rename and reorder", async () => {
+    const at = await interrupted(both);
+    await at.toggle("Fern");
+    await at.choose("Scout", "claude");
+    await at.back();
+    at.preview([
+      at.fern,
+      { ...at.scout, name: "Willow" },
+      at.pebble,
+      { ...at.fern, name: "Rose", source: "new" },
+    ]);
+    await at.open();
+    expect(at.ticks()).toEqual([false, true, true, false]);
+    expect(at.lines().at(-1)).toContain("New ·");
+    expect(at.picks()).toEqual(["claude", "codex"]);
+    await at.submit();
+    expect(at.starts).toHaveLength(1);
+    expect(at.starts[0]).toMatchObject({
+      bots: [at.scout.source, at.pebble.source],
+      agent: { [at.scout.source]: "claude", [at.pebble.source]: "codex" },
+    });
+  });
+
+  it("#7102: a bot brought over since Back is unticked and a lost agent needs a new choice", async () => {
+    const at = await interrupted(both);
+    await at.choose("Scout", "claude");
+    await at.back();
+    at.preview([
+      { ...at.pebble, before: true, new: { chats: 1, files: 0, schedules: 0, skills: 0 } },
+      at.scout,
+    ]);
+    await at.become(paid({ engineAgents: [row("codex", "ready")] }));
+    await at.open();
+    expect(at.ticks()).toEqual([false, true]);
+    expect(at.waiting()).toBe(true);
+    await at.become(both);
+    expect(at.waiting()).toBe(true);
+    await at.choose("Scout", "codex");
+    await at.submit();
+    expect(at.starts[0]).toMatchObject({ bots: [at.scout.source], agent: "codex" });
+  });
+
+  it("#7102: reopening waits for a fresh preview, including after a failed read", async () => {
+    const at = await interrupted(both);
+    await at.back();
+    at.preview(null);
+    await at.open();
+    expect(at.ticks()).toEqual([]);
+    at.preview([{ ...at.pebble, before: true }, at.scout]);
+    await at.open();
+    expect(at.ticks()).toEqual([false, true]);
+    await at.submit();
+    expect(at.starts[0]?.bots).toEqual([at.scout.source]);
+  });
+
+  it("#7102: after Undo the source keeps the last choices made before Bring", async () => {
+    const at = await interrupted(both);
+    await at.toggle("Fern");
+    await at.back();
+    await at.open();
+    await at.toggle("Scout");
+    await at.choose("Pebble", "claude");
+    await at.submit();
+    await at.undo();
+    await at.open();
+    expect(at.ticks()).toEqual([true, false, false]);
+    expect(at.picks()).toEqual(["claude"]);
+    await at.submit();
+    expect(at.starts[1]).toMatchObject({ bots: [at.pebble.source], agent: "claude" });
+  });
+
+  it("#7102: Back from a single retry after a stop keeps the other unfinished bot ticked", async () => {
+    const at = await interrupted(both);
+    await at.toggle("Fern");
+    await at.back();
+    await at.open();
+    await at.submit();
+    at.preview([{ ...at.pebble, before: true, unfinished: true }, at.scout, at.fern]);
+    await at.retry();
+    expect(at.ticks()).toEqual([true, false, false]);
+    await at.back();
+    await at.open();
+    expect(at.ticks()).toEqual([false, true, false]);
+    await at.submit();
+    expect(at.starts[1]?.bots).toEqual([at.scout.source]);
+  });
+
+  it("#7102: when a bot already here becomes new it needs both a tick and a fresh agent", async () => {
+    const at = await interrupted(
+      paid({
+        ...both,
+        accounts: { models: [], bindings: [{ botId: "pebble", provider: "claude" }] },
+      }),
+    );
+    await at.back();
+    at.preview([{ ...at.pebble, before: true, botId: "pebble" }]);
+    await at.open();
+    await at.toggle("Pebble");
+    expect(at.words()).toEqual(["Claude Code"]);
+    await at.back();
+    at.preview([at.pebble]);
+    await at.open();
+    expect(at.ticks()).toEqual([false]);
+    await at.toggle("Pebble");
+    expect(at.waiting()).toBe(true);
+    await at.choose("Pebble", "claude");
+    await at.submit();
+    expect(at.starts[0]).toMatchObject({ bots: [at.pebble.source], agent: "claude" });
+  });
+
+  it("#7102: another home, another engine and a fresh sheet each start with their own choices", async () => {
+    const at = await interrupted(both);
+    await at.toggle("Fern");
+    await at.choose("Scout", "claude");
+    await at.back();
+    await at.open(1);
+    expect(at.picks()).toEqual(["codex", "codex", "codex"]);
+    await at.toggle("Scout");
+    await at.back();
+    await at.become(paid({ ...both, connection: { ...OWNER, gatewayId: "engine-2" } }));
+    await at.open();
+    expect(at.picks()).toEqual(["codex", "codex", "codex"]);
+    await at.back();
+    await at.become(both);
+    await at.open();
+    expect(at.picks()).toEqual(["codex", "claude"]);
+    await at.back();
+    await at.open(1);
+    expect(at.ticks()).toEqual([true, false, true]);
+    await at.reopen();
+    expect(at.picks()).toEqual(["codex", "codex", "codex"]);
+  });
+});
 
 describe.each(["openclaw", "hermes"] as const)("Check again from %s", (product) => {
   const both = paid({ engineAgents: [row("codex", "ready"), row("claude", "ready")] });

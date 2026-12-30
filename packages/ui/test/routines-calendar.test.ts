@@ -16,7 +16,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import type * as RoutineReads from "../src/routines/read.ts";
-import { Editor } from "../src/routines/Editor.tsx";
+import { scheduleOf } from "../src/routines/draft.ts";
+import { Editor, type EditorTarget } from "../src/routines/Editor.tsx";
 import { ROUTINES_HOME, RoutinesView, type RoutinesNav } from "../src/routines/RoutinesView.tsx";
 import { act, create, setUpRailWorld, type Renderer } from "./rail-harness.ts";
 
@@ -201,6 +202,62 @@ beforeEach(() => {
     vi.useRealTimers();
     vi.unstubAllEnvs();
   };
+});
+
+describe("#7168: New routine on this day", () => {
+  const today = async (now: Date) => {
+    vi.setSystemTime(now);
+    let tree!: Renderer;
+    await act(() => void (tree = create(page(stateOf([figs]), WEEK, () => {}))));
+    const name =
+      "New routine on " + new Intl.DateTimeFormat("en-US", { dateStyle: "full" }).format(now);
+    const add = () => tree.root.findAllByProps({ "aria-label": name })[0];
+    const draft = () =>
+      tree.root.findAll((node) => node.type === Editor)[0]?.props.target as
+        | EditorTarget
+        | undefined;
+    return { tree, add, draft };
+  };
+
+  it.each([
+    ["UTC", "2026-12-17", "23:15", "23:59"],
+    ["Asia/Kathmandu", "2026-12-17", "13:40", "14:00"],
+    ["America/New_York", "2026-03-08", "00:30", "09:00"],
+    ["America/New_York", "2026-11-01", "00:30", "09:00"],
+  ])("#7168: in %s on %s at %s the form suggests %s that day", async (zone, date, at, time) => {
+    vi.stubEnv("TZ", zone);
+    const { tree, add, draft } = await today(new Date(`${date}T${at}:00`));
+    await act(() => (add()!.props.onClick as () => void)());
+    expect(draft()).toMatchObject({ mode: "new", from: { when: "once", date, time } });
+    await act(() => tree.unmount());
+  });
+
+  it("#7168: the last minute of a repeated final hour is still in the future", async () => {
+    vi.stubEnv("TZ", "America/Santiago");
+    const late = new Date("2026-04-04T23:15:00-04:00");
+    const { tree, add, draft } = await today(late);
+    await act(() => (add()!.props.onClick as () => void)());
+    const target = draft();
+    if (target?.mode !== "new" || !target.from) throw new Error("No new routine");
+    expect(target.from).toMatchObject({ date: "2026-04-04", time: "23:59" });
+    expect(Date.parse(scheduleOf(target.from).at!)).toBe(Date.parse("2026-04-04T23:59:00-04:00"));
+    await act(() => tree.unmount());
+  });
+
+  it("#7168: today loses its plus at the last minute and a late press opens nothing", async () => {
+    const { tree, add, draft } = await today(new Date(2026, 11, 17, 23, 58, 59));
+    const press = add()!.props.onClick as () => void;
+    await act(() => void vi.advanceTimersByTime(1_000));
+    expect(!!add()).toBe(false);
+    await act(() => press());
+    expect(draft()).toBeUndefined();
+    const [tomorrow] = tree.root.findAllByProps({
+      "aria-label": "New routine on Friday, December 18, 2026",
+    });
+    await act(() => (tomorrow!.props.onClick as () => void)());
+    expect(draft()).toMatchObject({ from: { date: "2026-12-18", time: "09:00" } });
+    await act(() => tree.unmount());
+  });
 });
 
 describe("#6385: Calendar's past runs", () => {

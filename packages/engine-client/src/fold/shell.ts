@@ -481,6 +481,7 @@ const machineOf = (
   ...(machine.asksNotYet && {
     asksNotYet: { ...machine.asksNotYet, agents: machine.asksNotYet.agents.filter(offers) },
   }),
+  ...(machine.moveLink && { moveLink: machine.moveLink }),
   ...(machine.bringing === true && { bringing: true }),
   ...(typeof machine.sendsFiles === "boolean" && { sendsFiles: machine.sendsFiles }),
   ...(machine.canDuplicate === true && { canDuplicate: true }),

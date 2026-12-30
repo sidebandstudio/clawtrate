@@ -131,6 +131,12 @@ it("#7464: Setup shows Needs a paid plan without a green dot, and the person can
   expect(other).toContain(`data-variant="primary">${W.start}<`);
 });
 
+it("#7409: each Set up button names its program and keeps its short visible text", () => {
+  const html = page(null, true, { claude: "not-found", codex: "not-found" });
+  expect(html).toMatch(/aria-label="Set up Claude Code"[^>]*>Set up<\/button>/);
+  expect(html).toMatch(/aria-label="Set up Codex"[^>]*>Set up<\/button>/);
+});
+
 describe("OpenCode on the first-run page", () => {
   it("is listed once it is on the computer, after Claude Code and Codex; until then it folds under More agents, closed", () => {
     for (const first of [true, false])
@@ -201,6 +207,7 @@ describe("OpenCode with only its free models", () => {
   it("#5467: not chosen, it is never ready: Set up opens what choosing them means, and no bot can start", () => {
     const closed = shown("offered");
     expect(openCodeRow(closed)).toContain(`>${W.setUp}<`);
+    expect(openCodeRow(closed)).toContain('aria-label="Set up OpenCode"');
     expect(openCodeRow(closed)).not.toContain(`>${W.ready}<`);
     expect(start(closed)).toMatch(/^<button[^>]* disabled/);
     const open = shown("offered", "opencode");

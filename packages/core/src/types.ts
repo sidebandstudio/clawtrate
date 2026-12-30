@@ -2622,6 +2622,8 @@ export type WorkMachine = {
    * said, also while it is away. `limited`: it doesn't let a bot have full access either.
    */
   asksNotYet?: { agents: string[]; limited?: true };
+  /** This connection and the most bots it may bring now. Older engines omit this. */
+  moveLink?: { id: string; bots?: number };
   /** It brings its own engine's bots to this one now; an older engine never says so. */
   bringing?: true;
   /**

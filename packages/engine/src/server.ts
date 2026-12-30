@@ -1670,6 +1670,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const shellMachines = ({ kinds, needsPlan }: Connection): ShellMachine[] =>
     devices.list(deviceConnected, "machines").map((machine) => {
       const sendsFiles = machines?.sendsFiles(machine.id);
+      const moveLink = machine.connected && machines?.moveLink(machine.id);
       const modelsMark = machines?.allModels(machine.id)?.mark ?? undefined;
       const cant = machines?.asksNotYet(machine.id);
       const asksNotYet = cant && {
@@ -1679,6 +1680,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const says = {
         ...(machines && { canDuplicate: true as const }),
         ...(asksNotYet && asksNotYet.agents.length > 0 && { asksNotYet }),
+        ...(moveLink && { moveLink }),
         ...(machines?.bringing(machine.id) === true && { bringing: true as const }),
         ...(sendsFiles !== undefined && { sendsFiles }),
         ...(modelsMark !== undefined && { modelsMark }),
