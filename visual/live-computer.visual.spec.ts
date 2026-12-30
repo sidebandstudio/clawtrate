@@ -168,9 +168,10 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
             document.querySelector<HTMLElement>(what)!.click();
             await Promise.resolve();
             const [way] = document.querySelector(".mac-picture")!.getAnimations();
+            // Read before it moves on: a slow machine draws several frames until it is ready.
+            const was = Number(way!.currentTime);
             // reverse() applies its pending playback rate when the animation is ready.
             await way!.ready;
-            const was = Number(way!.currentTime);
             way!.pause();
             if (at !== null) way!.currentTime = at;
             return { goes: way!.playbackRate > 0 ? "to the view" : "to the row", was };
