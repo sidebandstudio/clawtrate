@@ -431,6 +431,12 @@ export function undoLearned(root: string, id: string, change: LearnedSkill, at: 
   for (const undo of undos) undo();
 }
 
+/** Keep the full name and time. Use one letter for the copy when the longest suffix won't fit. */
+export function archiveKey(name: string, at: number, suffix = ""): string {
+  const stem = `${name}-${Math.floor(at)}`;
+  return stem + (Buffer.byteLength(stem) + "-claude".length > 255 ? suffix.slice(1, 2) : suffix);
+}
+
 /** Two installations of the same name. Only take the second if we can compare every file. */
 export function installedCopies(
   root: string,
@@ -456,7 +462,7 @@ export function installedCopies(
     // An unreadable copy is never known to match.
   }
   const suffix = matching ? "-both" : "-claude";
-  const archived = `${shown.name}-${Math.floor(at)}${suffix}`;
+  const archived = archiveKey(shown.name, at, suffix);
   if (!matching) return { archived, move: undoOf(root, id, shown, at, suffix) };
   // Check both before moving either, and check the whole folder again at each move.
   if (readBotFile(root, id, shown.path).hash !== shown.hash) throw changedSince();
@@ -491,7 +497,7 @@ function undoOf(
   }
   const parts = partsOf(change.name, change.path);
   const folder = join(root, id);
-  const kept = `${change.name}-${Math.floor(at)}${suffix}`;
+  const kept = archiveKey(change.name, at, suffix);
   const whole = change.hash.startsWith(WHOLE);
   const unchanged = () => {
     const hash = whole

@@ -8,6 +8,7 @@ import type { EngineRecord } from "../record.ts";
 import { type By, keepChanges, lookOutside } from "./changes.ts";
 import { BotError, entryAt, walk } from "./files.ts";
 import { ownSkillFiles } from "./index.ts";
+import { archiveKey } from "./learned.ts";
 import { sentence } from "./record.ts";
 import {
   ARCHIVED,
@@ -68,6 +69,10 @@ export function createOwnSkills(options: {
     keepChanges(record, botsRoot, before, by, Date.now(), { name: moved.name, removed });
     return moved;
   };
+  const present = (botId: string, key: string) => {
+    const kept = walk(join(botsRoot, botId), ["archive", "skills", key], false);
+    return kept !== undefined && entryAt(join(kept.at(-1)!.path, "SKILL.md"))?.isFile() === true;
+  };
   return {
     isShared: (botId, name) => shared.isShared(botId, name),
     has,
@@ -75,7 +80,7 @@ export function createOwnSkills(options: {
       const kept = walk(join(botsRoot, botId), ["archive", "skills"], false);
       if (kept === undefined) return undefined;
       return readdirSync(kept.at(-1)!.path)
-        .map((key) => key.replace(/-other$/, "-both"))
+        .map((key) => key.replace(/-other$/, "-both").replace(/(\d)o$/, "$1b"))
         .map((archived) => ({ archived, parts: ARCHIVED.exec(archived) }))
         .filter(
           ({ archived, parts }) =>
@@ -87,27 +92,40 @@ export function createOwnSkills(options: {
     },
     inArchive(botId, archived) {
       try {
-        return archiveKeys(archived).some((key) => {
-          const kept = walk(join(botsRoot, botId), ["archive", "skills", key], false);
-          return (
-            kept !== undefined && entryAt(join(kept.at(-1)!.path, "SKILL.md"))?.isFile() === true
-          );
-        });
+        return archiveKeys(archived).some((key) => present(botId, key));
       } catch {
         return false; // A link in the way: the move itself says why it is refused.
       }
     },
-    remove: (botId, name, by, as) =>
-      move(botId, by, true, () => {
+    remove(botId, name, by, as) {
+      const at = as === undefined ? Date.now() : Number(ARCHIVED.exec(as)?.[2]);
+      // Undo can choose a different suffix if the installations changed after restoration.
+      let partial: string | undefined;
+      if (as !== undefined) {
+        try {
+          for (const suffix of ["-claude", "-both", ""]) {
+            const key = archiveKey(name, at, suffix);
+            const found = archiveKeys(key).map((part) => present(botId, part));
+            if (found.every(Boolean)) return removalResult(key);
+            if (found.some(Boolean)) partial = key;
+          }
+        } catch (error) {
+          if (!(error instanceof BotError)) throw error;
+          return { refused: sentence(error.message) };
+        }
+      }
+      return move(botId, by, true, () => {
+        // Reunite an interrupted pair before comparing again. Newer edits must stay installed.
         if (!has(botId, name)) throw new BotError("not-found", "that bot has no such skill");
-        const at = as === undefined ? Date.now() : Number(ARCHIVED.exec(as)?.[2]);
+        if (partial) restoreSkill(botsRoot, botId, partial, () => shared.waiting(botId));
         // Recorded first, so a folder that moved as the engine stopped is known for what it is.
         const archived = removeSkill(botsRoot, botId, name, at, undefined, (key) => {
           const id = removalId(botId, key);
           record.commit({ id, kind: "skill.removing", payload: { botId, name }, at });
         });
         return { name, ...removalResult(archived) };
-      }),
+      });
+    },
     putBack: (botId, archived, by) =>
       move(botId, by, false, () => ({
         name: restoreSkill(botsRoot, botId, archived, () => shared.waiting(botId)),

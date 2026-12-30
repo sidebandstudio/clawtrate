@@ -14,6 +14,8 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { createBot, linkAfterSkillEdit } from "../src/bots/index.ts";
 import {
   NO_REMOVED_SKILL,
+  removeSkill,
+  restoreSkill,
   SKILL_DESCRIPTION_REFUSED,
   SKILL_NAME_REFUSED,
   skillBackTaken,
@@ -277,6 +279,25 @@ describe("a bot's own skills, changed from its settings", () => {
         `Notes in ${places[0]}.\n`,
       );
       expect(readFileSync(join(folder, "skills/notes/scripts/run.sh"), "utf8")).toBe("echo hi\n");
+    },
+  );
+
+  it.each(["Notes.", "Other."])(
+    "#8064: Undo restores the full 238-character name of a skill with two copies (%s)",
+    (text) => {
+      const { botsRoot, folder } = setUp();
+      const name = "a".repeat(238);
+      const first = join(folder, ".claude", "skills", name);
+      const other = join(folder, ".agents", "skills", name);
+      for (const dir of [first, other]) mkdirSync(dir, { recursive: true });
+      writeFileSync(join(first, "SKILL.md"), "Notes.");
+      writeFileSync(join(other, "SKILL.md"), text);
+      const key = removeSkill(botsRoot, "bot-1", name, 1800000000000);
+      expect(Buffer.byteLength(key)).toBeLessThanOrEqual(255);
+      expect(existsSync(other)).toBe(text !== "Notes.");
+      expect(restoreSkill(botsRoot, "bot-1", key)).toBe(name);
+      expect(readFileSync(join(first, "SKILL.md"), "utf8")).toBe("Notes.");
+      expect(readFileSync(join(other, "SKILL.md"), "utf8")).toBe(text);
     },
   );
 

@@ -66,9 +66,6 @@ export function putSkillBack(
 ): { reason: string } | "keptOther" | undefined {
   const { name, back, archived } = skillMoved(change);
   const { botId } = change;
-  // The other installed copy can still make has() true after Undo moved this one.
-  if (back && inArchive(botId, archived))
-    return archived.endsWith("-claude") ? "keptOther" : undefined;
   if (!back && has(botId, name) && !inArchive(botId, archived)) return undefined;
   const moved = back ? remove(botId, name, by, archived) : putBack(botId, archived, by);
   if ("refused" in moved) return { reason: back ? SETTING_CHANGE_CHANGED_SINCE : moved.refused };

@@ -382,6 +382,41 @@ describe("#3873: a bot removes its own skill when the person asks", () => {
     },
   );
 
+  it.each(["between moves", "changed suffix"])(
+    "#8064: retrying Undo finishes a matching pair and keeps a newer Codex copy (%s)",
+    async (stop) => {
+      const e = await engineWith("full", undefined, "codex");
+      const first = join(e.folder, ".claude", "skills", "notes");
+      const other = join(e.folder, ".agents", "skills", "notes");
+      for (const dir of [first, other]) {
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, "SKILL.md"), "Notes.");
+      }
+      e.plays[REMOVE] = [remove("notes")];
+      e.plays[BACK] = [back("notes")];
+      await e.told(REMOVE);
+      const pair = e.archive().find((key) => key.endsWith("-both"))!;
+      await e.told(BACK);
+      const changed = stop === "changed suffix";
+      if (changed) writeFileSync(join(other, "SKILL.md"), "Newer.");
+      const key = changed ? pair.replace(/-both$/, "-claude") : pair;
+      renameSync(first, join(e.folder, "archive/skills", key));
+      expect(await e.undo()).toMatchObject({ ok: true });
+      if (changed) {
+        expect(e.archive()).toEqual([key]);
+        expect(readFileSync(join(other, "SKILL.md"), "utf8")).toBe("Newer.");
+        expect(messages(await e.now(), "system").at(-1)).toMatchObject({
+          change: {
+            undoneText: "Ada removed one copy of its skill notes. Codex still has its copy.",
+          },
+        });
+      } else {
+        expect(e.archive().sort()).toEqual([pair, pair.replace(/-both$/, "-other")]);
+        expect(existsSync(other)).toBe(false);
+      }
+    },
+  );
+
   it("#8064: a bot can put both installed copies back from the same removal", async () => {
     const e = await engineWith();
     const places = [".claude", ".agents"].map((place) => join(e.folder, place, "skills", "notes"));

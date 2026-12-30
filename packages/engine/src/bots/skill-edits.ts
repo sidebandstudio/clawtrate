@@ -146,15 +146,19 @@ export function removeSkill(
 }
 
 /** The second of a pair (-other) is never offered for a separate Undo. */
-export const ARCHIVED = /^(.+)-(\d+)(?:-(claude|both))?$/;
+export const ARCHIVED = /^(.+)-(\d+)(-claude|-both|c|b)?$/;
 
 /** Both archive folders have one receipt. A stop between moves can leave either one alone. */
 export const archiveKeys = (key: string) =>
-  key.endsWith("-both") ? [key, key.replace(/-both$/, "-other")] : [key];
+  key.endsWith("-both")
+    ? [key, key.replace(/-both$/, "-other")]
+    : /\db$/.test(key)
+      ? [key, key.slice(0, -1) + "o"]
+      : [key];
 
 export const removalResult = (archived: string) => ({
   archived,
-  ...(archived.endsWith("-claude") && { keptOther: true as const }),
+  ...(/(-claude|\dc)$/.test(archived) && { keptOther: true as const }),
 });
 
 /** The command that records that the archive's folder `archived` is a skill removed whole. */
@@ -203,7 +207,7 @@ export function restoreSkill(
       const to = join(dir, name);
       // A run since Remove may have linked the remaining copy into the empty place.
       const linked = () =>
-        (installed === "claude" || sources.includes(undefined)) &&
+        (removalResult(archived).keptOther || sources.includes(undefined)) &&
         isEngineSkillEntry(dir, place, name, "other");
       if (readdirSync(dir).some((item) => folded(item) === folded(name)) && !linked())
         throw taken();
