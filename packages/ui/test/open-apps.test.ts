@@ -2,12 +2,13 @@
 // one is made anew, and what lasts when the last place goes.
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type {
-  AppSummary,
-  AppSource,
-  BridgeCommand,
-  ClawtrateBridge,
-  ClawtrateState,
+import {
+  mergePageValues,
+  type AppSummary,
+  type AppSource,
+  type BridgeCommand,
+  type ClawtrateBridge,
+  type ClawtrateState,
 } from "@clawtrate/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -55,7 +56,7 @@ const state = (connected = true) =>
       ...{ gatewayId: engine, target: 1, ...(pairing && { pairingId: pairing }) },
     },
     discovery: { botsRead: listed ? { gatewayId: engine } : null },
-    apps: Array.from({ length: 60 }, (_, n) => ({ id: `app-${n}`, version: 1, changed: 0 })),
+    apps: Array.from({ length: 100 }, (_, n) => ({ id: `app-${n}`, version: 1, changed: 0 })),
   }) as unknown as ClawtrateState;
 let now = state();
 const go = (connected: boolean) => {
@@ -92,7 +93,8 @@ const bridge = {
         return { records: records.slice(command.after), removed: [], changed: records.length };
       }
       default:
-        if (refuse && command.type === "writeApp") return { outcome: "refused", why: "Changed." };
+        if (refuse && (command.type === "writeApp" || command.type === "setAppValues"))
+          return { outcome: "refused", why: "Changed." };
         return { outcome: "taken" };
     }
   },
@@ -187,6 +189,20 @@ describe("the apps open in a window", () => {
     expect(key).toMatch(`clawtrate.app-writes.eng.${mine}:`);
     app.session.discard();
     expect(kept.size).toBe(0);
+  });
+
+  it("#7032: a full queue never discards another window's waiting edit", async () => {
+    values = [];
+    const prefix = `clawtrate.app-writes.eng.${id}:`;
+    for (let n = 0; n <= 100; n++) {
+      const entry = { id: String(n), change: { values: [["name", String(n)]] } };
+      kept.set(prefix + n, JSON.stringify(entry));
+    }
+    const app = await open();
+    await settled();
+    expect(app.session.state.unsaved).toBe(100);
+    expect(kept.size).toBe(101);
+    app.stop();
   });
 
   it("#6634: before the page opens, Export counts only restorable writes for this app and engine", () => {
@@ -348,7 +364,7 @@ describe("the apps open in a window", () => {
     await open();
     await settled();
     expect(sent.filter(({ type }) => type === "setAppValues")).toMatchObject([
-      { values: [["a", "3"]] },
+      { was: [["a", "1"]], set: [["a", "3"]] },
     ]);
   });
 
@@ -518,7 +534,7 @@ describe("the entries an earlier start left waiting", () => {
     await vi.waitFor(() => expect(kept.size).toBe(0));
     expect(writes()).toHaveLength(1);
     expect(sent.filter((each) => each.type === "setAppValues")).toMatchObject([
-      { values: [["a", "2"]] },
+      { was: values, set: [["a", "2"]] },
     ]);
   });
 
@@ -772,18 +788,195 @@ describe("the entries an earlier start left waiting", () => {
     expect([...kept]).toEqual(waiting);
   });
 
-  it("#7832: what was set on a page saved as an app waits until it is opened", async () => {
-    values = [["a", "1"]];
-    const app = await open();
-    go(false);
-    app.session.open(() => {}).receive({ kept: [["a", "2"]] });
-    app.stop();
-    go(true);
-    sent = [];
+  it.each(["computer", "pairing"])(
+    "#7032: a held page change is reviewed only on its original %s",
+    async (switching) => {
+      pairing = "first";
+      values = [["note", "saved"]];
+      go(true);
+      const app = await open();
+      const leave = drawApp(app, engine, id);
+      await settled();
+      refuse = true;
+      app.session.open(() => {}).receive({ kept: [["note", "mine"]] });
+      await settled();
+      const shown = app.session.state;
+      expect(shown.review?.canRetry).toBe(true);
+      const held = [...kept];
+      refuse = false;
+      sent = [];
+      if (switching === "computer") engine = "other";
+      else pairing = "next";
+      go(true);
+      await sendKeptEntries(bridge);
+      const other = await openApp(bridge, engine, id, 1, false);
+      await settled();
+      expect(other.session.state.pending).toBe(0);
+      expect(other.session.values()).toEqual(values);
+      app.session.retry(shown);
+      expect([...kept]).toEqual(held);
+      other.stop();
+      engine = "eng";
+      pairing = "first";
+      values = [["note", "newer"]];
+      go(true);
+      const { session } = await open();
+      await settled();
+      expect(session.values()).toEqual([["note", "mine"]]);
+      expect(session.state.review?.page?.before).toEqual(values);
+      expect(sent.some(({ type }) => type === "setAppValues")).toBe(false);
+      session.retry(session.state);
+      await settled();
+      expect(sent.filter(({ type }) => type === "setAppValues")).toMatchObject([
+        { pairingId: "first", was: values, set: [["note", "mine"]] },
+      ]);
+      expect(kept.size).toBe(0);
+      leave();
+    },
+  );
+
+  it("#7832: a whole page from an older app waits until it is opened", async () => {
+    const entry = { id: "old", pairing, change: { values: [["a", "2"]] }, refused: null };
+    kept.set(`clawtrate.app-writes.eng.${id}:old`, JSON.stringify(entry));
     await sendKeptEntries(bridge);
     expect(sent).toEqual([]);
     expect(kept.size).toBe(1);
   });
+
+  it("#7032: editing offline cannot overwrite a retry another window started", async () => {
+    values = [["fruit", "Pear"]];
+    const app = await open();
+    await settled();
+    go(false);
+    const frame = app.session.open(() => {});
+    frame.receive({ kept: [["fruit", "Plum"]] });
+    const [key, raw] = [...kept][0]!;
+    const retry = JSON.stringify({ ...JSON.parse(raw), attempt: "other" });
+    kept.set(key, retry);
+    frame.receive({ kept: [["fruit", "Apple"]] });
+    expect(kept.get(key)).toBe(retry);
+    expect(kept.size).toBe(2);
+    app.stop();
+  });
+
+  it.each(["retry", "second retry", "discard", "stale discard", "delivery"])(
+    "#7032: two windows keep the correction after the original edit (%s)",
+    async (action) => {
+      const apple: [string, string][] = [["fruit", "Apple"]];
+      const plum: [string, string][] = [["fruit", "Plum"]];
+      values = [["fruit", "Pear"]];
+      let deliver = true;
+      const receipts: string[] = [];
+      const shared = {
+        ...bridge,
+        async invoke(command: BridgeCommand) {
+          if (command.type !== "setAppValues") return bridge.invoke(command);
+          receipts.push(command.writeId);
+          if (!deliver) return new Promise(() => {});
+          const result = mergePageValues(values!, command.was, command.set);
+          if ("refused" in result) return { outcome: "refused", why: result.refused };
+          values = result;
+          return { outcome: "taken" };
+        },
+      } as ClawtrateBridge;
+      const a = await openApp(shared, engine, id, 1, false);
+      await settled();
+      const frame = a.session.open(() => {});
+      values = apple;
+      frame.receive({ kept: plum });
+      await settled();
+      frame.receive({ kept: apple });
+      expect(a.session.state.unsaved).toBe(2);
+
+      vi.resetModules();
+      const other = await import("../src/apps/open-apps.ts");
+      const b = await other.openApp(shared, engine, id, 1, false);
+      await settled();
+      if (action === "second retry") {
+        values = [["fruit", "Pear"]];
+        a.session.retry();
+        await settled();
+        expect(a.session.state.unsaved).toBe(2);
+      }
+      deliver = action === "delivery";
+      if (action === "discard") a.session.discard();
+      else a.session.retry();
+      await settled();
+      a.stop();
+
+      deliver = true;
+      const attempt = receipts.at(-1);
+      if (action === "stale discard") b.session.discard();
+      else if (action !== "delivery") b.session.retry();
+      await settled();
+      if (action === "discard") {
+        expect(b.session.state.why).toBe("An earlier change was discarded. Check this one.");
+        b.session.retry();
+      } else if (action !== "delivery") {
+        expect(b.session.state.unsaved).toBe(2);
+        expect(b.session.state.review?.id).toBe(attempt);
+        expect(kept.size).toBe(2);
+        if (action === "second retry") b.session.retry();
+      }
+      if (action === "delivery" || action === "stale discard") {
+        go(false);
+        go(true);
+      }
+      await settled();
+      if (action !== "retry") expect(b.session.state.pending).toBe(0);
+      b.stop();
+
+      const restarted = await openApp(shared, engine, id, 1, false);
+      await settled();
+      if (action !== "delivery" && action !== "discard") expect(receipts.at(-2)).toBe(attempt);
+      expect(values).toEqual(apple);
+      expect(restarted.session.state.pending).toBe(0);
+      expect(kept.size).toBe(0);
+      restarted.stop();
+    },
+  );
+
+  it("#7032: a refused page edit stays held after a restart", async () => {
+    const change = { before: [["a", "1"]], values: [["a", "2"]] };
+    const entry = { id: "held", pairing, change, refused: "Changed." };
+    kept.set(`clawtrate.app-writes.eng.${id}:held`, JSON.stringify(entry));
+    await sendKeptEntries(bridge);
+    expect(sent).toEqual([]);
+    expect([...kept.values()]).toEqual([JSON.stringify(entry)]);
+  });
+
+  it.each([1, 2])(
+    "#7032: an offline page edit and undo go in order under their original ids (%i windows)",
+    async (windows) => {
+      values = [["a", "1"]];
+      const app = await open();
+      await settled();
+      go(false);
+      const frame = app.session.open(() => {});
+      const changed = [["a", "2"]];
+      frame.receive({ kept: changed });
+      frame.receive({ kept: values });
+      app.stop();
+      const [first, second] = [...kept];
+      kept.clear();
+      for (const [key, value] of [second!, first!]) kept.set(key, value);
+      go(true);
+      sent = [];
+      const senders = [sendKeptEntries];
+      if (windows === 2) {
+        vi.resetModules();
+        senders.push((await import("../src/apps/open-apps.ts")).sendKeptEntries);
+      }
+      await Promise.all(senders.map((send) => send(bridge)));
+      const writes = sent.filter((command) => command.type === "setAppValues");
+      expect([...new Map(writes.map((write) => [write.writeId, write])).values()]).toMatchObject([
+        { writeId: first![0].split(":")[1], was: values, set: changed },
+        { writeId: second![0].split(":")[1], was: changed, set: values },
+      ]);
+      expect(kept.size).toBe(0);
+      if (windows === 1) expect(writes).toHaveLength(2);
+    },
+  );
 });
 
 it("#7132: only a saved app with changes allowed points to What changed for a deleted entry", async () => {

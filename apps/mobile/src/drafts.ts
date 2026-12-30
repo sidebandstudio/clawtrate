@@ -171,6 +171,7 @@ export type Drafts = {
   closeNew(key: string): void;
   /** The draft for a key (`draftKey`): "" when there is none, or until `ready`. */
   get(key: string): string;
+  append(key: string, text: string, from?: string): void;
   /** Keep a draft; an empty one is removed. With `chip`, its chip changes in the same store change. */
   set(
     key: string,
@@ -1092,6 +1093,15 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
 
   return {
     get,
+    append: (key, text, from) => {
+      if (forgotten || handedOver) return;
+      if (from) assign(from, "");
+      const answering = answerOf(answers.get(key));
+      if (answering) assign(key, get(key), { ...answering, aside: lines(answering.aside, text) });
+      else assign(key, lines(get(key), text), separate(key));
+      void write();
+      notify();
+    },
     app: appOf,
     revision: () => revision,
     list: (engineId) => {

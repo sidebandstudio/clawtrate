@@ -1549,6 +1549,8 @@ export function startWork(options: WorkOptions): Work {
           return send({ kind: "event", sid, event: { type: "session", status: "closed" } });
         }
         if (held.session === undefined) return;
+        // No home reads it yet.
+        if (event.type === "trying_again") return;
         if (event.type === "request") {
           if (event.status === "open") {
             // A link can change while the home decides. Check again before taking its answer.
