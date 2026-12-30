@@ -218,6 +218,7 @@ import { DictationBar, DictationNote, setDictatingNow, useSpeechOn } from "./Dic
 import { useSpeechServices } from "./speech-services.ts";
 import {
   answerPress,
+  beginAnswer,
   boxBegun,
   boxEmptied,
   boxLeft,
@@ -228,6 +229,7 @@ import {
   storeDraftAnswers,
   together,
   useDraftAnswers,
+  wroteAnswers,
 } from "./draft-answers.ts";
 import {
   boxQuestion,
@@ -2370,6 +2372,21 @@ export function Composer({
     } else boxBegun(draftKey, text);
   }, [boxEmpty, boxAsks, meantFor, draftKey, text]);
   useLayoutEffect(() => () => boxLeft(draftKey), [draftKey]);
+  const clearAnswer = useCallback(
+    (home: string, words: string, question: string) => {
+      const kept = keptEntry(home);
+      if (!kept.words || (kept.words === words && kept.answers === question)) {
+        endWhy(home);
+        setText("", { answers: null });
+        return;
+      }
+      // Another window has put a draft of its own there since.
+      letGoTyped(home);
+      wroteAnswers(home, kept.answers, kept.sent ? null : undefined);
+      draftWritten(home);
+    },
+    [setText],
+  );
   useLayoutEffect(() => {
     if (!engine || !meantFor || !text || isSecretDraft(draftKey)) return;
     const sent = answerPress(draftKey);
@@ -2385,15 +2402,16 @@ export function Composer({
       return;
     }
     // Older records say only that the question was answered.
-    const given = (card?.raw as { answer?: { text?: string } } | null)?.answer?.text;
+    const given = (card?.raw as { answer?: { text?: unknown; optionId?: unknown } } | null)?.answer;
     const confirmed =
       sent !== undefined &&
       card?.status === "answered" &&
-      (typeof given !== "string" || given === text.trim());
+      typeof given?.optionId !== "string" &&
+      (typeof given?.text !== "string" || given.text === text.trim());
+    if (secret || confirmed) return clearAnswer(draftKey, text, meantFor);
     if (sent === null) endWhy(draftKey);
-    if (secret || confirmed) setText("", { answers: null });
-    else setDraftAnswers(draftKey, null);
-  }, [engine, meantFor, text, recordedQuestions, draftKey, press, connected, bridge, setText]);
+    setDraftAnswers(draftKey, null);
+  }, [engine, meantFor, text, recordedQuestions, draftKey, press, connected, bridge, clearAnswer]);
   // What the words the box was emptied of were for: Undo brings that back with them.
   const stood = useRef<{ text: string; meant: string | null } | null>(null);
   const emptied = useRef(new Map<string, string | null>());
@@ -2839,9 +2857,9 @@ export function Composer({
         const words = text;
         hideAnswer();
         const sending = engine && !secretly ? shownStamp(bridge.getState().connection) : null;
+        const stillOurs = sending && beginAnswer(home, question.id, sending);
         if (sending) {
           endWhy(home);
-          setDraftAnswers(home, question.id, sending);
           handedOff();
         } else {
           setAnswering(true);
@@ -2860,11 +2878,13 @@ export function Composer({
             }),
           },
         );
-        if (sending) {
-          // A later edit, retry or recorded answer has the last word.
-          if (answerPress(home) !== sending) return;
-          if (failed === null) setText("", { answers: null });
-          else setDraftAnswers(home, question.id);
+        if (stillOurs) {
+          if (!stillOurs()) return;
+          if (failed === null) clearAnswer(home, words, question.id);
+          else {
+            endWhy(home);
+            setDraftAnswers(home, question.id);
+          }
         } else {
           handedOff();
           setAnswering(false);
@@ -3355,6 +3375,7 @@ export function Composer({
       taskKey,
       draftKey,
       setText,
+      clearAnswer,
       setTokens,
       setHandTo,
       restoreMeant,

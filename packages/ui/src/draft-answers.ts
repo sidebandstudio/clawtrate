@@ -66,6 +66,20 @@ export function setDraftAnswers(key: string, question: string | null, press?: Pr
   keepAnswers(key, question, press !== undefined);
   wroteAnswers(key, question, press);
 }
+// The wait follows the draft across chats. A late reply still belongs to this press until an edit or retry.
+export function beginAnswer(key: string, question: string, stamp: ShownStamp) {
+  setDraftAnswers(key, question, stamp);
+  let sent = here.get(key);
+  const timer = setTimeout(() => {
+    if (here.get(key) !== sent) return;
+    wroteAnswers(key, question, null);
+    sent = here.get(key);
+  }, 30_000);
+  return () => {
+    clearTimeout(timer);
+    return here.get(key) === sent;
+  };
+}
 /** Keeps it once more, as the storage has room again. */
 export function storeDraftAnswers(key: string): void {
   const known = here.get(key);

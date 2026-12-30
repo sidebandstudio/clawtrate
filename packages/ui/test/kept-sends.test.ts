@@ -537,6 +537,7 @@ it.each([
   ["disconnected", "secret", ""],
   ["restored", "North", ""],
   ["restored", "South", "North"],
+  ["restored", "option", "North"],
   ["edited", "North", "North"],
   ["sending", "secret", ""],
   ["returned", "reply", ""],
@@ -572,7 +573,8 @@ it.each([
     if (recorded === "secret" && state === "sending") chat.questions = asking(true).questions;
     else if (recorded !== "pending") {
       const card = asking(recorded === "secret").questions[0]!;
-      chat.questions = [{ ...card, status: "answered", raw: { answer: { text: recorded } } }];
+      const answer = recorded === "option" ? { optionId: "south" } : { text: recorded };
+      chat.questions = [{ ...card, status: "answered", raw: { answer } }];
     }
     await at.online(true);
     if (recorded === undefined) await act(async () => reply.resolve());
@@ -584,6 +586,73 @@ it.each([
   if (recorded === "secret") expect(JSON.stringify([...kept])).not.toContain("North");
   await at.close();
 });
+
+it.each([
+  ["reply after leaving", "Revised", null],
+  ["reply", "North", "u1:q2"],
+  ["record", "Revised", null],
+  ["secret record", "Revised", null],
+] as const)("#7010: a %s leaves another window's %s for %s alone", async (how, words, meant) => {
+  const engine = engineId();
+  const home = `engine:${engine}|t1`;
+  const chat = asking();
+  const reply = Promise.withResolvers<void>();
+  kept.set(ENTRY + home, entryValue("North", "u1:q1"));
+  const at = await box(engine, () => reply.promise, chat);
+  await at.press();
+  if (how === "reply after leaving") await at.close();
+  vi.resetModules();
+  const other = await import("../src/secret-draft.ts");
+  other.writeWords(home, words, { answers: null, meant });
+  writes = [];
+  if (how.endsWith("record")) {
+    const raw = { answer: { text: "North" } };
+    const card = asking(how === "secret record").questions[0]!;
+    chat.questions = [{ ...card, status: "answered", raw }];
+    await at.online(true);
+  }
+  await act(async () => reply.resolve());
+  expect(kept.get(ENTRY + home)).toBe(entryValue(words, meant));
+  expect(writes).toEqual([]);
+  if (how !== "reply after leaving") {
+    expect(at.value()).toBe(words);
+    expect(at.locked()).toBe(false);
+    await at.close();
+  }
+});
+
+it.each(["success", "refusal", "edited"])(
+  "#7010: after 30 seconds a late reply respects the draft (%s)",
+  async (end) => {
+    const engine = engineId();
+    const home = `engine:${engine}|t1`;
+    const reply = Promise.withResolvers<void>();
+    const at = await box(engine, () => reply.promise, asking());
+    await at.type("North");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => at.enter()());
+      await act(async () => void (await vi.advanceTimersByTimeAsync(29_999)));
+      expect(at.locked()).toBe(true);
+      await act(async () => void (await vi.advanceTimersByTimeAsync(1)));
+      expect(at.locked()).toBe(false);
+      expect(whyBack(home)).toMatchObject([CAME_BACK.unsure]);
+      if (end === "edited") await act(() => at.change("Revised"));
+      await act(async () =>
+        end === "refusal" ? reply.reject(new Error("Closed")) : reply.resolve(),
+      );
+      expect(at.value()).toBe(end === "success" ? "" : end === "edited" ? "Revised" : "North");
+      expect(whyBack(home)).toEqual([]);
+      if (end === "refusal") {
+        expect(kept.get(ENTRY + home)).toBe(entryValue("North", "u1:q1"));
+        expect(at.said).toMatchObject([{ title: "Couldn't send this answer." }]);
+      }
+    } finally {
+      vi.useRealTimers();
+      await at.close();
+    }
+  },
+);
 
 it("#5864: one queued behind a question comes back as that, and not as its answer", async () => {
   const engine = engineId();
