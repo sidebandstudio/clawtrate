@@ -801,7 +801,7 @@ describe("Undo of a delete that kept the bot's folder", () => {
     });
     expect(await undo()).toEqual({
       kind: "refused",
-      message: "Not connected to the engine.",
+      message: "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
       again: true,
     });
     me.clock.advance(RETRY_FIRST_MS);
