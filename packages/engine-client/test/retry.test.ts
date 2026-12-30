@@ -9,6 +9,7 @@ import {
   CHANGED_WHILE_CHOOSING,
   initialState,
   parseBridgeCommand,
+  newSendId,
   sendAgainId,
   sendAgainPrefix,
   validateAttachmentMeta,
@@ -61,7 +62,10 @@ async function sent(turns: ScriptStep[][], start = true, older = false) {
   }
   const me = await peer(address, {
     reshape(frame) {
-      if (older && frame.t === "welcome") delete frame.sendsAsRun;
+      if (older && frame.t === "welcome") {
+        delete frame.sendsAsRun;
+        delete frame.retryTargets;
+      }
     },
   });
   const botId = await bot(me);
@@ -462,6 +466,65 @@ describe("Try again on a turn that failed, on the engine", () => {
   });
 });
 
+describe("#7395: a retry on the plan and computer shown", () => {
+  const retryOn = { subscription: "codex", worksOn: null };
+  it.each(["sendAgain", "retryNotRun"] as const)(
+    "#7395: %s runs only on the plan and computer it names, and a refusal keeps the message and its file",
+    async (type) => {
+      const start = type === "sendAgain";
+      const s = await sent([...(start ? [FAIL] : []), ANSWER], start);
+      const there = await otherComputer(s.started, s.me);
+      const of = start ? { messageId: s.messageId } : { runId: s.turn.id };
+      const press = parseBridgeCommand({ type, key: s.key, ...of, retryOn });
+      await there.move(s.botId);
+      await expect(s.session.apply(press)).rejects.toThrow(/changed/);
+      const tries = frames(s.me, "message.send").slice(1);
+      expect(tries.length).toBeGreaterThan(0);
+      for (const { payload } of tries) expect(payload).toMatchObject({ retryOn });
+      expect(persons(s.me, s.key).map(({ id }) => id)).toEqual([s.messageId]);
+      expect(frames(s.me, "message.delete")).toEqual([]);
+      expect(there.agent.started).toEqual([]);
+      await there.back(s.botId, "codex");
+      await s.session.apply(press);
+      await answered(s.me, s.key);
+      expect(persons(s.me, s.key)).toHaveLength(start ? 2 : 1);
+      expect(there.agent.started).toEqual([]);
+    },
+  );
+
+  it("#7395: Send again for a first request runs only on the plan and computer it names", async () => {
+    const s = await sent([FAIL, ANSWER]);
+    const there = await otherComputer(s.started, s.me);
+    const press = parseBridgeCommand({
+      type: "sendSetupMessage",
+      key: s.key,
+      id: newSendId(),
+      text: "Read my note",
+      stamp: stamp(s.me.client),
+      again: true,
+      retryOn,
+    });
+    await there.move(s.botId);
+    await expect(s.session.apply(press)).rejects.toThrow(/changed/);
+    expect(frames(s.me, "message.send").at(-1)?.payload).toMatchObject({ retryOn });
+    expect(persons(s.me, s.key).map(({ id }) => id)).toEqual([s.messageId]);
+    expect(there.agent.started).toEqual([]);
+  });
+
+  it("#7395: an engine that doesn't check where a retry runs is sent none", async () => {
+    const s = await sent([FAIL, ANSWER], true, true);
+    await expect(
+      s.session.apply({ type: "sendAgain", key: s.key, messageId: s.messageId, retryOn }),
+    ).rejects.toThrow("Update the engine");
+    expect(frames(s.me, "message.send")).toHaveLength(1);
+    const command = { frame: { kind: "message.send", payload: { retryOn } } } as Parameters<
+      typeof canRepeat
+    >[0];
+    expect(canRepeat(command, initialState.connection)).toBe(false);
+    expect(canRepeat(command, { ...initialState.connection, retryTargets: true })).toBe(true);
+  });
+});
+
 describe("#6507: a message sent again only as its failed run ran", () => {
   const CHANGED = /^This bot's setup changed since that run, so it wasn't tried again\./;
   const again = async (s: Awaited<ReturnType<typeof sent>>, type: "sendAgain" | "retryNotRun") => {
@@ -582,6 +645,36 @@ describe("#5276: a message sent again when the plan resets", () => {
     expect(read.atReset).toEqual({ at, state: "sent" });
   });
 
+  it("#7387: goes late once the computer is awake again, once, and says when on every device", async () => {
+    const { address, clock, me, key, runId, run } = await stopped();
+    const other = await peer(address);
+    await other.apply({ type: "openSession", key });
+    const at = clock.now() + HOUR;
+    await me.apply({ type: "sendAtReset", key, runId });
+    await until(me.client, () => run().atReset?.state === "waiting");
+    const there = () =>
+      other.client.state.transcripts[key]?.runs.find((each) => each.id === runId)?.atReset;
+    // Both devices have the scheduled message before sleep. Advancing the engine's
+    // clock during the second device's handshake would expire its hello deadline.
+    await until(other.client, () => there()?.state === "waiting");
+    // Asleep for eight hours: the next time anything runs, the reset is long past.
+    clock.advance(8 * HOUR);
+    const sent = { at, state: "sent", triedAt: clock.now() };
+    await until(me.client, () => run().atReset?.state === "sent" && persons(me, key).length === 3);
+    expect(run().atReset).toEqual(sent);
+    // The retry and the message it queued arrive in separate frames.
+    await until(other.client, () => there()?.state === "sent" && persons(other, key).length >= 3);
+    expect(there()).toEqual(sent);
+    expect(persons(other, key)).toHaveLength(3);
+    const again = await peer(address);
+    await again.apply({ type: "openSession", key });
+    const read = await until(again.client, () =>
+      again.client.state.transcripts[key]?.runs.find((each) => each.id === runId),
+    );
+    expect(read.atReset).toEqual(sent);
+    expect(persons(again, key)).toHaveLength(3);
+  });
+
   it("#5276: Cancel and a message of the person's end the wait, and it can be asked for again", async () => {
     const { clock, me, key, runId, run, send } = await stopped();
     await me.apply({ type: "sendAtReset", key, runId });
@@ -605,7 +698,7 @@ describe("#5276: a message sent again when the plan resets", () => {
     expect(persons(me, key)).toHaveLength(4);
   });
 
-  it("#5276: a move to another plan ends the wait, and nothing goes at the reset", async () => {
+  it("#7448: a move to another plan ends the wait, says so, and nothing goes at the reset", async () => {
     const { clock, me, key, botId, runId, run, send } = await stopped();
     const { made } = await me.client.command("subscription.add", {
       ...{ agent: "codex", name: "Work" },
@@ -620,7 +713,7 @@ describe("#5276: a message sent again when the plan resets", () => {
       ...{ type: "changeBotAccount", botId, account, provider: "codex", model: DEFAULT_MODEL },
       ...{ effort: null, stamp: stamp(me.client) },
     });
-    await until(me.client, () => run().atReset === undefined);
+    await until(me.client, () => run().atReset?.state === "moved");
     clock.advance(HOUR);
     await send("Later");
     await until(me.client, () => persons(me, key).at(-1)!.text === "Later");

@@ -269,6 +269,8 @@ export type Drafts = {
    * of them, and rejects when it couldn't delete them; called again, it tries again.
    */
   forget(): Promise<void>;
+  saveBeforePairing(): Promise<void>;
+  handOver(): Promise<void>;
   forgetGateway(gatewayId: string): Promise<void>;
   /** Called after each change to what `get`, `returned` and `lostFiles` give. */
   subscribe(listener: () => void): () => void;
@@ -555,6 +557,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
   // Deleted before the kept drafts were read: what was kept of these goes too.
   const dropped = new Set<string>();
   let forgotten = false;
+  let handedOver = false;
   /** The gateway each task history shown was read from: the one named when it was first seen. */
   const loadedFrom = new WeakMap<object, string | null>();
   /** The gateway this launch last confirmed, and the connection target it was confirmed on. */
@@ -576,6 +579,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
    */
   const write = (landed?: (stored: boolean) => void) =>
     new Promise<boolean>((settle) => {
+      if (handedOver) return settle(false);
       waiting.push((stored) => {
         landed?.(stored);
         settle(stored);
@@ -1370,6 +1374,16 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       held = held.filter((each) => !each.ended);
       notify();
       if (!(await write())) throw new Error("The drafts could not be deleted from this iPhone.");
+    },
+    async saveBeforePairing() {
+      if (!read) await reload();
+      if ((writing || unsaved) && !(await write()))
+        throw new Error("The drafts could not be saved.");
+    },
+    async handOver() {
+      const last = writing ? write() : null;
+      handedOver = true;
+      await last;
     },
     forget: () => {
       forgotten = true;

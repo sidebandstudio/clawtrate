@@ -4,6 +4,7 @@
 
 import {
   approvalHeadline,
+  connectedTool,
   fileName,
   ownersLines,
   placeAsk,
@@ -106,6 +107,8 @@ function allowing(asking: TaskAsking, bot: string, on: string | undefined, scope
       return `Allowing lets ${bot} change files.`;
     }
     case "tool": {
+      const connected = connectedTool(action);
+      if (connected) return `Allowing lets ${bot} use ${connected.words}.`;
       const site = webAsk(action, asking.prompt)?.site;
       if (site) return `Allowing lets ${bot} open ${site}.`;
       return action.tool
@@ -200,8 +203,10 @@ export function needsYouWords(row: NeedsYouRow, settled = false, on?: string, sc
   return {
     kind: settled ? NO_LONGER_WAITING : kind,
     ...(!settled && placeOf(asking, botName, label)),
-    // It names a site, or the workspace its reply goes to, so the row shows it to its end.
-    ...((webAsk(asking.action, asking.prompt) || (row.service?.workspace && !settled)) && {
+    // Show the whole site, connected tool or workspace the reply goes to.
+    ...((connectedTool(asking.action) ||
+      webAsk(asking.action, asking.prompt) ||
+      (row.service?.workspace && !settled)) && {
       whole: true,
     }),
     decision,

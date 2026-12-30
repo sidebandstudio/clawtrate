@@ -85,7 +85,10 @@ async function app() {
   ]);
   const sent: BridgeCommand[] = [];
   let took = Promise.withResolvers<null>();
-  const card = async (first: Transcript, { task = "t1", engine = "e1" } = {}) => {
+  const card = async (
+    first: Transcript,
+    { task = "t1", engine = "e1", answerOnly = false } = {},
+  ) => {
     const on = { gatewayId: engine, target: 1, connectedAt: 9 };
     const may = { status: "connected", engine: true, canAnswer: true, canOperate: true };
     const connection = { ...initialState.connection, ...on, ...may };
@@ -102,7 +105,11 @@ async function app() {
           return (took = Promise.withResolvers<null>()).promise;
         },
       } as unknown as CardEnv;
-      const view = createElement(QuestionCardView, { card: transcript.questions[0]!, domId: "q" });
+      const view = createElement(QuestionCardView, {
+        card: transcript.questions[0]!,
+        domId: "q",
+        answerOnly,
+      });
       return createElement(BridgeProvider, {
         bridge,
         children: createElement(CardEnvContext.Provider, { value }, view),
@@ -222,6 +229,36 @@ it("#7038: the card hides a multiline secret again on send, including when the a
   expect(plain.field().spellCheck).toBeUndefined();
   expect(plain.says("A screen reader may read")).toBe(false);
   await plain.close();
+});
+
+it("#7284: an answer stays masked when the same question returns without its secret mark", async () => {
+  const here = await app();
+  const at = await here.card(chat([asks()]));
+  await at.type(WORDS);
+  await at.toggle("Show answer");
+  await at.now(chat([asks(false)]));
+  expect(at.fields()).toEqual([WORDS]);
+  expect(at.field().style).toMatchObject({ WebkitTextSecurity: "disc" });
+  await at.type(WORDS + " more");
+  expect(at.field().style).toMatchObject({ WebkitTextSecurity: "disc" });
+  await at.enter();
+  await here.takes();
+  expect(at.field().style).toMatchObject({ WebkitTextSecurity: "disc" });
+  expect(kept()).toBe("[]");
+  await at.close();
+});
+
+it("#7284: a settled question in a Brief or embedded request leaves the unsent answer for its chat", async () => {
+  const here = await app();
+  // Both views draw the same answer-only card with the source task's key.
+  const at = await here.card(chat([asks(false)]), { answerOnly: true });
+  await at.type("By the pond");
+  await at.now(
+    chat([asks(false), ["request.answered", { ...Q, answer: { text: "In the shed" } }]]),
+  );
+  expect(at.says("In the shed")).toBe(true);
+  await at.close();
+  expect(kept()).toContain("By the pond");
 });
 
 it("#7038: a different question in the same card never shows the previous secret", async () => {
@@ -493,6 +530,13 @@ it("#7519: one private question keeps the entire card in its own window", async 
   const both = { ...transcript, questions: [{ ...question, questions }] };
   const a = await (await app()).card(both);
   await a.type("Garden");
+  expect(kept()).not.toContain("Garden");
+  // A later copy of the question may no longer carry the private mark.
+  await a.now({
+    ...transcript,
+    questions: [{ ...question, questions: [item, { ...item, id: "other" }] }],
+  });
+  await a.type("Garden path");
   expect(kept()).not.toContain("Garden");
   const b = await (await app()).card(both);
   expect(b.fields()[0]).toBe("");

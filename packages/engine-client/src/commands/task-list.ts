@@ -264,8 +264,20 @@ export const TASK_LIST_COMMANDS = {
   async deleteTask(command, { client }) {
     heldTo(client, command.stamp);
     // An engine from before `seen` ignores it and deletes.
-    const { key: taskId, seen } = command;
-    await client.command("task.delete", { taskId, ...(seen !== undefined && { seen }) });
+    const { key: taskId, seen, reviewedApps } = command;
+    await client.command("task.delete", {
+      taskId,
+      ...(seen !== undefined && { seen }),
+      ...(reviewedApps && { reviewedApps }),
+    });
+  },
+  async missingTasks({ keys, stamp }, { client }) {
+    heldToHello(client, stamp);
+    const asked = client.readNow("tasks.missing", { taskIds: keys });
+    if (asked === null) throw new Error(NOT_CONNECTED);
+    const { missing } = (await asked) as { missing: unknown };
+    heldToHello(client, stamp);
+    return Array.isArray(missing) ? keys.filter((key) => missing.includes(key)) : [];
   },
   async listArchived({ botId, after, stamp }, { client }) {
     const payload = {

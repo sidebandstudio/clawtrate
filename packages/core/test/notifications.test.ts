@@ -11,6 +11,7 @@ import {
   NOTICE_WORDS,
   noticesBetween,
   noticeStillOpens,
+  notTriedNotice,
   notifyTaskListed,
   QUIET_HOURS_DEFAULT,
   taskNotifies,
@@ -88,6 +89,17 @@ const between = (before: Task, after: Task, view: NoticeView = VIEW) =>
   noticesBetween(state(one(before.key, before)), state(one(after.key, after)), view);
 
 describe("what notifies (docs/design/notifications.md, section 3)", () => {
+  it("#7244: a live event and the same question after quiet hours carry the same lifetime", () => {
+    const question = task(A, {
+      status: "waiting",
+      waitingFor: "question",
+      asking: { requestId: "q", kind: "question", prompt: "Key?", createdAt: 1, endsWithRun: true },
+    });
+    const expected = { requestId: "q", endsWithRun: true };
+    expect(between(running(), question)[0]).toMatchObject(expected);
+    expect(waitingNotices(state(one(A, question)))?.[0]?.notice).toMatchObject(expected);
+  });
+
   it("F-204 a run that ends says Finished., under the bot's name, with the task's name", () => {
     const [notice, ...rest] = between(running(), task(A, { status: "done" }));
     expect(rest).toEqual([]);
@@ -163,6 +175,40 @@ describe("what notifies (docs/design/notifications.md, section 3)", () => {
     );
     expect(Array.from(long!.body).length).toBeLessThanOrEqual(MAX_NOTICE_BODY_CHARS);
     expect(long!.body.endsWith(`…\n${CUT_OFF_NOTICE}`)).toBe(true);
+  });
+
+  it("#7387: a promised try that wasn't made is told once, by its time, and opens its chat", () => {
+    const at = new Date(2026, 11, 29, 3, 0).getTime();
+    const clock = { locale: "en-US", hour12: true };
+    const waits = task(A, { status: "idle", waitsForReset: true });
+    const missed = task(A, { status: "failed", notTriedAgain: { turnId: "r1", at } });
+    const view = { ...VIEW, clock, now: at + 1 };
+    const [notice, ...rest] = between(waits, missed, view);
+    // Not once more that it failed: that was told as it did.
+    expect(rest).toEqual([]);
+    expect(notice).toMatchObject({ event: "failed", taskKey: A, card: null });
+    expect(notice?.body).toBe("Plan the launch\nNot tried again at 3:00 AM.");
+    // Given up before its time, as when its subscription's folder is found moved.
+    expect(between(waits, missed, { ...view, now: at - 1 })[0]?.body).toBe(
+      "Plan the launch\nThe try at 3:00 AM was cancelled.",
+    );
+    const day = { locale: "en-GB", hour12: false };
+    expect(notTriedNotice(at, at, day)).toBe("Not tried again at 03:00.");
+    // On another day than its own, with the day.
+    const DAY = 24 * 60 * 60_000;
+    expect(notTriedNotice(at, at + DAY, clock)).toBe("Not tried again at Dec 29, 3:00 AM.");
+    expect(notTriedNotice(at, at - DAY, clock)).toBe("The try at Dec 29, 3:00 AM was cancelled.");
+    expect(between(missed, { ...missed, updatedAt: 2 }, view)).toEqual([]);
+    expect(between(missed, waits, view)).toEqual([]);
+    const next = { ...missed, notTriedAgain: { turnId: "r2", at } };
+    expect(between(waits, next, view)).toHaveLength(1);
+    // Its bot was moved, which the person was told of then (#7448).
+    const moved = { ...missed, notTriedAgain: { turnId: "r1", at, moved: true as const } };
+    expect(between(waits, moved, view)).toEqual([]);
+    // Another person's chat, its bot switched off, or a chat first seen.
+    expect(between(waits, { ...missed, cantWrite: true }, view)).toEqual([]);
+    expect(between(waits, missed, { ...view, off: ["marlow"] })).toEqual([]);
+    expect(noticesBetween(state({}), state(one(A, missed)), view)).toEqual([]);
   });
 
   it("F-204 a notification carries no words of a bot or a gateway: names made one bounded line, and one of four sentences", () => {
@@ -422,6 +468,28 @@ describe("one notification per event (section 2)", () => {
     };
     return { shown, timers, notifier, fire };
   }
+
+  it("#7387: a try given up again is told again, and none that a start or a new connection reads", () => {
+    const at = new Date(2026, 11, 29, 3, 0).getTime();
+    const waits = one(A, task(A, { status: "idle", waitsForReset: true }));
+    const missed = one(A, task(A, { status: "failed", notTriedAgain: { turnId: "r1", at } }));
+    const { shown, notifier } = harness({ ...VIEW, now: at });
+    // One from weeks ago, there on the first list after an update.
+    notifier.update(state(missed), true);
+    notifier.update(state(missed), true);
+    expect(shown).toHaveLength(0);
+    // The same message asked for again, and given up again by the same time.
+    for (const times of [1, 2]) {
+      notifier.update(state(waits), true);
+      notifier.update(state(missed), true);
+      expect(shown).toHaveLength(times);
+    }
+    // Given up while the app wasn't connected.
+    notifier.update(state(waits), true);
+    notifier.update(state(missed, { connectedAt: 2 }), true);
+    notifier.update(state(missed, { connectedAt: 2 }), true);
+    expect(shown).toHaveLength(2);
+  });
 
   it("F-204 the first state shown makes nothing: it is a reading, not an event", () => {
     const { shown, notifier, fire } = harness();

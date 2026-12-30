@@ -254,6 +254,7 @@
   min-height: 0;
 }
 
+.a-place[hidden],
 .a-surface[hidden] {
   display: none;
 }

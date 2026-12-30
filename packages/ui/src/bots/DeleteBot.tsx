@@ -23,7 +23,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { useBridge } from "../bridge.tsx";
 import { useMinuteClock } from "../cards/context.tsx";
 import { atStart, engineMachine } from "../format.ts";
-import { leavesHere } from "../gone-chat.ts";
+import { isListed, leavesHere } from "../gone-chat.ts";
 import { CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import {
@@ -277,6 +277,9 @@ export function DeleteBot({
             for (const key of keys) taskDeleted(gatewayId, key, bot.id);
             const back = undo && outcome.kind === "answered" && live.current;
             (back ? forgetBotLater : forgetBot)(gatewayId, bot.id, keys);
+          } else if (outcome.kind === "not-sent") {
+            // Its folder can be refused once the bot has left the list: that was this press.
+            stays(isListed(bridge.getState()));
           } else if (outcome.kind !== "unconfirmed") stays();
           if (!live.current) return;
           if (outcome.kind === "not-sent") {

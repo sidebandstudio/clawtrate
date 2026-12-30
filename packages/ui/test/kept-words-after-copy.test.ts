@@ -9,7 +9,9 @@ import type {
   DraftCopyHost,
   DraftCopyState,
 } from "@clawtrate/core";
+import { statSync } from "node:fs";
 import type * as Files from "node:fs";
+import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   allDraftsOf,
@@ -388,6 +390,24 @@ it("#7301: the disk alone carries a waiting entry through two starts with the sa
   expect(here.sent).toMatchObject([{ type: "writeApp", ops: set.ops }]);
   await last.quit();
   expect((await launch(dir)).pendingAppWrites("e1", "gym")).toBe(0);
+});
+
+it("#7301: a start that finds the copy as it should be still knows that the entry only it has is safe", async () => {
+  const dir = tempDir("app-writes-");
+  const first = await launch(dir);
+  first.store.full = true;
+  (await tracker().open(first)).open(() => {}).receive({ appWrite: set });
+  await first.quit();
+  const before = statSync(join(dir, "words"));
+  const full = storageOf(first.store.items);
+  full.full = true;
+  const again = await launch(dir, full);
+  const sent: [boolean | number, number][] = [];
+  again.followUnsent((held, _keys, lost) => sent.push([held, lost]))();
+  expect(again.pendingAppWrites("e1", "gym")).toBe(1);
+  expect(sent.at(-1)).toEqual([false, 0]);
+  // #7268: nothing was written again for it.
+  expect(statSync(join(dir, "words")).ino).toBe(before.ino);
 });
 
 for (const room of ["disk", "browser"])

@@ -139,6 +139,8 @@ export const BRING_WORDS = {
   /** The same while another bot here has its name: by the name and label it has here. */
   alreadyHereAs: (name: string) => `Already here as ${name}`,
   nothingNew: "nothing new",
+  checkMessages: "Check for new messages",
+  newMessages: (n: number) => (n === 0 ? "No new messages came over" : many(n, "new message")),
   /** In the list, while a bot's note or file is there and can't be opened. */
   cantBeRead: (n: number) => `${many(n, "file")} can't be read`,
   /** At a bot that is here without them, beside Try again. */
@@ -321,7 +323,7 @@ export const LEFT_GROUPS: readonly {
   },
   {
     title: "Pictures and files inside messages",
-    line: "The messages came over without them.",
+    line: "Only the words come over. Messages with just pictures or files stay behind.",
     codes: ["messagePictures", "messageFiles"],
   },
   {
@@ -357,7 +359,7 @@ export const LEFT_GROUPS: readonly {
   },
   {
     title: "Skills with a name already used",
-    line: "Your bot has a skill whose name differs only in capitals.",
+    line: "Your bot already has a different skill with this name.",
     codes: ["skillNameTaken"],
   },
   {
@@ -369,6 +371,21 @@ export const LEFT_GROUPS: readonly {
     title: "Files not found",
     line: "Clawtrate couldn't find or read the workspace folder.",
     codes: ["workspacesNotFound"],
+  },
+  {
+    title: "Files Clawtrate couldn't save here",
+    line: "Check that you can save files here, then bring your bots over again.",
+    codes: ["filesUnwritten", "skillFilesUnwritten"],
+  },
+  {
+    title: "Files over the size limit",
+    line: "They stay where they are. Copy the ones your bot needs by hand.",
+    codes: ["filesTooLarge", "skillFilesTooLarge", "pictureTooLarge"],
+  },
+  {
+    title: "Routines with a time zone Clawtrate can't use",
+    line: (product) => `They stay as they are in ${PRODUCT_NAMES[product]}.`,
+    codes: ["scheduleZones"],
   },
 ];
 

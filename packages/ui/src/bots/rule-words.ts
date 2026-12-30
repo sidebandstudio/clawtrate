@@ -4,6 +4,7 @@
 // (`packages/agents/src/rules.ts`), which an app does not import.
 import {
   fileName,
+  shownExactly,
   toolUse,
   toolWords,
   type AllowedAction,
@@ -304,11 +305,30 @@ export function rulesSummary(rules: Rules | undefined): string {
 
 /** Under the rules, what the bot does without asking. */
 export const ALLOWED_LABEL = "Allowed without asking";
-export const allowedLead = (name: string, asks = true, decides?: string, ruled = false) =>
-  `You answered Always allow for these. ${decides !== undefined ? allowedDecides(decides) : asks ? `Remove one and ${name} asks again.` : neverAsks(name, ruled)}`;
+export const readPermission = (action: AllowedAction) =>
+  action.kind === "read_file" ||
+  action.kind === "read_folder" ||
+  (action.kind === "tool" && action.tool === "Read");
+
+export const allowedLead = (
+  name: string,
+  asks = true,
+  decides?: string,
+  ruled = false,
+  reads = false,
+) =>
+  reads && asks && decides === undefined
+    ? "You answered Always allow for these. Each permission can be removed separately."
+    : `You answered Always allow for these. ${decides !== undefined ? allowedDecides(decides) : asks ? `Remove one and ${name} asks again.` : neverAsks(name, ruled)}`;
 /** Said once one is removed. `ruled`: the bot has a rule to ask (`hasAskRule`). */
-export const allowedRemoved = (name: string, asks: boolean, decides?: string, ruled = false) =>
-  decides !== undefined
+export const allowedRemoved = (
+  name: string,
+  asks: boolean,
+  decides?: string,
+  ruled = false,
+  action?: AllowedAction,
+) =>
+  decides !== undefined || (action && readPermission(action))
     ? "Removed"
     : asks
       ? `${name} asks again next time`
@@ -330,6 +350,10 @@ const SAID_COMMAND_CHARS = 60;
 
 /** What an allowed action has the bot do, after its name: "runs git status", "changes notes.md". */
 export function allowedDoes(action: AllowedAction): string {
+  if (action.kind === "read_folder")
+    return `reads files in ${shownExactly(action.path)} and its subfolders`;
+  if (action.kind === "read_file") return `reads ${shownExactly(action.path)}`;
+  if (action.kind === "tool" && action.tool === "Read") return "reads any file";
   if (action.kind === "file_change") return `changes ${fileName(action.path)}`;
   if (action.kind === "tool") return toolUse(action.tool).does;
   return `runs ${saidCommand(action.command)}`;
@@ -337,6 +361,10 @@ export function allowedDoes(action: AllowedAction): string {
 
 /** The same after "to": "run git status", "change notes.md". */
 function allowedTo(action: AllowedAction): string {
+  if (action.kind === "read_folder")
+    return `read files in ${shownExactly(action.path)} and its subfolders`;
+  if (action.kind === "read_file") return `read ${shownExactly(action.path)}`;
+  if (action.kind === "tool" && action.tool === "Read") return "read any file";
   if (action.kind === "file_change") return `change ${fileName(action.path)}`;
   if (action.kind === "tool") return toolUse(action.tool).always;
   return `run ${saidCommand(action.command)}`;
@@ -362,6 +390,14 @@ export function allowedRow(action: AllowedAction): { title: string; detail: stri
   if (action.kind === "command") return { title: "Run a command", detail: action.command };
   if (action.kind === "file_change")
     return { title: `Change ${fileName(action.path)}`, detail: action.path };
+  if (action.kind === "read_file")
+    return { title: "Read this file only", detail: shownExactly(action.path) };
+  if (action.kind === "read_folder")
+    return {
+      title: "Read files in this folder and its subfolders",
+      detail: shownExactly(action.path),
+    };
+  if (action.tool === "Read") return { title: "Read any file", detail: "Every file." };
   const { always } = toolUse(action.tool);
   return {
     title: `${always.charAt(0).toUpperCase()}${always.slice(1)}`,
@@ -494,8 +530,10 @@ export const RULE_KINDS = {
 } as const;
 export type RuleChoiceKind = keyof typeof RULE_KINDS;
 
+/** Where a bot asks the person something, for one that has routines. */
+export const ROUTINE_WAITS = "A routine waits until you answer.";
 export const askFirstLead = (name: string): string =>
-  `${name} asks each time, and your yes is for that one use. A routine waits until you answer.`;
+  `${name} asks each time, and your yes is for that one use. ${ROUTINE_WAITS}`;
 /**
  * Behind the group's "i": that only the person answers on Claude Code, where its own hooks don't
  * run while the bot asks first about a tool it asks about, and what asking doesn't cover. Null for

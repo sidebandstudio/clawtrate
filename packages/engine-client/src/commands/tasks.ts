@@ -3,6 +3,7 @@ import {
   type BridgeCommand,
   randomId,
   type ReplyQuote,
+  type RetryTarget,
   takenBackSend,
   unansweredSend,
   unsureSend,
@@ -60,6 +61,7 @@ function send(
   queue = false,
   past?: true,
   app?: string,
+  retryOn?: RetryTarget,
 ): Promise<string> {
   const reply = replyTo === undefined ? {} : { replyTo };
   const shown = {
@@ -83,6 +85,7 @@ function send(
       ...(quotes?.length && { quotes }),
       ...(queue && !outgoing.now && { queue: true as const }),
       ...(past && { pastWeekLimit: true as const }),
+      ...(retryOn && { retryOn }),
     };
     const { made } = await client.command("message.send", payload, outgoing);
     return made[0]!;
@@ -280,6 +283,8 @@ export const TASK_COMMANDS = {
         isMessageSendId(id) ? id : undefined,
         false,
         past,
+        undefined,
+        command.retryOn,
       ),
     });
     if (id === undefined) return go();
@@ -472,6 +477,29 @@ export const TASK_COMMANDS = {
     if (permission !== undefined && command.decision === "deny") {
       if (command.installClawtrate !== undefined) throw new Error(NO_SUCH_DECISION);
       await client.command("request.skip", { turnId: request.turnId, requestId: request.id });
+      return;
+    }
+    const { readScope } = command;
+    if (readScope !== undefined) {
+      const action = request.action;
+      const offered = action?.readScope;
+      if (
+        command.decision !== "allow-always" ||
+        action?.kind !== "tool" ||
+        action.tool !== "Read" ||
+        !offered ||
+        offered === "once" ||
+        offered.kind !== readScope.kind ||
+        offered.path !== readScope.path ||
+        optionFor(request, "allow-once") !== "allow_once"
+      )
+        throw new Error(NO_SUCH_DECISION);
+      await client.command("request.answer", {
+        turnId: request.turnId,
+        requestId: request.id,
+        // A previous engine understands just this one use. Never send it an unscoped "always".
+        answer: { optionId: "allow_once", readScope },
+      });
       return;
     }
     const optionId = optionFor(request, command.decision);

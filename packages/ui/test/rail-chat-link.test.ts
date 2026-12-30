@@ -13,13 +13,13 @@ import {
   type ClawtrateState,
   type Task,
 } from "@clawtrate/core";
-import { createElement, type ReactNode } from "react";
+import { createElement, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
 import { LINK_WORDS } from "../src/chat-links.ts";
 import { onLinkWords, takeLinkWords } from "../src/link-words.ts";
 import { OtherComputerSheetProvider } from "../src/OtherComputer.tsx";
-import { Rail } from "../src/Rail.tsx";
+import { Rail, type FoundAway } from "../src/Rail.tsx";
 import { useSelection } from "../src/selection.ts";
 import { IDENTITY_WAIT_MS } from "../src/stamp.ts";
 import { act, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
@@ -153,6 +153,7 @@ function scriptedHost(first: ClawtrateState) {
   };
   const run = async (command: BridgeCommand) => {
     commands.push(command);
+    if (command.type === "newTask") return { key: "new-chat" };
     if (command.type === "useBotHome" && command.homeId === "studio") {
       const studio = state.botHomes?.find((home) => home.id === "studio");
       if (!studio?.connected) return false;
@@ -213,12 +214,18 @@ let railOnePane = false;
 /** Bots can be worked with from the sidebar. */
 let railInteractive = true;
 
+/** Presses a result of Search on another computer. */
+let find: (at: FoundAway) => void = () => {};
+
 function RailOnState() {
+  const [foundAway, setFoundAway] = useState<FoundAway | null>(null);
+  find = setFoundAway;
   const state = useClawtrateState();
   const selection = useSelection(state, true);
   return createElement(Rail, {
     botHomes: state.botHomes,
     botHomeId: state.botHomeId,
+    foundAway,
     bots: selection.listed,
     knownBotIds: state.bots.map((each) => each.id),
     tasksByBot: state.tasksByBot,
@@ -251,8 +258,9 @@ const touch = (type = "pointerdown", key?: string) =>
 /** The words the window hands out, listened to only for the app launched last. */
 let stopListening = () => {};
 
-async function launch(first: ClawtrateState, options?: unknown) {
+async function launch(first: ClawtrateState, options?: unknown, info?: ClawtrateBridge["info"]) {
   const host = scriptedHost(first);
+  if (info) host.bridge.info = info;
   const handed: { gatewayId: string; taskKey: string; text: string }[] = [];
   stopListening();
   stopListening = onLinkWords(() => {
@@ -349,6 +357,44 @@ const asking = (state: ClawtrateState): ClawtrateState => ({
   },
 });
 
+describe("A result of Search on another computer", () => {
+  /** Whether the row of that chat is the one open. */
+  const isOpen = (tree: Renderer, key: string) =>
+    tree.root
+      .findAllByProps({ "data-testid": "task", "data-key": key })
+      .some(({ props }) => props["aria-current"] !== undefined);
+  afterEach(() => stopListening());
+
+  it("#7325: opens the chat on its own computer, once, as a press on its row does", async () => {
+    const app = await launch(windowOn("here", "connected"));
+    await act(async () => find({ homeId: "studio", botId: "otto", key: STUDIO_TASK }));
+    await act(async () => {});
+    expect(app.state().botHomeId).toBe("studio");
+    expect([moves(app.commands), onlyMoves(app.commands)]).toEqual([1, []]);
+    expect(isOpen(app.tree, STUDIO_TASK)).toBe(true);
+    // The window drawn again opens nothing more.
+    await app.step(windowOn("studio", "connected", null, 2));
+    expect(moves(app.commands)).toBe(1);
+  });
+
+  it("#7325: a bot found there opens there too, though this computer has one of the same id", async () => {
+    const app = await launch(windowOn("here", "connected"));
+    await act(async () => find({ homeId: "studio", botId: "otto" }));
+    await act(async () => {});
+    expect([app.state().botHomeId, moves(app.commands)]).toEqual(["studio", 1]);
+  });
+
+  it("#7325: a chat that is gone by then, or a computer that dropped, says so and moves nothing", async () => {
+    const app = await launch(windowOn("here", "connected"));
+    await act(async () => find({ homeId: "studio", botId: "otto", key: "gone" }));
+    expect(app.notices().join(" ")).toContain("Couldn't open Studio.");
+    await app.step(windowOn("here", "connecting"));
+    await act(async () => find({ homeId: "studio", botId: "otto", key: STUDIO_TASK }));
+    expect(app.notices().join(" ")).toContain("Couldn't open Studio.");
+    expect([app.state().botHomeId, moves(app.commands)]).toEqual(["here", 0]);
+  });
+});
+
 describe("A chat link taken while another computer connects", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -443,6 +489,55 @@ describe("A chat link taken while another computer connects", () => {
     await app.step(windowOn("here", "connecting", "connecting"));
     await app.wait(500);
     expect(offlineRows(app.tree)).toHaveLength(2);
+  });
+
+  it("#7181: New task uses the desktop's command key and leaves Option to text editors", async () => {
+    const field = { closest: (selector: string) => (selector.includes("textarea") ? {} : null) };
+    const editor = { isContentEditable: true };
+    const press = async (modifier: string, target: object | null, code = "KeyT") => {
+      const event = Object.assign(new Event("keydown", { cancelable: true }), {
+        code,
+        key: code === "KeyT" ? (modifier === "altKey" ? "†" : "t") : code,
+        [modifier]: true,
+      });
+      Object.defineProperty(event, "target", { value: target });
+      await act(async () => {
+        window.dispatchEvent(event);
+      });
+      return event.defaultPrevented;
+    };
+    const start = (platform: string | null) =>
+      launch(windowOn("here", "connected"), undefined, {
+        version: "test",
+        ...(platform === null ? { kind: "web" } : { kind: "desktop", setup: { platform } }),
+      });
+    const mac = await start("darwin");
+    expect(await press("altKey", field)).toBe(false);
+    expect(await press("altKey", null)).toBe(false);
+    expect(await press("ctrlKey", field)).toBe(false);
+    expect(await press("altKey", editor, "ArrowDown")).toBe(false);
+    expect(await press("altKey", editor, "ArrowUp")).toBe(false);
+    expect(mac.commands).toEqual([]);
+    expect(await press("metaKey", field)).toBe(true);
+    expect(mac.commands).toMatchObject([{ type: "newTask" }]);
+    await act(async () => mac.tree.unmount());
+
+    const web = await start(null);
+    expect(await press("metaKey", null)).toBe(false);
+    expect(await press("ctrlKey", null)).toBe(false);
+    expect(await press("altKey", field)).toBe(false);
+    expect(await press("altKey", editor)).toBe(false);
+    expect(web.commands).toEqual([]);
+    expect(await press("altKey", null)).toBe(true);
+    expect(web.commands).toMatchObject([{ type: "newTask" }]);
+    await act(async () => web.tree.unmount());
+
+    const pc = await start("win32");
+    expect(await press("altKey", null)).toBe(false);
+    expect(await press("ctrlKey", field)).toBe(true);
+    expect(pc.commands).toMatchObject([{ type: "newTask" }]);
+    expect(await press("altKey", null, "ArrowDown")).toBe(true);
+    await act(async () => pc.tree.unmount());
   });
 
   it("#103: a link for a computer still connecting at launch opens on it once it connects, once and unsent", async () => {

@@ -139,6 +139,7 @@ export type ConnectionState = {
    * engine from before, which would ignore them: none is offered or sent there.
    */
   routineFiles?: boolean;
+  routineSkip?: boolean;
   /** A bot here can find out why another can't answer (its welcome's `checksBots`). */
   checksBots?: boolean;
   /**
@@ -203,6 +204,8 @@ export type ConnectionState = {
    * False on an engine from before, which is sent the whole list.
    */
   botEdits?: boolean;
+  /** A bot imported from a file can receive its files by creation receipt. */
+  importFileTarget?: boolean;
   /**
    * What bots can be made to ask about before each use (its welcome's `askFirst`): its own `tools`,
    * by name, and on each agent program its own (`own`), connected ones (`connected`), running
@@ -211,6 +214,8 @@ export type ConnectionState = {
   askFirst?: { tools: string[]; on: Record<string, string[]> };
   /** The engine keeps apps (its welcome's `apps`). False on an engine from before. */
   apps?: boolean;
+  /** Deleting a bot keeps its saved apps on this engine. */
+  appsStay?: boolean;
   engineStartId?: string;
   /** The engine keeps bot teams (its welcome's `botTeams`). False on an engine from before. */
   botTeams?: boolean;
@@ -235,6 +240,10 @@ export type ConnectionState = {
    * welcome's `sendsAsRun`). False on an engine from before, which runs it wherever the bot is now.
    */
   sendsAsRun?: boolean;
+  /** Duplicate and Export can name the original bot even after its id is reused. */
+  copySource?: boolean;
+  /** The engine checks the destination named by a retry before accepting it and at turn start. */
+  retryTargets?: boolean;
   /**
    * A message that waits for a run goes on what its bot ran on as it was sent, or asks (its
    * welcome's `waitsAsSent`). False on an engine from before, which runs it on whatever the bot has
@@ -488,6 +497,8 @@ export type SendLimits = {
   files: number;
 };
 
+export type ReadScope = { kind: "read_file"; path: string } | { kind: "read_folder"; path: string };
+
 /**
  * One action a bot does without asking, from an approval the person answered "Always allow": a
  * command by its exact text, a change of one file by its exact path, or a tool by its exact name.
@@ -495,6 +506,7 @@ export type SendLimits = {
  * engine's own.
  */
 export type AllowedAction = (
+  | ReadScope
   | { kind: "command"; command: string }
   | { kind: "file_change"; path: string }
   | { kind: "tool"; tool: string }
@@ -534,6 +546,8 @@ export type Bot = {
    * bot remade under the same id has another.
    */
   createdAt?: number;
+  /** The creation event, distinct even when two bots were made in the same clock tick. */
+  botSequence?: number;
   /** On the engine, the id of the bot's last rename while it can be undone (`bot.rename.undo`). */
   renameId?: string;
   /** On the engine, whether the bot asks before it changes anything ("ask") or never ("full"). */
@@ -766,6 +780,8 @@ export type TaskAskingAction = {
   command?: string;
   paths?: string[];
   tool?: string;
+  /** The server when the agent supplies it separately from the tool. */
+  server?: string;
   /** With `tool`: the one place it reads or searches (`ApprovalAction.place`). */
   place?: Omit<NonNullable<ApprovalAction["place"]>, "asGiven">;
 };
@@ -786,6 +802,8 @@ export type TaskAsking = {
   setting?: string;
   /** Its run is still going, held by the answer; absent once that run has ended. */
   live?: true;
+  /** Only the running bot that asked this question can take the answer. */
+  endsWithRun?: true;
   /** The bot asks to turn its own Ask before changes off (`ApprovalCard.stopAsking`). */
   stopAsking?: true;
   /** A question's `prompt` is its words: the engine has read its Markdown. */
@@ -905,6 +923,13 @@ export type Task = {
    * reset: `status` is `idle` meanwhile, and `failed` again when it won't go.
    */
   waitsForReset?: true;
+  /**
+   * On the engine, that message was to go again at the reset, `at`, and the engine gave it up:
+   * `turnId` is the run that stopped, which says why (`Run.atReset`). Gone once anything is sent
+   * there; never there when a person ended the wait themselves. `moved`: because its bot had moved,
+   * which was said before the move.
+   */
+  notTriedAgain?: { turnId: string; at: number; moved?: true };
   /**
    * On the engine, while a request of it is open: how its last run ended, by that run's id, which
    * `status` can't say while an earlier run's request keeps it waiting. `asks`: a request of its own is open.
@@ -1624,7 +1649,14 @@ export type SignInAccount = "google" | "github" | "builder-id";
  */
 export type EngineAgent = {
   agent: EngineAgentKind;
-  state: "looking" | "ready" | "not-signed-in" | "not-found" | "unchecked" | "unknown";
+  state:
+    | "looking"
+    | "ready"
+    | "needs-plan"
+    | "not-signed-in"
+    | "not-found"
+    | "unchecked"
+    | "unknown";
   /** Why the last look didn't finish, while it is the last; it says nothing of the sign-in. */
   checkFailed?: "timed-out" | "failed" | "could-not-look";
   /**
@@ -1867,6 +1899,8 @@ export type ImportResult = {
     items?: ImportLeftItem[];
     paused?: number;
     added?: number;
+    /** The engine confirms this run made the bot, even if the preview said it was here. */
+    made?: true;
     /** Why no bot was made for it, in the engine's words. */
     refused?: string;
     unfinished?: true;
@@ -2136,6 +2170,7 @@ export type EngineLine =
   | {
       kind: "routine-changed";
       checkInId: string;
+      changeId?: string;
       messageId: string;
       name: string;
       change: "paused" | "resumed" | "schedule" | "message" | "removed";
@@ -2206,7 +2241,8 @@ export type EngineLine =
   /**
    * `bot-proposed`: the task's bot suggested a new bot, its `name` and the whole of its `job`. No bot
    * was made; a person makes it in New bot, opened from its card. `receipt`: the bot that Create
-   * made, kept by the engine in the same write; null until then.
+   * made, kept by the engine in the same write; null until then. Its creation time distinguishes
+   * it from a later bot with the same id. Older clients kept only the name and id.
    */
   | {
       kind: "bot-proposed";
@@ -2214,7 +2250,7 @@ export type EngineLine =
       proposalId: string;
       name: string;
       job: string;
-      receipt: { botId: string; name: string } | null;
+      receipt: { botId: string; name: string; createdAt?: number } | null;
     }
   /**
    * `runs-on-changed`: the task's bot moved the bot `botId` (named `bot` then) from `from` to `to`
@@ -2579,6 +2615,8 @@ export type BotHome = {
   /** The name the person gave it here, while they have one for it. */
   called?: string;
   kind?: "here" | "code" | "ssh";
+  /** This connection by code is still only in memory. */
+  unsavedPairing?: true;
   /** This Mac's background engine, listed beside the app's own (#4124). */
   thisMac?: true;
   current: boolean;
@@ -2718,6 +2756,7 @@ export type ClawtrateState = {
   botTeams?: BotTeam[];
   /** On an engine that keeps them, the apps this person may see (`apps.ts`), in the order they were made. */
   apps?: AppSummary[];
+  removedAppsWithoutBot?: true;
   /** On the engine, its own update from the app (`EngineUpdateState`). */
   engineUpdate?: EngineUpdateState;
   /**

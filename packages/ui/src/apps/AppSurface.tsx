@@ -1,15 +1,20 @@
-import type { AppSession, AppSummary } from "@clawtrate/core";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import type { AppCollection, AppSession, AppSummary } from "@clawtrate/core";
+import { useEffect, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { shallowEqual, useBridge, useClawtrateSelector } from "../bridge.tsx";
+import { Confirm } from "../bots/Dialog.tsx";
 import { PageSurface } from "../work/InteractivePage.tsx";
 import { pageResult } from "../work/page-values.ts";
 import { onEntryCopy } from "./entry-copy.ts";
 import { drawApp, openAlready, openApp, type OpenApp } from "./open-apps.ts";
+import { reviewLines } from "./words.ts";
 import "./surface.css";
 
 interface SurfaceProps {
   app: AppSummary;
   trial?: number | undefined;
+  resting?: boolean;
+  onEdited?: (edited: boolean) => void;
+  fallbackFocus?: RefObject<HTMLElement | null> | undefined;
   height?: number;
   onHeight?: (height: number) => void;
   onUnsaved?: ((count: number) => void) | undefined;
@@ -22,33 +27,61 @@ interface SurfaceProps {
  * `onHeight` tells: a card in the chat.
  */
 export function AppSurface(props: SurfaceProps) {
-  return <Surface key={`${props.app.id}:${props.trial ?? ""}`} {...props} />;
-}
-
-function Surface({ app, trial, height, onHeight, onUnsaved }: SurfaceProps) {
-  const bridge = useBridge();
-  const { connected, engine } = useClawtrateSelector(
+  const { connected, engine, pairing } = useClawtrateSelector(
     ({ connection }) => ({
-      connected: connection.status === "connected",
+      connected: connection.status === "connected" && connection.gatewayId !== null,
       engine: connection.gatewayId ?? connection.saved?.engineId ?? null,
+      pairing: connection.pairingId ?? "",
     }),
     shallowEqual,
   );
+  // A paired engine can come back before its pairing is known. This Mac's own
+  // engine needs no pairing.
+  const [place, setPlace] = useState({ engine, pairing });
+  const confirmed = connected && (engine !== place.engine || !place.pairing || !!pairing);
+  if (confirmed && (engine !== place.engine || pairing !== place.pairing))
+    setPlace({ engine, pairing });
+  const key = JSON.stringify([place.engine, place.pairing, props.app.id, props.trial]);
+  return <Surface key={key} {...props} {...place} connected={confirmed} />;
+}
+
+function Surface({
+  connected,
+  engine,
+  pairing,
+  app,
+  trial,
+  height,
+  onHeight,
+  onUnsaved,
+  resting,
+  onEdited,
+  fallbackFocus,
+}: SurfaceProps & { connected: boolean; engine: string | null; pairing: string }) {
+  const bridge = useBridge();
   const n = trial ?? app.version;
   const [shown, setShown] = useState<{ app: OpenApp; n: number } | null>(() => {
-    const already = trial === undefined && engine ? openAlready(engine, app.id, n) : null;
+    const already = trial === undefined && engine ? openAlready(engine, app.id, n, pairing) : null;
     return already && { app: already, n };
   });
+  const [edited, setEdited] = useState(false);
+  const [ready, setReady] = useState<typeof shown>(null);
+  // An edit can arrive after the read starts. Decide against the latest frame state,
+  // and never offer a design superseded while the person was typing.
+  if (ready && (ready.n !== n || !edited)) {
+    if (ready.n === n) setShown(ready);
+    setReady(null);
+  }
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const current = shown?.n === n;
   // The version drawn stays until the next one is read, so a change of version never blanks it.
   useEffect(() => {
-    if (current || !connected || engine === null) return;
+    if (current || ready || !connected || engine === null) return;
     let alive = true;
     openApp(bridge, engine, app.id, n, trial !== undefined).then(
       (opened) => {
-        if (alive) setShown({ app: opened, n });
+        if (alive) setReady({ app: opened, n });
         // Drawn by nobody, a trial's copy of the records goes.
         else if (trial !== undefined) opened.stop();
       },
@@ -60,13 +93,17 @@ function Surface({ app, trial, height, onHeight, onUnsaved }: SurfaceProps) {
       alive = false;
       setFailed(false);
     };
-  }, [bridge, engine, app.id, n, trial, current, connected, attempt]);
+  }, [bridge, engine, app.id, n, trial, current, ready, connected, attempt]);
   const running = shown?.app;
   useEffect(() => {
     if (running && engine !== null) return drawApp(running, engine, app.id);
   }, [running, engine, app.id]);
   return (
-    <div className="app-surface" data-testid="app-surface" style={height ? {} : FILLS}>
+    <div
+      className="app-surface"
+      data-testid={resting && !onUnsaved ? "resting-app" : "app-surface"}
+      style={height ? {} : FILLS}
+    >
       {running && failed && (
         <div className="app-surface-bar">
           <p role="status">The new version didn’t load. You’re using the previous version.</p>
@@ -85,11 +122,34 @@ function Surface({ app, trial, height, onHeight, onUnsaved }: SurfaceProps) {
           key={`${running.key}:${shown.n}`}
           name={app.name}
           source={running.sources.get(shown.n)!.source}
+          collections={running.sources.get(shown.n)!.collections}
           session={running.session}
           atRisk={running.atRisk}
+          resting={resting}
+          onEdited={(value) => {
+            setEdited(value);
+            onEdited?.(value);
+          }}
+          {...(ready &&
+            !resting && {
+              offer: (
+                <SwitchDesign
+                  key={ready.n}
+                  fallbackFocus={fallbackFocus}
+                  onSwitch={() => {
+                    setShown(ready);
+                    setReady(null);
+                    setEdited(false);
+                    onEdited?.(false);
+                  }}
+                />
+              ),
+            })}
           onUnsaved={onUnsaved}
           {...(trial === undefined &&
-            !running.keepsValues && { result: pageResult("app", app.id) })}
+            !running.keepsValues && {
+              result: pageResult("app", JSON.stringify([engine, pairing || null, app.id])),
+            })}
           {...(height !== undefined && { height })}
           {...(onHeight && { onHeight })}
         />
@@ -120,25 +180,65 @@ function Failed({ onRetry }: { onRetry: () => void }) {
   );
 }
 
+function SwitchDesign({
+  onSwitch,
+  fallbackFocus,
+}: {
+  onSwitch: () => void;
+  fallbackFocus: SurfaceProps["fallbackFocus"];
+}) {
+  const [asking, setAsking] = useState(false);
+  return (
+    <div className="app-surface-bar">
+      <p role="status">New design ready</p>
+      <button type="button" className="button" data-size="sm" onClick={() => setAsking(true)}>
+        Switch design
+      </button>
+      {asking && (
+        <Confirm
+          title="Switch to the new design?"
+          {...(fallbackFocus && { fallbackFocus })}
+          text="Switching will discard your unsaved changes."
+          action="Switch design"
+          cancel="Keep editing"
+          onAction={onSwitch}
+          onCancel={() => setAsking(false)}
+        />
+      )}
+    </div>
+  );
+}
+
 function Running({
   name,
   source,
+  collections,
   session,
   atRisk,
-  result,
+  resting,
+  onEdited,
+  offer,
+  result: initialResult,
   height,
   onHeight,
   onUnsaved,
 }: {
   name: string;
   source: string;
+  collections: AppCollection[];
   session: AppSession;
   atRisk: () => number;
+  resting: boolean | undefined;
+  onEdited: (edited: boolean) => void;
+  offer?: ReactNode;
   result?: string;
   height?: number;
   onHeight?: (height: number) => void;
   onUnsaved?: ((count: number) => void) | undefined;
 }) {
+  // Some apps copy unfinished fields into page storage. Keep it with the frame's original
+  // engine and pairing, even while disconnected.
+  const [result] = useState(initialResult);
   const state = useSyncExternalStore(
     session.subscribe,
     () => session.state,
@@ -153,6 +253,8 @@ function Running({
   const waiting = !lost && !connected && why === null;
   const total = lost ? Math.max(lost, pending) : unsaved;
   const count = total === 1 ? "1 entry" : `${total} entries`;
+  const details =
+    state.review && (!waiting || unsaved > 1) ? reviewLines(collections, state.review.items) : [];
   const line = waiting ? `${count} waiting` : `${count} not saved`;
   if (status === "closed")
     return (
@@ -168,14 +270,23 @@ function Running({
           title={name}
           source={source}
           app={session}
+          resting={resting}
+          onEdited={onEdited}
           fills={height === undefined}
           {...(result !== undefined && { result })}
           onClose={() => {}}
           onHeight={(next) => onHeight?.(next)}
         />
       </div>
+      {offer}
       {total > 0 ? (
-        <div className="app-surface-bar" role="group" aria-label={line}>
+        <div
+          key={state.review?.id}
+          className="app-surface-bar"
+          data-review={details.length ? "" : undefined}
+          role="group"
+          aria-label={line}
+        >
           <p role={lost ? "alert" : "status"}>
             <b>{line}</b>
             {lost > 0 && (
@@ -187,7 +298,15 @@ function Running({
                     : "Quitting now will lose these entries."}
               </span>
             )}
+            {details.map((detail, index) => (
+              <span key={index}>{detail}</span>
+            ))}
             {(why || waiting) && <span>{why ?? "Saves when you’re back online"}</span>}
+            {why &&
+              status !== "failed" &&
+              state.review?.items.some(({ op }) => op.op === "remove") && (
+                <span>Discard this change, then check the entry before deleting it.</span>
+              )}
           </p>
           {unsaved > 0 && (
             <button
@@ -195,18 +314,22 @@ function Running({
               className="button"
               data-variant="quiet"
               data-size="sm"
-              onClick={() => session.discard()}
+              onClick={(event) => {
+                if (event.detail <= 1) session.discard(state);
+              }}
             >
               Discard
             </button>
           )}
-          {connected && unsaved > 0 && (
+          {connected && unsaved > 0 && (status === "failed" || state.review?.canRetry) && (
             <button
               type="button"
               className="button"
               data-variant="primary"
               data-size="sm"
-              onClick={() => session.retry()}
+              onClick={(event) => {
+                if (event.detail <= 1) session.retry(state);
+              }}
             >
               Try again
             </button>
@@ -217,7 +340,12 @@ function Running({
           <p role="status">
             <b>The entries didn’t load</b>
           </p>
-          <button type="button" className="button" data-size="sm" onClick={() => session.retry()}>
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            onClick={() => session.retry(state)}
+          >
             Try again
           </button>
         </div>

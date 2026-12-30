@@ -23,6 +23,7 @@ import {
   type ReviewedStart,
 } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { NEW_BOT_ASKS } from "../bots/words.ts";
 import { BY_HAND } from "../setup/first-run-words.ts";
 import { isListed, leavesHere } from "../gone-chat.ts";
 import { botListStamp } from "../stamp.ts";
@@ -97,8 +98,11 @@ const isOff = (row: EngineAgent): boolean =>
  */
 type Starts = { starts?: ReviewedStart; named?: string; unnamed?: true };
 
-/** What a bot brought over runs on besides its model: the agent's own subscription, not asking. */
-const BROUGHT = { effort: null, permissions: "full" as const };
+/**
+ * What a bot brought over runs on besides its model: the agent's own subscription, and New bot's
+ * start for asking, until the person chooses otherwise for the run.
+ */
+const BROUGHT = { effort: null, permissions: NEW_BOT_ASKS } as const;
 
 /** An agent a bot can run on now. `free`: a bot there waits for the computer's yes to free models. */
 export type AgentChoice = Starts & { agent: EngineAgentKind; free: boolean };
@@ -973,6 +977,7 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
       if (!live(mine)) return;
       const sentOn = connectionKey(bridge.getState().connection);
       const bots = was.bots.map((bot) => bot.source);
+      const existing = was.bots.filter((bot) => bot.before).map((bot) => bot.source);
       const first = was.bots[0]!.agent;
       // OpenCode's go with the model seen, which an engine from before refuses, never ignores.
       const reviewed = was.bots.some((bot) => bot.starts !== undefined);
@@ -989,6 +994,7 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
           home: was.home,
           ...(was.path === undefined ? {} : { path: was.path }),
           bots,
+          ...(existing.length > 0 && { existing }),
           agent,
           pictures: listedPictures(bots),
           stamp: stamp(),
@@ -1064,7 +1070,13 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
             if (!live(mine) || now?.current !== asked) return;
             failures.current = 0;
             if (result.status !== "running") {
-              put({ ...now, result, current: null });
+              // An older engine may have made a bot seen here earlier. Its receipt
+              // decides whether to offer Undo for that bot.
+              const made = new Set(result.bots.filter((bot) => bot.made).map((bot) => bot.source));
+              const bots = now.bots.map((bot) =>
+                bot.before && made.has(bot.source) ? { ...bot, before: false } : bot,
+              );
+              put({ ...now, bots, result, current: null });
             } else if (shown.current?.id !== asked) again = "unshown";
           } catch {
             if (!live(mine)) return;

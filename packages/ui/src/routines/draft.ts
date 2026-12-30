@@ -8,6 +8,7 @@ import {
   sameSchedule,
   MAX_ENGINE_ROUTINE_TEXT_BYTES,
   utf8Bytes,
+  type ConnectionState,
   type Routine,
   type RoutineFields,
   type RoutineFile,
@@ -25,6 +26,7 @@ import {
   zonedTime,
   type Cron as ParsedCron,
 } from "./schedule.ts";
+import { PAUSED } from "./words.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -32,6 +34,14 @@ const DAY = 24 * HOUR;
 /** Clawtrate's floor (F-195); the gateway itself takes a one-second interval. */
 export const MIN_GAP_MINUTES = 5;
 export const MAX_NAME_CHARS = 80;
+
+/** Only the owner can replace a skip, and only the version the schedule preview showed. */
+export function skipGuard(connection: ConnectionState, routine: Routine) {
+  if (routine.skipAction !== "undo" || routine.skipAt === undefined || !routine.change) return;
+  if (!connection.routineSkip || !connection.routineGuards) return;
+  if (connection.scopes.includes("owner") || connection.ownersDevice)
+    return { clearSkipAt: routine.skipAt };
+}
 
 export type WhenKind = "daily" | "weekdays" | "weekly" | "days" | "every" | "once";
 
@@ -673,7 +683,7 @@ export function schedulePreview(
  * The desktop editor's line under the schedule: its next run, short ("Next run · Tue Nov 17 at
  * 8:00 AM"), with the viewer's time, and day where it differs, beside it when the routine keeps
  * another zone. With no next run, what it does in words, as `schedulePreview` says it. `engine` as
- * for `nextRuns`.
+ * for `nextRuns`. A paused routine (`edit`) stays paused when it is saved, so it is promised none.
  */
 export function nextRunLine(
   draft: Draft,
@@ -681,12 +691,13 @@ export function nextRunLine(
   on: string,
   engine = false,
   edit?: PreviewEdit,
+  next = nextRuns(draft, now, engine, edit)[0],
 ): { text: string; hasNext: boolean } {
   const tz = zoneOf(draft);
   const viewer = viewerZone();
   const schedule = scheduleOf(draft);
-  const [next] = nextRuns(draft, now, engine, edit);
   if (next === undefined) return schedulePreview(draft, now, on, engine, edit);
+  if (edit && !edit.current.enabled) return { text: PAUSED, hasNext: true };
   const zone = schedule.kind === "every" ? viewer : tz;
   const day = new Intl.DateTimeFormat("en-US", {
     timeZone: zone,

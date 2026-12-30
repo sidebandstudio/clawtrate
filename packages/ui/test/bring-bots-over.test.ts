@@ -301,6 +301,22 @@ describe("what came over", () => {
     expect(text(sheet({ run: kept, every: true }))).toContain("\n45 more aren't listed.\n");
   });
 
+  it("#7899: separates unsaved files, size limits and time zones from read failures", () => {
+    const listed = run(0, 0);
+    const bot = listed.result!.bots[0]!;
+    bot.left = { filesUnwritten: 1, filesTooLarge: 1, scheduleZones: 1, filesUnreadable: 1 };
+    bot.items = [
+      { code: "filesUnwritten", where: "SOUL.md" },
+      { code: "filesTooLarge", where: "MEMORY.md" },
+      { code: "scheduleZones", where: "Morning review" },
+      { code: "filesUnreadable", where: "USER.md" },
+    ];
+    expect(text(sheet({ run: listed }))).toContain("4 things stayed behind");
+    expect(text(sheet({ run: listed, every: true }))).toContain(
+      "\nFiles Clawtrate couldn't save here\nSOUL.md\nFiles over the size limit\nMEMORY.md\nRoutines with a time zone Clawtrate can't use\nMorning review\nCouldn't be read\nUSER.md\n",
+    );
+  });
+
   it("#5873: never says of a bot deleted while it was brought over that it couldn't be read", () => {
     expect(leftGroups({ botRemoved: 1 }, "openclaw")).toEqual({ groups: [], total: 0 });
   });
@@ -331,7 +347,7 @@ describe("what came over", () => {
     expect(leftGroups({ skillNameTaken: 1 }, "openclaw").groups).toEqual([
       expect.objectContaining({
         title: "Skills with a name already used",
-        line: "Your bot has a skill whose name differs only in capitals.",
+        line: "Your bot already has a different skill with this name.",
         count: 1,
       }),
     ]);
@@ -368,6 +384,18 @@ describe("bring-over rough spots (#2931)", () => {
     stopped: false,
     result: { id: "i1", status: "done", bots },
     undoing: false,
+  });
+
+  it("#7898: a chat with only pictures keeps its name and count without promising messages", () => {
+    const album = run("openclaw", [
+      result(OTTO.source, "otto", [{ code: "messagePictures", where: "Album", count: 2 }]),
+    ]);
+    expect(text(sheet({ run: album, left: true }))).toContain(
+      "\nOnly the words come over. Messages with just pictures or files stay behind.\n2\n",
+    );
+    expect(text(sheet({ run: album, every: true }))).toContain(
+      "\nPictures and files inside messages\nAlbum\n2\n",
+    );
   });
 
   it("names the source the person chose in messages not read this time", () => {

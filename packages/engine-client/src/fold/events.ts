@@ -1020,7 +1020,11 @@ export const PROJECT: Record<string, Projector> = {
         state: "scheduled",
       },
     })),
-  "turn.retry.queued": (record, event) => retryNow(record, event, { state: "queued" }),
+  "turn.retry.queued": (record, event) =>
+    retryNow(record, event, {
+      state: "queued",
+      ...(typeof event.payload.triedAt === "number" && { triedAt: event.payload.triedAt }),
+    }),
   "turn.retry.cancelled": (record, event) =>
     retryNow(record, event, {
       state: "cancelled",

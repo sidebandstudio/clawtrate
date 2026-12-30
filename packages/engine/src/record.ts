@@ -407,7 +407,7 @@ export class EngineRecord {
           ),
         ),
         botTeams: shellBotTeams(this.#db, teamChats && state.team() ? teamChats : undefined),
-        ...(apps && { apps: shellApps(this.#db) }),
+        ...(apps && shellApps(this.#db)),
         ...shellImport(this.#db),
         connections: shellConnections(this.#db),
         subscriptions: shellSubscriptions(this.#db, at),
@@ -875,7 +875,11 @@ export class EngineRecord {
         `SELECT works_on AS id FROM bots WHERE works_on IS NOT NULL
          UNION
          SELECT json_extract(value, '$.on') FROM bots, json_each(bots.allowed_json)
-         WHERE json_extract(value, '$.on') IS NOT NULL`,
+         WHERE json_extract(value, '$.on') IS NOT NULL
+         UNION
+         SELECT json_extract(item.value, '$.action.on') FROM bots
+         JOIN meta ON meta.key = 'allowed-reads:' || bots.bot_sequence || ':' || bots.created_at || ':' || bots.id,
+         json_each(meta.value) AS item WHERE json_extract(item.value, '$.action.on') IS NOT NULL`,
       )
       .all()
       .map((row) => String(row.id));
@@ -1001,6 +1005,37 @@ export class EngineRecord {
     beginAnew(this.#db);
   }
 
+  /** Undo waits for its own folder move. On a repeat, answer from that move's report. */
+  afterImportRemoval(id: string, signal: AbortSignal, answer: (removed: boolean) => void): void {
+    const move = this.#db
+      .prepare(
+        "SELECT effect_id, status, payload_json FROM effects WHERE command_id = ? AND kind = 'bot.remove'",
+      )
+      .get(id);
+    // No move: the original was already gone.
+    if (!move) return answer(true);
+    const removed = (payload: Payload) =>
+      payload.status === "removed" || payload.alreadyRemoved === true;
+    const report = reportCommandId(String(move.effect_id));
+    if (move.status !== "pending" && move.status !== "running") {
+      const settled = log.eventsOfCommand(this.#db, report);
+      return answer(
+        settled.some((event) => event.kind === "bot.settled" && removed(event.payload)),
+      );
+    }
+    const { botId, removalSequence } = JSON.parse(String(move.payload_json)) as Payload;
+    if (this.view((state) => state.bot(String(botId))?.botSequence) !== removalSequence)
+      return answer(true);
+    const stop = this.subscribe((event) => {
+      const purged = event.kind === "bot.purged" && event.payload.botId === botId;
+      if (!purged && (event.kind !== "bot.settled" || event.commandId !== report)) return;
+      stop();
+      signal.removeEventListener("abort", stop);
+      answer(purged || removed(event.payload));
+    });
+    signal.addEventListener("abort", stop, { once: true });
+  }
+
   /** Finish moves before any other file work can mistake a removed folder for a missing one. */
   recoverRemovals(root: string, at: number): void {
     if (this.#worker) return;
@@ -1012,13 +1047,18 @@ export class EngineRecord {
     for (const effect of running) {
       const { botId, at: when, ...asked } = JSON.parse(String(effect.payload_json)) as Payload;
       const bot = this.view((state) => state.bot(String(botId)));
+      const { removalSequence } = asked;
+      if (removalSequence !== undefined && bot?.botSequence !== removalSequence) {
+        settle(this.#db, String(effect.effect_id), "failed", at, "The bot was replaced.");
+        continue;
+      }
       if (!bot) continue;
       const result = movedBefore(root, bot.id, Number(when), bot.createdAt);
       if (!result) continue;
       const id = String(effect.effect_id);
       // As the work's own report carries them (`report` in `bots/work.ts`).
       const { removedBy, by, makeId, requestId, deletedBy } = asked;
-      const said = { removedBy, by, makeId, requestId, deletedBy };
+      const said = { removedBy, by, makeId, requestId, deletedBy, removalSequence };
       const payload = { botId, work: "remove", ...result, ...said };
       this.#commit({ id: reportCommandId(id), kind: "bot.settle", payload, at }, () => {
         settle(this.#db, id, result.ok ? "succeeded" : "failed", at, result.failure);

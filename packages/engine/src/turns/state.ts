@@ -43,6 +43,7 @@ import { forgetAgain } from "./again-kept.ts";
 import { runsOnOf } from "./runs-on.ts";
 import { T3_CALL_OF_ITEM, toT3Call } from "../t3code/record.ts";
 import {
+  isMessageSendId,
   recoveryOf,
   runReport,
   serviceOfCall,
@@ -84,7 +85,8 @@ export const latestAttempt = (h: string) => `(SELECT latest.id FROM turns AS fir
 
 /** The failed turn's retry, as one JSON object; null with none. */
 const RETRY = `(SELECT json_object('at', at, 'subscriptionId', subscription_id, 'state', state,
-    'why', why, 'retryTurnId', retry_turn_id, 'week', json(week_json)) FROM retries WHERE retries.turn_id = turns.id)`;
+    'why', why, 'retryTurnId', retry_turn_id, 'week', json(week_json), 'triedAt', (SELECT CAST(value AS INTEGER)
+      FROM meta WHERE key = 'tried-turn:' || turns.id)) FROM retries WHERE retries.turn_id = turns.id)`;
 /** On a retry's own turn, the failed turn it tries again; null on any other. */
 const RETRY_OF = `(SELECT retries.turn_id FROM retries WHERE retries.retry_turn_id = turns.id)`;
 /** The model the turn's latest attempt asked for; null with none. */
@@ -189,6 +191,10 @@ function recoveryOfRow(row: Row): { recovery?: TurnRecovery } {
 export const whyOf = (state: unknown, why: unknown): RetryWhy | null =>
   why == null ? (state === "cancelled" ? "missed" : null) : (String(why) as RetryWhy);
 
+/** A row of `retries` the engine gave up, not a person: none kept is `missed` (`whyOf`). */
+export const GIVEN_UP = `(retries.state = 'cancelled'
+  AND (retries.why IS NULL OR retries.why IN ('moved', 'not-runnable', 'folder')))`;
+
 /** A row's retry, without the parts it does not have. */
 function retryOfRow(row: Row): { retry?: TurnRetry } {
   if (row.retry_json == null) return {};
@@ -199,6 +205,7 @@ function retryOfRow(row: Row): { retry?: TurnRetry } {
     why: string | null;
     retryTurnId: string | null;
     week: TurnRetry["week"] | null;
+    triedAt: number | null;
   };
   const why = whyOf(kept.state, kept.why);
   return {
@@ -208,6 +215,7 @@ function retryOfRow(row: Row): { retry?: TurnRetry } {
       state: kept.state,
       ...(why === null ? {} : { why }),
       ...(kept.week && { week: kept.week }),
+      ...(kept.triedAt !== null && { triedAt: kept.triedAt }),
       ...(kept.retryTurnId === null ? {} : { retryTurnId: kept.retryTurnId }),
     },
   };
@@ -446,6 +454,7 @@ type TurnView = Pick<
   | "tasksAtWork"
   | "turnsAt"
   | "turnOfMessage"
+  | "retriesAfterMove"
   | "sentElsewhere"
   | "lastTurn"
   | "turnBefore"
@@ -545,6 +554,28 @@ export function turnView(db: DatabaseSync): TurnView {
            SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id) ORDER BY rowid LIMIT 1`,
         messageId,
       ),
+    retriesAfterMove: (taskId, commandId, again) => {
+      // Older apps identify the original only by the command id. Check that prefix only
+      // for failures elsewhere. A missing subscription on an old turn proves no move.
+      // The usage-limit card names the new plan before Try again, even in older apps.
+      // It never confirms a move to another computer.
+      if (again === undefined && !isMessageSendId(commandId)) return false;
+      return stmt(
+        db,
+        `SELECT turns.message_id FROM turns
+         JOIN tasks ON tasks.id = turns.task_id JOIN bots ON bots.id = tasks.bot_id
+         WHERE turns.task_id = ?1 AND turns.status = 'failed'
+           AND (?2 IS NULL OR turns.message_id = ?2)
+           AND (turns.works_on IS NOT bots.works_on
+             OR (turns.failure_kind IS NOT 'usage-limit'
+               AND turns.subscription_id <> COALESCE(bots.subscription, bots.agent)))`,
+      )
+        .all(taskId, again ?? null)
+        .some(
+          (row) =>
+            again !== undefined || commandId.startsWith(sendAgainPrefix(String(row.message_id))),
+        );
+    },
     // Asked once for the task, never once a message: a long chat has thousands.
     sentElsewhere: (taskId) =>
       stmt(
@@ -1158,6 +1189,10 @@ export const dropSentFor = (db: DatabaseSync, turnId: string): void => {
   asksNoMore(db, turnId);
   db.prepare("DELETE FROM meta WHERE key IN (?, ?)").run(SENT_TURN + turnId, BEGAN_TURN + turnId);
 };
+/** When the message of a turn a limit stopped went again, where that was late (`TurnRetry.triedAt`). */
+const TRIED_TURN = "tried-turn:";
+export const keepTriedAt = (db: DatabaseSync, turnId: string, at: number): void =>
+  writeMeta(db, TRIED_TURN + turnId, String(at));
 /** What a turn began on, until it ends: what tells that a message is for something else. */
 const BEGAN_TURN = "began-turn:";
 /**
@@ -1236,7 +1271,8 @@ export const dropHeldIn = (db: DatabaseSync, taskId: string): void => {
   const drop = db.prepare(
     "DELETE FROM meta WHERE key IN (SELECT ? || id FROM turns WHERE task_id = ?)",
   );
-  for (const kept of [HELD_TURN, SENT_TURN, ASKS_TURN, BEGAN_TURN]) drop.run(kept, taskId);
+  for (const kept of [HELD_TURN, SENT_TURN, ASKS_TURN, BEGAN_TURN, TRIED_TURN])
+    drop.run(kept, taskId);
 };
 
 /**
@@ -1521,6 +1557,7 @@ const projectors: Record<string, Projector> = {
       db.prepare("DELETE FROM turns WHERE id = ?").run(turnId);
       dropHeld(db, turnId);
       dropSentFor(db, turnId);
+      db.prepare("DELETE FROM meta WHERE key = ?").run(TRIED_TURN + turnId);
     }
     // An answer an archive set aside stays, its question answered, for the task's next turn.
     if (event.payload.answerKept === true) return;

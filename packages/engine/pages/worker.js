@@ -16,6 +16,60 @@ const HostEvent = env.Event;
 const send = env.postMessage.bind(env);
 const soon = env.queueMicrotask.bind(env);
 const { source, width, height, reduced, app: asApp } = env.pageInput;
+
+// Hiding a frame doesn't stop a worker's clock. Park timers (including the animation frames
+// below) until the next visit. Keep handles valid and never try to catch up on missed intervals.
+function appTimers(scope) {
+  const schedule = scope.setTimeout.bind(scope);
+  const cancel = scope.clearTimeout.bind(scope);
+  const timers = new Map();
+  let next = 0;
+  let resting = false;
+  const arm = (timer) => {
+    timer.due = Date.now() + timer.left;
+    timer.handle = schedule(timer.tick, timer.left);
+  };
+  const start =
+    (repeat) =>
+    (fn, ms = 0, ...args) => {
+      const id = ++next;
+      const delay = Number(ms) || 0;
+      const timer = {
+        left: delay,
+        tick() {
+          if (repeat) {
+            timer.left = delay;
+            arm(timer);
+          } else timers.delete(id);
+          fn.apply(scope, args);
+        },
+      };
+      timers.set(id, timer);
+      if (!resting) arm(timer);
+      return id;
+    };
+  scope.setTimeout = start(false);
+  scope.setInterval = start(true);
+  scope.clearTimeout = scope.clearInterval = (id) => {
+    const timer = timers.get(id);
+    if (!timer) return;
+    cancel(timer.handle);
+    timers.delete(id);
+  };
+  return (hidden) => {
+    if (resting === hidden) return;
+    resting = hidden;
+    for (const timer of timers.values()) {
+      if (resting) {
+        cancel(timer.handle);
+        timer.left = Math.max(0, timer.due - Date.now());
+      } else arm(timer);
+    }
+  };
+}
+const restTimers = typeof asApp?.resting === "boolean" ? appTimers(env) : null;
+restTimers?.(asApp.resting);
+
 // The check of a page's values (#3918): at most 1,000 keys and 32 KiB of UTF-8, keys and values
 // together, each entry exactly a key and a value of text. Anything else is null. It is written the
 // same in worker.js, display.js and packages/core/src/apps.ts, and
@@ -563,6 +617,7 @@ Object.assign(env, {
 // changes of them, each a promise settled by the host's answer. Which app it is, the page is never
 // told; the host knows.
 let told = () => {};
+let savingField;
 if (asApp) {
   const listeners = new Set();
   const collections = new Map();
@@ -586,7 +641,7 @@ if (asApp) {
     const n = ++asked;
     const answer = new Promise((resolve, reject) => waiting.set(n, { resolve, reject }));
     try {
-      send({ appWrite: { n, ops: [op] } });
+      send({ appWrite: { n, ops: [op] }, ...savingField });
     } catch {
       waiting.delete(n);
       return Promise.reject(
@@ -1047,6 +1102,7 @@ env.pageFailed = (error, stack) =>
 env.addEventListener("error", (event) => failed(event, event.message));
 env.addEventListener("unhandledrejection", (event) => failed(event, event.reason));
 env.addEventListener("message", ({ data }) => {
+  if (typeof data.resting === "boolean") return restTimers?.(data.resting);
   const interaction = /^(pointerdown|mousedown|click|keydown|input|change)$/.test(data.type);
   if (asApp && (data.ping || interaction)) env.pageApp.checkDay?.();
   if (data.ping) {
@@ -1122,11 +1178,16 @@ env.addEventListener("message", ({ data }) => {
     cancelable: true,
     ...data.props,
   });
+  // A write after an await or from another control does not belong to this edit.
+  if (data.type === "input" || data.type === "change")
+    savingField = { field: data.id, edit: data.edit };
+  else if (data.type === "click") savingField = data.toggle;
   try {
     node.dispatchEvent(event);
     if (bubbles && !event.cancelBubble)
       env.dispatchEvent(Object.assign(new HostEvent(data.type, { cancelable: true }), data.props));
   } finally {
+    savingField = undefined;
     lift();
     // Mouse movement can be frequent even on a static page. Mutations already
     // schedule a paint. A control edit may change a property without a mutation.

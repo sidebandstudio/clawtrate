@@ -238,7 +238,7 @@ test("F-033: one query searches bots, tasks, messages, files, links, routines an
   // A group is its heading and its results: no line says how search works.
   await expect(palette(page).locator(".s-group-lines")).toHaveCount(0);
   for (const words of [
-    "Titles in this device's task list, which keeps up to 500 tasks",
+    "Titles in this device's task list",
     "Showing the 25 matches the gateway returned, newest first. More indexed messages match.",
     "Only from the",
     "this device has loaded",
@@ -976,7 +976,7 @@ test("F-033: a message that can't be shown in place says why, and the palette st
   const unlisted = options(page, "messages").filter({ hasText: "Old transcode queue" });
   await unlisted.click();
   await expect(group(page, "messages")).toContainText(
-    "This task isn't in this device's task list, which keeps up to 500 tasks.",
+    "This task isn't in this device's task list.",
   );
   await expect(palette(page)).toBeVisible();
   await expect(latest).toHaveCount(0);
@@ -1088,14 +1088,20 @@ test("F-033: routines load a page at a time, and a list that changed between pag
   await expect(options(page, "routines").filter({ hasText: /more routines/ })).toHaveCount(0);
 });
 
-test("F-033: files are searched per bot, names only, and only a refusal has a line, with its retry", async ({
+test("F-033: file names are searched per bot, a partial search has a line and only a refusal offers retry", async ({
   page,
 }) => {
   await search(page, "md", `${BASE}&src=filesfail,filescap`);
   const files = group(page, "files");
-  await expect(files.locator(".s-group-lines")).toHaveText(
+  const lines = files.locator(".s-group-lines .s-line");
+  const partial = "Not all of Otto's files were searched.";
+  await expect(lines).toHaveText([
+    partial,
     "Pip: the gateway refused the search: permission denied.",
-  );
+  ]);
+  await expect(options(page, "files").filter({ hasText: "Try again" })).toHaveText([
+    "Try again for Pip",
+  ]);
   for (const words of [
     "Names the gateway returned from the workspaces of",
     "Some folders may be skipped.",
@@ -1113,7 +1119,7 @@ test("F-033: files are searched per bot, names only, and only a refusal has a li
   );
   await expect(palette(page)).toBeVisible();
   await options(page, "files").filter({ hasText: "Try again for Pip" }).click();
-  await expect(files).not.toContainText("Pip: the gateway refused");
+  await expect(lines).toHaveText([partial]);
   await options(page, "files")
     .filter({ hasText: /^Show all \d+ files$/ })
     .click();
