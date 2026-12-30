@@ -6,7 +6,7 @@ import {
   type ScriptStep,
 } from "../../../packages/agents/src/index.ts";
 import { randomUUID } from "node:crypto";
-import { AttachmentStore } from "@clawtrate/core";
+import { AttachmentStore, openChat } from "@clawtrate/core";
 import {
   createEngineClient,
   type EngineSocket,
@@ -23,6 +23,7 @@ import {
   stamp,
   until,
 } from "../../../packages/engine-client/test/engine.ts";
+import { fillTeamHistory } from "../../../packages/engine-client/test/team.ts";
 import { engineClient } from "../src/engine.ts";
 import { searchView } from "../src/presentation/search.ts";
 import { homeTeams } from "../src/presentation/bot-teams.ts";
@@ -81,7 +82,7 @@ async function paired(
       }).openSession(input);
     },
   };
-  const { address } = await engine([], { agents: new Map([["codex", agent]]) });
+  const { address, pauseRuns } = await engine([], { agents: new Map([["codex", agent]]) });
   const mac = await peer(address);
   const lead = await bot(mac, "Pip", undefined, "full");
   const helper = await bot(mac, "June", undefined, "full");
@@ -120,6 +121,7 @@ async function paired(
     const list = await session.apply({ type: "readTeamAsked", ...at });
     if (page.status !== "page" || list.status !== "read") throw new Error("Expected team history");
     const { bots, transcripts } = client.state;
+    const read = { entries: page.entries, asked: list.asked };
     return chatRows(
       task(),
       transcripts[key]!,
@@ -127,10 +129,10 @@ async function paired(
       0,
       { connected: true, closed: false, engine: true },
       undefined,
-      { bots, teamRead: { entries: page.entries, asked: list.asked } },
+      { bots, team: { chat: openChat(transcripts[key]!, lead, read), read } },
     );
   };
-  return { client, session, key, helper, lead, task, rows, send };
+  return { client, session, key, helper, lead, task, rows, send, pauseRuns };
 }
 
 it("#8155: Home, Needs you and a helper question notification reach the team even while its lead is idle", async () => {
@@ -237,7 +239,7 @@ it("#8155: a direct message keeps its recipient and its words across another cha
     returnedDraft({ text: "For Pip", chip: null }, [
       { words: next.get(place), chip: next.chip(place) },
     ]),
-  ).toEqual({ text: "@June Make it blue\nFor Pip", chip: null });
+  ).toMatchObject({ text: "@June Make it blue\nFor Pip", chip: { kind: "bot", insert: "@" } });
   expect(homeTeams(client.state, {}, next.list(connection.gatewayId))[0]).toMatchObject({
     task: { key },
     preview: "Draft @June Make it blue",
@@ -327,4 +329,95 @@ it("#8155: a helper preview, unread mark, search result and notification all ide
     s.tasksByBot[helper]?.find((t) => t.key === child.key && !t.askedFromChat),
   );
   expect(tappedRoute(tap, client.state)).toMatchObject({ key: child.key, botId: helper });
+});
+
+it("#8155: the phone keeps a waiting question in the team beyond the newest hundred handoffs", async () => {
+  const { pauseRuns, client, key, helper, rows, send } = await paired();
+  await send(true);
+  await until(client, (s) => s.tasksByBot[helper]?.some((t) => t.waitingFor === "question"));
+  pauseRuns!(true, true);
+  await fillTeamHistory(client, key, helper);
+  expect((await rows()).find((row) => row.kind === "team-request")).toMatchObject({
+    part: { kind: "needs", ask: { botId: helper } },
+  });
+});
+
+it("#8155: Search opens the team for a helper answer even after a separate conversation starts", async () => {
+  const { client, session, key, helper, lead, send, task } = await paired("open", [say("Blue.")]);
+  await send(true);
+  await until(client, () => task().preview?.includes("Blue."));
+  const child = client.state.tasksByBot[helper]!.find((t) => t.askedFromChat === key)!;
+  const find = async (query: string, older = false) => {
+    const reply = await session.apply({ type: "searchMessages", query, botId: helper });
+    if (older) reply.hits = reply.hits.map(({ teamAnswerIn: _chat, ...hit }) => hit);
+    const state = client.state;
+    const view = searchView({
+      query,
+      scope: "all",
+      state,
+      on: state.connection,
+      kept: null,
+      shown: new Set(),
+      opening: null,
+      now: 0,
+      messages: { status: "done", reply, listed: new Set([key, child.key]), each: null },
+      redact: (s) => s,
+      redactExcerpt: (s) => s,
+    });
+    return view.groups
+      .flatMap((g) => g.sections.flatMap((s) => s.rows))
+      .find((row) => row.kind === "message");
+  };
+  const team = { first: "Studio", open: { kind: "task", key, botId: lead } };
+  expect.soft(await find("Blue")).toMatchObject(team);
+  expect.soft(await find("Blue", true)).toMatchObject({
+    open: { kind: "message", hit: { key: child.key } },
+    note: { text: expect.stringContaining("June") },
+  });
+  await session.apply({ type: "openSession", key: child.key });
+  await session.apply({
+    type: "sendMessage",
+    key: child.key,
+    mode: "auto",
+    attachmentIds: [],
+    text: "Separate",
+  });
+  await until(client, (s) =>
+    s.tasksByBot[helper]?.find((t) => t.key === child.key && t.preview?.includes("More.")),
+  );
+  expect(await find("More")).toMatchObject({
+    open: { kind: "message", hit: { key: child.key, botId: helper } },
+  });
+  expect(await find("Blue")).toMatchObject(team);
+});
+
+it("#8155: relaunch keeps the choice of recipient pending for mixed drafts in either order", async () => {
+  const { client, key, helper } = await paired();
+  const place = draftKey(client.state.connection, key);
+  const june = {
+    kind: "bot" as const,
+    name: "June",
+    botId: helper,
+    insert: "@June",
+    description: null,
+  };
+  for (const [first, second] of [
+    [june, null],
+    [null, june],
+  ] as const) {
+    const storage = memoryStorage();
+    const drafts = createDrafts(storage);
+    await drafts.ready;
+    drafts.hold(place, "First", undefined, 0, first);
+    drafts.set(place, "Second", second);
+    await drafts.saveBeforePairing();
+    const returned = createDrafts(storage);
+    await returned.ready;
+    await returned.saveBeforePairing();
+    const again = createDrafts(storage);
+    await again.ready;
+    expect(again.get(place)).toBe(first ? "@June First\nSecond" : "First\n@June Second");
+    expect(again.chip(place)).toMatchObject({ kind: "bot", insert: "@" });
+    expect(again.chip(place)?.botId).toBeUndefined();
+  }
 });

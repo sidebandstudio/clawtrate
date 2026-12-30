@@ -98,6 +98,7 @@ export function linkPieces(text: string): (string | LinkedThread)[] {
 }
 
 export const HAND_TO_WORDS = {
+  choose: "These words come from two drafts. Choose who gets them.",
   line: (to: string, bot: string) =>
     `Only this message goes to ${to}. ${bot} reads it on its next run.`,
   instead: (bot: string) => `Send to ${bot} instead`,

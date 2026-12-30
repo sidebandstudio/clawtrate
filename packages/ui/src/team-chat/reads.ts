@@ -3,6 +3,8 @@
 // for each change the app is told of, never on a clock.
 import {
   gatewayStamp,
+  onlyWriting,
+  openChat,
   waitsForPerson,
   type ClawtrateState,
   type ClawtrateBridge,
@@ -12,7 +14,7 @@ import {
   type TeamEntry,
   type Transcript,
 } from "@clawtrate/core";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 /** The most entries held, and of how many characters: the oldest give way. */
 export const MAX_TEAM_ENTRIES = 400;
@@ -246,4 +248,17 @@ export function useTeamRead(
     return () => void (live = false);
   }, [bridge, taskKey, more, earlier, keep]);
   return read;
+}
+
+/** The lead's live words are separate from the team's history until the reply is whole. */
+export function useTeamHistory(
+  transcript: Transcript | undefined,
+  lead: string,
+  read: TeamRead | null,
+) {
+  const held = useRef(transcript);
+  if (!read || !transcript || !held.current || !onlyWriting(held.current, transcript))
+    held.current = transcript;
+  const said = held.current;
+  return useMemo(() => (said && read ? openChat(said, lead, read) : null), [said, lead, read]);
 }

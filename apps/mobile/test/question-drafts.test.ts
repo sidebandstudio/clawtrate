@@ -276,6 +276,29 @@ describe("words an answer set aside", () => {
     expect(drafts.files()?.get(key)).toEqual(files);
   });
 
+  it("#8155: a refused direct message set aside during an answer still needs a recipient on relaunch", async () => {
+    const storage = memoryStorage();
+    const drafts = createDrafts(storage);
+    await drafts.ready;
+    const sent = drafts.hold(key, "First", undefined, 0, {
+      kind: "bot",
+      name: "June",
+      botId: "june",
+      insert: "@June",
+      description: null,
+    });
+    drafts.set(key, "Tomorrow", undefined, undefined, { answer: "ask_1", aside: "For Otto" });
+    sent.back();
+    expect(drafts.get(key)).toBe("Tomorrow");
+    expect(drafts.chip(key)).toBeNull();
+    drafts.set(key, "");
+    await drafts.saveBeforePairing();
+    const again = await held(storage);
+    again.set(key, again.aside(key), undefined, undefined, null);
+    expect(again.get(key)).toBe("@June First\nFor Otto");
+    expect(again.chip(key)).toMatchObject({ kind: "bot", insert: "@" });
+  });
+
   it("#6526: a message that comes back over a typed answer joins them", async () => {
     const drafts = createDrafts(memoryStorage());
     await drafts.ready;

@@ -460,7 +460,7 @@ export function Composer({
     drafts.set(
       draftKey,
       next,
-      undefined,
+      !next && chooseBot ? null : undefined,
       undefined,
       questionId && answer?.questions.some((each) => each.secret)
         ? { answer: questionId, secret: true }
@@ -544,12 +544,13 @@ export function Composer({
     (transcript?.questions.some((card) => card.status === "pending") ||
       transcript?.approvals.some((card) => card.status === "pending"));
   const namedBot = chip?.kind === "bot" ? chip : null;
+  const chooseBot = namedBot !== null && !namedBot.botId;
   const to = namedBot && team?.bots.find((each) => each.id === namedBot.botId && takesChats(each));
   const members = team?.info.members.map((member) => member.botId) ?? [];
   const picksBot = team?.chat.route === "open" && connection.handTo && (!visibleChip || !!namedBot);
   const mayStop = !!view.stoppable || !!(team?.chat.atWork && connected && !wait);
   const teamLine =
-    team && !answer
+    team && !answer && !chooseBot
       ? namedBot
         ? team.chat.route === "open"
           ? TEAM_BOX_WORDS.goesTo(to?.name ?? namedBot.name, whoMaySee(team.chat.botIds, members))
@@ -753,7 +754,7 @@ export function Composer({
     field.current?.focus();
   };
   const removeChip = () => {
-    if (!chipShown) return;
+    if (!chipShown || chooseBot) return;
     if (skill.pendingChip) skill.removePending();
     if (chip) drafts.setChip(draftKey, null);
     say(MENU_WORDS.removed(chipShown));
@@ -885,8 +886,9 @@ export function Composer({
     (!!currentRun(transcript) || !!team?.chat.atWork) &&
     isStopNow(text);
   /** Send, as it says now, or as `as` says: an idle sheet's Send is a Send. */
-  const commandRefusal =
-    namedBot && (!to || !connection.handTo)
+  const commandRefusal = chooseBot
+    ? HAND_TO_WORDS.choose
+    : namedBot && (!to || !connection.handTo)
       ? W.changed
       : namedBot && (attach.count || quotes.length || edit || replyTo)
         ? HAND_TO_WORDS.carriesOnly
@@ -1804,7 +1806,27 @@ export function Composer({
             {redact(teamLine)}
           </Txt>
         )}
-        {chipShown && <TokenChip chip={chipShown} onRemove={removeChip} />}
+        {chooseBot ? (
+          <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
+            {teamAtRows(
+              [],
+              team?.chat.botIds ?? (bot ? [bot.id] : []),
+              members,
+              (team?.bots ?? (bot ? [bot] : [])).filter(takesChats),
+              "",
+            ).map((row) => (
+              <Button
+                key={row.botId}
+                testID={"draft-recipient:" + row.botId}
+                variant="quiet"
+                label={redact(row.name)}
+                onPress={() => drafts.setChip(draftKey, row.botId === bot?.id ? null : row)}
+              />
+            ))}
+          </View>
+        ) : (
+          chipShown && <TokenChip chip={chipShown} onRemove={removeChip} />
+        )}
         {commandRefusal && (
           <Txt testID="task-command-refusal" size={S["text-sm"]} color="text-muted">
             {commandRefusal}

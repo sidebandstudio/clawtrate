@@ -2079,7 +2079,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const viewer = viewerOf(to);
     return record.view((state) => {
       const hits = hitsFor(state, found.hits, viewer, () => whoStarted(state));
-      return { ...found, hits };
+      if (!to.botTeams) return { ...found, hits };
+      return {
+        ...found,
+        hits: hits.map((hit) => {
+          const teamAnswerIn = state.teamAnswerIn(hit.messageId);
+          return teamAnswerIn === undefined ? hit : { ...hit, teamAnswerIn };
+        }),
+      };
     });
   };
   /** The chats a read offers to archive many at once: those this person may. */

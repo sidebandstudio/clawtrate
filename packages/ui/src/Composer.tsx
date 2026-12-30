@@ -4381,7 +4381,7 @@ export function Composer({
     rows.push(
       <div className="shelf-row" data-wrap="" key="choose-bot">
         <span className="shelf-text" role="status">
-          These words come from two drafts. Choose who gets them.
+          {HAND_TO_WORDS.choose}
         </span>
       </div>,
     );

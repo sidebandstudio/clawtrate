@@ -10,6 +10,7 @@ import {
   stopTurn,
   targetEnded,
 } from "../turns/commands.ts";
+import { stmt } from "../statements.ts";
 import { LAST_SAID } from "../tasks/shown.ts";
 import { cancelled } from "../turns/retry.ts";
 import { allowedNow, speakerFrom, stoppedBy, type Speaker } from "../turns/speaker.ts";
@@ -61,6 +62,8 @@ export interface BotTeamChat {
 export interface BotTeamChatView {
   /** Undefined for a task of no team's chat, and once the team is removed. */
   botTeamChat(taskId: string): BotTeamChat | undefined;
+  /** For a message search hit, the chat that received these words from its helper. */
+  teamAnswerIn(messageId: string): string | null | undefined;
   /** Every task started from the task, however deep, that is still there, in the order started. */
   tasksUnder(taskId: string): string[];
   /**
@@ -92,7 +95,7 @@ export interface BotTeamChatView {
   ): (Speaker & { own: boolean; byClient: boolean; unknown: boolean })[];
   /** The line `messageId`, when it says its bot is given an open chat. */
   chatNote(messageId: string): KeptChatNote | undefined;
-  /** The bots asked from the chat, the newest `limit` requests, oldest first. */
+  /** The newest `limit` requests and any still waiting, oldest first. */
   askedInChat(chatId: string, limit: number): BotTeamAsked[];
   /** The line in the task that says its bot is given an open chat, if there is one. */
   chatNoteIn(taskId: string): string | undefined;
@@ -173,8 +176,18 @@ export const ASKED_IN_CHAT = `SELECT h.task_id, h.bot_id, h.source_turn_id, h.so
     (SELECT count(*) FROM items i WHERE i.turn_id = run.id AND i.kind <> 'thinking') AS actions
   FROM handoffs h LEFT JOIN tasks t ON t.id = h.task_id
     LEFT JOIN turns run ON run.id = ${latestAttempt("h")}
-  WHERE h.source_task_id = ?1 AND h.tool IN ('message_bot', 'person')
-  ORDER BY h.rowid DESC LIMIT ?2`;
+  WHERE h.rowid IN (
+    SELECT n FROM (SELECT rowid AS n FROM handoffs WHERE source_task_id = ?1
+      AND tool IN ('message_bot', 'person') ORDER BY rowid DESC LIMIT ?2)
+    UNION
+    SELECT old.rowid FROM turns live INDEXED BY turns_under_way
+      CROSS JOIN handoffs old ON old.task_id = live.task_id
+      WHERE live.ended_at IS NULL AND live.status = 'running'
+        AND old.source_task_id = ?1 AND old.tool IN ('message_bot', 'person')
+        AND live.id = ${latestAttempt("old")}
+        AND EXISTS (SELECT 1 FROM requests r WHERE r.task_id = live.task_id
+          AND r.turn_id = live.id AND r.status = 'open')
+  ) ORDER BY h.rowid DESC`;
 
 const stateOf = (row: Record<string, unknown>, run: Turn | undefined): BotTeamAskedState => {
   if (run === undefined) return row.gone === 1 && row.stop !== "cancelled" ? "gone" : "stopped";
@@ -229,7 +242,29 @@ const toNote = (row: Record<string, unknown>): KeptChatNote => ({
   chatId: String(row.from_task),
 });
 
+/** A call that waited received the answer directly. Otherwise it must have come back as a message. */
+export const CAME_BACK = `(h.reply_back = ${REPLY_GIVEN} OR EXISTS (SELECT 1 FROM messages back
+    WHERE back.task_id = h.source_task_id AND back.from_task = h.task_id
+      AND back.role = 'person' AND back.line_json IS NULL))`;
+
+// Match the answer in botTeam.entries, never a progress note or a later turn in the helper task.
+const TEAM_ANSWER = `SELECT CASE WHEN run.status = 'finished' AND run.id = ${latestAttempt("h")}
+    AND ${CAME_BACK}
+    AND (m.progress IS NOT 1 OR NOT EXISTS (SELECT 1 FROM messages answer
+      WHERE answer.task_id = m.task_id AND answer.turn_id = m.turn_id
+        AND answer.role = 'bot' AND answer.progress IS NOT 1 AND trim(answer.text) <> ''))
+    THEN h.source_task_id END AS chat
+  FROM messages m JOIN handoffs h ON h.task_id = m.task_id
+    JOIN bot_team_chats c ON c.task_id = h.source_task_id
+    JOIN bot_teams team ON team.id = c.team_id AND team.removed_at IS NULL
+    JOIN turns run ON run.id = m.turn_id
+  WHERE m.id = ? AND m.role = 'bot' AND h.tool IN ('message_bot', 'person')`;
+
 export const botTeamChatView = (db: DatabaseSync): BotTeamChatView => ({
+  teamAnswerIn(messageId) {
+    const row = stmt(db, TEAM_ANSWER).get(messageId);
+    return row === undefined ? undefined : row.chat === null ? null : String(row.chat);
+  },
   botTeamChat(taskId) {
     const row = db
       .prepare(

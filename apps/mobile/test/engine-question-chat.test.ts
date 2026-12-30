@@ -7,6 +7,7 @@
 
 import { waitForScreen } from "./fixtures/render.ts";
 import { bot, stamp } from "../../../packages/engine-client/test/engine.ts";
+import * as core from "@clawtrate/core";
 import { toBase64, UNSURE_MS, type ConnectionState, type Task } from "@clawtrate/core";
 import { notificationAsync } from "expo-haptics";
 import { cloneElement, type ReactElement } from "react";
@@ -31,6 +32,7 @@ type Sheet = {
   choose: (index: number) => void;
 };
 const native = vi.hoisted(() => ({
+  alert: vi.fn(),
   announced: [] as string[],
   sheets: [] as Sheet[],
   keyboard: new Set<{ event: string; run: (event: unknown) => void }>(),
@@ -42,6 +44,7 @@ vi.mock("react-native", async () => {
   const motion = (await import("./swipe-back-native.ts")).swipeBackNative();
   return {
     ...motion,
+    Alert: { alert: native.alert },
     View: "View",
     Text: "Text",
     Image: "Image",
@@ -639,13 +642,90 @@ describe("a bot's question card in a chat on the engine", () => {
     });
     const { key } = await me.apply({ type: "openBotTeamChat", teamId, stamp: at });
     await until(() => !!me.client.state.tasksByBot[botId]?.some((t) => t.key === key));
+    const runtime = chat.runtime();
     const { renderer } = await drawAppearing(chat, chatScreen({ ...chat, key }), {
+      runtime,
       createNodeMock: (element) =>
         element.type === "TextInput" ? { focus, setSelection: vi.fn() } : createNodeMock(element),
     });
     await waitForScreen(() => me.client.state.transcripts[key]?.status === "ready");
-    return { chat, renderer, key, helper };
+    return { chat, renderer, key, helper, runtime };
   }
+
+  it("#8155: a refused draft and newer words for another bot wait for a recipient", async () => {
+    const { chat, renderer, key, helper, runtime } = await teamChat(ASKING);
+    const drafts = runtime.drafts;
+    const place = drafts.place(chat.me.client.state.connection, key).key;
+    await act(async () => {
+      const held = drafts.hold(place, "Blue", undefined, 0, {
+        kind: "bot",
+        botId: helper,
+        name: "June",
+        insert: "@June",
+        description: null,
+      });
+      drafts.set(place, "For Otto");
+      held.back();
+    });
+    expect(one(renderer, "composer-field").props.value).toBe("@June Blue\nFor Otto");
+    expect(one(renderer, "send").props.disabled).toBe(true);
+    await press(one(renderer, "send"));
+    expect(chat.sent("message.send")).toHaveLength(0);
+    await press(one(renderer, "draft-recipient:" + helper));
+    expect(one(renderer, "send").props.disabled).toBe(false);
+    await press(one(renderer, "send"));
+    expect(chat.commands).toContainEqual(
+      expect.objectContaining({
+        type: "sendMessage",
+        handTo: helper,
+        text: "@June Blue\nFor Otto",
+      }),
+    );
+  });
+
+  it("#8155: streaming the lead’s words keeps the team history until the run changes", async () => {
+    const { chat, key } = await teamChat(ASKING);
+    const store = chat.me.client.store;
+    await act(async () => {
+      await chat.session.apply({
+        type: "sendMessage",
+        key,
+        text: "Plan",
+        mode: "auto",
+        attachmentIds: [],
+      });
+    });
+    await waitForScreen(() => store.get().transcripts[key]?.questions.length === 1);
+    const measure = vi.spyOn(core, "openChat");
+    try {
+      const change = async (text: string, complete = false) =>
+        act(async () => {
+          store.update((state) => {
+            const t = state.transcripts[key]!;
+            return {
+              ...state,
+              transcripts: {
+                ...state.transcripts,
+                [key]: {
+                  ...t,
+                  runs: t.runs.map((run) => ({
+                    ...run,
+                    text,
+                    ...(complete && { textComplete: true }),
+                  })),
+                },
+              },
+            };
+          });
+        });
+      for (let i = 0; i < 12; i++) await change("Plan " + i);
+      expect(measure).toHaveBeenCalledTimes(0);
+      await change("Done", true);
+      expect(measure).toHaveBeenCalledTimes(1);
+    } finally {
+      measure.mockRestore();
+    }
+  });
 
   it("#8155: choosing @June sends only to June and her question can be answered inside Studio", async () => {
     const { chat, renderer, key, helper } = await teamChat(ASKING);
@@ -1987,6 +2067,29 @@ describe("#3617: whose chat it is, on the engine", () => {
         },
       })),
     );
+
+  it("#8155: a refused Stop in someone else's team chat names the team and the reason", async () => {
+    const { chat, renderer } = await asked(ASKING);
+    await listed(chat, {
+      cantWrite: true,
+      whose: { name: "Sam" },
+      teamChat: { teamId: "studio", route: "open", botIds: [chat.botId], atWork: true },
+    });
+    await settle(() => all(renderer, "others-chat").length === 1);
+    const refused = vi
+      .spyOn(chat.session, "apply")
+      .mockRejectedValueOnce(new Error("The machine is offline."));
+    try {
+      await press(one(renderer, "stop"));
+      expect(refused).toHaveBeenCalledWith({ type: "stopBotTeam", key: chat.key });
+      expect(native.alert).toHaveBeenCalledWith(
+        "Couldn't stop everyone in Disk space.",
+        "The machine is offline.",
+      );
+    } finally {
+      refused.mockRestore();
+    }
+  });
 
   it("#3617: someone else's chat says whose it is with New chat and Stop where the message box was, offers no Cancel, and its question is only read", async () => {
     const onNewChat = vi.fn();

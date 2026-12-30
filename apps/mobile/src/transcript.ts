@@ -26,7 +26,7 @@ import { HAND_TO_WORDS } from "../../../packages/ui/src/hand-to.ts";
 import { shownLineOf } from "./presentation/memory.ts";
 import {
   activeRun,
-  openChat,
+  type OpenChat,
   takesAnswer,
   teamAsks,
   type TeamItem,
@@ -742,7 +742,7 @@ const itemRows = createKept<TranscriptItem, ChatRow[]>();
  * gateway the chat was opened on), and the bots, to name the other bots' runs a stop stopped.
  */
 export type Ends = {
-  teamRead?: Parameters<typeof openChat>[2] | undefined;
+  team?: { chat: OpenChat; read: Parameters<typeof teamAsks>[1] } | undefined;
   showThinking?: boolean;
   writes?: boolean;
   bots?: readonly Pick<Bot, "id" | "name">[];
@@ -777,8 +777,7 @@ export function chatRows(
   ends: Ends = {},
 ): ChatRow[] {
   const rows: ChatRow[] = [];
-  const chat =
-    task.teamChat && ends.teamRead ? openChat(transcript, task.botId, ends.teamRead) : null;
+  const chat = ends.team?.chat;
   const nameOf = (id: string) => ends.bots?.find((bot) => bot.id === id)?.name ?? "A removed bot";
   const changes = [...(ends.modelChanges ?? [])];
   const changesBefore = (at: number) => {
@@ -1006,9 +1005,9 @@ export function chatRows(
     if (item.id === reply?.itemId && liveAt === null) liveAt = rows.length;
   }
   // Stop ends the run. An ordinary question it left open can still take an answer.
-  if (chat && ends.teamRead) {
+  if (ends.team) {
     const waiting = new Set(
-      ends.teamRead.entries.flatMap((entry) =>
+      ends.team.read.entries.flatMap((entry) =>
         entry.kind === "question" &&
         entry.card.status === "pending" &&
         takesAnswer(entry.card) &&
@@ -1018,7 +1017,7 @@ export function chatRows(
       ),
     );
     if (waiting.size)
-      for (const ask of teamAsks(transcript, ends.teamRead).values())
+      for (const ask of teamAsks(transcript, ends.team.read).values())
         if (waiting.has(ask.taskKey) && ask.stand?.state === "stopped")
           rows.push({
             kind: "team-request",

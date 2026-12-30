@@ -53,7 +53,7 @@ import {
 } from "@clawtrate/core";
 import { runningTurn } from "@clawtrate/engine-client";
 import { teamTitle } from "../presentation/bot-teams.ts";
-import { useTeamRead } from "../../../../packages/ui/src/team-chat/reads.ts";
+import { useTeamHistory, useTeamRead } from "../../../../packages/ui/src/team-chat/reads.ts";
 import { OPEN_CHAT_WORDS, TEAM_CHAT_WORDS } from "../../../../packages/ui/src/team-chat/words.ts";
 import { whoMaySee } from "../../../../packages/ui/src/team-chat/at-team.tsx";
 import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
@@ -978,7 +978,7 @@ function TeamRequest({
   onFieldFocus: (row: FieldRow | null) => void;
   onOpenTask: ((target: OpenTarget) => void) | undefined;
 }) {
-  const { send, redact } = useRuntime();
+  const { send, redact, client } = useRuntime();
   const { taskKey: key, botId, stand } = part.ask;
   const bot = state.bots.find((bot) => bot.id === botId);
   const task = state.tasksByBot[botId]?.find((task) => task.key === key);
@@ -997,8 +997,11 @@ function TeamRequest({
       void send({ type: "closeSession", key }).catch(() => {});
     };
   }, [send, key, pending]);
-  const transcript = state.transcripts[key];
-  const ready = held && taskInSync(state, key);
+  const transcript = useSyncExternalStore(
+    client.store.subscribe,
+    () => client.store.get().transcripts[key],
+  );
+  const ready = held && taskInSync(client.store.get(), key);
   const run = stand?.run;
   const approvals =
     part.kind === "request"
@@ -1406,6 +1409,11 @@ export function Chat({
     !!task.teamChat && taskOpen,
     transcript?.items.find((item) => item.timestamp !== null)?.timestamp ?? null,
   );
+  const teamHistory = useTeamHistory(
+    transcript,
+    task.botId,
+    task.teamChat && state.connection.botTeamOpen ? teamRead : null,
+  );
   // What is on screen has been read: on the gateway too, once the connection writes (F-022).
   const ready = transcript?.status === "ready";
   // The gateway this chat was opened on: Send, Resend and a question card's press go only to it
@@ -1740,6 +1748,7 @@ export function Chat({
   const shownRows = lastShownRows(
     [
       teamRead,
+      teamHistory,
       transcript,
       task,
       bot,
@@ -1767,7 +1776,7 @@ export function Chat({
             withTeam(
               withOutgoing(
                 chatRows(task, transcript, bot.name, now, fresh, redact, {
-                  teamRead: state.connection.botTeamOpen ? teamRead : undefined,
+                  team: teamHistory ? { chat: teamHistory, read: teamRead } : undefined,
                   showThinking: thinkingHere,
                   writes: sends,
                   bots: state.bots,
@@ -2888,7 +2897,6 @@ export function Chat({
   const [lastExtraData] = useState(() => createLast<object>());
   const listExtraData = lastExtraData(
     [
-      task.teamChat && state.transcripts,
       listRows,
       note !== null,
       loadingEarlier,
@@ -3566,7 +3574,13 @@ export function Chat({
               task.teamChat?.atWork && online && decides
                 ? {
                     name: redact(TEAM_CHAT_WORDS.stop(team?.name ?? title)),
-                    press: () => void send({ type: "stopBotTeam", key: task.key }).catch(() => {}),
+                    press: () =>
+                      void send({ type: "stopBotTeam", key: task.key }).catch((error) =>
+                        Alert.alert(
+                          redact(TEAM_CHAT_WORDS.notStopped(team?.name ?? title)),
+                          refusalWords(error, redact),
+                        ),
+                      ),
                   }
                 : stoppable && {
                     name: `Stop ${bot.name}`,

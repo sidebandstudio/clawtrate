@@ -1,8 +1,6 @@
 // A bot team's open chat (#4322) for the conversation that draws it: its rows and who works, from its
 // transcript and the reads, and what a screen reader hears as they change.
 import {
-  onlyWriting,
-  openChat,
   type OpenChat,
   type Task,
   type TeamEntry,
@@ -12,7 +10,7 @@ import {
 import { useEffect, useMemo, useRef } from "react";
 import { useBridge } from "../bridge.tsx";
 import { useBotOf } from "./context.ts";
-import { useTeamRead } from "./reads.ts";
+import { useTeamHistory, useTeamRead } from "./reads.ts";
 import { teamSaid, type TeamHeard } from "./words.ts";
 
 /** `set`, the same one while it holds the same: what is drawn from it is not drawn again. */
@@ -28,16 +26,6 @@ export function useSameSet(set: ReadonlySet<string> | null): ReadonlySet<string>
   return held.current;
 }
 
-/**
- * The transcript as it was before the words the lead is writing, while only those are new. In any
- * other chat (`open` false) it is as given, and nothing is compared.
- */
-function useWithoutWriting(transcript: Transcript, open: boolean): Transcript {
-  const held = useRef(transcript);
-  if (!open || !onlyWriting(held.current, transcript)) held.current = transcript;
-  return held.current;
-}
-
 /** Null for every other chat, whose transcript is drawn as it is. */
 export function useOpenChat(
   task: Task,
@@ -47,11 +35,7 @@ export function useOpenChat(
   const team = task.teamChat?.route === "open" ? task.teamChat : null;
   const since = transcript.items.find((item) => item.timestamp !== null)?.timestamp ?? null;
   const read = useTeamRead(useBridge(), task.key, team !== null, since);
-  const said = useWithoutWriting(transcript, team !== null);
-  const chat = useMemo(
-    () => (team === null ? null : openChat(said, task.botId, read)),
-    [team, said, task.botId, read],
-  );
+  const chat = useTeamHistory(transcript, task.botId, team ? read : null);
   const botOf = useBotOf();
   const heard = useRef<TeamHeard | null>(null);
   useEffect(() => {

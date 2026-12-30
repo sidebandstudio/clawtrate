@@ -50,39 +50,40 @@ export const DRAFTS_KEY = "drafts";
 /** Drafts kept at most: past this, the oldest gives way. */
 export const MAX_DRAFTS = 50;
 const NO_TASKS: readonly string[] = [];
+const CHOOSE_BOT: MenuRow = { kind: "bot", name: "Choose a bot", insert: "@", description: null };
 
 /** The words a message sends: its chip's text in front (`sentText`), or the words as typed. */
 export const bodyOf = (chip: MenuRow | null, words: string) =>
-  chip ? sentText([chip], words) : words;
+  chip && !(chip.kind === "bot" && !chip.botId) ? sentText([chip], words) : words;
 
 /**
  * A draft once sends that didn't go come back to it, oldest first: the first one's words go first,
  * with its own chip; the others, then what the field holds now, follow as words, each chip as its
- * text in front of its words. So the send pressed first goes as it was, and a chip chosen
- * meanwhile never goes in front of it.
+ * text in front of its words. Different recipients require a choice before Send works.
  */
 export function returnedDraft(
   now: { text: string; chip: MenuRow | null; app?: string | null },
   back: ReadonlyArray<{ words: string; chip: MenuRow | null; app?: string | null }>,
 ) {
   const [first, ...rest] = back;
-  // A refused direct message must never take newer words meant for another bot with it.
+  const later = [...rest, { words: now.text, chip: now.chip }];
+  const all = [first!, ...later];
+  // A recipient without an id keeps Send locked until the person chooses, even after a restart.
   if (
-    first!.chip?.kind === "bot" &&
-    [...rest, { words: now.text, chip: now.chip }].some(
-      (each) => (each.words.trim() || each.chip) && each.chip?.botId !== first!.chip?.botId,
-    )
-  )
+    all.some(({ chip }) => chip?.kind === "bot" && !chip.botId) ||
+    later.some(({ words, chip }) => (words.trim() || chip) && chip?.botId !== first!.chip?.botId)
+  ) {
     return {
-      text: [...back, { words: now.text, chip: now.chip }]
+      text: all
         .map((each) => bodyOf(each.chip, each.words))
         .filter(Boolean)
         .join("\n"),
-      chip: null,
+      chip: CHOOSE_BOT,
     };
+  }
   const app = first!.app;
-  const after = [...rest, { words: now.text, chip: now.chip }].map((each) =>
-    bodyOf(each.chip, each.words),
+  const after = later.map((each) =>
+    each.chip?.kind === "bot" ? each.words : bodyOf(each.chip, each.words),
   );
   return {
     text: [first!.words, ...after].filter((part) => part.trim() !== "").join("\n"),
@@ -166,7 +167,10 @@ export type KeptEdit = {
  * before, an ordinary draft that comes back once the answer is done with (#5923). Emptied, an
  * answer keeps only what it set aside.
  */
-type Answering = { answer: string; secret?: true; aside?: string };
+type Answering = { answer: string; secret?: true; aside?: string; chooseBot?: true };
+/** A secret stays in memory. A draft behind it still needs its recipient on return. */
+const parked = ({ answer, aside, chooseBot }: Answering) =>
+  aside ? { answer, aside, ...(chooseBot && { chooseBot }) } : null;
 // Closing the preview is a choice about one question, even before the first word.
 type DraftQuestion = string | Answering | { separateFor: string } | null;
 const answerOf = (saved: DraftQuestion | undefined): Answering | null =>
@@ -352,6 +356,7 @@ const CHIP_KINDS: ReadonlySet<unknown> = new Set(["your-skill", "team-skill", "s
 /** A kept chip as `MenuRow` has it, or null. */
 function chipOf(value: unknown): MenuRow | null {
   if (!record(value) || !words(value.name) || !words(value.insert)) return null;
+  if (value.kind === "bot" && value.insert === "@") return CHOOSE_BOT;
   if (value.kind === "bot" && words(value.botId) && value.insert.startsWith("@"))
     return {
       kind: "bot",
@@ -429,7 +434,12 @@ function parse(value: string | null): Kept {
           if (record(question) && words(question.separateFor))
             return [key, text, { separateFor: question.separateFor }];
           if (record(question) && words(question.answer)) {
-            const aside = words(question.aside) ? { aside: question.aside } : {};
+            const aside = words(question.aside)
+              ? {
+                  aside: question.aside,
+                  ...(question.chooseBot === true && { chooseBot: true as const }),
+                }
+              : {};
             // Kept by a build that kept words typed for a secret: those go, as at any launch.
             if (question.secret === true) return [key, "", { answer: question.answer, ...aside }];
             return [key, text, { answer: question.answer, ...aside }];
@@ -628,8 +638,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       [...order].map((key): [string, [string, DraftQuestion]] => {
         const answering = answerOf(answers.get(key));
         if (!answering?.secret) return [key, [get(key), answers.get(key) ?? null]];
-        const { answer, aside } = answering;
-        return [key, ["", aside ? { answer, aside } : null]];
+        return [key, ["", parked(answering)]];
       }),
     );
     const apps = [...kept].flatMap(([key, [text]]) =>
@@ -750,11 +759,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       return;
     }
     const emptied = text ? null : answerOf(question);
-    const kept = emptied
-      ? emptied.aside
-        ? { answer: emptied.answer, aside: emptied.aside }
-        : null
-      : question;
+    const kept = emptied ? parked(emptied) : question;
     if (kept) answers.set(key, kept);
     else answers.delete(key);
     drafts.delete(key);
@@ -893,13 +898,21 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
           earlyChips.set(key, both.chip);
         }
         const now = early.get(key);
-        const aside = answerOf(question)?.aside;
+        const { aside, chooseBot } = answerOf(question) ?? {};
         if (now && aside && now.question !== question) {
           const answering = answerOf(now.question);
+          if (chooseBot && !answering) earlyChips.set(key, CHOOSE_BOT);
           early.set(
             key,
             answering
-              ? { ...now, question: { ...answering, aside: lines(aside, answering.aside) } }
+              ? {
+                  ...now,
+                  question: {
+                    ...answering,
+                    aside: lines(aside, answering.aside),
+                    ...(chooseBot && { chooseBot }),
+                  },
+                }
               : { ...now, text: lines(aside, now.text) },
           );
         }
@@ -961,7 +974,13 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
             ...sends.map((each) => bodyOf(each.chip, each.words)),
             answering.aside,
           );
-          put(key, get(key), { ...answering, aside }, appOf(key));
+          const direct = sends.some((each) => each.chip?.kind === "bot");
+          put(
+            key,
+            get(key),
+            { ...answering, aside, ...(direct && { chooseBot: true }) },
+            appOf(key),
+          );
         } else {
           const draft = returnedDraft(
             { text: get(key), chip: chips.get(key) ?? null, app: appOf(key) },
@@ -1006,7 +1025,11 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     const answering = asideFor(key);
     if (answering) {
       const aside = lines(bodyOf(each.chip, each.text), answering.aside);
-      assign(key, get(key), { ...answering, aside });
+      assign(key, get(key), {
+        ...answering,
+        aside,
+        ...(each.chip?.kind === "bot" && { chooseBot: true }),
+      });
     } else {
       const now = { text: get(key), chip: chips.get(key) ?? null, app: appOf(key) };
       const draft = returnedDraft(now, [
@@ -1184,6 +1207,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       const now = answerOf(question);
       if (was && now?.answer === was.answer && typeof answers.get(key) === "object")
         question = { ...was, ...now };
+      if (was?.chooseBot && text && !now) chip = CHOOSE_BOT;
       if (
         get(key) === text &&
         appOf(key) === app &&

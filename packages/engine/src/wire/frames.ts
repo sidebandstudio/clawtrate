@@ -1041,7 +1041,7 @@ export interface BotTeamAsked {
   run: Turn | null;
 }
 
-/** What `botTeam.asked` answers: the newest `BOT_TEAM_ASKED_MAX` requests, oldest first. */
+/** What `botTeam.asked` answers: the newest `BOT_TEAM_ASKED_MAX` requests and any still waiting, oldest first. */
 export interface BotTeamAskedList {
   /** The way of talking the chat began with. */
   route: BotTeamRoute;

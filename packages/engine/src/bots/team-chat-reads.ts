@@ -12,7 +12,7 @@ import {
   type Asked,
 } from "../tools/exchange.ts";
 import { latestAttempt, toRequest } from "../turns/state.ts";
-import { GAVE_UP, LATE, REPLY_GIVEN } from "../turns/task-result.ts";
+import { GAVE_UP, LATE } from "../turns/task-result.ts";
 import type { Reader } from "../types.ts";
 import {
   BOT_TEAM_ASKED_MAX,
@@ -23,7 +23,7 @@ import {
   type BotWaitedFor,
   type Payload,
 } from "../wire/frames.ts";
-import { ASKED_AT, askedBy, BOT_TEAM_CHAT_GONE, botTeamChatView } from "./team-chat.ts";
+import { ASKED_AT, CAME_BACK, askedBy, BOT_TEAM_CHAT_GONE, botTeamChatView } from "./team-chat.ts";
 
 /**
  * What was asked of other bots from the chat ?1, by its lead or by a person straight from it, and
@@ -31,8 +31,7 @@ import { ASKED_AT, askedBy, BOT_TEAM_CHAT_GONE, botTeamChatView } from "./team-c
  */
 const ASKED = `${REQUEST_COLUMNS}, h.source_message_id, h.tool, h.turn_id AS first_turn_id,
     ${ASKED_AT} AS asked_at,
-    h.reply_back = ${REPLY_GIVEN} OR EXISTS (SELECT 1 FROM messages m WHERE m.task_id = ?1
-      AND m.from_task = h.task_id AND m.role = 'person' AND m.line_json IS NULL) AS came
+    ${CAME_BACK} AS came
   FROM handoffs h LEFT JOIN tasks t ON t.id = h.task_id
   WHERE h.source_task_id = ?1 AND h.tool IN ('message_bot', 'person')`;
 
@@ -138,14 +137,16 @@ export const BOT_TEAM_CHAT_READERS: Record<string, Reader> = {
     const value: BotTeamEntries = { entries, earlier };
     return { value };
   },
-  /** Where each bot asked from the chat `taskId` stands: the newest requests, oldest first. */
+  /** Where each bot asked from the chat `taskId` stands: the newest requests and any still waiting, oldest first. */
   "botTeam.asked"(db, payload) {
     const chat = chatOf(db, payload);
     if (chat === undefined) return { refused: BOT_TEAM_CHAT_GONE };
     const asked = botTeamChatView(db).askedInChat(chat.taskId, BOT_TEAM_ASKED_MAX + 1);
     const value: BotTeamAskedList = {
       route: chat.open ? "open" : "lead",
-      asked: asked.slice(-BOT_TEAM_ASKED_MAX),
+      asked: asked.filter(
+        (each, i) => each.state === "waiting" || i >= asked.length - BOT_TEAM_ASKED_MAX,
+      ),
       ...(asked.length > BOT_TEAM_ASKED_MAX && { more: true }),
     };
     return { value };
