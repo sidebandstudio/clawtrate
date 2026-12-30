@@ -1070,6 +1070,23 @@ export function Shell({
   }
   // Delete bot…: the bot as it was when chosen, so the result stays after it leaves the rail.
   const [deleting, setDeleting] = useState<DeletedBot | null>(null);
+  const focusAfterDelete = useRef(false);
+  useEffect(() => {
+    if (!focusAfterDelete.current) return;
+    focusAfterDelete.current = false;
+    const shell = shellRef.current;
+    if (!shell) return;
+    [
+      shell.querySelector<HTMLElement>(".composer-input"),
+      ...Array.from(shell.querySelectorAll<HTMLButtonElement>(".rail-notice .button")).filter(
+        (button) => button.textContent === UNDO,
+      ),
+      shell.querySelector<HTMLElement>(".conversation .empty-actions > button"),
+      shell.querySelector<HTMLElement>(".conversation h1"),
+    ]
+      .find(canFocus)
+      ?.focus();
+  }, [deleting]);
   // The last bot gone under its delete's dialog opens no first run over the dialog or its Undo.
   const agentsPageOpen =
     interactive &&
@@ -3979,6 +3996,12 @@ export function Shell({
             connection={state.connection}
             onClose={(deleted, undo) => {
               setDeleting(null);
+              if (!deleted) return;
+              focusAfterDelete.current = true;
+              if (drawerOpen) {
+                keepFocus.current = true;
+                setPanel(false);
+              }
               if (undo) {
                 offerRestore(deleting, undo.name, undo.stamp);
                 // It was the last bot: Undo stays in reach, and the chat's Get started opens it.
@@ -3992,19 +4015,10 @@ export function Shell({
                 kept.find((each) => each.isDefault) ??
                 kept[0] ??
                 state.bots.find((each) => each.isDefault);
-              if (deleted && main) {
-                // The Work drawer closes first, so the conversation behind it can take focus.
-                if (drawerOpen) setPanel(false);
+              if (main) {
                 const latest = summarize(state.tasksByBot[main.id] ?? [], {}, null).latest;
                 if (latest) selection.selectTask(main.id, latest.key);
                 else selection.selectBot(main.id);
-                // The composer, or, for a Main Bot with no task to write in, the page's heading.
-                requestAnimationFrame(() =>
-                  (
-                    document.querySelector<HTMLElement>(".composer-input") ??
-                    document.querySelector<HTMLElement>(".conversation h1")
-                  )?.focus(),
-                );
               }
             }}
           />

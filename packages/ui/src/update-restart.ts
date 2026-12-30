@@ -146,10 +146,10 @@ export function handoffLocked(state: DesktopUpdateState) {
 /** Whether the app that handed the update off finished quitting, when it recorded that. */
 function quitLine(attempt: NonNullable<DesktopUpdateSnapshot["lastAttempt"]>) {
   if (attempt.quit === "not-finished")
-    return " No finished quit was recorded for this update, and macOS installs it only after the app quits.";
+    return " No finished quit was recorded for this update. The installer waits for the app to quit.";
   if (attempt.quit !== "finished") return "";
-  if (attempt.quitMs === undefined) return " The app quit, but macOS didn't install the update.";
-  return ` The app quit for the update after ${Math.max(1, Math.round(attempt.quitMs / 1000))} s, but macOS didn't install it.`;
+  if (attempt.quitMs === undefined) return " The app finished quitting.";
+  return ` The app quit for the update after ${Math.max(1, Math.round(attempt.quitMs / 1000))} s.`;
 }
 
 export function attemptLine(
