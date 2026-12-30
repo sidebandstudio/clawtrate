@@ -133,6 +133,7 @@ async function app() {
           const button = tree.root.findAllByProps({ "aria-label": name })[0]!;
           (button.props.onClick as () => void)();
         }),
+      option: () => tree.root.findAllByProps({ role: "radio" })[0]!.props,
       fields: () => those((tag) => tag === "textarea").map(({ value }) => value),
       says: (words: string) =>
         tree.root.findAll((each) => typeof each.type === "string" && textOf(each).includes(words))
@@ -302,7 +303,10 @@ it("#6447: a private answer typed on its card is never in this device's storage,
   expect(here.sent).toMatchObject([{ type: "answerQuestion", answers: { answer: [WORDS] } }]);
   expect(kept()).toBe("[]");
   // Not confirmed: the words are on the card still, for the person to send, and nowhere else.
-  await here.fails("OutcomeUnknownError", "The engine didn't confirm it.");
+  await here.fails(
+    "OutcomeUnknownError",
+    "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+  );
   expect([at.fields(), kept(), here.sent.length]).toEqual([[WORDS], "[]", 1]);
   await at.enter();
   await here.takes();
@@ -466,4 +470,79 @@ it("#7157: Escape while an answer is on its way leaves the words to try again", 
   expect(at.fields()).toEqual(["By the gate"]);
   expect(here.sent).toMatchObject([{ type: "answerQuestion" }]);
   await at.close();
+});
+
+it.each(["normal", "full", "same window"])(
+  "#7519: different answers survive reopening without sending unseen words (%s)",
+  async (mode) => {
+    const transcript = chat([asks(false)]);
+    const card = transcript.questions[0]!;
+    const item = card.questions[0]!;
+    const questions = [
+      { ...item, id: "where" },
+      {
+        ...item,
+        id: "when",
+        options: [{ index: 0, label: "Monday", description: null, value: null }],
+      },
+    ];
+    const both = { ...transcript, questions: [{ ...card, questions }] };
+    const first = await app();
+    const a = await first.card(both);
+    const second = await app();
+    const b = await second.card(both);
+    const full =
+      mode === "normal"
+        ? null
+        : vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+            throw new Error("Full");
+          });
+    try {
+      await a.type("Park");
+    } finally {
+      full?.mockRestore();
+    }
+    if (mode === "same window") {
+      await act(() => (a.option().onClick as () => void)());
+    } else {
+      await act(() => (b.option().onClick as () => void)());
+      expect(b.fields()[0]).toBe("");
+      expect(a.option()["aria-checked"]).toBe(false);
+      await a.type("Garden");
+    }
+    await a.close();
+    await b.close();
+    expect([...first.sent, ...second.sent]).toEqual([]);
+    const again = await (await app()).card(both);
+    expect(again.fields()[0]).toBe(mode === "same window" ? "Park" : "Garden");
+    expect(again.option()["aria-checked"]).toBe(true);
+    await again.type("");
+    await again.close();
+    const cleared = await (await app()).card(both);
+    expect(cleared.fields()[0]).toBe("");
+    expect(cleared.option()["aria-checked"]).toBe(true);
+    await cleared.close();
+  },
+);
+
+it("#7519: one private question keeps the entire card in its own window", async () => {
+  const transcript = chat([asks(false)]);
+  const question = transcript.questions[0]!;
+  const item = question.questions[0]!;
+  const questions = [item, { ...item, id: "other", secret: true as const }];
+  const both = { ...transcript, questions: [{ ...question, questions }] };
+  const a = await (await app()).card(both);
+  await a.type("Garden");
+  expect(kept()).not.toContain("Garden");
+  // A later copy of the question may no longer carry the private mark.
+  await a.now({
+    ...transcript,
+    questions: [{ ...question, questions: [item, { ...item, id: "other" }] }],
+  });
+  await a.type("Garden path");
+  expect(kept()).not.toContain("Garden");
+  const b = await (await app()).card(both);
+  expect(b.fields()[0]).toBe("");
+  await b.close();
+  await a.close();
 });

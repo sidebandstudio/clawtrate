@@ -168,6 +168,13 @@ describe("#1458 a new bot whose making stopped half way", () => {
     expect(earlierOf("no-file", undefined)).toBeUndefined();
     // What the engine answered to that request holds, whatever went before it.
     expect(leftAt({ kind: "not-sent", message: "Another bot has it." }, "none")).toBeNull();
-    expect(leftBy(new Error("The engine didn't confirm it."), "none")).toBe("lost");
+    expect(
+      leftBy(
+        new Error(
+          "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+        ),
+        "none",
+      ),
+    ).toBe("lost");
   });
 });

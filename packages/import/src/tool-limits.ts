@@ -114,6 +114,11 @@ export function policyOf(tools: unknown, sandbox: unknown, ...parents: Settings[
   const checks = mode === "ask" || mode === "auto";
   const security = mode === undefined ? exec.security : checks ? "allowlist" : mode;
   const ask = mode === undefined ? exec.ask : checks ? "on-miss" : "off";
+  // Code written into a command is asked about whatever the mode says.
+  const strict = exec.strictInlineEval;
+  let inline: Limit | null | undefined;
+  if (typeof strict === "boolean") inline = strict ? "askSome" : null;
+  else if (strict !== undefined && !included(strict)) inline = "unknown";
   return {
     limits,
     profile: profile(all.profile),
@@ -125,6 +130,7 @@ export function policyOf(tools: unknown, sandbox: unknown, ...parents: Settings[
     host: setting(exec.host, { auto: null, gateway: null, node: null, sandbox: "sandbox" }),
     ask: setting(ask, { off: null, always: "ask", "on-miss": "askSome" }),
     security: setting(security, { full: null, deny: "noCommands", allowlist: "commands" }),
+    inline,
   };
 }
 
@@ -159,6 +165,8 @@ export function limitsOf(defaults?: Policy, own?: Policy): Limit[] {
     take(security);
     if (ask !== "askSome") take(ask);
   }
+  take(value("inline"));
+  if (limits.has("ask")) limits.delete("askSome");
   if (limits.has("read")) limits.delete("allowed");
   if (limits.has("noCommands")) {
     limits.delete("commands");

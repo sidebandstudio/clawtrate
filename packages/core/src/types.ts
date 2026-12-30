@@ -216,6 +216,8 @@ export type ConnectionState = {
   apps?: boolean;
   /** Deleting a bot keeps its saved apps on this engine. */
   appsStay?: boolean;
+  /** Saved pages compare edits with the values they started from. */
+  pageEdits?: boolean;
   engineStartId?: string;
   /** The engine keeps bot teams (its welcome's `botTeams`). False on an engine from before. */
   botTeams?: boolean;
@@ -870,6 +872,8 @@ export type Task = {
   unreadMarker?: number | null;
   /** The last event this viewer saw for the task, before sending its read. */
   readThrough?: number;
+  /** The first answer still offering editable examples. */
+  suggestionsAfter?: string;
   /** The last reply can grow without changing the time it was first shown. */
   replyInProgress?: true;
   /**

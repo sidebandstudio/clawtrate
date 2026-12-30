@@ -327,7 +327,12 @@ it("#5864: with no connection one that isn't confirmed says only that", async ()
   try {
     const engine = engineId();
     waits(engine, { said: undefined as never });
-    const gone = () => Promise.reject(new Error("Not connected to the engine."));
+    const gone = () =>
+      Promise.reject(
+        new Error(
+          "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+        ),
+      );
     const at = await rows(engine, gone, { box: false, connected: false });
     await act(async () => void (await vi.advanceTimersByTimeAsync(300_000)));
     const shown = ["This message isn't confirmed yet.", CHECKING, "It may have arrived."];
@@ -347,7 +352,12 @@ it.each([
   try {
     const engine = engineId();
     waits(engine, { said: undefined as never, edit: "m2" });
-    const gone = () => Promise.reject(new Error("Not connected to the engine."));
+    const gone = () =>
+      Promise.reject(
+        new Error(
+          "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+        ),
+      );
     const at = await rows(engine, gone, { box: false, connected: false, inChat });
     await act(async () => void (await vi.advanceTimersByTimeAsync(10_000)));
     expect(at.count()).toBe(count);

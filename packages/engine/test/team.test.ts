@@ -2491,6 +2491,7 @@ describe("#3617: what each role may ask for", () => {
       "request.skip",
       "task.rename",
       "task.pin",
+      "task.suggestions.dismiss",
       "task.mark",
       "task.archive",
       "task.restore",

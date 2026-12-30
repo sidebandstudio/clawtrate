@@ -1104,7 +1104,12 @@ const sentAttachment = object<SentAttachment>()({
   sizeBytes: NUMBER,
   fileId: FILE_ID,
 });
-const sentLink = object<SentThreadLink>()({ key: ID, title: NAME, state: ENUM });
+// Only the engine supplies these links. Each key names a task, as it does in a brief.
+const sentLink = object<SentThreadLink>()({
+  key: id(MAX_BRIEF_ID_CHARS),
+  title: NAME,
+  state: ENUM,
+});
 // Each id with its two quotes, as bounds count JSON characters.
 const skillNoteSkill = object<SkillNoteSkill>()({
   name: id(MAX_SKILL_NAME_CHARS + 2),
@@ -1747,6 +1752,7 @@ const connection = object<ConnectionState>()({
   pushBotCode: FLAG,
   apps: FLAG,
   appsStay: FLAG,
+  pageEdits: FLAG,
   engineStartId: ID,
   botTeams: FLAG,
   botTeamProposals: FLAG,
@@ -2178,6 +2184,7 @@ const task = flagged<Task>()({
   ),
   unreadMarker: NUMBER,
   readThrough: NUMBER,
+  suggestionsAfter: ID,
   replyInProgress: FLAG,
   context: object<TaskContext>()({ used: NUMBER, window: NUMBER, fresh: FLAG }),
   effort: NAME,
@@ -2377,6 +2384,7 @@ const account = object<GatewayAccount>()({
   startsHere: FLAG,
   homeChanged: FLAG,
   out: object<NonNullable<GatewayAccount["out"]>>()({ until: NUMBER, skips: FLAG }),
+  fullUntil: NUMBER,
   ownSignIn: ENUM,
   ownSignedOutBecause: ENUM,
   neverSignedIn: FLAG,

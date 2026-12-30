@@ -240,6 +240,18 @@ p.fr-line.bring-folder-note {
   overflow-wrap: anywhere;
 }
 
+/* A single name in the question can be one long word. A list goes above the warning. */
+.b-confirm:has(.bring-undo-line) {
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+}
+
+.b-confirm[data-details] .bring-undo-line {
+  display: block;
+  max-height: 25dvh;
+  overflow-y: auto;
+}
+
 .bring-foot {
   display: flex;
   align-items: center;
