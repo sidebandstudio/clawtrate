@@ -1250,6 +1250,28 @@ describe("settled tasks past the newest 50 (#5574)", () => {
     expect(native.focused).toEqual([`archived-task-${keys[50]}`]);
   });
 
+  it("#8327: a second page that comes back by itself leaves VoiceOver where it is", async () => {
+    const made = await phone({ backups: null });
+    const keys = await settledMany(made, 51);
+    const other = await another(made);
+    const drawn = await draw(made);
+    await press(one(drawn, "archived-toggle"));
+    await settle(() => settledRows(drawn).length === 50);
+    await press(one(drawn, "archived-older"));
+    await settle(() => settledRows(drawn).length === 51);
+    await act(() => other.apply({ type: "deleteTask", key: keys[0]!, stamp: stamp(other.client) }));
+    await settle(() => settledRows(drawn).length === 50);
+    const { made: ids } = await other.client.command("task.create", {
+      botId: made.chat.botId,
+      title: "Another check",
+    });
+    await act(() =>
+      other.client.command("task.archive", { taskId: (ids as string[])[0]!, stop: false }),
+    );
+    await settle(() => settledRows(drawn).length === 51);
+    expect(native.focused).toEqual([`archived-task-${keys[50]}`]);
+  });
+
   it("#5574: the row at the end says how many come next, and a press puts them under the ones shown, with VoiceOver on the first new one", async () => {
     const made = await phone({ backups: null });
     const keys = await settledMany(made, 103);

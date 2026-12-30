@@ -99,7 +99,12 @@ describe("a bot's picture on the engine", () => {
     // Another client changes it while Edit picture is open on the one saved.
     const opened = await me.apply({ type: "readBotPicture", botId, stamp: at });
     await set(png("theirs"));
-    const stale = me.apply({ ...save, avatar: png("late"), read: opened.read });
+    const stale = me.apply({
+      ...save,
+      avatar: png("late"),
+      read: opened.read,
+      expected: opened.read,
+    });
     await expect(stale).rejects.toBeInstanceOf(PictureSaveRefused);
     await expect(stale).rejects.toThrow(PICTURE_REFUSED["picture-changed"]);
     await shown(png("theirs"));

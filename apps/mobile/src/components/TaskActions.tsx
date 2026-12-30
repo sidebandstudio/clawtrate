@@ -1396,6 +1396,8 @@ function ArchivedGroup({
   const reading = useRef<object | null>(null);
   /** The rows shown are older than a read of them all that failed: the next press reads them all. */
   const behind = useRef(false);
+  /** Show more was pressed: a list that grows by itself never moves VoiceOver. */
+  const pressed = useRef(false);
   // The first row a press added, which VoiceOver goes to once it is drawn.
   const [firstAdded, setFirstAdded] = useState<string | null>(null);
   const added = useRef<ComponentRef<typeof Pressable>>(null);
@@ -1428,7 +1430,7 @@ function ArchivedGroup({
         const pages = next.pages + 1;
         next = { ...next, tasks: [...next.tasks, ...page.tasks], more: page.more, pages };
       }
-      if (list && next.pages > list.pages) {
+      if (pressed.current && list && next.pages > list.pages) {
         const before = new Set(list.tasks.map((task) => task.key));
         setFirstAdded(next.tasks.find((task) => !before.has(task.key))?.key ?? null);
       }
@@ -1448,6 +1450,7 @@ function ArchivedGroup({
       setNotAdded(stay ? why : null);
     }
     reading.current = null;
+    pressed.current = false;
     setAdding(false);
   };
   const readAgain = useEffectEvent((on: GatewayStamp) => void readPages(null, on));
@@ -1463,6 +1466,7 @@ function ArchivedGroup({
   const addOlder = () => {
     if (!list || !at) return;
     wanted.current = list.pages + 1;
+    pressed.current = true;
     setAdding(true);
     setNotAdded(null);
     // A read under way goes on to the page wanted now, and a second press asks for the same one.
