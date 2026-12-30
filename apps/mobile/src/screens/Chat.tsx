@@ -1012,13 +1012,21 @@ function TeamRequest({
   useEffect(() => {
     if (!pending) return;
     let live = true;
-    void send({ type: "openSession", key, preview: true }).then(
-      () => live && setHeld(true),
-      () => {},
+    const opened = send({ type: "openSession", key, preview: true }).then(
+      () => {
+        if (live) setHeld(true);
+        return true;
+      },
+      () => false,
     );
     return () => {
       live = false;
-      void send({ type: "closeSession", key, preview: true }).catch(() => {});
+      // One that failed holds nothing: closing it would let go of another card's.
+      void opened
+        .then(async (held) => {
+          if (held) await send({ type: "closeSession", key, preview: true });
+        })
+        .catch(() => {});
     };
   }, [send, key, pending]);
   const transcript = useSyncExternalStore(

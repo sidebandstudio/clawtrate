@@ -142,18 +142,27 @@ it("#8282: a computer that refused a pause waits for it, also once disconnected,
   one.refuse(1);
   one.push.setDevice(Date.now() + 3_600_000);
   await vi.waitFor(() => expect(one.push.waiting.get()).toBe(true));
-  one.store.update((state) => ({
-    ...state,
-    connection: { ...state.connection, status: "disconnected" },
-  }));
+  const status = (status: "connected" | "disconnected") =>
+    one.store.update((state) => ({ ...state, connection: { ...state.connection, status } }));
+  status("disconnected");
   expect(one.push.waiting.get()).toBe(true);
+  await vi.advanceTimersByTimeAsync(PUSH_RETRY_MS);
+  await vi.waitFor(() => expect(one.push.waiting.get()).toBe(false));
+
+  // The app closed before the computer said whether it took the pause.
+  status("connected");
+  one.refuse(1);
+  one.push.setDevice(Date.now() + 7_200_000);
+  expect(one.push.waiting.get()).toBe(false);
+  expect(computer("one").push.waiting.get()).toBe(true);
+  await vi.waitFor(() => expect(one.asked).toHaveLength(4));
   await vi.advanceTimersByTimeAsync(PUSH_RETRY_MS);
   await vi.waitFor(() => expect(one.push.waiting.get()).toBe(false));
 
   // One that took the pause still holds it when a later change is refused, also after a relaunch.
   one.refuse(1);
   one.push.setKind("failed", false);
-  await vi.waitFor(() => expect(one.asked).toHaveLength(4));
+  await vi.waitFor(() => expect(one.asked).toHaveLength(6));
   expect(one.push.waiting.get()).toBe(false);
   const again = computer("one");
   again.refuse(1);

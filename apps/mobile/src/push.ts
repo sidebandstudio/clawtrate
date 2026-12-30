@@ -223,7 +223,10 @@ export function createPush(
           ...(pushBotCode && { botCode: true }),
         });
         if (pushOffUntil) taken = on;
-        if (pushOffUntil && on === device.get()) waiting.set(false);
+        if (pushOffUntil && on === device.get()) {
+          waiting.set(false);
+          kept.set(waitingKey, "");
+        }
         // Written once an engine took the key: a computer let go of takes nothing.
         writeNames();
       }
@@ -298,6 +301,8 @@ export function createPush(
   const stopDevice = device.subscribe(() => {
     const connected = engine.store.get().connection.status === "connected";
     waiting.set(!connected && typeof device.get() === "number");
+    // The app may close before this computer answers.
+    if (typeof device.get() === "number") kept.set(waitingKey, "on");
     if (connected && permission.get() === "granted") quietly(told("granted"));
   });
   // A computer not connected now is given the new address with its next connection.
