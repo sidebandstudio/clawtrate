@@ -785,7 +785,13 @@ export function EngineMemory({
           {missingFolder.title} {missingFolder.reason}
         </p>
       )}
-      <MemoryHead name={name} title={title} busy={busy} onBack={onBack} />
+      <MemoryHead
+        name={name}
+        title={title}
+        busy={busy}
+        onBack={onBack}
+        info={`${name} uses changes from its next run on, also in an open chat. A run in progress can still use the old text.`}
+      />
       {!missingFolder && (
         <p>
           {tooLong && `${tooLongLine(name)} `}

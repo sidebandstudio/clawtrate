@@ -76,7 +76,7 @@ export function serviceWaitsIn(
  */
 export function serviceWaitCardOf(
   waiting: ServiceWaiting,
-  links: ServiceLinksState["links"],
+  links: readonly ServiceLinksState["links"][number][],
   hideOwn: (text: string) => string,
 ): ServiceWaitCard | undefined {
   const { cameAt: at, messageId, place, reply, sentAt, seq, service, stands, turnId } = waiting;

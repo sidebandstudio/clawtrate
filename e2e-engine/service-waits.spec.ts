@@ -94,7 +94,9 @@ test("#4187: an answer that waits for Slack is found in the list, shown whole in
     await expect(cardsIn(away)).toHaveCount(0);
     await expect(need(away)).toHaveCount(0);
 
-    await card.getByRole("button", { name: "Post", exact: true }).focus();
+    const post = card.getByRole("button", { name: "Post", exact: true });
+    await expect(post).toBeEnabled();
+    await post.focus();
     await page.keyboard.press("Enter");
     await expect(card).toHaveText("Posted in #rota.");
     await expect(card).toBeFocused();

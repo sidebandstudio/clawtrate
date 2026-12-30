@@ -280,6 +280,18 @@ textarea {
   cursor: default;
 }
 
+/* Keep a decision distinct from the card while its place is guarded (#7286). */
+.button[data-arriving][aria-disabled="true"],
+.button[data-arriving][aria-disabled="true"]:hover {
+  background: var(--button-fill);
+  box-shadow: inset 0 0 0 1px var(--button-line);
+}
+
+.card :is(.button, .icon-button, .option)[data-arriving][aria-disabled="true"] {
+  color: var(--button-disabled-label, var(--text-muted));
+  cursor: wait;
+}
+
 /* A field of a form has rounded corners, and a button is a pill: what is typed in never looks like
    what is pressed. A search field is a pill too. */
 .input {

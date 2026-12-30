@@ -512,6 +512,8 @@ function changedAlone(step: Step): boolean {
       return !!step.engineTitle;
     case "schedule_check_in":
     case "change_app_records":
+    case "make_widget":
+    case "update_widget":
     case "revise_app":
       return step.existed !== true;
     case "set_bot_picture":

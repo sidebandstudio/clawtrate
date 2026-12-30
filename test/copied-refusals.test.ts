@@ -112,14 +112,14 @@ const COPIES: ReadonlyArray<readonly [copy: At, engine: At]> = [
     [`${ENGINE}/tasks/asking.ts`, "ASK_STOPPED"],
   ],
   [
-    [`${HOST}/host/paired-devices.ts`, /"([^"]+)": "name",/],
+    [`${CLIENT}/paired-devices.ts`, /"([^"]+)": "name",/],
     [
       `${ENGINE}/devices/devices.ts`,
       /isDeviceName\(payload\.name\)\) return \{ refused: "([^"]+)"/,
     ],
   ],
   [
-    [`${HOST}/host/paired-devices.ts`, "NOT_ALLOWED"],
+    [`${CLIENT}/paired-devices.ts`, "NOT_ALLOWED"],
     [`${ENGINE}/devices/roles.ts`, /BARE\.has\(kind\) \? "([^"]+)"/],
   ],
   // Said by the app's own client and main process, and copied by the page.

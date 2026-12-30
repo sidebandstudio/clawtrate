@@ -1155,6 +1155,34 @@ test("F-056: double-click or F2 renames in place; Enter renames, Escape keeps th
   await expect(taskRow(page, "Router update")).toBeFocused();
 });
 
+test("#7422: after a rename, what is typed in the message box stays there", async ({ page }) => {
+  await openFixture(page, `scene=rail-write&${OTTO}`, "light");
+  // The answer comes once the person is typing.
+  await page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { invoke(command: BridgeCommand): Promise<unknown> };
+    };
+    const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
+    clawtrateFixture.invoke = async (command) => {
+      if (command.type === "renameTask")
+        await new Promise<void>((resolve) =>
+          document.addEventListener("input", () => resolve(), { once: true }),
+        );
+      return invoke(command);
+    };
+  });
+  await page.locator(".show-all").click();
+  await taskRow(page, "Router firmware").dblclick();
+  await page.getByRole("textbox", { name: "Rename Router firmware" }).fill("Router update");
+  const box = page.locator(".composer-input");
+  await box.click();
+  await page.keyboard.type("Is it");
+  await expect(taskRow(page, "Router update")).toBeVisible();
+  await expect(box).toBeFocused();
+  await page.keyboard.type(" done?");
+  await expect(box).toHaveValue("Is it done?");
+});
+
 test("F-056: Enter or Escape that ends a text composition keeps a rename open, in place and in the dialog", async ({
   page,
 }) => {
@@ -1311,7 +1339,10 @@ test("F-278: Delete asks first, with Cancel focused; Delete removes the task and
   await expect(taskRow(page, "Certificate renewal")).toHaveCount(0);
   await expect(taskRow(page, "Router firmware")).toBeFocused();
   expect(await sent(page, "deleteTask")).toEqual([
-    { type: "deleteTask", key: "agent:otto:cert-renewal", stamp: expect.any(Object), seen: 0 },
+    {
+      ...{ type: "deleteTask", key: "agent:otto:cert-renewal", stamp: expect.any(Object), seen: 0 },
+      reviewedApps: 0,
+    },
   ]);
   // A running task says its run is stopped first.
   await taskMenu(page, "Rotate the logs");
