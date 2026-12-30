@@ -154,7 +154,12 @@ import { BriefProposal } from "../components/BriefProposal.tsx";
 import { BotLine } from "../components/BotLine.tsx";
 import { SystemLine } from "../components/SystemLine.tsx";
 import { DraftCard } from "../components/DraftCard.tsx";
-import { MessagedCard, type FoundCard, type OpenTarget } from "../components/MessagedCard.tsx";
+import {
+  MessagedCard,
+  OpenExchange,
+  type FoundCard,
+  type OpenTarget,
+} from "../components/MessagedCard.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { sentThreadLinks } from "../markdown.ts";
 import { ThreadLinksContext } from "../thread-links.ts";
@@ -238,6 +243,7 @@ import {
 } from "../components/SwipeBack.tsx";
 import { changesHere, modelChanges } from "../presentation/task-model.ts";
 import type { Attachment } from "../task-files.ts";
+import { Exchange } from "./Exchange.tsx";
 import { TaskInfo } from "./TaskInfo.tsx";
 import { useRuntime } from "../runtime.ts";
 import { accessibilitySize, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
@@ -329,6 +335,7 @@ function redactRow(
   if (row.kind === "engine-line")
     return {
       ...row,
+      ...(row.branch && { branch: { ...row.branch, title: redact(row.branch.title) } }),
       before: redact(row.before),
       path: row.path && redact(row.path),
       after: redact(row.after),
@@ -944,8 +951,25 @@ function RowView({
           {row.text}
         </Txt>
       );
-    case "engine-line":
-      return <EngineLine words={row} />;
+    case "engine-line": {
+      const { branch, botId } = row;
+      return (
+        <EngineLine
+          words={row}
+          open={
+            branch && botId && messaged?.onOpen
+              ? () =>
+                  messaged.onOpen?.({
+                    botId,
+                    key: branch.taskId,
+                    messageId: branch.messageId,
+                    runId: null,
+                  })
+              : undefined
+          }
+        />
+      );
+    }
     case "brief-proposal":
       return <BriefProposal key={row.line.proposalId} row={row} taskKey={taskKey} />;
     case "bot-proposal":
@@ -1446,8 +1470,8 @@ export function Chat({
         recordRunEffort(runEffortKey(where, effortsRead, run.id), task.effort ?? null);
   });
   const effortsRecorded = useRunEffortsVersion();
-  // "task" or "bot": opened at that Model page.
-  const [info, setInfo] = useState<boolean | "task" | "bot">(false);
+  // A bot opens its exchange here. "task" or "bot" opens the corresponding Model page.
+  const [info, setInfo] = useState<boolean | "task" | "bot" | Bot>(false);
   const menuGateway = gatewayStamp(state.connection);
   const canShowInfo = !covered && !elsewhere(opened, menuGateway);
   const showingInfo = info !== false && canShowInfo;
@@ -1625,6 +1649,10 @@ export function Chat({
     covered,
     replies: replies && may.writes,
     composer: may.writes,
+    branched:
+      state.connection.branchTask && may.writes && !task.teamChat && onOpenTask
+        ? (key) => onOpen({ botId: bot.id, key, runId: null, compose: true })
+        : undefined,
     makeRoutine: routineBot
       ? (text) => {
           const { routines } = state;
@@ -3626,7 +3654,9 @@ export function Chat({
   const conversation = (
     <FileLinksContext.Provider value={fileLinks}>
       <ShowPageContext.Provider value={pageShower}>
-        <QuoteJumpContext.Provider value={quoteJumps}>{frame}</QuoteJumpContext.Provider>
+        <OpenExchange.Provider value={canShowInfo ? setInfo : null}>
+          <QuoteJumpContext.Provider value={quoteJumps}>{frame}</QuoteJumpContext.Provider>
+        </OpenExchange.Provider>
       </ShowPageContext.Provider>
     </FileLinksContext.Provider>
   );
@@ -3683,7 +3713,20 @@ export function Chat({
       ) : (
         conversation
       )}
-      {showingInfo && (
+      {showingInfo && typeof info === "object" && (
+        <Exchange
+          key={task.key}
+          state={state}
+          taskKey={task.key}
+          me={bot}
+          other={info}
+          files={files}
+          onBack={() => setInfo(false)}
+          left={backSwipe?.left ?? 0}
+          onPreviewChat={backSwipe ? setInfoReveal : undefined}
+        />
+      )}
+      {showingInfo && typeof info !== "object" && (
         <TaskInfo
           state={state}
           opened={opened}

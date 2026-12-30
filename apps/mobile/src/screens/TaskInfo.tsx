@@ -7,6 +7,7 @@ import {
   type Bot,
   type ClawtrateState,
   type GatewayStamp,
+  type HandedFileList,
   type Task,
   type TaskFileList,
   type Transcript,
@@ -34,6 +35,7 @@ import { ClockRow, ScreenFrame, useSidePaneIndicators } from "../components/Scre
 import { NameValueRow } from "../components/NameValueRow.tsx";
 import { contextValue, stampTime } from "../../../../packages/ui/src/format.ts";
 import { workPlace } from "../../../../packages/ui/src/bots/works-on-words.ts";
+import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
 import { botListStamp } from "../../../../packages/ui/src/stamp.ts";
 import {
   folderOf,
@@ -59,6 +61,7 @@ import { canLoadHere } from "../presentation/bot-files.ts";
 import { isNotAvailable, NOT_YET } from "../not-available.ts";
 import { useRuntime, type Runtime } from "../runtime.ts";
 import { useMachine } from "../machine.ts";
+import { elsewhere } from "../presentation/composer.ts";
 import { notConnected } from "../presentation/gateway-state.ts";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
 import {
@@ -729,6 +732,67 @@ function Reader({
   );
 }
 
+function useSentInChat(
+  taskKey: string | null,
+  opened: GatewayStamp,
+  connection: ClawtrateState["connection"],
+  online: boolean,
+  transcript: Transcript | undefined,
+) {
+  const { send, engine, readOn } = useRuntime();
+  const history = transcript && readOn(transcript.items);
+  const here =
+    taskKey !== null &&
+    !elsewhere(opened, connection) &&
+    (!transcript?.sessionKey || transcript.sessionKey === taskKey) &&
+    (!history || !elsewhere(history, opened));
+  const older = here && engine && (transcript?.hasMore || transcript?.status === "loading");
+  const key = JSON.stringify([older && taskKey, opened.gatewayId, opened.target, connection.hello]);
+  const [pages, setPages] = useState<{
+    key: string;
+    connectedAt: number | null;
+    after: number | null;
+    page: HandedFileList | null;
+    files: HandedFileList["files"];
+  }>({ key, connectedAt: connection.connectedAt, after: null, page: null, files: [] });
+  const { after, page, files } = pages;
+  const [read, retry] = useKeyedRead(
+    older && online ? JSON.stringify([key, connection.connectedAt, after]) : null,
+    () => send({ type: "listHandedFiles", key: taskKey!, stamp: opened, after }),
+    send,
+  );
+  const shown = useMemo(
+    () => (here && transcript ? handedOverEntries(transcript, files) : null),
+    [here, transcript, files],
+  );
+  if (pages.key !== key || (online && pages.connectedAt !== connection.connectedAt))
+    setPages({ key, connectedAt: connection.connectedAt, after: null, page: null, files: [] });
+  else if (read.status === "ready" && read.value !== page) {
+    // Keep overlaps in case a new snapshot holds fewer messages. Only stop on a file
+    // the person hasn't seen, including when history caught up during the read.
+    const { files: added, next } = read.value;
+    const more = next != null && added.every((file) => shown?.seen.has(file.artifactId));
+    setPages({
+      ...pages,
+      page: read.value,
+      files: [...files, ...added],
+      after: more ? next : after,
+    });
+  }
+  const entries = shown?.entries ?? [];
+  const next = page?.next;
+  return {
+    entries,
+    drawnOn: history ?? { ...opened, connectedAt: connection.connectedAt },
+    loading: older && online && read.status === "loading",
+    empty: older && read.status === "ready" && next == null && entries.length === 0,
+    offline: older && !online,
+    error: older && online && read.status === "error" ? read.error : null,
+    retry,
+    more: older && online && next != null ? () => setPages({ ...pages, after: next }) : null,
+  };
+}
+
 export function TaskInfo({
   state,
   opened,
@@ -767,7 +831,7 @@ export function TaskInfo({
 }) {
   const indicators = useSidePaneIndicators(besideChat);
   const { c } = useTheme();
-  const { send, client, redact, redactExcerpt = redact, readOn, engine } = useRuntime();
+  const { send, client, redact, redactExcerpt = redact, engine } = useRuntime();
   const current = useCallback(() => fileConnection(client.store.get(), opened), [client, opened]);
   const scope = { connectedAt: fileConnection(state, opened), current };
   const [sort, setSort] = useState<Sort>("modified");
@@ -872,7 +936,16 @@ export function TaskInfo({
   const noFiles = emptyList && unchecked === 0;
   // Null: a command with no time (the engine's, #2504) may have run since the check.
   const commandsRan = list && transcript ? commandsSince(transcript, list.checkedAt) : false;
-  const handedOver = transcript && handedOverEntries(transcript);
+  const sent = useSentInChat(
+    attachment ? null : taskKey,
+    opened,
+    state.connection,
+    online,
+    transcript,
+  );
+  const showSent =
+    sent.entries.length > 0 || sent.loading || sent.offline || sent.empty || sent.error !== null;
+  const machine = useMachine();
   const navBar = useNavBar();
   // On the folded Duo iOS draws the system bar's items in the vertical bar: the rail is there
   // either way, and the page keeps clear of it.
@@ -1018,18 +1091,18 @@ export function TaskInfo({
             <Txt accessibilityRole="header" size={S["text-lg"]} weight="strong">
               Files
             </Txt>
-            {transcript && handedOver && handedOver.length > 0 && (
+            {showSent && (
               <View testID="task-handed-over-files" style={styles.group}>
                 <Txt accessibilityRole="header" weight="medium">
-                  Handed over
+                  Sent in chat
                 </Txt>
-                {handedOver.map((entry) =>
+                {sent.entries.map((entry) =>
                   "files" in entry ? (
                     <BotFiles
                       key={`${entry.id}:${entry.files[0]!.artifactId}`}
                       taskKey={task.key}
                       files={entry.files.map((file) => ({ ...file, name: redact(file.name) }))}
-                      drawnOn={readOn(transcript.items)}
+                      drawnOn={sent.drawnOn}
                       canLoad={canLoadHere(engine === true, state.connection.gatewayUrl)}
                       onScreen={false}
                       onOpen={besideChat ? setFile : undefined}
@@ -1044,13 +1117,40 @@ export function TaskInfo({
                         ...file,
                         name: redact(file.name),
                       }))}
-                      drawnOn={readOn(transcript.items)}
+                      drawnOn={sent.drawnOn}
                       canLoad={canLoadHere(engine === true, state.connection.gatewayUrl)}
                       onScreen={false}
                       onOpen={besideChat ? setFile : undefined}
                     />
                   ),
                 )}
+                {sent.loading ? (
+                  <Txt color="text-muted" accessibilityState={{ busy: true }}>
+                    Loading files…
+                  </Txt>
+                ) : sent.offline ? (
+                  <Txt color="text-muted">{notConnected(machine)}</Txt>
+                ) : sent.error !== null ? (
+                  isNotAvailable(sent.error) ? (
+                    <Txt color="text-muted">Only files from loaded messages are shown.</Txt>
+                  ) : (
+                    <Trouble
+                      text={redact(`Couldn't load the files sent in chat. ${sent.error}`)}
+                      preview={preview}
+                      retry={sent.retry}
+                      online={online}
+                    />
+                  )
+                ) : sent.empty ? (
+                  <Txt color="text-muted">No files yet</Txt>
+                ) : sent.more ? (
+                  <Button
+                    label="Show more"
+                    spoken="Show more files sent in chat"
+                    onPress={sent.more}
+                    style={target}
+                  />
+                ) : null}
               </View>
             )}
             {listing.notYet ? (
@@ -1081,7 +1181,7 @@ export function TaskInfo({
                 online={online}
               />
             )}
-            {noFiles && !handedOver?.length && <Txt>No files yet</Txt>}
+            {noFiles && !showSent && <Txt>No files yet</Txt>}
             {(["modified", "read"] as const).map((kind) => {
               const entries = sorted.filter((entry) => entry.kind === kind);
               if (entries.length === 0) return null;

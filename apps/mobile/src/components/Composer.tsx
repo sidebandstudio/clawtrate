@@ -87,6 +87,7 @@ import {
   AppState,
   LayoutAnimation,
   Pressable,
+  ScrollView,
   TextInput,
   useWindowDimensions,
   View,
@@ -104,6 +105,8 @@ import {
   menuAt,
   tasksRefusal,
 } from "../../../../packages/ui/src/menu-rows.ts";
+import { LINK_OFFER, onlyLink, usePastedLinks } from "../../../../packages/ui/src/pasted-links.ts";
+import { tooManyLinks } from "../../../../packages/ui/src/thread-links.ts";
 import {
   backTitle,
   COMPOSER_WORDS as W,
@@ -121,7 +124,7 @@ import {
 import { engineMachine, machineName } from "../../../../packages/ui/src/format.ts";
 import { WORKS_ON_WORDS } from "../../../../packages/ui/src/bots/works-on-words.ts";
 import { ATTACH_WORDS } from "../presentation/attachments.ts";
-import { scrubbedRow, shownRows } from "../presentation/composer-menus.ts";
+import { menuMaxHeight, scrubbedRow, shownRows } from "../presentation/composer-menus.ts";
 import { NOTICE_WORDS, stopNotices, type Notice } from "../presentation/endings.ts";
 import { OUTBOX_WORDS, spokenState } from "../presentation/outbox.ts";
 import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
@@ -139,7 +142,7 @@ import {
 import { useRuntime } from "../runtime.ts";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { putEditBack } from "../take-out.ts";
-import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
+import { accessibilitySize, FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
 import { Forgotten, type Chip } from "../attached.ts";
 import { CLOSED_SECRET, questionKey } from "../question-drafts.ts";
@@ -665,15 +668,10 @@ export function Composer({
     selection !== null && selection.start === selection.end
       ? Math.min(selection.end, text.length)
       : null;
+  const writingMessage =
+    bot && !sample && !questionId && !secret && named(draftKey) && sameStamp(opened, connection);
   const typed =
-    bot &&
-    !sample &&
-    !questionId &&
-    focused &&
-    !closed &&
-    caret !== null &&
-    named(draftKey) &&
-    sameStamp(opened, connection)
+    writingMessage && focused && !closed && caret !== null
       ? menuAt(text.slice(0, caret), visibleChip !== null)
       : null;
   const at = typed && (typed.trigger === "@" || taskKey !== null) ? typed : null;
@@ -705,6 +703,49 @@ export function Composer({
     field.current?.setSelection(caretAt.current.start, caretAt.current.end);
     caretAt.current = null;
   });
+  const offersLinks =
+    writingMessage &&
+    connection.engine &&
+    connected &&
+    links?.read &&
+    links.gatewayId === opened.gatewayId;
+  const { linkable, offered, dismissOffer, offer, elsewhere } = usePastedLinks({
+    text,
+    available: !!offersLinks,
+    draftKey,
+    gateway: opened.gatewayId,
+    taskKey,
+    taskKeys,
+    listedTask: (key) => links?.tasks.find((task) => task.key === key),
+    bot: to?.name ?? name,
+  });
+  const linkOffer = offer && redact(offer);
+  const linkAway = elsewhere && redact(elsewhere);
+  // At the largest text sizes a link fills the field and would push its own offer off the screen.
+  const mostLines = (linkOffer || linkAway) && accessibilitySize(fontScale) ? 1 : fieldLines;
+  useEffect(() => {
+    if (linkOffer) say(linkOffer);
+  }, [linkOffer]);
+  useEffect(() => {
+    if (linkAway) say(linkAway);
+  }, [linkAway]);
+
+  // A task may have disappeared between drawing the menu or offer and the press.
+  const addTasks = (keys: string[], words: string) => {
+    if (
+      !sameStamp(opened, client.store.get().connection) ||
+      drafts.get(draftKey) !== text ||
+      drafts.questionId(draftKey)
+    )
+      return false;
+    const listed = linkTasks(keys).filter(({ link }) => linkable(link));
+    if (!listed.length) return false;
+    const current = drafts.taskKeys(draftKey);
+    const added = listed.map(({ link }) => link.key).filter((key) => !current.includes(key));
+    drafts.set(draftKey, words, undefined, [...current, ...added]);
+    say(LINK_OFFER.added(listed));
+    return true;
+  };
   const choose = (picked: MenuRow) => {
     // The host may have learned a credential since this row was drawn.
     const [row] = shownRows([picked], "", redact);
@@ -730,27 +771,13 @@ export function Composer({
     // The words and the chip in one store change.
     if (row.kind === "thread") {
       const task = parseThreadLinkMarkdown(row.insert)?.link;
-      if (
-        !task ||
-        task.gateway !== opened.gatewayId ||
-        !links?.tasks.some(({ key }) => key === task.key) ||
-        !sameStamp(opened, client.store.get().connection) ||
-        !client.linkTasks([task.key]).some(({ link }) => link.gateway === task.gateway)
-      )
-        return;
-      const keys = drafts.taskKeys(draftKey);
-      drafts.set(
-        draftKey,
-        chosen.text,
-        undefined,
-        keys.includes(task.key) ? keys : [...keys, task.key],
-      );
+      if (!task || !linkable(task) || !addTasks([task.key], chosen.text)) return;
     } else {
       drafts.set(draftKey, chosen.text, chosen.caret === null && !row.attach ? row : undefined);
+      say(MENU_WORDS.added(row));
     }
     setSelection({ start: next, end: next });
     caretAt.current = { start: next, end: next };
-    say(MENU_WORDS.added(row));
     field.current?.focus();
   };
   const removeChip = () => {
@@ -892,7 +919,8 @@ export function Composer({
       ? W.changed
       : namedBot && (attach.count || quotes.length || edit || replyTo)
         ? HAND_TO_WORDS.carriesOnly
-        : tasksRefusal(chip ? [chip] : [], taskKeys.length, text, slashRows);
+        : (tooManyLinks(taskKeys.length) ??
+          tasksRefusal(chip ? [chip] : [], taskKeys.length, text, slashRows));
   const sendReason =
     firstMessage?.disabled ??
     (questionId && !answer
@@ -1592,6 +1620,8 @@ export function Composer({
   // What stands above the bar keeps the screen's own ground: only the bar floats over the chat.
   const above =
     !!teamLine ||
+    !!linkOffer ||
+    !!linkAway ||
     !!edit ||
     (asked !== null && wait !== null) ||
     returned ||
@@ -1749,6 +1779,56 @@ export function Composer({
               </Pressable>
             )}
           </View>
+        )}
+        {(linkOffer || linkAway) && (
+          <ScrollView
+            style={{ maxHeight: menuMaxHeight(height) }}
+            contentContainerStyle={{ gap: S["space-2"] }}
+            keyboardShouldPersistTaps="handled"
+          >
+            {linkOffer && (
+              <View
+                style={{
+                  flexDirection: "row",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  gap: S["space-1"],
+                }}
+              >
+                <Txt
+                  testID="link-offer"
+                  size={S["text-sm"]}
+                  style={{
+                    flexGrow: 1,
+                    flexShrink: 1,
+                    ...(accessibilitySize(fontScale) && { width: "100%" }),
+                  }}
+                >
+                  {linkOffer}
+                </Txt>
+                <Button
+                  small
+                  testID="link-chat"
+                  label={LINK_OFFER.link(offered.length)}
+                  // A link on its own becomes the chip, as on the Mac. Kept, it would be sent twice.
+                  onPress={() => addTasks(offered, onlyLink(text) ? "" : text)}
+                />
+                <Round
+                  testID="link-dismiss"
+                  label={NOTICE_WORDS.dismiss}
+                  fill="bg-bubble"
+                  onPress={dismissOffer}
+                >
+                  <CloseIcon color={c["text-muted"]} size={14} />
+                </Round>
+              </View>
+            )}
+            {linkAway && (
+              <Txt testID="link-away" size={S["text-sm"]} color="text-muted">
+                {linkAway}
+              </Txt>
+            )}
+          </ScrollView>
         )}
         {skill.state && (
           <SkillLine
@@ -1929,6 +2009,7 @@ export function Composer({
             placeholder={redact(placeholder)}
             placeholderTextColor={c["text-faint"]}
             value={text}
+            // Undo and dictation also insert whole links. Only a press grants read access.
             onChangeText={(next) => {
               setClosed(false);
               if (notice?.answer) setNotice(null);
@@ -1970,8 +2051,8 @@ export function Composer({
               minHeight: TOUCH.roundButton,
               // A long draft gives way before Jump to latest leaves the chat above.
               maxHeight: yieldingFieldHeight(
-                fieldMaxHeight(fontScale, height, fieldLines) +
-                  (fieldLines === undefined ? 0 : 2 * fieldPadding),
+                fieldMaxHeight(fontScale, height, mostLines) +
+                  (mostLines === undefined ? 0 : 2 * fieldPadding),
                 oneLine,
                 fieldHeight,
                 fieldShortfall,
