@@ -201,6 +201,7 @@ import { ENGINE_PACKAGE } from "./engine-package.ts";
 import { machineTransport } from "./machines/transport.ts";
 import {
   ALREADY_SAVING,
+  chosenFolder,
   markDownloaded,
   safeFileName,
   untilStopped,
@@ -1109,6 +1110,7 @@ async function saveHandedFiles(
       : await dialog.showOpenDialog(options);
     const folder = chosen.filePaths[0];
     if (chosen.canceled || !folder || gone.signal.aborted) return { status: "cancelled" };
+    const checkFolder = await chosenFolder({ stat }, folder);
     const ends: Extract<HandedFilesSaveResult, { status: "done" }>["files"] = [];
     // A disk where marking one got stuck isn't waited for again: the rest are saved unmarked.
     let marks = true;
@@ -1127,6 +1129,7 @@ async function saveHandedFiles(
           file.size,
           untilStopped(file.pieces(), gone.signal),
           mark,
+          checkFolder,
         );
         ends.push({ status: "saved", name });
       } catch (error) {
@@ -2298,6 +2301,7 @@ async function startInterface(): Promise<void> {
     current: () => client.state,
     homes: engine!,
     ownEngine: engine!.local.state.connection.gatewayId,
+    joined: thisMac === null,
     openedWith,
     startedAway: atLogin,
     now: () => Date.now(),

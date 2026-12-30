@@ -24,12 +24,13 @@ const held = (extra: Partial<OutgoingMessage>): OutgoingMessage => ({
   ...extra,
 });
 
-const row = (message: OutgoingMessage) =>
+const row = (message: OutgoingMessage, runsHeld = false) =>
   renderToStaticMarkup(
     createElement(BridgeProvider, {
       bridge: {} as ClawtrateBridge,
       children: createElement(ShelfRow, {
         message,
+        runsHeld,
         taskKey: "agent:otto:disk-space",
         stopping: false,
         asking: true,
@@ -68,6 +69,13 @@ describe("a held message on the engine", () => {
     expect(html).toContain("Sends when it&#x27;s done");
     expect(buttons(html)).toEqual(["Edit", "Cancel"]);
   });
+});
+
+it("#6441: a message sent just after an engine's update says it waits for the update, not for a run", () => {
+  const html = row(held({ status: "queued" }), true);
+  expect(html).toContain("Sends after the update");
+  expect(html).not.toContain("Sends when it");
+  expect(buttons(html)).toEqual(["Edit", "Cancel"]);
 });
 
 /** The same message as a bubble in the chat. */

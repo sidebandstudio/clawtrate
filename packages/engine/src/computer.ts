@@ -59,6 +59,8 @@ type ComputerStatus =
   | { status: "own-window" }
   /** The app there isn't in front, so it wasn't sent. */
   | { status: "behind" }
+  /** System Settings didn't say in time whether it asks the person something, so it wasn't sent. */
+  | { status: "slow" }
   /** It was sent, but the host could not verify where it landed. */
   | { status: "elsewhere" }
   /**

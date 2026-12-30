@@ -156,7 +156,7 @@ export const tickedAtFirst = (
 
 export function MoveSheet({ here, onClose }: { here: string; onClose: () => void }) {
   const bridge = useBridge();
-  const { bots, engineWork, connection } = useClawtrateState();
+  const { bots, engineWork, connection, routines } = useClawtrateState();
   const move = engineWork?.move;
   const to = joinedTo(here, engineWork?.computer);
   // The move the sheet shows: one running or stopped as it opens, or the one it started.
@@ -245,6 +245,9 @@ export function MoveSheet({ here, onClose }: { here: string; onClose: () => void
     );
   }
   const picked = bots.filter((bot) => chosen.has(bot.id));
+  const filed = routines.routines.some(
+    ({ botId, files }) => files?.length && picked.some((bot) => bot.id === botId),
+  );
   return (
     <Sheet title={W.title} testId="move-bots" onClose={onClose}>
       <p className="bring-lede">{W.lede(to, here)}</p>
@@ -277,7 +280,8 @@ export function MoveSheet({ here, onClose }: { here: string; onClose: () => void
         </ul>
       )}
       <p className="other-fine bring-fine">
-        {W.keepWorking(here, to)} {W.allowThere(to)}
+        {W.keepWorking(here, to)} {filed && `${W.filesStay(to)} `}
+        {W.allowThere(to)}
       </p>
       {errorLine}
       <div className="bring-foot">

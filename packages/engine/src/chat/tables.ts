@@ -170,6 +170,9 @@ export function broughtByCalls(
 /** The prefix of the id of a card the engine puts up for a call of one of its own tools. */
 export const ENGINE_CARD = "tool-";
 
+/** The option id the agents take as declining a request. */
+export const DECLINE = "decline";
+
 type Asked = Pick<AgentRequest, "id" | "kind" | "action" | "stopAsking">;
 
 /**

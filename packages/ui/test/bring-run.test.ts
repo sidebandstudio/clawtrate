@@ -1540,7 +1540,12 @@ describe("where a bringing over is shown, and what it says it did", () => {
 
     it("reads it once on the way back to its machine, never on the connection it went on, and offers Prevent only there", async () => {
       const { run, steps } = recovering({
-        [`importStarted ${REF}`]: [new Error("Not connected to the engine."), read("no-receipt")],
+        [`importStarted ${REF}`]: [
+          new Error(
+            "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+          ),
+          read("no-receipt"),
+        ],
       });
       run.hold.start("home", "openclaw", [BOT]);
       await settle();
@@ -1575,7 +1580,11 @@ describe("where a bringing over is shown, and what it says it did", () => {
     it("keeps it from starting later at once on a press, one settle and a read after, and says so with Try again", async () => {
       const { run, steps } = recovering({
         [`importStarted ${REF}`]: [read("no-receipt"), read("settled")],
-        [`importSettle ${REF}`]: [new Error("The engine didn't confirm it.")],
+        [`importSettle ${REF}`]: [
+          new Error(
+            "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+          ),
+        ],
       });
       run.hold.start("home", "openclaw", [BOT, SCOUT]);
       await settle();
@@ -1604,7 +1613,11 @@ describe("where a bringing over is shown, and what it says it did", () => {
     it("after a settle whose answer is lost and still no start, stays unknown, with Prevent again and no Try again", async () => {
       const { run } = recovering({
         [`importStarted ${REF}`]: [read("no-receipt"), read("no-receipt")],
-        [`importSettle ${REF}`]: [new Error("The engine didn't confirm it.")],
+        [`importSettle ${REF}`]: [
+          new Error(
+            "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+          ),
+        ],
       });
       run.hold.start("home", "openclaw", [BOT]);
       await settle();

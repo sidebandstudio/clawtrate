@@ -106,6 +106,8 @@ function resultOf(result: ComputerResult, words: ComputerWords, typed = "") {
     case "behind":
     case "elsewhere":
       return refuse(words[result.status]);
+    case "slow":
+      return refuse(typed ? words.slowRest : words.slow);
     case "own-window":
       return refuse(
         "Clawtrate's own window is only for the person. Press cmd+space to open another app.",

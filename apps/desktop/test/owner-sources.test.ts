@@ -378,8 +378,8 @@ const ALLOWED: Record<string, string> = {
     "renderer; commands awaiting an answer, each answered by the host or rejected when the socket closes",
   "packages/core/src/remote-bridge.ts:createRemoteBridge>wanted":
     "renderer; the tasks the host accepted as open, at most `MAX_VIEWER_OPEN_TASKS`, plus opens in flight",
-  "packages/core/src/remote-bridge.ts:createRemoteBridge>reopenRefusals":
-    "renderer; one per listener for refused reopens, removed by its unsubscribe",
+  "packages/core/src/remote-bridge.ts:createRemoteBridge>reopens":
+    "renderer; one per listener for reopen results, removed by its unsubscribe",
   // Hosts.
   "apps/desktop/src/main/dock-count.ts:dockCount>counts":
     "rebuilt with at most one count per computer still listed, cleared before taking a window's count",

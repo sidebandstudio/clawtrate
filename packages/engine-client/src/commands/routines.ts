@@ -1134,6 +1134,33 @@ export const ROUTINE_COMMANDS = {
     const read = { taskId, text, files, ...(routineId !== undefined && { checkInId: routineId }) };
     return (await client.readNow("checkin.files", read)) as RoutineFilesNamed;
   },
+  /**
+   * From the open chat's record: the ids aren't in the state, which only says what to draw. One whose
+   * bytes the engine no longer has is `lost`, as a routine's own would be.
+   */
+  async readMessageFiles(command, viewer) {
+    const { client } = viewer;
+    heldTo(client, command.stamp);
+    if (!keepsFiles(client) || !client.state.connection.canManage) throw new NotAvailable();
+    const taskId = viewer.mine(command.key);
+    const message = client.record(taskId)?.messages.find((each) => each.id === command.messageId);
+    // Only one Make routine is offered on: this person's own.
+    if (message?.directInstruction !== true)
+      throw new Error("That message is no longer in this chat.");
+    return Promise.all(
+      message.files.map(async ({ id, name, type, size }): Promise<RoutineFile> => {
+        const file = { id, name, type, size };
+        try {
+          // Its end is read, never its bytes: whether it is there.
+          await client.readNow("task.file", { taskId, fileId: id, offset: size });
+          return file;
+        } catch (error) {
+          if (error instanceof EngineRefusal) return { ...file, lost: true };
+          throw error;
+        }
+      }),
+    );
+  },
   async addRoutineFile(command, viewer) {
     heldTo(viewer.client, command.stamp);
     if (!keepsFiles(viewer.client)) throw new NotAvailable();
