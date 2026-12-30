@@ -25,16 +25,21 @@ export const ENTRY = "clawtrate.draft-entry.";
 /** The name of every other draft, and of a message box's from an older build: its words alone. */
 const WORDS_ALONE = "clawtrate.draft.";
 /** The words of a draft, and the question they answer, by id; null for a message. */
-export type DraftEntry = { words: string; answers: string | null };
+export type DraftEntry = { words: string; answers: string | null; sent?: true };
+/** After what an answer is for, once it was sent. An older build reads past a space. */
+const SENT = " ";
 /** A draft as it is kept. Its first line says what it answers, so its words can say nothing of that. */
-export const entryValue = (words: string, answers: string | null): string =>
-  `${JSON.stringify(answers)}\n${words}`;
+export const entryValue = (words: string, answers: string | null, sent = false): string =>
+  `${JSON.stringify(answers)}${sent ? SENT : ""}\n${words}`;
 export function entryOf(value: string): DraftEntry {
   const end = value.indexOf("\n");
   try {
     const answers: unknown = JSON.parse(value.slice(0, end));
     if (end > 0 && (answers === null || typeof answers === "string"))
-      return { words: value.slice(end + 1), answers };
+      return {
+        ...{ words: value.slice(end + 1), answers },
+        ...(answers !== null && value.startsWith(SENT, end - 1) && { sent: true }),
+      };
   } catch {
     // Not as it was written: a message.
   }
@@ -92,22 +97,26 @@ const goesOn = (words: string, others: string): boolean =>
   (words.startsWith(others) && /^\s/.test(words.slice(others.length))) ||
   (words.endsWith(others) && /\s$/.test(words.slice(0, -others.length)));
 /** What `words`, drawn in the box of `key`, are for: only where they are the very words kept there. */
-export function drawnFor(key: string, words: string): string | null {
+export function drawnFor(key: string, words: string): DraftEntry {
   const kept = keptEntry(key);
   if (kept.words !== words) {
     ours.delete(key);
-    return null;
+    return { words, answers: null };
   }
-  ours.set(key, entryValue(words, kept.answers));
-  return kept.answers;
+  ours.set(key, entryValue(words, kept.answers, kept.sent));
+  return kept;
 }
 /** What this window's words at `key` are for has changed. Does nothing where others are kept there. */
-export function keepAnswers(key: string, answers: string | null): void {
+export function keepAnswers(key: string, answers: string | null, sent = false): void {
   const kept = keptEntry(key);
-  if (kept.words === "" || kept.answers === answers) return;
-  if (entryValue(kept.words, kept.answers) !== ours.get(key)) return;
+  if (kept.words === "" || (kept.answers === answers && !!kept.sent === sent)) return;
+  if (entryValue(kept.words, kept.answers, kept.sent) !== ours.get(key)) return;
   try {
-    putEntry(key, kept.words, answers);
+    if (!sent) return putEntry(key, kept.words, answers);
+    // If the mark won't fit, leave the original answer intact.
+    const value = entryValue(kept.words, answers, true);
+    storage().setItem(ENTRY + key, value);
+    ours.set(key, value);
   } catch {
     // Storage may be full or unavailable: what is kept there stays.
   }

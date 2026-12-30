@@ -7,6 +7,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { SAID, startScriptEngine, TIDES, type ScriptEngine } from "./script-engine.ts";
 import {
   composer,
+  field,
   found,
   land,
   longEnds,
@@ -19,8 +20,9 @@ import {
   SIZES,
   transcript,
 } from "./searching.ts";
-import { seedArchive, seedBot, seedTask } from "./seed.ts";
+import { PNG, seedArchive, seedBot, seedTask } from "./seed.ts";
 import { settingsPage } from "./settings-page.ts";
+import { openViewer } from "./viewer.ts";
 
 const LONG_NAME =
   "Compare the three quotes for the studio roof and write to the builder before Friday";
@@ -220,7 +222,7 @@ const task = (page: Page, name: string) =>
 
 /** A chat of its own whose bot is still at work, left for a result. */
 async function leaveWorking(page: Page, name: string) {
-  await seedTask(own.url, heron, name);
+  const key = await seedTask(own.url, heron, name);
   await openBot(page, own.url, "Heron", name);
   await say(page, "Please check this task slowly");
   // Its first words are said, and nothing more comes until the check lets it go on.
@@ -228,6 +230,7 @@ async function leaveWorking(page: Page, name: string) {
   await land(page, "kingfisher");
   await expect(pill(page)).toHaveText(`Back to ${name}`);
   await expect(task(page, name)).not.toHaveAttribute("data-unread", "true");
+  return key;
 }
 
 test("#4069: a reply in the chat left for a result marks it unread, and going back reads it", async ({
@@ -302,3 +305,101 @@ test("#4271: the way back is at the same text when Show all, opened above it in 
     await expect(transcript(page).getByText(TIDES.intro)).toBeInViewport();
   }
 });
+
+for (const reading of [false, true]) {
+  const other = reading ? "another window is reading" : "no other window is reading";
+  test(`#6366: a reply while Search covers the chat and ${other}`, async ({ page }) => {
+    const name = reading ? "Garden plans" : "Garden notes";
+    const key = await seedTask(own.url, heron, name);
+    await openBot(page, own.url, "Heron", name);
+    await say(page, "Please check this task slowly");
+    await expect(transcript(page).getByText(SAID.readOwnFirst, { exact: true })).toHaveCount(1);
+    const viewer = await openViewer(own.url);
+    const row = () => viewer.state().tasksByBot[heron]?.find((each) => each.key === key);
+    try {
+      if (reading) await viewer.call({ type: "openSession", key });
+      await search(page, name);
+      await field(page).clear();
+      own.release();
+      await expect(transcript(page).getByText(SAID.readOwn, { exact: true })).toHaveCount(1);
+      await expect.poll(() => row()?.status).toBe("done");
+      await expect.poll(() => row()?.unread).toBe(!reading);
+      if (!reading) {
+        await palette(page).getByRole("button", { name: "Unread" }).click();
+        await expect(palette(page).getByRole("option").filter({ hasText: name })).toBeVisible();
+        await page.keyboard.press("Escape");
+      }
+      await page.keyboard.press("Escape");
+      await expect(palette(page)).toHaveCount(0);
+      await expect.poll(() => row()?.unread).toBe(false);
+    } finally {
+      viewer.close();
+    }
+  });
+}
+
+test("#6366: the way back leaves a reply read when another window is reading", async ({ page }) => {
+  const key = await leaveWorking(page, "Herb count");
+  const viewer = await openViewer(own.url);
+  const row = () => viewer.state().tasksByBot[heron]?.find((each) => each.key === key);
+  try {
+    await viewer.call({ type: "openSession", key });
+    own.release();
+    await expect.poll(() => row()?.status).toBe("done");
+    await pill(page).click();
+    await expect(transcript(page).getByText(SAID.readOwn, { exact: true })).toHaveCount(1);
+    expect(row()?.unread).toBe(false);
+    expect(row()?.unreadMarker).toBeFalsy();
+  } finally {
+    viewer.close();
+  }
+});
+
+for (const cover of [
+  "closing Search into Settings",
+  "a hidden tab",
+  "the Work drawer",
+  "a picture",
+]) {
+  test(`#6366: ${cover} leaves a new reply unread`, async ({ page }) => {
+    const name = `Rose count (${cover})`;
+    const key = await seedTask(own.url, heron, name);
+    await openBot(page, own.url, "Heron", name);
+    await say(page, "Please check this task slowly");
+    await expect(transcript(page).getByText(SAID.readOwnFirst, { exact: true })).toHaveCount(1);
+    if (cover === "a hidden tab") {
+      await page.evaluate(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await frames(page);
+    } else if (cover === "a picture") {
+      await page.locator('.composer input[type="file"]').setInputFiles({
+        name: "rose.png",
+        mimeType: "image/png",
+        buffer: Buffer.from(PNG.split(",")[1]!, "base64"),
+      });
+      await page.getByRole("button", { name: "Open rose.png larger" }).click();
+      await expect(page.getByTestId("picture-viewer")).toBeVisible();
+    } else if (cover === "the Work drawer") {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.getByRole("button", { name: "Show work panel" }).click();
+      await expect(page.getByTestId("work-panel")).toHaveAttribute("role", "dialog");
+    } else {
+      await page.keyboard.press("ControlOrMeta+,");
+      await expect(settingsPage(page).first()).toBeVisible();
+      await search(page, name);
+      await page.keyboard.press("Escape");
+      await expect(palette(page)).toHaveCount(0);
+    }
+    const viewer = await openViewer(own.url);
+    const row = () => viewer.state().tasksByBot[heron]?.find((each) => each.key === key);
+    try {
+      own.release();
+      await expect.poll(() => row()?.status).toBe("done");
+      expect(row()?.unread).toBe(true);
+    } finally {
+      viewer.close();
+    }
+  });
+}

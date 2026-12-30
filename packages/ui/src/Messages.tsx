@@ -43,6 +43,7 @@ import {
 } from "react";
 import { useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx";
 import { haptic } from "./haptics.ts";
+import { composing } from "./held-keys.ts";
 import { newDraft, type Draft } from "./routines/draft.ts";
 import { Editor, type EditorTarget } from "./routines/Editor.tsx";
 import { NEAR_BOTTOM_PX, useHoldPlace } from "./hold-place.ts";
@@ -73,6 +74,7 @@ import { SentLinkActionsContext } from "./ThreadLink.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
 import { MessageWords } from "./MessageBoundary.tsx";
 import { NewerNote } from "./search/found.tsx";
+import { OpenTaskContext } from "./cards/context.tsx";
 import { useMessageFiles } from "./MessageFiles.tsx";
 import { WeekLimitRefusal, type AtWeekLimit } from "./usage/WeekLimitRefusal.tsx";
 import { saveFilesWord } from "./message-files.ts";
@@ -98,6 +100,8 @@ import {
   replyQuoteWords,
   userCut,
   type CutRef,
+  BRANCH_TASK,
+  branchReplies,
   type MessageRef,
 } from "./message-words.ts";
 
@@ -111,6 +115,7 @@ const LONG_PRESS_SLOP = 10;
 
 type MessageEnv = {
   taskKey: string;
+  branchBot?: string | undefined;
   transcript: Transcript;
   botName: string;
   /** This person may write in the chat: reacting and replying are offered. */
@@ -137,6 +142,8 @@ const MessageContext = createContext<MessageEnv | null>(null);
 // Only quotes and the open thread need the whole transcript.
 type MessageControls = Omit<MessageEnv, "transcript" | "connected" | "routineBot" | "task"> & {
   reactions: Transcript["reactions"];
+  branch?: ((messageId: string) => Promise<void>) | undefined;
+  replies: ReadonlySet<string> | undefined;
   /**
    * Opens the routine editor with these words and the files of the message `filesOf` (#5961); absent
    * where no routine can be made.
@@ -208,6 +215,29 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
         : undefined,
     [routineBot, bridge, taskKey, announce, notice],
   );
+  const open = useContext(OpenTaskContext);
+  const { branchBot, connected } = env;
+  const branching = useRef(false);
+  const branch = useMemo(() => {
+    if (!branchBot || !connected || !canOperate || !open) return;
+    return async (messageId: string) => {
+      if (branching.current) return;
+      branching.current = true;
+      const home = bridge.getState().botHomeId;
+      try {
+        const { key } = await bridge.invoke({ type: "branchTask", key: taskKey, messageId });
+        if (home === bridge.getState().botHomeId) open(branchBot, key, "compose");
+      } catch (error) {
+        announce(error instanceof Error ? error.message : String(error));
+      } finally {
+        branching.current = false;
+      }
+    };
+  }, [branchBot, connected, canOperate, open, bridge, taskKey, announce]);
+  const replies = useMemo(
+    () => branch && branchReplies(env.transcript),
+    [branch, env.transcript.items],
+  );
   // Another chat, or none: a press that still waits for its files opens nothing.
   useEffect(() => () => void press.current++, [makeRoutine]);
   const closeRoutine = useCallback(() => setRoutine(null), []);
@@ -220,6 +250,8 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
       openThread,
       announce,
       reactions,
+      branch,
+      replies,
       makeRoutine,
       keepsFiles,
     }),
@@ -232,6 +264,8 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
       announce,
       reactions,
       makeRoutine,
+      branch,
+      replies,
       keepsFiles,
     ],
   );
@@ -1088,6 +1122,9 @@ export function MessageActions({
     ...(givers.length > 0 ? [{ kind: "rule" as const }] : []),
     ...(message
       ? [
+          ...(env.replies?.has(messageId)
+            ? [more(BRANCH_TASK, () => void env.branch?.(messageId))]
+            : []),
           more("Copy text", () => void copyWhole(message)),
           ...(forRoutine !== undefined && makeRoutine
             ? [more(MAKE_ROUTINE, () => makeRoutine(forRoutine, filesOf))]
@@ -1484,6 +1521,7 @@ export function ThreadView({
   const env = useMessages();
   const bridge = useBridge();
   const workMachines = useClawtrateSelector((state) => state.workMachines);
+  const runsHeld = useClawtrateSelector((state) => state.runsHeld === true);
   const text = useSyncExternalStore(onThreadDraft, () => readDraft(draftKey));
   const setText = (next: string | ((current: string) => string)) => {
     writeDraft(draftKey, typeof next === "string" ? next : next(readDraft(draftKey)));
@@ -1713,7 +1751,8 @@ export function ThreadView({
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.stopPropagation();
-          onClose();
+          // An input method's Escape ends its suggestion, not the thread (#7272).
+          if (!composing(event)) onClose();
         }
       }}
     >
@@ -1760,6 +1799,7 @@ export function ThreadView({
                 by={namedAfter(message, pending[index - 1])}
                 closed={!env.canOperate}
                 machines={workMachines}
+                runsHeld={runsHeld}
                 taskKey={env.taskKey}
                 stopping={stopping}
                 asking={asking}
@@ -1819,8 +1859,7 @@ export function ThreadView({
               data-keeps-words=""
               onChange={(event) => setText(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing)
-                  return;
+                if (event.key !== "Enter" || event.shiftKey || composing(event)) return;
                 event.preventDefault();
                 // A held key sends nothing (#5578), such as words that came back refused.
                 if (!event.repeat) void send();

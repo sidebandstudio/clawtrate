@@ -83,7 +83,7 @@ import { canManage, failedRunOffer } from "./runnable.ts";
 import { ScheduleList, Templates } from "./Schedule.tsx";
 import { heldNotes, TeamRecovery, useTeamCheck } from "./TeamRecovery.tsx";
 import { templateDraft, type RoutineTemplate } from "./templates.ts";
-import { runTask, runTime, useRunRefresh } from "./runHistory.ts";
+import { runRevision, runTask, runTime, useRunRefresh } from "./runHistory.ts";
 import { OldRuns } from "./OldRuns.tsx";
 import { useKeyedRead, type Read } from "./read.ts";
 import { useReadRun, type Reading } from "./readRun.ts";
@@ -961,14 +961,21 @@ export function RoutinesView({
   const gateway = state.connection.gatewayUrl ?? "";
   const [announcer, announce] = useAnnouncer();
   // Kept fewer routines than the gateway has: one bot's are read from the gateway when chosen.
-  const [botRead, retryBot] = useKeyedRead(
-    store.omitted > 0 && nav.bot !== null
-      ? // A host started again starts at another target (a random one, so a repeat is only very
-        // unlikely), so a list read before a host restarted is read again.
-        `${gateway}:${state.connection.target}:${nav.bot}:${store.revision}:${store.omitted}`
+  const calendar = isCalendar(nav.mode) && nav.routine === null;
+  const scope = `${JSON.stringify([state.botHomeId, gateway, shownStamp(state.connection)])}:${nav.bot ?? ""}`;
+  const visible = reading.shown && state.connection.status === "connected";
+  const [botList, retryBot] = useKeyedRead(
+    store.omitted > 0 && nav.bot !== null && (!calendar || visible)
+      ? `${scope}:${store.revision}:${store.omitted}`
       : null,
     () => bridge.invoke({ type: "readBotRoutines", botId: nav.bot! }),
   );
+  // Refreshing a bot's list mustn't unmount its calendar and lose the day in view.
+  const [previous, setPrevious] = useState<{ scope: string; read: typeof botList } | null>(null);
+  if (calendar && botList.status === "ready" && previous?.read !== botList)
+    setPrevious({ scope, read: botList });
+  const botRead =
+    calendar && botList.status === "loading" && previous?.scope === scope ? previous.read : botList;
 
   const fromBot = store.omitted > 0 && botRead.status === "ready" ? botRead.value.routines : [];
   const routine = nav.routine
@@ -1516,13 +1523,6 @@ export function RoutinesView({
     ["Calendar", span],
     ["History", "history"],
   ];
-  // As routines run, History reads its first page again.
-  const ranRevision = store.routines
-    .map(
-      (each) =>
-        `${each.id}:${each.lastRunAt}:${each.lastTurn}:${each.waitsOn}:${each.runsToCome}:${each.runningAt}:${each.waitingSessionKey}`,
-    )
-    .join(",");
   const firstEver = admin && store.routines.length === 0 && store.omitted === 0 && nav.bot === null;
 
   return (
@@ -1863,14 +1863,14 @@ export function RoutinesView({
                 gateway={gateway}
                 target={state.connection.target}
                 bot={nav.bot}
-                revision={ranRevision}
+                revision={store.routines.map(runRevision).join(",")}
                 now={now}
                 ownerOf={runOwner}
                 onOpen={showRun}
               />
             ) : isCalendar(mode) ? (
               <CalendarTab
-                gateway={gateway}
+                scope={visible ? scope : null}
                 routines={listed}
                 botId={nav.bot}
                 bots={bots}

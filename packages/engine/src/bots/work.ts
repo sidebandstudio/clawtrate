@@ -333,6 +333,9 @@ export function botEffectHandlers(
           ? await copyBot(botsRoot, {
               ...input,
               copyOf,
+              ...(payload.copySource !== undefined && {
+                sourceCreatedAt: (payload.copySource as Bot).createdAt,
+              }),
               checkSource,
               references: () => record.referencesGiven(copyOf),
             }).catch((error: unknown) => {
