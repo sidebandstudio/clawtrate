@@ -335,10 +335,37 @@ function ownTurn(db: DatabaseSync, botId: string, taskId: string, turnId: string
     .get(turnId, taskId, botId);
 }
 
+// A run of the routine that began as a brief, or never began, and published none.
+const UNPUBLISHED = `(turns.id IS NOT NULL
+  AND (turns.started_at IS NULL OR EXISTS (SELECT 1 FROM brief_handoffs AS hand
+    WHERE hand.turn_id = turns.id AND hand.check_in_id = :id))
+  AND NOT EXISTS (SELECT 1 FROM messages WHERE messages.task_id = turns.task_id
+    AND messages.turn_id = turns.id AND messages.brief_json IS NOT NULL))`;
+const RUNS = `FROM check_in_runs AS runs LEFT JOIN turns ON turns.id = runs.turn_id
+  WHERE runs.check_in_id = :id`;
+
+/**
+ * When the routine first tried to write the brief it has not published yet, or null for no try
+ * before the run `turn`. The tries go back to the last run sent that was none: it published, ran
+ * as a plain routine, or its chat was deleted, so what it told is not known.
+ */
+function firstTry(db: DatabaseSync, id: string, turn: string): number | null {
+  const row = db
+    .prepare(
+      `SELECT MIN(COALESCE(turns.started_at, runs.fired_at)) AS first ${RUNS}
+         AND runs.status IN ('sent', 'failed')
+         AND runs.rowid > COALESCE((SELECT MAX(runs.rowid) ${RUNS} AND runs.status = 'sent'
+           AND runs.turn_id IS NOT :turn AND NOT ${UNPUBLISHED}), 0)`,
+    )
+    .get({ id, turn });
+  return row?.first == null ? null : Number(row.first);
+}
+
 /**
  * Since when a run reads: when the last run that published a brief began (its turn's start, even
  * if that turn failed after publishing; a run that published nothing moves nothing), else a day
- * before this run's own turn began; and when its own turn began. The last run is the routine's
+ * before this run's own turn began, or for a routine before its first try since (`firstTry`), so
+ * a first brief that fails hides nothing; and when its own turn began. The last run is the routine's
  * (`checkInId`), or for a brief with no routine (`checkInId` null) the last in its task
  * (`taskId`). Only a brief with the same reach counts: at home or away. Undefined before the turn begins.
  */
@@ -364,8 +391,12 @@ function sinceOf(
     .get(checkInId === null ? { task: taskId, turn: turnId } : { id: checkInId, turn: turnId });
   if (row?.started == null) return undefined;
   const started = Number(row.started);
+  const tried = row.last == null && checkInId !== null ? firstTry(db, checkInId, turnId) : null;
   return {
-    since: row.last != null ? Number(row.last) : started - BRIEF_FIRST_SINCE_MS,
+    since:
+      row.last != null
+        ? Number(row.last)
+        : Math.min(started, tried ?? started) - BRIEF_FIRST_SINCE_MS,
     started,
     elsewhere: worksElsewhere(row.works_on as string | null),
   };
