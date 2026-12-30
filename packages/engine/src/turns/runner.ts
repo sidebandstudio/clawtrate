@@ -489,20 +489,12 @@ export interface TurnClock {
   readonly timeZone?: string;
 }
 
-/** Count sleep by the wall clock, but never lose working time to a clock set back.
- * Read at each limit check and at both ends of a wait for a person. */
+/** Count sleep by the wall clock, but never lose working time to a clock set back. Both run from
+ * the start, never from the last look: a clock put right again would count as sleep. */
 function turnAge(clock: TurnClock, startedAt: number) {
-  let wall = clock.now();
-  let awake = clock.elapsed?.() ?? 0;
-  let age = Math.max(0, wall - startedAt);
-  return () => {
-    const now = clock.now();
-    const tick = clock.elapsed?.() ?? 0;
-    age += Math.max(now - wall, tick - awake);
-    wall = now;
-    awake = tick;
-    return age;
-  };
+  const elapsed = () => clock.elapsed?.() ?? 0;
+  const before = Math.max(0, clock.now() - startedAt) - elapsed();
+  return () => Math.max(clock.now() - startedAt, before + elapsed());
 }
 
 export interface TurnRunnerOptions {
