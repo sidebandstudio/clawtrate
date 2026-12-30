@@ -804,3 +804,21 @@ it("#7464: New bot starts on a plan that was named before one that wasn't, and o
   expect(pick([claude, codex])).toBe("codex:codex");
   expect(pick([claude])).toBe("claude:claude");
 });
+
+it.each(["", "Keeps the seed list."])(
+  "#7994: New bot keeps a typed Juniper after a restart with job '%s'",
+  async (job) => {
+    const at = await world("codex");
+    await at.before();
+    const form = await at.open();
+    await form.type("b-name", "Juniper");
+    if (job) await form.type("b-job", job);
+    await form.close();
+    vi.resetModules();
+    const { takeForm } = await import("../src/bots/bot-forms.ts");
+    expect(takeForm(at.me.client.state.connection.gatewayId)).toMatchObject({
+      name: "Juniper",
+      job,
+    });
+  },
+);

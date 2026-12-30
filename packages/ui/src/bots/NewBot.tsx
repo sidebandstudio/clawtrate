@@ -190,6 +190,7 @@ type Draft = {
   homeId: string | undefined;
   chosenOn: ReadStamp | null;
   name: string;
+  typedName?: boolean;
   /** What the person says the bot is for, kept as their text: required in New bot, optional first. */
   job: string;
   jobs?: JobDrafts | undefined;
@@ -2130,7 +2131,7 @@ export function NewBot({
           data-refused={nameRefused ? "" : undefined}
           aria-describedby={nameRefused ? "b-name-error" : undefined}
           onChange={(event) => {
-            setDraft((was) => ({ ...was, name: event.target.value }));
+            setDraft((was) => ({ ...was, name: event.target.value, typedName: true }));
             setNameRefused(null);
           }}
           onKeyDown={(event) => {
