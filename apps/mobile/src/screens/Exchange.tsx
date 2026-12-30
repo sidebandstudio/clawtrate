@@ -1,18 +1,7 @@
-import type { Bot, ClawtrateState, ExchangePlace } from "@clawtrate/core";
-import { NotAvailable } from "@clawtrate/engine-client";
-import { useCallback, useEffectEvent, useLayoutEffect, useState } from "react";
+import type { Bot, ClawtrateState } from "@clawtrate/core";
 import { ScrollView, View } from "react-native";
-import {
-  backTo,
-  exchangeSignal,
-  olderMessages,
-  replyGone,
-  withEarlier,
-  withNewest,
-  type HeldExchange,
-} from "../../../../packages/ui/src/cards/exchange-pages.ts";
+import { olderMessages, replyGone } from "../../../../packages/ui/src/cards/exchange-pages.ts";
 import { stampTime } from "../../../../packages/ui/src/format.ts";
-import { sameShown } from "../../../../packages/ui/src/stamp.ts";
 import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
 import { Avatar } from "../components/Avatar.tsx";
 import { Markdown } from "../components/Markdown.tsx";
@@ -23,6 +12,7 @@ import { SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
 import { BackButton } from "../components/Top.tsx";
 import { Button, PageTitle, Txt } from "../components/ui.tsx";
 import { VerticalBar, useVerticalBar } from "../components/VerticalBar.tsx";
+import { useExchange } from "../exchange.ts";
 import { useMachine } from "../machine.ts";
 import { scrubText } from "../presentation/action-details.ts";
 import { notConnected } from "../presentation/gateway-state.ts";
@@ -30,99 +20,6 @@ import { updateExchange } from "../presentation/messaged.ts";
 import { barBack } from "../presentation/vertical-bar.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH } from "../theme/index.ts";
-
-function useExchange(state: ClawtrateState, taskKey: string, botId: string) {
-  const { send, client } = useRuntime();
-  const { gatewayId, target, connectedAt } = state.connection;
-  const signal = exchangeSignal(state, taskKey, botId);
-  const online = signal !== null;
-  const [held, setHeld] = useState<HeldExchange | null>(null);
-  const [failed, setFailed] = useState<"newest" | "earlier" | "unsupported" | null>(null);
-  const [again, setAgain] = useState(0);
-  const [before, setBefore] = useState<ExchangePlace | null>(null);
-  const current = useCallback(() => {
-    const { connection } = client.store.get();
-    return (
-      connection.status === "connected" && sameShown({ gatewayId, target, connectedAt }, connection)
-    );
-  }, [client, gatewayId, target, connectedAt]);
-  const read = useCallback(
-    async (place?: ExchangePlace) => {
-      const page = await send({
-        type: "readExchange",
-        key: taskKey,
-        botId,
-        stamp: { gatewayId, target },
-        ...(place && { before: place }),
-      });
-      if (!current()) throw new Error("Connection changed");
-      if (page.status === "unsupported") throw new NotAvailable();
-      return page;
-    },
-    [send, taskKey, botId, gatewayId, target, current],
-  );
-  const known = useEffectEvent(() => new Set(held?.messages.map((each) => each.id)));
-
-  useLayoutEffect(() => {
-    if (signal === null) return;
-    let live = true;
-    const ids = known();
-    const newest = async () => {
-      const page = await read();
-      if (!live) return;
-      const joined = ids.size
-        ? await backTo(ids, page, async (place) => {
-            const earlier = await read(place);
-            if (!live) throw new Error("Closed");
-            return earlier;
-          })
-        : page;
-      if (!live) return;
-      setHeld((now) => withNewest(now, joined));
-      setFailed((now) => (now === "earlier" ? now : null));
-    };
-    void newest().catch((error) => {
-      if (live && current()) setFailed(error instanceof NotAvailable ? "unsupported" : "newest");
-    });
-    return () => {
-      live = false;
-    };
-  }, [signal, read, again, current]);
-
-  // A new message changes the newest read, but not the cursor an earlier page was asked for.
-  useLayoutEffect(() => {
-    if (!before || !online) return;
-    let live = true;
-    void read(before).then(
-      (page) => {
-        if (!live) return;
-        setHeld((now) => withEarlier(now, page));
-        setBefore(null);
-      },
-      (error) => {
-        if (!live || !current()) return;
-        setBefore(null);
-        setFailed(error instanceof NotAvailable ? "unsupported" : "earlier");
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [before, online, current, read]);
-
-  return {
-    held,
-    online,
-    failed,
-    busy: !!before,
-    earlier: () => setBefore(held?.earlier ?? null),
-    retry: () => {
-      setFailed(null);
-      if (failed === "earlier") setBefore(held?.earlier ?? null);
-      else setAgain((n) => n + 1);
-    },
-  };
-}
 
 export function Exchange({
   state,
@@ -145,16 +42,22 @@ export function Exchange({
 }) {
   const { redact, redactExcerpt } = useRuntime();
   const machine = useMachine();
-  const { held, online, failed, busy, earlier, retry } = useExchange(state, taskKey, other.id);
+  const { held, online, failed, busy, earlier, retry } = useExchange(
+    taskKey,
+    other.id,
+    state.connection,
+  );
   const navBar = useNavBar();
   const rail = useVerticalBar();
-  const title = redact(`${me.name} and ${other.name}`);
+  const meName = scrubText(me.name, redact);
+  const otherName = scrubText(other.name, redact);
+  const title = `${meName} and ${otherName}`;
   const notice = () => {
     if (!online) return notConnected(machine);
     if (failed === "unsupported") return updateExchange(machine);
     if (failed) return "Couldn't load this exchange.";
     if (!held) return "Loading messages…";
-    if (held.older) return olderMessages(other.name);
+    if (held.older) return olderMessages(otherName);
     return held.messages.length ? null : "No messages in this exchange.";
   };
   const note = notice();
@@ -197,7 +100,7 @@ export function Exchange({
                   accessibilityRole={failed ? "alert" : undefined}
                   style={!held?.messages.length && { textAlign: "center" }}
                 >
-                  {note}
+                  {scrubText(note, redact)}
                 </Txt>
               )}
               {online &&
@@ -222,7 +125,7 @@ export function Exchange({
             </View>
             {held?.messages.map((message) => {
               const writer = message.botId === me.id ? me : other;
-              const name = redact(writer.name);
+              const name = writer === me ? meName : otherName;
               const time = stampTime(message.at);
               return (
                 <View key={message.id} collapsable={false} style={{ gap: S["space-2"] }}>
@@ -247,7 +150,10 @@ export function Exchange({
                   </View>
                   {!!message.text && (
                     <Markdown
-                      text={message.cut ? redactExcerpt(message.text) : redact(message.text)}
+                      text={scrubText(
+                        message.cut ? redactExcerpt(message.text) : message.text,
+                        redact,
+                      )}
                       onScreen
                       selectable
                     />
@@ -261,7 +167,7 @@ export function Exchange({
                     }))}
                     opening={files}
                   />
-                  {message.replyGone && <Txt color="text-muted">{replyGone(other.name)}</Txt>}
+                  {message.replyGone && <Txt color="text-muted">{replyGone(otherName)}</Txt>}
                 </View>
               );
             })}

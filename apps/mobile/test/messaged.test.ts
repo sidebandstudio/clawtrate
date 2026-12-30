@@ -1018,7 +1018,7 @@ const page = (
   })),
 });
 
-async function exchangeChat(read: (command: ReadExchange) => Promise<ExchangeRead>) {
+async function exchangeChat(read: (command: ReadExchange) => Promise<ExchangeRead>, me = OTTO) {
   const history = sentHistory();
   history.runs[0]!.steps[1]!.messaged = {
     taskId: MARLOW_KEY,
@@ -1030,7 +1030,7 @@ async function exchangeChat(read: (command: ReadExchange) => Promise<ExchangeRea
     ...state,
     connection: { ...state.connection, engine: true, computer: "Garden Mac" },
   }));
-  const drawn = await draw(client, task, OTTO, { dark: true }, read);
+  const drawn = await draw(client, task, me, { dark: true }, read);
   const toggle = () => press(card(drawn, "Messaged Marlow"));
   const open = () => press(one(drawn, "open-exchange"));
   const screen = () => one(drawn, "exchange");
@@ -1039,8 +1039,121 @@ async function exchangeChat(read: (command: ReadExchange) => Promise<ExchangeRea
     screen()
       .findAll((node) => String(node.type) === "Markdown")
       .map((node) => node.props.text);
-  return { client, task, drawn, toggle, open, screen, back, messages };
+  const signal = () =>
+    act(async () =>
+      client.run(task.key, "run-0", (run) => ({
+        ...run,
+        steps: [
+          ...run.steps,
+          toolStep(`next-${run.steps.length}`, "sessions_send", { messaged: { botId: "marlow" } }),
+        ],
+      })),
+    );
+  return { client, task, drawn, toggle, open, screen, back, messages, signal };
 }
+
+it("#8197: selectable exchange text, writer labels, notes and file names hide encoded credentials", async () => {
+  const hidden = encoded(SECRET);
+  const answer = page("ab");
+  answer.messages[0]!.text = "Run `" + hidden + "`";
+  answer.messages[1]!.text = "Start " + hidden;
+  answer.messages[1]!.cut = true;
+  answer.messages[1]!.files = [
+    { artifactId: "plan", name: hidden + ".txt", mimeType: "text/plain", sizeBytes: 2 },
+  ];
+  const { client, drawn, toggle, open, screen, messages } = await exchangeChat(
+    async () => answer,
+    bot("otto", "Otto " + hidden),
+  );
+  await toggle();
+  await open();
+  expect(messages()).toEqual([`Run ${REDACTED}`, `Start ${REDACTED}`]);
+  expect(all(drawn, "exchange-writer")[0]!.props.accessibilityLabel).toContain(`Otto ${REDACTED}`);
+  expect(one(drawn, "bot-file-info").props.accessibilityLabel).not.toContain(hidden);
+  await act(async () =>
+    client.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, status: "reconnecting", computer: "Garden " + hidden },
+    })),
+  );
+  expect(textOf(screen())).toContain(`Not connected to Garden ${REDACTED}`);
+  expect(textOf(screen())).not.toContain(hidden);
+});
+
+it("#8197: slow newest and catch-up reads finish through bursts of changes with one follow-up", async () => {
+  const first = Promise.withResolvers<ExchangeRead>();
+  const middle = Promise.withResolvers<ExchangeRead>();
+  const newest = vi
+    .fn<() => Promise<ExchangeRead>>()
+    .mockReturnValueOnce(first.promise)
+    .mockResolvedValueOnce(page("ef", place))
+    .mockResolvedValue(page("fg", place));
+  const { toggle, open, signal, messages } = await exchangeChat(async ({ startedKey, before }) =>
+    startedKey ? page("ab") : before ? middle.promise : newest(),
+  );
+  await toggle();
+  await open();
+  for (let i = 0; i < 5; i++) await signal();
+  await act(async () => first.resolve(page("ab")));
+  expect(messages()).toEqual(["a", "b"]);
+  expect(newest).toHaveBeenCalledTimes(2);
+  await signal();
+  await signal();
+  expect(newest).toHaveBeenCalledTimes(2);
+  await act(async () => middle.resolve(page("bcd")));
+  expect(messages()).toEqual([..."abcdefg"]);
+  expect(newest).toHaveBeenCalledTimes(3);
+});
+
+it.each(["earlier", "newest"])(
+  "#8197: Try again retries both failed pages when %s failed last",
+  async (last) => {
+    const earlier = Promise.withResolvers<ExchangeRead>();
+    const newest = Promise.withResolvers<ExchangeRead>();
+    const readEarlier = vi
+      .fn<() => Promise<ExchangeRead>>()
+      .mockReturnValueOnce(earlier.promise)
+      .mockResolvedValue(page("ab"));
+    const readNewest = vi
+      .fn<() => Promise<ExchangeRead>>()
+      .mockResolvedValueOnce(page("cd", place))
+      .mockReturnValueOnce(newest.promise)
+      .mockResolvedValue(page("de", place));
+    const { toggle, open, signal, drawn, messages } = await exchangeChat(
+      async ({ startedKey, before }) =>
+        startedKey ? page("cd") : before ? readEarlier() : readNewest(),
+    );
+    await toggle();
+    await open();
+    await press(one(drawn, "exchange-earlier"));
+    await signal();
+    for (const read of last === "earlier" ? [newest, earlier] : [earlier, newest])
+      await act(async () => read.reject(new Error("Failed")));
+    await press(one(drawn, "exchange-retry"));
+    expect(messages()).toEqual([..."abcde"]);
+    expect(all(drawn, "exchange-retry")).toHaveLength(0);
+  },
+);
+
+it("#8197: the open card keeps its action while refreshes wait and never overlaps reads", async () => {
+  const waiting = Promise.withResolvers<ExchangeRead>();
+  const read = vi
+    .fn<() => Promise<ExchangeRead>>()
+    .mockResolvedValueOnce(page("ab"))
+    .mockReturnValueOnce(waiting.promise)
+    .mockResolvedValue({ ...page("ab"), asked: 1 });
+  const { drawn, toggle, signal } = await exchangeChat(read);
+  await toggle();
+  const action = one(drawn, "open-exchange");
+  await signal();
+  expect(one(drawn, "open-exchange")).toBe(action);
+  await signal();
+  await signal();
+  expect(read).toHaveBeenCalledTimes(2);
+  await act(async () => waiting.resolve(page("ab")));
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(all(drawn, "open-exchange")).toHaveLength(0);
+});
 
 it("#8197: only an opened card with more than one request offers Open full exchange", async () => {
   const read = vi.fn(async (_command: ReadExchange) => ({ ...page("ab"), asked: 1 }));

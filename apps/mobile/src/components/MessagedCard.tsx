@@ -11,19 +11,9 @@
 // view's (presentation/messaged.ts). Nothing but the avatars moves, and they hold still with Reduce
 // Motion, as everywhere (`Creature`).
 
-import { gatewayStamp, sameStamp, type Bot, type GatewayStamp } from "@clawtrate/core";
-import { exchangeSignal, hasMore } from "../../../../packages/ui/src/cards/exchange-pages.ts";
-import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
+import type { Bot, GatewayStamp } from "@clawtrate/core";
 import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
-import {
-  createContext,
-  useContext,
-  useSyncExternalStore,
-  useEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AccessibilityInfo,
   Pressable,
@@ -35,7 +25,8 @@ import { useView } from "../../../../packages/ui/src/actions/view-state.ts";
 import { callRaw } from "../../../../packages/ui/src/cards/model.ts";
 import type { RawContent } from "../../../../packages/ui/src/cards/raw.ts";
 import { copiedWords, rawPlace, RAW_WORDS } from "../../../../packages/ui/src/cards/raw-format.ts";
-import { rawShown } from "../presentation/action-details.ts";
+import { useExchange } from "../exchange.ts";
+import { rawShown, scrubText } from "../presentation/action-details.ts";
 import {
   MESSAGED_WORDS as W,
   rawToCopy,
@@ -190,36 +181,20 @@ function ExchangeAction({
   drawnOn: GatewayStamp;
 }) {
   const open = useContext(OpenExchange);
-  const { client, send } = useRuntime();
+  const { redact } = useRuntime();
   const machine = useMachine();
-  const signal = useSyncExternalStore(client.store.subscribe, () => {
-    const state = client.store.get();
-    return sameStamp(drawnOn, state.connection) ? exchangeSignal(state, taskKey, other.id) : null;
-  });
-  const [read, retry] = useKeyedRead(
-    signal === null ? null : JSON.stringify([taskKey, other.id, startedKey, signal]),
-    () =>
-      send({
-        type: "readExchange",
-        key: taskKey,
-        botId: other.id,
-        startedKey,
-        stamp: gatewayStamp(drawnOn),
-      }),
-    client,
-  );
-  if (signal === null) return <Txt color="text-muted">{notConnected(machine)}</Txt>;
-  if (read.status === "error")
+  const { online, failed, retry, more } = useExchange(taskKey, other.id, drawnOn, startedKey);
+  if (!online) return <Txt color="text-muted">{scrubText(notConnected(machine), redact)}</Txt>;
+  if (failed === "unsupported")
+    return <Txt color="text-muted">{scrubText(updateExchange(machine), redact)}</Txt>;
+  if (failed && !more)
     return (
       <View>
         <Txt accessibilityRole="alert">Couldn't load this exchange.</Txt>
         <Button small label="Try again" onPress={retry} />
       </View>
     );
-  if (read.status !== "ready") return null;
-  if (read.value.status === "unsupported")
-    return <Txt color="text-muted">{updateExchange(machine)}</Txt>;
-  return open && hasMore(read.value) ? (
+  return open && more ? (
     <Button testID="open-exchange" small label="Open full exchange" onPress={() => open(other)} />
   ) : null;
 }
