@@ -1349,6 +1349,107 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
   const sentText = (chat: Awaited<ReturnType<typeof asked>>) =>
     JSON.stringify([chat.chat.sent("message.send"), chat.chat.sent("request.answer")]);
 
+  async function askAgain(secret = false) {
+    const storage = memoryStorage();
+    const drawn = await asked(ASKING, false, false, {
+      after: [
+        {
+          type: "ask",
+          id: "meal",
+          kind: "question",
+          prompt: "What should I pack for lunch?",
+          ...(secret && { secret: true as const }),
+        },
+      ],
+      runtime: { drafts: createDrafts(storage) },
+    });
+    const { chat, renderer, transcript } = drawn;
+    const { runId, id } = transcript().questions[0]!;
+    await act(async () => one(renderer, "composer-field").props.onChangeText("Follow the river"));
+    await act(async () => {
+      await chat.session.apply({ type: "stopRun", key: chat.key, runId: runId! });
+      await until(() => transcript().runs.find((run) => run.id === runId)?.state === "stopped");
+      await chat.session.apply({
+        type: "sendMessage",
+        key: chat.key,
+        text: "Plan lunch too",
+        mode: "auto",
+        attachmentIds: [],
+      });
+    });
+    await waitForScreen(() => all(renderer, "question-own").length === 2);
+    expect(drawn.runtime.drafts.questionId(draftOf(drawn))).toBe(id);
+    await press(all(renderer, "question-own")[1]!);
+    return { ...drawn, storage };
+  }
+
+  it("#8271: Own answer keeps both runs' words with their questions across a restart and a late answer", async () => {
+    const drawn = await askAgain();
+    const { chat, renderer, runtime, storage, transcript } = drawn;
+    expect(one(renderer, "composer-field").props.value).toBe("");
+    expect(all(renderer, "send")).toHaveLength(0);
+    await act(async () => one(renderer, "composer-field").props.onChangeText("Sandwiches"));
+    await press(all(renderer, "question-own")[0]!);
+    expect(one(renderer, "composer-field").props.value).toBe("Follow the river");
+    await act(async () => renderer.unmount());
+    await runtime.drafts.saveBeforePairing();
+    const drafts = createDrafts(storage, chat.me.client.store);
+    await drafts.ready;
+    const { renderer: again } = await drawAppearing(chat, chatScreen(chat), {
+      runtime: chat.runtime({ drafts }),
+      createNodeMock,
+    });
+    await waitForScreen(() => all(again, "question-own").length === 2);
+    expect(one(again, "composer-field").props.value).toBe("Follow the river");
+    await press(one(again, "send"));
+    await waitForScreen(() => drafts.questionId(draftOf(drawn)) === transcript().questions[1]!.id);
+    expect(one(again, "composer-field").props.value).toBe("Sandwiches");
+    await press(one(again, "send"));
+    await settle(() => chat.sent("request.answer").length === 2);
+    expect(chat.sent("request.answer")).toMatchObject([
+      { requestId: "route", answer: { text: "Follow the river" } },
+      { requestId: "meal", answer: { text: "Sandwiches" } },
+    ]);
+  });
+
+  it("#8271: closing the first answer never offers its words as the waiting run's answer", async () => {
+    const { renderer: first, chat, runtime } = await askAgain();
+    await act(async () => first.unmount());
+    const { renderer } = await drawAppearing(chat, chatScreen(chat), { runtime, createNodeMock });
+    await waitForScreen(() => all(renderer, "question-own").length === 2);
+    await press(all(renderer, "question-own")[0]!);
+    await focusField(renderer);
+    await press(one(renderer, "answer-clear"));
+    expect(one(renderer, "composer-field").props.value).toBe("Follow the river");
+    expect(all(renderer, "send-as-answer")).toHaveLength(0);
+  });
+
+  it("#8271: a late Send as the answer press cannot take another question's draft", async () => {
+    const drawn = await askAgain();
+    const { renderer, chat } = drawn;
+    await written(drawn, EARLIER);
+    const send = one(renderer, "send-as-answer").props.onPress;
+    await press(all(renderer, "question-own")[0]!);
+    await act(async () => one(renderer, "composer-field").props.onChangeText("Along the river"));
+    await act(async () => send());
+    expect(chat.sent("request.answer")).toEqual([]);
+  });
+
+  it("#8271: switching to a private question keeps the other answer out of the message and the secret out of storage", async () => {
+    const drawn = await askAgain(true);
+    const { renderer, runtime, storage } = drawn;
+    expect(one(renderer, "composer-field").props.value).toBe("");
+    expect(runtime.drafts.aside(draftOf(drawn))).toBe("");
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await press(all(renderer, "question-own")[0]!);
+    expect(one(renderer, "composer-field").props.value).toBe(TYPED);
+    await runtime.drafts.saveBeforePairing();
+    expect(JSON.stringify([...storage.data])).not.toContain(TYPED);
+    await act(async () => one(renderer, "composer-field").props.onChangeText(""));
+    await press(all(renderer, "question-own")[0]!);
+    expect(one(renderer, "composer-field").props.value).toBe("Follow the river");
+  });
+
   it("#8183: a saved or held app change keeps its task while an early answer sends on its own", async () => {
     for (const via of ["load", "held", "refused"]) {
       const drawn = await asked();

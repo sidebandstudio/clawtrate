@@ -990,7 +990,8 @@ export function Composer({
         label="Send as the answer"
         disabled={asMessage.submitting}
         onPress={() => {
-          drafts.set(draftKey, drafts.get(draftKey), undefined, undefined, asMessage.id);
+          if (drafts.get(draftKey) !== text || drafts.questionId(draftKey)) return;
+          drafts.set(draftKey, text, undefined, undefined, asMessage.id);
           void sendAnswer(asMessage);
         }}
       />

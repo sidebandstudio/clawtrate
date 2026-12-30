@@ -279,6 +279,7 @@ import {
   type ShownRow,
 } from "../presentation/outbox.ts";
 import { oldestPending } from "../../../../packages/ui/src/cards/placement.ts";
+import { draftOf, typedDraft } from "../../../../packages/ui/src/cards/question-draft.ts";
 import { answerTarget, CLOSED_SECRET, questionKey } from "../question-drafts.ts";
 import { answersHere, withQuestions } from "../presentation/questions.ts";
 import { QuoteJumpContext, SentReplyQuotes, useQuoteMark } from "../components/ReplyQuotes.tsx";
@@ -1619,7 +1620,7 @@ export function Chat({
   const previewId = answering?.id ?? draft;
   // Words written before the question go as a message until the box is empty once (#5923).
   const asMessage =
-    draft === null && answerMode && !extras && !filesAttached && separateFor !== answerMode.card.id
+    draft === null && answerMode && !extras && !filesAttached && separateFor === null
       ? answerMode.card
       : null;
   const secret = useSyncExternalStore(drafts.subscribe, () => drafts.secret(draftKey));
@@ -1662,28 +1663,52 @@ export function Chat({
       : undefined,
   });
   const targetId = previewId ?? answerMode?.card.id;
-  const sendingAnswer = useSyncExternalStore(
-    targetId ? questions.subscribe : drafts.subscribe,
-    () => !!targetId && questions.get(questionKey(draftKey, targetId)).sending,
+  const answerEntry = useSyncExternalStore(targetId ? questions.subscribe : drafts.subscribe, () =>
+    targetId ? questions.get(questionKey(draftKey, targetId)) : null,
   );
+  const sendingAnswer = !!answerEntry?.sending;
+  // The waiting run can regain the box without a press when a late answer goes through.
+  useLayoutEffect(() => {
+    if (
+      !answering ||
+      !answerEntry ||
+      drafts.get(draftKey) ||
+      answering.questions.some((item) => item.secret)
+    )
+      return;
+    const words = draftOf(answerEntry.choices, answering.questions[0]!.id).own;
+    if (!words) return;
+    drafts.set(draftKey, words, undefined, undefined, answering.id);
+    questions.update(questionKey(draftKey, answering.id), (now) => ({ ...now, choices: {} }));
+  }, [answering, answerEntry, drafts, draftKey, questions]);
   // The card Answer or Own answer was pressed on: it comes into view once the keyboard leaves it
   // room (`revealAnswered`), unless the reader drags first or the box no longer answers it.
   const answerAsked = useRef<string | null>(null);
   const switchAnswer = (id: string, active: boolean) => {
     if (sendingAnswer || questions.get(questionKey(draftKey, id)).sending) return;
     // Words typed for a secret go as nothing else until the box is empty (#5923).
-    if (secret && !(active && drafts.questionId(draftKey) === id)) return;
+    const from = drafts.questionId(draftKey);
+    if (drafts.secret(draftKey) && !(active && from === id)) return;
     // Focusing the field while a turn waits must not keep an empty answer open after Stop.
     setOwn(active ? { draftKey, id, waitingId } : null);
-    const words = drafts.get(draftKey);
+    let words = drafts.get(draftKey);
+    if (active && from && from !== id) {
+      const previous = transcript?.questions.find((card) => card.id === from);
+      if (previous?.status === "pending" && !previous.questions.some((item) => item.secret))
+        questions.update(questionKey(draftKey, from), (now) => ({
+          ...now,
+          choices: { [previous.questions[0]!.id]: typedDraft(words) },
+          keepOwn: true,
+        }));
+      words = "";
+    }
     // The box's message waits aside while it answers, and comes back in front of a message.
     const question = transcript?.questions.find((card) => card.id === id);
     const parks =
       active &&
       words !== "" &&
-      (question?.questions.some((item) => item.secret)
-        ? drafts.questionId(draftKey) !== id
-        : drafts.questionId(draftKey) === null && drafts.separateFor(draftKey) !== id);
+      from === null &&
+      (question?.questions.some((item) => item.secret) || drafts.separateFor(draftKey) !== id);
     const aside = [drafts.aside(draftKey), parks ? words : ""].filter(Boolean).join("\n");
     drafts.set(
       draftKey,
