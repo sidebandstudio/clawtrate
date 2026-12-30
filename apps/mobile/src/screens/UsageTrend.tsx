@@ -1,6 +1,13 @@
 import { USAGE_RANGES, type ClawtrateState, type UsageView } from "@clawtrate/core";
 import { Host, Picker, Text as UIText } from "@expo/ui/swift-ui";
-import { labelsHidden, pickerStyle, tag, tint } from "@expo/ui/swift-ui/modifiers";
+import {
+  labelsHidden,
+  lineLimit,
+  minimumScaleFactor,
+  pickerStyle,
+  tag,
+  tint,
+} from "@expo/ui/swift-ui/modifiers";
 import { useState } from "react";
 import { Pressable, useWindowDimensions, View } from "react-native";
 import Svg, { Circle, Path } from "react-native-svg";
@@ -196,7 +203,8 @@ export function UsageTrend({
   ];
   return (
     <>
-      <Host matchContents={{ vertical: true }} colorScheme={scheme}>
+      {/* Given the screen's safe area, a control scrolled near its edge is drawn below its place. */}
+      <Host matchContents={{ vertical: true }} ignoreSafeArea="all" colorScheme={scheme}>
         <Picker
           testID="usage-range"
           label="Usage range"
@@ -214,13 +222,20 @@ export function UsageTrend({
       {problem}
       <SettingsGroup>
         <View style={{ padding: S["space-4"], gap: S["space-2"] }}>
-          <Host matchContents={{ vertical: true }} colorScheme={scheme}>
+          <Host matchContents={{ vertical: true }} ignoreSafeArea="all" colorScheme={scheme}>
             <Picker
               testID="usage-figure"
               label="Choose a metric to chart"
               selection={figure}
               onSelectionChange={read.setFigure}
-              modifiers={[pickerStyle("menu"), labelsHidden(), tint(NATIVE_ACCENT)]}
+              // On a second line, the metric's name would run over the total below it.
+              modifiers={[
+                pickerStyle("menu"),
+                labelsHidden(),
+                lineLimit(1),
+                minimumScaleFactor(0.5),
+                tint(NATIVE_ACCENT),
+              ]}
             >
               {FIGURES.map((each) => (
                 <UIText key={each} modifiers={[tag(each)]}>
@@ -230,7 +245,7 @@ export function UsageTrend({
             </Picker>
           </Host>
           {botId === null && (
-            <Host matchContents={{ vertical: true }} colorScheme={scheme}>
+            <Host matchContents={{ vertical: true }} ignoreSafeArea="all" colorScheme={scheme}>
               <Picker
                 testID="usage-grouping"
                 label="Compare usage by"
