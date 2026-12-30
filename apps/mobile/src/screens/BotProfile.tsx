@@ -68,6 +68,8 @@ import { nestingOf } from "../../../../packages/ui/src/work/markdown-nesting.ts"
 import { Markdown } from "../components/Markdown.tsx";
 import type { SourceChat } from "../../../../packages/ui/src/memory/source-chat.ts";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
+import { PREVIEW_CONTEXT } from "../../../../packages/ui/src/memory/context-preview.ts";
+import { ContextPreview } from "../components/ContextPreview.tsx";
 import { MemoryList } from "../components/MemoryList.tsx";
 import { MEMORY_WORDS } from "../presentation/memory.ts";
 import { folderWords } from "../../../../packages/ui/src/live.ts";
@@ -133,6 +135,7 @@ type Detail =
   /** `inMemories`: opened from the Memory page, which Back goes back to. */
   | { kind: "memory"; path: string; inMemories?: true }
   | { kind: "memories" }
+  | { kind: "context" }
   | { kind: "skill"; key: string }
   | { kind: "rules" }
   | { kind: "model" };
@@ -769,7 +772,8 @@ export function BotProfile({
   const instruction = (file: InstructionFile) => (file === "AGENTS.md" ? agents : soul);
   const retryInstruction = (file: InstructionFile) =>
     file === "AGENTS.md" ? retryAgents : retrySoul;
-  const inMemories = detail?.kind === "memory" && detail.inMemories === true;
+  const inMemories =
+    detail?.kind === "context" || (detail?.kind === "memory" && detail.inMemories === true);
   const close = () => (detail ? setDetail(inMemories ? { kind: "memories" } : null) : onBack());
   const detailBack = inMemories ? BACK_TO_MEMORY : "Back to profile";
   const rootName = (path: string) =>
@@ -781,19 +785,20 @@ export function BotProfile({
         : "Skill"
       : detail?.kind === "memories"
         ? MEMORY_WORDS.title
-        : detail?.kind === "memory"
-          ? isRoot
-            ? rootName(detail.path)
-            : clean(inMemories ? noteTitle(detail.path) : detail.path)
-          : detail?.kind === "rules"
-            ? RULES_LABEL
-            : detail?.kind === "model"
-              ? MODEL
-              : detail && INSTRUCTION_NAMES[detail.name];
+        : detail?.kind === "context"
+          ? PREVIEW_CONTEXT
+          : detail?.kind === "memory"
+            ? isRoot
+              ? rootName(detail.path)
+              : clean(inMemories ? noteTitle(detail.path) : detail.path)
+            : detail?.kind === "rules"
+              ? RULES_LABEL
+              : detail?.kind === "model"
+                ? MODEL
+                : detail && INSTRUCTION_NAMES[detail.name];
   const usesProfile = bot.usesProfile !== false;
   const memoriesPage = detail?.kind === "memories" && at !== null && pageItems !== null;
-  // Memory stays mounted under a note opened from it, as the profile stays under its pages, so Back
-  // finds it where it was left, at the Notes group.
+  // Keep Memory mounted under its pages so Back finds the list where it was left.
   const memoriesShown = memoriesPage || (inMemories && pageItems !== null);
   // A change on the memory page is held to the bot list it was made from, then read again.
   const memoryStamp = () => {
@@ -904,6 +909,7 @@ export function BotProfile({
         )
       }
       files={memory.status === "ready" ? memory.value.files : []}
+      preview={() => setDetail({ kind: "context" })}
       open={(path) => setDetail({ kind: "memory", path, inMemories: true })}
     />
   );
@@ -1414,7 +1420,6 @@ export function BotProfile({
           page={detail.kind}
           left={left}
           onBack={close}
-          // A note opened from Memory uncovers it, not the profile under both.
           onPreview={inMemories ? setNoteReveal : setReveal}
         >
           <ScreenFrame
@@ -1440,14 +1445,22 @@ export function BotProfile({
                     </ClockRow>
                   )}
                 </ScreenScrollHeader>
-                {detail.kind === "rules" || detail.kind === "model" ? (
+                {detail.kind === "rules" || detail.kind === "model" || detail.kind === "context" ? (
                   <>
                     {!sideIndicators && !foldedBar && !navBar && (
                       <View style={{ paddingHorizontal: S["space-4"] }}>
                         <Title text={detailTitle} active={visible} />
                       </View>
                     )}
-                    {at === null ? (
+                    {detail.kind === "context" ? (
+                      <ContextPreview
+                        botId={bot.id}
+                        name={name}
+                        scope={engine && visible ? instructionsKey : null}
+                        connection={connection}
+                        where={machine}
+                      />
+                    ) : at === null ? (
                       <Txt color="text-muted" style={{ padding: S["space-4"] }}>
                         {notConnected(machine)}
                       </Txt>
