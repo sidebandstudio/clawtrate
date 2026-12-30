@@ -200,6 +200,7 @@ export interface PushClockTime {
 }
 
 export interface KeptActivity {
+  route?: string;
   turnId: string;
   since: number;
   address?: string;

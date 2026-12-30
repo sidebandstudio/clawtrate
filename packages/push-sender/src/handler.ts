@@ -199,9 +199,24 @@ export function createHandler(options: HandlerOptions): Handler {
     if (size > MAX_BODY_BYTES && purpose !== "widgets") return answer(400);
     let sent;
     if (purpose === "widgets") {
-      const { sealed } = body;
+      const { sealed, startedAt, revision } = body;
+      let version;
+      if (startedAt !== undefined || revision !== undefined) {
+        if (
+          typeof startedAt !== "number" ||
+          !Number.isSafeInteger(startedAt) ||
+          startedAt < 0 ||
+          typeof revision !== "number" ||
+          !Number.isSafeInteger(revision) ||
+          revision < 0
+        )
+          return answer(400);
+        version = { startedAt, revision };
+      }
       if (
-        Object.keys(body).some((key) => !["address", "engineId", "sealed"].includes(key)) ||
+        Object.keys(body).some(
+          (key) => !["address", "engineId", "sealed", "startedAt", "revision"].includes(key),
+        ) ||
         !printable(engineId, MAX_ID_CHARS) ||
         (sealed !== undefined &&
           (typeof sealed !== "string" ||
@@ -211,7 +226,7 @@ export function createHandler(options: HandlerOptions): Handler {
       )
         return answer(400);
       if (!refreshes(address)) return answer(429);
-      if (sealed !== undefined) store.keep(address, engineId, sealed);
+      if (sealed !== undefined) store.keep(address, engineId, sealed, version);
       sent = await apns.send(
         token,
         environment,
@@ -220,13 +235,13 @@ export function createHandler(options: HandlerOptions): Handler {
         5,
       );
     } else {
-      if (
-        !printable(engineId, MAX_ID_CHARS) ||
-        !printable(botId, MAX_ID_CHARS) ||
-        !printable(taskId, MAX_ID_CHARS)
-      )
-        return answer(400);
       if (purpose === "alerts") {
+        if (
+          !printable(engineId, MAX_ID_CHARS) ||
+          !printable(botId, MAX_ID_CHARS) ||
+          !printable(taskId, MAX_ID_CHARS)
+        )
+          return answer(400);
         const approval = turnId !== undefined || requestId !== undefined;
         if (
           typeof kind !== "string" ||
@@ -260,12 +275,14 @@ export function createHandler(options: HandlerOptions): Handler {
           10,
         );
       } else {
-        const { event, state, since } = body;
+        const { event, state, since, route } = body;
         const start = event === "start";
         const waiting = state === "needsYou";
         if (
-          Object.keys(body).length !== 8 ||
-          !printable(turnId, MAX_ID_CHARS) ||
+          Object.keys(body).length !== 5 ||
+          typeof route !== "string" ||
+          route.length > MAX_BRIEF_CHARS ||
+          !/^[A-Za-z0-9_-]+$/.test(route) ||
           (purpose === "activity-start" ? !start : event !== "update" && event !== "end") ||
           (event === "end"
             ? state !== "done" && state !== "stopped" && state !== "failed"
@@ -278,13 +295,15 @@ export function createHandler(options: HandlerOptions): Handler {
           return answer(400);
         if (!(start ? starts(address) : pushLimit(address)) || (waiting && !urgent(address)))
           return answer(429);
+        const timestamp = Math.floor(now() / 1000);
         const aps = {
-          timestamp: Math.floor(now() / 1000),
+          timestamp,
+          ...(event !== "end" && { "stale-date": timestamp + 3600 }),
           event,
           "content-state": { state, since },
           ...(start && {
             "attributes-type": "BotActivity",
-            attributes: { engineId, botId, taskId, turnId },
+            attributes: { route },
             "input-push-token": 1,
           }),
           ...((start || waiting) && {

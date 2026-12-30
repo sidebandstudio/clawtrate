@@ -29,6 +29,7 @@ export type WidgetsFor = (
 type Phone = ReturnType<Devices["pushTargets"]>[number];
 type Status = "working" | "needsYou" | "done" | "failed" | "stopped";
 interface Activity {
+  route?: string;
   address?: string;
   sent?: Status;
   sending?: boolean;
@@ -54,13 +55,17 @@ export function widgetPushes(options: {
   connected(id: string): boolean;
   standing(scopes: readonly Scope[], id: string): Standing | undefined;
   widgets: WidgetsFor;
+  version(): { startedAt: number; revision: number };
   log?: (line: string) => void;
 }) {
   const { record, devices, notifier, clock, connected, standing, widgets, log } = options;
   const { engineId } = record;
-  const startedAt = clock.now();
+
   const runs = new Map<string, Run>();
-  const cooling = new Map<string, { cancel: () => void; changed: boolean; retry: boolean }>();
+  const cooling = new Map<
+    string,
+    { cancel: () => void; changed: boolean; retry: boolean; sending: boolean }
+  >();
   // The runs each closed phone last heard of, for its "Working now" widget.
   const heard = new Map<string, string>();
   let changedAt = -Infinity;
@@ -73,8 +78,12 @@ export function widgetPushes(options: {
     if (run.phones.delete(id)) devices.keepActivity(id, run.turnId);
   };
   const forgetWidgets = (id: string) => {
-    cooling.get(id)?.cancel();
-    cooling.delete(id);
+    const entry = cooling.get(id);
+    if (entry) {
+      entry.cancel();
+      entry.changed = entry.retry = false;
+      if (!entry.sending) cooling.delete(id);
+    }
     heard.delete(id);
   };
   const forget = (id: string) => {
@@ -98,7 +107,6 @@ export function widgetPushes(options: {
     } else if (body.sealed !== undefined) delete choices.widgets;
     else if (body.event === "start") delete choices.activityStart;
     else return status;
-    if (!choices.widgets) delete choices.widgetSentAt;
     devices.setPush(phone.id, current.address, choices, phone.key);
     return status;
   };
@@ -141,11 +149,10 @@ export function widgetPushes(options: {
       pending.changed = true;
       return;
     }
-    let sending = false;
     let elapsed = false;
     const next = () => {
       if (cooling.get(id) !== entry) return;
-      if (sending) {
+      if (entry.sending) {
         elapsed = true;
         return;
       }
@@ -159,6 +166,7 @@ export function widgetPushes(options: {
       cancel: clock.after(left > 0 ? left : 60_000, next),
       changed: left > 0,
       retry: false,
+      sending: false,
     };
     cooling.set(id, entry);
     if (left > 0) return;
@@ -168,10 +176,11 @@ export function widgetPushes(options: {
       );
       const now = working(phone);
       heard.set(id, JSON.stringify(now));
+      const version = options.version();
       const sequence = record.sequence();
       const pack = () =>
         deflateRawSync(
-          JSON.stringify({ engineId, startedAt, sequence, widgets: kept, working: now }),
+          JSON.stringify({ engineId, ...version, sequence, widgets: kept, working: now }),
         );
       let data = pack();
       while (data.length + 103 > 48 * 1024) {
@@ -192,8 +201,9 @@ export function widgetPushes(options: {
       }
       const sealed = sealBrief(key, data);
       devices.widgetSent(id, clock.now());
-      sending = true;
-      void send(phone, { address: choices.widgets, engineId, sealed })
+      entry.sending = true;
+      const code = botCodeOf(id, engineId, "widgets");
+      void send(phone, { address: choices.widgets, engineId: code, ...version, sealed })
         .then((status) => {
           if (cooling.get(id) !== entry || status === 200) return;
           if (transient(status) && attempt < 2) {
@@ -207,8 +217,8 @@ export function widgetPushes(options: {
         })
         .catch(failed)
         .finally(() => {
-          sending = false;
-          if (elapsed) next();
+          entry.sending = false;
+          if (elapsed || phoneOf(id)?.choices !== choices) next();
         });
     } catch {
       failed();
@@ -218,6 +228,7 @@ export function widgetPushes(options: {
   const save = (run: Run, id: string, activity: Activity) => {
     const { sent, address } = activity;
     const kept: KeptActivity = { turnId: run.turnId, since: run.since };
+    if (activity.route) kept.route = activity.route;
     if (address) kept.address = address;
     if (sent === "working" || sent === "needsYou") kept.sent = sent;
     devices.keepActivity(id, run.turnId, kept);
@@ -257,6 +268,10 @@ export function widgetPushes(options: {
     if ((!known || start) && (end || !pushAllowed(choices, "activity", botId, taskId, clock.now())))
       return false;
     const activity: Activity = known ?? { attempts: 0 };
+    if (!activity.route) {
+      if (!key || known) return false;
+      activity.route = sealBrief(key, JSON.stringify({ engineId, botId, taskId, turnId }));
+    }
     if (address && activity.address !== address) {
       activity.address = address;
       phones.set(id, activity);
@@ -276,7 +291,6 @@ export function widgetPushes(options: {
     // If the engine stops before the answer, another start could create a duplicate.
     if (start) save(run, id, { ...activity, sent: status });
     activity.sending = true;
-    const code = choices.botCode && (key ? botCodeOf(key.auth, engineId, botId) : taskId);
     const again = () => {
       if (closed || phones.get(id) !== activity) return;
       const current = phoneOf(id);
@@ -284,10 +298,7 @@ export function widgetPushes(options: {
     };
     void send(phone, {
       address: target,
-      engineId,
-      botId: code ?? botId,
-      taskId,
-      turnId,
+      route: activity.route,
       event: start ? "start" : end ? "end" : "update",
       state: status,
       since,

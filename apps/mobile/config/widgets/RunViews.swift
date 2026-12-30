@@ -49,6 +49,9 @@ struct BotRun: Identifiable {
   var stale = false
   var asOf: Date?
   var expires: Date?
+  var asking: Bool { !stale && state == .needsYou }
+  var label: String { stale ? "Out of date" : state.label }
+  var tone: String { stale ? "quiet" : state.tone }
   var lastHeard: String? {
     guard stale, let asOf else { return nil }
     return "As of " + asOf.formatted(date: .omitted, time: .shortened)
@@ -66,7 +69,9 @@ struct RunFace: View {
 
   var body: some View {
     Group {
-      if let face = run.face, ink.plain {
+      if run.stale {
+        Image(systemName: "clock").resizable().scaledToFit().foregroundStyle(ink.color("quiet"))
+      } else if let face = run.face, ink.plain {
         // A tinted Home Screen keeps only how opaque a thing is, which makes a face a blob: so
         // bright parts are drawn solid and dark ones left open.
         ink.color("plain").scaleEffect(1.5).aspectRatio(1, contentMode: .fit).mask {
@@ -81,12 +86,12 @@ struct RunFace: View {
           let side = min(space.size.width, space.size.height)
           Image(systemName: run.state.symbol).font(.system(size: side * 0.42, weight: .bold))
             .frame(width: side, height: side)
-            .foregroundStyle(ink.color(run.state.tone)).background(ink.badge, in: Circle())
+            .foregroundStyle(ink.color(run.tone)).background(ink.badge, in: Circle())
         }
         .aspectRatio(1, contentMode: .fit)
       }
     }
-    .accessibilityElement(children: .ignore).accessibilityLabel(run.state.label)
+    .accessibilityElement(children: .ignore).accessibilityLabel(run.label)
   }
 }
 
@@ -103,11 +108,11 @@ struct RunStanding: View {
         Text(run.since, style: .timer).monospacedDigit()
           .multilineTextAlignment(centred ? .center : .trailing)
       } else {
-        Text(run.state.label)
+        Text(run.label)
       }
     }
     .font(.custom("Figtree-SemiBold", size: size))
-    .foregroundStyle(ink.color(run.stale && run.state == .working ? "quiet" : run.state.tone))
+    .foregroundStyle(ink.color(run.tone))
     .lineLimit(1)
   }
 }
@@ -123,7 +128,7 @@ private struct RunNames: View {
     VStack(alignment: .leading, spacing: 1) {
       Text(run.name).font(.custom("Figtree-SemiBold", size: size))
         .foregroundStyle(ink.color("plain"))
-      if let line = run.lastHeard ?? run.task ?? (said && run.state != .working ? nil : run.state.label) {
+      if let line = run.lastHeard ?? run.task ?? (said && run.state != .working ? nil : run.label) {
         Text(line).font(.custom("Figtree-Medium", size: size - 3))
           .foregroundStyle(ink.color("quiet"))
       }
@@ -140,9 +145,9 @@ struct RunBanner: View {
   var body: some View {
     HStack(spacing: 14) {
       RunFace(run: run, ink: ink).frame(width: 58, height: 58)
-      RunNames(run: run, ink: ink, size: 18, said: run.state != .needsYou).layoutPriority(1)
+      RunNames(run: run, ink: ink, size: 18, said: !run.asking).layoutPriority(1)
       Spacer(minLength: 8)
-      if run.state == .needsYou {
+      if run.asking {
         Text("Answer").font(.custom("Figtree-SemiBold", size: 15))
           .foregroundStyle(ink.plain ? ink.color("plain") : WidgetInk.hex(0x332105))
           .padding(.horizontal, 15).padding(.vertical, 8)
@@ -216,7 +221,7 @@ struct RunBoard: View {
         VStack(spacing: 2) {
           RunFace(run: run, ink: ink).frame(width: face, height: face)
           Text(run.name).font(.custom("Figtree-SemiBold", size: small ? 12 : 13))
-            .foregroundStyle(ink.color(small && run.state == .needsYou ? "warn" : "plain"))
+            .foregroundStyle(ink.color(small && run.asking ? "warn" : "plain"))
             .privacySensitive()
           if !small { RunStanding(run: run, ink: ink, size: 12, centred: true) }
         }
@@ -254,7 +259,7 @@ struct RunLine: View {
 
   var body: some View {
     let ink = WidgetInk(tint: "green", dark: true, plain: true)
-    let asking = runs.filter { $0.state == .needsYou }
+    let asking = runs.filter(\.asking)
     HStack(spacing: 8) {
       if let first = asking.first ?? runs.first {
         RunFace(run: first, ink: ink).frame(width: 44, height: 44)
@@ -275,7 +280,10 @@ struct RunLine: View {
 
   private func words(_ asking: [BotRun]) -> String {
     if runs.isEmpty { return "All quiet" }
-    if asking.isEmpty { return "\(runs.count) working" }
+    if asking.isEmpty {
+      let current = runs.filter { !$0.stale }.count
+      return current == 0 ? "Out of date" : "\(current) working"
+    }
     return asking.count == 1 ? "1 needs you" : "\(asking.count) need you"
   }
 }

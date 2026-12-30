@@ -320,6 +320,8 @@ function answer(
       put(apps.filter(({ id }) => id !== appId));
       return Promise.resolve();
     case "restoreApp": {
+      if (command.removedAt !== undefined && command.removedAt !== removed.get(appId)?.removedAt)
+        return new Error("This app was restored and deleted again. Check it before restoring it.");
       const {
         removedAt: _gone,
         purgedAt: _expiry,

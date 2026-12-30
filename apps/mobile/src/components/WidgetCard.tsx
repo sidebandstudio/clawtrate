@@ -144,7 +144,7 @@ function Preview({
       <Txt size={S["text-sm"]} color="text-muted" accessibilityRole={refused ? "alert" : undefined}>
         {refused ??
           (placed
-            ? "On your Home Screen"
+            ? "On your iPhone"
             : "Touch and hold your Home Screen, tap Edit, then Add Widget, and pick Clawtrate")}
       </Txt>
       <ScrollView

@@ -104,3 +104,17 @@ it("#7457: a long widget guide lists every id and returns a whole design by id o
   addPerson(s.db);
   expect(() => widgetGuide.run(input, context)).toThrow("owner's words");
 });
+
+it("#7457: deleting a hidden bot's chat moves its widget before the bot returns", async () => {
+  const s = await appSetUp();
+  const botId = "pip";
+  const taskId = s.taskId;
+  const id = s.ok("widget.make", { botId, taskId, design, data });
+  const main = s.record().view((state) => state.mainTask(botId)!.id);
+  await s.settled("bot.remove", { botId });
+  await s.settled("task.delete", { taskId });
+  await s.settled("bot.restore", { botId });
+  expect(s.record().shell(s.clock.now, false, false, true).widgets).toMatchObject([
+    { id, taskId: main },
+  ]);
+});

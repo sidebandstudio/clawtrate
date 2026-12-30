@@ -1897,7 +1897,7 @@ it("#7457: a placed widget says so and Remove confirms before showing the engine
   native.placed = ["engine-test/next"];
   const { drawn } = await widgetChat();
   const view = one(drawn, "widget-card");
-  expect(textOf(view)).toContain("On your Home Screen");
+  expect(textOf(view)).toContain("On your iPhone");
   await press(one(drawn, "widget-remove"));
   expect(drawn.held).toHaveLength(0);
   const [title, , buttons] = native.alert.mock.calls[0]!;

@@ -40,12 +40,16 @@ it("#7457: a phone keeps its widgets through unrelated shell changes and clears 
   const { phone, deviceId, shells } = await markPhone(me, e.address);
   const { key } = await me.apply({ type: "createTask", botId, text: "Next up", label: null });
   const held = await until(phone.client, ({ widgets }) => widgets?.[0] && widgets);
+  const version = phone.client.widgetVersion()!;
   shells.length = 0;
   await me.client.command("task.rename", { taskId: key, title: "Garden" });
   await until(phone.client, ({ tasksByBot }) =>
     tasksByBot[botId]?.some((task) => task.title === "Garden"),
   );
   expect(shells.at(-1)).toHaveProperty("changed");
+  const next = phone.client.widgetVersion()!;
+  expect(next.startedAt).toBe(version.startedAt);
+  expect(next.revision).toBeGreaterThan(version.revision);
   for (const frame of shells) expect(frame).not.toHaveProperty("widgets");
   expect(phone.client.state.widgets).toBe(held);
   await me.client.call("device.revoke", { deviceId });

@@ -54,7 +54,8 @@ async function setUp(first: string, second: string, scope = "bot") {
 it.each([0, 1])(
   "#6429: either Forgot row can go first and puts back just its own link (%i)",
   async (index) => {
-    const e = await setUp("Hall", "Hall");
+    // Each by its link: two with one name are forgotten only by their address.
+    const e = await setUp("[Hall](https://example.com/a)", "[Hall](https://example.com/b)");
     const one = "- [Hall](https://example.com/a)\n";
     const two = "* [Hall](https://example.com/b)";
     const between = "- Take the train.\n";
@@ -125,7 +126,7 @@ it("#6429: a current row restores an older entry even when the title's spacing d
 });
 
 it("#6429: a disputed or missing row never restores a different note by title", async () => {
-  const e = await setUp("Hall", "Hall");
+  const e = await setUp("[Hall](https://example.com/a)", "[Hall](https://example.com/b)");
   const undo = await e.run("- [Hall](https://example.com/a)\n- [Hall](https://example.com/b)\n");
   const archive = e.archive();
   const first = archive.split("\n").find((line) => line.includes("/a)"))!;

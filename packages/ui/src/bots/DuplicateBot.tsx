@@ -13,7 +13,9 @@ import {
   sameStamp,
   type Bot,
   type BotCopyOutcome,
+  COPY_REPLACED,
   type BotCopySource,
+  type CopySelection,
   type ConnectionState,
   type GatewayAccount,
   type ReadStamp,
@@ -54,7 +56,7 @@ export function DuplicateBot({
   connection,
   onClose,
 }: {
-  bot: { id: string; name: string };
+  bot: CopySelection;
   /** The bots the app holds: whether the engine's refusal is of the name. */
   bots: readonly Pick<Bot, "id" | "name" | "permissions">[];
   connection: ConnectionState;
@@ -117,7 +119,8 @@ export function DuplicateBot({
   const [beginRead] = useState(newestOnly);
   const load = useCallback(() => {
     const newest = beginRead();
-    bridge.invoke({ type: "readBotCopy", botId: bot.id }).then(
+    const seen = bot.source && { source: bot.source };
+    bridge.invoke({ type: "readBotCopy", botId: bot.id, ...seen }).then(
       (source) => {
         if (!live.current || !newest() || fromElsewhere(source.stamp)) return;
         setPhase({ at: "form", source, note: null });
@@ -125,7 +128,7 @@ export function DuplicateBot({
       (error: unknown) =>
         live.current && newest() && setPhase({ at: "read-failed", message: message(error) }),
     );
-  }, [bridge, bot.id, fromElsewhere, beginRead]);
+  }, [bridge, bot.id, bot.source, fromElsewhere, beginRead]);
   useEffect(load, [load]);
   // A copy on its way, or half way, is told by its own answer.
   const isSent = phase.at === "making" || phase.at === "half-way";
@@ -176,6 +179,10 @@ export function DuplicateBot({
       if (at !== null) return halfWay(source, press, at);
       if (outcome.kind === "not-sent") return refusedNow(source, outcome.message);
     }
+    if (outcome.kind === "not-sent" && outcome.message === COPY_REPLACED) {
+      setPhase({ at: "read-failed", message: COPY_REPLACED });
+      return;
+    }
     // A name another bot has, by the list the app holds, is said under the name. Anything else
     // is said above Duplicate, where it was pressed.
     if (outcome.kind === "not-sent" && nameTaken(bots, "", name)) {
@@ -208,6 +215,7 @@ export function DuplicateBot({
       .invoke({
         type: "duplicateBot",
         botId: bot.id,
+        ...(bot.source && { source: bot.source }),
         stamp: press.stamp,
         name: press.name,
         copy: [],
@@ -273,13 +281,15 @@ export function DuplicateBot({
     foot = (
       <div className="b-actions b-delete-actions">
         {closeButton("Cancel")}
-        <button
-          type="button"
-          className="button"
-          onClick={() => (setPhase({ at: "reading" }), load())}
-        >
-          Read again
-        </button>
+        {!phase.message.includes(COPY_REPLACED) && (
+          <button
+            type="button"
+            className="button"
+            onClick={() => (setPhase({ at: "reading" }), load())}
+          >
+            Read again
+          </button>
+        )}
       </div>
     );
   } else {

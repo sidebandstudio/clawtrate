@@ -16,6 +16,7 @@ import {
 } from "@clawtrate/core";
 import { shownComputer } from "@clawtrate/engine/computer-name";
 import { useEffect, useState } from "react";
+import { draftHome } from "./draft-home.ts";
 import { holdsKept, readDraft } from "./kept-drafts.ts";
 import { quotesKeptAt } from "./quotes.ts";
 import { allBotsListed, allChatsListed, listsRead } from "./whole-lists.ts";
@@ -87,9 +88,9 @@ export function leavesHere(
     for (const id of ids) if (stays(id)) leaving.delete(at(gatewayId, id));
   };
 }
-/** Whether the message box of a chat holds anything. */
+/** Whether the message box of a chat holds anything, also where storage had no room to move it. */
 function holdsUnsent(gatewayId: string, taskKey: string): boolean {
-  const box = `engine:${gatewayId}|${taskKey}`;
+  const box = draftHome(`engine:${gatewayId}|${taskKey}`);
   try {
     return readDraft(box) !== "" || holdsKept(box) || quotesKeptAt(gatewayId, taskKey);
   } catch {

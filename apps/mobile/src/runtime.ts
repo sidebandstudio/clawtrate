@@ -38,7 +38,7 @@ import { documentThumbnails } from "./presentation/document-previews.ts";
 import { countedHolds } from "./holds.ts";
 import { createQuestionDrafts, type QuestionDrafts } from "./question-drafts.ts";
 import { followWidgets } from "./widgets.ts";
-import { createPush, type Push } from "./push.ts";
+import { canStartActivity, createPush, type Push } from "./push.ts";
 import type { MarkEngine } from "./own-mark.ts";
 import { answerApproval } from "./approval-answers.ts";
 import { createIosHost, type IosHost } from "./host/index.ts";
@@ -423,7 +423,8 @@ function createRuntime(
       engine,
       ios.widgets,
       () => ended,
-      () => push?.device.get() !== false,
+      (botId) =>
+        !push || canStartActivity(push.device.get(), push.choices.get(), botId, Date.now()),
       ios.widgetSample,
     );
   if (push) {
