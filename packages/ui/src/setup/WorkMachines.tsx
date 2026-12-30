@@ -23,6 +23,7 @@ import {
   makesKeyHere,
 } from "../EngineKey.tsx";
 import { ChevronIcon } from "../icons.tsx";
+import { useExpired } from "../PhoneCodeSheet.tsx";
 import { Code } from "./FirstRun.tsx";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
 import { PAGE_TITLE } from "../settings/parts.tsx";
@@ -311,7 +312,6 @@ export function AddPage({
   const [code, setCode] = useState<WorkCode | null>(null);
   const [asking, setAsking] = useState(false);
   const [askingKey, setAskingKey] = useState(false);
-  const { copied, copy } = useCopied();
   const make = () => {
     if (asking) return;
     setAsking(true);
@@ -325,7 +325,9 @@ export function AddPage({
         setCode(askedAgain(code, answer));
       });
   };
-  const made = code?.kind === "made" ? code : null;
+  const issued = code?.kind === "made" ? code : null;
+  const expired = useExpired(issued?.expiresAt ?? 0) && issued !== null;
+  const made = expired ? null : issued;
   const command = made && joinCommand(made);
   const noKey = code?.kind === "no-key" ? code : null;
   // Only the person at the engine's own computer makes its key again.
@@ -346,6 +348,8 @@ export function AddPage({
                   ? keyLine(noKey)
                   : KEY_WORDS.there[noKey.why](noKey.why === "gone" ? homeAtStart : home)}
               </small>
+            ) : expired ? (
+              <small role="status">{FIRST_RUN_WORDS.expired}</small>
             ) : made ? (
               <small>{W.goodOnce(clockTime(made.expiresAt))}</small>
             ) : (
@@ -365,7 +369,7 @@ export function AddPage({
                 ? W.making
                 : makesKey && !unreadable
                   ? KEY_WORDS.make
-                  : code
+                  : code && !expired
                     ? W.tryAgain
                     : W.makeCode}
             </button>
@@ -382,14 +386,7 @@ export function AddPage({
           <div className="settings-card-row mh-work-code">
             <div className="fr-code" data-face="code">
               <code data-testid="work-code-text">{made.code}</code>
-              <button
-                type="button"
-                className="button"
-                data-variant="primary"
-                onClick={() => void copy(made.code)}
-              >
-                <CopyFace copied={copied}>{FIRST_RUN_WORDS.copy}</CopyFace>
-              </button>
+              <CopyWorkCode code={made.code} />
             </div>
             {command === null ? (
               <small>{W.noAddress(homeAtStart)}</small>
@@ -421,5 +418,14 @@ export function AddPage({
         />
       )}
     </div>
+  );
+}
+
+function CopyWorkCode({ code }: { code: string }) {
+  const { copied, copy } = useCopied();
+  return (
+    <button type="button" className="button" data-variant="primary" onClick={() => void copy(code)}>
+      <CopyFace copied={copied}>{FIRST_RUN_WORDS.copy}</CopyFace>
+    </button>
   );
 }
