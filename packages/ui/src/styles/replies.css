@@ -539,17 +539,40 @@
   min-width: 0;
   border: 0;
 }
+/* A page of a chat is drawn in a host of its own, which moves out of sight with what is unfinished
+   in it (KeptPages.tsx). There it keeps its size and is never drawn. */
+.kept-page {
+  display: contents;
+}
+.kept-pages {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+.kept-pages > .kept-page {
+  display: block;
+}
+.kept-pages iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
 /* A page not drawn in its time goes on starting under the note that says so, at the size it has. */
-.interactive-content > iframe,
-.interactive-content > iframe + .handed-note {
+.interactive-content iframe,
+.interactive-content iframe + .handed-note {
   grid-area: 1 / 1;
 }
-.interactive-content > iframe + .handed-note {
+.interactive-content iframe + .handed-note {
   place-content: center;
   background: var(--bg);
 }
 /* One still starting where nothing reaches it, under its note or the version drawn in its place. */
-.interactive-content > iframe[inert] {
+.interactive-content iframe[inert] {
   opacity: 0;
 }
 .interactive-wait {

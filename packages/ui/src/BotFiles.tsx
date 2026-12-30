@@ -39,6 +39,7 @@ import type { FileSender } from "./work/file-sender.ts";
 import { formatSize } from "./work/files-format.ts";
 import { FormatMark, formatWord, SentIcon } from "./work/format-mark.tsx";
 import { InteractivePage, interactivePage } from "./work/InteractivePage.tsx";
+import { useKeptPages, usePagePlace } from "./work/KeptPages.tsx";
 import { WorkLinksContext } from "./work/links.tsx";
 import { noteRow } from "./work/reader-steps.ts";
 import {
@@ -204,11 +205,16 @@ function BotFile({
   };
 
   const note = fileNote(file, phase, hostReads);
-  const [running, setRunning] = useState(false);
+  // One started here from its preview is still running if something is unfinished in it.
+  const place = usePagePlace(taskKey, file.artifactId);
+  const keptPages = useKeptPages();
+  const [running, setRunning] = useState(
+    () => !interactivePage(file) && !!keptPages?.waiting(place),
+  );
   if (file.app)
     return (
       <div className="inline-delivery" id={rowId} ref={row} tabIndex={-1}>
-        <AppCard file={file} />
+        <AppCard file={file} task={taskKey} />
       </div>
     );
   if (interactivePage(file) || running)

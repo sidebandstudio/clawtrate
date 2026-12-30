@@ -1,0 +1,185 @@
+// The pages put away with what is unfinished in them (#7990): how many, whose, and what is left of
+// one that has to go. The frames are stand-ins that only know where they are.
+import { initialState, type ClawtrateState } from "@clawtrate/core";
+import { afterAll, beforeEach, expect, it, vi } from "vitest";
+import { lostWords, whereLost } from "../../../apps/desktop/src/main/lost-words.ts";
+import { followUnsent } from "../src/unsent-here.ts";
+import { createKeptPages, MAX_PAGES_PUT_AWAY, type TypedField } from "../src/work/KeptPages.tsx";
+
+class Box {
+  isConnected = true;
+  parentNode: Box | null = null;
+  style = {};
+  append(box: Box) {
+    box.parentNode = this;
+  }
+  moveBefore(box: Box) {
+    if (!moves) throw new Error("NotSupportedError");
+    box.parentNode = this;
+  }
+  querySelector() {
+    return { clientWidth: 600, clientHeight: 400 };
+  }
+  remove() {
+    this.parentNode = null;
+  }
+  removeAttribute() {}
+}
+let moves = true;
+vi.stubGlobal("Element", Box);
+vi.stubGlobal("document", { createElement: () => new Box() });
+afterAll(() => vi.unstubAllGlobals());
+
+const placeOf = (task: string, over: { home?: string; engine?: string; pairing?: string } = {}) =>
+  JSON.stringify([
+    ...[over.home ?? "here", over.engine ?? "e1", over.pairing ?? "p1"],
+    ...[task, "file", "garden"],
+  ]);
+const now = (connection: object = {}, more: object = {}) =>
+  ({
+    botHomeId: "here",
+    botHomes: [
+      { id: "here", gatewayId: "e1" },
+      { id: "studio", gatewayId: "e2" },
+    ],
+    apps: [{ id: "garden" }],
+    ...more,
+    connection: {
+      ...initialState.connection,
+      ...{ status: "connected", gatewayId: "e1", pairingId: "p1" },
+      ...connection,
+    },
+  }) as unknown as ClawtrateState;
+
+let lot: Box;
+let slot: HTMLElement;
+let store: ReturnType<typeof createKeptPages>;
+beforeEach(() => {
+  moves = true;
+  lot = new Box();
+  slot = new Box() as unknown as HTMLElement;
+  store = createKeptPages(() => lot as unknown as HTMLElement);
+  store.follow(now());
+});
+const props = { source: "", title: "Garden", onClose() {}, onHeight() {} };
+const open = (place: string, version = "1", more: object = {}) =>
+  store.attach(slot, place, version, null, { ...props, ...more });
+function type(place: string, words: string, version = "1", more: object = {}) {
+  const page = open(place, version, more);
+  store.typed(page, [["Idea", words, false]]);
+  store.edited(page, true);
+  return page;
+}
+const words = (place: string) => store.left(place)?.map((field: TypedField) => field[1]);
+
+it("#7990: only a page with something unfinished is put away, and the same one comes back", () => {
+  store.detach(open(placeOf("t1")));
+  expect(store.pages()).toEqual([]);
+  const page = type(placeOf("t1"), "beans");
+  store.detach(page);
+  expect(page.host.parentNode).toBe(lot);
+  expect(page.view.drawn).toBe(false);
+  expect(page.host.style).toEqual({ width: "600px", height: "400px" });
+  const edited = vi.fn();
+  expect(open(placeOf("t1"), "1", { onEdited: edited })).toBe(page);
+  expect(page.host.parentNode).toBe(slot);
+  store.edited(page, true);
+  expect(edited).toHaveBeenCalledWith(true);
+});
+
+it("#7990: past the most pages the one left longest ago goes, and what was typed in it stays", () => {
+  const places = Array.from({ length: MAX_PAGES_PUT_AWAY + 2 }, (_, n) => placeOf(`t${n}`));
+  places.forEach((place, n) => {
+    const page = type(place, `words ${n}`);
+    // More than its frame can tell: it isn't the one to go.
+    if (n === 0) store.typed(page, null);
+    store.detach(page);
+  });
+  expect(store.pages()).toHaveLength(MAX_PAGES_PUT_AWAY);
+  expect(places.filter((place) => !store.waiting(place))).toEqual([places[1], places[2]]);
+  expect(words(places[1]!)).toEqual(["words 1"]);
+  store.dismiss(places[1]!);
+  expect(words(places[1]!)).toBeUndefined();
+});
+
+it("#7990: a new version, or a browser that can't move the frame, leaves the words to copy", () => {
+  store.detach(type(placeOf("t1"), "beans"));
+  open(placeOf("t1"), "2");
+  expect(words(placeOf("t1"))).toEqual(["beans"]);
+  moves = false;
+  store.detach(type(placeOf("t2"), "peas"));
+  expect(store.waiting(placeOf("t2"))).toBeUndefined();
+  expect(words(placeOf("t2"))).toEqual(["peas"]);
+});
+
+it("#7990: words the page keeps itself aren't given back twice, and a page that stops gives its own", () => {
+  const app = { values: () => [["draft", JSON.stringify({ idea: 'the "big" bed' })]] };
+  store.detach(type(placeOf("t1"), 'the "big" bed', "1", { app }));
+  open(placeOf("t1"), "2");
+  expect(words(placeOf("t1"))).toBeUndefined();
+  const page = type(placeOf("t2"), "peas");
+  store.detach(page);
+  store.edited(page, false);
+  expect(words(placeOf("t2"))).toEqual(["peas"]);
+});
+
+it("#7990: saved out of sight, or given up, a page leaves nothing", () => {
+  const page = type(placeOf("t1"), "beans");
+  store.detach(page);
+  store.typed(page, []);
+  store.edited(page, false);
+  const other = type(placeOf("t2"), "peas");
+  store.forget(placeOf("t2"));
+  store.detach(other);
+  expect(store.pages()).toEqual([]);
+  expect([words(placeOf("t1")), words(placeOf("t2"))]).toEqual([undefined, undefined]);
+});
+
+it.each<[string, ClawtrateState, boolean]>([
+  ["the connection drops", now({ status: "reconnecting", gatewayId: null }), true],
+  ["the welcome has no pairing yet", now({ pairingId: undefined }), true],
+  ["another computer is used", now({ gatewayId: "e2" }, { botHomeId: "studio" }), true],
+  ["the engine has no apps to list", now({}, { apps: undefined }), true],
+  ["it was paired again", now({ pairingId: "p2" }), false],
+  ["another engine is there", now({ gatewayId: "e3" }, { botHomes: undefined }), false],
+  ["the app was removed", now({}, { apps: [] }), false],
+  ["the computer was removed", now({}, { botHomes: [] }), false],
+])("#7990: a page put away, once %s", (_, state, stays) => {
+  store.detach(type(placeOf("t1"), "beans"));
+  store.detach(type(placeOf("t2"), "peas"));
+  open(placeOf("t2"), "2");
+  store.follow(state);
+  expect(!!store.waiting(placeOf("t1"))).toBe(stays);
+  expect(words(placeOf("t2"))).toEqual(stays ? ["peas"] : undefined);
+});
+
+it("#7990: the same chat and file on another computer or pairing get none of it", () => {
+  const page = type(placeOf("t1"), "beans");
+  store.detach(page);
+  expect(open(placeOf("t1", { home: "studio", engine: "e2" }))).not.toBe(page);
+  expect(open(placeOf("t1", { pairing: "p2" }))).not.toBe(page);
+  expect(store.waiting(placeOf("t1"))).toBe(page);
+});
+
+it("#7990: a quit asks about what was typed, shown, put away or left, and says in which chat", () => {
+  const state = {
+    connection: { ...initialState.connection, gatewayId: "e1" },
+    bots: [{ id: "otto", name: "Otto" }],
+    tasksByBot: { otto: [{ key: "t1", title: "Garden plan" }] },
+  } as unknown as ClawtrateState;
+  let lost: readonly string[] = [];
+  const stop = followUnsent((_unsent, keys) => void (lost = keys));
+  const page = type(placeOf("t1"), "beans");
+  const where = () => whereLost(lostWords(lost, state));
+  expect(where()).toBe("They're in Otto's task “Garden plan”.");
+  store.detach(page);
+  expect(lost).toHaveLength(1);
+  open(placeOf("t1"), "2");
+  expect(lost).toHaveLength(1);
+  store.dismiss(placeOf("t1"));
+  expect(lost).toEqual([]);
+  // A switch turned on is no words.
+  store.typed(open(placeOf("t1"), "2"), [["Rain", "On", true]]);
+  expect(lost).toEqual([]);
+  stop();
+});

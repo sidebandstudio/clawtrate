@@ -178,7 +178,49 @@
         observeField(field);
       } else if (cleared && now !== "") editedFields.set(field, false);
     }
+    tellTyped();
     if (!editedFields.size) tell({ edited: false });
+  }
+  // What stands in those fields goes to the host too, never to the page. If the page has to start
+  // over, the person can still copy it.
+  let toldTyped = "[]";
+  function tellTyped() {
+    const typed = [];
+    let chars = 0;
+    for (const field of editedFields.keys()) {
+      const picks =
+        !/^(input|textarea)$/.test(field.localName) || /^(checkbox|radio)$/.test(field.type);
+      const state = fieldState(field);
+      const words =
+        field.localName === "select"
+          ? Array.from(field.selectedOptions, (option) => option.textContent.trim()).join(", ")
+          : picks
+            ? state === true || state === "true"
+              ? "On"
+              : field.type === "radio"
+                ? ""
+                : "Off"
+            : state;
+      if (!field.isConnected || !words.trim()) continue;
+      const named = field.labels?.[0]?.cloneNode(true);
+      for (const control of named?.querySelectorAll("input,select,textarea") ?? [])
+        control.remove();
+      const label = (
+        field.getAttribute("aria-label") ||
+        named?.textContent ||
+        field.getAttribute("placeholder") ||
+        ""
+      )
+        .trim()
+        .slice(0, 80);
+      chars += words.length;
+      typed.push([label, words, picks]);
+    }
+    const next = chars > 200000 ? null : typed;
+    const now = JSON.stringify(next);
+    if (now === toldTyped) return;
+    toldTyped = now;
+    tell({ typed: next });
   }
   function editField(event) {
     if (!event.isTrusted) return;
@@ -189,6 +231,7 @@
     // A custom switch changes on the worker's next draw. Native fields have changed already.
     if (!toggle) checkFields();
     if (editedFields.has(field)) tell({ edited: true });
+    tellTyped();
   }
   function draw(json) {
     const [styles, root] = JSON.parse(json);

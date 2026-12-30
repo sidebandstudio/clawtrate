@@ -188,6 +188,7 @@ import { ROUTINES_HOME, type RoutinesNav } from "./routines/nav.ts";
 import { OpenAppContext } from "./apps/AppCard.tsx";
 import { AppChatEdge } from "./apps/AppChat.tsx";
 import { AppsPlaces } from "./apps/AppsPlaces.tsx";
+import { KeptPages } from "./work/KeptPages.tsx";
 import { useAppRequest } from "./apps/app-request.ts";
 import { RailApps } from "./apps/RailApps.tsx";
 import { appTask, useAppsNav, type AppsNav } from "./apps/nav.ts";
@@ -3159,7 +3160,7 @@ export function Shell({
     );
 
   return (
-    <>
+    <KeptPages>
       <div
         className="shell"
         data-notice-slot={noticeSlot || undefined}
@@ -3874,6 +3875,6 @@ export function Shell({
           </SettingsSlotsContext.Provider>
         )}
       </div>
-    </>
+    </KeptPages>
   );
 }
