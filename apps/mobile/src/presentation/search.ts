@@ -245,6 +245,24 @@ export function unreadTasks(
   return unreadReplies(listed, state, unreadSeenOnPhone(state, seen), null).map(({ task }) => task);
 }
 
+type Named = { [K in "tasksByBot" | "bots" | "botTeams"]: ClawtrateState[K] };
+let titled: { from: Named; byKey: Map<string, Task> } | undefined;
+// Search draws again on every key, and telling team chats apart compares each with the others.
+function titledTasks({ tasksByBot, bots, botTeams }: Named) {
+  const last = titled?.from;
+  if (last?.tasksByBot !== tasksByBot || last.bots !== bots || last.botTeams !== botTeams)
+    titled = {
+      from: { tasksByBot, bots, botTeams },
+      byKey: new Map(
+        Object.values(tasksByBot).flatMap((list) => {
+          const titleOf = railTaskTitles(list, bots, botTeams);
+          return list.map((task) => [task.key, { ...task, title: titleOf(task) }] as const);
+        }),
+      ),
+    };
+  return titled!.byKey;
+}
+
 export function searchView(input: SearchInput): SearchView {
   // On the engine, the machine searched.
   const engine = engineMachine(input.state.connection);
@@ -273,13 +291,11 @@ export function searchView(input: SearchInput): SearchView {
     (unread ? botsToldApart(state.bots) : state.bots).map((bot) => [bot.id, bot]),
   );
   const botName = (id: string) => redact(botsById.get(id)?.name ?? id);
-  const taskByKey = new Map<string, Task>(
-    Object.values(state.tasksByBot).flatMap((list) => {
-      if (!unread) return list.map((task) => [task.key, task] as const);
-      const titleOf = railTaskTitles(list, state.bots, state.botTeams);
-      return list.map((task) => [task.key, { ...task, title: titleOf(task) }] as const);
-    }),
-  );
+  const taskByKey = unread
+    ? titledTasks(state)
+    : new Map(
+        Object.values(state.tasksByBot).flatMap((list) => list.map((task) => [task.key, task])),
+      );
   const mainKey = (botId: string) => botMainConversationKey(botId, state.tasksByBot[botId]);
   const listed = listedBots(state, kept);
   const discoveryFailed = state.discovery.status === "error";
