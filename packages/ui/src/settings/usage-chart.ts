@@ -174,6 +174,17 @@ export const MISSING_WORDS: Record<Missing, string> = {
   unpriced: "No published price",
 };
 
+/** A bot created after counting began is known to have used nothing in an idle range. */
+export function idleBotMissing(
+  bot: Pick<Bot, "createdAt">,
+  history: UsageHistory,
+  known: boolean,
+): Missing | null {
+  const created = bot.createdAt ?? 0;
+  if (known || created >= Math.max(history.countedFrom ?? 0, history.cut ?? 0)) return null;
+  return history.cut !== undefined && created < history.cut ? "omitted" : "uncounted";
+}
+
 /** A line of the chart, or a bot's: `missing` says why each value that is null isn't known. */
 export type ChartLine = Omit<UsageLine, "total"> & {
   missing: (Missing | null)[];

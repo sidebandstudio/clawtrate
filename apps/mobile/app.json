@@ -63,6 +63,7 @@
       "./config/with-opened-files.mjs",
       "./config/with-shortcuts.mjs",
       "./config/with-briefs.mjs",
+      "./config/with-widgets.mjs",
       ["expo-secure-store", { "faceIDPermission": false }],
       "expo-notifications",
       [

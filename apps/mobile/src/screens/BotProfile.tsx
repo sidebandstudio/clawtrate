@@ -66,6 +66,8 @@ import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/re
 import { botListStamp, editStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { nestingOf } from "../../../../packages/ui/src/work/markdown-nesting.ts";
 import { Markdown } from "../components/Markdown.tsx";
+import type { SourceChat } from "../../../../packages/ui/src/memory/source-chat.ts";
+import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { MemoryList } from "../components/MemoryList.tsx";
 import { MEMORY_WORDS } from "../presentation/memory.ts";
 import { folderWords } from "../../../../packages/ui/src/live.ts";
@@ -119,6 +121,7 @@ import { notConnected } from "../presentation/gateway-state.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { BotModel } from "./TaskModel.tsx";
 import { Usage, useUsageHistory } from "./Usage.tsx";
+import { isMembers } from "../../../../packages/ui/src/access.ts";
 import { readHistory } from "../usage-read.ts";
 import { deviceTimeZone } from "../../../../packages/ui/src/usage/words.ts";
 import { barBack } from "../presentation/vertical-bar.ts";
@@ -445,6 +448,7 @@ type Props = {
   onFiles: () => void;
   /** Opens Delete bot… for this bot, by the name the profile shows. */
   onDelete: (name: string) => void;
+  onChat?: (chat: SourceChat) => void;
   tasks?: ProfileTaskActions;
 };
 
@@ -463,6 +467,7 @@ export function BotProfile({
   onUsage,
   onFiles,
   onDelete,
+  onChat,
   tasks,
 }: Props) {
   const runtime = useRuntime();
@@ -535,7 +540,7 @@ export function BotProfile({
   };
   // Only the read itself says whether this engine grants usage. Ask for the shortest span.
   const [usage] = useKeyedRead(
-    visible && engine && !runtime.sample ? scope : null,
+    visible && engine && !runtime.sample && !isMembers(state.connection) ? scope : null,
     () =>
       ask("usage", async () => (await readHistory(send, stamp, "24h", deviceTimeZone())) !== null),
     send,
@@ -841,9 +846,34 @@ export function BotProfile({
     settings.status === "ready" &&
     // Offered unless the model says it has no fast mode: unknown, or still being read, it is.
     (fastRefusedNow || offersFastMode(details.status === "ready" ? details.value : null));
+  const [jobEdit, setJobEdit] = useState<"saving" | "changed" | null>(null);
+  const owner = useRef({});
+  useEffect(() => () => dismissSheet(owner.current), [visible, scope, detail]);
+  const openMemories = () => {
+    if (jobEdit === "saving") return;
+    const open = () => setDetail({ kind: "memories" });
+    if (!jobEdit) return open();
+    showSheet(
+      owner.current,
+      {
+        title: "Discard changes?",
+        message: "Your changes to this bot's job haven't been saved.",
+        options: ["Discard", "Keep editing"],
+        destructiveButtonIndex: 0,
+        cancelButtonIndex: 1,
+        userInterfaceStyle: scheme,
+      },
+      (choice) => {
+        if (choice === 0) open();
+      },
+    );
+  };
   const memoryList = pageItems && (
     <MemoryList
       items={pageItems}
+      visible={visible && memoriesPage}
+      current={current}
+      onChat={onChat}
       bot={name}
       usesProfile={usesProfile}
       canEdit={connection.canManage && roster !== null}
@@ -979,6 +1009,7 @@ export function BotProfile({
                       bot={bot}
                       connection={state.connection}
                       scope={jobScope}
+                      onEdit={setJobEdit}
                       onPersonality={() => setDetail({ kind: "instruction", name: "SOUL.md" })}
                       onSaved={() => {
                         retryAgents();
@@ -1040,7 +1071,7 @@ export function BotProfile({
                                 id="profile-memories"
                                 name={remembersHeading(name)}
                                 detail={count ? MEMORY_WORDS.count(count) : MEMORY_WORDS.nothing}
-                                onPress={() => setDetail({ kind: "memories" })}
+                                onPress={openMemories}
                               />
                             );
                           }}

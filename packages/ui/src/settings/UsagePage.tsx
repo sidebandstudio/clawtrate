@@ -88,6 +88,7 @@ import {
   GROUPINGS,
   historyFailed,
   HISTORY_LOADING,
+  idleBotMissing,
   limitColumns,
   linePath,
   MISSING_WORDS,
@@ -1160,8 +1161,6 @@ function ByBot({
       <WeekLimitButton bot={bot} week={weeks.get(bot.id) ?? null} row onOpen={onLimit} />
     );
   const may = canChangeBots(connection);
-  // Since when all was counted: a bot made later has used nothing, which is known.
-  const since = Math.max(history.countedFrom ?? 0, history.cut ?? 0);
   return (
     <SettingsGroup
       heading="By bot"
@@ -1212,12 +1211,8 @@ function ByBot({
         })}
         {idle.map(({ bot, account }) => {
           const where = account === null ? bot.theme : names.account(account);
-          const counted = known || (bot.createdAt ?? 0) >= since;
-          const none = valueText(figure, counted ? 0 : null);
-          const missing =
-            history.cut !== undefined && (bot.createdAt ?? 0) < history.cut
-              ? "omitted"
-              : "uncounted";
+          const missing = idleBotMissing(bot, history, known);
+          const none = valueText(figure, missing ? null : 0);
           return (
             <div key={bot.id} className="u-bot-row">
               <button
@@ -1225,7 +1220,7 @@ function ByBot({
                 className="u-bot"
                 data-bot={bot.id}
                 data-testid="usage-bot"
-                aria-label={`${[bot.name, where, counted ? none : MISSING_WORDS[missing]].filter(Boolean).join(", ")}. Open its usage.`}
+                aria-label={`${[bot.name, where, missing ? MISSING_WORDS[missing] : none].filter(Boolean).join(", ")}. Open its usage.`}
                 onClick={() => onOpen(bot.id)}
               >
                 <Face bot={bot} className="u-bot-face" />
@@ -1241,8 +1236,8 @@ function ByBot({
                 </span>
                 <b
                   className="u-bot-total"
-                  data-none={counted ? undefined : missing}
-                  title={counted ? undefined : MISSING_WORDS[missing]}
+                  data-none={missing ?? undefined}
+                  title={missing ? MISSING_WORDS[missing] : undefined}
                 >
                   {none}
                 </b>

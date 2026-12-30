@@ -24,6 +24,7 @@ import {
   USAGE_REFUSED,
   countedFromLine,
   drawnLines,
+  idleBotMissing,
   limitColumns,
   linePath,
   money,
@@ -250,6 +251,14 @@ describe("#4655: what isn't known is never 0", () => {
   it("#4655: a day that reported only in part keeps what it reported", () => {
     const { lines } = usageReport(history([row({}), row(silent)]), all);
     expect(lines[0]!.values[0]).toBe(1_000_000);
+  });
+
+  it("#8279: only a fully counted idle span or a bot made after the gap has a known zero", () => {
+    const partial = history([], { countedFrom: 1000, cut: 2000 });
+    expect(idleBotMissing({}, partial, false)).toBe("omitted");
+    expect(idleBotMissing({}, history([], { countedFrom: 1000 }), false)).toBe("uncounted");
+    expect(idleBotMissing({ createdAt: 2000 }, partial, false)).toBeNull();
+    expect(idleBotMissing({}, partial, true)).toBeNull();
   });
 
   it("#4655: a day before counting began is unknown for every line", () => {

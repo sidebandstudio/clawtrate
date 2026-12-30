@@ -739,6 +739,20 @@ function writeDraftList(key: string, values: string[]): void {
   }
 }
 
+/** A chip counts once, even if its preview and its saved copy arrive separately. */
+function fileReminder(names: string[], files: Attached[], previous?: ReadonlySet<string>) {
+  const missingFiles = [...names];
+  const counted = new Set<string>();
+  for (const file of files) {
+    if (file.besideSecret) continue;
+    counted.add(file.key);
+    if (previous?.has(file.key)) continue;
+    const at = missingFiles.indexOf(file.name);
+    if (at !== -1) missingFiles.splice(at, 1);
+  }
+  return { missingFiles, counted };
+}
+
 function missingFileNote(names: string[]): string {
   if (names.length === 1) return `${names[0]} wasn't kept. Add it again, or send without it.`;
   const what = names.length === 2 ? names.join(" and ") : `${names.length} files`;
@@ -1607,13 +1621,15 @@ export function Composer({
     tokens.length > 0 ||
     taskKeys.length > 0 ||
     files.some((file) => !isOnlyHere(file));
-  const [missingFiles, setMissingFiles] = useState(() => {
-    if (files.some(isOnlyHere) || !hasDraft) return [];
-    const names = readDraftList(namesKey);
-    for (const { name } of files) if (names.includes(name)) names.splice(names.indexOf(name), 1);
-    return names;
-  });
-  if (missingFiles.length && (files.some(isOnlyHere) || !hasDraft)) setMissingFiles([]);
+  const [reminder, setReminder] = useState(() =>
+    fileReminder(hasDraft ? readDraftList(namesKey) : [], files),
+  );
+  const { missingFiles, counted } = reminder;
+  if (missingFiles.length) {
+    if (!hasDraft) setReminder(fileReminder([], []));
+    else if (files.some((file) => !file.besideSecret && !counted.has(file.key)))
+      setReminder(fileReminder(missingFiles, files, counted));
+  }
   useEffect(() => {
     // The name of one added beside a secret may be part of that: nothing keeps it.
     const lasting = files.filter((file) => !file.besideSecret);
@@ -3163,7 +3179,7 @@ export function Composer({
           const others = current.filter((file) => !isTaken(file));
           return inOrder(home, pressed, back, others, ({ key }) => key);
         });
-        if (missingFiles.length) setMissingFiles(missingFiles);
+        if (reminder.missingFiles.length) setReminder(reminder);
         setTokens((current) => inOrder(home, pressed, chips, current, ({ insert }) => insert));
         setTaskKeys((current) => {
           const others = current.filter((key) => !sentKeys.includes(key));
@@ -3350,7 +3366,7 @@ export function Composer({
       text,
       files,
       changeFiles,
-      missingFiles,
+      reminder,
       tokens,
       handTo,
       hideAnswer,

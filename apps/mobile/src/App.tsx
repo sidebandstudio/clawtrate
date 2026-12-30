@@ -190,10 +190,10 @@ function useMinuteClock(): number {
 
 type TaskRoute = Extract<Route, { name: "task" }>;
 type NewRoute = Extract<Route, { name: "new" }>;
-/** What one visit to a task's chat opens at: a Search result, or a Messaged card's run. */
+/** What one visit to a task's chat opens at: a message from Search or Memory, or a Messaged card's run. */
 type Visit = {
   compose?: true;
-  at?: Extract<SearchTarget, { kind: "message" }> | null;
+  at?: { key: string; messageId: string; said: string; query?: string } | null;
   arrive?: { key: string; runId: string } | null;
 };
 type StackParams = {
@@ -687,10 +687,17 @@ function Screens({
     setSettingsOpen(false);
     setPaneSearching(false);
     // Each tap draws its chat afresh, even when that task was open already.
-    if (tappedTo.name === "task")
+    if (tappedTo.name === "task") {
       setKeptBot((before) => keptAfterOpening(client.store.get(), before, tappedTo.botId));
+      const say = tap && "say" in tap ? tap.say : undefined;
+      if (say) {
+        // Any app can open this link. Only put the words in the field for review.
+        const { key } = drafts.place(state.connection, tappedTo.key);
+        void drafts.appendMessage(key, say);
+      }
+    }
     if (nav.isReady()) jump(nav, tappedTo, split, client.store.get());
-  }, [tappedTo, shortcut, nav, client, split]);
+  }, [tappedTo, tap, shortcut, drafts, state.connection, nav, client, split]);
   const threadLinks = useMemo(
     () => ({
       ...homeThreadList(state, keptBot),
@@ -1349,20 +1356,11 @@ function Screens({
           onOpenTask={(target: OpenTarget) => {
             if (target.key === task.key) return;
             if (target.messageId || target.compose) {
-              const { botId, key, messageId } = target;
+              const { key, messageId } = target;
               return push({
                 ...conversationRoute(client.store.get(), target, "message"),
                 ...(target.compose && { compose: true }),
-                at: messageId
-                  ? {
-                      kind: "message",
-                      botId,
-                      key,
-                      messageId,
-                      said: "Showing the answer",
-                      query: "",
-                    }
-                  : null,
+                at: messageId ? { key, messageId, said: "Showing the answer" } : null,
               });
             }
             if (
@@ -1984,6 +1982,13 @@ function Screens({
                             profile,
                           })
                         }
+                        onChat={({ botId, key, messageId, said }) => {
+                          if (!navigation.isFocused()) return;
+                          push({
+                            ...conversationRoute(client.store.get(), { botId, key }),
+                            at: messageId === null ? null : { key, messageId, said },
+                          });
+                        }}
                         onUsage={() => push({ ...profile, page: "usage" })}
                         onFiles={() => push({ ...profile, page: "files" })}
                         onDelete={(name) =>

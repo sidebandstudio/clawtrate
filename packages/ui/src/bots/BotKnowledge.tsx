@@ -30,6 +30,7 @@ import {
   ADD_FILE,
   CAME_WITH_IMPORT,
   CANCEL,
+  CLEAR_CHANGES,
   CLOSE_FILE,
   clearFile,
   FILE_GONE_NEXT,
@@ -62,6 +63,8 @@ import {
   REMOVE_MEMORY,
   REMOVE_STEPS,
   REMOVE_THIS_MEMORY,
+  REPLACE_DRAFT,
+  STEPS_EDITED,
   STEPS_NOT_REMOVED,
   STEPS_UNCHECKED,
   removedLine,
@@ -86,12 +89,14 @@ import {
   type ReferenceUse,
 } from "./knowledge-words.ts";
 import {
-  forgetSkillEdit,
+  hasPageDraft,
   NOT_KEPT,
   usePageDraft,
   usePageGives,
   type DraftKind,
 } from "./page-drafts.ts";
+import { Confirm as ConfirmChange } from "./Dialog.tsx";
+import { EDIT_DRAFT } from "./skill-edit.ts";
 import type { ShownChanges } from "./use-changes.ts";
 import "./knowledge.css";
 
@@ -298,6 +303,7 @@ export function KnowledgePage({
   const bridge = useBridge();
   const ids = useId().replace(/[^\w-]/g, "");
   const picker = useRef<HTMLInputElement>(null);
+  const addFile = useRef<HTMLButtonElement>(null);
   const page = useRef<HTMLDivElement>(null);
   const listHead = useRef<HTMLHeadingElement>(null);
   const card = useRef<HTMLDivElement>(null);
@@ -413,12 +419,22 @@ export function KnowledgePage({
   // hooks want it called on every render, not only when the give form is drawn.
   const limit = useLimit(use, name);
 
+  const [replacement, setReplacement] = useState<{ from: Draft; to: Draft } | null>(null);
+  const replace = (to: Draft) => {
+    const typedText = (file === null || draft.corrected) && text !== "";
+    const named = fileName !== (file ?? PASTED_NAME);
+    const steps = to.file !== null && (stepsName !== null || stepsWhen !== null);
+    if (typedText || named || steps) setReplacement({ from: draft, to });
+    else changeDraft((was) => (was === draft ? to : was));
+  };
   const choose = async (picked: File | undefined) => {
     edited();
     const mine = edits.current;
     setError(null);
     setDone(null);
     if (picked === undefined) return;
+    // Cancel must leave the same file available for a second pick.
+    if (picker.current) picker.current.value = "";
     if (picked.size > FILE_MAX_BYTES) return setError(FILE_TOO_LARGE);
     let words: string;
     try {
@@ -437,15 +453,15 @@ export function KnowledgePage({
     });
     if (notText) return setError(NOT_TEXT_FILE);
     const plain = plainName(picked.name, PASTED_NAME);
-    changeDraft((was) =>
-      // The page may have closed meanwhile, and the person typed on it since it opened again.
-      was.text === text
-        ? {
-            ...{ ...was, text: words, file: plain, corrected: false, fileName: plain },
-            ...{ stepsName: null, stepsWhen: null },
-          }
-        : was,
-    );
+    replace({
+      ...draft,
+      text: words,
+      file: plain,
+      corrected: false,
+      fileName: plain,
+      stepsName: null,
+      stepsWhen: null,
+    });
   };
 
   const give = async () => {
@@ -601,15 +617,17 @@ export function KnowledgePage({
               stamp: await stamp(),
             }));
       } else {
+        const checked = await stamp();
+        if (hasPageDraft(EDIT_DRAFT, connection, `${botId}/${what.name}`))
+          return setError(STEPS_EDITED);
         await bridge.invoke({
           type: "removeBotSkill",
           botId,
           name: what.name,
           hash: what.hash,
           ...(what.made !== undefined && { made: what.made }),
-          stamp: await stamp(),
+          stamp: checked,
         });
-        forgetSkillEdit(connection.gatewayId, botId, what.name);
       }
       announce(what.kind === "memory" ? MEMORY_REMOVED : removedLine(what.name));
       setConfirm(null);
@@ -790,6 +808,7 @@ export function KnowledgePage({
                 onChange={(event) => void choose(event.target.files?.[0])}
               />
               <button
+                ref={addFile}
                 type="button"
                 className="button"
                 data-size="sm"
@@ -809,10 +828,16 @@ export function KnowledgePage({
                     data-variant="quiet"
                     data-size="sm"
                     aria-label={clearFile(file)}
+                    disabled={busy}
                     onClick={() => {
                       edited();
-                      change({ file: null, corrected: false, text: "", fileName: PASTED_NAME });
-                      if (picker.current) picker.current.value = "";
+                      replace({
+                        ...draft,
+                        file: null,
+                        corrected: false,
+                        text: "",
+                        fileName: PASTED_NAME,
+                      });
                     }}
                   >
                     <CloseIcon />
@@ -949,6 +974,18 @@ export function KnowledgePage({
             )}
           </div>
         </section>
+      )}
+
+      {admin && visible && replacement?.from === draft && (
+        <ConfirmChange
+          {...(replacement.to.file === null ? CLEAR_CHANGES : REPLACE_DRAFT)}
+          fallbackFocus={addFile}
+          onCancel={() => setReplacement(null)}
+          onAction={() => {
+            changeDraft((was) => (was === replacement.from ? replacement.to : was));
+            setReplacement(null);
+          }}
+        />
       )}
 
       <section aria-labelledby={`${ids}-has`} data-testid="knowledge-has">

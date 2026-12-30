@@ -1,7 +1,7 @@
 import { USAGE_RANGES, type ClawtrateState, type UsageView } from "@clawtrate/core";
 import { Host, Picker, Text as UIText } from "@expo/ui/swift-ui";
 import { labelsHidden, pickerStyle, tag, tint } from "@expo/ui/swift-ui/modifiers";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Pressable, useWindowDimensions, View } from "react-native";
 import Svg, { Circle, Path } from "react-native-svg";
 import { machineName } from "../../../../packages/ui/src/format.ts";
@@ -17,16 +17,15 @@ import {
   HISTORY_LOADING,
   historyFailed,
   linePath,
-  MISSING_WORDS,
   reportWords,
   tonesOf,
-  usageReport,
+  type usageReport,
   valueText,
   type Drawn,
   type UsageFigureKind,
 } from "../../../../packages/ui/src/settings/usage-chart.ts";
 import { NameValueRow } from "../components/NameValueRow.tsx";
-import { SettingsDivider, SettingsGroup, SettingsRow } from "../components/SettingsRows.tsx";
+import { SettingsGroup } from "../components/SettingsRows.tsx";
 import { Button, NATIVE_ACCENT, Txt } from "../components/ui.tsx";
 import { useRuntime } from "../runtime.ts";
 import { S, stacked, useTheme } from "../theme/index.ts";
@@ -154,30 +153,19 @@ export function UsageTrend({
   read,
   now,
   botId,
-  onBot,
+  report,
 }: {
   state: Pick<ClawtrateState, "bots" | "accounts" | "connection">;
   read: Read;
   now: number;
   botId: string | null;
-  onBot: (id: string, name: string) => void;
+  report: ReturnType<typeof usageReport> | null;
 }) {
   const { redact } = useRuntime();
   const { scheme } = useTheme();
   const { fontScale } = useWindowDimensions();
   const { range, figure, zone, reading, status } = read;
   const grouping = botId === null ? read.grouping : "account";
-  const report = useMemo(
-    () =>
-      reading &&
-      usageReport(reading.history, {
-        figure,
-        grouping,
-        accounts: null,
-        bot: botId ?? undefined,
-      }),
-    [reading, figure, grouping, botId],
-  );
   const problem =
     status === "error" ? (
       <View accessibilityRole="alert" style={{ gap: S["space-2"] }}>
@@ -284,25 +272,6 @@ export function UsageTrend({
           </Txt>
         </View>
       </SettingsGroup>
-      {botId === null && report.bots.length > 0 && (
-        <SettingsGroup title={`By bot · ${FIGURE_NAMES[figure]}`}>
-          {report.bots.map((line, i) => {
-            const name = redact(bot(line.key));
-            return (
-              <View key={line.key}>
-                {i > 0 && <SettingsDivider />}
-                <SettingsRow
-                  testID={`usage-bot-${line.key}`}
-                  label={name}
-                  value={line.none ? MISSING_WORDS[line.none] : valueText(figure, line.total)}
-                  wrapValue
-                  onPress={() => onBot(line.key, name)}
-                />
-              </View>
-            );
-          })}
-        </SettingsGroup>
-      )}
     </>
   );
 }
