@@ -341,7 +341,11 @@ test("#7010: after a restart the box returns a lost answer once and forgets one 
   await box.fill("Along the ridge");
   await box.press("Enter");
   await expect.poll(() => presses).toBe(1);
-  await expect(box).toHaveValue("");
+  await expect(box).toHaveValue("Along the ridge");
+  await expect(box).not.toBeEditable();
+  await expect(page.getByTestId("send")).toBeDisabled();
+  await expect(page.getByRole("button", { name: "How to send: Answer" })).toBeDisabled();
+  await box.press("Enter");
   await page.reload();
   await openBot(page, "Laurel");
   await expect(card(page)).toHaveAttribute("data-state", "pending");
@@ -349,7 +353,8 @@ test("#7010: after a restart the box returns a lost answer once and forgets one 
   expect(presses).toBe(1);
   await box.press("Enter");
   await answeredAs(page, QUESTION, "Along the ridge");
-  expect(await kept(page)).toContain("Along the ridge");
+  await expect(box).toHaveValue("");
+  await expect(box).toBeEditable();
   await page.reload();
   await openBot(page, "Laurel");
   await answeredAs(page, QUESTION, "Along the ridge");

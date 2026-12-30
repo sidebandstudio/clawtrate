@@ -11,7 +11,6 @@ import {
   type BridgeResultFor,
   type MenuRow,
   type OutgoingMessage,
-  type QuestionCard,
 } from "@clawtrate/core";
 import { useSyncExternalStore } from "react";
 import { keptReason } from "./draft-why.ts";
@@ -72,7 +71,6 @@ export type KeptSend = {
   request?: true;
   unsure?: true;
   repeats?: true;
-  answerTo?: string;
   /** The question it was to wait behind, and not to answer. */
   queueFor?: string;
   /** Why it is back, while it waits for the box to be free (`boxTaken`). */
@@ -265,11 +263,7 @@ export function keepSend(key: string, send: KeptSend) {
 function put(name: string, send: KeptSend): boolean {
   try {
     const isPrivate = send.files.some(({ besideSecret }) => besideSecret);
-    // Older versions take anything with text for a message and ask about the wrong send id.
-    const copy = isPrivate ? withoutNames(send) : send;
-    const stored = JSON.stringify(
-      send.answerTo ? { ...copy, text: undefined, answer: send.text } : copy,
-    );
+    const stored = JSON.stringify(isPrivate ? withoutNames(send) : send);
     storage().setItem(name, stored);
     if (isPrivate) whole.set(name, { send, stored });
     changed();
@@ -305,8 +299,6 @@ function read(name: string): KeptSend | null {
     const stored = storage().getItem(name) ?? "null";
     const mine = whole.get(name);
     const kept = mine?.stored === stored ? mine.send : (JSON.parse(stored) as KeptSend | null);
-    if (kept?.answerTo && "answer" in kept && typeof kept.answer === "string")
-      kept.text = kept.answer;
     if (typeof kept?.id !== "string" || typeof kept.text !== "string") return null;
     return {
       ...kept,
@@ -517,7 +509,6 @@ export function recoverSends(
   ask: Ask,
   settle: Settle,
   stored: () => void,
-  questions?: readonly QuestionCard[],
 ): () => void {
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -526,7 +517,7 @@ export function recoverSends(
   const look = async (pause: number) => {
     // Not before the shell has opened the chat, as it does once the box is first drawn.
     await null;
-    const all = recoverOnce(keys, ids, ask, settle, stored, questions);
+    const all = recoverOnce(keys, ids, ask, settle, stored);
     if (ids.size > 0 && !stopped) clock ??= setInterval(tick, TICK_MS);
     if ((await all) || stopped) return clearInterval(clock);
     timer = setTimeout(() => {
@@ -565,25 +556,13 @@ async function recoverOnce(
   ask: Ask,
   settle: Settle,
   stored: () => void,
-  questions?: readonly QuestionCard[],
 ): Promise<boolean> {
   /** False while nobody can say of a first request: it stays apart from the box. */
-  const over = async (name: string, kept: KeptSend, card?: QuestionCard): Promise<boolean> => {
+  const over = async (name: string, kept: KeptSend): Promise<boolean> => {
     // One known already, with no room to say it: its engine isn't asked again.
     const known = kept.said ?? unwritten.get(kept.id);
     const send: KeptSend = known ? { ...kept, emptied: true, said: known } : kept;
-    let became: Became;
-    if (send.answerTo !== undefined) {
-      // Only a current record can settle an answer. An option with the same label isn't typed text.
-      if (!questions) return true;
-      const given = (card?.raw as { answer?: { text?: string } } | null)?.answer?.text;
-      // A snapshot leaves out older turns.
-      became = !card
-        ? { found: "unsure" }
-        : card.status === "answered" && given === send.text.trim()
-          ? { found: "sent" }
-          : { found: "not-sent" };
-    } else became = known || send.newTask ? { found: "unsure" } : await askFor(send, ask);
+    const became: Became = known || send.newTask ? { found: "unsure" } : await askFor(send, ask);
     // Gone meanwhile: with its chat, or given back in another window.
     if (read(name) === null) return true;
     if (kept.request && became.found === "unsure") {
@@ -605,7 +584,7 @@ async function recoverOnce(
       stored();
     } else {
       const { unsure: _unsure, repeats: _repeats, ...back } = send;
-      if (kept.said?.title !== said.title && !put(name, { ...back, emptied: true, said })) {
+      if (!kept.said && !put(name, { ...back, emptied: true, said })) {
         unwritten.set(send.id, said);
         changed();
       }
@@ -613,16 +592,7 @@ async function recoverOnce(
     return true;
   };
   const recover = async (name: string, send: KeptSend): Promise<boolean> => {
-    const card = send.answerTo ? questions?.find((each) => each.id === send.answerTo) : undefined;
-    if (card?.questions.some((each) => each.secret)) {
-      // Drop it even while this window is still waiting for confirmation.
-      const active = here.get(send.id);
-      if (active) active.dropped = true;
-      settle(send, { found: "sent" }, false);
-      remove(name);
-      return true;
-    }
-    if (!send.said && !send.newTask && !send.answerTo) ids.add(send.id);
+    if (!send.said && !send.newTask) ids.add(send.id);
     if (here.has(send.id)) {
       again.add(send.id);
       return false;
@@ -632,7 +602,7 @@ async function recoverOnce(
     let known = false;
     // Not connected, or no answer in time: asked again on the next connection, or after a pause.
     await alone(send.id, async () => {
-      known = await over(name, send, card);
+      known = await over(name, send);
     }).catch(() => {});
     // That connection came before this answer, or its box was free meanwhile.
     const now = again.delete(send.id) ? read(name) : null;
