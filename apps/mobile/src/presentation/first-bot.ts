@@ -314,7 +314,8 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
   const full = draft.full && draft.account === choice?.id && notYet !== null;
   useEffect(() => {
     if (!options) return;
-    if (!saved) {
+    // One from an earlier pairing isn't shown, so it gives way.
+    if (!saved || saved.pairingId !== pairingId) {
       if (hasWords) drafts.setFirstBot(field, draft);
     } else if (
       options.ready &&
@@ -429,16 +430,17 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
           account,
           full: change.full ?? (account === before.account && before.full),
         };
-        if (
-          next.name === before.name &&
+        // A space at the end makes no other bot, so a Create still in doubt keeps its place.
+        const same =
+          next.name.trim() === before.name.trim() &&
           next.account === before.account &&
           next.full === before.full &&
-          encodeAvatarChoice(next.picture) === encodeAvatarChoice(before.picture)
-        )
-          return;
-        interrupted.current = null;
-        tried.current = null;
-        drafts.setFirstBot(field, { ...next, creating: false });
+          encodeAvatarChoice(next.picture) === encodeAvatarChoice(before.picture);
+        if (!same) {
+          interrupted.current = null;
+          tried.current = null;
+        }
+        drafts.setFirstBot(field, { ...next, creating: same && !!before.creating });
       },
       submit,
     },

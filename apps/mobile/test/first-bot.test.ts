@@ -1,6 +1,7 @@
 import {
   AttachmentStore,
   botMainConversation,
+  encodeAvatarChoice,
   firstChoice,
   initialState,
   STARTER_BOTS,
@@ -374,6 +375,19 @@ it("#8313: saving the first bot leaves the stored messages, chips, files and que
   expect(stored()).toEqual({ ...before, firstBots: expect.any(Object) });
 });
 
+it("#8313: a space after the name keeps a Create in doubt under its own id", async () => {
+  const p = await phone();
+  p.send.mockImplementation(engineCreates(p.send.getMockImplementation()!));
+  await p.submit();
+  await act(async () => p.host("first-bot-name").props.onChangeText("Juniper "));
+  expect(p.flow.first?.name).toBe("Juniper ");
+  await p.submit();
+  const [first, again] = creates(p.send);
+  expect(again!.commandId).toBe(first!.commandId);
+  expect(p.read().bots.map((bot) => bot.name)).toEqual(["Juniper"]);
+  expect(p.ask()).toMatchObject({ firstMessage: text });
+});
+
 it.each([false, true])(
   "#8313: after an uncertain Create a changed name survives restart, including after a refusal (%s)",
   async (refused) => {
@@ -410,6 +424,14 @@ it("#8313: the first bot and its message reopen on the same computer and pairing
   const paired = await restart(p.storage, "garden", "new");
   expect(paired.host("composer-field").props.value).toBe(text);
   expect(paired.flow.first).toMatchObject({ name: "Juniper", account: null, full: false });
+  // Its new picture is kept with the message, in place of the earlier pairing's form.
+  expect(JSON.parse(paired.storage.data.get(DRAFTS_KEY)!).firstBots["garden|first-bot"]).toEqual({
+    picture: encodeAvatarChoice(paired.flow.first!.picture),
+    pairingId: "new",
+    name: "Juniper",
+    account: null,
+    full: false,
+  });
   const back = await restart();
   const { accounts } = back.read();
   await back.revise({ accounts: { ...accounts, readOn: null } });
