@@ -17,7 +17,7 @@ import { createRequire, syncBuiltinESMExports } from "node:module";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent } from "@clawtrate/agents";
-import { sendAgainId } from "@clawtrate/core";
+import { newSendId, sendAgainId } from "@clawtrate/core";
 import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
@@ -282,12 +282,13 @@ describe("the words in a record", () => {
       exec: (sql: string) => (asked.push(sql), db.exec(sql)),
     } as unknown as DatabaseSync;
     expect(clearEarlierAnswers(looked, recordOf(home))).toBe(0);
-    // What each table has, the questions, and the mark of a removal not finished: no message or
-    // event is read, and nothing is written.
+    // What each table has, the record's version, the questions, and the mark of a removal not
+    // finished: no message or event is read, and nothing is written.
     const reads = asked.filter((sql) => !sql.startsWith("PRAGMA table_info"));
     expect(reads.map((sql) => /FROM (\w+)|^[A-Z ]+$/.exec(sql)?.slice(0, 2).join(" "))).toEqual([
       "FROM meta meta",
       "BEGIN IMMEDIATE ",
+      "FROM meta meta",
       "FROM requests requests",
       "COMMIT ",
     ]);
@@ -844,6 +845,192 @@ describe("every way such an answer goes through the engine", { timeout: 60_000 }
       expect(count(opened(home))).toEqual(had);
     },
   );
+
+  /** The person's own words, which begin as an answer to the private question does. */
+  const OWN = 'Answer to "Which word?": green is our new label';
+  it.each([
+    ["as an app gives a message", newSendId()],
+    ["that is random alone", randomUUID()],
+    ["as the engine gives what it sends itself", `effect:${randomUUID()}`],
+  ])(
+    "#8445: a person's own message that begins as an answer to a private question stays, with what repeats its words, under an id %s",
+    (_, id) => {
+      const home = older(
+        (w) => {
+          const { taskId } = w;
+          const first = w.hand(w.turn("Open the shed."));
+          w.ask(first, "q");
+          w.end(first, "stopped");
+          // As a chat a routine began: named by the first words its person writes in it.
+          w.beside.exec("UPDATE tasks SET title = '', title_source = NULL, title_person = NULL");
+          const sent = w.run("message.send", { taskId, text: OWN }, OWNERS, id);
+          const own = w.begin(startedBy(sent.events));
+          w.run("turn.message", { turnId: own, messageId: "reply", text: "Done.", whole: true });
+          w.end(own);
+          w.end(w.turn(REPLY, { replyTo: w.messageOf(own) }));
+          w.run("task.branch", { taskId, messageId: "reply" }, OWNERS);
+          w.end(w.begin(w.late(first, "q", LATE)));
+        },
+        ["q"],
+        { schema: EARLIER_ANSWERS_MIGRATION - 1 },
+      );
+      // Without the quotation marks, which JSON writes otherwise.
+      const had = places(home, "green is our new label").filter((place) =>
+        /^(messages|tasks)\./.test(place),
+      );
+      expect(had.sort()).toEqual([
+        // In its chat, in the task started from its reply, and in that one's first line.
+        ...["messages.line_json", "messages.reply_json"],
+        ...["messages.text", "messages.text", "messages.text", "tasks.title"],
+      ]);
+      const db = opened(home);
+      clearEarlierAnswers(db, recordOf(home));
+      db.close();
+      expect(places(home, LATE)).toEqual([]);
+      const has = places(home, "green is our new label").filter((place) =>
+        /^(messages|tasks)\./.test(place),
+      );
+      expect(has.sort()).toEqual(had);
+    },
+  );
+
+  it("#8445: a person's own message that begins as an answer to a private question and still waits keeps its run", () => {
+    let own = "";
+    const home = older(
+      (w) => {
+        w.end(w.begin(lateRun(w)));
+        const sent = w.run("message.send", { taskId: w.taskId, text: OWN }, OWNERS, newSendId());
+        own = w.messageOf(startedBy(sent.events));
+      },
+      ["q"],
+    );
+    const db = opened(home);
+    clearEarlierAnswers(db, recordOf(home));
+    expect(db.prepare("SELECT text FROM messages WHERE id = ?").get(own)).toEqual({ text: OWN });
+    const { value } = db
+      .prepare("SELECT value FROM meta WHERE key = 'earlier-answers-to-close'")
+      .get()!;
+    const closes = (JSON.parse(String(value)) as [string, unknown][]).map(([id]) => id);
+    expect(closes).toHaveLength(1);
+    expect(closes).not.toContain(own);
+  });
+
+  it("#8445: a person's own message that begins as an answer to a private question stays where they tried it again", async () => {
+    const home = older(
+      (w) => {
+        w.end(w.begin(lateRun(w)));
+        const own = w.hand(w.turn(OWN));
+        w.fail(own);
+        w.end(w.begin(w.again(w.messageOf(own), OWN)));
+      },
+      ["q"],
+    );
+    await updated(home);
+    expect(places(home, LATE)).toEqual([]);
+    const texts = opened(home).prepare("SELECT id FROM messages WHERE text = ?").all(OWN);
+    expect(texts).toHaveLength(2);
+  });
+
+  it.each([
+    ["says Answered where its id ends in a count", "40008000000000000001", true],
+    ["says Answered where its id is no random one", "00000000000012345678", true],
+    ["stays where its id could be a random one", "40008000000012345678", false],
+  ])(
+    "#8445: an answer sent again in other words, the first one long gone, %s",
+    async (_, end, goes) => {
+      const other = `Answer to "Which word?": ${LATE}, please`;
+      const id = `message-send:${"0".repeat(12)}${end}`;
+      const home = older(
+        (w) => {
+          const turnId = w.begin(lateRun(w));
+          const first = w.messageOf(turnId);
+          w.fail(turnId);
+          const sent = w.run("message.send", { taskId: w.taskId, text: other }, OWNERS, id);
+          w.end(w.begin(startedBy(sent.events)));
+          w.run("message.delete", { messageId: first });
+          // Past the day they are kept.
+          w.beside.exec("DELETE FROM events");
+        },
+        ["q"],
+      );
+      expect(places(home, LATE)).toContain("messages.text");
+      await updated(home);
+      const db = opened(home);
+      const texts = db.prepare("SELECT text FROM messages WHERE role = 'person'").all();
+      expect(texts.map(({ text }) => text)).toEqual(["Open the shed.", goes ? ANSWERED : other]);
+    },
+  );
+
+  it("#8445: another bot's message that begins as an answer to a private question stays", async () => {
+    const home = older(
+      (w) => {
+        w.end(w.begin(lateRun(w)));
+        const turnId = w.turn(OWN);
+        w.end(turnId);
+        // As the engine keeps one bot's message to another: in the person's place, sent by no app.
+        w.beside
+          .prepare(
+            "UPDATE messages SET from_bot = ?, by_client = 0, command_id = NULL WHERE id = ?",
+          )
+          .run("bot-2", w.messageOf(turnId));
+      },
+      ["q"],
+    );
+    await updated(home);
+    expect(places(home, LATE)).toEqual([]);
+    const db = opened(home);
+    expect(db.prepare("SELECT text FROM messages WHERE from_bot = 'bot-2'").all()).toEqual([
+      { text: OWN },
+    ]);
+  });
+
+  it("#8445: an ordinary answer in the very words of a private one to the same question stays, sent again too", async () => {
+    const words = `Answer to "Which word?": ${LATE}`;
+    const home = older(
+      (w) => {
+        const first = w.turn("Open the shed.");
+        for (const id of ["q", "plain"]) w.ask(first, id);
+        w.end(first, "stopped");
+        w.end(w.begin(w.late(first, "q", LATE)));
+        const plain = w.hand(w.begin(w.late(first, "plain", LATE)));
+        w.fail(plain);
+        w.end(w.turn(words));
+      },
+      ["q"],
+    );
+    await updated(home);
+    const texts = opened(home).prepare("SELECT text FROM messages WHERE role = 'person'").all();
+    expect(texts.map(({ text }) => text)).toEqual(["Open the shed.", ANSWERED, words, words]);
+  });
+
+  it("#8445: a chat keeps a name that an ordinary answer and a private one to the same long question both give", async () => {
+    const prompt = "Which of the words on the list by the door did you mean to use for the shed?";
+    const home = older(
+      (w) => {
+        const first = w.turn("Open the shed.");
+        for (const id of ["q", "plain"]) w.ask(first, id);
+        w.end(first, "stopped");
+        w.beside.prepare("UPDATE requests SET prompt = ?").run(prompt);
+        w.beside.exec("UPDATE tasks SET title = '', title_source = NULL, title_person = NULL");
+        w.end(w.begin(w.late(first, "plain", PLAIN)));
+        w.end(w.begin(w.late(first, "q", LATE)));
+      },
+      ["q"],
+    );
+    const title = () => {
+      const db = opened(home);
+      const found = db.prepare("SELECT title, title_source FROM tasks").get();
+      clearEarlierAnswers(db, recordOf(home));
+      expect(db.prepare("SELECT title, title_source FROM tasks").get()).toEqual(found);
+      db.close();
+      return found;
+    };
+    expect(title()).toEqual({
+      title: expect.stringMatching(/^Answer to "Which of the words .*…$/),
+      title_source: "first-message",
+    });
+    expect(places(home, LATE)).toEqual([]);
+  });
 
   it("#6447: a chat elsewhere named after an ordinary answer to the same words keeps its name where it was read", async () => {
     const name = `Answer to "Which word?": ${PLAIN}`;
@@ -2002,6 +2189,30 @@ describe("an update of a home that has them", { timeout: 60_000 }, () => {
     ]);
     expect(steps).toContain("copied");
     expect(copies(home)).toEqual([copyName(SCHEMA, KEPT_MS)]);
+  });
+
+  it("#8445: what is written after that update stays at each later one, in the record and in one set aside since", async () => {
+    const home = older(chat, ["live", "late"]);
+    await updated(home);
+    // Even under an id that only a message sent again has.
+    const own = 'Answer to "Which word?": green is our new label';
+    const db = opened(home);
+    db.prepare("UPDATE messages SET text = ?, command_id = ? WHERE text = ?").run(
+      ...[own, `message-send:${"0".repeat(31)}1`, REPLY],
+    );
+    // As each update that changes the record begins.
+    expect(clearEarlierAnswers(db, recordOf(home))).toBe(0);
+    db.close();
+    expect(places(home, own)).toContain("messages.text");
+    const until = Date.UTC(2100, 0);
+    const aside = asideName(SCHEMA_VERSION, until);
+    cpSync(recordOf(home), join(home, aside));
+    relist(home, [{ name: aside, until, kind: "aside" }]);
+    const lines: string[] = [];
+    await updated(home, undefined, 5000, undefined, (line) => void lines.push(line));
+    expect(setAside(home)).toEqual([aside]);
+    expect(holding(home, own).sort()).toEqual([aside, "record.sqlite"].sort());
+    expect(lines).not.toContain("A record set aside could not be cleaned.");
   });
 
   it("#6447: a home with no other migration to do is seen to as well, so this has a number of its own", async () => {

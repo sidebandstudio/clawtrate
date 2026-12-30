@@ -1318,6 +1318,18 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
   },
 
   /**
+   * In a copied record (`copied.ts`): the run that came due at `slot` before its bots worked here is
+   * missed, whatever its schedule, as the engine it was copied from may have run it.
+   */
+  "checkin.passed"(state, command, newId) {
+    const checkIn = checkInOf(state, command);
+    const slot = command.payload.slot;
+    if (checkIn === undefined || !checkIn.enabled || typeof slot !== "number") return NOTHING;
+    if (checkIn.nextRunAt !== slot) return NOTHING;
+    return run(state, checkIn, null, slot, newId, command.at);
+  },
+
+  /**
    * The scheduler's, when a slot it fires was already decided: the schedule moves past that slot
    * without a run, so one slot that comes back can never hold a check-in still.
    */

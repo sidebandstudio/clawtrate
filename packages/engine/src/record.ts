@@ -65,6 +65,7 @@ import {
   afterValues,
   paging,
   shellTasks,
+  type ShellTaskList,
   withArchivedTasks,
   withOwnModels,
 } from "./tasks/state.ts";
@@ -122,6 +123,8 @@ export interface RecordOptions {
   projectors?: Record<string, Projector>;
   /** Makes event, effect and decider ids. */
   newId?: () => string;
+  /** Nothing of the access log goes with its time before `expireAccess` is called. */
+  holdsAccess?: true;
 }
 
 export type EventListener = (event: StoredEvent) => void;
@@ -138,6 +141,10 @@ const RETRY_LATER_MS: readonly number[] = [1_000, 10_000, 60_000];
 const PORT = "port";
 /** The meta keys of whether the local network is on ("1") and of its port, kept once it had one. */
 const LAN_ON = "lan_on";
+const COPIED_FROM = "copied-from";
+/** Clawtrate's own links up to the engine they name (`reply-files.ts`, `thread-link.ts`, `chat-link.ts`). */
+const OWN_LINK =
+  "(clawtrate://(?:file/|thread/|chat\\?(?:(?:bot|task|text)=[A-Za-z0-9._~%-]*&)*gateway=))";
 const LAN_PORT = "lan_port";
 /** The meta key of the pin of the engine's own key. */
 const KEY_PIN = "key_pin";
@@ -194,8 +201,6 @@ export type PrivateAnswer = { effectId: string; payload: Payload; answer: Reques
 export class EngineRecord {
   /** The runner's: keeps a private answer for its running turn, before the worker wakes for it. */
   holdPrivateAnswer: ((given: PrivateAnswer) => void) | undefined;
-  /** Made when the record was created and kept with it. */
-  readonly engineId: string;
   /** A stopped move keeps its arrival join for a retry, but must let the bot use apps again. */
   readonly movingBots = new Set<string>();
   /** Only while a send call lives. No connection or device identity on the card or in its answer. */
@@ -235,12 +240,15 @@ export class EngineRecord {
   readonly #listeners = new Set<EventListener>();
   readonly #wakers = new Set<() => void>();
   readonly #outbox: StoredEvent[] = [];
+  /** The rows the server last read for its list. A write here without an event drops them. */
+  readonly taskList: ShellTaskList = {};
   #delivering = false;
   #worker: Worker | undefined;
+  #engineId: string;
 
   constructor(db: DatabaseSync, options: RecordOptions) {
     this.#db = db;
-    this.#accessExpiry = access.expireAccess(db);
+    this.#accessExpiry = access.expireAccess(db, options.holdsAccess);
     transaction(db, () => keepLeadOnly(db));
     this.#botsRoot = options.botsRoot;
     const { botsRoot } = options;
@@ -255,7 +263,40 @@ export class EngineRecord {
     this.#deciders = { ...DECIDERS, ...options.deciders };
     this.#projectors = { ...PROJECTORS, ...options.projectors };
     this.#newId = options.newId ?? randomUUID;
-    this.engineId = readMeta(db, ENGINE_ID) ?? "";
+    this.#engineId = readMeta(db, ENGINE_ID) ?? "";
+  }
+
+  /** Made when the record was created and kept with it; a copy of it takes one of its own. */
+  get engineId(): string {
+    return this.#engineId;
+  }
+
+  /**
+   * This record is a copy of another engine's (`copied.ts`): it is an engine of its own from now on,
+   * with a new key to make, a port to pick and no device that knows it. A link in a message to one of
+   * its own files or chats goes on leading there; other words that have the id stay as they were
+   * written. `meta` is kept in the same write.
+   */
+  takeOwnId(meta: Readonly<Record<string, string>>): void {
+    const [before, own] = [this.#engineId, randomUUID()];
+    transaction(this.#db, () => {
+      writeMeta(this.#db, ENGINE_ID, own);
+      for (const key of [KEY_PIN, LAN_ON, LAN_PORT, PORT])
+        this.#db.prepare("DELETE FROM meta WHERE key = ?").run(key);
+      const link = new RegExp(`${OWN_LINK}${before}(?![0-9A-Za-z-])`, "g");
+      this.#db.function("relinked", (text) => String(text).replace(link, `$1${own}`));
+      this.#db
+        .prepare("UPDATE messages SET text = relinked(text) WHERE instr(text, ?) > 0")
+        .run(before);
+      writeMeta(this.#db, COPIED_FROM, before);
+      for (const [key, value] of Object.entries(meta)) writeMeta(this.#db, key, value);
+    });
+    this.#engineId = own;
+  }
+
+  /** The id of the engine this one is a copy of, by which its own app kept things until then. */
+  copiedFrom(): string | undefined {
+    return readMeta(this.#db, COPIED_FROM);
   }
 
   /**
@@ -401,13 +442,14 @@ export class EngineRecord {
     apps = false,
     widgets = false,
     teamChats?: Map<string, string[]>,
+    taskList?: ShellTaskList,
   ): Shell {
     const state = this.#state(this.#db);
     return transaction(
       this.#db,
       () => ({
         sequence: this.sequence,
-        tasks: withTeamChats(this.#db, state, shellTasks(this.#db, computer)),
+        tasks: withTeamChats(this.#db, state, shellTasks(this.#db, computer, taskList)),
         bots: withLastUse(
           this.#db,
           withArchivedTasks(
@@ -594,6 +636,11 @@ export class EngineRecord {
     transaction(this.#db, () => {
       for (const each of from) passGoogleRead(this.#db, each, taskId);
     });
+  }
+
+  /** From now on the access log's entries go with their time, those past it at once. */
+  expireAccess(): void {
+    this.#accessExpiry.begin();
   }
 
   /** At a start: the bots whose reads only the access log holds have their mark. */
@@ -1050,6 +1097,7 @@ export class EngineRecord {
    * their bots go on from.
    */
   keepWriters(): number {
+    delete this.taskList.previous;
     const failed = keepWriters(this.#db);
     markLines(this.#db);
     return failed;
@@ -1057,6 +1105,7 @@ export class EngineRecord {
 
   /** Has the chats of an older home that `import/anew.ts` names begin a new conversation. */
   beginAnew(): void {
+    delete this.taskList.previous;
     beginAnew(this.#db);
   }
 

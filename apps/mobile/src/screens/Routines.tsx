@@ -1,6 +1,8 @@
 import {
   botMainConversationKey,
   listedBots,
+  gatewayStamp,
+  sameStamp,
   MAX_SHOWN_RUNS,
   withOlderRuns,
   type Bot,
@@ -47,7 +49,8 @@ import {
 import * as Haptics from "expo-haptics";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, Alert, useWindowDimensions, View } from "react-native";
-import { DeleteRoutineSheet } from "../components/DeleteRoutineSheet.tsx";
+import type { DeletedRoutine } from "../components/DeleteNotice.tsx";
+import { type RoutineDeleteFailed, useRoutineDelete } from "../components/DeleteRoutineSheet.tsx";
 import { HelpSheet } from "../components/HelpSheet.tsx";
 import { PlusIcon } from "../components/icons.tsx";
 import { RoutineEditor, type RoutineEditorTarget } from "../components/RoutineEditor.tsx";
@@ -117,6 +120,8 @@ export function Routines({
   listBackLabel,
   pane,
   onRoutine,
+  onDeleted,
+  onDeleteFailed: failed,
   onTask,
   backSwipe,
   covered = false,
@@ -130,6 +135,8 @@ export function Routines({
   onBack: () => void;
   listBackLabel?: string;
   onRoutine: (id: string, botId?: string) => void;
+  onDeleted?: (deleted: DeletedRoutine) => void;
+  onDeleteFailed?: RoutineDeleteFailed;
   /** Opens a task's chat; at the run whose turn is `runId`, when given. */
   onTask?: (target: { botId: string; key: string }, runId?: string) => void;
   backSwipe?: SwipeBackProps;
@@ -221,22 +228,35 @@ export function Routines({
     routines.status === "loaded" &&
     !notYet;
   const [editor, setEditor] = useState<RoutineEditorTarget | null>(null);
-  const [deleting, setDeleting] = useState<Routine | null>(null);
-  const listKey = `${routines.listedOn}:${connection.target}`;
-  const [openedOn, setOpenedOn] = useState(listKey);
-  if (openedOn !== listKey) {
-    setOpenedOn(listKey);
-    if (deleting) setDeleting(null);
-  }
-  if (!admin && deleting) setDeleting(null);
+  // The delete may finish after Back, or with another page already in front.
+  const front = useRef<string | null | undefined>(undefined);
+  useLayoutEffect(() => {
+    front.current = covered ? undefined : id;
+    return () => {
+      front.current = undefined;
+    };
+  }, [covered, id]);
+  const { remove: openDelete, sheet } = useRoutineDelete(state, now, failed, (removed, undo) => {
+    const { botId, id: removedId, name } = removed;
+    const { gatewayId, pairingId } = connection;
+    drafts.setRoutine({ gatewayId, pairingId, botId, id: removedId }, null);
+    const stamp = gatewayStamp(connection);
+    if (!sameStamp(stamp, client.store.get().connection)) return;
+    if (undo && onDeleted)
+      onDeleted({ ...undo, id: removedId, name, bot: ownerOf(state.bots, botId).name, stamp });
+    else
+      AccessibilityInfo.announceForAccessibilityWithOptions(`Deleted ${redact(name)}`, {
+        queue: true,
+      });
+    if (front.current !== id) return;
+    if (scoped) retryBot();
+    if (id === removedId) onBack();
+  });
   const openNew = () => {
     if (canCreate) setEditor({ mode: "new", botId: startingBot.id });
   };
   const openEdit = (item: Routine) => {
     if (admin) setEditor({ mode: "edit", routine: item });
-  };
-  const openDelete = (item: Routine) => {
-    if (admin) setDeleting(item);
   };
   const refresh = () => void send({ type: "refreshRoutines" }).catch(() => {});
   // Only the engine's clock can retire Undo. The app's clock ticks every 30 seconds.
@@ -507,33 +527,7 @@ export function Routines({
           }}
         />
       )}
-      {deleting && (
-        <DeleteRoutineSheet
-          state={state}
-          routine={deleting}
-          listedOn={routines.listedOn}
-          now={now}
-          onCancel={() => setDeleting(null)}
-          onDeleted={(removedRoutine) => {
-            drafts.setRoutine(
-              {
-                gatewayId: connection.gatewayId,
-                pairingId: connection.pairingId,
-                botId: removedRoutine.botId,
-                id: removedRoutine.id,
-              },
-              null,
-            );
-            setDeleting(null);
-            AccessibilityInfo.announceForAccessibilityWithOptions(
-              `Deleted ${redact(removedRoutine.name)}`,
-              { queue: true },
-            );
-            if (scoped) retryBot();
-            if (id === removedRoutine.id) onBack();
-          }}
-        />
-      )}
+      {sheet}
     </>
   );
   return (

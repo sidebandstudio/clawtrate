@@ -667,6 +667,8 @@ export type BridgeCommand =
   | { type: "setReaction"; key: string; messageId: string; emoji: string; remove: boolean }
   /** The "Turn time limit", in minutes, for every run this client starts (F-100). */
   | { type: "setTurnLimit"; minutes: number }
+  /** Whether the bots of an engine that was copied from another computer work there (`engineCopied`). */
+  | { type: "answerCopied"; here: boolean; stamp: HelloStamp }
   /**
    * What the engine says of T3 Code on its computer, for its row under Connections: whether it is
    * there, and why this connection may not turn it on or off for the bots.
@@ -2590,6 +2592,7 @@ export type BridgeResultByType = {
   answerLateQuestion: { messageId: string };
   setReaction: void;
   setTurnLimit: void;
+  answerCopied: void;
   lookT3Code: T3CodeLook;
   setT3Code: void;
   undoSkillChange: { undone: boolean };
@@ -6435,6 +6438,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       if (typeof command.minutes !== "number" || !Number.isInteger(command.minutes))
         throw new Error("invalid turn limit");
       return { type: "setTurnLimit", minutes: command.minutes };
+    case "answerCopied":
+      only(command, ["type", "here", "stamp"]);
+      if (typeof command.here !== "boolean") throw new Error("invalid answer");
+      return { type: command.type, here: command.here, stamp: phoneStampOf(command.stamp) };
     case "lookT3Code":
       only(command, ["type", "stamp"]);
       return { type: command.type, stamp: phoneStampOf(command.stamp) };

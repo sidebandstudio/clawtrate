@@ -307,8 +307,8 @@ import { ARTIFACT_WORDS } from "./work/artifact.ts";
 import { TEAM_CHAT_WORDS } from "./TeamChat.tsx";
 import { ThreadChipFace, ThreadLinksContext, ThreadStateFace } from "./ThreadLink.tsx";
 import { canFocus } from "./chat-focus.ts";
-import { goneLinksNote, useGoneLinks } from "./gone-links.ts";
-import { linkReach, showLinkBox, toldApart, tooManyLinks } from "./thread-links.ts";
+import { useGoneLinks } from "./gone-links.ts";
+import { goneLinksNote, linkReach, showLinkBox, toldApart, tooManyLinks } from "./thread-links.ts";
 import type { PageRequest } from "./work/InteractivePage.tsx";
 import { WeekLimitRefusal } from "./usage/WeekLimitRefusal.tsx";
 import { namedAfter, sentBy, takesChats } from "./whose.ts";
@@ -1109,9 +1109,11 @@ function NoticeShelf({ notesHost, children }: { notesHost: HTMLElement; children
       const rows = [...root.querySelectorAll(".c-composer-note, .saved-wait, .shelf-row")];
       for (const row of live) if (!root.contains(row)) live.delete(row);
       for (const row of rows) if (!row.matches("[data-standing], .old-drafts")) live.add(row);
+      const before = newest;
       newest?.removeAttribute("data-newest");
       newest = [...live].at(-1) ?? rows.at(-1);
       newest?.setAttribute("data-newest", "");
+      if (newest !== before) newest?.scrollIntoView?.({ block: "nearest" });
       const others = short.matches ? Math.max(0, rows.length - 1) : 0;
       setMore(others);
       if (!others) setExpanded(false);
@@ -2697,7 +2699,7 @@ export function Composer({
       onAnnounce(TEAM_CHAT_WORDS.stoppingSaid(teamName));
       void bridge.send({ type: "stopBotTeam", key: taskKey }).catch((error: unknown) =>
         onNotice({
-          title: TEAM_CHAT_WORDS.notStopped(teamName),
+          title: TEAM_CHAT_WORDS.notStopped(teamName, error),
           reason: error instanceof Error ? error.message : String(error),
         }),
       );
@@ -5097,6 +5099,7 @@ export function Composer({
                         <button
                           type="button"
                           className="thread-link-open"
+                          data-apart={!!apart || undefined}
                           aria-label={`Open ${title}${apart && `, ${apart}`}`}
                           title={`Open ${title}. Your draft stays.`}
                           onClick={() => threadLinks!.open(task.botId, key, focusRef.current)}

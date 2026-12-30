@@ -171,6 +171,7 @@ import { connectionDot } from "./connection-dot.ts";
 import { ordinaryUpdate, updatingPresence, type UpdatingHere } from "./bots/update-words.ts";
 import { InPlaceField, NEEDS_A_NAME } from "./bots/InPlace.tsx";
 import {
+  couldnt,
   APPS_CHANGED,
   archivedMenuItems,
   CHECK_APPS,
@@ -192,6 +193,7 @@ import {
   taskMenuItems,
   UNDO_SETTLE,
 } from "./task-menu.ts";
+import { unsure } from "./task-model.ts";
 import { isUnread } from "./unread.ts";
 import { makesBots, startsChats } from "./whose.ts";
 import {
@@ -1227,6 +1229,8 @@ export const Rail = memo(function Rail({
   onFold,
   foldKeys = "⌘B",
   top,
+  aboveList,
+  botsPaused = false,
   notice,
   unseen = false,
   onOpenSettings,
@@ -1292,6 +1296,10 @@ export const Rail = memo(function Rail({
   foldKeys?: string;
   /** The one-pane layout's brand and update button, at the start of the top band (titlebar.md). */
   top?: ReactNode;
+  /** A question that stays above the scrolling list in one pane. */
+  aboveList?: ReactNode;
+  /** The engine is connected but its copied bots are waiting for permission to run. */
+  botsPaused?: boolean;
   /** A quiet line above the gateway row: the devices asking to use this gateway (setup-effortless.md §5). */
   notice?: ReactNode;
   /** The bots are there but this app can't see them (another computer out of reach): no empty line. */
@@ -1484,7 +1492,9 @@ export const Rail = memo(function Rail({
         state:
           loading ??
           (connection.status === "connected"
-            ? "Running"
+            ? botsPaused
+              ? "Paused"
+              : "Running"
             : // Another computer that let this one go, could not restart, or that the host
               // stopped trying: not connected.
               connection.otherComputer?.current &&
@@ -1500,9 +1510,11 @@ export const Rail = memo(function Rail({
   // The name given on this device, or else the address (titlebar.md, section 4).
   const gateway = engineAt?.computer ?? connection.gatewayName ?? address;
   const dot =
-    saved && connection.status === "connected"
-      ? "busy"
-      : presenceDot(connection, wait.stage, catchingUp, updating);
+    engineAt?.state === "Paused"
+      ? "idle"
+      : saved && connection.status === "connected"
+        ? "busy"
+        : presenceDot(connection, wait.stage, catchingUp, updating);
   // Under Settings' list the computer shows only while its state says something: its gear leads
   // where the person already is.
   const news = useNews(
@@ -1970,6 +1982,13 @@ export const Rail = memo(function Rail({
               await takeBackBeforeSettling(bridge, task.key, stamp, waiting);
               await act(true);
             } catch (failure) {
+              // It may have settled: pressed again, this would stop what started since.
+              if (unsure(failure)) {
+                runner.tell({ text: couldnt(TASK_FAILED.archive(title), failure), tone: "danger" });
+                if (trigger?.isConnected) trigger.focus();
+                else setFocusTask({ key: next, bot: bot.id });
+                return;
+              }
               // A row started or went elsewhere, or a new one arrived before the archive.
               // Ask again about what still waits. A retry never takes a draft back twice.
               await askStop(nth);
@@ -4050,6 +4069,7 @@ export const Rail = memo(function Rail({
           )}
         </div>
       </div>
+      {aboveList}
       <OnscreenContext.Provider value={observeOnscreen}>
         <ul
           className="bot-list"

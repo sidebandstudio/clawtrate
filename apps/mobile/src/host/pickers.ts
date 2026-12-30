@@ -21,7 +21,14 @@ import * as ImagePicker from "expo-image-picker";
 import { DeviceFull } from "../attached.ts";
 
 /** A file the person chose: the app's copy, with its name, type and size. */
-export type PickedFile = { uri: string; name: string; mimeType: string; bytes: number };
+export type PickedFile = {
+  uri: string;
+  name: string;
+  mimeType: string;
+  bytes: number;
+  /** A delivery from another app keeps the same copy name across a restart. */
+  opened?: string;
+};
 
 /** What a picker gave: files, nothing (closed), the camera off for the app, or no camera here. */
 export type Picked =
@@ -65,10 +72,10 @@ export type Pickers = {
   /** Keep a file given back to be edited, from its base64, as a new copy; the copy's address. */
   write(content: string): Promise<string>;
   /**
-   * Move a copy into the app's own `folder`, out of the cache, under a new name; its address. Throws
-   * `DeviceFull` when that failed for want of space.
+   * Keep a copy with a draft in its session's folder, or in the cache for a draft that lives only
+   * this launch. Throws `DeviceFull` when that failed for want of space.
    */
-  keep(uri: string, folder: string): string;
+  keep(uri: string, folder: string | null): string;
   /**
    * The copies `keep` put in `folder`, by name: each one's address, in order, or null where it is
    * no longer there. Every other copy there is deleted: no draft holds it any more.
@@ -125,29 +132,45 @@ function picked(uri: string, name: string | null | undefined, mimeType: string |
   return { uri, name: nameOf(uri, name), mimeType: mimeType || UNTYPED, bytes: new File(uri).size };
 }
 
-/** iOS's copies of files opened in Clawtrate, in a folder of the app's that iOS chooses. */
-const handedOver = new Set<string>();
-let opened = 0;
+const handedOver = new Map<string, { name: string; draft?: string; finish: () => void }>();
 
-/** A file opened in Clawtrate from another app: iOS's copy, as if chosen. */
-export function openedFile(uri: string): PickedFile | null {
-  const file = new File(uri);
-  const chosen = picked(uri, null, file.type);
-  // Files can clear its temporary Inbox while the computer is still reconnecting.
-  if (/\/tmp\/[^/]+-Inbox\//.test(uri)) {
-    if (!file.exists) return null;
+function finishOpened(uri: string) {
+  for (const [source, opened] of handedOver) {
+    if (source !== uri && opened.draft !== uri) continue;
+    // A send, Remove or Forget can release the draft before the Keychain write lands.
+    if (source !== uri) {
+      const incoming = new File(source);
+      if (incoming.exists) incoming.delete();
+    }
+    handedOver.delete(source);
+    opened.finish();
+    return;
+  }
+}
+
+/** Files can clear its temporary Inbox even while the computer is reconnecting. */
+export function openedFile(path: string, id: string, finish: () => void): PickedFile | null {
+  // An update can change the container, including for URLs queued by earlier builds.
+  const inbox = /^(?:file:.*\/)?((?:Documents\/Inbox|tmp\/[^/]+-Inbox)\/[^/]+)$/.exec(path);
+  const uri = inbox ? `${Paths.document.parentDirectory.uri.replace(/\/$/, "")}/${inbox[1]}` : path;
+  if (!uri.startsWith("file:")) return null;
+  const source = new File(uri);
+  const mimeType = source.type || UNTYPED;
+  const folder = new Directory(Paths.cache.parentDirectory, "Application Support", "Opened");
+  const opened = `opened-${id}`;
+  const copy = new File(folder, opened);
+  let file = copy;
+  if (!copy.exists) {
+    if (!source.exists) return null;
     try {
-      const folder = new Directory(Paths.cache, "DocumentPicker");
-      folder.create({ intermediates: true, idempotent: true });
-      const copy = new File(folder, `opened-${Date.now()}-${(opened += 1)}`);
-      file.moveSync(copy);
-      return { ...chosen, uri: copy.uri };
+      source.moveSync(copy);
     } catch {
-      // The original may still be readable if the cache couldn't take it.
+      // The Inbox copy may still be readable on a full phone.
+      file = source;
     }
   }
-  handedOver.add(uri);
-  return chosen;
+  handedOver.set(file.uri, { name: opened, finish });
+  return { uri: file.uri, name: nameOf(uri, null), mimeType, bytes: file.size, opened };
 }
 
 export function createPickers(device: CameraCheck, paste: NativePaste): Pickers {
@@ -220,11 +243,21 @@ export function createPickers(device: CameraCheck, paste: NativePaste): Pickers 
     keep: (uri, folder) => {
       const file = new File(uri);
       try {
-        const into = new Directory(keptRoot(), folder);
+        const into =
+          folder === null
+            ? new Directory(Paths.cache, "DocumentPicker")
+            : new Directory(keptRoot(), folder);
         into.create({ intermediates: true, idempotent: true });
-        const copy = new File(into, `${Date.now()}-${(written += 1)}`);
-        file.moveSync(copy);
-        handedOver.delete(uri);
+        const opened = handedOver.get(uri);
+        const copy = new File(into, opened?.name ?? `${Date.now()}-${(written += 1)}`);
+        // The incoming copy stays until the Keychain has the draft.
+        if (opened && folder !== null) {
+          file.copySync(copy);
+          opened.draft = copy.uri;
+        } else {
+          file.moveSync(copy);
+          finishOpened(uri);
+        }
         return copy.uri;
       } catch (error) {
         // Expo passes on no error code, so the free space the system reports says if it was room.
@@ -257,15 +290,12 @@ export function createPickers(device: CameraCheck, paste: NativePaste): Pickers 
       }
     },
     remove: (uri, strict) => {
-      if (
-        !uri.startsWith(Paths.cache.uri) &&
-        !uri.startsWith(keptRoot().uri) &&
-        !handedOver.delete(uri)
-      )
-        return;
+      const opened = handedOver.get(uri);
+      if (!opened && !uri.startsWith(Paths.cache.uri) && !uri.startsWith(keptRoot().uri)) return;
       try {
         const copy = new File(uri);
         if (copy.exists) copy.delete();
+        finishOpened(uri);
       } catch (error) {
         if (strict) throw error;
         // A copy that can't be deleted now is iOS's to clear with the rest of the cache, or, kept,

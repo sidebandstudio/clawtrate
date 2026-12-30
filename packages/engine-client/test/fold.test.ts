@@ -2038,6 +2038,23 @@ describe("the shell and the connection", () => {
     expect(foldShell(on, shell("Garden"), read)).not.toHaveProperty("engineWork");
   });
 
+  it("#7319: carries that the engine was copied from another computer, while it says so", () => {
+    const from = "the-first-engine";
+    const asks = {
+      ...shell("Garden"),
+      ...{ copied: "asking" as const, copiedFrom: from, copiedPhones: true as const },
+    };
+    const on = foldShell(initialState, asks, read);
+    expect(on.engineCopied).toEqual({ state: "asking", from, phones: true });
+    expect(foldShell(on, asks, read)).toBe(on);
+    const elsewhere = { ...shell("Garden"), copied: "not-here" as const };
+    expect(foldShell(on, elsewhere, read).engineCopied).toEqual({ state: "not-here" });
+    // Its bots work there since: this computer's own app still knows where it was copied from.
+    const works = { ...shell("Garden"), copiedFrom: from };
+    expect(foldShell(on, works, read).engineCopied).toEqual({ from });
+    expect(foldShell(on, shell("Garden"), read)).not.toHaveProperty("engineCopied");
+  });
+
   it("#1649: says whether a bot can check another, as each welcome does", () => {
     const welcome = {
       ...{ t: "welcome" as const, protocol: 1, engineId: "engine", startId: "s" },

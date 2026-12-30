@@ -20,6 +20,7 @@ import {
   type GatewayStamp,
 } from "@clawtrate/core";
 import { useStartHere } from "./BackgroundEngine.tsx";
+import { copiedHold, CopiedCard, useCopied } from "./CopiedCard.tsx";
 import { sayInAppearance } from "./appearance/AppearanceSection.tsx";
 import { ThemePanel, ThemePanelNotice } from "./appearance/ThemePanel.tsx";
 import { themePanel } from "./appearance/theme-panel.ts";
@@ -3258,8 +3259,14 @@ export function Shell({
     else behind.current = now;
   }, [settingsShown, behindGateway, behindChat, routinesOpen, botsListed, openedHere]);
 
+  // One of them at a time: the strip says nothing while the card asks above the same chats.
+  const copied = useCopied(state);
+  const copiedCard = copied && !cover && (
+    <CopiedCard key={copied} shown={copied} connection={state.connection} />
+  );
   const statusStrip = (strip: Strip | null) =>
-    strip && (
+    strip &&
+    !copiedCard && (
       <StatusStrip
         strip={strip}
         retryAt={state.connection.retryAt}
@@ -3330,6 +3337,8 @@ export function Shell({
           onFold={() => foldKeys.current.fold()}
           foldKeys={mac ? "⌘B" : "Ctrl+B"}
           top={railTop}
+          aboveList={onePane && !settingsShown && copiedCard}
+          botsPaused={state.engineCopied?.state !== undefined}
           // The engine lets a device in by its one-time code: no device waits for approval.
           unseen={!!cover}
           notice={
@@ -3555,6 +3564,8 @@ export function Shell({
                                 onNewChat={newChat}
                                 onLateFiles={themeNotice.tell}
                                 strip={statusStrip(strip)}
+                                asks={copiedCard || null}
+                                holds={copiedHold(state)}
                                 refreshNote={refreshNoteShown(state, phase, transcript)}
                                 interactive={interactive}
                                 connection={state.connection}

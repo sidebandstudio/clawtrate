@@ -226,7 +226,7 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     // A person can mark an unread task again. Only a repeated report keeps the old mark.
     const byPerson = unread && !command.id.startsWith(REPORT_ID_PREFIX);
     if (unread === was && !byPerson) return NOTHING;
-    // A second device may have marked it unread while an automatic read was in flight.
+    // A second device may have marked it unread while a read was in flight.
     if (!unread && command.payload.ifMarkedAt !== undefined) {
       const at = marks === null ? (task.markedUnreadAt ?? null) : marks.get(task.id);
       if (at !== command.payload.ifMarkedAt) return NOTHING;

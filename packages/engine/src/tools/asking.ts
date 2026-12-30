@@ -141,9 +141,10 @@ function cardWords(
 
 /**
  * What the card's words stand for, where the record can change it and leave the words the same: the
- * bot a name is, as a name can pass to another bot, and how the bot that `make_bot` makes will ask,
- * as it takes that from its maker; or the draft a call would save and the account it is on, which can
- * be renamed. A routine or a task needs none: a call names it by its id.
+ * bot a name is, as a name can pass to another bot, and the computer a message to it goes to; how the
+ * bot that `make_bot` makes will ask, as it takes that from its maker; or the draft a call would save
+ * and the account it is on, which can be renamed. A routine or a task needs none: a call names it by
+ * its id.
  */
 function standsFor(
   state: StateView,
@@ -155,7 +156,8 @@ function standsFor(
   const asked = draftAsked(state, tool, input);
   if (asked !== undefined) return JSON.stringify(asked);
   if (tool !== "message_bot" && tool !== "set_bot_model") return undefined;
-  return typeof input.bot === "string" ? botNamed(state.bots(), input.bot)?.id : undefined;
+  const bot = typeof input.bot === "string" ? botNamed(state.bots(), input.bot) : undefined;
+  return tool === "message_bot" && bot?.worksOn != null ? `${bot.id} ${bot.worksOn}` : bot?.id;
 }
 
 /**

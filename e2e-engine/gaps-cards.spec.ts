@@ -504,6 +504,55 @@ test.describe("questions", () => {
     }
   });
 
+  test("#8390: an approval and Stop stay in a narrow window with many waiting messages, files and lines", async ({
+    page,
+  }) => {
+    await seedBot(own.url, "Dunnock");
+    await openMain(page, "Dunnock");
+    await send(page, "Please ask for one-off approval");
+    const allow = page.getByRole("button", { name: "Allow", exact: true });
+    const stop = page.getByRole("button", { name: "Stop Dunnock" });
+    await expect(allow).toBeVisible();
+    const field = page.getByTestId("composer-input");
+    const reached = async () => {
+      await page.getByTestId("transcript").hover({ position: { x: 20, y: 60 } });
+      await page.mouse.wheel(0, 5000);
+      for (const control of [allow, stop, field])
+        await expect(control).toBeInViewport({ ratio: 1 });
+      expect(await field.evaluate((node) => node.getBoundingClientRect().bottom)).toBeLessThan(
+        await page.evaluate(() => innerHeight),
+      );
+    };
+    const wide = page.viewportSize()!;
+    await page.locator('.composer input[type="file"]').setInputFiles(
+      Array.from({ length: 10 }, (_, n) => ({
+        name: `research-notes-for-chapter-${n}.txt`,
+        mimeType: "text/plain",
+        buffer: Buffer.from(`Notes ${n}`),
+      })),
+    );
+    await expect(page.locator(".attachments .chip:not([aria-busy=true])")).toHaveCount(10);
+    await field.fill("Pack\n".repeat(14));
+    await page.setViewportSize({ width: 400, height: 560 });
+    await reached();
+    await page.setViewportSize(wide);
+    await page.reload();
+    await openMain(page, "Dunnock");
+    const shelf = page.getByTestId("shelf-row");
+    for (let n = 1; n <= 10; n += 1) {
+      await field.fill(`Follow up ${n}`);
+      await field.press("Enter");
+      await expect(shelf).toHaveCount(n);
+    }
+    await page.setViewportSize({ width: 400, height: 760 });
+    await reached();
+    await field.fill("The last one");
+    await field.press("Enter");
+    await expect(shelf).toHaveCount(11);
+    await expect(shelf.last()).toBeInViewport({ ratio: 0.9 });
+    await reached();
+  });
+
   test("#3735: removing a file after choosing Queue keeps the words out of the answer", async ({
     page,
   }) => {

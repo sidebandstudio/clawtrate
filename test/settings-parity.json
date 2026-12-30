@@ -121,6 +121,7 @@
   ],
   "person": [
     "addBotReference",
+    "answerCopied",
     "backgroundEngineBack",
     "backgroundEngineCancel",
     "backgroundEngineConnect",

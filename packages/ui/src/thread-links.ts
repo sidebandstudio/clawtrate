@@ -18,6 +18,15 @@ export const tooManyLinks = (links: number): string | null =>
     ? `One message can link ${MAX_LINKED_CHATS} chats. Remove ${links - MAX_LINKED_CHATS} to send it.`
     : null;
 
+/** What to do about links that can't go with a message, by the titles their chips show, or null. */
+export function goneLinksNote(titles: readonly (string | undefined)[]): string | null {
+  if (titles.length === 0) return null;
+  if (titles.length > 1)
+    return "Remove the unavailable links to send. To link other chats, type @.";
+  const named = titles[0] ? ` “${titles[0]}”` : "";
+  return `Remove the unavailable link${named} to send. To link another chat, type @.`;
+}
+
 /** What has become of a thread, on its chip: a few words, never a sentence and never cut. */
 export const THREAD_STATE_WORDS = {
   archived: "Settled",

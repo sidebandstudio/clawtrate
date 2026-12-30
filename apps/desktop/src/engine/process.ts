@@ -68,6 +68,8 @@ export interface EngineProcessOptions<Port> {
 export interface ListeningEngine {
   port: number;
   engineId: string;
+  /** The engine it was copied from, for one that came from another Mac (`Engine.copiedFrom`). */
+  copiedFrom?: string;
   /** Made for this start alone, and dropped once its process ends. */
   ownerSecret: string;
 }
@@ -305,7 +307,11 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       listened = true;
       upAt = clock.now();
       port = data.port;
-      up = { port: data.port, engineId: data.engineId, ownerSecret: secret };
+      const { copiedFrom } = data;
+      up = {
+        ...{ port: data.port, engineId: data.engineId, ownerSecret: secret },
+        ...(typeof copiedFrom === "string" && { copiedFrom }),
+      };
       first.resolve(up);
       options.listening(up);
     });

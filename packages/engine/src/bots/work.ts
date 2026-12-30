@@ -742,6 +742,7 @@ export function createBotResolver(options: {
     const shared = !elsewhere && profile !== undefined ? { profile } : {};
     const rules = (elsewhere && options.elsewhereRules?.(worksOn!)) || options.rules;
     let parts: ContextPart[];
+    let remoteReferences: BotSetup["remoteReferences"];
     let loaded: string | undefined;
     // What a conversation on Codex is told nothing of, since it is not known (`givenText`).
     const unread = new Set<string>();
@@ -750,13 +751,17 @@ export function createBotResolver(options: {
       if (look) {
         seeMemory({ record, botsRoot, ...shared }, botId, taskId);
       }
-      // The start text names those it still has.
-      const files = referenceFiles(join(botsRoot, botId), record.referencesGiven(botId));
+      // Only the computer where the session opens can check the files in its folder.
+      const given = record.referencesGiven(botId);
+      const ever = record.everGivenReferences(botId);
+      if (elsewhere && ever) remoteReferences = given;
       // A folder on another machine has no copy of it yet (#2531), so its program is given it.
       const agentsMd = elsewhere || !loadsOf(settings).includes("AGENTS.md");
       parts = turnParts(botsRoot, botId, {
         agentsMd,
-        references: { files, ever: record.everGivenReferences(botId) },
+        ...(!elsewhere && {
+          references: { files: referenceFiles(join(botsRoot, botId), given), ever },
+        }),
         unread: (name, scope) =>
           unread.add(
             scope !== undefined
@@ -786,6 +791,7 @@ export function createBotResolver(options: {
       folder: join(botsRoot, botId),
       ...settings,
       instructions: joinParts(parts),
+      ...(remoteReferences !== undefined && { remoteReferences }),
       parts,
       ...(loaded !== undefined && { loadedInstructions: loaded }),
       ...(unread.size > 0 && { unread: [...unread] }),

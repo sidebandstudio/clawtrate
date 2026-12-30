@@ -98,8 +98,8 @@ const attachmentsOf = (message: Message) =>
   }));
 
 /**
- * The threads a person linked in a message, each as the engine served it: a message folded from
- * a live event keeps the state it was sent with until the task is opened again.
+ * The threads a person linked in a message, each as the engine served it: one said to be archived
+ * or gone opens again once its task is listed (`staticFoldOf`).
  */
 const linksOf = (message: Message): SentThreadLink[] =>
   message.links.map(({ taskId, name, state }) => ({
@@ -1683,6 +1683,14 @@ function staticFoldOf(
         const source = tasks[record.task.botId]?.find((each) => each.key === line.taskId);
         const state = source ? "open" : line.state === "open" ? "unlisted" : line.state;
         shown.push({ ...item, engineLine: { ...line, state, title: source?.title ?? line.title } });
+      } else if (item.links?.some((link) => link.state === "archived" || link.state === "gone")) {
+        const links = item.links.map((link) =>
+          (link.state === "archived" || link.state === "gone") &&
+          listedIndex.ownerByTask.has(link.key)
+            ? { ...link, state: "open" as const }
+            : link,
+        );
+        shown.push({ ...item, links });
       } else shown.push(item);
       drawn.add(item.id);
     }

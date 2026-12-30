@@ -130,6 +130,10 @@ export const EXTRA_COMMANDS = {
   async setTurnLimit(command, { client }) {
     await client.command("settings.set", { turnLimitMinutes: command.minutes });
   },
+  async answerCopied({ here, stamp }, { client }) {
+    heldToHello(client, stamp);
+    await client.call("copied.answer", { here });
+  },
   async lookT3Code({ stamp }, { client }) {
     heldToHello(client, stamp);
     const look = await client.read("t3code.look", {}).catch((error: unknown) => {

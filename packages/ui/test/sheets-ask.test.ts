@@ -818,6 +818,19 @@ describe("a routine's sheet", () => {
     expect(back.text()).not.toContain("Choose the files again");
   });
 
+  it("#8413: restarting before the file lookup keeps a new routine's words without a missing file warning", async () => {
+    const main = { botId: "pip", key: "main", isMain: true } as Task;
+    const state = stateOf({ routineFiles: true }, { tasksByBot: { pip: [main] } });
+    const page = await editor(NEW, state);
+    await page.type("e-name", "Beds");
+    await page.type("e-text", "Water the beds.");
+    await restart();
+    const back = await editor(NEW, state);
+    expect(back.value("e-name")).toBe("Beds");
+    expect(back.value("e-text")).toBe("Water the beds.");
+    expect(back.text()).not.toContain("Choose the files again");
+  });
+
   it("#7036: after a restart the form says when a file needs choosing again", async () => {
     const page = await withFiles();
     await page.type("e-text", "Read Beds.txt");

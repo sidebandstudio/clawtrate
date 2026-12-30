@@ -1521,11 +1521,6 @@ export function FirstRun({
     setQueue(queue.filter((each) => each !== open));
   }
 
-  // An install goes on when the page is left: opened again, it shows that row at its step.
-  const left =
-    open === null ? agents.find((each) => each.state === "not-found" && installs(each)) : undefined;
-  if (left !== undefined) setOpen(left.agent);
-
   const install = (agent: EngineAgentKind) => {
     setOpen(agent);
     const row = find(agent);
@@ -1556,6 +1551,13 @@ export function FirstRun({
       (row.signingIn || was === "pending" || was === "started" || was === "running")
     );
   };
+  // Installs and local sign-ins keep going when the page is left.
+  if (open === null) {
+    const left =
+      agents.find((each) => each.state === "not-found" && installs(each)) ??
+      agents.find((each) => waitsHere(each) && !stops.of(each.agent));
+    if (left) setOpen(left.agent);
+  }
   /** The person's own Cancel ended the last one, and nothing has ended or waits since. */
   const cancelledHere = (row: EngineAgent) => {
     const own = done[row.agent]?.cancelled;
@@ -2040,7 +2042,8 @@ export function FirstRun({
 
   /**
    * An agent set up by hand where the engine can't: not on the computer, or signed out, its row
-   * says what to run and shows that command, with Check again; there and usable, it is ready.
+   * says what to run and shows that command, with Check again; there and usable, it is ready. Any
+   * agent that no bot runs on there has this row too.
    */
   const byHandRow = (row: EngineAgent, fold?: Fold) => {
     const { agent, state } = row;
@@ -2117,7 +2120,7 @@ export function FirstRun({
       (state === "not-found" && row.canInstall) ||
       (state === "not-signed-in" && startsSignIn(row)) ||
       row.freeModels !== undefined;
-    if (BY_HAND.includes(agent) && (!byEngine || isOff(row))) return byHandRow(row, fold);
+    if (isOff(row) || (BY_HAND.includes(agent) && !byEngine)) return byHandRow(row, fold);
     const facts = AGENT_FACTS[agent];
     const setUpLabel = `${W.setUp} ${facts.name}`;
     const mine = done[agent] ?? {};

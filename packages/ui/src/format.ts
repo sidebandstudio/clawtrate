@@ -24,7 +24,7 @@ function dateFormat(options: Intl.DateTimeFormatOptions) {
 }
 
 const weekday = dateFormat({ weekday: "short" });
-const dayOfMonth = dateFormat({ month: "short", day: "numeric" });
+export const dayOfMonth = dateFormat({ month: "short", day: "numeric" });
 const stampDay = dateFormat({ weekday: "short", month: "short", day: "numeric" });
 const clock = dateFormat({ hour: "numeric", minute: "2-digit" });
 export const clockWithSeconds = dateFormat({
