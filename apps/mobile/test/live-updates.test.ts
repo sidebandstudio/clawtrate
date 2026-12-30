@@ -155,6 +155,7 @@ vi.mock("../src/components/RoutineEditor.tsx", () => ({ RoutineEditor: "RoutineE
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
 vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
 vi.mock("../src/components/SentFiles.tsx", () => ({ SentFiles: "SentFiles" }));
+vi.mock("../src/components/WidgetCard.tsx", () => ({ WidgetCard: "WidgetCard" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
 vi.mock("../src/components/ChatBackdrop.tsx", () => ({ ChatBackdrop: "ChatBackdrop" }));
 vi.mock("../src/components/icons.tsx", () => ({

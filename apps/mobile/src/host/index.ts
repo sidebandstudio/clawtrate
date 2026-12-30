@@ -2,9 +2,9 @@
 // Native and Expo's native modules.
 
 import type { KeyValueStore } from "@clawtrate/core";
-import { requireNativeModule, requireNativeView } from "expo";
+import { requireNativeModule, requireNativeView, requireOptionalNativeModule } from "expo";
 import { randomUUID } from "expo-crypto";
-import { Directory, Paths } from "expo-file-system";
+import { Directory, File, Paths } from "expo-file-system";
 import {
   getIosPushNotificationServiceEnvironmentAsync,
   nativeApplicationVersion,
@@ -22,7 +22,7 @@ import {
   type NotificationResponse,
 } from "expo-notifications";
 import * as SecureStore from "expo-secure-store";
-import { Linking, Settings, type ViewProps } from "react-native";
+import { Linking, type ViewProps } from "react-native";
 import { devEngineHint, type DevEngineHint, type SimulatorCheck } from "./dev-engine.ts";
 import { createEngineSessions, type EngineSessions } from "./engine-session.ts";
 import { createSocketFactory, type PinnedSockets, type WebSocketConstructor } from "./socket.ts";
@@ -53,6 +53,7 @@ import {
   type Taps,
 } from "./push.ts";
 import { createSecrets, type Secrets } from "./secrets.ts";
+import { widgetTap, type Widgets } from "../widgets.ts";
 import { createSharing, type ShareFile, type SheetEnd, type ShareSystem } from "./share.ts";
 
 export const SetupCodeScanner = requireNativeView<
@@ -89,6 +90,8 @@ export type IosHost = {
   prepareScan: (canInspect: boolean, current: () => boolean) => Promise<ScannerStatus>;
   /** Notifications while the app is closed, in a build that names their sender (`host/push.ts`). */
   push: PushHost | null;
+  widgets?: Widgets;
+  widgetSample?: string | null;
   /** Notifications tapped, for the task each names (`host/push.ts`). */
   taps: Taps;
   shortcuts: Shortcuts;
@@ -103,6 +106,8 @@ const SHARE_FOLDER = "clawtrate-share";
 
 /** What modules/clawtrate-share gives JavaScript: the sheet for one file, settled exactly once. */
 type NativeShare = {
+  takeOpenedFiles(): Promise<string[]>;
+  canPresentFile(): Promise<boolean>;
   share(id: string, uri: string): Promise<{ end: SheetEnd["end"]; activityType: string }>;
   cancel(id: string): Promise<void>;
   photosOff(): boolean;
@@ -153,10 +158,10 @@ const iosPushSystem = (device: SimulatorCheck): PushSystem => ({
         ios: { allowAlert: true, allowSound: true, allowBadge: true },
       })
     ).status,
-  registration: async () => {
+  registration: async (token) => {
     const entitlement = await getIosPushNotificationServiceEnvironmentAsync();
-    const { data } = await getDevicePushTokenAsync();
-    return { apnsToken: String(data), environment: apnsEnvironment(entitlement, device) };
+    const apnsToken = token ?? String((await getDevicePushTokenAsync()).data);
+    return { apnsToken, environment: apnsEnvironment(entitlement, device) };
   },
 });
 
@@ -173,6 +178,19 @@ const answerIn = (response: NotificationResponse | null) =>
 const tapIn = (response: NotificationResponse | null) =>
   answerIn(response) ? null : tapOf(payloadIn(response));
 
+const widgetsEnabled =
+  process.env.EXPO_PUBLIC_CLAWTRATE_BRIEFS === "1" &&
+  process.env.EXPO_PUBLIC_CLAWTRATE_WIDGETS === "1";
+const widgets = widgetsEnabled
+  ? requireOptionalNativeModule<Widgets & { placed(): Promise<string[]> }>("ClawtrateWidgets")
+  : null;
+export const widgetPreview = widgets && {
+  placed: () => widgets.placed(),
+  Face: requireNativeView<
+    ViewProps & { json: string; size: string; points: readonly number[]; dark: boolean }
+  >("ClawtrateWidgets"),
+};
+let tookWidget = false;
 const iosTaps: Taps = {
   launched: () => {
     const response = getLastNotificationResponse();
@@ -188,34 +206,60 @@ const iosTaps: Taps = {
       listener(tap);
       clearLastNotificationResponse();
     });
-    return () => subscription.remove();
+    if (!widgetsEnabled) return () => subscription.remove();
+    const take = (url: string | null | undefined) => {
+      const tap = url && widgetTap(url);
+      if (tap) listener(tap);
+    };
+    if (!tookWidget) {
+      tookWidget = true;
+      void Linking.getInitialURL()
+        .then(take)
+        .catch(() => {});
+    }
+    const links = Linking.addEventListener("url", ({ url }) => take(url));
+    return () => {
+      subscription.remove();
+      links.remove();
+    };
   },
 };
 
 /** Each file opened in the app: the one that launched it, to the first listener only, then each. */
 export type Opened = (listener: (file: PickedFile) => void) => () => void;
 
-/** Where the scene keeps each file opened in the app (`config/with-opened-files.mjs`). */
-const OPENED_FILE = "clawtrate.openedFile";
-
-let launchFileTaken = false;
-const iosOpened: Opened = (listener) => {
-  // The app handles no links: of what iOS opens it with, only a copy of a file is its own (app.json).
-  const take = (url: unknown) => {
-    if (typeof url !== "string" || !url.startsWith("file:")) return;
-    // Taken, so the next launch doesn't open it again. A null never reaches iOS: the new
-    // architecture drops it on the way, so the key is emptied instead.
-    Settings.set({ [OPENED_FILE]: "" });
-    listener(openedFile(url));
+// The scene keeps the URLs. Linking can repeat them or miss the launch, so it only signals a read.
+function iosOpened(native: NativeShare, listener: (file: PickedFile) => void) {
+  const take = async () => {
+    for (const url of await native.takeOpenedFiles()) {
+      if (!url.startsWith("file:")) continue;
+      const file = openedFile(url);
+      if (file) listener(file);
+    }
   };
-  // One that launched the app came before anything listened: only the scene kept it.
-  if (!launchFileTaken) {
-    launchFileTaken = true;
-    take(Settings.get(OPENED_FILE));
-  }
-  const subscription = Linking.addEventListener("url", ({ url }) => take(url));
+  const subscription = Linking.addEventListener("url", () => void take());
+  void take();
   return () => subscription.remove();
-};
+}
+
+export const openedJson = (file: PickedFile) => new File(file.uri).text();
+
+export function whenFileCanOpen(open: () => void) {
+  const native = requireNativeModule<NativeShare>("ClawtrateShare");
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout>;
+  const check = async () => {
+    const ready = await native.canPresentFile();
+    if (stopped) return;
+    if (ready) open();
+    else timer = setTimeout(check, 200);
+  };
+  void check();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
+}
 
 const iosAnswers: NoticeAnswers = {
   launched: () => {
@@ -243,14 +287,19 @@ const iosAnswers: NoticeAnswers = {
 // Expo's bundler writes each `EXPO_PUBLIC_` setting the build was given into the app, where this
 // exact spelling reads it.
 declare const process: {
-  env: { EXPO_PUBLIC_CLAWTRATE_PUSH_URL?: string; EXPO_PUBLIC_CLAWTRATE_BRIEFS?: string };
+  env: {
+    EXPO_PUBLIC_CLAWTRATE_PUSH_URL?: string;
+    EXPO_PUBLIC_CLAWTRATE_BRIEFS?: string;
+    EXPO_PUBLIC_CLAWTRATE_WIDGETS?: string;
+  };
 };
 
 export function createIosHost(): IosHost {
   const accessible = SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY;
   const keychain = createKeychainStore(SecureStore, accessible);
   const secrets = createSecrets();
-  const sharing = createSharing(iosShareSystem(requireNativeModule<NativeShare>("ClawtrateShare")));
+  const share = requireNativeModule<NativeShare>("ClawtrateShare");
+  const sharing = createSharing(iosShareSystem(share));
   // What a run closed with the sheet open, or a delete that failed, left: gone before anything else.
   sharing.sweep();
   const previews = createDocumentPreviews(
@@ -265,6 +314,7 @@ export function createIosHost(): IosHost {
   const fetch = requireNativeModule<SimulatorCheck & PinnedSockets & { deviceModel(): string }>(
     "ClawtrateFetch",
   );
+  const devEngine = devEngineHint(fetch);
   const sender = pushSender(process.env.EXPO_PUBLIC_CLAWTRATE_PUSH_URL, fetch);
   if (sender !== null)
     void setNotificationCategoryAsync(APPROVAL_CATEGORY, [...APPROVAL_ACTIONS]).catch(() => {});
@@ -274,6 +324,7 @@ export function createIosHost(): IosHost {
         ? null
         : {
             sender,
+            ...(widgets && { widgets }),
             system: iosPushSystem(fetch),
             briefs:
               process.env.EXPO_PUBLIC_CLAWTRATE_BRIEFS === "1"
@@ -281,16 +332,20 @@ export function createIosHost(): IosHost {
                 : null,
             keychain,
           },
+    ...(widgets && {
+      widgets,
+      widgetSample: devEngine && (fetch.simulatorEnvironment("CLAWTRATE_WIDGETS") ?? null),
+    }),
     taps: iosTaps,
     shortcuts: requireNativeModule<Shortcuts>("ClawtrateShortcuts"),
-    opened: iosOpened,
+    opened: (listener) => iosOpened(share, listener),
     answers: iosAnswers,
     createWebSocket: createSocketFactory(WebSocket as unknown as WebSocketConstructor, {
       native: fetch,
       newId: randomUUID,
     }),
     randomId: randomUUID,
-    devEngine: devEngineHint(fetch),
+    devEngine,
     engineSessions: createEngineSessions(SecureStore, accessible, secrets.learn, READS_STORE),
     keychain,
     deviceModel: () => fetch.deviceModel(),

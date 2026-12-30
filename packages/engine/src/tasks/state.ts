@@ -572,6 +572,8 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
            ORDER BY turns.rowid LIMIT 1) AS waits_for,
          (SELECT turns.subscription_id FROM turns WHERE turns.task_id = tasks.id
            AND turns.status = 'running' AND turns.works_on IS NULL LIMIT 1) AS runs_on,
+         (SELECT json_object('turnId', turns.id, 'startedAt', turns.started_at) FROM turns
+           WHERE turns.task_id = tasks.id AND turns.status = 'running' LIMIT 1) AS running,
          ${ACTIVITY_AT} AS activity_at,
          (tasks.can_use_mac > 0 AND EXISTS (SELECT 1 FROM bots
            WHERE bots.id = tasks.bot_id AND bots.works_on IS NULL)) AS may_use_mac
@@ -612,6 +614,7 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
       ...(row.not_tried_json != null && { notTriedAgain: notTriedOf(row.not_tried_json) }),
       ...(row.waits_for != null && { waitsFor: String(row.waits_for) }),
       ...(row.runs_on != null && { runsOn: runsOn(db, String(row.runs_on)) }),
+      ...(row.running != null && { running: JSON.parse(String(row.running)) }),
       ...(computer && row.may_use_mac === 1 && { mayUseMac: true as const }),
       ...openRequestsOf(row, open.get(String(row.id)) ?? []),
       ...lastRunOf(db, String(row.id), open.get(String(row.id)) ?? []),

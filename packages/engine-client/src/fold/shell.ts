@@ -366,6 +366,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
         ...(task.lastRun.asks === true && { asks: true as const }),
       },
     }),
+    ...(task.running && { running: task.running }),
     ...(task.waitsFor !== undefined && { waitsFor: task.waitsFor }),
     ...(task.activityAt !== undefined &&
       task.activityAt !== updatedAt && { activityAt: task.activityAt }),
@@ -664,6 +665,7 @@ export function foldShell(
   const botTeams = botTeamsOf(shell);
   const sameTeams = JSON.stringify(botTeams) === JSON.stringify(state.botTeams);
   const apps = appsOf(shell);
+  const widgets = shell.changed ? (shell.widgets ?? state.widgets) : shell.widgets;
   const sameApps = JSON.stringify(apps) === JSON.stringify(state.apps);
   const taskNews = shell.changed?.news;
   if (
@@ -674,6 +676,7 @@ export function foldShell(
     sameTeams &&
     sameApps &&
     shell.removedAppsWithoutBot === state.removedAppsWithoutBot &&
+    widgets === state.widgets &&
     bots === state.bots &&
     sameTasks &&
     sameDiscovery &&
@@ -708,6 +711,7 @@ export function foldShell(
     people: _people,
     apps: _apps,
     removedAppsWithoutBot: _removed,
+    widgets: _widgets,
     freeModelChoice: _choice,
     ...rest
   } = known;
@@ -729,6 +733,7 @@ export function foldShell(
     ...(botTeams && { botTeams: sameTeams ? state.botTeams! : botTeams }),
     ...(apps && { apps: sameApps ? state.apps! : apps }),
     ...(shell.removedAppsWithoutBot && { removedAppsWithoutBot: true }),
+    ...(widgets && { widgets }),
     ...(workMachines && { workMachines: sameMachines ? state.workMachines! : workMachines }),
     ...(elsewhere && { botsElsewhere: true as const }),
     ...(makesNone && { cantMakeBots: true as const }),

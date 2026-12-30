@@ -2,6 +2,7 @@ export { INSTRUCTION_FILES, type InstructionFile } from "./bot-profile.ts";
 export * from "./types.ts";
 export * from "./bot-teams.ts";
 export * from "./apps.ts";
+export * from "./widgets.ts";
 export * from "./app-export.ts";
 export * from "./app-session.ts";
 export * from "./page-merge.ts";
