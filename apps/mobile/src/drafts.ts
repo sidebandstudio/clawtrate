@@ -34,12 +34,13 @@
 // a later draft is never overwritten by an earlier one. It keeps them in the order they changed,
 // words and chips alike, and a launch reads them back in it before `MAX_DRAFTS` applies.
 
-import type {
-  ClawtrateState,
-  ConnectionState,
-  KeyValueStore,
-  MenuRow,
-  ReplyQuote,
+import {
+  randomId,
+  type ClawtrateState,
+  type ConnectionState,
+  type KeyValueStore,
+  type MenuRow,
+  type ReplyQuote,
 } from "@clawtrate/core";
 import { createQuestionDrafts, type CardWords, type QuestionDrafts } from "./question-drafts.ts";
 import { COMPOSER_WORDS } from "./presentation/composer.ts";
@@ -378,6 +379,9 @@ export function gatewayOf(key: string): string {
   return separator === -1 ? "" : key.slice(0, separator);
 }
 const taskOf = (key: string) => key.slice(key.indexOf("|") + 1);
+// Earlier launches may have kept a field without an id.
+const fieldTask = (key: string) =>
+  /^field:(?:[a-f0-9-]+:)?((?:new|app):.*)$/.exec(taskOf(key))?.[1];
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 const words = (value: unknown): value is string => typeof value === "string" && value !== "";
@@ -936,10 +940,14 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
   let activeField: string | null = null;
   // A switch into a bot with a draft keeps the field separately, including across an
   // interruption. Only leaving New task combines the two, never sending or switching away.
-  const mergeNew = (field: string) =>
-    field !== activeField &&
-    /^field:(new|app):/.test(taskOf(field)) &&
-    moveField(field, field.replace("|field:", "|"), true);
+  const mergeNew = (field: string) => {
+    const task = fieldTask(field);
+    return (
+      task !== undefined &&
+      field !== activeField &&
+      moveField(field, `${gatewayOf(field)}|${task}`, true)
+    );
+  };
   const secretQuestion = (key: string, id: string) => {
     const current = state?.get();
     if (!current || current.connection.gatewayId !== gatewayOf(key)) return undefined;
@@ -1188,7 +1196,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     list: (engineId) => {
       const rows = new Map<string, DraftPreview>();
       for (const key of order) {
-        if (gatewayOf(key) !== engineId || /^field:(new|app):/.test(taskOf(key))) continue;
+        if (gatewayOf(key) !== engineId || fieldTask(key)) continue;
         // An older draft may be private until its question arrives.
         const to = answerOf(answers.get(key));
         const text =
@@ -1208,7 +1216,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     },
     moveNew: (from, to) => {
       if (from === to || gatewayOf(from) !== gatewayOf(to)) return taskOf(from);
-      const field = hasNew(to) || !read ? to.replace("|", "|field:") : to;
+      // Before storage answers, the same bot may still have an earlier field to restore.
+      const field = hasNew(to) || !read ? to.replace("|", `|field:${randomId()}:`) : to;
       activeField = field;
       if (moveField(from, field, false)) {
         void write();

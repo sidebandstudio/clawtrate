@@ -1969,6 +1969,47 @@ describe("files and the end of the app, on the engine", () => {
   const pip = "engine-test|new:pip";
   const ada = "engine-test|new:ada";
 
+  it("#8272: switching before storage answers keeps earlier fields with the bot's saved draft and out of Send", async () => {
+    const storage = memoryStorage();
+    const first = await launch(storage);
+    first.drafts.set(ada, "Saved", null, ["Beds"]);
+    const legacy = "engine-test|field:new:ada";
+    first.attached.add(legacy, [chosen(first.pickers, "private.txt", "text/plain", NOTES)]);
+    first.drafts.set(pip, "Earlier", null, ["Plan"]);
+    const earlier = `engine-test|${first.drafts.moveNew(pip, ada)}`;
+    first.attached.add(earlier, [chosen(first.pickers, "plan.txt", "text/plain", NOTES)]);
+    await first.drafts.saveBeforePairing();
+
+    const drafts = createDrafts(storage);
+    const pickers = fakePickers();
+    const attached = createAttached(new AttachmentStore({ newId: randomUUID }), pickers, {
+      drafts,
+      pickers,
+      folder: "f",
+      device: "iPhone",
+    });
+    drafts.set(pip, "Today", null, ["Walk"]);
+    const field = `engine-test|${drafts.moveNew(pip, ada)}`;
+    await drafts.ready;
+    expect(attached.get(field)).toEqual([]);
+    expect(drafts.get(field)).toBe("Today");
+    expect(drafts.taskKeys(field)).toEqual(["Walk"]);
+    const held = drafts.hold(field, drafts.get(field), "ada");
+    held.linked(drafts.taskKeys(field), "Today");
+    await attached.send(field, async (ids) => expect(ids).toEqual([]));
+    held.went();
+    drafts.closeNew(field);
+    expect(drafts.get(ada)).toBe("Saved\n\nEarlier");
+    expect(drafts.taskKeys(ada)).toEqual(["Beds", "Plan"]);
+    expect(
+      attached
+        .get(ada)
+        .map((chip) => chip.name)
+        .sort(),
+    ).toEqual(["plan.txt", "private.txt"]);
+    expect(pickers.removed).toEqual([]);
+  });
+
   it("#8272: switching bots sends only the files chosen for this message and leaves a file-only draft alone", async () => {
     const storage = memoryStorage();
     const { drafts, attached, pickers } = await launch(storage);
