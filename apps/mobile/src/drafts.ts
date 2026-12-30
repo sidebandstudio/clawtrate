@@ -792,8 +792,9 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     const gateway = gatewayOf(key);
     // A closed answer bar with no words is no draft: those give way only to each other.
     const empty = (each: string) => !drafts.has(each) && !chips.has(each) && !tasks.has(each);
+    // Nor does a field that joins its bot's draft again (`mergeNew`): it would push out that draft.
     const scoped = [...order].filter(
-      (each) => gatewayOf(each) === gateway && empty(each) === empty(key),
+      (each) => gatewayOf(each) === gateway && empty(each) === empty(key) && !fieldTask(each),
     );
     for (const oldest of scoped.slice(0, Math.max(0, scoped.length - MAX_DRAFTS))) {
       order.delete(oldest);

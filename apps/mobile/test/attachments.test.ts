@@ -23,7 +23,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createAttached, DeviceFull, type Attached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
-import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
+import { createDrafts, MAX_DRAFTS, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
 import {
   createPickers,
   openedFile,
@@ -2008,6 +2008,22 @@ describe("files and the end of the app, on the engine", () => {
         .sort(),
     ).toEqual(["plan.txt", "private.txt"]);
     expect(pickers.removed).toEqual([]);
+  });
+
+  it("#8272: switches before storage answers never push out the bot's saved draft", async () => {
+    const storage = memoryStorage();
+    const first = createDrafts(storage);
+    first.set(ada, "Saved");
+    for (let each = 2; each < MAX_DRAFTS; each++) first.set(`engine-test|task-${each}`, "Kept");
+    await first.saveBeforePairing();
+
+    const drafts = createDrafts(storage);
+    for (const text of ["One", "Two"]) {
+      drafts.set(pip, text);
+      drafts.closeNew(`engine-test|${drafts.moveNew(pip, ada)}`);
+    }
+    await drafts.ready;
+    expect(drafts.get(ada)).toBe("Saved\n\nOne\n\nTwo");
   });
 
   it("#8272: switching bots sends only the files chosen for this message and leaves a file-only draft alone", async () => {
