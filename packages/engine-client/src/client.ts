@@ -45,6 +45,7 @@ import {
   type ShellBot,
   type ShellSubscription,
   type ShellTask,
+  type TaskLink,
 } from "@clawtrate/engine/wire";
 import {
   monotonic,
@@ -726,7 +727,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const cacheRecord = (taskId: string, record: TaskRecord) => {
     if (cacheClosedTasks <= 0 || record.task === null) return;
     // Empty chats already render without a loading view (#3220); tasks with extra loaded pages or
-    // thread links (whose archived/deleted state is only refreshed on snapshot) reload fresh.
+    // thread links reload fresh.
     if (
       record.messages.length === 0 ||
       record.messages.length > MAX_CACHED_MESSAGES ||
@@ -1023,6 +1024,45 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     show(taskId);
   };
 
+  // Deleting another task leaves no event in this chat. An archived task and a deleted one
+  // are both absent from the shell, even after a restore and delete while we were away.
+  const checkArchivedLinks = async (on: EngineSocket) => {
+    const ids = new Set<string>();
+    for (const { messages } of records.values()) {
+      for (const { line, links } of messages) {
+        if (line?.kind === "branched-from" && line.state === "archived") ids.add(line.taskId);
+        for (const link of links) if (link.state === "archived") ids.add(link.taskId);
+      }
+    }
+    const keys = [...ids];
+    const gone = new Set<string>();
+    for (let i = 0; i < keys.length; i += 100) {
+      const taskIds = keys.slice(i, i + 100);
+      const asked = client.readNow("tasks.missing", { taskIds });
+      if (asked === null) return;
+      const answer = (await asked.catch(() => null)) as { missing: unknown } | null;
+      if (socket !== on || !Array.isArray(answer?.missing)) return;
+      for (const id of taskIds) if (answer.missing.includes(id)) gone.add(id);
+    }
+    if (gone.size === 0) return;
+    const deleted = (link: Pick<TaskLink, "state" | "taskId">) =>
+      link.state === "archived" && gone.has(link.taskId);
+    for (const [taskId, record] of records) {
+      const messages = record.messages.map((message) => {
+        const { line, links } = message;
+        if (line?.kind === "branched-from" && deleted(line))
+          return { ...message, line: { ...line, state: "gone" as const } };
+        if (!links.some(deleted)) return message;
+        return {
+          ...message,
+          links: links.map((link) => (deleted(link) ? { ...link, state: "gone" as const } : link)),
+        };
+      });
+      if (messages.some((message, i) => message !== record.messages[i]))
+        setRecord(taskId, { ...record, messages });
+    }
+  };
+
   /** A frame's change, folded as news. */
   const asNews = (fold: () => void) => {
     live = true;
@@ -1295,6 +1335,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         if (shellRead) {
           shellRead = false;
           fold();
+          void checkArchivedLinks(on);
         } else asNews(fold);
         if (device) {
           const known = anothers;

@@ -347,7 +347,10 @@ test.describe("questions", () => {
       const question = page.getByTestId("question-card");
       await expect(question).toHaveAttribute("data-state", "pending");
       await expect(question.locator(".request-title")).toHaveText(QUESTION);
-      await expect(question.getByRole("radio")).toHaveText([/Lake loop/, /Ridge trail/]);
+      await expect(question.getByRole("group").getByRole("button")).toHaveText([
+        /Lake loop/,
+        /Ridge trail/,
+      ]);
       const typed = question.getByPlaceholder("Type your own answer");
       await typed.fill("Coast path");
       await expect(question.getByRole("button", { name: "Send this answer" })).toBeEnabled();
@@ -502,6 +505,55 @@ test.describe("questions", () => {
     } finally {
       viewer.close();
     }
+  });
+
+  test("#8390: an approval and Stop stay in a narrow window with many waiting messages, files and lines", async ({
+    page,
+  }) => {
+    await seedBot(own.url, "Dunnock");
+    await openMain(page, "Dunnock");
+    await send(page, "Please ask for one-off approval");
+    const allow = page.getByRole("button", { name: "Allow", exact: true });
+    const stop = page.getByRole("button", { name: "Stop Dunnock" });
+    await expect(allow).toBeVisible();
+    const field = page.getByTestId("composer-input");
+    const reached = async () => {
+      await page.getByTestId("transcript").hover({ position: { x: 20, y: 60 } });
+      await page.mouse.wheel(0, 5000);
+      for (const control of [allow, stop, field])
+        await expect(control).toBeInViewport({ ratio: 1 });
+      expect(await field.evaluate((node) => node.getBoundingClientRect().bottom)).toBeLessThan(
+        await page.evaluate(() => innerHeight),
+      );
+    };
+    const wide = page.viewportSize()!;
+    await page.locator('.composer input[type="file"]').setInputFiles(
+      Array.from({ length: 10 }, (_, n) => ({
+        name: `research-notes-for-chapter-${n}.txt`,
+        mimeType: "text/plain",
+        buffer: Buffer.from(`Notes ${n}`),
+      })),
+    );
+    await expect(page.locator(".attachments .chip:not([aria-busy=true])")).toHaveCount(10);
+    await field.fill("Pack\n".repeat(14));
+    await page.setViewportSize({ width: 400, height: 560 });
+    await reached();
+    await page.setViewportSize(wide);
+    await page.reload();
+    await openMain(page, "Dunnock");
+    const shelf = page.getByTestId("shelf-row");
+    for (let n = 1; n <= 10; n += 1) {
+      await field.fill(`Follow up ${n}`);
+      await field.press("Enter");
+      await expect(shelf).toHaveCount(n);
+    }
+    await page.setViewportSize({ width: 400, height: 760 });
+    await reached();
+    await field.fill("The last one");
+    await field.press("Enter");
+    await expect(shelf).toHaveCount(11);
+    await expect(shelf.last()).toBeInViewport({ ratio: 0.9 });
+    await reached();
   });
 
   test("#3735: removing a file after choosing Queue keeps the words out of the answer", async ({
@@ -701,13 +753,13 @@ test.describe("a message to another bot", () => {
     const messaged = page.getByTestId("messaged-card");
     // The card opens by itself with the question. Shrike's own task takes the answer too.
     await expect(messaged).toHaveAttribute("open", "");
-    await expect(messaged.getByRole("radio", { name: /Ridge trail/ })).toBeVisible();
+    await expect(messaged.getByRole("button", { name: /Ridge trail/ })).toBeVisible();
     await messaged.getByRole("button", { name: "Open this message in Shrike's task" }).click();
     await expect(messaged).toHaveCount(0);
     const question = page.getByTestId("question-card");
     await expect(question).toHaveAttribute("data-state", "pending");
     const asked = await question.locator(".request-title").textContent();
-    await question.getByRole("radio", { name: /Ridge trail/ }).click();
+    await question.getByRole("button", { name: /Ridge trail/ }).click();
     await answeredAs(page, asked!, "Ridge trail");
     await expect(said(page, "Mapped the trail you chose.")).toHaveCount(1);
   });
@@ -726,7 +778,7 @@ test("F-628: a bot makes a bot with the person in its main conversation: two que
   ] as const) {
     const card = page.getByTestId("question-card").filter({ hasText: prompt });
     await expect(card).toHaveAttribute("data-state", "pending");
-    await card.getByRole("radio", { name: answer }).click();
+    await card.getByRole("button", { name: answer }).click();
     await answeredAs(page, prompt, answer);
   }
   const line = page.getByTestId("engine-line").filter({ hasText: "Bittern" });

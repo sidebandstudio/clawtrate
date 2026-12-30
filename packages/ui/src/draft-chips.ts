@@ -49,13 +49,23 @@ export function readDraftChips(key: string): readonly MenuRow[] {
   return chips;
 }
 
+/** What is kept of `chips`. One on its way onto the task waits for an answer that only this page gets. */
+const keptOf = (chips: readonly MenuRow[]): string | null => {
+  const kept = chips
+    .filter((chip) => !chip.attach)
+    .map(({ kind, name, insert }) => ({ kind, name, insert }));
+  return kept.length > 0 ? JSON.stringify(kept) : null;
+};
+/** Lets go of the chips read here. Another window's stay, where storage had no room for these. */
+export function letGoChips(key: string): void {
+  if (keptOf(parsed(stored(key))) === keptOf(readDraftChips(key))) writeDraftChips(key, []);
+  else draftChips.delete(key);
+}
+
 export function writeDraftChips(key: string, chips: readonly MenuRow[]): void {
   try {
-    // One on its way onto the task waits for an answer that only this page gets.
-    const kept = chips
-      .filter((chip) => !chip.attach)
-      .map(({ kind, name, insert }) => ({ kind, name, insert }));
-    if (kept.length > 0) localStorage.setItem(keptAt(key), JSON.stringify(kept));
+    const kept = keptOf(chips);
+    if (kept !== null) localStorage.setItem(keptAt(key), kept);
     else localStorage.removeItem(keptAt(key));
   } catch {
     // Storage may be full or unavailable; the draft still lives for this page.

@@ -280,7 +280,8 @@ export const CHECKIN_READERS: Record<string, Reader> = {
       return { refused: "Bad read." };
     const row = db
       .prepare(
-        "SELECT made_json FROM receipts WHERE command_id = ? AND kind = 'checkin.create' AND status = 'accepted'",
+        `SELECT made_json FROM receipts WHERE command_id = ?
+           AND kind IN ('checkin.create', 'checkin.team.create') AND status = 'accepted'`,
       )
       .get(commandId);
     if (!row) return { value: null };

@@ -830,6 +830,9 @@ export function Reader({
           role="region"
           aria-labelledby={nameId}
         >
+          {current === "source" && shown.encoding && (
+            <p className="reader-why artifact-cut">{ARTIFACT_WORDS.encoding(shown.encoding)}</p>
+          )}
           {current === "changes" && source.kind === "task" ? (
             <ChangesView
               bridge={bridge}

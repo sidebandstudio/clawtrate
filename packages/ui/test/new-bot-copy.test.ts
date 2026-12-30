@@ -190,3 +190,14 @@ it("#6928: the message set aside for a secret survives every close and the secre
     expect(next.keptEntry(to)).toEqual({ words, answers: null });
   }
 });
+
+it("#8376: words storage didn't take stay when the stand-in's same draft arrives", async () => {
+  const here = await page();
+  here.writeEntry(from, words, false, "", null);
+  here.writeEntry(to, words, false, "", null);
+  refuse = name("entry", to);
+  here.writeEntry(to, `${words} tonight`, false, "", null);
+  refuse = undefined;
+  here.arrive();
+  expect(here.readDraft(to)).toContain(`${words} tonight`);
+});

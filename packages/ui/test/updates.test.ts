@@ -692,15 +692,15 @@ it("F-231: says when the check left a copy it couldn't remove, and that it tries
 it.each([
   [
     { quit: "not-finished" },
-    "Clawtrate 1.0.0 is running, not 1.1.0. No finished quit was recorded for this update, and macOS installs it only after the app quits. Check for updates to try again.",
+    "Clawtrate 1.0.0 is running, not 1.1.0. No finished quit was recorded for this update. The installer waits for the app to quit. Check for updates to try again.",
   ],
   [
     { quit: "finished", quitMs: 23_400 },
-    "Clawtrate 1.0.0 is running, not 1.1.0. The app quit for the update after 23 s, but macOS didn't install it. Check for updates to try again.",
+    "Clawtrate 1.0.0 is running, not 1.1.0. The app quit for the update after 23 s. Check for updates to try again.",
   ],
   [
     { quit: "finished" },
-    "Clawtrate 1.0.0 is running, not 1.1.0. The app quit, but macOS didn't install the update. Check for updates to try again.",
+    "Clawtrate 1.0.0 is running, not 1.1.0. The app finished quitting. Check for updates to try again.",
   ],
   [{}, "Clawtrate 1.0.0 is running, not 1.1.0. Check for updates to try again."],
 ] as const)(
@@ -940,6 +940,15 @@ it("#5864: an update that installs by itself says that it waits for a message, w
   // With none on its way, or an update left for Restart to Update, nothing waits for one.
   expect(render(state, byItself).html).not.toContain(line);
   expect(render(state, waits, null, () => {}).html).not.toContain(line);
+});
+
+it("#8342: the idle install switch names the screen saver as well as a locked screen", () => {
+  const { html } = render(
+    { kind: "nothing-newer" },
+    { backgroundDownload: true, idleInstall: true },
+  );
+  expect(html).toContain("the screen is locked or the screen saver is on");
+  expect(html).toContain("no bot on this Mac");
 });
 
 it("#7455: where an install asks for a password, the switch says that the update waits for the person", () => {

@@ -170,12 +170,13 @@ export function MoveSheet({ here, onClose }: { here: string; onClose: () => void
     if (busy) return;
     setBusy(true);
     setError(null);
-    movesHere(connection.gatewayId, botIds);
+    const refused = movesHere(connection.gatewayId, botIds);
     bridge
       .invoke({ type: "moveBots", botIds })
       .catch(() => ({ kind: "failed" }) as const)
       .then((answer) => {
         setBusy(false);
+        if (answer.kind === "refused") refused();
         if (answer.kind === "started") setFollowing(answer.moveId);
         else setError(answer.kind === "refused" ? answer.reason : W.startFailed);
       });

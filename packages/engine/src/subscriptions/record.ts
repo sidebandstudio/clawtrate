@@ -949,19 +949,21 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
      * The person says the folder at its home is still theirs: the stored path, resolved and checked
      * as an added one is, and its identity now replaces the one kept, unless it is beyond doubt the
      * same folder (`sameFolder`), whatever was written in it: then the one kept stays. The only
-     * command that changes a kept identity.
+     * command that changes a kept identity. A folder the engine made is looked for in the engine's
+     * home as it is now, which can have another path since: that one is stored then.
      */
     "subscription.home.confirm": (state, command) =>
       decide(() => {
         const found = ownSubscription(state, command);
-        const home = found.home!;
-        const { folder, identity: read, found: now } = resolvedFolder(home, birthTimesOwn);
-        if (folder !== home) throw new Refusal("That path leads to another folder now.");
         // Its own folder is in the engine's home, at the one path the engine gives it.
         const own = found.homeMade && engineHome !== undefined;
-        if (own && folder !== madeHomePath(engineHome, found.id)) {
-          throw new Refusal("That path leads to another folder now.");
-        }
+        const home = own ? madeHomePath(engineHome, found.id) : found.home!;
+        const {
+          folder,
+          identity: read,
+          found: now,
+        } = resolvedFolder(home ?? found.home!, birthTimesOwn);
+        if (folder !== home) throw new Refusal("That path leads to another folder now.");
         if (!own && engineHome !== undefined && isInside(folder, realOrGiven(engineHome))) {
           throw new Refusal("The home cannot be in the app's own folder.");
         }
@@ -971,7 +973,11 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
         }
         const kept = found.homeIdentity;
         const identity = kept !== null && sameFolder(kept, now) ? kept : read;
-        const payload = { subscriptionId: found.id, identity };
+        const payload = {
+          subscriptionId: found.id,
+          identity,
+          ...(home !== found.home && { home }),
+        };
         // Another folder in its place: a retry asked for in the one before is not run in this one.
         const retries =
           identity === found.homeIdentity ? [] : cancelRetriesForFolder(state, found.id);
@@ -1322,10 +1328,10 @@ export const SUBSCRIPTION_PROJECTORS: Record<string, Projector> = {
     const id = idOf(event.payload);
     const identity = String(event.payload.identity);
     const before = db.prepare("SELECT home_identity FROM subscriptions WHERE id = ?").get(id);
-    db.prepare("UPDATE subscriptions SET home_identity = ?, home_changed = 0 WHERE id = ?").run(
-      identity,
-      id,
-    );
+    db.prepare(
+      `UPDATE subscriptions SET home_identity = ?, home_changed = 0, home = COALESCE(?, home)
+       WHERE id = ?`,
+    ).run(identity, event.payload.home == null ? null : String(event.payload.home), id);
     // The new folder can be another account. Its first reset need not be later than the
     // previous account's. Confirming the same folder again keeps both models and readings.
     if (before !== undefined && before.home_identity !== identity) {

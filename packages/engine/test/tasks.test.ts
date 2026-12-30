@@ -1107,6 +1107,51 @@ describe("text cut short", () => {
     }
   });
 
+  it("#8377: Search finds a phrase whose bold or italic part follows a slash", () => {
+    const answer = found("Please answer yes/**no** today.", "answer yes/no today");
+    expect(answer).toMatchObject({ excerpt: "Please answer yes/no today.", excerptPlain: true });
+    expect(found("Write and/*or* here.", "and/or here")).toBeDefined();
+    expect(found("今天 是/**否** 回答", "是/否 回答")).toBeDefined();
+    const globs = "Look in src/**/a.ts and test/**/b.ts, or lib/*.ts and docs/*.md.";
+    expect(found(globs, "src/**/a.ts and test/**/b.ts, or lib/*.ts and docs/*.md")).toBeDefined();
+    expect(found(globs, "src//a.ts and test//b.ts")).toBeUndefined();
+  });
+
+  it("#8460: Search finds common entities outside code", () => {
+    const text = "Tidal &amp; lunar &lt;&gt;&quot;&#39;&apos;&nbsp;now";
+    expect(found(text, "Tidal & lunar <>\"'' now")?.excerpt).toBe("Tidal & lunar <>\"'' now");
+    expect(found("Go `a &amp; b` **now**", "**a &amp; b** now")).toBeDefined();
+    expect(found("Keep `a &amp; b` literal", "a & b")).toBeUndefined();
+    for (const inner of ["~~~", "````"])
+      expect(found(`~~~~\n${inner}\nA &amp; B\n~~~~`, "A & B")).toBeUndefined();
+  });
+
+  it("#8460: Search finds escaped punctuation outside code", () => {
+    const shown = "Price 5 * 3 and *pear*";
+    expect(found("Price 5 \\* 3 and \\*pear\\*", shown)?.excerpt).toBe(shown);
+    expect(found("Write \\*pear\\* here", "Write pear here")).toBeUndefined();
+    expect(found("Keep `5 \\* 3` literal", "5 * 3")).toBeUndefined();
+  });
+
+  it("#8460: Search never joins parts of a token across a mark", () => {
+    for (const mark of ["&#45;", "\\-", "[-][id]"]) {
+      const text = `Look qX7pZm${mark}test-token-0000-made-up-ABCDEFGHIJKL here.\n\n[id]: /go`;
+      expect(found(text, "Zm-test")).toBeUndefined();
+    }
+    expect(found("_X7pZm&#45;_test_-token-0000-made-up-ABCDEFGHI_", "Zm-test")).toBeUndefined();
+  });
+
+  it("#8460: Search keeps the words after indentation and leaves reference labels alone", () => {
+    expect(found("    code\nTry **pear** today", "Try pear today")).toBeDefined();
+    expect(found("    ```js\n    ```ts\nTry **pear** today", "Try pear today")).toBeDefined();
+    expect(found("Try **pear** today\n[g]: /go", "pear today [g]: /go")).toBeDefined();
+    expect(found("See [green][g] today.\n\n`a\n[g]: /go\nb`", "See green today")).toBeUndefined();
+  });
+
+  it("#8460: Search reads emphasis beside a long id", () => {
+    expect(found(`${"a".repeat(43)} Try _pear_ today.`, "Try pear today")).toBeDefined();
+  });
+
   it("#7024: Search accepts formatted phrases and keeps literal marks and file names searchable", () => {
     const long = `${"Earlier. ".repeat(30)}The final invoice is due.`;
     expect(found(long, "**final**  invoice")?.excerpt).toContain("final invoice");

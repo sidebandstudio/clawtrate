@@ -44,6 +44,7 @@ import {
   replyRow,
   segmentFromStep,
   textBlockCut,
+  trimTyped,
   type Thought,
   type ActionCall,
   type CallSteps,
@@ -112,6 +113,7 @@ export type ChatRow =
       messageKey: string | null;
       /** The files the person sent with it, in the order sent. */
       files: readonly SentAttachment[];
+      sentAt?: number;
       steered?: true;
       /** The gateway's id of its row, what its actions name (`MessageActions`). */
       messageId?: string;
@@ -687,10 +689,9 @@ function rowsOf(
     return rows;
   }
   if (item.role === "user") {
-    const text = item.blocks
-      .map((block) => (block.kind === "text" ? block.text : ""))
-      .join("\n\n")
-      .trim();
+    const text = trimTyped(
+      item.blocks.map((block) => (block.kind === "text" ? block.text : "")).join("\n\n"),
+    );
     const files = item.attachments ?? [];
     if (text || files.length > 0 || item.quotes?.length)
       rows.push({
@@ -699,6 +700,7 @@ function rowsOf(
         text,
         messageKey: item.idempotencyKey ?? item.messageId ?? null,
         files,
+        ...(files.length && item.timestamp !== null && { sentAt: item.timestamp }),
         ...(steered ? { steered: true as const } : {}),
         ...(item.messageId ? { messageId: item.messageId } : {}),
         ...(item.replyTo ? { replyTo: item.replyTo } : {}),

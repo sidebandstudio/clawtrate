@@ -231,6 +231,8 @@ export type Illustration =
 
 /** One question asked of an agent's program outside any bot or task: `askOnce`'s input. */
 export interface AskOnceInput {
+  /** One text-only skill sample. Refuse if the program cannot be held to it. */
+  readonly skillSample?: true;
   /** Local diagnostics for an illustration only. Fixed check and field names, never program text. */
   readonly onIllustrationIssue?: (line: string) => void;
   /** Ordered base64 PNG previews checked by the engine, without file names. */
@@ -724,6 +726,8 @@ export interface WorkItemEvent {
 export interface RequestOption {
   readonly id: string;
   readonly label: string;
+  /** What the program says of a question's choice, for the person to choose by. */
+  readonly description?: string;
 }
 
 /** `dismissed`: the turn ended before the request was answered. */

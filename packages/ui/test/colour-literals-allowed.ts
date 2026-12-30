@@ -527,14 +527,6 @@ export const ALLOWED: Record<string, Partial<Record<LiteralKind, AllowedLiterals
       },
     },
   },
-  "work/mac-computer.css": {
-    paint: {
-      reason: "A screen's letterbox: black, as around any screen.",
-      literals: {
-        "#000": 1,
-      },
-    },
-  },
   "work/sent-in-chat.css": {
     shadow: {
       reason: "A drawn page icon's shadow: a miniature document, the same in every theme.",

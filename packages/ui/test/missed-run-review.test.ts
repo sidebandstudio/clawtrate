@@ -398,6 +398,21 @@ it.each([
   },
 );
 
+it("#7116: an engine from before reviews offers no Check again, and once it is updated the review comes by itself", async () => {
+  const view = await drawn({ connection: { ...connection, routineFiles: false } } as never);
+  await view.detail({ runGuard: undefined });
+  expect(view.all()).toContain("Update Clawtrate on");
+  expect(view.button("Check again")).toBeUndefined();
+  await view.connect({ routineFiles: true, connectedAt: 20 }, 5);
+  expect(view.reads).toHaveLength(2);
+  await view.detail();
+  expect(view.button("Run now")).toBeDefined();
+  // Where the routine's chat is in the way, a look after it was put right helps: that one stays.
+  const chat = await drawn();
+  await chat.detail({ runGuard: undefined });
+  expect(chat.button("Check again")).toBeDefined();
+});
+
 it.each([
   { pausedReason: "team" },
   { pausedReason: "team-lost", runGuard: undefined },

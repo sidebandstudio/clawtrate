@@ -802,7 +802,7 @@ export function sendableDecisions(
 
 // Questions -------------------------------------------------------------------------
 
-export const LETTERS = ["A", "B", "C", "D"] as const;
+export const LETTERS: readonly string[] = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
 
 /** An answered row: the chosen option's letter, or none for a typed answer. */
 export type AnsweredRow = { letter: string | null; text: string };

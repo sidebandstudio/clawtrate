@@ -134,6 +134,7 @@ function LiveCard({ app, keep }: { app: AppSummary; keep: KeepAt }) {
   // The view a preview starts with (`preview_page`), until the page says how tall it is.
   const [height, setHeight] = useState(720);
   const [note, saving, save] = useSaving();
+  const [savedHere, setSavedHere] = useState(false);
   const onEdited = useChatFormEdit();
   return (
     <div
@@ -149,27 +150,29 @@ function LiveCard({ app, keep }: { app: AppSummary; keep: KeepAt }) {
         {!beside && (
           <span className="app-card-note" role="status">
             {note ?? (app.saved && !openApp ? "In Apps" : null)}
+            {savedHere && openApp && <span className="visually-hidden">Saved to Apps</span>}
           </span>
         )}
-        {!beside && !app.saved && mayKeep && (
+        {!beside && (app.saved ? openApp : mayKeep) && (
           <button
             type="button"
             className="button"
-            data-variant="primary"
+            data-variant={app.saved ? undefined : "primary"}
             data-size="sm"
-            aria-disabled={saving || undefined}
-            onClick={() =>
-              save(() =>
-                bridge.invoke({ type: "saveApp", appId: app.id, stamp: stamp as GatewayStamp }),
-              )
-            }
+            aria-disabled={(!app.saved && saving) || undefined}
+            onClick={() => {
+              if (app.saved) return openApp?.(app.id);
+              save(async () => {
+                await bridge.invoke({
+                  type: "saveApp",
+                  appId: app.id,
+                  stamp: stamp as GatewayStamp,
+                });
+                setSavedHere(true);
+              });
+            }}
           >
-            Save to Apps
-          </button>
-        )}
-        {!beside && app.saved && openApp && (
-          <button type="button" className="button" data-size="sm" onClick={() => openApp(app.id)}>
-            Open in Apps
+            {app.saved ? "Open in Apps" : "Save to Apps"}
           </button>
         )}
       </div>

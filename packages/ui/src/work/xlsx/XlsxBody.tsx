@@ -46,7 +46,7 @@ export async function readXlsxPhase(
 export function XlsxBody({ workbook, name }: { workbook: Workbook; name: string }) {
   const [chosen, setChosen] = useState(0);
   const sheet = workbook.sheets[chosen] ?? workbook.sheets[0];
-  const left = XLSX_WORDS.left(workbook.left);
+  const left = XLSX_WORDS.left(workbook.left, sheet);
   // Save gives the whole workbook; Copy has no whole file to give.
   const cut = sheet?.table.rows.length ? ARTIFACT_WORDS.tableCut(sheet.table, null, false) : null;
   // The sheets are tabs of one panel: each tab names the panel, and the panel its tab.
@@ -115,7 +115,9 @@ export function XlsxBody({ workbook, name }: { workbook: Workbook; name: string 
                 : XLSX_WORDS.blankPreview
               : sheet?.unsaved.size
                 ? XLSX_WORDS.onlyUnsaved
-                : XLSX_WORDS.empty}
+                : sheet?.hiddenRows || sheet?.hiddenColumns
+                  ? XLSX_WORDS.noVisibleValues
+                  : XLSX_WORDS.empty}
           </p>
         ) : (
           <TableView
