@@ -44,7 +44,7 @@ import { dismissSuggestions, firstSuggestions } from "./first-suggestions.ts";
 import { markAs, markRead } from "./marks.ts";
 import { isPageTooLarge, SIZED } from "./page-size.ts";
 import { LAST_ROWS, LAST_SAID, LAST_SHOWN, LAST_SHOWN_AT, TIMES_ITS_TASK } from "./shown.ts";
-import { drawnWords } from "./words.ts";
+import { drawnWords, LONG_RUN } from "./words.ts";
 
 /** Length of a message excerpt. A missed run has a complete plain preview. */
 export const PREVIEW_MAX_CHARS = 120;
@@ -117,7 +117,9 @@ const fileNames = (row: string): string =>
  * A message's words, then the names of the files it carries or hands over, as SQL on the messages
  * row `row`: what a task's preview shows and a search reads, so a message of files alone has both.
  */
-const shown = (row: string): string => `trim(${row}.text || ' ' || ${fileNames(row)})`;
+const shown = (row: string): string => `trim(CASE
+  WHEN ${row}.files_json IS NULL AND ${row}.file_json IS NULL THEN ${row}.text
+  ELSE ${row}.text || ' ' || ${fileNames(row)} END)`;
 
 /**
  * The brief of a task its own bot started, as SQL on the joined messages and tasks rows: the task's
@@ -135,9 +137,9 @@ const SEARCHED = `messages.id, messages.task_id, messages.role, messages.created
     messages.check_in_id, messages.from_bot, messages.via, messages.source, messages.line_json,
     tasks.bot_id, tasks.title, tasks.archived_at,
     ${BRIEF} AS brief,
-    CASE WHEN instr(fold(${shown("messages")}), ?) > 0 THEN ${shown("messages")}
+    CASE WHEN instr(fold(${shown("messages")}), ?1) > 0 THEN ${shown("messages")}
       WHEN octet_length(messages.text) <= ${PHRASE_BYTES}
-        AND instr(fold_phrase(messages.text), ?) > 0 THEN '' END AS hit`;
+        AND matches_phrase(messages.text, ?2, ?1) THEN '' END AS hit`;
 const SEARCHED_PAGE = `WHERE messages.role <> 'system' AND (? IS NULL OR tasks.bot_id = ?)
     AND (messages.created_at, messages.id) < (?, ?)
   ORDER BY messages.created_at DESC, messages.id DESC LIMIT ?`;
@@ -985,44 +987,74 @@ function unmark(text: string): string {
       "$2",
     );
   }
-  // Keep long runs whole, as drawnWords does for a device token.
-  if (text.includes("_") && !/[\w-]{43}/.test(text)) {
+  if (text.includes("_")) {
     text = text.replace(/(?<![\w/\\])_{1,2}(?!\s)([^_]+)(?<!\s)_{1,2}(?!\w)/g, "$1");
   }
   if (text.includes("~~")) text = text.replace(/~~([^~]+)~~/g, "$1");
   return text.replace(/\s{2,}|[^\S ]/g, " ");
 }
 
-/** Keep the contents of inline code literal. A blank line ends a phrase. */
-function paragraphWords(text: string): string {
-  if (!text.includes("`")) return unmark(text).trim();
+// Never turn an escape or a character reference into part of a device token.
+const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", apos: "'", nbsp: " " };
+const ESCAPE = /\\([*~[\]#|<>])/g;
+
+function paragraphWords(text: string, decode: boolean): string {
   // Keep both ends of emphasis around code in the same pass. Number even unmatched backticks
   // so none can be mistaken for a placeholder. A link address can take a placeholder with it.
   const spans: string[] = [];
-  const prose = text.replace(/(?<!`)`+([^`]+)`+|`+/g, (ticks, code?: string) => {
-    const index = spans.length;
-    spans.push(code ?? ticks);
-    return `\`${index}\``;
-  });
-  return unmark(prose)
+  const keep = (value: string) => `\`${spans.push(value) - 1}\``;
+  if (text.includes("`")) {
+    const ticks = decode ? /\\`|(?<!`)`+([^`]+)`+|`+/g : /(?<!`)`+([^`]+)`+|`+/g;
+    text = text.replace(ticks, (mark, code?: string) =>
+      keep(code ?? (mark === "\\`" ? "`" : mark)),
+    );
+  }
+  if (text.includes("_")) text = text.replace(LONG_RUN, keep);
+  if (decode && text.includes("\\")) {
+    text = /[*~\]]/.test(text)
+      ? text.replace(ESCAPE, (_, mark: string) => keep(mark))
+      : text.replace(ESCAPE, "$1");
+  }
+  if (decode && text.includes("&"))
+    text = text.replace(
+      /&(amp|lt|gt|quot|#39|apos|nbsp);/g,
+      (_, name: keyof typeof ENTITIES) => ENTITIES[name],
+    );
+  if (!spans.length) return unmark(text).trim();
+  return unmark(text)
     .replace(/`(\d+)`/g, (_, index: string) => spans[Number(index)]!)
     .trim();
 }
 
 /** A newline between parts cannot match a space. Fenced code uses the original search alone. */
-function plainPhrase(text: string): string {
-  const prose = (part: string) =>
-    part
-      .split(/\n[^\S\n]*\n/)
-      .map(paragraphWords)
-      .join("\n");
-  if (!text.includes("\n") && !text.includes("\r")) return paragraphWords(text);
+function plainPhrase(text: string, decode = false): string {
+  if (!text.includes("\n") && !text.includes("\r")) return paragraphWords(text, decode);
   text = text.replace(/\r\n?/g, "\n");
-  if (!text.includes("```") && !text.includes("~~~")) return prose(text);
+  if (text.includes("```") || text.includes("~~~")) {
+    let fence = "";
+    text = text.replace(/^ {0,3}(`{3,}|~{3,})(.*)$|^.+$/gm, (line, marks: string, rest: string) => {
+      if (!marks) return fence ? "" : line;
+      if (!fence) fence = marks;
+      else if (marks.startsWith(fence) && !rest.trim()) fence = "";
+      return "";
+    });
+  }
   return text
-    .split(/^[ \t]*(?:`{3,}|~{3,}).*$/m)
-    .map((part, i) => (i % 2 ? "" : prose(part)))
+    .split(/\n[^\S\n]*\n/)
+    .map((part) => paragraphWords(part, decode))
     .join("\n");
+}
+
+// A formatted query can quote literal code. Keep its marks as written before trying the
+// visible punctuation, which may itself look like Markdown in the query.
+function matchingWords(text: string, phrase: string, literal: string): string | null {
+  const words = plainPhrase(text);
+  if (fold(words).includes(phrase)) return words;
+  if (!text.includes("\\") && !text.includes("&")) return null;
+  const visible = plainPhrase(text, true);
+  const folded = fold(visible);
+  if (folded.includes(phrase)) return visible;
+  return !literal.includes("\n") && folded.includes(literal) ? visible : null;
 }
 
 /** `fold` without accents, for a name, as an app matches the names of the chats it lists. */
@@ -1059,7 +1091,9 @@ const folding = new WeakSet<DatabaseSync>();
 function withFold(db: DatabaseSync): DatabaseSync {
   if (!folding.has(db)) {
     db.function("fold", { deterministic: true }, (text) => fold(String(text)));
-    db.function("fold_phrase", { deterministic: true }, (text) => plainPhrase(fold(String(text))));
+    db.function("matches_phrase", { deterministic: true }, (text, phrase, literal) =>
+      phrase && matchingWords(String(text), String(phrase), String(literal)) ? 1 : 0,
+    );
     db.function("fold_name", { deterministic: true }, (name) => foldName(String(name)));
     folding.add(db);
   }
@@ -1168,7 +1202,10 @@ export const TASK_READERS: Record<string, Reader> = {
         // An empty hit came only from the second comparison. Cut from the same words so a
         // phrase beyond the Markdown budget still appears in the excerpt.
         if (row.hit === "")
-          return { excerpt: excerpt(plainPhrase(markdown), phrase), excerptPlain: true as const };
+          return {
+            excerpt: excerpt(matchingWords(markdown, phrase, folded)!, folded, phrase),
+            excerptPlain: true as const,
+          };
         return { excerpt: excerpt(String(row.hit), folded) };
       }
       unread -= markdown.length;

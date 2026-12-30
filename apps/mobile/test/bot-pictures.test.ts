@@ -4,17 +4,19 @@ import { fromBase64, type BridgeCommand, type ChatPicture } from "@clawtrate/cor
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
-import { BotFiles } from "../src/components/BotFiles.tsx";
+import { SentFiles } from "../src/components/SentFiles.tsx";
+import { BotFile, BotFiles } from "../src/components/BotFiles.tsx";
 import { SHARE_WORDS, type ShareFile } from "../src/host/share.ts";
 import { createInlinePictures, DISPLAY_PIXELS } from "../src/inline-pictures.ts";
 import { DARK } from "../src/theme/tokens.ts";
-import { handedOverFiles } from "../src/transcript.ts";
+import { chatRows, handedOverFiles } from "../src/transcript.ts";
 import { creaturePng } from "./fixtures/creature-png.ts";
-import { said } from "./fixtures/run-model.ts";
+import { said, task, transcript } from "./fixtures/run-model.ts";
 
 const { runtime } = vi.hoisted(() => ({ runtime: vi.fn() }));
 vi.mock("../src/runtime.ts", () => ({ useRuntime: runtime }));
 const openURL = vi.hoisted(() => vi.fn(async (_url: string) => {}));
+const screen = vi.hoisted(() => ({ fontScale: 1 }));
 vi.mock("react-native", () => ({
   AccessibilityInfo: {
     announceForAccessibility: () => {},
@@ -29,7 +31,7 @@ vi.mock("react-native", () => ({
   Pressable: "Pressable",
   ScrollView: "ScrollView",
   StyleSheet: { absoluteFill: {} },
-  useWindowDimensions: () => ({ fontScale: 1 }),
+  useWindowDimensions: () => screen,
 }));
 vi.mock("react-native-safe-area-context", () => ({
   SafeAreaView: "SafeAreaView",
@@ -343,6 +345,87 @@ it.each(["row leaves", "gateway changes"] as const)(
     expect(images()).toHaveLength(0);
   },
 );
+
+async function sentPdfs(ids: string[]) {
+  const attachments = ids.map((fileId) => ({
+    fileId,
+    fileName: "Map.pdf",
+    mimeType: "application/pdf",
+    sizeBytes: 4,
+  }));
+  const history = transcript(key, [said("user", "sent", "", { attachments, timestamp: 42 })]);
+  const rows = chatRows(task({ key, botId: "pip" }), history, "Pip", 100, {
+    connected: true,
+    closed: false,
+  });
+  const row = rows.find((each) => each.kind === "user")!;
+  const onOpen = vi.fn();
+  phone(vi.fn());
+  await act(async () => {
+    tree = create(
+      createElement(SentFiles, {
+        taskKey: key,
+        messageKey: row.messageKey,
+        files: row.files,
+        sentAt: row.sentAt,
+        onScreen: false,
+        renderDocument: (file, place) =>
+          createElement(BotFile, {
+            key: file.artifactId,
+            file,
+            place,
+            taskKey: key,
+            drawnOn: stamp,
+            canLoad: true,
+            onScreen: false,
+            fill: false,
+            onOpen,
+          }),
+      }),
+    );
+  });
+  return onOpen;
+}
+
+it("#8423: two sent documents of one name and size show and announce their places", async () => {
+  await sentPdfs([artifactId, "second"]);
+  const labels = (id: string) =>
+    tree!.root
+      .findAll((n) => typeof n.type === "string" && n.props.testID === id)
+      .map((node) => node.props.accessibilityLabel);
+  expect(labels("bot-file-info")).toEqual(["Map.pdf, 1 of 2, 1 KB", "Map.pdf, 2 of 2, 1 KB"]);
+  expect(labels("bot-file-save")).toEqual(["Save Map.pdf, 1 of 2", "Save Map.pdf, 2 of 2"]);
+  for (const place of ["1 of 2", "2 of 2"]) {
+    expect(
+      tree!.root.findAll(
+        (n) => (n.type as unknown) === "Text" && n.children.join("").includes(place),
+      ),
+    ).toHaveLength(1);
+  }
+});
+
+it.each([
+  [1.35, "row"],
+  [1.65, "column"],
+])("#8423: at %s times the text size a file's name and Save stand in a %s", async (scale, way) => {
+  screen.fontScale = scale;
+  onTestFinished(() => void (screen.fontScale = 1));
+  await sentPdfs([artifactId]);
+  expect(host("bot-file-row").props.style.flexDirection).toBe(way);
+});
+
+it("#8423: the reader gets the time of the message you sent the document with", async () => {
+  const onOpen = await sentPdfs([artifactId]);
+  await act(async () => host("bot-file-info").props.onPress({ nativeEvent: {} }));
+  expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ artifactId, sentAt: 42 }));
+});
+
+it("#8423: a document you sent opens beside chat by its stored id and offers Save", async () => {
+  const onOpen = await sentPdfs([artifactId]);
+  await act(async () => host("bot-file-info").props.onPress({ nativeEvent: {} }));
+  expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ artifactId, name: "Map.pdf" }));
+  expect(host("bot-file-save").props.accessibilityLabel).toBe("Save Map.pdf");
+});
 
 it("F-115: opening a file beside chat carries its send time to the reader", async () => {
   const onOpen = vi.fn();
