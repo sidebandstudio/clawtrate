@@ -21,9 +21,14 @@
 // item's rows are kept while it and what they're read from stay the same (`itemRows`), so a draw
 // while a reply streams reads only what changed. Pure, so the unit tests cover it.
 
+import { OPEN_CHAT_WORDS as TEAM, stopSaid } from "../../../packages/ui/src/team-chat/words.ts";
+import { HAND_TO_WORDS } from "../../../packages/ui/src/hand-to.ts";
 import { shownLineOf } from "./presentation/memory.ts";
 import {
   activeRun,
+  type OpenChat,
+  type TeamItem,
+  type TeamPart,
   callFromBlock,
   callSteps,
   MAX_PICTURE_BYTES,
@@ -51,6 +56,7 @@ import {
   type ReadingContext,
   type ChatFile,
   type ChatPicture,
+  type HandedFileEntry,
   type ReplyQuote,
   type ReplyReference,
   type Run,
@@ -125,6 +131,7 @@ export type ChatRow =
     }
   | {
       kind: "bot";
+      speaker?: string;
       id: string;
       text: string;
       messageId?: string;
@@ -140,8 +147,9 @@ export type ChatRow =
       /** The run its history item names, for a thought whose step the run hasn't matched. */
       runId?: string;
     }
+  | { kind: "team-request"; id: string; part: Extract<TeamPart, { kind: "request" | "needs" }> }
   /** The files a bot handed over, under the message that carried them (F-115). */
-  | { kind: "files"; id: string; files: readonly BotAttachment[] }
+  | { kind: "files"; id: string; speaker?: string; files: readonly BotAttachment[] }
   | {
       kind: "action";
       id: string;
@@ -160,14 +168,20 @@ export type ChatRow =
    */
   | { kind: "received"; id: string; itemId: string; runId: string | null; routine?: true }
   /** A system line, such as the engine's own "Otto scheduled the routine …". */
-  | { kind: "event"; id: string; text: string; missedRun?: MissedRun }
+  | {
+      kind: "event";
+      id: string;
+      text: string;
+      missedRun?: MissedRun;
+      settingChange?: TranscriptItem["settingChange"];
+    }
   /** A message the engine cut or the gateway truncated, or earlier messages not loaded. */
   | { kind: "note"; id: string; text: string }
   /**
    * A line the engine wrote in the task, its path apart for the code face, and its title above it
    * where it has one (`shownEngineLine`).
    */
-  | ({ kind: "engine-line"; id: string } & ShownEngineLine)
+  | ({ kind: "engine-line"; id: string; botId?: string } & ShownEngineLine)
   | {
       kind: "brief-proposal";
       id: string;
@@ -512,6 +526,7 @@ export function pictureFile(picture: ChatPicture): BotAttachment {
         : name,
     mimeType,
     sizeBytes: picture.sizeBytes,
+    ...(picture.document && { document: picture.document }),
     ...(picture.sentAt === undefined ? {} : { sentAt: picture.sentAt }),
     ...(picture.messageId === undefined ? {} : { messageId: picture.messageId }),
   };
@@ -522,7 +537,12 @@ export function handedOverFiles(item: TranscriptItem): BotAttachment[] {
 }
 
 /** A file the bot handed over, with when it was sent and the message that carried it. */
-type HandedOverRow = { file: BotAttachment; sentAt: number | null; item: string };
+type HandedOverRow = {
+  file: BotAttachment;
+  sentAt: number | null;
+  item: string;
+  seq: number | undefined;
+};
 
 /** One message's files in the task's file list, or a document the bot sent in several formats. */
 export type HandedOverEntry =
@@ -534,16 +554,40 @@ export type HandedOverEntry =
  * file first, with the files the record says are one document as one entry at the place of its
  * newest format, by the desktop Library's rules (`sentEntries`).
  */
-export function handedOverEntries(transcript: Transcript): HandedOverEntry[] {
+export function handedOverEntries(transcript: Transcript, listed: readonly HandedFileEntry[]) {
+  const seen = new Set<string>();
   const rows = [...transcript.items].reverse().flatMap((item) =>
-    handedOverFiles(item)
+    handedOverFiles(
+      item.pictures
+        ? { ...item, pictures: item.pictures.filter((picture) => !picture.lookedAt) }
+        : item,
+    )
       .sort((a, b) => (b.sentAt ?? 0) - (a.sentAt ?? 0))
+      .filter(({ artifactId }) => {
+        if (artifactId === null) return true;
+        if (seen.has(artifactId)) return false;
+        seen.add(artifactId);
+        return true;
+      })
       .map((file): HandedOverRow => ({
         file,
         sentAt: file.sentAt ?? item.timestamp,
         item: item.id,
+        seq: item.handedOrdinal,
       })),
   );
+  for (const { seq, at, ...file } of listed) {
+    if (seen.has(file.artifactId)) continue;
+    seen.add(file.artifactId);
+    rows.push({
+      file: at === undefined ? file : { ...file, sentAt: at },
+      sentAt: at ?? null,
+      item: `listed:${file.artifactId}`,
+      seq,
+    });
+  }
+  // Send now can move a delivery in the conversation. Its ordinal keeps the order it was sent.
+  rows.sort((a, b) => (b.seq ?? Infinity) - (a.seq ?? Infinity));
   const entries: HandedOverEntry[] = [];
   for (const entry of sentEntries(rows)) {
     if (isDocument(entry)) entries.push(entry);
@@ -553,7 +597,7 @@ export function handedOverEntries(transcript: Transcript): HandedOverEntry[] {
       else entries.push({ id: entry.item, files: [entry.file] });
     }
   }
-  return entries;
+  return { entries, seen };
 }
 
 /** A bot's turn with each of its files under the bubble of the row that carried it, the rest at its end. */
@@ -611,7 +655,8 @@ function rowsOf(
       return rows;
     }
     const words = shownEngineLine(line, botName, machine);
-    if (words) rows.push({ kind: "engine-line", id: item.id, ...words });
+    if (words)
+      rows.push({ kind: "engine-line", id: item.id, ...(words.branch && { botId }), ...words });
     return rows;
   }
   // Another bot's message, or a routine's, is drawn as it came, never as yours or the bot's own
@@ -636,6 +681,7 @@ function rowsOf(
         id: item.id,
         text,
         ...(item.missedRun && { missedRun: item.missedRun }),
+        ...(item.settingChange && { settingChange: item.settingChange }),
       });
     rows.push(...noteRow(item));
     return rows;
@@ -733,6 +779,7 @@ const itemRows = createKept<TranscriptItem, ChatRow[]>();
  * gateway the chat was opened on), and the bots, to name the other bots' runs a stop stopped.
  */
 export type Ends = {
+  team?: OpenChat | undefined;
   showThinking?: boolean;
   writes?: boolean;
   bots?: readonly Pick<Bot, "id" | "name">[];
@@ -767,6 +814,8 @@ export function chatRows(
   ends: Ends = {},
 ): ChatRow[] {
   const rows: ChatRow[] = [];
+  const chat = ends.team;
+  const nameOf = (id: string) => ends.bots?.find((bot) => bot.id === id)?.name ?? "A removed bot";
   const changes = [...(ends.modelChanges ?? [])];
   const changesBefore = (at: number) => {
     for (const change of changesDue(changes, at)) {
@@ -779,9 +828,19 @@ export function chatRows(
   };
   const places = endPlaces(transcript);
   const ended = (runs: readonly Run[] | undefined) =>
-    (runs ?? []).flatMap((run) =>
-      endingRows(run, transcript, botName, ends.writes ?? false, ends.bots, ends.on, ends.machines),
-    );
+    (runs ?? [])
+      .filter((run) => !chat?.quiet.has(run.id))
+      .flatMap((run) =>
+        endingRows(
+          run,
+          transcript,
+          botName,
+          ends.writes ?? false,
+          ends.bots,
+          ends.on,
+          ends.machines,
+        ),
+      );
   // Earlier messages the chat can read come as the reader nears the top: the line is only for those
   // it keeps no more of, or a run whose start wasn't read.
   if (transcript.startsInRun || transcript.earlierLimit)
@@ -813,18 +872,84 @@ export function chatRows(
   const nextRow = active ? nextRunRow(active, transcript) : null;
   let liveAt: number | null = null;
   let previous: number | null = null;
-  for (const item of transcript.items) {
+  const items: readonly TeamItem[] = chat?.items ?? transcript.items;
+  for (const item of items) {
     if (item.id === nextRow && liveAt === null) liveAt = rows.length;
     // The runs whose turn this message of yours follows end first.
     rows.push(...ended(places.before.get(item.id)));
     // A failed run's row that only repeats its error: its card says it, once.
     if (places.echoes.has(item.id)) continue;
     if (places.resent.items.has(item.id)) continue;
+    // Older engines can send the words of a private answer as a message.
+    if (
+      item.answers &&
+      transcript.questions.some(
+        (card) => card.id === item.answers?.id && card.questions.some((each) => each.secret),
+      )
+    )
+      continue;
     const at = item.timestamp;
     if (at !== null) changesBefore(at);
     if (stampBefore(previous, at))
       rows.push({ kind: "stamp", id: `stamp:${item.id}`, text: stampTime(at!, now) });
     if (at !== null) previous = at;
+    const part = item.team;
+    if (part && part.kind !== "lead") {
+      const id = item.id;
+      switch (part.kind) {
+        case "asked":
+          for (const ask of part.asks) {
+            const title = TEAM.asked(botName, [nameOf(ask.botId)]);
+            rows.push({
+              kind: "note",
+              id: "asked:" + ask.taskKey,
+              text: ask.text ? title + "\n" + ask.text + (ask.textCut ? "…" : "") : title,
+            });
+          }
+          continue;
+        case "to":
+          rows.push({ kind: "note", id: "to:" + id, text: HAND_TO_WORDS.sent(nameOf(part.botId)) });
+          break;
+        case "answer": {
+          const speaker = nameOf(part.ask.botId);
+          if (part.text)
+            rows.push({
+              kind: "bot",
+              id,
+              text: part.text,
+              speaker,
+              ...(part.cut && { cut: "gateway" as const }),
+            });
+          const files = handedOverFiles({ ...item, files: part.files, pictures: part.pictures });
+          if (files.length) rows.push({ kind: "files", id: "files:" + id, files, speaker });
+          continue;
+        }
+        case "needs":
+        case "request":
+          rows.push({ kind: "team-request", id, part });
+          continue;
+        case "ended": {
+          const name = nameOf(part.ask.botId);
+          const status = part.ask.stand?.state;
+          // It can finish with a file that stayed in the bot's own chat.
+          const direct = part.ask.messageId !== null;
+          rows.push({
+            kind: "note",
+            id,
+            text:
+              status === "stopped"
+                ? TEAM.halted(name)
+                : status === "no-reply"
+                  ? (direct ? TEAM.finished : TEAM.noAnswer)(name)
+                  : TEAM.notAnswered(name),
+          });
+          continue;
+        }
+        case "stopped":
+          rows.push({ kind: "note", id, text: stopSaid(part.rows, nameOf) + " " + TEAM.notUndone });
+          continue;
+      }
+    }
     // A later proposal changes what an earlier item shows, so this row can't be cached by item alone.
     if (item.engineLine?.kind === "brief-proposed") {
       const line = item.engineLine;

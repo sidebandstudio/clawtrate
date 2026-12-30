@@ -1,0 +1,41 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto. Show details.": Otto
+  - button "Show work panel"
+  - heading "Otto" [level=1]
+  - heading "Nothing here yet" [level=2]
+  - paragraph: Ask Otto anything. Bigger work can go in its own task.
+  - button "Fill in an example"
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status
+- dialog "From OpenClaw":
+  - button "Back"
+  - heading "From OpenClaw" [level=2]
+  - button "Close"
+  - paragraph: Runs on
+  - list:
+    - listitem:
+      - checkbox "Otto" [checked]
+      - text: Otto 112 chats · 3 routines · 5 skills Claude Code You already have a bot named Otto. This one stays separate, labeled From OpenClaw.
+    - listitem:
+      - checkbox "Juniper" [checked]
+      - text: Juniper 48 chats · 1 routine · 2 skills Claude Code
+    - listitem:
+      - checkbox "Marlow" [checked]
+      - text: Marlow 9 chats Claude Code
+    - listitem:
+      - checkbox "Pip" [checked]
+      - text: Pip 2 routines · 1 skill Claude Code
+  - heading "Ask before changes" [level=4]
+  - radiogroup "Ask before changes":
+    - radio "Ask me first"
+    - radio "Let it work without asking" [checked]
+  - paragraph:
+    - text: Each bot's main chat arrives in its conversation; its other chats as finished tasks. Routines arrive paused. The sign-ins and keys that OpenClaw keeps stay behind. A key saved in a chat, note, routine or skill can come along.
+    - button "About Bring your bots over"
+  - paragraph: The new bots can change or delete files and run commands on this Mac without checking with you.
+  - button "Bring 4 bots over"
+- status

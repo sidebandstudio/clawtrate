@@ -71,6 +71,7 @@
   - textbox "What is it for?":
     - /placeholder: "For example: keeps my reading list and tells me what to read next"
     - text: Keeps the garden notes.
+  - paragraph: This bot will run on OpenCode with its default model.
   - heading "Ask before changes" [level=4]
   - radiogroup "Ask before changes":
     - radio "Ask me first" [disabled]

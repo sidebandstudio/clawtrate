@@ -105,6 +105,8 @@ function UpdatePanel({
   const state = s?.state;
   const capability = s && restartCapability(s);
   const action = useRef<HTMLButtonElement>(null);
+  /** A choice about the engine closed the panel, and the keyboard is on the button that opens it. */
+  const engineChose = useRef(false);
   const app = !engineOnly && s && (state?.kind === "offered" || state?.kind === "verified");
   const coming = s?.whatsNew?.coming ?? [];
   // Several releases can repeat the same tip. Keep the newest one and count changes only.
@@ -129,13 +131,18 @@ function UpdatePanel({
       role="dialog"
       aria-label={app ? undefined : updateName(result ? result.there : there)}
       aria-labelledby={app ? `${id}-title` : undefined}
-      tabIndex={app ? undefined : -1}
+      tabIndex={-1}
       data-testid="update-panel"
       style={{ positionAnchor: `--${id}` } as CSSProperties}
       onToggle={(event) => {
         const open = (event.nativeEvent as ToggleEvent).newState === "open";
         onShown(open);
-        if (open) (action.current ?? event.currentTarget).focus();
+        if (!open) return;
+        // Pressed again, the same key opens the panel. Once more, it must not start the app's own
+        // Download or Restart, so the panel itself has the keyboard (#6922).
+        const start = engineChose.current ? null : action.current;
+        engineChose.current = false;
+        (start ?? event.currentTarget).focus();
       }}
     >
       {app && (
@@ -202,7 +209,13 @@ function UpdatePanel({
           </div>
         </>
       )}
-      <EngineUpdate engine={reading.engine} quiet={!!app} visible={shown} result={result} />
+      <EngineUpdate
+        engine={reading.engine}
+        quiet={!!app}
+        visible={shown}
+        result={result}
+        onHide={() => (engineChose.current = true)}
+      />
     </div>
   );
 }

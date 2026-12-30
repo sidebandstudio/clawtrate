@@ -32,6 +32,12 @@ import type { RunChecks } from "./run-checks.ts";
 import type { TurnReads } from "./turn-reads.ts";
 import type { T3CodeReach } from "./t3code.ts";
 
+/** What a call that ran nothing is told, after the reason. */
+export const NOTHING_DONE = "Nothing was done.";
+export const DECLINED = `The person declined this. ${NOTHING_DONE}`;
+export const NOT_ANSWERED = `This call ended before the person answered. ${NOTHING_DONE}`;
+export const STOPPED = `This run was stopped or ended first. ${NOTHING_DONE}`;
+
 /** What a tool may use. The bot and task are the token's; a tool never takes them from its input. */
 export interface ToolContext {
   readonly botId: string;
@@ -540,23 +546,28 @@ export class ToolRefusal extends Error {
   readonly files: FilesRefused | undefined;
   /** As `ToolResult.placed`: a refused call that keeps what it did by its work item. */
   readonly placed: ((itemId: string) => void) | undefined;
+  /** What went wrong as the call's row says it, where the message also tells the bot what to do. */
+  readonly forPerson: string | undefined;
   constructor(
     message?: string,
     {
       title,
       files,
       placed,
+      forPerson,
       ...options
     }: ErrorOptions & {
       title?: string | undefined;
       files?: FilesRefused;
       placed?: (itemId: string) => void;
+      forPerson?: string;
     } = {},
   ) {
     super(message, options);
     this.title = title;
     this.files = files;
     this.placed = placed;
+    this.forPerson = forPerson;
   }
 }
 
@@ -599,6 +610,8 @@ export type ToolResult =
       readonly text: string;
       readonly startedTaskId?: string;
       readonly png?: string;
+      /** A Mac action that couldn't finish, even when the bot gets a normal reply. */
+      readonly forPerson?: string;
       readonly title?: string;
       /** It made nothing: what it was to make was there already, or was only suggested. */
       readonly existed?: true;

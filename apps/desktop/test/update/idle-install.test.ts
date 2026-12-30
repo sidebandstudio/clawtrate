@@ -1,11 +1,19 @@
 // A downloaded update installs by itself while the Mac is idle (#4317): only when every condition
 // holds, by Restart to Update's own path with no dialog, and never twice for a version that failed.
-import type { Task } from "@clawtrate/core";
+import { ENGINE_AWAY, type Task } from "@clawtrate/core";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import {
+  bot,
+  engine as scriptedEngine,
+  peer,
+  until,
+} from "../../../../packages/engine-client/test/engine.ts";
+import { RUNS_PAUSED_MS } from "../../../../packages/engine/src/start.ts";
+import { quitAsker, restartQuestion, stoppedBotIds } from "../../src/main/menu-bar.ts";
 import { cameBackClosed, closedForUpdate, opensWindow } from "../../src/main/login-item.ts";
 import { asksForPassword } from "../../src/main/mac-install.ts";
 import { createSendsGoing } from "../../src/main/sends-going.ts";
@@ -144,8 +152,8 @@ describe("#4317: the decision", () => {
     first.resolve("m1");
     expect(await followed[0]).toBe("m1");
     expect(sends.any()).toBe(true);
-    second.reject(new Error("Not connected to the engine."));
-    await expect(followed[1]).rejects.toThrow("Not connected to the engine.");
+    second.reject(new Error(ENGINE_AWAY));
+    await expect(followed[1]).rejects.toThrow(ENGINE_AWAY);
     expect(sends.any()).toBe(false);
     // Every other way words leave their field: said on a call, an answer, a new bot, with its first
     // message after it, and one sent again.
@@ -184,10 +192,10 @@ describe("#4317: the decision", () => {
   it("#5864: a message cut off by the app's own end isn't answered while its page keeps its words, and one nobody keeps is", async () => {
     let quits = false;
     const sends = createSendsGoing(() => quits);
-    const lost = () => Promise.reject(new Error("Not connected to the engine."));
+    const lost = () => Promise.reject(new Error(ENGINE_AWAY));
     const kept = { kept: true } as const;
     const refused = (command: Parameters<typeof sends.follow>[0]) =>
-      expect(sends.follow(command, lost())).rejects.toThrow("Not connected");
+      expect(sends.follow(command, lost())).rejects.toThrow(ENGINE_AWAY);
     await refused({ type: "sendMessage", ...kept });
     quits = true;
     const told = vi.fn();
@@ -207,7 +215,7 @@ describe("#4317: the decision", () => {
     setFlagsFromString("--expose-gc");
     const collect = runInNewContext("gc") as () => void;
     const sends = createSendsGoing(() => true);
-    const lost = () => Promise.reject(new Error("Not connected to the engine."));
+    const lost = () => Promise.reject(new Error(ENGINE_AWAY));
     const held = sends.follow({ type: "sendMessage", kept: true }, lost()).catch(() => {});
     const answer = new WeakRef(held);
     await new Promise((resolve) => setTimeout(resolve, 5));
@@ -448,7 +456,7 @@ describe("#4317: the update service", () => {
       inspect: async () => null,
       launch: vi.fn<UpdateInstaller["launch"]>(async (_file, _signal, hand) => {
         if (failure) return failure;
-        handed.push(hand());
+        handed.push(await hand());
         return null;
       }),
     };
@@ -662,19 +670,179 @@ describe("#4317: the update service", () => {
         steps.push("installer");
         return launch(...args);
       });
-      const pauseRuns = async (on: boolean) => {
+      const pauseRuns = async (on: boolean, startsOnly?: boolean) => {
         if (on) await new Promise((resolve) => setImmediate(resolve));
-        steps.push(on ? "paused" : "let go");
+        steps.push(!on ? "let go" : startsOnly ? "starts only" : "paused");
       };
       const looks = async () => (steps.push("look"), true);
       return { installer, steps, pauseRuns, looks };
     }
 
+    /** Restart to Update's question as the app asks it, each dialog it shows answered `answer`. */
+    function restartAsks(
+      own: () => ReturnType<typeof engine>,
+      answer: "keep" | "stop" | "cancel",
+      shown: (message: string) => void,
+    ) {
+      const askQuit = quitAsker({
+        now: () => ({ own: own(), background: null }),
+        show({ message }) {
+          shown(message);
+          return ["keep", "stop", "cancel"].indexOf(answer);
+        },
+        caughtUp: async () => {},
+        quit: () => {},
+        stayed: () => {},
+      });
+      return restartQuestion(own, () => askQuit(true), askQuit.losses);
+    }
+
+    it.each(["cancel", "keep", "stop"] as const)(
+      "#7165: a manual restart pauses starts before asking, and %s leaves only a real quit paused",
+      async (choice) => {
+        const { installer, steps, pauseRuns } = noted();
+        const service = await waiting(installer, "darwin", { pauseRuns });
+        const { state, revision } = service.get();
+        if (state.kind !== "verified") throw new Error(state.kind);
+        const own = engine([task("running")]);
+        await service.askRestart(
+          state.offerId,
+          revision,
+          restartAsks(
+            () => own,
+            choice,
+            () => void steps.push("asked"),
+          ),
+        );
+        expect(steps.slice(0, 2)).toEqual(["starts only", "asked"]);
+        if (choice === "cancel") {
+          expect(steps).toEqual(["starts only", "asked", "let go"]);
+          expect(service.get().install.kind).toBe("restart-available");
+        } else if (choice === "keep") {
+          expect(steps).toEqual(["starts only", "asked", "let go", "installer"]);
+        } else {
+          expect(steps).toEqual([
+            "starts only",
+            "asked",
+            "starts only",
+            "installer",
+            "starts only",
+            "paused",
+          ]);
+        }
+      },
+    );
+
+    it("#7165: ready checks the live engine even when the first look showed no work", async () => {
+      const { installer, handed } = macStandIn();
+      let ready = false;
+      const launch = installer.launch;
+      installer.launch = vi.fn<UpdateInstaller["launch"]>((...args) => {
+        ready = true;
+        return launch(...args);
+      });
+      const work = engine([task("running")]);
+      let current = engine([]);
+      const shown: string[] = [];
+      const phases: string[] = [];
+      const service = await waiting(installer, "darwin", {
+        pauseRuns: async (on, startsOnly) => {
+          phases.push(on ? (startsOnly ? "starts" : "full") : "release");
+          if (ready && on) current = work;
+        },
+      });
+      const { state, revision } = service.get();
+      if (state.kind !== "verified") throw new Error(state.kind);
+      await service.askRestart(
+        state.offerId,
+        revision,
+        restartAsks(
+          () => current,
+          "cancel",
+          (message) => void shown.push(message),
+        ),
+      );
+      expect(handed).toEqual(["defer"]);
+      expect(shown).toEqual(["Fern is still working. Quit and stop it?"]);
+      expect(phases).toEqual(["starts", "starts", "starts", "release"]);
+    });
+
+    it("#7165: a live utility that cannot confirm the pause at native ready defers the quit", async () => {
+      const { installer, handed } = macStandIn();
+      const pauseRuns = vi.fn(
+        async (on: boolean) => !on || installer.launch.mock.calls.length === 0,
+      );
+      const service = await waiting(installer, "darwin", { pauseRuns });
+      await service.installIfIdle(async () => true, working);
+      expect(handed).toEqual(["defer"]);
+      expect(pauseRuns).toHaveBeenLastCalledWith(false);
+    });
+
+    it.each(["keep", "cancel", "stop"] as const)(
+      "#7165: when two questions outlast their pauses, the third bot gets a question too (%s)",
+      async (last) => {
+        const local = await scriptedEngine([
+          [{ type: "ask", kind: "approval", id: "a", prompt: "Go?" }],
+        ]);
+        const me = await peer(local.address);
+        const bots: string[] = [];
+        for (const name of ["Ada", "Bo", "Cy", "Dee"]) bots.push(await bot(me, name));
+        const send = (index: number) =>
+          me.apply({
+            type: "createTask",
+            botId: bots[index]!,
+            text: "Hello",
+            label: "Work",
+          });
+        const running = (n: number) =>
+          until(me.client, (state) =>
+            bots.slice(0, n).every((id) => state.tasksByBot[id]?.some((t) => t.asking?.live)),
+          );
+        await send(0);
+        await running(1);
+        const { installer, handed } = macStandIn();
+        const shown: string[][] = [];
+        const queued = new Set<number>();
+        const service = await waiting(installer, "darwin", {
+          pauseRuns: async (on, startsOnly) => {
+            // The bundled engine kept running while main was in the dialog.
+            if (on && !startsOnly) expect([shown.length, last]).toEqual([3, "stop"]);
+            if (on) await running(Math.min(3, shown.length + 1));
+            local.pauseRuns!(on, startsOnly);
+            if (on && shown.length < 3 && bots[shown.length + 1] && !queued.has(shown.length + 1)) {
+              queued.add(shown.length + 1);
+              await send(shown.length + 1);
+            }
+          },
+        });
+        const { state, revision } = service.get();
+        if (state.kind !== "verified") throw new Error(state.kind);
+        await service.askRestart(
+          state.offerId,
+          revision,
+          restartQuestion(
+            () => me.client.state,
+            () => {
+              shown.push(stoppedBotIds(me.client.state).sort());
+              if (shown.length === 3) return last;
+              local.clock.advance(RUNS_PAUSED_MS);
+              return "stop";
+            },
+          ),
+        );
+        expect(shown).toEqual([1, 2, 3].map((n) => bots.slice(0, n).sort()));
+        expect(handed).toEqual([last === "stop" ? undefined : "defer"]);
+        expect(service.get().state.kind).toBe("handed-to-system");
+        if (last !== "stop") await running(4);
+        else expect(local.agent.started).toHaveLength(3);
+      },
+    );
+
     it("#6079: the runs are paused before the last look, and stay so as the app quits for the update", async () => {
       const { installer, steps, pauseRuns, looks } = noted();
       const service = await waiting(installer, "darwin", { pauseRuns });
       await service.installIfIdle(looks, working);
-      expect(steps).toEqual(["look", "paused", "look", "installer"]);
+      expect(steps).toEqual(["look", "starts only", "look", "installer", "starts only", "paused"]);
     });
 
     it("#6079: a pressed Restart to Update pauses them too, with an installer that waits for the quit as on Windows, and a second press meanwhile lets none go", async () => {
@@ -709,11 +877,11 @@ describe("#4317: the update service", () => {
       const service = await waiting(held.installer, "darwin", { pauseRuns: held.pauseRuns });
       let looked = 0;
       await service.installIfIdle(async () => ++looked === 1, working);
-      expect(held.steps).toEqual(["paused", "let go"]);
+      expect(held.steps).toEqual(["starts only", "let go"]);
       // A run that went on as the update was handed over keeps the app open.
       working.mockReturnValueOnce(undefined).mockReturnValueOnce("keep");
       await service.installIfIdle(async () => true, working);
-      expect(held.steps.slice(2)).toEqual(["paused", "installer", "let go"]);
+      expect(held.steps.slice(2)).toEqual(["starts only", "installer", "starts only", "let go"]);
 
       const failing = noted("installer-failed");
       const next = await waiting(failing.installer, "darwin", { pauseRuns: failing.pauseRuns });
@@ -723,7 +891,7 @@ describe("#4317: the update service", () => {
         kind: "handoff-failed",
         reason: "installer-failed",
       });
-      expect(failing.steps).toEqual(["paused", "installer", "let go"]);
+      expect(failing.steps).toEqual(["starts only", "installer", "let go"]);
     });
 
     it("#6079: an update refused before the installer pauses nothing", async () => {
@@ -747,9 +915,12 @@ describe("#4317: the update service", () => {
       expect(says((await service.setIdleInstall(true), service))).toBe(true);
       await service.setBackgroundDownload(false);
       expect(says(service)).toBe(false);
+      expect(service.get()).not.toHaveProperty("asksPassword");
       password = true;
       await service.setBackgroundDownload(true);
       expect(says(service)).toBe(false);
+      // Its switch says why then.
+      expect(service.get().asksPassword).toBe(true);
       const looks = vi.fn(async () => true);
       await service.installIfIdle(looks, working);
       expect(looks).not.toHaveBeenCalled();

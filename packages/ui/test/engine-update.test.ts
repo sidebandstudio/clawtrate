@@ -9,6 +9,7 @@ import {
   type BridgeCommand,
   type ClawtrateBridge,
   type ClawtrateState,
+  type DesktopUpdateSnapshot,
   type EngineUpdateState,
   type Task,
   type TaskStatus,
@@ -25,15 +26,23 @@ import { engineCard, engineCheckDue, workingBots } from "../src/engine-update.ts
 import { botsElsewhere } from "../src/format.ts";
 import { footWords } from "../src/OtherComputer.tsx";
 import { engineRestart, stripFor } from "../src/StatusStrip.tsx";
-import { UpdateAnnouncer } from "../src/TitleBar.tsx";
+import { UpdateAnnouncer, UpdateButton } from "../src/TitleBar.tsx";
 import { updateEntry } from "../src/update-entry.ts";
 import { EngineUpdate, EngineUpdatedNotice, useEngineResult } from "../src/Updates.tsx";
 
 type Node = { type: string; children: (Node | string)[] | null };
+type Instance = {
+  props: Record<string, unknown>;
+  findByProps(props: Record<string, unknown>): Instance;
+};
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
 ) as {
-  create(element: unknown): {
+  create(
+    element: unknown,
+    options?: { createNodeMock(element: { props: Record<string, unknown> }): unknown },
+  ): {
+    root: Instance;
     toJSON(): Node | Node[] | null;
     update(element: unknown): void;
     unmount(): void;
@@ -72,6 +81,123 @@ function at(
     ...(engineUpdate && { engineUpdate }),
   };
 }
+
+describe("#6922: the update panel opened again after choosing to wait", () => {
+  const OFFER = { version: "0.2.0", offerId: "A" };
+  it.each<[string, Pick<DesktopUpdateSnapshot, "state" | "install">]>([
+    [
+      "Download",
+      {
+        state: { kind: "offered", releaseDate: "2026-11-16", ...OFFER },
+        install: { kind: "unavailable-in-this-build", reason: "no-verified-download" },
+      },
+    ],
+    [
+      "Restart",
+      {
+        state: { kind: "verified", size: 100, ...OFFER },
+        install: { kind: "restart-available", offerId: "A" },
+      },
+    ],
+  ])("has the keyboard itself, not the app's own %s", async (label, app) => {
+    const state = at(AVAILABLE, 1);
+    const invoke = vi.fn(async () => {});
+    const bridge = {
+      getState: () => state,
+      subscribe: () => () => {},
+      invoke,
+    } as unknown as ClawtrateBridge;
+    const nothing = async () => {};
+    const [download, restart] = [vi.fn(nothing), vi.fn(nothing)];
+    const own = vi.fn();
+    const panel = vi.fn();
+    let tree!: ReturnType<typeof create>;
+    await act(() => {
+      tree = create(
+        createElement(BridgeProvider, {
+          bridge,
+          children: createElement(UpdateButton, {
+            reading: {
+              snapshot: {
+                runningVersion: "0.1.0",
+                runningTrack: "stable",
+                selectedTrack: "stable",
+                tracks: [{ track: "stable", source: "stable.example" }],
+                revision: 1,
+                lastCheck: null,
+                pendingTrack: null,
+                preferenceIssue: null,
+                lastAttempt: null,
+                ...app,
+              },
+              pending: null,
+              localChoice: null,
+              engine: behind,
+              computer: { name: "Devbox", own: false },
+              working: false,
+              message: null,
+              retryRead: nothing,
+              chooseTrack: nothing,
+              check: nothing,
+              restart,
+              download,
+              setBackgroundDownload: nothing,
+              setIdleInstall: nothing,
+              moveToApplications: nothing,
+            },
+            waitingMessages: "",
+            onOpenUpdates: () => {},
+          }),
+        }),
+        // Only the app's own button, the one filled in this panel, can take the keyboard here.
+        {
+          createNodeMock: ({ props }) =>
+            props["data-variant"] === "primary" ? { focus: own } : null,
+        },
+      );
+    });
+    onTestFinished(() => act(() => tree.unmount()));
+    const toggle = (newState: "open" | "closed") =>
+      act(() =>
+        (
+          tree.root.findByProps({ "data-testid": "update-panel" }).props.onToggle as (
+            event: object,
+          ) => void
+        )({
+          nativeEvent: { newState },
+          currentTarget: { focus: panel },
+        }),
+      );
+    expect(tree.root.findByProps({ "data-variant": "primary" }).props.children).toBe(label);
+    await toggle("open");
+    expect(own).toHaveBeenCalledTimes(1);
+
+    // Enter on "Update when it finishes" closes the panel.
+    const hidePopover = vi.fn();
+    await act(() =>
+      (tree.root.findByProps({ "data-send": "update" }).props.onClick as (event: object) => void)({
+        detail: 0,
+        currentTarget: { closest: () => ({ hidePopover }) },
+      }),
+    );
+    expect(hidePopover).toHaveBeenCalledTimes(1);
+    await toggle("closed");
+
+    // The second Enter opens it, and a third has nothing to press.
+    await toggle("open");
+    expect(panel).toHaveBeenCalledTimes(1);
+    expect(own).toHaveBeenCalledTimes(1);
+
+    // Opened once more on purpose, the app's own button has the keyboard as before.
+    await toggle("closed");
+    await toggle("open");
+    expect(own).toHaveBeenCalledTimes(2);
+    expect(panel).toHaveBeenCalledTimes(1);
+    expect(invoke.mock.calls).toEqual([[{ type: "updateEngine" }]]);
+    expect(download).not.toHaveBeenCalled();
+    expect(restart).not.toHaveBeenCalled();
+  });
+});
 
 describe("F-790: the engine's update card", () => {
   it("offers Update engine while nothing runs, in one grey sentence", () => {
@@ -553,10 +679,12 @@ describe("#5412: the card of an engine too old to be asked, on a computer added 
 
 describe("#4704: the engine's update while it waits for the bots before its restart", () => {
   const waiting: EngineUpdateState = { phase: "updating", waitsForBots: true };
-  it("says it waits for the bots, with Update now while connected", () => {
+  const warning =
+    "Waiting up to 10 minutes for runs to finish. The restart stops any runs still in progress.";
+  it("#7076: the restart waits up to 10 minutes and stops unfinished runs sooner with Update now", () => {
     expect(engineCard(behind, at(waiting))).toEqual({
       title: "Updating Clawtrate on Devbox…",
-      line: "Waiting for the bots to finish before restarting. Updating now stops them.",
+      line: warning + " Update now stops them immediately.",
       actions: [{ label: "Update now", send: "now" }],
       busy: true,
     });
@@ -566,7 +694,7 @@ describe("#4704: the engine's update while it waits for the bots before its rest
     const lost = at(waiting, 0, "done", { status: "reconnecting" });
     expect(engineCard(null, lost)).toEqual({
       title: "Updating Clawtrate on Devbox…",
-      line: "Waiting for the bots to finish before restarting. Updating now stops them.",
+      line: warning,
       actions: [],
       busy: true,
     });

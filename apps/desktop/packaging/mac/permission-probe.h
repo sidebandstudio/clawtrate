@@ -15,50 +15,6 @@ static const char *check(CGDirectDisplayID display) {
     return AXIsProcessTrusted() ? blocked : "accessibility";
 }
 
-// Query only app identity and accessibility roles. Never read prompt text or operate its controls.
-static id attribute(id element, CFStringRef name) {
-    CFTypeRef value = NULL;
-    AXUIElementRef item = (__bridge AXUIElementRef)element;
-    if (!item || CFGetTypeID(item) != AXUIElementGetTypeID()) return nil;
-    if (AXUIElementCopyAttributeValue(item, name, &value) != kAXErrorSuccess) return nil;
-    return CFBridgingRelease(value);
-}
-
-static BOOL approvalAgent(NSString *bundle) {
-    return [bundle isEqualToString:@"com.apple.UserNotificationCenter"] ||
-        [bundle isEqualToString:@"com.apple.SecurityAgent"] ||
-        [bundle isEqualToString:@"com.apple.coreservices.uiagent"];
-}
-
-static BOOL approvalWindow(id window, BOOL settings) {
-    id subrole = attribute(window, kAXSubroleAttribute);
-    if ([subrole isEqual:(__bridge NSString *)kAXSystemDialogSubrole]) return YES;
-    return settings && ([subrole isEqual:(__bridge NSString *)kAXDialogSubrole] ||
-        [attribute(window, kAXRoleAttribute) isEqual:(__bridge NSString *)kAXSheetRole]);
-}
-
-static BOOL needsPerson(void) {
-    id system = CFBridgingRelease(AXUIElementCreateSystemWide());
-    AXUIElementSetMessagingTimeout((__bridge AXUIElementRef)system, 0.2);
-    id app = attribute(system, kAXFocusedApplicationAttribute);
-    pid_t pid;
-    NSString *bundle = nil;
-    if (app && CFGetTypeID((__bridge CFTypeRef)app) == AXUIElementGetTypeID() &&
-        AXUIElementGetPid((__bridge AXUIElementRef)app, &pid) == kAXErrorSuccess)
-        bundle = [NSRunningApplication runningApplicationWithProcessIdentifier:pid].bundleIdentifier;
-    if (approvalAgent(bundle)) return YES;
-    BOOL settings = [bundle isEqualToString:@"com.apple.systempreferences"];
-    // Spotlight's panel has a system dialog's subrole, and a bot opens apps with it.
-    BOOL spotlight = [bundle isEqualToString:@"com.apple.Spotlight"];
-    if (!spotlight && approvalWindow(attribute(app, kAXFocusedWindowAttribute), settings)) return YES;
-    // A Settings sheet can own the focused control while the ordinary window remains focused.
-    if (settings) {
-        id focus = attribute(app, kAXFocusedUIElementAttribute);
-        if (approvalWindow(attribute(focus, kAXTopLevelUIElementAttribute), YES)) return YES;
-    }
-    return approvalAgent(NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier);
-}
-
 static void finishSetup(const char *status) {
     puts(status);
     fflush(stdout);

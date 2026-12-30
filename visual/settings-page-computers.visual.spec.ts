@@ -180,8 +180,11 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await settings.getByRole("button", { name: "Back to Computers" }).click();
         await live.locator(".mh-open", { hasText: "mac-mini" }).click();
         await expect(away).toContainText("mac-mini has no key to show");
-        await expect(away).toContainText("clawtrate-engine pair --new-key");
+        const command = away.getByText("clawtrate-engine pair --new-key");
+        await expect(command).toBeHidden();
         await picture(page, name("key-none"));
+        await away.getByText("Other ways", { exact: true }).click();
+        await expect(command).toBeVisible();
       });
 
       test("#4657: with nothing paired, Your iPhone on the list opens this Mac's code sheet in one step", async ({

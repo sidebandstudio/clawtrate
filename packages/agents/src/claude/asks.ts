@@ -41,6 +41,7 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import type {
   AgentEvent,
+  AskedPlace,
   RequestAction,
   RequestAnswer,
   RequestEvent,
@@ -56,9 +57,11 @@ import {
   pathReadings,
   systemPath,
 } from "../paths.ts";
+import { lookedAtHere, type Reach } from "../there.ts";
 import { ruleRefusal, WRITE_TOOLS, writeOnlyRule } from "../rule-check.ts";
 import {
   type Blocked,
+  type ReadScope,
   type BotRules,
   deniedWords,
   denyingRule,
@@ -89,7 +92,18 @@ import {
   type EngineServer,
 } from "../engine-tools.ts";
 import { cronDateWords, cronWords } from "../schedule-words.ts";
-import { cleanText, fromHome, offerWords, oneLine, plainly, shownPath, startsIn } from "../text.ts";
+import {
+  APPROVAL_PATH_MAX_CHARS,
+  cleanText,
+  fromHome,
+  isPlainlyShown,
+  offerWords,
+  oneLine,
+  plainly,
+  questionPrompts,
+  shownPath,
+  startsIn,
+} from "../text.ts";
 import { ASK_TOOL } from "./events.ts";
 import { onlyLooks, programsOf } from "./looks.ts";
 import type { FolderLook } from "./plain.ts";
@@ -109,6 +123,68 @@ export { APPROVAL_PATH_MAX_CHARS } from "../text.ts";
 
 /** Claude Code's tool that reads one file, by its absolute `file_path`. */
 const READ_TOOL = "Read";
+
+type Located = {
+  place: AskedPlace;
+  scope?: ReadScope | "once";
+  readFolders?: string[];
+  externalDisk?: true;
+};
+
+/** The worker checks the file anew for every request. A folder above another disk cannot
+ * speak for it. Keep the id at each depth so a replaced parent stops matching too. */
+function scopeForRead(
+  at: string,
+  home: string,
+  bot: string,
+  look: ReturnType<typeof near>,
+): Omit<Located, "place"> {
+  const once = { scope: "once" } as const;
+  const entry = look.entry(at);
+  if (!entry?.isFile?.() || entry.nlink !== 1n) return once;
+  const folder = dirname(at);
+  const id = (path: string) => {
+    const info = look.entry(path);
+    return info && !info.isSymbolicLink() && info.ino > 0n ? `${info.dev}:${info.ino}` : undefined;
+  };
+  const own = id(systemPath(bot, look));
+  if (!own) return once;
+  const readFolders: string[] = [];
+  let sameDisk = true;
+  for (let part = folder; ; part = dirname(part)) {
+    const key = id(part);
+    if (!key || key === own) return once;
+    if (look.entry(part)?.dev !== entry.dev) sameDisk = false;
+    if (sameDisk) readFolders.push(key);
+    if (part === dirname(part)) break;
+  }
+  const homeDisk = look.entry(home)?.dev;
+  if (homeDisk === undefined) return once;
+  if (homeDisk !== entry.dev) return { ...once, externalDisk: true };
+  if (!readFolders.length) return once;
+  const file = { scope: { kind: "read_file", path: at.split(sep).join("/") } } as const;
+  const here = readFolders[0]!;
+  if (readFolders.length === 1 || dirname(folder) === folder) return file;
+  // Compare identities as well as spellings, including an alternate drive name on Windows.
+  for (let part = home; ; part = dirname(part)) {
+    const key = id(part);
+    if (!key || key === here) return file;
+    if (part === dirname(part)) break;
+  }
+  const directlyHome = id(dirname(folder)) === id(home);
+  for (const name of ["Desktop", "Documents", "Downloads", "Library"]) {
+    const standard = join(home, name);
+    const key = id(systemPath(standard, look));
+    if (
+      key === here ||
+      (directlyHome &&
+        ((!key && !look.missing?.(standard)) ||
+          basename(folder).toLowerCase() === name.toLowerCase()))
+    )
+      return file;
+  }
+  return { scope: { kind: "read_folder", path: folder.split(sep).join("/") }, readFolders };
+}
 
 /** What a bot with rules is refused when it changes one of its settings files. */
 const OWN_SETTINGS_BLOCKED: Blocked = {
@@ -270,7 +346,11 @@ const PLACE_READ = new Map([
   ["LSP", "filePath"],
 ]);
 const PLACE_OPTIONAL = new Set(["Glob", "Grep"]);
-/** What ends the part of a pattern that is a path. On Windows `\` parts names, as `/` does. */
+/** Those of them that search the place they are given. */
+const SEARCHES = PLACE_OPTIONAL;
+/** A pattern for names alone, at any depth: one with a folder in it can lead somewhere else. */
+const NAMES_ONLY = /^(?:\*\*\/)?(?!.*\.\.)[^/\\{}[\]~:]+$/u;
+/** What ends the part of a pattern that is a path. On Windows `` parts names, as `/` does. */
 const WILDCARD = sep === "\\" ? /[*?[{]/u : /[*?[{\\]/u;
 /** The whole folders a pattern starts with: behind its last separator may be half a name. */
 const FOLDERS = sep === "\\" ? /^.*[\\/]/su : /^.*\//su;
@@ -286,9 +366,9 @@ const unsigned = (pattern: string): string =>
   (sep === "\\" ? pattern : pattern.replaceAll("\\", ""))
     .replace(/\[(.)-\1\]/gsu, "$1")
     .replace(/[[\]]/gu, "");
-/** What such signs hold: a set in brackets, ended or not, or the character behind a `\`. */
+/** What such signs hold: a set in brackets, ended or not, or the character behind a ``. */
 const HELD = sep === "\\" ? /\[[!^]?\]?[^\]]*/gu : /\\.|\[[!^]?\]?(?:\\.|[^\]\\])*/gsu;
-/** A pattern, or a choice in its braces, that starts with a `\`: where it leads isn't sure. */
+/** A pattern, or a choice in its braces, that starts with a ``: where it leads isn't sure. */
 const SIGNED = sep === "\\" ? undefined : /^\\|[{,]\\/u;
 /**
  * The patterns that `pattern` stands for, each group in braces spelled out; none for too many, or
@@ -344,6 +424,16 @@ export const OUTSIDE_FOLDER = "Only files in this bot's own folder can be read h
 export const NOT_OWN_SKILL = "Only this bot's own skills can be used here.";
 /** The same for a tool that is neither one of `KEPT_TOOLS` nor the engine's own. */
 export const NOT_KEPT_TOOL = "This tool can't be used here.";
+/**
+ * Why Claude Code itself stops at a delete, also where it never asks: its target is the home
+ * folder, the disk or the like, or may come out as one. An external disk is left to the bot.
+ */
+const STOPS_AT_DELETE = /^Dangerous rm operation on (?!mounted drive path\b)/u;
+/** Told to a bot that works without asking when Claude Code stops at a delete. */
+const stoppedDelete = (reason: string): string =>
+  `This delete didn't run, and nobody was asked. ${reason}. Write out the exact path of what ` +
+  "should go. If that is the one named here, leave it. In your answer, tell the person what you " +
+  "didn't delete, and why.";
 /** Told to a bot that asks of a helper that would work as a program of its own, or elsewhere. */
 export const HELPER_ELSEWHERE =
   "A helper can only be started in this conversation here, on this computer.";
@@ -431,6 +521,7 @@ interface Call {
 type Told = Pick<ToolOptions, "title" | "displayName" | "description">;
 
 interface Question {
+  readonly entry: object;
   readonly question: string;
   readonly labels: readonly string[];
 }
@@ -488,6 +579,9 @@ export class Asks {
    */
   #tasks: { turnId: string; count: number } | undefined;
   readonly #waiting = new Map<string, Waiting>();
+  /** The calls whose card waits for a look at the place they read, each with its turn. */
+  readonly #placing = new Set<{ readonly turnId: string }>();
+  readonly #reach: Reach | undefined;
 
   /**
    * `filesFolder`: the task's handed files, which a read takes without asking. `folder`: the bot's
@@ -500,7 +594,7 @@ export class Asks {
    * every mode, matched as `denyingRule` matches them (`OpenSessionInput.askFirst`); with any, the
    * bot's settings files are refused as with rules. `setup`: of a bot that asks before changes, or
    * every time; with `strict` it was started as one whose folder isn't plain. `home`: the user's, as
-   * the session's commands know it.
+   * the session's commands know it. `reach`: how the place a call reads is looked at (`#placeOf`).
    */
   constructor(
     emit: (event: AgentEvent) => void,
@@ -516,7 +610,9 @@ export class Asks {
     setup?: Setup,
     strict = false,
     home?: string,
+    reach?: Reach,
   ) {
+    this.#reach = reach;
     this.#emit = emit;
     this.#asking = asking;
     this.#filesFolder = filesFolder;
@@ -1192,6 +1288,55 @@ export class Asks {
     return { places, unclear };
   }
 
+  /**
+   * The one place a call reads or searches, for its card: where that really is, links followed. None
+   * where every way to read the path doesn't lead to one place on this computer, where it names no
+   * path or its pattern may lead on from it, or where the place can't be shown whole as it is. Only
+   * a path worth it is looked at, beside everything else, and one that takes too long has none.
+   */
+  #placeOf(
+    tool: string,
+    input: Record<string, unknown>,
+    cwd: string | undefined,
+  ): Promise<Located | undefined> | undefined {
+    const folder = this.#folder;
+    const search = SEARCHES.has(tool);
+    const path = search ? input.path : input.file_path;
+    if (folder === undefined || (!search && tool !== READ_TOOL)) return undefined;
+    if (typeof path !== "string" || path.trim() === "" || path.trim().startsWith("~"))
+      return undefined;
+    if (cwd === undefined && !isAbsolute(path)) return undefined;
+    if (tool === "Glob" && !(typeof input.pattern === "string" && NAMES_ONLY.test(input.pattern)))
+      return undefined;
+    const readings = pathReadings(path, cwd ?? folder);
+    const found = lookedAtHere((disk): Located | undefined => {
+      const look = near(folder, disk);
+      if (look.others(readings).length > 0) return undefined;
+      const [at, ...more] = new Set(readings.map((each) => systemPath(each, look)));
+      if (at === undefined || more.length > 0) return undefined;
+      const name = basename(at);
+      const home = systemPath(this.#home, look);
+      const folderIn = fromHome(dirname(at), home);
+      // The top of a disk has no name, and the user's own folder has theirs: it is said only as "~",
+      // so neither is one below it that is spelled in another case.
+      const rest = at.slice(home.length);
+      const own = at.slice(0, home.length).toLowerCase() === home.toLowerCase();
+      if (name === "" || (own && rest === "")) return undefined;
+      if (own && /^[\\/]/u.test(rest) && folderIn === dirname(at)) return undefined;
+      if (at.length > APPROVAL_PATH_MAX_CHARS || !isPlainlyShown(at)) return undefined;
+      const asGiven = at === path;
+      return {
+        place: { name, folder: folderIn, ...(search && { search }), ...(asGiven && { asGiven }) },
+        ...(!search &&
+          (asGiven ? scopeForRead(at, home, folder, look) : { scope: "once" as const })),
+      };
+    }, this.#reach);
+    return found.then(
+      (place) => (place === "silent" ? undefined : place),
+      () => undefined,
+    );
+  }
+
   /** The pattern this call of `tool` is put to the person for, whatever the mode, or none. */
   #askRule(tool: string, given: object): string | undefined {
     const input = given as Record<string, unknown>;
@@ -1255,6 +1400,10 @@ export class Asks {
     if (turnId === null) return { behavior: "deny", message: NO_TURN, toolUseID };
     if (this.#notKept(toolName, options))
       return { behavior: "deny", message: NOT_KEPT_TOOL, toolUseID };
+    const ruleAsked = this.#ruleAsks(toolName, input);
+    const reason = options.decisionReason;
+    if (!this.#asking && !ruleAsked && reason !== undefined && STOPS_AT_DELETE.test(reason))
+      return { behavior: "deny", message: stoppedDelete(reason), toolUseID };
     const letBe = this.#letBe.get(toolUseID);
     if (letBe !== undefined) {
       if (isSame(letBe, { tool: toolName, input }))
@@ -1280,20 +1429,24 @@ export class Asks {
           return this.#wait(event, true, options.signal);
         }),
       );
-      if (answers.length === 0 || answers.some((answer) => answer === null || declined(answer))) {
+      // Cancelling withdraws the whole call. Decline belongs to just the question it answered.
+      if (!answers.every((answer) => answer !== null) || answers.every(declined)) {
         return { behavior: "deny", message: "User declined to answer.", toolUseID };
       }
       const given = questions.map((question, index) => {
         const answer = answers[index]!;
+        if (declined(answer)) return [question.question, "User skipped this question."];
         const label = "text" in answer ? answer.text : question.labels[Number(answer.optionId) - 1];
         return [question.question, label ?? ""];
       });
-      const updatedInput = { questions: input.questions, answers: Object.fromEntries(given) };
+      const updatedInput = {
+        questions: questions.map(({ entry }) => entry),
+        answers: Object.fromEntries(given),
+      };
       return { behavior: "allow", updatedInput, toolUseID };
     }
     if (this.#asksOfAll(toolName, input))
       return { behavior: "deny", message: NAME_A_SERVER, toolUseID };
-    const ruleAsked = this.#ruleAsks(toolName, input);
     const held = this.#asking || this.#working || ruleAsked;
     if ((!held && !this.#asksThere) || this.#readsHanded(toolName, input)) {
       return { behavior: "allow", updatedInput: input, toolUseID };
@@ -1416,6 +1569,13 @@ export class Asks {
     const { exact, botReason, ...does } = approvalAction(toolName, input, this.#folder, unchecked);
     const cwd = from ?? this.#given.get(toolUseID)?.cwd;
     const there = other.length > 0;
+    const looks = there ? undefined : this.#placeOf(toolName, input, cwd);
+    const asked = { turnId };
+    this.#placing.add(asked);
+    // Any other call's card is up at once.
+    const { place, scope, readFolders, externalDisk } = (looks && (await looks)) ?? {};
+    // Its turn ended meanwhile: no card is left for anyone to answer.
+    if (!this.#placing.delete(asked)) return "no";
     // The bot's own words for a command could take back what this says.
     const reason = otherComputerWords(other, sure);
     const said = reason !== undefined ? { reason } : botReason && { botReason };
@@ -1424,6 +1584,7 @@ export class Asks {
       !there &&
       !ruleAsked &&
       !toolName.startsWith("mcp__") &&
+      toolName !== READ_TOOL &&
       (lasts ?? exact === true);
     const choices = always
       ? [ALLOW_ONCE, ALWAYS_ALLOW, DECLINE_OPTION]
@@ -1447,11 +1608,19 @@ export class Asks {
                 ...said,
                 ...startsIn({ ...does, ...said }, this.#folder, cwd),
                 ...(server !== undefined && { tool: server }),
+                ...(place !== undefined && { place }),
                 ...(exact &&
                   !this.#kept &&
                   !there &&
                   server === undefined &&
-                  !ruleAsked && { exact }),
+                  !ruleAsked &&
+                  (toolName === READ_TOOL
+                    ? {
+                        readScope: scope ?? "once",
+                        ...(readFolders && { readFolders }),
+                        ...(externalDisk && { externalDisk }),
+                      }
+                    : { exact })),
               },
               itemId: toolUseID,
               ...(within !== undefined && { within }),
@@ -1621,6 +1790,7 @@ export class Asks {
 
   /** Declines what a turn left waiting. Its events are settled with the turn's other open work. */
   forget(turnId: string): void {
+    for (const each of this.#placing) if (each.turnId === turnId) this.#placing.delete(each);
     this.#answered.clear();
     this.#letBe.clear();
     this.#given.clear();
@@ -1823,16 +1993,26 @@ function request(
 
 function readQuestions(input: Record<string, unknown>): Question[] {
   const questions = Array.isArray(input.questions) ? input.questions : [];
-  return questions.flatMap((entry: unknown) => {
-    const question = typeof entry === "object" && entry ? Reflect.get(entry, "question") : null;
+  const parts = questions.flatMap((entry: unknown) => {
+    if (!entry || typeof entry !== "object") return [];
+    const { question, header, options } = entry as Record<string, unknown>;
     if (typeof question !== "string") return [];
-    const options: unknown = Reflect.get(entry as object, "options");
     const labels = (Array.isArray(options) ? options : [])
       .map((option: unknown) =>
         typeof option === "object" && option ? Reflect.get(option, "label") : null,
       )
       .filter((label): label is string => typeof label === "string");
-    return [{ question, labels }];
+    return [{ entry, question, header, labels }];
+  });
+  const prompts = questionPrompts(parts);
+  // Claude Code keys answers by question text, so send back the same words the cards show.
+  return parts.map(({ entry, question, labels }, index) => {
+    const prompt = prompts[index]!;
+    return {
+      entry: prompt === question ? entry : { ...entry, question: prompt },
+      question: prompt,
+      labels,
+    };
   });
 }
 
@@ -1927,6 +2107,7 @@ function approvalAction(
   // A connector's command argument is part of its input. It cannot inherit a saved shell approval.
   if (toolName.startsWith("mcp__")) return { kind: "tool", tool: toolName };
   const exact = { exact: true } as const;
+  if (toolName === READ_TOOL) return { kind: "tool", tool: toolName, ...exact };
   if (typeof input.command === "string" && input.command.trim() !== "") {
     const reason = typeof input.description === "string" ? oneLine(input.description) : "";
     return {

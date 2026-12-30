@@ -1,6 +1,7 @@
 import {
   dateIn,
   gatewayStamp,
+  listedBots,
   sameStamp,
   type ClawtrateState,
   type EngineAgent,
@@ -75,7 +76,14 @@ import {
 } from "../../../../packages/ui/src/usage/words.ts";
 import { engineMachine, machineName } from "../../../../packages/ui/src/format.ts";
 import { useInFront } from "../components/motion.ts";
-import { SettingsDivider, SettingsGroup, settingsRowStyle } from "../components/SettingsRows.tsx";
+import { WeeklyLimit } from "./Limits.tsx";
+import { limitNow, limitRow } from "../../../../packages/ui/src/usage/week-limit-words.ts";
+import {
+  SettingsDivider,
+  SettingsGroup,
+  SettingsRow,
+  settingsRowStyle,
+} from "../components/SettingsRows.tsx";
 import { Button, Txt } from "../components/ui.tsx";
 import { ChevronIcon } from "../components/icons.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
@@ -642,7 +650,14 @@ export function Usage({
 }: {
   state: Pick<
     ClawtrateState,
-    "connection" | "discovery" | "bots" | "engineAgents" | "accounts" | "routines" | "usage"
+    | "connection"
+    | "discovery"
+    | "bots"
+    | "tasksByBot"
+    | "engineAgents"
+    | "accounts"
+    | "routines"
+    | "usage"
   >;
   now: number;
   botId: string | null;
@@ -772,11 +787,15 @@ export function Usage({
       pull,
     }));
   const nameOf = (id: string) => redact(state.bots.find((bot) => bot.id === id)?.name ?? id);
-  const name = botId === null ? null : (botName ?? botId);
+  const bots = engine ? listedBots(state) : [];
+  const own = bots.find((bot) => bot.id === botId);
+  const name = botId === null ? null : own ? redact(own.name) : (botName ?? botId);
   return (
     <ScrollView
       key={botId === null ? "overview" : `bot:${botId}`}
       testID="usage-screen"
+      automaticallyAdjustKeyboardInsets
+      keyboardShouldPersistTaps="handled"
       style={{ flex: 1 }}
       alwaysBounceVertical
       contentContainerStyle={{ padding: S["space-4"], gap: S["space-3"] }}
@@ -829,6 +848,32 @@ export function Usage({
           ) : (
             !problem && <Note>{LIMITS_LOADING}</Note>
           )}
+          {bots.length > 0 && (
+            <SettingsGroup title="By bot">
+              {bots.map((bot, index) => {
+                const limit = limitNow(bot, null, now);
+                const name = redact(bot.name);
+                const row = limitRow(name, limit, null);
+                return (
+                  <View key={bot.id}>
+                    {index > 0 && <SettingsDivider />}
+                    <SettingsRow
+                      testID={`usage-bot-${bot.id}`}
+                      label={name}
+                      line={
+                        bot.weekLimit === undefined
+                          ? "Weekly limit unavailable"
+                          : limit
+                            ? row.line
+                            : row.title
+                      }
+                      onPress={() => onBot(bot.id, name, { key: reportKey, read: fresh })}
+                    />
+                  </View>
+                );
+              })}
+            </SettingsGroup>
+          )}
           {connection.engine && !preview && (
             <RecordedRuns state={state} machine={machineName(connection)} />
           )}
@@ -836,6 +881,25 @@ export function Usage({
       ) : (
         name !== null && <Heading>{name}</Heading>
       )}
+      {engine &&
+        botId !== null &&
+        !differentGateway &&
+        !preview &&
+        (own ? (
+          <WeeklyLimit
+            key={JSON.stringify([target, gatewayId, own.id, own.createdAt, own.botSequence])}
+            bot={own}
+            connection={connection}
+            now={now}
+            online={mayRead}
+            refresh={attempt.id}
+            agent={
+              state.accounts.bindings.find((binding) => binding.botId === botId)?.provider ?? ""
+            }
+          />
+        ) : (
+          <Note>This bot is no longer available.</Note>
+        ))}
       {!engine && (
         <View
           accessibilityRole="radiogroup"

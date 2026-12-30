@@ -12,6 +12,7 @@ import {
 import { createElement } from "react";
 import { expect, it, onTestFinished } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { BriefShellContext } from "../src/brief/BriefReply.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { MissedRunLine } from "../src/EngineLine.tsx";
 import { RunNow } from "../src/routines/RunNow.tsx";
@@ -42,6 +43,7 @@ const listed = {
   text: "Count blue pots only.",
   textCut: false,
   target: "isolated",
+  schedule: { kind: "every", everyMs: 3_600_000, expr: null, tz: null, at: null, name: null },
   enabled: true,
   change: "c1",
   lastStatus: "skipped",
@@ -53,6 +55,7 @@ const connection = {
   ...initialState.connection,
   ...{ status: "connected" as const, engine: true as const, computer: "this Mac" },
   ...{ canOperate: true, canManage: true, gatewayId: "engine-a", target: 1, connectedAt: 10 },
+  routineFiles: true,
 };
 type Detail = { [K in keyof Routine]?: Routine[K] | undefined } & { runGuard?: unknown };
 type Sent = BridgeCommand & Record<string, unknown>;
@@ -112,6 +115,7 @@ async function drawn(
       }),
   } as unknown as ClawtrateBridge;
   const opened: string[] = [];
+  const pages: { id: string; botId: string }[] = [];
   const focused: unknown[] = [];
   const announce = () => {};
   const element = () =>
@@ -131,7 +135,10 @@ async function drawn(
               children: ({ button, review, under }) =>
                 createElement("div", null, button, review, under),
             })
-          : createElement(MissedRunLine, { line, announce }),
+          : createElement(BriefShellContext.Provider, {
+              value: { openRoutine: (routine) => void pages.push(routine), closeTask() {} },
+              children: createElement(MissedRunLine, { line, announce }),
+            }),
       }),
     });
   let tree!: Renderer;
@@ -151,7 +158,7 @@ async function drawn(
   const button = (label: string) =>
     tree.root.findAll((node) => node.type === "button" && textOf(node) === label)[0];
   return {
-    ...{ reads, runs, others, opened, focused, said, button },
+    ...{ reads, runs, others, opened, pages, focused, said, button },
     buttons: () => tree.root.findAll((node) => node.type === "button"),
     card: () => part("run-review"),
     status: () => part("run-review")?.props["data-status"],
@@ -341,22 +348,18 @@ it.each([
   [
     "a routine given without a guard",
     { runGuard: undefined },
-    "Check the routine and its chat in Routines. Running it here also needs an up-to-date engine.",
+    "Check the routine and its chat in Routines.",
   ],
   [
     "a guard in capitals",
     { runGuard: "A".repeat(64) },
-    "Check the routine and its chat in Routines. Running it here also needs an up-to-date engine.",
+    "Check the routine and its chat in Routines.",
   ],
-  [
-    "a short guard",
-    { runGuard: "a".repeat(63) },
-    "Check the routine and its chat in Routines. Running it here also needs an up-to-date engine.",
-  ],
+  ["a short guard", { runGuard: "a".repeat(63) }, "Check the routine and its chat in Routines."],
   [
     "a guard with a line after it",
     { runGuard: `${A}\n` },
-    "Check the routine and its chat in Routines. Running it here also needs an up-to-date engine.",
+    "Check the routine and its chat in Routines.",
   ],
   ["a cut instruction", { textCut: true }, "too long to show in full"],
   ["no routine read", null, "couldn't be read. Look for it in Routines, or check again."],
@@ -376,6 +379,61 @@ it.each([
     expect(view.runs).toHaveLength(0);
   },
 );
+
+it.each([
+  ["Studio", "Studio"],
+  [undefined, "your computer"],
+])(
+  "#7061: an engine from before reviews (%s) says to update that computer and where it still runs",
+  async (computer, named) => {
+    const older = { ...connection, computer, routineFiles: false };
+    const view = await drawn({ connection: older } as Partial<ClawtrateState>);
+    await view.detail({ runGuard: undefined });
+    expect(view.all()).toContain(
+      `Update Clawtrate on ${named} to run it from here. You can still run it in Routines.`,
+    );
+    expect(view.all()).not.toContain("Check the routine and its chat");
+    expect(view.button("Run now")).toBeUndefined();
+    expect(view.runs).toHaveLength(0);
+  },
+);
+
+it.each([
+  { pausedReason: "team" },
+  { pausedReason: "team-lost", runGuard: undefined },
+  { unconfirmedTeam: true },
+] as const)(
+  "#7115: a missed run held for its team explains the pause and opens that routine (%#)",
+  async (hold) => {
+    const view = await drawn();
+    await view.detail({ ...hold, enabled: false, target: "other", sharedSessionKey: "chat-1" });
+    expect(view.all()).toContain("Paused.");
+    expect(view.all()).toContain(
+      "pausedReason" in hold && hold.pausedReason === "team"
+        ? "The team or its chat changed."
+        : "Its original team chat is gone or couldn't be confirmed.",
+    );
+    expect(view.buttons().map(textOf)).toEqual(["Open in Routines"]);
+    await view.press("Open in Routines");
+    expect(view.pages).toEqual([{ id: "stock", botId: "sol" }]);
+    expect(view.runs).toEqual([]);
+  },
+);
+
+it("#7115: a team hold replaces a missed run's open review until a fresh check clears it", async () => {
+  const view = await drawn();
+  const chat = { target: "other", sharedSessionKey: "chat-1" } as const;
+  await view.detail(chat);
+  expect(view.button("Run now")).toBeDefined();
+  await view.list({ ...chat, enabled: false, pausedReason: "team" });
+  expect(view.buttons().map(textOf)).toEqual(["Open in Routines"]);
+  await view.list({ ...chat, enabled: false });
+  expect(view.button("Run once now")).toBeUndefined();
+  await view.detail({ ...chat, enabled: false });
+  expect(view.button("Run once now")).toBeDefined();
+  expect(view.button("Open in Routines")).toBeUndefined();
+  expect(view.runs).toEqual([]);
+});
 
 it("#6501: a review that can't be read says why, offers no run and can be read again", async () => {
   const view = await drawn();

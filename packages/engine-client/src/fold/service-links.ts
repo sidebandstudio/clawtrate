@@ -3,7 +3,6 @@
 // engine may offer, is left out with everything of it.
 import {
   CHAT_SERVICES,
-  MAX_BOTS,
   MAX_SERVICE_LINKS,
   type ChatServiceName,
   type ClawtrateState,
@@ -27,7 +26,8 @@ export function serviceLinksOf(state: ClawtrateState, shell: Shell): ServiceLink
     reachable,
     ...(outdated === true && { outdated }),
     links: links.filter(({ service }) => known(service)).slice(0, MAX_SERVICE_LINKS),
-    cannotLink: cannotLink.slice(0, MAX_BOTS),
+    // Every one: a bot left out would be offered as one that can be linked.
+    cannotLink,
     linking: linking && known(linking.service) ? linking : null,
   };
   const { reviewed: _, ...held } = state.serviceLinks ?? { reviewed: 0 };
@@ -76,7 +76,7 @@ export function serviceWaitsIn(
  */
 export function serviceWaitCardOf(
   waiting: ServiceWaiting,
-  links: ServiceLinksState["links"],
+  links: readonly ServiceLinksState["links"][number][],
   hideOwn: (text: string) => string,
 ): ServiceWaitCard | undefined {
   const { cameAt: at, messageId, place, reply, sentAt, seq, service, stands, turnId } = waiting;

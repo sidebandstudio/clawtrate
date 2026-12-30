@@ -9,6 +9,7 @@ import type { Lookups } from "./paths.ts";
 interface There {
   readonly entry: ReturnType<Lookups["entry"]>;
   readonly target?: string | undefined;
+  readonly missing?: boolean;
 }
 export interface Reach {
   readonly look: (path: string) => Promise<There>;
@@ -18,7 +19,12 @@ export interface Reach {
 
 export const SYSTEM_REACH: Reach = {
   look: async (path) => {
-    const entry = await lstat(path, { bigint: true }).catch(() => undefined);
+    let entry;
+    try {
+      entry = await lstat(path, { bigint: true });
+    } catch (error) {
+      return { entry: undefined, missing: (error as NodeJS.ErrnoException).code === "ENOENT" };
+    }
     const target = entry?.isSymbolicLink()
       ? await readlink(path).catch(() => undefined)
       : undefined;
@@ -26,6 +32,11 @@ export const SYSTEM_REACH: Reach = {
   },
   ms: 10_000,
 };
+
+/** A look at this computer's own disks, whose folders can be on one that is off too. */
+export const HERE_REACH: Reach = { look: SYSTEM_REACH.look, ms: 1_000 };
+/** The name such look-ups go by: no computer has it. */
+const HERE = "\0here";
 
 /** The last look-up on each computer: one that is off holds one of Node's few threads, never more. */
 const last = new Map<string, Promise<unknown>>();
@@ -61,6 +72,7 @@ export async function lookedAtThere<T>(
   };
   const far: Lookups = {
     entry: (path) => at(path)?.entry,
+    missing: (path) => known.get(path)?.missing === true,
     target: (path) => {
       const target = at(path)?.target;
       if (target === undefined) throw new Error("no target");
@@ -89,3 +101,10 @@ export async function lookedAtThere<T>(
     clearTimeout(limit);
   }
 }
+
+/**
+ * As `lookedAtThere`, for paths that aren't on another computer: nothing but the look itself waits on
+ * a disk that doesn't answer, and that no longer than `reach` says.
+ */
+export const lookedAtHere = <T>(check: (look: Lookups) => T, reach: Reach = HERE_REACH) =>
+  lookedAtThere(check, () => HERE, reach);

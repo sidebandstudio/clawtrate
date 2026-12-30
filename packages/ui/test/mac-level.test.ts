@@ -11,7 +11,7 @@ import {
   type Task,
 } from "@clawtrate/core";
 import { createRequire } from "node:module";
-import { createElement } from "react";
+import { createElement, type ContextType, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NO_SUCH_DECISION, TASK_COMMANDS } from "../../engine-client/src/commands/tasks.ts";
 import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
@@ -19,12 +19,15 @@ import { approvalCard } from "../../engine-client/src/fold/cards.ts";
 import type { Viewer } from "../../engine-client/src/session.ts";
 import { macControlRequest, MAC_LEVEL_WORDS as ENGINE } from "../../engine/src/bots/mac-level.ts";
 import type { AgentRequest } from "../../engine/src/wire/frames.ts";
+import { AllowedSection } from "../src/bots/AllowedSection.tsx";
+import { MAC_CHANGE_WORDS } from "../src/bots/mac-change.ts";
 import { MAC_LEVEL_WORDS as W } from "../src/bots/MacLevel.tsx";
 import { SettingLine } from "../src/bots/SettingLine.tsx";
-import { BridgeProvider } from "../src/bridge.tsx";
+import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
 import { ApprovalCardView } from "../src/cards/ApprovalCard.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { macControlWords } from "../src/cards/mac-control-words.ts";
+import { OpenSettings } from "../src/settings-close.ts";
 import { ComputerUsePage, computerUseWords } from "../src/settings/ComputerUsePage.tsx";
 import { BotSettingsWithUsage } from "../src/usage/BotUsage.tsx";
 
@@ -67,12 +70,23 @@ const textOf = (node: Instance | string): string =>
 /** `page` over an engine that keeps what it is sent, and refuses it or never answers where told. */
 async function show(
   bots: Bot[],
-  page: (state: ClawtrateState, said: string[]) => unknown,
-  { scopes = OWNER, refuses = false, holds = false, stops = true } = {},
+  page: (state: ClawtrateState, said: string[]) => ReactNode,
+  {
+    scopes = OWNER,
+    refuses = false,
+    loses = false,
+    holds = false,
+    stops = true,
+    tasks = [] as Task[],
+    tells = true,
+  } = {},
 ) {
   let state = {
     ...initialState,
     bots,
+    tasksByBot: Object.fromEntries(
+      bots.map(({ id }) => [id, tasks.filter((each) => each.botId === id)]),
+    ),
     connection: {
       ...initialState.connection,
       status: "connected",
@@ -84,7 +98,7 @@ async function show(
       scopes,
       canOperate: scopes.includes("operate"),
       canManage: scopes.includes("manage"),
-      macTaskAccess: scopes.includes("manage"),
+      macTaskAccess: tells && scopes.includes("manage"),
     },
   } as ClawtrateState;
   const said: string[] = [];
@@ -96,16 +110,30 @@ async function show(
     subscribe: (watcher: () => void) => (watchers.add(watcher), () => watchers.delete(watcher)),
     send: () => new Promise(() => {}),
     invoke: (command: BridgeCommand) => {
-      if (!/^(setBotMacLevel|setBotComputer|undoMacLevel|stopMac)$/u.test(command.type))
+      if (!/^(setBotMacLevel|setBotComputer|undoMacLevel|stopMac|endTaskMac)$/u.test(command.type))
         return new Promise(() => {});
       sent.push(command);
       if (holds) return new Promise(() => {});
+      // As the desktop app passes on an answer lost with its connection.
+      if (loses)
+        return Promise.reject(
+          new Error(
+            "Error invoking remote method 'clawtrate:command': OutcomeUnknownError: The engine didn't confirm it.",
+          ),
+        );
       return refuses ? Promise.reject(new Error("refused")) : Promise.resolve(stops);
     },
   } as unknown as ClawtrateBridge;
-  const drawn = () =>
-    createElement(BridgeProvider, { bridge, children: page(state, said) as never });
-  await act(() => void (tree = create(drawn())));
+  // As in the work panel, the bot passed to Settings comes from the same read as the connection.
+  function Page() {
+    return page(useClawtrateState(), said);
+  }
+  await act(
+    () =>
+      void (tree = create(
+        createElement(BridgeProvider, { bridge, children: createElement(Page) }),
+      )),
+  );
   const find = (test: (node: Instance) => boolean) => tree!.root.findAll(test);
   /** The buttons of `name`'s choice; none where it isn't offered. */
   const choice = (name: string) =>
@@ -230,7 +258,201 @@ describe("#4657: Settings › Computer use's choice", () => {
   });
 });
 
+/** The engine is back on a new connection, its bots read there; `engine` is another one. */
+const back = (engine = "engine-1"): Partial<ClawtrateState> => {
+  const read = { gatewayId: engine, target: 1, connectedAt: 2 };
+  return {
+    connection: {
+      ...initialState.connection,
+      ...{ ...read, status: "connected", engine: true, computer: "this Mac", scopes: OWNER },
+      ...{ canOperate: true, canManage: true, macTaskAccess: true },
+    },
+    discovery: { ...initialState.discovery, status: "ready", botsRead: read, tasksRead: read },
+  };
+};
+const away = (): Partial<ClawtrateState> => {
+  const { connection } = back();
+  return { connection: { ...connection!, status: "reconnecting", connectedAt: 1 } };
+};
+const UNSURE = MAC_CHANGE_WORDS.unsure("this Mac");
+
+describe("#7303: a change of Mac access whose answer was lost", () => {
+  const OFF = { ...PIP, canUseMac: false };
+  const LOOKS = { ...PIP, macLevel: "view" } as const;
+
+  it("#7303: it is said to be uncertain, and where to look, until the engine is read again", async () => {
+    const shown = await show([OFF], page, { loses: true });
+    await shown.press(row(shown, "pip"));
+    await shown.now([OFF], away());
+    expect(count(shown.text(), UNSURE)).toBe(1);
+    expect(shown.text()).not.toContain(W.failed);
+    expect(shown.said).toEqual([UNSURE]);
+    // The switch shows what the engine last said, and guesses nothing.
+    expect(row(shown, "pip").props["aria-checked"]).toBe(false);
+    // Connected, with the bots not read there yet, it is no more certain.
+    await shown.now([OFF], { ...back(), discovery: initialState.discovery });
+    expect(count(shown.text(), UNSURE)).toBe(1);
+  });
+
+  it("#7303: read again, one that was made shows with no sentence, and is said as made", async () => {
+    const turned = await show([OFF], page, { loses: true });
+    await turned.press(row(turned, "pip"));
+    await turned.now([PIP], back());
+    expect(row(turned, "pip").props["aria-checked"]).toBe(true);
+    expect(turned.text()).not.toContain(UNSURE);
+    expect(turned.text()).not.toContain(W.failed);
+    expect(turned.said).toEqual([UNSURE, "Mac access on"]);
+    await act(() => tree!.unmount());
+    const chosen = await show([PIP], page, { loses: true });
+    await chosen.press(chosen.choice("Pip")[1]);
+    await chosen.now([LOOKS], back());
+    expect(chosen.chosen("Pip")).toEqual(["View only"]);
+    expect(chosen.text()).not.toContain(UNSURE);
+    expect(chosen.said).toEqual([UNSURE, "View only"]);
+  });
+
+  it("#7303: one the engine told of before its answer was lost is so at once", async () => {
+    const shown = await show([OFF], page, { loses: true });
+    await shown.press(row(shown, "pip"));
+    await shown.now([PIP], away());
+    expect(shown.text()).not.toContain(UNSURE);
+    expect(shown.said).toEqual([UNSURE, "Mac access on"]);
+  });
+
+  it("#7303: read again, one that wasn't made says so, until the access is another", async () => {
+    const shown = await show([PIP], page, { loses: true });
+    await shown.press(shown.choice("Pip")[1]);
+    await shown.now([PIP], back());
+    expect(count(shown.text(), W.failed)).toBe(1);
+    expect(shown.text()).not.toContain(UNSURE);
+    expect(shown.said).toEqual([UNSURE, W.failed]);
+    await shown.now([LOOKS]);
+    expect(shown.text()).not.toContain(W.failed);
+  });
+
+  it("#7303: another engine's bot of the same id says nothing of it", async () => {
+    const shown = await show([OFF], page, { loses: true });
+    await shown.press(row(shown, "pip"));
+    await shown.now([PIP], back("engine-2"));
+    expect(shown.text()).not.toContain(UNSURE);
+    expect(shown.text()).not.toContain(W.failed);
+    expect(shown.said).toEqual([UNSURE]);
+  });
+
+  it("#7303: a refusal stays with its own engine, also one that was uncertain first", async () => {
+    const refused = await show([OFF], page, { refuses: true });
+    await refused.press(row(refused, "pip"));
+    expect(count(refused.text(), W.failed)).toBe(1);
+    // A bot of the same id and the same access, on another Mac.
+    await refused.now([OFF], back("engine-2"));
+    expect(refused.text()).not.toContain(W.failed);
+    await refused.now([OFF], back());
+    expect(refused.text()).not.toContain(W.failed);
+    await act(() => tree!.unmount());
+
+    const lost = await show([OFF], page, { loses: true });
+    await lost.press(row(lost, "pip"));
+    await lost.now([OFF], back());
+    expect(count(lost.text(), W.failed)).toBe(1);
+    await lost.now([OFF], back("engine-2"));
+    expect(lost.text()).not.toContain(W.failed);
+    expect(lost.said).toEqual([UNSURE, W.failed]);
+  });
+
+  /** June, who asks everywhere but in one task, with Remove for that one pressed. */
+  async function removed(how: { loses?: boolean; refuses?: boolean }) {
+    const task = (more: Partial<Task> = {}) =>
+      ({ key: "beds", botId: "june", title: "Beds", createdAt: 1, ...more }) as Task;
+    const tasks = (more?: Partial<Task>) => ({ tasksByBot: { june: [task(more)] } });
+    const HAS = { mayUseMac: true } as const;
+    const shown = await show([JUNE], page, how);
+    const before = back();
+    const at = { gatewayId: "engine-1", target: 1, connectedAt: 1 };
+    await shown.now([JUNE], {
+      ...tasks(HAS),
+      connection: { ...before.connection!, ...at },
+      discovery: { ...before.discovery!, botsRead: at, tasksRead: at },
+    });
+    const listed = () =>
+      shown.find((node) => node.props["data-testid"] === "computer-use-task-beds").length > 0;
+    const [remove] = shown.find(
+      (node) =>
+        node.type === "button" && String(node.props["aria-label"]).startsWith("Remove access from"),
+    );
+    await shown.press(remove);
+    return { ...shown, listed, tasks, HAS };
+  }
+
+  it("#7303: a task's yes whose removal got no answer is said to be gone once the tasks are read again", async () => {
+    const at = await removed({ loses: true });
+    expect(at.said).toEqual([UNSURE]);
+    expect(count(at.text(), UNSURE)).toBe(1);
+    await at.now([JUNE], { ...at.tasks(), ...back() });
+    expect(at.listed()).toBe(false);
+    expect(at.said).toEqual([UNSURE, computerUseWords.removed]);
+  });
+
+  it("#7303: it is said to have failed while the task still has its yes, also once the bot may use the Mac in all its tasks", async () => {
+    const still = await removed({ loses: true });
+    await still.now([JUNE], { ...still.tasks(still.HAS), ...back() });
+    expect(count(still.text(), W.failed)).toBe(1);
+    expect(still.said).toEqual([UNSURE, W.failed]);
+    await act(() => tree!.unmount());
+
+    // Its row goes with the bot's own yes, which removed nothing.
+    const all = await removed({ loses: true });
+    await all.now([{ ...JUNE, canUseMac: true }], { ...all.tasks(all.HAS), ...back() });
+    expect(all.listed()).toBe(false);
+    expect(all.said).toEqual([UNSURE, W.failed]);
+  });
+
+  it("#7303: another engine's task of the same key says nothing of a removal, refused or uncertain", async () => {
+    for (const how of [{ loses: true }, { refuses: true }]) {
+      const at = await removed(how);
+      const said = [...at.said];
+      await at.now([JUNE], { ...at.tasks(at.HAS), ...back("engine-2") });
+      expect(at.listed()).toBe(true);
+      expect(at.text()).not.toContain(UNSURE);
+      expect(at.text()).not.toContain(W.failed);
+      await at.now([JUNE], { ...at.tasks(), ...back("engine-2") });
+      expect(at.said).toEqual(said);
+      await act(() => tree!.unmount());
+    }
+  });
+
+  it("#7303: a refusal is still one at once, and goes with a change made elsewhere", async () => {
+    const shown = await show([OFF], page, { refuses: true });
+    await shown.press(row(shown, "pip"));
+    expect(shown.said).toEqual([W.failed]);
+    await shown.now([PIP]);
+    expect(shown.text()).not.toContain(W.failed);
+  });
+
+  it("#7303: Allowed without asking says it the same way, and the bot goes once it is so", async () => {
+    const allowed = (state: ClawtrateState, said: string[]) =>
+      createElement(AllowedSection, {
+        ...{ bots: state.bots, onClose: () => {}, announce: (text: string) => said.push(text) },
+      });
+    const Page = ({ said }: { said: string[] }) => allowed(useClawtrateState(), said);
+    const shown = await show([PIP], (_, said) => createElement(Page, { said }), { loses: true });
+    const [remove] = shown.find(
+      (node) =>
+        node.type === "button" && String(node.props["aria-label"]).startsWith("Remove from Pip"),
+    );
+    await shown.press(remove);
+    expect(count(shown.text(), UNSURE)).toBe(1);
+    // It is announced, so the line itself isn't read out as well.
+    expect(tree!.root.findAll((node) => node.props.role === "alert")).toEqual([]);
+    await shown.now([OFF], back());
+    expect(shown.text()).not.toContain("Pip");
+    expect(shown.said).toEqual([UNSURE, "Mac access off"]);
+  });
+});
+
 describe("#4657: the choice in a bot's own settings", () => {
+  /** What opens Settings from the chat, where a test has one. */
+  let settingsOpener: ContextType<typeof OpenSettings> = null;
+  afterEach(() => void (settingsOpener = null));
   const settings = (state: ClawtrateState, said: string[]) =>
     createElement(BotSettingsWithUsage, {
       bot: state.bots[0]!,
@@ -256,10 +478,13 @@ describe("#4657: the choice in a bot's own settings", () => {
       [{ ...PIP, ...more } as Bot],
       (state, said) => {
         const reading = { gatewayId: "engine-1", target: 1, connectedAt: 1 };
-        return settings(
-          { ...state, accounts: foldAccounts(state, SHELL, reading, 1).accounts },
-          said,
-        );
+        return createElement(OpenSettings.Provider, {
+          value: settingsOpener,
+          children: settings(
+            { ...state, accounts: foldAccounts(state, SHELL, reading, 1).accounts },
+            said,
+          ),
+        });
       },
       options,
     );
@@ -280,6 +505,72 @@ describe("#4657: the choice in a bot's own settings", () => {
     expect(shown.sent).toMatchObject([{ type: "setBotMacLevel", botId: "pip", level: "view" }]);
     expect(shown.text()).toContain(W.failed);
     expect(shown.said).toEqual([W.failed]);
+  });
+
+  describe("#7046: a task with a yes of its own to this Mac, while the switch is off", () => {
+    const opened: unknown[][] = [];
+    beforeEach(() => void (opened.length = 0));
+    const task = (key: string, more: Partial<Task> = { mayUseMac: true }) =>
+      ({ key, botId: "pip", title: key, ...more }) as Task;
+    const settledMac = [{ key: "Old", title: "Old", createdAt: 1_000 }];
+    const off = (more: Partial<Bot>, options = {}) => drawn({ canUseMac: false, ...more }, options);
+    const line = (shown: Awaited<ReturnType<typeof off>>) =>
+      shown
+        .find((node) => node.props["data-testid"] === "bot-computer-line")
+        .filter((node) => typeof node.type === "string")
+        .map(textOf);
+    const way = (shown: Awaited<ReturnType<typeof off>>) =>
+      shown.find((node) => node.type === "button" && node.props["data-bs"] === "mac-tasks");
+
+    it("#7046: the bot's settings say so in Computer use's words, also of a settled one, with the way to the list", async () => {
+      settingsOpener = (...given) => void opened.push(given);
+      const one = await off({}, { tasks: [task("Trip"), task("Plan", {})] });
+      expect(line(one)).toEqual(["Asks, except in 1 task"]);
+      expect(way(one).map(textOf)).toEqual(["Tasks allowed without asking"]);
+      await one.press(way(one)[0]);
+      expect(opened).toEqual([["computer-use", false, "computer-use-tasks"]]);
+      expect(one.sent).toEqual([]);
+      await act(() => tree!.unmount());
+      expect(line(await off({ settledMac }, { tasks: [task("Trip")] }))).toEqual([
+        "Asks, except in 2 tasks",
+      ]);
+    });
+
+    it("#7046: with none, or with the switch on, there is no exception and no way to one", async () => {
+      settingsOpener = (...given) => void opened.push(given);
+      const none = await off({}, { tasks: [task("Plan", {})] });
+      expect(line(none)).toEqual(["Ask every time"]);
+      expect(way(none)).toEqual([]);
+      await act(() => tree!.unmount());
+      const on = await drawn({ settledMac }, { tasks: [task("Trip")] });
+      expect(line(on)).toEqual([]);
+      expect(way(on)).toEqual([]);
+    });
+
+    it("#7046: an engine that says nothing of tasks leaves the switch without a line, as before", async () => {
+      settingsOpener = (...given) => void opened.push(given);
+      const untold = await off({}, { tells: false });
+      expect(line(untold)).toEqual([]);
+      expect(way(untold)).toEqual([]);
+    });
+  });
+
+  it("#7303: an answer lost there says it isn't certain, on the switch and on the choice", async () => {
+    const shown = await drawn({}, { loses: true });
+    await shown.press(shown.choice("Pip")[1]);
+    expect(count(shown.text(), UNSURE)).toBe(1);
+    const [turn] = shown.find((node) => node.props["data-testid"] === "bot-computer-switch");
+    await shown.press(turn);
+    expect(count(shown.text(), UNSURE)).toBe(1);
+    expect(shown.text()).not.toContain(W.failed);
+    await shown.now([{ ...PIP, canUseMac: false }], back());
+    expect(
+      shown.find((node) => node.props["data-testid"] === "bot-computer-switch")[0]!.props[
+        "aria-checked"
+      ],
+    ).toBe(false);
+    expect(shown.text()).not.toContain(UNSURE);
+    expect(shown.said).toEqual([UNSURE, UNSURE, "Mac access off"]);
   });
 
   it("#4657: an engine that names no level gets no choice there", async () => {
@@ -553,7 +844,7 @@ describe("#4657: the card with which a View only bot asks for control", () => {
   it.each([
     [
       "Allowed",
-      "Ada may control this Mac, once you allow its next use.",
+      "Ada was allowed to control this Mac. It still had to ask before its next use.",
       { status: "answered", answer: { optionId: "give_control" } },
       "given",
     ],
@@ -576,6 +867,22 @@ describe("#4657: the card with which a View only bot asks for control", () => {
     expect(shown.text.startsWith(tag)).toBe(true);
     expect(shown.text).toContain(says);
     expect(shown.buttons).toEqual([]);
+  });
+
+  it("#6487: allowed, it says what was agreed then, also once the bot is back on View only", async () => {
+    const given = asked({
+      status: "answered",
+      answer: { optionId: "give_control" },
+      action: { kind: "access", macControl: "given" },
+    });
+    for (const level of ["control", "view"] as const) {
+      const ada = { id: "ada", name: "Ada", macLevel: level } as Bot;
+      const shown = await card(given, OWNER, false, { bot: ada });
+      expect(shown.text).toContain(
+        "Ada was allowed to control this Mac. It still had to ask before its next use.",
+      );
+      expect(shown.text).not.toMatch(/Ada (may|can) /);
+    }
   });
 });
 

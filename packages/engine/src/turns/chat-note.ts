@@ -4,7 +4,7 @@
 // chat itself when the request goes to the bot's program, so nothing of them is kept twice, and
 // what was deleted meanwhile is not given.
 //
-// A chat keeps the way of talking it began with, so an open one was open from its first word.
+// Undo restores the chat, but what was said while the team was gone stays with the lead.
 import { isClosedTo } from "../bots/bot.ts";
 import type { BotRow } from "../bots/record.ts";
 import { runsCommand } from "../bots/agent-commands.ts";
@@ -113,6 +113,7 @@ function entryOf(
       text: withQuotes(
         elsewhere ? wordsElsewhere(each, reader) : each.text,
         kept ? undefined : each.quotes,
+        (messageId) => state.leadOnlyInChat(chatId, messageId),
       ),
     })),
   );
@@ -375,8 +376,11 @@ export function chatNoteText(
       "message you are given needs it.";
     return [HISTORY_OPEN, why, HISTORY_CLOSE].join("\n\n");
   }
-  const entries = note.read.flatMap(
-    (each) => entryOf(state, note.chatId, each, { reader, taskId: note.taskId }, elsewhere) ?? [],
+  // A note saved by an older engine can include entries for the lead alone.
+  const entries = note.read.flatMap((each) =>
+    state.leadOnlyInChat(note.chatId, each.id)
+      ? []
+      : (entryOf(state, note.chatId, each, { reader, taskId: note.taskId }, elsewhere) ?? []),
   );
   if (entries.length > 0) {
     return fitHandoff({ ...PARTS, intro: introOf(note), entries, timeZone })?.text;

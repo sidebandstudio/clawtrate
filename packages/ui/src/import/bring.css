@@ -68,7 +68,7 @@ p.fr-line.bring-folder-note {
   }
 }
 
-.bring-sheet p.bring-fine {
+.bring-sheet p:is(.bring-fine, .b-hint) {
   margin: 12px 4px 0;
 }
 
@@ -95,6 +95,17 @@ p.fr-line.bring-folder-note {
   font-size: var(--text-md);
   line-height: 1.5;
   color: var(--text-muted);
+}
+
+/* That another bot has its name goes under the whole row, from where the names start. */
+.bring-toggle:has(> .bring-separate) {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
+.bring-separate {
+  flex-basis: 100%;
+  padding-left: 80px;
 }
 
 .bring-tick {
@@ -227,6 +238,18 @@ p.fr-line.bring-folder-note {
   margin: 0;
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
+}
+
+/* A single name in the question can be one long word. A list goes above the warning. */
+.b-confirm:has(.bring-undo-line) {
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+}
+
+.b-confirm[data-details] .bring-undo-line {
+  display: block;
+  max-height: 25dvh;
+  overflow-y: auto;
 }
 
 .bring-foot {

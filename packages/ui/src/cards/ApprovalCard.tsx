@@ -5,7 +5,6 @@
 
 import {
   allowedActionOf,
-  ALWAYS_ANY_SITE,
   decisionRefusal,
   type AllowedAction,
   type ApprovalCard as Approval,
@@ -44,7 +43,7 @@ import { settlingRaw } from "./raw.ts";
 import { copyWhat } from "./raw-format.ts";
 import { allowedOn, atStart, availableMac, engineMachine, machineName } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { aboutItsMac, macAsk, macScope } from "../needs-you/words.ts";
+import { aboutItsMac, macAllowedLine, macAsk, macScope } from "../needs-you/words.ts";
 import { nameOf, unmarkedAllowWords } from "../others-chat-words.ts";
 import { wasAllowedLine } from "../bots/rule-words.ts";
 import { RoutineSummary } from "../routines/RoutineSummary.tsx";
@@ -53,6 +52,9 @@ import { hasMacLevel, MAC_LEVEL_WORDS } from "../bots/MacLevel.tsx";
 import { ADD_RECORDING_APP, OPENING_SETTINGS } from "../recording-settings.ts";
 import { requestBotSettings } from "../bots/settings-request.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
+import { refusalWords } from "../live.ts";
+import { DecideButton } from "./DecideButton.tsx";
+import { cardStands, formChangedByHand, rememberBack } from "./still.ts";
 
 /**
  * A resolved card's fold, kept by the approval's id. The live drawing and the
@@ -264,15 +266,13 @@ function macResult(
   if (reinstallFor !== undefined) {
     if (card.status === "denied") return "Computer use stopped.";
     if (card.status !== "allowed" || macAccess !== "granted") return null;
-    return `Clawtrate is installed on ${machine}. ${reinstallFor} can still ${use} it in every task.`;
+    // It may have been turned off since: what the bot could do then, never that it still can.
+    return `Clawtrate was installed on ${machine} again. ${reinstallFor} could already ${use} it in every task.`;
   }
   if (card.status === "denied")
     return `Access to ${machine} wasn't allowed. To change that, ${askAgain(env, bot)}.`;
   if (card.status !== "allowed") return `${atStart(bot)}'s request to ${use} ${machine} is closed.`;
-  const forTask = card.decision === "allow-once" && card.allowedDecisions.includes("allow-always");
-  const long =
-    card.decision === "allow-always" ? "in every task" : forTask ? "for this task" : "for this run";
-  return `${atStart(bot)} was allowed in Clawtrate to ${use} ${machine} ${long}.`;
+  return macAllowedLine(card, bot, machine);
 }
 
 /** The card with the bot's Mac named as this device knows it (`macAsk`). */
@@ -710,7 +710,8 @@ function ComputerActions({
     <>
       <div className="request-actions">
         {!stopOnly && run && (
-          <button
+          <DecideButton
+            data-decision="allow-run"
             type="button"
             className="button"
             data-variant="primary"
@@ -718,10 +719,11 @@ function ComputerActions({
             onClick={() => void send("allow-run")}
           >
             Allow for this run
-          </button>
+          </DecideButton>
         )}
         {!stopOnly && card.allowedDecisions.includes("allow-once") && (
-          <button
+          <DecideButton
+            data-decision="allow-once"
             type="button"
             className="button"
             data-variant={run ? undefined : "primary"}
@@ -735,22 +737,29 @@ function ComputerActions({
                 : remote
                   ? `Open Settings on ${remote}`
                   : "Open System Settings"}
-          </button>
+          </DecideButton>
         )}
         {consent && !reinstall && always && (
-          <button
+          <DecideButton
+            data-decision="allow-always"
             type="button"
             className="button"
             {...off}
             onClick={() => void send("allow-always")}
           >
             Always allow
-          </button>
+          </DecideButton>
         )}
         {consent && card.you?.decline !== false && (
-          <button type="button" className="button" {...off} onClick={() => void send("deny")}>
+          <DecideButton
+            data-decision="deny"
+            type="button"
+            className="button"
+            {...off}
+            onClick={() => void send("deny")}
+          >
             {reinstall ? "Stop" : "Don't allow"}
-          </button>
+          </DecideButton>
         )}
         {narrows && <ViewOnly bot={narrows} off={off} press={press} />}
       </div>
@@ -789,9 +798,9 @@ function ViewOnly({
     await env.invoke({ type: "setBotMacLevel", botId: bot.id, level: "view", stamp });
   };
   return (
-    <button type="button" className="button" {...off} onClick={() => void press(lower)}>
+    <DecideButton type="button" className="button" {...off} onClick={() => void press(lower)}>
       {MAC_LEVEL_WORDS.view}
-    </button>
+    </DecideButton>
   );
 }
 
@@ -826,17 +835,25 @@ function PendingApproval({
   );
   const [reading, setReading] = useState<"idle" | "loading" | "failed">("idle");
   const [checking, setChecking] = useState(false);
+  const daysValue = days.trim() === "" ? null : Number(days);
+  const daysInvalid =
+    daysValue !== null && (!Number.isInteger(daysValue) || daysValue < 1 || daysValue > 3650);
+
   const alwaysButton = useRef<HTMLButtonElement>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
   // The form opened or closed by a press gives the keyboard on as it is drawn, never a frame later:
   // a key pressed straight after goes on from there (#531).
   const formPressed = useRef(false);
   useLayoutEffect(() => {
-    if (!formPressed.current) return;
-    formPressed.current = false;
-    (formOpen ? saveButton : alwaysButton).current?.focus();
-  }, [formOpen]);
+    if (formPressed.current) {
+      formPressed.current = false;
+      (formOpen ? saveButton : alwaysButton).current?.focus();
+    } else if (!formOpen) return;
+    if (section.current) formChangedByHand(section.current);
+  }, [formOpen, daysInvalid, section]);
   const phase = decisionPhase(card);
+  /** Why the engine didn't take the last press. It records none on the card, as a gateway does. */
+  const [refused, setRefused] = useState<{ words: string; lost: boolean } | null>(null);
   // The engine takes an allow of such a card from its owner's own app alone: here it only declines.
   const elsewhere = card.ownerOnly === true ? allowedOn(env.connection) : undefined;
   // With several people, or a card for the owner, the engine says whether it takes the yes, and the
@@ -854,32 +871,35 @@ function PendingApproval({
   const sendable: ReadonlySet<ApprovalDecision> =
     elsewhere || notHere || others
       ? new Set(mayDecline ? ["deny"] : [])
-      : sendableDecisions(card, whole !== null && fullOpen, env.connection);
+      : sendableDecisions(card, whole !== null && fullOpen, env.connection, view.readScope);
   const name = env.bot?.name ?? "The bot";
   // Without approval access nothing here decides: no button, no shortcut, no command.
   const away = env.connection.engine === true && !env.connected;
   const mayDecide = env.connection.canApprove && !away;
   const readOnly = env.connected && !mayDecide;
 
-  const daysValue = days.trim() === "" ? null : Number(days);
-  const daysInvalid =
-    daysValue !== null && (!Number.isInteger(daysValue) || daysValue < 1 || daysValue > 3650);
-
   const decide = (decision: ApprovalDecision) => {
     if (!mayDecide) return;
     // The engine's rule: a second decision while one is on its way is only ever a first Deny.
     if (!sendable.has(decision) || decisionRefusal(card, decision) !== null) return;
     setChosen(decision);
+    setRefused(null);
     void env
       .invoke({
         type: "resolveApproval",
         key: env.taskKey,
         approvalId: card.id,
         decision,
+        ...(decision === "allow-always" && view.readScope && { readScope: view.readScope }),
         expiresInDays: decision === "allow-always" && view.form.days ? daysValue : null,
         shownDigest: decision !== "deny" && whole ? whole.digest : null,
       })
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        if (env.connection.engine !== true) return;
+        const words = refusalWords(error instanceof Error ? error.message : String(error));
+        // The desktop app passes only an error's words, so they say that no answer came.
+        setRefused({ words, lost: /didn't confirm/.test(words) });
+      });
   };
 
   const readWhole = () => {
@@ -921,6 +941,7 @@ function PendingApproval({
       event.stopPropagation();
       // A held key decides nothing (#5578): the buttons' own repeats are stopped in held-keys.ts.
       if (event.repeat || phase !== "choose" || !mayDecide) return;
+      if (!cardStands(event.currentTarget)) return;
       if (formOpen) {
         if (!daysInvalid) decide("allow-always");
       } else if (view.once) decide("allow-once");
@@ -935,7 +956,7 @@ function PendingApproval({
   const sending = phase === "sending";
   const denySending = card.inFlight.some((each) => each.decision === "deny");
   const denyButton = (
-    <button
+    <DecideButton
       type="button"
       className="button"
       data-size="sm"
@@ -945,7 +966,7 @@ function PendingApproval({
       onClick={() => decide("deny")}
     >
       {denySending ? "Sending…" : (card.declineLabel ?? (view.engine ? "Don't allow" : "Deny"))}
-    </button>
+    </DecideButton>
   );
 
   /** The line where the form's sentence, or the decision's outcome, goes. */
@@ -958,6 +979,18 @@ function PendingApproval({
       <div className="standing-error" role="alert">
         <b>The gateway refused this decision.</b> {card.error}
         {card.stillOpen ? " The request is still open." : ""}
+      </div>
+    ) : refused !== null ? (
+      <div className="standing-error" role="alert">
+        {refused.lost ? (
+          <>
+            <b>The engine didn't confirm your decision.</b> It may or may not have been applied.
+          </>
+        ) : (
+          <>
+            <b>Couldn't send your decision.</b> {refused.words}
+          </>
+        )}
       </div>
     ) : phase === "unknown" ? (
       <div className="standing-note" role="status">
@@ -989,7 +1022,7 @@ function PendingApproval({
       </button>
     ) : retrying && chosen ? (
       <>
-        <button
+        <DecideButton
           type="button"
           className="button"
           data-variant="primary"
@@ -997,22 +1030,23 @@ function PendingApproval({
           onClick={() => decide(chosen)}
         >
           Try again
-        </button>
+        </DecideButton>
         {chosen === "allow-always" && sendable.has("allow-once") && (
-          <button
+          <DecideButton
             type="button"
             className="button"
             disabled={away}
             onClick={() => decide("allow-once")}
           >
             Allow once instead
-          </button>
+          </DecideButton>
         )}
       </>
     ) : null;
 
+  const externalDisk = card.action?.readScope === "once" && card.action.externalDisk;
   const allowOnce = view.once && sendable.has("allow-once") && (
-    <button
+    <DecideButton
       type="button"
       className="button"
       data-variant="primary"
@@ -1023,25 +1057,28 @@ function PendingApproval({
     >
       {sending && chosen === "allow-once"
         ? "Sending…"
-        : allowLabel({ always: sendable.has("allow-always") })}
-    </button>
+        : externalDisk
+          ? "Allow once"
+          : allowLabel({ always: sendable.has("allow-always") })}
+    </DecideButton>
   );
   const alwaysAllow = view.always && sendable.has("allow-always") && !sending && (
-    <button
+    <DecideButton
       ref={alwaysButton}
       type="button"
       className="button"
       aria-expanded={view.engine ? undefined : formOpen}
       data-decision="allow-always"
+      data-read={view.readScope?.kind}
       disabled={away}
       aria-disabled={sending || undefined}
       onClick={() => !sending && (view.engine ? decide("allow-always") : openForm())}
     >
-      {view.asked?.address ? ALWAYS_ANY_SITE : view.engine ? "Always allow" : "Always allow…"}
-    </button>
+      {view.alwaysAny ?? (view.engine ? "Always allow" : "Always allow…")}
+    </DecideButton>
   );
 
-  const failureOrSending = phase !== "choose";
+  const failureOrSending = phase !== "choose" || refused !== null;
   const failed = phase === "unknown" || retrying;
   const formShown = formOpen && view.always;
   // An agent's own reason has no line breaks, and is said to be the bot's: any others are the engine's.
@@ -1108,6 +1145,11 @@ function PendingApproval({
       <MessageFiles taskKey={env.taskKey} files={card.plugin?.files} sender={null} />
       <ConversationSent toBot={card.plugin?.toBot} />
       {!view.asked?.command && reasons}
+      {externalDisk && (
+        <p className="request-reason">
+          On an external disk, {env.bot?.name ?? "the bot"} asks each time.
+        </p>
+      )}
       {view.ruleLine && <p className="request-reason">{view.ruleLine}</p>}
       {view.askerLine && <p className="request-asker">{view.askerLine}</p>}
       {view.warnings.length > 0 && (
@@ -1230,7 +1272,7 @@ function PendingApproval({
                 {failed ? (
                   afterFailure
                 ) : (
-                  <button
+                  <DecideButton
                     ref={saveButton}
                     type="button"
                     className="button"
@@ -1240,7 +1282,7 @@ function PendingApproval({
                     onClick={() => decide("allow-always")}
                   >
                     {sending && chosen === "allow-always" ? "Sending…" : "Allow and save"}
-                  </button>
+                  </DecideButton>
                 )}
                 {phase !== "unknown" && (
                   <button
@@ -1248,7 +1290,11 @@ function PendingApproval({
                     className="button"
                     data-variant="quiet"
                     aria-disabled={sending || undefined}
-                    onClick={() => !sending && closeForm()}
+                    onClick={(event) => {
+                      if (sending) return;
+                      if (event.detail > 0) rememberBack(event.currentTarget);
+                      closeForm();
+                    }}
                   >
                     Back
                   </button>

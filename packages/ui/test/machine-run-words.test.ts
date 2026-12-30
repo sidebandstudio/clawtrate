@@ -41,16 +41,37 @@ const stopped = (results: MachineRun["results"]): MachineRun => ({
 const page = (run: MachineRun, here = "this Mac") => {
   const stop = stoppedAt(run);
   const words = stop ? stopWords(run, stop, here, false) : unknownStop(run.name);
-  return text(createElement(RunStopped, { words, titleId: "t", onAgain: () => {} }));
+  return text(
+    createElement(RunStopped, { words, titleId: "t", onAgain: () => {}, onCheck: () => {} }),
+  );
 };
 
 describe("a run's results on the page", () => {
+  it("#7174: a refused sign-in offers to check the name and user or use a code before Other ways", () => {
+    for (const state of ["sign-in-failed", "ssh-failed"] as const) {
+      const shown = page(stopped({ reach: { state } }));
+      const [main, ways] = shown.split("Other ways");
+      expect(main).toContain(
+        state === "sign-in-failed" ? "homelab refused the sign-in." : W.sshFailed,
+      );
+      expect(main).toContain("Check name and user");
+      expect(main).toContain("Connect with a code");
+      expect(main).toContain("Clawtrate has to be running on that computer already.");
+      expect(main).not.toMatch(/Terminal|ssh homelab/);
+      expect(ways).toContain("ssh homelab");
+    }
+    const changed = page(stopped({ reach: { state: "ssh-failed", hostKey: true } as never }));
+    expect(changed).toContain("This may not be homelab.");
+    expect(changed).not.toMatch(/Check name and user|Connect with a code/);
+    expect(changed).not.toContain(W.codeRequiresApp);
+  });
+
   it("shows a stop as the table's line, and nothing of a field it doesn't know", () => {
     const shown = page(
       stopped({ reach: { state: "sign-in-failed", detail: FREE, at: FREE } as never }),
     );
     expect(shown).toContain(W.signInFailed("homelab"));
-    expect(shown).toContain("Check that ssh homelab works in Terminal, then press Try again.");
+    expect(shown).toContain("Clawtrate tried homelab over SSH.");
     expect(shown).not.toContain(FREE);
   });
 
@@ -94,7 +115,7 @@ describe("a run's results on the page", () => {
       ] as const) {
         const shown = page(stopped({ reach: { state } }), here);
         expect(shown).toContain(title);
-        expect(shown).toContain("Check that ssh homelab works in Terminal, then press Try again.");
+        expect(shown).toContain("Clawtrate tried homelab over SSH.");
         expect(shown).not.toMatch(/OpenSSH|passphrase|agent/);
       }
   });
