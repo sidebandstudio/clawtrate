@@ -100,6 +100,7 @@ describe("an earlier page too large to send", () => {
     ["steps", works(5000), 10],
     ["steps and reply together", works(4050, 100), 10],
     ["reply", answers(4200), 0],
+    ["reply in JSON", [{ type: "say", pieces: ['"\n'.repeat(1400 * KIB)] }] as const, 0],
   ])(
     "#5913: opening a chat keeps an older run whose %s are too large for history",
     async (_, run, steps) => {

@@ -8,9 +8,10 @@ import { MAX_ANSWER_BYTES } from "../wire/frames.ts";
 
 type Row = Record<string, unknown>;
 
-/** The columns of a page's messages `isPageTooLarge` goes by: a system line may be left out. */
+/** The columns of a page's messages `isPageTooLarge` goes by: a system line may be left out. The
+ * text counts as JSON writes it, which can be six times its own length. */
 export const SIZED = `id, ordinal, turn_id, role,
-  CASE WHEN role = 'system' THEN 0 ELSE octet_length(text) END AS bytes`;
+  CASE WHEN role = 'system' THEN 0 ELSE octet_length(json_quote(text)) END AS bytes`;
 
 const RUNS = `FROM turns WHERE task_id = ?
   AND (message_id IN (SELECT value FROM json_each(?)) OR id IN (SELECT value FROM json_each(?)))`;
@@ -21,7 +22,7 @@ const BYTES = "octet_length(title) + octet_length(detail_json)";
 // independent of the hard limit on a read's answer.
 const PAGE_BYTES = 448 * 1024;
 
-// Over this, one message with its run's steps may not fit an answer once it is written as JSON.
+// Over this, one message with its run's steps may not fit an answer with the fields around them.
 const ALONE_BYTES = MAX_ANSWER_BYTES * 0.75;
 
 /** A newest-first page, cut only between runs. Never leave just a system line as the cursor:
