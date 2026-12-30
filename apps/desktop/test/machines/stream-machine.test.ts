@@ -10,7 +10,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import * as sockets from "../../src/host/machine-socket.ts";
 import { machineTransport } from "../../src/main/machines/transport.ts";
 import { engineWithKey } from "../key-engine.ts";
-import { type boxTransport, chat, until } from "./engine-box.ts";
+import { type boxTransport, chat, hostKey, until } from "./engine-box.ts";
 import { fakes } from "./fake-programs.ts";
 import { added, pc } from "./stream-pc.ts";
 
@@ -303,6 +303,142 @@ it("#2195: Connect again signs in anew, over streams too, on an engine whose key
   expect(fake.codes).toHaveLength(2);
   await vi.waitFor(async () => expect(await kept()).toMatchObject({ name: "box", key }));
 });
+
+/** The computer in use, its engine started again without its key: it has none to show. */
+async function lostKey() {
+  const made = await added();
+  const { box, shows } = made;
+  const had = box.owner.engineKey!;
+  await box.restart(() => rmSync(join(box.home, "lan"), { recursive: true, force: true }));
+  const noKey = () =>
+    shows(
+      ({ connection: { wait } }) => wait?.gaveUp?.why === "key" && wait.gaveUp.found === "none",
+    );
+  await noKey();
+  await until(box.owner.store, (state) => state.connection.status === "connected");
+  delete made.fake.say.key;
+  return { ...made, had, noKey };
+}
+
+it("#7445: a computer that lost its key has a new one made over SSH, and is connected again by it", async () => {
+  const { box, fake, runtime, connected, kept, had } = await lostKey();
+  await vi.waitFor(() => expect(fake.calls.at(-1)).toBe("close"));
+  const before = fake.calls.length;
+  expect(await runtime.makeKey(undefined, "window-one")).toEqual({ state: "done" });
+  await connected();
+  // The lost connection already closed. The new one is still carrying this session.
+  expect(fake.calls.slice(before)).toEqual(["new-key", "status", "forward", "pair"]);
+  expect(fake.dials.at(-1)?.destroyed).toBe(false);
+  const { key } = fake.say;
+  expect(key).not.toBe(had);
+  await vi.waitFor(async () => expect(await kept()).toMatchObject({ name: "box", key }));
+  // Its sign-in for the lost key is over there.
+  await vi.waitFor(async () => expect(await box.devices()).toHaveLength(1));
+});
+
+it.each(["before", "after"])(
+  "#7445: another installation %s renewal never takes over the kept computer",
+  async (when) => {
+    const { box, fake, runtime, kept, had } = await lostKey();
+    const other = "0b7c4f2e-9a1d-4c3b-8e5f-6a7b8c9d0e1f";
+    const codes = fake.codes.length;
+    if (when === "before") fake.say.engineId = other;
+    else {
+      const run = fake.transport.run;
+      fake.transport.run = async (...args) => {
+        const answer = await run(...args);
+        if (fake.calls.at(-1) === "new-key") fake.say.engineId = other;
+        return answer;
+      };
+    }
+    expect(await runtime.makeKey()).toEqual({ state: "other-installation" });
+    expect(fake.say.key !== undefined).toBe(when === "after");
+    expect(fake.codes).toHaveLength(codes);
+    expect(await kept()).toMatchObject({ engineId: box.engine.engineId, key: had });
+    expect(await box.devices()).toHaveLength(1);
+  },
+);
+
+it("#7445: an unanswered key check or a replacement leaves the live connection alone", async () => {
+  const { fake, runtime, box } = await added();
+  const devices = await box.devices();
+  const codes = fake.codes.length;
+  fake.say.down = true;
+  expect(await runtime.makeKey()).toEqual({ state: "key-unconfirmed" });
+  fake.say.down = false;
+  fake.say.engineId = "0b7c4f2e-9a1d-4c3b-8e5f-6a7b8c9d0e1f";
+  expect(await runtime.makeKey()).toEqual({ state: "other-installation" });
+  expect(runtime.client.state.connection.status).toBe("connected");
+  expect(fake.codes).toHaveLength(codes);
+  expect(await box.devices()).toEqual(devices);
+});
+
+it("#7445: a new key whose answer got lost is found by the same press, and by the next after a stop midway", async () => {
+  const cut = await lostKey();
+  cut.fake.say.newKey = "cut";
+  expect(await cut.runtime.makeKey()).toEqual({ state: "done" });
+  await cut.connected();
+
+  const { fake, runtime, connected, shows, run } = await lostKey();
+  fake.say.newKey = "held";
+  const making = runtime.makeKey();
+  await vi.waitFor(() => expect(fake.say.key).toBeDefined());
+  runtime.cancelConnectAgain();
+  expect(await making).toEqual({ state: "stopped" });
+  expect(runtime.client.state.connection.machine?.list?.[0]?.failed).toBeUndefined();
+  // It shows a key this app doesn't know, so only a press signs in there.
+  await shows(
+    ({ connection: { wait } }) => wait?.gaveUp?.why === "key" && wait.gaveUp.found === "other",
+  );
+  expect((await run(() => runtime.connectAgain())).status).toBe("done");
+  await connected();
+  expect(count(fake, "new-key")).toBe(1);
+});
+
+it("#7445: a computer that can't make a new key says so to the press, and stays as it was", async () => {
+  const { box, fake, runtime, noKey, kept, had } = await lostKey();
+  fake.say.newKey = "refused";
+  expect(await runtime.makeKey()).toEqual({ state: "no-new-key" });
+  await noKey();
+  expect(runtime.client.state.connection.machine?.list?.[0]?.failed).toBeUndefined();
+  expect(await kept()).toMatchObject({ name: "box", key: had });
+  expect(await box.devices()).toHaveLength(1);
+  expect(await runtime.makeKey("home-gone")).toEqual({ state: "not-found" });
+});
+
+it.each<[string, (fake: ReturnType<typeof boxTransport>) => void, object]>([
+  [
+    "is off",
+    ({ say }) => (say.down = "ssh: connect to host box.example port 22: Connection refused\n"),
+    { state: "unreachable" },
+  ],
+  [
+    "doesn't let this one sign in",
+    ({ say }) => (say.down = "Permission denied (publickey).\n"),
+    { state: "sign-in-failed" },
+  ],
+  [
+    "shows another SSH key than the one known",
+    ({ say, kept }) => {
+      kept.push(hostKey("one").line);
+      say.shows = "two";
+    },
+    { state: "ssh-failed", hostKey: true },
+  ],
+])(
+  "#7445: a computer that %s makes no new key, and its page says why, as after Connect again",
+  async (_when, stops, why) => {
+    const { fake, runtime, kept, had } = await lostKey();
+    const codes = fake.codes.length;
+    stops(fake);
+    expect(await runtime.makeKey()).toMatchObject(why);
+    expect(runtime.client.state.connection.machine?.list?.[0]?.failed).toMatchObject(why);
+    // Nothing got there: no key was made, and no code was given.
+    expect(fake.say.key).toBeUndefined();
+    expect(fake.codes).toHaveLength(codes);
+    expect(await kept()).toMatchObject({ name: "box", key: had });
+  },
+);
 
 it("#2195: its engine's update checks the key over a stream first, and a removal ends this PC's sign-in there", async () => {
   const { box, fake, runtime } = await added();

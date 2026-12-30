@@ -132,6 +132,11 @@ export function endPrivate(key: string, id: string): void {
   }
 }
 
+export const privateCopies = (from: string, to: string) =>
+  marksOf(from).map(
+    ({ sendId, mark }) => [`${START}${to}|${sendId}`, JSON.stringify(mark)] as const,
+  );
+
 /** The draft of `from` is that of `to` from now on, and so are the messages sent from it. */
 export function movePrivate(from: string, to: string): void {
   for (const { name, sendId, mark } of marksOf(from)) {

@@ -77,8 +77,8 @@ import { linkTo, sameId, type SeenLink } from "./shared-link.ts";
 export const LIBRARY_PLACE_MAX_MS = 2_000;
 
 // These are read in an app, on any computer: "the bot's computer" is the one this engine runs on.
-export const LIBRARY_COPY_TAKEN =
-  "This bot has its own skill with this name. Rename or remove it to get the shared one.";
+const nameTaken = "This bot has its own skill with this name.";
+export const LIBRARY_COPY_TAKEN = `${nameTaken} Rename or remove it to get the shared one.`;
 export const LIBRARY_COPY_DISK_FULL =
   "The bot's computer has no disk space left, so this skill wasn't copied. The next run tries again.";
 export const LIBRARY_COPY_UNWRITABLE =
@@ -117,6 +117,7 @@ const notUpToDate = "This skill isn't up to date for this bot";
 const notRemoved = "This skill couldn't be removed";
 /** Why a skill waits, in short, for a person who may not change the bot. */
 export const inShort = (why: string): string => {
+  if (why === LIBRARY_COPY_TAKEN) return nameTaken;
   const begins = [ownIsKept, notUpToDate, notRemoved].find((each) =>
     why.startsWith(`${each}, because `),
   );

@@ -329,6 +329,20 @@ describe("where a bot works", () => {
     expect(running).not.toHaveProperty("waitsForReset");
   });
 
+  it("#7370 #7371: a task says how its last run ended as the shell does, and nothing it doesn't know", () => {
+    const said = (endedAs: unknown) => {
+      const given = shell();
+      given.tasks = [
+        { ...given.tasks[0]!, status: "stopped", cutOff: undefined, endedAs },
+      ] as never;
+      return foldShell(initialState, given, read).tasksByBot.pip![0]!;
+    };
+    expect(said("time-limit")).toMatchObject({ status: "stopped", endedAs: "time-limit" });
+    expect(said("handed-on")).toMatchObject({ endedAs: "handed-on" });
+    for (const other of [undefined, "another way"])
+      expect(said(other)).not.toHaveProperty("endedAs");
+  });
+
   it("#7387: a failed task keeps the try the engine gave up there, and no other task has one", () => {
     const notTriedAgain = { turnId: "u1", at: AT };
     const said = (more: Record<string, unknown>) => {

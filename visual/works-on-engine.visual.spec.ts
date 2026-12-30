@@ -32,6 +32,7 @@ const MACHINES: WorkMachine[] = [
     id: "m-mini",
     name: "Mac mini",
     connected: true,
+    canDuplicate: true,
     lastSeenAt: NOW.getTime(),
     agents: [
       { agent: "claude", state: "ready" },
@@ -42,13 +43,14 @@ const MACHINES: WorkMachine[] = [
     id: "m-air",
     name: "MacBook Air",
     connected: true,
+    canDuplicate: true,
     lastSeenAt: NOW.getTime(),
     agents: [
       { agent: "claude", state: "ready" },
       { agent: "codex", state: "not-signed-in" },
     ],
   },
-  { id: "m-pro", name: "Spare laptop", connected: false, lastSeenAt: SEEN },
+  { id: "m-pro", name: "Spare laptop", canDuplicate: true, connected: false, lastSeenAt: SEEN },
 ];
 
 type Fixture = {
@@ -105,7 +107,9 @@ async function onEngine(page: Page, change: Partial<ClawtrateState["bots"][numbe
         ...state,
         connection: { ...state.connection, engine: true, computer: "this Mac" },
         workMachines: machines,
-        bots: state.bots.map((each) => (each.id === "otto" ? { ...each, ...change } : each)),
+        bots: state.bots.map((each) =>
+          each.id === "otto" ? { ...each, createdAt: 1, botSequence: 1, ...change } : each,
+        ),
         accounts: {
           ...state.accounts,
           status: "ready",
@@ -479,6 +483,21 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "This may be the only full copy of Otto. Deleting it can't be undone.",
       );
       await picture(page, `works-on-arriving-delete-folder-dark-${size.name}.png`);
+    });
+
+    test("#7086: deleting a bot says its working files on another computer stay, with its folder kept or not", async ({
+      page,
+    }) => {
+      await openFixture(page, PANE);
+      await onEngine(page, { worksOn: "m-air", isDefault: false });
+      await page.getByRole("button", { name: "Delete bot…" }).click();
+      const dialog = page.getByTestId("delete-bot");
+      const there = dialog
+        .getByTestId("delete-stays")
+        .getByText("Its working files on MacBook Air");
+      await expect(there).toBeVisible();
+      await dialog.getByRole("checkbox", { name: "Also remove this bot's folder" }).check();
+      await expect(there).toBeVisible();
     });
 
     test("#2532: a chat whose computer disconnected has a grey mark in the bot list until it is opened, not a failed run's", async ({

@@ -447,6 +447,7 @@ export function runOf(
     ...(turn.handed ? { startSaid: true as const } : {}),
     ...atResetOf(turn),
     endedAt: turn.endedAt,
+    ...(turn.status === "failed" && turn.worksOn !== undefined && { failedOn: turn.worksOn }),
     error:
       turn.status === "failed"
         ? {

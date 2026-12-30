@@ -3,6 +3,13 @@
 import { AVATAR_COLOR_NAMES } from "./avatar.ts";
 import { utf8Length } from "./encoding.ts";
 import { asRecord } from "./mapping.ts";
+import { pageValuesOf, type PageValues } from "./page-merge.ts";
+export {
+  pageValuesOf,
+  MAX_PAGE_VALUE_BYTES,
+  MAX_PAGE_VALUE_KEYS,
+  type PageValues,
+} from "./page-merge.ts";
 
 /** The most apps an engine keeps, removed ones included. */
 export const MAX_APPS = 100;
@@ -246,34 +253,6 @@ export interface AppActivity {
   next: number | null;
 }
 
-/** What a page sets in its `localStorage`: each a key and a value of text. */
-export type PageValues = [string, string][];
-/** The most a page keeps, keys and values together, in UTF-8 bytes. */
-export const MAX_PAGE_VALUE_BYTES = 32 * 1024;
-/** The most keys a page keeps, as its worker allows. */
-export const MAX_PAGE_VALUE_KEYS = 1000;
-
-/**
- * The check of a page's values (#3918): at most `MAX_PAGE_VALUE_KEYS` keys and
- * `MAX_PAGE_VALUE_BYTES` of UTF-8, keys and values together, each entry exactly a key and a value
- * of text. Anything else is null and changes nothing. It is written the same in the page's worker
- * and display (packages/engine/pages/), and packages/ui/test/page-values.test.ts holds the three
- * to one table of cases.
- */
-export function pageValuesOf(pairs: unknown): PageValues | null {
-  if (!Array.isArray(pairs) || pairs.length > MAX_PAGE_VALUE_KEYS) return null;
-  let bytes = 0;
-  const values: PageValues = [];
-  for (const pair of pairs as unknown[]) {
-    if (!Array.isArray(pair) || pair.length !== 2) return null;
-    if (typeof pair[0] !== "string" || typeof pair[1] !== "string") return null;
-    bytes += utf8Length(pair[0]) + utf8Length(pair[1]);
-    if (bytes > MAX_PAGE_VALUE_BYTES) return null;
-    values.push([pair[0], pair[1]]);
-  }
-  return values;
-}
-
 /** A frame reports its whole storage. Only its edits belong on top of another frame's changes. */
 export function pageValueChanges(initial: PageValues) {
   let before = new Map(initial);
@@ -308,14 +287,23 @@ const isAppValue = (value: unknown): value is AppValue =>
   (typeof value === "string" && value.length <= APP_TEXT_MAX_CHARS);
 
 /** A record's values by their shape and size alone: which fields there are is the engine's to say. */
-export function appValuesOf(value: unknown): AppValues | null {
+export function appValuesOf(
+  value: unknown,
+  refuse?: (reason: "long" | "total") => void,
+): AppValues | null {
   const given = asRecord(value);
   if (given === null) return null;
   const entries = Object.entries(given);
   if (entries.length > MAX_APP_FIELDS) return null;
-  if (!entries.every(([key, each]) => isAppFieldKey(key) && isAppValue(each))) return null;
+  if (!entries.every(([key, each]) => isAppFieldKey(key) && isAppValue(each))) {
+    if (entries.some(([, v]) => typeof v === "string" && v.length > APP_TEXT_MAX_CHARS))
+      refuse?.("long");
+    return null;
+  }
   const values = Object.fromEntries(entries) as AppValues;
-  return utf8Length(JSON.stringify(values)) <= MAX_APP_RECORD_BYTES ? values : null;
+  if (utf8Length(JSON.stringify(values)) <= MAX_APP_RECORD_BYTES) return values;
+  refuse?.("total");
+  return null;
 }
 
 /** A write's changes by their shape and size alone; null for anything else. */

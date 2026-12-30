@@ -291,8 +291,19 @@ async function draw(
           : options.away
             ? {
                 ...live,
+                workMachines: [
+                  {
+                    id: "machine-1",
+                    name: "Air",
+                    connected: true,
+                    lastSeenAt: 0,
+                    canDuplicate: true as const,
+                  },
+                ],
                 bots: live.bots.map((bot) =>
-                  options.away!.includes(bot.id) ? { ...bot, worksOn: "machine-1" } : bot,
+                  options.away!.includes(bot.id)
+                    ? { ...bot, worksOn: "machine-1", createdAt: 0, botSequence: 1 }
+                    : bot,
                 ),
               }
             : live;
@@ -469,26 +480,16 @@ describe("holding a bot on Home", () => {
     expect(drawn.commands).toEqual([]);
   });
 
-  it("a bot on another computer has Duplicate… turned off, with the reason, and one that works here is duplicated", async () => {
+  it("#6247: a bot on another computer is duplicated, as one that works here is", async () => {
     const drawn = await draw(await phone(), { away: ["otto"] });
-    const why = "Otto works on another computer, so Clawtrate can't duplicate it yet.";
     const row = (held: HeldMenuShown) => held.menu.rows.find((each) => each.title === "Duplicate…");
-    const otto = (await hold(drawn, "bot-otto"))!;
-    expect(row(otto)).toMatchObject({ disabled: true, subtitle: why });
-    // VoiceOver's action can't be off, so it says why and opens nothing.
-    await act(async () =>
-      one(drawn, "bot-otto").props.onAccessibilityAction({
-        nativeEvent: { actionName: "duplicate" },
-      }),
-    );
-    expect(native.announced).toContain(why);
-    expect(drawn.copying).toEqual([]);
-
-    const pip = (await hold(drawn, "bot-pip"))!;
-    expect(row(pip)).not.toHaveProperty("disabled");
-    expect(row(pip)).not.toHaveProperty("subtitle");
-    await choose(pip, "Duplicate…");
-    expect(drawn.copying).toEqual(["pip"]);
+    for (const id of ["otto", "pip"]) {
+      const held = (await hold(drawn, `bot-${id}`))!;
+      expect(row(held)).not.toHaveProperty("disabled");
+      expect(row(held)).not.toHaveProperty("subtitle");
+      await choose(held, "Duplicate…");
+    }
+    expect(drawn.copying).toEqual(["otto", "pip"]);
   });
 
   it("F-034 F-622: on iPhone Duo's vertical bar, New bot is a bar item on the engine, whose phone writes", async () => {

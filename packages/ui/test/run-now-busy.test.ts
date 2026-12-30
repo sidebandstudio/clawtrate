@@ -89,7 +89,10 @@ async function drawn(routine = tides) {
   };
 }
 
-const UNCONFIRMED = { status: "unknown", error: "The engine didn't confirm it." } as const;
+const UNCONFIRMED = {
+  status: "unknown",
+  error: "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+} as const;
 
 it("#6700: Run now shows the same wait on the page, row and schedule label", async () => {
   const view = await drawn({
@@ -121,8 +124,12 @@ it("#6426: a start is said aloud; a press that finds it running says so on its p
   expect(view.row()).toEqual(["Already running"]);
   await view.press();
   await view.answer(UNCONFIRMED);
-  expect(view.page()).toEqual(["Not confirmed. The engine didn't confirm it."]);
-  expect(view.row()).toEqual(["Not confirmed. The engine didn't confirm it."]);
+  expect(view.page()).toEqual([
+    "Not confirmed. Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+  ]);
+  expect(view.row()).toEqual([
+    "Not confirmed. Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+  ]);
   expect(view.said).toEqual(["Queued Tide check for otto"]);
 });
 
@@ -148,7 +155,9 @@ it("#6426: an earlier press's note never clears or stands over a later one's", a
   await view.press();
   await view.answer(UNCONFIRMED);
   await view.wait(2_000);
-  expect(view.page()).toEqual(["Not confirmed. The engine didn't confirm it."]);
+  expect(view.page()).toEqual([
+    "Not confirmed. Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+  ]);
   // Two presses from the row's menu, the first answered after the second began.
   await view.press();
   await view.press();
@@ -156,11 +165,15 @@ it("#6426: an earlier press's note never clears or stands over a later one's", a
   expect(view.row()).toEqual([]);
   await view.answer(UNCONFIRMED);
   await view.wait(5_000);
-  expect(view.row()).toEqual(["Not confirmed. The engine didn't confirm it."]);
+  expect(view.row()).toEqual([
+    "Not confirmed. Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+  ]);
   // Answered the other way round, the later press still has the last word.
   await view.press();
   await view.press();
   await view.answer(UNCONFIRMED, 1);
   await view.answer({ status: "already-running" });
-  expect(view.page()).toEqual(["Not confirmed. The engine didn't confirm it."]);
+  expect(view.page()).toEqual([
+    "Not confirmed. Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+  ]);
 });

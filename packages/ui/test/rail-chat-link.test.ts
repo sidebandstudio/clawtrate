@@ -11,15 +11,16 @@ import {
   type ChatLinkDelivery,
   type ClawtrateBridge,
   type ClawtrateState,
+  type EngineUpdateState,
   type Task,
 } from "@clawtrate/core";
-import { createElement, type ReactNode } from "react";
+import { createElement, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
 import { LINK_WORDS } from "../src/chat-links.ts";
 import { onLinkWords, takeLinkWords } from "../src/link-words.ts";
 import { OtherComputerSheetProvider } from "../src/OtherComputer.tsx";
-import { Rail } from "../src/Rail.tsx";
+import { Rail, type FoundAway } from "../src/Rail.tsx";
 import * as rowDrag from "../src/row-drag.ts";
 import { useSelection } from "../src/selection.ts";
 import { IDENTITY_WAIT_MS } from "../src/stamp.ts";
@@ -215,12 +216,18 @@ let railOnePane = false;
 /** Bots can be worked with from the sidebar. */
 let railInteractive = true;
 
+/** Presses a result of Search on another computer. */
+let find: (at: FoundAway) => void = () => {};
+
 function RailOnState() {
+  const [foundAway, setFoundAway] = useState<FoundAway | null>(null);
+  find = setFoundAway;
   const state = useClawtrateState();
   const selection = useSelection(state, true);
   return createElement(Rail, {
     botHomes: state.botHomes,
     botHomeId: state.botHomeId,
+    foundAway,
     bots: selection.listed,
     knownBotIds: state.bots.map((each) => each.id),
     tasksByBot: state.tasksByBot,
@@ -350,6 +357,44 @@ const asking = (state: ClawtrateState): ClawtrateState => ({
         : each,
     ),
   },
+});
+
+describe("A result of Search on another computer", () => {
+  /** Whether the row of that chat is the one open. */
+  const isOpen = (tree: Renderer, key: string) =>
+    tree.root
+      .findAllByProps({ "data-testid": "task", "data-key": key })
+      .some(({ props }) => props["aria-current"] !== undefined);
+  afterEach(() => stopListening());
+
+  it("#7325: opens the chat on its own computer, once, as a press on its row does", async () => {
+    const app = await launch(windowOn("here", "connected"));
+    await act(async () => find({ homeId: "studio", botId: "otto", key: STUDIO_TASK }));
+    await act(async () => {});
+    expect(app.state().botHomeId).toBe("studio");
+    expect([moves(app.commands), onlyMoves(app.commands)]).toEqual([1, []]);
+    expect(isOpen(app.tree, STUDIO_TASK)).toBe(true);
+    // The window drawn again opens nothing more.
+    await app.step(windowOn("studio", "connected", null, 2));
+    expect(moves(app.commands)).toBe(1);
+  });
+
+  it("#7325: a bot found there opens there too, though this computer has one of the same id", async () => {
+    const app = await launch(windowOn("here", "connected"));
+    await act(async () => find({ homeId: "studio", botId: "otto" }));
+    await act(async () => {});
+    expect([app.state().botHomeId, moves(app.commands)]).toEqual(["studio", 1]);
+  });
+
+  it("#7325: a chat that is gone by then, or a computer that dropped, says so and moves nothing", async () => {
+    const app = await launch(windowOn("here", "connected"));
+    await act(async () => find({ homeId: "studio", botId: "otto", key: "gone" }));
+    expect(app.notices().join(" ")).toContain("Couldn't open Studio.");
+    await app.step(windowOn("here", "connecting"));
+    await act(async () => find({ homeId: "studio", botId: "otto", key: STUDIO_TASK }));
+    expect(app.notices().join(" ")).toContain("Couldn't open Studio.");
+    expect([app.state().botHomeId, moves(app.commands)]).toEqual(["here", 0]);
+  });
 });
 
 describe("A chat link taken while another computer connects", () => {
@@ -1183,6 +1228,52 @@ describe("This computer's name in the sidebar", () => {
     const line = given.tree.root.findAllByProps({ className: "rail-offline" })[0]!;
     expect(textOf(line)).toContain("this old Mac offline");
   });
+});
+
+describe("A computer that restarts on its update, in the list of bots", () => {
+  beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
+  afterEach(() => {
+    vi.useRealTimers();
+    stopListening();
+  });
+
+  /** Studio away with its bots still listed, in use or not. */
+  const away = (current: boolean, engineUpdate: EngineUpdateState): ClawtrateState => {
+    const state = windowOn(current ? "studio" : "here", "connected");
+    return {
+      ...state,
+      engineUpdate,
+      ...(current && {
+        connection: {
+          ...state.connection,
+          engine: true,
+          status: "reconnecting" as const,
+          computer: "Studio",
+          otherComputer: { name: "Studio", host: "studio", current: true, here: "this PC" },
+        },
+      }),
+      botHomes: state.botHomes!.map((home) =>
+        home.id === "studio" ? { ...home, connected: false, engineUpdate } : home,
+      ),
+    };
+  };
+
+  it.each([true, false])(
+    "#6441: it and its bots say that it restarts, with no Retry, until that wait is over (in use: %s)",
+    async (current) => {
+      const app = await launch(away(current, { phase: "restarting" }));
+      const line = () => app.tree.root.findAllByProps({ className: "rail-offline" })[0]!;
+      const under = () =>
+        app.tree.root.findAllByProps({ className: "bot-machine" }).map((node) => textOf(node));
+      expect(textOf(line())).toBe("Restarting Clawtrate on Studio…");
+      expect(line().findAll((node) => node.type === "button")).toEqual([]);
+      expect(under()).toContain("Studio · Restarting…");
+      expect(under().join()).not.toContain("Offline");
+      await app.step(away(current, { phase: "failed", reason: "not-running", asked: true }));
+      expect(textOf(line())).toBe("Studio offlineRetry");
+      expect(under()).toContain("Studio · Offline");
+    },
+  );
 });
 
 describe("A press on a computer listed beside this Mac's own bots", () => {

@@ -733,12 +733,17 @@ export function ReceivedCardView({
   const [mark, stateWord, tone] = RECEIVED_STATES[state];
   const due = run && env.dues?.get(run.id);
   const queued = routine && state === "queued" ? dueAndWait(due, queuedWait(env)) : undefined;
-  const waits = state === "waiting" && run ? runWaits(run, env.transcript) : queued;
+  const pending = receivedPending(state, run, env.transcript.approvals, env.transcript.questions);
+  const unknownWait = state === "waiting" && !pending;
+  const waits = unknownWait
+    ? "Waiting"
+    : state === "waiting" && run
+      ? runWaits(run, env.transcript)
+      : queued;
   const noBrief = routine && state === "completed" && run?.noBrief === true;
   const word = noBrief ? "No brief posted" : (waits ?? stateWord);
   const first = firstLineOf(message.text);
   const lost = env.connection.status !== "connected";
-  const pending = receivedPending(state, run, env.transcript.approvals, env.transcript.questions);
   const at = receivedLine(state, lost);
   const line = { ...at, word: waits ?? at.word };
   const landed = useLanded(line.inFlight);
@@ -769,7 +774,7 @@ export function ReceivedCardView({
           }
         />
       )}
-      {state !== "queued" && state !== "working" && (
+      {state !== "queued" && state !== "working" && !unknownWait && (
         <NoteItem lead={env.bot ? <Avatar bot={env.bot} /> : <span />} who={me}>
           <p className="exchange-note">
             {noBrief && run
