@@ -4686,6 +4686,8 @@ export interface ShellMachine extends DeviceSummary {
   }[];
   /** As it last said, also while it is away; absent for none, and from older engines. */
   asksNotYet?: AsksNotYetThere;
+  /** This connection and the most bots it may bring now. Older engines omit this. */
+  moveLink?: { id: string; bots?: number };
   /** It brings its own engine's bots here now (`MachineHub.bringing`); absent from older engines. */
   bringing?: true;
   /**

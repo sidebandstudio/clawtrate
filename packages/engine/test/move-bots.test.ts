@@ -1467,22 +1467,38 @@ describe("moving this computer's bots to the engine it joined", () => {
       return sent.at(-1)!.ok;
     };
     expect(hub.allowMoves("machine-1", 1)).toBe(true);
+    const first = hub.moveLink("machine-1")!;
+    expect(first.bots).toBe(1);
     expect(hub.bringing("machine-1")).toBe(false);
     expect(await part()).toBe(true);
-    expect([hub.bringing("machine-1"), said]).toEqual([true, 1]);
+    expect([hub.bringing("machine-1"), said]).toEqual([true, 2]);
     // Each part that lands keeps it from then.
     vi.advanceTimersByTime(MOVE_ALLOW_MS - 1);
     expect(await part()).toBe(true);
     vi.advanceTimersByTime(MOVE_ALLOW_MS - 1);
-    expect([hub.bringing("machine-1"), said]).toEqual([true, 1]);
+    expect([hub.bringing("machine-1"), said]).toEqual([true, 2]);
     vi.advanceTimersByTime(2);
-    expect([hub.bringing("machine-1"), said]).toEqual([false, 2]);
+    expect([hub.bringing("machine-1"), said]).toEqual([false, 3]);
+    expect(hub.moveLink("machine-1")).toEqual({ id: first.id });
     // Allowed again, then its link ends.
     expect(hub.allowMoves("machine-1", 1)).toBe(true);
     expect(await part()).toBe(true);
-    expect([hub.bringing("machine-1"), said]).toEqual([true, 3]);
+    expect([hub.bringing("machine-1"), said]).toEqual([true, 5]);
+    // The replacement is up before the old link closes.
+    const next = hub.link("machine-1", () => {});
+    next.receive({ kind: "agents", agents: {} });
+    const replacement = hub.moveLink("machine-1")!;
+    expect(replacement.id).not.toBe(first.id);
+    expect(replacement.bots).toBeUndefined();
     link.close();
-    expect([hub.bringing("machine-1"), said]).toEqual([false, 4]);
+    expect(hub.moveLink("machine-1")).toEqual(replacement);
+    expect([hub.bringing("machine-1"), said]).toEqual([false, 6]);
+    expect(hub.allowMoves("machine-1", 2)).toBe(true);
+    expect(hub.moveLink("machine-1")?.bots).toBe(2);
+    vi.advanceTimersByTime(MOVE_ALLOW_MS + 1);
+    expect(hub.moveLink("machine-1")).toEqual(replacement);
+    expect(said).toBe(8);
+    next.close();
   });
 
   it("F-713 #2535: a turn whose chat comes in two parts lands as one turn", async () => {
