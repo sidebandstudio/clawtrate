@@ -998,8 +998,14 @@ export function Composer({
   ) : (
     reply
   );
+  // A last edit may arrive before React draws it. Only send what the field was checked for.
+  const unchanged = () =>
+    drafts.get(draftKey) === text &&
+    drafts.chip(draftKey) === chip &&
+    drafts.taskKeys(draftKey) === taskKeys &&
+    attached.get(draftKey) === attach.chips;
   const submit = (as: SendAs = pressedAs) => {
-    if (!hasContent || sending.current || sendReason !== null) return;
+    if (!hasContent || sending.current || sendReason !== null || !unchanged()) return;
     setClosed(true);
     if (firstMessage) return firstMessage.send(text);
     if (answer) return void sendAnswer(answer);
@@ -1063,12 +1069,7 @@ export function Composer({
         setNotice({ title, reason: waitWords(waits, connection) });
         return false;
       }
-      return (
-        drafts.get(draftKey) === text &&
-        drafts.chip(draftKey) === chip &&
-        drafts.taskKeys(draftKey) === taskKeys &&
-        attached.get(draftKey) === attach.chips
-      );
+      return true;
     } catch (error) {
       setNotice({ title, reason: refusalWords(error, redact) });
       return false;
@@ -1100,7 +1101,10 @@ export function Composer({
     if (!bot) return;
     sending.current = true;
     const where = draftKey;
-    if ((commandRefusal || needsCommandRead) && !(await confirmTaskCommand(W.notSent))) {
+    if (
+      ((commandRefusal || needsCommandRead) && !(await confirmTaskCommand(W.notSent))) ||
+      !unchanged()
+    ) {
       sending.current = false;
       return;
     }
@@ -1225,6 +1229,9 @@ export function Composer({
         onSent?.(replyTo, messageId, replyTo ? chosen : null);
       } else if (makeThenSend) {
         say(first);
+        // A bot switch while the files are read must leave these links with this send.
+        const { body, keys } = linkedBody(token, words, true);
+        held.linked(keys, body);
         await attached.send(where, async (attachmentIds) => {
           // createTask takes neither files nor an app.
           const key =
@@ -1235,8 +1242,6 @@ export function Composer({
           // Refused, the task made for it stays, and Send again goes into it: a delete sent by
           // itself could go again after a reconnect, once someone wrote in it elsewhere.
           try {
-            const { body, keys } = linkedBody(token, words, true);
-            held.linked(keys, body);
             return await send({
               type: "sendMessage",
               key,
@@ -1385,7 +1390,10 @@ export function Composer({
     sending.current = true;
     setClosed(true);
     setNotice(null);
-    if ((commandRefusal || needsCommandRead) && !(await confirmTaskCommand(M.notStarted))) {
+    if (
+      ((commandRefusal || needsCommandRead) && !(await confirmTaskCommand(M.notStarted))) ||
+      !unchanged()
+    ) {
       sending.current = false;
       return;
     }
