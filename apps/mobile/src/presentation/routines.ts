@@ -11,6 +11,7 @@ import {
 } from "@clawtrate/core";
 import { editorEntry, othersRoutineWords } from "../../../../packages/ui/src/others-chat-words.ts";
 import type { Read } from "../../../../packages/ui/src/routines/read.ts";
+import { runRevision } from "../../../../packages/ui/src/routines/runHistory.ts";
 import {
   ordered,
   omittedWords,
@@ -168,9 +169,7 @@ export function runReadKey(connection: ClawtrateState["connection"], routine: Ro
     connection.target,
     connection.gatewayId,
     connection.connectedAt,
-    routine.id,
-    routine.lastRunAt,
-    routine.runningAt,
+    runRevision(routine),
   ]);
 }
 

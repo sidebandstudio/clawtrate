@@ -112,6 +112,7 @@ import { sameShown, shownStamp } from "./stamp.ts";
 import {
   draftAnew,
   draftArrived,
+  draftChoices,
   drawnNoMore,
   isSecretDraft,
   keepHere,
@@ -1605,6 +1606,7 @@ export function Composer({
   // Where the words of Dictate go, and what they are said for (`SaidFor`).
   const dictatedAt = useRef({
     ...{ start: 0, end: 0, answers: null as string | null, begun: null as string | null },
+    choices: undefined as ReturnType<typeof draftChoices> | undefined,
     passing: undefined as true | undefined,
     field: null as HTMLTextAreaElement | null,
   });
@@ -2164,6 +2166,8 @@ export function Composer({
         };
       if (!words) return;
       const home = draftHome(now.current);
+      // boxLeft released the choices shown with a draft this window hadn't written yet.
+      if (!typedHere(home)) takeOver(home, at.current.choices);
       // The box's own words may stand under others there now (`followDraft`): so do these.
       const [draft, own] = [readDraft(home), boxNow.current];
       const under = own !== "" && draft.endsWith(own) ? draft.length - own.length : 0;
@@ -2173,10 +2177,8 @@ export function Composer({
         : joined(draft, words);
       draftAnew(home);
       const { answers, begun, passing } = at.current;
-      const there = draftAnswers(home);
-      // Beside words that aren't this box's, they are an answer only where both are, to one question.
-      const beside = placed ? there : together(there, begun);
-      const meant = draft.trim() === "" ? begun : beside;
+      // Another window can change what the same words answer.
+      const meant = draft.trim() === "" ? begun : together(draftAnswers(home), begun);
       writeWords(home, text, { answers, passing, ...(answers === null && { mixed: true }), meant });
       draftWritten(home);
       if (unsure) sayWhy(home, checkDictated(replacedIn(home, draft, at.current)));
@@ -2313,6 +2315,11 @@ export function Composer({
     dictatedAt.current = {
       start: field?.selectionStart ?? text.length,
       end: field?.selectionEnd ?? text.length,
+      // With no words yet the box can show an app that nothing has written down (`setText`).
+      choices: {
+        ...draftChoices(draftKey),
+        app: readDraftApp(draftKey) ?? restoredApp ?? besideApp ?? null,
+      },
       ...said,
       field,
     };

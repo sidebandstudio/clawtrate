@@ -7,10 +7,12 @@ import { expect, test, type Page } from "@playwright/test";
 import {
   bareButtons,
   contextFor,
+  hold,
   holdClock,
   NOW,
   openFixture,
   passes,
+  release,
   repeatsAlone,
   settle,
   SIZES,
@@ -758,7 +760,7 @@ test.describe("approval cards", () => {
     // A question answered here: the same, with the answer as sent.
     await openFixture(page, "gateway=on&commands=show&scene=question-single", "light");
     card = questionCard(page);
-    await card.getByRole("radio", { name: /A week/ }).click();
+    await card.getByRole("button", { name: /A week/ }).click();
     await expect(card).toHaveAttribute("data-state", "answered");
     await card.getByRole("button", { name: "Raw" }).click();
     panel = card.getByRole("region", { name: "What the gateway sent" });
@@ -861,11 +863,28 @@ test.describe("question cards", () => {
       name: "Otto asks: How long should I keep the cache in /srv/scratch before deleting it?",
     });
     await expect(card.getByRole("button", { name: "Dismiss Otto's question" })).toBeVisible();
-    const options = card.getByRole("radio");
+    const options = card.getByRole("group").getByRole("button");
     await expect(options.locator(".option-key")).toHaveText(["A", "B", "C", "D"]);
     await expect(options.nth(0)).toContainText("A weekDelete it next Monday");
     await expect(options.nth(1).locator(".option-sub")).toHaveCount(0);
     await expect(card.getByPlaceholder("Type your own answer")).toBeVisible();
+  });
+
+  test("#8426: choices that send are buttons under the question and arrows only move focus", async ({
+    page,
+  }) => {
+    await openFixture(page, "commands=show&scene=question-single", "light");
+    const card = questionCard(page);
+    const choices = card.getByRole("group", { name: /How long should I keep/ }).getByRole("button");
+    await expect(choices).toHaveCount(4);
+    await choices.first().press("ArrowDown");
+    await expect(choices.nth(1)).toBeFocused();
+    await expect(choices.nth(1)).toBeEnabled();
+    await hold(page);
+    await page.keyboard.press("a");
+    await expect(choices.first()).toHaveAttribute("aria-pressed", "true");
+    await release(page);
+    await expect(card.locator(".answer")).toHaveText("AA week");
   });
 
   test("F-113: choosing an option answers at once; the card keeps the title and shrinks to the answer with a check", async ({
@@ -874,7 +893,7 @@ test.describe("question cards", () => {
     await openFixture(page, "commands=show&scene=question-single", "light");
     await recordCommands(page);
     const card = questionCard(page);
-    await card.getByRole("radio", { name: /A week/ }).click();
+    await card.getByRole("button", { name: /A week/ }).click();
     await expect(card).toHaveAttribute("data-state", "answered");
     await expect(card.locator(".request-title")).toHaveText(
       "How long should I keep the cache in /srv/scratch before deleting it?",
@@ -898,7 +917,7 @@ test.describe("question cards", () => {
   }) => {
     await openFixture(page, "commands=show&scene=question-single", "light");
     const card = questionCard(page);
-    await card.getByRole("radio", { name: /A week/ }).click();
+    await card.getByRole("button", { name: /A week/ }).click();
     await expect(card).toHaveAttribute("data-state", "answered");
     // History then holds the ask_user call and the bot's next reply, as the gateway records them.
     await page.evaluate(() => {
@@ -1045,7 +1064,7 @@ test.describe("question cards", () => {
 
     await openFixture(page, "commands=show&scene=question-single", "light");
     await recordCommands(page);
-    await questionCard(page).getByRole("radio").first().focus();
+    await questionCard(page).getByRole("group").getByRole("button").first().focus();
     await page.keyboard.press("Escape");
     await expect(questionCard(page).locator(".answer")).toHaveText(["Dismissed"]);
   });
@@ -1187,7 +1206,7 @@ test.describe("question cards", () => {
     await recordCommands(page);
     const answers = async () =>
       (await sent(page)).filter((command) => command.type === "answerQuestion");
-    await questionCard(page).getByRole("radio").first().focus();
+    await questionCard(page).getByRole("group").getByRole("button").first().focus();
     for (const key of ["Enter", " "] as const) await repeatsAlone(page, key);
     const field = questionCard(page).getByPlaceholder("Type your own answer");
     await field.fill("Two weeks");
@@ -1208,7 +1227,7 @@ test.describe("question cards", () => {
     const answers = async () =>
       (await sent(page)).filter((command) => command.type === "answerLateQuestion");
     const card = page.getByTestId("late-question-card");
-    await card.getByRole("radio").first().focus();
+    await card.getByRole("group").getByRole("button").first().focus();
     for (const key of ["Enter", " "] as const) await repeatsAlone(page, key);
     const field = card.getByPlaceholder("Type your own answer");
     await field.fill("Ten days");

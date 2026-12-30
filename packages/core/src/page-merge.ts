@@ -38,6 +38,12 @@ export const PAGE_REFRESH = {
   button: "Refresh",
 };
 
+/** The same offer over typed words or a choice that the refresh drops. */
+export const PAGE_REFRESH_DROPS = {
+  text: "This page changed on another device.",
+  more: "Refreshing drops what you typed here.",
+};
+
 export const PAGE_ENGINE_UPDATE = "Update the engine to save changes to this page.";
 
 export const PAGE_UPDATE = "Update Clawtrate on this device to save changes to this page.";
