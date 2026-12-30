@@ -1223,7 +1223,7 @@ describe("a bot's profile on the engine", () => {
     const id = `skill-switch-${skillId}-line`;
     const line = () => modifierOf(control(view, id), "accessibilityLabel");
     await waitFor(() => ids(view).includes(id));
-    expect(line()).toBe("From its next run");
+    expect(line()).toBe("Used from the next run that starts on its own.");
     await act(async () => {
       const { key } = await session.apply({ type: "createTask", botId, text: "Hi", label: null });
       await until(engine, (state) =>
