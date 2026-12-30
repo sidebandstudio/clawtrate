@@ -78,19 +78,31 @@ function editFor(client: PhoneClient, key: string) {
   return edit;
 }
 
-export function ProfileKnowledge({ shown, ...props }: Props & { shown: ShownStamp | null }) {
+export function ProfileKnowledge({
+  shown,
+  away,
+  ...props
+}: Props & {
+  shown: ShownStamp | null;
+  /** Said in place of the list while its computer is away. */
+  away: string | null;
+}) {
   const { client } = useRuntime();
   const active = useInFront(shown !== null);
-  // The system picker can leave the app inactive until after it hands over its copy.
-  if (!shown || (!active && AppState.currentState !== "inactive"))
-    return <Txt color="text-muted">{W.LOADING}</Txt>;
-  const key = JSON.stringify([shown.gatewayId, shown.target, props.bot.id, props.bot.createdAt]);
+  // Files loses its presenter if Home or the phone's reconnect unmounts the sheet.
+  const [giving, setGiving] = useState<ShownStamp | null>(null);
+  const opened = giving ?? shown;
+  if (!giving && away) return <Txt color="text-muted">{away}</Txt>;
+  if (!opened || (!giving && !active)) return <Txt color="text-muted">{W.LOADING}</Txt>;
+  const key = JSON.stringify([opened.gatewayId, opened.target, props.bot.id, props.bot.createdAt]);
   return (
     <Knowledge
-      key={JSON.stringify([key, shown.connectedAt, props.canManage])}
+      key={opened.connectedAt}
       {...props}
-      shown={shown}
+      shown={shown ?? opened}
       active={active}
+      giving={giving !== null}
+      setGiving={setGiving}
       edit={editFor(client, key)}
     />
   );
@@ -113,8 +125,16 @@ function Knowledge({
   canManage,
   editingSkill,
   changed,
+  giving,
+  setGiving,
   edit,
-}: Props & { shown: ShownStamp; active: boolean; edit: Store<Edit> }) {
+}: Props & {
+  shown: ShownStamp;
+  active: boolean;
+  giving: boolean;
+  setGiving: (opened: ShownStamp | null) => void;
+  edit: Store<Edit>;
+}) {
   const runtime = useRuntime();
   const { client, send, redactExcerpt } = runtime;
   const { c } = useTheme();
@@ -123,7 +143,6 @@ function Knowledge({
   const clean = (text: string) => profileWords({ text, cut: false }, runtime);
   const saving = useSyncExternalStore(edit.subscribe, () => edit.get().saving);
   const answered = useSyncExternalStore(edit.subscribe, () => edit.get().answered);
-  const [giving, setGiving] = useState(false);
   const [open, setOpen] = useState<{ file: ListedFile; text: string | null }>();
   const [failure, setFailure] = useState<string>();
   const [done, setDone] = useState<string>();
@@ -291,7 +310,7 @@ function Knowledge({
             setFailure(undefined);
             setDone(undefined);
             setOpen(undefined);
-            setGiving(true);
+            setGiving(shown);
           }}
         />
       )}
@@ -303,7 +322,7 @@ function Knowledge({
           edit={edit}
           active={active}
           check={check}
-          close={() => setGiving(false)}
+          close={() => setGiving(null)}
           saved={(use) => {
             setDone(W.givenLine(use, name));
             changed(use);
@@ -465,6 +484,10 @@ function GiveSheet({
   const { file, use, text, scope } = draft;
   const [picking, setPicking] = useState(false);
   const pending = useRef(false);
+  const latestCheck = useRef(check);
+  useLayoutEffect(() => {
+    latestCheck.current = check;
+  });
   const live = useRef(false);
   useLayoutEffect(() => {
     live.current = true;
@@ -541,10 +564,10 @@ function GiveSheet({
         if (picked.files.length > 1) return refuse("Choose one file at a time.");
         const first = picked.files[0];
         if (!first || !live.current) return;
-        check(true);
+        latestCheck.current(true);
         if (first.bytes > MAX_REFERENCE_BYTES) return refuse(W.FILE_TOO_LARGE);
         const bytes = fromBase64(await pickers.read(first.uri));
-        check(true);
+        latestCheck.current(true);
         if (!bytes) return refuse(W.FILE_UNREAD);
         if (bytes.length > MAX_REFERENCE_BYTES) return refuse(W.FILE_TOO_LARGE);
         const words = utf8Strict(bytes);

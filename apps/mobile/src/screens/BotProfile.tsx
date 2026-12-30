@@ -1696,24 +1696,34 @@ export function BotProfile({
                           own={skills.status === "ready" ? skills.value.own : []}
                         />
                       </>
+                    ) : detail.kind === "knowledge" &&
+                      engine &&
+                      visible &&
+                      sameRoutineGateway(stamp, connection) ? (
+                      <ProfileKnowledge
+                        key={JSON.stringify([
+                          stamp.gatewayId,
+                          stamp.target,
+                          bot.id,
+                          bot.createdAt,
+                          connection.canManage,
+                        ])}
+                        bot={bot}
+                        name={name}
+                        shown={roster}
+                        away={at === null ? notConnected(machine) : null}
+                        canManage={connection.canManage}
+                        editingSkill={(name) => skillChanges.drafts.has(name)}
+                        changed={(use) => {
+                          if (!current()) return;
+                          if (use === "memory") setMemorySaves((n) => n + 1);
+                          if (use === "steps") setSkillSaves((n) => n + 1);
+                        }}
+                      />
                     ) : at === null ? (
                       <Txt color="text-muted">{notConnected(machine)}</Txt>
                     ) : (
                       <>
-                        {detail.kind === "knowledge" && engine && (
-                          <ProfileKnowledge
-                            bot={bot}
-                            name={name}
-                            shown={visible ? roster : null}
-                            canManage={connection.canManage}
-                            editingSkill={(name) => skillChanges.drafts.has(name)}
-                            changed={(use) => {
-                              if (!current()) return;
-                              if (use === "memory") setMemorySaves((n) => n + 1);
-                              if (use === "steps") setSkillSaves((n) => n + 1);
-                            }}
-                          />
-                        )}
                         {(detail.kind === "instruction" || isRoot) && (
                           <Txt color="text-muted" testID="profile-file-name">
                             {instructionFileLine(

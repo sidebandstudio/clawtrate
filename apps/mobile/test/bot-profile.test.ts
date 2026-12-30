@@ -2646,13 +2646,13 @@ it("#8256: a personal memory removal warns about every bot and refreshes the pro
   expect(line).toContain("every bot that uses your profile");
 });
 
-it("#8256: Files can return while inactive without losing the sheet or sending a write", async () => {
-  const listeners = new Set<(state: "active" | "inactive") => void>();
+async function pickWhileAway(home: boolean) {
+  const listeners = new Set<(state: "active" | "inactive" | "background") => void>();
   const spy = vi.spyOn(AppState, "addEventListener").mockImplementation((_, fn) => {
     listeners.add(fn);
     return { remove: () => listeners.delete(fn) };
   });
-  const state = (value: "active" | "inactive") =>
+  const state = (value: "active" | "inactive" | "background") =>
     act(async () => {
       AppState.currentState = value;
       for (const fn of listeners) fn(value);
@@ -2664,7 +2664,27 @@ it("#8256: Files can return while inactive without losing the sheet or sending a
     const pick = deferred<Awaited<ReturnType<typeof page.pickers.files>>>();
     page.pickers.files.mockReturnValueOnce(pick.promise);
     await page.press("knowledge-pick");
+    const sheet = page.find("knowledge-pick");
     await state("inactive");
+    if (home) {
+      await state("background");
+      expect(page.find("knowledge-pick")).toBe(sheet);
+      page.client.store.update((s) => ({
+        ...s,
+        connection: { ...s.connection, status: "disconnected" },
+      }));
+      await page.redraw();
+      expect(page.find("knowledge-pick")).toBe(sheet);
+      await state("active");
+      page.client.store.update((s) => ({
+        ...s,
+        connection: { ...s.connection, status: "connected", connectedAt: 2000 },
+        discovery: { ...s.discovery, botsRead: { ...page.stamp, connectedAt: 2000 } },
+      }));
+      await page.redraw();
+      expect(page.find("knowledge-pick")).toBe(sheet);
+      await state("inactive");
+    }
     await act(async () => pick.resolve({ status: "picked", files: [page.picked] }));
     expect(page.find("knowledge-text")?.props.value).toBe("Pack.\n");
     await page.press("knowledge-save");
@@ -2677,6 +2697,23 @@ it("#8256: Files can return while inactive without losing the sheet or sending a
     AppState.currentState = "active";
     spy.mockRestore();
   }
+}
+
+it("#8256: Files can return while inactive without losing the sheet or sending a write", () =>
+  pickWhileAway(false));
+
+it("#8264: Files keeps its presenting sheet through Home and a new connection", () =>
+  pickWhileAway(true));
+
+it("#8264: Knowledge says when its computer is away, and never loads for good", async () => {
+  const page = await knowledge();
+  await page.press("profile-knowledge");
+  page.client.store.update((s) => ({
+    ...s,
+    connection: { ...s.connection, status: "disconnected" },
+  }));
+  await page.redraw();
+  expect(page.text()).toContain("Not connected to");
 });
 
 it("#8256: Knowledge asks for one file and keeps the draft if Files returns several", async () => {
