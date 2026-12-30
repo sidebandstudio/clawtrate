@@ -22,6 +22,7 @@ import type { SectionView } from "../bots/AccountsSection.tsx";
 import { SKILL_DRAFT } from "../bots/BotSkills.tsx";
 import { Confirm, Dialog } from "../bots/Dialog.tsx";
 import { movePageDraft, NOT_KEPT, usePageDraft } from "../bots/page-drafts.ts";
+import { NextDraft } from "../bots/parts.tsx";
 import { requestBotSettings } from "../bots/settings-request.ts";
 import {
   EDIT_DRAFT,
@@ -350,9 +351,9 @@ export function useSkillsSection({
   const [busy, setBusy] = useState<readonly string[]>([]);
   const [refused, setRefused] = useState<Refused | null>(null);
   const [said, setSaid] = useState<Told | null>(null);
-  const [draft, changeDraft] = usePageDraft(NEW_SKILL, connection, "");
+  const [draft, changeDraft, , nextDraft] = usePageDraft(NEW_SKILL, connection, "");
   const key = at.page === "skill" ? at.row.key : null;
-  const [kept, changeEdit, isUnkept] = usePageDraft(EDIT_DRAFT, connection, editOf(at));
+  const [kept, changeEdit, isUnkept, nextEdit] = usePageDraft(EDIT_DRAFT, connection, editOf(at));
   // Another engine's skills: nothing of the one before stays.
   const [engine, setEngine] = useState(engineId);
   if (engine !== engineId) {
@@ -1251,6 +1252,7 @@ export function useSkillsSection({
             onType={(next) => changeDraft((was) => ({ ...was, ...next }))}
           />
           <SaveRow line={single ? W.followsNext(single.name) : W.nextBots}>
+            <NextDraft show={nextDraft} busy={busy.length > 0} />
             <button
               type="button"
               className="button"
@@ -1546,6 +1548,7 @@ export function useSkillsSection({
                       : []),
                   ].join(" ")}
                 >
+                  <NextDraft show={nextEdit} busy={busy.length > 0} />
                   <button
                     type="button"
                     className="button"

@@ -122,6 +122,37 @@ const type = (text: string) =>
 const press = (words: string) => act(async () => (button(words)!.props.onClick as () => void)());
 
 describe("F-739: unsaved instructions are kept across a closed window and a reload", () => {
+  it.each(["undo", "keep"])(
+    "#8353: instructions survive the other window's edit after reload (%s)",
+    async (action) => {
+      await open(10);
+      const second = tree!;
+      tree = null;
+      try {
+        await open(10);
+        await type("Plans my week.");
+      } finally {
+        if (tree) await act(async () => tree!.unmount());
+        tree = second;
+      }
+      expect(field().props.value).toBe("Waters the beds.");
+      await type("Waters the beds.x");
+      if (action === "undo") await type("Waters the beds.");
+      else await type("Waters the beds twice.");
+      await open(10);
+      expect(field().props.value).toBe("Plans my week.");
+      if (action === "keep") {
+        await press("Next draft");
+        expect(field().props.value).toBe("Waters the beds twice.");
+        await press("Save");
+        expect(writes).toEqual(["Waters the beds twice."]);
+        await open(10);
+        expect(field().props.value).toBe("Plans my week.");
+      }
+      expect(button("Next draft")).toBeUndefined();
+    },
+  );
+
   it("F-739: a reload opens on the draft with Save and Cancel on, and Cancel drops it", async () => {
     await open();
     await type("Plans my week.");

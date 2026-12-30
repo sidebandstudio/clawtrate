@@ -42,6 +42,16 @@ export function StateDot({
   );
 }
 
+export function NextDraft({ show, busy }: { show: (() => void) | null; busy: boolean }) {
+  return (
+    show && (
+      <button type="button" className="button" data-size="sm" disabled={busy} onClick={show}>
+        Next draft
+      </button>
+    )
+  );
+}
+
 /** A sentence on a soft fill: neutral, something to act on, or a failure. */
 export function Note({
   tone,

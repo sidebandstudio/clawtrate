@@ -96,6 +96,7 @@ import {
   type DraftKind,
 } from "./page-drafts.ts";
 import { Confirm as ConfirmChange } from "./Dialog.tsx";
+import { NextDraft } from "./parts.tsx";
 import { EDIT_DRAFT } from "./skill-edit.ts";
 import type { ShownChanges } from "./use-changes.ts";
 import "./knowledge.css";
@@ -307,7 +308,7 @@ export function KnowledgePage({
   const page = useRef<HTMLDivElement>(null);
   const listHead = useRef<HTMLHeadingElement>(null);
   const card = useRef<HTMLDivElement>(null);
-  const [draft, changeDraft, isUnkept] = usePageDraft(DRAFT, connection, botId);
+  const [draft, changeDraft, isUnkept, nextDraft] = usePageDraft(DRAFT, connection, botId);
   const { use, text, file, fileName, scope, stepsName, stepsWhen } = draft;
   // A picked file's text isn't kept as it is: while it is here, it holds what a restart would end.
   const picked = file !== null && !draft.corrected;
@@ -818,6 +819,17 @@ export function KnowledgePage({
                 <UploadIcon aria-hidden="true" />
                 {ADD_FILE}
               </button>
+              {nextDraft && !picked && (
+                <NextDraft
+                  busy={busy}
+                  show={() => {
+                    edited();
+                    setError(null);
+                    setDone(null);
+                    nextDraft();
+                  }}
+                />
+              )}
               {file !== null && (
                 <span className="kn-chip" data-testid="knowledge-chosen">
                   <FileIcon aria-hidden="true" />

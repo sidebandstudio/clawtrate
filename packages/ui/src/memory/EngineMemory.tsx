@@ -15,6 +15,7 @@ import {
 } from "@clawtrate/core";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { usePageDraft, type DraftKind } from "../bots/page-drafts.ts";
+import { NextDraft } from "../bots/parts.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { machineName } from "../format.ts";
 import type { FolderWords } from "../live.ts";
@@ -121,6 +122,7 @@ export function useMemoryItems({
   visible,
   draft,
   slotOf,
+  nextDraft,
   changedLine,
   onList,
 }: {
@@ -130,6 +132,7 @@ export function useMemoryItems({
   visible: boolean;
   announce: (message: string) => void;
   draft: Draft | null;
+  nextDraft: (() => void) | null;
   slotOf: (draft: Draft) => (next: (was: Draft | null) => Draft | null) => void;
   /** Said over an edit whose item changed meanwhile. */
   changedLine: string;
@@ -455,6 +458,7 @@ export function useMemoryItems({
       {actionError && <p role="alert">{actionError}</p>}
       {/* With why it wasn't saved, which stands right over them. */}
       <div className="b-actions" ref={actionError ? intoView : undefined}>
+        <NextDraft show={nextDraft} busy={busy} />
         <button
           type="button"
           className="button"
@@ -705,8 +709,12 @@ export function EngineMemory({
 }) {
   const state = useClawtrateState();
   const title = useRef<HTMLHeadingElement>(null);
-  const [botDraft, changeBotDraft] = usePageDraft(MEMORY_DRAFT, connection, botId);
-  const [yourDraft, changeYourDraft] = usePageDraft(ABOUT_YOU_DRAFT, connection, botId);
+  const [botDraft, changeBotDraft, , nextBot] = usePageDraft(MEMORY_DRAFT, connection, botId);
+  const [yourDraft, changeYourDraft, , nextYours] = usePageDraft(
+    ABOUT_YOU_DRAFT,
+    connection,
+    botId,
+  );
   const [previewing, setPreviewing] = useState(false);
   const [note, setNote] = useState<MemoryFile | null>(null);
   // The row a note was opened from, which has the focus again after it.
@@ -722,6 +730,7 @@ export function EngineMemory({
     announce,
     visible,
     draft,
+    nextDraft: botDraft ? nextBot : nextYours,
     slotOf: (draft) => (isAboutYou(draft) ? changeYourDraft : changeBotDraft),
     changedLine: `${name}'s memory changed while you were editing. Your text is kept here.`,
   });

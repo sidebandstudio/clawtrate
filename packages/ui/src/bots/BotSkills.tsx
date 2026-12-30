@@ -12,6 +12,7 @@ import { SaysNow } from "../settings/SkillSays.tsx";
 import { SKILLS_WORDS, waitingLine } from "../settings/skills-words.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { NOT_KEPT, usePageDraft, type DraftKind } from "./page-drafts.ts";
+import { NextDraft } from "./parts.tsx";
 import { SKILLS_GROUP } from "./settings-sections.ts";
 import {
   EDIT_DRAFT,
@@ -332,8 +333,12 @@ export function SkillPage({
 }) {
   const bridge = useBridge();
   const [read, setRead] = useState<Shown | null>(null);
-  // Kept where Settings › Skills keeps it: one change over a skill, whichever page it is typed on.
-  const [kept, changeEdit, isUnkept] = usePageDraft(EDIT_DRAFT, connection, `${botId}/${skill}`);
+  // The same draft follows the person between this page and Settings › Skills.
+  const [kept, changeEdit, isUnkept, nextDraft] = usePageDraft(
+    EDIT_DRAFT,
+    connection,
+    `${botId}/${skill}`,
+  );
   const [working, setWorking] = useState<"save" | "remove" | null>(null);
   const busy = working !== null;
   const [error, setError] = useState<string | null>(null);
@@ -493,6 +498,7 @@ export function SkillPage({
           )}
           {since && editable && <p className="b-hint">{SKILLS_WORDS.overIt}</p>}
           <div className="b-actions" style={{ marginTop: 8 }}>
+            <NextDraft show={nextDraft} busy={busy} />
             {isTyped && (
               <button
                 type="button"
@@ -580,7 +586,7 @@ export function AddSkillPage({
   onAdded: (skill: string) => void;
 }) {
   const bridge = useBridge();
-  const [draft, change] = usePageDraft(SKILL_DRAFT, connection, botId);
+  const [draft, change, , nextDraft] = usePageDraft(SKILL_DRAFT, connection, botId);
   const { skill, description, text } = draft;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -655,6 +661,7 @@ export function AddSkillPage({
         />
       </label>
       <div className="b-actions" style={{ marginTop: 8 }}>
+        <NextDraft show={nextDraft} busy={busy} />
         <button
           type="button"
           className="button"

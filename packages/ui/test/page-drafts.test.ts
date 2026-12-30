@@ -153,10 +153,10 @@ it("#4228: another window with nothing typed never lets go of the text this one 
   // Another choice pressed there, still with nothing typed.
   await type({ file: null });
   expect(new Map(storage)).toEqual(kept);
-  // What it typed itself, it lets go of.
+  // Only what it typed itself goes.
   await type({ text: "Ferry at 9." });
   await type({ text: "" });
-  expect(storage.size).toBe(0);
+  expect(new Map(storage)).toEqual(kept);
 });
 
 it("#7952: saving or cancelling in Memory, About you, Knowledge, new bot or shared skills and skill edits leaves another window's draft after reload", async () => {
@@ -200,6 +200,31 @@ it("#7952: saving or cancelling in Memory, About you, Knowledge, new bot or shar
       expect(storage.size).toBe(0);
     }
   }
+});
+
+it("#8353: both edits follow a skill when it becomes shared, even after the first is cancelled", async () => {
+  const kind = { ...KIND, page: "skill-edit" as const };
+  const connection = { engine: true, gatewayId: "engine-a", gatewayUrl: null } as never;
+  await open("engine-a", "pip/tide", kind);
+  await type({ text: "High water" });
+  storage.set(
+    "clawtrate.draft.engine:engine-a|skill-edit:pip/tide",
+    JSON.stringify({ text: "Low water" }),
+  );
+  await type({ text: "High water first" });
+  await close();
+  modules.movePageDraft(kind, connection, "pip/tide", "/shared");
+  await reload();
+  expect(modules.hasPageDraft(kind, connection, "pip/tide")).toBe(false);
+  await open("engine-a", "/shared", kind);
+  expect(draft.text).toBe("High water first");
+  await type({ text: "" });
+  await reload();
+  expect(modules.hasPageDraft(kind, connection, "/shared")).toBe(true);
+  await open("engine-a", "/shared", kind);
+  expect(draft.text).toBe("Low water");
+  await type({ text: "" });
+  expect(storage.size).toBe(0);
 });
 
 it("#7952: clearing a reopened draft compares the original copy even when parsing reordered its fields", async () => {
