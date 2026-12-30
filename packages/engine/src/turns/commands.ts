@@ -1092,21 +1092,32 @@ function stopHandoffs(state: StateView, source: Turn): Decided {
  * one asked with no wait goes on. So does one with only a question open, which can be answered after
  * its run. Only a routine's timeout can stop a helper.
  */
-function stopBlocked(state: StateView, source: Turn, blocked: ReadonlySet<unknown>): Decided {
-  const events: NewEvent[] = [];
-  const effects: NewEffect[] = [];
-  if ((state.message(source.messageId)?.checkInId ?? null) === null) return { events, effects };
+export function limitReaches(state: StateView, source: Turn, command: Command) {
+  const reached: { handoff: Handoff; turn: Turn; approvals: AgentRequest[] }[] = [];
+  const { blocked } = command.payload;
+  if (!Array.isArray(blocked) || (state.message(source.messageId)?.checkInId ?? null) === null)
+    return reached;
+  const waiting = new Set(blocked);
   for (const handoff of state.handoffsOf(source.id)) {
     const { tool, taskId, turnId, stop, replyBack, replyLate } = handoff;
     if (tool !== "message_bot" || stop !== null || replyBack || replyLate) continue;
-    if (handoff.sourceTaskId !== source.taskId || turnId === null || !blocked.has(turnId)) continue;
+    if (handoff.sourceTaskId !== source.taskId || turnId === null || !waiting.has(turnId)) continue;
     if (state.personSpokeIn(turnId)) continue;
     const turn = state.turn(turnId);
     if (turn?.taskId !== taskId || turn.status !== "running" || turn.stopRequested) continue;
     const approvals = state
       .openRequests(taskId)
       .filter((request) => request.turnId === turnId && request.kind === "approval");
-    if (approvals.length === 0) continue;
+    if (approvals.length > 0) reached.push({ handoff, turn, approvals });
+  }
+  return reached;
+}
+
+function stopBlocked(state: StateView, source: Turn, command: Command): Decided {
+  const events: NewEvent[] = [];
+  const effects: NewEffect[] = [];
+  for (const { handoff, turn, approvals } of limitReaches(state, source, command)) {
+    const { taskId, turnId } = handoff;
     const asked = stopTurn(turn);
     events.push(...asked.events.map((event) => fromStopOf(source, event)));
     events.push(
@@ -2604,9 +2615,8 @@ const RUNNER: Record<string, Decider> = {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "running") return NOTHING;
     const stopped = stopTurn(turn, "limit");
-    const { blocked } = command.payload;
-    if (stopped.events.length === 0 || !Array.isArray(blocked)) return stopped;
-    const reached = stopBlocked(state, turn, new Set(blocked));
+    if (stopped.events.length === 0) return stopped;
+    const reached = stopBlocked(state, turn, command);
     return {
       events: [...stopped.events, ...reached.events],
       effects: [...stopped.effects, ...reached.effects],
