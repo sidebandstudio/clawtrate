@@ -1054,9 +1054,9 @@ export interface BotTeamAskedList {
 export const BOT_TEAM_ASKED_MAX = 100;
 
 /**
- * What a Stop of an open chat found (`botTeam.stop`), on the line it leaves there: each run it
- * stopped, and each bot that had answered already what was asked in the same round. How a stopped
- * run then ended is its own (`BotTeamAsked`, and the lead's in the chat).
+ * What a Stop of an open chat found (`botTeam.stop`), on the line it leaves there: each run asked
+ * to stop and each bot that had already answered in that round. The run says how it ended
+ * (`BotTeamAsked`, and the lead's in the chat).
  */
 export interface ChatStopped {
   kind: "team-chat-stopped";
@@ -1065,7 +1065,7 @@ export interface ChatStopped {
     taskId: string;
     turnId: string;
     /**
-     * `working` it was stopped; `waiting` so too, and the approval it waited for is closed; `queued`
+     * `working` it was asked to stop; `waiting` so too, while waiting for the person; `queued`
      * it was taken back before it began; `answered` it was done.
      */
     was: "working" | "waiting" | "queued" | "answered";
@@ -4010,6 +4010,13 @@ export interface ShellTask extends Task {
    */
   cutOff?: true;
   /**
+   * How its last run ended, where its `status` doesn't say: `time-limit`, the engine stopped it at
+   * the turn limit, while it is `stopped`, or its `lastRun` is `failed`; `handed-on`, it only
+   * started the task that does the work (`start_task`), while it is `done`, or its `lastRun` is
+   * `finished`. An app from before it ignores it.
+   */
+  endedAs?: "time-limit" | "handed-on";
+  /**
    * While it is `failed` on a plan's limit and that run's message waits to go again at the reset
    * (the turn's `retry` is `scheduled`). An app from before it shows the task as failed.
    */
@@ -4024,8 +4031,9 @@ export interface ShellTask extends Task {
   notTriedAgain?: { turnId: string; at: number; moved?: true };
   /**
    * With `openRequests` in it: how its last run ended, which its `status` can't say while an earlier
-   * run's request keeps it waiting. Absent for a stopped run. `asks`: a request of its own is open.
-   * An app from before it ignores it.
+   * run's request keeps it waiting. Absent for a run a person stopped; one the turn limit stopped is
+   * `failed`, with `endedAs`. `asks`: a request of its own is open. An app from before it ignores
+   * it.
    */
   lastRun?: { turnId: string; status: "finished" | "failed"; asks?: true };
   /**
@@ -4131,7 +4139,7 @@ export interface ShellRoutineRun {
   /** Its check-in's id. */
   id: string;
   endedAt: number;
-  /** It failed; absent when it finished. */
+  /** It failed, or the engine stopped it at the turn limit; absent when it finished. */
   failed?: true;
   /** The routine writes the person a brief. */
   brief?: true;
