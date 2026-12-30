@@ -1,0 +1,16 @@
+- status: Updating Clawtrate on mini…
+- region "Computers":
+  - button "Back to settings": Settings
+  - heading "Computers" [level=3]
+  - button "Add computer"
+  - group "Where your bots live":
+    - heading "Where your bots live" [level=4]
+    - button "miniYour bots SSH · Restarting…"
+    - button "This Mac Bots here work while Clawtrate is open and this Mac is awake · Connected"
+    - button "studio Setup code · No bots yet Connected"
+    - paragraph: Open a computer to check its connection or switch to it.
+  - link "Get the iPhone app on TestFlight":
+    - /url: https://testflight.apple.com/join/eHGeScRV
+  - button "Show QR code"
+  - status
+- status

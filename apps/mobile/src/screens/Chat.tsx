@@ -52,6 +52,10 @@ import {
   type Task,
 } from "@clawtrate/core";
 import { runningTurn } from "@clawtrate/engine-client";
+import { teamTitle } from "../presentation/bot-teams.ts";
+import { useTeamHistory, useTeamRead } from "../../../../packages/ui/src/team-chat/reads.ts";
+import { OPEN_CHAT_WORDS, TEAM_CHAT_WORDS } from "../../../../packages/ui/src/team-chat/words.ts";
+import { whoMaySee } from "../../../../packages/ui/src/team-chat/at-team.ts";
 import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
 import {
   liveRead,
@@ -310,7 +314,7 @@ function redactRow(
     return { ...row, text: excerpt(row.text.slice(0, row.text.length - marker.length)) + marker };
   }
   // Only ids: its words are scrubbed as its view is made (presentation/messaged.ts).
-  if (row.kind === "messaged" || row.kind === "received") return row;
+  if (row.kind === "team-request" || row.kind === "messaged" || row.kind === "received") return row;
   if (row.kind === "user")
     return {
       ...row,
@@ -959,6 +963,108 @@ function RowView({
   }
 }
 
+function TeamRequest({
+  part,
+  state,
+  opened,
+  enabled,
+  onFieldFocus,
+  onOpenTask,
+}: {
+  part: Extract<ShownRow, { kind: "team-request" }>["part"];
+  state: ClawtrateState;
+  opened: GatewayStamp;
+  enabled: boolean;
+  onFieldFocus: (row: FieldRow | null) => void;
+  onOpenTask: ((target: OpenTarget) => void) | undefined;
+}) {
+  const { send, redact, client } = useRuntime();
+  const { taskKey: key, botId, stand } = part.ask;
+  const bot = state.bots.find((bot) => bot.id === botId);
+  const task = state.tasksByBot[botId]?.find((task) => task.key === key);
+  const [held, setHeld] = useState(false);
+  const pending = part.kind === "needs" && !!task;
+  // Answer on the helper's live session. The team history only holds a copy of the card.
+  useEffect(() => {
+    if (!pending) return;
+    let live = true;
+    void send({ type: "openSession", key, preview: true }).then(
+      () => live && setHeld(true),
+      () => {},
+    );
+    return () => {
+      live = false;
+      void send({ type: "closeSession", key }).catch(() => {});
+    };
+  }, [send, key, pending]);
+  const transcript = useSyncExternalStore(
+    client.store.subscribe,
+    () => client.store.get().transcripts[key],
+  );
+  const ready = held && taskInSync(client.store.get(), key);
+  const run = stand?.run;
+  const approvals =
+    part.kind === "request"
+      ? part.entry.kind === "approval"
+        ? [part.entry.card]
+        : []
+      : ready
+        ? transcript?.approvals.filter(
+            (card) => card.status === "pending" && card.runId === run?.id,
+          )
+        : [];
+  const questions =
+    part.kind === "request"
+      ? part.entry.kind === "question"
+        ? [part.entry.card]
+        : []
+      : ready
+        ? transcript?.questions.filter(
+            (card) => card.status === "pending" && card.runId === run?.id,
+          )
+        : [];
+  const { connection } = state;
+  return (
+    <View testID="team-request" style={{ gap: S["space-2"] }}>
+      <Txt size={S["text-sm"]}>{redact(bot?.name ?? "A removed bot")}</Txt>
+      {bot &&
+        approvals?.map((card) => (
+          <ApprovalCard
+            key={card.id}
+            card={card}
+            bot={bot}
+            taskKey={key}
+            opened={opened}
+            enabled={ready && enabled && connection.canApprove}
+            connection={connection}
+          />
+        ))}
+      {bot &&
+        questions?.map((card) => (
+          <QuestionCard
+            key={card.id}
+            card={card}
+            botName={bot.name}
+            taskKey={key}
+            connection={connection}
+            opened={opened}
+            wait={sendWait(opened, state)}
+            run={run ?? undefined}
+            onFieldFocus={onFieldFocus}
+            othersChat={!task || !chatHere(task, connection, false).writes}
+          />
+        ))}
+      {pending && bot && onOpenTask && (
+        <Button
+          variant="quiet"
+          label={redact(OPEN_CHAT_WORDS.open(bot.name))}
+          onPress={() => onOpenTask({ botId, key, runId: null })}
+        />
+      )}
+    </View>
+  );
+}
+
 /** The chat pane beside the list when no task is open (iPhone Duo unfolded). */
 export function NoChat() {
   const { c } = useTheme();
@@ -1287,6 +1393,27 @@ export function Chat({
       setupAsk.ask();
   }, [covered, setupAsk, taskOpen, transcript?.status]);
 
+  const team = task.teamChat && state.botTeams?.find((each) => each.id === task.teamChat!.teamId);
+  const title = teamTitle(state.botTeams, task);
+  const bridge = useMemo(
+    () => ({
+      getState: runtime.client.store.get,
+      subscribe: runtime.client.store.subscribe,
+      invoke: send,
+    }),
+    [runtime.client, send],
+  );
+  const teamRead = useTeamRead(
+    bridge,
+    task.key,
+    !!task.teamChat && taskOpen,
+    transcript?.items.find((item) => item.timestamp !== null)?.timestamp ?? null,
+  );
+  const teamHistory = useTeamHistory(
+    transcript,
+    task.botId,
+    task.teamChat && state.connection.botTeamOpen ? teamRead : null,
+  );
   // What is on screen has been read: on the gateway too, once the connection writes (F-022).
   const ready = transcript?.status === "ready";
   // The gateway this chat was opened on: Send, Resend and a question card's press go only to it
@@ -1620,6 +1747,7 @@ export function Chat({
   const [lastShownRows] = useState(() => createLast<ReturnType<typeof withQuestions>>());
   const shownRows = lastShownRows(
     [
+      teamHistory,
       transcript,
       task,
       bot,
@@ -1647,6 +1775,7 @@ export function Chat({
             withTeam(
               withOutgoing(
                 chatRows(task, transcript, bot.name, now, fresh, redact, {
+                  team: teamHistory ?? undefined,
                   showThinking: thinkingHere,
                   writes: sends,
                   bots: state.bots,
@@ -1976,8 +2105,10 @@ export function Chat({
     );
     if (!row && "messageId" in goal) {
       const item = itemOf(transcript, goal.messageId);
-      row = rows.find(
-        (each) => each.kind === "received" && !each.routine && each.itemId === item?.id,
+      row = rows.find((each) =>
+        each.kind === "bot" && each.speaker
+          ? each.id === item?.id
+          : each.kind === "received" && !each.routine && each.itemId === item?.id,
       );
     }
     const key = row ? rowKey(row) : null;
@@ -2445,7 +2576,22 @@ export function Chat({
     );
   } else if (rows.length === 0) {
     body =
-      setupAsk?.state === "unasked" ? null : (
+      team && task.teamChat ? (
+        <Empty
+          title={redact(team.name)}
+          body={redact(
+            TEAM_CHAT_WORDS.sees(
+              bot.name,
+              !!team.goal,
+              task.teamChat.route,
+              whoMaySee(
+                task.teamChat.botIds,
+                team.members.map((each) => each.botId),
+              ),
+            ),
+          )}
+        />
+      ) : setupAsk?.state === "unasked" ? null : (
         <Empty title={W.emptyTitle} body={redact(emptyBody(bot.name, task.isMain))} />
       );
   } else {
@@ -2547,6 +2693,16 @@ export function Chat({
         style={{ marginTop: gap + (changes ? 12 : 0) }}
         onLayout={(event) => measure(key, event)}
       >
+        {task.teamChat &&
+          (row.kind === "bot" ||
+            row.kind === "files" ||
+            row.kind === "approval-card" ||
+            row.kind === "question" ||
+            row.kind === "late-question") && (
+            <Txt size={S["text-sm"]} style={{ paddingHorizontal: 14 }}>
+              {redact(("speaker" in row && row.speaker) || bot.name)}
+            </Txt>
+          )}
         {botReplyTo && (
           <Button
             label="View thread"
@@ -2555,7 +2711,16 @@ export function Chat({
             onPress={() => actions.env?.openThread(botReplyTo)}
           />
         )}
-        {row.kind === "question" ? (
+        {row.kind === "team-request" ? (
+          <TeamRequest
+            part={row.part}
+            state={state}
+            opened={opened}
+            enabled={decides && fresh.current}
+            onFieldFocus={fieldFocused}
+            onOpenTask={onOpenTask}
+          />
+        ) : row.kind === "question" ? (
           <QuestionCard
             card={row.card}
             botName={bot.name}
@@ -2943,7 +3108,7 @@ export function Chat({
                 onChoose: ({ nativeEvent }) => chooseMore(nativeEvent),
               }}
               sidebar={sidebar}
-              task={task.isMain ? undefined : task.title}
+              task={task.isMain ? undefined : title}
             />
           </View>
         )}
@@ -3300,6 +3465,11 @@ export function Chat({
           <View style={actions.inlineQuote ? { display: "none" } : undefined}>
             <NeedsSubscriptionLine bot={bot} state={state} />
             <Composer
+              team={
+                team && task.teamChat
+                  ? { chat: task.teamChat, info: team, bots: state.bots }
+                  : undefined
+              }
               edit={edit}
               bot={bot}
               taskKey={task.key}
@@ -3400,13 +3570,24 @@ export function Chat({
           <OthersChat
             bar={may.bar}
             stop={
-              stoppable && {
-                name: `Stop ${bot.name}`,
-                press: () =>
-                  void send({ type: "stopRun", key: task.key, runId: stoppable.id }).catch(
-                    () => {},
-                  ),
-              }
+              task.teamChat?.atWork && online && decides
+                ? {
+                    name: redact(TEAM_CHAT_WORDS.stop(team?.name ?? title)),
+                    press: () =>
+                      void send({ type: "stopBotTeam", key: task.key }).catch((error) =>
+                        Alert.alert(
+                          redact(TEAM_CHAT_WORDS.notStopped(team?.name ?? title)),
+                          refusalWords(error, redact),
+                        ),
+                      ),
+                  }
+                : stoppable && {
+                    name: `Stop ${bot.name}`,
+                    press: () =>
+                      void send({ type: "stopRun", key: task.key, runId: stoppable.id }).catch(
+                        () => {},
+                      ),
+                  }
             }
             onNewChat={onNewChat}
             onMark={onOwnMark}
@@ -3454,7 +3635,7 @@ export function Chat({
     <View style={{ flex: 1 }}>
       {navBar && !showingInfo && (
         <NavBar
-          title={redact(task.isMain ? bot.name : task.title)}
+          title={redact(task.isMain ? bot.name : title)}
           titleView={
             <TitlePill
               bot={bot}

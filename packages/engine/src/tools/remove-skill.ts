@@ -73,6 +73,7 @@ export const removeOwnSkill = defineTool({
     const archived = "archived" in moved ? moved.archived : asked!;
     const { events } = context.commit("skill.moved.bot", {
       ...{ botId, taskId, name, archived, back: restore },
+      ...("keptOther" in moved && moved.keptOther && { keptOther: true }),
     });
     const line = events.find(({ kind }) => kind === "message.sent")!;
     return W.done(String(line.payload.text));

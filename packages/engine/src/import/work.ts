@@ -506,7 +506,11 @@ export function importReaders(options: {
           : undefined;
       if (row === undefined) return { refused: "No such import." };
       const { id, product, status, failure, startedAt, endedAt, progress, bots } = row;
-      return { value: { id, product, status, failure, startedAt, endedAt, progress, bots } };
+      // This engine never makes a bot of `existing` again: an app finishes one already here only then.
+      const leavesRemoved = true;
+      return {
+        value: { id, product, status, failure, startedAt, endedAt, progress, bots, leavesRemoved },
+      };
     },
   };
 }
