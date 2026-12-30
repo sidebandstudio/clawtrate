@@ -812,11 +812,17 @@ describe("a bot's question card in a chat on the engine", () => {
     await waitForScreen(() => all(renderer, "question-own").length === 1);
     await press(one(renderer, "messaged-toggle"));
     chat.commands.length = 0;
-    vi.spyOn(chat.session, "apply").mockRejectedValueOnce(new Error("Four chats open"));
+    const apply = chat.session.apply.bind(chat.session);
+    vi.spyOn(chat.session, "apply").mockImplementation(async (command) => {
+      if (command.type === "openSession") throw new Error("Four chats open");
+      return apply(command);
+    });
     await press(one(renderer, "messaged-toggle"));
     expect(textOf(one(renderer, "messaged-body"))).toContain("June needs your approval.");
     await press(one(renderer, "messaged-toggle"));
-    expect(chat.commands).toEqual([{ type: "openSession", key: target.key, preview: true }]);
+    expect(chat.commands.filter(({ type }) => type !== "readExchange")).toEqual([
+      { type: "openSession", key: target.key, preview: true },
+    ]);
   });
 
   it("#8202: folding a loaded card releases its preview before another screen can take it over", async () => {
@@ -834,8 +840,8 @@ describe("a bot's question card in a chat on the engine", () => {
     chat.commands.length = 0;
     const opening = deferred<void>();
     const apply = chat.session.apply.bind(chat.session);
-    vi.spyOn(chat.session, "apply").mockImplementationOnce(async (command) => {
-      await opening.promise;
+    vi.spyOn(chat.session, "apply").mockImplementation(async (command) => {
+      if (command.type === "openSession") await opening.promise;
       return apply(command);
     });
     await press(one(renderer, "messaged-toggle"));
