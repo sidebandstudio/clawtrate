@@ -2389,7 +2389,7 @@ export function FirstRun({
             }
             answer={
               first && !fromNewBot && !agents.some((row) => row.state === "looking")
-                ? firstAnswer(usable, computer, firstAccounts, now, saved)
+                ? firstAnswer(usable, computer, firstAccounts, now, saved, warnings)
                 : null
             }
             gateway={gateway}
