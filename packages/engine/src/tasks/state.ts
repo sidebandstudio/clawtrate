@@ -876,7 +876,7 @@ function unmark(text: string): string {
   if (text.includes("*")) {
     // Bold can start partway through a word. Require a matching pair and leave 2*3*4 and globs alone.
     text = text.replace(
-      /(?<![*\\])(?<!\/(?=\*+[^\p{L}\p{N}]))(\*{2,3}|(?<!\w)\*)(?![\s*])([^*]+)(?<!\s)\1(?!\*)/gu,
+      /(?<![*\\])(?<!\/(?=\*+[^*\p{L}\p{N}]))(\*{2,3}|(?<!\w)\*)(?![\s*])([^*]+)(?<!\s)\1(?!\*)/gu,
       "$2",
     );
   }
