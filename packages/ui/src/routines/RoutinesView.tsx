@@ -51,6 +51,7 @@ import {
 } from "./Actions.tsx";
 import { Editor, type EditorTarget } from "./Editor.tsx";
 import { useNowUntil } from "../bots/UsedUp.tsx";
+import { useMinuteClock } from "../cards/context.tsx";
 import { Avatar } from "../Avatar.tsx";
 import { awayWait } from "../bots/works-on-words.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
@@ -72,7 +73,7 @@ import { Markdown } from "../Markdown.tsx";
 import { Note } from "../bots/parts.tsx";
 import { Calendar } from "./Calendar.tsx";
 import { WaitingChat } from "./WaitingChat.tsx";
-import { draftOf, MAX_NAME_CHARS, newDraft } from "./draft.ts";
+import { draftOf, MAX_NAME_CHARS, newDraft, onceAt } from "./draft.ts";
 import { STARTED_BY_HAND, History } from "./History.tsx";
 import { overWords } from "./over-words.ts";
 import { RECOVERY } from "./recovery-words.ts";
@@ -980,7 +981,10 @@ export function RoutinesView({
   const routine = nav.routine
     ? [...store.routines, ...fromBot].find((each) => each.id === nav.routine)
     : undefined;
+  const clock = useMinuteClock();
   const now = useNowUntil([
+    // Tick on the minute so Calendar drops today's plus as soon as 23:59 starts.
+    Math.floor(clock / 60_000) * 60_000 + 60_000,
     routine?.nextRunAt,
     ...store.routines.map((each) => each.skipAt),
     ...fromBot.map((each) => each.skipAt),
@@ -1400,23 +1404,14 @@ export function RoutinesView({
       from: { ...opened, name: `${routine.name} copy`.slice(0, MAX_NAME_CHARS), from: null },
     });
   };
-  /** A new routine that runs once, at nine on `day`, or in an hour when that has passed. */
-  const onDay = (day: number) => {
+  /** A new routine that runs once at the local time Calendar suggested. */
+  const onDay = (wall: Date) => {
     const botId = startingBot();
     if (!botId) return;
-    const nine = day + 9 * 3_600_000;
-    const at = nine > now ? nine : Math.ceil((now + 1) / 3_600_000) * 3_600_000;
-    const wall = new Date(at);
-    const pad = (value: number) => String(value).padStart(2, "0");
     edit({
       mode: "new",
       botId,
-      from: {
-        ...newDraft(botId, store.routines, now, complete),
-        when: "once",
-        date: `${wall.getFullYear()}-${pad(wall.getMonth() + 1)}-${pad(wall.getDate())}`,
-        time: `${pad(wall.getHours())}:${pad(wall.getMinutes())}`,
-      },
+      from: onceAt(newDraft(botId, store.routines, now, complete), wall),
     });
   };
   const addOnDay = useRowPress(onDay);

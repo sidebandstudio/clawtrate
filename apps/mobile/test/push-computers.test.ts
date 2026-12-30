@@ -7,7 +7,7 @@ import { createStore, type ClawtrateState } from "@clawtrate/core";
 import { EngineRefusal } from "@clawtrate/engine-client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Briefs, PushHost } from "../src/host/push.ts";
-import { createPush, PUSH_RETRY_MS } from "../src/push.ts";
+import { canStartActivity, createPush, PUSH_RETRY_MS } from "../src/push.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -229,4 +229,213 @@ describe("#5925: notifications on an iPhone paired with two computers", () => {
     await vi.advanceTimersByTimeAsync(PUSH_RETRY_MS * 8);
     expect(home.asked).toHaveLength(4);
   });
+});
+
+function widgetPhone() {
+  const items = new Map<string, string>();
+  const remove = vi.fn();
+  const forgetNames = vi.fn(async () => {});
+  const registrations: Record<string, string>[] = [];
+  vi.stubGlobal("fetch", async (_url: string, request: RequestInit) => {
+    const registration = JSON.parse(String(request.body));
+    registrations.push(registration);
+    return Response.json({ address: registration.for ?? "alerts" });
+  });
+  const store = createStore({
+    connection: { gatewayId: "garden", status: "connected" },
+    bots: [],
+  } as unknown as ClawtrateState);
+  const call = vi.fn(async (_kind: string, _payload: Record<string, unknown>) => null);
+  const addListener = vi.fn<NonNullable<PushHost["widgets"]>["addListener"]>(() => ({
+    remove,
+  }));
+  const widgetPush = vi.fn(async () => {});
+  const host: PushHost = {
+    sender: "https://push.example.invalid",
+    system: {
+      permission: async () => "granted",
+      ask: async () => "granted",
+      registration: async (apnsToken = "a1") => ({ apnsToken, environment: "development" }),
+    },
+    keychain: {
+      get: async (key) => items.get(key) ?? null,
+      set: async (key, value) => void items.set(key, value),
+      delete: async (key) => void items.delete(key),
+    },
+    briefs: {
+      key: async () => KEY,
+      names: async () => {},
+      forgetNames,
+      forget: async () => {},
+    },
+    widgets: { addListener, widgetPush, widgetToken: async () => "b2" },
+  };
+  const push = createPush(
+    host,
+    { call, store, onShell: () => () => {} },
+    { get: () => "on", set: () => {} },
+    "garden",
+  );
+  const emit = addListener.mock.calls[0]![1];
+  return { push, emit, registrations, store, call, host, widgetPush, remove, forgetNames };
+}
+
+it("#108: registers each activity token separately and gives its turn address only to a supporting engine", async () => {
+  const { push, emit, registrations, store, call, host, widgetPush } = widgetPhone();
+  emit({ apnsToken: "c3" });
+  push.connected();
+  await vi.waitFor(() =>
+    expect(call).toHaveBeenCalledWith("device.push.set", { address: "alerts", key: KEY }),
+  );
+  expect(registrations).toHaveLength(1);
+  Object.assign(store.get().connection, { pushWidgets: true });
+  host.system.permission = async () => "denied";
+  push.connected();
+  await vi.waitFor(() =>
+    expect(call).toHaveBeenCalledWith("device.push.set", { key: KEY, widgets: "widgets" }),
+  );
+  expect(registrations).toHaveLength(2);
+  host.system.permission = async () => "granted";
+  Object.assign(store.get().connection, { pushActivities: true });
+  push.connected();
+  await vi.waitFor(() =>
+    expect(call).toHaveBeenCalledWith("device.push.set", {
+      address: "alerts",
+      key: KEY,
+      widgets: "widgets",
+      activityStart: "activity-start",
+    }),
+  );
+  expect(widgetPush).toHaveBeenLastCalledWith(
+    "garden",
+    JSON.stringify({ sender: host.sender, address: "widgets" }),
+  );
+  emit({ engineId: "other", turnId: "wrong", apnsToken: "de" });
+  emit({ engineId: "garden", turnId: "one", apnsToken: "d4" });
+  await vi.waitFor(() =>
+    expect(call).toHaveBeenCalledWith("device.activity.set", {
+      turnId: "one",
+      address: "activity",
+    }),
+  );
+  expect(registrations).toEqual([
+    { apnsToken: "a1", environment: "development" },
+    { apnsToken: "b2", environment: "development", for: "widgets" },
+    { apnsToken: "c3", environment: "development", for: "activity-start" },
+    { apnsToken: "d4", environment: "development", for: "activity" },
+  ]);
+  push.showWords!.set(false);
+  await vi.waitFor(() => expect(widgetPush).toHaveBeenLastCalledWith("garden", null));
+  expect(call).toHaveBeenLastCalledWith("device.push.set", {
+    address: "alerts",
+    activityStart: "activity-start",
+  });
+});
+
+it("#7632: with notifications off on this iPhone, widgets stay current with no alert or new Live Activity", async () => {
+  const { push, emit, store, call } = widgetPhone();
+  Object.assign(store.get().connection, { pushActivities: true, pushWidgets: true });
+  emit({ apnsToken: "c3" });
+  push.connected();
+  await vi.waitFor(() =>
+    expect(call).toHaveBeenLastCalledWith("device.push.set", {
+      address: "alerts",
+      key: KEY,
+      widgets: "widgets",
+      activityStart: "activity-start",
+    }),
+  );
+  push.setDevice(false);
+  await vi.waitFor(() =>
+    expect(call).toHaveBeenLastCalledWith("device.push.set", { key: KEY, widgets: "widgets" }),
+  );
+});
+
+it("#108: a reconnect and duplicate token events share an in-flight turn registration", async () => {
+  const { push, emit, registrations, store, call, host } = widgetPhone();
+  Object.assign(store.get().connection, { pushActivities: true });
+  const pending = Promise.withResolvers<void>();
+  const register = host.system.registration;
+  host.system.registration = async (token) => {
+    if (token === "d4") await pending.promise;
+    return register(token);
+  };
+  const event = { engineId: "garden", turnId: "one", apnsToken: "d4" };
+  emit(event);
+  emit(event);
+  push.connected();
+  await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(1));
+  pending.resolve();
+  await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(2));
+  expect(registrations.filter((item) => item.for === "activity")).toHaveLength(1);
+});
+
+it("#108: forgetting the last unreachable computer rotates widget and activity-start addresses without alerts", async () => {
+  const { push, emit, registrations, store, call, host } = widgetPhone();
+  host.system.permission = async () => "denied";
+  emit({ apnsToken: "c3" });
+  Object.assign(store.get().connection, { pushActivities: true, pushWidgets: true });
+  push.connected();
+  await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(1));
+  store.get().connection.status = "disconnected";
+  push.forget("garden");
+  push.renew();
+  await vi.waitFor(() => expect(registrations).toHaveLength(4));
+  expect(registrations.slice(2)).toEqual(
+    expect.arrayContaining([
+      { apnsToken: "b2", environment: "development", for: "widgets" },
+      { apnsToken: "c3", environment: "development", for: "activity-start" },
+    ]),
+  );
+  expect(call).toHaveBeenCalledTimes(1);
+});
+
+it("#108: replacing a pairing detaches its token listener and keeps shared names", async () => {
+  const { push, remove, forgetNames, call } = widgetPhone();
+  push.stop();
+  push.connected();
+  await vi.waitFor(() => expect(push.permission.get()).toBe("granted"));
+  expect(remove).toHaveBeenCalledOnce();
+  expect(forgetNames).not.toHaveBeenCalled();
+  expect(call).not.toHaveBeenCalled();
+});
+
+it("#108: a computer paired after the start token arrived gets its current address", async () => {
+  const { host, emit, store } = widgetPhone();
+  emit({ apnsToken: "b1" });
+  emit({ apnsToken: "c3" });
+  const call = vi.fn(async () => null);
+  Object.assign(store.get().connection, { gatewayId: "second", pushActivities: true });
+  const other = createPush(
+    host,
+    { call, store, onShell: () => () => {} },
+    { get: () => "on", set: () => {} },
+    "second",
+  );
+  other.connected();
+  await vi.waitFor(() =>
+    expect(call).toHaveBeenCalledWith(
+      "device.push.set",
+      expect.objectContaining({ activityStart: "activity-start" }),
+    ),
+  );
+});
+
+it("#108: paused phones, muted bots and quiet hours prevent local starts", () => {
+  const now = new Date(2026, 1, 1, 12).getTime();
+  const end = now + 60_000;
+  const choices = {
+    offKinds: [],
+    off: [],
+    quiet: { on: false, from: { hour: 11, minute: 0 }, to: { hour: 13, minute: 0 } },
+  };
+  expect(canStartActivity(true, choices, "fern", now)).toBe(true);
+  expect(canStartActivity(end, choices, "fern", now)).toBe(false);
+  expect(canStartActivity(true, { ...choices, off: ["fern"] }, "fern", now)).toBe(false);
+  expect(
+    canStartActivity(true, { ...choices, bots: [{ id: "fern", until: end }] }, "fern", now),
+  ).toBe(false);
+  expect(
+    canStartActivity(true, { ...choices, quiet: { ...choices.quiet, on: true } }, "fern", now),
+  ).toBe(false);
 });

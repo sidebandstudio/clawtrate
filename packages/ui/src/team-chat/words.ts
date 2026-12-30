@@ -58,6 +58,7 @@ export const OPEN_CHAT_WORDS = {
   later: "Answered later",
   out: (names: readonly string[]) => `${joinNames(names)} didn't answer.`,
   goTo: (bot: string) => `Go to ${bot}'s answer`,
+  finished: (bot: string) => `${bot} finished.`,
   noAnswer: (bot: string) => `${bot} finished without an answer.`,
   notAnswered: (bot: string) => `${bot} couldn't answer.`,
   /** As the card of any message to a bot says it. */

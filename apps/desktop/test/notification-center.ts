@@ -116,6 +116,7 @@ export function notificationCenter() {
 
 /** One toast Windows was asked for, as `windowsToastCenter` keeps it. */
 export type WindowsToast = {
+  tag: string;
   body: string;
   /** Asked for and not made yet, a banner on screen, in Action Center, or gone. */
   state: "coming" | "banner" | "center" | "gone";
@@ -169,6 +170,7 @@ export function windowsToastCenter() {
     static remove = () => {
       throw new Error("Notification.remove is macOS-only in Electron 45");
     };
+    readonly id = `toast-${toasts.length}`;
     readonly text: Text;
     constructor(text: Text) {
       super();
@@ -177,6 +179,7 @@ export function windowsToastCenter() {
     show() {
       this.close();
       const toast: WindowsToast = {
+        tag: this.id,
         body: this.text.body,
         state: "coming",
         dismissed: false,
@@ -208,6 +211,10 @@ export function windowsToastCenter() {
   return {
     Notification: Note as unknown as typeof ElectronNotification,
     toasts,
+    removeToasts(tags: string[]) {
+      for (const toast of toasts)
+        if (toast.state === "center" && tags.includes(toast.tag)) toast.state = "gone";
+    },
     /** Brings up each toast asked for, in order, those asked for meanwhile too; or only `one`. */
     make(one?: WindowsToast) {
       for (const toast of one ? [one] : toasts) {

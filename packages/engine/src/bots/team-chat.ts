@@ -14,7 +14,7 @@ import { stmt } from "../statements.ts";
 import { LAST_SAID } from "../tasks/shown.ts";
 import { cancelled } from "../turns/retry.ts";
 import { allowedNow, speakerFrom, stoppedBy, type Speaker } from "../turns/speaker.ts";
-import { isChatNote, latestAttempt, toTurn, TURNS } from "../turns/state.ts";
+import { HANDED_REPLY, isChatNote, latestAttempt, toTurn, TURNS } from "../turns/state.ts";
 import { STILL_ASKS } from "../turns/still-asks.ts";
 import { REPLY_GIVEN, unknownSince } from "../turns/task-result.ts";
 import type {
@@ -39,6 +39,7 @@ import {
   type Turn,
 } from "../wire/frames.ts";
 import { whyNotReady } from "./record.ts";
+import { leadOnly } from "./lead-only.ts";
 import { endedIn, stoppedIn } from "./team-stop.ts";
 import { BOT_TEAM_GONE, BOT_TEAM_LEAD_GONE } from "./teams.ts";
 
@@ -63,6 +64,8 @@ export interface BotTeamChat {
 export interface BotTeamChatView {
   /** Undefined for a task of no team's chat, and once the team is removed. */
   botTeamChat(taskId: string): BotTeamChat | undefined;
+  /** Entries written to the lead alone while a team was removed. */
+  leadOnlyInChat(taskId: string, id: string): boolean;
   /** For a message search hit, the chat that received these words from its helper. */
   teamAnswerIn(messageId: string): string | null | undefined;
   /** Every task started from the task, however deep, that is still there, in the order started. */
@@ -144,13 +147,14 @@ const said = (among: boolean) => `(
     WHERE s.task_id = ?1 AND h.source_task_id = ?1 AND h.tool = 'message_bot'
       AND h.reply_back = ${REPLY_GIVEN} AND h.given_at IS NOT NULL
       AND h.bot_id <> ?2
-  ) WHERE id NOT IN ${LIST(3)}`;
+  ) AS candidate WHERE id NOT IN ${LIST(3)} AND NOT ${leadOnly("candidate.id")}`;
 
 /** The newest ?4 of it. */
 const newestSaid = (among: boolean) =>
   `SELECT id, at FROM ${said(among)} ORDER BY at DESC, n DESC LIMIT ?4`;
 const SAID_IN_CHAT = newestSaid(false);
 const SAID_AMONG = newestSaid(true);
+const LEAD_ONLY_ENTRY = `SELECT 1 WHERE ${leadOnly("?2")}`;
 const ANY_SAID_IN_CHAT = `SELECT 1 FROM ${said(false)} LIMIT 1`;
 
 /** ?1 the chat, ?2 what is left out. */
@@ -180,8 +184,9 @@ export const ASKED_IN_CHAT = `WITH pending AS (
     t.id IS NULL AS gone, run.id AS turn_id,
     ${ASKED_AT} AS asked_at,
     h.rowid IN pending AS waits,
-    EXISTS (SELECT 1 FROM messages m WHERE m.task_id = h.task_id AND m.turn_id = run.id AND m.role = 'bot'
-      AND (trim(m.text) <> '' OR m.file_json IS NOT NULL)) AS spoke,
+    CASE WHEN h.tool = 'person' THEN ${HANDED_REPLY}
+      ELSE EXISTS (SELECT 1 FROM messages m WHERE m.task_id = h.task_id AND m.turn_id = run.id
+        AND m.role = 'bot' AND (trim(m.text) <> '' OR m.file_json IS NOT NULL)) END AS answered,
     (SELECT count(*) FROM items i WHERE i.turn_id = run.id AND i.kind <> 'thinking') AS actions
   FROM handoffs h LEFT JOIN tasks t ON t.id = h.task_id
     LEFT JOIN turns run ON run.id = ${latestAttempt("h")}
@@ -200,7 +205,7 @@ const stateOf = (row: Record<string, unknown>, run: Turn | undefined): BotTeamAs
     case "running":
       return row.waits === 1 ? "waiting" : "working";
     case "finished":
-      return row.spoke === 1 ? "answered" : "no-reply";
+      return row.answered === 1 ? "answered" : "no-reply";
     case "stopped":
       // One the engine's restart or a limit ended was stopped by nobody.
       return run.stopReason === null && run.failureKind === null ? "stopped" : "failed";
@@ -301,6 +306,7 @@ export const botTeamChatView = (db: DatabaseSync): BotTeamChatView => ({
       ...(row.route === "open" && { open: true }),
     };
   },
+  leadOnlyInChat: (taskId, id) => stmt(db, LEAD_ONLY_ENTRY).get(taskId, id) !== undefined,
   saidInChat: ({ taskId, leadBotId }, without, limit, among) =>
     db
       .prepare(among ? SAID_AMONG : SAID_IN_CHAT)
