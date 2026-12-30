@@ -511,7 +511,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const tab = await openRules(page);
       const allowed = tab.getByTestId("bot-allowed");
       await expect(
-        tab.getByText("You answered Always allow for these. Remove one and Otto asks again."),
+        tab.getByText("Answered with Always allow. Each permission can be removed separately."),
       ).toBeVisible();
       await expect(allowed.locator("li > .b-row-main > span")).toHaveText([
         "Run a command",
@@ -524,8 +524,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "Every search.",
       ]);
       await expect(allowed.locator(".b-allowed-at")).toHaveText([
-        "Nov 8",
-        "Oct 12, 2025",
+        "Blocked by a rule",
+        "Blocked by a rule",
         "Earlier",
       ]);
       await picture(page, `bot-rules-allowed-dark-${size.name}.png`);

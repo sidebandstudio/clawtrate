@@ -4,9 +4,14 @@
 // together, and the words, are in question-draft.ts, which the iPhone's card shares. An answer
 // or dismissal goes stamped with where the card was drawn (question-press.ts).
 
-import { questionKind, type QuestionCard as Question, type QuestionItem } from "@clawtrate/core";
+import {
+  isTerminal,
+  questionKind,
+  type QuestionCard as Question,
+  type QuestionItem,
+} from "@clawtrate/core";
 import { severalSentences } from "@clawtrate/engine/question-words";
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useCardEnv } from "./context.tsx";
 import { keptAnswers, recordOf } from "./kept-answers.ts";
 import { answeredRows, LETTERS, questionName, questionNote } from "./model.ts";
@@ -16,6 +21,7 @@ import {
   CloseIcon,
   focusField,
   Glyph,
+  useAnnounce,
   useRawDisclosure,
   type RawContent,
 } from "./parts.tsx";
@@ -50,16 +56,17 @@ import { secretOver } from "./placement.ts";
 import { settlingRaw } from "./raw.ts";
 import { useAnswerMask } from "../answer-mask.tsx";
 import { useBridge } from "../bridge.tsx";
+import { CopyFace, useCopied } from "../copied.tsx";
+import { GONE_WORDS } from "../gone-chat.ts";
 import { QuestionText } from "../Markdown.tsx";
+import { SECRET_WORDS } from "../secret-draft.ts";
 import { shownStamp } from "../stamp.ts";
 import { clockTime, engineMachine } from "../format.ts";
 import { draftScopeOf } from "../legacy-drafts.ts";
 
 /**
- * Raw for a question: the record as the gateway sent it, which the engine keeps
- * (`question.requested`, or the same record from `question.list`). The engine
- * keeps the answers of a settled question but not the event that settled it,
- * so Raw says so and invents no event.
+ * Raw for a question shows the engine's request with its answer, or the gateway's
+ * original question and any separate records of how it was settled.
  */
 function questionRaw(card: Question, on?: string): RawContent {
   const notes: string[] = [];
@@ -120,6 +127,133 @@ const keptDrafts = keptAnswers<Drafts>(
 const draftKeyOf = ({ connection, taskKey }: ReturnType<typeof useCardEnv>, id: string) =>
   `${draftScopeOf(connection) ?? ""}|${taskKey}|${id}`;
 
+// The record can arrive before the reply to a press here. A refused press leaves the
+// draft in place, even when another device answered while the press was on its way.
+const presses = new Map<string, Promise<string | null>>();
+const STOPPED = "This run was stopped.";
+
+/** The engine keeps a closed question in the record, even when withOpenQuestions
+ * leaves it out of the chat. Only this device's unsent words still need a place. */
+export function UnsentAnswers() {
+  const env = useCardEnv();
+  if (!env.connection.engine || env.othersChat || !draftScopeOf(env.connection)) return null;
+  return env.transcripts[env.taskKey]?.questions.map((card) => {
+    if (card.status === "pending" || (card.raw as { kind?: string } | null)?.kind !== "question")
+      return null;
+    const draftKey = draftKeyOf(env, card.id);
+    return <UnsentAnswer key={draftKey} draftKey={draftKey} card={card} />;
+  });
+}
+
+function UnsentAnswer({ draftKey, card }: { draftKey: string; card: Question }) {
+  const env = useCardEnv();
+  const title = useId();
+  const announce = useAnnounce();
+  const { copied, copy } = useCopied();
+  const [words, setWords] = useState("");
+  const hidden =
+    keptDrafts.isSecret(draftKey) ||
+    card.delivery !== undefined ||
+    card.questions.some((item) => item.secret);
+  useLayoutEffect(() => {
+    if (hidden) {
+      keptDrafts.delete(draftKey);
+      return;
+    }
+    let here = true;
+    const read = () => {
+      if (!here) return;
+      const drafts = keptDrafts.get(draftKey);
+      if (!drafts) return setWords("");
+      // A reply can be lost after the engine recorded the typed text. An option's
+      // label alone never proves that the words in this field went.
+      const given = (card.raw as { answer?: { text?: string } | null } | null)?.answer?.text;
+      const own = card.questions
+        .map(({ id }) => draftOf(drafts, id).own)
+        .filter((text) => text.trim() !== "" && text.trim() !== given)
+        .join("\n\n");
+      setWords(own);
+      if (!own) keptDrafts.delete(draftKey);
+    };
+    const press = presses.get(draftKey);
+    if (press) void press.then(read);
+    else read();
+    return () => {
+      here = false;
+    };
+  }, [card, draftKey, hidden]);
+
+  if (hidden || !words) return null;
+  const line =
+    card.status === "answered"
+      ? "This question was answered."
+      : env.runOf(card.runId)?.state === "stopped"
+        ? STOPPED
+        : SECRET_WORDS.closed.title;
+  return (
+    <section className="card request" aria-labelledby={title}>
+      <h2 id={title} className="request-title">
+        Your unsent answer
+      </h2>
+      <p className="request-foot" role="status">
+        {line}
+      </p>
+      <p className="unsent-answer" tabIndex={0}>
+        {words}
+      </p>
+      <div className="request-actions">
+        <button
+          type="button"
+          className="button"
+          data-variant="primary"
+          onClick={() =>
+            void copy(words).then((result) =>
+              announce(result === "copied" ? "Copied." : "Couldn't copy."),
+            )
+          }
+        >
+          <CopyFace copied={copied}>{GONE_WORDS.copy}</CopyFace>
+        </button>
+        <button
+          type="button"
+          className="button"
+          onClick={(event) => {
+            event.currentTarget.closest<HTMLElement>(".transcript")?.focus({ preventScroll: true });
+            keptDrafts.delete(draftKey);
+            setWords("");
+          }}
+        >
+          {GONE_WORDS.discard}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+// A key meant for the departing field must not reach the window's Send or Review
+// shortcut, even while this card's own Send is waiting for a reply.
+function answerField(field: HTMLDivElement | null) {
+  if (!field) return;
+  return () => {
+    if (!field.contains(document.activeElement)) return;
+    const chat = field.closest<HTMLElement>(".transcript");
+    if (!chat) return;
+    chat.focus({ preventScroll: true });
+    if (document.activeElement !== chat) return;
+    const guard = (event: globalThis.KeyboardEvent) => {
+      if (
+        event.key === "Enter" ||
+        ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "j")
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    chat.addEventListener("keydown", guard);
+    chat.addEventListener("blur", () => chat.removeEventListener("keydown", guard), { once: true });
+  };
+}
+
 export function QuestionCardView({
   card,
   domId,
@@ -141,11 +275,19 @@ export function QuestionCardView({
   const settled = useRef<HTMLElement>(null);
   const keptAt = card.status === "pending" ? null : draftKeyOf(env, card.id);
   useEffect(() => {
-    if (keptAt !== null) keptDrafts.delete(keptAt);
+    // A Brief or embedded request may draw the settled card before the chat does.
+    if (keptAt !== null && keptDrafts.isSecret(keptAt)) keptDrafts.delete(keptAt);
   }, [keptAt]);
 
   useLayoutEffect(() => {
-    if (wasPending.current && card.status !== "pending" && focusInside.current) {
+    if (
+      wasPending.current &&
+      card.status !== "pending" &&
+      focusInside.current &&
+      // The departing answer field may have moved focus to this transcript.
+      (document.activeElement === document.body ||
+        document.activeElement === settled.current?.closest(".transcript"))
+    ) {
       settled.current?.focus();
     }
     wasPending.current = card.status === "pending";
@@ -308,15 +450,21 @@ function PendingQuestion({
   const plain = asksApproval(card);
   const instant = answersAtOnce(items);
   // Only the run that asked takes a private answer: once it is over, the card takes none.
-  const over = secretOver(card, env.runOf(card.runId));
+  const run = env.runOf(card.runId);
   const draftKey = draftKeyOf(env, card.id);
-  const [drafts, setDraftsState] = useState<Drafts>(() => keptDrafts.get(draftKey) ?? {});
-  const setDrafts = (next: Drafts) => {
-    keptDrafts.set(
-      draftKey,
-      next,
-      items.some((item) => item.secret),
-    );
+  // The receipt can clear storage while the editor still holds the words.
+  const [privateDraft, setPrivateDraft] = useState(() => keptDrafts.isSecret(draftKey));
+  const marked = items.some((item) => item.secret);
+  const stillPrivate = privateDraft && !marked;
+  const over = secretOver(card, run) || (stillPrivate && !!run && isTerminal(run.state));
+  const shared = several && !marked && !privateDraft;
+  const [drafts, setDraftsState] = useState<Drafts>(() => keptDrafts.get(draftKey, shared) ?? {});
+  const setDrafts = (id: string, next: Drafts) => {
+    const secret = (privateDraft || marked) && Object.values(next).some(({ own }) => own !== "");
+    setPrivateDraft(secret);
+    // Preserve answers from another window on disk. A press here sends only what's on this card.
+    const save = shared ? { ...keptDrafts.get(draftKey, true), [id]: next[id]! } : next;
+    keptDrafts.set(draftKey, save, marked || secret, shared ? id : undefined);
     setDraftsState(next);
   };
   // Nothing takes what was typed for it then, so nothing holds it.
@@ -334,7 +482,7 @@ function PendingQuestion({
   // Why the last press wasn't taken, when core refused it without recording it on the card.
   const [refused, setRefused] = useState<Refusal | null>(null);
   const busy = card.submitting || pressing;
-  const { mask, hide } = useAnswerMask(draftKey, busy || readOnly || over);
+  const { mask, hide } = useAnswerMask(draftKey, busy || readOnly || over || stillPrivate);
 
   const ready = !over && readyToSend(items, drafts);
 
@@ -345,7 +493,10 @@ function PendingQuestion({
     setRefused(null);
     const over = card.error;
     // Sent through the card's own `invoke`, which sends nothing this connection may not answer.
-    void pressQuestion(bridge, env.invoke, shown, command).then((reason) => {
+    const result = pressQuestion(bridge, env.invoke, shown, command);
+    presses.set(draftKey, result);
+    void result.then((reason) => {
+      if (presses.get(draftKey) === result) presses.delete(draftKey);
       if (reason === null) keptDrafts.delete(draftKey);
       setRefused(reason === null ? null : { words: reason, over });
       setPressing(false);
@@ -368,14 +519,17 @@ function PendingQuestion({
     // Choosing an option clears the typed answer; several answers toggle.
     if (item.secret) hide();
     const next = { ...drafts, [item.id]: chooseOption(item, draftFor(item.id), index) };
-    setDrafts(next);
+    // An instant choice goes straight to the engine. Saving it first would replace
+    // a different answer another window is typing.
+    if (instant) setDraftsState(next);
+    else setDrafts(item.id, next);
     setFocusIndex((current) => ({ ...current, [item.id]: index }));
     if (instant) submit(next);
   };
 
   const type = (item: QuestionItem, own: string) => {
     if (own === "" && item.secret) hide();
-    setDrafts({ ...drafts, [item.id]: typedDraft(own) });
+    setDrafts(item.id, { ...drafts, [item.id]: typedDraft(own) });
   };
 
   const optionRefs = useRef<Record<string, Array<HTMLButtonElement | null>>>({});
@@ -491,6 +645,13 @@ function PendingQuestion({
           </button>
         )}
       </header>
+      {!over &&
+        run?.state === "stopped" &&
+        items.some((item) => !item.secret && draftFor(item.id).own.trim()) && (
+          <p className="request-ended" role="status">
+            {STOPPED}
+          </p>
+        )}
       {over && !readOnly && (
         <p className="request-ended">
           {QUESTION_WORDS.asksAgain(name, card.delivery === "not-given")}
@@ -501,7 +662,11 @@ function PendingQuestion({
       )}
       {(over ? [] : items).map((item, number) => {
         const draft = draftFor(item.id);
-        const answer = mask(item.secret ? item.id : null, draft.own, several ? number : undefined);
+        const answer = mask(
+          item.secret || stillPrivate ? item.id : null,
+          draft.own,
+          several ? number : undefined,
+        );
         const focused = focusIndex[item.id] ?? draft.picked[0] ?? 0;
         const title = titleWords(card, item);
         return (
@@ -548,7 +713,12 @@ function PendingQuestion({
               ))}
             </ul>
             {item.allowsOther && !readOnly && (
-              <div className="own-answer" data-keeps-words="" onMouseDown={focusField}>
+              <div
+                ref={answerField}
+                className="own-answer"
+                data-keeps-words=""
+                onMouseDown={focusField}
+              >
                 <textarea
                   {...answer.field}
                   rows={1}

@@ -92,7 +92,7 @@ type Place = { of: string; at: "list" | "top" | "bots" | "text" | "ask" | "diff"
 /** What a press just did, until the next press on that page. `undo` answers the page it leaves. */
 type Told = Place & {
   text: string;
-  undo?: (() => Promise<string | void>) | undefined;
+  undo?: (() => Promise<string | void | null>) | undefined;
   while?: While;
 };
 /**
@@ -343,8 +343,8 @@ export function useSkillsSection({
   const [uncompared, setUncompared] = useState<{ of: string; text: string } | null>(null);
   /** The bots asked about, one after another: each has its own skill of the name turned on for it. */
   const [asked, setAsked] = useState<readonly Asked[]>([]);
-  /** The page whose skill is asked about before it is deleted. */
-  const [deleting, setDeleting] = useState<string | null>(null);
+  /** The skill as the person saw it when the question opened. */
+  const [deleting, setDeleting] = useState<{ place: string; read: Read } | null>(null);
   const [textUnread, setTextUnread] = useState<{ of: string; text: string } | null>(null);
   /** The presses still on their way, one after another. */
   const [busy, setBusy] = useState<readonly string[]>([]);
@@ -556,6 +556,11 @@ export function useSkillsSection({
   const besideId = comparing === null ? undefined : beside!.id;
   const leftName = now?.kind === "own" ? W.whose(botsNamed(bots, [now.skill.botId])) : W.theShared;
   const rightName = beside ? W.whose(beside.name) : "";
+  useEffect(() => {
+    if (!deleting || deleting.place !== place || !read) return;
+    if (deleting.read.revision !== read.revision || deleting.read.made !== read.made)
+      setDeleting(null);
+  }, [deleting, place, read]);
   const [lookAgain, setLookAgain] = useState(0);
   /** The engine gives a skill's files to a device that may open a bot's files, and to no other. */
   const opensFiles = canOperate(connection);
@@ -606,18 +611,18 @@ export function useSkillsSection({
     leftName,
     rightName,
   ]);
-  const { edit, since: later, another } = overRead(typed, read);
+  const { edit, since: later, another, settled } = overRead(typed, read);
   const saving = busy.includes(`${place} save`);
+  const undoing = busy.includes(`${place} undo`);
   const since = saving ? null : later;
   useEffect(() => {
     // Saved after all, by a press whose answer never came.
-    if (saving || !typed || !read || !EDIT_DRAFT.typed(typed)) return;
-    if (read.revision === typed.base.revision || !sameWords(read, typed)) return;
+    if (saving || undoing || !settled) return;
     changeEdit(() => null);
     setRefused((was) => (was?.of === place ? null : was));
     setSaid({ of: place, at: "text", text: W.saved("", 0) });
     announce(W.saved("", 0));
-  }, [saving, typed, read, changeEdit, place, announce]);
+  }, [saving, undoing, settled, changeEdit, place, announce]);
 
   // ---------- Moving between pages ----------
   /** What this page says of the last press goes with the next one, or with the page. */
@@ -711,7 +716,9 @@ export function useSkillsSection({
     if (!told?.undo) return;
     const { undo: put, at: where } = told;
     press(`${place} undo`, where, async () => {
-      const now = (await put()) ?? place;
+      const result = await put();
+      if (result === null) return; // The page shows a conflict instead.
+      const now = result ?? place;
       announce(W.undone);
       if (here.current === now) focusOn("#b-section-title");
     });
@@ -855,20 +862,41 @@ export function useSkillsSection({
     const of = placeOf("list");
     setAsked((was) => [...was, ...asks.map((bot) => ({ of, key: sharedKey(id), bot }))]);
   };
-  const remove = (of: SkillRow) =>
+  const remove = (of: SkillRow, seen: Read) =>
     press(`${place} delete`, "ask", async () => {
       let undoIt: () => Promise<void>;
       let gone: DeletedSkill | undefined;
+      let line = W.deletedNow(of.skill.name);
+      const refused = async (failure: unknown): Promise<never> => {
+        await load();
+        await readText(of).catch(() => null);
+        throw failure;
+      };
       if (of.kind === "shared") {
         const { id: skillId, name } = of.skill;
         gone = { id: skillId, name, wasOn: onIds(of.skill) };
-        await bridge.invoke({ type: "deleteSharedSkill", skillId, stamp: await stamp() });
+        await bridge
+          .invoke({
+            type: "deleteSharedSkill",
+            skillId,
+            versionId: seen.revision,
+            stamp: await stamp(),
+          })
+          .catch(refused);
         undoIt = async () =>
           bridge.invoke({ type: "restoreSharedSkill", skillId, stamp: await stamp() });
       } else {
         const { botId, name } = of.skill;
         const to = { botId, name, stamp: await stamp() };
-        const { archived } = await bridge.invoke({ type: "removeBotSkill", ...to });
+        const { archived, keptOther } = await bridge
+          .invoke({
+            type: "removeBotSkill",
+            ...to,
+            hash: seen.revision,
+            ...(seen.made !== undefined && { made: seen.made }),
+          })
+          .catch(refused);
+        if (keptOther) line = W.keptOther(name);
         undoIt = async () =>
           bridge.invoke({ type: "restoreBotSkill", botId, archived, stamp: await stamp() });
       }
@@ -885,7 +913,7 @@ export function useSkillsSection({
       tell({
         of: list,
         at: "list",
-        text: W.deletedNow(of.skill.name),
+        text: line,
         while: of.kind === "own" ? { botId: of.skill.botId } : { deletedId: of.skill.id },
         undo: async () => {
           await undoIt();
@@ -967,54 +995,112 @@ export function useSkillsSection({
       else announce(W.turnedOff(bot.name));
     });
 
-  /** Writes a skill's text over the one read as `was`, and refused when it has changed since. */
-  const write = async (of: SkillRow, was: Read, { description, text }: Typed) => {
-    const to = { description, text, stamp: await stamp() };
-    if (of.kind === "shared")
-      await bridge.invoke({
-        type: "saveSharedSkill",
-        skillId: of.skill.id,
-        versionId: was.revision,
-        ...to,
-      });
-    else {
-      const { botId, name } = of.skill;
-      await bridge.invoke({ type: "saveBotSkill", botId, name, hash: was.revision, ...to });
+  /** A refresh is for the page. Only the write names the version we can undo or build on. */
+  const write = async (
+    of: SkillRow,
+    over: Read,
+    typed: Typed,
+  ): Promise<{ saved: Read } | { there: Read }> => {
+    const to = { ...pick(typed), stamp: await stamp() };
+    // Older engines can identify the folder on read but don't check it on write.
+    if (of.kind === "own" && over.made !== undefined) {
+      const there = await readText(of);
+      if (there.made !== over.made) return { there };
     }
-    const saved = await readText(of);
+    let revision: string | undefined;
+    try {
+      if (of.kind === "shared") {
+        const saved = await bridge.invoke({
+          type: "saveSharedSkill",
+          skillId: of.skill.id,
+          versionId: over.revision,
+          ...to,
+        });
+        revision = saved?.versionId;
+      } else {
+        const { botId, name } = of.skill;
+        const saved = await bridge.invoke({
+          type: "saveBotSkill",
+          botId,
+          name,
+          hash: over.revision,
+          ...(over.made !== undefined && { made: over.made }),
+          ...to,
+        });
+        if (saved) revision = saved.hash;
+      }
+    } catch (failure) {
+      if (inUse.current !== engineId) throw failure;
+      // It changed since, or it was saved and the answer was lost.
+      const there = await readText(of).catch(() => null);
+      if (!there || (there.revision === over.revision && there.made === over.made)) throw failure;
+      void load();
+      return { there };
+    }
+    if (revision) {
+      // Refresh the page even if the list can't be read. A failed refresh leaves the receipt intact.
+      await readText(of).catch(() => null);
+      void load();
+      return { saved: { revision, made: over.made, ...pick(typed) } };
+    }
+    // Older engines may not give a version. Don't offer Undo over somebody else's words.
+    const there = await readText(of);
     void load();
-    return saved;
+    return { there };
   };
   /** Saves what is typed over `over`, the text the person has seen. */
   const save = (of: SkillRow, sent: Edit, over: Read) =>
     press(`${place} save`, "text", async () => {
-      let saved: Read;
-      try {
-        saved = await write(of, over, sent);
-      } catch (failure) {
-        if (inUse.current !== engineId) throw failure;
-        // It changed since, or it was saved and the answer was lost: what is there now says which.
-        const there = await readText(of).catch(() => null);
-        if (!there || there.revision === over.revision || sameWords(there, over)) throw failure;
-        void load();
-        if (!sameWords(there, sent)) return; // The page shows both.
-        saved = there;
+      const result = await write(of, over, sent);
+      const ids = of.kind === "shared" ? followerIds(of.skill, ownSkills) : [of.skill.botId];
+      const text = W.saved(botsNamed(bots, ids), ids.length);
+      if ("there" in result) {
+        // A match can settle the draft, but it can't tell us whose write it was.
+        const { there } = result;
+        let settled = false;
+        changeEdit((was) => {
+          if (!was) return null;
+          if (there.made === over.made && sameWords(there, was)) {
+            settled = true;
+            return null;
+          }
+          return was.stage === "afterSave" ? { ...was, stage: "compare" } : was;
+        });
+        if (settled) tell({ of: place, at: "text", text });
+        return;
       }
+      const { saved } = result;
       // What was typed since then stays, over what was just saved.
       let open = false;
       flushSync(() =>
         changeEdit((was) => {
           open = was !== null && (was.text !== sent.text || was.description !== sent.description);
-          return open ? { ...was!, base: { ...saved, made: over.made } } : null;
+          return open ? { ...was!, base: saved, stage: "afterSave" } : null;
         }),
       );
       if (!open && here.current === place) focusOn('[data-edit-skill=""]');
-      const ids = of.kind === "shared" ? followerIds(of.skill, ownSkills) : [of.skill.botId];
       tell({
         of: place,
         at: "text",
-        text: W.saved(botsNamed(bots, ids), ids.length),
-        undo: async () => void (await write(of, saved, pick(over))),
+        text,
+        undo: async () => {
+          // Leave the restoration in the editor unless there are still unsaved words there.
+          const restore = (there?: Read) =>
+            changeEdit((was) => ({
+              base: saved,
+              ...pick(was && (!there || !sameWords(was, there)) ? was : over),
+              stage: "refusedUndo",
+            }));
+          try {
+            const answer = await write(of, saved, over);
+            if ("saved" in answer) return;
+            restore(answer.there);
+            return null;
+          } catch (failure) {
+            restore();
+            throw failure;
+          }
+        },
       });
     });
 
@@ -1294,7 +1380,7 @@ export function useSkillsSection({
   if (row) {
     const { skill } = row;
     const ask = asked.find((each) => each.of === place);
-    const confirming = deleting === place;
+    const confirming = deleting?.place === place;
     const sharedNow = row.kind === "shared" ? row.skill : null;
     const own = row.kind === "own" ? row.skill : null;
     const editable = canManage && (own === null || own.editable);
@@ -1302,7 +1388,7 @@ export function useSkillsSection({
     const changed = sharedNow ? changedIds(sharedNow) : [];
     const users = sharedNow ? onIds(sharedNow) : [own!.botId];
     const unknown = sharedNow?.bots.some((each) => each.on && each.changed === null) === true;
-    const over = read ?? edit?.base;
+    const over = edit?.stage === "afterSave" ? edit.base : (read ?? edit?.base);
     return {
       ...upTo,
       title: skill.name,
@@ -1326,7 +1412,7 @@ export function useSkillsSection({
               }
               action={W.deleteIt}
               busy={busy.includes(`${place} delete`)}
-              onAction={() => remove(row)}
+              onAction={() => remove(row, deleting.read)}
               onCancel={() => setDeleting(null)}
             />
           )}
@@ -1438,6 +1524,7 @@ export function useSkillsSection({
                     changeEdit((was) => ({
                       ...(was && EDIT_DRAFT.typed(was) ? was : edit),
                       ...next,
+                      ...(saving && { stage: "compare" as const }),
                     }))
                   }
                 />
@@ -1448,7 +1535,7 @@ export function useSkillsSection({
                 )}
                 <SaveRow
                   line={[
-                    ...(since ? [W.overIt] : []),
+                    ...(since && over === since ? [W.overIt] : []),
                     ...(followers.length > 0
                       ? [W.follow(botsNamed(bots, followers), followers.length)]
                       : unknown
@@ -1510,17 +1597,17 @@ export function useSkillsSection({
             {toldAt("text")}
             {errorAt("text")}
           </SettingsGroup>
-          {editable && !edit && (
+          {canManage && !edit && (
             <button
               type="button"
               className="button sk-delete"
               data-variant="quiet"
               data-tone="danger"
-              aria-disabled={waits}
+              aria-disabled={waits || !read || textUnread?.of === place}
               onClick={() => {
-                if (waits) return;
+                if (waits || !read || textUnread?.of === place) return;
                 hush();
-                setDeleting(place);
+                setDeleting({ place, read });
               }}
             >
               {W.delete}

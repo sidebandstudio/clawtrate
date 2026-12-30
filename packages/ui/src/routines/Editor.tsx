@@ -5,7 +5,9 @@
 // and not known, which offers a check that only reads and a separate retry.
 
 import {
+  ENGINE_UNCONFIRMED,
   changedFields,
+  sameSchedule,
   fieldsOf,
   listedBots,
   randomId,
@@ -43,6 +45,7 @@ import { ChevronIcon, ClockIcon, CloseIcon } from "../icons.tsx";
 import { Dialog, focusInside } from "../bots/Dialog.tsx";
 import { Note, Select } from "../bots/parts.tsx";
 import { RoutineModel } from "../bots/BotsModel.tsx";
+import { useNowUntil } from "../bots/UsedUp.tsx";
 import {
   draftOf,
   AT_A_TIME,
@@ -56,6 +59,8 @@ import {
   problems,
   SCHEDULE_KINDS,
   nextRunLine,
+  scheduleOf,
+  skipGuard,
   WEEK_DAYS,
   whenWords,
   withKind,
@@ -75,7 +80,7 @@ import { atStart, machineName } from "../format.ts";
 import { othersRoutineWords } from "../others-chat-words.ts";
 import { TimeScale } from "./TimeScale.tsx";
 import { draftFiles, Files, filesProblem, useNamedFiles } from "./Files.tsx";
-import { ROUTINE_FILES } from "./words.ts";
+import { nextRunWords, previewTime, ROUTINE_FILES } from "./words.ts";
 
 /** A new routine may start from a filled form (a template, a copy, a day on the calendar). */
 export type EditorTarget =
@@ -150,11 +155,12 @@ const keptAs = (engineId: string, target: EditorTarget, pairing: string): string
   // A copy's goes with the routine it is of.
   if (source && "routine" in source)
     return sheetKey(engineId, target.botId, "routine", source.routine, pairing, "copy");
-  const { name = "", text = "", when, date = "" } = target.from ?? {};
+  const { name = "", text = "", when, date = "", files = [] } = target.from ?? {};
   const day = when === "once" ? date : "";
-  // The same words from another chat are another routine.
+  // The same words from another chat, or with other files, are another routine.
   const chat = source ? [source.chat] : [];
-  const start = sha256Hex(utf8Bytes(JSON.stringify([name, text, day, ...chat])));
+  const own = files.map((file) => file.id);
+  const start = sha256Hex(utf8Bytes(JSON.stringify([name, text, day, ...chat, ...own])));
   return sheetKey(engineId, target.botId, "new-routine", start, pairing);
 };
 
@@ -167,18 +173,67 @@ function Preview({
   on,
   engine,
   edit,
+  clearsSkip,
 }: {
   draft: Draft;
   now: number;
   on: string;
   engine: boolean;
   edit: PreviewEdit | undefined;
+  clearsSkip: boolean;
 }) {
-  const { text, hasNext } = nextRunLine(draft, now, on, engine, edit);
+  // A new or changed interval starts at Save. Keep its preview current even while
+  // the person leaves the form open without typing.
+  const interval = draft.when === "every" && !draft.cron.trim();
+  const [minute, setMinute] = useState(now);
+  useEffect(() => {
+    if (!interval) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = () => {
+      const at = Date.now();
+      setMinute(at);
+      timer = setTimeout(tick, 60_000 - (at % 60_000));
+    };
+    tick();
+    return () => clearTimeout(timer);
+  }, [interval]);
+  const routine = edit?.current;
+  const skipAt = routine?.skipAt;
+  const current = useNowUntil([skipAt]);
+  const schedule = scheduleOf(draft);
+  const pending = routine?.skipAction === "undo" && skipAt !== undefined;
+  const unchanged = routine && sameSchedule(routine.schedule, schedule);
+  // Save mine anyway writes only fields changed since opening. A name-only edit
+  // keeps the other device's schedule and its pending skip.
+  const keeping = unchanged || (edit && sameSchedule(edit.original.schedule, schedule));
+  const saved =
+    unchanged && routine.enabled && !routine.gated && schedule.kind === "every"
+      ? routine.nextRunAt
+      : undefined;
+  const next = routine?.enabled ? routine.nextRunAt : null;
+  const { text, hasNext } =
+    pending && keeping
+      ? {
+          text: `Next run · ${next === null ? nextRunWords(routine, current) : previewTime(routine, next, current)}`,
+          hasNext: true,
+        }
+      : nextRunLine(draft, interval ? minute : now, on, engine, edit, saved ?? undefined);
   return (
     <p className="r-preview" aria-live={hasNext ? "polite" : undefined} data-testid="preview">
       <ClockIcon />
-      <span>{text}</span>
+      <span>
+        {text}
+        {pending && (
+          <>
+            <br />
+            {keeping
+              ? `Skipping · ${previewTime(routine, skipAt, current)}`
+              : clearsSkip
+                ? "Saving this schedule clears the skip."
+                : "Undo the skip before changing the schedule."}
+          </>
+        )}
+      </span>
     </p>
   );
 }
@@ -268,7 +323,7 @@ export function Editor({
   const [mode, setMode] = useState(left?.mode ?? target);
   const id = mode.mode === "edit" ? mode.routine.id : null;
   const cached = store.routines.find((each) => each.id === id);
-  const removed = id !== null && store.removed?.id === id;
+  const removed = id !== null && !cached && store.removed?.id === id;
   // The global list is capped; only a gateway read or removal event can confirm deletion.
   const [read] = useKeyedRead(
     id && !cached && !removed && connection.status === "connected"
@@ -368,10 +423,11 @@ export function Editor({
   const source = target.mode === "new" ? target.source : undefined;
   const fromMessage = source && "chat" in source ? source.chat : null;
   const main = fromMessage === null ? tasks?.find((each) => each.isMain === true) : undefined;
-  const candidate =
-    fromMessage === null
-      ? openChat
-      : tasks?.find((each) => each.key === fromMessage && !each.teamChat);
+  // Opened through a link it can be in no list: the engine answers for it, also when it is gone.
+  const written =
+    tasks?.find((each) => each.key === fromMessage) ??
+    (openChat?.key === fromMessage ? openChat : undefined);
+  const candidate = fromMessage === null ? openChat : written?.teamChat ? undefined : written;
   const chat =
     candidate?.botId === draft.botId && !candidate.channel && !candidate.cantWrite
       ? candidate
@@ -475,6 +531,8 @@ export function Editor({
     },
     [gateway, sheetId],
   );
+  const current = changed ?? live ?? accepted;
+  const guard = current && skipGuard(connection, current);
   const set = (change: Partial<Draft>) => setDraft((each) => ({ ...each, ...change }));
 
   const focusField = (field: keyof Problems) => {
@@ -619,6 +677,7 @@ export function Editor({
             edit: fields,
             expected: { ...asked.expected, updatedAt: against!.updatedAt },
             stamp,
+            ...guard,
           })
         : // Let the desktop copy's queued change go to the host first.
           Promise.resolve().then(() =>
@@ -831,7 +890,8 @@ export function Editor({
             </>
           ) : (
             <>
-              <strong>Not confirmed.</strong> {save.error} This may or may not have saved.{" "}
+              <strong>Not confirmed.</strong>{" "}
+              {save.error !== ENGINE_UNCONFIRMED && `${save.error} `}This may or may not have saved.{" "}
               {c.status === "failed"
                 ? `Couldn't check: ${c.error}`
                 : `Check what ${on} has before saving again.`}
@@ -981,10 +1041,16 @@ export function Editor({
     </label>
   );
 
-  const current = changed ?? live ?? accepted;
   const edit = !deleted && original && current ? { original, current } : undefined;
   const preview = (
-    <Preview draft={draft} now={checkedAt ?? now} on={on} engine={engine} edit={edit} />
+    <Preview
+      draft={draft}
+      now={checkedAt ?? now}
+      on={on}
+      engine={engine}
+      edit={edit}
+      clearsSkip={!!guard}
+    />
   );
   let when: ReactNode;
   if (draft.locked) {

@@ -74,6 +74,19 @@ const openCodeRow = (html: string) => {
   return start === -1 ? null : html.slice(start, html.indexOf("</li>", start));
 };
 
+it("#7464: Setup shows Needs a paid plan without a green dot, and the person can still go on", () => {
+  const html = page(null, true, { claude: "needs-plan", codex: "not-signed-in" });
+  expect(html).toContain("Needs a paid plan");
+  expect(html).not.toMatch(/fr-dot|>Ready<|Your Claude plan/);
+  // Claude Code doesn't always name a plan somebody pays for: only a run tells.
+  expect(html).toContain(`data-variant="primary">${W.start}<`);
+  expect(html).toContain(W.skip);
+  expect(html.replaceAll("&#x27;", "'")).not.toContain(W.set);
+  const other = page(null, true, { claude: "needs-plan", codex: "ready" });
+  expect(other).toContain("Needs a paid plan");
+  expect(other).toContain(`data-variant="primary">${W.start}<`);
+});
+
 describe("OpenCode on the first-run page", () => {
   it("is listed once it is on the computer, after Claude Code and Codex; until then it folds under More agents, closed", () => {
     for (const first of [true, false])
@@ -507,6 +520,27 @@ describe("Before setup", () => {
     levels: [],
     defaultLevel: null,
   });
+  it("#7464: setup never promises a first bot on an account that named no paid plan", () => {
+    const agents = [row("claude", "ready")];
+    const unpaid = account("claude", { namesNoPaidPlan: true });
+    const accounts = { ...initialAccountsState, accounts: [unpaid] };
+    expect(firstAnswer(agents, "studio", accounts, 0)).toBeNull();
+    expect(firstAnswer(agents, "studio", { ...accounts, models: [model("claude")] }, 0)).toBeNull();
+    const paid = account("claude", { id: "claude:work", label: "Work", startsHere: true });
+    expect(
+      firstAnswer(
+        agents,
+        "studio",
+        {
+          ...accounts,
+          accounts: [unpaid, paid],
+          models: [model("claude")],
+        },
+        0,
+      ),
+    ).toContain("Work");
+  });
+
   it("#6452: the first plan comes from New bot, even when listed second, and never from its title", () => {
     const agents = [row("claude", "ready"), row("codex", "ready")];
     const claude = account("claude", { title: "Your Claude Max plan" });

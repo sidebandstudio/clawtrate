@@ -6,6 +6,7 @@
   min-height: 0;
 }
 .app-surface-page {
+  grid-template-rows: minmax(0, 1fr);
   flex: 1 1 auto;
   min-height: 0;
 }
@@ -46,6 +47,15 @@
   min-width: 0;
   margin: 0;
   overflow-wrap: anywhere;
+}
+.app-surface-bar[data-review] {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-height: min(32vh, 12rem);
+  overflow-y: auto;
+}
+.app-surface-bar[data-review] p {
+  flex: 0 0 100%;
 }
 .app-surface-bar[data-quiet] p {
   flex: none;

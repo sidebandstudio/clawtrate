@@ -89,6 +89,11 @@ export type GatewayAccount = {
   detail?: string;
   /** On the engine: the plan's short name as its agent reports it ("max", "plus"), when it does. */
   plan?: string;
+  /**
+   * On the engine: its agent is signed in and named no paid plan, nor ever one before, and no run on
+   * it ever finished. Absent where any of that isn't known.
+   */
+  namesNoPaidPlan?: true;
   /** On the engine, for one a person can rename: the longest name the engine takes. */
   nameMax?: number;
   /** On the engine, on the one subscription of its agent that new bots start on. */
@@ -114,11 +119,16 @@ export type GatewayAccount = {
     skips?: true;
   };
   /**
+   * On the engine, while the last reading of its plan's own limits has one full, also by use outside
+   * Clawtrate: when the last of those resets (#7386).
+   */
+  fullUntil?: number;
+  /**
    * On the engine, a named one's own sign-in, as its program's last finished look of its own folder
    * found it: `unchecked` until one has finished. Absent on an agent's own, whose `status` is its
    * agent's, and from an engine that doesn't say.
    */
-  ownSignIn?: "ready" | "not-signed-in" | "not-found" | "unchecked" | "unknown";
+  ownSignIn?: Exclude<EngineAgent["state"], "looking">;
   /** With `ownSignIn` `not-signed-in`: its program couldn't be reached, so it isn't confirmed. */
   ownSignedOutBecause?: "unreachable";
   /** With `ownSignIn`: one added in Clawtrate that the engine knows was never signed in. */
