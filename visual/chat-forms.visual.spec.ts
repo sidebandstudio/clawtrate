@@ -30,7 +30,11 @@ const FORM = `<label>Draft<input id="draft"></label><button id="save">Save</butt
 
 /** The chat Otto made an app in, with a form that keeps nothing. */
 async function openApp(page: Page) {
-  await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed&apps=chat`);
+  // An app keeps the design it opened with, so the form is in place before the chat is opened.
+  await openFixture(
+    page,
+    "scene=main&bot=otto&task=agent:otto:backup-check&access=admin&panel=closed&apps=chat",
+  );
   await page.evaluate((form) => {
     const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
     const invoke = fixture.invoke.bind(fixture);
@@ -43,8 +47,6 @@ async function openApp(page: Page) {
       return command.type === "readAppSource" ? { ...(answer as object), source: form } : answer;
     };
   }, FORM);
-  // The first card began with the sample's own form.
-  await toOtherTask(page);
   await toOpenTask(page);
   const card = page.getByTestId("app-card");
   const inside = card.frameLocator("iframe");
@@ -178,6 +180,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440"))
       }));
       await toOpenTask(page);
       await expect(draft).toHaveValue("Slow squats");
+      // The form is short: its frame leaves the bar under it free to press.
       await expect(card.getByText("New design ready")).toBeVisible();
       await card.getByRole("button", { name: "Switch design" }).click();
       await page.getByRole("alertdialog").getByRole("button", { name: "Switch design" }).click();
@@ -215,7 +218,12 @@ for (const size of SIZES.filter(({ name }) => name === "1440"))
     test("#7990: a page the bot revised meanwhile gives back what was typed, to copy or discard", async ({
       page,
     }) => {
-      const { idea } = await openPage(page);
+      const { sheet, idea } = await openPage(page);
+      await sheet.getByRole("button", { name: "Mark an edit" }).click();
+      await sheet.frameLocator("iframe").locator("#title").click();
+      await sheet.getByRole("textbox", { name: /^Describe the edit: / }).fill("Shorter, please.");
+      await sheet.getByRole("button", { name: "Add edit" }).click();
+      await sheet.getByRole("button", { name: "Apply 1 edit" }).click();
       await idea.fill("Plant beans");
       await toOtherTask(page);
       await expect(away(page)).toHaveCount(1);

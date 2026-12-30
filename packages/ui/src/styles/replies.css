@@ -530,6 +530,8 @@
 }
 .interactive-content {
   display: grid;
+  /* A page shorter than a frame's own 150px would cover the bar under it. */
+  grid-template-rows: minmax(0, 1fr);
   min-width: 0;
 }
 .interactive-content iframe {

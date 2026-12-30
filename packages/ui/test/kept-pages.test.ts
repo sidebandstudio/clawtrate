@@ -1,7 +1,7 @@
 // The pages put away with what is unfinished in them (#7990): how many, whose, and what is left of
 // one that has to go. The frames are stand-ins that only know where they are.
 import { initialState, type ClawtrateState } from "@clawtrate/core";
-import { afterAll, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { lostWords, whereLost } from "../../../apps/desktop/src/main/lost-words.ts";
 import { followUnsent } from "../src/unsent-here.ts";
 import { createKeptPages, MAX_PAGES_PUT_AWAY, type TypedField } from "../src/work/KeptPages.tsx";
@@ -27,7 +27,11 @@ class Box {
 }
 let moves = true;
 vi.stubGlobal("Element", Box);
-vi.stubGlobal("document", { createElement: () => new Box() });
+vi.stubGlobal("document", {
+  createElement: () => new Box(),
+  addEventListener: () => {},
+  removeEventListener: () => {},
+});
 afterAll(() => vi.unstubAllGlobals());
 
 const placeOf = (task: string, over: { home?: string; engine?: string; pairing?: string } = {}) =>
@@ -62,6 +66,11 @@ beforeEach(() => {
   store.follow(now());
 });
 const props = { source: "", title: "Garden", onClose() {}, onHeight() {} };
+// The words waiting are counted for the whole window: a test leaves none for the next.
+afterEach(() => {
+  for (const page of store.pages()) store.forget(page.place);
+  store.follow(now({}, { botHomes: [] }));
+});
 const open = (place: string, version = "1", more: object = {}) =>
   store.attach(slot, place, version, null, { ...props, ...more });
 function type(place: string, words: string, version = "1", more: object = {}) {

@@ -142,7 +142,7 @@
       if (node.getAttribute(name) !== value) node.setAttribute(name, value);
   }
   // Only the display sees browser edits. A worker's redraw can clear a field or remove it,
-  // but cannot report an edit. Keep comparisons here and send only the flag.
+  // but cannot report an edit. Keep comparisons here.
   const originalFields = new WeakMap();
   // An empty value can be the person's edit, or the page clearing a field after Save.
   const editedFields = new Map();
