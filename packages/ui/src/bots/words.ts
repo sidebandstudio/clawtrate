@@ -65,7 +65,7 @@ export const FIRST_PERMISSION = {
  * no agent given, only what every agent asks about.
  */
 export const askFirstLine = (name: string, agent?: string | null, isNew = false): string =>
-  `${name} asks you before it changes anything or ${asksAboutCommands(agent ?? "", isNew || !agent)}.`;
+  `${name} asks${isNew ? " you" : ""} before it changes anything or ${asksAboutCommands(agent ?? "", isNew || !agent)}.`;
 /** After it, where the bot's apps are and it changes their entries with no card. */
 export const APPS_UNASKED =
   "It can change entries in its apps without asking. You can undo that under What changed.";

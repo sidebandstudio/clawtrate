@@ -2,7 +2,7 @@
 // asked from it answered and asked for, each read from the task it is in, and where each stands.
 // Nothing is kept for it, and nothing here says more than those tasks' own reads.
 import type { DatabaseSync } from "node:sqlite";
-import { botAppCount } from "../apps/apps.ts";
+import { botUnsavedApps } from "../apps/apps.ts";
 import {
   pageAsked,
   pageOf,
@@ -154,9 +154,9 @@ export const BOT_TEAM_CHAT_READERS: Record<string, Reader> = {
   },
   /**
    * What deleting the bot would change for its teams, for good, and who waits for its answer now:
-   * the question before it names these.
+   * the question before it names these. `mayDelete` is the engine's word for who asks, never the app's.
    */
-  "bot.teams"(db, { botId, deleting }) {
+  "bot.teams"(db, { botId, deleting, mayDelete }) {
     if (typeof botId !== "string") return { refused: "Bad read." };
     const teams = db
       .prepare(
@@ -174,11 +174,12 @@ export const BOT_TEAM_CHAT_READERS: Record<string, Reader> = {
         leads: row.leads === 1,
         chats: Number(row.chats),
       }));
+    // Unsaved apps go too, even those hidden from the list.
+    const appIds = deleting === true ? botUnsavedApps(db, botId) : undefined;
     const value = {
       teams,
       waiting: waitingFor(db, botId),
-      // Count unsaved apps even when hidden from the list.
-      ...(deleting === true && { appCount: botAppCount(db, botId) }),
+      ...(appIds && { appCount: appIds.length, ...(mayDelete === true && { appIds }) }),
     };
     return { value };
   },

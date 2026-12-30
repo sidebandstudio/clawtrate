@@ -2,6 +2,7 @@ import {
   cleanJob,
   isProposalRefused,
   NEEDS_A_JOB,
+  randomId,
   sameStamp,
   type ClawtrateState,
 } from "@clawtrate/core";
@@ -20,7 +21,7 @@ import { AskFirstChoice, RadioRow } from "../components/AskFirstChoice.tsx";
 import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
 import type Svg from "react-native-svg";
 import { jobGiven, JOB_PROMPT, type SetupAsk } from "../../../../packages/ui/src/bots/setup-ask.ts";
-import { createOutcome } from "../../../../packages/ui/src/bots/first-request.ts";
+import { createCommand, createOutcome } from "../../../../packages/ui/src/bots/first-request.ts";
 import {
   asksNotYetFact,
   asksNotYetLine,
@@ -68,7 +69,6 @@ import {
   createFailedWords,
   useRefreshAccounts,
   drawBotPicture,
-  engineCreate,
   firstLook,
   newBotFoot,
   newBotSetup,
@@ -158,7 +158,7 @@ export function NewBotSheet({
 function NewBot({
   state,
   draft,
-  setDraft,
+  setDraft: patch,
   onClose,
   onCreated,
   onImport,
@@ -166,7 +166,7 @@ function NewBot({
 }: {
   state: ClawtrateState;
   draft: NewBotDraft;
-  setDraft: (patch: Partial<NewBotDraft>) => void;
+  setDraft: ReturnType<typeof useNewBotDraft>["patch"];
   onClose: () => void;
   onCreated: (botId: string, ask?: SetupAsk) => void;
   onImport?: () => void;
@@ -192,13 +192,13 @@ function NewBot({
   const connected = same && connection.status === "connected";
   const admin = connected && connection.canManage;
   const hasJob = jobGiven(draft.job);
-  const onAccount = draft.step === "account" && hasJob;
+  const creation = same ? accounts.creation : null;
+  const partial = creation?.status === "partial" ? creation : null;
+  const onAccount = !!partial || (draft.step === "account" && hasJob);
   const [startLook] = useState(() => firstLook(simulator));
   const picture = draft.picture ?? startLook;
-  // Kept in the draft, so New bot reopens on the same look.
-  useEffect(() => {
-    if (!draft.picture) setDraft({ picture: startLook });
-  }, [draft.picture, setDraft, startLook]);
+  // The automatic picture alone isn't a draft.
+  const setDraft = (change: Partial<NewBotDraft>) => patch({ picture, ...change });
   const [looking, setLooking] = useState(false);
   const name = draft.name.trim() || "New bot";
   const svg = useRef<Svg>(null);
@@ -241,8 +241,18 @@ function NewBot({
         ? answering[0]!.id
         : null;
   useEffect(() => {
-    if (onAccount && draft.account === null && named) setDraft({ account: named });
-  }, [draft.account, named, onAccount, setDraft]);
+    if (draft.suggested && !draft.picture) void patch({ picture });
+    // An automatic replacement loses permission to work without asking, never the receipt id.
+    if (
+      ready &&
+      on &&
+      draft.account &&
+      !shared.some((a) => a.id === draft.account && a.status !== "not-found")
+    )
+      void setDraft({ account: null, permissions: "ask", tried: draft.tried });
+    else if (!partial && onAccount && draft.account === null && named)
+      void setDraft({ account: named, tried: draft.tried });
+  });
   const plan = currentRead && !setup ? accountPlan(accounts, draft.account) : null;
   // Only the engine keeps it; an agent it can't hold to ask first keeps working without asking.
   const canAskFirst = !decidesItself(state.engineAgents, plan?.provider);
@@ -253,8 +263,6 @@ function NewBot({
   // On the engine, why the account chosen can't answer: Create stays off, and the line under it says.
   const chosen = on === undefined ? undefined : shared.find((a) => a.id === draft.account);
   const cantRun = chosen && on ? engineCreateLine(chosen, answering.length > 0, on) : null;
-  const creation = same ? accounts.creation : null;
-  const partial = creation?.status === "partial" ? creation : null;
   // Finish and a check after an uncertain Create use the original creation plan.
   const canGoBack = !partial && !creation?.uncertain;
   const foot = newBotFoot(
@@ -343,12 +351,11 @@ function NewBot({
       const submission = resuming
         ? retainedSubmission
         : { text: cleanJob(draft.job), gatewayId: stamp.gatewayId, name, botId: null };
-      if (!resuming) setDraft({ submittedJob: submission });
       const job = submission?.text ?? cleanJob(draft.job);
+      const commandId = draft.tried ?? randomId();
       const made =
         !finish && engine && plan?.account
-          ? engineCreate(
-              draft.tried,
+          ? createCommand(
               {
                 ...plan,
                 account: plan.account,
@@ -358,15 +365,19 @@ function NewBot({
                 permissions,
                 ...(draft.suggested && { proposal: draft.suggested }),
               },
-              picture,
               stamp,
+              commandId,
             )
           : null;
-      if (made) setDraft({ tried: made.tried });
+      if (made) {
+        // Keep the id before the engine can make a bot whose answer the phone never sees.
+        await setDraft({ submittedJob: submission, tried: commandId });
+        if (!live()) return;
+      } else if (!resuming) void setDraft({ submittedJob: submission });
       const result = finish
         ? await send({ type: "finishBot", botId: finish, stamp })
         : await send(
-            made?.command ?? {
+            made ?? {
               type: "createBot",
               name: draft.name.trim(),
               job,
@@ -387,10 +398,9 @@ function NewBot({
         else if (submission) setDraft({ submittedJob: { ...submission, botId: result.botId } });
       }
     } catch (error) {
+      if (!active.current || !sameStamp(stamp, client.store.get().connection)) return;
       // Refused: the next press is a new Create.
       if (createOutcome(error) === "refused") setDraft({ tried: null });
-      // Its card can't be used any more: what is filled in stays, as the person's own, and the next
-      // press makes an ordinary bot of it.
       const said = error instanceof Error ? error.message : String(error);
       if (draft.suggested && isProposalRefused(said)) setDraft({ suggested: undefined });
       if (live()) {

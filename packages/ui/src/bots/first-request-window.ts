@@ -235,6 +235,24 @@ export function choicesUsable(
 const MAKING_LOOK_MS = 1_000;
 const MAKING_LOOKS = 20;
 
+/** Wait for an in-progress Create before deciding whether to offer it again. */
+export async function readMade(
+  bridge: Pick<ClawtrateBridge, "invoke">,
+  stamp: GatewayStamp,
+  commandId: string,
+): Promise<BotMade> {
+  const read = (): Promise<BotMade> =>
+    bridge
+      .invoke({ type: "readBotMade", commandId, stamp })
+      .catch(() => ({ kind: "unread" }) as const);
+  let became = await read();
+  for (let tries = 0; became.kind === "making" && tries < MAKING_LOOKS; tries += 1) {
+    await new Promise<void>((resolve) => setTimeout(resolve, MAKING_LOOK_MS));
+    became = await read();
+  }
+  return became;
+}
+
 /**
  * What became of a Create whose answer was lost and that can't go again as it was pressed: the
  * engine is only asked, by the Create's id, and makes nothing. `made`: the bot it made. `later`: not
@@ -246,15 +264,7 @@ async function createBecame(
 ): Promise<{ made: CreatedBot } | "not-made" | "later"> {
   const { gatewayId, target } = bridge.getState().connection;
   if (gatewayId !== attempt.on) return "later";
-  const read = (): Promise<BotMade> =>
-    bridge
-      .invoke({ type: "readBotMade", commandId: attempt.id, stamp: { gatewayId, target } })
-      .catch(() => ({ kind: "unread" }) as const);
-  let became = await read();
-  for (let tries = 0; became.kind === "making" && tries < MAKING_LOOKS; tries += 1) {
-    await new Promise<void>((resolve) => setTimeout(resolve, MAKING_LOOK_MS));
-    became = await read();
-  }
+  const became = await readMade(bridge, { gatewayId, target }, attempt.id);
   if (became.kind === "made") {
     const { botId } = became;
     const createdAt = bridge.getState().bots.find((bot) => bot.id === botId)?.createdAt;

@@ -1879,3 +1879,32 @@ describe("#5276: a routine skipped while its plan was used up on iPhone", () => 
     expect(of(drawn, "runRoutineNow")).toEqual([]);
   });
 });
+
+it("#8282: a Stop held while the next run starts stops neither run", async () => {
+  const pace = paced();
+  const made = await onEngine(
+    [[PAUSE, { type: "say", pieces: ["Both disks have room."] }], [PAUSE]],
+    pace,
+  );
+  await made.send();
+  await until(() => made.t().runs[0]?.state === "running");
+  await made.chat.session.apply({
+    type: "sendMessage",
+    key: made.chat.key,
+    text: "And the backup?",
+    mode: "queue",
+    attachmentIds: [],
+  });
+  const drawn = await drawEngine(made);
+  const held = one(drawn, "stop");
+  await act(async () => {
+    await pace.next();
+    await until(() => made.t().runs[1]?.state === "running");
+  });
+  // Pressability drops a press whose button is gone.
+  expect(one(drawn, "stop") === held).toBe(false);
+  await press(one(drawn, "stop"));
+  expect(of(drawn, "stopRun")).toEqual([
+    { type: "stopRun", key: made.chat.key, runId: made.t().runs[1]!.id },
+  ]);
+});

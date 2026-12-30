@@ -3,6 +3,8 @@ import {
   AVATAR_FAMILIES,
   AVATAR_PARTS,
   sameStamp,
+  cleanJob,
+  encodeAvatarChoice,
   type ClawtrateState,
   firstChoice,
   pictureWithChoice,
@@ -11,12 +13,14 @@ import {
   type AccountsState,
   type AvatarChoice,
   type BotCreationState,
+  type BotMade,
+  type BridgeSession,
   type BotTeamPress,
   type BridgeCommand,
   type GatewayAccount,
   type GatewayStamp,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import {
   createCommand,
   createOutcome,
@@ -42,6 +46,7 @@ import {
   sharedAccounts,
 } from "../../../../packages/ui/src/bots/words.ts";
 import { atStart, engineMachine } from "../../../../packages/ui/src/format.ts";
+import { MAX_DRAFTS, type Drafts } from "../drafts.ts";
 import { refusalWords } from "./composer.ts";
 
 export const STARTER = firstChoice("clawling", "blue");
@@ -108,15 +113,16 @@ export type NewBotDraft = {
   name: string;
   job: string;
   submittedJob: { text: string; gatewayId: string; name: string; botId: string | null } | null;
-  /** Null until New bot opens and gives it `firstLook`. */
+  /** Null until the first edit keeps the look New bot opened with. */
   picture: AvatarChoice | null;
   account: string | null;
   /** Unset: it asks before changes. */
   permissions?: "full" | "ask";
-  /** The Create a press sent on the engine and no answer ended (`engineCreate`). */
-  tried: TriedCreate | null;
-  /** The card of a bot's suggestion it was opened from, which its Create names. */
+  /** The command id stays with the press, even if the models change while the phone is away. */
+  tried: string | null;
   suggested?: BotTeamPress | undefined;
+  /** A refused suggestion becomes an ordinary draft, with the earlier one still waiting. */
+  previous?: NewBotDraft | undefined;
 };
 
 export const freshNewBot = (): NewBotDraft => ({
@@ -167,55 +173,93 @@ export function newBotSetup(
   return ask && !automatic ? { ...ask, state: "unasked" as const } : ask;
 }
 
-export function useNewBotDraft(gatewayId: string | null) {
-  const [draft, setDraft] = useState(freshNewBot);
-  // The person's own draft, put by while New bot holds a bot's suggestion.
-  const own = useRef<NewBotDraft | null>(null);
-  // Each suggestion as it was when New bot was left, by its card, until its bot is made (#5864).
-  const suggestions = useRef(new Map<string, NewBotDraft>());
-  const cardOf = ({ messageId, proposalId }: BotTeamPress) =>
-    JSON.stringify([messageId, proposalId]);
-  const [gateway, setGateway] = useState(gatewayId);
-  if (gatewayId !== null && gatewayId !== gateway) {
-    setGateway(gatewayId);
-    // The card is on the engine it was read from: what was filled in stays, as the person's own.
-    if (gateway !== null)
-      setDraft((current) => ({
-        ...current,
-        account: null,
-        submittedJob: null,
-        suggested: undefined,
-      }));
-  }
-  const ownAgain = (current: NewBotDraft, otherwise: NewBotDraft) =>
-    current.suggested ? (own.current ?? freshNewBot()) : otherwise;
+export function useNewBotDraft(
+  connection: ClawtrateState["connection"],
+  {
+    drafts,
+    send,
+    redact,
+  }: { drafts: Drafts; send: BridgeSession["apply"]; redact: (text: string) => string },
+) {
+  const { gatewayId, target, connectedAt, status, pairingId } = connection;
+  const { key } = drafts.place(connection, JSON.stringify(["new-bot", pairingId]));
+  const read = () => drafts.newBot(key);
+  const saved = useSyncExternalStore(drafts.subscribe, read);
+  const draft = saved?.draft ?? freshNewBot();
+  const save = (next: NewBotDraft, suggestions = read()?.suggestions ?? []) =>
+    drafts.setNewBot(
+      key,
+      next.name || next.job || next.picture || next.suggested || next.previous || suggestions.length
+        ? { draft: next, suggestions }
+        : null,
+      redact,
+    );
+  const reset = () => save(read()?.draft.previous ?? freshNewBot());
+  const sent = useRef<string | undefined>(undefined);
+  const commandId = draft.tried;
+  const settle = useEffectEvent((id: string, answer: BotMade) => {
+    const current = read()?.draft;
+    if (current?.tried !== id || sent.current === id) return;
+    if (answer.kind === "made" || answer.kind === "removed") void reset();
+    if (answer.kind === "refused") void save({ ...current, tried: null, submittedJob: null });
+  });
+  useEffect(() => {
+    if (!commandId || commandId === sent.current || !gatewayId || status !== "connected") return;
+    let live = true;
+    // A receipt outlives the phone. No receipt yet still leaves the original id for Retry.
+    void send({ type: "readBotMade", commandId, stamp: { gatewayId, target } })
+      .then((answer) => {
+        if (live) settle(commandId, answer);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [key, commandId, status, gatewayId, target, connectedAt, send]);
   return {
     draft,
-    patch: (patch: Partial<NewBotDraft>) => setDraft((current) => ({ ...current, ...patch })),
-    reset: () =>
-      setDraft((current) => {
-        if (current.suggested) suggestions.current.delete(cardOf(current.suggested));
-        return ownAgain(current, freshNewBot());
-      }),
-    /** New bot filled in with a bot's suggestion, as it was left there before. */
-    suggest: ({ name, job, proposal }: Pick<SuggestedBot, "name" | "job" | "proposal">) =>
-      setDraft((current) => {
-        if (!current.suggested) own.current = current;
-        return (
-          suggestions.current.get(cardOf(proposal)) ?? {
-            ...freshNewBot(),
-            name,
-            job,
-            suggested: proposal,
-          }
-        );
-      }),
-    /** New bot was left: a suggestion's draft is put by for its card, and the person's own is back. */
-    leave: () =>
-      setDraft((current) => {
-        if (current.suggested) suggestions.current.set(cardOf(current.suggested), current);
-        return ownAgain(current, current);
-      }),
+    patch: (patch: Partial<NewBotDraft>) => {
+      if (patch.tried && patch.submittedJob) sent.current = patch.tried;
+      const before = read()?.draft ?? freshNewBot();
+      const next = { ...before, ...patch };
+      // An answer to an earlier Create mustn't clear an edit made while the phone checked.
+      if (
+        before.tried &&
+        patch.tried === undefined &&
+        (before.name.trim() !== next.name.trim() ||
+          cleanJob(before.job) !== cleanJob(next.job) ||
+          (before.picture &&
+            next.picture &&
+            encodeAvatarChoice(before.picture) !== encodeAvatarChoice(next.picture)) ||
+          before.permissions !== next.permissions ||
+          before.account !== next.account)
+      )
+        next.tried = null;
+      return save(next);
+    },
+    reset,
+    suggest: ({ name, job, proposal }: Pick<SuggestedBot, "name" | "job" | "proposal">) => {
+      const { draft: current, suggestions } = read() ?? { draft: freshNewBot(), suggestions: [] };
+      const same = ({ suggested }: NewBotDraft) =>
+        suggested?.messageId === proposal.messageId && suggested.proposalId === proposal.proposalId;
+      if (same(current)) return;
+      const left = suggestions.find(same);
+      const others = suggestions.filter((each) => each !== left);
+      if (current.suggested) others.push({ ...current, previous: undefined });
+      void save(
+        {
+          ...(left ?? { ...freshNewBot(), name, job, suggested: proposal }),
+          previous: current.suggested ? current.previous : current,
+        },
+        others.slice(-MAX_DRAFTS),
+      );
+    },
+    leave: () => {
+      const current = read();
+      if (!current?.draft.suggested) return;
+      const { previous, ...left } = current.draft;
+      void save(previous ?? freshNewBot(), [...current.suggestions, left].slice(-MAX_DRAFTS));
+    },
   };
 }
 

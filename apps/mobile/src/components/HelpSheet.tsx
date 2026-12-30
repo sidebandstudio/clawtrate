@@ -32,7 +32,6 @@ import {
   font,
   foregroundStyle,
   frame,
-  lineLimit,
   listRowBackground,
   listStyle,
   onSubmit,
@@ -69,7 +68,7 @@ import { AgentUpdate, helpProgram } from "./AgentUpdate.tsx";
 import { useSheetAnimation } from "./motion.ts";
 import { ScreenFrame } from "./ScreenFrame.tsx";
 import { SheetHeader } from "./SheetHeader.tsx";
-import { mainButton, SHEET_TURNS } from "./ui.tsx";
+import { mainButton, MultilineField, SHEET_TURNS } from "./ui.tsx";
 import { MoveSheet } from "./WhereItWorks.tsx";
 
 const MARKS: Record<
@@ -522,19 +521,16 @@ function ReportPage({ initial, back }: { initial: string; back: (text: string) =
         >
           <Section modifiers={rows}>
             <UIText modifiers={muted}>{R.edit}</UIText>
-            <TextField
+            <MultilineField
               testID="help-report-text"
-              axis="vertical"
+              min={9}
+              max={16}
               text={field}
               onTextChange={(value) => {
                 setText(value);
                 setStatus("");
               }}
-              modifiers={[
-                accessibilityLabel(R.field),
-                autocorrectionDisabled(),
-                lineLimit({ min: 9, max: 16 }),
-              ]}
+              modifiers={[accessibilityLabel(R.field), autocorrectionDisabled()]}
             />
             {status ? <UIText modifiers={muted}>{status}</UIText> : null}
           </Section>
