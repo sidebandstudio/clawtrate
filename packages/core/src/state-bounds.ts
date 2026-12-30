@@ -1774,6 +1774,7 @@ const connection = object<ConnectionState>()({
   sendsAtReset: FLAG,
   routineGuards: FLAG,
   routineFiles: FLAG,
+  teamRoutines: FLAG,
   routineSkip: FLAG,
   checksBots: FLAG,
   macComputer: FLAG,
@@ -1781,6 +1782,7 @@ const connection = object<ConnectionState>()({
   macTaskAccess: FLAG,
   virtualScreen: FLAG,
   googleAccounts: FLAG,
+  wordsRemoved: NUMBER,
   phoneCodes: FLAG,
   calls: FLAG,
   briefs: FLAG,
@@ -1796,6 +1798,7 @@ const connection = object<ConnectionState>()({
   sendsAsRun: FLAG,
   copySource: FLAG,
   retryTargets: FLAG,
+  skillSamples: FLAG,
   waitsAsSent: FLAG,
   handTo: FLAG,
   branchTask: FLAG,
@@ -2223,6 +2226,8 @@ const task = flagged<Task>()({
   }),
   lastRun: object<NonNullable<Task["lastRun"]>>()({ id: ID, status: ENUM, asks: FLAG }),
   waitsFor: ID,
+  sendsApart: FLAG,
+  runningOn: id(MAX_BRIEF_ID_CHARS),
   activityAt: NUMBER,
   askedFromChat: ID,
   teamPreviewBy: object<NonNullable<Task["teamPreviewBy"]>>()({
@@ -2369,6 +2374,7 @@ const listedModel = {
   supportsFast: FLAG,
   today: NAME,
   note: NAME,
+  price: ENUM,
   noGoogle: FLAG,
 };
 // Only an agent's own pick names the model it starts on, and that row's id is `DEFAULT_MODEL`: no
@@ -3055,6 +3061,11 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       installed: FLAG,
       kind: ENUM,
     }),
+  }),
+  engineCopied: object<NonNullable<ClawtrateState["engineCopied"]>>()({
+    state: ENUM,
+    from: ID,
+    phones: FLAG,
   }),
   engineWork: object<EngineWork>()({
     joined: FLAG,

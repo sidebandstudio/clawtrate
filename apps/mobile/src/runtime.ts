@@ -22,7 +22,7 @@ import { createAttached, type Attached } from "./attached.ts";
 import { historyStamps } from "./bot-files.ts";
 import { createDrafts, type Drafts } from "./drafts.ts";
 import { createOpenApps, type OpenApps } from "./open-apps.ts";
-import { engineClient, noEngine, type PhoneClient } from "./engine.ts";
+import { engineClient, noEngine, watchMachine, type PhoneClient } from "./engine.ts";
 import { engineCodes, forgetEngine, type EngineJoin, type SetupCodes } from "./engine-join.ts";
 import {
   DEVICE_SESSION_ENDED,
@@ -309,7 +309,7 @@ function createRuntime(
           folder: keptFolder(joined),
           device: ios.deviceModel()?.startsWith("iPad") ? "iPad" : "iPhone",
         }
-      : undefined,
+      : { drafts },
   );
   // Once the session ended, or is being let go of here, nothing more of it is dialled or kept.
   let ended = false;
@@ -579,6 +579,7 @@ function createRuntime(
             keepMachine(READS_STORE, scope!, null);
             forgetKept(engineId);
             documentThumbnails.clear();
+            if (machines.get().length === 1) await ios.forgetOpened();
             removeMachine(ios, shown);
           },
         },
@@ -747,7 +748,7 @@ export function throttleSnapshots(
 export function useClawtrateState(): ClawtrateState {
   const { client } = useRuntime();
   const subscribe = useCallback(
-    (changed: () => void) => throttleSnapshots(client.store.subscribe, changed),
+    (changed: () => void) => throttleSnapshots(watchMachine(client.store), changed),
     [client],
   );
   return useSyncExternalStore(subscribe, client.store.get);

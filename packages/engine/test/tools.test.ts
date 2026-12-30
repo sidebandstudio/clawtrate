@@ -1833,6 +1833,68 @@ if (process.argv[2] === "serve") {
     expect(e.record.view((s) => s.openRequests(taskId))).toEqual([]);
   });
 
+  it("#7267: a view says that the bot looks while it takes a picture and for a second after, and never while it types or only writes", async () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const gates = {
+      screenshot: Promise.withResolvers<void>(),
+      type: Promise.withResolvers<void>(),
+    };
+    const started = {
+      screenshot: Promise.withResolvers<void>(),
+      type: Promise.withResolvers<void>(),
+    };
+    const perform = vi.fn<ComputerHost["perform"]>(async ({ action }) => {
+      if (action === "screenshot" || action === "type") {
+        started[action].resolve();
+        await gates[action].promise;
+      }
+      if (action !== "screenshot") return { status: "confirmed" };
+      return { status: "picture", width: 100, height: 100, png: PNG.toString("base64") };
+    });
+    const preview = async () => ({ status: "frame", jpeg: "view" }) as const;
+    const e = await engine({ computerHost: { perform, preview, close: vi.fn() } });
+    e.commit("computer.permission", { botId: "ada", on: true });
+    const { taskId, token } = await e.working();
+    const bot = await e.client(token);
+    const [desk, other] = [await owner(e.server.port), await owner(e.server.port)];
+    const view = async (peer = desk) => {
+      peer.send({ t: "call", id: "v", kind: "computer.view", payload: { taskId, full: false } });
+      return (await peer.next()).value as Record<string, unknown>;
+    };
+    // Before the bot has the Mac there is nothing to say.
+    expect(await view()).not.toHaveProperty("looks");
+    const looking = bot.call("computer", { action: "screenshot" });
+    await started.screenshot.promise;
+    expect(await view()).toMatchObject({ working: true, looks: true });
+    gates.screenshot.resolve();
+    expect((await looking).error).toBe(false);
+    vi.advanceTimersByTime(900);
+    // Two devices are told the same.
+    for (const peer of [desk, other]) expect(await view(peer)).toMatchObject({ looks: true });
+    vi.advanceTimersByTime(200);
+    // No call is out: the bot thinks or writes, however long.
+    for (const peer of [desk, other]) {
+      const said = await view(peer);
+      expect(said).toMatchObject({ working: true });
+      expect(said).not.toHaveProperty("looks");
+    }
+    expect((await bot.call("computer", { action: "screenshot" })).error).toBe(false);
+    const typing = bot.call("computer", { action: "type", text: "A private word" });
+    await started.type.promise;
+    // At once, though it looked less than a second ago, and with nothing of what is typed.
+    const said = await view();
+    expect(said).not.toHaveProperty("looks");
+    expect(JSON.stringify(said)).not.toContain("private word");
+    gates.type.resolve();
+    expect((await typing).error).toBe(false);
+    expect(JSON.stringify(e.record.eventsAfter(0))).not.toContain('"looks"');
+    // Once its run is stopped it has no more to say, though it had just looked.
+    expect((await bot.call("computer", { action: "screenshot" })).error).toBe(false);
+    e.commit("turn.stop", { turnId: e.record.snapshot(taskId).turns[0]!.id });
+    expect(await view()).not.toHaveProperty("looks");
+  });
+
   it("F-145 taking control waits for current input and holds the next bot until handback", async () => {
     const gate = Promise.withResolvers<void>();
     const started = Promise.withResolvers<void>();

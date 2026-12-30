@@ -157,6 +157,50 @@ function composerOf(
 }
 
 describe("the bot a half-written message goes to (#4324)", () => {
+  it("#8350: a message with no bot chosen here stays in this chat when another window chooses Bo", async () => {
+    const world = await adaAndBo();
+    const box = composerOf(world);
+    await box.open();
+    expect(box.chip()).toBeNull();
+    const home = `engine:${world.me.client.state.connection.gatewayId}|${world.key}`;
+    storage.set(ENTRY + home, entryValue("Water the roses", null));
+    storage.set(
+      `clawtrate.draft-hand-to.${home}`,
+      JSON.stringify({ botId: world.bo, name: "Bo", insert: "@Bo" }),
+    );
+    await box.type(WORDS);
+    expect([box.chip(), box.waiting()]).toEqual([null, 0]);
+    expect(keptEntry(home).words).toBe(`Water the roses\n${WORDS}`);
+    expect(storage.get(`clawtrate.draft-hand-to.${home}`)).toBe("null");
+    await box.press("Enter");
+    await box.leave();
+    expect(box.sent).toMatchObject([{ text: WORDS }]);
+    expect(box.sent[0]).not.toHaveProperty("handTo");
+    expect(keptEntry(home).words).toBe("Water the roses");
+    letGoTyped(home);
+    await box.open();
+    expect([box.text(), box.chip(), box.waiting()]).toEqual(["Water the roses", null, 1]);
+    await box.leave();
+  });
+
+  it("#8350: clearing a mixed draft releases the next message while the other copy still waits", async () => {
+    const world = await adaAndBo();
+    const home = `engine:${world.me.client.state.connection.gatewayId}|${world.key}`;
+    storage.set(ENTRY + home, entryValue("Water\nPick", null));
+    storage.set(`clawtrate.draft-hand-to.${home}`, "null");
+    const box = composerOf(world, async () => ({}));
+    await box.open();
+    expect(box.waiting()).toBe(1);
+    storage.set(ENTRY + home, entryValue("Water now\nPick", null));
+    await box.type("");
+    const waiting = box.waiting();
+    await box.type("Next");
+    await box.press("Enter");
+    await box.leave();
+    expect([waiting, box.sent.map((send) => send.text)]).toEqual([0, ["Next"]]);
+    expect(storage.get(`clawtrate.draft-hand-to.${home}`)).toBe("null");
+  });
+
   it.each(["Ada", "Bo"])(
     "#7343: words kept by two versions wait through editing and reopening until @ chooses %s",
     async (name) => {
@@ -379,7 +423,7 @@ describe("the bot a half-written message goes to (#4324)", () => {
     await box.leave();
   });
 
-  it("#4324: Edit on a message queued for the task's own bot never leaves its words with the bot chosen since", async () => {
+  async function queued() {
     // Ada's run waits on the person, so the next message to her is queued.
     const world = await adaAndBo([
       { type: "ask", id: "q", kind: "question", prompt: "Which bed?" },
@@ -392,6 +436,52 @@ describe("the bot a half-written message goes to (#4324)", () => {
     await send("Then the pots.");
     const box = composerOf(world);
     await box.open();
+    return { world, box };
+  }
+
+  it("#8350: Edit keeps a queued message separate from another window's words for Bo", async () => {
+    const { world, box } = await queued();
+    const home = `engine:${world.me.client.state.connection.gatewayId}|${world.key}`;
+    storage.set(ENTRY + home, entryValue(WORDS, null));
+    storage.set(
+      `clawtrate.draft-hand-to.${home}`,
+      JSON.stringify({ botId: world.bo, name: "Bo", insert: "@Bo" }),
+    );
+    await waitUntil(() => box.edit() !== undefined, "the queued message");
+    await act(async () => (box.edit()!.props.onClick as () => void)());
+    await waitUntil(() => box.text().includes("Then the pots."), "its words back");
+    expect([box.chip(), box.text(), keptEntry(home).words]).toEqual([
+      null,
+      "Then the pots.",
+      WORDS + "\nThen the pots.",
+    ]);
+    await box.leave();
+  });
+
+  it("#8350: a second Enter cannot send the other window's replacement for Bo", async () => {
+    const world = await adaAndBo();
+    const home = `engine:${world.me.client.state.connection.gatewayId}|${world.key}`;
+    storage.set(ENTRY + home, entryValue("Hello Ada", null));
+    const box = composerOf(world, async () => ({}));
+    await box.open();
+    expect(box.text()).toBe("Hello Ada");
+    storage.set(ENTRY + home, entryValue("Only for Bo", null));
+    storage.set(
+      `clawtrate.draft-hand-to.${home}`,
+      JSON.stringify({ botId: world.bo, name: "Bo", insert: "@Bo" }),
+    );
+    await box.press("Enter");
+    const after = [box.text(), box.chip(), box.waiting()];
+    await box.press("Enter");
+    await box.leave();
+    expect([after, box.sent.map((s) => [s.text, s.handTo ?? null])]).toEqual([
+      ["", null, 0],
+      [["Hello Ada", null]],
+    ]);
+  });
+
+  it("#4324: Edit on a message queued for the task's own bot never leaves its words with the bot chosen since", async () => {
+    const { box } = await queued();
     await box.chooseBot();
     await box.type(WORDS);
     await waitUntil(() => box.edit() !== undefined, "the queued message");

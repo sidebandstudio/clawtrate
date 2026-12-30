@@ -4,6 +4,7 @@
 import {
   badgeCount,
   initialState,
+  MAX_SERVICE_LINKS,
   type BridgeCommand,
   type ChatServiceName,
   type ClawtrateBridge,
@@ -17,7 +18,6 @@ import { createRequire } from "node:module";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { arrange } from "../src/arrangement.ts";
-import { BridgeProvider } from "../src/bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { pendingCards, placeCards } from "../src/cards/placement.ts";
 import { ServiceCardView } from "../src/cards/ServiceCard.tsx";
@@ -473,7 +473,7 @@ describe("what the chat reads", () => {
   const waiting = [{ seq: 7, stands: "post", service: "slack", place: "#rota", at: 1 }] as const;
 
   /** The hook as the conversation draws it, over an engine that has `has` to tell. */
-  async function chat(has: ServiceWaitCard[]) {
+  async function chat(has: ServiceWaitCard[], initialLinks = links()) {
     const engine = { has, down: false, settled: false };
     const sent: BridgeCommand[] = [];
     let now!: ServiceWaits;
@@ -502,18 +502,23 @@ describe("what the chat reads", () => {
         status: props.connected ? ("connected" as const) : ("reconnecting" as const),
         hello: props.hello,
       };
-      now = useServiceWaits(props.task, props.runs as never, connection, props.links);
+      now = useServiceWaits(
+        props.task,
+        props.runs as never,
+        connection,
+        props.links,
+        bridge.invoke,
+      );
       return null;
     }
     let props: Parameters<typeof Chat>[0] = {
       task: task([...waiting]),
       hello: 1,
       connected: true,
-      links: links(),
+      links: initialLinks,
       runs: [],
     };
-    const element = () =>
-      createElement(BridgeProvider, { bridge, children: createElement(Chat, props) });
+    const element = () => createElement(Chat, props);
     await act(async () => {
       view = create(element());
     });
@@ -544,6 +549,19 @@ describe("what the chat reads", () => {
     expect(now()).toEqual(["post"]);
     engine.has = [card({ stands: "posted" })];
     await change({ task: task(undefined) });
+    expect(now()).toEqual(["posted"]);
+  });
+
+  it("#8259: a posting card retries a failed read when the last wait leaves the task list", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const { change, engine, now } = await chat([card({ stands: "posting" })]);
+    engine.down = true;
+    await change({ task: task(undefined) });
+    expect(now()).toEqual(["posting"]);
+    engine.down = false;
+    engine.has = [card({ stands: "posted" })];
+    await act(async () => void (await vi.advanceTimersByTimeAsync(5_000)));
     expect(now()).toEqual(["posted"]);
   });
 
@@ -685,6 +703,26 @@ describe("what the chat reads", () => {
       expect(now()).toEqual(["post, gone"]);
       await act(() => view!.unmount());
     }
+  });
+
+  it("#8078: a reply beyond the first 64 links opens in its chat and shows how it ended", async () => {
+    const others = links("otto");
+    const full = {
+      ...others,
+      links: Array.from({ length: MAX_SERVICE_LINKS }, (_, i) => ({
+        ...others.links[0]!,
+        id: `o${i}`,
+      })),
+    };
+    const { change, engine, now, sent } = await chat([card()], full);
+    expect(now()).toEqual(["post"]);
+    engine.has = [card({ stands: "posted" })];
+    await change({ task: task(undefined) });
+    expect(now()).toEqual(["posted"]);
+    expect(sent.map(({ type }) => type)).toEqual(["readServiceWaits", "readServiceWaits"]);
+    await change({ task: { ...task(undefined), key: "another" } });
+    expect(now()).toEqual([]);
+    expect(sent).toHaveLength(2);
   });
 
   it("#4187: a chat whose bot has no link asks the engine nothing", async () => {

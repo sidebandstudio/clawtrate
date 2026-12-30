@@ -1780,6 +1780,34 @@ describe("a machine reached over SSH", () => {
     expect(keptOf(runtime)).toBeNull();
   });
 
+  it.each([
+    [{ result: "cut" }, "no-answer"],
+    [{ result: "remove-failed", at: "program" }, "program"],
+  ] as const)("#7443: a failed reconnect cannot hide the removal's %s result", async (last, at) => {
+    const { fake, runtime } = await inUse({}, 60_000);
+    await runtime.useMachine("this");
+    await fake.drop();
+    await until(runtime.client.store, (state) =>
+      state.botHomes?.some((home) => home.kind === "ssh" && !home.connected),
+    );
+    // The reconnect misses the machine. The next SSH call reaches it again.
+    const run = fake.transport.run;
+    fake.transport.run = async (...args) => {
+      fake.transport.run = run;
+      fake.say.down = true;
+      try {
+        return await run(...args);
+      } finally {
+        fake.say.down = false;
+      }
+    };
+    fake.say.remove = last;
+    const result = await runtime.remove();
+    expect(fake.calls).toContain("remove");
+    expect(result).toEqual({ state: "remove-failed", at });
+    expect(keptOf(runtime)?.removal).toEqual(result);
+  });
+
   it("says a removal couldn't reach the machine when neither the revoke nor the removal got there", async () => {
     const { fake, runtime } = await inUse();
     const { say } = fake;

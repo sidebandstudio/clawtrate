@@ -47,13 +47,6 @@ export function useNotificationsSnapshot(
   return host ? snapshot : null;
 }
 
-/** Where the system's own switch for Clawtrate is. */
-const SYSTEM_PLACE: Record<NotificationsSnapshot["platform"], string> = {
-  darwin: "in System Settings › Notifications › Clawtrate",
-  win32: "in Settings › System › Notifications › Clawtrate",
-  other: "in your system's settings",
-};
-
 /** This computer, as the notifications rows name it. */
 const DEVICE_NAME: Record<NotificationsSnapshot["platform"], string> = {
   darwin: "this Mac",
@@ -125,11 +118,18 @@ export function notificationsNote(
   kept = "Kept on this device.",
 ) {
   if (snapshot.enabled === false) return kept;
-  if (snapshot.system === "failed")
-    return `Windows couldn't show the last notification. If none show, look ${SYSTEM_PLACE.win32}. ${kept}`;
-  return snapshot.system === "off"
-    ? `Your system has notifications off for Clawtrate. Turn them on ${SYSTEM_PLACE[snapshot.platform]}. ${kept}`
-    : kept;
+  const warning = systemNotificationWarning(snapshot);
+  return warning ? `${warning} ${kept}` : kept;
+}
+
+export function systemNotificationWarning({
+  system,
+  platform,
+}: Pick<NotificationsSnapshot, "system" | "platform">) {
+  if (system === "failed") return "Windows couldn't show the last notification.";
+  if (system !== "off") return null;
+  const name = platform === "darwin" ? "macOS" : platform === "win32" ? "Windows" : "Your system";
+  return `${name} has notifications off for Clawtrate.`;
 }
 
 /** The grey line under "Notifications on this Mac". */

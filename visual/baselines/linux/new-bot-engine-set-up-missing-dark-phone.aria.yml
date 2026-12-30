@@ -7,8 +7,8 @@
       - list:
         - listitem:
           - paragraph: Install OpenCode
-          - paragraph: Free models, no account needed, or your own provider. Not on this Mac.
+          - paragraph: Use OpenCode without an account or with your own provider. Not on this Mac.
           - button "Install OpenCode": Install
         - listitem:
-          - paragraph: Use free models
+          - paragraph: Use OpenCode's models
   - button "Done"

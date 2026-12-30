@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { ScriptedAgent } from "@clawtrate/agents";
 import { newSendId, sendAgainId } from "@clawtrate/core";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { z } from "zod";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   botEffectHandlers,
@@ -194,6 +195,7 @@ describe("#6634: a bot uses an app", () => {
     const [{ id, revision }] = e.rows(app) as [AppRecord];
     const read = await e.call(run, readAppRecords, { app, collection: "sets", limit: 30 });
     expect(JSON.parse(read.text!)).toEqual({
+      changed: 1,
       matching: 1,
       columns: ["id", "revision", "exercise", "weight", "reps", "done", "day", "at", "side"],
       rows: [[id, revision, "Bench press", 185, 6, null, null, null, null]],
@@ -247,6 +249,101 @@ describe("#6634: a bot uses an app", () => {
     });
     expect(await read({ order: "weight", limit: 3, after: "s2" })).toMatchObject({ ids: ["s3"] });
     expect(await read({ where: { mood: "good" } })).toMatch(/^Sets has no field mood\. It has: /);
+  });
+
+  it("#8452: a filter checks each value and bound against its field before counting", async () => {
+    const e = await tools();
+    const app = e.make();
+    const run = e.asked();
+    const read = async (where: Given) => {
+      const input = { app, collection: "sets", where };
+      const result = await e.call(run, readAppRecords, z.object(readAppRecords.input).parse(input));
+      return result.refused ?? JSON.parse(result.text!).matching;
+    };
+    for (const weight of [10, 1000, 1200])
+      e.add(app, String(weight), {
+        weight,
+        day: "2026-12-22",
+        at: Date.parse("2026-12-22T12:00Z"),
+        done: weight > 10,
+      });
+    expect(await read({ weight: { from: 1000 } })).toBe(2);
+    expect(await read({ weight: { from: "1000", to: "1200" }, done: "true" })).toBe(2);
+    expect(await read({ weight: "10", done: "false" })).toBe(1);
+    expect(await read({ at: "2026-12-22T07:00-05:00", day: { to: "2026-12-22" } })).toBe(3);
+    expect(
+      await read({ createdAt: { from: "1970-01-01T00:00Z" }, exercise: "Squat", reps: null }),
+    ).toBe(3);
+    expect(await read({ exercise: { from: "", to: "Row" } })).toBe(0);
+    for (const weight of ["", "1,000", { from: "1,000" }, { to: "1,000" }])
+      expect(await read({ weight })).toMatch(/weight.*number.*1000/);
+    for (const at of ["2026-12-22", "2026-12-22T12:00", "2026-02-30T12:00Z"])
+      expect(await read({ at: { from: at } })).toMatch(/at.*time.*milliseconds.*Z/);
+    expect(await read({ day: "2026-02-30" })).toMatch(/day.*date.*YYYY-MM-DD/);
+    expect(await read({ exercise: 10 })).toMatch(/exercise.*text.*"/);
+    expect(await read({ done: "yes" })).toMatch(/done.*yesno.*true/);
+    expect(await read({ side: "Both" })).toMatch(/side.*choice.*Left/);
+  });
+
+  it("#8452: a number in text cannot round to another entry's weight", async () => {
+    const e = await tools();
+    const app = e.make();
+    const run = e.asked();
+    e.add(app, "zero", { weight: 0 });
+    e.add(app, "large", { weight: 9007199254740992 });
+    const read = (weight: unknown) =>
+      e.call(run, readAppRecords, { app, collection: "sets", limit: 30, where: { weight } });
+    for (const weight of [
+      "9007199254740993",
+      "9007199254740992",
+      "0.10000000000000001",
+      "1e-400",
+      "1e3",
+      `0.${"0".repeat(400)}1`,
+    ])
+      expect((await read(weight)).refused).toMatch(/weight.*number.*1000/);
+    expect(JSON.parse((await read("-0.00")).text!).matching).toBe(1);
+    expect(JSON.parse((await read({ from: "+000.2500" })).text!).matching).toBe(1);
+  });
+
+  it("#8453: paging by weight detects an edit, addition or removal between pages", async () => {
+    const e = await tools();
+    const app = e.make();
+    const run = e.asked();
+    for (const weight of [10, 20, 30, 40]) e.add(app, String(weight), { weight });
+    const read = async (more: Given = {}) => {
+      const input = { app, collection: "sets", order: "weight", limit: 2, ...more };
+      const result = await e.call(run, readAppRecords, z.object(readAppRecords.input).parse(input));
+      return result.refused ?? JSON.parse(result.text!);
+    };
+    for (const op of [
+      { op: "update", id: "20", set: { weight: 35 }, was: { weight: 20 } },
+      { ...bench({ weight: 15 }), id: "15" },
+      { op: "remove", id: "15", revision: 1 },
+    ]) {
+      const { changed, rows } = await read();
+      const after = rows[1][0];
+      expect(await read({ after, changed })).toMatchObject({ changed, rows: expect.any(Array) });
+      e.ok("app.write", { appId: app, ops: [op] });
+      expect(await read({ after, changed })).toMatch(/changed.*Start over.*limit.*filter/);
+      if (op.op === "update") expect((await read({ after })).warning).toMatch(/changed/);
+    }
+  });
+
+  it("#8453: a bot writing between full pages is told to finish reading before it writes", async () => {
+    const e = await tools();
+    const app = e.make();
+    const run = e.asked();
+    for (let i = 0; i < 101; i++) e.add(app, String(i));
+    const read = (more: Given) =>
+      e.call(run, readAppRecords, { app, collection: "sets", limit: 100, ...more });
+    const { changed, rows } = JSON.parse((await read({})).text!);
+    const after = rows[99][0];
+    await e.call(run, changeAppRecords, { app, ops: [bench()] });
+    const { refused } = await read({ after, changed });
+    expect(refused).toMatch(/Read all pages before changing entries.*filter/);
+    expect(refused).not.toContain("limit");
+    expect(JSON.parse((await read({ after })).text!).warning).not.toContain("limit");
   });
 
   it("#6634: a change is made whole or not at all", async () => {
@@ -1070,6 +1167,50 @@ describe("#6966: what the row of a refused app says to the person", () => {
 });
 
 describe("#6634: a bot proposes a new version", () => {
+  it("#8451: a saved page can be redrawn but cannot take collections", async () => {
+    const e = await tools();
+    const app = e.ok("app.save-page", {
+      taskId: e.taskId,
+      fileId: e.page(),
+      source: "<p>Lifts</p>",
+      values: [["goal", "10"]],
+    });
+    const run = e.asked();
+    const redraw = { app, note: "New title", html: "<p>Sets</p>" };
+    const adds = [SETS];
+    const why = /saved page can't show entries.*new app/;
+    expect((await e.call(run, reviseApp, { ...redraw, adds })).refused).toMatch(why);
+    expect(
+      e.send("app.revise", {
+        appId: app,
+        botId: "pip",
+        kind: "jsx",
+        source: JSX,
+        note: "Track sets",
+        adds,
+      }).error,
+    ).toMatch(why);
+    expect(e.get(app).proposed).toBeNull();
+    expect((await e.call(run, reviseApp, redraw)).text).toContain("Version 2");
+    // Simulate a proposal left waiting by an older engine.
+    e.db
+      .prepare("UPDATE app_versions SET adds_json = ? WHERE app_id = ? AND n = 2")
+      .run(JSON.stringify(adds), app);
+    expect(e.send("app.version.use", { appId: app, n: 2 }).error).toMatch(why);
+    expect((await e.call(run, reviseApp, { ...redraw, note: "Title only" })).text).toContain(
+      "Version 3",
+    );
+    e.ok("app.version.use", { appId: app, n: 3 });
+    expect(e.get(app)).toMatchObject({ collections: [], values: [["goal", "10"]] });
+    // A page that took collections on an older engine still owns the entries on rollback.
+    e.db
+      .prepare("UPDATE apps SET collections_json = ? WHERE id = ?")
+      .run(JSON.stringify(adds), app);
+    e.add(app, "first", { weight: 10 });
+    e.ok("app.version.use", { appId: app, n: 1 });
+    expect(e.rows(app)).toMatchObject([{ id: "first", values: { weight: 10 } }]);
+  });
+
   it("#6634: of a saved app it waits, and touches no entry and no field in use", async () => {
     const e = await tools();
     const app = e.make();

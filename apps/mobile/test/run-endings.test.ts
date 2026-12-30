@@ -1266,6 +1266,7 @@ describe("#5276: Run now on a routine's failed run, on iPhone", () => {
     held: Routine[],
     options: {
       own?: boolean;
+      count?: number;
       connection?: Partial<ClawtrateState["connection"]>;
       answer?: () => Promise<unknown>;
     } = {},
@@ -1300,7 +1301,14 @@ describe("#5276: Run now on a routine's failed run, on iPhone", () => {
           createElement(
             ThemeContext.Provider,
             { value: themeFor("light") },
-            createElement(TurnError, { row: cardOf(options.own), env, onToggle: () => {} }),
+            Array.from({ length: options.count ?? 1 }, (_, i) =>
+              createElement(TurnError, {
+                key: i,
+                row: cardOf(options.own),
+                env,
+                onToggle: () => {},
+              }),
+            ),
           ),
         ),
         { createNodeMock },
@@ -1313,6 +1321,15 @@ describe("#5276: Run now on a routine's failed run, on iPhone", () => {
   }
   const label = (drawn: Drawn) => all(drawn, "turn-error-run-now")[0]?.props.accessibilityLabel;
   const notes = (drawn: Drawn) => all(drawn, "turn-error-run-note").map(textOf);
+
+  it("#8286: 40 failed run cards follow a change to their routine together", async () => {
+    const { drawn, store } = await drawCard([ROUTINE], { count: 40 });
+    expect(all(drawn, "turn-error-run-now")).toHaveLength(40);
+    await act(async () =>
+      store.update((state) => ({ ...state, routines: { ...state.routines, routines: [] } })),
+    );
+    expect(all(drawn, "turn-error-run-now")).toHaveLength(0);
+  });
 
   it("#5276: a routine's failed run offers Run now in place of Try again, and Run once now while the routine is paused", async () => {
     expect(cardOf()).toMatchObject({ tryAgain: null, routine: { id: ROUTINE.id, at: 11 } });

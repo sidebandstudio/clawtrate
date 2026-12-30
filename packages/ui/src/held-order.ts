@@ -75,6 +75,28 @@ export function useHeldRows(
   return { places, kept, drew };
 }
 
+/** The longest what stands above the bots waits under a pointer at rest. */
+export const ABOVE_WAITS_MS = 1000;
+
+/**
+ * What stands above the bots: a row that comes or goes there moves every bot, so while the person
+ * points at the list it is as it was drawn, for a second at most, and for all of a drag (#7423).
+ * `rows` names the rows there are `now`.
+ */
+export function useHeldAbove<T>(now: T, rows: string, pointing: boolean, dragging: boolean): T {
+  const [drawn, setDrawn] = useState({ now, rows });
+  const changed = drawn.rows !== rows;
+  const held = changed && (pointing || dragging);
+  if (changed && !held) setDrawn({ now, rows });
+  const release = useEffectEvent(() => setDrawn({ now, rows }));
+  useEffect(() => {
+    if (!held || dragging) return;
+    const timer = setTimeout(() => release(), ABOVE_WAITS_MS);
+    return () => clearTimeout(timer);
+  }, [held, dragging]);
+  return held ? drawn.now : now;
+}
+
 /** `rows` in the places held for them, then those with none, in the order given. */
 export const inPlace = <T>(
   rows: readonly T[],
@@ -113,6 +135,7 @@ export function useAtList(offline: string[], showing: boolean) {
   return {
     holdHomes: held,
     offlineRows: rows,
+    pointing,
     atList: pointing || focused,
     handlers: {
       onPointerMove: (event: PointerEvent) => {

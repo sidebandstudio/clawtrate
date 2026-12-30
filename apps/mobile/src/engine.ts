@@ -53,6 +53,33 @@ export type PhoneClient = HostClient &
     ): Promise<UsageReport | UsageBusy>;
   };
 
+// A transcript can show many cards, files and failed runs at once. They share one
+// client listener, but each still reads just the snapshot it needs.
+type MachineStore = PhoneClient["store"];
+const watchers = new WeakMap<MachineStore, MachineStore["subscribe"]>();
+
+export function watchMachine(store: MachineStore) {
+  const existing = watchers.get(store);
+  if (existing) return existing;
+  const listeners = new Set<(state: ClawtrateState) => void>();
+  let stop: (() => void) | undefined;
+  const subscribe: MachineStore["subscribe"] = (changed) => {
+    stop ??= store.subscribe((state) => {
+      for (const listener of [...listeners]) listener(state);
+    });
+    listeners.add(changed);
+    return () => {
+      listeners.delete(changed);
+      if (!listeners.size) {
+        stop?.();
+        stop = undefined;
+      }
+    };
+  };
+  watchers.set(store, subscribe);
+  return subscribe;
+}
+
 /** Calls aren't on the phone yet: it sends the engine none of a call's commands. */
 const PHONE_NO_CALLS: ReadonlySet<BridgeCommand["type"]> = new Set([
   "startCall",
@@ -170,8 +197,8 @@ export function engineClient(
     holdsQueued: true,
     // Said after each welcome: only a device on another computer may let a new one in.
     here: false,
-    // Only to say that something waits: its card is answered on the computer for now (#4898).
     showsServiceWaits: true,
+    showsWorkspaces: true,
     // Keep recently visited chats ready for instant reopening via incremental `after` follow.
     cacheClosedTasks: 16,
     // A connection that dies but looks open, after a network change, is let go and dialled again

@@ -6,6 +6,7 @@ import {
   type BridgeSession,
   type ClawtrateState,
   type ConnectionState,
+  type SearchedTo,
 } from "@clawtrate/core";
 import { isNotAvailable } from "./not-available.ts";
 import {
@@ -20,6 +21,10 @@ import {
   PAUSE_MS,
   POOL,
   reason,
+  readRefresh,
+  readTo,
+  refreshedMessages,
+  SEARCH_PARTS,
   withDeadline,
   type EachBot,
   type MessagesState,
@@ -167,29 +172,83 @@ export function createSearch({ send, read }: SearchDeps) {
     if (query().length >= 2 && state.on.canOperate) startFiles();
   }
 
-  async function searchMessages(gen: number, q: string) {
+  async function searchMessages(
+    gen: number,
+    q: string,
+    mode: "start" | "older" | "refresh" = "start",
+  ) {
     const on = state.on;
-    setMessages(gen, () => ({ status: "searching" }));
+    const valid = () => gen === state.generation && sameConnection(on, read().connection);
+    const refresh = mode === "refresh";
+    let after: SearchedTo | undefined;
+    if (mode === "older") {
+      const now = state.messages;
+      if (now.status !== "done" || !now.older || now.older.reading) return;
+      const { replies, asked = replies.length } = now.older;
+      after = readTo(now);
+      if (!after) return;
+      set({ messages: { ...now, older: { replies, asked, reading: true } } });
+    } else if (!refresh) setMessages(gen, () => ({ status: "searching" }));
     await lane;
-    while (hidden() && gen === state.generation) await untilVisible();
-    if (gen !== state.generation || !sameConnection(on, read().connection)) return;
-    const asked = withDeadline(
-      send({ type: "searchMessages", query: q, botId: null }),
-      engineMachine(read().connection),
-    );
-    lane = asked.then(
-      () => {},
-      () => {},
-    );
-    try {
-      const reply = await asked;
-      // Keys in the task list when the results came: a task that leaves it later says so.
-      const listed = new Set(
-        Object.values(read().tasksByBot).flatMap((list) => list.map((task) => task.key)),
+    const page = async (after?: SearchedTo) => {
+      while (hidden() && gen === state.generation) await untilVisible();
+      if (!valid()) return null;
+      const asked = withDeadline(
+        send({
+          type: "searchMessages",
+          query: q,
+          botId: null,
+          readsOn: true,
+          ...(after && { after }),
+        }),
+        engineMachine(on),
       );
-      setMessages(gen, () => ({ status: "done", reply, listed, each: null }), on);
-    } catch (error) {
-      setMessages(gen, () => ({ status: "failed", error: reason(error) }), on);
+      lane = asked.then(
+        () => {},
+        () => {},
+      );
+      return asked;
+    };
+    const listed = () =>
+      new Set(Object.values(read().tasksByBot).flatMap((list) => list.map((task) => task.key)));
+    if (refresh) {
+      const fresh = await readRefresh(() => state.messages, page).catch(() => null);
+      if (fresh && valid()) set({ messages: refreshedMessages(state.messages, fresh, listed()) });
+      return;
+    }
+    for (let part = 0; part < SEARCH_PARTS; part++) {
+      try {
+        const reply = await page(after);
+        if (!reply || !valid()) return;
+        const now = state.messages;
+        const reading = !!reply.searchedTo && part + 1 < SEARCH_PARTS;
+        if (after) {
+          if (now.status !== "done" || !now.older || readTo(now) !== after) return;
+          const older = { ...now.older, replies: [...now.older.replies, reply], reading };
+          set({ messages: { ...now, older } });
+        } else {
+          const older = reply.searchedTo && { replies: [], reading };
+          set({
+            messages: {
+              status: "done",
+              reply,
+              listed: listed(),
+              each: null,
+              ...(older && { older }),
+            },
+          });
+        }
+        after = reply.searchedTo;
+        if (!after) return;
+      } catch (error) {
+        if (!valid()) return;
+        const now = state.messages;
+        if (after) {
+          if (now.status === "done" && now.older && readTo(now) === after)
+            set({ messages: { ...now, older: { ...now.older, reading: false } } });
+        } else set({ messages: { status: "failed", error: reason(error) } });
+        return;
+      }
     }
   }
 
@@ -206,13 +265,13 @@ export function createSearch({ send, read }: SearchDeps) {
   }
 
   /** A new generation: the gateway's answer to the previous query goes at once. */
-  function restart(): number {
+  function restart(text = state.text): number {
     endFiles();
     if (timer !== null) clearTimeout(timer);
     timer = null;
-    const q = query();
-    const asks = q !== "" && asksMessages(state.scope);
+    const asks = text.trim() !== "" && asksMessages(state.scope);
     set({
+      text,
       generation: state.generation + 1,
       files: null,
       messages: { status: !asks ? "idle" : connected() ? "searching" : "offline" },
@@ -264,10 +323,8 @@ export function createSearch({ send, read }: SearchDeps) {
 
     /** The field changed: a changed query starts again, and the gateway is asked after the pause. */
     type(text: string) {
-      const before = query();
-      set({ text });
-      if (query() === before) return;
-      const gen = restart();
+      if (text.trim() === query()) return set({ text });
+      const gen = restart(text);
       if (state.messages.status === "searching")
         timer = setTimeout(() => {
           timer = null;
@@ -300,6 +357,15 @@ export function createSearch({ send, read }: SearchDeps) {
     moreFiles(bots: string[]) {
       if (state.scope !== "all" || !query() || covered) return;
       void searchFiles(bots);
+    },
+
+    refreshMessages() {
+      if (query() && connected() && timer === null && state.messages.status !== "idle")
+        return searchMessages(state.generation, query(), "refresh");
+    },
+
+    older() {
+      void searchMessages(state.generation, query(), "older");
     },
 
     /** Try again, after the message search failed. */
@@ -347,8 +413,7 @@ export function createSearch({ send, read }: SearchDeps) {
       const before = connection;
       connection = now;
       if (switchedGateway(before, now)) {
-        set({ text: "" });
-        restart();
+        restart("");
         return;
       }
       if (connectionKey(before) === connectionKey(now)) return;

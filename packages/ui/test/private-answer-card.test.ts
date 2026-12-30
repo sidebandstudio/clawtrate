@@ -564,3 +564,21 @@ it("#7519: one private question keeps the entire card in its own window", async 
   await b.close();
   await a.close();
 });
+
+it("#8375: a question opened again shows the answer typed in another window since", async () => {
+  const transcript = chat([asks(false)]);
+  const [first, second] = [await app(), await app()];
+  const a = await first.card(transcript);
+  expect(a.fields()).toEqual([""]);
+  await a.close();
+  const b = await second.card(transcript);
+  await b.type("Thursday morning");
+  await b.close();
+  const again = await first.card(transcript);
+  expect(again.fields()).toEqual(["Thursday morning"]);
+  await again.type("Friday");
+  await again.close();
+  const last = await second.card(transcript);
+  expect(last.fields()).toEqual(["Friday"]);
+  await last.close();
+});

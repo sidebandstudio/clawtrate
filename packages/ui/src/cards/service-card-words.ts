@@ -2,10 +2,16 @@
 // came late, a reply others there would see, and what became of each. Every line says only what the
 // engine recorded: a reply is "Posted" once the service confirmed it, and never before.
 
-import { chatPostWords, type ServiceWaitCard, type TaskServiceWait } from "@clawtrate/core";
+import {
+  chatPostWords,
+  waitsForAnswer,
+  type ServiceWaitCard,
+  type TaskServiceWait,
+} from "@clawtrate/core";
 import { SERVICE_NAMES } from "../connections/service-words.ts";
 import { clockTime, daysAgo, listDay } from "../format.ts";
 import { pressFailed } from "./mail-words.ts";
+import type { ShownWait } from "./service-waits.ts";
 
 type Place = Pick<TaskServiceWait, "place" | "service" | "workspace">;
 
@@ -133,6 +139,21 @@ export function startOf(text: string): string | null {
   if (top.length <= FOLD_LENGTH) return top.trimEnd();
   const cut = top.slice(0, FOLD_LENGTH);
   return cut.replace(/\s+\S*$/u, "").replace(/[\uD800-\uDBFF]$/u, "");
+}
+
+/** The words are whole before anyone says yes. A different reply starts folded again. */
+export function serviceCard(wait: ShownWait, opened: string | null) {
+  const { gone, stands, reply } = wait;
+  const open = !gone && waitsForAnswer(stands);
+  const again = !gone && stands === "failed" && reply?.again === true;
+  const hidden = open && reply?.hidden === true;
+  const shows = reply !== undefined && (open || again || (stands === "posting" && !gone));
+  const cut = shows && opened !== reply.digest ? startOf(reply.text) : null;
+  const stays = shows ? staysLine(reply.files) : null;
+  const words = open
+    ? { title: waitTitle(wait), line: stands === "start" ? lateLine(wait) : whoSees(wait) }
+    : outcomeWords(wait, wait);
+  return { ...words, open, again, hidden, cut, stays, shown: shows ? reply : undefined };
 }
 
 export const SERVICE_CARD_WORDS = {

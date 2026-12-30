@@ -44,6 +44,7 @@ import {
   replyRow,
   segmentFromStep,
   textBlockCut,
+  trimTyped,
   type Thought,
   type ActionCall,
   type CallSteps,
@@ -112,6 +113,7 @@ export type ChatRow =
       messageKey: string | null;
       /** The files the person sent with it, in the order sent. */
       files: readonly SentAttachment[];
+      sentAt?: number;
       steered?: true;
       /** The gateway's id of its row, what its actions name (`MessageActions`). */
       messageId?: string;
@@ -687,10 +689,9 @@ function rowsOf(
     return rows;
   }
   if (item.role === "user") {
-    const text = item.blocks
-      .map((block) => (block.kind === "text" ? block.text : ""))
-      .join("\n\n")
-      .trim();
+    const text = trimTyped(
+      item.blocks.map((block) => (block.kind === "text" ? block.text : "")).join("\n\n"),
+    );
     const files = item.attachments ?? [];
     if (text || files.length > 0 || item.quotes?.length)
       rows.push({
@@ -699,6 +700,7 @@ function rowsOf(
         text,
         messageKey: item.idempotencyKey ?? item.messageId ?? null,
         files,
+        ...(files.length && item.timestamp !== null && { sentAt: item.timestamp }),
         ...(steered ? { steered: true as const } : {}),
         ...(item.messageId ? { messageId: item.messageId } : {}),
         ...(item.replyTo ? { replyTo: item.replyTo } : {}),
@@ -790,6 +792,7 @@ export type Ends = {
   /** The bots' Mac as this device names it in the engine's words about it (`macAsk`). */
   mac?: string | undefined;
   modelChanges?: readonly ModelChange[];
+  serviceCards?: boolean;
 };
 
 /**
@@ -931,6 +934,8 @@ export function chatRows(
         case "ended": {
           const name = nameOf(part.ask.botId);
           const status = part.ask.stand?.state;
+          // It can finish with a file that stayed in the bot's own chat.
+          const direct = part.ask.messageId !== null;
           rows.push({
             kind: "note",
             id,
@@ -938,7 +943,7 @@ export function chatRows(
               status === "stopped"
                 ? TEAM.halted(name)
                 : status === "no-reply"
-                  ? TEAM.noAnswer(name)
+                  ? (direct ? TEAM.finished : TEAM.noAnswer)(name)
                   : TEAM.notAnswered(name),
           });
           continue;
@@ -1091,7 +1096,7 @@ export function chatRows(
   if (running) own.push({ kind: "running", id: "running", ...running });
   if (liveAt === null) rows.push(...own);
   else rows.splice(liveAt, 0, ...own);
-  if (openServiceWaits(task).length > 0)
+  if (!ends.serviceCards && openServiceWaits(task).length > 0)
     rows.push({ kind: "event", id: "service-waits", text: CONVERSATION_WORDS.serviceWaits });
   return rows;
 }

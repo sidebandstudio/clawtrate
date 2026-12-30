@@ -5,7 +5,14 @@
 
 import { initialState, type ClawtrateState, type MessageSearch } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEADLINE_MS, PAUSE_MS, POOL } from "../../../packages/ui/src/search/rules.ts";
+import {
+  DEADLINE_MS,
+  PAUSE_MS,
+  POOL,
+  SEARCH_PARTS,
+  messagesGroup,
+  wholeReply,
+} from "../../../packages/ui/src/search/rules.ts";
 import { createSearch } from "../src/search.ts";
 
 const REPLY: MessageSearch = {
@@ -49,6 +56,7 @@ function searching(state = at()) {
   const asked: Array<{
     query: string;
     botId: string | null;
+    after: string | undefined;
     answer: (reply: MessageSearch) => void;
     refuse: (error: Error) => void;
   }> = [];
@@ -56,7 +64,13 @@ function searching(state = at()) {
     send: (command) => {
       if (command.type === "searchMessages")
         return new Promise<MessageSearch>((answer, refuse) =>
-          asked.push({ query: command.query, botId: command.botId, answer, refuse }),
+          asked.push({
+            query: command.query,
+            botId: command.botId,
+            after: command.after?.id,
+            answer,
+            refuse,
+          }),
         ) as never;
       throw new Error(`Unexpected ${command.type}`);
     },
@@ -70,6 +84,19 @@ beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
 
 describe("the message search", () => {
+  it("#8288: a new query and the removal of the old results arrive together", async () => {
+    const { search, asked } = searching();
+    search.type("disk");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    asked[0]!.answer(reply("disk"));
+    await flush();
+    expect(search.get().messages.status).toBe("done");
+    const changes: string[] = [];
+    search.subscribe(() => changes.push(search.get().messages.status));
+    search.type("disks");
+    expect(changes).toEqual(["searching"]);
+  });
+
   it("is asked once typing pauses for 250 ms, for the latest text, trimmed", async () => {
     const { search, asked } = searching();
     search.type("d");
@@ -182,6 +209,93 @@ describe("the message search", () => {
     search.retry();
     await flush();
     expect(asked.map((each) => each.query)).toEqual(["disk", "disk"]);
+  });
+});
+
+describe("refreshing messages", () => {
+  const page = (id: string): MessageSearch => ({
+    ...reply(id),
+    truncated: true,
+    searchedTo: { at: 1, id: "m-" + id },
+  });
+
+  it("#8458: a failed refresh cannot offer a second reader of a page still on its way", async () => {
+    const { search, asked } = searching();
+    search.type("disk");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    asked[0]!.answer(page("z"));
+    await flush();
+    search.refreshMessages();
+    asked[1]!.answer(page("y"));
+    await flush();
+    asked
+      .slice(2)
+      .find((request) => !request.after)!
+      .refuse(new Error("busy"));
+    await flush();
+    search.older();
+    await flush();
+    expect(asked).toHaveLength(4);
+    asked.find((request) => request.after === "m-y")!.answer(reply("x"));
+    await flush();
+    const now = search.get().messages;
+    expect(
+      now.status === "done" && wholeReply(now.reply, now.older).hits.map((h) => h.snippet),
+    ).toEqual(["z", "y", "x"]);
+  });
+
+  it("#8458: a burst beyond the page budget starts the list over, and the page still on its way stays out of it", async () => {
+    const { search, asked } = searching();
+    search.type("disk");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    asked[0]!.answer(page("old"));
+    await flush();
+    search.refreshMessages();
+    asked[1]!.answer(page("older"));
+    await flush();
+    const [paging] = asked.splice(
+      asked.findIndex((request) => request.after === "m-older"),
+      1,
+    );
+    for (let i = 1; i <= SEARCH_PARTS; i++) {
+      expect(asked).toHaveLength(i + 2);
+      asked[i + 1]!.answer(page(String(i)));
+      await flush();
+    }
+    paging!.answer(page("oldest"));
+    await flush();
+    const now = search.get().messages;
+    expect(
+      now.status === "done" && wholeReply(now.reply, now.older).hits.map((h) => h.snippet),
+    ).toEqual(Array.from({ length: SEARCH_PARTS }, (_, i) => String(i + 1)));
+    search.older();
+    await flush();
+    expect(asked).toHaveLength(SEARCH_PARTS + 3);
+    expect(asked.at(-1)!.after).toBe(`m-${SEARCH_PARTS}`);
+  });
+
+  it("#8458: a late bot on an older engine cannot hide what each refresh found", async () => {
+    const { search, asked } = searching();
+    search.type("disk");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    asked[0]!.answer({ ...reply("a"), truncated: true });
+    await flush();
+    search.searchEach(["otto"]);
+    for (const [i, word] of ["y", "z"].entries()) {
+      search.refreshMessages();
+      await flush();
+      asked[i + 2]!.answer({ ...reply(word), truncated: true });
+      await flush();
+    }
+    asked[1]!.answer({
+      ...reply("a"),
+      hits: ["a", "0"].flatMap((word) => reply(word).hits),
+    });
+    await flush();
+    const group = messagesGroup(search.get().messages, ["otto"], (id) => id);
+    expect(
+      group.drawn === "yes" && group.sections.flatMap((s) => s.hits.map((h) => h.snippet)),
+    ).toEqual(["z", "y", "a", "0"]);
   });
 });
 

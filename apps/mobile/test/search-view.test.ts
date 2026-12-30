@@ -531,6 +531,34 @@ describe("what the message search returned", () => {
     ]);
   });
 
+  it("#8458: a bot cut short on an older engine keeps the count partial alongside a failed bot", () => {
+    const reply = {
+      hits: Array.from({ length: 25 }, (_, n) => hit(n)),
+      titles: {},
+      truncated: true,
+      indexing: false,
+      archivedExcluded: 0,
+    };
+    const messages: MessagesState = {
+      status: "done",
+      reply,
+      listed: new Set(),
+      each: {
+        bots: [
+          { botId: "otto", state: "done", reply },
+          { botId: "pip", state: "failed", error: "busy" },
+        ],
+      },
+    };
+    const shown = view({ query: "zephyr", scope: "messages", messages });
+    expect(shown.groups[0]!.heading).toBe("Messages · 25+");
+    expect(shown.groups[0]!.actions.map((row) => row.first)).toEqual([
+      "Show more messages",
+      "Try again for Pip",
+    ]);
+    expect(shown.said).toContain("At least 25 results: at least 25 messages.");
+  });
+
   it("a bot whose own search failed keeps what the first search found in it, beside its Try again", () => {
     const messages = {
       ...done({ hits: [hit(1)], truncated: true }),

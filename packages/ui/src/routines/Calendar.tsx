@@ -5,6 +5,7 @@
 // runs more than four times a day is one row on each coming day it runs; its recorded runs are
 // still listed. A day from today on can start a routine that runs once on it.
 
+import { SignInButton } from "../setup/SignInButton.tsx";
 import type { Bot, CalendarRuns, Routine, RoutineRun } from "@clawtrate/core";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Avatar } from "../Avatar.tsx";
@@ -594,6 +595,7 @@ export function Calendar({
                         )}
                         <ChevronIcon />
                       </button>
+                      {run?.signIn && <SignInButton subscription={run.signIn} />}
                     </li>
                   );
                 })}

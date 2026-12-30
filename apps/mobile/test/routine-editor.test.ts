@@ -23,7 +23,12 @@ import { NATIVE_ACCENT } from "../src/components/ui.tsx";
 import { VerticalBarHost } from "../src/components/VerticalBar.tsx";
 import type { WindowShape } from "../src/presentation/panes.ts";
 
-const keyboard = vi.hoisted(() => ({ hidden: new Set<() => void>() }));
+const keyboard = vi.hoisted(() => ({
+  listeners: new Map<string, Set<() => void>>(),
+  frame: undefined as { screenY: number } | undefined,
+}));
+const keyboardEvent = (event: string) =>
+  act(async () => keyboard.listeners.get(event)?.forEach((update) => update()));
 const screen = vi.hoisted(() => ({ fontScale: 1 }));
 /** The system's action sheets shown, each with what it offers and how to choose. */
 const sheets = vi.hoisted(
@@ -53,11 +58,12 @@ vi.mock("react-native", async () => ({
   },
   Keyboard: {
     addListener: (event: string, listener: () => void) => {
-      if (event === "keyboardDidHide") keyboard.hidden.add(listener);
-      return { remove: () => keyboard.hidden.delete(listener) };
+      const listeners = keyboard.listeners.get(event) ?? new Set<() => void>();
+      keyboard.listeners.set(event, listeners.add(listener));
+      return { remove: () => listeners.delete(listener) };
     },
     dismiss: vi.fn(),
-    metrics: () => undefined,
+    metrics: () => keyboard.frame,
   },
   Easing: {
     linear: (value: number) => value,
@@ -180,6 +186,8 @@ let latest: ClawtrateState;
 let view: ReactTestRenderer | undefined;
 const send = vi.fn<(command: BridgeCommand) => Promise<unknown>>();
 const onBack = vi.fn();
+const onDeleted = vi.fn();
+const onDeleteFailed = vi.fn();
 const onRoutine = vi.fn();
 const onTask = vi.fn();
 
@@ -190,6 +198,8 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   send.mockReset();
   onBack.mockReset();
+  onDeleted.mockReset();
+  onDeleteFailed.mockReset();
   onRoutine.mockReset();
   onTask.mockReset();
 });
@@ -198,7 +208,8 @@ async function render(
   state: ClawtrateState,
   id: string | null = null,
   shape?: WindowShape,
-  bot = alder,
+  bot: Bot | null = alder,
+  now = NOW,
 ) {
   latest = state;
   const content = createElement(
@@ -211,8 +222,10 @@ async function render(
         state,
         bot,
         id,
-        now: NOW,
+        now,
         onBack,
+        onDeleted,
+        onDeleteFailed,
         onRoutine,
         onTask,
       }),
@@ -621,6 +634,32 @@ it("F-189 F-195: creates a routine on iPhone with plain-language schedule and en
   expect(onRoutine).toHaveBeenCalledWith(created.id, pip.id);
 });
 
+it("#8312: Routines for all bots makes one for the default bot, or for the bot chosen in the form", async () => {
+  const created = makeRoutine({ id: "r-new", agentId: pip.id });
+  send.mockImplementation(async ({ type }) =>
+    type === "createRoutine" ? { status: "saved", routine: created } : EMPTY_RUNS,
+  );
+  await render({ ...fixture({ routines: [] }), bots: [] }, null, undefined, null);
+  expect([...allById("new-routine"), ...allById("new-routine-empty")]).toHaveLength(0);
+  const state = { ...fixture({ routines: [] }), bots: [pip, alder], showGatewayBot: true };
+  await render(state, null, undefined, null);
+  expect(allById("new-routine-empty")).toHaveLength(1);
+  await press("new-routine");
+  expect(byId("routine-bot-picker").props.selection).toBe(alder.id);
+  await pick("routine-bot-picker", pip.id);
+  await typeText("routine-name", "Evening check");
+  await typeText("routine-instruction", "Check the garden notes.");
+  await press("routine-editor-save");
+  expect(send).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "createRoutine",
+      input: expect.objectContaining({ botId: pip.id }),
+    }),
+  );
+  // It opens in the list it was made from, not in that bot's own.
+  expect(onRoutine).toHaveBeenCalledWith(created.id);
+});
+
 it("#5956: a weekly routine chooses its day, named in full, with the system's picker, and saves that day", async () => {
   send.mockImplementation(async (command) =>
     command.type === "createRoutine" ? { status: "saved", routine: makeRoutine() } : EMPTY_RUNS,
@@ -642,6 +681,30 @@ it("#5956: a weekly routine chooses its day, named in full, with the system's pi
   expect(created![0]).toMatchObject({
     input: { schedule: { kind: "cron", expr: expect.stringMatching(/ \* \* 3$/u) } },
   });
+});
+
+it("#8449: editing an interval keeps the next half hour the engine scheduled", async () => {
+  const now = new Date(2027, 2, 13, 9, 24).getTime();
+  const routine = makeRoutine({
+    schedule: { kind: "every", everyMs: 30 * 60_000 },
+    state: { nextRunAtMs: now + 6 * 60_000 },
+  });
+  send.mockResolvedValue(EMPTY_RUNS);
+  await render(fixture({ routines: [routine] }), routine.id, undefined, alder, now);
+  await press("routine-edit");
+  expect(textOf(byId("routine-preview"))).toMatch(/Next: Sat Mar 13, 9:30\sAM/u);
+});
+
+it("#8449: the engine runs a daily 2:30 routine at 3:30 on the Sunday the clocks go forward", async () => {
+  const now = Date.parse("2027-03-13T17:00Z");
+  const routine = makeRoutine({
+    schedule: { kind: "cron", expr: "30 2 * * *", tz: "America/New_York" },
+    state: { nextRunAtMs: Date.parse("2027-03-14T07:30Z") },
+  });
+  send.mockResolvedValue(EMPTY_RUNS);
+  await render(fixture({ routines: [routine] }), routine.id, undefined, alder, now);
+  await press("routine-edit");
+  expect(textOf(byId("routine-preview"))).toMatch(/Next: Sun Mar 14, 3:30\sAM/u);
 });
 
 it("F-189: edits an existing routine from its detail screen and sends original and edited fields", async () => {
@@ -842,6 +905,239 @@ it("#6427: what the person typed stays under Your version through two changes ma
   expect(fieldText("routine-name")).toBe("Morning notes, mine");
 });
 
+it("#8240: Delete goes at once, forgets the draft and offers Undo for the receipt, not the edit", async () => {
+  const item = { ...initialRoutine, change: "edit" };
+  const state = fixture({ routines: [item] });
+  state.connection.routineRestore = state.connection.routineGuards = true;
+  send.mockResolvedValue(EMPTY_RUNS);
+  await render(state, item.id);
+  await press("routine-edit");
+  await typeText("routine-name", "Unsent");
+  await restart();
+  await render(state, item.id);
+  const reply = deferred<unknown>();
+  send.mockReturnValueOnce(reply.promise);
+  const start = Date.now();
+  const remove = byId("routine-delete").props.onPress;
+  await act(async () => {
+    remove({ nativeEvent: {} });
+    remove({ nativeEvent: {} });
+  });
+  expect(allById("routine-delete-sheet")).toHaveLength(0);
+  expect(send.mock.calls.filter(([c]) => c.type === "removeRoutine")).toEqual([
+    [
+      {
+        type: "removeRoutine",
+        id: item.id,
+        ifChange: "edit",
+        listedOn: 4,
+        stamp: { gatewayId: "engine-alder", target: 7 },
+      },
+    ],
+  ]);
+  await act(async () => reply.resolve({ status: "removed", restorable: true, change: "delete" }));
+  expect(onDeleted).toHaveBeenCalledExactlyOnceWith({
+    id: item.id,
+    change: "delete",
+    bot: alder.name,
+    name: item.name,
+    stamp: { gatewayId: "engine-alder", target: 7 },
+    until: expect.any(Number),
+  });
+  expect(onDeleted.mock.calls[0]![0].until).toBeGreaterThanOrEqual(start + 3_600_000);
+  expect(onBack).toHaveBeenCalledTimes(1);
+  await restart();
+  await render(state, item.id);
+  await press("routine-edit");
+  expect(fieldText("routine-name")).toBe(item.name);
+});
+
+it("#8240: an unanswered Delete survives reconnect and Check now stays on the same computer", async () => {
+  const routine = { ...initialRoutine, change: "original" };
+  const state = fixture({ routines: [routine] });
+  state.connection.routineRestore = state.connection.routineGuards = true;
+  send.mockResolvedValue(EMPTY_RUNS);
+  await render(state, routine.id);
+  const reply = deferred<unknown>();
+  send.mockReturnValueOnce(reply.promise);
+  await press("routine-delete");
+  await render(
+    { ...state, connection: { ...state.connection, status: "disconnected", canManage: false } },
+    routine.id,
+  );
+  await act(async () => reply.reject(new Error("No reply.")));
+  expect(textOf(byId("routine-delete-check"))).toContain("didn't answer");
+  const back = {
+    ...state,
+    connection: { ...state.connection, connectedAt: NOW + 1, hello: 5 },
+    routines: { ...state.routines, listedOn: 5 },
+  };
+  await render(back, routine.id);
+  const check = byId("routine-delete-check-button").props.onPress;
+  send.mockResolvedValueOnce({ ...routine, change: "updated", name: "Updated" });
+  await press("routine-delete-check-button");
+  expect(send).toHaveBeenLastCalledWith({
+    type: "readRoutine",
+    id: routine.id,
+    stamp: { gatewayId: "engine-alder", target: 7 },
+  });
+  expect(textOf(byId("routine-delete-title"))).toContain(routine.name);
+  send.mockResolvedValueOnce({ status: "unknown" });
+  await press("routine-delete-confirm");
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      type: "removeRoutine",
+      id: routine.id,
+      ifChange: routine.change,
+      listedOn: 5,
+    }),
+  );
+  await render({ ...back, connection: { ...back.connection, target: 8 } }, routine.id);
+  expect(allById("routine-delete-sheet")).toHaveLength(0);
+  const calls = send.mock.calls.length;
+  await act(async () => check({ nativeEvent: {} }));
+  expect(send).toHaveBeenCalledTimes(calls);
+});
+
+it("#8240: Delete again checks the original guard before asking about changed instructions", async () => {
+  const routine = { ...initialRoutine, change: "original" };
+  const current = { ...routine, change: "updated", text: "Read next week's notes." };
+  const state = fixture({ routines: [routine] });
+  state.connection.routineRestore = state.connection.routineGuards = true;
+  send.mockResolvedValue(EMPTY_RUNS);
+  await render(state, routine.id);
+  send.mockResolvedValueOnce({ status: "unknown" });
+  await press("routine-delete");
+  send.mockResolvedValueOnce(current);
+  await press("routine-delete-check-button");
+  send.mockImplementationOnce(async (command) =>
+    command.type === "removeRoutine" && command.ifChange === current.change
+      ? { status: "removed" }
+      : { status: "conflict", current },
+  );
+  await press("routine-delete-confirm");
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ type: "removeRoutine", ifChange: routine.change }),
+  );
+  expect(textOf(byId("routine-delete-changed"))).toContain("This routine changed.");
+  send.mockResolvedValueOnce({ status: "removed" });
+  await press("routine-delete-confirm");
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ type: "removeRoutine", ifChange: current.change }),
+  );
+});
+
+it.each([
+  [{ status: "refused", error: "No longer allowed." }, "Couldn't delete it. No longer allowed."],
+  [{ status: "unknown" }, "This Mac didn't answer. This routine may have been deleted."],
+] as const)(
+  "#8240: after Back a late %j gets a line outside the routine page",
+  async (result, line) => {
+    const state = fixture();
+    state.connection.routineRestore = true;
+    send.mockResolvedValue(EMPTY_RUNS);
+    await render(state, initialRoutine.id);
+    const reply = deferred<unknown>();
+    send.mockReturnValueOnce(reply.promise);
+    await press("routine-delete");
+    await act(async () => view!.unmount());
+    view = undefined;
+    await act(async () => reply.resolve(result));
+    expect(onDeleteFailed).toHaveBeenCalledExactlyOnceWith(
+      { gatewayId: "engine-alder", target: 7 },
+      initialRoutine.name,
+      line,
+    );
+    expect(onDeleted).not.toHaveBeenCalled();
+    expect(onBack).not.toHaveBeenCalled();
+  },
+);
+
+it("#8240: a refusal after losing permission is shown without offering a second Delete", async () => {
+  const state = fixture();
+  state.connection.routineRestore = true;
+  send.mockResolvedValue(EMPTY_RUNS);
+  await render(state, initialRoutine.id);
+  const reply = deferred<unknown>();
+  send.mockReturnValueOnce(reply.promise);
+  await press("routine-delete");
+  await render(
+    { ...state, connection: { ...state.connection, canManage: false } },
+    initialRoutine.id,
+  );
+  await act(async () => reply.resolve({ status: "refused", error: "No longer allowed." }));
+  expect(textOf(byId("routine-delete-error"))).toContain("No longer allowed.");
+  expect(allById("routine-delete-confirm")).toHaveLength(0);
+  await press("routine-delete-cancel");
+  expect(allById("routine-delete-sheet")).toHaveLength(0);
+});
+
+it("#8240: two different rows can delete together, and one success leaves the other's question open", async () => {
+  const other = { ...initialRoutine, id: "other", name: "Other" };
+  const state = fixture({ routines: [initialRoutine, other] });
+  state.connection.routineRestore = true;
+  await render(state);
+  const first = deferred<unknown>();
+  const second = deferred<unknown>();
+  send.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  const buttons = view!.root
+    .findAllByType(nativeType("ContextMenu.Items"))
+    .map((menu) => menu.findByProps({ label: "Delete" }).props.onPress);
+  await act(async () => {
+    buttons[0]({ nativeEvent: {} });
+    buttons[0]({ nativeEvent: {} });
+    buttons[1]({ nativeEvent: {} });
+  });
+  expect(send.mock.calls.map(([c]) => c.type === "removeRoutine" && c.id).sort()).toEqual(
+    [other.id, initialRoutine.id].sort(),
+  );
+  await act(async () => first.resolve({ status: "unknown" }));
+  await act(async () => second.resolve({ status: "removed", restorable: true, change: "removed" }));
+  expect(onDeleted).toHaveBeenCalledTimes(1);
+  expect(textOf(byId("routine-delete-check"))).toContain("didn't answer");
+});
+
+it("#8240: a changed routine asks again, and an unanswered delete can be checked without inventing an Undo", async () => {
+  const state = fixture();
+  state.connection.routineRestore = state.connection.routineGuards = true;
+  send.mockResolvedValue(EMPTY_RUNS);
+  await render(state, initialRoutine.id);
+  send.mockResolvedValueOnce({
+    status: "conflict",
+    current: { ...initialRoutine, change: "new", name: "Updated" },
+  });
+  await press("routine-delete");
+  expect(textOf(byId("routine-delete-changed"))).toContain("This routine changed.");
+  expect(textOf(byId("routine-delete-title"))).toContain("Updated");
+  expect(textOf(byId("routine-delete-body"))).not.toContain("can't show");
+  send.mockResolvedValueOnce({ status: "unknown", error: "No reply." });
+  await press("routine-delete-confirm");
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ type: "removeRoutine", ifChange: "new" }),
+  );
+  send.mockResolvedValueOnce(null);
+  await press("routine-delete-check-button");
+  expect(onBack).toHaveBeenCalledTimes(1);
+  expect(onDeleted).not.toHaveBeenCalled();
+});
+
+it("#8240: an older engine asks first and a deletion without a receipt has no Undo", async () => {
+  send.mockResolvedValue(EMPTY_RUNS);
+  await render(fixture(), initialRoutine.id);
+  await press("routine-delete");
+  expect(allById("routine-delete-sheet")).toHaveLength(1);
+  send.mockResolvedValueOnce({ status: "removed" });
+  await press("routine-delete-confirm");
+  expect(onDeleted).not.toHaveBeenCalled();
+  const state = fixture();
+  state.connection.routineRestore = true;
+  await render(state, initialRoutine.id);
+  send.mockResolvedValueOnce({ status: "removed", restorable: true });
+  await press("routine-delete");
+  expect(onBack).toHaveBeenCalledTimes(2);
+  expect(onDeleted).not.toHaveBeenCalled();
+});
+
 it("F-352: deleting a routine asks first, cancels cleanly, and deletes on confirmation", async () => {
   send.mockImplementation(async (command) => {
     if (command.type === "removeRoutine") return { status: "removed" };
@@ -978,6 +1274,64 @@ it("#6033: the form tints its pickers with an accent iOS draws in light or dark 
   expect(modifierOf(byId("routine-editor").props, "tint")).toEqual({
     dynamic: { light: themeFor("light").c.accent, dark: themeFor("dark").c.accent },
   });
+});
+
+it("#8285: the instruction fits whole lines above the keyboard and expands on blur without losing the draft", async () => {
+  await render(fixture({ routines: [] }));
+  await press("new-routine");
+  const field = () => byId("routine-instruction").props;
+  const text = "Water the garden.\n".repeat(12);
+  const padding = () => modifierOf(byId("routine-editor").props, "padding");
+  const move = (screenY: number) => {
+    keyboard.frame = { screenY };
+    return keyboardEvent("keyboardWillChangeFrame");
+  };
+  const measure = (y: number, height: number) => {
+    const sample = view!.root
+      .findByType(nativeType("Background.Content"))
+      .findByType(nativeType("Text"));
+    const layout = modifierOf(sample.props, "onGeometryChange") as (frame: {
+      y: number;
+      height: number;
+    }) => void;
+    layout({ y, height });
+  };
+  await act(async () => {
+    keyboard.frame = { screenY: 498 };
+    const form = modifierOf(byId("routine-editor").props, "onGeometryChange") as (frame: {
+      y: number;
+      height: number;
+    }) => void;
+    form({ y: 132, height: 400 });
+    measure(402, 262);
+    field().onFocusChange(true);
+  });
+  await typeText("routine-instruction", text);
+  expect(padding()).toEqual({ bottom: 34 });
+  expect(modifierOf(field(), "lineLimit")).toEqual({ min: 4, max: 4 });
+  await move(812);
+  expect(padding()).toEqual({ bottom: 34 });
+  await keyboardEvent("keyboardDidChangeFrame");
+  expect(padding()).toEqual({ bottom: 0 });
+  expect(modifierOf(field(), "lineLimit")).toEqual({ min: 12, max: 12 });
+  await act(async () => measure(615, 745));
+  expect(modifierOf(field(), "lineLimit")).toEqual({ min: 3, max: 3 });
+  await act(async () => measure(790, 745));
+  expect(modifierOf(field(), "lineLimit")).toEqual({ min: 1, max: 1 });
+  await move(498);
+  expect(padding()).toEqual({ bottom: 0 });
+  await keyboardEvent("keyboardDidChangeFrame");
+  expect(padding()).toEqual({ bottom: 34 });
+  await act(async () => field().onFocusChange(false));
+  keyboard.frame = undefined;
+  await keyboardEvent("keyboardDidHide");
+  expect(padding()).toEqual({ bottom: 0 });
+  expect(modifierOf(field(), "lineLimit")).toEqual({ min: 3, max: 12 });
+  expect(fieldText("routine-instruction")).toBe(text);
+  keyboard.frame = { screenY: 498 };
+  await keyboardEvent("keyboardDidShow");
+  expect(padding()).toEqual({ bottom: 34 });
+  keyboard.frame = undefined;
 });
 
 it("#3473: New and Edit open as a system sheet with its own bar, titled for what they do, with their fields", async () => {
@@ -1230,7 +1584,7 @@ it("#3473: on the folded Duo only, the sheet gets a new stack when the keyboard 
     await press("new-routine");
     await act(async () => stack().props.onPathChange(["zones"]));
     const before = stack();
-    await act(async () => keyboard.hidden.forEach((hide) => hide()));
+    await keyboardEvent("keyboardDidHide");
     expect(stack() === before).toBe(shape === undefined);
     expect(stack().props.path).toEqual(["zones"]);
   }

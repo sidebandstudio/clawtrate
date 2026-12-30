@@ -3638,6 +3638,10 @@ button.b-open > .icon {
   color: var(--text-faint);
 }
 
+#bot-ask-first-line {
+  white-space: pre-line;
+}
+
 /* What the bot may do on its Mac, under that switch (MacLevel.tsx). */
 .b-mac-level {
   margin-top: 8px;
@@ -3971,6 +3975,28 @@ pre.instructions-text {
   font-family: var(--font-mono);
   font-size: var(--text-sm);
   line-height: 1.5;
+}
+
+.b-skill-sample .b-field {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.b-skill-sample textarea.input {
+  height: auto;
+  resize: vertical;
+  padding: 10px 12px;
+  line-height: 1.5;
+}
+
+.b-skill-sample .b-actions,
+.b-sample-answer {
+  margin-top: 8px;
+}
+
+.b-sample-answer {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 
 .b-skill-removed .button {

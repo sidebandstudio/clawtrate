@@ -526,7 +526,17 @@ export function BotSettings({
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
         <SkillPage
-          key={`${bot.id}\n${connection.gatewayId ?? ""}\n${skill}`}
+          visible={onScreen}
+          key={JSON.stringify([
+            state.botHomeId,
+            bot.id,
+            bot.createdAt,
+            memoryGateway,
+            connection.target,
+            connection.pairingId,
+            connection.deviceId,
+            skill,
+          ])}
           botId={bot.id}
           name={name}
           agent={agentName}
@@ -965,6 +975,12 @@ export function BotSettings({
               name={name}
               agent={mainProvider}
               permissions={bot.permissions}
+              running={tasks.some(
+                (task) =>
+                  task.botId === bot.id &&
+                  (task.status === "running" ||
+                    (task.status === "waiting" && (task.asking?.live || task.liveHiddenQuestion))),
+              )}
               admin={admin}
               // What is known of its program is of the one on this computer.
               cant={bot.worksOn == null ? cantAskLine(account, computer) : null}
@@ -1478,7 +1494,10 @@ function ComputerSwitch({
   const state = useClawtrateState();
   const openSettings = useContext(OpenSettings);
   const tasks = macTasks([bot], state.tasksByBot).length;
-  const asks = bot.canUseMac ? null : asksForMac(tasks, state.connection.macTaskAccess === true);
+  // On, it never asks, in any of its chats and routines: the switch's name alone doesn't say so.
+  const how = bot.canUseMac
+    ? computerUseWords.allowed
+    : asksForMac(tasks, state.connection.macTaskAccess === true);
   return (
     <>
       <FastSwitch
@@ -1487,7 +1506,7 @@ function ComputerSwitch({
         label={`Can use ${name}`}
         on={bot.canUseMac === true}
         disabled={busy}
-        line={line(bot.id) ?? level.line ?? asks}
+        line={line(bot.id) ?? level.line ?? how}
         onSwitch={(on) => {
           level.clear();
           const done = () => announce(on ? "Mac access on" : "Mac access off");
