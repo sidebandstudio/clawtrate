@@ -1239,20 +1239,11 @@ function Screens({
           onOpenTask={(target: OpenTarget) => {
             if (target.key === task.key) return;
             if (target.messageId || target.compose) {
-              const { botId, key, messageId } = target;
+              const { key, messageId } = target;
               return push({
                 ...conversationRoute(client.store.get(), target, "message"),
                 ...(target.compose && { compose: true }),
-                at: messageId
-                  ? {
-                      kind: "message",
-                      botId,
-                      key,
-                      messageId,
-                      said: "Showing the answer",
-                      query: "",
-                    }
-                  : null,
+                at: messageId ? { key, messageId, said: "Showing the answer" } : null,
               });
             }
             if (
