@@ -23,7 +23,12 @@ import { NATIVE_ACCENT } from "../src/components/ui.tsx";
 import { VerticalBarHost } from "../src/components/VerticalBar.tsx";
 import type { WindowShape } from "../src/presentation/panes.ts";
 
-const keyboard = vi.hoisted(() => ({ hidden: new Set<() => void>() }));
+const keyboard = vi.hoisted(() => ({
+  listeners: new Map<string, Set<() => void>>(),
+  frame: undefined as { screenY: number } | undefined,
+}));
+const keyboardEvent = (event: string) =>
+  act(async () => keyboard.listeners.get(event)?.forEach((update) => update()));
 const screen = vi.hoisted(() => ({ fontScale: 1 }));
 /** The system's action sheets shown, each with what it offers and how to choose. */
 const sheets = vi.hoisted(
@@ -53,11 +58,12 @@ vi.mock("react-native", async () => ({
   },
   Keyboard: {
     addListener: (event: string, listener: () => void) => {
-      if (event === "keyboardDidHide") keyboard.hidden.add(listener);
-      return { remove: () => keyboard.hidden.delete(listener) };
+      const listeners = keyboard.listeners.get(event) ?? new Set<() => void>();
+      keyboard.listeners.set(event, listeners.add(listener));
+      return { remove: () => listeners.delete(listener) };
     },
     dismiss: vi.fn(),
-    metrics: () => undefined,
+    metrics: () => keyboard.frame,
   },
   Easing: {
     linear: (value: number) => value,
@@ -1245,6 +1251,64 @@ it("#6033: the form tints its pickers with an accent iOS draws in light or dark 
   });
 });
 
+it("#8285: the instruction fits whole lines above the keyboard and expands on blur without losing the draft", async () => {
+  await render(fixture({ routines: [] }));
+  await press("new-routine");
+  const field = () => byId("routine-instruction").props;
+  const text = "Water the garden.\n".repeat(12);
+  const padding = () => modifierOf(byId("routine-editor").props, "padding");
+  const move = (screenY: number) => {
+    keyboard.frame = { screenY };
+    return keyboardEvent("keyboardWillChangeFrame");
+  };
+  const measure = (y: number, height: number) => {
+    const sample = view!.root
+      .findByType(nativeType("Background.Content"))
+      .findByType(nativeType("Text"));
+    const layout = modifierOf(sample.props, "onGeometryChange") as (frame: {
+      y: number;
+      height: number;
+    }) => void;
+    layout({ y, height });
+  };
+  await act(async () => {
+    keyboard.frame = { screenY: 498 };
+    const form = modifierOf(byId("routine-editor").props, "onGeometryChange") as (frame: {
+      y: number;
+      height: number;
+    }) => void;
+    form({ y: 132, height: 400 });
+    measure(402, 262);
+    field().onFocusChange(true);
+  });
+  await typeText("routine-instruction", text);
+  expect(padding()).toEqual({ bottom: 34 });
+  expect(modifierOf(field(), "lineLimit")).toEqual({ min: 4, max: 4 });
+  await move(812);
+  expect(padding()).toEqual({ bottom: 34 });
+  await keyboardEvent("keyboardDidChangeFrame");
+  expect(padding()).toEqual({ bottom: 0 });
+  expect(modifierOf(field(), "lineLimit")).toEqual({ min: 12, max: 12 });
+  await act(async () => measure(615, 745));
+  expect(modifierOf(field(), "lineLimit")).toEqual({ min: 3, max: 3 });
+  await act(async () => measure(790, 745));
+  expect(modifierOf(field(), "lineLimit")).toEqual({ min: 1, max: 1 });
+  await move(498);
+  expect(padding()).toEqual({ bottom: 0 });
+  await keyboardEvent("keyboardDidChangeFrame");
+  expect(padding()).toEqual({ bottom: 34 });
+  await act(async () => field().onFocusChange(false));
+  keyboard.frame = undefined;
+  await keyboardEvent("keyboardDidHide");
+  expect(padding()).toEqual({ bottom: 0 });
+  expect(modifierOf(field(), "lineLimit")).toEqual({ min: 3, max: 12 });
+  expect(fieldText("routine-instruction")).toBe(text);
+  keyboard.frame = { screenY: 498 };
+  await keyboardEvent("keyboardDidShow");
+  expect(padding()).toEqual({ bottom: 34 });
+  keyboard.frame = undefined;
+});
+
 it("#3473: New and Edit open as a system sheet with its own bar, titled for what they do, with their fields", async () => {
   send.mockResolvedValue(EMPTY_RUNS);
   await render(fixture({ admin: true }), null);
@@ -1495,7 +1559,7 @@ it("#3473: on the folded Duo only, the sheet gets a new stack when the keyboard 
     await press("new-routine");
     await act(async () => stack().props.onPathChange(["zones"]));
     const before = stack();
-    await act(async () => keyboard.hidden.forEach((hide) => hide()));
+    await keyboardEvent("keyboardDidHide");
     expect(stack() === before).toBe(shape === undefined);
     expect(stack().props.path).toEqual(["zones"]);
   }

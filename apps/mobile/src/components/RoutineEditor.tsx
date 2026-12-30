@@ -46,11 +46,12 @@ import {
   font,
   foregroundStyle,
   keyboardType,
-  lineLimit,
   listRowBackground,
   navigationBarTitleDisplayMode,
   navigationTitle,
+  onGeometryChange,
   onSubmit,
+  padding,
   pickerStyle,
   scrollContentBackground,
   scrollDismissesKeyboard,
@@ -62,6 +63,7 @@ import {
 } from "@expo/ui/swift-ui/modifiers";
 import {
   use,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -102,6 +104,7 @@ import {
 } from "../../../../packages/ui/src/routines/schedule.ts";
 import { atStart, machineName } from "../../../../packages/ui/src/format.ts";
 import { allTimeZones, othersRoutine } from "../presentation/routines.ts";
+import { keyboardNow } from "../keyboard-now.ts";
 import type { RoutineDraft } from "../drafts.ts";
 import { useRuntime } from "../runtime.ts";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
@@ -109,7 +112,7 @@ import { useTheme } from "../theme/index.ts";
 import { RoutineTime } from "./RoutineTime.tsx";
 import { useSheetAnimation } from "./motion.ts";
 import { VerticalBarHost } from "./VerticalBar.tsx";
-import { NATIVE_ACCENT, SHEET_TURNS } from "./ui.tsx";
+import { MultilineField, NATIVE_ACCENT, SHEET_TURNS } from "./ui.tsx";
 
 /** A new routine may start from a filled form: a message's words (#5961). */
 export type RoutineEditorTarget =
@@ -188,6 +191,8 @@ function Field({
   onChange: (text: string) => void;
 }) {
   const text = useNativeState(value);
+  if (props.axis === "vertical")
+    return <MultilineField {...props} min={3} max={12} text={text} onTextChange={onChange} />;
   return <TextField {...props} text={text} onTextChange={onChange} />;
 }
 
@@ -299,6 +304,23 @@ export function RoutineEditor({
     const hidden = Keyboard.addListener("keyboardDidHide", () => setStackKey((key) => key + 1));
     return () => hidden.remove();
   }, [folded]);
+  const formBottom = useRef(0);
+  const [covered, setCovered] = useState(0);
+  const updateCovered = useCallback(() => {
+    const keyboard = keyboardNow();
+    setCovered(keyboard ? Math.max(0, formBottom.current - keyboard.screenY) : 0);
+  }, []);
+  useEffect(() => {
+    // A keyboard can resize alone. Wait for the form to finish shrinking before measuring its overlap.
+    const shown = Keyboard.addListener("keyboardDidShow", updateCovered);
+    const changed = Keyboard.addListener("keyboardDidChangeFrame", updateCovered);
+    const hidden = Keyboard.addListener("keyboardDidHide", updateCovered);
+    return () => {
+      shown.remove();
+      changed.remove();
+      hidden.remove();
+    };
+  }, [updateCovered]);
   const [path, setPath] = useState<string[]>([]);
   const [tzQuery, setTzQuery] = useState("");
   const tzSearch = useNativeState("");
@@ -1080,6 +1102,12 @@ export function RoutineEditor({
                 navigationTitle(mode.mode === "new" ? "New routine" : "Edit routine"),
                 navigationBarTitleDisplayMode("inline"),
                 scrollDismissesKeyboard("immediately"),
+                // Done floats over the form. Measure outside the padding so the inset cannot feed back.
+                padding({ bottom: covered }),
+                onGeometryChange(({ y, height }) => {
+                  formBottom.current = y + height;
+                  updateCovered();
+                }),
                 ...look,
               ]}
             >
@@ -1171,11 +1199,7 @@ export function RoutineEditor({
                       axis="vertical"
                       value={draft.text}
                       onChange={(text) => set({ text })}
-                      modifiers={[
-                        lineLimit({ min: 3, max: 12 }),
-                        disabled(busy || !!theirs),
-                        ...onlyRead,
-                      ]}
+                      modifiers={[disabled(busy || !!theirs), ...onlyRead]}
                     />
                     {errors.text && (
                       <Text testID="routine-instruction-error" modifiers={danger}>
