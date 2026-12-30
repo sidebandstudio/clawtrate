@@ -34,7 +34,8 @@ export function keepSheet(key: string, held: unknown, stored = false): void {
   if (held === null) {
     kept.delete(key);
     const [on, , kind] = JSON.parse(key) as Key;
-    if (kind === "routine" || kind === "new-routine") endRoutineDraft(on, key);
+    if (kind === "routine" || kind === "new-routine" || kind === "team-routine")
+      endRoutineDraft(on, key);
   } else kept.set(key, held);
   holdWords(`sheet ${key}`, held !== null, held !== null && stored);
 }

@@ -83,6 +83,15 @@ describe("the page's line in a question about a file (F-307)", () => {
     );
   });
 
+  it("#8470: goes between a skill and pasted code, which keeps its indent", () => {
+    const lead = { line: "/check", kind: "skill" };
+    const code = "    if ready:\n        run()";
+    expect(pagedText(`/check\n${code}`, "Page 3", lead)).toBe(`/check\n\nPage 3\n\n${code}`);
+    expect(pagedText("/check if ready:\n    run()", "Page 3", lead)).toBe(
+      "/check\n\nPage 3\n\nif ready:\n    run()",
+    );
+  });
+
   it("is left out with one of the gateway's own commands, which reads only its first line", () => {
     expect(pagedText("/status", "Page 3", { line: "/status", kind: "command" })).toBe("/status");
   });

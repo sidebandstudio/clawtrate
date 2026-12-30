@@ -257,7 +257,7 @@ describe("New bot's first request", () => {
     const ask = firstRequestAsk("ada", "\n  Plan my week.\nThen ask me.  \n", STAMP, { id: "c1" });
     expect(ask).toEqual({
       botId: "ada",
-      text: "Plan my week.\nThen ask me.",
+      text: "  Plan my week.\nThen ask me.",
       stamp: STAMP,
       state: "send",
       id: "c1:ask",

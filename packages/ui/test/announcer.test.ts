@@ -101,6 +101,8 @@ const taskOf = (bot: Bot): Task =>
 
 type Run =
   | boolean
+  | "loading"
+  | "failed"
   | "stopping"
   | "stopped"
   | "question"
@@ -144,6 +146,16 @@ function transcript(bot: Bot, working: Run): Transcript {
       ? [event(4, "turn.ended", { turnId: "a", status: "stopped", handed: true })]
       : []),
   ];
+  if (working === "failed")
+    events.push(
+      event(3, "turn.ended", {
+        turnId: "a",
+        status: "failed",
+        handed: true,
+        failureKind: "other",
+        failureMessage: "It ended.",
+      }),
+    );
   if (typeof working === "object") {
     for (const text of [working.earlier, working.reply]) {
       if (text === undefined) continue;
@@ -206,7 +218,7 @@ function view(
   restarting = false,
 ) {
   const task = bot === undefined ? null : taskOf(bot);
-  const tr = bot === undefined ? undefined : transcript(bot, working);
+  const tr = bot === undefined || working === "loading" ? undefined : transcript(bot, working);
   const connection = {
     ...initialState.connection,
     status: connected ? "connected" : "reconnecting",
@@ -278,6 +290,101 @@ afterEach(async () => {
 });
 
 describe("the conversation's polite live region", () => {
+  it("#8425: only a run that ends in the open chat announces its result or raises an alert", async () => {
+    const bots = [otto, juniper];
+    const alerts = () => tree!.root.findAllByProps({ "data-testid": "turn-error", role: "alert" });
+    await show(view(bots, otto, "loading"));
+    await show(view(bots, otto, "failed"));
+    expect(tree!.root.findAllByProps({ "data-testid": "turn-error" })).toHaveLength(1);
+    expect(alerts()).toHaveLength(0);
+    await show(view(bots, juniper, { reply: "Earlier." }));
+    await show(view(bots, otto, "failed"));
+    expect(alerts()).toHaveLength(0);
+    expect(heard).toEqual([""]);
+
+    await show(view(bots, juniper, true));
+    expect(region()).toBe("");
+    await show(view(bots, juniper, "loading", false));
+    await show(view(bots, juniper, { reply: "Ready." }));
+    expect(region()).toBe("Juniper: Ready.");
+    await show(view(bots, otto, true));
+    await show(view(bots, otto, "failed"));
+    expect(alerts()).toHaveLength(1);
+  });
+
+  it("#8425: every new ending is heard once in order, even beside a running turn or after a reload", async () => {
+    const run = (id: string, working: Run) => ({
+      ...transcript(otto, working).runs[0]!,
+      id,
+      anchorItemId: null,
+    });
+    const read = (...runs: Transcript["runs"]) => {
+      const next = view([otto], otto, false);
+      state.transcripts["t-otto"]!.runs = runs;
+      return show(next);
+    };
+    const first = run("one", { reply: "First." });
+    const second = run("two", { reply: "Second." });
+    const third = run("three", "stopped");
+    await read(run("one", true));
+    await read(first, run("two", true));
+    expect(region()).toContain("Otto: First.");
+    await show(view([otto], otto, "loading", false));
+    await read(first, second, third);
+    expect(region()).toBe("Otto: Second. Stopped");
+    await show(view([otto], otto, "loading"));
+    await press("Copied");
+    await read(first, second, third);
+    expect(region()).toBe("Copied");
+    const later = run("four", { reply: "Fourth." });
+    await read(first, second, third, { ...later, outcomeKnown: false });
+    expect(region()).toBe("Copied");
+    await read(first, second, third, later);
+    expect(region()).toBe("Otto: Fourth.");
+    // Runs without a reply say nothing beside the result that follows them.
+    const quiet = [run("five", { reply: "" }), run("six", { reply: "" })];
+    const seventh = run("seven", { reply: "Seventh." });
+    await read(first, second, third, later, ...quiet, seventh);
+    expect(region()).toBe("Otto: Seventh.");
+    await read(first, second, third, later, ...quiet, seventh, run("eight", { reply: "" }));
+    expect(region()).toBe("Otto finished");
+    // More ended while away than one page holds.
+    await show(view([otto], otto, "loading", false));
+    await read(run("nine", { reply: "Ninth." }), run("ten", { reply: "Tenth." }));
+    expect(region()).toBe("Otto: Tenth.");
+    await read(first, second, third, later);
+    // One that left the list is no news when it is back.
+    await press("Copied");
+    await read(first, second, third);
+    await read(first, second, third, later);
+    expect(region()).toBe("Copied");
+    // Nor is what loads into a list that held none, unless nothing earlier was left to load.
+    for (const hasMore of [true, false]) {
+      await show(view([otto], juniper, "loading"));
+      await show(view([otto], otto, "loading"));
+      await press(`Copied ${hasMore}`);
+      const empty = view([otto], otto, false);
+      Object.assign(state.transcripts["t-otto"]!, { runs: [], hasMore });
+      await show(empty);
+      await read(first);
+      expect(region()).toBe(hasMore ? "Copied true" : "Otto: First.");
+    }
+  });
+
+  it("#8425: loading an older failure before a running turn never raises an alert", async () => {
+    await show(view([otto], otto, true));
+    const next = view([otto], otto, true);
+    const old = transcript(otto, "failed").runs[0]!;
+    state.transcripts["t-otto"]!.runs.unshift({ ...old, id: "old", anchorItemId: null });
+    await show(next);
+    expect(tree!.root.findAllByProps({ "data-testid": "turn-error", role: "group" })).toHaveLength(
+      1,
+    );
+    expect(region()).toBe("");
+    await show(view([otto], otto, { reply: "Done." }));
+    expect(region()).toBe("Otto: Done.");
+  });
+
   it.each([
     ["a short reply", "Done. The backups are safe.", "Done. The backups are safe."],
     ["a long reply", "All done! " + "More details. ".repeat(20), "All done!"],

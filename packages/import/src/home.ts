@@ -112,7 +112,8 @@ export function readOpenClawHome(dir: string, options: ReadOptions = {}): OpenCl
     },
     gaveUp,
   );
-  if ("why" in read && read.why !== WHY.missing) {
+  const unchecked = "why" in read && read.why !== WHY.missing;
+  if (unchecked) {
     skipped.push({ what: "database", where: join(dir, STATE_DB), why: read.why });
   }
   if (!("why" in read)) skipped.push(...read.left);
@@ -141,7 +142,11 @@ export function readOpenClawHome(dir: string, options: ReadOptions = {}): OpenCl
     ...(defaultId === undefined ? {} : { defaultBot: defaultId }),
     skipped,
   };
-  return { ...home, summary: summarize(home) };
+  const summary = summarize(home);
+  const withoutBot = summary.noBot.schedules + summary.noBot.scheduleKinds;
+  if (unchecked) return { ...home, summary, routineWarning: "unchecked" };
+  if (withoutBot > 0) return { ...home, summary, routineWarning: { withoutBot } };
+  return { ...home, summary };
 }
 
 /**

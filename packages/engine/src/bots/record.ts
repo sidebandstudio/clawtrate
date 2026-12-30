@@ -29,6 +29,7 @@ import {
   sameAllowed,
   TOOLS_MAX,
 } from "@clawtrate/agents";
+import { PICTURE_REFUSED } from "@clawtrate/core";
 import { forgetBotChat, keepOthersFiles } from "../chat/tables.ts";
 import { botChanged } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
@@ -261,7 +262,7 @@ export interface BotView {
   /** The machine a bot still arriving comes from, by its session's id; undefined for any other. */
   arrivingFrom(id: string): string | undefined;
   /** Whether file work queued for the bot has not settled yet. */
-  botWorkWaiting(id: string): boolean;
+  botWorkWaiting(id: string, kind?: string): boolean;
   /** The bots whose file work under way gives them a name: one put back, and one renamed. */
   botNamesComing(): { id: string; name: string }[];
   /** Whether a turn of one of the bot's tasks is queued or running. */
@@ -580,8 +581,8 @@ export function botView(db: DatabaseSync, botsRoot?: string): BotView {
       if (row?.arriving !== 1) return undefined;
       return String(row.source).slice(MACHINE_SOURCE.length).split(":")[0];
     },
-    botWorkWaiting: (id) =>
-      db.prepare(`SELECT ${botWorkWaitingSql("?")} AS waiting`).get(id)?.waiting === 1,
+    botWorkWaiting: (id, kind = "bot.%") =>
+      db.prepare(`SELECT ${botWorkWaitingSql("?", "?")} AS waiting`).get(kind, id)?.waiting === 1,
     botNamesComing: () =>
       db
         .prepare(
@@ -721,8 +722,8 @@ const idTaken = (state: StateView, id: string): boolean =>
 export const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
 /** SQL for whether file work queued for the bot whose id is the SQL `id` has not settled yet. */
-export const botWorkWaitingSql = (id: string): string =>
-  `EXISTS (SELECT 1 FROM effects WHERE status IN ('pending', 'running') AND kind LIKE 'bot.%'
+export const botWorkWaitingSql = (id: string, kind = "'bot.%'"): string =>
+  `EXISTS (SELECT 1 FROM effects WHERE status IN ('pending', 'running') AND kind LIKE ${kind}
      AND json_extract(payload_json, '$.botId') = ${id})`;
 
 /**
@@ -2168,9 +2169,19 @@ export const BOT_DECIDERS: Record<string, Decider> = {
   "bot.picture": (state, command) =>
     decide(() => {
       const { stored } = storedPicture(command.payload.picture);
-      return requestWrite(state.bot(botIdOf(command)), ["ready"], (row) => ({
+      const row = state.bot(botIdOf(command));
+      const { was } = command.payload;
+      // The revision goes up only once the file is written. A queued picture has claimed it too.
+      if (
+        row &&
+        was !== undefined &&
+        (was !== row.pictureRev || state.botWorkWaiting(row.id, "bot.picture"))
+      ) {
+        return { refused: PICTURE_REFUSED["picture-changed"] };
+      }
+      return requestWrite(row, ["ready"], ({ id }) => ({
         kind: "bot.picture",
-        payload: { botId: row.id, picture: stored, requestId: command.id },
+        payload: { botId: id, picture: stored, requestId: command.id },
       }));
     }),
 

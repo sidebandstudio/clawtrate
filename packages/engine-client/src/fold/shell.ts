@@ -158,6 +158,8 @@ export const UNTITLED = "New task";
 
 export const titleOf = (title: string): string => (title === "" ? UNTITLED : title);
 
+const modelRef = (bot: ShellBot, model: string | null) => `${bot.agent}/${model ?? DEFAULT_MODEL}`;
+
 /**
  * What a task runs on, as the screens read a session row's: the model its bot gives it, its own
  * when it has one (each `<agent>/<model>`, the agent's default named `default`), its own effort,
@@ -165,15 +167,14 @@ export const titleOf = (title: string): string => (title === "" ? UNTITLED : tit
  */
 function choiceOf(task: ShellTask, bot: ShellBot | undefined): Partial<Task> {
   if (bot === undefined) return {};
-  const ref = (model: string | null) => `${bot.agent}/${model ?? DEFAULT_MODEL}`;
   const mode = task.fast ?? bot.fast;
   const fast: TaskFast =
     task.fast === null
       ? { mode, from: mode ? "defaults" : "none" }
       : { mode, from: "task", own: task.fast };
   return {
-    inheritedModel: ref(bot.model),
-    ...(task.model === null ? {} : { modelOverride: ref(task.model) }),
+    inheritedModel: modelRef(bot, bot.model),
+    ...(task.model === null ? {} : { modelOverride: modelRef(bot, task.model) }),
     ...(task.effort === null ? {} : { effort: task.effort }),
     fast,
   };
@@ -368,6 +369,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     }),
     ...(task.running && { running: task.running }),
     ...(task.waitsFor !== undefined && { waitsFor: task.waitsFor }),
+    ...(task.sendsApart === true && { sendsApart: true as const }),
     ...(task.activityAt !== undefined &&
       task.activityAt !== updatedAt && { activityAt: task.activityAt }),
     ...(task.teamPreviewBy && { teamPreviewBy: task.teamPreviewBy }),
@@ -535,23 +537,57 @@ export function foldShell(
   showsWorkspaces = false,
 ): ClawtrateState {
   const jobs = jobsOf(shell.tasks);
-  const shown = shownBots(shell).map((bot) => {
+  const visible = shownBots(shell);
+  const shown = visible.map((bot) => {
     const jobsOn = jobs.get(bot.id);
     return { ...botOf(bot, pictureOf(bot)), ...(jobsOn && { jobsOn }) };
   });
   const bots = keep(state.bots, shown, (bot) => bot.id);
-  const grouped: Record<string, Task[]> = {};
-  for (const bot of bots) grouped[bot.id] = [];
-  const byId = new Map(shell.bots.map((bot) => [bot.id, bot]));
+  const grouped = new Map<
+    string,
+    {
+      bot: ShellBot;
+      held: Task[];
+      index: number;
+      byKey?: Map<string, Task>;
+      rows?: Task[];
+    }
+  >();
+  for (const bot of visible)
+    grouped.set(bot.id, { bot, held: state.tasksByBot[bot.id] ?? [], index: 0 });
   const waits = showsServiceWaits ? serviceWaitsIn(shell, showsWorkspaces) : undefined;
-  for (const task of shell.tasks) {
+  const changed = shell.changed && new Set(shell.changed.at);
+  for (const [place, task] of shell.tasks.entries()) {
+    const group = grouped.get(task.botId);
+    if (!group) continue;
+    const { bot, held } = group;
+    const index = group.index++;
+    let row = held[index];
+    if (row?.key !== task.id) {
+      group.byKey ??= new Map(held.map((each) => [each.key, each]));
+      row = group.byKey.get(task.id);
+    }
+    // A task the engine didn't resend can still inherit new defaults or gain or lose a wait.
     const serviceWaits = waits?.get(task.id);
-    const row = taskOf(task, byId.get(task.botId));
-    grouped[task.botId]?.push(serviceWaits ? { ...row, serviceWaits } : row);
+    if (
+      !row ||
+      !changed ||
+      changed.has(place) ||
+      row.inheritedModel !== modelRef(bot, bot.model) ||
+      row.fast?.mode !== (task.fast ?? bot.fast) ||
+      (row.serviceWaits !== serviceWaits &&
+        JSON.stringify(row.serviceWaits) !== JSON.stringify(serviceWaits))
+    ) {
+      const next = taskOf(task, bot);
+      if (serviceWaits) next.serviceWaits = serviceWaits;
+      if (!row || !same(row, next)) row = next;
+    }
+    if (row !== held[index]) group.rows ??= held.slice(0, index);
+    group.rows?.push(row);
   }
   const tasksByBot: Record<string, Task[]> = {};
-  for (const [botId, tasks] of Object.entries(grouped)) {
-    tasksByBot[botId] = keep(state.tasksByBot[botId], tasks, (task) => task.key);
+  for (const [botId, { held, rows, index }] of grouped) {
+    tasksByBot[botId] = rows ?? (index === held.length ? held : held.slice(0, index));
   }
   const sameTasks =
     Object.keys(tasksByBot).length === Object.keys(state.tasksByBot).length &&
@@ -607,6 +643,15 @@ export function foldShell(
   // Whether this computer joined another engine, and its last move there.
   const work = shell.work;
   const sameWork = JSON.stringify(work) === JSON.stringify(state.engineWork);
+  // Whether it was copied from another computer. A state this app doesn't know is one to ask about.
+  const copied = (shell.copied || shell.copiedFrom) && {
+    ...(shell.copied && {
+      state: shell.copied === "not-here" ? ("not-here" as const) : ("asking" as const),
+    }),
+    ...(shell.copiedFrom && { from: shell.copiedFrom }),
+    ...(shell.copiedPhones === true && { phones: true as const }),
+  };
+  const sameCopied = JSON.stringify(copied) === JSON.stringify(state.engineCopied);
   // The devices waiting for a yes, to a connection that may change settings.
   const joining = shell.joining && {
     letIn: shell.joining.letIn === true,
@@ -695,6 +740,7 @@ export function foldShell(
     runsHeld === (state.runsHeld === true) &&
     reviews === (state.reviewsStarts === true) &&
     sameWork &&
+    sameCopied &&
     sameJoining
   )
     return state;
@@ -704,6 +750,7 @@ export function foldShell(
     engineImport: _ended,
     lastEndedImportId: _last,
     engineWork: _work,
+    engineCopied: _copied,
     joining: _joins,
     ...others
   } = base;
@@ -758,6 +805,7 @@ export function foldShell(
     ...(shell.lastEndedImportId && { lastEndedImportId: shell.lastEndedImportId }),
     ...(running && { engineImport: sameImport ? state.engineImport! : running }),
     ...(work && { engineWork: sameWork ? state.engineWork! : work }),
+    ...(copied && { engineCopied: sameCopied ? state.engineCopied! : copied }),
     ...(people !== undefined && { people }),
     ...(joining && { joining: sameJoining ? state.joining! : joining }),
     ...(sameLan && sameTunnel && sameOwner

@@ -3844,6 +3844,28 @@ describe("a bot's main chat", () => {
     ],
   ];
 
+  it("#5913: a chat brought over with a tool call before its reply opens at that run", async () => {
+    const { made, e, main } = await withLiveTurn(
+      "finished",
+      undefined,
+      say("x".repeat(600 * 1024)),
+    );
+    appendToMain(made, "m5", [
+      ["y1", "assistant", [{ type: "toolCall", id: "call-9", name: "calendar", arguments: {} }]],
+      ["y2", "assistant", "Found it."],
+      ["y3", "assistant", "Friday."],
+    ]);
+    await importAll(e, "codex", false);
+    const page = e.record.snapshot(main, 100);
+    expect(page.items.map(({ id }) => id)).toEqual(["call-9"]);
+    expect(page.messages).toMatchObject([
+      { text: "Found it." },
+      { text: "Friday." },
+      { line: FRESH },
+    ]);
+    expect(page.earlier).toBe(true);
+  });
+
   /** The second import's new entries are in a turn of their own; no earlier turn is touched. */
   async function expectOwnTurn(setup: Awaited<ReturnType<typeof withLiveTurn>>, after: string) {
     const { made, e, main, liveTurn, release } = setup;

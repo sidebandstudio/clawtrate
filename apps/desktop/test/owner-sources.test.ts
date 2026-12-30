@@ -543,6 +543,8 @@ const ALLOWED: Record<string, string> = {
     "one time per pairing whose sidebar was written this launch",
   "apps/desktop/src/host/saved-view.ts:savedViews>from":
     "one per chat record written, until its task is no longer listed or its pairing goes",
+  "apps/desktop/src/host/saved-view.ts:savedViews>heard":
+    "one number or null per pairing whose engine said its chats changed, until the pairing is cleared or forgotten",
   "apps/desktop/src/host/this-mac.ts:UPDATES_OVER":
     "static, the five engine states an update shows over",
   "apps/desktop/src/host/this-mac.ts:NOT_LATER":

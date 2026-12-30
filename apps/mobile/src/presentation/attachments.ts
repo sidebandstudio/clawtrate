@@ -5,6 +5,8 @@
 // shows, Send is disabled and says why. Pure, so the unit tests cover it.
 
 import { isImageType, MAX_ATTACHMENTS_PER_MESSAGE, type SendLimits } from "@clawtrate/core";
+import { ENGINE_ATTACHMENTS } from "@clawtrate/engine-client";
+import type { Chip } from "../attached.ts";
 import { TOUCH } from "../theme/tokens.ts";
 import {
   DEFAULT_LIMITS,
@@ -28,6 +30,8 @@ export const ATTACH_WORDS = {
   unread: "Couldn't be read. Remove it and add it again.",
   /** A file kept with its draft that is gone, as after 30 days: the desktop's words. */
   notKept: "Wasn't kept. Add it again.",
+  alreadySent: "Already sent. Add it again to send it twice.",
+  together: `These files are over ${ENGINE_ATTACHMENTS.maxTotalBytes / 1_048_576} MB together. Send fewer at a time.`,
   /** A file whose copy couldn't be kept with its draft; on a full iPhone or iPad, it says so. */
   notKeptIfClosed: (device: "iPhone" | "iPad" | true) =>
     device === true
@@ -109,17 +113,7 @@ export type AttachedView = {
  * it goes in, and the message it replies to.
  */
 export function attachedView(
-  chips: ReadonlyArray<{
-    key: string;
-    name: string;
-    mimeType: string;
-    bytes: number;
-    uri: string;
-    error: string | null;
-    gone?: true;
-    unkept?: "iPhone" | "iPad" | true;
-    engine?: object;
-  }>,
+  chips: readonly Chip[],
   message: { taskKey: string; text: string; steer: boolean; replyToId?: string | null },
   given: SendLimits | null,
 ): AttachedView {
@@ -134,7 +128,12 @@ export function attachedView(
       ? null
       : refusalFor({ size: chip.bytes, type: chip.mimeType, name: chip.name }, limits);
     if (over) overLimit = true;
-    const refusal = chip.gone ? ATTACH_WORDS.notKept : (chip.error ?? over);
+    const refusal =
+      chip.gone === "sent"
+        ? ATTACH_WORDS.alreadySent
+        : chip.gone
+          ? ATTACH_WORDS.notKept
+          : (chip.error ?? over);
     if (refusal !== null && !chip.gone) refused = true;
     return {
       key: chip.key,
@@ -146,13 +145,13 @@ export function attachedView(
       uri: chip.uri,
     };
   });
-  const note =
+  let note =
     going.length === 0
       ? null
       : messageRefusal(
           {
             sessionKey: message.taskKey,
-            text: message.text.trim(),
+            text: message.text,
             idempotencyKey: "x".repeat(36),
             queueMode: message.steer ? "steer" : "followup",
             replyToId: message.replyToId ?? null,
@@ -164,12 +163,14 @@ export function attachedView(
           },
           limits,
         );
+  const bytes = going.reduce((total, chip) => total + (chip.engine ? 0 : chip.bytes), 0);
+  if (!note && !overLimit && bytes > ENGINE_ATTACHMENTS.maxTotalBytes) note = ATTACH_WORDS.together;
   return {
     rows,
     note,
     sendReason:
       note ?? (overLimit ? ATTACH_WORDS.tooLarge : refused ? ATTACH_WORDS.cannotSend : null),
     most,
-    room: most - chips.length,
+    room: most - going.length,
   };
 }

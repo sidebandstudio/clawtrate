@@ -230,7 +230,7 @@ export function RoutineEditor({
   onSaved: (routine: Routine, created: boolean) => void;
 }) {
   const { c, scheme } = useTheme();
-  const { client, send, redact, drafts } = useRuntime();
+  const { client, send, redact, drafts, engine } = useRuntime();
   use(drafts.ready);
   const loaded = useSyncExternalStore(drafts.subscribe, drafts.loaded);
   const [waiting, setWaiting] = useState(!loaded);
@@ -657,7 +657,9 @@ export function RoutineEditor({
       : null;
   const preview =
     skip?.next ??
-    (!draft.locked && !errors.when && !errors.cron ? schedulePreview(draft, now, on).text : null);
+    (!draft.locked && !errors.when && !errors.cron
+      ? schedulePreview(draft, now, on, engine, edit).text
+      : null);
   const autoZone = `Auto-detect (${zoneCity(viewerZone())})`;
   const zoneWords = (zone: string) => `${zoneCity(zone)} (${zone})`;
 

@@ -15,7 +15,7 @@ import type { EngineClient } from "../src/client.ts";
 import { TASK_LIST_COMMANDS } from "../src/commands/task-list.ts";
 import { OutcomeUnknownError } from "../src/errors.ts";
 import { NO_SUCH_TASK } from "../src/fold/transcript.ts";
-import { EngineRefusal } from "../src/requests.ts";
+import { canRepeat, EngineRefusal } from "../src/requests.ts";
 import { bot, connected, engine, peer, SECRET, stamp, until, type Peer } from "./engine.ts";
 
 const row = (me: Peer, botId: string, key: string): Task | undefined =>
@@ -42,6 +42,28 @@ const settled = (me: Peer, botId: string, keys: string[]) =>
   );
 
 describe("the task list on the engine", () => {
+  it("#7520: the engine checks the name seen before a chat was renamed on another Mac", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "newTask", botId, label: null });
+    const other = await peer(address);
+    await until(other.client, () => row(other, botId, key)?.title === "New task");
+    await me.apply({
+      type: "renameTask",
+      key,
+      label: "Plants",
+      seen: "New task",
+      stamp: stamp(me.client),
+    });
+    const rename = (seen: string) =>
+      other.apply({ type: "renameTask", key, label: "Beds", seen, stamp: stamp(other.client) });
+    await expect(rename("New task")).rejects.toThrow("changed");
+    expect(row(me, botId, key)?.title).toBe("Plants");
+    await rename("Plants");
+    await until(me.client, () => row(me, botId, key)?.title === "Beds");
+  });
+
   it("renames, pins and marks a task, keeping what did not change the same objects", async () => {
     const { address } = await engine([[{ type: "say", pieces: ["Done."] }]]);
     const me = await peer(address);
@@ -597,4 +619,115 @@ it("#6505: Search checks Settled only on the connection it asked on", async () =
   await expect(
     me.apply({ ...request, stamp: { ...current, hello: current.hello + 1 } }),
   ).rejects.toThrow();
+});
+
+it("#8366: an older engine gets no turn list and no repeated Stop and settle", async () => {
+  const { address } = await engine([]);
+  const me = await peer(address, {
+    reshape(frame) {
+      if (frame.t === "welcome") delete frame.stopTargets;
+    },
+  });
+  const botId = await bot(me);
+  const { key } = await me.apply({ type: "newTask", botId, label: "Plan" });
+  await me.apply({ type: "archiveTask", key, stop: true, stamp: stamp(me.client) });
+  const payload = { taskId: key, stop: true };
+  const kind = "task.archive";
+  expect(me.sockets[0]!.sent.find((frame) => frame.kind === kind)?.payload).toEqual(payload);
+  expect(canRepeat({ frame: { kind, payload } }, {})).toBe(false);
+  expect(canRepeat({ frame: { kind, payload: { ...payload, turnIds: [] } } }, {})).toBe(false);
+});
+
+/** A window whose first `kind` never reaches the engine, because its connection drops. */
+async function losesFirst(address: string, kind: string) {
+  const sent = Promise.withResolvers<void>();
+  let first = true;
+  const me = await peer(address, {
+    withhold(frame) {
+      if (!first || frame.kind !== kind) return false;
+      first = false;
+      sent.resolve();
+      return true;
+    },
+  });
+  const drop = async () => {
+    await sent.promise;
+    me.sockets[0]!.socket.terminate();
+    await until(me.client, (s) => s.connection.status === "reconnecting");
+  };
+  const went = () => me.sockets.flatMap(({ sent }) => sent).filter((f) => f.kind === kind).length;
+  return { me, drop, went };
+}
+
+it("#8367: a manual Mark read repeated after a reconnect leaves a newer reply unread", async () => {
+  const { address } = await engine([
+    [{ type: "say", pieces: ["Monday."] }],
+    [{ type: "say", pieces: ["Tuesday."] }],
+  ]);
+  const writer = await peer(address);
+  const botId = await bot(writer);
+  const { key } = await writer.apply({ type: "newTask", botId, label: "Dates" });
+  await writer.apply({ type: "openSession", key, preview: true });
+  const send = (text: string) =>
+    writer.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
+  const replied = (at: Peer, preview: string) =>
+    until(at.client, () => row(at, botId, key)?.preview === preview && row(at, botId, key)?.unread);
+  await send("When?");
+  const { me, drop, went } = await losesFirst(address, "task.mark");
+  await replied(me, "Monday.");
+  const mark = { type: "markTask", key, unread: false, opened: false } as const;
+  const read = me.apply({ ...mark, stamp: stamp(me.client) });
+  await drop();
+  await send("And then?");
+  await replied(writer, "Tuesday.");
+  me.client.retry();
+  await read;
+  expect(went()).toBe(2);
+  const fresh = await peer(address);
+  await until(fresh.client, () => row(fresh, botId, key)?.preview === "Tuesday.");
+  expect(row(fresh, botId, key)?.unread).toBe(true);
+  await fresh.apply({ ...mark, stamp: stamp(fresh.client) });
+  await until(fresh.client, () => row(fresh, botId, key)?.unread === false);
+});
+
+it("#8366: Stop and settle isn't sent again after a reconnect, so a later run goes on", async () => {
+  const gate = Promise.withResolvers<void>();
+  const { address } = await engine(
+    [
+      [
+        { type: "pause", ms: 1 },
+        { type: "say", pieces: ["Done."] },
+      ],
+      [{ type: "ask", id: "q", kind: "question", prompt: "Which day?" }],
+    ],
+    { agent: { clock: { sleep: () => gate.promise } } },
+  );
+  const writer = await peer(address);
+  const botId = await bot(writer);
+  const { key } = await writer.apply({ type: "createTask", botId, label: "Dates", text: "One" });
+  const { me, drop, went } = await losesFirst(address, "task.archive");
+  await until(me.client, () => row(me, botId, key)?.running);
+  const settle = me
+    .apply({ type: "archiveTask", key, stop: true, stamp: stamp(me.client) })
+    .catch((error: unknown) => error);
+  await drop();
+  gate.resolve();
+  await until(writer.client, (s) => s.transcripts[key]?.runs[0]?.state === "completed");
+  await writer.apply({ type: "sendMessage", key, text: "Two", mode: "auto", attachmentIds: [] });
+  await until(writer.client, () => row(writer, botId, key)?.status === "waiting");
+  me.client.retry();
+  expect(await settle).toBeInstanceOf(OutcomeUnknownError);
+  expect(went()).toBe(1);
+  await until(me.client, () => row(me, botId, key)?.status === "waiting");
+});
+
+it("#8366: only the commands that stop whatever runs are never repeated", () => {
+  const repeats = (kind: string, payload: Record<string, unknown>) =>
+    canRepeat({ frame: { kind, payload } }, {});
+  expect(repeats("botTeam.stop", { taskId: "t1" })).toBe(false);
+  expect(repeats("bot.make.undo", { makeId: "m1" })).toBe(false);
+  expect(repeats("task.archive", { taskId: "t1", stop: true })).toBe(false);
+  // Without `stop` the engine refuses a busy task.
+  expect(repeats("task.archive", { taskId: "t1", stop: false })).toBe(true);
+  expect(repeats("turn.stop", { turnId: "r1" })).toBe(true);
 });

@@ -17,6 +17,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { PICTURE_REFUSED } from "@clawtrate/core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import {
@@ -1822,6 +1823,17 @@ describe("a bot's picture count", () => {
   const png = (last: number) => ({ bytes: Buffer.from([...PNG, last]).toString("base64") });
   const rev = async (e: Awaited<ReturnType<typeof engine>>, id = "notes") =>
     (await e.settle(id))?.pictureRev;
+
+  it("#8327: a picture already being written holds its place until the count goes up", async () => {
+    const e = await engine();
+    await e.ready();
+    const save = { botId: "notes", was: 0 };
+    const first = commit(e.record, "bot.picture", { ...save, picture: png(1) }, "first");
+    const late = commit(e.record, "bot.picture", { ...save, picture: png(2) }, "late");
+    expect(first.receipt.status).toBe("accepted");
+    expect(late.receipt.error).toBe(PICTURE_REFUSED["picture-changed"]);
+    expect(await rev(e)).toBe(1);
+  });
 
   it("goes up as the picture is set, replaced under the same name and cleared, in the shell and the event", async () => {
     const e = await engine();

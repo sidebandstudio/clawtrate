@@ -1289,6 +1289,62 @@ describe("routines on the engine", () => {
     );
   });
 
+  it("#5913: the earlier run of a shared routine opens above a heavy run", async () => {
+    const { address, clock } = await engine([
+      [{ type: "say", pieces: ["First reply."] }],
+      [
+        {
+          type: "work",
+          id: "check",
+          kind: "command",
+          title: "check",
+          detail: "x".repeat(512 * 1024),
+          status: "completed",
+        },
+        { type: "say", pieces: ["Second reply."] },
+      ],
+    ]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const made = await me.apply({
+      type: "createRoutine",
+      input: { ...routine(botId), target: "other" },
+      key: "shared",
+      stamp: stamp(me.client),
+    });
+    if (made.status !== "saved") throw new Error("not saved");
+    const { id } = made.routine;
+    const run = async () => {
+      await me.apply({
+        type: "runRoutineNow",
+        id,
+        listedOn: listedOn(me),
+        stamp: stamp(me.client),
+      });
+      await until(me.client, () => listed(me)[0]?.lastTurn === "done");
+      return (await me.apply({ type: "readRoutineRuns", id, offset: 0 })).runs[0]!;
+    };
+    const { runId, runAt, sessionKey } = await run();
+    clock.advance(1000);
+    expect((await run()).sessionKey).toBe(sessionKey);
+    const reader = await peer(address);
+    await connected(reader.client);
+    const result = await reader.apply({
+      type: "readRunConversation",
+      id,
+      runId,
+      runAt,
+      sessionKey,
+    });
+    expect(result).toMatchObject({
+      status: "kept",
+      items: [{ blocks: [{ text: "First reply." }] }],
+    });
+    expect(result).not.toHaveProperty("readThrough");
+    expect(reader.client.state.transcripts[sessionKey!]).toBeUndefined();
+  });
+
   it("F-190: older files and pictures at a shared tick need evidence of which run sent them", async () => {
     const send = (path: string) =>
       ({ type: "tool", id: path, tool: "send_file", input: { path } }) as const;

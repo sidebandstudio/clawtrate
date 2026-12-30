@@ -317,6 +317,7 @@ function answer(
         removedAt: Date.now(),
         purgedAt: Date.now() + 30 * 86_400_000,
         recordCount: app.records.size,
+        ...(app.values && { page: true }),
       });
       put(apps.filter(({ id }) => id !== appId));
       return Promise.resolve();
@@ -327,6 +328,7 @@ function answer(
         removedAt: _gone,
         purgedAt: _expiry,
         recordCount: _count,
+        page: _page,
         ...back
       } = removed.get(appId)!;
       removed.delete(appId);

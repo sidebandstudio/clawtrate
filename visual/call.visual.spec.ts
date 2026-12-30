@@ -1508,7 +1508,7 @@ for (const theme of THEMES)
         await expect(question).toBeVisible();
         // The call clock is paused. Show the question once its choices are available.
         await run(page, STILL_MS);
-        await expect(question.getByRole("radio").first()).toBeEnabled();
+        await expect(question.getByRole("group").getByRole("button").first()).toBeEnabled();
         await shoot(page, "asking");
       });
 
