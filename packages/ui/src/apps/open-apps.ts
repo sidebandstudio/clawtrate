@@ -214,18 +214,19 @@ async function readApp(
     ...(values && { values }),
     ...(trial ? { trial: source.collections } : { store }),
   });
-  // Pairing again leaves a drawn app running, including one kept by AppsView.
-  // Once its last place lets go, the next connected state stops the old session.
+  // A form on another computer still counts as drawn. On return, retire its
+  // session before the new pairing can pick it up, even before React unmounts it.
+  let away = false;
   function follow(state: ClawtrateState) {
     const { connection } = state;
-    if (
-      app.places === 0 &&
-      connection.status === "connected" &&
-      connection.gatewayId === gatewayId &&
-      (connection.pairingId ?? "") !== pairing
-    ) {
-      app.stop();
-      return;
+    if (connection.status === "connected" && connection.gatewayId !== null) {
+      const here = connection.gatewayId === gatewayId;
+      if (here && away && pairing && !connection.pairingId) return;
+      if (here && (away || app.places === 0) && (connection.pairingId ?? "") !== pairing) {
+        app.stop();
+        return;
+      }
+      away = !here;
     }
     session.follow(state);
   }
@@ -256,10 +257,14 @@ function leftToSend(name: string, pairing: string): boolean {
     pairing?: unknown;
   }[];
   return (
-    // Someone else may have used this engine here before. And a page's values are one whole set:
-    // an old one waits until the person opens the page.
-    kept.every((entry) => entry.pairing === pairing && entry.change?.ops !== undefined) &&
-    kept.some(({ refused }) => typeof refused !== "string")
+    // A refusal stays for review and holds later edits to its record. An unmarked
+    // entry still waiting to go, or a page's settings, waits for the app to open.
+    kept.every(
+      (entry) =>
+        Array.isArray(entry.change?.ops) &&
+        (entry.pairing === pairing ||
+          (entry.pairing === undefined && typeof entry.refused === "string")),
+    ) && kept.some(({ refused }) => typeof refused !== "string")
   );
 }
 

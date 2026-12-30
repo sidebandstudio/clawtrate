@@ -1,8 +1,8 @@
 // A person's own changes to a bot's skills from its settings: a new skill in `skills/<name>/`, one
 // removed to the bot's archive, and one put back from there. Nothing is deleted: Remove moves the
 // folder to `archive/skills/<name>-<time>` as Undo of a learned skill does, and its Undo moves it
-// back. Only the bot's own `skills/` changes, and the engine's links to it where the agents'
-// programs look; nothing outside the bot's folder is opened.
+// back into `skills/`. Only the bot's own `skills/` changes, and where the agents' programs look the
+// engine's links to it and a skill removed from there; nothing outside the bot's folder is opened.
 import { readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -100,10 +100,8 @@ export function skillToArchive(
   name: string,
   listed?: ListedSkillRemoval,
 ) {
-  const path = `skills/${name}/SKILL.md`;
-  if (!isSkillName(name) || ownSkillFiles(root, id, [name])[0] !== path) {
-    throw new BotError("not-found", "that bot has no such skill in its skills folder");
-  }
+  const [path] = isSkillName(name) ? ownSkillFiles(root, id, [name]) : [];
+  if (path === undefined) throw new BotError("not-found", "that bot has no such skill");
   const { hash } = readBotFile(root, id, path);
   if (hash === null) throw new BotError("not-found", "that bot has no such skill");
   if (
@@ -117,9 +115,11 @@ export function skillToArchive(
 }
 
 /**
- * Archives the bot's skill `name` of its `skills/` at `at`, as Undo of a made skill does: its folder
- * to `archive/skills/<name>-<time>`, and the engine's links to it go. Answers the archived folder's
- * name, which `restoreSkill` takes.
+ * Archives the bot's skill `name` at `at`, as Undo of a made skill does: its folder to
+ * `archive/skills/<name>-<time>`, and the engine's links to it go. It is the one in `skills/`, or one
+ * its agent or an installer put where its program looks (#7432): then a folder of that name in the
+ * other of those places goes too, archived a millisecond after it. Answers the name of the first
+ * one's folder there, which `restoreSkill` takes.
  */
 export function removeSkill(
   root: string,
@@ -128,8 +128,16 @@ export function removeSkill(
   at: number,
   listed?: ListedSkillRemoval,
 ): string {
-  const { path, hash } = skillToArchive(root, id, name, listed);
-  undoLearned(root, id, { name, path, change: "made", hash, before: null }, at);
+  const { path: first, hash: firstHash } = skillToArchive(root, id, name, listed);
+  const others = agentSkillFiles(join(root, id)).filter(
+    (path) => path !== first && path.split("/")[2] === name,
+  );
+  const copies = [first, ...others].map((path) => {
+    const hash = path === first ? firstHash : readBotFile(root, id, path).hash;
+    if (hash === null) throw new BotError("not-found", "that bot has no such skill");
+    return { path, change: "made" as const, hash, before: null };
+  });
+  undoLearned(root, id, { name, ...copies[0]!, copies }, at);
   return `${name}-${Math.floor(at)}`;
 }
 

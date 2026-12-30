@@ -4,13 +4,14 @@ import {
   gatewayStamp,
   listedTasks as listedTasksOf,
   mapSessionRow,
-  MAX_BOTS,
   NO_SUCH_TASK,
   NOT_OPEN_IN_VIEW,
   waitsForMark,
   type AppSummary,
   type BridgeCommand,
   type Bot,
+  selectedForCopy,
+  type CopySelection,
   type ClawtrateState,
   type HostInfo,
   type NoticeTarget,
@@ -188,7 +189,7 @@ import { RoutinesView } from "./routines/RoutinesView.tsx";
 import { ROUTINES_HOME, type RoutinesNav } from "./routines/nav.ts";
 import { OpenAppContext } from "./apps/AppCard.tsx";
 import { AppChatEdge } from "./apps/AppChat.tsx";
-import { AppsView } from "./apps/AppsView.tsx";
+import { AppsPlaces } from "./apps/AppsPlaces.tsx";
 import { useAppRequest } from "./apps/app-request.ts";
 import { RailApps } from "./apps/RailApps.tsx";
 import { appTask, useAppsNav, type AppsNav } from "./apps/nav.ts";
@@ -258,6 +259,7 @@ import { availableScreen, engineMachine, hereOf } from "./format.ts";
 import { haptic } from "./haptics.ts";
 import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
 import { forgetRemovedSheets } from "./kept-sheets.ts";
+import { allBotsListed } from "./whole-lists.ts";
 import { addedInUse, onSavedMachine, useHeldChatLink, useWait } from "./OtherComputer.tsx";
 import { WaitFigure } from "./WaitScene.tsx";
 import { openFoldsAround } from "./folds.ts";
@@ -931,23 +933,24 @@ export function Shell({
   // on this engine. One for a bot removed, or made again under its id, is never offered.
   const heldAsk = bot ? heldAskFor(setupAsks, state, bot.id) : null;
   const setupAsk = heldAsk?.ask ?? null;
-  // An offer stands only for a bot the gateway still lists, as it made it. A list cut at its bound
-  // doesn't say a bot past it is gone.
+  // An offer stands only for a bot the gateway still lists, as it made it. Under a cover `state` has
+  // none of them.
   const botsRead = state.discovery.botsRead;
+  const allBots = allBotsListed(read);
   useEffect(() => {
     const scope = offerScope(botsRead);
-    if (scope && state.bots.length < MAX_BOTS) keepSetupOffers(scope, state.bots);
-  }, [botsRead, state.bots]);
+    if (scope && allBots && !covered) keepSetupOffers(scope, state.bots);
+  }, [botsRead, state.bots, allBots, covered]);
   // What nothing ended goes once its time is over, wherever it was typed.
   useEffect(() => void wordKeys(), []);
   // What was typed for a bot deleted since goes at the first read of its engine's bots.
   const allRead = read.discovery.botsRead?.gatewayId;
   useEffect(() => {
     if (allRead && allRead === gatewayId) {
-      endGone(allRead, read.bots);
+      endGone(allRead, read.bots, allBots);
       endRequests(allRead, read.bots);
     }
-  }, [allRead, gatewayId, read.bots]);
+  }, [allRead, gatewayId, read.bots, allBots]);
   useEffect(() => {
     if (connectedNow && allRead && allRead === gatewayId) void sendKeptEntries(bridge);
   }, [connectedNow, allRead, gatewayId, read.apps, bridge]);
@@ -960,7 +963,7 @@ export function Shell({
       read.connection.status,
       read.connection.saved,
       read.connection.hello,
-      allRead,
+      allBots,
       read.bots,
       teamsRead,
       routinesRead,
@@ -1131,9 +1134,9 @@ export function Shell({
     themeNotice.tell({ text: UNDO_DELETE.deleted(name), tone: "info", action, ...on, still });
   };
   // Duplicate <Bot>: the bot as it was when chosen.
-  const [duplicating, setDuplicating] = useState<{ id: string; name: string } | null>(null);
+  const [duplicating, setDuplicating] = useState<CopySelection | null>(null);
   // Export <Bot> and Import a bot.
-  const [exporting, setExporting] = useState<{ id: string; name: string } | null>(null);
+  const [exporting, setExporting] = useState<CopySelection | null>(null);
   const [importing, setImporting] = useState(false);
   // The first run and Bring your bots over wait out of sight while Settings is shown.
   const waitingDialogOpen = agentsPageOpen || bringOpen !== null;
@@ -3238,9 +3241,11 @@ export function Shell({
           settingsKeys={mac ? "⌘," : "Ctrl+,"}
           onNewBot={canOpenNewBot ? openNewBot : null}
           onDuplicateBot={
-            makesHere ? (each) => setDuplicating({ id: each.id, name: each.name }) : null
+            makesHere
+              ? (each) => setDuplicating(selectedForCopy(each, state.connection.gatewayId))
+              : null
           }
-          onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
+          onExportBot={(each) => setExporting(selectedForCopy(each, state.connection.gatewayId))}
           onImportBot={makesHere ? () => setImporting(true) : null}
           importReason={importUnavailable(copyOffer(state.connection), state.connection)}
           duplicateReason={(each) => duplicateReason(each, state.connection)}
@@ -3305,46 +3310,33 @@ export function Shell({
           data-app-chat={appChat || undefined}
         >
           {settingsShown && <div className="settings-pane" ref={setSettingsPane} />}
-          {keepApps && !cover && (
-            <div
-              className="a-place"
-              hidden={!apps || appsCovered}
-              inert={!apps || appsCovered || appChatOver}
-            >
-              <PanelBoundary
-                key={`apps:${lastVerified}`}
-                shows={apps?.app ?? (apps ? "" : "closed")}
-                back={{ label: "Close Apps", onClick: () => closePage("Apps") }}
-              >
-                <AppsView
-                  request={appRequest}
-                  onRequest={setAppRequest}
-                  state={state}
-                  nav={apps}
-                  covered={appsCovered}
-                  onNav={setApps}
-                  onClose={() => closePage("Apps")}
-                  onChat={openAppChat}
-                  onCloseChat={closeAppChat}
-                  onMade={(botId, key) => {
-                    selection.selectTask(botId, key, mapSessionRow({ key, agentId: botId }));
-                    openDetail({ composer: true });
-                  }}
-                  interactive={interactive}
-                  narrow={onePane || layout === "narrow"}
-                  phone={onePane}
-                  openBot={bot?.id ?? null}
-                  strip={
-                    state.connection.status === "connected"
-                      ? null
-                      : statusStrip(
-                          strip?.more === SHOWING_SAVED ? { ...strip, more: null } : strip,
-                        )
-                  }
-                />
-              </PanelBoundary>
-            </div>
-          )}
+          <AppsPlaces
+            engine={lastVerified}
+            active={!!keepApps && !cover}
+            over={appChatOver}
+            request={appRequest}
+            onRequest={setAppRequest}
+            state={state}
+            nav={apps}
+            covered={appsCovered}
+            onNav={setApps}
+            onClose={() => closePage("Apps")}
+            onChat={openAppChat}
+            onCloseChat={closeAppChat}
+            onMade={(botId, key) => {
+              selection.selectTask(botId, key, mapSessionRow({ key, agentId: botId }));
+              openDetail({ composer: true });
+            }}
+            interactive={interactive}
+            narrow={onePane || layout === "narrow"}
+            phone={onePane}
+            openBot={bot?.id ?? null}
+            strip={
+              state.connection.status === "connected"
+                ? null
+                : statusStrip(strip?.more === SHOWING_SAVED ? { ...strip, more: null } : strip)
+            }
+          />
           {cover && !onePane ? (
             cover
           ) : routines ? (
@@ -3585,10 +3577,12 @@ export function Shell({
                   onDeleteBot={askDelete}
                   onDuplicateBot={
                     makesHere
-                      ? (each) => setDuplicating({ id: each.id, name: each.name })
+                      ? (each) => setDuplicating(selectedForCopy(each, state.connection.gatewayId))
                       : undefined
                   }
-                  onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
+                  onExportBot={(each) =>
+                    setExporting(selectedForCopy(each, state.connection.gatewayId))
+                  }
                   onMessageBot={messageFromPane}
                   onRoutines={(botId) => openRoutines({ ...ROUTINES_HOME, bot: botId })}
                   drawer={drawerOpen}

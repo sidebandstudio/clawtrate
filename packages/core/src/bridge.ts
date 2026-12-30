@@ -318,6 +318,7 @@ import {
   type GivenToBot,
   type ImportRunsOn,
   type BotCopySource,
+  type CopyOrigin,
   type BotExportRead,
   type ImportModelCheck,
   type CopyItem,
@@ -346,6 +347,9 @@ export type MacInput =
   | { action: "key"; keys: string }
   | { action: "type"; text: string };
 type MacTarget = { key: string; view: string };
+
+/** A retry the connected engine cannot hold to the plan and computer shown. */
+export const UPDATE_TO_TRY_AGAIN = "Update the engine to try this again.";
 
 /** Where a retry may run. Null means the engine's own computer. */
 export type RetryTarget = { subscription: string; worksOn: string | null };
@@ -980,9 +984,9 @@ export type BridgeCommand =
    * On the engine: how the files `names` the person gave the bot stand now, for the answers on
    * screen that read them (#3867). It reads no other file.
    */
-  | { type: "checkBotReferences"; botId: string; names: string[] }
+  | { type: "checkBotReferences"; botId: string; names: string[]; source?: CopyOrigin }
   /** On the engine: the text of one file in the bot's `references/`, as it is now. */
-  | { type: "readBotReference"; botId: string; name: string }
+  | { type: "readBotReference"; botId: string; source?: CopyOrigin; name: string }
   /** On the engine: a person's text file put in the bot's `references/` for it to use. */
   | { type: "addBotReference"; botId: string; name: string; text: string; stamp: GatewayStamp }
   /**
@@ -2252,7 +2256,7 @@ export type BridgeCommand =
   | { type: "openedApp"; appId: string; stamp: GatewayStamp }
   /** Removes one with its records, kept 30 days for `restoreApp`; `purgeApp` deletes it for good. */
   | { type: "removeApp"; appId: string; stamp: GatewayStamp }
-  | { type: "restoreApp"; appId: string; stamp: GatewayStamp }
+  | { type: "restoreApp"; appId: string; removedAt?: number; stamp: GatewayStamp }
   | { type: "purgeApp"; appId: string; removedAt: number; stamp: GatewayStamp }
   | { type: "listRemovedApps"; stamp: GatewayStamp }
   /**
@@ -2356,7 +2360,7 @@ export type BridgeCommand =
   | { type: "restoreBot"; botId: string; stamp: GatewayStamp }
   // Duplicating a bot (`bot-copy.ts`). The read is `operator.read`; the writes need admin.
   /** What Duplicate lists of a bot, read now. */
-  | { type: "readBotCopy"; botId: string }
+  | { type: "readBotCopy"; botId: string; source?: CopyOrigin }
   /**
    * Make the copy: `stamp` is where the dialog read, `copy` what the person ticked, and `account`
    * the account chosen for a model whose own account the source keeps alone (null: none).
@@ -2364,6 +2368,7 @@ export type BridgeCommand =
   | {
       type: "duplicateBot";
       botId: string;
+      source?: CopyOrigin;
       /** With the connection it was read on: a press after a reconnect sends nothing. */
       stamp: ReadStamp;
       name: string;
@@ -2384,10 +2389,16 @@ export type BridgeCommand =
    */
   | { type: "readBotMade"; commandId: string; stamp: GatewayStamp; copyOf?: string }
   /** Gives a bot found that way the files of its Clawtrate file it doesn't have yet. */
-  | { type: "giveBotFiles"; botId: string; stamp: GatewayStamp; attachmentId: string }
+  | {
+      type: "giveBotFiles";
+      botId: string;
+      commandId: string;
+      stamp: GatewayStamp;
+      attachmentId: string;
+    }
   // Export and import (`bot-copy.ts`, `bot-file.ts`). Reading needs `operator.read`; Add Bot, admin.
   /** What a Clawtrate file of this bot would hold, read now. */
-  | { type: "readBotExport"; botId: string }
+  | { type: "readBotExport"; botId: string; source?: CopyOrigin }
   /** Whether this gateway lists a file's model and offers its effort. Writes nothing. */
   | { type: "checkBotImport"; model: string | null; effort: string | null }
   /**
@@ -4524,6 +4535,18 @@ function deviceIdOf(value: unknown): string {
   return value;
 }
 
+function copyOriginOf(value: unknown): { source?: CopyOrigin } {
+  if (value === undefined) return {};
+  const seen = record(value, "copy source");
+  return {
+    source: {
+      gatewayId: seen.gatewayId === null ? null : id(seen.gatewayId, "gateway"),
+      createdAt: count(seen.createdAt, Number.MAX_SAFE_INTEGER, "creation time"),
+      botSequence: count(seen.botSequence, Number.MAX_SAFE_INTEGER, "bot sequence"),
+    },
+  };
+}
+
 /** A read stamp (`ReadStamp`): the gateway stamp and the connection's start it was read on. */
 function readStampOf(value: unknown): ReadStamp {
   const stamp = record(value, "read stamp");
@@ -5462,9 +5485,15 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         botId: botId(command.botId),
         names: command.names.map(referenceName),
+        ...copyOriginOf(command.source),
       };
     case "readBotReference":
-      return { type: command.type, botId: botId(command.botId), name: referenceName(command.name) };
+      return {
+        type: command.type,
+        botId: botId(command.botId),
+        name: referenceName(command.name),
+        ...copyOriginOf(command.source),
+      };
     case "addBotReference":
       if (typeof command.text !== "string" || utf8Length(command.text) > MAX_REFERENCE_BYTES)
         throw new Error("A reference file holds at most 1 MB.");
@@ -7092,11 +7121,19 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "saveApp":
     case "openedApp":
     case "removeApp":
-    case "restoreApp":
     case "readApp":
       return {
         type: command.type,
         appId: id(command.appId, "app"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "restoreApp":
+      return {
+        type: command.type,
+        appId: id(command.appId, "app"),
+        ...(command.removedAt !== undefined && {
+          removedAt: count(command.removedAt, Number.MAX_SAFE_INTEGER, "removal time"),
+        }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "purgeApp":
@@ -7399,9 +7436,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "endFileSearches":
       return { type: "endFileSearches" };
     case "readBotCopy":
-      return { type: "readBotCopy", botId: botId(command.botId) };
     case "readBotExport":
-      return { type: "readBotExport", botId: botId(command.botId) };
+      return { type: command.type, botId: botId(command.botId), ...copyOriginOf(command.source) };
     case "checkBotImport":
       return {
         type: "checkBotImport",
@@ -7432,6 +7468,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: "duplicateBot",
         botId: botId(command.botId),
+        ...copyOriginOf(command.source),
         stamp: readStampOf(command.stamp),
         name: shortText(command.name, MAX_SHOWN_NAME_CHARS, "name"),
         copy: [...new Set(copy)],
@@ -7458,6 +7495,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "giveBotFiles":
       return {
         type: "giveBotFiles",
+        commandId: id(command.commandId, "create command"),
         botId: botId(command.botId),
         stamp: gatewayStampOf(command.stamp),
         attachmentId: id(command.attachmentId, "attachment id"),

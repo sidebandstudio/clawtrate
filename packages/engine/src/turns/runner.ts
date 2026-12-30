@@ -82,6 +82,7 @@ import type {
 } from "../types.ts";
 import { isRefusedWrite } from "../schema.ts";
 import {
+  EffectDeferredError,
   EngineClosingError,
   REPORT_ID_PREFIX,
   type EffectHandler,
@@ -3864,7 +3865,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const appGone = (message: Message) =>
     message.app !== undefined && record.view((state) => state.app(message.app) === undefined);
 
-  const run = async (turn: Running): Promise<void> => {
+  const run = async (turn: Running, deferIfPaused?: () => void): Promise<void> => {
     const { queuedTask, messages, waiting, attempt } = record.view((state) => ({
       queuedTask: state.task(turn.taskId),
       messages: state.messages(turn.taskId),
@@ -3939,6 +3940,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         if (machine !== undefined) await machines?.canAskEveryTimeNow(machine, agent);
         else await canAskEveryTimeNow(agents, agent, { env, cwd, ...(home && { home }) });
       }
+      // A pause may have been acknowledged while we checked the program. Nothing waits
+      // between this check on the final pass and turn.begin, so a later pause sees the run.
+      deferIfPaused?.();
       const fresh = record.view((state) => ({
         task: state.task(task.id),
         // Answered where to go, or asking it, since this start read what it was sent for: another
@@ -4539,18 +4543,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   };
 
   /**
-   * Resolves once the turn has ended, however it ended. It throws only when the engine closed
-   * before the agent had the turn: a retry would start it a second time, so its other errors end
-   * the turn instead.
+   * Only a pause before the turn begins or a close before the agent has it puts the start back.
+   * A retry after that could start it twice, so other errors end the turn instead.
    */
-  const startTurn: EffectHandler = async (effect, rest) => {
+  const startTurn: EffectHandler = async (effect, rest, deferIfPaused) => {
     const turn = newRunning(String(effect.payload.turnId), effect.taskId ?? "");
     turn.rest = rest;
     const release = process.platform === "win32" ? await prepareReports() : undefined;
     try {
       for (;;) {
         try {
-          await run(turn);
+          await run(turn, deferIfPaused);
           break;
         } catch (error) {
           if (!isRefusedWrite(error) || turn.sending || turn.ended) throw error;
@@ -4581,7 +4584,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         cancel();
       }
     } catch (error) {
-      if (error instanceof EngineClosingError) throw error;
+      if (error instanceof EffectDeferredError) throw error;
       failed(turn, error);
     } finally {
       release?.();

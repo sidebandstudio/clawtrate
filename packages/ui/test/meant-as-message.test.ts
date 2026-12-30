@@ -625,13 +625,13 @@ it("#6328: a message typed on in one window while another begins the answer is a
   await a.type(`${BEGUN} beans`);
   await a.end();
   const again = await box(asked, { gateway, on: await openWindow() });
-  await goesAsMessage(again, `${BEGUN} beans`);
+  await goesAsMessage(again, `${BEGUN} beans\nThe north one`);
   await answers(b, "The north one");
   await again.end();
   await b.end();
 });
 
-it("#6328: an answer typed on in one window while another begins a message is the answer still, once its window is loaded again", async () => {
+it("#6328: an answer typed on in one window while another begins a message is a message with that, once its window is loaded again", async () => {
   const gateway = `engine:meant-${++boxes}`;
   const a = await box(working, { gateway, on: await openWindow() });
   const b = await box(asked, { gateway, on: await openWindow() });
@@ -641,14 +641,14 @@ it("#6328: an answer typed on in one window while another begins a message is th
   await b.type("The north one");
   await b.end();
   const again = await box(asked, { gateway, on: await openWindow() });
-  await answers(again, "The north one");
+  await goesAsMessage(again, `The north one\n${BEGUN}`);
   await a.show(asked);
   await goesAsMessage(a);
   await again.end();
   await a.end();
 });
 
-it("#6328: a message a window was loaded with stays one there as another window begins the answer, and the chat opened again shows that answer as one", async () => {
+it("#6328: a message a window was loaded with stays one there as another window begins the answer, and the chat opened again shows both as a message", async () => {
   const gateway = `engine:meant-${++boxes}`;
   const b = await box(working, { gateway, on: await openWindow() });
   const first = await box(working, { gateway, on: await openWindow() });
@@ -659,9 +659,9 @@ it("#6328: a message a window was loaded with stays one there as another window 
   await b.type("The north one");
   await a.show(asked);
   expect([a.value(), a.says(), a.sendName()]).toEqual([BEGUN, LINE, "Send when it's done"]);
-  // Nothing was typed in this window, so what the other one keeps is what is there now.
+  // Nothing was typed in this window, so what is kept now is what is there.
   await a.reopen();
-  await answers(a, "The north one");
+  await goesAsMessage(a, `${BEGUN}\nThe north one`);
   await a.end();
   await b.end();
 });
@@ -684,11 +684,11 @@ async function opened(gateway: string, record = asked) {
 
 it.each(
   ["pasted", "undone", "dictated"].flatMap((how) => [
-    [how, "message", "answer"],
-    [how, "answer", "message"],
+    [how, "message"],
+    [how, "answer"],
   ]),
 )(
-  "#6328: with no room for words %s in another window, the %s kept there stays one, and once there is room they are kept as the %s",
+  "#6328: with no room for words %s in another window, the %s kept there stays one, and once there is room they are kept with it as a message",
   async (how, kept) => {
     const gateway = `engine:meant-${++boxes}`;
     const isAnswer = kept === "answer";
@@ -715,13 +715,13 @@ it.each(
     expect(showsNow(b)).toEqual(shown(LONG, !isAnswer));
     room = Infinity;
     again();
-    expect(await opened(gateway)).toEqual(shown(LONG, !isAnswer));
+    expect(await opened(gateway)).toEqual(shown(`${words}\n${LONG}`, false));
     await a.end();
     await b.end();
   },
 );
 
-it("#6328: words kept with no room for the question they answer are a message, never the answer to the one kept before", async () => {
+it("#6328: words with no room beside an answer another window kept leave that as it is, and are never part of it", async () => {
   const gateway = `engine:meant-${++boxes}`;
   const early = asks(working, 3, "the-one-asked-first");
   const later = applyEvents(early, [
@@ -736,7 +736,7 @@ it("#6328: words kept with no room for the question they answer are a message, n
   await a.type("The south one");
   room = 0;
   await b.type(NORTH);
-  expect(await opened(gateway, now)).toEqual(shown(NORTH, false));
+  expect(await opened(gateway, now)).toEqual(shown("The south one", true));
   await a.end();
   await b.end();
 });
@@ -797,7 +797,7 @@ it.each([
   },
 );
 
-it("#6328: an answer that can't move for want of room is no answer with the message another window kept, which stays one", async () => {
+it("#6328: an answer that can't move for want of room is no answer with the message another window kept, and both stay as one", async () => {
   const gateway = `engine:meant-${++boxes}`;
   const here = await openWindow();
   const a = await box(asked, { gateway, task: STAND_IN, on: here });
@@ -811,7 +811,7 @@ it("#6328: an answer that can't move for want of room is no answer with the mess
   expect(showsNow(still)).toEqual(shown(`${NORTH}\n\n${BEGUN}`, false));
   await still.end();
   const later = await box(asked, { gateway, task: STAND_IN, on: await openWindow() });
-  expect(showsNow(later)).toEqual(shown(BEGUN, false));
+  expect(showsNow(later)).toEqual(shown(`${NORTH}\n${BEGUN}`, false));
   await later.end();
   await b.end();
 });
@@ -844,12 +844,12 @@ async function startsWith(gateway: string, end: Map<string, string>, record: Rec
 }
 
 it.each([
-  ["a message over an answer", asked, NORTH, working, BEGUN, null],
-  ["the answer to an earlier question over an answer", askedAgain, SOUTH, asked, NORTH, null],
-  ["an answer over a message", working, BEGUN, asked, NORTH, "u1:q1"],
+  ["a message beside an answer", asked, NORTH, working, BEGUN],
+  ["the answer to an earlier question beside an answer", askedAgain, SOUTH, asked, NORTH],
+  ["an answer beside a message", working, BEGUN, asked, NORTH],
 ] as const)(
   "#6864: wherever the app ends as one window writes %s, no words answer a question they weren't for",
-  async (_, first, was, second, now, answered) => {
+  async (_, first, was, second, now) => {
     const gateway = `engine:meant-${++boxes}`;
     const a = await box(first, { gateway, on: await openWindow() });
     const b = await box(second, { gateway, on: await openWindow() });
@@ -857,12 +857,13 @@ it.each([
     const ends = await endsIn(gateway, () => b.type(now));
     await a.end();
     await b.end();
-    expect(ends.some(({ words }) => words === now)).toBe(true);
+    const both = `${was}\n${now}`;
+    expect(ends.some(({ words }) => words === both)).toBe(true);
     const asks = first === askedAgain ? askedAgain : asked;
     for (const { end, words } of ends)
-      if (words === now)
+      if (words === both)
         expect(await startsWith(gateway, end, asks)).toEqual({
-          ...{ shows: shown(now, answered !== null), answered },
+          ...{ shows: shown(both, false), answered: null },
         });
   },
 );
@@ -982,15 +983,17 @@ it.each(["sent", "emptied"])(
 it("#6864: an answer kept for want of room under the earlier name answers in its window, and is a message after a restart", async () => {
   const on = await olderDraft(60, asked);
   await on.type("");
-  storage.set(on.alone, "x".repeat(50));
+  const older = "x".repeat(50);
+  storage.set(on.alone, older);
   room = 20;
   await on.type(NORTH);
-  // An earlier version's words are there again, longer than these: no room beside them.
+  // An earlier version's words are there again, with no room to take them into an entry.
+  const both = `${older}\n${NORTH}`;
   expect(on.names()).toEqual([on.alone]);
-  expect(storage.get(on.alone)).toBe(NORTH);
+  expect(storage.get(on.alone)).toBe(both);
   expect([on.says(), on.keeps()]).toEqual([null, null]);
   const again = await box(asked, { gateway: on.gateway, on: await openWindow() });
-  await goesAsMessage(again, NORTH);
+  await goesAsMessage(again, both);
   await again.end();
   await on.end();
 });
