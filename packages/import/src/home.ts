@@ -186,9 +186,11 @@ export function summarize(home: OpenClawHome): OpenClawSummary {
       storesFromNewer: 0,
       scheduleKinds: 0,
       linkedFiles: 0,
+      filesBeside: 0,
       messagesNotReadYet: 0,
       eventsOverLimit: 0,
       workspacesNotFound: 0,
+      filesUnreadable: 0,
     };
     const counted = [
       ...skipped.filter((entry) => owns(entry.bot)),
@@ -354,7 +356,7 @@ function readBot(
     skipped,
   );
   const owner = { home: context.homeId, agent: id };
-  const files = workspace ? readWorkspaceFiles(workspace, skipped) : [];
+  const files = workspace ? readWorkspaceFiles(workspace, skipped, picture) : [];
   // Chat keys and window ids in the database: a file chat among them is not read twice.
   const ids = { keys: new Set<string>(), windows: new Set<string>() };
   // A bot whose settings move its agent folder keeps its database there (`<agentDir>/

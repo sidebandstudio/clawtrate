@@ -24,6 +24,8 @@ export const actionsWord = (count: number) => `${count} ${count === 1 ? "action"
 export const OPEN_CHAT_WORDS = {
   /** `by` null: what a person asked, by naming the bot. */
   asked: (by: string, names: readonly string[]) => `${by} asked ${fewNames(names)}`,
+  /** After the asking bot's name, over its words. */
+  askedOne: (bot: string) => `asked ${bot}`,
   showAsked: "Show what it asked.",
   late: (by: string | null, at: string) =>
     by === null ? `Late, to what was asked at ${at}` : `Late, to what ${by} asked at ${at}`,

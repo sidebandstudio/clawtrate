@@ -17,6 +17,7 @@ import type { AgentRequest } from "../../engine/src/wire/frames.ts";
 import { AskingOffLine } from "../src/bots/SettingLine.tsx";
 import { ApprovalCardView } from "../src/cards/ApprovalCard.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
+import { approvalView, resolvedView } from "../src/cards/model.ts";
 import { stopAskingWords } from "../src/cards/stop-asking-words.ts";
 import { engineLineWords } from "../src/engine-lines.ts";
 
@@ -189,12 +190,12 @@ it.each([
   [
     { status: "answered", answer: { optionId: "stop_asking" } },
     "Allowed",
-    "Ada works without asking you, from its next run.",
+    "Ada was allowed to work without asking you, from its next run.",
   ],
   [
     { status: "answered", answer: { optionId: "decline" } },
     "Denied",
-    "Ada still asks you before changes.",
+    "Ask before changes stayed on for Ada.",
   ],
   [
     { status: "closed", stopAsking: "changed" as const },
@@ -213,6 +214,49 @@ it.each([
     await card.close();
   },
 );
+
+it("#6487: an allowed card says what was agreed then, not that it still holds once asking is back on", async () => {
+  const card = await shown(
+    request({ status: "answered", answer: { optionId: "stop_asking" } }),
+    MANAGES,
+  );
+  expect(card.text).toContain("Ada was allowed to work without asking you, from its next run.");
+  expect(card.text).not.toMatch(/Ada (works|may|can) /);
+  expect(card.buttons).toEqual([]);
+  await card.close();
+});
+
+it("#6487: a denied card says asking stayed on then, not that the bot still asks", async () => {
+  const card = await shown(
+    request({ status: "answered", answer: { optionId: "decline" } }),
+    MANAGES,
+  );
+  expect(card.text).toContain("Ask before changes stayed on for Ada.");
+  expect(card.text).not.toMatch(/still asks/);
+  await card.close();
+});
+
+it("#6487: a settled Always allow for the bots' Mac is told as the answer it was", () => {
+  const answered = request({
+    stopAsking: undefined,
+    options: [
+      { id: "always_allow", label: "Always allow" },
+      { id: "decline", label: "Don't allow" },
+    ],
+    action: { kind: "tool", computer: "consent" },
+    status: "answered",
+    answer: { optionId: "always_allow" },
+  } as unknown as Partial<AgentRequest>);
+  const card = approvalCard(answered, "ada");
+  expect(card.decision).toBe("allow-always");
+  const said = resolvedView(card, [], undefined, undefined, "studio");
+  expect(said.saved).toBe("This answer also covered later requests of the same kind.");
+  // While it waits, the card says what the answer would do.
+  const waits = { ...card, status: "pending" as const, decision: null };
+  expect(approvalView(waits, [], undefined, "studio").form.sentence).toBe(
+    "Clawtrate remembers this for the same kind of request.",
+  );
+});
 
 it("#4144: closed by a restart, the card says so", async () => {
   const card = await shown(request({ status: "closed" }), MANAGES, true);

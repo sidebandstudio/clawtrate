@@ -9,7 +9,8 @@
 // 1440 wide and at phone width, and light.
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { REPLY, startOpenCodeEngine } from "./opencode-engine.ts";
+import type { AgentModel } from "../packages/agents/src/index.ts";
+import { MODELS, REPLY, startAcpEngine, startOpenCodeEngine } from "./opencode-engine.ts";
 import { settingsPage } from "./settings-page.ts";
 import { openBotSettings } from "./bot-settings-page.ts";
 
@@ -48,7 +49,7 @@ async function picture(page: Page, name: string) {
 }
 
 /**
- * A bot made from first run's Start, on the subscription `account`, asked one first request;
+ * A bot made from the first run, on the subscription `account`, asked one first request;
  * `chosen` sees it chosen.
  */
 async function makeBot(
@@ -57,7 +58,10 @@ async function makeBot(
   account: string,
   chosen: (choice: Locator) => Promise<void> = async () => {},
 ) {
-  await page.getByTestId("first-run").getByRole("button", { name: "Start" }).click();
+  await page
+    .getByTestId("first-run")
+    .getByRole("button", { name: "Set up your first bot" })
+    .click();
   const dialog = page.getByTestId("new-bot");
   await dialog.getByRole("textbox", { name: "Name" }).fill(name);
   await dialog.getByRole("textbox", { name: "What is it for?" }).fill("Keeps the notes in order.");
@@ -162,6 +166,120 @@ test("F-753: not on the computer, Set up installs OpenCode, and it is Ready only
   }
 });
 
+/** Enabling free models on the computer and choosing one in New bot are separate decisions. */
+async function freeModelsFromNewBot(page: Page) {
+  const row = page.getByTestId("first-run").locator('[data-agent="opencode"]');
+  await expect(row).toContainText("Don't send anything private.");
+  await expect(row).toContainText("Free models will be available to all bots on this Mac.");
+  await expect(row).toContainText("choose OpenCode when you return to Runs on.");
+  const enable = row.getByRole("button", { name: "Enable free models", exact: true });
+  await expect(enable).toBeVisible();
+  await expect(enable).toBeEnabled();
+  return enable;
+}
+
+test("#6461: first setup keeps Ask me first and the chosen free model after reopening, and sends the first request once", async ({
+  page,
+}) => {
+  const id = "opencode/demo-free";
+  const models = [
+    { ...MODELS[0]!, id, name: "Demo Free", isDefault: true, free: true },
+    { ...MODELS[1]!, isDefault: false },
+  ];
+  const engine = await startAcpEngine("opencode", "ready", models);
+  try {
+    await engine.open(page);
+    const start = page
+      .getByTestId("first-run")
+      .getByRole("button", { name: "Set up your first bot" });
+    await start.click();
+    const dialog = page.getByTestId("new-bot");
+    const choice = dialog.locator('[data-value="opencode:opencode"]');
+    await choice.click();
+    const ask = dialog.getByRole("radio", { name: "Ask me first" });
+    await ask.click();
+    const question = "List the next two steps.";
+    await dialog.getByRole("textbox", { name: "First request" }).fill(question);
+    const create = dialog.getByRole("button", { name: "Create and ask" });
+    await expect(create).toBeDisabled();
+    // OpenCode's own pick is free, so nothing is chosen until the person does.
+    const model = dialog.getByTestId("model-select");
+    await expect(model).toHaveAccessibleName("Model: Choose");
+    await model.click();
+    await page
+      .getByRole("menu", { name: "Model" })
+      .getByRole("menuitemradio", { name: "Demo Free" })
+      .click();
+    await expect(model).toHaveAccessibleName("Model: Demo Free");
+    // The program changes its default while the owner enables free models.
+    models[0]!.isDefault = false;
+    models[1]!.isDefault = true;
+    await dialog.getByRole("button", { name: "Enable free models" }).click();
+    await expect(create).toBeEnabled();
+    await page.reload();
+    await start.click();
+    await expect(ask).toBeChecked();
+    await expect(choice).toBeChecked();
+    await expect(model).toHaveAccessibleName("Model: Demo Free");
+    expect(engine.opened).toEqual([]);
+    await create.click();
+    const chat = page.getByTestId("transcript");
+    await expect(chat.getByText(REPLY, { exact: true })).toBeVisible();
+    await expect(chat.getByText(question, { exact: true })).toHaveCount(1);
+    expect(engine.opened).toEqual([{ agent: "opencode", model: id, permissionMode: "ask" }]);
+  } finally {
+    await engine.close();
+  }
+});
+
+test("#6461: after the owner asks again, existing bots keep their chats and the next bot waits for consent on both screens", async ({
+  page,
+  context,
+}) => {
+  const engine = await startOpenCodeEngine("only-free");
+  try {
+    await engine.open(page);
+    const row = page.getByTestId("first-run").locator('[data-agent="opencode"]');
+    await row.getByRole("button", { name: "Set up" }).click();
+    await expect(row).toContainText("Don't send anything private.");
+    await row.getByRole("button", { name: "Use free models" }).click();
+    await expect(row.getByRole("status")).toHaveText("Ready");
+    await makeBot(page, "Wren", "opencode:opencode");
+    const reply = page.getByTestId("transcript").getByText(REPLY, { exact: true });
+    await expect(reply).toBeVisible();
+    const other = await context.newPage();
+    await engine.open(other);
+    await expect(other.getByTestId("bot-list")).toContainText("Wren");
+
+    const settingsOn = async (screen: Page) => {
+      await screen.keyboard.press("ControlOrMeta+,");
+      const settings = settingsPage(screen);
+      await settings.getByRole("button", { name: "Providers", exact: true }).click();
+      return settings.getByRole("button", { name: "Ask again for new bots" });
+    };
+    const owner = await settingsOn(page);
+    const there = await settingsOn(other);
+    await expect(there).toBeEnabled();
+    await owner.click();
+    await expect(owner).toHaveCount(0);
+    await expect(there).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(reply).toBeVisible();
+    await other.keyboard.press("Escape");
+    await other.keyboard.press("ControlOrMeta+n");
+    const dialog = other.getByTestId("new-bot");
+    await dialog.getByRole("textbox", { name: "Name" }).fill("Finch");
+    await dialog.getByRole("textbox", { name: "What is it for?" }).fill("Takes notes.");
+    await dialog.getByRole("button", { name: "Next" }).click();
+    await expect(dialog.locator('[data-value="opencode:opencode"]')).toBeDisabled();
+    await dialog.getByRole("button", { name: "Set up OpenCode" }).click();
+    await freeModelsFromNewBot(other);
+    await expect(page.getByTestId("bot-list")).not.toContainText("Finch");
+  } finally {
+    await engine.close();
+  }
+});
+
 test("#5467: with only its free models, New bot's OpenCode row leads to their choice, and only then a bot is made on it", async ({
   page,
 }) => {
@@ -179,11 +297,15 @@ test("#5467: with only its free models, New bot's OpenCode row leads to their ch
     await expect(choice).toBeDisabled();
     await dialog.getByRole("button", { name: "Set up OpenCode" }).click();
     const first = page.getByTestId("first-run");
-    await first.getByRole("button", { name: "Use free models" }).click();
+    const enable = await freeModelsFromNewBot(page);
+    await enable.click();
     await expect(first.locator('[data-agent="opencode"]').getByRole("status")).toHaveText("Ready");
     await first.getByRole("button", { name: "Done" }).click();
     // Back at New bot, with what was typed kept.
     await expect(dialog).toContainText("Otto");
+    await expect(choice).toBeEnabled();
+    await expect(choice).not.toBeChecked();
+    await expect(page.getByTestId("bot-list")).not.toContainText("Otto");
     await choice.click();
     await expect(choice).toBeChecked();
     await dialog.getByTestId("create").click();
@@ -206,12 +328,12 @@ test("F-754: a bot made on OpenCode starts on its own model, answers, and shows 
     });
 
     // Its first message runs on OpenCode's own default, asking nothing for a model first,
-    // and asks before changes as a new bot does (#3747).
+    // and works without asking as a new bot does (#6564).
     await expect(page.getByTestId("transcript").getByText(REPLY, { exact: true })).toBeVisible();
     expect(engine.opened.filter((each) => each.agent === "opencode")).toContainEqual({
       agent: "opencode",
       model: "bravo/large",
-      permissionMode: "ask",
+      permissionMode: "full-access",
     });
 
     if (!(await page.getByTestId("work-panel").isVisible()))
@@ -241,6 +363,206 @@ test("F-754: a bot made on OpenCode starts on its own model, answers, and shows 
     await expect(never.locator("progress, [role=progressbar], .c-bar")).toHaveCount(0);
     await expect(page.getByTestId("limits-none")).toHaveCount(0);
     await picture(page, "usage");
+  } finally {
+    await engine.close();
+  }
+});
+
+/** What OpenCode lists in the checks below: a free model, one with no price said, two paid for. */
+const listed = (id: string, more: Partial<AgentModel> = {}): AgentModel => ({
+  ...{ id, name: id, isDefault: false, efforts: [], fast: false },
+  ...more,
+});
+const FREE = listed("opencode/demo-free", { free: true });
+const UNSAID = listed("opencode/new-model");
+const STUDIO = listed("studio/standard");
+const HARBOR = listed("harbor/large");
+const ORDER = "12 mugs, 4 saucers.\n";
+
+/** First setup on OpenCode, signed in and listing `models`. */
+async function firstBotOnOpenCode(
+  page: Page,
+  engine: Awaited<ReturnType<typeof startOpenCodeEngine>>,
+  models: AgentModel[],
+) {
+  engine.opencode.models = models;
+  engine.set("ready");
+  await engine.open(page);
+  const first = page.getByTestId("first-run");
+  await expect(first.locator('[data-agent="opencode"]')).toHaveAttribute("data-state", "ready");
+  await first.getByRole("button", { name: "Set up your first bot" }).click();
+  const dialog = page.getByTestId("new-bot");
+  // Claude Code can answer too, and is where first setup starts.
+  await expect(dialog.locator('[data-value="claude:claude"]')).toBeEnabled();
+  const choice = dialog.locator('[data-value="opencode:opencode"]');
+  await choice.click();
+  await expect(choice).toBeChecked();
+  return dialog;
+}
+
+/** The first message and its file, sent from the new bot's chat. */
+async function sendTheOrder(page: Page) {
+  await page.locator('.composer input[type="file"]').setInputFiles({
+    ...{ name: "order.txt", mimeType: "text/plain" },
+    buffer: Buffer.from(ORDER),
+  });
+  await expect(page.locator(".composer .attachments .chip")).toContainText("order.txt");
+  await page.getByTestId("composer-input").fill("Total this order.");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByTestId("transcript").getByText(REPLY, { exact: true })).toBeVisible();
+}
+
+for (const [first, second] of [
+  [STUDIO, HARBOR],
+  [HARBOR, STUDIO],
+] as const)
+  test(`#6452: with a free default and two paid providers, ${first.id} first, a first bot waits for a choice, shows who gets the messages, and sends the first message and file only there`, async ({
+    page,
+  }) => {
+    const engine = await startOpenCodeEngine("not-found");
+    try {
+      const models = [{ ...FREE, isDefault: true }, UNSAID, first, second];
+      const dialog = await firstBotOnOpenCode(page, engine, models);
+      const create = dialog.getByTestId("create");
+      const model = dialog.getByTestId("model-select");
+      await expect(model).toHaveAccessibleName("Model: Choose");
+      await expect(dialog.getByText("Choose a model for this bot.")).toBeVisible();
+      await expect(create).toBeDisabled();
+      const menu = page.getByRole("menu", { name: "Model" });
+      const choose = async (id: string) => {
+        await model.click();
+        await menu.getByRole("menuitemradio", { name: id }).click();
+        await expect(model).toHaveAccessibleName(`Model: ${id}`);
+      };
+      // A price that OpenCode didn't say is said to be unknown, never taken for a paid one.
+      await choose(UNSAID.id);
+      await expect(dialog.getByTestId("model-note")).toHaveText(
+        "OpenCode didn't say what it costs. Its maker may use your chats.",
+      );
+      await expect(dialog.getByTestId("model-goes-to")).toHaveCount(0);
+      await choose(HARBOR.id);
+      await expect(dialog.getByTestId("model-goes-to")).toHaveText(
+        "Messages go to harbor. Its plan or usage rates apply.",
+      );
+      await expect(dialog.getByTestId("model-note")).toHaveCount(0);
+      expect(engine.opened).toEqual([]);
+      await create.click();
+      await expect(dialog).toHaveCount(0);
+      await sendTheOrder(page);
+      expect(engine.turns).toEqual([
+        { agent: "opencode", text: "Total this order.", files: [ORDER] },
+      ]);
+      expect(engine.opened).toEqual([
+        { agent: "opencode", model: HARBOR.id, permissionMode: "full-access" },
+      ]);
+    } finally {
+      await engine.close();
+    }
+  });
+
+test("#6452: signed in with only free models listed, a first bot starts on none until the person picks one and reads its line", async ({
+  page,
+}) => {
+  const engine = await startOpenCodeEngine("not-found");
+  try {
+    const dialog = await firstBotOnOpenCode(page, engine, [{ ...FREE, isDefault: true }, UNSAID]);
+    const model = dialog.getByTestId("model-select");
+    await expect(model).toHaveAccessibleName("Model: Choose");
+    await expect(dialog.getByTestId("create")).toBeDisabled();
+    await model.click();
+    await page.getByRole("menu", { name: "Model" }).getByRole("menuitemradio").first().click();
+    await expect(dialog.getByTestId("model-note")).toHaveText(
+      "Free. Its maker may use your chats.",
+    );
+    expect(engine.opened).toEqual([]);
+    await expect(dialog.getByTestId("create")).toBeDisabled();
+    await dialog.getByRole("button", { name: "Enable free models" }).click();
+    await dialog.getByTestId("create").click();
+    await expect(dialog).toHaveCount(0);
+    await sendTheOrder(page);
+    expect(engine.opened).toEqual([
+      { agent: "opencode", model: FREE.id, permissionMode: "full-access" },
+    ]);
+  } finally {
+    await engine.close();
+  }
+});
+
+test("#7782: on a free model of OpenCode's, the bot's answer to a question sent in a thread shows there and in the chat, and counts", async ({
+  page,
+}) => {
+  const engine = await startOpenCodeEngine("not-found");
+  try {
+    const dialog = await firstBotOnOpenCode(page, engine, [{ ...FREE, isDefault: true }]);
+    await dialog.getByTestId("model-select").click();
+    await page.getByRole("menu", { name: "Model" }).getByRole("menuitemradio").first().click();
+    await dialog.getByRole("button", { name: "Enable free models" }).click();
+    await dialog.getByTestId("create").click();
+    await expect(dialog).toHaveCount(0);
+    await sendTheOrder(page);
+    const transcript = page.getByTestId("transcript");
+    const root = transcript.getByTestId("message").filter({ hasText: REPLY }).first();
+    await root.locator(".msg > .bubble").hover();
+    await root
+      .getByTestId("message-actions")
+      .getByRole("button", { name: "Reply in a thread" })
+      .click();
+    const thread = page.getByRole("dialog", { name: "Thread" });
+    await thread.getByTestId("thread-input").fill("With the tax?");
+    await page.keyboard.press("Enter");
+    await expect(thread.getByTestId("thread-count")).toHaveText("2 replies");
+    await expect(thread.getByTestId("thread-message")).toContainText([
+      REPLY,
+      "With the tax?",
+      REPLY,
+    ]);
+    await expect(transcript.getByText(REPLY, { exact: true })).toHaveCount(2);
+    expect(engine.opened[0]).toMatchObject({ agent: "opencode", model: FREE.id });
+  } finally {
+    await engine.close();
+  }
+});
+
+test("#6452: OpenCode's own default from a paid provider is shown before Create, and is where the first message goes", async ({
+  page,
+}) => {
+  const engine = await startOpenCodeEngine("not-found");
+  try {
+    const dialog = await firstBotOnOpenCode(page, engine, [
+      FREE,
+      HARBOR,
+      { ...STUDIO, isDefault: true },
+    ]);
+    await expect(dialog.getByTestId("model-select")).toHaveAccessibleName(`Model: ${STUDIO.id}`);
+    await expect(dialog.getByTestId("model-goes-to")).toHaveText(
+      "Messages go to studio. Its plan or usage rates apply.",
+    );
+    // OpenCode names another default while this one is on screen: what was shown stays.
+    engine.opencode.models = [
+      ...[FREE, listed("harbor/small"), STUDIO],
+      { ...HARBOR, isDefault: true },
+    ];
+    await dialog.getByTestId("model-select").click();
+    const menu = page.getByRole("menu", { name: "Model" });
+    const refresh = menu.getByRole("menuitem", { name: /^Refresh/ });
+    // Each press's answer, in the menu alone: the announcer says the same words beside it.
+    const answer = menu.getByText(/^(New: |Nothing new\.)/);
+    // The engine answers a look of the last few seconds as it was, so it is pressed again until one
+    // finds the model. Only the press that finds it says so: its answer is read before another.
+    await expect(async () => {
+      await refresh.click();
+      await expect(refresh).toBeEnabled();
+      await expect(answer).toBeVisible();
+      expect(await answer.textContent()).toBe("New: harbor/small.");
+    }).toPass({ timeout: 20_000 });
+    await page.keyboard.press("Escape");
+    await expect(dialog.getByTestId("model-select")).toHaveAccessibleName(`Model: ${STUDIO.id}`);
+    await dialog.getByTestId("create").click();
+    await expect(dialog).toHaveCount(0);
+    await sendTheOrder(page);
+    expect(engine.opened).toEqual([
+      { agent: "opencode", model: STUDIO.id, permissionMode: "full-access" },
+    ]);
   } finally {
     await engine.close();
   }

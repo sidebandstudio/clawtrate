@@ -23,6 +23,7 @@ export type MenuEntry =
     }
   | {
       kind: "radio";
+      icon?: ReactNode;
       label: string;
       checked: boolean;
       onSelect: () => void;
@@ -327,6 +328,7 @@ export function Menu({
                   tabIndex={-1}
                   onClick={entry.disabled ? undefined : entry.onSelect}
                 >
+                  {entry.icon}
                   <span className="menu-item-text">
                     {entry.label}
                     {entry.note && <span className="menu-note">{entry.note}</span>}

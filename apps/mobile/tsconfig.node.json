@@ -56,6 +56,7 @@
     "test/messaged.test.ts",
     "test/swipe-back.test.ts",
     "test/app-stack.test.ts",
+    "test/apps.test.ts",
     "test/navigation-native.ts",
     "test/vertical-bar-scope.test.ts",
     "test/keyboard-now.test.ts",
@@ -102,6 +103,10 @@
     "test/ask-first.test.ts",
     "test/own-mark.test.ts",
     "test/help-repairs.test.ts",
-    "test/strip-countdown.test.ts"
+    "test/strip-countdown.test.ts",
+    "test/briefs.test.ts",
+    "test/push-address.test.ts",
+    "test/push-choices.test.ts",
+    "test/push-computers.test.ts"
   ]
 }

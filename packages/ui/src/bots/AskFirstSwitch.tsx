@@ -3,19 +3,30 @@
 
 import { useState } from "react";
 import { FastSwitch } from "./FastModeSwitch.tsx";
-import { ASK_FIRST_LABEL, askFirstLine } from "./words.ts";
+import {
+  APPS_UNASKED,
+  ASK_FIRST_LABEL,
+  askFirstLine,
+  neverAsksLine,
+  ruleAsksLine,
+} from "./words.ts";
 
 export function BotAskFirst({
   name,
+  agent,
   permissions,
   admin,
   cant = null,
   notYet = null,
   without = null,
+  ruled = false,
+  apps = false,
   changed,
   save,
 }: {
   name: string;
+  /** The agent it runs on, once that is known: which commands it asks about differs. */
+  agent: string | null;
   /** As the bot's record has it; a bot whose record names none never asks. */
   permissions: "full" | "ask" | undefined;
   admin: boolean;
@@ -25,6 +36,10 @@ export function BotAskFirst({
   notYet?: string | null;
   /** What the bot works without while it asks, after what the switch does. */
   without?: string | null;
+  /** It has a rule to ask: off, the line says that the rule still counts. */
+  ruled?: boolean;
+  /** It changes entries in its apps with no card, and who reads this can undo that. */
+  apps?: boolean;
   /** Who last changed it, after what it does. */
   changed: string | null;
   save: (permissions: "full" | "ask") => Promise<void>;
@@ -33,21 +48,29 @@ export function BotAskFirst({
   const [going, setGoing] = useState<boolean | null>(null);
   // The engine's sentence when it refused, in the grey line's place until the next press.
   const [error, setError] = useState<string | null>(null);
+  const on = going ?? permissions === "ask";
+  const free = ruled && !on;
   return (
     <FastSwitch
       id="bot-ask-first"
       testId="bot-ask-first"
       label={ASK_FIRST_LABEL}
-      on={going ?? permissions === "ask"}
+      on={on}
       line={
         error ??
         [
-          notYet ?? cant ?? askFirstLine(name),
-          ...(without === null || (notYet ?? cant) !== null || going === false ? [] : [without]),
+          notYet ??
+            cant ??
+            (on ? askFirstLine(name, agent) : free ? ruleAsksLine(name) : neverAsksLine(name)),
+          ...(without === null || (notYet ?? cant) !== null || going === false || free
+            ? []
+            : [without]),
+          ...(apps && on && (notYet ?? cant) === null ? [APPS_UNASKED] : []),
           ...(changed === null ? [] : [`${changed}.`]),
         ].join(" ")
       }
       disabled={!admin || going !== null || (notYet !== null && permissions !== "ask")}
+      refused={error !== null}
       onSwitch={(next) => {
         setError(null);
         setGoing(next);

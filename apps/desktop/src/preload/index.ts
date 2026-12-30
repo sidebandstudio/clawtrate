@@ -2,6 +2,7 @@
 // objects cross the bridge.
 
 import type {
+  AppExportFile,
   AppSettingAnswer,
   AppSettingAsk,
   DesktopUpdates,
@@ -16,6 +17,8 @@ import type {
   MacPermission,
   ClawtrateState,
   DesktopNotifications,
+  DraftCopyHost,
+  DraftCopyState,
   HostInfo,
   NoticeTarget,
   NotificationsSnapshot,
@@ -26,6 +29,7 @@ import type {
   SpeechSource,
   CallSpeechSource,
   VoiceSource,
+  WorkFilePlace,
 } from "@clawtrate/core";
 import { contextBridge, ipcRenderer, webFrame, type IpcRendererEvent } from "electron";
 import { desktopCall } from "./call.ts";
@@ -53,9 +57,14 @@ export type DesktopHostApi = {
    * passages and recordings not yet sent, or since when words stand in a field that keeps them
    * nowhere. A Mac's only: absent on other systems.
    */
-  setUnsent?(unsent: boolean | number): void;
+  setUnsent?(unsent: boolean | number, lost: readonly string[], entries: number): void;
   /** The page changed what it keeps in its storage, such as a draft: it goes to the disk soon. */
   storageWritten(atOnce: boolean): void;
+  /** The second copy of its unsent messages (`draft-copy.ts` in packages/ui). */
+  draftCopy: DraftCopyHost["draftCopy"];
+  draftsAre: DraftCopyHost["draftsAre"];
+  draftsChanged: DraftCopyHost["draftsChanged"];
+  onDraftCopyState: DraftCopyHost["onDraftCopyState"];
   /** The page's background, `#rrggbb`, for the window to show before the page draws. */
   setBackground(color: string): void;
   /** On Windows, leave F10 with the focused computer view while it handles keys. */
@@ -75,10 +84,17 @@ export type DesktopHostApi = {
   attach(file: { name: string; type: string; data: ArrayBuffer }): Promise<AttachmentInfo>;
   /** Save bytes the Work pane holds to a file the person chooses in the system's save dialog. */
   save(file: { name: string; data: ArrayBuffer }): Promise<SaveResult>;
+  saveAppExport(file: AppExportFile): Promise<HandedSaveResult>;
   /** Save a file a bot handed over on the engine, by its ids: the main process reads its bytes. */
   saveHanded(file: {
     taskId: string;
     fileId: string;
+    name: string;
+    stamp: GatewayStamp;
+  }): Promise<HandedSaveResult>;
+  /** Save a file of a bot's folder, by where it is: the main process reads its bytes. */
+  saveWorkFile(file: {
+    file: WorkFilePlace;
     name: string;
     stamp: GatewayStamp;
   }): Promise<HandedSaveResult>;
@@ -261,6 +277,11 @@ const api: DesktopHostApi = {
           ipcRenderer.removeListener("clawtrate:notifications:open", takeChosen);
       };
     },
+    onUnreached(listener) {
+      const unreached = (_event: IpcRendererEvent, homeId: string) => listener(homeId);
+      ipcRenderer.on("clawtrate:notifications:unreached", unreached);
+      return () => ipcRenderer.removeListener("clawtrate:notifications:unreached", unreached);
+    },
   },
   desktopUpdates: {
     get: () => ipcRenderer.invoke("clawtrate:update:get"),
@@ -301,7 +322,9 @@ const api: DesktopHostApi = {
   send: (command) => ipcRenderer.invoke("clawtrate:command", command, origin),
   attach: (file) => ipcRenderer.invoke("clawtrate:attach", file, origin),
   save: (file) => ipcRenderer.invoke("clawtrate:save", file),
+  saveAppExport: (file) => ipcRenderer.invoke("clawtrate:saveAppExport", file),
   saveHanded: (file) => ipcRenderer.invoke("clawtrate:saveHanded", file),
+  saveWorkFile: (file) => ipcRenderer.invoke("clawtrate:saveWorkFile", file),
   saveHandedFiles: (files) => ipcRenderer.invoke("clawtrate:saveHandedFiles", files),
   openPicture: (file) => ipcRenderer.invoke("clawtrate:openPicture", file),
   pasteSetupLink: () => ipcRenderer.invoke("clawtrate:pasteSetupLink"),
@@ -323,6 +346,14 @@ const api: DesktopHostApi = {
   },
   setBadge: (count) => ipcRenderer.send("clawtrate:badge", count),
   storageWritten: (atOnce) => ipcRenderer.send("clawtrate:storage-written", atOnce),
+  draftCopy: () => ipcRenderer.invoke("clawtrate:draft-copy"),
+  draftsAre: (all) => ipcRenderer.send("clawtrate:drafts-are", all),
+  draftsChanged: (changes, atOnce) => ipcRenderer.send("clawtrate:drafts-changed", changes, atOnce),
+  onDraftCopyState(listener) {
+    const handler = (_event: IpcRendererEvent, state: DraftCopyState) => listener(state);
+    ipcRenderer.on("clawtrate:draft-copy-state", handler);
+    return () => ipcRenderer.removeListener("clawtrate:draft-copy-state", handler);
+  },
   setBackground: (color) => ipcRenderer.send("clawtrate:background", color),
   computerKeys: (focused) => ipcRenderer.send("clawtrate:computer-keys", focused),
   windowMenu: (at) => ipcRenderer.send("clawtrate:window-menu", at),
@@ -395,7 +426,8 @@ const api: DesktopHostApi = {
   ...(process.platform === "darwin"
     ? {
         haptic: (kind: HapticKind) => ipcRenderer.send("clawtrate:haptic", kind),
-        setUnsent: (unsent: boolean | number) => ipcRenderer.send("clawtrate:unsent", unsent),
+        setUnsent: (unsent: boolean | number, lost: readonly string[], entries: number) =>
+          ipcRenderer.send("clawtrate:unsent", unsent, lost, entries),
         macPermissions: {
           read: () => ipcRenderer.invoke("clawtrate:mac-permissions:get"),
           open: (permission: MacPermission) =>

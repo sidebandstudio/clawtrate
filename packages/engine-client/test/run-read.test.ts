@@ -58,7 +58,7 @@ it("#5470: a run shown in full reads its chat on every device, with one write an
   const other = await peer(address);
   const there = () => other.client.state.tasksByBot[botId]?.find((task) => task.key === key);
   await until(other.client, () => there()?.unread);
-  expect((await read(first)).readsChat).toBe(true);
+  expect((await read(first)).readThrough).toEqual(expect.any(Number));
   // Reading it here is not what marks it: the screen does, once it shows it.
   expect(chat(key)!.unread).toBe(true);
   const mark = { type: "markTask", key, unread: false, opened: true } as const;
@@ -70,6 +70,25 @@ it("#5470: a run shown in full reads its chat on every device, with one write an
   expect(marks).toHaveLength(1);
 });
 
+it("#6366: reading an earlier run cannot clear the next reply in the same chat", async () => {
+  const { me, chat, run, read, ended } = await routine("other", [
+    [says("High at noon.")],
+    [says("High at one.")],
+  ]);
+  const first = await run();
+  const key = first.sessionKey!;
+  await ended(key, "noon");
+  const shown = await read(first);
+  const second = await run();
+  await ended(key, "at one");
+  expect(chat(key)?.unread).toBe(true);
+  const mark = { type: "markTask", key, unread: false, opened: true } as const;
+  await me.apply({ ...mark, readThrough: shown.readThrough! });
+  expect(chat(key)?.unread).toBe(true);
+  await me.apply({ ...mark, readThrough: (await read(second)).readThrough! });
+  expect(chat(key)?.unread).toBe(false);
+});
+
 it("#5470: in a routine that keeps one chat, only its newest run says that the chat is read", async () => {
   const { me, chat, run, read, ended } = await routine("other", [
     [says("High at noon.")],
@@ -79,17 +98,17 @@ it("#5470: in a routine that keeps one chat, only its newest run says that the c
   const older = await run();
   const key = older.sessionKey!;
   await ended(key, "noon");
-  expect((await read(older)).readsChat).toBe(true);
+  expect((await read(older)).readThrough).toEqual(expect.any(Number));
   const newer = await run();
   expect(newer.sessionKey).toBe(key);
   await ended(key, "at one");
-  expect((await read(older)).readsChat).toBeUndefined();
-  expect((await read(newer)).readsChat).toBe(true);
+  expect((await read(older)).readThrough).toBeUndefined();
+  expect((await read(newer)).readThrough).toEqual(expect.any(Number));
   // What came in the chat after its last run is newer too.
   await me.apply({ type: "openSession", key });
   await me.apply({ type: "sendMessage", key, text: "And?", mode: "auto", attachmentIds: [] });
   await until(me.client, () => chat(key)?.preview?.includes("boots") && chat(key)?.status);
-  expect((await read(newer)).readsChat).toBeUndefined();
+  expect((await read(newer)).readThrough).toBeUndefined();
 });
 
 it("#5470: a run still at work doesn't say that its chat is read; ended, a warning beside its reply changes nothing", async () => {
@@ -102,11 +121,11 @@ it("#5470: a run still at work doesn't say that its chat is read; ended, a warni
     ],
   ]);
   const only = await run();
-  expect((await read(only)).readsChat).toBeUndefined();
+  expect((await read(only)).readThrough).toBeUndefined();
   clock.advance(1_000);
   release();
   await ended(only.sessionKey!, "noon");
   const conversation = await read(only);
   expect(conversation.items.length).toBeGreaterThan(0);
-  expect(conversation.readsChat).toBe(true);
+  expect(conversation.readThrough).toEqual(expect.any(Number));
 });

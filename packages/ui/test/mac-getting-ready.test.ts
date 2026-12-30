@@ -17,7 +17,10 @@ import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.t
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 
 type Node = { type: string; props: Record<string, unknown> };
-type Instance = Node & { findAll(test: (node: Node) => boolean): Instance[] };
+type Instance = Node & {
+  parent: Instance | null;
+  findAll(test: (node: Instance) => boolean): Instance[];
+};
 type Renderer = { root: Instance; update(element: unknown): void; unmount(): void };
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
@@ -39,6 +42,10 @@ vi.mock("../src/task-model.ts", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   useModelChanges: () => [],
   useRunEffortsVersion: () => 0,
+}));
+vi.mock("../src/reading-line.ts", async (original) => ({
+  ...(await original<Record<string, unknown>>()),
+  scrollToMessage: () => {},
 }));
 vi.mock("../src/actions/view-state.ts", async (original) => ({
   ...(await original<Record<string, unknown>>()),
@@ -80,6 +87,8 @@ const page = {
 vi.stubGlobal("document", page);
 const { BridgeProvider } = await import("../src/bridge.tsx");
 const { Conversation } = await import("../src/Conversation.tsx");
+const { cardDomId } = await import("../src/cards/placement.ts");
+const { focusPending } = await import("../src/cards/TranscriptCards.tsx");
 
 const info: HostInfo = { kind: "desktop", version: "0.1.0" };
 const otto = { id: "otto", name: "Otto", role: "", status: "working" } as unknown as Bot;
@@ -114,8 +123,23 @@ type After =
   | "restarted"
   | "not loaded";
 
+/** Otto's request on a Mac that isn't ready, as an engine asks it. */
+const waits = (macBlocked: string) => ({
+  prompt: "This Mac isn't ready.",
+  action: { kind: "access", macBlocked },
+  options: [
+    { id: "check_again", label: "Check again" },
+    { id: "decline", label: "Not now" },
+  ],
+});
+
 /** Otto's turn asking to use this Mac, and what the engine recorded after. */
-function transcript(after: After, reinstall = false) {
+function transcript(
+  after: After,
+  reinstall = false,
+  waiting?: ReturnType<typeof waits>,
+  macLevel?: "view",
+) {
   const event = (sequence: number, kind: string, payload: Record<string, unknown>) => ({
     taskId: task.key,
     sequence,
@@ -133,7 +157,11 @@ function transcript(after: After, reinstall = false) {
     items: [],
     earlier: false,
   } as never);
-  const asked = reinstall ? { ...action, reinstallFor: "Otto" } : action;
+  const asked = {
+    ...action,
+    ...(reinstall && { reinstallFor: "Otto" }),
+    ...(macLevel && { macLevel }),
+  };
   const events = [
     event(1, "message.sent", {
       messageId: "m",
@@ -157,6 +185,7 @@ function transcript(after: After, reinstall = false) {
             { id: "allow_once", label: "Allow for this task" },
             { id: "always_allow", label: "Always allow" },
           ],
+      ...waiting,
       status: "open",
     }),
   ];
@@ -208,9 +237,17 @@ function view(
     reinstall = false,
     status = "connected",
     paired = false,
-  }: { reinstall?: boolean; status?: ConnectionStatus; paired?: boolean } = {},
+    waiting,
+    macLevel,
+  }: {
+    reinstall?: boolean;
+    status?: ConnectionStatus;
+    paired?: boolean;
+    waiting?: ReturnType<typeof waits>;
+    macLevel?: "view" | undefined;
+  } = {},
 ) {
-  const tr = transcript(after, reinstall);
+  const tr = transcript(after, reinstall, waiting, macLevel);
   state = {
     ...initialState,
     connection: {
@@ -222,6 +259,7 @@ function view(
       canAnswer: true,
       computer: paired ? "studio" : "this Mac",
       scopes: ["read", "manage", "operate", ...(paired ? [] : ["owner"])],
+      ...(paired && waiting && { macComputer: true }),
     },
     discovery: { status: "ready", error: null, detail: null, partial: false, tasksRead: null },
     bots: [otto],
@@ -338,7 +376,9 @@ describe("a bot allowed to use this Mac, while the engine checks it", () => {
 
       await show(view(end));
       expect(shown()).toEqual([
-        end === "granted" ? "Mac access allowed for this task" : "Mac access closed",
+        end === "granted"
+          ? "Otto was allowed in Clawtrate to use this Mac for this task."
+          : "Otto's request to use this Mac is closed.",
       ]);
       // The same element changed its words: one live region, each line announced once.
       expect(same(lines()[0]!, line!)).toBe(true);
@@ -370,7 +410,7 @@ describe("a bot allowed to use this Mac, while the engine checks it", () => {
     // Nothing takes focus from it, and the element that holds it stays as its words change.
     await show(view("granted"));
     expect(page.activeElement).toBe(focused);
-    expect(shown()).toEqual(["Mac access allowed for this task"]);
+    expect(shown()).toEqual(["Otto was allowed in Clawtrate to use this Mac for this task."]);
     expect(same(lines()[0]!, line!)).toBe(true);
   });
 
@@ -394,14 +434,109 @@ describe("a bot allowed to use this Mac, while the engine checks it", () => {
     expect(shown()).toEqual([READY]);
   });
 
-  it("#4292: a card that installs Clawtrate again says the Mac is getting ready, then that it is installed", async () => {
+  it("#4292: a card that installs Clawtrate again says the Mac is getting ready, then that it was installed", async () => {
     await show(view("checking", { reinstall: true }));
     expect(shown()).toEqual([READY]);
     const [line] = lines();
     await show(view("granted", { reinstall: true }));
     expect(shown()).toEqual([
-      "Clawtrate is installed on this Mac. Otto can still use it in every task.",
+      "Clawtrate was installed on this Mac again. Otto could already use it in every task.",
     ]);
     expect(same(lines()[0]!, line!)).toBe(true);
   });
+
+  it.each([
+    ["View and control", undefined, "Otto could already use it in every task."],
+    ["View only", "view", "Otto could already see it in every task."],
+  ] as const)(
+    "#6487: on %s, the installed-again line says what the bot could do then, not that it still can",
+    async (_, macLevel, could) => {
+      await show(view("granted", { reinstall: true, macLevel }));
+      expect(shown()).toEqual([`Clawtrate was installed on this Mac again. ${could}`]);
+    },
+  );
+});
+
+describe("a bot that waits for a Mac that isn't ready", () => {
+  /** Whether a node is what one step of a selector names: a tag, classes, attributes, `:enabled`. */
+  const is = (node: Instance, step: string) =>
+    typeof node.type === "string" &&
+    (step.match(/^[a-z]+|\.[\w-]+|\[[^\]]+\]|:enabled/gu) ?? []).every((part) => {
+      if (part === ":enabled") return node.props.disabled !== true;
+      if (part.startsWith("."))
+        return String(node.props.className ?? "")
+          .split(" ")
+          .includes(part.slice(1));
+      const [, name, value] = /^\[([\w-]+)(?:="(.*)")?\]$/u.exec(part) ?? [];
+      if (name === undefined) return node.type === part;
+      return value === undefined ? name in node.props : String(node.props[name]) === value;
+    });
+  const matches = (node: Instance, selector: string): boolean =>
+    selector.split(", ").some((each) => {
+      const [step, over] = each.split(" > ").reverse();
+      return is(node, step!) && (over === undefined || is(node.parent!, over));
+    });
+  /** Goes to the waiting request, as Review and ⌘J do, and says which control has the keyboard. */
+  const review = () => {
+    const [card] = tree!.root.findAll(
+      (node) => node.type === "section" && node.props["data-testid"] === "approval-card",
+    );
+    const id = cardDomId({ kind: "approval", id: "a:computer-1" });
+    expect(card!.props.id).toBe(id);
+    const onPage = (node: Instance): object => ({
+      matches: (selector: string) => matches(node, selector),
+      querySelector: (selector: string) => {
+        const [first] = node.findAll((each) => each !== node && matches(each, selector));
+        return first ? onPage(first) : null;
+      },
+      focus: () => void (page.activeElement = node),
+    });
+    const found = vi
+      .spyOn(page, "getElementById")
+      .mockImplementation(((of: string) => (of === id ? onPage(card!) : null)) as () => null);
+    focusPending({ kind: "approval", id: "a:computer-1" });
+    found.mockRestore();
+    const focused = page.activeElement as Instance;
+    return focused.props["aria-label"] ?? words(focused);
+  };
+  const lineOf = () =>
+    words(tree!.root.findAll(({ props }) => String(props.className).includes("mac-away"))[0]);
+  const about = () => words(tree!.root.findAll(({ props }) => props.role === "note")[0]);
+
+  it.each([
+    ["this Mac", false],
+    ["another device", true],
+  ])("#6631: Review and ⌘J reach Check again on %s, and press nothing", async (_, paired) => {
+    await show(view("asked", { paired, waiting: waits("copies") }));
+    expect(review()).toBe("Check again");
+    expect(sent).toEqual([]);
+  });
+
+  it("#6631: a lost connection on the Mac itself says what is shown is the last found, and coming back checks nothing", async () => {
+    const waiting = waits("locked");
+    await show(view("asked", { waiting }));
+    expect(lineOf()).toBe("Unlock it, then check again.");
+    for (const status of ["reconnecting", "error", "disconnected"] as const) {
+      await show(view("asked", { waiting, status }));
+      expect(lineOf(), status).toBe(
+        "Clawtrate isn't connected, so this shows the last it found on this Mac.",
+      );
+      const [check] = tree!.root.findAll(
+        (node) => node.type === "button" && words(node) === "Check again",
+      );
+      expect(check!.props.disabled).toBe(true);
+    }
+    await show(view("asked", { waiting }));
+    expect(lineOf()).toBe("Unlock it, then check again.");
+    expect(sent).toEqual([]);
+  });
+
+  it.each(["locked", "copies"])(
+    "#6631: on a Mac found %s the card says a check allows nothing, and that Otto asks separately if it still has to",
+    async (block) => {
+      await show(view("asked", { waiting: waits(block) }));
+      expect(about()).toContain("Check again only looks at this Mac and allows nothing.");
+      expect(about()).toContain("If Otto still needs your OK, it asks separately.");
+    },
+  );
 });

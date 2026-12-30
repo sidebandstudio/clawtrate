@@ -153,6 +153,14 @@ function programCheck(
         `Bots on it can answer.${found}`,
         LOOK_SOURCE,
       );
+    case "needs-plan":
+      return check(
+        "program",
+        "problem",
+        `${name} is signed in.`,
+        "It needs a paid plan to run bots.",
+        LOOK_SOURCE,
+      );
     case "not-signed-in":
       return {
         ...check(
@@ -317,14 +325,17 @@ function attemptCheck(
   // An engine from before it said where the run was: where the bot works now.
   const computer =
     turn.computer ?? ((turn.elsewhere ?? elsewhere) ? "the other computer" : viewer.computer);
+  const kind = turn.failureKind ?? "other";
+  const line = failed(kind, name, computer, chats);
   return {
     ...check(
       "attempt",
       "problem",
-      failed(turn.failureKind ?? "other", name, computer, chats),
+      line,
       "The engine recorded this when the run ended.",
       RUN_SOURCE,
     ),
+    ...((kind === "other" || !line) && { unexplained: true as const }),
     ...(NEEDS_MODEL.has(turn.failureKind) && repair("model", viewer.manage, NOT_YOURS)),
   };
 }
@@ -341,6 +352,14 @@ function thereProgram(
   switch (computer.program) {
     case "ready":
       return check("program", "ok", `${name} is installed and signed in.`, THERE_REASON, said);
+    case "needs-plan":
+      return check(
+        "program",
+        "problem",
+        `${name} needs a paid plan on ${computer.name}.`,
+        THERE_REASON,
+        said,
+      );
     case "not-signed-in":
       return {
         ...check(

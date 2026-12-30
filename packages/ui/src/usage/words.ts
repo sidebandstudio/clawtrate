@@ -27,6 +27,7 @@ import {
 } from "@clawtrate/core";
 import { subscriptionGroups, subscriptionName } from "../bots/runs-on-words.ts";
 import { clock, ENGINE_AGENT_NAMES, PLAN_SERVICES } from "../bots/words.ts";
+import { daysAgo } from "../format.ts";
 
 /** A count in full: 1,640,000. */
 export const full = (n: number): string => n.toLocaleString("en-US");
@@ -63,8 +64,10 @@ export function asOf(at: number | null): string {
 /** When a limit resets: "today at 3:40 PM" or "tomorrow at 9:00 AM" within a day, else "Dec 19". */
 export function resetWhen(resetAt: number, now: number): string {
   const at = new Date(resetAt);
-  if (resetAt - now < 86_400_000)
-    return `${at.toDateString() === new Date(now).toDateString() ? "today" : "tomorrow"} at ${clock(resetAt)}`;
+  // Late on the night the clocks go forward, a reset within 24 hours can be the day after tomorrow.
+  const days = -daysAgo(resetAt, now);
+  if (resetAt - now < 86_400_000 && (days === 0 || days === 1))
+    return `${days === 0 ? "today" : "tomorrow"} at ${clock(resetAt)}`;
   return at.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
@@ -101,19 +104,21 @@ export function limitWords(
  * The note above the composer for a provider's limit near or at its end, in the app's words ("its
  * weekly limit", "its Opus limit", or "its limit" for one the gateway didn't name). `known`: the
  * limit is of the one subscription named, as the engine's are, where a gateway doesn't say which.
+ * `at`: when this limit was read, left out when that isn't known.
  */
 export function limitNoteWords(
   provider: string,
   window: Pick<LimitWindow, "label" | "usedPercent">,
-  at: string,
+  at: string | null,
   resetDay: string | null,
   known = false,
 ): string {
   const word = limitName(window.label).word;
   const limit = word ? `its ${word} limit` : "its limit";
+  const when = at === null ? "" : `, ${at}`;
   return window.usedPercent >= 100
-    ? `${provider} reports ${limit} reached, ${at}.${resetDay ? ` It resets ${resetDay}.` : ""}`
-    : `${provider} reports ${Math.round(window.usedPercent)}% of ${limit} used, ${at}.${known ? "" : ` It doesn't say which of your ${provider} accounts.`}`;
+    ? `${provider} reports ${limit} reached${when}.${resetDay ? ` It resets ${resetDay}.` : ""}`
+    : `${provider} reports ${Math.round(window.usedPercent)}% of ${limit} used${when}.${known ? "" : ` It doesn't say which of your ${provider} accounts.`}`;
 }
 
 /**

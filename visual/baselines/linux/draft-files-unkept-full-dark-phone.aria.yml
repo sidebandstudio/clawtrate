@@ -76,8 +76,9 @@
     - listitem:
       - text: beds.png Won't be kept if Clawtrate closes. This computer is full.
       - button "Remove beds.png"
+  - status: Won't be kept if Clawtrate closes. This computer is full.
   - button "Attach files"
-  - textbox "Message Otto"
+  - textbox "Message Otto": Water the beds
   - button "Send"
   - status
 - status

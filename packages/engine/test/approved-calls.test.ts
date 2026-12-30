@@ -16,7 +16,7 @@ import {
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { tempDir } from "../../../test/temp-dir.ts";
+import { OWN_HOME, tempDir } from "../../../test/temp-dir.ts";
 import {
   botEffectHandlers,
   createBotResolver,
@@ -211,6 +211,7 @@ async function engine(
     ]),
     resolveBot: createBotResolver({ record, botsRoot: root, rules: TOOLS_RULES }),
     live: new Live(),
+    env: OWN_HOME,
     clock,
     tools,
   });
@@ -377,6 +378,16 @@ describe("#4168: a bot that asks waits for the person's yes before a call", () =
     expect(e.started()).toHaveLength(1);
     expect(e.cards()).toHaveLength(1);
     expect(e.requestOf(up.id).status).toBe("answered");
+  });
+
+  it("#6522: the card shows an indented message exactly as the other bot gets it", async () => {
+    const e = await engine();
+    const message = "    if ready:\n        run()\n";
+    const { card: up, said } = await e.asked("message_bot", { ...MESSAGE, message });
+    expect(up).toMatchObject({ prompt: "Message Bo: if ready: run()", text: message });
+    e.answer(up.id, "allow_once");
+    expect(await said).toMatchObject({ error: false });
+    expect(e.record.snapshot(e.started()[0]!.id).messages[0]!.text).toBe(message);
   });
 
   it("#4320: a rule turned on while the person decides blocks the call, with a row in the chat", async () => {
@@ -1051,7 +1062,7 @@ describe("#4320: a tool a bot asks about before each use", () => {
       const most = { taskId, name, type: "text/plain", size: MAX_TASK_FILE_BYTES / 2, hash: name };
       expect(e.commit("file.send", most).receipt.status).toBe("accepted");
     }
-    const full = refused("This task has no room for more files.");
+    const full = refused("This chat can't take more files. Send it in a new task.");
     expect(await e.call("send_file", { path: "tides.txt" })).toEqual(full);
     expect(e.cards()).toEqual([]);
   });

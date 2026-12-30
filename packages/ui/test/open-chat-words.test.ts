@@ -38,7 +38,7 @@ describe("the words of a bot team's open chat", () => {
       { kind: "task", name: "Seed order", insert: "@Seed order" },
     ] as unknown as Parameters<typeof teamAtRows>[0];
     const listed = (query: string) =>
-      teamAtRows(rows, ["pip", "june", "gone"], bots, query).map((row) => [
+      teamAtRows(rows, ["pip", "june", "gone"], ["pip", "june"], bots, query).map((row) => [
         row.name,
         row.description,
       ]);
@@ -47,6 +47,21 @@ describe("the words of a bot team's open chat", () => {
       ["June", "Only June answers"],
     ]);
     expect(listed("s").at(-1)).toEqual(["Seed order", undefined]);
+  });
+
+  it('#6678: "@" in an earlier Team chat marks who left the team, the lead too, and says it still leads there', () => {
+    const bots = ["june", "pip"].map((id) => ({ id, name: name(id) }) as Bot);
+    const listed = (members: string[]) =>
+      teamAtRows([], ["pip", "june"], members, bots, "").map((row) => row.description);
+    expect(listed(["otto"])).toEqual([
+      "Not in this team. Still leads here, and answers when nobody is named",
+      "Not in this team. Only June answers",
+    ]);
+    // One that only leads no more is on the team.
+    expect(listed(["june", "pip"])).toEqual([
+      "Leads, and answers when nobody is named",
+      "Only June answers",
+    ]);
   });
 
   it("#4322: says who needs you first, then who works, then what is done, and nothing of a lead that waits", () => {

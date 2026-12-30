@@ -5,6 +5,7 @@ export {
   ASK_PARTS,
   FOLDER_PARTS,
   MAX_SUBSCRIPTION_WINDOWS,
+  NotTakenError,
   STOP_TASKS_WAIT_MS,
   UnansweredError,
 } from "./adapter.ts";

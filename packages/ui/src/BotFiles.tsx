@@ -27,6 +27,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { AppCard } from "./apps/AppCard.tsx";
 import { useBridge } from "./bridge.tsx";
 import { HandedCode, HandedPage, isCodeFile, isPageFile } from "./HandedPreview.tsx";
 import { ChevronIcon, DownloadIcon, FileIcon } from "./icons.tsx";
@@ -34,6 +35,7 @@ import { screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
 import { kindOf, metaLine } from "./work/artifact.ts";
 import { collectBytes } from "./work/content.ts";
 import { downloadBytes, saveHandedFile, type DownloadOutcome } from "./work/download.ts";
+import type { FileSender } from "./work/file-sender.ts";
 import { formatSize } from "./work/files-format.ts";
 import { FormatMark, formatWord, SentIcon } from "./work/format-mark.tsx";
 import { InteractivePage, interactivePage } from "./work/InteractivePage.tsx";
@@ -52,7 +54,7 @@ export type Phase =
   /** `note`: a press while the host still saves this file from an earlier one says so. */
   | { status: "ready"; note?: string }
   | { status: "saving" }
-  | { status: "saved" }
+  | { status: "saved"; note?: string }
   | { status: "downloaded" }
   | { status: "too-large" }
   | { status: "failed"; message: string };
@@ -72,7 +74,7 @@ export function fileNote(file: ChatFile, phase: Phase, hostReads = false): strin
     case "saving":
       return "Saving…";
     case "saved":
-      return "Saved.";
+      return phase.note ?? "Saved.";
     case "downloaded":
       return "Handed to your browser's downloads.";
     case "failed":
@@ -118,6 +120,7 @@ export async function saveChatFile(
     else if (!outcome.ok && outcome.busy) set({ status: "ready", note: outcome.announcement });
     else if (!outcome.ok)
       set({ status: "failed", message: outcome.detail ?? outcome.announcement });
+    else if (outcome.alreadyThere) set({ status: "saved", note: outcome.announcement });
     else set({ status: bridge.save ? "saved" : "downloaded" });
     return outcome;
   };
@@ -151,18 +154,22 @@ export const openName = (file: ChatFile) =>
 
 function BotFile({
   taskKey,
+  openTask,
   file,
+  sender,
   sentAt,
 }: {
   taskKey: string;
+  openTask: string;
   file: ChatFile;
+  sender: FileSender | null | undefined;
   sentAt: number | null;
 }) {
   const bridge = useBridge();
   const links = useContext(WorkLinksContext);
   const rowId = `bot-file-${useId().replace(/[^\w-]/g, "")}`;
   // So Previous and Next in the pane know this file's row for "Show in chat".
-  useEffect(() => noteRow(file, rowId, taskKey), [file, rowId, taskKey]);
+  useEffect(() => noteRow(file, rowId, openTask), [file, rowId, openTask]);
   // The connection this row was drawn from: Save reads the file only while the host still has it.
   const [shown] = useState(() => shownStamp(bridge.getState().connection));
   const hostReads = hostReadsSave(bridge, true);
@@ -187,7 +194,7 @@ function BotFile({
     if (id === null || phaseOf(which).status === "saving") return;
     void saveChatFile(
       bridge,
-      taskKey,
+      openTask,
       which,
       (next) => {
         // The button goes once the file turns out too large: focus stays in the row.
@@ -201,6 +208,12 @@ function BotFile({
 
   const note = fileNote(file, phase, hostReads);
   const [running, setRunning] = useState(false);
+  if (file.app)
+    return (
+      <div className="inline-delivery" id={rowId} ref={row} tabIndex={-1}>
+        <AppCard file={file} />
+      </div>
+    );
   if (interactivePage(file) || running)
     return (
       <div className="inline-delivery" id={rowId} ref={row} tabIndex={-1}>
@@ -252,7 +265,7 @@ function BotFile({
             type="button"
             className="bot-file-open"
             aria-label={openName(file)}
-            onClick={() => open({ taskKey, file, sentAt, shown, rowId })}
+            onClick={() => open({ taskKey: openTask, file, sender, sentAt, shown, rowId })}
           >
             {text}
             <span className="bot-file-view" data-preview={preview || undefined} aria-hidden="true">
@@ -285,7 +298,7 @@ function BotFile({
         (isPageFile(file) ? (
           <HandedPage taskKey={taskKey} file={file} onRun={() => setRunning(true)} />
         ) : isCodeFile(file) ? (
-          <HandedCode taskKey={taskKey} file={file} sentAt={sentAt} />
+          <HandedCode taskKey={openTask} file={file} sender={sender} sentAt={sentAt} />
         ) : null)}
     </>
   );
@@ -298,14 +311,16 @@ function BotFile({
  * keyboard, as the name opens the same. Each format is saved from the Work pane.
  */
 function BotDocument({
-  taskKey,
+  openTask,
   name,
   files,
+  sender,
   sentAt,
 }: {
-  taskKey: string;
+  openTask: string;
   name: string;
   files: readonly ChatFile[];
+  sender: FileSender | null | undefined;
   sentAt: number | null;
 }) {
   const bridge = useBridge();
@@ -313,14 +328,15 @@ function BotDocument({
   const rowId = `bot-file-${useId().replace(/[^\w-]/g, "")}`;
   // So Previous and Next in the pane know each format's card for "Show in chat".
   useEffect(() => {
-    for (const file of files) noteRow(file, rowId, taskKey);
-  }, [files, rowId, taskKey]);
+    for (const file of files) noteRow(file, rowId, openTask);
+  }, [files, rowId, openTask]);
   const [shown] = useState(() => shownStamp(bridge.getState().connection));
   const first = files[0]!;
   // One cover: from its PDF, else its Word file.
   const from = coverFormat(files);
   const icon = <SentIcon file={first} />;
-  const show = (file: ChatFile) => open?.({ taskKey, file, sentAt, shown, rowId });
+  const show = (file: ChatFile) =>
+    open?.({ taskKey: openTask, file, sender, sentAt, shown, rowId });
   return (
     <div
       className="bot-document artifact"
@@ -337,7 +353,7 @@ function BotDocument({
         onClick={() => show(first)}
       >
         {from ? (
-          <SentCover bridge={bridge} taskKey={taskKey} file={from} fallback={icon} />
+          <SentCover bridge={bridge} taskKey={openTask} file={from} fallback={icon} />
         ) : (
           <span className="file-cover">{icon}</span>
         )}
@@ -397,14 +413,22 @@ export function ChatDocuments({
   );
 }
 
-/** Files of a bot's message, in the order it gave them. */
+/**
+ * Files of a bot's message, in the order it gave them. `openTask` is the task the page has open, where
+ * that isn't the files' own, as in a team's chat: a file is saved and opened only from an open one.
+ */
 export function BotFiles({
   taskKey,
+  openTask = taskKey,
   files,
+  sender,
   sentAt = null,
 }: {
   taskKey: string;
+  openTask?: string;
   files: readonly ChatFile[];
+  /** Who sent them; absent when the task's own bot did (`ArtifactRequest.sender`). */
+  sender?: FileSender | null;
   /** When the message that carried them was sent, when the conversation knows. */
   sentAt?: number | null;
 }) {
@@ -423,16 +447,19 @@ export function BotFiles({
         "document" in part ? (
           <BotDocument
             key={`document:${part.document.id}`}
-            taskKey={taskKey}
+            openTask={openTask}
             name={part.document.name}
             files={part.files}
+            sender={sender}
             sentAt={sentAt}
           />
         ) : (
           <BotFile
             key={`${part.file.artifactId ?? "none"}:${index}`}
             taskKey={taskKey}
+            openTask={openTask}
             file={part.file}
+            sender={sender}
             sentAt={sentAt}
           />
         ),

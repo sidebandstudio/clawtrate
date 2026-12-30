@@ -32,6 +32,9 @@ export type RoutinesRoute = {
   profile?: ProfileRoute;
 };
 
+/** The list of apps, or one of them (`id`), on an engine that keeps them. */
+export type AppsRoute = GatewayStamp & { name: "apps"; id: string | null };
+
 export type WorkList = "home" | "all";
 
 type TaskConversationRoute = {
@@ -40,6 +43,7 @@ type TaskConversationRoute = {
   key: string;
   from?: "search" | "message" | WorkList;
   question?: string | null;
+  app?: string | undefined;
   main?: true;
 };
 
@@ -49,6 +53,7 @@ export type Route =
   | { name: "bot"; botId: string }
   | ProfileRoute
   | RoutinesRoute
+  | AppsRoute
   | { name: "task"; botId: string; key: string; from: "routines"; routine: RoutinesRoute }
   /**
    * `from: "search"` when Search opened it: Back goes to Search. `from: "message"` when a card's
@@ -56,7 +61,14 @@ export type Route =
    */
   | TaskConversationRoute
   /** A new task under a bot: `key` once its first message created it. */
-  | { name: "new"; botId: string; key: string | null; from?: WorkList };
+  | {
+      name: "new";
+      botId: string;
+      key: string | null;
+      from?: WorkList;
+      app?: string | undefined;
+      starts?: string;
+    };
 
 export const HOME: Route = { name: "home" };
 
@@ -104,8 +116,11 @@ export function tappedRoute(
     read.connectedAt !== connection.connectedAt
   )
     return null;
-  const listed = state.tasksByBot[tap.botId]?.some((task) => task.key === tap.taskId);
-  return listed ? conversationRoute(state, { botId: tap.botId, key: tap.taskId }) : HOME;
+  // By the task alone: a newer engine names the bot by a code or the task's id (#6376).
+  const bot = Object.entries(state.tasksByBot).find(([, tasks]) =>
+    tasks.some((task) => task.key === tap.taskId),
+  );
+  return bot ? conversationRoute(state, { botId: bot[0], key: tap.taskId }) : HOME;
 }
 
 /** A main conversation can be opened before the gateway lists its session. */
@@ -138,6 +153,8 @@ export function back(route: Route): Route {
     case "routines":
       if (route.id !== null) return { ...route, id: null };
       return route.botId === null ? HOME : (route.profile ?? { name: "bot", botId: route.botId });
+    case "apps":
+      return route.id === null ? HOME : { ...route, id: null };
     case "new":
       if (route.from) return { name: route.from };
       return { name: "bot", botId: route.botId };
@@ -157,6 +174,12 @@ export function sameRoutineGateway(route: GatewayStamp, connection: ClawtrateSta
 /** A route whose bot or task the gateway no longer lists falls back to what still exists. */
 export function current(route: Route, state: ClawtrateState): Route {
   if (route.name === "home" || route.name === "all") return route;
+  if (route.name === "apps") {
+    if (!sameRoutineGateway(route, state.connection)) return HOME;
+    return route.id === null || !state.apps || state.apps.some((app) => app.id === route.id)
+      ? route
+      : back(route);
+  }
   const botListed = route.botId === null || state.bots.some((bot) => bot.id === route.botId);
   if (
     route.name === "task" &&
@@ -208,7 +231,11 @@ export function settled(route: Route, state: ClawtrateState): Route {
  * created its task yet, the same screen, so a creation it is making still opens its task there.
  */
 export function newTask(now: Route, botId: string, from?: WorkList): Route {
-  return now.name === "new" && now.botId === botId && now.key === null
+  return now.name === "new" &&
+    now.botId === botId &&
+    now.key === null &&
+    now.starts === undefined &&
+    !now.app
     ? now
     : { name: "new", botId, key: null, ...(from ? { from } : {}) };
 }
@@ -254,8 +281,8 @@ export function panesFor(
   searching = false,
   left?: LeftPage[],
 ): {
-  list: "home" | "search" | "routines" | LeftPage["name"] | null;
-  chat: "task" | "routines" | "profile" | "none" | null;
+  list: "home" | "search" | "routines" | "apps" | LeftPage["name"] | null;
+  chat: "task" | "routines" | "apps" | "profile" | "none" | null;
 } {
   const home = searching ? "search" : "home";
   const list =
@@ -267,10 +294,10 @@ export function panesFor(
           ? home
           : "bot";
   const chat = route.name === "task" || route.name === "new";
-  if (route.name === "routines" && route.botId === null)
+  if (route.name === "apps" || (route.name === "routines" && route.botId === null))
     return {
-      list: split ? "routines" : null,
-      chat: split && route.id === null ? "none" : "routines",
+      list: split ? route.name : null,
+      chat: split && route.id === null ? "none" : route.name,
     };
   if (route.name === "routines" || route.name === "profile") {
     const profile = route.name === "profile" ? route : route.profile;

@@ -21,6 +21,7 @@
     - listitem:
       - text: "Problem: Claude Code was signed out for this run."
       - button "About Claude Code was signed out for this run."
+  - paragraph: Asking opens a new chat with Juniper, without attaching the error.
   - status
   - contentinfo:
     - button "Ask Juniper to fix this"

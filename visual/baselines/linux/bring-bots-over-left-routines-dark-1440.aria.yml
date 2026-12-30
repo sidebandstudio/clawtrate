@@ -21,7 +21,7 @@
   - status
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots run on an agent on your computer, with your own plan or free models.
+  - paragraph: Your first bot runs on Claude Code. Clawtrate keeps its chats on this Mac.
   - heading "What your bots run on" [level=3]
   - list:
     - listitem:
@@ -48,7 +48,7 @@
       - text: "6"
     - listitem:
       - paragraph: Pictures and files inside messages
-      - paragraph: The messages came over without them.
+      - paragraph: Only the words come over. Messages with just pictures or files stay behind.
       - text: "38"
     - listitem:
       - paragraph: Links to files kept elsewhere
@@ -70,6 +70,18 @@
       - paragraph: Files not found
       - paragraph: Clawtrate couldn't find or read the workspace folder.
       - text: "2"
+    - listitem:
+      - paragraph: Files Clawtrate couldn't save here
+      - paragraph: Check that you can save files here, then bring your bots over again.
+      - text: "1"
+    - listitem:
+      - paragraph: Files over the size limit
+      - paragraph: They stay where they are. Copy the ones your bot needs by hand.
+      - text: "1"
+    - listitem:
+      - paragraph: Routines with a time zone Clawtrate can't use
+      - paragraph: They stay as they are in OpenClaw.
+      - text: "1"
     - listitem:
       - paragraph: Routines that can't run here yet
       - paragraph: Clawtrate can't run their schedule yet. They stay in OpenClaw.

@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import type { RequestAnswer } from "@clawtrate/agents";
 import { DECIDERS } from "./commands.ts";
-import { enqueueEffect, settle } from "./effects.ts";
+import { enqueueEffect, RUNNING_EFFECT, settle } from "./effects.ts";
 import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
+import { shellApps } from "./apps/apps.ts";
+import { readApp, type AppReadFor } from "./apps/reads.ts";
 import type { GivenReference } from "./bots/references.ts";
 import { movedBefore } from "./bots/index.ts";
 import { skillInventory, type InventoryAccess } from "./bots/inventory.ts";
@@ -27,7 +30,14 @@ import {
 import { withTeamChats } from "./bots/team-chat.ts";
 import { shellBotTeams } from "./bots/teams.ts";
 import * as access from "./connections/log.ts";
-import { bindConnectionSubject, connectionHash, shellConnections } from "./connections/record.ts";
+import {
+  bindConnectionSubject,
+  connectionHash,
+  draftAccessEnded,
+  localPerson,
+  LOCAL_PERSON,
+  shellConnections,
+} from "./connections/record.ts";
 import type { ConnectionCapability } from "./wire/frames.ts";
 import { deviceRows, type DeviceRows } from "./devices/rows.ts";
 import { memoryRows, type MemoryRows } from "./memory/rows.ts";
@@ -38,14 +48,23 @@ import { broughtFrom, markLines, othersIn, shellImport, type Product } from "./i
 import { endedCardFiles } from "./tools/put.ts";
 import { CALL_SETTLED } from "./calls/record.ts";
 import { SETTLED_LINE } from "./import/started.ts";
+import { HIDDEN_QUESTION } from "./turns/still-asks.ts";
 import { MESSAGE_SETTLED } from "./turns/settle.ts";
 import { keepWriters } from "./import/writers.ts";
+import { helperChanges } from "./checkins/helper.ts";
+import { teamCreateHash } from "./checkins/team-create.ts";
 import { withCheckIns } from "./checkins/state.ts";
 import { readSettings } from "./settings.ts";
 import { shellSubscriptions } from "./subscriptions/record.ts";
 import { READERS } from "./reads.ts";
 import { PROJECTORS, stateView } from "./state.ts";
-import { shellTasks, withArchivedTasks } from "./tasks/state.ts";
+import {
+  afterValues,
+  paging,
+  shellTasks,
+  withArchivedTasks,
+  withOwnModels,
+} from "./tasks/state.ts";
 import { settingsChanged } from "./bots/changes.ts";
 import { botsDeleted, deletedSaid } from "./bots/deleted.ts";
 import {
@@ -75,6 +94,16 @@ import type {
   StoredEvent,
 } from "./types.ts";
 import { createWorker, reportCommandId, type Worker, type WorkerOptions } from "./worker.ts";
+
+const ANSWERS = `SELECT m.id AS messageId, m.task_id AS taskId, t.bot_id AS botId, m.text,
+  CASE WHEN t.archived_at IS NOT NULL THEN t.title END AS archivedTitle
+  FROM messages m JOIN tasks t ON t.id = m.task_id
+  LEFT JOIN turns r ON r.id = m.turn_id AND r.task_id = t.id
+  JOIN bots b ON b.id = t.bot_id AND b.status IN ('ready', 'failed')
+    AND b.agent IN (SELECT value FROM json_each(?))
+  WHERE m.role = 'bot' AND m.status = 'whole' AND m.progress IS NOT 1 AND m.text <> ''
+    AND m.source IS NULL AND m.file_json IS NULL
+    AND (r.status = 'finished' OR (m.turn_id IS NULL AND m.from_task IS NOT NULL))`;
 
 export interface RecordOptions {
   botsRoot?: string;
@@ -125,10 +154,12 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
   // Only a kind this engine knows: anything else in the column answers with no kind.
   refusedKind:
     row.refused_kind === "active-run" ||
+    row.refused_kind === "new-messages" ||
     row.refused_kind === "undo-blocked" ||
     row.refused_kind === "undo-unfinished" ||
     row.refused_kind === "group-unavailable" ||
-    row.refused_kind === "week-limit"
+    row.refused_kind === "week-limit" ||
+    row.refused_kind === "app-record-changed"
       ? row.refused_kind
       : null,
   refusedDetail:
@@ -147,9 +178,16 @@ export type MarkTurn = (
   on?: boolean | number,
 ) => void;
 
+/** A private answer on its way to the turn its effect names. */
+export type PrivateAnswer = { effectId: string; payload: Payload; answer: RequestAnswer };
+
 export class EngineRecord {
+  /** The runner's: keeps a private answer for its running turn, before the worker wakes for it. */
+  holdPrivateAnswer: ((given: PrivateAnswer) => void) | undefined;
   /** Made when the record was created and kept with it. */
   readonly engineId: string;
+  /** A stopped move keeps its arrival join for a retry, but must let the bot use apps again. */
+  readonly movingBots = new Set<string>();
   /** Only while a send call lives. No connection or device identity on the card or in its answer. */
   readonly pendingMail = new Map<
     string,
@@ -161,6 +199,11 @@ export class EngineRecord {
       /** Ends the call's wait once the record closed its card: see `googleAccounts`. */
       stop?: () => void;
     }
+  >();
+  /** The bot and account of each draft whose card a live call waits on, by its request's id. */
+  readonly pendingDrafts = new Map<
+    string,
+    { turnId: string; botId: string; connectionId: string }
   >();
   /** The models an agent's program lists on another computer (`MachineHub.models`). */
   modelsThere: ModelsThere = () => undefined;
@@ -334,13 +377,17 @@ export class EngineRecord {
     return transaction(db, read, "DEFERRED");
   }
 
-  /** `at`, the time now, leaves out a usage limit whose reset has passed. */
-  shell(at = Date.now(), computer = false): Shell {
+  /**
+   * `at`, the time now, leaves out a usage limit whose reset has passed. With several people,
+   * `teamChats` takes the matching chats for each team so the server can pick each person's.
+   */
+  shell(at = Date.now(), computer = false, apps = false, teamChats?: Map<string, string[]>): Shell {
+    const state = this.#state(this.#db);
     return transaction(
       this.#db,
       () => ({
         sequence: this.sequence,
-        tasks: withTeamChats(this.#db, this.#state(this.#db), shellTasks(this.#db, computer)),
+        tasks: withTeamChats(this.#db, state, shellTasks(this.#db, computer)),
         bots: withLastUse(
           this.#db,
           withArchivedTasks(
@@ -349,8 +396,9 @@ export class EngineRecord {
               this.#db,
               withAsksWithout(
                 this.#db,
-                listBotRows(this.#db, this.#botsRoot).map((bot) => ({
+                withOwnModels(this.#db, listBotRows(this.#db, this.#botsRoot)).map((bot) => ({
                   ...toShellBot(bot),
+                  ...(bot.ownModels && { ownModels: bot.ownModels }),
                   ...(computer &&
                     bot.worksOn === null && {
                       canUseMac: bot.canUseMac,
@@ -359,9 +407,11 @@ export class EngineRecord {
                 })),
               ),
             ),
+            computer,
           ),
         ),
-        botTeams: shellBotTeams(this.#db),
+        botTeams: shellBotTeams(this.#db, teamChats && state.team() ? teamChats : undefined),
+        ...(apps && shellApps(this.#db)),
         ...shellImport(this.#db),
         connections: shellConnections(this.#db),
         subscriptions: shellSubscriptions(this.#db, at),
@@ -380,6 +430,119 @@ export class EngineRecord {
           transaction(this.#db, () => reader(this.#db, payload, this.#state(this.#db)), "DEFERRED"),
       ]),
     );
+  }
+
+  /** The hash of every stored file a chat or a routine holds. */
+  usedFiles(): Set<string> {
+    const rows = this.#db
+      .prepare("SELECT hash FROM files UNION ALL SELECT hash FROM check_in_files")
+      .all();
+    return new Set(rows.map((row) => String(row.hash)));
+  }
+
+  /** A read of apps (`apps/reads.ts`), which goes by who asks. */
+  readApp(kind: string, payload: Payload, who: AppReadFor): ReturnType<Reader> {
+    const db = this.#db;
+    return transaction(db, () => readApp(db, this.#state(db), kind, payload, who), "DEFERRED");
+  }
+
+  // These marks never enter the events or receipts that another device can follow.
+  saveAnswer(
+    person: string | null,
+    kinds: ReadonlySet<string>,
+    { messageId, saved, saveId }: Payload,
+    at: number,
+  ) {
+    if (typeof messageId !== "string" || typeof saved !== "boolean")
+      return { refused: "Bad request." };
+    const db = this.#db;
+    return transaction(db, () => {
+      const who = person ?? localPerson(db);
+      if (!saved) {
+        if (typeof saveId !== "string") return { refused: "Bad request." };
+        // A second device may already have removed and saved the same answer again.
+        const removed = db
+          .prepare(
+            "DELETE FROM saved_answers WHERE message_id = ? AND person_id = ? AND save_id = ?",
+          )
+          .run(messageId, who, saveId);
+        if (
+          !removed.changes &&
+          db
+            .prepare("SELECT 1 FROM saved_answers WHERE message_id = ? AND person_id = ?")
+            .get(messageId, who)
+        )
+          return { refused: "This answer was saved again." };
+      } else {
+        const answer = db
+          .prepare(`SELECT 1 FROM (${ANSWERS}) WHERE messageId = ?`)
+          .get(JSON.stringify([...kinds]), messageId);
+        if (!answer) return { refused: "No such answer." };
+        db.prepare(
+          "INSERT OR IGNORE INTO saved_answers (person_id, message_id, saved_at, save_id) VALUES (?, ?, ?, ?)",
+        ).run(who, messageId, at, this.#newId());
+      }
+      return { value: { saved } };
+    });
+  }
+
+  savedAnswers(person: string | null, kinds: ReadonlySet<string>, payload: Payload) {
+    const pages = paging(payload);
+    const { messageId, offset = 0 } = payload;
+    const detail = messageId !== undefined;
+    if (
+      !pages ||
+      (detail ? typeof messageId !== "string" || pages.after : payload.offset !== undefined) ||
+      typeof offset !== "number" ||
+      !Number.isSafeInteger(offset) ||
+      offset < 0 ||
+      offset > 0x7fffffff
+    )
+      return { refused: "Bad read." };
+    // Even fully escaped text must fit the web bridge. SQLite's text substr stops at NUL,
+    // so take enough bytes for whole code points, plus one to tell if more follow.
+    const chars = detail ? 32768 : 200;
+    const who = person ?? readMeta(this.#db, LOCAL_PERSON) ?? null;
+    const rows = this.#db
+      .prepare(
+        `SELECT a.messageId, a.taskId, a.botId, a.archivedTitle, s.saved_at AS savedAt, s.save_id AS saveId,
+                substr(CAST(a.text AS BLOB), ?, ?) AS chunk
+         FROM saved_answers s JOIN (${ANSWERS}) a ON a.messageId = s.message_id
+         WHERE s.person_id = ? ${detail ? "AND s.message_id = ?" : ""}
+           AND (? IS NULL OR s.saved_at < ? OR (s.saved_at = ? AND s.message_id < ?))
+         ORDER BY s.saved_at DESC, s.message_id DESC LIMIT ?`,
+      )
+      .all(
+        offset + 1,
+        4 * chars + 1,
+        JSON.stringify([...kinds]),
+        who,
+        ...(detail ? [String(messageId)] : []),
+        ...afterValues(pages.after),
+        pages.limit + 1,
+      );
+    // Inside a character, the words and every later offset would come out wrong.
+    if (offset && ((rows[0]?.chunk as Uint8Array | undefined)?.[0] ?? 0) >> 6 === 0b10)
+      return { refused: "Bad read." };
+    const answers = rows.slice(0, pages.limit).map((row) => {
+      const chunk = row.chunk as Uint8Array;
+      const text = Array.from(Buffer.from(chunk).toString("utf8")).slice(0, chars).join("");
+      const size = Buffer.byteLength(text);
+      return {
+        messageId: String(row.messageId),
+        taskId: String(row.taskId),
+        botId: String(row.botId),
+        savedAt: Number(row.savedAt),
+        saveId: String(row.saveId),
+        ...(row.archivedTitle !== null && { archivedTitle: String(row.archivedTitle) }),
+        text,
+        ...(size < chunk.byteLength && { nextOffset: offset + size }),
+      };
+    });
+    const last = answers.at(-1);
+    const next =
+      rows.length > pages.limit && last ? { at: last.savedAt, id: last.messageId } : null;
+    return { value: { answers, next } };
   }
 
   /** Capture the actor now. Only the returned function can finish this attempt. */
@@ -506,22 +669,23 @@ export class EngineRecord {
   }
 
   /**
-   * Whether a turn is running or queued that an engine's restart would stop. Not one that only asks
-   * a question, which a restart keeps open, nor one queued for a linked computer, which goes there
-   * after it. One with an approval or an email card open counts: a restart closes those. `but`: a
-   * turn left out, for whether another one is.
+   * Whether a turn is running or queued that the engine's restart would stop. A hidden question,
+   * an approval or an email card holds the restart. Ordinary questions stay open, a turn queued
+   * for a linked computer goes there afterwards and one asking where to go (`turn.held`) keeps
+   * asking. `but` leaves out one turn to see whether another holds the restart.
    */
   turnsRunning(but = ""): boolean {
     return (
       this.#db
         .prepare(
           `SELECT 1 FROM turns WHERE status IN ('queued', 'running') AND id <> ?
-             AND NOT (status = 'queued' AND works_on IS NOT NULL)
+             AND NOT (status = 'queued' AND (works_on IS NOT NULL
+               OR EXISTS (SELECT 1 FROM meta WHERE key = 'asks-turn:' || turns.id)))
              AND NOT (
                EXISTS (SELECT 1 FROM requests WHERE turn_id = turns.id AND status = 'open'
                  AND kind = 'question')
                AND NOT EXISTS (SELECT 1 FROM requests WHERE turn_id = turns.id AND status = 'open'
-                 AND kind <> 'question'))
+                 AND (kind <> 'question' OR ${HIDDEN_QUESTION})))
            LIMIT 1`,
         )
         .get(but) !== undefined
@@ -715,7 +879,11 @@ export class EngineRecord {
         `SELECT works_on AS id FROM bots WHERE works_on IS NOT NULL
          UNION
          SELECT json_extract(value, '$.on') FROM bots, json_each(bots.allowed_json)
-         WHERE json_extract(value, '$.on') IS NOT NULL`,
+         WHERE json_extract(value, '$.on') IS NOT NULL
+         UNION
+         SELECT json_extract(item.value, '$.action.on') FROM bots
+         JOIN meta ON meta.key = 'allowed-reads:' || bots.bot_sequence || ':' || bots.created_at || ':' || bots.id,
+         json_each(meta.value) AS item WHERE json_extract(item.value, '$.action.on') IS NOT NULL`,
       )
       .all()
       .map((row) => String(row.id));
@@ -841,24 +1009,60 @@ export class EngineRecord {
     beginAnew(this.#db);
   }
 
+  /** Undo waits for its own folder move. On a repeat, answer from that move's report. */
+  afterImportRemoval(id: string, signal: AbortSignal, answer: (removed: boolean) => void): void {
+    const move = this.#db
+      .prepare(
+        "SELECT effect_id, status, payload_json FROM effects WHERE command_id = ? AND kind = 'bot.remove'",
+      )
+      .get(id);
+    // No move: the original was already gone.
+    if (!move) return answer(true);
+    const removed = (payload: Payload) =>
+      payload.status === "removed" || payload.alreadyRemoved === true;
+    const report = reportCommandId(String(move.effect_id));
+    if (move.status !== "pending" && move.status !== "running") {
+      const settled = log.eventsOfCommand(this.#db, report);
+      return answer(
+        settled.some((event) => event.kind === "bot.settled" && removed(event.payload)),
+      );
+    }
+    const { botId, removalSequence } = JSON.parse(String(move.payload_json)) as Payload;
+    if (this.view((state) => state.bot(String(botId))?.botSequence) !== removalSequence)
+      return answer(true);
+    const stop = this.subscribe((event) => {
+      const purged = event.kind === "bot.purged" && event.payload.botId === botId;
+      if (!purged && (event.kind !== "bot.settled" || event.commandId !== report)) return;
+      stop();
+      signal.removeEventListener("abort", stop);
+      answer(purged || removed(event.payload));
+    });
+    signal.addEventListener("abort", stop, { once: true });
+  }
+
   /** Finish moves before any other file work can mistake a removed folder for a missing one. */
   recoverRemovals(root: string, at: number): void {
     if (this.#worker) return;
     const running = this.#db
       .prepare(
-        "SELECT effect_id, payload_json FROM effects WHERE kind = 'bot.remove' AND status = 'running'",
+        `SELECT effect_id, payload_json FROM effects WHERE kind = 'bot.remove' AND ${RUNNING_EFFECT}`,
       )
       .all();
     for (const effect of running) {
       const { botId, at: when, ...asked } = JSON.parse(String(effect.payload_json)) as Payload;
       const bot = this.view((state) => state.bot(String(botId)));
+      const { removalSequence } = asked;
+      if (removalSequence !== undefined && bot?.botSequence !== removalSequence) {
+        settle(this.#db, String(effect.effect_id), "failed", at, "The bot was replaced.");
+        continue;
+      }
       if (!bot) continue;
       const result = movedBefore(root, bot.id, Number(when), bot.createdAt);
       if (!result) continue;
       const id = String(effect.effect_id);
       // As the work's own report carries them (`report` in `bots/work.ts`).
       const { removedBy, by, makeId, requestId, deletedBy } = asked;
-      const said = { removedBy, by, makeId, requestId, deletedBy };
+      const said = { removedBy, by, makeId, requestId, deletedBy, removalSequence };
       const payload = { botId, work: "remove", ...result, ...said };
       this.#commit({ id: reportCommandId(id), kind: "bot.settle", payload, at }, () => {
         settle(this.#db, id, result.ok ? "succeeded" : "failed", at, result.failure);
@@ -902,6 +1106,11 @@ export class EngineRecord {
     this.#retries.add(timer);
   }
 
+  /** Whether its database can still be read: not once `close` was called. */
+  get isOpen(): boolean {
+    return this.#db.isOpen;
+  }
+
   /** Stops the worker, without waiting for a handler in flight, then closes the database. */
   close(): void {
     this.#accessExpiry.close();
@@ -913,25 +1122,40 @@ export class EngineRecord {
 
   /** The rows of `db` to read, with what only a running engine knows. */
   #state(db: DatabaseSync): StateView {
-    return stateView(db, this.#botsRoot, this.pendingMail, this.modelsThere);
+    return stateView(
+      db,
+      this.#botsRoot,
+      this.pendingMail,
+      this.modelsThere,
+      this.pendingDrafts,
+      this.movingBots,
+    );
   }
 
   #commit(command: Command, alsoInside: (result: CommitResult) => void): CommitResult {
-    const { result, queued } = transaction(this.#db, () => {
+    const { result, queued, privateAnswer } = transaction(this.#db, () => {
       const written = this.#write(command);
       alsoInside(written.result);
       return written;
     });
     if (command.kind === "bot.settle" && command.payload.work === "remove")
       this.#accessExpiry.schedule();
+    if (privateAnswer) this.holdPrivateAnswer?.(privateAnswer);
     if (result.committed) this.#announce(result.events);
     if (queued) for (const wake of [...this.#wakers]) wake();
     return result;
   }
 
-  #write(command: Command): { result: CommitResult; queued: boolean } {
+  #write(command: Command): {
+    result: CommitResult;
+    queued: boolean;
+    privateAnswer?: PrivateAnswer;
+  } {
     const db = this.#db;
-    const fingerprint = connectionHash(command.kind, command.payload);
+    const fingerprint =
+      command.kind === "checkin.confirmTeam" || command.kind === "checkin.run.reviewed"
+        ? teamCreateHash(command)
+        : connectionHash(command.kind, command.payload);
     const reserved = db
       .prepare(
         `INSERT INTO receipts (command_id, kind, accepted_at, result_sequence, status, connection_hash)
@@ -994,6 +1218,11 @@ export class EngineRecord {
          VALUES (?, ?, ?, ?, 'refused', ?)`,
       ).run(decision.seal, sealed.kind, command.at, log.headSequence(db), sealed.line);
     }
+    const helpers = helperChanges(db, state, decision.events, command, this.#newId);
+    if (helpers) {
+      decision.events.push(...helpers.events);
+      decision.effects.push(...helpers.effects);
+    }
     const unmarked = sentUnmarked(command, decision.events);
     const using = chatsStillUsing(state, decision.events, unmarked);
     const cards = cardsOverAccounts(state, decision.events);
@@ -1006,6 +1235,7 @@ export class EngineRecord {
     const events = [...decision.events, ...changed].map((event) =>
       this.#append(command, stamped(command.kind, command.from, event, team)),
     );
+    for (const event of helpers?.restored() ?? []) events.push(this.#append(command, event));
     // A line about words taken back goes as a waiting message does, so every app drops it.
     for (const { kind, taskId } of decision.events) {
       if (kind !== "turn.cancelled" || taskId == null || !state.team()) continue;
@@ -1023,15 +1253,24 @@ export class EngineRecord {
       events.push(this.#append(command, { kind: "message.sent", taskId, payload: said }));
     }
     events.push(...accountsClosedOn(state, cards).map((event) => this.#append(command, event)));
+    // Whatever ended a bot's access to save drafts closes the cards that wait on it, in the same
+    // commit: no yes is taken from here, whatever is granted later. One answered already is not open.
+    events.push(
+      ...state.draftsWithoutAccess().map((card) => this.#append(command, draftAccessEnded(card))),
+    );
     // An email's card that ended without its email going keeps no files, in the same commit.
     events.push(...endedCardFiles(db, events).map((event) => this.#append(command, event)));
     if (command.kind === "connection.record") bindConnectionSubject(db, command.payload);
     // The access log's own entries follow the cards this settled, in the same commit.
     if (command.kind === "mail.restarted") access.settleSends(db);
     markClientUse(db, command, events);
+    let privateAnswer: PrivateAnswer | undefined;
     for (const effect of decision.effects) {
       if (effect.kind === "bot.remove") effect.payload.removedBy = command.deviceId ?? "owner";
-      enqueueEffect(db, this.#newId(), command.id, effect, command.at);
+      const effectId = this.#newId();
+      enqueueEffect(db, effectId, command.id, effect, command.at);
+      const { payload, privateAnswer: answer } = effect;
+      if (answer !== undefined) privateAnswer = { effectId, payload, answer };
     }
     settle.run(
       "accepted",
@@ -1046,6 +1285,7 @@ export class EngineRecord {
     return {
       result: { committed: true, receipt: this.#receipt(command.id), events },
       queued: decision.effects.length > 0,
+      ...(privateAnswer && { privateAnswer }),
     };
   }
 
@@ -1075,7 +1315,7 @@ export class EngineRecord {
         String(command.payload.removedBy ?? "owner"),
       );
     if (event.kind === "task.deleted") access.keepMayHaveGone(this.#db, String(event.taskId));
-    project(this.#db, stored);
+    project(this.#db, stored, event.beside ?? {});
     return stored;
   }
 

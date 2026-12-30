@@ -49,6 +49,13 @@
   font-size: var(--text-md);
 }
 
+/* A long bot's name shows whole where the keyboard is. */
+.b-select.cx-bot-pick:focus-visible span {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 /* Activity's bot, as wide as its name, never as the longest one. */
 .sp-title-action > .cx-pick {
   flex: none;
@@ -524,6 +531,28 @@ ul.cx-rows {
   text-align: center;
 }
 
+/* Beside Today: when it was last read. */
+.cx-updated {
+  font-size: var(--text-sm);
+  color: var(--text-faint);
+}
+
+/* Google's page with no account to show: why, in the middle of what its title leaves. */
+.b-section-body:has(> .sp-page > .cx-none),
+.sp-page:has(> .cx-none) {
+  display: grid;
+}
+
+.cx-none {
+  display: grid;
+  place-items: center;
+  margin: 0;
+  font-size: var(--text-base);
+  color: var(--text-muted);
+  text-align: center;
+  text-wrap: balance;
+}
+
 /* At phone width: Activity is its icon alone, the faces overlap more, each tab stands its name
    under its face, and the permissions come closer to the card's edge. */
 @media (max-width: 687px) {
@@ -585,6 +614,19 @@ ul.cx-rows {
     overflow: hidden;
     max-width: 100%;
     text-overflow: ellipsis;
+  }
+
+  /* A long name shows whole on the tab with the keyboard. */
+  .cx-tabs [role="tab"]:focus-visible {
+    height: auto;
+    min-height: 66px;
+    padding-block: 6px;
+  }
+
+  .cx-tabs [role="tab"]:focus-visible > span:last-child {
+    overflow: visible;
+    overflow-wrap: anywhere;
+    white-space: normal;
   }
 
   .cx-tabs .cx-avatar {

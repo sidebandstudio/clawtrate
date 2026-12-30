@@ -15,10 +15,12 @@ import { useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } fr
 import { useView } from "../actions/view-state.ts";
 import { Avatar } from "../Avatar.tsx";
 import { BotFiles } from "../BotFiles.tsx";
+import { useClawtrateSelector } from "../bridge.tsx";
 import { ApprovalCardView } from "../cards/ApprovalCard.tsx";
 import { BotRequests } from "../cards/BotRequests.tsx";
 import { CardEnvContext, useCardEnv } from "../cards/context.tsx";
 import { rememberReturn } from "../cards/MessagedCard.tsx";
+import { listedTask } from "../cards/model.ts";
 import { QuestionCardView } from "../cards/QuestionCard.tsx";
 import { clockTime } from "../format.ts";
 import { ChevronIcon } from "../icons.tsx";
@@ -26,6 +28,7 @@ import { RunEnding } from "../LiveTurn.tsx";
 import { runDuration } from "../live.ts";
 import { Markdown } from "../Markdown.tsx";
 import { Pictures } from "../Pictures.tsx";
+import { fileSender } from "../work/file-sender.ts";
 import { useBotOf, useTeamChat } from "./context.ts";
 import { actionsWord, OPEN_CHAT_WORDS as W, TEAM_FACES } from "./words.ts";
 import "./open-chat.css";
@@ -126,17 +129,35 @@ function Meta({
   );
 }
 
-/** The way to what a bot did for the chat: its own task, where the list here holds it. */
-function OpenTheirs({ ask, bot, words }: { ask: TeamAsk; bot: Bot; words?: string }) {
+/**
+ * The way to what a bot did for the chat: that very task, where the list here holds it. `at`: where
+ * in the chat it stands, as one task can have several; the way back has the focus on the same one.
+ */
+function OpenTheirs({
+  ask,
+  bot,
+  words,
+  at = "row",
+}: {
+  ask: TeamAsk;
+  bot: Bot;
+  words?: string;
+  at?: "row" | "asked" | "end" | "needs";
+}) {
   const env = useCardEnv();
-  const listed = env.openTask !== null && env.bots.some((each) => each.id === bot.id);
-  if (!listed) return words === undefined ? null : <span>{words}</span>;
+  const id = `team-open-${at}-${ask.taskKey}`;
+  const listed = useClawtrateSelector(
+    (state) => listedTask(state, bot.id, ask.taskKey) !== undefined,
+  );
+  const canOpen = listed && env.openTask !== null && env.bots.some((each) => each.id === bot.id);
+  if (!canOpen) return words === undefined ? null : <span>{words}</span>;
   return (
     <button
       type="button"
+      id={id}
       aria-label={words === undefined ? undefined : `${words} by ${bot.name}. ${W.open(bot.name)}`}
       onClick={(event) => {
-        rememberReturn(env.taskKey, env.bot?.id ?? null, "", event.currentTarget);
+        rememberReturn(env.taskKey, env.bot?.id ?? null, id, event.currentTarget);
         env.openTask!(bot.id, ask.taskKey);
       }}
     >
@@ -233,15 +254,16 @@ function AskedLine({ asks }: { asks: readonly TeamAsk[] }) {
             const bot = botOf(ask.botId);
             return (
               <li className="exchange-item" key={ask.taskKey}>
-                <Avatar bot={bot} />
+                <Avatar bot={lead} />
                 <div>
                   <div className="exchange-meta">
-                    <b>{bot.name}</b>
+                    <b>{lead.name}</b>
+                    <span>{W.askedOne(bot.name)}</span>
                     <time>{clockTime(ask.at)}</time>
                   </div>
                   {ask.text === null ? (
                     <p className="exchange-note team-open">
-                      <OpenTheirs ask={ask} bot={bot} />
+                      <OpenTheirs ask={ask} bot={bot} at="asked" />
                     </p>
                   ) : (
                     <div className="exchange-text">
@@ -277,13 +299,18 @@ function AnswerRow({
   item: TeamItem;
   part: Extract<TeamPart, { kind: "answer" }>;
 }) {
-  const { lead } = useTeamChat();
+  const { lead, taskKey } = useTeamChat();
   const bot = useBotOf()(part.ask.botId);
   const { ask, text, pictures, files } = part;
   const actions = ask.stand?.actions ?? 0;
   const meta = (
     <Meta bot={bot} at={item.timestamp}>
-      {actions > 0 && <OpenTheirs ask={ask} bot={bot} words={actionsWord(actions)} />}
+      {actions > 0 ? (
+        <OpenTheirs ask={ask} bot={bot} words={actionsWord(actions)} />
+      ) : (
+        // One cut short has it after its words.
+        !part.cut && <OpenTheirs ask={ask} bot={bot} />
+      )}
       {part.late && (
         <span className="team-late">
           {W.late(ask.runId === null ? null : lead.name, clockTime(ask.at))}
@@ -301,11 +328,17 @@ function AnswerRow({
       )}
       {part.cut && (
         <p className="exchange-note team-open">
-          <OpenTheirs ask={ask} bot={bot} />
+          <OpenTheirs ask={ask} bot={bot} at="end" />
         </p>
       )}
-      <Pictures taskKey={ask.taskKey} pictures={pictures} />
-      <BotFiles taskKey={ask.taskKey} files={files} sentAt={item.timestamp} />
+      <Pictures taskKey={ask.taskKey} openTask={taskKey} pictures={pictures} />
+      <BotFiles
+        taskKey={ask.taskKey}
+        openTask={taskKey}
+        files={files}
+        sender={fileSender(ask.botId, bot.name)}
+        sentAt={item.timestamp}
+      />
     </Said>
   );
 }
@@ -426,7 +459,7 @@ function NeedsRow({ item, ask }: { item: TeamItem; ask: TeamAsk }) {
       item={item}
       meta={
         <Meta bot={bot} at={null} ref={name}>
-          <OpenTheirs ask={ask} bot={bot} />
+          <OpenTheirs ask={ask} bot={bot} at="needs" />
         </Meta>
       }
     >

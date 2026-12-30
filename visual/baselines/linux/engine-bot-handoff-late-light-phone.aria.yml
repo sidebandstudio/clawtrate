@@ -21,8 +21,8 @@
       - button "More for Otto's message"
     - group:
       - text: Message from Marlow
-      - paragraph: The data disk has 18 GB left of 300 GB, and the system disk 42 GB of 120 GB. The backup needs about 25 GB.
       - button "Open this message in Marlow's task": Open in Marlow
+      - paragraph: The data disk has 18 GB left of 300 GB, and the system disk 42 GB of 120 GB. The backup needs about 25 GB.
     - status
   - button "Attach files"
   - textbox "Message Otto"

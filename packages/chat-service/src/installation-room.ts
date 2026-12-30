@@ -412,7 +412,15 @@ export abstract class InstallationRoom implements InstallationPort {
         .deliver(delivery)
         // It may have got there all the same. Of a press on a card nothing is said then, as it may
         // still count, and the card stands to be pressed again.
-        .catch(() => (settles(delivery) ? ("running" as const) : ("away" as const)))
+        .catch((): Delivered | Promise<Delivered> => {
+          if (settles(delivery)) return "running";
+          if (delivery.kind !== "message" && delivery.kind !== "ask") return "away";
+          // The engine takes a question by its id, once.
+          return this.parts
+            .engine(engineId)
+            .deliver(delivery)
+            .catch(() => "away" as const);
+        })
     );
   }
 

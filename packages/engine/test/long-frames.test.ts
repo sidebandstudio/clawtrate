@@ -361,6 +361,33 @@ it("#5913: an older page behind a follow includes reactions that arrive while it
   expect(await next()).toEqual({ t: "pong" });
 });
 
+it("#5913: earlier pages of other chats wait behind a blocked follow without filling the queue", async () => {
+  const record = testRecord();
+  const first = chat(record, ...steps(1));
+  const second = chat(record);
+  const pages = Array.from({ length: 3 }, () => {
+    const taskId = chat(record, ...steps(3));
+    run(record, "message.send", { taskId, text: "Next" });
+    return { taskId, before: record.snapshot(taskId, 1).messages[0]!.id };
+  });
+  const { app, next, drain, ping } = await stuck(record);
+  follow(app, first);
+  await next();
+  follow(app, second);
+  for (const payload of pages)
+    app.send({ t: "read", id: payload.taskId, kind: "task.history", payload });
+  expect(await Promise.race([ping(), app.closed])).toBeUndefined();
+  drain();
+  expect(await next()).toMatchObject({ t: "task.snapshot", taskId: second });
+  for (const { taskId } of pages) {
+    const page = await next();
+    expect(page).toMatchObject({ t: "answer", id: taskId, ok: true });
+    expect((page.value as Frame).items).toHaveLength(3);
+    drain();
+  }
+  expect(await next()).toEqual({ t: "pong" });
+});
+
 it("#5913: a cursor in the future still gets a snapshot when the record catches up", async () => {
   const record = testRecord();
   const a = chat(record, ...steps(1));

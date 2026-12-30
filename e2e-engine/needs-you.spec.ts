@@ -1,6 +1,6 @@
 // What needs you, on the rail: each question and approval a task waits on, led by the decision and
-// what answering it changes, with the task it came from. A request answered on another device goes
-// quiet here, and its notification is closed, before it is ever chosen; choosing a notification
+// what answering it changes, with the task it came from. A request answered on another device
+// leaves the list here, and its notification is closed, before it is ever chosen; choosing a notification
 // opens its task and answers nothing; one request makes one notification. Apart from them, in Usage, a plan's limit
 // says when it was read, and a stale, a missing and an unreachable one each say so with no number.
 // The engine is this file's own (needs-you-engine.ts), with two apps on it; the notifications are
@@ -152,9 +152,10 @@ test("#3783 review: Usage reads what runs used once each time it is shown, and n
   await expect(limits).toBeVisible();
   expect(reads()).toBe(1);
   await page.keyboard.press("Escape");
-  // Wide: Settings opens on it, and it reads; away to General and back, it reads once more.
+  // Wide: it reads as it is shown; away to General and back, it reads once more.
   await page.setViewportSize({ width: 1440, height: 900 });
   await openSettings(page);
+  await plan.click();
   await expect(usage).toBeVisible();
   await expect.poll(reads).toBe(2);
   const settings = settingsPage(page);
@@ -166,7 +167,7 @@ test("#3783 review: Usage reads what runs used once each time it is shown, and n
   await expect.poll(reads).toBe(3);
 });
 
-test("#3783: a question answered on another device goes quiet here and closes its notification before it is chosen, and makes one notification", async ({
+test("#3783 #6763: a question answered on another device leaves Needs you at once and closes its notification before it is chosen, and makes one notification", async ({
   page,
 }) => {
   const botId = await seedBot(own.url, "Sorrel");
@@ -186,13 +187,12 @@ test("#3783: a question answered on another device goes quiet here and closes it
       // The bot's own conversation, by the name the rail lists it under.
       "Question: Which bed should I water? Your answer lets Sorrel go on. From Sorrel · Main. Opens the task to answer.",
     );
-    await expect(row).not.toHaveAttribute("data-settled");
     await expect(needs(page).getByLabel("1 waiting")).toBeVisible();
     await expect.poll(() => notified.after().length).toBe(1);
     expect(notified.after()[0]).toMatchObject({ title: "Sorrel", closed: false });
     await picture(page, "rail-open", true);
 
-    // Answered on the other device: quiet here, before the notification is chosen.
+    // Answered on the other device: gone here, before the notification is chosen.
     await expect.poll(() => held(other, key)?.questions.length).toBe(1);
     await other.call({
       type: "answerQuestion",
@@ -200,20 +200,20 @@ test("#3783: a question answered on another device goes quiet here and closes it
       questionId: held(other, key)!.questions[0]!.id,
       answers: { answer: [{ option: 0 }] },
     });
-    await expect(row).toHaveAttribute("data-settled", "true");
-    await expect(row).toHaveAccessibleName(/^No longer waiting: Which bed should I water\?/);
-    await expect(row).not.toContainText("Your answer lets");
-    await expect(needs(page).getByLabel("1 waiting")).toHaveCount(0);
-    await picture(page, "rail-settled", true);
+    await expect(needs(page)).toHaveCount(0);
 
     // Once this app's host has it answered, its notification is closed, and none is made again.
     await expect.poll(() => listed(here, botId, key)?.asking).toBeUndefined();
     expect(notified.after()).toEqual([expect.objectContaining({ title: "Sorrel", closed: true })]);
-    // The quiet row opens its task, where the question shows answered, and then leaves the list.
-    await row.click();
+    // Its chat keeps the question and what was answered.
+    await page
+      .getByTestId("bot-list")
+      .getByRole("button", { name: /^Sorrel(,|$)/ })
+      .click();
     await expect(
       page.getByTestId("transcript").getByText("Watered the bed you chose."),
     ).toBeVisible();
+    await answeredAs(page, "Which bed should I water?", "North bed");
     await expect(needs(page)).toHaveCount(0);
   } finally {
     notified.stop();
@@ -303,7 +303,7 @@ test("#3783: choosing an approval's notification approves nothing: the row still
       kind: "approval",
       prompt: "Turn on the hose?",
     });
-    await expect(row).not.toHaveAttribute("data-settled");
+    await expect(row).toHaveCount(1);
     expect(notified.after()).toHaveLength(1);
 
     // The row opens the task, where the approval waits to be allowed or declined, here.
@@ -321,7 +321,7 @@ test("#3783: choosing an approval's notification approves nothing: the row still
   }
 });
 
-test("#3783: a question left open while another run goes is never drawn as answered, and makes one notification", async ({
+test("#3783: a question left open while another run goes still waits after it, to be answered in its chat, and makes one notification", async ({
   page,
 }) => {
   const botId = await seedBot(own.url, "Burnet");
@@ -351,38 +351,27 @@ test("#3783: a question left open while another run goes is never drawn as answe
     // Its run stopped, the question stays open on the record: the task waits on it.
     const first = await stop(key);
     await expect.poll(() => listed(here, botId, key)?.status).toBe("waiting");
-    await expect(row).not.toHaveAttribute("data-settled");
-    // From here, a watcher on the page notes the question if it is ever drawn as answered.
-    await page.evaluate(() => {
-      const seen = window as unknown as { drawnAnswered: boolean };
-      seen.drawnAnswered = false;
-      const look = () => {
-        for (const each of document.querySelectorAll('[data-testid="rail-need"][data-settled]'))
-          if (each.textContent?.includes("Which bed")) seen.drawnAnswered = true;
-      };
-      new MutationObserver(look).observe(document.body, {
-        subtree: true,
-        childList: true,
-        attributes: true,
-        characterData: true,
-      });
-    });
+    await expect(row).toHaveCount(1);
+    const request = listed(here, botId, key)!.asking!.requestId;
+    const onRecord = () => held(other, key)!.questions.map((each) => each.status);
     // Another message runs with the question still open on the record, and ends.
     await sendFrom(other, key, "Please wait");
     const second = () => held(other, key)?.runs.find((each) => each.id !== first);
     await expect.poll(() => second() !== undefined).toBe(true);
     if (second()!.state === "running" || second()!.state === "waiting") await stop(key);
-    // The question waits again, open; it was never drawn as answered, and was told of once.
-    await expect
-      .poll(() => listed(here, botId, key)?.asking?.prompt)
-      .toBe("Which bed should I water?");
+    // The task's row in the list has no request while it is busy, but the record keeps this one open.
+    expect(onRecord()).toEqual(["pending"]);
+    // Then the very same request waits again, told of once, and its chat still takes the answer.
+    await expect.poll(() => listed(here, botId, key)?.asking?.requestId).toBe(request);
+    expect(onRecord()).toEqual(["pending"]);
     await expect(row).toHaveCount(1);
-    await expect(row).not.toHaveAttribute("data-settled");
-    expect(
-      await page.evaluate(() => (window as unknown as { drawnAnswered: boolean }).drawnAnswered),
-    ).toBe(false);
+    await expect(row).toHaveAccessibleName(/^Question: Which bed should I water\?/);
     await expect.poll(() => notified.after().length).toBe(1);
-    expect(notified.after()).toHaveLength(1);
+    expect(notified.after()).toMatchObject([{ title: "Burnet" }]);
+    await row.click();
+    const question = page.getByTestId("question-card");
+    await expect(question).toContainText("Which bed should I water?");
+    await expect(question.getByRole("radio", { name: "North bed" })).toBeEnabled();
   } finally {
     notified.stop();
     here.close();
@@ -440,10 +429,10 @@ test("#3783: a connector call and a Mac approval are only previews in the list: 
     const connector = need(page, CONNECTOR.prompt);
     const mac = need(page, MAC_ASK);
     await expect(connector).toHaveAccessibleName(
-      `Approval: ${CONNECTOR.prompt} Allowing lets Sedum use mail's send. From Sedum · Main. Opens the task to answer.`,
+      `Approval: ${CONNECTOR.prompt} Allowing lets Sedum use mail: send. From Sedum · Main. Opens the task to answer.`,
     );
     await expect(mac).toHaveAccessibleName(
-      `Approval: ${MAC_ASK} Allowing lets Sedum use this computer. From Sedum · Tidy the desktop. Opens the task to answer.`,
+      `Approval: ${MAC_ASK} Allowing lets Sedum see this Mac’s screen, click and type. From Sedum · Tidy the desktop. Opens the task to answer.`,
     );
     // A preview has nothing that answers: each row is one press that opens its task.
     const rows = await needs(page).getByTestId("rail-need").count();
@@ -469,20 +458,17 @@ test("#3783: a connector call and a Mac approval are only previews in the list: 
     const card = page.getByTestId("approval-card");
     await expect(card).toContainText(CONNECTOR.reason.trim());
     expect(await pending(key)).toBe("pending");
-    await expect(connector).not.toHaveAttribute("data-settled");
+    await expect(connector).toHaveCount(1);
     await card.getByRole("button", { name: "Allow", exact: true }).click();
     await expect(page.getByTestId("transcript").getByText("Sent.")).toBeVisible();
-    // Settled rows come after the open ones: with this engine's others open, past the fold.
-    const more = needs(page).locator(".rail-needs-more");
-    if ((await more.count()) > 0 && (await more.getAttribute("aria-expanded")) === "false")
-      await more.click();
-    await expect(connector).toHaveAttribute("data-settled", "true");
+    // Answered, it leaves the list; the one still waiting stays.
+    await expect(connector).toHaveCount(0);
 
     // The Mac approval's row opens its own card, the one the chat shows; nothing is answered.
     await mac.click();
     await expect(page.getByTestId("approval-card")).toContainText(MAC_ASK);
     expect(await pending(macKey)).toBe("pending");
-    await expect(mac).not.toHaveAttribute("data-settled");
+    await expect(mac).toHaveCount(1);
   } finally {
     other.close();
   }

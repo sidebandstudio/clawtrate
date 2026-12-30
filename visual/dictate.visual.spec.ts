@@ -241,6 +241,68 @@ test("#3471: Done puts the words at the caret of a draft already there", async (
   );
 });
 
+test("#6740: Undo takes back dictated words in one step and restores what they replaced", async ({
+  page,
+}) => {
+  await open(page, "dark");
+  const draft = "Wrap them in grey paper.";
+  const said = `Wrap them in ${SAID} paper.`;
+  await field(page).fill(draft);
+  await field(page).evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(13, 17));
+  await mic(page).click();
+  await run(page, 120 + 3 * 700 + 100);
+  await done(page).click();
+  await run(page, SETTLE_MS);
+  await expect(field(page)).toHaveValue(said);
+  await expect(field(page)).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(field(page)).toHaveValue(draft);
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(field(page)).toHaveValue(said);
+  // One more character is a step of its own.
+  await page.keyboard.type("!");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(field(page)).toHaveValue(said);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(field(page)).toHaveValue(draft);
+  expect(await sentMessages(page)).toEqual([]);
+});
+
+for (const [how, end, heard] of [
+  [
+    "Done",
+    async (page: Page) => {
+      await done(page).click();
+      await run(page, SETTLE_MS);
+    },
+    "Clear the transcode cache",
+  ],
+  ["the window is hidden", (page: Page) => hide(page), "Clear the"],
+] as const)
+  test(`#6740: what is typed right after ${how} follows the dictated words, and Undo takes back each`, async ({
+    page,
+  }) => {
+    await open(page, "dark");
+    await pressAt(page, "Tonight:", 8);
+    await run(page, 120 + 700);
+    await expect(words(page)).toHaveText("Clear the");
+    await end(page);
+    // Nothing moves the page's clock before the keys: a later drawing would hide a caret left behind.
+    await page.keyboard.type(" now");
+    const said = `Tonight: ${heard}`;
+    // Each is looked at whatever the one before showed.
+    await expect.soft(field(page)).toHaveValue(`${said} now`);
+    const caret = await field(page).evaluate((el: HTMLTextAreaElement) => el.selectionStart);
+    expect.soft(caret).toBe(`${said} now`.length);
+    // How many letters one Undo takes back is the browser's own. The dictated words are one step.
+    for (let left = " now".length; left > 0 && (await field(page).inputValue()) !== said; left -= 1)
+      await page.keyboard.press("ControlOrMeta+z");
+    await expect.soft(field(page)).toHaveValue(said);
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect.soft(field(page)).toHaveValue("Tonight:");
+    expect(await sentMessages(page)).toEqual([]);
+  });
+
 test("#3471: Discard drops the words and brings back the draft as it was; nothing comes later", async ({
   page,
 }) => {
@@ -502,6 +564,25 @@ test("#4658: with the account out of credit the line says so and leads to the se
   await expect(field(page)).toHaveValue(SAID);
 });
 
+test("#7245: Settings stops a service recording and leaves it unsent until Transcribe", async ({
+  page,
+}) => {
+  await open(page, "dark", "words", OWN);
+  await mic(page).click();
+  await run(page, 2_000);
+  expect((await scripted(page)).microphoneOn).toBe(true);
+  await page.clock.resume();
+  await page.keyboard.press("ControlOrMeta+,");
+  await expect(settingsPage(page).first()).toBeVisible();
+  await expect.poll(async () => (await scripted(page)).microphoneOn).toBe(false);
+  await escapeSettings(page);
+  expect((await scripted(page)).finishes).toBe(0);
+  await expect(field(page)).toHaveValue("");
+  await expect(line(page)).toContainText("Transcribe Discard");
+  await line(page).getByRole("button", { name: "Transcribe" }).click();
+  await expect(field(page)).toHaveValue(SAID);
+});
+
 test("#4658: a recording left for another task waits in its own, unsent, until it is asked for", async ({
   page,
 }) => {
@@ -547,6 +628,307 @@ const sentMessages = (page: Page) =>
       .filter((command) => command.type === "sendMessage")
       .map((command) => (command as Extract<BridgeCommand, { type: "sendMessage" }>).text),
   );
+
+for (const size of [WIDE, NARROW]) {
+  test.describe(`finishing dictation with a pointer at ${size.name}`, () => {
+    test.use(contextFor(size));
+    test("#6475: double-clicking Done leaves the typed and spoken words ready to edit", async ({
+      page,
+    }) => {
+      await open(page, "dark");
+      await pressAt(page, "Draft", 5);
+      await run(page, 120 + 2 * 700 + 100);
+      await expect(words(page)).toHaveText("Clear the transcode cache");
+      const box = await done(page).boundingBox();
+      if (!box) throw new Error("Missing Done");
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      await page.mouse.click(x, y);
+      await expect(bar(page)).toHaveAttribute("data-phase", "finishing");
+      await run(page, SETTLE_MS);
+      const draft = `Draft ${HEARD}`;
+      await expect(field(page)).toHaveValue(draft);
+      const send = composer(page).getByTestId("send");
+      await expect(send).toBeEnabled();
+      // The final words arrived between the two clicks. Send now occupies the same spot.
+      expect(
+        await send.evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), {
+          x,
+          y,
+        }),
+      ).toBe(true);
+      await page.mouse.down({ clickCount: 2 });
+      await page.mouse.up({ clickCount: 2 });
+      await run(page, WAIT_MS * 2);
+      expect(await sentMessages(page)).toEqual([]);
+      await expect(field(page)).toHaveValue(draft);
+      expect(await scripted(page)).toMatchObject({ finishes: 1, cancels: 0, microphoneOn: false });
+      if (size === WIDE) await send.click();
+      else await send.press("Space");
+      await expect.poll(() => sentMessages(page)).toEqual([draft]);
+    });
+  });
+}
+
+const UNCONFIRMED = "Dictation may have missed your last words. Check what it added.";
+const UNHEARD = "Dictation didn’t catch any words. Press Dictate to try again.";
+const LATE = "&speechfinal=late";
+const NEVER = "&speechfinal=never";
+/** Dictate, then Done, and run the clock until Done stops waiting for the settled words. */
+async function unconfirmed(page: Page) {
+  await dictating(page);
+  await done(page).click();
+  await run(page, WAIT_MS);
+  await expect(bar(page)).toHaveCount(0);
+  await expect(line(page)).toHaveText(UNCONFIRMED);
+}
+
+for (const size of [WIDE, NARROW]) {
+  test.describe(`words the recognizer never confirmed at ${size.name}`, () => {
+    test.use(contextFor(size));
+    test("#6486: words put in the middle of a draft before they were settled come with a hint to check them", async ({
+      page,
+    }) => {
+      await open(page, "dark", "words", NEVER);
+      await pressAt(page, "Thanks. then tell me", 8);
+      await run(page, 120 + 3 * 700 + 100);
+      await done(page).click();
+      await run(page, WAIT_MS - 50);
+      await expect(bar(page)).toHaveAttribute("data-phase", "finishing");
+      await expect(line(page)).toHaveCount(0);
+      await run(page, 50);
+      await expect(field(page)).toHaveValue(`Thanks. ${HEARD} then tell me`);
+      await expect(field(page)).toBeFocused();
+      expect(await selection(page)).toEqual(Array(2).fill(`Thanks. ${HEARD}`.length));
+      await expect(composer(page).getByRole("status")).toHaveText(UNCONFIRMED);
+      expect(await sentMessages(page)).toEqual([]);
+    });
+
+    test("#6486: late words never go over a correction, and the hint goes with the first change", async ({
+      page,
+    }) => {
+      await open(page, "dark", "words", LATE);
+      await field(page).fill("Draft");
+      await unconfirmed(page);
+      await page.keyboard.type(" for good");
+      const draft = `Draft ${HEARD} for good`;
+      await expect(line(page)).toHaveCount(0);
+      // The settled words come 2 s after Done.
+      await run(page, 3_000);
+      await expect(field(page)).toHaveValue(draft);
+      await expect(line(page)).toHaveCount(0);
+      expect(await sentMessages(page)).toEqual([]);
+      expect(await scripted(page)).toMatchObject({ listens: 1, finishes: 1, cancels: 0 });
+    });
+
+    test("#6486: Done with nothing heard says so, and Dictate tries again", async ({ page }) => {
+      await open(page, "dark", "words", NEVER);
+      await field(page).fill("Draft");
+      await mic(page).click();
+      await run(page, 200);
+      await expect(bar(page)).toHaveAttribute("data-phase", "listening");
+      await done(page).click();
+      await run(page, WAIT_MS);
+      await expect(composer(page).getByRole("status")).toHaveText(UNHEARD);
+      await expect(field(page)).toHaveValue("Draft");
+      await mic(page).click();
+      await expect(line(page)).toHaveCount(0);
+      await expect(bar(page)).toHaveAttribute("data-phase", "starting");
+      expect(await sentMessages(page)).toEqual([]);
+    });
+  });
+}
+
+for (const [how, act, left] of [
+  ["clearing the draft", (page: Page) => field(page).fill(""), ""],
+  ["sending it", (page: Page) => composer(page).getByTestId("send").click(), ""],
+  ["dictating again", (page: Page) => mic(page).click(), HEARD],
+] as const)
+  test(`#6486: ${how} takes the hint away`, async ({ page }) => {
+    await open(page, "dark", "words", LATE);
+    await unconfirmed(page);
+    await act(page);
+    await expect(line(page)).toHaveCount(0);
+    if (how === "dictating again") await page.keyboard.press("Escape");
+    await run(page, 3_000);
+    await expect(field(page)).toHaveValue(left);
+    await expect(line(page)).toHaveCount(0);
+    expect(await sentMessages(page)).toEqual(how === "sending it" ? [HEARD] : []);
+  });
+
+test("#6486: the hint stays with its draft: not in another task, nor on the way back", async ({
+  page,
+}) => {
+  await open(page, "dark", "words", LATE);
+  await unconfirmed(page);
+  await toBackup(page);
+  await expect(line(page)).toHaveCount(0);
+  await run(page, 3_000);
+  await expect(field(page)).toHaveValue("");
+  await expect(line(page)).toHaveCount(0);
+  await toDisk(page);
+  await expect(field(page)).toHaveValue(HEARD);
+  await expect(line(page)).toHaveCount(0);
+  expect(await sentMessages(page)).toEqual([]);
+});
+
+test("#6486: words settled in time leave no hint", async ({ page }) => {
+  await open(page, "dark");
+  await dictating(page);
+  await done(page).click();
+  await run(page, SETTLE_MS);
+  await expect(field(page)).toHaveValue(SAID);
+  await run(page, WAIT_MS * 2);
+  await expect(line(page)).toHaveCount(0);
+});
+
+test("#6486: sending a skill alone takes away the line about nothing heard", async ({ page }) => {
+  await open(page, "dark", "words", NEVER);
+  await field(page).fill("/");
+  await page.getByRole("option", { name: /\/weather/ }).click();
+  await mic(page).click();
+  await run(page, 200);
+  await done(page).click();
+  await run(page, WAIT_MS);
+  await expect(line(page)).toHaveText(UNHEARD);
+  await composer(page).getByTestId("send").click();
+  await expect.poll(async () => (await sentMessages(page)).length).toBe(1);
+  await expect(line(page)).toHaveCount(0);
+});
+
+test("#6486: hiding the microphone in Settings takes the hint away and leaves the words", async ({
+  page,
+}) => {
+  await open(page, "dark", "words", `${NEVER}&speechchoice=on`);
+  await unconfirmed(page);
+  await page.clock.resume();
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = settingsPage(page);
+  await settings.getByRole("button", { name: "Voice", exact: true }).click();
+  await settings.getByRole("switch", { name: "Show microphone", exact: true }).click();
+  await escapeSettings(page);
+  await expect(mic(page)).toHaveCount(0);
+  await expect(line(page)).toHaveCount(0);
+  await expect(field(page)).toHaveValue(HEARD);
+});
+
+const NOTE = "Ask about the disk";
+
+/** A note left unsent, then its task opened again: by the rail, or in a page opened anew. */
+async function reopened(page: Page, anew = false) {
+  await open(page, "dark");
+  await field(page).fill(NOTE);
+  if (anew) await page.reload();
+  else {
+    await toBackup(page);
+    await toDisk(page);
+  }
+  await expect(field(page)).toHaveValue(NOTE);
+  await expect(field(page)).not.toBeFocused();
+}
+const selection = (page: Page) =>
+  field(page).evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd]);
+
+for (const size of [WIDE, NARROW]) {
+  test.describe(`a reopened note at ${size.name}`, () => {
+    test.use(contextFor(size));
+    test("#6477: words dictated into a reopened note go after what was written", async ({
+      page,
+    }) => {
+      await reopened(page, size === NARROW);
+      await dictating(page);
+      await done(page).click();
+      await run(page, SETTLE_MS);
+      const draft = `${NOTE} ${SAID}`;
+      await expect(field(page)).toHaveValue(draft);
+      expect(await selection(page)).toEqual([draft.length, draft.length]);
+      expect(await sentMessages(page)).toEqual([]);
+    });
+  });
+}
+
+test("#6477: Dictate reached with the keyboard adds to the end of a reopened note", async ({
+  page,
+}) => {
+  await reopened(page);
+  await field(page).focus();
+  await page.keyboard.press("Tab");
+  await expect(mic(page)).toBeFocused();
+  await page.keyboard.press("Space");
+  await run(page, 120 + 3 * 700 + 100);
+  await page.keyboard.press("Space");
+  await run(page, SETTLE_MS);
+  await expect(field(page)).toHaveValue(`${NOTE} ${SAID}`);
+  expect(await sentMessages(page)).toEqual([]);
+});
+
+test("#6477: leaving a reopened note mid-dictation adds the words heard to its end, and none to the other task", async ({
+  page,
+}) => {
+  await reopened(page);
+  await dictating(page);
+  await toBackup(page);
+  await expect(field(page)).toHaveValue("");
+  await toDisk(page);
+  await expect(field(page)).toHaveValue(`${NOTE} ${HEARD}`);
+  expect(await sentMessages(page)).toEqual([]);
+});
+
+for (const [where, right, select, expected] of [
+  ["the start", 0, 0, `${SAID} ${NOTE}`],
+  ["the middle", 9, 0, `Ask about ${SAID} the disk`],
+  ["a selected word", 4, 5, `Ask ${SAID} the disk`],
+] as const)
+  test(`#6477: words dictated at ${where} of a reopened note stay where the person put the caret`, async ({
+    page,
+  }) => {
+    await reopened(page);
+    await field(page).click({ position: { x: 1, y: 12 } });
+    for (let step = 0; step < right; step += 1) await page.keyboard.press("ArrowRight");
+    for (let step = 0; step < select; step += 1) await page.keyboard.press("Shift+ArrowRight");
+    expect(await selection(page)).toEqual([right, right + select]);
+    await dictating(page);
+    await done(page).click();
+    await run(page, SETTLE_MS);
+    await expect(field(page)).toHaveValue(expected);
+  });
+
+for (const [where, extra] of [
+  ["on this Mac", ""],
+  ["with a speech service", "&services=openai&sent=late"],
+] as const)
+  test(`#6477: after Done the bar ${where} no longer says it is listening`, async ({ page }) => {
+    await open(page, "dark", "words", extra);
+    const step = () =>
+      page.evaluate(() =>
+        (window as unknown as { clawtrateSpeech: { step(): boolean } }).clawtrateSpeech.step(),
+      );
+    const dot = () =>
+      bar(page)
+        .locator(".dictation-dot")
+        .evaluate((el) => getComputedStyle(el).backgroundColor);
+    const edge = () =>
+      composer(page)
+        .locator(".composer-box")
+        .evaluate((el) => getComputedStyle(el).boxShadow);
+    await mic(page).click();
+    if (extra) await step();
+    else await run(page, 120 + 3 * 700 + 100);
+    await expect(bar(page)).toContainText("Dictating");
+    const [on, edgeOn] = [await dot(), await edge()];
+    await done(page).click();
+    if (extra) await step();
+    await expect(bar(page)).toHaveAttribute("data-phase", "finishing");
+    expect(await scripted(page)).toMatchObject({ finishes: 1, microphoneOn: false });
+    await expect(bar(page)).toContainText("Transcribing…");
+    await expect(bar(page)).not.toContainText("Dictating");
+    expect(await dot()).not.toBe(on);
+    expect(await edge()).not.toBe(edgeOn);
+    if (!extra)
+      await expect(page.getByTestId("dictation-local")).toHaveText(
+        "Speech becomes text on this Mac. Nothing is sent until you send it.",
+      );
+  });
 
 test("#3471: ⌘↵ during a dictation is Done: nothing is sent, the words land, and a second press sends", async ({
   page,
@@ -819,6 +1201,16 @@ for (const theme of THEMES)
         await pictureOnly(composer(page)).toHaveScreenshot(name("dictating-still"));
       });
 
+      test(`#6477: waiting for the last words, ${theme}, ${size.name}`, async ({ page }) => {
+        await open(page, theme);
+        await dictating(page);
+        await done(page).click();
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await expect(bar(page)).toHaveAttribute("data-phase", "finishing");
+        await expect(composer(page)).toHaveScreenshot(name("finishing"));
+      });
+
       test(`#3471: after Done, ${theme}, ${size.name}`, async ({ page }) => {
         await open(page, theme);
         await dictating(page);
@@ -828,6 +1220,26 @@ for (const theme of THEMES)
         await page.mouse.move(0, 0);
         await settle(page);
         await expect(composer(page)).toHaveScreenshot(name("done"));
+      });
+
+      test(`#6486: words to check after Done, ${theme}, ${size.name}`, async ({ page }) => {
+        await open(page, theme, "words", NEVER);
+        await unconfirmed(page);
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await expect(composer(page)).toHaveScreenshot(name("unconfirmed"));
+      });
+
+      test(`#6486: nothing heard after Done, ${theme}, ${size.name}`, async ({ page }) => {
+        await open(page, theme, "words", NEVER);
+        await mic(page).click();
+        await run(page, 200);
+        await done(page).click();
+        await run(page, WAIT_MS);
+        await expect(line(page)).toHaveText(UNHEARD);
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await expect(composer(page)).toHaveScreenshot(name("unheard"));
       });
 
       test(`#4658: dictating with a speech service, ${theme}, ${size.name}`, async ({ page }) => {

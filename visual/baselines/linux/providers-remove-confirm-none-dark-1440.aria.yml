@@ -37,7 +37,7 @@
   - button "Remove…"
   - alertdialog "Remove Codex · Side project?":
     - heading "Remove Codex · Side project?" [level=2]
-    - paragraph: Clawtrate keeps folders that may contain your files. Sign-in data may stay on this Mac.
+    - paragraph: If a message is waiting for this subscription, the chat will ask before sending it with another one. Clawtrate keeps folders that may contain your files. Sign-in data may stay on this Mac.
     - button "Cancel"
     - button "Remove"
   - status

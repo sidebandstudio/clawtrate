@@ -67,12 +67,14 @@ const icons: Record<Exclude<UpdateEntry["icon"], "busy">, () => JSX.Element> = {
 /** Settings gives its heading the keyboard within a frame of opening. */
 const AFTER_FOCUS_MS = 100;
 
-/** How many of the newest "What's new" lines the panel shows. */
-const PANEL_LINES = 4;
+/** The Mac installation tip arrives as the first plain line, separate from the changes. */
+const INSTALL_TIP =
+  /^If it says [“"]Couldn['’]t install[”"][:,] quit Clawtrate, drag it to Applications/;
+const PANEL_CHANGES = 3;
 
 /**
  * The update's panel under the button: the version, how far behind this copy is, the newest
- * lines of what it adds, and one button: Download, Restart, Move to Applications or
+ * lines of what it adds, a way to read the rest, and one main button: Download, Restart, Move to Applications or
  * Quit and open. A light-dismiss popover: Escape or a press outside closes it, and focus goes back to the button.
  */
 function UpdatePanel({
@@ -82,6 +84,7 @@ function UpdatePanel({
   onShown,
   result,
   reading,
+  onChanges,
   onRestart,
   onDownload,
   onMove,
@@ -92,6 +95,7 @@ function UpdatePanel({
   onShown: (shown: boolean) => void;
   result: EngineResult | null;
   reading: Reading;
+  onChanges: () => void;
   onRestart: (offerId: string) => void;
   onDownload: (offerId: string) => void;
   onMove: () => void;
@@ -101,9 +105,18 @@ function UpdatePanel({
   const state = s?.state;
   const capability = s && restartCapability(s);
   const action = useRef<HTMLButtonElement>(null);
+  /** A choice about the engine closed the panel, and the keyboard is on the button that opens it. */
+  const engineChose = useRef(false);
   const app = !engineOnly && s && (state?.kind === "offered" || state?.kind === "verified");
   const coming = s?.whatsNew?.coming ?? [];
-  const lines = coming.flatMap((build) => build.items).slice(0, PANEL_LINES);
+  // Several releases can repeat the same tip. Keep the newest one and count changes only.
+  const tip = coming[0]?.items[0];
+  const changes = coming.flatMap(({ items }) =>
+    INSTALL_TIP.test(items[0] ?? "") ? items.slice(1) : items,
+  );
+  const lines = changes.slice(0, PANEL_CHANGES);
+  if (tip && INSTALL_TIP.test(tip)) lines.unshift(tip);
+  const more = changes.length - PANEL_CHANGES;
   // Read again as runs start and end, while the panel is open too.
   const keepWorkingNow = useClawtrateSelector(keepWorkingLine);
   const stopsNow = useClawtrateSelector(restartStopsLine);
@@ -118,13 +131,18 @@ function UpdatePanel({
       role="dialog"
       aria-label={app ? undefined : updateName(result ? result.there : there)}
       aria-labelledby={app ? `${id}-title` : undefined}
-      tabIndex={app ? undefined : -1}
+      tabIndex={-1}
       data-testid="update-panel"
       style={{ positionAnchor: `--${id}` } as CSSProperties}
       onToggle={(event) => {
         const open = (event.nativeEvent as ToggleEvent).newState === "open";
         onShown(open);
-        if (open) (action.current ?? event.currentTarget).focus();
+        if (!open) return;
+        // Pressed again, the same key opens the panel. Once more, it must not start the app's own
+        // Download or Restart, so the panel itself has the keyboard (#6922).
+        const start = engineChose.current ? null : action.current;
+        engineChose.current = false;
+        (start ?? event.currentTarget).focus();
       }}
     >
       {app && (
@@ -139,6 +157,18 @@ function UpdatePanel({
                 <li key={index}>{line}</li>
               ))}
             </ul>
+          )}
+          {more > 0 && (
+            <button
+              type="button"
+              className="link-button update-panel-more"
+              onClick={(event) => {
+                event.currentTarget.closest<HTMLElement>("[popover]")?.hidePopover();
+                onChanges();
+              }}
+            >
+              {`${more} more ${more === 1 ? "change" : "changes"}`}
+            </button>
           )}
           <div className="update-panel-foot">
             {keepWorking && <p className="update-panel-keep">{keepWorking}</p>}
@@ -179,7 +209,13 @@ function UpdatePanel({
           </div>
         </>
       )}
-      <EngineUpdate engine={reading.engine} quiet={!!app} visible={shown} result={result} />
+      <EngineUpdate
+        engine={reading.engine}
+        quiet={!!app}
+        visible={shown}
+        result={result}
+        onHide={() => (engineChose.current = true)}
+      />
     </div>
   );
 }
@@ -198,7 +234,7 @@ export function UpdateButton({
 }: {
   reading: Reading;
   waitingMessages: string;
-  onOpenUpdates: () => void;
+  onOpenUpdates: (row?: "update-changes") => void;
   /** The one-pane form: an icon, its words in the tooltip and the name. */
   round?: boolean;
 }) {
@@ -292,6 +328,7 @@ export function UpdateButton({
           result={result}
           id={panel}
           reading={reading}
+          onChanges={() => onOpenUpdates("update-changes")}
           onMove={() => {
             if (waitingMessages) setConfirmMove(true);
             else void reading.moveToApplications();
@@ -454,7 +491,7 @@ export const TitleBar = memo(function TitleBar({
 }: {
   reading: Reading;
   waitingMessages: string;
-  onOpenUpdates: () => void;
+  onOpenUpdates: (row?: "update-changes") => void;
   /** Set while Settings covers the window. */
   inert?: boolean;
   /** The host's window menu, where it shows no menu bar of its own (Windows). */

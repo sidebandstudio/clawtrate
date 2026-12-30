@@ -57,7 +57,9 @@ test.beforeAll(async () => {
     answer: (_text, _opened, words) => PLAYS.find(([said]) => words.includes(said))?.[1],
   });
   viewer = await openViewer(own.url);
-  for (const name of ["Pip", "June", "Otto"]) bots[name] = await seedBot(own.url, name, "full");
+  // Wren is in no team.
+  for (const name of ["Pip", "June", "Otto", "Wren"])
+    bots[name] = await seedBot(own.url, name, "full");
 });
 
 test.afterAll(async () => {
@@ -81,10 +83,11 @@ async function talk(page: Page, name: string, route: "open" | "lead" = "open") {
   await page
     .getByTestId("bot-list")
     .getByRole("button", { name: /^Pip(,|$)/ })
+    .and(page.getByTestId("bot"))
     .click();
   await page
     .getByRole("list", { name: "Pip's tasks" })
-    .getByRole("button", { name: new RegExp(`^${name}`) })
+    .locator(`[data-testid="task"][data-key="${key}"]`)
     .click();
   await expect(page.getByTestId("team-heading")).toContainText(name);
   return { teamId, key, team };
@@ -170,6 +173,40 @@ test('#4322: a message to a bot by "@" goes to it alone, with what was said in t
   await expect(said(page, "Pip")).toHaveCount(1);
 });
 
+test('#6678 #6679: Through the lead, "@" marks a bot outside the team, and one chosen is named by the box and Send and gets that message alone', async ({
+  page,
+}) => {
+  await talk(page, "Outside", "lead");
+  await write(page, "Don't wait");
+  await expect(page.getByTestId("transcript")).toContainText("The rest is fine.");
+  await expect(page.getByTestId("stop")).toHaveCount(0);
+  const before = own.turns.length;
+  const goesTo = async (name: string) => {
+    await expect(box(page)).toHaveAccessibleName(`Message ${name}`);
+    await expect(page.getByTestId("send")).toHaveAccessibleName(`Send to ${name}`);
+  };
+  await goesTo("Pip");
+  await box(page).focus();
+  await page.keyboard.type("@");
+  const row = (name: string) => page.getByTestId("composer-menu").locator(`[data-name="${name}"]`);
+  await expect(row("Wren")).toContainText("Not in this team");
+  await expect(row("June")).not.toContainText("Not in this team");
+  await page.keyboard.type("wr");
+  await expect(row("June")).toHaveCount(0);
+  await expect(row("Wren")).toContainText("Not in this team");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("hand-to")).toContainText("Wren isn't in this team.");
+  await goesTo("Wren");
+  await page.keyboard.type("How many rooms?");
+  await goesTo("Wren");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("transcript")).toContainText("It has three rooms.");
+  await goesTo("Pip");
+  expect(own.turns).toHaveLength(before + 1);
+  expect(own.turns.at(-1)).toContain("How many rooms?");
+  expect(own.contexts.at(-1) ?? "").not.toContain("The rest is fine.");
+});
+
 test("#4322: a bot asked by name and stopped in its own task is said to be stopped, and never heard to have answered", async ({
   page,
 }) => {
@@ -250,7 +287,9 @@ test("#4322: a team that changes to a Team chat keeps its old chat as it was, wh
     stamp: stampOf(viewer),
   });
   const switched = page.getByTestId("team-switched");
-  await expect(switched).toContainText("In the Team chat everyone reads along. It starts empty.");
+  await expect(switched).toContainText(
+    "Any bot on the team may see messages in the Team chat. It starts empty.",
+  );
   await switched.getByRole("button", { name: "Open Team chat" }).click();
   await expect(page.getByTestId("team-first")).toContainText("Pip answers, or the bot you name");
   await expect(switched).toHaveCount(0);

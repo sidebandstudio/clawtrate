@@ -910,13 +910,14 @@ export function createAppearanceStore(host: AppearanceHost) {
 
   /**
    * Keep `theme` among the saved ones (a new one first, an edited one where it was) and use it for
-   * both appearances. A late design goes into the gallery alone, keeping even the Undo picks
-   * for the newer selection. It never paints a temporary switch or writes one for other windows.
+   * both appearances, a copy only for the one in use where they differ, and an `edit` for that one
+   * alone. A late design goes into the gallery alone, keeping even the Undo picks for the newer
+   * selection. It never paints a temporary switch or writes one for other windows.
    */
   function saveTheme(
     theme: Omit<Theme, "saved">,
     show?: Mode | "gallery" | "matching",
-    source?: "studio" | "wallpaper" | "adjust" | "restore" | "copy",
+    source?: "studio" | "wallpaper" | "adjust" | "restore" | "copy" | "duplicate" | "edit",
   ): KeptTheme | Refusal {
     // Whoever calls this, what is kept is colours read here and written out as `#rrggbb`.
     const checked = (palette: ThemePalette): ThemePalette => {
@@ -970,6 +971,19 @@ export function createAppearanceStore(host: AppearanceHost) {
       ...themeSettings(theme, "write"),
       ...(designed ? { designed } : {}),
     };
+    // A copy made before seeds were kept can take its details from its colours. An edit moves none.
+    const edited = at.saved[editing];
+    if (
+      edited?.scene &&
+      edited.scene === kept.scene &&
+      kept.seed === undefined &&
+      !kept.wallpaper &&
+      !kept.art &&
+      source !== "restore"
+    ) {
+      const { seed } = landscape(edited, "dark");
+      if (seed !== landscape(kept, "dark").seed) kept.seed = seed;
+    }
     // A drawing can arrive for the gallery after the person switches to Colors only.
     const studioDrawing = source === "studio" && kept.art !== undefined;
     const extendedDesign =
@@ -983,11 +997,13 @@ export function createAppearanceStore(host: AppearanceHost) {
       editing >= 0 ? at.saved.map((each, i) => (i === editing ? kept : each)) : [kept, ...at.saved];
     // With no switch choice, the new wallpaper already enables its own scene.
     const enable = source === "wallpaper" && at.extendedChoice === false;
-    // An art edit follows only the sides that were using the edited theme.
-    const selection =
-      show === "matching" && at.light !== at.dark
-        ? { [shownMode(at)]: kept.id }
-        : { light: kept.id, dark: kept.id };
+    // An art edit, or a copy, leaves another theme chosen for the other side.
+    const copied =
+      source === "copy" || source === "duplicate" || (source === "adjust" && editing < 0);
+    const oneSide = source === "edit" || ((show === "matching" || copied) && at.light !== at.dark);
+    const selection: Partial<Pick<InUse, Mode>> = oneSide
+      ? { [shownMode(at)]: kept.id }
+      : { light: kept.id, dark: kept.id };
     if (show !== "gallery") reversalRevision++;
     const done =
       show === "gallery"
@@ -998,12 +1014,13 @@ export function createAppearanceStore(host: AppearanceHost) {
               saved,
               extendedChoice: enable ? true : at.extendedChoice,
               ...selection,
-              mode: show && show !== "matching" && at.mode !== "system" ? show : at.mode,
+              mode:
+                show && show !== "matching" && !oneSide && at.mode !== "system" ? show : at.mode,
             },
             source === "adjust"
               ? {
                   kind: "adjust",
-                  set: { light: kept.id, dark: kept.id },
+                  set: selection,
                   theme: kept,
                   previous: at.saved[editing],
                 }
@@ -1351,13 +1368,17 @@ export function createAppearanceStore(host: AppearanceHost) {
       const at = read();
       const theme = find(at, id);
       if (!theme) return null;
-      const result = saveTheme({
-        id: "",
-        name: uniqueName(copyStem(theme.name)),
-        ...copySettings(at, theme),
-        light: theme.light,
-        dark: theme.dark,
-      });
+      const result = saveTheme(
+        {
+          id: "",
+          name: uniqueName(copyStem(theme.name)),
+          ...copySettings(at, theme),
+          light: theme.light,
+          dark: theme.dark,
+        },
+        undefined,
+        "duplicate",
+      );
       return "refused" in result ? result : result.theme;
     },
     /**
@@ -1375,6 +1396,28 @@ export function createAppearanceStore(host: AppearanceHost) {
      */
     conflictCopy(of: Theme, draft: Omit<Theme, "saved">, name: string): Omit<Theme, "saved"> {
       return { ...of, ...draft, ...keptScene(of), id: "", name: copyStem(name) };
+    },
+    /**
+     * The theme panel's Save of saved theme `of`: `draft` in its place, or a copy where another
+     * window changed or removed it meanwhile (`conflict`). It is used for the appearance in use, and
+     * for the other one only if that was already using `of`. `used`: which were, as the panel opened.
+     */
+    saveEdit(
+      of: Theme,
+      draft: Omit<Theme, "saved">,
+      show: Mode,
+      conflict: "changed" | "removed" | null,
+      used: Readonly<Record<Mode, boolean>>,
+    ): KeptTheme | Refusal {
+      // The choice as another window may have just made it.
+      follow(STAMP_KEY);
+      const other = shownMode() === "dark" ? "light" : "dark";
+      const now = read()[other];
+      // The default took the removed theme's place.
+      const follows =
+        now === of.id || (conflict === "removed" && used[other] && now === DEFAULT_THEME_ID);
+      const saved = conflict ? this.conflictCopy(of, draft, draft.name) : draft;
+      return saveTheme(saved, show, follows ? undefined : "edit");
     },
     deleteTheme,
     /**

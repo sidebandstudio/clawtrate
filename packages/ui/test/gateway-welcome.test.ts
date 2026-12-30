@@ -91,10 +91,10 @@ describe("the way back", () => {
   });
 });
 
-it("#5255: the page where a computer is chosen says whose plan the bots run on, and when they work", () => {
+it("#5255 #6640: the page where a computer is chosen says bots run on a plan or free models, and when they work", () => {
   const { html, rows } = list(undefined);
   expect(html).toContain(
-    "Your bots work on a computer you choose, on your own Claude or ChatGPT plan.",
+    "Your bots work on a computer you choose, with your own plan or free models.",
   );
   expect(rows.join("\n")).toContain("Bots work while Clawtrate is open and this Mac is awake.");
 });
@@ -132,7 +132,7 @@ describe("the gateway's machine", () => {
 
   it("on this Mac: This Mac first, the one main button", () => {
     const { rows } = list({ at: "here" });
-    expect(rows[0]).toBe("This Mac Your OpenClaw gateway is here. Ready now. [Use this Mac]");
+    expect(rows[0]).toBe("This Mac Your OpenClaw gateway is here. [Use this Mac]");
     expect(rows.join("\n").match(/\[/g)).toHaveLength(1);
   });
 
@@ -141,7 +141,7 @@ describe("the gateway's machine", () => {
     expect(rows[0]).toBe("devbox Your OpenClaw gateway is here. [Use devbox]");
     expect(rows.filter((row) => row.startsWith("devbox"))).toHaveLength(1);
     expect(rows[2]).toBe(
-      "This Mac Ready now. Bots work while Clawtrate is open and this Mac is awake. Use this Mac",
+      "This Mac Bots work while Clawtrate is open and this Mac is awake. Use this Mac",
     );
     expect(rows.join("\n").match(/\[/g)).toHaveLength(1);
   });
@@ -154,7 +154,7 @@ describe("the gateway's machine", () => {
   it("on Windows: its row as it is, and This Mac first, the one main button", () => {
     const { rows } = list({ at: "host", host: "gamebox" });
     expect(rows[0]).toBe(
-      "This Mac Ready now. Bots work while Clawtrate is open and this Mac is awake. [Use this Mac]",
+      "This Mac Bots work while Clawtrate is open and this Mac is awake. [Use this Mac]",
     );
     expect(rows.join("\n").match(/\[/g)).toHaveLength(1);
     expect(rows).toContain("gamebox Clawtrate can't run bots on Windows yet.");

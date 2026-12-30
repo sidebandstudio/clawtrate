@@ -1685,6 +1685,21 @@ describe("#3873: a bot installs an agent's program", () => {
     );
   });
 
+  it("#5785: after a Stop too, the task never says that one is installed or missing when the look after it fails", async () => {
+    const e = await without({ [INSTALL]: [install()] });
+    await e.say(INSTALL);
+    await e.launched(1);
+    expect(await e.stop()).toMatchObject({ ok: true });
+    await e.ended(1);
+    e.stand.hold = Promise.reject(new Error("no answer"));
+    e.stand.hold.catch(() => undefined);
+    e.stand.children[0]!.exit(0);
+    const later = await e.when((each) => said(each).length > 0);
+    expect(said(later).map(({ text }) => text)).toEqual([
+      "The installer finished. Clawtrate couldn't check whether Codex is there. Look in Settings › Computers, under What your bots run on.",
+    ]);
+  });
+
   it("#3873: a bot that asks before changes asks first, and only a yes downloads anything", async () => {
     const again = "Install Codex, please";
     const e = await without(

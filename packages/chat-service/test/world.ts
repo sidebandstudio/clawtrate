@@ -27,6 +27,18 @@ export const TEAM = "T0TEAM";
 export const TEAM_NAME = "Canary Team";
 export const ANA = "U0ANA";
 
+/** The two values the browser hands back to the app when the person declines. */
+export async function declined(back: Response) {
+  const page = await back.text();
+  expect(page).toContain("<h1>Nothing was linked</h1>");
+  const href = /href="(clawtrate:\/\/chat-link\?[^"]+)">Go back to Clawtrate<\/a>/.exec(page)?.[1];
+  expect(href).toBeDefined();
+  const values = new URL(href!.replaceAll("&amp;", "&")).searchParams;
+  expect([...values.keys()]).toEqual(["request", "code"]);
+  expect(values.get("code")).toBeTruthy();
+  return { request: values.get("request")!, code: values.get("code")! };
+}
+
 export async function createWorld({
   origin = ORIGIN,
   reads,

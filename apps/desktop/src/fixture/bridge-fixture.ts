@@ -11,6 +11,7 @@ import {
   readThere,
   withBothSides,
 } from "./background-engine.ts";
+import { sayFull } from "../../../../packages/ui/src/draft-copy.ts";
 import { onThisMac, phoneWifiAnswer, tailscaleAnswer, withTailscale } from "./phone-wifi.ts";
 import { taskModelAnswer, withTaskModels } from "./task-model.ts";
 import { holdableTimers } from "./timers.ts";
@@ -117,6 +118,7 @@ import {
   botFileAnswer,
   botFileSave,
   botFileSaveHanded,
+  botFileSaveWork,
   botFilesSaveHanded,
   botFileScene,
   isBotFileScene,
@@ -124,6 +126,7 @@ import {
 } from "./bot-files.ts";
 import { BOT_PAGE_SCENES, botPageAnswer, botPageScene, isBotPageScene } from "./bot-pages.ts";
 import { callCommands } from "./calls.ts";
+import { appsCommand } from "./apps.ts";
 import { botTeamsCommand } from "./bot-teams.ts";
 import { connectionsCommand } from "./connections.ts";
 import { servicesBack, servicesCommand } from "./service-links.ts";
@@ -261,6 +264,8 @@ function loaded(now: number, gateway: boolean): ClawtrateState {
     // The fixture's engine runs bots on another computer, so the pages that offer one are drawn. A
     // scene for an engine that doesn't takes this away.
     botsElsewhere: true,
+    // An engine lists its other computers to whoever may manage it, also when there are none.
+    ...(!gateway && { workMachines: [] }),
     tasksByBot: fixtureTasks(now, bots),
     transcripts: fixtureTranscripts(now, bots),
     unroutedApprovals: [],
@@ -755,7 +760,10 @@ export function createFixtureBridge(
   releaseRail(): void;
   /** The next plain archive meets a run that had just started, and stops it. */
   raceArchive(): void;
-  /** From now on this computer's disk takes no file added to a message: it is full, or it can't. */
+  /**
+   * From now on this computer's disk takes no file added to a message: it is full, which its
+   * words say too, or it can't.
+   */
   takeNoFile(why: "full" | "other"): void;
   /**
    * Hold the fixture's timed scene steps and delayed answers (a decision applied, refused, or read
@@ -922,6 +930,7 @@ export function createFixtureBridge(
         briefRoutines: false,
         routineGuards: false,
         routineRestore: routineParams.remove === "keep",
+        routineFiles: !!routineParams.files,
       },
     };
   if (accountParams.openclaw)
@@ -1093,7 +1102,11 @@ export function createFixtureBridge(
     (botId) => state.bots.find((bot) => bot.id === botId)?.name,
   );
   const outside = outsideList(now, routineParams);
-  const routineCommand = routineCommands(now, routineParams, outside);
+  const routineCommand = routineCommands(now, routineParams, outside, (id) => {
+    const file = files.get(id);
+    if (file === undefined) throw new Error("No such file.");
+    return file;
+  });
   const briefCommand = briefCommands(options.briefTurnOn ?? null, routineParams, outside);
   const references = referenceCommands(
     Date.now,
@@ -1130,6 +1143,11 @@ export function createFixtureBridge(
     if (teamed) {
       sent.push(command);
       return teamed;
+    }
+    const ofApp = appsCommand(command, () => state, set);
+    if (ofApp) {
+      sent.push(command);
+      return ofApp;
     }
     const called = callCommand(command, () => state, set);
     if (called) {
@@ -1240,13 +1258,23 @@ export function createFixtureBridge(
     if (
       command.type === "listMemoryItems" ||
       command.type === "changeMemoryItem" ||
+      command.type === "readMemoryItemSource" ||
+      command.type === "editMemoryItemSource" ||
+      command.type === "removeMemoryItem" ||
+      command.type === "putMemoryItemBack" ||
+      command.type === "readRememberedEntry" ||
       command.type === "addMemoryItem" ||
       command.type === "listProfileItems" ||
       command.type === "changeProfileItem" ||
       command.type === "addProfileItem"
     ) {
       sent.push(command);
-      const reads = command.type === "listMemoryItems" || command.type === "listProfileItems";
+      const reads = [
+        "listMemoryItems",
+        "listProfileItems",
+        "readMemoryItemSource",
+        "readRememberedEntry",
+      ].includes(command.type);
       if (!reads && !state.connection.canManage)
         throw new Error("Changing memory requires admin access.");
       return memoryItems(command);
@@ -1379,7 +1407,7 @@ export function createFixtureBridge(
     if (command.type === "readSentPicture") return sentPictureAnswer(command);
     if (command.type === "readChatFile") {
       // After a deferred step, so a test can hold a file's read and see it loading.
-      const read = botPageAnswer(command) ?? botFileAnswer(command);
+      const read = botPageAnswer(command) ?? botFileAnswer(command, state.transcripts[command.key]);
       return new Promise((resolve) => deferred(() => resolve(read), 0));
     }
     // The samples are no engine's record: a check that shows an exchange answers it itself.
@@ -1950,6 +1978,7 @@ export function createFixtureBridge(
       ? {
           saveHanded: botFileSaveHanded(savedFiles, (run) => timers.deferred(run, 0)),
           saveHandedFiles: botFilesSaveHanded(savedFiles, (run) => timers.deferred(run, 0)),
+          saveWorkFile: botFileSaveWork(savedFiles, (run) => timers.deferred(run, 0)),
         }
       : {}),
     ...(options.desktopPictures
@@ -2021,7 +2050,10 @@ export function createFixtureBridge(
       for (const resolve of railWaiting.splice(0)) resolve();
     },
     raceArchive: () => void (railRace.archive = true),
-    takeNoFile: (why: "full" | "other") => void (disk = why),
+    takeNoFile(why: "full" | "other") {
+      disk = why;
+      sayFull(why === "full");
+    },
     hold: timers.hold,
     release: timers.release,
     holdSnapshots: () => {

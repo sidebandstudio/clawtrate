@@ -178,3 +178,72 @@ test("#5883: settling the open chat keeps its waiting messages and typed words o
 }) => {
   await settleWithDraft(page, "Nettle", false);
 });
+
+test("#6649: messages waiting beside a draft for another bot stay in order above it after Stop and settle and a reload", async ({
+  page,
+}) => {
+  const bot = "Sassafras";
+  const botId = await seedBot(SHARED, bot);
+  await seedBot(SHARED, "Orchidfern");
+  await seedTask(SHARED, botId, "Other notes");
+  await seedTask(SHARED, botId, "Counting");
+  await openBot(page, bot);
+  const row = taskRow(page, bot, "Counting");
+  const field = page.getByTestId("composer-input");
+  const chips = page.locator(".composer .attachments .chip");
+  await row.click();
+  await field.fill("Please wait");
+  await field.press("Enter");
+  await expect(page.getByTestId("transcript").getByText("Working on it.")).toBeVisible();
+  // Two files of one name, told apart by their size.
+  for (const [words, bytes] of [
+    ["Count north", 2048],
+    ["Count south", 5120],
+  ] as const) {
+    const file = { name: "count.txt", mimeType: "text/plain", buffer: Buffer.alloc(bytes, "7") };
+    await page.getByTestId("composer").locator('input[type="file"]').setInputFiles(file);
+    await expect(chips).toHaveCount(1);
+    await expect(page.locator(".composer .attachments [aria-busy]")).toHaveCount(0);
+    await field.fill(words);
+    await field.press("Alt+Enter");
+    const waiting = page.getByTestId("shelf-row").filter({ hasText: words });
+    await expect(waiting.getByRole("button", { name: "Edit" })).toBeVisible();
+    await expect(chips).toHaveCount(0);
+  }
+  await field.fill("@Orchidfern");
+  await page.getByRole("option", { name: /Orchidfern/ }).click();
+  const goesTo = page.getByTestId("hand-to-chip");
+  await expect(goesTo).toContainText("Orchidfern");
+  await field.fill("Reserve the keys");
+
+  await row.focus();
+  await page.keyboard.press("Shift+F10");
+  await page.getByRole("menuitem", { name: "Stop and settle…" }).click();
+  const dialog = page.getByRole("dialog", { name: /Stop and settle/ });
+  await expect(dialog).toContainText(
+    "Your draft stays in the message box. Your 2 waiting messages appear above it.",
+  );
+  await dialog.getByRole("button", { name: "Stop and settle" }).click();
+  await expect(row).toHaveCount(0);
+  await settledToggle(page, bot).click();
+  await settledRow(page, bot, "Counting").click();
+  await expect(row).toHaveAttribute("aria-current", "true");
+
+  const apart = page.getByTestId("waiting-send");
+  const asWritten = async () => {
+    await expect(apart).toHaveCount(2);
+    await expect(apart.nth(0)).toContainText("Count north");
+    await expect(apart.nth(0).locator(".sent-file")).toHaveText("count.txt2 KB");
+    await expect(apart.nth(1)).toContainText("Count south");
+    await expect(apart.nth(1).locator(".sent-file")).toHaveText("count.txt5 KB");
+    await expect(field).toHaveValue("Reserve the keys");
+    await expect(goesTo).toContainText("Orchidfern");
+    await expect(chips).toHaveCount(0);
+    await expect(page.getByTestId("shelf-row")).toHaveCount(0);
+  };
+  await asWritten();
+  await page.reload();
+  await botRow(page, bot).click();
+  await row.click();
+  await asWritten();
+});

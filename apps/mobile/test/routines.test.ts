@@ -17,7 +17,7 @@ import "./row-gestures.ts";
 import { createElement } from "react";
 import { AccessibilityInfo } from "react-native";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { NotAvailable } from "@clawtrate/engine-client";
 import { deferred } from "./fixtures/waits.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
@@ -223,11 +223,29 @@ it("F-351: Run once now sends one stamped start and waits for the gateway's run 
   expect(switchNode().props.isOn).toBe(false);
   send.mockResolvedValueOnce({ status: "already-running" });
   await press(labels("Run once now")[0]!);
-  expect(tree()).toContain("It's already running.");
+  expect(tree()).toContain("Already running");
   await showRun(null, NOW);
   expect(tree()).not.toContain("Running once.");
   expect(tree()).not.toContain("Queued");
   expect(switchNode().props.isOn).toBe(false);
+});
+
+it("#6426: Run now says a routine is already running or that the engine didn't confirm it, and an earlier press's note never clears a later one's", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => void vi.useRealTimers());
+  let answer: unknown = { status: "already-running" };
+  send.mockImplementation((command) =>
+    Promise.resolve(command.type === "runRoutineNow" ? answer : EMPTY),
+  );
+  await render(fixture(true));
+  await press(labels("Run now")[0]!);
+  expect(tree()).toContain("Already running");
+  await act(async () => void vi.advanceTimersByTime(3_000));
+  answer = { status: "unknown", error: "The engine didn't confirm it." };
+  await press(labels("Run now")[0]!);
+  await act(async () => void vi.advanceTimersByTime(2_000));
+  expect(tree()).toContain("Not confirmed. The engine didn't confirm it.");
+  expect(send.mock.calls.filter(([command]) => command.type === "runRoutineNow")).toHaveLength(2);
 });
 
 it("#1691: a run the engine holds in its turn, with no running time, says it runs once and stays paused", async () => {

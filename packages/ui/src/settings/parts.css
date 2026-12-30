@@ -371,6 +371,11 @@ svg.icon:where(.b-settings *, .b-nav *):not(:where(.ap-page *, .ap-modes *)):whe
   white-space: nowrap;
 }
 
+.sp-guide {
+  color: var(--text);
+  text-underline-offset: 2px;
+}
+
 .sp-value > span {
   overflow: hidden;
   text-overflow: ellipsis;

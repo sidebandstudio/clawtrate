@@ -382,6 +382,13 @@
   margin: 0 0 10px;
 }
 
+.memory-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .action-note {
   margin: 0 0 10px;
   font-size: var(--text-sm);
@@ -572,6 +579,10 @@
   color: var(--text-faint);
 }
 
+.run-record > span {
+  overflow-wrap: anywhere;
+}
+
 /* "Copy run id": quiet words at the line's own size. Pulled back by their padding, the words start
    where the record does when alone or wrapped, and sit the line's gap after the dot. */
 .run-record .button.copy-words {
@@ -581,7 +592,7 @@
   font-size: inherit;
 }
 
-.run-record .copy-words-warning {
+.copy-words-warning {
   position: absolute;
   color: var(--danger);
 }

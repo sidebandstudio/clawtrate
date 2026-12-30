@@ -5,11 +5,11 @@
 // nowhere named. New bots of an agent start on the subscription the person chose. A folder that
 // moved or changed is confirmed as still the person's. A named one is added in a folder the engine
 // makes.
-import type { FolderRemoval } from "@clawtrate/core";
+import { asRecord, type FolderRemoval, type GatewayStamp } from "@clawtrate/core";
 import { renamedMeanwhile } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import type { Handlers } from "../session.ts";
-import { ACCOUNT_GONE, heldTo } from "./bots.ts";
+import { ACCOUNT_GONE, heldTo, heldToHello } from "./bots.ts";
 
 /** The subscription an account id names (`<agent>:<subscription id>`), as last folded. */
 function subscriptionOf(client: EngineClient, profileId: string): string {
@@ -88,8 +88,8 @@ const passes = new WeakMap<
 
 /**
  * Each added subscription looked at on its own folder, so its row on Providers says its own
- * sign-in: an agent's own is looked at with the agents. Only Providers asks (`named`), so no other
- * screen starts a look of every folder.
+ * sign-in: an agent's own is looked at with the agents. Only Providers, New bot and a Create that
+ * waits ask (`named`), so no other screen starts a look of every folder.
  * - A pass takes `NAMED_LOOKS_MAX` at most, `NAMED_LOOKS_AT_ONCE` at a time, least recently sent
  *   first. A look counts once sent, refused or not: a refusal holds up none of the rest.
  * - A pass is bound to the connection it began on: once another welcome comes, nothing left is
@@ -137,8 +137,64 @@ function lookAtNamed(client: EngineClient): Promise<void> {
   return pass;
 }
 
+/** A fresh look can still return a cached answer while the program is updating. */
+function namedAgent(client: EngineClient, subscription: string) {
+  const { connection, accounts, engineAgents } = client.state;
+  if (connection.status !== "connected" || !connection.scopes.includes("read"))
+    throw new Error("This connection can't check subscriptions.");
+  const plan = client.subscriptions()?.find((row) => row.id === subscription);
+  if (
+    !plan ||
+    plan.isDefault !== false ||
+    plan.agent === subscription ||
+    plan.homeChanged ||
+    !accounts.accounts.some(
+      (row) =>
+        row.kind === "subscription" &&
+        row.id === `${plan.agent}:${subscription}` &&
+        row.subscription === subscription &&
+        row.provider === plan.agent,
+    )
+  )
+    throw new Error(ACCOUNT_GONE);
+  if (engineAgents?.some((row) => row.agent === plan.agent && row.updating))
+    throw new Error("The program is updating.");
+  return plan.agent;
+}
+
+/** Keep the answer on this connection. The shell can arrive before or after the answer. */
+async function lookAtOne(client: EngineClient, subscription: string, stamp: GatewayStamp) {
+  heldTo(client, stamp);
+  const on = { ...stamp, hello: client.state.connection.hello };
+  const agent = namedAgent(client, subscription);
+  const answer = asRecord(await client.call("agents.look", { subscription, fresh: true }));
+  heldToHello(client, on);
+  if (
+    namedAgent(client, subscription) !== agent ||
+    answer === null ||
+    answer.subscription !== subscription ||
+    answer.agent !== agent ||
+    answer.checkFailed !== undefined ||
+    answer.signingIn === true ||
+    answer.updating === true ||
+    (answer.state !== "ready" &&
+      answer.state !== "needs-plan" &&
+      answer.state !== "not-signed-in" &&
+      answer.state !== "not-found" &&
+      answer.state !== "unknown")
+  )
+    throw new Error("The engine couldn't check this subscription.");
+  return { subscription, agent, state: answer.state };
+}
+
 export const ACCOUNT_COMMANDS = {
   async refreshAccounts(command, { client }) {
+    if ("subscription" in command || "stamp" in command) {
+      const { subscription, stamp } = command;
+      if (!subscription || !stamp || command.fresh !== true || command.named !== undefined)
+        throw new Error(ACCOUNT_GONE);
+      return lookAtOne(client, subscription, stamp);
+    }
     // A press looks afresh; the app's own reads may be answered with a look from a moment ago.
     const look = command.fresh ? { fresh: true } : {};
     await Promise.all([

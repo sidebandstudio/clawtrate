@@ -34,6 +34,8 @@ export type ReplyQuote = {
   cut?: boolean;
   /** Added by the engine when it records the message. */
   from?: string;
+  /** `at` counts the tags the reply shows as text. */
+  tags?: true;
 };
 
 export type Quote = {

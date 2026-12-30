@@ -24,6 +24,7 @@ import {
   type RefObject,
 } from "react";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
+import { modalOver } from "./bots/on-top.ts";
 import { BackgroundEngineCover, useBackgroundScreen } from "./BackgroundEngine.tsx";
 import { ConnectScreen } from "./ConnectScreen.tsx";
 import { connectionsAsked } from "./chat-links.ts";
@@ -45,7 +46,7 @@ import type { OpenTask } from "./settings/BotTeams.tsx";
 import { DialogsWait, FromSettings } from "./bots/Dialog.tsx";
 import { setProvidersPageHandler } from "./bots/providers-page.ts";
 import { OpenOpenClawUpdates } from "./bots/UpdateOpenClaw.tsx";
-import { OpenSettings, returnFocus, settingsReturn } from "./settings-close.ts";
+import { ChatCovered, OpenSettings, returnFocus, settingsReturn } from "./settings-close.ts";
 import type { AskedService } from "./connections/ServiceLinks.tsx";
 import { GetHelp } from "./GetHelp.tsx";
 import { ComputerQuestionProvider } from "./joining/ComputerQuestion.tsx";
@@ -59,6 +60,7 @@ import { UnclaimedCover, useMarkCode, useUnclaimed } from "./setup/Unclaimed.tsx
 import { WhereBotsLive } from "./setup/WhereBotsLive.tsx";
 import { useOpenOverWindow } from "./open-over-window.ts";
 import { watchTypedWords } from "./typed-words.ts";
+import { listenForShortcuts } from "./window-keys.ts";
 import { useUndoShortcut } from "./undo-shortcut.ts";
 
 /**
@@ -97,19 +99,26 @@ function firstControl(): HTMLElement | undefined {
  * delivered anything, the shell stays mounted through reconnects, keeping
  * scroll position and open details, with a status strip on top.
  */
-/** What the shell's screens reach without a prop: OpenClaw's updates, and Settings on a section. */
+/**
+ * What the shell's screens reach without a prop: OpenClaw's updates, Settings on a section, and
+ * whether Settings covers the chat.
+ */
 function ShellContexts({
   openClaw,
   openSettings,
+  covered,
   children,
 }: {
   openClaw: () => void;
   openSettings: (section?: SettingsSection, openClaw?: boolean, row?: string | null) => void;
+  covered: boolean;
   children: ReactNode;
 }) {
   return (
     <OpenOpenClawUpdates.Provider value={openClaw}>
-      <OpenSettings.Provider value={openSettings}>{children}</OpenSettings.Provider>
+      <OpenSettings.Provider value={openSettings}>
+        <ChatCovered.Provider value={covered}>{children}</ChatCovered.Provider>
+      </OpenSettings.Provider>
     </OpenOpenClawUpdates.Provider>
   );
 }
@@ -260,12 +269,14 @@ export function App({
   useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key === ",") {
+        // A dialog can step aside only if it knows how to return after Settings closes.
+        const modal = modalOver();
+        if (modal && !modal.hasAttribute("data-waits-for-settings")) return;
         event.preventDefault();
         openSettings();
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return listenForShortcuts(onKey);
   }, [openSettings]);
   // A protocol mismatch stays on screen while Retry repeats the handshake, until
   // a handshake succeeds or the user chooses another gateway.
@@ -343,7 +354,10 @@ export function App({
   const lost = status !== "connected";
   const unsentHere = useUnsentHere();
   const waitingMessages = restartWaitingMessages(state, unsentHere, keepsSend);
-  const openUpdates = useCallback(() => openSettings("updates"), [openSettings]);
+  const openUpdates = useCallback(
+    (row?: "update-changes") => openSettings("updates", false, row),
+    [openSettings],
+  );
   const railTop = useMemo(
     () => (
       <>
@@ -486,7 +500,11 @@ export function App({
                   )}
                   {drawn !== "shell" && settings}
                   {drawn === "shell" ? (
-                    <ShellContexts openClaw={openOpenClawUpdates} openSettings={openSettings}>
+                    <ShellContexts
+                      openClaw={openOpenClawUpdates}
+                      openSettings={openSettings}
+                      covered={!!settings}
+                    >
                       <ConnectionsLink
                         open={openConnections}
                         settingsOpen={settingsOpen}

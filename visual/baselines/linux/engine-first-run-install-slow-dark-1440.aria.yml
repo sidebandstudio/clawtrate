@@ -34,10 +34,10 @@
       - list:
         - listitem:
           - paragraph: Installing is taking longer than usual.
-          - paragraph: It may still finish by itself. Press Check again in a minute.
-          - button "Check again"
+          - paragraph: Its installer is still running. It may finish by itself.
+          - button "Try again"
         - listitem:
           - paragraph: Sign in
   - button "Skip for now"
-  - button "Start" [disabled]
+  - button "Set up your first bot" [disabled]
 - status

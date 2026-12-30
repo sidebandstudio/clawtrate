@@ -6,7 +6,7 @@ import { botsRoot } from "./bot-folder.ts";
 import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
 import { seedBot, seedConnection } from "./seed.ts";
 
-test("#3612 #5255: a missed routine in a scripted bot's chat says when it was due after restart, and runs from there", async ({
+test("#3612 #5255 #6501: after restart, a missed routine shows when it was due and what runs once while paused", async ({
   page,
 }) => {
   const run = engineRecord();
@@ -71,14 +71,28 @@ test("#3612 #5255: a missed routine in a scripted bot's chat says when it was du
     const machine = computer ?? "this computer";
     const line = chat.getByTestId("engine-line");
     await expect(line).toHaveCount(1);
-    await expect(line).toContainText(
-      `“${name}” didn't run yesterday: ${machine} was asleep or Clawtrate was closed at 7:30 AM.`,
-    );
+    // The routine keeps New York's time, named where the browser is in another zone.
+    const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const zone = here === "America/New_York" ? "" : " New York time";
+    const notice = `“${name}” didn't run yesterday: ${machine} was asleep or Clawtrate was closed at 7:30 AM${zone}.`;
+    await expect(line).toHaveText(notice);
     await expect(chat).not.toContainText("was missed at");
     // Paused since, it runs once from its line, in a chat of its own as each of its runs does.
-    const runOnce = line.getByRole("button", { name: `Run once now: ${name}` });
+    const review = chat.getByTestId("run-review");
+    await expect(review).toHaveAccessibleName(`What Run now runs: ${name}`);
+    await expect(review.getByTestId("run-review-name")).toHaveText(name);
+    await expect(review.getByTestId("run-review-text")).toHaveText("Check the garden.");
+    await expect(review.getByTestId("run-review-where")).toHaveText(
+      "Runs in a new chat with Saffronbell",
+    );
+    await expect(review).toContainText(
+      "Runs the saved routine once, leaves its schedule as it is and keeps it paused.",
+    );
+    const runOnce = review.getByRole("button", { name: `Run once now: ${name}`, exact: true });
     await runOnce.click();
     await expect(runOnce).toHaveCount(0);
+    await expect(review).toHaveCount(0);
+    await expect(line).toHaveText(notice);
     await expect(page.locator("li[data-run]")).toHaveCount(2);
     // The way to that chat stands under the line.
     await chat.getByRole("button", { name: `Open chat: ${name}` }).click();

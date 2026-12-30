@@ -24,12 +24,13 @@ import { isHandedPicture } from "../fold/transcript.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo } from "./bots.ts";
-import { exchangedFile, type ShownFile } from "./exchange.ts";
+import { exchangedFile, MAX_SHOWN_FILES, type ShownFile } from "./exchange.ts";
 import { picturePiece, readWhole, taskFileFrom } from "./files.ts";
 
 const PICTURE_FAILED = "The picture didn't load.";
 const FILE_FAILED = "The file didn't load.";
 const LIST_FAILED = "The files didn't load.";
+const VIEWER_GONE = "this viewer has disconnected";
 
 const NO_MESSAGES: readonly Message[] = [];
 
@@ -43,7 +44,7 @@ function shownFile(
   client: EngineClient,
   taskId: string,
   id: string,
-): (ShownFile & { mail?: true; gone?: true }) | undefined {
+): (ShownFile & { incoming?: true; mail?: true; gone?: true }) | undefined {
   const record = client.record(taskId);
   // The engine's copy of a file that goes with an email, read as its card shows it: once the card
   // keeps none, it is gone.
@@ -64,7 +65,10 @@ function shownFile(
   for (const message of record?.messages ?? NO_MESSAGES) {
     const files = message.role === "bot" ? [message.file] : message.fromBot ? message.files : [];
     const file = files.find((each) => each?.id === id);
-    if (file) return { ...file, taskId };
+    if (file) {
+      const { name, type, size } = file;
+      return { id, name, type, size, taskId, ...(message.role !== "bot" && { incoming: true }) };
+    }
   }
   for (const { startedTaskId, askedFiles } of record?.items ?? []) {
     const file = askedFiles?.find((each) => each.id === id);
@@ -81,6 +85,72 @@ function shownFile(
  */
 const shownIn = (viewer: Viewer, key: string, id: string) =>
   exchangedFile(viewer.client, key, id)?.taskId === key ? key : viewer.mine(key);
+
+/**
+ * Only incoming files this client opened successfully, or found too large to show (#6565). Keep
+ * their metadata, never their bytes.
+ * The oldest read goes first. The engine decides every read again, including Save.
+ */
+const readHere = new WeakMap<EngineClient, Map<string, ShownFile>>();
+const readKey = ({ gatewayId, target }: GatewayStamp, taskId: string, id: string) =>
+  `${gatewayId}\n${target}\n${taskId}\n${id}`;
+
+function keepRead(client: EngineClient, stamp: GatewayStamp, taskId: string, file: ShownFile) {
+  const held = readHere.get(client) ?? new Map<string, ShownFile>();
+  readHere.set(client, held);
+  const key = readKey(stamp, taskId, file.id);
+  held.delete(key);
+  held.set(key, file);
+  if (held.size > MAX_SHOWN_FILES) held.delete(held.keys().next().value!);
+}
+
+/**
+ * `shownFile`, else one read here before whose message is older than those the task holds now, as
+ * when the task was left and opened again: `task.handed` never names one from another bot (#6465).
+ * With every message held, one that none of them shows is not in the conversation.
+ */
+function shownOrRead(
+  client: EngineClient,
+  stamp: GatewayStamp,
+  taskId: string,
+  id: string,
+): ReturnType<typeof shownFile> {
+  const shown = shownFile(client, taskId, id);
+  if (shown !== undefined || client.record(taskId)?.earlier !== true) return shown;
+  return readHere.get(client)?.get(readKey(stamp, taskId, id));
+}
+
+/**
+ * `shownOrRead` once this client holds the task: one opened again shows no file until its snapshot
+ * is here, and only that says a file came with another bot's message (#6465). The wait throws, with
+ * nothing read, once the viewer has left the task or gone, or `stamp`'s engine isn't the connected
+ * one.
+ */
+async function shownOnceHeld(viewer: Viewer, stamp: GatewayStamp, key: string, id: string) {
+  const { client, signal } = viewer;
+  const shown = shownOrRead(client, stamp, key, id);
+  if (shown !== undefined || client.record(key) !== undefined) return shown;
+  await new Promise<void>((resolve, reject) => {
+    const end = (settle: () => void) => {
+      stop();
+      signal.removeEventListener("abort", check);
+      settle();
+    };
+    const check = () => {
+      try {
+        if (signal.aborted) throw new Error(VIEWER_GONE);
+        heldTo(client, stamp);
+        viewer.mine(key);
+      } catch (error) {
+        return end(() => reject(error));
+      }
+      if (client.record(key) !== undefined) end(resolve);
+    };
+    const stop = client.store.subscribe(check);
+    signal.addEventListener("abort", check);
+  });
+  return shownOrRead(client, stamp, key, id);
+}
 
 /**
  * Each task's whole list as last read, and what was found by name since, so a Save finds a file
@@ -126,9 +196,18 @@ async function allHanded(client: EngineClient, key: string): Promise<HandedFile[
   return all;
 }
 
+/** A file a person gave with a message of the task: only a save asks for one, never a read here. */
+const givenFile = (client: EngineClient, taskId: string, id: string) =>
+  client
+    .record(taskId)
+    ?.messages.filter((message) => message.role === "person" && !message.fromBot)
+    .flatMap((message) => message.files)
+    .find((file) => file.id === id);
+
 /**
- * A file the task's conversation shows from a bot, for the host to save: its name as the conversation
- * shows it, its size as the engine gave it, and its bytes from the first, a `task.file` read at a time.
+ * A file the task's conversation shows, a bot's or one a person gave, for the host to save: its name
+ * as the conversation shows it, its size as the engine gave it, and its bytes from the first, a
+ * `task.file` read at a time.
  * The task must be one this client follows, or one an exchange read here gave the file of, and every
  * read is held to the engine `stamp` names: once another engine or none is connected, the next read
  * throws, as do a refused read, a piece that isn't where the last one ended and one that isn't
@@ -141,14 +220,15 @@ export function handedForSave(
   fileId: string,
 ): { name: string; size: number; pieces(): AsyncGenerator<Uint8Array> } {
   heldTo(client, stamp);
-  // One of the messages held, else one listed from the task's older messages.
-  const shown = shownFile(client, taskId, fileId);
+  // One of the messages held or read before, else one listed from the task's older messages.
+  const shown = shownOrRead(client, stamp, taskId, fileId);
   const file =
     shown ??
     listed
       .get(client)
       ?.get(taskId)
-      ?.find((each) => each.id === fileId);
+      ?.find((each) => each.id === fileId) ??
+    givenFile(client, taskId, fileId);
   if (file === undefined) throw new Error(FILE_FAILED);
   if (shown?.gone) throw new Error(FILE_GONE);
   const from = shown?.taskId ?? taskId;
@@ -225,15 +305,18 @@ export const HANDED_COMMANDS = {
   async readChatFile(command, viewer): Promise<ChatFileRead> {
     heldTo(viewer.client, command.stamp);
     const key = shownIn(viewer, command.key, command.artifactId);
-    // One of a message older than those held is found in the task's whole list.
-    const shown = shownFile(viewer.client, key, command.artifactId);
+    // The task's whole list can recover older files handed over by its own bot.
+    const shown = await shownOnceHeld(viewer, command.stamp, key, command.artifactId);
     const file =
       shown ?? (await allHanded(viewer.client, key)).find((each) => each.id === command.artifactId);
     if (file === undefined) return { status: "failed", message: FILE_FAILED };
     // An email's file the engine no longer keeps, as its card ended without the email going.
     const gone = { status: "failed", message: FILE_GONE, gone: true } as const;
     if (shown?.gone) return gone;
-    if (file.size > MAX_CHAT_FILE_BYTES) return { status: "too-large", limit: MAX_CHAT_FILE_BYTES };
+    if (file.size > MAX_CHAT_FILE_BYTES) {
+      if (shown?.incoming) keepRead(viewer.client, command.stamp, key, shown);
+      return { status: "too-large", limit: MAX_CHAT_FILE_BYTES };
+    }
     let bytes: Uint8Array | null;
     try {
       bytes = await readWhole(viewer.client, shown?.taskId ?? key, file.id, file.size);
@@ -245,6 +328,7 @@ export const HANDED_COMMANDS = {
       throw error;
     }
     if (bytes === null) return { status: "failed", message: FILE_FAILED };
+    if (shown?.incoming) keepRead(viewer.client, command.stamp, key, shown);
     const { transfers, policy } = viewer;
     return {
       status: "content",

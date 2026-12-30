@@ -100,7 +100,12 @@ function FileLine({
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <FileIcon color={c["text-muted"]} />
           <View style={{ flexGrow: 1, flexShrink: 1 }}>
-            <NameValueRow label={file.fileName} labelProps={{ size: S["text-sm"] }} value={size} />
+            <NameValueRow
+              label={file.fileName}
+              labelProps={{ size: S["text-sm"], testID: `${testID}-name` }}
+              value={size}
+              valueProps={{ testID: `${testID}-size` }}
+            />
           </View>
         </View>
         {line !== null && (

@@ -212,6 +212,10 @@ function closedCard<T extends Asked>(
   } as unknown as T;
 }
 
+/** Whether the step says something of an account, which `closedStep` leaves out. */
+export const isClosedStep = (step: Step, state: StateView): boolean =>
+  accountStep(step) !== undefined || mayUseAccount(state, step);
+
 /**
  * A step, or its `item.changed` payload, with nothing of what someone else's account was used for. A
  * failed draft says that it may be there where the record keeps who it is to (`WorkItem.engineTitle`),
@@ -219,14 +223,15 @@ function closedCard<T extends Asked>(
  */
 function closedStep<T extends Step>(step: T, state: StateView): T {
   const tool = accountStep(step);
-  if (tool === undefined && !mayUseAccount(state, step)) return step;
+  if (!isClosedStep(step, state)) return step;
   const {
     input: _input,
     inputCut: _cut,
     engineTitle: _title,
     service: _service,
+    does: _does,
     ...rest
-  } = step as T & Record<"input" | "inputCut" | "engineTitle" | "service", unknown>;
+  } = step as T & Record<"input" | "inputCut" | "engineTitle" | "service" | "does", unknown>;
   const title = tool === undefined ? "Tool call" : `mcp__${TOOL_SERVER_NAME}__${tool}`;
   const mayBeSaved =
     tool === "save_gmail_draft" &&
