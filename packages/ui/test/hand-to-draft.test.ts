@@ -179,8 +179,26 @@ describe("the bot a half-written message goes to (#4324)", () => {
     expect(keptEntry(home).words).toBe("Water the roses");
     letGoTyped(home);
     await box.open();
-    expect([box.text(), box.chip()]).toEqual(["Water the roses", "Bo"]);
+    expect([box.text(), box.chip(), box.waiting()]).toEqual(["Water the roses", null, 1]);
     await box.leave();
+  });
+
+  it("#8350: clearing a mixed draft releases the next message while the other copy still waits", async () => {
+    const world = await adaAndBo();
+    const home = `engine:${world.me.client.state.connection.gatewayId}|${world.key}`;
+    storage.set(ENTRY + home, entryValue("Water\nPick", null));
+    storage.set(`clawtrate.draft-hand-to.${home}`, "null");
+    const box = composerOf(world, async () => ({}));
+    await box.open();
+    expect(box.waiting()).toBe(1);
+    storage.set(ENTRY + home, entryValue("Water now\nPick", null));
+    await box.type("");
+    const waiting = box.waiting();
+    await box.type("Next");
+    await box.press("Enter");
+    await box.leave();
+    expect([waiting, box.sent.map((send) => send.text)]).toEqual([0, ["Next"]]);
+    expect(storage.get(`clawtrate.draft-hand-to.${home}`)).toBe("null");
   });
 
   it.each(["Ada", "Bo"])(

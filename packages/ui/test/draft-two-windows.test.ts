@@ -58,7 +58,7 @@ async function opened() {
 
 const bo = { botId: "b", name: "Bo", insert: "@Bo" };
 
-it("#8350: typing the same first letter leaves the other window's choice with its words", async () => {
+it("#8350: the same first letter keeps the choice here and asks on reopening", async () => {
   const [a, b] = [await openWindow(), await openWindow()];
   a.writeDraftHandTo(HOME, bo);
   a.type("W");
@@ -66,7 +66,10 @@ it("#8350: typing the same first letter leaves the other window's choice with it
   expect(b.readDraftHandTo(HOME)).toBeNull();
   b.set("");
   const fresh = await openWindow();
-  expect([fresh.drawn, fresh.readDraftHandTo(HOME)]).toEqual(["W", bo]);
+  expect([fresh.drawn, fresh.needsRecipient(HOME)]).toEqual(["W", true]);
+  expect(a.readDraftHandTo(HOME)).toEqual(bo);
+  a.type("ater");
+  expect((await openWindow()).readDraftHandTo(HOME)).toEqual(bo);
 });
 
 it("#8350: an old copy with the same words cannot put another window's message under Bo", async () => {
@@ -89,14 +92,64 @@ it("#8352: clearing an older draft leaves the app off after it was removed on re
   const [a, b] = [await openWindow(), await openWindow()];
   a.set("Water");
   a.writeDraftApp(HOME, "garden");
-  b.set("Pick");
   b.writeDraftApp(HOME, "garden");
+  b.set("Pick");
   const reopened = await openWindow();
   expect(reopened.readDraftApp(HOME)).toBe("garden");
   reopened.writeDraftApp(HOME, "");
   expect((await openWindow()).readDraftApp(HOME)).toBe("");
   a.set("");
   expect((await openWindow()).readDraftApp(HOME)).toBe("");
+});
+
+it("#8350: an empty stand-in moves the words and bot left by a closed window", async () => {
+  const [a, b] = [await openWindow(), await openWindow()];
+  b.writeDraftHandTo(HOME, bo);
+  b.set("For Bo");
+  b.boxLeft(HOME);
+  const carried = a.followDraft("engine:e1", "e1", "t1", "t2");
+  const main = "engine:e1|t2";
+  expect([a.keptDraft(main), a.readDraftHandTo(main)]).toEqual(["For Bo", bo]);
+  expect(carried).toBe(false);
+});
+
+it("#8352: removing the app survives the second writer leaving", async () => {
+  const [a, b] = [await openWindow(), await openWindow()];
+  a.set("Water");
+  a.writeDraftApp(HOME, "garden");
+  b.set("Pick");
+  b.writeDraftApp(HOME, "");
+  a.writeDraftApp(HOME, "");
+  b.set("");
+  b.writeDraftApp(HOME, null);
+  const fresh = await openWindow();
+  expect([fresh.drawn, fresh.readDraftApp(HOME)]).toEqual(["Water", ""]);
+});
+
+it("#8350: a refused recipient leaves the words stored and waiting for a choice", async () => {
+  const a = await openWindow();
+  room = 20;
+  a.writeDraftHandTo(HOME, bo);
+  a.set("Hello");
+  expect(a.keptDraft(HOME)).toBe("Hello");
+  expect(a.readDraftHandTo(HOME)).toEqual(bo);
+  expect((await openWindow()).needsRecipient(HOME)).toBe(true);
+});
+
+it("#8350: removing Bo and deleting the mention survives the other window sending", async () => {
+  const [a, b] = [await openWindow(), await openWindow()];
+  a.writeDraftHandTo(HOME, bo);
+  a.set("Water");
+  b.set("Pick");
+  a.set("@Bo Water");
+  a.writeDraftHandTo(HOME, null);
+  a.set("Water");
+  expect(a.readDraftHandTo(HOME)).toBeNull();
+  b.set("", { sent: "Pick", at: { from: 0, to: 0 } });
+  b.writeDraftApp(HOME, null);
+  b.writeDraftHandTo(HOME, null);
+  const fresh = await openWindow();
+  expect([fresh.drawn, fresh.readDraftHandTo(HOME)]).toEqual(["Water", null]);
 });
 
 it("#5866: a letter typed and taken out in one window leaves the words another one stored", async () => {

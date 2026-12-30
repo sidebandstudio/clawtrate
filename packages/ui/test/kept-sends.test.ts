@@ -1762,7 +1762,7 @@ it.each(["before", "after"])(
     expect(sends(at.sent)).toMatchObject([{ text: "Another thing" }]);
     expect(sends(at.sent)[0]).not.toHaveProperty("app");
     expect(keptDraft(home)).toBe("Add a chart");
-    expect(kept.get(`clawtrate.draft-app.${home}`)).toBe("garden");
+    expect(kept.get(`clawtrate.draft-app.${home}`)).toBe("");
     await at.close();
   },
 );

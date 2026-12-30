@@ -246,7 +246,11 @@ export function writeEntry(
     const all = theirs || !words ? others : both(both(above, words), below);
     const own = theirs ? "" : words;
     const here = choices.get(key);
-    if (here && words) saveChoices(key, here, others);
+    try {
+      if (here && words) saveChoices(key, here, others);
+    } catch {
+      // Even if the hold or the app won't fit, keep the words.
+    }
     if (!all) removeEntry(key);
     else if (words && (!others || others === words)) putEntry(key, all, answers, beside);
     else if (all !== kept.words || (words && kept.answers !== answers)) {
@@ -254,8 +258,7 @@ export function writeEntry(
       // What this window's words are for says nothing of all of them.
       ours.delete(key);
     }
-    if (!all && here?.to === "null") here.to = null;
-    if (!words && here?.other) saveChoices(key, here, others, true);
+    if (!words && here?.to === "null") here.to = null;
     mine.set(key, own);
   });
 }
@@ -326,12 +329,11 @@ export function keptNeedsRecipient(key: string): boolean {
 
 // An empty id keeps this draft untagged even beside an app. Only null inherits the app.
 type Choices = { to: string | null; app: string | null };
-type Drawn = Choices & { other?: { words: string; before: Choices; shared: Choices } };
 const togetherWith = (here: Choices, there: Choices): Choices => ({
   to: here.to === there.to ? here.to : "null",
   app: here.app === there.app ? here.app : "",
 });
-const choices = new Map<string, Drawn>();
+const choices = new Map<string, Choices>();
 export function keptChoices(key: string): Choices {
   try {
     const to = keptNeedsRecipient(key) ? "null" : storage().getItem(partAt("-hand-to", key));
@@ -347,21 +349,16 @@ export const takesAppOut = (name: string, value: string): boolean =>
   value === "" && name.startsWith(partAt("-app", ""));
 export const readDraftApp = (key: string) => (choices.get(key) ?? keptChoices(key)).app;
 
-function saveChoices(key: string, here: Drawn, others: string, leaving = false) {
+function saveChoices(key: string, here: Choices, others: string) {
   const kept = keptChoices(key);
-  // Undo our hold only while the other words and the shared choices are still as we left them.
-  const last = here.other;
-  const before =
-    last?.words === others && last.shared.to === kept.to && last.shared.app === kept.app
-      ? last.before
-      : kept;
-  const shared = leaving ? before : others ? togetherWith(here, before) : here;
-  if (others && !leaving) here.other = { words: others, before, shared };
-  else delete here.other;
-  const { to, app } = shared;
+  const { to, app } = others ? togetherWith(here, kept) : here;
   if (to !== kept.to) {
-    if (to === null) storage().removeItem(partAt("-hand-to", key));
-    else storage().setItem(partAt("-hand-to", key), to);
+    try {
+      if (to === null) storage().removeItem(partAt("-hand-to", key));
+      else storage().setItem(partAt("-hand-to", key), to);
+    } catch {
+      if (to !== null) storage().setItem(partAt("-hand-to", key), "null");
+    }
   }
   if (app !== kept.app) {
     if (app === null) storage().removeItem(partAt("-app", key));
