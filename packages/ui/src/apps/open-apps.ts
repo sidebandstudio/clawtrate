@@ -58,7 +58,9 @@ function storeOf(id: string, pairing?: string) {
         if (peek) return false;
         const entry = JSON.parse(raw);
         const before = JSON.parse(old);
-        const retry = typeof entry?.attempt === "string" && entry.attempt !== before.attempt;
+        const retry =
+          typeof entry?.attempt === "string" &&
+          (entry.attempt !== before.attempt || entry.change?.discarded === true);
         if (
           entry?.id !== writeId ||
           entry.pairing !== before.pairing ||
