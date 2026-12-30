@@ -764,7 +764,7 @@ export function useMemoryItems({
   );
   const refusal = actionError ?? (unopenedAt ? null : unopened?.error);
   const foot = refusal && !draft && <p role="alert">{refusal}</p>;
-  return { items, unread, names, busy, head, foot, group, kept, couldnt, row, edit, shareTeams };
+  return { items, unread, names, busy, head, foot, group, kept, couldnt, row, edit };
 }
 
 export function EngineMemory({
@@ -904,11 +904,7 @@ export function EngineMemory({
           {group(
             "bot",
             remembersGroup(name),
-            groups.bot.some((item) => item.sharedWith?.length)
-              ? "Teams get the notes marked as shared."
-              : listed.shareTeams.length > 0
-                ? "You can share individual notes with a bot team."
-                : botGroupLine(name),
+            botGroupLine(name),
             groups.bot,
             { scope: "bot", label: `Add something ${name} remembers` },
             rowOf,

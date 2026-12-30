@@ -13,7 +13,8 @@ import { daysAgo, listDay, rowTime } from "../format.ts";
 export const ABOUT_YOU = "About you";
 export const ABOUT_YOU_LINE = "Shared with every bot that uses your profile.";
 export const remembersGroup = (bot: string) => `${bot} remembers`;
-export const botGroupLine = (bot: string) => `Only ${bot} sees these.`;
+export const botGroupLine = (bot: string) =>
+  `Clawtrate gives these only to ${bot}, except the ones you share.`;
 export const THIS_CONVERSATION = "This conversation";
 export const conversationLine = (bot: string) =>
   `Only ${bot} sees these, and only in the conversation they're from.`;

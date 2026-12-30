@@ -13,7 +13,8 @@ const stopped =
 
 function whoGetsIt(names: string[], team: string, source: string) {
   const who = new Intl.ListFormat("en").format(names);
-  return `${who} ${names.length === 1 ? "gets" : "get"} this note when they work in ${team}. Bots you add to ${team} later get it too. Clawtrate gives them no other note of ${source}’s unless you share it too. Sharing doesn’t change which files your bots can open.`;
+  const gets = names.length === 1 ? "gets this note when it works" : "get this note when they work";
+  return `${who} ${gets} in ${team}, and so do bots you add later. Clawtrate gives them none of ${source}'s other notes. Sharing doesn't change which files your bots can open.`;
 }
 
 export function NoteSharing({

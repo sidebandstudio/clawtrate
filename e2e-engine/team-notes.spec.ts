@@ -35,22 +35,6 @@ test("#8114: share a single note by keyboard and stop from another window before
     const moss = await seedBot(own.url, "Moss", "full");
     const june = await seedBot(own.url, "June", "full");
     await seedWriteMemory(own.url, moss, "MEMORY.md", `- ${selected}\n- ${other}`);
-    const { gatewayId, target } = viewer.state().connection;
-    const stamp = { gatewayId, target };
-    const { teamId } = await viewer.call<{ teamId: string }>({
-      type: "createBotTeam",
-      team: {
-        name: "Research",
-        leadBotId: moss,
-        goal: "",
-        example: "",
-        route: "lead",
-        members: [moss, june].map((botId) => ({ botId, role: "" })),
-      },
-      stamp,
-    });
-    await viewer.call({ type: "openBotTeamChat", teamId, stamp });
-
     const openMoss = async (window: Page) => {
       await window.goto(own.url);
       await window
@@ -74,12 +58,40 @@ test("#8114: share a single note by keyboard and stop from another window before
       return note;
     };
     const note = await openNote(page);
-    await note.getByRole("button", { name: "Share with a team" }).press("Enter");
-    await expect(note.getByText(/June gets this note/)).toBeVisible();
-    await expect(note).toContainText("Bots you add to Research later get it too.");
+    const memory = page.getByTestId("memory-page");
+    const share = note.getByRole("button", { name: "Share with a team" });
+    await expect(memory.getByRole("button", { name: "Share with a team" })).toHaveCount(0);
+
+    const { gatewayId, target } = viewer.state().connection;
+    const stamp = { gatewayId, target };
+    const { teamId } = await viewer.call<{ teamId: string }>({
+      type: "createBotTeam",
+      team: {
+        name: "Research",
+        leadBotId: moss,
+        goal: "",
+        example: "",
+        route: "lead",
+        members: [moss, june].map((botId) => ({ botId, role: "" })),
+      },
+      stamp,
+    });
+    await viewer.call({ type: "openBotTeamChat", teamId, stamp });
+
+    await expect(share).toBeVisible();
+    const line = "Clawtrate gives these only to Moss, except the ones you share.";
+    await expect(memory.getByText(line, { exact: true })).toBeVisible();
+    await share.press("Enter");
+    await expect(
+      note.getByText(
+        "June gets this note when it works in Research, and so do bots you add later. Clawtrate gives them none of Moss's other notes. Sharing doesn't change which files your bots can open.",
+        { exact: true },
+      ),
+    ).toBeVisible();
     await expect(note.getByRole("button", { name: "Share", exact: true })).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(note.getByText("Shared with Research", { exact: true })).toBeVisible();
+    await expect(memory.getByText(line, { exact: true })).toBeVisible();
     const second = await context.newPage();
     const shared = await openNote(second);
     await openMoss(page);
