@@ -129,9 +129,12 @@ async function openExport(
 }
 
 async function openImport(page: Page, query: string, theme: "dark" | "light" = "dark") {
-  // Import a bot file is on the gateway's menu.
   await openFixture(page, `gateway=on&scene=main&${query}`, theme);
-  // At one pane the gateway's row is on the list.
+  return importFromMenu(page);
+}
+
+async function importFromMenu(page: Page) {
+  // At one pane the computer's menu is on the list.
   await showList(page);
   await page.locator(".rail-footer .gateway-pill").last().click();
   await page.getByRole("menuitem", { name: "Import a bot file…" }).click();
@@ -630,6 +633,49 @@ for (const size of SHOWN)
       await settle(page);
       await expect(page).toHaveScreenshot(`import-bot-not-there-${size.name}.png`);
       expect(await sentOf(page, "importBot")).toHaveLength(1);
+    });
+
+    test("#7150: on another computer the review keeps what was typed under a note, and Add Bot waits until its own is back", async ({
+      page,
+    }) => {
+      // The form remembers the computer it opened on. Start on this Mac's engine.
+      await openFixture(page, "scene=main&engine=on&access=admin");
+      const own = await page.evaluate(
+        () =>
+          (window as unknown as { clawtrateFixture: ClawtrateBridge }).clawtrateFixture.getState()
+            .connection,
+      );
+      expect(own).toMatchObject({ engine: true, computer: "this Mac" });
+      const dialog = await importFromMenu(page);
+      await dialog.getByTestId("import-input").setInputFiles(asFile(FILE));
+      await dialog.getByTestId("import-name").fill("Wren two");
+      await dialog.getByTestId("import-job").fill("Says when to water.");
+      const add = dialog.getByTestId("import-add");
+      await expect(add).toBeEnabled();
+
+      await connection(page, { gatewayId: "another", computer: "studio", connectedAt: 1 });
+      const note = dialog.getByTestId("import-elsewhere");
+      await expect(note).toHaveText(
+        "Clawtrate is now connected to another computer. What you typed stays here. Go back to this Mac to finish.",
+      );
+      await expect(note).toBeInViewport();
+      await expect(add).toBeDisabled();
+      await expect(dialog.getByTestId("import-name")).toHaveValue("Wren two");
+      await settle(page);
+      await expect(dialog).toHaveScreenshot(`import-bot-elsewhere-${size.name}.png`);
+
+      await connection(page, {
+        gatewayId: own.gatewayId,
+        computer: own.computer!,
+        connectedAt: 2,
+      });
+      await expect(note).toHaveCount(0);
+      await expect(dialog.getByTestId("import-job")).toHaveValue("Says when to water.");
+      await add.click();
+      await expect(dialog).toHaveCount(0);
+      expect(await sentOf(page, "importBot")).toEqual([
+        expect.objectContaining({ name: "Wren two" }),
+      ]);
     });
   });
 

@@ -5,7 +5,7 @@
 // folds it (visual/bots-helpers.ts). The engine's refusal of a name is bot-names-engine's. Dark,
 // at 1440 and phone width.
 import { test, type Page } from "@playwright/test";
-import type { ClawtrateState } from "../packages/core/src/index.ts";
+import type { ClawtrateBridge, ClawtrateState } from "../packages/core/src/index.ts";
 import { onEngine } from "./bots-helpers.ts";
 import { contextFor, expect, openFixture, settle, showList, SIZES } from "./fixture.ts";
 
@@ -68,6 +68,44 @@ for (const size of SHOWN) {
         expect(await sentCopies(page)).toHaveLength(1);
       });
     }
+
+    test("#7150: on another computer the name typed stays under a note, and Duplicate waits until its own is back", async ({
+      page,
+    }) => {
+      const dialog = await openCopy(page, "");
+      await dialog.getByTestId("copy-name").fill("Pip for work");
+      const own = await page.evaluate(
+        () =>
+          (window as unknown as { clawtrateFixture: ClawtrateBridge }).clawtrateFixture.getState()
+            .connection,
+      );
+      const on = (change: Partial<ClawtrateState["connection"]>) =>
+        page.evaluate((change) => {
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: { setState(next: (state: ClawtrateState) => ClawtrateState): void };
+          };
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            connection: { ...state.connection, ...change },
+          }));
+        }, change);
+
+      await on({ gatewayId: "another", computer: "studio", connectedAt: 1 });
+      const note = dialog.getByTestId("copy-elsewhere");
+      await expect(note).toHaveText(
+        "Clawtrate is now connected to another computer. What you typed stays here. Go back to this Mac to finish.",
+      );
+      await expect(dialog.getByTestId("copy-send")).toBeDisabled();
+      await settle(page);
+      await expect(dialog).toHaveScreenshot(`copy-bot-elsewhere-${size.name}.png`);
+
+      await on({ gatewayId: own.gatewayId, computer: own.computer!, connectedAt: 2 });
+      await expect(note).toHaveCount(0);
+      await expect(dialog.getByTestId("copy-name")).toHaveValue("Pip for work");
+      await dialog.getByTestId("copy-send").click();
+      await expect(dialog).toHaveCount(0);
+      expect(await sentCopies(page)).toEqual([expect.objectContaining({ name: "Pip for work" })]);
+    });
 
     test("#1458: a copy whose answer didn't come may have been made, and nothing more is sent", async ({
       page,

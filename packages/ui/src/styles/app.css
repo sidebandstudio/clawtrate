@@ -2448,6 +2448,27 @@ button.thread-link:hover {
   margin-top: 10px;
 }
 
+/* A model of this chat's alone, and the press that gives it to its bot. */
+.task-model-only {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.task-model-only .b-hint {
+  margin: 0;
+}
+
+.task-model-only .button {
+  height: auto;
+  min-height: 28px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* new: label and value rows in one soft block. */
 .facts {
   margin: 0;

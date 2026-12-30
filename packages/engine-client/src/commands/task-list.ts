@@ -257,9 +257,19 @@ export const TASK_LIST_COMMANDS = {
       }
     return restored;
   },
+  async readTaskDelete({ stamp }, { client }) {
+    heldTo(client, stamp);
+    return { seen: client.seen() };
+  },
   async deleteTask(command, { client }) {
     heldTo(client, command.stamp);
-    await client.command("task.delete", { taskId: command.key });
+    // An engine from before `seen` ignores it and deletes.
+    const { key: taskId, seen, reviewedApps } = command;
+    await client.command("task.delete", {
+      taskId,
+      ...(seen !== undefined && { seen }),
+      ...(reviewedApps && { reviewedApps }),
+    });
   },
   async listArchived({ botId, after, stamp }, { client }) {
     const payload = {

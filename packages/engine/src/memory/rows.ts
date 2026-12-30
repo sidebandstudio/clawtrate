@@ -2,7 +2,7 @@
 // looked. No command or event touches them: the files stay the truth, and these follow them.
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { memoryItems } from "./items.ts";
+import { memoryItems, memoryItemSource } from "./items.ts";
 import { hashText } from "../bots/files.ts";
 import { readMeta, transaction, writeMeta } from "../schema.ts";
 import type { MemorySource } from "../wire/frames.ts";
@@ -61,6 +61,14 @@ export interface MemoryRows {
   label(file: string, text: string, source: MemorySource, at: number): void;
   /** Who saved each item of `file` and when, by its text, as last looked at. */
   kept(file: string): Map<string, KeptItem>;
+  /**
+   * The lasting id of `file`'s item `text` whose source is `source`: of two that read the same, such as
+   * two links with one name, each has its own (#6556). Two with one source share an id that is good
+   * for this version of the file alone.
+   */
+  entryIdOf(file: string, text: string, source: string): string | undefined;
+  /** Every lasting id in `file`, each of those that read the same among them. */
+  entryIds(file: string): string[];
   /** Keeps which item the call saved. */
   keepRemembered(call: RememberCall, saved: RememberedItem): void;
   /** Which item the call saved; undefined for one from before ids, or whose item lost its own. */
@@ -83,16 +91,46 @@ export interface MemoryRows {
 
 const EARLIER: MemorySource = { by: "earlier" };
 
+/** The lasting id of each item that shares a row, by the hash of its source. */
+type Apart = Record<string, string>;
+type Row = KeptItem & { apart?: Apart };
+
 /** Who saved an item, and its lasting id, as `source_json` holds them: null for neither. */
-const sourceJson = (source: MemorySource, entryId?: string): string | null =>
+const sourceJson = (source: MemorySource, entryId?: string, apart?: Apart): string | null =>
   source.by === "earlier" && entryId === undefined
     ? null
-    : JSON.stringify(entryId === undefined ? source : { ...source, entryId });
+    : JSON.stringify({ ...source, entryId, apart });
 
-function readSource(json: unknown): Pick<KeptItem, "source" | "entryId"> {
+function readSource(json: unknown): Pick<Row, "source" | "entryId" | "apart"> {
   if (json == null) return { source: EARLIER };
-  const { entryId, ...source } = JSON.parse(String(json)) as MemorySource & { entryId?: string };
-  return { source, ...(entryId === undefined ? {} : { entryId }) };
+  const { entryId, apart, ...source } = JSON.parse(String(json)) as MemorySource &
+    Pick<Row, "entryId" | "apart">;
+  return {
+    source,
+    ...(entryId === undefined ? {} : { entryId }),
+    ...(apart === undefined ? {} : { apart }),
+  };
+}
+
+/**
+ * The ids of the items in one row whose sources hash to `here`: each keeps the one it had, and the
+ * only new one gets `entryId`. None for two with one source, which nothing tells apart.
+ */
+function apartIn(here: readonly string[], had: Apart = {}, entryId?: string): Apart {
+  const once = here.filter((each) => here.indexOf(each) === here.lastIndexOf(each));
+  const isNew = once.filter((each) => had[each] === undefined);
+  const id = (isNew.length === 1 ? entryId : undefined) ?? randomUUID();
+  return Object.fromEntries(
+    once.map((each) => [each, had[each] ?? (each === isNew[0] ? id : randomUUID())]),
+  );
+}
+
+/** The id of the one item in a row, whose source hashes to `own`, after `row` was last kept. */
+function idOfOne({ entryId, apart }: Row, own: string): string {
+  // Its link changed in place, or it is one of several that shared the row.
+  const [only, ...others] = Object.values(apart ?? {});
+  const wasOne = apart === undefined || (others.length === 0 && only === entryId);
+  return apart?.[own] ?? (wasOne ? entryId : undefined) ?? randomUUID();
 }
 
 export function memoryRows(db: DatabaseSync): MemoryRows {
@@ -105,7 +143,7 @@ export function memoryRows(db: DatabaseSync): MemoryRows {
     const [identity, hash] = String(row?.hash).split(":");
     return identity && hash ? { identity, hash } : "archive";
   };
-  const items = (file: string): Map<string, KeptItem> => {
+  const items = (file: string): Map<string, Row> => {
     const rows = db
       .prepare("SELECT text, source_json, updated_at FROM memory_items WHERE file = ?")
       .all(file);
@@ -120,10 +158,12 @@ export function memoryRows(db: DatabaseSync): MemoryRows {
     db
       .prepare("UPDATE memory_items SET source_json = ? WHERE file = ? AND text = ?")
       .run(json, file, text);
-  /** Gives each item kept from before ids one of its own. */
-  const identify = (file: string) => {
-    for (const [text, { source, entryId }] of items(file))
-      if (entryId === undefined) setSource(file, text, sourceJson(source, randomUUID()));
+  /** Gives each item kept from before ids one of its own, and says whether any was. */
+  const identify = (file: string): boolean => {
+    const before = [...items(file)].filter(([, { entryId }]) => entryId === undefined);
+    for (const [text, { source }] of before)
+      setSource(file, text, sourceJson(source, randomUUID()));
+    return before.length > 0;
   };
   /** These are no longer told apart from others, so no call's row is of one any more. */
   const lose = (entryIds: ReadonlySet<string>) => {
@@ -141,34 +181,51 @@ export function memoryRows(db: DatabaseSync): MemoryRows {
         const digest = hashText(content);
         const hash = notesIdentity === undefined ? digest : `${notesIdentity}:${digest}`;
         const last = db.prepare("SELECT hash FROM memory_files WHERE file = ?").get(file);
-        identify(file);
-        if (last?.hash === hash) return;
-        const texts = new Set<string>();
-        const twice = new Set<string>();
-        for (const { text } of memoryItems(content)) (texts.has(text) ? twice : texts).add(text);
+        // Those from before ids are told apart by their sources once, also in an unchanged file.
+        if (!identify(file) && last?.hash === hash) return;
+        const texts = new Map<string, string[]>();
+        for (const item of memoryItems(content)) {
+          const source = hashText(memoryItemSource(content, item));
+          texts.set(item.text, [...(texts.get(item.text) ?? []), source]);
+        }
         const kept = items(file);
-        const added = [...texts].filter((text) => !kept.has(text));
+        const added = [...texts.keys()].filter((text) => !kept.has(text));
+        // An item whose source is its text needs no more than its id, until another reads the same.
+        const oneJson = (
+          source: MemorySource,
+          id: string,
+          text: string,
+          own: string,
+          had?: Apart,
+        ) => sourceJson(source, id, had || own !== hashText(text) ? { [own]: id } : undefined);
         // Whose id nothing can be told by any more, unless it is found below.
         const lost = new Set(by?.entryId === undefined ? [] : [by.entryId]);
         const drop = db.prepare("DELETE FROM memory_items WHERE file = ? AND text = ?");
         let taken = false;
-        for (const [text, { source, entryId }] of kept) {
-          if (!texts.has(text)) {
+        for (const [text, row] of kept) {
+          const { source, entryId, apart } = row;
+          const here = texts.get(text);
+          if (here === undefined) {
             drop.run(file, text);
             // One of the new items can be this one, reworded in the file itself.
             if (entryId !== undefined && added.length > 0) lost.add(entryId);
-          } else if (twice.has(text)) {
+          } else if (here.length > 1) {
             // Two share this row, so its id is good for this version of the file alone.
-            setSource(file, text, sourceJson(source, randomUUID()));
+            const ids = apartIn(here, apart, added.length === 0 ? by?.entryId : undefined);
+            setSource(file, text, sourceJson(source, randomUUID(), ids));
             if (entryId !== undefined) lost.add(entryId);
-          } else if (entryId === by?.entryId) {
-            taken = true;
+          } else {
+            const own = here[0]!;
+            const id = idOfOne(row, own);
+            const json = oneJson(source, id, text, own, apart);
+            if (json !== sourceJson(source, entryId, apart)) setSource(file, text, json);
+            if (id === by?.entryId) taken = true;
           }
         }
         // The new item is the one named only while it is the only new one, and no other is it.
         const [only, ...others] = added;
         const named =
-          !taken && others.length === 0 && only !== undefined && !twice.has(only)
+          !taken && others.length === 0 && only !== undefined && texts.get(only)?.length === 1
             ? by?.entryId
             : undefined;
         for (const found of [named, taken ? by?.entryId : undefined])
@@ -179,8 +236,15 @@ export function memoryRows(db: DatabaseSync): MemoryRows {
         const add = db.prepare(
           "INSERT INTO memory_items (file, text, source_json, updated_at) VALUES (?, ?, ?, ?)",
         );
-        for (const text of added)
-          add.run(file, text, sourceJson(source, named ?? randomUUID()), Math.floor(at));
+        for (const text of added) {
+          const here = texts.get(text)!;
+          const id = named ?? randomUUID();
+          const json =
+            here.length > 1
+              ? sourceJson(source, id, apartIn(here))
+              : oneJson(source, id, text, here[0]!);
+          add.run(file, text, json, Math.floor(at));
+        }
         db.prepare(
           `INSERT INTO memory_files (file, hash) VALUES (?, ?)
            ON CONFLICT (file) DO UPDATE SET hash = excluded.hash`,
@@ -191,11 +255,22 @@ export function memoryRows(db: DatabaseSync): MemoryRows {
       const row = db
         .prepare("SELECT source_json FROM memory_items WHERE file = ? AND text = ?")
         .get(file, text);
+      const { entryId, apart } = readSource(row?.source_json);
       db.prepare(
         "UPDATE memory_items SET source_json = ?, updated_at = ? WHERE file = ? AND text = ?",
-      ).run(sourceJson(source, readSource(row?.source_json).entryId), Math.floor(at), file, text);
+      ).run(sourceJson(source, entryId, apart), Math.floor(at), file, text);
     },
-    kept: items,
+    kept: (file) =>
+      new Map([...items(file)].map(([text, { apart: _apart, ...kept }]) => [text, kept])),
+    entryIdOf(file, text, source) {
+      const row = items(file).get(text);
+      return row?.apart?.[hashText(source)] ?? row?.entryId;
+    },
+    entryIds: (file) =>
+      [...items(file).values()].flatMap(({ entryId, apart }) => [
+        ...(entryId === undefined ? [] : [entryId]),
+        ...Object.values(apart ?? {}),
+      ]),
     identify: (file) => transaction(db, () => identify(file)),
     keepRemembered(call, { entryId, file, words }) {
       writeMeta(db, rememberedKey(call), JSON.stringify({ entryId, file, words }));

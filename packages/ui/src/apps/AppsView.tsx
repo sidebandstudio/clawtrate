@@ -7,7 +7,18 @@ import {
   type Bot,
   type ClawtrateState,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import {
+  createRef,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
 import { UNDO } from "../bots/line-words.ts";
@@ -34,6 +45,7 @@ import { AppAccessSheet } from "./AppAccessSheet.tsx";
 import { AppHistory, type HistoryPage } from "./AppHistory.tsx";
 import { AppLookSheet } from "./AppLookSheet.tsx";
 import { AppPage, type AppPreview } from "./AppPage.tsx";
+import { AppSurface } from "./AppSurface.tsx";
 import { AppTile } from "./AppTile.tsx";
 import { APPS_HOME, keptApps, type AppsNav } from "./nav.ts";
 import { NewApp, type AppRequest, type SetAppRequest } from "./NewApp.tsx";
@@ -44,11 +56,16 @@ import "./apps.css";
 /** With this many apps the library has a search. */
 const FIND_FROM = 9;
 
+const chatHasFocus = () =>
+  typeof document !== "undefined" &&
+  document.getElementById("app-chat")?.contains(document.activeElement);
+
 export function AppsView({
   request,
   onRequest,
   state,
-  nav,
+  nav: visit,
+  covered = false,
   onNav,
   onClose,
   onChat,
@@ -63,7 +80,9 @@ export function AppsView({
   request: AppRequest | null;
   onRequest: SetAppRequest;
   state: ClawtrateState;
-  nav: AppsNav;
+  nav: AppsNav | null;
+  /** Settings or the sidebar covers the pane while this visit stays open. */
+  covered?: boolean;
   onNav: (nav: AppsNav) => void;
   onClose: () => void;
   /** Opens the chat about an app: with it, or in its place. */
@@ -80,6 +99,8 @@ export function AppsView({
   /** What the connection is waiting for, while it is. An open app says it itself. */
   strip: ReactNode;
 }) {
+  const shown = visit !== null;
+  const nav = visit ?? APPS_HOME;
   const bridge = useBridge();
   const [announcer, announce] = useAnnouncer();
   const runner = useActionRunner(announce);
@@ -91,36 +112,53 @@ export function AppsView({
     | { kind: "access" | "look" | "delete"; app: string; trigger: HTMLElement }
     | null
   >(null);
+  const [hasRemoved, setHasRemoved] = useState(false);
   const [making, setMaking] = useState(false);
   const [query, setQuery] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
-  const viewRef = useRef<HTMLElement>(null);
+  // A late answer from a visit that ended must never close a newer visit.
+  const viewRef = useMemo(() => (shown ? createRef<HTMLElement>() : null), [shown]);
 
   const stamp = gatewayStamp(state.connection);
   const all = state.apps ?? [];
-  const kept = keptApps(all);
+  const kept = shown ? keptApps(all) : [];
   const app = nav.app === null ? null : (all.find((each) => each.id === nav.app) ?? null);
   const botOf = (each: AppSummary) => state.bots.find((bot) => bot.id === each.botId);
   const manages = interactive && state.connection.canManage;
-  const makers = interactive
-    ? listedBots(state).filter((bot) => startsChats(state.connection, bot))
-    : [];
+  const makers =
+    shown && interactive
+      ? listedBots(state).filter((bot) => startsChats(state.connection, bot))
+      : [];
 
   // Opened, the page's title has the keyboard; back in the library, the app that was open.
   const was = useRef<string | null>(null);
   useEffect(() => {
-    const row = was.current && viewRef.current?.querySelector(`[data-app="${was.current}"]`);
+    const row = was.current && viewRef?.current?.querySelector(`[data-app="${was.current}"]`);
     was.current = nav.app;
     ((nav.app === null && (row as HTMLElement | null)) || heading.current)?.focus();
-  }, [nav.app]);
+  }, [nav.app, viewRef]);
+
+  // Check while the chat is still in the document. Removing it leaves focus on the body.
+  const fromChat = !nav.chat && app?.botId === "" && chatHasFocus();
+  useLayoutEffect(() => {
+    if (fromChat) heading.current?.focus();
+  }, [fromChat]);
 
   useEffect(() => {
     setAction(null);
     setPreview(null);
+    if (!shown) return;
     // Gone while the person writes in the chat beside it: they go on typing there.
-    const writing = document.getElementById("app-chat")?.contains(document.activeElement);
-    if (nav.app && !app && !writing) heading.current?.focus();
-  }, [nav.app, app?.id]);
+    if (nav.app && !app && !chatHasFocus()) heading.current?.focus();
+  }, [shown, nav.app, app?.id]);
+
+  useEffect(() => {
+    if (shown) return;
+    setMaking(false);
+    setQuery("");
+    setHasRemoved(false);
+    runner.dismiss();
+  }, [shown, runner.dismiss]);
 
   const pin = (each: AppSummary) =>
     void runner.run(`${each.pinnedAt === null ? "pin" : "unpin"} ${each.name}`, async () => {
@@ -171,7 +209,7 @@ export function AppsView({
       returnTo,
       onConfirm: async () => {
         await bridge.invoke({ type: "removeApp", appId: each.id, stamp });
-        if (!viewRef.current) return;
+        if (!viewRef?.current) return;
         onNav(APPS_HOME);
         requestAnimationFrame(() => heading.current?.focus());
         runner.show({
@@ -223,7 +261,9 @@ export function AppsView({
           ]
         : []),
       ...(manages ? [item(`${APP_WORDS.rename}…`, <EditIcon />, show("look"))] : []),
-      ...(open ? [] : [item(APP_WORDS.openChat, <ChatIcon />, () => onChat(each, false))]),
+      ...(open || !each.botId
+        ? []
+        : [item(APP_WORDS.openChat, <ChatIcon />, () => onChat(each, false))]),
       ...(manages
         ? [
             ...(open ? [item(`${APP_WORDS.access}…`, <PeopleIcon />, show("access"))] : []),
@@ -264,10 +304,10 @@ export function AppsView({
     </div>
   );
   const loading = state.apps === undefined;
-  const [hasRemoved, setHasRemoved] = useState(false);
   const deletedButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (nav.app || history || !state.apps || state.connection.status !== "connected") return;
+    if (!shown || nav.app || history || !state.apps || state.connection.status !== "connected")
+      return;
     let here = true;
     bridge.invoke({ type: "listRemovedApps", stamp: { gatewayId, target } }).then(
       (removed) => {
@@ -281,7 +321,7 @@ export function AppsView({
       },
     );
     return () => void (here = false);
-  }, [bridge, gatewayId, target, nav.app, history, state.apps, state.connection.status]);
+  }, [bridge, gatewayId, target, shown, nav.app, history, state.apps, state.connection.status]);
   const recentlyDeleted = hasRemoved && (
     <button
       ref={deletedButton}
@@ -319,6 +359,19 @@ export function AppsView({
     </button>
   );
 
+  const pages = (
+    <AppPages
+      key="pages"
+      all={all}
+      connection={state.connection}
+      current={covered ? null : app}
+      heading={nav.chat ? undefined : heading}
+      preview={preview !== null}
+      onUnsaved={setUnsaved}
+    />
+  );
+  if (!shown) return <main>{pages}</main>;
+
   const page =
     app !== null ? (
       <AppPage
@@ -329,9 +382,9 @@ export function AppsView({
         heading={heading}
         chat={nav.chat}
         preview={preview}
+        covered={covered}
         connected={state.connection.status === "connected"}
         onPreview={setPreview}
-        onUnsaved={setUnsaved}
         interactive={interactive}
         manages={manages}
         narrow={narrow}
@@ -435,6 +488,7 @@ export function AppsView({
       data-testid="apps-view"
     >
       {page}
+      {pages}
       {announcer}
       {menu && selected && (
         <Menu
@@ -494,7 +548,7 @@ export function AppsView({
           onRequest={onRequest}
           onClose={() => setMaking(false)}
           onMade={(botId, key) => {
-            if (!viewRef.current) return;
+            if (!viewRef?.current) return;
             setMaking(false);
             onRequest(null);
             onMade(botId, key);
@@ -503,6 +557,105 @@ export function AppsView({
       )}
     </main>
   );
+}
+
+/** Keep unfinished forms and the two most recent other apps. Moving an iframe would reload it. */
+function AppPages({
+  all,
+  connection,
+  current,
+  heading,
+  preview,
+  onUnsaved,
+}: {
+  all: readonly AppSummary[];
+  connection: ClawtrateState["connection"];
+  current: AppSummary | null;
+  heading: RefObject<HTMLHeadingElement | null> | undefined;
+  preview: boolean;
+  onUnsaved: (count: number) => void;
+}) {
+  const [recent, setRecent] = useState<AppSummary[]>([]);
+  const [edited, setEdited] = useState<string[]>([]);
+  const candidates = recent.flatMap((old) => {
+    const app = all.find(({ id }) => id === old.id);
+    if (!app || app.id === current?.id || (app.version !== old.version && !edited.includes(app.id)))
+      return [];
+    return [app];
+  });
+  // A preview must not reopen the hidden app after its access was reduced.
+  if (current && (!preview || recent.some(({ id }) => id === current.id)))
+    candidates.unshift(current);
+  const unedited = candidates.filter(({ id }) => !edited.includes(id)).slice(0, 2);
+  const pages = candidates.filter((app) => edited.includes(app.id) || unedited.includes(app));
+  if (pages.length !== recent.length || pages.some((app, i) => app !== recent[i])) setRecent(pages);
+  return pages
+    .toSorted((a, b) => a.id.localeCompare(b.id))
+    .map((app) => {
+      const here = current?.id === app.id;
+      const hidden = !here || preview;
+      return (
+        <div key={app.id} className="a-surface" hidden={hidden} inert={hidden}>
+          <WatchAccess
+            app={app}
+            connection={connection}
+            onReduced={() => {
+              if (hidden) setRecent((list) => list.filter(({ id }) => id !== app.id));
+            }}
+          />
+          <AppSurface
+            app={app}
+            resting={hidden}
+            fallbackFocus={heading}
+            onUnsaved={here ? onUnsaved : undefined}
+            onEdited={(value) =>
+              setEdited((ids) => {
+                if (ids.includes(app.id) === value) return ids;
+                return value ? [...ids, app.id] : ids.filter((id) => id !== app.id);
+              })
+            }
+          />
+        </div>
+      );
+    });
+}
+
+// Saving a value also advances updatedAt, and a record can arrive with an access change.
+// Keep only the grants from each read. A reconnect retries an interrupted read.
+function WatchAccess({
+  app: { id, updatedAt, changed },
+  connection: { gatewayId, target, status },
+  onReduced,
+}: {
+  app: AppSummary;
+  connection: ClawtrateState["connection"];
+  onReduced: () => void;
+}) {
+  const bridge = useBridge();
+  const reduced = useEffectEvent(onReduced);
+  const last = useRef<Pick<AppDetail, "updatedAt" | "changed" | "access"> | null>(null);
+  useEffect(() => {
+    if (status !== "connected") return;
+    const before = last.current;
+    if (before?.updatedAt === updatedAt && before.changed === changed) return;
+    let live = true;
+    bridge.invoke({ type: "readApp", appId: id, stamp: { gatewayId, target } }).then(
+      ({ access }) => {
+        if (!live) return;
+        last.current = { updatedAt, changed, access };
+        if (
+          before?.access.some(({ botId, level }) => {
+            const now = access.find((each) => each.botId === botId);
+            return !now || (level === "change" && now.level === "read");
+          })
+        )
+          reduced();
+      },
+      () => {},
+    );
+    return () => void (live = false);
+  }, [bridge, id, updatedAt, changed, gatewayId, target, status]);
+  return null;
 }
 
 function Library({

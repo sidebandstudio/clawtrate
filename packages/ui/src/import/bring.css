@@ -97,6 +97,17 @@ p.fr-line.bring-folder-note {
   color: var(--text-muted);
 }
 
+/* That another bot has its name goes under the whole row, from where the names start. */
+.bring-toggle:has(> .bring-separate) {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
+.bring-separate {
+  flex-basis: 100%;
+  padding-left: 80px;
+}
+
 .bring-tick {
   flex: none;
   width: 20px;

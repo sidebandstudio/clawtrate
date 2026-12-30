@@ -160,6 +160,24 @@ describe("memory provenance", () => {
     expect(forget(place, id, TASK, "bot", "Never said.", PLANNER, 9500)).toBeUndefined();
   });
 
+  it("#7258: listing a bot's memory looks the bot up once, however many notes it has", () => {
+    const { place, botsRoot, id } = setUp();
+    const listed = (count: number) => {
+      const notes = Array.from({ length: count }, (_, n) => `- Note ${n}.\n`);
+      writeFileSync(join(botsRoot, id, "MEMORY.md"), notes.join(""));
+      const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+      const found = listMemory(place, id).items;
+      // What was brought over is read once too, and its query names the bot's own time.
+      const looks = prepare.mock.calls.filter(
+        ([sql]) => /created_at.* FROM bots WHERE id/s.test(sql) && !/ FROM imports/.test(sql),
+      );
+      prepare.mockRestore();
+      return { notes: found.length, looks: looks.length };
+    };
+    expect(listed(3)).toEqual({ notes: 3, looks: 1 });
+    expect(listed(300)).toEqual({ notes: 300, looks: 1 });
+  });
+
   it("#3546: an edit or a removal from the app is the person's, and refused once the item changed", () => {
     const { place, botsRoot, id } = setUp();
     remember(place, id, TASK, "personal", "Lives in Lisbon.", PLANNER, 1000);
@@ -1700,6 +1718,89 @@ describe("Undo of a correction holds to the change its receipt shows", () => {
       ["Pack the red folder.", 1000],
       ["Pack the blue folder.", 1200],
     ]);
+  });
+
+  const HALL = "[Hall](https://example.com/a)";
+  const ANNEX = "[Hall](https://example.com/b)";
+
+  it("#6556: a correction that would lose its link to a note with the same words writes nothing", () => {
+    const { place, botsRoot, id } = setUp();
+    const file = join(botsRoot, id, "MEMORY.md");
+    writeFileSync(file, `- ${HALL}\n- Studio\n  upstairs.\n`);
+    seeMemory(place, id, TASK);
+    const by = { ...PLANNER, botId: id, turnId: "turn-2" };
+    remember(place, id, TASK, "bot", "Room.", by, 1000);
+    const [before, listed] = [readFileSync(file, "utf8"), listMemory(place, id)];
+    for (const item of ["Room.", "Studio upstairs."]) {
+      expect(() => replace(place, id, TASK, "bot", item, ANNEX, by, 2000)).toThrow(
+        "another note already has these words, with a different link or formatting. Change the words, or edit that note",
+      );
+    }
+    expect(readFileSync(file, "utf8")).toBe(before);
+    expect(listMemory(place, id)).toEqual(listed);
+    expect(existsSync(join(botsRoot, id, "archive", "memory.md"))).toBe(false);
+
+    replace(place, id, TASK, "bot", "Room.", ANNEX.replace("Hall", "Annex"), by, 3000);
+    expect(readFileSync(file, "utf8")).toBe(
+      before.replace("Room.", ANNEX.replace("Hall", "Annex")),
+    );
+  });
+
+  it("#6556: a correction takes the note with its very lines, and neither when it could be either", () => {
+    const { place, botsRoot, id } = setUp();
+    const file = join(botsRoot, id, "MEMORY.md");
+    const content = "- Oak shelf.\n  Left side.\n- Oak\n  shelf. Left side.\n";
+    writeFileSync(file, content);
+    seeMemory(place, id, TASK);
+    const by = { ...PLANNER, botId: id };
+    const to = (item: string) => replace(place, id, TASK, "bot", item, "Pine shelf.", by, 2000);
+    expect(() => to("Oak shelf. Left side.")).toThrow(
+      "more than one note reads like that, so nothing was replaced. Name it with its own line breaks",
+    );
+    expect(readFileSync(file, "utf8")).toBe(content);
+    to("Oak\nshelf. Left side.");
+    expect(readFileSync(file, "utf8")).toBe("- Oak shelf.\n  Left side.\n- Pine shelf.\n");
+  });
+
+  it("#6556: of two links with one name, a correction takes the one named with its address", () => {
+    const { place, botsRoot, id } = setUp();
+    const file = join(botsRoot, id, "MEMORY.md");
+    const content = `- ${HALL}\n- ${ANNEX}\n`;
+    writeFileSync(file, content);
+    seeMemory(place, id, TASK);
+    const by = { ...PLANNER, botId: id };
+    expect(() => replace(place, id, TASK, "bot", "Hall", "Room", by, 2000)).toThrow(
+      "more than one note has those words, each with its own link or formatting, so nothing was replaced",
+    );
+    expect(readFileSync(file, "utf8")).toBe(content);
+    replace(place, id, TASK, "bot", ANNEX, "Room", by, 2000);
+    expect(readFileSync(file, "utf8")).toBe(`- ${HALL}\n- Room\n`);
+  });
+
+  it("#6556: of two links with one name, Forget takes the one named with its address", () => {
+    const { place, botsRoot, id } = setUp();
+    const file = join(botsRoot, id, "MEMORY.md");
+    writeFileSync(file, `- ${HALL}\n- ${ANNEX}\n`);
+    const by = { ...PLANNER, botId: id };
+    expect(forget(place, id, TASK, "bot", ANNEX, by, 2000)).toMatchObject({ text: "Hall" });
+    expect(readFileSync(file, "utf8")).toBe(`- ${HALL}\n`);
+  });
+
+  it("#6556: Undo of a correction keeps its link when another note has the old words by then", () => {
+    const { place, botsRoot, id } = setUp();
+    const file = join(botsRoot, id, "MEMORY.md");
+    writeFileSync(file, `- ${HALL}\n`);
+    seeMemory(place, id, TASK);
+    const receipt = correct(place, id, "bot", "Hall", "Room", "turn-2", 2000);
+    writeFileSync(file, `- Room\n- ${ANNEX}\n`);
+    expect(() => undo(place, id, receipt, 3000)).toThrow(
+      "another note has the old words now, with a different link or formatting, so nothing was put back",
+    );
+    expect(readFileSync(file, "utf8")).toBe(`- Room\n- ${ANNEX}\n`);
+    // Once that one is gone, Undo is still there.
+    writeFileSync(file, "- Room\n");
+    undo(place, id, receipt, 4000);
+    expect(readFileSync(file, "utf8")).toBe(`- ${HALL}\n`);
   });
 
   it("#3736: the engine reads a row's title the way the app shows it", () => {

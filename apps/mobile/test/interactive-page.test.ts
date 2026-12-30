@@ -51,6 +51,20 @@ const chat = vi.hoisted(() => {
     },
   };
 });
+// As it ships, unless a test turns it on.
+const offer = vi.hoisted(() => ({ on: false }));
+vi.mock("../../../packages/ui/src/work/save-as-app.ts", async (original) => {
+  const { OFFERS_SAVE_AS_APP } = await original<{ OFFERS_SAVE_AS_APP: boolean }>();
+  return {
+    get OFFERS_SAVE_AS_APP() {
+      return offer.on || OFFERS_SAVE_AS_APP;
+    },
+  };
+});
+const offered = () => {
+  offer.on = true;
+  onTestFinished(() => void (offer.on = false));
+};
 vi.mock("clawtrate-page-host", () => ({ default: "<!doctype html><title>host</title>" }));
 vi.mock("expo", () => ({ requireNativeView: () => "Slot" }));
 vi.mock("react-native-webview", async () => {
@@ -619,7 +633,16 @@ it("#4229: a revision that was only slow is tried again when its chat is opened 
   }
 });
 
+it("#7032: a page isn't offered as an app until two devices can share it", async () => {
+  const { say, drawn } = await mount();
+  await say({ ready: true });
+  await say({ started: true });
+  await say({ height: 200, controls: true });
+  expect(drawn.root.findAllByProps({ testID: "interactive-page-save-app" })).toHaveLength(0);
+});
+
 it("#6634: Save as app takes the current values from the displayed page", async () => {
+  offered();
   const { say, button } = await mount();
   await say({ ready: true });
   await say({ started: true });
@@ -638,6 +661,7 @@ it("#6634: Save as app takes the current values from the displayed page", async 
 });
 
 it("#6634: Save as app stays out of a chat the person can only read", async () => {
+  offered();
   const state = store.get();
   store.set({ ...state, tasksByBot: { fern: [{ key: "task-1", cantWrite: true } as Task] } });
   try {
@@ -1035,6 +1059,7 @@ it("#6634: a failed version read leaves the old page running and offers another 
 it.each(["revision", "termination"])(
   "#6634: Save as app can try again after %s while waiting for values",
   async (what) => {
+    offered();
     const first = version("saving-1");
     chat.set(items(first));
     const { say, button, view } = await mount(first);

@@ -16,7 +16,7 @@ import {
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { tempDir } from "../../../test/temp-dir.ts";
+import { OWN_HOME, tempDir } from "../../../test/temp-dir.ts";
 import {
   botEffectHandlers,
   createBotResolver,
@@ -211,6 +211,7 @@ async function engine(
     ]),
     resolveBot: createBotResolver({ record, botsRoot: root, rules: TOOLS_RULES }),
     live: new Live(),
+    env: OWN_HOME,
     clock,
     tools,
   });

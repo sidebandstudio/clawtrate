@@ -47,6 +47,7 @@ export interface BotTeamChat {
   taskId: string;
   /** Whose task the chat is: who leads in it, whoever leads the team now. */
   leadBotId: string;
+  teamId: string;
   /** The team's name and goal as they are now. */
   name: string;
   goal: string | null;
@@ -253,6 +254,7 @@ export const botTeamChatView = (db: DatabaseSync): BotTeamChatView => ({
     return {
       taskId: String(row.task_id),
       leadBotId: String(row.bot_id),
+      teamId: String(row.team_id),
       name: String(row.name),
       goal: row.goal === null ? null : String(row.goal),
       members: began.map(({ botId, role }) => ({ botId, role: now.get(botId) ?? role })),

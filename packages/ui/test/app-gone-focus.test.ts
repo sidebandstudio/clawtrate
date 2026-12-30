@@ -16,10 +16,10 @@ const { create, act } = createRequire(import.meta.url)(
   act(work: () => void): void;
 };
 vi.mock("../src/bridge.tsx", () => ({
-  useBridge: () => ({}),
+  useBridge: () => ({ invoke: async () => {} }),
   useClawtrateSelector: () => undefined,
 }));
-vi.mock("../src/apps/AppPage.tsx", () => ({ AppPage: () => null }));
+vi.mock("../src/apps/AppSurface.tsx", () => ({ AppSurface: () => null }));
 const { AppsView } = await import("../src/apps/AppsView.tsx");
 
 const app: AppSummary = {
@@ -27,11 +27,11 @@ const app: AppSummary = {
   ...{ taskId: null, pinnedAt: null, openedAt: null, version: 1, proposed: null },
   ...{ changed: 0, updatedAt: 0 },
 };
-const view = (apps: AppSummary[]) => {
+const view = (apps: AppSummary[], chat = true) => {
   const state: ClawtrateState = { ...initialState, apps };
   const none = () => {};
   return createElement(AppsView, {
-    ...{ state, nav: { app: "gym", chat: true }, onNav: none, onClose: none, onChat: none },
+    ...{ state, nav: { app: "gym", chat }, onNav: none, onClose: none, onChat: none },
     ...{ onCloseChat: none, onMade: none, interactive: true, narrow: false, phone: false },
     ...{ openBot: null, strip: null, request: null, onRequest: none },
   });
@@ -39,26 +39,44 @@ const view = (apps: AppSummary[]) => {
 
 afterEach(() => vi.unstubAllGlobals());
 
+function open(writing: boolean) {
+  const field = {};
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("document", {
+    activeElement: writing ? field : {},
+    getElementById: (id: string) =>
+      id === "app-chat" ? { contains: (each: unknown) => each === field } : null,
+  });
+  const focus = vi.fn();
+  const createNodeMock = ({ type }: { type: unknown }) =>
+    type === "h1" ? { focus } : { querySelector: () => null };
+  let shown!: ReturnType<typeof create>;
+  act(() => void (shown = create(view([app]), { createNodeMock })));
+  focus.mockClear();
+  return { shown, focus };
+}
+
 it.each([
   ["in the chat beside it", true, 0],
   ["elsewhere", false, 1],
 ])(
   "#6918: as an open app is removed with the keyboard %s, the message box keeps it or the title gets it",
   (_where, writing, taken) => {
-    const field = {};
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    vi.stubGlobal("document", {
-      activeElement: writing ? field : null,
-      getElementById: (id: string) =>
-        id === "app-chat" ? { contains: (each: unknown) => each === field } : null,
-    });
-    const focus = vi.fn();
-    const createNodeMock = ({ type }: { type: unknown }) =>
-      type === "h1" ? { focus } : { querySelector: () => null };
-    let shown!: ReturnType<typeof create>;
-    act(() => void (shown = create(view([app]), { createNodeMock })));
-    focus.mockClear();
+    const { shown, focus } = open(writing);
     act(() => shown.update(view([])));
+    expect(focus).toHaveBeenCalledTimes(taken);
+    act(() => shown.unmount());
+  },
+);
+
+it.each([
+  ["in the chat", true, 1],
+  ["elsewhere", false, 0],
+])(
+  "#7850: when the bot goes, the heading takes focus only from the closed chat (focus %s)",
+  (_where, writing, taken) => {
+    const { shown, focus } = open(writing);
+    act(() => shown.update(view([{ ...app, botId: "" }], false)));
     expect(focus).toHaveBeenCalledTimes(taken);
     act(() => shown.unmount());
   },

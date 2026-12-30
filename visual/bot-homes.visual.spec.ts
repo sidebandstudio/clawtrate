@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { test, type Page } from "@playwright/test";
 import type { BotHome, BridgeCommand, ClawtrateState } from "../packages/core/src/index.ts";
 import {
@@ -12,6 +13,7 @@ import {
 } from "./fixture.ts";
 
 type Fixture = {
+  switchTarget?: string;
   clawtrateFixture: {
     getState(): ClawtrateState;
     setState(change: (state: ClawtrateState) => ClawtrateState): void;
@@ -251,9 +253,39 @@ test("#3721: a delayed switch opens the exact task and each engine keeps its dra
       },
     }));
   });
-  await otto(page, "This Mac").click();
-  await expect(input).toHaveValue("Local draft");
-  await expect(page.getByRole("button", { name: "Retry Studio" })).toBeVisible();
+  // The offline row appears above Otto, moving the button this click is meant for.
+  const retry = page.getByRole("button", { name: "Retry Studio" });
+  await expect(retry).toBeVisible();
+  await page.evaluate(() => {
+    document.addEventListener(
+      "click",
+      ({ target }) => {
+        if (target instanceof Element)
+          (window as unknown as Fixture).switchTarget =
+            target.closest("button")?.getAttribute("aria-label") ?? target.tagName;
+      },
+      { capture: true, once: true },
+    );
+  });
+  try {
+    await otto(page, "This Mac").click();
+    await expect(input).toHaveValue("Local draft");
+    await expect(retry).toBeVisible();
+  } catch (error) {
+    const state = await page.evaluate(() => {
+      const { clawtrateFixture, switchTarget } = window as unknown as Fixture;
+      return {
+        clicked: switchTarget ?? null,
+        requests: clawtrateFixture.sent.filter((command) => command.type === "useBotHome"),
+        active: clawtrateFixture.getState().botHomeId,
+      };
+    });
+    // The first attempt has no trace. Keep the evidence in its results folder.
+    const path = test.info().outputPath("switch-home.json");
+    writeFileSync(path, JSON.stringify(state));
+    await test.info().attach("switch-home", { path, contentType: "application/json" });
+    throw error;
+  }
 });
 
 test("#3721: a late focus reply cannot replace a newer task or a different machine's menu", async ({

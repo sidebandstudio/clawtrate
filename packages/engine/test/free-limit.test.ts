@@ -217,6 +217,48 @@ describe("a bot on OpenCode's free models, once they are used up", () => {
     await vi.waitFor(async () => expect((await subscriptionOf(engine.port)).out).toBeNull());
   });
 
+  const marked = async (port: number) =>
+    vi.waitFor(async () => expect((await subscriptionOf(port)).out).not.toBeNull());
+  const unmarked = async (port: number) =>
+    vi.waitFor(async () => expect((await subscriptionOf(port)).out).toBeNull());
+
+  it("#5634: once OpenCode has another provider it is no longer used up, also after the engine started again", async () => {
+    const home = join(tempDir("engine-free-"), "home");
+    const first = await engineOn(home);
+    const { taskId } = await otto(first.peer);
+    await send(first.peer, "command", "message.send", { taskId, text: "used up until later" });
+    await ended(first.peer);
+    await marked(first.engine.port);
+    await first.engine.close();
+    const { engine } = await engineOn(home, {
+      look: { found: true, signedIn: true, models: FREE },
+    });
+    await unmarked(engine.port);
+  });
+
+  it.each([
+    ["a sign-in", { found: true, signedIn: true, models: FREE }],
+    [
+      "another provider's model",
+      { found: true, models: [...FREE, { ...FREE[0]!, id: "bravo/small", free: false }] },
+    ],
+  ] as [string, AgentLook][])(
+    "#5634: a check that couldn't tell leaves the used-up mark, and one that then finds %s takes it",
+    async (_, found) => {
+      const { engine, peer, looks } = await engineOn(join(tempDir("engine-free-"), "home"));
+      const { taskId } = await otto(peer);
+      await send(peer, "command", "message.send", { taskId, text: "used up until later" });
+      await ended(peer);
+      await marked(engine.port);
+      looks.now = { found: true, models: FREE };
+      await send(peer, "call", "agents.look", { fresh: true });
+      expect((await subscriptionOf(engine.port)).out).not.toBeNull();
+      looks.now = found;
+      await send(peer, "call", "agents.look", { fresh: true });
+      await unmarked(engine.port);
+    },
+  );
+
   it("#5467: a routine's run ends the same way, and isn't left waiting", async () => {
     const { peer, pids } = await engineOn(join(tempDir("engine-free-"), "home"));
     const { botId } = await otto(peer);

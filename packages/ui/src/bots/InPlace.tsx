@@ -11,6 +11,7 @@ import {
   type Bot,
 } from "@clawtrate/core";
 import { useEffect, useId, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
+import { composing } from "../held-keys.ts";
 import { sentence } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 
@@ -36,7 +37,7 @@ export const submitsOn = (event: {
   repeat: boolean;
   isComposing: boolean;
   keyCode?: number;
-}) => event.key === "Enter" && !event.repeat && !event.isComposing && event.keyCode !== 229;
+}) => event.key === "Enter" && !event.repeat && !composing(event);
 
 /** What an emptied field that can't be empty says, instead of sending (a name). */
 export const NEEDS_A_NAME = "A bot needs a name.";
@@ -143,6 +144,7 @@ export function InPlaceField({
       setError(null);
     },
     onKeyDown: (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      if (composing(event)) return event.stopPropagation();
       if (event.key === "Enter") {
         event.preventDefault();
         const { repeat, isComposing, keyCode } = event.nativeEvent;

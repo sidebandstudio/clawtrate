@@ -461,6 +461,25 @@ describe("a request handed to a task of the same bot", () => {
     expect(here[0]!.id).not.toBe(there[0]!.id);
   });
 
+  it("#6999: an app shown in a task comes back to the asking task as the app", () => {
+    const type = "application/vnd.clawtrate.page";
+    const file = { id: "made", name: "Gym.html", type, size: 10, app: "gym" };
+    const state = {
+      engineId: "engine",
+      task: () => ({ id: "source", botId: "bot", archivedAt: null }),
+      turn: () => ({ taskId: "source", stopRequested: false, status: "completed" }),
+      messages: () => [{ turnId: "turn", role: "bot", text: "", file }],
+      lastOrdinal: () => 0,
+      taskFileBytes: () => 0,
+    } as unknown as StateView;
+    const handoff = {
+      ...{ replyBack: true, sourceTaskId: "source", sourceTurnId: "asked", botId: "bot" },
+    } as unknown as Handoff;
+    const turn = { id: "turn", taskId: "child", stopRequested: false } as unknown as Turn;
+    const [sent] = taskResult(state, handoff, turn, () => "copy", undefined, {});
+    expect(sent!.payload.file).toMatchObject({ id: "copy", app: "gym" });
+  });
+
   it("#4210: returns a page's versions with their page's first version, under ids of the asking task", () => {
     const type = "application/vnd.clawtrate.page";
     const file = (id: string, more: object = {}) => ({

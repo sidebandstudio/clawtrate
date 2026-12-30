@@ -3,7 +3,12 @@
 // person's bot may have, and never saying whose it was. It only reads. The engine keeps a receipt
 // for every command and never prunes one, so the answer outlives a restart.
 import type { Reader } from "../types.ts";
-import { MAX_MESSAGE_COMMAND_ID_CHARS, type BotCreated, type BotPurged } from "../wire/frames.ts";
+import {
+  botNotMadeLine,
+  MAX_MESSAGE_COMMAND_ID_CHARS,
+  type BotCreated,
+  type BotPurged,
+} from "../wire/frames.ts";
 
 const NONE: BotCreated = { state: "none" };
 
@@ -51,7 +56,7 @@ export const BOT_CREATED_READERS: Record<string, Reader> = {
     if (bot.status === "failed" && bot.failure !== "missing") {
       return answer({
         state: "refused",
-        refused: `The bot was not made (${String(bot.failure)}).`,
+        refused: botNotMadeLine(bot.failure, true),
       });
     }
     return answer({ state: "made", botId });

@@ -1,0 +1,12 @@
+- dialog "Import theme":
+  - heading "Import theme" [level=2]
+  - button "Close"
+  - paragraph: Exported Studio themes include their wallpaper. Other compatible themes import their name and colors. A VS Code color theme, or its light and dark files together, opens in the theme editor first.
+  - text: Choose or drop a theme file
+  - button "Choose or drop a theme file"
+  - textbox "Theme JSON":
+    - /placeholder: Or paste your theme JSON here
+    - text: "{\"version\":1,\"name\":\"Tide\",\"colors\":{\"accent\":\"#abc\"}}"
+  - alert: That isn't a Clawtrate or VS Code theme file.
+  - button "Cancel"
+  - button "Import and apply"

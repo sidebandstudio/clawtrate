@@ -1,7 +1,15 @@
 // What was typed in forms, on cards and pages, given back by the app's second copy (#6853) as the app
 // really starts: all of its modules are loaded before the copy gives anything back. Each is written
 // and read here by the code that does it in the app, under the names that code uses.
-import type { DraftCopyHost, DraftCopyState } from "@clawtrate/core";
+import type {
+  AppOp,
+  BridgeCommand,
+  ClawtrateBridge,
+  ClawtrateState,
+  DraftCopyHost,
+  DraftCopyState,
+} from "@clawtrate/core";
+import type * as Files from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   allDraftsOf,
@@ -10,11 +18,29 @@ import {
 } from "../../../apps/desktop/src/main/unsent-words.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 
-afterEach(() => vi.unstubAllGlobals());
+const disk = vi.hoisted(() => ({ full: false }));
+vi.mock("node:fs", async (original) => {
+  const real = await original<typeof Files>();
+  return {
+    ...real,
+    writeFileSync(...args: Parameters<typeof real.writeFileSync>) {
+      if (disk.full && typeof args[0] === "number")
+        throw Object.assign(new Error(), { code: "ENOSPC" });
+      real.writeFileSync(...args);
+    },
+  };
+});
+
+afterEach(() => {
+  disk.full = false;
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 /** A page's storage. `read`: the names looked at in it, and "every name" where it was gone through. */
 function storageOf(items: Iterable<readonly [string, string]> = []) {
   class Storage {
+    full = false;
     readonly items = new Map(items);
     readonly read: string[] = [];
     get length() {
@@ -27,6 +53,7 @@ function storageOf(items: Iterable<readonly [string, string]> = []) {
       return this.items.get(name) ?? null;
     }
     setItem(name: string, value: string) {
+      if (this.full && name.startsWith("clawtrate.app-writes.")) throw new Error("Full");
       this.items.set(name, value);
     }
     removeItem(name: string) {
@@ -43,7 +70,11 @@ async function launch(dir: string, store: Store = storageOf()) {
   vi.stubGlobal("Storage", store.constructor);
   vi.stubGlobal("localStorage", store);
   const modules = {
+    ...(await import("../src/apps/open-apps.ts")),
+    ...(await import("../src/unsent-here.ts")),
+    ...(await import("../src/kept-drafts.ts")),
     ...(await import("../src/work/page-edits.ts")),
+    ...(await import("../src/routines/kept.ts")),
     ...(await import("../src/bots/bot-forms.ts")),
     ...(await import("../src/cards/kept-answers.ts")),
     ...(await import("../src/quotes.ts")),
@@ -114,6 +145,38 @@ it("#6853: an old storage's notes on a page don't come back over the later ones"
     expect(notes(await launch(dir, store))).toEqual(["Bolder"]);
 });
 
+it("#7036: the second copy restores routine choices without a quit and drops the discarded form", async () => {
+  const dir = tempDir("routine-copy-");
+  const first = await launch(dir);
+  const { newDraft } = await import("../src/routines/draft.ts");
+  const mode = { mode: "new", botId: "wren" } as const;
+  const key = JSON.stringify(["e1", "wren", "new-routine", "start"]);
+  const opening = newDraft("wren", [], 0);
+  const draft = { ...opening, name: "Beds", days: [1, 3], tz: "Europe/Rome" };
+  const left = {
+    ...{ mode, opening, draft, original: null, accepted: undefined, mine: null },
+    save: { status: "idle" } as const,
+  };
+  expect(first.storeRoutine("e1", key, left)).toBeTruthy();
+  // A form too large for storage leaves the last copy intact.
+  expect(
+    first.storeRoutine("e1", key, { ...left, draft: { ...draft, text: "x".repeat(1024 * 1024) } }),
+  ).toBeUndefined();
+  await Promise.resolve();
+  const back = await launch(dir);
+  expect(back.readRoutineDraft("e1", key, mode)?.draft).toEqual(draft);
+  const name = "clawtrate.draft.engine:e1|routine-form|" + key;
+  const damaged = back.store.items.get(name)!.replace("Beds", "Changed");
+  back.store.items.set(name, damaged);
+  expect(back.readRoutineDraft("e1", key, mode)).toBeNull();
+  expect(back.store.items.get(name)).toBe(damaged);
+  back.storeRoutine("e1", key, { ...left, draft: { ...draft, tz: "Unknown/Zone" } });
+  expect(back.readRoutineDraft("e1", key, mode)).toBeNull();
+  back.endRoutineDraft("e1", key);
+  await Promise.resolve();
+  expect((await launch(dir)).readRoutineDraft("e1", key, mode)).toBeNull();
+});
+
 it("#6853: a new bot's form, a question's answers and a quote's comment come back from a lost storage", async () => {
   const dir = tempDir("kept-words-");
   const place = { gatewayId: "e1", taskKey: "t1", sessionId: "s1" };
@@ -172,3 +235,286 @@ it("#6853: no part of the app reads what was typed as it loads, before the copy 
   await import("../src/index.ts");
   expect(store.read.filter((name) => name === "every name" || isCopiedDraft(name))).toEqual([]);
 });
+
+const gym = (gatewayId: string | null, present = true) =>
+  ({
+    connection: { gatewayId, status: gatewayId ? "connected" : "reconnecting", target: 1 },
+    apps: present ? [{ id: "gym", changed: 0 }] : [],
+  }) as unknown as ClawtrateState;
+
+const set = { n: 1, ops: [{ op: "add", collection: "sets", values: { reps: 5 } }] };
+const settled = () => new Promise((resolve) => setTimeout(resolve));
+
+function tracker() {
+  const sent: BridgeCommand[] = [];
+  const records: AppOp[] = [];
+  const bridge = {
+    getState: () => gym(null),
+    subscribe: () => () => {},
+    async invoke(command: BridgeCommand) {
+      switch (command.type) {
+        case "readApp":
+          return { values: [] };
+        case "readAppRecords":
+        case "readAppChanges":
+          return {
+            records: records.map((op) => ({ ...op, updatedBy: { kind: "person" } })),
+            removed: [],
+            next: null,
+            changed: records.length,
+          };
+        case "writeApp":
+          sent.push(command);
+          if (here.refuse) return { outcome: "refused", why: "Changed elsewhere." };
+          records.push(...command.ops);
+          return { outcome: "taken" };
+        case "setAppValues":
+          sent.push(command);
+          return { outcome: "taken" };
+      }
+    },
+  } as unknown as ClawtrateBridge;
+  const here = {
+    sent,
+    records,
+    refuse: false,
+    async open(app: App) {
+      return (await app.openApp(bridge, "e1", "gym", 1, false)).session;
+    },
+  };
+  return here;
+}
+
+for (const arrived of [false, true])
+  it(`#6940: a waiting entry saves once on its own engine and stays gone (already there: ${arrived})`, async () => {
+    const dir = tempDir("app-writes-");
+    const here = tracker();
+    const first = await launch(dir);
+    (await here.open(first)).open(() => {}).receive({ appWrite: set });
+    await first.quit();
+    const [key, raw] = [...first.store.items].find(([name]) =>
+      name.startsWith("clawtrate.app-writes."),
+    )!;
+    const entry = JSON.parse(raw);
+    if (arrived) here.records.push(...entry.change.ops);
+    const lost = await launch(dir);
+    expect(lost.pendingAppWrites("e2", "gym")).toBe(0);
+    expect(lost.store.getItem(key)).toBe(raw);
+    const session = await here.open(lost);
+    expect(session.state).toMatchObject({ connected: false, unsaved: 1, why: null });
+    session.follow(gym("e2"));
+    await settled();
+    expect(here.sent).toEqual([]);
+    session.follow(gym("e1"));
+    await settled();
+    expect(here.sent).toMatchObject(
+      arrived ? [] : [{ type: "writeApp", writeId: entry.id, ops: set.ops }],
+    );
+    expect(here.records).toHaveLength(1);
+    expect(session.state.pending).toBe(0);
+    expect((await launch(dir)).pendingAppWrites("e1", "gym")).toBe(0);
+  });
+
+it("#6940: a refusal replaces the waiting copy at once and stays until discarded", async () => {
+  const dir = tempDir("app-writes-");
+  const here = tracker();
+  here.refuse = true;
+  const first = await launch(dir);
+  const session = await here.open(first);
+  session.open(() => {}).receive({ appWrite: set });
+  await settled();
+  session.follow(gym("e1"));
+  await settled();
+  expect(here.sent).toHaveLength(1);
+  const again = await here.open(await launch(dir));
+  again.follow(gym("e1"));
+  await settled();
+  expect(again.state).toMatchObject({ unsaved: 1, why: "Changed elsewhere." });
+  expect(here.sent).toHaveLength(1);
+  again.discard();
+  expect((await launch(dir)).pendingAppWrites("e1", "gym")).toBe(0);
+});
+
+it("#6940: settings wait while an app is deleted and follow it back after Undo", async () => {
+  const dir = tempDir("app-writes-");
+  const here = tracker();
+  const first = await launch(dir);
+  const kept = [["units", "kg"]];
+  (await here.open(first)).open(() => {}).receive({ kept });
+  await first.quit();
+  const lost = await launch(dir);
+  const session = await here.open(lost);
+  session.follow(gym("e1", false));
+  expect(session.state.status).toBe("closed");
+  expect(here.sent).toEqual([]);
+  const again = await here.open(lost);
+  expect(again.values()).toEqual(kept);
+  again.follow(gym("e1"));
+  await settled();
+  expect(here.sent).toMatchObject([{ type: "setAppValues", values: kept }]);
+  expect((await launch(dir)).pendingAppWrites("e1", "gym")).toBe(0);
+});
+
+it("#7301: the disk alone carries a waiting entry through two starts with the same full storage", async () => {
+  const dir = tempDir("app-writes-");
+  const here = tracker();
+  const first = await launch(dir);
+  first.store.full = true;
+  const sent: [boolean | number, number][] = [];
+  const stop = first.followUnsent((held, _keys, lost) => sent.push([held, lost]));
+  (await here.open(first)).open(() => {}).receive({ appWrite: set });
+  expect(sent.at(-1)).toEqual([true, 1]);
+  await first.quit();
+  expect(sent.at(-1)).toEqual([false, 0]);
+  stop();
+  const full = storageOf(first.store.items);
+  full.full = true;
+  expect([...full.items.keys()].some((name) => name.startsWith("clawtrate.app-writes."))).toBe(
+    false,
+  );
+  const again = await launch(dir, full);
+  expect(again.pendingAppWrites("e1", "gym")).toBe(1);
+  expect(again.pendingAppWrites("e2", "gym")).toBe(0);
+  await again.quit();
+  const last = await launch(dir, storageOf(full.items));
+  const session = await here.open(last);
+  session.follow(gym("e1"));
+  await settled();
+  expect(here.sent).toMatchObject([{ type: "writeApp", ops: set.ops }]);
+  await last.quit();
+  expect((await launch(dir)).pendingAppWrites("e1", "gym")).toBe(0);
+});
+
+for (const room of ["disk", "browser"])
+  it(`#7301: Quit and updates wait until the ${room} has room, then the entry comes back once`, async () => {
+    const dir = tempDir("app-writes-");
+    const here = tracker();
+    const first = await launch(dir);
+    vi.useFakeTimers();
+    const sent: [boolean | number, number][] = [];
+    const stop = first.followUnsent((held, _keys, lost) => sent.push([held, lost]));
+    const session = await here.open(first);
+    first.store.full = disk.full = true;
+    session.open(() => {}).receive({ appWrite: set });
+    await Promise.resolve();
+    expect(sent.at(-1)).toEqual([true, 1]);
+    if (room === "disk") disk.full = false;
+    else first.store.full = false;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(sent.at(-1)).toEqual([false, 0]);
+    expect(here.sent).toEqual([]);
+    stop();
+    await first.quit();
+    vi.useRealTimers();
+    disk.full = false;
+    const again = await launch(dir, storageOf(first.store.items));
+    (await here.open(again)).follow(gym("e1"));
+    await settled();
+    expect(here.sent).toHaveLength(1);
+    expect(again.pendingAppWrites("e1", "gym")).toBe(0);
+  });
+
+for (const action of ["discard", "purge", "remove computer"])
+  it(`#7301: ${action} clears an entry held only by the disk`, async () => {
+    const dir = tempDir("app-writes-");
+    const first = await launch(dir);
+    first.store.full = true;
+    const session = await tracker().open(first);
+    session.open(() => {}).receive({ appWrite: set });
+    await Promise.resolve();
+    expect((await unsentWords(dir, () => {}).copy())?.only).toHaveLength(1);
+    if (action === "discard") session.discard();
+    else first.forgetAppWrites("e1", action === "purge" ? "gym" : undefined);
+    await first.quit();
+    expect((await launch(dir)).pendingAppWrites("e1", "gym")).toBe(0);
+  });
+
+it("#7301: a retry that reached both stores before a restart still sends one entry", async () => {
+  const dir = tempDir("app-writes-");
+  const first = await launch(dir);
+  const here = tracker();
+  first.store.full = true;
+  (await here.open(first)).open(() => {}).receive({ appWrite: set });
+  await first.quit();
+  const copy = await unsentWords(dir, () => {}).copy();
+  const [name, value] = copy!.drafts.find(([key]) => key.startsWith("clawtrate.app-writes."))!;
+  const browser = storageOf(first.store.items);
+  browser.setItem(name, value);
+  const again = await launch(dir, browser);
+  expect(again.pendingAppWrites("e1", "gym")).toBe(1);
+  (await here.open(again)).follow(gym("e1"));
+  await settled();
+  expect(here.sent).toMatchObject([{ type: "writeApp", writeId: JSON.parse(value).id }]);
+  await again.quit();
+  expect((await launch(dir)).pendingAppWrites("e1", "gym")).toBe(0);
+});
+
+it("#7301: losing the file on a full disk warns again for the entry still waiting", async () => {
+  const dir = tempDir("app-writes-");
+  const first = await launch(dir);
+  vi.useFakeTimers();
+  first.store.full = true;
+  const session = await tracker().open(first);
+  const lost: number[] = [];
+  const stop = first.followUnsent((_, _keys, count) => lost.push(count));
+  note(first, "Shorter");
+  session.open(() => {}).receive({ appWrite: set });
+  await Promise.resolve();
+  expect(lost.at(-1)).toBe(0);
+  disk.full = true;
+  first.clearEdits("v1");
+  await Promise.resolve();
+  expect(lost.at(-1)).toBe(1);
+  disk.full = false;
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(lost.at(-1)).toBe(0);
+  stop();
+});
+
+it("#7301: a full disk at the next start leaves the only readable entry in place", async () => {
+  const dir = tempDir("app-writes-");
+  const first = await launch(dir);
+  first.store.full = true;
+  (await tracker().open(first)).open(() => {}).receive({ appWrite: set });
+  await first.quit();
+  const browser = storageOf([["clawtrate.draft.engine:e1|t1", "More"]]);
+  browser.full = true;
+  disk.full = true;
+  vi.useFakeTimers();
+  const second = await launch(dir, browser);
+  expect(second.pendingAppWrites("e1", "gym")).toBe(1);
+  await second.quit();
+  disk.full = false;
+  const last = await launch(dir, storageOf(browser.items));
+  expect(last.pendingAppWrites("e1", "gym")).toBe(1);
+});
+
+for (const discard of [true, false])
+  it(`#7301: the disk's refusal replaces only the older queued entry (discarded elsewhere: ${discard})`, async () => {
+    const dir = tempDir("app-writes-");
+    const first = await launch(dir);
+    const here = tracker();
+    const session = await here.open(first);
+    session.open(() => {}).receive({ appWrite: set });
+    await Promise.resolve();
+    const [name, raw] = [...first.store.items].find(([key]) =>
+      key.startsWith("clawtrate.app-writes."),
+    )!;
+    first.store.full = here.refuse = true;
+    session.follow(gym("e1"));
+    await settled();
+    expect(session.state.why).toBe("Changed elsewhere.");
+    expect(first.store.getItem(name)).toBe(raw);
+    await first.quit();
+    const browser = storageOf(first.store.items);
+    if (discard) browser.removeItem(name);
+    browser.full = true;
+    const again = await launch(dir, browser);
+    here.refuse = false;
+    const restored = await here.open(again);
+    restored.follow(gym("e1"));
+    await settled();
+    expect(here.sent).toHaveLength(1);
+    expect(restored.state.why).toBe(discard ? null : "Changed elsewhere.");
+    expect(restored.state.pending).toBe(discard ? 0 : 1);
+  });

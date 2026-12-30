@@ -5,6 +5,7 @@
 // No build registers itself for Clawtrate links, and a link the app is given
 // reaches only its window, as validated values or as invalid. Once the app
 // begins to quit, nothing the system asks opens or raises a window.
+import { execFileSync } from "node:child_process";
 import type { Bot, ClawtrateState, Store, Task } from "@clawtrate/core";
 import type { ComputerHost } from "@clawtrate/engine";
 import type { MenuItemConstructorOptions, MessageBoxOptions, Rectangle } from "electron";
@@ -50,6 +51,8 @@ type FakeWindow = {
 const recorded = vi.hoisted(() => ({
   calls: [] as string[],
   packaged: true,
+  /** Whether macOS lets the app control the Mac. */
+  trusted: false,
   lock: vi.fn<(...args: unknown[]) => boolean>(),
   computer: undefined as ComputerHost | undefined,
   /** The data folders a refused start under the test runner chose. */
@@ -127,6 +130,9 @@ vi.mock("../src/main/low-power.ts", async (importOriginal) => ({
 vi.mock("electron", () => {
   const { calls } = recorded;
   class BrowserWindow {
+    static getFocusedWindow() {
+      return null;
+    }
     static getAllWindows = () => recorded.windows.filter((each) => !each.closed);
     static fromWebContents = () => null;
     minimized = false;
@@ -341,7 +347,7 @@ vi.mock("electron", () => {
     // Subscriptions to macOS notifications, as the Low Power Mode and screensaver watches make
     // them: none is posted here.
     systemPreferences: {
-      isTrustedAccessibilityClient: () => false,
+      isTrustedAccessibilityClient: () => recorded.trusted,
       getUserDefault: () => false,
       getColor: (name: string) => (name === "window" ? "#000000ff" : "#FFFF00ff"),
       subscribeLocalNotification: () => 0,
@@ -361,6 +367,7 @@ vi.mock("electron", () => {
             "clawtrate:storage-written",
             "clawtrate:drafts-changed",
             "clawtrate:drafts-are",
+            "clawtrate:unsent",
           ].includes(channel)
         )
           recorded.handlers.set(channel, handler);
@@ -371,7 +378,13 @@ vi.mock("electron", () => {
       createFromBuffer: () => ({ addRepresentation() {}, setTemplateImage() {} }),
     },
     Menu: {
-      getApplicationMenu: () => ({ popup: recorded.popup }),
+      getApplicationMenu: () => ({
+        popup: recorded.popup,
+        getMenuItemById: (id: string) =>
+          recorded.menu
+            .flatMap(({ submenu }) => (Array.isArray(submenu) ? submenu : []))
+            .find((item) => item.id === id),
+      }),
       buildFromTemplate: (items: MenuItemConstructorOptions[]) => {
         const listeners = new Map<string, () => void>();
         return Object.defineProperties(items, {
@@ -1794,7 +1807,8 @@ describe("Mac computer use at launch", () => {
   async function launch(
     options: {
       hidden?: boolean;
-      enabled?: boolean;
+      /** `local`: the app's own way to the Mac, with nothing of it replaced. */
+      enabled?: boolean | "local";
       missing?: boolean;
       invite?: boolean;
     } = {},
@@ -1803,7 +1817,10 @@ describe("Mac computer use at launch", () => {
     Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
     recorded.packaged = true;
     const resources = Object.getOwnPropertyDescriptor(process, "resourcesPath");
-    Object.defineProperty(process, "resourcesPath", { configurable: true, value: dataDir });
+    Object.defineProperty(process, "resourcesPath", {
+      configurable: true,
+      value: enabled === "local" ? join(dataDir, "Resources") : dataDir,
+    });
     const [peer, socket] = duplexPair();
     const sent: string[] = [];
     peer.on("data", (bytes: Buffer) => sent.push(bytes.toString()));
@@ -1820,8 +1837,10 @@ describe("Mac computer use at launch", () => {
     const mac = await import("@clawtrate/engine/mac");
     const launch = await import("../src/main/computer-launch.ts");
     // Keep the test sandbox and its scripted engine. Only the host and the offer are stand-ins.
-    if (enabled) vi.spyOn(mode, "computerMode").mockReturnValue("installed");
-    const local = vi.spyOn(mac, "appComputer").mockReturnValue({ perform, close: vi.fn() });
+    if (enabled)
+      vi.spyOn(mode, "computerMode").mockReturnValue(enabled === "local" ? enabled : "installed");
+    const local = vi.spyOn(mac, "appComputer");
+    if (enabled !== "local") local.mockReturnValue({ perform, close: vi.fn() });
     const remote = vi.spyOn(mac, "installedComputer").mockReturnValue({ perform, close });
     const offers = vi.spyOn(launch, "installedOffers").mockReturnValue(
       missing
@@ -1899,6 +1918,117 @@ describe("Mac computer use at launch", () => {
     expect(host.offers).not.toHaveBeenCalled();
     expect(recorded.windows).toHaveLength(0);
   });
+
+  it("#3348: the app's own bots leave a password prompt to the person, on the way the app builds it", async () => {
+    // Beside the app's resources, as in a packaged app. Both programs are stand-ins.
+    const helpers = join(dataDir, "Helpers");
+    const at = (name: string) => JSON.stringify(join(helpers, name));
+    mkdirSync(helpers);
+    const program = (name: string, source: string) =>
+      writeFileSync(
+        join(helpers, name),
+        `#!${process.execPath}\nconst fs = require("node:fs");\n${source}`,
+        { mode: 0o700 },
+      );
+    program(
+      "ClawtrateConsole",
+      `if (process.argv.length === 2) console.log("ready");
+      else process.stdin.on("data", (data) => {
+        const asked = String(data);
+        const use = "0 0 0 0 0 0 60.000 0";
+        if (asked === "i" && fs.existsSync(${at("screen")}))
+          return process.stdout.write(require("node:child_process").execFileSync(${at("asks")}, [fs.readFileSync(${at("screen")}, "utf8")]));
+        if (asked === "i") return console.log(fs.existsSync(${at("prompt")}) ? "dialog" : "clear");
+        if (asked === "u") return console.log(use);
+        console.log(asked[0] === "w" ? "501 1 1 0;1 0 0 9999 9999 1||" + use : "clear");
+      });`,
+    );
+    program(
+      "cua-driver",
+      `if (process.argv[2] === "serve") {
+        process.umask(0o177);
+        const server = require("node:net").createServer((peer) => peer.end());
+        server.listen(process.argv[process.argv.indexOf("--socket") + 1]);
+        process.stdin.resume().once("end", () => server.close());
+      } else require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+        const { id, method, params } = JSON.parse(line);
+        if (id === undefined) return;
+        let result = { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "test", version: "1" } };
+        if (method === "tools/call") {
+          if (params.name === "type_text") fs.appendFileSync(${at("typed")}, params.arguments.text);
+          result = {
+            content: [{ type: "image", mimeType: "image/png", data: "cG5n" }],
+            structuredContent: { screenshot_width: 16, screenshot_height: 9, screen_width: 16, screen_height: 9, scale_factor: 1, effect: "unverifiable" },
+          };
+        }
+        console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
+      });`,
+    );
+    // The helper's own check, on made-up screens: it needs macOS to build.
+    const checks = process.platform === "darwin";
+    if (checks)
+      execFileSync("/usr/bin/xcrun", [
+        "clang",
+        "-fobjc-arc",
+        "-Wno-unused-function",
+        "-mmacosx-version-min=12.0",
+        ...["AppKit", "ApplicationServices", "ScreenCaptureKit"].flatMap((each) => [
+          "-framework",
+          each,
+        ]),
+        join(import.meta.dirname, "mac/person-dialog.m"),
+        "-o",
+        join(helpers, "asks"),
+      ]);
+    recorded.trusted = true;
+    onTestFinished(() => void (recorded.trusted = false));
+    const app = await launch({ hidden: false, enabled: "local" });
+    app.ready();
+    await vi.waitFor(() => expect(app.local).toHaveBeenCalled());
+    const bots = app.local.mock.results[0]!.value as ComputerHost;
+    const signal = new AbortController().signal;
+    const looks = async () =>
+      expect(await bots.perform({ action: "screenshot" }, signal)).toMatchObject({
+        status: "picture",
+      });
+    const types = () => bots.perform({ action: "type", text: "hello" }, signal);
+    await looks();
+    expect(await types()).toEqual({ status: "sent" });
+    writeFileSync(join(helpers, "prompt"), "");
+    expect(await types()).toEqual({ status: "dialog" });
+    await looks();
+    expect(await types()).toEqual({ status: "dialog" });
+    rmSync(join(helpers, "prompt"));
+    await looks();
+    expect(await types()).toEqual({ status: "sent" });
+    if (checks) {
+      // System Settings asks for the password in a window of its own (Users & Groups > Add User), and
+      // another program of macOS whether an app may control the Mac.
+      for (const screen of ["add-user", "accessibility"]) {
+        writeFileSync(join(helpers, "screen"), screen);
+        expect(await types()).toEqual({ status: "dialog" });
+        await looks();
+        expect(await types()).toEqual({ status: "dialog" });
+      }
+      // Nor does the list under its search field.
+      writeFileSync(join(helpers, "screen"), "suggestions");
+      await looks();
+      expect(await types()).toEqual({ status: "sent" });
+      // It says nothing in time while it loads a page.
+      writeFileSync(join(helpers, "screen"), "loading");
+      expect(await types()).toEqual({ status: "slow" });
+      // An ordinary page of it stops nothing.
+      writeFileSync(join(helpers, "screen"), "page");
+      await looks();
+      expect(await types()).toEqual({ status: "sent" });
+    }
+    expect(readFileSync(join(helpers, "typed"), "utf8")).toBe(
+      checks ? "hellohellohellohello" : "hellohello",
+    );
+    bots.close();
+    quit();
+    // It builds the helper's check, and System Settings stays silent for two seconds.
+  }, 60_000);
 
   it("#3348: an ordinary app opens without loading the private Mac module", async () => {
     const host = await launch({ hidden: false, enabled: false });
@@ -2855,6 +2985,61 @@ describe("quitting with bots on this Mac", () => {
     },
   );
 
+  /** The page says that the words of Otto's main task can't be kept. */
+  const loses = ({ webContents }: FakeWindow, lost: unknown = ["engine:none|agent:a:main"]) =>
+    recorded.handlers.get("clawtrate:unsent")!(
+      { sender: webContents, senderFrame: webContents.mainFrame },
+      true,
+      lost,
+    );
+  const LOSES = "Some of your words can't be kept. Quit and lose them?";
+
+  it("#6988: Quit asks about words that can't be kept, and Cancel, its default, leaves the app as it is", async () => {
+    recorded.tasks = { a: [{ ...open, status: "done" }] };
+    const window = await startWith("darwin", []);
+    loses(window);
+    expect(quit()).toBe(true);
+    expect(recorded.ask).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        ...{ message: LOSES, detail: expect.stringMatching(/^They're in /) },
+        ...{ buttons: ["Cancel", "Quit anyway"], defaultId: 0, cancelId: 0 },
+      }),
+    );
+    expect([window.closed, recorded.quits]).toEqual([false, 0]);
+    expect(recorded.calls).not.toContain("hide");
+    // Kept by now, or anything but a list: nothing to ask.
+    for (const none of [[], "engine:none|t1"]) {
+      loses(window, none);
+      quit();
+    }
+    expect(recorded.ask).toHaveBeenCalledOnce();
+  });
+
+  it("#6988: Quit anyway quits, asked once", async () => {
+    recorded.ask.mockReturnValue(1);
+    loses(await startWith("darwin", []));
+    expect(quit()).toBe(true);
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    await gone();
+    expect(recorded.ask).toHaveBeenCalledOnce();
+  });
+
+  it.each<[string, (window: FakeWindow) => void]>([
+    ["crashed", (win) => win.webContents.emit("render-process-gone", {}, { reason: "crashed" })],
+    ["loads again", (win) => void commit(win, PAGE)],
+    ["is still to load", (win) => void commit(win, "data:text/html,")],
+    ["goes as the Mac shuts down", () => emit("shutdown")],
+  ])("#6988: a quit asks and waits for nothing once the page %s", async (_, goes) => {
+    const window = await startWith("darwin", []);
+    loses(window);
+    goes(window);
+    quit();
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    await gone();
+    expect(recorded.ask).not.toHaveBeenCalled();
+    expect(recorded.sheet).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["put away", (window: FakeWindow) => window.close()],
     ["minimized", (window: FakeWindow) => (window.minimized = true)],
@@ -3122,6 +3307,33 @@ describe("#4760: the window the person closes on a Mac is put away", () => {
     return window;
   }
 
+  it("#7243: a covered chat stays followed unseen when the Mac window comes back", async () => {
+    const away = vi.fn();
+    recorded.session = { apply: async () => undefined, openTasks: () => new Set(), away };
+    const window = await shown();
+    const page = { sender: window.webContents, senderFrame: window.webContents.mainFrame };
+    const { origin } = (await recorded.handlers.get("clawtrate:hello")!(page)) as {
+      origin: string;
+    };
+    const onScreen = recorded.handlers.get("clawtrate:chat-on-screen")!;
+    onScreen(page, null);
+    await recorded.handlers.get("clawtrate:command")!(
+      page,
+      { type: "openSession", key: "plan" },
+      origin,
+    );
+    expect(away).toHaveBeenLastCalledWith(true);
+    onScreen(page, "plan");
+    expect(away).toHaveBeenLastCalledWith(false);
+    onScreen(page, null);
+    expect(away).toHaveBeenLastCalledWith(true);
+    window.close();
+    emit("activate", {}, false);
+    expect(away).toHaveBeenLastCalledWith(true);
+    onScreen(page, "plan");
+    expect(away).toHaveBeenLastCalledWith(false);
+  });
+
   it("#4760: closing keeps the same window, and the Dock icon, a second launch and a link bring it back; a minimized one stays in the Dock", async () => {
     const window = await shown();
     for (const back of [
@@ -3167,17 +3379,47 @@ describe("#4760: the window the person closes on a Mac is put away", () => {
     expect(focused()).toBe(true);
   });
 
-  it("#4760: the menu's commands reach the window shown, never one put away, and again once macOS shows it by its own menus", async () => {
+  it.each(["Settings…", "New Task"])(
+    "#7393: choosing %s restores the same window before sending the command once",
+    async (label) => {
+      const window = await shown();
+      const item = recorded.menu
+        .flatMap(({ submenu }) => (Array.isArray(submenu) ? submenu : []))
+        .find((entry) => entry.label === label)!;
+      const click = item.click as () => void;
+      window.minimized = true;
+      recorded.calls.length = 0;
+      click();
+      expect(recorded.calls).toEqual([
+        "restore",
+        "show",
+        "focus",
+        "send clawtrate:shortcut with data",
+      ]);
+      window.minimized = false;
+      window.close();
+      recorded.calls.length = 0;
+      click();
+      expect(recorded.calls).toEqual(["show", "focus", "send clawtrate:shortcut with data"]);
+      expect(recorded.windows).toHaveLength(1);
+      close(window);
+      expect(item.enabled).toBe(false);
+      emit("activate", {}, false);
+      expect(item.enabled).toBe(true);
+    },
+  );
+
+  it("#4760: the menu's keys reach the window shown, never one put away, and again once macOS shows it by its own menus", async () => {
     const window = await shown();
     const newTask = recorded.menu
       .flatMap(({ submenu }) => (Array.isArray(submenu) ? submenu : []))
-      .find((item) => item.label === "New Task")!.click as () => void;
+      .find((item) => item.label === "New Task")!.click as (...args: unknown[]) => void;
     recorded.calls.length = 0;
     newTask();
     expect(recorded.calls).toEqual(["send clawtrate:shortcut with data"]);
     window.close();
     recorded.calls.length = 0;
-    newTask();
+    newTask(undefined, undefined, { triggeredByAccelerator: true });
     expect(recorded.calls).toEqual([]);
     // The Window menu or the Dock icon's menu shows it, with no word to the app first.
     window.show();

@@ -1,7 +1,8 @@
-import type { Nodes } from "mdast";
+import type { Nodes, Root } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
+import { readReplyTags } from "../reply-tags.ts";
 
 /** What starts apart from the words before it: a block, or a table's cell. */
 const APART = new Set<Nodes["type"]>(["paragraph", "heading", "tableCell", "code"]);
@@ -40,9 +41,12 @@ function lostUnderscores(markdown: string, words: string): boolean {
 export function drawnWords(markdown: string, typed = false): string | null {
   const stack: Nodes[] = [];
   try {
-    stack.push(
-      fromMarkdown(markdown, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] }),
-    );
+    const tree: Root = fromMarkdown(markdown, {
+      extensions: [gfm()],
+      mdastExtensions: [gfmFromMarkdown()],
+    });
+    if (!typed) readReplyTags(tree, markdown);
+    stack.push(tree);
   } catch {
     // Deeply nested Markdown can exhaust the parser's stack.
     return null;
@@ -60,7 +64,8 @@ export function drawnWords(markdown: string, typed = false): string | null {
     const blocks = HOLDS_BLOCKS.has(node.type);
     for (let i = node.children.length - 1; i >= 0; i--) {
       const child = node.children[i]!;
-      const page = blocks && child.type === "html" && (typed || !NOT_SHOWN.test(child.value));
+      const page =
+        blocks && child.type === "html" && (typed || !NOT_SHOWN.test(child.value.trim()));
       stack.push(page ? { type: "code", value: child.value } : child);
     }
   }

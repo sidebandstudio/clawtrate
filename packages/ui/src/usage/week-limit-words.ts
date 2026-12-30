@@ -45,6 +45,8 @@ export const WEEK_LIMIT_WORDS = {
   pausedAlready: "New work is paused.",
   dailyLimit: "daily run limit",
   changed: "Its limit was changed since.",
+  /** In place of Undo's work, once the week of a limit for this week only is over. */
+  weekOver: "That limit was for one week only, and that week is over.",
   /** Before a message goes again at its plan's reset, `at`, with the pause still on then. */
   outlasts: (bot: string, until: number, at: string): string =>
     `${bot} has reached its weekly limit ${WEEK_LIMIT_WORDS.across} and is paused until ${weekEnds(until)}, so it can't try again at ${at} unless that limit changes.`,
@@ -121,6 +123,25 @@ export function refusalOver(
   if (now >= refused.resetsAt) return true;
   if (limit === undefined || JSON.stringify(limit) === first) return false;
   return limit === null || !limit.pause || !limit.held || limit.tokens > refused.tokens;
+}
+
+/**
+ * What a task says once its bot has reached its weekly limit: that its new work is paused, and until
+ * when, or that it can go on, as the engine's line in its main chat says. Null below the limit, once
+ * the week has turned, and where the limit isn't held or the week isn't known.
+ */
+export function limitReachedNote(
+  bot: Pick<Bot, "name" | "weekLimit">,
+  week: BotWeek | null,
+  now: number,
+): string | null {
+  const limit = limitNow(bot, week, now);
+  if (limit === null || !limit.held || week === null) return null;
+  if (now >= week.resetsAt || !past(week, limit.tokens)) return null;
+  const then = limit.pause
+    ? `New work is paused until ${weekEnds(week.resetsAt)}.`
+    : "It can go on: this is only a warning.";
+  return `${bot.name} has used its ${fullCount(limit.tokens)} tokens this week ${WEEK_LIMIT_WORDS.across}. ${then}`;
 }
 
 /** Runs this week that couldn't be counted, whole or in part. */

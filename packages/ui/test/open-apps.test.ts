@@ -2,7 +2,14 @@
 // one is made anew, and what lasts when the last place goes.
 import type { AppSource, BridgeCommand, ClawtrateBridge, ClawtrateState } from "@clawtrate/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { drawApp, openAlready, openApp, pendingAppWrites } from "../src/apps/open-apps.ts";
+import {
+  drawApp,
+  openAlready,
+  openApp,
+  pendingAppWrites,
+  sendKeptEntries,
+} from "../src/apps/open-apps.ts";
+import { forgetAppWrites } from "../src/kept-drafts.ts";
 
 const kept = new Map<string, string>();
 Object.assign(globalThis, {
@@ -19,14 +26,22 @@ Object.assign(globalThis, {
 
 let id = "";
 let apps = 0;
+let engine = "eng";
+let pairing = "";
+let listed = true;
 let refuse = false;
+let interrupt = false;
 let sent: BridgeCommand[] = [];
 let values: [string, string][] | undefined;
 const listeners = new Set<(state: ClawtrateState) => void>();
 const state = (connected = true) =>
   ({
-    connection: { status: connected ? "connected" : "reconnecting", gatewayId: "eng", target: 1 },
-    apps: Array.from({ length: 30 }, (_, n) => ({ id: `app-${n}`, changed: 0 })),
+    connection: {
+      status: connected ? "connected" : "reconnecting",
+      ...{ gatewayId: engine, target: 1, ...(pairing && { pairingId: pairing }) },
+    },
+    discovery: { botsRead: listed ? { gatewayId: engine } : null },
+    apps: Array.from({ length: 60 }, (_, n) => ({ id: `app-${n}`, version: 1, changed: 0 })),
   }) as unknown as ClawtrateState;
 let now = state();
 const go = (connected: boolean) => {
@@ -40,6 +55,11 @@ const bridge = {
     return () => listeners.delete(listener);
   },
   async invoke(command: BridgeCommand) {
+    if (interrupt && command.type === "writeApp") {
+      interrupt = false;
+      go(false);
+      return { outcome: "unknown" };
+    }
     sent.push(command);
     switch (command.type) {
       case "readAppSource":
@@ -68,8 +88,11 @@ const settled = () => new Promise((resolve) => setTimeout(resolve));
 const add = { n: 1, ops: [{ op: "add", collection: "sets", values: { reps: 5 } }] };
 
 beforeEach(() => {
+  listeners.clear();
   kept.clear();
   refuse = false;
+  interrupt = false;
+  [engine, pairing, listed] = ["eng", "", true];
   id = `app-${apps++}`;
   sent = [];
   values = undefined;
@@ -204,6 +227,8 @@ describe("the apps open in a window", () => {
     expect(sent.filter(({ type }) => type === "writeApp")).toEqual([]);
     expect(app.session.state).toMatchObject({ unsaved: 2, why: "Changed elsewhere." });
     app.session.discard();
+    expect(kept.size).toBe(1);
+    app.session.discard();
     expect(kept.size).toBe(0);
   });
 
@@ -309,5 +334,207 @@ describe("the apps open in a window", () => {
     const again = await open();
     expect(again.session.values()).toEqual([["deposit", "on"]]);
     expect(app.session.state.status).toBe("closed");
+  });
+});
+
+it("#6940: entries waiting for a purged app or a removed computer go, and no others", () => {
+  const key = (app: string) => `clawtrate.app-writes.${app}:write-1`;
+  for (const app of ["eng.app", "eng.app-2", "eng-2.app"]) kept.set(key(app), '{"id":"write-1"}');
+  forgetAppWrites("eng", "app");
+  expect([...kept.keys()]).toEqual([key("eng.app-2"), key("eng-2.app")]);
+  forgetAppWrites("eng");
+  expect([...kept.keys()]).toEqual([key("eng-2.app")]);
+});
+
+describe("the entries an earlier start left waiting", () => {
+  /** Make all entries in one offline session. Reopening online would send the first. */
+  const leave = async (entries = [5]) => {
+    const before = new Set(kept.keys());
+    const app = await open();
+    await settled();
+    go(false);
+    const frame = app.session.open(() => {});
+    for (const [index, reps] of entries.entries()) {
+      frame.receive({
+        appWrite: { n: index + 1, ops: [{ op: "add", collection: "sets", values: { reps } }] },
+      });
+    }
+    app.stop();
+    go(true);
+    sent = [];
+    return [...kept.keys()].find((key) => !before.has(key))!;
+  };
+  const writes = () => sent.filter((each) => each.type === "writeApp");
+
+  it("#7832: go in order and once, without their app being opened", async () => {
+    await leave([5, 7]);
+    const [first, second] = [...kept.keys()];
+    await Promise.all([sendKeptEntries(bridge), sendKeptEntries(bridge)]);
+    expect(writes()).toMatchObject([
+      { appId: id, writeId: first!.split(":")[1], ops: [{ values: { reps: 5 } }] },
+      { appId: id, writeId: second!.split(":")[1], ops: [{ values: { reps: 7 } }] },
+    ]);
+    await vi.waitFor(() => expect(kept.size).toBe(0));
+    await sendKeptEntries(bridge);
+    expect(writes()).toHaveLength(2);
+  });
+
+  it("#7832: go once when the app is opened at that moment", async () => {
+    await leave();
+    const all = sendKeptEntries(bridge);
+    const app = await open();
+    await all;
+    await vi.waitFor(() => expect(kept.size).toBe(0));
+    expect(writes()).toHaveLength(1);
+    expect(app.session.state).toMatchObject({ status: "ready", pending: 0 });
+  });
+
+  it("#7832: go from two windows under the one id the engine takes once", async () => {
+    const key = await leave();
+    vi.resetModules();
+    const other = await import("../src/apps/open-apps.ts");
+    expect(other.sendKeptEntries).not.toBe(sendKeptEntries);
+    await Promise.all([sendKeptEntries(bridge), other.sendKeptEntries(bridge)]);
+    await vi.waitFor(() => expect(kept.size).toBe(0));
+    expect(writes()).toHaveLength(2);
+    expect(new Set(writes().map(({ writeId }) => writeId))).toEqual(new Set([key.split(":")[1]]));
+  });
+
+  it("#7832: one the engine refuses stays, isn't sent again, and shows once the app is opened", async () => {
+    await leave();
+    refuse = true;
+    await sendKeptEntries(bridge);
+    expect(writes()).toHaveLength(1);
+    expect(kept.size).toBe(1);
+    const app = await open();
+    expect(app.session.state).toMatchObject({ unsaved: 1, why: "Changed." });
+    app.stop();
+    sent = [];
+    await sendKeptEntries(bridge);
+    expect(sent).toEqual([]);
+    expect(kept.size).toBe(1);
+  });
+
+  it("#7832: go one app after the other, and only once the engine has said its apps", async () => {
+    const one = id;
+    await leave();
+    const two = (id = `app-${apps++}`);
+    await leave();
+    listed = false;
+    go(true);
+    await sendKeptEntries(bridge);
+    expect(sent).toEqual([]);
+    listed = true;
+    go(true);
+    await sendKeptEntries(bridge);
+    const order = sent.flatMap((each) =>
+      each.type === "readAppSource" || each.type === "writeApp" ? [[each.type, each.appId]] : [],
+    );
+    expect(order).toEqual([
+      ["readAppSource", one],
+      ["writeApp", one],
+      ["readAppSource", two],
+      ["writeApp", two],
+    ]);
+  });
+
+  it("#7832: stay when someone else made them, on another engine, or before entries said whose they are", async () => {
+    pairing = "device-a";
+    go(true);
+    const key = await leave();
+    pairing = "device-b";
+    go(true);
+    await sendKeptEntries(bridge);
+    [engine, pairing] = ["other", "device-a"];
+    go(true);
+    await sendKeptEntries(bridge);
+    engine = "eng";
+    go(true);
+    const entry = kept.get(key)!;
+    const { pairing: _made, ...before } = JSON.parse(entry);
+    kept.set(key, JSON.stringify(before));
+    await sendKeptEntries(bridge);
+    expect(sent).toEqual([]);
+    kept.set(key, entry);
+    await sendKeptEntries(bridge);
+    expect(writes()).toHaveLength(1);
+  });
+
+  it("#7832: a send interrupted by a disconnect resumes only for the same pairing", async () => {
+    pairing = "device-a";
+    go(true);
+    const first = await leave([5, 7]);
+    interrupt = true;
+    await sendKeptEntries(bridge);
+    expect(now.connection.status).toBe("reconnecting");
+    expect(kept.size).toBe(2);
+
+    pairing = "device-b";
+    go(true);
+    await sendKeptEntries(bridge);
+    await settled();
+    expect(writes()).toEqual([]);
+    expect(kept.size).toBe(2);
+
+    go(false);
+    pairing = "device-a";
+    go(true);
+    await sendKeptEntries(bridge);
+    await vi.waitFor(() => expect(kept.size).toBe(0));
+    expect(writes()).toMatchObject([
+      { writeId: first.split(":")[1], ops: [{ values: { reps: 5 } }] },
+      { ops: [{ values: { reps: 7 } }] },
+    ]);
+  });
+
+  it("#7832: an app still on screen accepts entries after pairing again", async () => {
+    pairing = "device-a";
+    go(true);
+    const app = await open();
+    const release = drawApp(app, engine, id);
+    const frame = app.session.open(() => {});
+    await settled();
+    pairing = "device-b";
+    go(true);
+    expect(app.session.state.status).toBe("ready");
+    frame.receive({ appWrite: add });
+    await settled();
+    expect(writes()).toHaveLength(1);
+    expect(app.session.state.pending).toBe(0);
+    release();
+  });
+
+  it("#7832: after pairing again, leaving the app stops its session and keeps waiting entries", async () => {
+    pairing = "device-a";
+    go(true);
+    const app = await open();
+    const release = drawApp(app, engine, id);
+    await settled();
+    pairing = "device-b";
+    go(true);
+    go(false);
+    app.session.open(() => {}).receive({ appWrite: add });
+    expect(kept.size).toBe(1);
+    const waiting = [...kept];
+    release();
+    await settled();
+    go(true);
+    await settled();
+    expect(app.session.state.status).toBe("closed");
+    expect(writes()).toEqual([]);
+    expect([...kept]).toEqual(waiting);
+  });
+
+  it("#7832: what was set on a page saved as an app waits until it is opened", async () => {
+    values = [["a", "1"]];
+    const app = await open();
+    go(false);
+    app.session.open(() => {}).receive({ kept: [["a", "2"]] });
+    app.stop();
+    go(true);
+    sent = [];
+    await sendKeptEntries(bridge);
+    expect(sent).toEqual([]);
+    expect(kept.size).toBe(1);
   });
 });

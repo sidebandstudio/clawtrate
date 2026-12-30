@@ -134,8 +134,16 @@ it("#6864: an answer beside words an older build kept is a message with all of b
       const next = await openWindow();
       next.boxBegun(HOME, words);
       const seen = await wherever(() => next.writeWords(HOME, now, answer("q2")));
+      // When two different drafts go, the words go first and the recipient hold goes last.
+      const clearsHold = now === "" && entry !== alone;
+      if (clearsHold) {
+        const recipient = `clawtrate.draft-hand-to.${HOME}`;
+        expect(ends.at(-2)?.get(recipient)).toBe("null");
+        expect(ends.at(-1)?.has(recipient)).toBe(false);
+        expect(seen.at(-2)).toEqual(["", null]);
+      }
       expect(seen.at(-1)).toEqual(now === "" ? ["", null] : [now, "q2"]);
-      for (const each of seen.slice(0, -1)) expect(each).toEqual([words, null]);
+      for (const each of seen.slice(0, clearsHold ? -2 : -1)) expect(each).toEqual([words, null]);
     }
   }
 });

@@ -18,7 +18,13 @@ import {
 } from "../src/legacy-drafts.ts";
 import { writeWords } from "../src/secret-draft.ts";
 import { followStorageWrites } from "../src/storage-writes.ts";
-import { isCopiedDraft, type DraftCopyHost, type DraftCopyState } from "@clawtrate/core";
+import {
+  isCopiedDraft,
+  MAX_APP_WRITES,
+  type DraftCopyHost,
+  type DraftCopyState,
+} from "@clawtrate/core";
+import { pendingAppWrites } from "../src/apps/open-apps.ts";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import type * as Files from "node:fs";
@@ -629,6 +635,60 @@ it.skipIf(process.platform === "win32")(
     expect(statSync(join(dir, "words")).mode & 0o777).toBe(0o600);
   },
 );
+
+it("#6940: two windows keep separate entries and a discard leaves only the other one", async () => {
+  const dir = tempDir("app-writes-");
+  const { store, open } = await start(dir);
+  const prefix = "clawtrate.app-writes.e1.gym:";
+  const entry = (id: string) => JSON.stringify({ id, change: { values: [["units", id]] } });
+  store.setItem(prefix + "kg", entry("kg"));
+  await step();
+  expect(fileOf(dir)).toEqual({ [prefix + "kg"]: entry("kg") });
+  await open();
+  store.setItem(prefix + "lb", entry("lb"));
+  store.removeItem(prefix + "kg");
+  await step();
+  expect(fileOf(dir)).toEqual({ [prefix + "lb"]: entry("lb") });
+  const lost = await start(dir);
+  expect(lost.store.getItem(prefix + "kg")).toBeNull();
+  expect(lost.store.getItem(prefix + "lb")).toBe(entry("lb"));
+});
+
+it("#6940: a full queue of large escaped entries fits the copy beside a chat draft", async () => {
+  const dir = tempDir("app-writes-");
+  const store = storageOf();
+  store.room = 5 * 1024 * 1024;
+  const text = "\\".repeat(4_000);
+  const values = { a: text, b: text };
+  const prefix = "clawtrate.app-writes.e1.gym:";
+  for (let n = 0; n < MAX_APP_WRITES; n++) {
+    const id = String(n);
+    const ops = [1, 2, 3].map((i) => ({ op: "add", id: `${n}-${i}`, collection: "sets", values }));
+    store.setItem(prefix + id, JSON.stringify({ id, change: { ops } }));
+  }
+  store.setItem(WORDS, "Water the beds");
+  await start(dir, store);
+  const lost = storageOf();
+  lost.room = store.room;
+  await start(dir, lost);
+  expect(pendingAppWrites("e1", "gym")).toBe(MAX_APP_WRITES);
+  expect(lost.getItem(prefix + "0")).toBe(store.getItem(prefix + "0"));
+  expect(lost.getItem(WORDS)).toBe("Water the beds");
+});
+
+it("#6940: a disk too full for a refusal cannot leave a waiting copy to send", async () => {
+  const dir = tempDir("app-writes-");
+  const { store } = await start(dir);
+  const name = "clawtrate.app-writes.e1.gym:w1";
+  const entry = { id: "w1", change: { values: [["units", "kg"]] } };
+  store.setItem(name, JSON.stringify(entry));
+  await step();
+  expect(fileOf(dir)).toHaveProperty([name]);
+  disk.full = true;
+  store.setItem(name, JSON.stringify({ ...entry, refused: "Changed elsewhere." }));
+  await step();
+  expect((await start(dir)).store.getItem(name)).toBeNull();
+});
 
 it("#6864: a draft and what it answers are in the copy as one entry, line for line, and back as that", async () => {
   const dir = tempDir("unsent-words-");

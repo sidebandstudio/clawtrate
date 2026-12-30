@@ -28,8 +28,9 @@ export type EffectHandler = (
   rest?: (resting: boolean) => void,
 ) => Promise<EffectReport | undefined>;
 
-/** The longest a timer can wait: past it, Node fires at once. */
-export const MAX_WAIT_MS = 2 ** 31 - 1;
+/** A timer can pause while the computer sleeps. Look at the wall clock again this soon
+ * while work waits for a deadline, even if nothing else wakes the worker. */
+export const MAX_WAIT_MS = 30_000;
 
 export interface WorkerOptions {
   /** One an effect kind. An effect with none is marked failed. */
@@ -309,8 +310,6 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
             }
           }
           if (delay !== Infinity) {
-            // No longer than a timer can hold: a far deadline is waited for in steps, each waking to
-            // look again, and nothing is run before it is due.
             const step = Math.min(delay, MAX_WAIT_MS);
             const until = now() + step;
             if (armedUntil === null || until < armedUntil) {

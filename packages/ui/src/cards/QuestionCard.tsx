@@ -48,6 +48,7 @@ import {
 import { failureWords, pressQuestion, type QuestionPress, type Refusal } from "./question-press.ts";
 import { secretOver } from "./placement.ts";
 import { settlingRaw } from "./raw.ts";
+import { useAnswerMask } from "../answer-mask.tsx";
 import { useBridge } from "../bridge.tsx";
 import { QuestionText } from "../Markdown.tsx";
 import { shownStamp } from "../stamp.ts";
@@ -55,10 +56,8 @@ import { clockTime, engineMachine } from "../format.ts";
 import { draftScopeOf } from "../legacy-drafts.ts";
 
 /**
- * Raw for a question: the record as the gateway sent it, which the engine keeps
- * (`question.requested`, or the same record from `question.list`). The engine
- * keeps the answers of a settled question but not the event that settled it,
- * so Raw says so and invents no event.
+ * Raw for a question shows the engine's request with its answer, or the gateway's
+ * original question and any separate records of how it was settled.
  */
 function questionRaw(card: Question, on?: string): RawContent {
   const notes: string[] = [];
@@ -252,6 +251,7 @@ export function QuestionCardView({
 
   return (
     <PendingQuestion
+      key={draftKeyOf(env, card.id)}
       card={card}
       domId={domId}
       name={name}
@@ -332,11 +332,13 @@ function PendingQuestion({
   // Why the last press wasn't taken, when core refused it without recording it on the card.
   const [refused, setRefused] = useState<Refusal | null>(null);
   const busy = card.submitting || pressing;
+  const { mask, hide } = useAnswerMask(draftKey, busy || readOnly || over);
 
   const ready = !over && readyToSend(items, drafts);
 
   const press = (command: QuestionPress) => {
     if (busy) return;
+    hide();
     setPressing(true);
     setRefused(null);
     const over = card.error;
@@ -362,14 +364,17 @@ function PendingQuestion({
   const choose = (item: QuestionItem, index: number) => {
     if (busy || readOnly) return;
     // Choosing an option clears the typed answer; several answers toggle.
+    if (item.secret) hide();
     const next = { ...drafts, [item.id]: chooseOption(item, draftFor(item.id), index) };
     setDrafts(next);
     setFocusIndex((current) => ({ ...current, [item.id]: index }));
     if (instant) submit(next);
   };
 
-  const type = (item: QuestionItem, own: string) =>
+  const type = (item: QuestionItem, own: string) => {
+    if (own === "" && item.secret) hide();
     setDrafts({ ...drafts, [item.id]: typedDraft(own) });
+  };
 
   const optionRefs = useRef<Record<string, Array<HTMLButtonElement | null>>>({});
 
@@ -421,6 +426,12 @@ function PendingQuestion({
       return;
     }
     if (event.key === "Escape" && !readOnly) {
+      // The key that cleared the field can't also skip the question or close its dialog.
+      if (event.repeat || busy) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       const target = event.target as HTMLElement;
       const field = target.closest<HTMLElement>("[data-question]");
       const id = field?.dataset.question;
@@ -488,6 +499,7 @@ function PendingQuestion({
       )}
       {(over ? [] : items).map((item, number) => {
         const draft = draftFor(item.id);
+        const answer = mask(item.secret ? item.id : null, draft.own, several ? number : undefined);
         const focused = focusIndex[item.id] ?? draft.picked[0] ?? 0;
         const title = titleWords(card, item);
         return (
@@ -536,6 +548,7 @@ function PendingQuestion({
             {item.allowsOther && !readOnly && (
               <div className="own-answer" data-keeps-words="" onMouseDown={focusField}>
                 <textarea
+                  {...answer.field}
                   rows={1}
                   aria-label={ownAnswerName(several, number)}
                   placeholder={QUESTION_WORDS.ownAnswer}
@@ -560,6 +573,7 @@ function PendingQuestion({
                     }
                   }}
                 />
+                {answer.control}
                 {instant && (
                   <button
                     type="button"

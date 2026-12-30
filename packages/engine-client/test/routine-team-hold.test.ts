@@ -54,6 +54,18 @@ describe("a routine held for its bot team's chat", () => {
   });
 });
 
+it("#7013: a routine that came with its bot from another computer says so, and one from anywhere else doesn't", () => {
+  const machine = "machine:mac-1:wren:5:routine:standup";
+  expect(of({ pausedReason: "imported", madeBy: "import", sourceId: machine })).toMatchObject({
+    pausedReason: "imported",
+    movedHere: true,
+  });
+  for (const sourceId of [undefined, null, "openclaw:0a:schedule:default:j", "hermes:0a:x"])
+    expect(of({ pausedReason: "imported", sourceId }), String(sourceId)).not.toHaveProperty(
+      "movedHere",
+    );
+});
+
 it("#6775: a personal pause carries the team check separately and older run notes give no replacement advice", () => {
   const old =
     "The original team chat couldn't be confirmed. Make a new routine in the team chat you want.";

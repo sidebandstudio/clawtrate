@@ -22,6 +22,7 @@ import {
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
+import { readReplyTags } from "@clawtrate/engine/reply-tags";
 import {
   createContext,
   memo,
@@ -39,13 +40,14 @@ import {
 } from "react";
 import { useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx";
 import { haptic } from "./haptics.ts";
-import { newDraft, type Draft } from "./routines/draft.ts";
-import { Editor } from "./routines/Editor.tsx";
+import { newDraft } from "./routines/draft.ts";
+import { Editor, type EditorTarget } from "./routines/Editor.tsx";
 import { NEAR_BOTTOM_PX, useHoldPlace } from "./hold-place.ts";
 import { pressPlace } from "./press-place.ts";
 import { rowAtEdge } from "./reading-line.ts";
 import { copyText } from "./clipboard.ts";
 import { wordsShown } from "./cards/question-draft.ts";
+import { typedMarkup } from "./reply-markup.ts";
 import { htmlOfMarkdown } from "./rich-copy.ts";
 import { arrivesWhole } from "./whole-reply.ts";
 import { messageOfWords, namedAfter, quotedAs, type Sent } from "./whose.ts";
@@ -145,7 +147,7 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
     transcript: { reactions },
   } = env;
   const bridge = useBridge();
-  const [routine, setRoutine] = useState<Draft | null>(null);
+  const [routine, setRoutine] = useState<EditorTarget | null>(null);
   const makeRoutine = useMemo(
     () =>
       routineBot
@@ -157,10 +159,15 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
               Date.now(),
               routines.omitted === 0,
             );
-            setRoutine({ ...blank, text });
+            setRoutine({
+              mode: "new",
+              botId: routineBot,
+              from: { ...blank, text },
+              source: { chat: taskKey },
+            });
           }
         : undefined,
-    [routineBot, bridge],
+    [routineBot, bridge, taskKey],
   );
   const closeRoutine = useCallback(() => setRoutine(null), []);
   const controls = useMemo(
@@ -185,7 +192,9 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
           {children}
         </RepliesContext.Provider>
       </ControlsContext.Provider>
-      {routine && <RoutineFromMessage draft={routine} onClose={closeRoutine} announce={announce} />}
+      {routine && (
+        <RoutineFromMessage target={routine} onClose={closeRoutine} announce={announce} />
+      )}
     </MessageContext.Provider>
   );
 }
@@ -195,11 +204,11 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
  * words, which the person names, schedules and creates there. Cancel leaves the chat as it was.
  */
 function RoutineFromMessage({
-  draft,
+  target,
   onClose,
   announce,
 }: {
-  draft: Draft;
+  target: EditorTarget;
   onClose: () => void;
   announce: (text: string) => void;
 }) {
@@ -207,7 +216,7 @@ function RoutineFromMessage({
   return (
     <Editor
       state={state}
-      target={{ mode: "new", botId: draft.botId, from: draft }}
+      target={target}
       onClose={onClose}
       onSaved={() => {
         onClose();
@@ -983,7 +992,12 @@ export function MessageActions({
   // A message drawn in part is read whole first; one that can't be is said, and nothing is copied.
   const copyWhole = (of: MessageRef) =>
     wholeMessageText(of, reads).then(
-      (text) => copy(text, "text", htmlOfMarkdown(text, of.role === "user")),
+      (text) =>
+        copy(
+          text,
+          "text",
+          htmlOfMarkdown(text, of.role === "user" ? typedMarkup() : readReplyTags),
+        ),
       (error: unknown) =>
         env.announce(`${CUT_WORDS.copyFailed} ${error instanceof Error ? error.message : error}`),
     );

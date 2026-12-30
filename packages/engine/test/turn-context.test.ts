@@ -31,6 +31,7 @@ import {
   NAMED_FILE_TEXT,
   NOTE_CLOSE,
   SKILL_TEXT,
+  TOOL_SERVER_TEXT,
   TRASH_TEXT,
 } from "../src/situation.ts";
 import type { TurnContext } from "../src/wire/frames.ts";
@@ -171,6 +172,7 @@ describe("previewing a task's next turn", () => {
     const situation = context.parts.at(-1)!.text;
     expect(situation).toContain(LEARN_TEXT);
     expect(situation).toContain(SKILL_TEXT);
+    expect(situation).toContain(TOOL_SERVER_TEXT);
 
     await turn(peer, taskId, "What's next?");
     expect(agent.opened[0]?.instructions).toBe(textOf(context));
