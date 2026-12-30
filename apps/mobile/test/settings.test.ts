@@ -2899,7 +2899,9 @@ describe("Limits on iPhone", () => {
     expect(screen.text()).toContain("2,000 tokens");
     expect(screen.text()).toContain("Only an Owner or a Manager");
     expect(() => screen.byId("week-limit-open")).toThrow();
-    expect(screen.send.mock.calls.map(([c]) => c.type)).toEqual(["readUsageLimits"]);
+    // Settings also reads what bots know about the person, which the engine keeps to them.
+    const asked = screen.send.mock.calls.map(([c]) => c.type);
+    expect(asked.filter((type) => type !== "listProfileItems")).toEqual(["readUsageLimits"]);
   });
 
   it("#8203: older engines and disconnected computers explain why neither limit can be edited", async () => {
