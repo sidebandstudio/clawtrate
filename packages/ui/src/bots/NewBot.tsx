@@ -267,6 +267,7 @@ type FirstDraft = {
   url: string | null;
   gatewayId: string | null;
   name: string;
+  typedName?: boolean;
   job?: string;
   jobs?: JobDrafts | undefined;
   picture?: PictureDraft | null;
@@ -369,6 +370,7 @@ export function NewBot({
           ...freshDraft(botHomeId),
           ...idOf(firstDraftFor(connection)),
           name: firstDraftFor(connection)?.name ?? FIRST_BOT_NAME,
+          typedName: firstDraftFor(connection)?.typedName === true,
           picture: firstDraftFor(connection)?.picture ?? null,
           job: firstDraftFor(connection)?.job ?? "",
           jobs: firstDraftFor(connection)?.jobs,
@@ -546,7 +548,7 @@ export function NewBot({
   const clock = useUsedUpClock(accounts.accounts);
   const keepFirstDraft = (
     typed: Pick<Draft, "id" | "name" | "job" | "jobs" | "picture" | "request" | "permissions"> &
-      Pick<Draft, "picked" | "named">,
+      Pick<Draft, "picked" | "named" | "typedName">,
     account: string | null,
     starters = ticked,
   ) => {
@@ -557,6 +559,7 @@ export function NewBot({
       url: gateway,
       gatewayId: openedOn,
       name,
+      ...(typed.typedName && { typedName: true }),
       ...(job ? { job } : {}),
       ...(jobs ? { jobs } : {}),
       ...(picture ? { picture } : {}),
@@ -849,7 +852,8 @@ export function NewBot({
     remember(firstDraft(openedOn), back);
     const { id, name, job = "", jobs, request = "", picked, picture = null, account } = back;
     const own = { id, name, job, jobs, request, picked, picture, ...choiceOf(back) };
-    setDraftState({ ...freshDraft(homeId), ...own, named: back.named });
+    const typedName = back.typedName === true;
+    setDraftState({ ...freshDraft(homeId), ...own, typedName, named: back.named });
     setSignedIn(account);
     setStartShown(back.start ?? null);
     setTicked(back.starters ?? []);
@@ -1955,7 +1959,9 @@ export function NewBot({
                   placeholder={FIRST_BOT_NAME}
                   value={draft.name}
                   disabled={preparing || held}
-                  onChange={(event) => setDraft((was) => ({ ...was, name: event.target.value }))}
+                  onChange={(event) =>
+                    setDraft((was) => ({ ...was, name: event.target.value, typedName: true }))
+                  }
                 />
               </label>
               <div className="b-field">
