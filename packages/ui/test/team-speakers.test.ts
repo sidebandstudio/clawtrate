@@ -71,6 +71,8 @@ type Given = {
   wordless?: true;
   /** The helper's task that waits on the person, though it answered. */
   waits?: string;
+  /** A direct message after the lead's run. */
+  direct?: "no-reply" | "stopped";
   request?: "waiting" | "stopped" | "missing";
 };
 
@@ -86,6 +88,7 @@ function chatOf(
   ended: NonNullable<Given["ended"]> = {},
   answers: typeof ASKS = ASKS,
   wordless = false,
+  direct?: Given["direct"],
 ) {
   let n = 0;
   const event = (kind: string, payload: Record<string, unknown>): StoredEvent => {
@@ -129,6 +132,21 @@ function chatOf(
   const tasks: Record<string, { key: string }[]> = { lark: [{ key: CHAT }], moss: [], reed: [] };
   for (const { taskId, botId } of ASKS)
     if (listed.includes(taskId)) tasks[botId]!.push({ key: taskId });
+  if (direct) {
+    const taskId = "moss-direct";
+    const botId = "moss";
+    tasks.moss!.push({ key: taskId });
+    events.push(
+      message("direct", "Send the table.", { handedTo: { taskId, botId, state: "open" } }),
+    );
+    events.push(event("handoff.target", { taskId, targetState: "open", targetEnd: direct }));
+    if (direct === "stopped") {
+      const runs = [{ taskId, botId, turnId: "direct-run", was: "waiting" }];
+      events.push(
+        message("stop", "The team was stopped.", { role: "system", chatStopped: { runs } }),
+      );
+    }
+  }
   const folded = applyEvents(empty, events);
   return { transcript: transcriptOf(CHAT, folded, T0, undefined, [...bots], tasks), tasks };
 }
@@ -138,7 +156,7 @@ async function draw({ route = "open", actions = 0, cut, ...given }: Given = {}) 
   const { bots = BOTS, ended = {}, members } = given;
   const answers = given.reversed ? ASKS.toReversed() : ASKS;
   const { listed = ASKS.map(({ taskId }) => taskId).filter((id) => !(id in ended)) } = given;
-  const { transcript, tasks } = chatOf(listed, bots, ended, answers, given.wordless);
+  const { transcript, tasks } = chatOf(listed, bots, ended, answers, given.wordless, given.direct);
   const by = { at: T0 + 180_000, runId: "r1", messageId: null };
   const asked = ASKS.map(
     ({ taskId, botId }) =>
@@ -160,6 +178,40 @@ async function draw({ route = "open", actions = 0, cut, ...given }: Given = {}) 
         ...{ kind: "answer", text: said, pictures: [], files: [], ...(cut && { cut }) },
       }) as TeamEntry,
   );
+  if (given.direct) {
+    const at = T0 + 20 * 60_000;
+    const taskKey = "moss-direct";
+    const who = { taskKey, botId: "moss", asked: { at, runId: null, messageId: "direct" } };
+    const stopped = given.direct === "stopped";
+    const turnId = "direct-run";
+    asked.push({
+      ...who,
+      state: given.direct,
+      actions: 0,
+      run: {
+        ...transcript.runs[0]!,
+        id: turnId,
+        state: stopped ? "stopped" : "completed",
+        steps: [],
+        startedAt: at,
+        endedAt: at + 1000,
+      },
+    });
+    if (stopped) {
+      const card = questionCard({
+        id: "size",
+        turnId,
+        taskId: taskKey,
+        kind: "question",
+        prompt: "Which size?",
+        options: [],
+        status: "open",
+        answer: null,
+        createdAt: at,
+      });
+      entries.push({ ...who, kind: "question", id: "size", n: entries.length, at, card });
+    }
+  }
   const task = {
     ...{ key: CHAT, botId: "lark", title: "Parcel", status: "done", updatedAt: T0 },
     teamChat: { teamId: "t", route, botIds: ["lark", "moss", "reed"], atWork: false },
@@ -291,6 +343,24 @@ const waysIn = (node: Instance) =>
   node
     .findAll(({ type }) => type === "button")
     .filter((each) => /Open in |Open this message in /.test(nameOf(each)));
+
+it("#7113: a direct request that finished with no words back opens the helper's own chat", async () => {
+  const { root, opened } = await draw({ direct: "no-reply" });
+  const rows = host(root, (props) => props.className === "team-said");
+  const finished = rows.filter((row) => plain(row).includes("Moss finished"));
+  expect(finished).toHaveLength(1);
+  const ways = waysIn(finished[0]!);
+  expect(ways.map(nameOf)).toEqual(["Open in Moss"]);
+  await press(ways[0]!);
+  expect(opened).toEqual(["moss/moss-direct"]);
+});
+
+it("#7114: Stop all says a helper was waiting without claiming its question closed", async () => {
+  const { root } = await draw({ direct: "stopped" });
+  const [stop] = host(root, (props) => props["data-testid"] === "team-stopped");
+  expect(plain(stop!)).toContain("Stopped while waiting");
+  expect(plain(stop!)).not.toMatch(/closed|for you/);
+});
 
 it("#6683: in Team chat each short answer opens the task it was written in, though its bot did nothing else", async () => {
   const { root, opened } = await draw();

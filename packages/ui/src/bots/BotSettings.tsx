@@ -35,7 +35,7 @@ import {
   macTasks,
 } from "../settings/ComputerUsePage.tsx";
 import { OpenSettings } from "../settings-close.ts";
-import { screenStamp, shownStamp } from "../stamp.ts";
+import { screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
 import { BackIcon, ChevronIcon, ClockIcon } from "../icons.tsx";
 import { AccountChoices } from "./AccountChoices.tsx";
 import { settleBotSettingsRequest, settlement, useBotSettingsRequest } from "./settings-request.ts";
@@ -46,7 +46,9 @@ import { botNotYet } from "./asks-not-yet.ts";
 import { BotMessagesRow } from "./BotMessages.tsx";
 import { BotRules, RulesRow } from "./BotRules.tsx";
 import { hasMacLevel, MAC_LEVEL_WORDS, MacLevelChoice, useMacLevel } from "./MacLevel.tsx";
+import { useMacChange } from "./mac-change.ts";
 import { RunLimit } from "./RunLimit.tsx";
+import { useSwitchChange } from "./switch-change.ts";
 import {
   allowedRemoved,
   askOffer,
@@ -998,15 +1000,7 @@ export function BotSettings({
               key={bot.id}
               bot={bot}
               announce={announce}
-              save={async (on) => {
-                await bridge.invoke({
-                  type: "setBotComputer",
-                  botId: bot.id,
-                  on,
-                  stamp: await screenStamp(bridge, shownOn),
-                });
-                announce(on ? "Mac access on" : "Mac access off");
-              }}
+              shownOn={shownOn}
             />
           )}
           {rulesShown && (
@@ -1444,9 +1438,7 @@ function ProfileSwitch({
   admin: boolean;
   save: (on: boolean) => Promise<void>;
 }) {
-  // While a press goes, the switch shows what was chosen; then what the record has.
-  const [going, setGoing] = useState<boolean | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { going, error, press } = useSwitchChange(on, save);
   return (
     <FastSwitch
       id="bot-uses-profile"
@@ -1456,17 +1448,7 @@ function ProfileSwitch({
       line={error ?? usesProfileLine(name, going ?? on)}
       disabled={!admin || going !== null}
       refused={error !== null}
-      onSwitch={(next) => {
-        setError(null);
-        setGoing(next);
-        save(next).then(
-          () => setGoing(null),
-          (failure: unknown) => {
-            setGoing(null);
-            setError(failure instanceof Error ? failure.message : String(failure));
-          },
-        );
-      }}
+      onSwitch={press}
     />
   );
 }
@@ -1479,15 +1461,15 @@ function ComputerSwitch({
   name,
   bot,
   announce,
-  save,
+  shownOn,
 }: {
   name: string;
   bot: Bot;
   announce: (text: string) => void;
-  save: (on: boolean) => Promise<void>;
+  /** Where the page shown was read. */
+  shownOn: ShownStamp;
 }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, change, clear, line } = useMacChange([bot], name, announce);
   const level = useMacLevel(bot, name, announce);
   const bridge = useBridge();
   const state = useClawtrateState();
@@ -1502,16 +1484,11 @@ function ComputerSwitch({
         label={`Can use ${name}`}
         on={bot.canUseMac === true}
         disabled={busy}
-        // What the choice below says of a press is announced as it is.
-        refused={error !== null}
-        line={error ?? level.line ?? asks}
-        onSwitch={(next) => {
-          setError(null);
+        line={line(bot.id) ?? level.line ?? asks}
+        onSwitch={(on) => {
           level.clear();
-          setBusy(true);
-          void save(next)
-            .catch(() => setError("Couldn't change Mac access."))
-            .finally(() => setBusy(false));
+          const done = () => announce(on ? "Mac access on" : "Mac access off");
+          change(bot, { canUseMac: on }, { type: "setBotComputer", on }, done, shownOn);
         }}
       />
       {tasks > 0 && openSettings && computerUseShown(state, bridge) && (
@@ -1530,7 +1507,7 @@ function ComputerSwitch({
             bot={bot}
             mac={name}
             onChoose={(next) => {
-              setError(null);
+              clear();
               level.choose(next);
             }}
           />

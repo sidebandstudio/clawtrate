@@ -41,6 +41,7 @@ import {
   isActive,
   LIVE_UPDATES_NOT_STARTED,
   makeBotMainChat,
+  widgetsByRun,
   type ActionCall,
   type Bot,
   type ClawtrateState,
@@ -50,6 +51,7 @@ import {
   type ReplyQuote as SentQuote,
   type Step,
   type Task,
+  type WidgetSummary,
 } from "@clawtrate/core";
 import { runningTurn } from "@clawtrate/engine-client";
 import { teamTitle } from "../presentation/bot-teams.ts";
@@ -202,6 +204,7 @@ import {
 } from "../presentation/chat-menu.ts";
 import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
 import { StatusLine, useRunAnnouncement } from "../components/StatusLine.tsx";
+import { WidgetCard } from "../components/WidgetCard.tsx";
 import { MemoryReceipt } from "../components/MemoryReceipt.tsx";
 import {
   RunRecord,
@@ -2123,10 +2126,11 @@ export function Chat({
     );
     if (!row && "messageId" in goal) {
       const item = itemOf(transcript, goal.messageId);
+      const memory = goal === at && goal.query === undefined;
       row = rows.find((each) =>
         each.kind === "bot" && each.speaker
           ? each.id === item?.id
-          : each.kind === "received" && !each.routine && each.itemId === item?.id,
+          : each.kind === "received" && (!each.routine || memory) && each.itemId === item?.id,
       );
     }
     const key = row ? rowKey(row) : null;
@@ -2656,6 +2660,16 @@ export function Chat({
     drawn.keep(activeKeys);
     messaged.view.keep(activeKeys);
   }
+  const byId = useMemo(() => {
+    if (!state.widgets?.length) return;
+    const entries = new Map<string, WidgetSummary>();
+    for (const entry of state.widgets) {
+      if (entry.botId === task.botId) entries.set(entry.id, entry);
+    }
+    return entries;
+  }, [state.widgets, task.botId]);
+  const widgetRuns = byId?.size ? transcript?.runs : undefined;
+  const widgets = useMemo(() => widgetRuns && widgetsByRun(widgetRuns), [widgetRuns]);
   const renderRowRef = useRef<(row: ConversationRow, index: number) => ReactNode>(() => null);
   renderRowRef.current = (row: ConversationRow, index: number): ReactNode => {
     const key = rowKey(row);
@@ -2882,6 +2896,17 @@ export function Chat({
             ),
           )
         )}
+        {row.kind === "activity" &&
+          widgets
+            ?.get(row.id)
+            ?.map((id) => (
+              <WidgetCard
+                key={id}
+                entry={byId?.get(id)}
+                connection={state.connection}
+                readOnly={!may.writes}
+              />
+            ))}
         {parentId && count > 0 && (
           <Button
             label={replyCount(count)}
@@ -2949,6 +2974,8 @@ export function Chat({
       state.bots,
       state.tasksByBot,
       transcript?.runs,
+      widgets,
+      byId,
       transcript?.sessionId,
     ],
     () => ({}),

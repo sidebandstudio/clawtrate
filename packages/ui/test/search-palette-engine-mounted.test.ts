@@ -22,6 +22,7 @@ import { createEngineSession, RETRY_FIRST_MS } from "../../engine-client/src/ind
 import { bot, engine, peer, until, type Peer } from "../../engine-client/test/engine.ts";
 
 type Instance = {
+  children: (Instance | string)[];
   props: Record<string, unknown> & { children?: unknown };
   findAllByProps(props: Record<string, unknown>): Instance[];
 };
@@ -270,6 +271,70 @@ describe("a file search that stopped early", () => {
 });
 
 describe("Search with several computers", () => {
+  it("#7960: bot and chat results show and announce both Mac names and distinguish matching bots", async () => {
+    const at = await open();
+    const { state } = at.me.client;
+    const moss = {
+      ...state.bots[0]!,
+      id: "moss",
+      name: "Moss",
+      theme: "Garden",
+      isDefault: false,
+    };
+    const chat = {
+      key: "t9",
+      botId: moss.id,
+      title: "Mossy roof",
+      status: "idle",
+      updatedAt: null,
+    };
+    const mac = {
+      id: "background",
+      name: "This Mac",
+      current: false,
+      connected: true,
+      bots: [moss],
+      tasksByBot: { moss: [chat] },
+    } as unknown as BotHome;
+    const own = "This Mac, while Clawtrate is open";
+    await at.beside([
+      { id: "studio", name: "Studio", current: true, connected: true, bots: [], tasksByBot: {} },
+      { ...mac, thisMac: true },
+      {
+        ...mac,
+        id: "own",
+        name: own,
+        kind: "here",
+        bots: [moss, { ...moss, id: "fern" }],
+      },
+    ]);
+    await at.type("moss");
+    await at.finishSearch();
+    const first = "1 of 2 · Moss · Garden";
+    const second = "2 of 2 · Moss · Garden";
+    expect(at.results()).toEqual([
+      "Bot Moss, Garden, on This Mac",
+      `Bot ${first}, on ${own}`,
+      `Bot ${second}, on ${own}`,
+      "Task Mossy roof, Moss on This Mac",
+      `Task Mossy roof, ${first} on ${own}`,
+    ]);
+    const shown = (node: Instance | string): string =>
+      typeof node === "string" ? node : node.children.map(shown).join("");
+    const lines = (className: string) => tree!.root.findAllByProps({ className }).map(shown);
+    expect(lines("s-first")).toEqual(["Moss", first, second, "Mossy roof", "Mossy roof"]);
+    expect(lines("s-second")).toEqual([
+      "Garden · This Mac",
+      own,
+      own,
+      "Moss · This Mac",
+      `${first} · ${own}`,
+    ]);
+    await at.press(`Bot ${second}, on ${own}`);
+    expect(at.opened).toEqual([{ kind: "away", homeId: "own", botId: "fern" }]);
+    at.viewer.dispose();
+  });
+
   it.each(["bot", "chat"])(
     "#8128: Return waits for the selected %s on another computer or a new choice",
     async (kind) => {

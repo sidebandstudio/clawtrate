@@ -57,6 +57,17 @@ function addDays(ms: number, days: number): number {
   return startOfDay(date.getTime());
 }
 
+/** Nine on this calendar day, then the next local hour, at most its last whole minute. */
+function suggest(day: number, now: number): Date | null {
+  const at = new Date(day);
+  at.setHours(9, 0, 0, 0);
+  if (at.getTime() > now) return at;
+  const last = addDays(day, 1) - 60_000;
+  if (last <= now) return null;
+  at.setHours(new Date(now).getHours() + 1);
+  return new Date(Math.min(at.getTime(), last));
+}
+
 /** "Today", else the day's whole name. */
 const dayName = (ms: number, now: number) =>
   startOfDay(ms) === startOfDay(now) ? "Today" : DAY_NAMES[new Date(ms).getDay()]!;
@@ -178,7 +189,7 @@ export function Calendar({
   /** A recorded run: that run, never its routine's editor. */
   onOpenRun: (run: RoutineRun) => void;
   /** With admin access: a new routine that runs once on the day, from today on. */
-  onAdd: ((day: number) => void) | null;
+  onAdd: ((wall: Date) => void) | null;
 }) {
   // The day the view is about: the first of three, or the one day, or any day of its week.
   const [cursor, setCursor] = useState(() => startOfDay(now));
@@ -472,13 +483,17 @@ export function Calendar({
                 <h3 id={`${headId}-${dayIndex}`} className="r-cal-dayhead">
                   {dayName(day, now)} <span>{dateName(day)}</span>
                 </h3>
-                {onAdd && day >= today && (
+                {onAdd && suggest(day, now) && (
                   <button
                     type="button"
                     className="icon-button"
                     aria-label={`New routine on ${fullDate(day)}`}
                     title="New routine on this day"
-                    onClick={() => onAdd(day)}
+                    onClick={() => {
+                      // A press can arrive after the last minute, including after sleep.
+                      const wall = suggest(day, Date.now());
+                      if (wall) onAdd(wall);
+                    }}
                   >
                     <PlusIcon />
                   </button>

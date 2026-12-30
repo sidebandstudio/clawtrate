@@ -189,6 +189,7 @@ async function usable(page: Page, kind: Kind) {
 /** Opening sent nothing; the keyboard then answers once, in `key`. */
 async function answersOnce(page: Page, kind: Kind, key = DISK) {
   expect(await answers(page)).toEqual([]);
+  await expect(firstOf(page, kind)).toBeEnabled();
   if (kind === "approval") await page.keyboard.press("Enter");
   else {
     await page.keyboard.press("Space");

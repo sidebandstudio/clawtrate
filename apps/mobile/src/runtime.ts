@@ -27,6 +27,8 @@ import { engineCodes, forgetEngine, type EngineJoin, type SetupCodes } from "./e
 import {
   DEVICE_SESSION_ENDED,
   ENGINE_ATTACHMENTS,
+  pairedDevicesHost,
+  type PairedDevicesHost,
   type EngineClient,
 } from "@clawtrate/engine-client";
 import { shownComputer } from "../../../packages/engine/src/computer-name.ts";
@@ -36,7 +38,8 @@ import { LAN_NAME, sessionScope, type EngineSession } from "./host/engine-sessio
 import { createInlinePictures } from "./inline-pictures.ts";
 import { documentThumbnails } from "./presentation/document-previews.ts";
 import { countedHolds } from "./holds.ts";
-import { createPush, type Push } from "./push.ts";
+import { followWidgets } from "./widgets.ts";
+import { canStartActivity, createPush, type Push } from "./push.ts";
 import type { MarkEngine } from "./own-mark.ts";
 import { answerApproval } from "./approval-answers.ts";
 import { createIosHost, type IosHost } from "./host/index.ts";
@@ -72,7 +75,7 @@ export type Runtime = {
   generation: number;
   /** The app runs on an engine (`engine.ts`); without one, only the welcome screens show. */
   engine?: true;
-  work?: Pick<EngineClient, "follow" | "unfollow" | "record" | "bot">;
+  work?: Pick<EngineClient, "follow" | "unfollow" | "loadEarlier" | "record" | "bot">;
   /**
    * The session this phone joined the engine by, with a code (`engine-join.ts`), and what the
    * computer is called until the engine says its name: its host.
@@ -143,6 +146,7 @@ export type Runtime = {
   push?: Push;
   /** This iPhone marked as the owner's own there, on an engine it joined (`own-mark.ts`). */
   ownMark?: MarkEngine;
+  pairedDevices?: Pick<PairedDevicesHost, "list" | "rename" | "remove">;
 };
 
 /**
@@ -195,6 +199,11 @@ export function startRuntime(): Runtime {
     .filter(({ host }) => savedEngineUrl(host, ios.simulator) !== null);
   // Kept files of sessions this phone no longer has, as after a restore from a backup, go.
   ios.pickers.keptFolders(sessions.map(keptFolder));
+  if (ios.widgets) {
+    const paired = new Set(sessions.map(({ engineId }) => engineId));
+    for (const id of ios.widgets.storedEngines())
+      if (!paired.has(id)) void ios.widgets.forget(id).catch(() => {});
+  }
   const saved = sessions.map((joined) => createRuntime(ios, { joined }));
   machines.set(saved);
   return (runtime = saved[0] ?? createRuntime(ios, null));
@@ -279,6 +288,7 @@ function createRuntime(
           ? { credential: devEngine.credential }
           : { device: { id: joined!.id, token: joined!.token }, engineId: joined!.engineId },
         attachments,
+        ios.widgets !== undefined,
       )
     : { ...noEngine(), engine: null, dials: null };
   // Unsent drafts are kept in the Keychain only for an engine session this phone joined, each under
@@ -307,8 +317,9 @@ function createRuntime(
   // are kept by the engine's id. They go only after the session itself, and a saved value too
   // damaged to read never holds that up.
   const forgetKept = (engineId: string | null) => {
-    if (engineId === null) return;
+    if (engineId === null) return push?.stop();
     push?.forget(engineId);
+    void clearWidgets(engineId).catch(() => {});
     try {
       phoneReads.forget(engineId);
     } catch {
@@ -409,6 +420,21 @@ function createRuntime(
   const reads = historyStamps({ getState: client.store.get, subscribe: client.store.subscribe });
   const push =
     engine && ios.push ? createPush(ios.push, engine, READS_STORE, joined?.engineId) : null;
+  const widgetWrites =
+    engine &&
+    ios.widgets &&
+    followWidgets(
+      engine,
+      ios.widgets,
+      () => ended,
+      (botId) =>
+        !push || canStartActivity(push.device.get(), push.choices.get(), botId, Date.now()),
+      ios.widgetSample,
+    );
+  async function clearWidgets(engineId: string) {
+    await widgetWrites?.();
+    await ios.widgets?.forget(engineId);
+  }
   if (push) {
     let connectedAt = client.state.connection.connectedAt;
     client.store.subscribe(() => {
@@ -510,6 +536,9 @@ function createRuntime(
     ...(engine &&
       joined && {
         ownMark: engine,
+        pairedDevices: pairedDevicesHost(() =>
+          ended ? null : { client: engine, self: joined.id },
+        ),
         machines,
         engineSession: {
           ...(joined.engineId && { engineId: joined.engineId }),
@@ -538,6 +567,9 @@ function createRuntime(
               });
               // A late answer on the old connection must not overwrite the new session's work.
               await Promise.all([drafts.handOver(), openApps.handOver()]);
+              // A fresh pairing code can belong to another person on the same engine.
+              push?.forget(engineId);
+              await clearWidgets(engineId);
               return addMachine(ios, next, shown);
             }
             await letGo(() => ios.engineSessions.forget(joined));
@@ -632,6 +664,7 @@ export function sampleRuntime(base: Runtime, close: () => void): Runtime {
     setupCodes: _setupCodes,
     engineSession: _engineSession,
     ownMark: _ownMark,
+    pairedDevices: _pairedDevices,
     ...shell
   } = base;
   return {

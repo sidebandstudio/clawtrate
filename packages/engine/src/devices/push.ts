@@ -201,12 +201,25 @@ export interface PushClockTime {
   minute: number;
 }
 
+export interface KeptActivity {
+  route?: string;
+  turnId: string;
+  since: number;
+  address?: string;
+  sent?: "working" | "needsYou";
+}
+
 /**
  * What a device chose about its notifications, as `device.push.set` gives them with its address:
  * quiet hours in its own time zone, the kinds and the bots it switched off, tasks with their own
  * On or Off, which is over their bot's switch, and whether a code stands for the bot.
  */
 export interface PushChoices {
+  widgets?: string;
+  activityStart?: string;
+  // Engine only. The phone can supply an address for one turn through device.activity.set.
+  activities?: KeptActivity[];
+  widgetSentAt?: number;
   /** As the desktop's `QuietHours`: `on: false` is none at all. */
   quiet?: { on?: boolean; from: PushClockTime; to: PushClockTime; timeZone: string };
   /** Kinds the device wants none of, whatever the bot or task. */
@@ -328,7 +341,7 @@ export function pushChoicesFrom(payload: Record<string, unknown>): PushChoices |
  */
 export function pushAllowed(
   choices: PushChoices | null,
-  kind: PushKind,
+  kind: PushKind | "activity",
   botId: string,
   taskId: string,
   now: number,
@@ -336,7 +349,8 @@ export function pushAllowed(
   if (choices === null) return true;
   const { quiet, offKinds = [], off = [], tasks = [], offUntil } = choices;
   if (offUntil?.device != null && stillOff(offUntil.device, now)) return false;
-  if (offKinds.includes(kind === "disconnected" ? "failed" : kind)) return false;
+  if (kind !== "activity" && offKinds.includes(kind === "disconnected" ? "failed" : kind))
+    return false;
   if (quiet !== undefined && quiet.on !== false) {
     const minuteOf = (time: PushClockTime) => time.hour * 60 + time.minute;
     const parts = new Intl.DateTimeFormat("en-US", {
@@ -378,6 +392,7 @@ export interface PushNotifierOptions {
 }
 
 export interface PushNotifier {
+  post(body: object): Promise<number | "busy" | undefined>;
   /** Sends `moment` to each target on its own, after this call returns; it never throws. */
   notify(targets: readonly PushTarget[], moment: PushMoment): void;
   /** Ends what is being sent and sends nothing more. */
@@ -388,6 +403,7 @@ export function createPushNotifier(options: PushNotifierOptions): PushNotifier {
   const { url, clock, gone, kept, log = () => {} } = options;
   const closing = new AbortController();
   let inFlight = 0;
+  let screensInFlight = 0;
   const timers = new Set<() => void>();
   const wait = (ms: number): Promise<void> =>
     new Promise((resolve) => {
@@ -437,6 +453,15 @@ export function createPushNotifier(options: PushNotifierOptions): PushNotifier {
   };
 
   return {
+    async post(body) {
+      if (closing.signal.aborted || screensInFlight >= 4) return "busy";
+      screensInFlight++;
+      try {
+        return await attempt(JSON.stringify(body));
+      } finally {
+        screensInFlight--;
+      }
+    },
     notify(targets, moment) {
       if (closing.signal.aborted) return;
       let dropped = false;

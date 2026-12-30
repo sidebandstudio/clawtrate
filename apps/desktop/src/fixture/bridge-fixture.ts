@@ -36,6 +36,7 @@ import {
   readbackPending,
   resolveRequest,
   markQuestion,
+  CHANGED_WHILE_CHOOSING,
   GATEWAY_CHANGED_MESSAGE,
   cleanGatewayName,
   handedFileList,
@@ -1144,6 +1145,13 @@ export function createFixtureBridge(
     if (teamed) {
       sent.push(command);
       return teamed;
+    }
+    if (command.type === "removeWidget" && state.widgets) {
+      sent.push(command);
+      if (!sameStamp(command.stamp, gatewayStamp(state.connection)))
+        throw new Error(CHANGED_WHILE_CHOOSING);
+      set({ ...state, widgets: state.widgets.filter(({ id }) => id !== command.widgetId) });
+      return;
     }
     const ofApp = appsCommand(command, () => state, set);
     if (ofApp) {

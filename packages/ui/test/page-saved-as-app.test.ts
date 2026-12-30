@@ -8,6 +8,7 @@ import { AppCard, ChatApps, OpenAppContext } from "../src/apps/AppCard.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { AppSurface } from "../src/apps/AppSurface.tsx";
 import { InteractivePage, PageSurface } from "../src/work/InteractivePage.tsx";
+import { startVersion } from "../src/work/page-edits.ts";
 
 type Instance = {
   type: unknown;
@@ -41,10 +42,15 @@ vi.stubGlobal(
 );
 
 const listeners = { addEventListener() {}, removeEventListener() {} };
+const sheet = { focus: vi.fn(), scrollIntoView: vi.fn() };
+const find = vi.fn(() => sheet);
+const dataset = { motion: "" };
+vi.stubGlobal("CSS", { escape: (id: string) => id });
 vi.stubGlobal("window", { ...listeners, matchMedia: () => ({ ...listeners }) });
 vi.stubGlobal("document", {
   ...listeners,
-  documentElement: {},
+  documentElement: { dataset },
+  querySelector: find,
   createElement: () => ({}),
 });
 
@@ -61,7 +67,7 @@ const page = (artifactId: string, more: object = {}) =>
   }) as unknown as ChatFile;
 
 /** The names of the bar's buttons, for the page's second version, saved as an app. */
-async function buttons(apps: boolean, both = false) {
+async function buttons(apps: boolean, both = false, revision = false) {
   const files = [page("v1"), page("v2", { updates: "v1", page: "v1", app: "budget" })];
   const state = {
     connection: {
@@ -91,6 +97,7 @@ async function buttons(apps: boolean, both = false) {
       Fragment,
       null,
       createElement(InteractivePage, { taskKey: "chat", file: files[0]! }),
+      revision && createElement(InteractivePage, { taskKey: "chat", file: files[1]! }),
       both && createElement(AppCard, { file: files[1]! }),
     );
     const place = createElement(OpenAppContext.Provider, {
@@ -146,3 +153,29 @@ it.each(["app", "saved page revision"])(
     expect(confirm()).toBeUndefined();
   },
 );
+
+it("#7193: Show page focuses the named page before scrolling and respects both motion choices", async () => {
+  startVersion("v2");
+  await buttons(false, false, true);
+  const [group] = tree!.root.findAll((node) => node.props.role === "group");
+  const [show] = tree!.root.findAll(
+    (node) => node.type === "button" && node.props.children === "Show page",
+  );
+  for (const choice of ["usual", "system", "app"]) {
+    dataset.motion = choice === "app" ? "reduce" : "";
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: choice === "system" && query === "(prefers-reduced-motion: reduce)",
+    }));
+    sheet.focus.mockClear();
+    sheet.scrollIntoView.mockClear();
+    (show!.props.onClick as () => void)();
+    expect(sheet.focus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(sheet.focus).toHaveBeenCalledBefore(sheet.scrollIntoView);
+    expect(sheet.scrollIntoView).toHaveBeenCalledWith({
+      block: "start",
+      behavior: choice === "usual" ? "smooth" : "instant",
+    });
+  }
+  expect(find).toHaveBeenCalledWith('[data-page="v1"] > [role="group"]');
+  expect(group!.props).toMatchObject({ "aria-label": "Budget", tabIndex: -1 });
+});
