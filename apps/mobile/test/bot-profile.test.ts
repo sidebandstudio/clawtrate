@@ -52,6 +52,9 @@ vi.mock("../src/components/MessageActions.tsx", () => ({ useHeldText: () => unde
 const alert = vi.hoisted(() =>
   vi.fn<(title: string, line: string, choices: { text: string; onPress?: () => void }[]) => void>(),
 );
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native", async () => ({
   Alert: { alert },
   Modal: "Modal",

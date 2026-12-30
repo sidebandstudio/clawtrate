@@ -9,15 +9,12 @@ import {
   type BotReferences,
   type Store,
 } from "@clawtrate/core";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Alert, AppState, Modal, TextInput, View } from "react-native";
 import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ComponentRef,
-} from "react";
-import { Alert, AppState, Modal, ScrollView, TextInput, View } from "react-native";
+  KeyboardAwareScrollView,
+  type KeyboardAwareScrollViewRef,
+} from "react-native-keyboard-controller";
 import {
   blank,
   fileReplacement,
@@ -476,7 +473,7 @@ function GiveSheet({
     };
   }, []);
   useFormAlert(error);
-  const body = useRef<ComponentRef<typeof ScrollView>>(null);
+  const body = useRef<KeyboardAwareScrollViewRef>(null);
   useLayoutEffect(() => {
     if (error) body.current?.scrollTo({ y: 0, animated: false });
   }, [error]);
@@ -659,10 +656,10 @@ function GiveSheet({
             onPress: () => void give(),
           }}
         />
-        <ScrollView
+        <KeyboardAwareScrollView
           ref={body}
           testID="knowledge-body"
-          automaticallyAdjustKeyboardInsets
+          bottomOffset={S["space-3"]}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
             paddingHorizontal: S["space-4"],
@@ -735,7 +732,7 @@ function GiveSheet({
                 ))}
             </>
           )}
-        </ScrollView>
+        </KeyboardAwareScrollView>
       </ScreenFrame>
     </Modal>
   );
