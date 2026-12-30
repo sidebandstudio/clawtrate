@@ -130,8 +130,8 @@ export class SlackRoom extends InstallationRoom {
     "response:": RESPONSE_MS,
   };
   readonly #slack: Slack;
-  /** A pressed card's answer address, until the card is settled. */
-  readonly #cards = new Map<string, { response: string; until: number }>();
+  /** Once the result goes, only the expiry stays so another press can't replace it. */
+  readonly #cards = new Map<string, { response?: string; until: number }>();
   /** The notices that wait until Slack takes messages again, by question. */
   readonly #notices = new Map<string, symbol>();
   /** The lines about links that just ended, until each was said or given up. */
@@ -151,6 +151,7 @@ export class SlackRoom extends InstallationRoom {
     const now = this.parts.now();
     this.#unkept.expire(now);
     this.#unkeptToday.expire(now);
+    for (const [key, card] of this.#cards) if (card.until <= now) this.#cards.delete(key);
   }
 
   // --- The sign-in ---------------------------------------------------------------------------
@@ -609,7 +610,9 @@ export class SlackRoom extends InstallationRoom {
     if (came === "before") return;
     if (came !== "new") return this.host.background(this.#usedUp(came, spot, link));
     this.#given(link, response);
-    this.#cards.set(card, { response, until: now + RESPONSE_MS });
+    const key = `${linkId} ${card}`;
+    if ((this.#cards.get(key)?.until ?? 0) <= now)
+      this.#cards.set(key, { response, until: now + RESPONSE_MS });
     this.host.background(
       this.#deliver(link, spot, sharedOutside(action, action.channel), {
         eventId: pressId,
@@ -697,6 +700,12 @@ export class SlackRoom extends InstallationRoom {
     const result = quick ?? (await answer);
     // Of one that waits for its computer the engine's room tells more (`held`).
     if (result === "running" || result === "held") return void (await sign);
+    if (what.kind === "press") {
+      const key = `${link.linkId} ${what.card}`;
+      // A second press must not overwrite the result of the first.
+      if (this.#cards.get(key)?.response === spot.response) this.#cards.delete(key);
+      else if (result === "duplicate") return;
+    }
     const shown = await sign;
     if (shown === "status") await this.#status(link, spot.channel, thread, "active");
     // A repeat had its sign the first time.
@@ -1161,10 +1170,33 @@ export class SlackRoom extends InstallationRoom {
             await this.#call("chat.update", { channel: at, ts, text, attachments: [], ...QUIET }),
           );
         }
-        const card = this.#cards.get(what.card);
-        this.#cards.delete(what.card);
+        const key = `${link.linkId} ${what.card}`;
+        const card = this.#cards.get(key);
         // Slack lets only a press change what one person alone sees.
-        if (!card || card.until <= this.parts.now()) return { outcome: "failed", why: "too-late" };
+        if (!card?.response || card.until <= this.parts.now()) {
+          // A restart loses the response address, but the link still names just one reader.
+          if (
+            link.audience === "shared" &&
+            thread &&
+            what.posted === true &&
+            text &&
+            typeof send.eventId === "string" &&
+            send.eventId.startsWith("press-") &&
+            this.host.kept.get(`seen:${send.eventId}`)
+          )
+            return outcome(
+              await this.#call("chat.postEphemeral", {
+                channel,
+                thread_ts: thread,
+                user: link.senderId,
+                text,
+                ...look,
+              }),
+            );
+          return { outcome: "failed", why: "too-late" };
+        }
+        if (what.posted && text) this.#cards.set(key, { until: card.until });
+        else this.#cards.delete(key);
         return outcome(
           await this.#respond(
             card.response,

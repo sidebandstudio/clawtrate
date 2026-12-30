@@ -1,6 +1,12 @@
 import { HELP_CHECK_IDS, type HelpCheck, type HelpState } from "@clawtrate/core";
 import { expect, it } from "vitest";
-import { helpReport, offersReport, reportLink } from "../src/help-report.ts";
+import {
+  helpReport,
+  offersReport,
+  reportLink,
+  REPORT_CONTACT,
+  REPORT_WORDS,
+} from "../src/help-report.ts";
 
 const info = {
   engine: true,
@@ -151,4 +157,13 @@ it("#5792: half an emoji and quotes stay in the report, and its link stays valid
   const { url, paste } = reportLink("'".repeat(800));
   expect(paste).toBe(true);
   expect(new URL(url).href.length).toBeLessThanOrEqual(2000);
+});
+
+it("#8241: the private contact page has no report fields and explains who reads the report", () => {
+  expect(REPORT_CONTACT).toBe("https://sideband.studio/contact");
+  expect(REPORT_WORDS.contact).toBe("Write to us privately");
+  expect(REPORT_WORDS.contactNotice).toBe(
+    "Only the Clawtrate team reads this. Paste the report there.",
+  );
+  expect(REPORT_WORDS.notice).toContain("GitHub reports are public.");
 });
