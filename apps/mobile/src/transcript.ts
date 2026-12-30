@@ -51,6 +51,7 @@ import {
   type ReadingContext,
   type ChatFile,
   type ChatPicture,
+  type HandedFileEntry,
   type ReplyQuote,
   type ReplyReference,
   type Run,
@@ -512,6 +513,7 @@ export function pictureFile(picture: ChatPicture): BotAttachment {
         : name,
     mimeType,
     sizeBytes: picture.sizeBytes,
+    ...(picture.document && { document: picture.document }),
     ...(picture.sentAt === undefined ? {} : { sentAt: picture.sentAt }),
     ...(picture.messageId === undefined ? {} : { messageId: picture.messageId }),
   };
@@ -522,7 +524,12 @@ export function handedOverFiles(item: TranscriptItem): BotAttachment[] {
 }
 
 /** A file the bot handed over, with when it was sent and the message that carried it. */
-type HandedOverRow = { file: BotAttachment; sentAt: number | null; item: string };
+type HandedOverRow = {
+  file: BotAttachment;
+  sentAt: number | null;
+  item: string;
+  seq: number | undefined;
+};
 
 /** One message's files in the task's file list, or a document the bot sent in several formats. */
 export type HandedOverEntry =
@@ -534,16 +541,40 @@ export type HandedOverEntry =
  * file first, with the files the record says are one document as one entry at the place of its
  * newest format, by the desktop Library's rules (`sentEntries`).
  */
-export function handedOverEntries(transcript: Transcript): HandedOverEntry[] {
+export function handedOverEntries(
+  transcript: Transcript,
+  listed: readonly HandedFileEntry[],
+): HandedOverEntry[] {
+  const seen = new Set<string>();
   const rows = [...transcript.items].reverse().flatMap((item) =>
     handedOverFiles(item)
       .sort((a, b) => (b.sentAt ?? 0) - (a.sentAt ?? 0))
+      .filter(({ artifactId, picture }) => {
+        if (picture?.lookedAt) return false;
+        if (artifactId === null) return true;
+        if (seen.has(artifactId)) return false;
+        seen.add(artifactId);
+        return true;
+      })
       .map((file): HandedOverRow => ({
         file,
         sentAt: file.sentAt ?? item.timestamp,
         item: item.id,
+        seq: item.handedOrdinal,
       })),
   );
+  for (const { seq, at, ...file } of listed) {
+    if (seen.has(file.artifactId)) continue;
+    seen.add(file.artifactId);
+    rows.push({
+      file: at === undefined ? file : { ...file, sentAt: at },
+      sentAt: at ?? null,
+      item: `listed:${file.artifactId}`,
+      seq,
+    });
+  }
+  // Send now can move a delivery in the conversation. Its ordinal keeps the order it was sent.
+  rows.sort((a, b) => (b.seq ?? Infinity) - (a.seq ?? Infinity));
   const entries: HandedOverEntry[] = [];
   for (const entry of sentEntries(rows)) {
     if (isDocument(entry)) entries.push(entry);

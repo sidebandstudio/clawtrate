@@ -882,6 +882,8 @@ export type BridgeCommand =
    */
   | {
       type: "listHandedFiles";
+      /** One page after this message ordinal, null for the newest page. */
+      after?: number | null;
       key: string;
       stamp: GatewayStamp;
       named?: { title: string; before: string; until?: string };
@@ -6670,9 +6672,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "listTaskFiles":
       return { type: "listTaskFiles", key: sessionKey(command.key) };
     case "listHandedFiles": {
+      const { after } = command;
+      if (after != null && (typeof after !== "number" || !Number.isSafeInteger(after) || after < 1))
+        throw new Error("invalid place");
       const named = command.named as Record<string, unknown> | null | undefined;
       return {
         type: "listHandedFiles",
+        ...(after !== undefined && { after }),
         key: sessionKey(command.key),
         stamp: gatewayStampOf(command.stamp),
         ...(named != null && {
