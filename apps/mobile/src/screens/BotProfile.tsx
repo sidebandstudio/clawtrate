@@ -944,7 +944,11 @@ export function BotProfile({
   useEffect(() => () => dismissSheet(owner.current), [visible, scope, detail]);
   const openMemories = () => {
     if (jobEdit === "saving") return;
-    const open = () => setDetail({ kind: "memories" });
+    const open = () => {
+      setDetail({ kind: "memories" });
+      // The Mac or the bot may have saved something since the profile was read.
+      retryMemoryItems();
+    };
     if (!jobEdit) return open();
     showSheet(
       owner.current,

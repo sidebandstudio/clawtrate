@@ -2046,6 +2046,34 @@ describe("#8257: About you on iPhone", () => {
     });
   });
 
+  it("#8257: losing the connection and getting it back leaves the field, and its cursor, where they are", async () => {
+    const page = await profile((command) =>
+      command.type === "readMemoryItemSource"
+        ? { text: source, revision: fact.revision }
+        : { items: [fact], unread: [] },
+    );
+    await page.open();
+    for (const open of ["Edit", "Add fact"]) {
+      await page.tap(open);
+      page.type("Keep these words.");
+      const field = page.field().props.text;
+      for (const connection of [
+        { status: "connecting" as const },
+        { status: "connected" as const, connectedAt: open === "Edit" ? 3 : 4 },
+      ]) {
+        await act(async () =>
+          page.second.update((state) => ({
+            ...state,
+            connection: { ...state.connection, ...connection },
+          })),
+        );
+        expect(page.field().props.text).toBe(field);
+      }
+      expect(field.value).toBe("Keep these words.");
+      await page.tap("Cancel");
+    }
+  });
+
   it("#8257: a save refused after Back keeps the draft on that computer until Cancel", async () => {
     const save = Promise.withResolvers<void>();
     const page = await profile((command) =>

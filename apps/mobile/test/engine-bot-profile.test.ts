@@ -13,6 +13,7 @@ import {
   QUIET_HOURS_DEFAULT,
   type Bot,
   type BridgeCommand,
+  gatewayStamp,
 } from "@clawtrate/core";
 import { act, createElement, Fragment, useState, useSyncExternalStore } from "react";
 import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
@@ -665,6 +666,24 @@ describe("a bot's profile on the engine", () => {
     expect(chosen.sent.slice(sent).map((command) => command.type)).toEqual(["readMemory"]);
   });
 
+  it("#8257: Memory opens with what was saved elsewhere since the profile was read", async () => {
+    const chosen = await pip();
+    const other = await peer(chosen.address);
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes("profile-memories"));
+    await until(other.client, () => other.client.bot(chosen.botId));
+    await other.session.apply({
+      type: "addMemoryItem",
+      botId: chosen.botId,
+      scope: "bot",
+      text: "Water at dawn.",
+      stamp: gatewayStamp(other.client.state.connection),
+    });
+    expect(tree(view)).not.toContain("Water at dawn.");
+    await pressButton(view, "profile-memories");
+    await waitFor(() => tree(view).includes("Water at dawn."));
+  });
+
   it("#1649: a note opened from the bot's Notes shows formatted, with its source a switch away", async () => {
     const chosen = await pip();
     const memory = join(chosen.home, "bots", chosen.botId, "memory");
@@ -1251,7 +1270,7 @@ describe("a bot's profile on the engine", () => {
     const id = `skill-switch-${skillId}-line`;
     const line = () => modifierOf(control(view, id), "accessibilityLabel");
     await waitFor(() => ids(view).includes(id));
-    expect(line()).toBe("From its next run");
+    expect(line()).toBe("Used from the next run that starts on its own.");
     await act(async () => {
       const { key } = await session.apply({ type: "createTask", botId, text: "Hi", label: null });
       await until(engine, (state) =>

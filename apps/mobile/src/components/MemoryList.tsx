@@ -17,7 +17,6 @@ import {
   Spacer,
   SwipeActions,
   Text as UIText,
-  TextField,
   useNativeState,
   VStack,
 } from "@expo/ui/swift-ui";
@@ -35,7 +34,6 @@ import {
   ignoreSafeArea,
   listRowBackground,
   listStyle,
-  lineLimit,
   textSelection,
   scrollContentBackground,
   shapes,
@@ -91,7 +89,7 @@ import { PREVIEW_CONTEXT } from "../../../../packages/ui/src/memory/context-prev
 import { findSource, type SourceChat } from "../../../../packages/ui/src/memory/source-chat.ts";
 import type { FolderWords } from "../../../../packages/ui/src/live.ts";
 import { MEMORY_WORDS as W } from "../presentation/memory.ts";
-import { mainButton } from "./ui.tsx";
+import { mainButton, MultilineField } from "./ui.tsx";
 import { stacked, useTheme } from "../theme/index.ts";
 
 type Tone = "accent" | "text" | "text-muted" | "danger";
@@ -158,18 +156,15 @@ function MemoryField({
 }) {
   const field = useNativeState(draft.text);
   return (
-    <TextField
+    <MultilineField
       testID="memory-text"
       text={field}
-      axis="vertical"
+      min={3}
+      max={12}
       autoFocus
       placeholder="Memory text"
       onTextChange={(text) => change({ ...draft, text })}
-      modifiers={[
-        accessibilityLabel("Memory text"),
-        lineLimit({ min: 3, max: 12 }),
-        disabled(busy),
-      ]}
+      modifiers={[accessibilityLabel("Memory text"), disabled(busy)]}
     />
   );
 }
@@ -410,9 +405,12 @@ export function MemoryList({
   const changed =
     draft && "item" in draft && items && !items.some((item) => sameItem(item, draft.item));
   const typed = draft && ("scope" in draft || draft.text !== draft.source);
+  // Personal edits stand at the top in a place of their own: a List only reveals the first line of
+  // a focused row, and a field that moves as the connection drops loses its cursor.
+  const personal = draft && ("scope" in draft ? draft.scope : draft.item.scope) === "personal";
   const editor = draft && (
     <VStack key="editor" alignment="leading" spacing={8}>
-      {/* The keyboard leaves only the line being typed in view: what follows the field is under it. */}
+      <MemoryField draft={draft} busy={busy} change={(next) => set({ draft: next })} />
       <Buttons>
         <UIButton
           label={W.cancel}
@@ -436,7 +434,6 @@ export function MemoryList({
       </Buttons>
       {changed && <Words color="text-muted">{ABOUT_YOU_CHANGED}</Words>}
       {failure && <Words color="danger">{failure}</Words>}
-      <MemoryField draft={draft} busy={busy} change={(next) => set({ draft: next })} />
     </VStack>
   );
   const edit = (item: MemoryEntry) =>
@@ -456,7 +453,7 @@ export function MemoryList({
   ];
   const row = (item: MemoryEntry) => {
     const key = item.revision ?? item.id;
-    if (draft && "item" in draft && sameItem(item, draft.item)) return editor;
+    if (draft && "item" in draft && sameItem(item, draft.item)) return personal ? null : editor;
     const text = clean(item.text);
     const { before, chat, after } = memorySourceParts(item, names);
     const here = trip && sameItem(item, trip.item);
@@ -572,12 +569,12 @@ export function MemoryList({
       header={header(bot ? [{ text: title, strong: true }, { text: line }] : [{ text: line }])}
       {...(!bot && { footer: header([{ text: ABOUT_YOU_FOOT }]) })}
     >
-      {list.length === 0 && !problem && !(draft && "scope" in draft && draft.scope === scope) && (
+      {list.length === 0 && !problem && !(scope === "bot" && draft && "scope" in draft) && (
         <Words color="text-muted">{W.nothing}</Words>
       )}
       {list.map(row)}
       {undoRow(scope)}
-      {draft && "scope" in draft && draft.scope === scope && editor}
+      {scope === "bot" && draft && "scope" in draft && !personal && editor}
       {canEdit && !draft && !problem && (
         <UIButton
           testID={`memory-add-${scope}`}
@@ -594,6 +591,7 @@ export function MemoryList({
   );
   return (
     <List
+      key={personal ? "personal" : "list"}
       testID="memory-list"
       modifiers={[
         listStyle("insetGrouped"),
@@ -633,7 +631,9 @@ export function MemoryList({
           <UIButton label="Dismiss" onPress={() => set({ lost: null })} />
         </Section>
       )}
-      {(changed || (items === null && typed)) && <Section modifiers={rows}>{editor}</Section>}
+      {(personal || changed || (items === null && typed)) && (
+        <Section modifiers={rows}>{editor}</Section>
+      )}
       {items && bot && !missingFolder && (
         <Section modifiers={rows}>
           <UIButton
