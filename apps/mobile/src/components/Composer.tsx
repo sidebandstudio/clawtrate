@@ -63,6 +63,8 @@ import {
   type ConnectionState,
   type GatewayStamp,
   type MenuRow,
+  type TeamChat,
+  type BotTeam,
   type QuestionCard,
   type Run,
   type Transcript,
@@ -146,6 +148,15 @@ import { ThreadLinksContext } from "../thread-links.ts";
 import type { ReplyTarget } from "../presentation/message-actions.ts";
 import { AttachButton, AttachedFiles, useAttach } from "./Attach.tsx";
 import { useComposerSkill } from "./useComposerSkill.ts";
+import { HAND_TO_WORDS, handToOf } from "../../../../packages/ui/src/hand-to.ts";
+import {
+  teamAtRows,
+  TEAM_BOX_WORDS,
+  teamSendName,
+  whoMaySee,
+} from "../../../../packages/ui/src/team-chat/at-team.tsx";
+import { TEAM_CHAT_WORDS } from "../../../../packages/ui/src/team-chat/words.ts";
+import { takesChats } from "../../../../packages/ui/src/whose.ts";
 import { ComposerMenu, SkillLine, TokenChip, useMenuRead, type Outside } from "./ComposerMenu.tsx";
 import { AppTag } from "./AppTile.tsx";
 import { DraftTaskChip } from "./ThreadLink.tsx";
@@ -302,6 +313,7 @@ export type AppEdit = { id: string; remove: () => void };
 export function Composer({
   edit: routeEdit,
   bot,
+  team,
   firstMessage,
   taskKey,
   transcript,
@@ -346,6 +358,7 @@ export function Composer({
   transcript: Transcript | undefined;
   connected: boolean;
   /** The connection: whose gateway its draft belongs to (`Drafts.place`), and what it may send. */
+  team?: { chat: TeamChat; info: BotTeam; bots: readonly Bot[] } | undefined;
   connection: Pick<
     ConnectionState,
     | "gatewayId"
@@ -358,6 +371,7 @@ export function Composer({
     | "computer"
     | "replyQuotes"
     | "queueSends"
+    | "handTo"
   >;
   /** The gateway the screen was opened on (`useOpenedOn`): the one its messages go to. */
   opened: GatewayStamp;
@@ -529,7 +543,27 @@ export function Composer({
     connection.engine &&
     (transcript?.questions.some((card) => card.status === "pending") ||
       transcript?.approvals.some((card) => card.status === "pending"));
-  const placeholder = answer ? "Your answer" : pending ? `Ask ${name}` : view.placeholder;
+  const namedBot = chip?.kind === "bot" ? chip : null;
+  const to = namedBot && team?.bots.find((each) => each.id === namedBot.botId && takesChats(each));
+  const members = team?.info.members.map((member) => member.botId) ?? [];
+  const picksBot = team?.chat.route === "open" && connection.handTo && (!visibleChip || !!namedBot);
+  const mayStop = !!view.stoppable || !!(team?.chat.atWork && connected && !wait);
+  const teamLine =
+    team && !answer
+      ? namedBot
+        ? team.chat.route === "open"
+          ? TEAM_BOX_WORDS.goesTo(to?.name ?? namedBot.name, whoMaySee(team.chat.botIds, members))
+          : HAND_TO_WORDS.line(to?.name ?? namedBot.name, name)
+        : TEAM_BOX_WORDS.answers(name)
+      : null;
+  const placeholder =
+    team && !answer
+      ? TEAM_BOX_WORDS.message(to?.name ?? name)
+      : answer
+        ? "Your answer"
+        : pending
+          ? `Ask ${name}`
+          : view.placeholder;
   // What a press of Send now is for: it goes so, or is pressed again (`sendsAs`).
   const pressedAs: SendAs = { mode: view.mode, chosen, run: run?.id ?? null };
   // The task's history, as shown, was read from the gateway its messages go to.
@@ -578,7 +612,7 @@ export function Composer({
   const hasContent =
     text.trim() !== "" ||
     attach.count > 0 ||
-    visibleChip !== null ||
+    (visibleChip !== null && !namedBot) ||
     taskKeys.length > 0 ||
     quotes.length > 0;
   // A new task's draft emptied by the person lets go of the task its refused first message made.
@@ -644,7 +678,7 @@ export function Composer({
   const at = typed && (typed.trigger === "@" || taskKey !== null) ? typed : null;
   const menu = useMenuRead(taskKey, draftKey, at?.trigger ?? null, skill.hello, skill.writes);
   const slashRows = at?.trigger === "/" ? menu.rows : null;
-  const menuRows =
+  const rows =
     bot && menu.rows && at?.trigger === "@" && links && links.gatewayId === connection.gatewayId
       ? atMenuRows(
           menu.rows,
@@ -656,6 +690,10 @@ export function Composer({
           redact,
         )
       : menu.rows;
+  const menuRows =
+    team && picksBot && rows && at?.trigger === "@"
+      ? teamAtRows(rows, team.chat.botIds, members, team.bots.filter(takesChats), at.query)
+      : rows;
   useEffect(() => outside?.subscribe(() => setClosed(true)), [outside]);
   // Where the caret goes once the field shows the text a choice set, or shows again after a tuck.
   const caretAt = useRef<{ start: number; end: number } | null>(null);
@@ -671,6 +709,21 @@ export function Composer({
     const [row] = shownRows([picked], "", redact);
     if (!row || at === null || caret === null || !skill.available(row)) return;
     if (row.attach && !skill.choose(row)) return;
+    if (
+      team &&
+      row.kind === "bot" &&
+      row.botId &&
+      (picksBot || handToOf(row, at, text, !!connection.handTo && !visibleChip))
+    ) {
+      const to = row.botId === bot?.id ? null : row;
+      const start = picksBot ? at.start : 0;
+      drafts.set(draftKey, text.slice(0, start) + text.slice(caret).trimStart(), to);
+      setSelection({ start, end: start });
+      caretAt.current = { start, end: start };
+      setClosed(true);
+      say(to ? TEAM_BOX_WORDS.only(row.name) : TEAM_BOX_WORDS.answers(name));
+      return;
+    }
     const chosen = chosenText(text, at, caret, row);
     const next = chosen.caret ?? 0;
     // The words and the chip in one store change.
@@ -784,8 +837,21 @@ export function Composer({
   };
 
   // The run's own lifecycle says "Stopping" once core has it stopping (`useRunAnnouncement`).
-  const stop = (run: Run) => {
+  const stop = (run: Run | null) => {
     if (!taskKey) return;
+    if (team) {
+      const state = client.store.get();
+      if (sendWait(opened, state) || !canOperate(state.connection)) return;
+      say(redact(TEAM_CHAT_WORDS.stoppingSaid(team.info.name)));
+      void send({ type: "stopBotTeam", key: taskKey }).catch((error) =>
+        setNotice({
+          title: redact(TEAM_CHAT_WORDS.notStopped(team.info.name)),
+          reason: refusalWords(error, redact),
+        }),
+      );
+      return;
+    }
+    if (!run) return;
     letGo(run.id);
     void send({ type: "stopRun", key: taskKey, runId: run.id }).catch(() => {});
   };
@@ -816,10 +882,15 @@ export function Composer({
     attach.count === 0 &&
     chip === null &&
     taskKeys.length === 0 &&
-    !!currentRun(transcript) &&
+    (!!currentRun(transcript) || !!team?.chat.atWork) &&
     isStopNow(text);
   /** Send, as it says now, or as `as` says: an idle sheet's Send is a Send. */
-  const commandRefusal = tasksRefusal(chip ? [chip] : [], taskKeys.length, text, slashRows);
+  const commandRefusal =
+    namedBot && (!to || !connection.handTo)
+      ? W.changed
+      : namedBot && (attach.count || quotes.length || edit || replyTo)
+        ? HAND_TO_WORDS.carriesOnly
+        : tasksRefusal(chip ? [chip] : [], taskKeys.length, text, slashRows);
   const sendReason =
     firstMessage?.disabled ??
     (questionId && !answer
@@ -922,10 +993,10 @@ export function Composer({
     // Send does something else now than when it was pressed: nothing goes, and the words stay.
     // Behind a message still on its way, it waits after it whatever Send said (`deliver`).
     const behindNow = connection.queueSends === true && ahead.has(draftKey);
-    if (taskKey && !behindNow && !sendsAs(as, client.store.get().transcripts[taskKey]))
+    if (taskKey && !namedBot && !behindNow && !sendsAs(as, client.store.get().transcripts[taskKey]))
       return setNotice({ title: W.notSent, reason: W.changed });
     if (stopNow) {
-      if (!view.stoppable) {
+      if (!mayStop) {
         setNotice({ title: W.stopNow, reason: W.stopNowWhy });
         return;
       }
@@ -974,7 +1045,7 @@ export function Composer({
     }
   };
   const linkedBody = (token: MenuRow | null, words: string, hasFiles: boolean) => {
-    const plain = bodyOf(token, words);
+    const plain = token?.kind === "bot" ? words.trim() : bodyOf(token, words);
     if (taskKeys.length === 0) return { body: plain, keys: [] };
     // Offline, no list can make the links: the words wait with their tasks, never go without them.
     if (client.store.get().connection.status !== "connected") throw new Error(TASK_LINKS_OFFLINE);
@@ -1079,9 +1150,12 @@ export function Composer({
           const waits = sendWait(pressedOn, client.store.get());
           if (waits !== null) throw new Error(waitWords(waits, connection));
           // As it was pressed, or not at all: a run that started or ended meanwhile asks again.
-          const how = before
-            ? { mode: "queue" as const }
-            : sendsAs(as, client.store.get().transcripts[taskKey]);
+          const how =
+            token?.kind === "bot"
+              ? { mode: "auto" as const }
+              : before
+                ? { mode: "queue" as const }
+                : sendsAs(as, client.store.get().transcripts[taskKey]);
           if (!how) throw new Error(W.changed);
           const { body, keys } = links ?? linkedBody(token, words, attachmentIds.length > 0);
           held.linked(keys, body);
@@ -1090,6 +1164,7 @@ export function Composer({
             key: taskKey,
             text: body,
             mode: how.mode,
+            ...(token?.kind === "bot" && token.botId && { handTo: token.botId }),
             attachmentIds,
             ...(engineFiles.length > 0 && { engineFiles }),
             ...(edit && { app: edit }),
@@ -1106,11 +1181,13 @@ export function Composer({
         else {
           held.sent(taskKey, messageId);
           const said =
-            before || as.mode === "queue"
-              ? O.queued
-              : as.mode === "hold"
-                ? `${O.held}. ${answersHere ? O.answerAbove : O.answerElsewhere}`
-                : first;
+            token?.kind === "bot"
+              ? redact(HAND_TO_WORDS.sent(token.name))
+              : before || as.mode === "queue"
+                ? O.queued
+                : as.mode === "hold"
+                  ? `${O.held}. ${answersHere ? O.answerAbove : O.answerElsewhere}`
+                  : first;
           say(said);
           told.current!.set(messageId, said);
         }
@@ -1429,7 +1506,7 @@ export function Composer({
   // The send menu (conversation.md, section 15): a task's alone, since a new task's first message
   // is what makes it. Its sheet is this composer's own, and goes with it.
   const items =
-    !questionId && !sample && taskKey !== null && !bot?.needsSubscription
+    !namedBot && !questionId && !sample && taskKey !== null && !bot?.needsSubscription
       ? sendMenu(view, !!edit || attach.count > 0, decided)
       : [];
   const [owner] = useState(() => ({}));
@@ -1512,6 +1589,7 @@ export function Composer({
   const showMode = view.modeWord !== null && hasContent && items.length > 0;
   // What stands above the bar keeps the screen's own ground: only the bar floats over the chat.
   const above =
+    !!teamLine ||
     !!edit ||
     (asked !== null && wait !== null) ||
     returned ||
@@ -1532,12 +1610,12 @@ export function Composer({
       {W.stopping}
     </Txt>
   );
-  const stopButton = view.stoppable && (
+  const stopButton = mayStop && (
     <Round
       testID="stop"
-      label={redact(`Stop ${name}`)}
+      label={redact(team ? TEAM_CHAT_WORDS.stop(team.info.name) : `Stop ${name}`)}
       fill="bg-bubble"
-      onPress={() => stop(view.stoppable!)}
+      onPress={() => stop(view.stoppable)}
     >
       <View style={{ width: 10, height: 10, borderRadius: 2.5, backgroundColor: c.text }} />
     </Round>
@@ -1721,6 +1799,11 @@ export function Composer({
           ))}
         />
         {edit && <AppTag id={edit} remove={removeApp} />}
+        {teamLine && (
+          <Txt size={S["text-sm"]} color="text-muted">
+            {redact(teamLine)}
+          </Txt>
+        )}
         {chipShown && <TokenChip chip={chipShown} onRemove={removeChip} />}
         {commandRefusal && (
           <Txt testID="task-command-refusal" size={S["text-sm"]} color="text-muted">
@@ -1917,7 +2000,15 @@ export function Composer({
           {hasContent && (
             <Round
               testID="send"
-              label={questionId ? "Send answer" : sendName(view.mode)}
+              label={
+                questionId
+                  ? "Send answer"
+                  : team
+                    ? redact(
+                        teamSendName(to?.name ?? name, namedBot ? "send" : view.mode, answersHere),
+                      )
+                    : sendName(view.mode)
+              }
               fill="bg-inverse"
               disabled={sendReason}
               onPress={() => submit()}

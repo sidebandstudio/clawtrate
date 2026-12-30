@@ -368,6 +368,8 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(task.waitsFor !== undefined && { waitsFor: task.waitsFor }),
     ...(task.activityAt !== undefined &&
       task.activityAt !== updatedAt && { activityAt: task.activityAt }),
+    ...(task.teamPreviewBy && { teamPreviewBy: task.teamPreviewBy }),
+    ...(task.askedFromChat && { askedFromChat: task.askedFromChat }),
     ...(task.teamChat && { teamChat: teamChatOf(task.teamChat) }),
     ...routineOf(task),
     ...routineRunOf(task),

@@ -5,14 +5,14 @@ import {
   gatewayStamp,
   waitsForPerson,
   type ClawtrateState,
+  type ClawtrateBridge,
   type ExchangePlace,
   type Task,
   type TeamAsked,
   type TeamEntry,
   type Transcript,
 } from "@clawtrate/core";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useBridge, useClawtrateSelector } from "../bridge.tsx";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 /** The most entries held, and of how many characters: the oldest give way. */
 export const MAX_TEAM_ENTRIES = 400;
@@ -58,7 +58,7 @@ export function withEntries(
 /** Whether what a bot said may be other than what was read: it answered, or something it asks changed. */
 export function entriesMayDiffer(before: TeamAsked | undefined, now: TeamAsked): boolean {
   const told = (each: TeamAsked | undefined) =>
-    each?.state === "waiting" || each?.state === "answered";
+    each?.state === "waiting" || each?.state === "answered" || each?.state === "stopped";
   return told(now) || told(before);
 }
 
@@ -94,7 +94,7 @@ export function teamSignal(
     tasks.flatMap((task) => {
       if (!keys.delete(task.key)) return [];
       const asks = task.openRequests?.join(",") ?? "";
-      return [`${task.key} ${task.status} ${task.updatedAt} ${asks}`];
+      return [`${task.key} ${task.status} ${task.updatedAt} ${task.asking?.live ?? false} ${asks}`];
     }),
   );
   // One not listed yet is news of its own.
@@ -117,8 +117,12 @@ export function changedTasks(before: string | null, now: string): string[] | nul
  * The reads of the open chat `taskKey`; nothing for any other chat (`open` false) or from an engine
  * without them. `since`: when the oldest message shown was said, back to which it reads.
  */
-export function useTeamRead(taskKey: string, open: boolean, since: number | null): TeamRead {
-  const bridge = useBridge();
+export function useTeamRead(
+  bridge: Pick<ClawtrateBridge, "getState" | "subscribe" | "invoke">,
+  taskKey: string,
+  open: boolean,
+  since: number | null,
+): TeamRead {
   const [read, setRead] = useState<TeamRead>(NOTHING_READ);
   const held = useRef(read);
   const keep = useCallback((next: TeamRead) => {
@@ -131,7 +135,12 @@ export function useTeamRead(taskKey: string, open: boolean, since: number | null
       open ? teamSignal(state, taskKey, new Set(asked.map((each) => each.taskKey))) : null,
     [taskKey, open],
   );
-  const signal = useClawtrateSelector((state) => signalOf(state, held.current.asked));
+  const snapshot = () => signalOf(bridge.getState(), held.current.asked);
+  const signal = useSyncExternalStore(
+    useCallback((changed) => bridge.subscribe(changed), [bridge]),
+    snapshot,
+    snapshot,
+  );
   const seen = useRef<string | null>(null);
   const reading = useRef(false);
   const drawn = useRef(true);

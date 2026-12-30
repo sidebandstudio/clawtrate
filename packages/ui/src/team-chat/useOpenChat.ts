@@ -10,6 +10,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import { useEffect, useMemo, useRef } from "react";
+import { useBridge } from "../bridge.tsx";
 import { useBotOf } from "./context.ts";
 import { useTeamRead } from "./reads.ts";
 import { teamSaid, type TeamHeard } from "./words.ts";
@@ -45,7 +46,7 @@ export function useOpenChat(
 ): { chat: OpenChat; entries: readonly TeamEntry[] } | null {
   const team = task.teamChat?.route === "open" ? task.teamChat : null;
   const since = transcript.items.find((item) => item.timestamp !== null)?.timestamp ?? null;
-  const read = useTeamRead(task.key, team !== null, since);
+  const read = useTeamRead(useBridge(), task.key, team !== null, since);
   const said = useWithoutWriting(transcript, team !== null);
   const chat = useMemo(
     () => (team === null ? null : openChat(said, task.botId, read)),

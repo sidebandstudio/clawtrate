@@ -17,7 +17,7 @@
 // read); a send refused, or held when iOS ended the app, brings the line back, and the line moves
 // with the words to another bot's New task and back. Removing a gateway forgets its drafts, and a
 // send still out then brings nothing back.
-// A skill or command chosen from "/" is the draft's chip (`chip`), kept with its words under the
+// A "/" choice or a team recipient chosen with "@" is the draft's chip (`chip`), kept with its words under the
 // same key, across launches too, and only for a gateway that has named itself; a choice changes
 // both in one store change. Words and chip are one draft: past `MAX_DRAFTS`, the oldest draft
 // gives way, both of them. Words handed to core are held with their chip, sent as its text in
@@ -66,6 +66,20 @@ export function returnedDraft(
   back: ReadonlyArray<{ words: string; chip: MenuRow | null; app?: string | null }>,
 ) {
   const [first, ...rest] = back;
+  // A refused direct message must never take newer words meant for another bot with it.
+  if (
+    first!.chip?.kind === "bot" &&
+    [...rest, { words: now.text, chip: now.chip }].some(
+      (each) => (each.words.trim() || each.chip) && each.chip?.botId !== first!.chip?.botId,
+    )
+  )
+    return {
+      text: [...back, { words: now.text, chip: now.chip }]
+        .map((each) => bodyOf(each.chip, each.words))
+        .filter(Boolean)
+        .join("\n"),
+      chip: null,
+    };
   const app = first!.app;
   const after = [...rest, { words: now.text, chip: now.chip }].map((each) =>
     bodyOf(each.chip, each.words),
@@ -333,12 +347,20 @@ type Kept = {
   taskKeys: Array<[string, string[]]>;
   files: Array<[string, KeptFile[]]>;
 };
-/** The kinds a chip is: "/" rows. A mention is words. */
+/** The "/" rows. A team recipient also needs its bot id. */
 const CHIP_KINDS: ReadonlySet<unknown> = new Set(["your-skill", "team-skill", "skill", "command"]);
 /** A kept chip as `MenuRow` has it, or null. */
 function chipOf(value: unknown): MenuRow | null {
-  if (!record(value) || !CHIP_KINDS.has(value.kind) || !words(value.name)) return null;
-  if (!words(value.insert) || !value.insert.startsWith("/")) return null;
+  if (!record(value) || !words(value.name) || !words(value.insert)) return null;
+  if (value.kind === "bot" && words(value.botId) && value.insert.startsWith("@"))
+    return {
+      kind: "bot",
+      name: value.name,
+      botId: value.botId,
+      insert: value.insert,
+      description: null,
+    };
+  if (!CHIP_KINDS.has(value.kind) || !value.insert.startsWith("/")) return null;
   return {
     kind: value.kind as MenuRow["kind"],
     name: value.name,
@@ -748,7 +770,13 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     chips.delete(key);
     if (chip !== null) {
       const { kind, name, description, insert } = chip;
-      chips.set(key, { kind, name, description, insert });
+      chips.set(key, {
+        kind,
+        name,
+        description,
+        insert,
+        ...(kind === "bot" && chip.botId && { botId: chip.botId }),
+      });
     }
     touch(key);
   };

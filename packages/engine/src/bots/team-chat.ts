@@ -10,6 +10,7 @@ import {
   stopTurn,
   targetEnded,
 } from "../turns/commands.ts";
+import { LAST_SAID } from "../tasks/shown.ts";
 import { cancelled } from "../turns/retry.ts";
 import { allowedNow, speakerFrom, stoppedBy, type Speaker } from "../turns/speaker.ts";
 import { isChatNote, latestAttempt, toTurn, TURNS } from "../turns/state.ts";
@@ -330,13 +331,31 @@ export function withTeamChats(db: DatabaseSync, state: StateView, tasks: ShellTa
   const chats = new Map(
     db
       .prepare(
-        `SELECT chat.task_id, chat.team_id, chat.route, chat.members_json FROM bot_team_chats AS chat
-           JOIN bot_teams AS team ON team.id = chat.team_id AND team.removed_at IS NULL`,
+        `SELECT chat.task_id, chat.team_id, chat.route, chat.members_json,
+             said.id, said.role, said.from_bot, said.check_in_id
+           FROM bot_team_chats AS chat
+           JOIN bot_teams AS team ON team.id = chat.team_id AND team.removed_at IS NULL
+           JOIN tasks ON tasks.id = chat.task_id AND tasks.archived_at IS NULL
+           LEFT JOIN messages AS said ON said.task_id = tasks.id AND said.ordinal = ${LAST_SAID}
+             AND json_extract(said.line_json, '$.kind') IS NOT 'run-unfinished'`,
       )
       .all()
       .map((row) => [String(row.task_id), row]),
   );
   if (chats.size === 0) return tasks;
+  // A later message in the helper's own task belongs there, even if the team started it.
+  const asked = new Map(
+    db
+      .prepare(
+        `SELECT h.task_id, h.source_task_id FROM json_each(?) AS one
+           CROSS JOIN handoffs h ON h.task_id = one.value
+           CROSS JOIN bot_team_chats c ON c.task_id = h.source_task_id
+           WHERE h.tool IN ('person', 'message_bot') AND ${latestAttempt("h")} =
+             (SELECT id FROM turns WHERE task_id = h.task_id ORDER BY rowid DESC LIMIT 1)`,
+      )
+      .all(JSON.stringify(tasks.map((task) => task.id)))
+      .map((row) => [String(row.task_id), String(row.source_task_id)]),
+  );
   const busy = new Set<string>();
   // From the tasks at work, as the shell is made again after each change: never all runs there were.
   const running = db.prepare(AT_WORK).all();
@@ -348,7 +367,20 @@ export function withTeamChats(db: DatabaseSync, state: StateView, tasks: ShellTa
   }
   return tasks.map((task) => {
     const chat = chats.get(task.id);
-    if (chat === undefined) return task;
+    if (chat === undefined) {
+      const source = asked.get(task.id);
+      return source && chats.has(source) ? { ...task, askedFromChat: source } : task;
+    }
+    const previewBy =
+      chat.check_in_id != null
+        ? { routine: true as const }
+        : chat.from_bot != null
+          ? { botId: String(chat.from_bot) }
+          : chat.role === "bot"
+            ? { botId: task.botId }
+            : chat.role === "person"
+              ? { messageId: String(chat.id) }
+              : undefined;
     const began = JSON.parse(String(chat.members_json)) as BotTeamChat["members"];
     const teamChat = {
       teamId: String(chat.team_id),
@@ -358,7 +390,7 @@ export function withTeamChats(db: DatabaseSync, state: StateView, tasks: ShellTa
         .toSorted((a, b) => Number(b === task.botId) - Number(a === task.botId)),
       atWork: busy.has(task.id),
     };
-    return { ...task, teamChat };
+    return { ...task, teamChat, ...(previewBy && { teamPreviewBy: previewBy }) };
   });
 }
 

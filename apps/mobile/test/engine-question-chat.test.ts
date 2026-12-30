@@ -5,6 +5,8 @@
 // and files sent while the question is open go with their message, which the engine keeps queued
 // behind the turn until the card is answered. Every name and text is invented.
 
+import { waitForScreen } from "./fixtures/render.ts";
+import { bot, stamp } from "../../../packages/engine-client/test/engine.ts";
 import { toBase64, UNSURE_MS, type ConnectionState, type Task } from "@clawtrate/core";
 import { notificationAsync } from "expo-haptics";
 import { cloneElement, type ReactElement } from "react";
@@ -617,6 +619,103 @@ describe("a bot's question card in a chat on the engine", () => {
       ],
     },
   ];
+
+  async function teamChat(steps: ScriptStep[]) {
+    const chat = await engineChat([steps]);
+    const { me, botId } = chat;
+    const helper = await bot(me, "June");
+    const at = stamp(me.client);
+    const { teamId } = await me.apply({
+      type: "createBotTeam",
+      stamp: at,
+      team: {
+        name: "Studio",
+        leadBotId: botId,
+        route: "open",
+        members: [botId, helper].map((botId) => ({ botId, role: "" })),
+        goal: "",
+        example: "",
+      },
+    });
+    const { key } = await me.apply({ type: "openBotTeamChat", teamId, stamp: at });
+    await until(() => !!me.client.state.tasksByBot[botId]?.some((t) => t.key === key));
+    const { renderer } = await drawAppearing(chat, chatScreen({ ...chat, key }), {
+      createNodeMock: (element) =>
+        element.type === "TextInput" ? { focus, setSelection: vi.fn() } : createNodeMock(element),
+    });
+    await waitForScreen(() => me.client.state.transcripts[key]?.status === "ready");
+    return { chat, renderer, key, helper };
+  }
+
+  it("#8155: choosing @June sends only to June and her question can be answered inside Studio", async () => {
+    const { chat, renderer, key, helper } = await teamChat(ASKING);
+    await focusField(renderer);
+    const field = () => one(renderer, "composer-field").props;
+    await act(async () => {
+      field().onChangeText("Check @Ju");
+      field().onSelectionChange({ nativeEvent: { selection: { start: 9, end: 9 } } });
+    });
+    await waitForScreen(() => all(renderer, "composer-menu-row").length === 1);
+    await press(one(renderer, "composer-menu-row"));
+    expect(field().value).toBe("Check ");
+    await press(one(renderer, "send"));
+    await waitForScreen(() => all(renderer, "question-option-A").length === 1);
+    expect(chat.commands).toContainEqual(
+      expect.objectContaining({ type: "sendMessage", key, handTo: helper, text: "Check" }),
+    );
+    expect(textOf(one(renderer, "team-request"))).toContain("June");
+    await press(one(renderer, "question-option-A"));
+    await waitForScreen(
+      () => chat.me.client.state.tasksByBot[helper]?.some((t) => t.status === "done") === true,
+    );
+  });
+
+  it("#8155: a waiting helper has a named approval in the team and Stop reaches it without a lead run", async () => {
+    const { chat, renderer, key, helper } = await teamChat(approval("accept"));
+    await act(async () => {
+      await chat.session.apply({
+        type: "sendMessage",
+        key,
+        handTo: helper,
+        text: "Clear it",
+        mode: "auto",
+        attachmentIds: [],
+      });
+    });
+    await waitForScreen(() => all(renderer, "approval-deny").length === 1);
+    expect(textOf(one(renderer, "team-request"))).toContain("June");
+    expect(homeWork(chat.me.client.state, {}, new Map()).needs).toMatchObject([
+      { bot: { id: helper }, chat: { key }, badge: "Approval" },
+    ]);
+    await press(one(renderer, "stop"));
+    expect(chat.commands).toContainEqual({ type: "stopBotTeam", key });
+    await waitForScreen(
+      () => all(renderer, "stop").length === 0 && all(renderer, "approval-deny").length === 0,
+    );
+  });
+
+  it("#8155: a decision in Studio goes to the helper’s request once and stays under her name", async () => {
+    const { chat, renderer, key, helper } = await teamChat(approval("accept"));
+    await act(async () => {
+      await chat.session.apply({
+        type: "sendMessage",
+        key,
+        handTo: helper,
+        text: "Clear it",
+        mode: "auto",
+        attachmentIds: [],
+      });
+    });
+    await waitForScreen(() => all(renderer, "approval-deny").length === 1);
+    const request = homeWork(chat.me.client.state, {}, new Map()).needs[0]!;
+    await press(one(renderer, "approval-deny"));
+    await waitForScreen(() => all(renderer, "approval-folded").length === 1);
+    expect(textOf(one(renderer, "team-request"))).toContain("June");
+    expect(chat.commands.filter((command) => command.type === "resolveApproval")).toMatchObject([
+      { key: request.key, decision: "deny" },
+    ]);
+    expect(chat.sent("request.answer")).toHaveLength(1);
+  });
 
   it("F-292: a pending approval says Waiting for you on the iPhone", async () => {
     const { renderer } = await asked(approval("accept"));
