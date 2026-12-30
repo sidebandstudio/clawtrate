@@ -10,8 +10,8 @@ import { screenStamp, type ShownStamp } from "./stamp.ts";
 import { interactivePage } from "./work/InteractivePage.tsx";
 import {
   firstVersion,
+  offeredVersions,
   pageFiles,
-  versionFailed,
   versionGone,
   versionsOf,
 } from "./work/page-edits.ts";
@@ -160,17 +160,14 @@ export async function saveMessageFiles(
   return savedFilesWords(files.length, failed, bridge.save ? "Saved" : "Downloaded");
 }
 
-/**
- * A message's files as they are at the press: a page as the version drawn now, the last that
- * hasn't failed and whose contents are still there.
- */
+/** Save each page as the chat offers it, falling back past versions whose contents are gone. */
 export function filesNow(files: readonly ChatFile[], items: readonly TranscriptItem[]): ChatFile[] {
   const pages = pageFiles(items);
-  return files.map((file) =>
-    interactivePage(file)
-      ? (versionsOf(pages, file.artifactId!)
-          .filter(({ artifactId }) => !versionFailed(artifactId!) && !versionGone(artifactId!))
-          .at(-1) ?? file)
-      : file,
-  );
+  return files.map((file) => {
+    if (!interactivePage(file)) return file;
+    const versions = versionsOf(pages, file.artifactId!);
+    const offered = offeredVersions(versions.map((each) => each.artifactId!));
+    const last = offered.findLast((id) => !versionGone(id));
+    return versions.find((each) => each.artifactId === last) ?? file;
+  });
 }

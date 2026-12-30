@@ -2,6 +2,7 @@
 // Rules page, and for every bot in Settings › Allowed without asking.
 
 import type { AllowedAction, Bot } from "@clawtrate/core";
+import { ruledOut } from "@clawtrate/engine/wire";
 import { useClawtrateSelector } from "../bridge.tsx";
 import { listDay, machineName } from "../format.ts";
 import { allowedOnlyOn, allowedRow, keptRuleRow } from "./rule-words.ts";
@@ -30,7 +31,7 @@ export function AllowedList({
   mac,
   from,
 }: {
-  bot: Pick<Bot, "allowed" | "allowedAt">;
+  bot: Pick<Bot, "allowed" | "allowedAt" | "rules">;
   label: string;
   className: string;
   testId: string;
@@ -81,6 +82,13 @@ export function AllowedList({
                 <small className="b-allowed-call">{row.detail}</small>
               )}
               {only !== undefined && <small>{only}</small>}
+              {action.kind === "file_change" && ruledOut(bot.rules, action) && (
+                <small>
+                  {bot.rules?.writeOnly !== undefined
+                    ? "This answer doesn’t apply while Only these files is on."
+                    : "This answer doesn’t apply while a file tool is turned off."}
+                </small>
+              )}
             </span>
             {bot.allowedAt && (
               <span className="b-allowed-at">{at == null ? EARLIER : listDay(at)}</span>

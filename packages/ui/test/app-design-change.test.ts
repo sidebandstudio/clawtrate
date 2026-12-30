@@ -43,15 +43,24 @@ afterEach(async () => {
 
 async function open(write?: Promise<void>) {
   const id = `garden-${++serial}`;
-  const state = {
-    connection: { gatewayId: "home", status: "connected", target: 1 },
+  let state = {
+    connection: {
+      gatewayId: "home" as string | null,
+      status: "connected",
+      target: 1,
+      pairingId: "first" as string | undefined,
+    },
     apps: [{ id, changed: 0 }],
   };
   const saved: AppRecord[] = [];
+  const listeners = new Set<(next: typeof state) => void>();
   let read = async () => {};
   const bridge = {
     getState: () => state,
-    subscribe: () => () => {},
+    subscribe(listener: (next: typeof state) => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     async invoke(command: BridgeCommand) {
       if (command.type === "readAppSource") {
         await read();
@@ -100,6 +109,11 @@ async function open(write?: Promise<void>) {
   return {
     show,
     id,
+    connect: (status: string, gatewayId: string | null, pairingId?: string) =>
+      act(async () => {
+        state = { ...state, connection: { status, gatewayId, pairingId, target: 1 } };
+        for (const listener of listeners) listener(state);
+      }),
     field,
     button,
     confirm,
@@ -115,6 +129,27 @@ async function open(write?: Promise<void>) {
     },
   };
 }
+
+it("a drawn form survives a drop and retry until a different pairing connects", async () => {
+  const app = await open();
+  await app.type("beans");
+  const read = vi.fn(async () => {});
+  app.readWith(read);
+  await app.connect("reconnecting", null, "first");
+  expect(app.field().props.value).toBe("beans");
+  await app.connect("disconnected", null);
+  await app.connect("connecting", "home");
+  await app.connect("connected", "home");
+  expect(app.field().props.value).toBe("beans");
+  await app.connect("connected", "home", "first");
+  expect(app.field().props.value).toBe("beans");
+  await app.connect("connecting", null, "next");
+  expect(app.field().props.value).toBe("beans");
+  expect(read).not.toHaveBeenCalled();
+  await app.connect("connected", "home", "next");
+  expect(read).toHaveBeenCalledOnce();
+  expect(app.field().props).toMatchObject({ name: "v1", value: "" });
+});
 
 it("#7316: a new design leaves the form in place until the person switches or finishes", async () => {
   const app = await open();

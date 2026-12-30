@@ -1400,3 +1400,17 @@ test.describe("Settings over a Team chat that is still opening", () => {
     await expect(name).toHaveValue("Trips next spring");
   });
 });
+
+test.describe("a file in an answer", () => {
+  test.use(contextFor(WIDE));
+
+  test("#7158: a file another bot sent opens beside the team's chat", async ({ page }) => {
+    await open(page, "files");
+    await said(page, "Otto")
+      .getByRole("button", { name: /^nearby-sales\.csv.*Open in the Work pane/ })
+      .click();
+    const reader = page.getByTestId("artifact-reader");
+    await expect(reader.getByRole("heading", { name: "nearby-sales.csv" }).first()).toBeVisible();
+    await expect(page.getByTestId("team-heading")).toBeVisible();
+  });
+});
