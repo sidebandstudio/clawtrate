@@ -2,7 +2,6 @@ import {
   appExportParts,
   cleanFileName,
   fitFileName,
-  type AppActivity,
   type AppDetail,
   type GatewayStamp,
   type RemovedApp,
@@ -12,12 +11,11 @@ import { useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { Confirm, Dialog } from "../bots/Dialog.tsx";
 import { clockTime, daysAgo, listDay } from "../format.ts";
 import { BackIcon, CloseIcon } from "../icons.tsx";
-import { forgetAppWrites } from "../kept-drafts.ts";
 import { browserDownload, hostSave } from "../work/download.ts";
-import { useActivityUpdates } from "./activity.ts";
+import { REFRESH_FAILED, useActivityUpdates, type Activity } from "./activity.ts";
 import { AppTile } from "./AppTile.tsx";
 import { onEntryCopy } from "./entry-copy.ts";
-import { pendingAppWrites } from "./open-apps.ts";
+import { appWritesToDelete, forgetConfirmedWrites } from "./open-apps.ts";
 import { activityValue, entryFacts, purgeBody, verb, who } from "./words.ts";
 
 export type HistoryPage = "Designs" | "What changed" | "Export" | "Recently deleted";
@@ -48,9 +46,7 @@ export function AppHistory({
 }) {
   const bridge = useBridge();
   const connected = useClawtrateSelector((state) => state.connection.status === "connected");
-  const [data, setData] = useState<
-    AppDetail | (AppActivity & { earlierFailed?: boolean }) | RemovedApp[] | null
-  >(null);
+  const [data, setData] = useState<AppDetail | Activity | RemovedApp[] | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [actionError, setActionError] = useState("");
   const error = loadFailed ? "Couldn’t load this list." : actionError;
@@ -58,13 +54,13 @@ export function AppHistory({
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [purge, setPurge] = useState<RemovedApp | null>(null);
-  const [pending, setPending] = useState(0);
+  const [pending, setPending] = useState(() => new Map<string, string>());
   const [attempt, setAttempt] = useState(0);
   const title = useRef<HTMLHeadingElement>(null);
   const { gatewayId, target } = stamp;
   useLayoutEffect(() => {
     if (!purge || !gatewayId) return;
-    const read = () => setPending(pendingAppWrites(gatewayId, purge.id));
+    const read = () => setPending(appWritesToDelete(gatewayId, purge.id));
     read();
     globalThis.addEventListener?.("storage", read);
     const stop = onEntryCopy(read);
@@ -125,10 +121,8 @@ export function AppHistory({
         !latest.changes.some((row) => row.undoable && id === `change-${row.change}`)
       )
         document.getElementById(id)?.focus({ preventScroll: true });
-      setLoadFailed(false);
       setData(latest);
     },
-    () => setLoadFailed(true),
   );
 
   const run = async (action: () => Promise<void>) => {
@@ -154,8 +148,7 @@ export function AppHistory({
             ? { type: "purgeApp", appId: app.id, removedAt: app.removedAt, stamp }
             : { type: "restoreApp", appId: app.id, removedAt: app.removedAt, stamp },
         );
-        if (remove && gatewayId && pendingAppWrites(gatewayId, app.id) === pending)
-          forgetAppWrites(gatewayId, app.id);
+        if (remove) forgetConfirmedWrites(pending);
         setNotice(remove ? `Deleted ${app.name} for good` : `Restored ${app.name}`);
       } finally {
         refresh();
@@ -241,10 +234,16 @@ export function AppHistory({
         ))
       );
     if ("changes" in data) {
-      const { changes, next, earlierFailed } = data;
-      if (!changes.length) return <p className="a-access-line">No recent changes</p>;
+      const { changes, next, earlierFailed, refreshFailed = false } = data;
+      if (!changes.length && !refreshFailed)
+        return <p className="a-access-line">No recent changes</p>;
       return (
         <>
+          {refreshFailed && (
+            <p className="a-access-line" role="status">
+              {REFRESH_FAILED}
+            </p>
+          )}
           {changes.map(({ change, at, by, op, restored, title: entry, fields, undoable }, i) => (
             <Fragment key={change}>
               {(!i || daysAgo(at, changes[i - 1]!.at) !== 0) && <h3>{listDay(at)}</h3>}
@@ -331,7 +330,11 @@ export function AppHistory({
                   setData((current) => {
                     if (current !== data) return current;
                     return more
-                      ? { changes: [...changes, ...more.changes], next: more.next }
+                      ? {
+                          changes: [...changes, ...more.changes],
+                          next: more.next,
+                          refreshFailed,
+                        }
                       : { ...data, earlierFailed: true };
                   });
                   requestAnimationFrame(() => {
@@ -472,15 +475,19 @@ export function AppHistory({
           </div>
         </div>
       </Dialog>
-      {purge && manages && connected && (
+      {purge && manages && connected && gatewayId && (
         <Confirm
           title={`Delete “${purge.name}” for good?`}
-          text={purgeBody(purge, pending)}
+          text={purgeBody(purge, pending.size)}
           action="Delete for good"
           onCancel={() => setPurge(null)}
           onAction={() => {
-            const now = gatewayId ? pendingAppWrites(gatewayId, purge.id) : 0;
-            if (now !== pending) setPending(now);
+            const now = appWritesToDelete(gatewayId, purge.id);
+            if (
+              now.size !== pending.size ||
+              [...now].some(([key, value]) => pending.get(key) !== value)
+            )
+              setPending(now);
             else recover(purge, true);
           }}
         />

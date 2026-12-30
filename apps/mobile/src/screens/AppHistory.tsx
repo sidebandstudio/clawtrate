@@ -1,6 +1,5 @@
 import {
   gatewayStamp,
-  type AppActivity,
   type AppDetail,
   type BridgeCommand,
   type ClawtrateState,
@@ -31,7 +30,11 @@ import {
 } from "@expo/ui/swift-ui/modifiers";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Alert, useWindowDimensions, View } from "react-native";
-import { useActivityUpdates } from "../../../../packages/ui/src/apps/activity.ts";
+import {
+  REFRESH_FAILED,
+  useActivityUpdates,
+  type Activity,
+} from "../../../../packages/ui/src/apps/activity.ts";
 import {
   activityValue,
   entryFacts,
@@ -55,7 +58,7 @@ export type HistoryParams = {
   previewing?: boolean;
 };
 
-type History = AppDetail | (AppActivity & { earlierFailed?: boolean }) | RemovedApp[];
+type History = AppDetail | Activity | RemovedApp[];
 
 export function AppHistory({
   state,
@@ -109,18 +112,7 @@ export function AppHistory({
       stamp,
       ...(before !== undefined && { before }),
     });
-  const say = (error: unknown) =>
-    Alert.alert(refusalWords(error, redact), undefined, undefined, {
-      userInterfaceStyle: scheme,
-    });
-  useActivityUpdates(
-    data && "changes" in data ? data : null,
-    changed,
-    busy,
-    readActivity,
-    setData,
-    say,
-  );
+  useActivityUpdates(data && "changes" in data ? data : null, changed, busy, readActivity, setData);
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
@@ -136,13 +128,16 @@ export function AppHistory({
   ) => {
     setBusy(true);
     try {
-      await send(command);
+      if (command.type === "purgeApp") await openApps.purge(command);
+      else await send(command);
       if (!mounted.current) return;
       if (command.type === "useAppVersion") onClose();
       else refresh();
     } catch (error) {
       if (!mounted.current) return;
-      say(error);
+      Alert.alert(refusalWords(error, redact), undefined, undefined, {
+        userInterfaceStyle: scheme,
+      });
       if (command.type === "undoAppChange") {
         const latest = await readActivity().catch(() => null);
         if (latest?.changes.some((row) => row.change === command.change))
@@ -230,8 +225,8 @@ export function AppHistory({
             );
           });
     if ("changes" in data) {
-      const { changes, next, earlierFailed } = data;
-      if (!changes.length) return line(W.noChanges);
+      const { changes, next, earlierFailed, refreshFailed = false } = data;
+      if (!changes.length) return line(refreshFailed ? REFRESH_FAILED : W.noChanges);
       const earlier = async (before: number) => {
         setBusy(true);
         const more = await readActivity(before).catch(() => null);
@@ -239,13 +234,18 @@ export function AppHistory({
           current !== data
             ? current
             : more
-              ? { changes: [...changes, ...more.changes], next: more.next }
+              ? {
+                  changes: [...changes, ...more.changes],
+                  next: more.next,
+                  refreshFailed,
+                }
               : { ...data, earlierFailed: true },
         );
         setBusy(false);
       };
       return (
         <>
+          {refreshFailed && line(REFRESH_FAILED)}
           {Array.from(activityDays(changes), ([day, group]) => (
             <Section key={day} title={day} modifiers={section}>
               {group.map(({ change, at, by, op, restored, title: entry, fields, undoable }) => {

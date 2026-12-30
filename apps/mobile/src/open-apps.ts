@@ -12,6 +12,7 @@ import {
   type AppCollection,
   type AppLink,
   type AppSession,
+  type BridgeCommand,
   type KeyValueStore,
   type PageValues,
 } from "@clawtrate/core";
@@ -27,6 +28,7 @@ export type OpenApp = {
 
 export type OpenApps = {
   waitingEntries(appId?: string): Promise<number | null>;
+  purge(command: Extract<BridgeCommand, { type: "purgeApp" }>): Promise<void>;
   /**
    * Opens the app, once its engine is there. With `trial`, a design's own collections, it is on a
    * copy of the records that goes with `release`; else every place that holds it has the same one.
@@ -334,6 +336,15 @@ export function createOpenApps(
       await saving;
       await store.delete(item);
       reading = Promise.resolve({});
+    },
+    async purge(command) {
+      const { appId } = command;
+      const writes = loaded?.[appId]?.writes;
+      await send(command);
+      if (!writes || loaded?.[appId]?.writes !== writes) return;
+      delete loaded[appId];
+      save(loaded);
+      await saving;
     },
     async waitingEntries(appId) {
       const kept = await read().catch(() => null);

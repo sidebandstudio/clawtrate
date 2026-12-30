@@ -114,6 +114,35 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440"))
         await shot(page, "export");
         await close(page);
       });
+      test("#8454: a failed refresh leaves What changed open with a quiet line", async ({
+        page,
+      }) => {
+        await start(page);
+        await work(page);
+        await open(page, "What changed…");
+        const undo = history(page).getByRole("button", { name: "Undo" }).first();
+        await undo.focus();
+        await page.evaluate(() => {
+          const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
+          const invoke = fixture.invoke.bind(fixture);
+          fixture.invoke = async (command) => {
+            if (command.type === "readAppActivity") throw new Error("Unavailable");
+            return invoke(command);
+          };
+        });
+        await setState(page, (s) => ({
+          ...s,
+          apps: s.apps!.map((app) =>
+            app.id === "app-workouts" ? { ...app, changed: app.changed + 1 } : app,
+          ),
+        }));
+        await expect(history(page).getByRole("status")).toHaveText(
+          "Couldn’t load the latest changes.",
+        );
+        await expect(history(page).getByRole("alert")).toHaveCount(0);
+        await expect(undo).toBeFocused();
+        await pictureOnly(page).toHaveScreenshot(`apps-history-refresh-${theme}-${size.name}.png`);
+      });
       test("#6634: What changed shows both long values before Undo", async ({ page }) => {
         if (size.phone) await page.setViewportSize({ width: 360, height: size.height });
         await start(page);
@@ -392,6 +421,56 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440"))
 
 test.describe("app history reads", () => {
   test.use(contextFor(SIZES[0]!));
+
+  test("#8450: Delete for good checks past 100 writes and leaves new or replaced ones alone", async ({
+    page,
+  }) => {
+    await openFixture(page, "apps=some");
+    await library(page);
+    await open(page, "Delete…");
+    await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+    await deleted(page);
+    const prefix = await page.evaluate(() => {
+      const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
+      const prefix = `clawtrate.app-writes.${fixture.getState().connection.gatewayId}.app-workouts:`;
+      const add = (id: string, text: string) =>
+        localStorage.setItem(
+          prefix + id,
+          JSON.stringify({ id, change: { values: [["note", text]] } }),
+        );
+      for (let n = 0; n < 100; n++) add(String(n), "first");
+      const invoke = fixture.invoke.bind(fixture);
+      fixture.invoke = async (command) => {
+        if (command.type === "purgeApp") {
+          add("0", "replacement");
+          add("late", "new");
+        }
+        return invoke(command);
+      };
+      return prefix;
+    });
+    await history(page).getByRole("button", { name: "Delete for good…" }).click();
+    const confirm = page.getByRole("alertdialog");
+    const remove = confirm.getByRole("button", { name: "Delete for good" });
+    await expect(confirm).toContainText("100 unsaved changes");
+    await page.evaluate((prefix) => {
+      localStorage.setItem(prefix + "next", JSON.stringify({ id: "next", change: { values: [] } }));
+    }, prefix);
+    await remove.click();
+    await expect(confirm).toContainText("101 unsaved changes");
+    expect(await sent(page, "purgeApp")).toHaveLength(0);
+    await remove.click();
+    await expect(history(page)).toContainText("Deleted Workouts for good");
+    expect(
+      await page.evaluate(
+        (prefix) =>
+          Object.keys(localStorage)
+            .filter((key) => key.startsWith(prefix))
+            .sort(),
+        prefix,
+      ),
+    ).toEqual([prefix + "0", prefix + "late"]);
+  });
 
   test("#8454: What changed keeps the focused earlier row when its Undo goes away", async ({
     page,

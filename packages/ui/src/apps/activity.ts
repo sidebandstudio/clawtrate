@@ -1,17 +1,19 @@
 import type { AppActivity } from "@clawtrate/core";
 import { useEffect, useEffectEvent, useState } from "react";
 
+export type Activity = AppActivity & { earlierFailed?: boolean; refreshFailed?: boolean };
+export const REFRESH_FAILED = "Couldn’t load the latest changes.";
+
 export function useActivityUpdates(
-  activity: AppActivity | null,
+  activity: Activity | null,
   changed: number | undefined,
   busy: boolean,
   read: (before?: number) => Promise<AppActivity>,
-  show: (latest: AppActivity) => void,
-  failed: (error: unknown) => void,
+  show: (latest: Activity) => void,
 ) {
   const [seen, setSeen] = useState(changed);
   const stale = seen !== changed;
-  const update = useEffectEvent(async (current: AppActivity, here: () => boolean) => {
+  const update = useEffectEvent(async (current: Activity, here: () => boolean) => {
     try {
       // Even an earlier page can lose an Undo. Read through the last row already shown.
       const oldest = current.changes.at(-1)?.change;
@@ -32,9 +34,9 @@ export function useActivityUpdates(
         }
       }
       show({ changes, next: before });
-    } catch (error) {
+    } catch {
       if (!here()) return;
-      failed(error);
+      show({ ...current, refreshFailed: true });
     }
     setSeen(changed);
   });
