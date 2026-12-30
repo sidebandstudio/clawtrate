@@ -5,6 +5,7 @@
 
 import {
   gatewayStamp,
+  MAX_SERVICE_LINKS,
   serviceWaitId,
   waitsForAnswer,
   type ConnectionState,
@@ -107,8 +108,11 @@ export function useServiceWaits(
   const [held, setHeld] = useState<Held>({ key, waits: NONE, answered: new Set() });
   if (held.key !== key) setHeld({ key, waits: NONE, answered: new Set() });
   const [presses, setPresses] = useState(0);
-  // The engine tells only of the links it still has: without one of this bot's, nothing waits.
-  const linked = links?.links.some(({ botId }) => botId === task?.botId) === true;
+  // The task can name a wait beyond the links the app keeps. Read it through to its outcome.
+  const linked =
+    links?.links.some(({ botId }) => botId === task?.botId) === true ||
+    (links?.links.length === MAX_SERVICE_LINKS &&
+      ((task?.serviceWaits?.length ?? 0) > 0 || (held.key === key && held.waits.length > 0)));
   const told = JSON.stringify(task?.serviceWaits ?? []);
   // What went out has left the list, and only a read says how it ended.
   const endless = useEffectEvent(() => held.waits.some((each) => !each.gone && unsettled(each)));
