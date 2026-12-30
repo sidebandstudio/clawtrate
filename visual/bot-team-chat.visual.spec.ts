@@ -454,6 +454,15 @@ for (const [size, theme] of [
   test.describe(`a bot team's chat ${size.name} ${theme}`, () => {
     test.use(contextFor(size, theme));
 
+    test("#8116: another helper at work keeps the waiting plan from saying nothing has started", async ({
+      page,
+    }) => {
+      await open(page, "question", theme, { plan: true });
+      const card = page.getByTestId("team-plan");
+      await expect(card.getByRole("button", { name: "Start", exact: true })).toBeEnabled();
+      await expect(card).not.toContainText("Nothing has started yet.");
+    });
+
     test("#8116: review each helper’s whole message and take out a step with the keyboard", async ({
       page,
     }) => {
@@ -463,9 +472,13 @@ for (const [size, theme] of [
       await expect(card).toContainText(TO_PIP);
       const start = card.getByRole("button", { name: "Start", exact: true });
       await expect(start).toBeEnabled();
+      await expect(card.getByText("Nothing has started yet.")).toBeVisible();
+      await expect(card.locator("li .avatar")).toHaveCount(2);
       await shot(page, "plan");
       await card.getByRole("button", { name: "Take out step 2" }).press("Space");
       await expect(card.getByRole("button", { name: "Put back step 2" })).toBeFocused();
+      await expect(card.getByText(TO_PIP)).toBeVisible();
+      await shot(page, "plan-removed");
       await card.getByRole("button", { name: "Take out step 1" }).press("Enter");
       await expect(start).toBeDisabled();
     });

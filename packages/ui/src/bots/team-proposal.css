@@ -99,23 +99,60 @@
   overflow: hidden;
 }
 
-.team-step-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  justify-content: space-between;
-}
-.team-step-actions .b-select {
-  min-width: 0;
-  flex: 1;
-}
-.team-step-actions .button {
-  flex: none;
-}
 .team-step-brief {
   display: block;
-  margin-top: var(--space-2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   unicode-bidi: plaintext;
+}
+
+.team-step-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
+}
+
+.team-step-actions .avatar {
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+
+.team-step-actions .b-select {
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 24px 0 var(--space-1);
+  background: transparent;
+}
+
+.team-step-actions .b-select:hover {
+  background: var(--bg-bubble);
+}
+
+.team-step-actions .b-select span {
+  font-size: var(--text-sm);
+}
+
+.team-step-actions .b-select .icon {
+  right: var(--space-1);
+}
+
+.team-step-actions .button {
+  flex: none;
+  margin-left: auto;
+}
+
+.team-step-name {
+  padding-left: var(--space-1);
+  font-weight: var(--weight-medium);
+}
+
+.team-card-bots [data-removed] :is(.team-step-brief, .team-step-name) {
+  color: var(--text-muted);
+}
+
+.team-card-bots [data-removed] .avatar {
+  opacity: 0.55;
 }

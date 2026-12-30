@@ -17,13 +17,14 @@
       - heading "Team plan" [level=3]
       - list:
         - listitem:
-          - 'button "Step 1: Marlow"': Step 1 Marlow
-          - button "Take out step 1": Take out
           - text: Is $620,000 a fair price for 14 Willow Lane? Compare it with nearby sales.
+          - 'button "Step 1: Marlow"': Marlow
+          - button "Take out step 1": Take out
         - listitem:
-          - 'button "Step 2: Pip"': Step 2 Pip
-          - button "Take out step 2": Take out
           - text: When can 14 Willow Lane be toured this week?
+          - 'button "Step 2: Pip"': Pip
+          - button "Take out step 2": Take out
+      - paragraph: Nothing has started yet.
       - button "Start"
     - group "Otto":
       - paragraph: Review the plan and press Start when you’re ready.

@@ -1326,7 +1326,7 @@ export function BotTeamSheet({
                       line={
                         unavailable
                           ? "Choose a lead that can ask before changes."
-                          : "The lead asks before changes. Helpers wait for you to press Start."
+                          : "While it makes the plan, the lead asks before it changes anything. Helpers wait for you to press Start."
                       }
                       on={planFirst}
                       disabled={busy || (!planFirst && !!unavailable)}

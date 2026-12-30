@@ -66,9 +66,14 @@ test("#8116: review a plan after reload, take out a step and send only the chose
     await card.getByRole("button", { name: "Take out step 2" }).click();
     await card.getByRole("button", { name: "Step 1: June" }).click();
     await page.getByRole("menuitemradio", { name: "Otto" }).click();
+    await card.getByRole("button", { name: "Take out step 1" }).click();
+    await card.getByRole("button", { name: "Put back step 1" }).click();
+    await expect(card.getByRole("button", { name: "Step 1: Otto" })).toBeVisible();
+    await expect(card).toContainText("Nothing has started yet.");
     expect(received).toEqual([job]);
     await card.getByRole("button", { name: "Start", exact: true }).click();
     await expect(card).toContainText("Plan started");
+    await expect(card).not.toContainText("Nothing has started yet.");
     await expect(card).toContainText("Taken out");
     await expect(card).toContainText("Otto");
     await expect(page.getByTestId("transcript")).toContainText("I recommend the first.");

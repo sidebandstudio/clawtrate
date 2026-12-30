@@ -1,5 +1,6 @@
 import type { EngineLine } from "@clawtrate/core";
 import { useContext, useId, useState } from "react";
+import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CardEnvContext } from "../cards/context.tsx";
 import { ChatsIcon, CheckIcon } from "../icons.tsx";
@@ -15,7 +16,7 @@ export function TeamPlan({ line, messageId }: { line: Plan; messageId: string | 
   const state = useClawtrateState();
   const title = useId();
   const [chosen, setChosen] = useState(
-    () => new Map(line.steps.map((step) => [step.id, step.botId])),
+    () => new Map(line.steps.map(({ id, botId }) => [id, { botId, kept: true }])),
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -27,6 +28,13 @@ export function TeamPlan({ line, messageId }: { line: Plan; messageId: string | 
   )?.engineLine;
   if (!receipt && newer?.kind === "team-plan" && newer.planId !== line.planId)
     return <p className="team-card-earlier">There’s a newer plan below.</p>;
+  // An older plan may no longer have all its steps in the page of history.
+  if (receipt && line.steps.length < receipt.steps.length + receipt.leftOut.length)
+    return (
+      <p className="team-card-earlier">
+        Plan started with {receipt.steps.length} {receipt.steps.length === 1 ? "step" : "steps"}.
+      </p>
+    );
   const task = state.tasksByBot[line.botId]?.find((each) => each.key === taskKey);
   const team = state.botTeams?.find((each) => each.id === line.teamId);
   const ids = task?.teamChat?.botIds.slice(1) ?? [];
@@ -40,11 +48,12 @@ export function TeamPlan({ line, messageId }: { line: Plan; messageId: string | 
   // Manager can still approve in a Member's chat.
   const allowed = connection.canOperate && !connection.onlyReads && !state.cantMakeBots;
   const editable = ready && allowed && !receipt;
-  const change = (step: string, botId: string | null) => {
-    const next = new Map(chosen);
-    if (botId === null) next.delete(step);
-    else next.set(step, botId);
-    setChosen(next);
+  const steps = line.steps.flatMap(({ id }) => {
+    const pick = chosen.get(id);
+    return pick?.kept ? [{ id, botId: pick.botId }] : [];
+  });
+  const change = (step: string, botId: string, kept = true) => {
+    setChosen(new Map(chosen).set(step, { botId, kept }));
     setError(null);
   };
   const start = async () => {
@@ -53,10 +62,6 @@ export function TeamPlan({ line, messageId }: { line: Plan; messageId: string | 
     setError(null);
     try {
       const stamp = await screenStamp(bridge, shownStamp(connection));
-      const steps = line.steps.flatMap(({ id }) => {
-        const botId = chosen.get(id);
-        return botId ? [{ id, botId }] : [];
-      });
       await env.invoke({ type: "startBotTeamPlan", planId: line.planId, messageId, steps, stamp });
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
@@ -77,44 +82,52 @@ export function TeamPlan({ line, messageId }: { line: Plan; messageId: string | 
       <ol className="team-card-bots">
         {line.steps.map((step, index) => {
           const sent = receipt?.steps.find((each) => each.id === step.id);
-          const botId = chosen.get(step.id);
+          const pick = chosen.get(step.id);
+          const botId = sent?.botId ?? pick?.botId ?? step.botId;
           const helper = helpers.find((bot) => bot.id === botId);
-          const name = helper?.name ?? step.name;
-          const kept = receipt ? !!sent : !!botId;
+          const name = sent?.name ?? helper?.name ?? step.name;
+          const kept = receipt ? !!sent : pick?.kept;
+          const briefId = `${title}-step-${index}`;
           return (
-            <li key={step.id}>
+            <li key={step.id} data-removed={!kept || undefined}>
               <span>
+                <span className="team-step-brief" id={briefId} dir="auto">
+                  {step.brief}
+                </span>
                 <span className="team-step-actions">
+                  {helper && (kept || !receipt) && <Avatar bot={helper} />}
                   {editable && kept ? (
                     <Select
                       label={`Step ${index + 1}`}
-                      value={botId ?? ""}
+                      labelShown={false}
+                      describedBy={briefId}
+                      value={botId}
                       none={`${name} (unavailable)`}
                       choices={helpers.map((bot) => ({ value: bot.id, label: bot.name }))}
                       disabled={busy}
                       onChoose={(id) => change(step.id, id)}
                       whole
+                      overPage
                     />
                   ) : (
-                    <b>{kept ? (sent?.name ?? name) : "Taken out"}</b>
+                    <span className="team-step-name">{receipt && !kept ? "Taken out" : name}</span>
                   )}
                   {editable && (
                     <button
                       type="button"
                       className="button"
+                      data-variant="quiet"
                       data-size="sm"
                       aria-label={
                         kept ? `Take out step ${index + 1}` : `Put back step ${index + 1}`
                       }
+                      aria-describedby={briefId}
                       disabled={busy}
-                      onClick={() => change(step.id, kept ? null : step.botId)}
+                      onClick={() => change(step.id, botId, !kept)}
                     >
                       {kept ? "Take out" : "Put back"}
                     </button>
                   )}
-                </span>
-                <span className="team-step-brief" dir="auto">
-                  {step.brief}
                 </span>
               </span>
             </li>
@@ -128,6 +141,11 @@ export function TeamPlan({ line, messageId }: { line: Plan; messageId: string | 
               {error}
             </p>
           )}
+          {/* The receipt and the assignments are one write. Another plan or a direct @
+              may already have work running in this chat. */}
+          {env.connected && !busy && !error && task?.teamChat?.atWork === false && (
+            <p className="request-foot">Nothing has started yet.</p>
+          )}
           <div className="request-actions">
             <button
               type="button"
@@ -136,8 +154,8 @@ export function TeamPlan({ line, messageId }: { line: Plan; messageId: string | 
               disabled={
                 busy ||
                 !env.connected ||
-                chosen.size === 0 ||
-                [...chosen.values()].some((id) => !helpers.some((bot) => bot.id === id))
+                steps.length === 0 ||
+                steps.some(({ botId }) => !helpers.some((bot) => bot.id === botId))
               }
               onClick={() => void start()}
             >

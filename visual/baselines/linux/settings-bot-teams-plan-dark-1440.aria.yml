@@ -51,7 +51,7 @@
     - button "Close"
     - paragraph: The lead coordinates the work and replies to you.
     - 'button "Lead bot: Pip"': Lead bot Pip
-    - text: Show me the plan first The lead asks before changes. Helpers wait for you to press Start.
+    - text: Show me the plan first While it makes the plan, the lead asks before it changes anything. Helpers wait for you to press Start.
     - switch "Show me the plan first" [checked]
     - radiogroup "Messages":
       - heading "Messages" [level=3]
