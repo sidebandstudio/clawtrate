@@ -13,6 +13,8 @@ import {
   type Bot,
   type BridgeCommand,
   type ClawtrateState,
+  type ExchangePlace,
+  type ExchangeRead,
   type InterSessionMessage,
   type LinkedRun,
   type Run,
@@ -28,6 +30,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { connected, plainClient, type PlainClient } from "./fixtures/plain-state.ts";
 import { run, said, stepText, toolStep, transcript } from "./fixtures/run-model.ts";
 import { memoryStorage, sleep, until } from "./fixtures/waits.ts";
+import { CUT_WORDS } from "../../../packages/ui/src/message-words.ts";
 import { callRaw, NOT_LISTED_LINE } from "../../../packages/ui/src/cards/model.ts";
 import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
@@ -63,6 +66,8 @@ const native = vi.hoisted(() => ({
   announced: [] as string[],
   sheets: [] as Sheet[],
   copied: [] as string[],
+  preview: vi.fn(async () => "closed"),
+  file: vi.fn(),
 }));
 
 vi.mock("react-native", async () => {
@@ -89,6 +94,7 @@ vi.mock("react-native", async () => {
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
     AccessibilityInfo: {
       ...motion.AccessibilityInfo,
+      announceForAccessibility: (words: string) => native.announced.push(words),
       announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
       sendAccessibilityEvent: () => {},
       setAccessibilityFocus: () => {},
@@ -115,7 +121,6 @@ vi.mock("react-native-keyboard-controller", async () =>
   (await import("./legend-list-native.ts")).keyboardController(),
 );
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
-vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
 vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
 vi.mock("../src/components/SentFiles.tsx", () => ({ SentFiles: "SentFiles" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
@@ -839,16 +844,29 @@ async function draw(
   shown: Task,
   me: Bot,
   screen: Screen = {},
+  read?: (command: ReadExchange) => Promise<ExchangeRead>,
 ): Promise<Drawn> {
   const runtime = {
     client,
-    // A message's whole row, which a cut card reads, as core reads it from the task's history.
-    send: async (command: BridgeCommand) =>
-      command.type === "readHistoryItem"
-        ? (client.state.transcripts[command.key]?.items.find(
-            (item) => item.id === command.itemId,
-          ) ?? null)
-        : undefined,
+    engine: client.state.connection.engine,
+    previews: { open: native.preview },
+    send: async (command: BridgeCommand) => {
+      if (command.type === "readExchange") return read?.(command);
+      if (command.type === "readChatFile") {
+        native.file(command);
+        return {
+          status: "content",
+          mimeType: "text/plain",
+          bytes: 2,
+          transfer: { id: null, chunks: 1, data: "T0s=" },
+        };
+      }
+      if (command.type === "readHistoryItem")
+        return (
+          client.state.transcripts[command.key]?.items.find((item) => item.id === command.itemId) ??
+          null
+        );
+    },
     redact,
     redactExcerpt: redact,
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
@@ -980,6 +998,214 @@ async function grows(drawn: Drawn, content: number) {
   });
 }
 const MARLOW_TASK = task("marlow", MARLOW_KEY, "Route");
+
+type ReadExchange = Extract<BridgeCommand, { type: "readExchange" }>;
+const place = { at: AT, n: 4 };
+const page = (
+  ids: string,
+  earlier: ExchangePlace | null = null,
+): Extract<ExchangeRead, { status: "page" }> => ({
+  status: "page",
+  asked: 2,
+  earlier,
+  messages: [...ids].map((id, i) => ({
+    id,
+    text: id,
+    botId: i % 2 ? "marlow" : "otto",
+    at: AT + i,
+    taskKey: MARLOW_KEY,
+    files: [],
+  })),
+});
+
+async function exchangeChat(read: (command: ReadExchange) => Promise<ExchangeRead>) {
+  const history = sentHistory();
+  history.runs[0]!.steps[1]!.messaged = {
+    taskId: MARLOW_KEY,
+    botId: "marlow",
+    asked: "Check the plan.",
+  };
+  const { client, task } = await chatOn(history);
+  client.store.update((state) => ({
+    ...state,
+    connection: { ...state.connection, engine: true, computer: "Garden Mac" },
+  }));
+  const drawn = await draw(client, task, OTTO, { dark: true }, read);
+  const toggle = () => press(card(drawn, "Messaged Marlow"));
+  const open = () => press(one(drawn, "open-exchange"));
+  const screen = () => one(drawn, "exchange");
+  const back = () => press(one(drawn, "back", screen()));
+  const messages = () =>
+    screen()
+      .findAll((node) => String(node.type) === "Markdown")
+      .map((node) => node.props.text);
+  return { client, task, drawn, toggle, open, screen, back, messages };
+}
+
+it("#8197: only an opened card with more than one request offers Open full exchange", async () => {
+  const read = vi.fn(async (_command: ReadExchange) => ({ ...page("ab"), asked: 1 }));
+  const { drawn, toggle, task } = await exchangeChat(read);
+  expect(read).not.toHaveBeenCalled();
+  await toggle();
+  expect(read).toHaveBeenCalledWith(
+    expect.objectContaining({ key: task.key, botId: "marlow", startedKey: MARLOW_KEY }),
+  );
+  expect(all(drawn, "open-exchange")).toHaveLength(0);
+  await toggle();
+  read.mockResolvedValue(page("ab"));
+  await toggle();
+  expect(textOf(one(drawn, "open-exchange"))).toBe("Open full exchange");
+  await toggle();
+  expect(all(drawn, "open-exchange")).toHaveLength(0);
+});
+
+it("#8197: the first and earlier pages stay in order as new messages arrive, and Back keeps the card open", async () => {
+  native.window.fontScale = 3.1;
+  const earlier = Promise.withResolvers<ExchangeRead>();
+  const newer = { at: AT + 2, n: 6 };
+  const read = vi
+    .fn<(command: ReadExchange) => Promise<ExchangeRead>>()
+    .mockResolvedValueOnce(page("cd"))
+    .mockResolvedValueOnce(page("cd", place))
+    .mockReturnValueOnce(earlier.promise);
+  const { client, task, drawn, toggle, open, screen, back, messages } = await exchangeChat(read);
+  await toggle();
+  const chat = one(drawn, "transcript");
+  await open();
+  expect(messages()).toEqual(["c", "d"]);
+  expect(all(drawn, "exchange-writer").map((row) => row.props.accessibilityLabel)).toEqual([
+    expect.stringContaining("Otto"),
+    expect.stringContaining("Marlow"),
+  ]);
+  expect(one(drawn, "exchange-list").props.maintainVisibleContentPosition).toEqual({
+    minIndexForVisible: 1,
+  });
+  await press(one(drawn, "exchange-earlier"));
+  expect(read).toHaveBeenLastCalledWith(expect.objectContaining({ before: place }));
+  read.mockImplementation(async ({ startedKey, before }) =>
+    startedKey ? page("cd") : before ? page("de", place) : page("fg", newer),
+  );
+  await act(async () =>
+    client.run(task.key, "run-0", (run) => ({
+      ...run,
+      steps: run.steps.map((step) =>
+        step.messaged ? { ...step, messaged: { ...step.messaged, replied: true } } : step,
+      ),
+    })),
+  );
+  await act(async () => earlier.resolve({ ...page("ab"), older: true }));
+  expect(messages()).toEqual([..."abcdefg"]);
+  expect(textOf(screen())).toContain(
+    "Earlier messages aren't shown here. You can find them in Marlow's tasks.",
+  );
+  expect(all(drawn, "exchange-earlier")).toHaveLength(0);
+  await back();
+  expect(all(drawn, "exchange")).toHaveLength(0);
+  expect(one(drawn, "transcript")).toBe(chat);
+  expect(isOpen(card(drawn, "Messaged Marlow"))).toBe(true);
+});
+
+it("#8197: a failed exchange read retries, and a file opens through chat", async () => {
+  const answer = page("ab");
+  answer.messages[0]!.cut = true;
+  answer.messages[0]!.replyGone = true;
+  answer.messages[1]!.files = [
+    { artifactId: "plan", name: "Plan.txt", mimeType: "text/plain", sizeBytes: 2 },
+  ];
+  const read = vi
+    .fn<() => Promise<ExchangeRead>>()
+    .mockResolvedValueOnce(page("ab"))
+    .mockRejectedValueOnce(new Error("Read failed"))
+    .mockResolvedValue(answer);
+  const { drawn, toggle, open, screen } = await exchangeChat(read);
+  await toggle();
+  await open();
+  expect(textOf(screen())).toContain("Couldn't load this exchange.");
+  await press(one(drawn, "exchange-retry"));
+  expect(textOf(screen())).toContain(CUT_WORDS.notice);
+  expect(textOf(screen())).toContain(
+    "Marlow replied, but that task is no longer here, so the reply can't be shown.",
+  );
+  await press(one(drawn, "bot-file-info"));
+  expect(native.file).toHaveBeenCalledWith({
+    type: "readChatFile",
+    key: MARLOW_KEY,
+    artifactId: "plan",
+    stamp: { gatewayId: "gateway-test", target: 1 },
+  });
+  expect(native.preview).toHaveBeenCalledWith(
+    "Plan.txt",
+    new Uint8Array([79, 75]),
+    expect.anything(),
+    null,
+  );
+});
+
+it("#8197: an old engine and an empty exchange explain why there are no messages", async () => {
+  const read = vi
+    .fn<() => Promise<ExchangeRead>>()
+    .mockResolvedValueOnce(page("ab"))
+    .mockResolvedValueOnce({ status: "unsupported" })
+    .mockResolvedValue(page(""));
+  const { drawn, toggle, open, screen, back } = await exchangeChat(read);
+  await toggle();
+  await open();
+  expect(textOf(screen())).toContain("Update Clawtrate on Garden Mac to read this exchange.");
+  expect(all(drawn, "exchange-retry")).toHaveLength(0);
+  await back();
+  await open();
+  expect(textOf(screen())).toContain("No messages in this exchange.");
+  await back();
+  await toggle();
+  read.mockResolvedValue({ status: "unsupported" });
+  await toggle();
+  expect(all(drawn, "open-exchange")).toHaveLength(0);
+  expect(textOf(one(drawn, "messaged-body"))).toContain(
+    "Update Clawtrate on Garden Mac to read this exchange.",
+  );
+});
+
+it("#8197: late reads after Back or a change of computer are ignored, and going offline keeps the page", async () => {
+  const stale = Promise.withResolvers<ExchangeRead>();
+  const changed = Promise.withResolvers<ExchangeRead>();
+  const read = vi
+    .fn<() => Promise<ExchangeRead>>()
+    .mockResolvedValueOnce(page("ab"))
+    .mockReturnValueOnce(stale.promise)
+    .mockResolvedValueOnce(page("cd"))
+    .mockReturnValue(changed.promise);
+  const { client, drawn, toggle, open, screen, back, messages } = await exchangeChat(read);
+  await toggle();
+  await open();
+  await back();
+  await open();
+  await act(async () => stale.resolve(page("xy", place)));
+  expect(messages()).toEqual(["c", "d"]);
+  await act(async () =>
+    client.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, status: "reconnecting" },
+    })),
+  );
+  expect(textOf(screen())).toContain("Not connected to Garden Mac.");
+  expect(messages()).toEqual(["c", "d"]);
+  await act(async () =>
+    client.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, status: "connected", connectedAt: 2 },
+    })),
+  );
+  await act(async () =>
+    client.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, gatewayId: "replacement" },
+    })),
+  );
+  const count = read.mock.calls.length;
+  await act(async () => changed.resolve(page("xy", place)));
+  expect(read.mock.calls).toHaveLength(count);
+  expect(all(drawn, "exchange")).toHaveLength(0);
+});
 
 describe("a message between bots in a task's chat on iPhone (#58)", () => {
   it("F-119 F-122 F-439: in the sender's chat each message to another bot is its Messaged card in its call's place, in the column of action cards, and nowhere else", async () => {

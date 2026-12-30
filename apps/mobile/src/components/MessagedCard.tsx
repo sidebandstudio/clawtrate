@@ -11,8 +11,19 @@
 // view's (presentation/messaged.ts). Nothing but the avatars moves, and they hold still with Reduce
 // Motion, as everywhere (`Creature`).
 
+import { gatewayStamp, sameStamp, type Bot, type GatewayStamp } from "@clawtrate/core";
+import { exchangeSignal, hasMore } from "../../../../packages/ui/src/cards/exchange-pages.ts";
+import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
 import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useSyncExternalStore,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   AccessibilityInfo,
   Pressable,
@@ -28,10 +39,12 @@ import { rawShown } from "../presentation/action-details.ts";
 import {
   MESSAGED_WORDS as W,
   rawToCopy,
+  updateExchange,
   type MessagedView,
   type RawSource,
 } from "../presentation/messaged.ts";
 import { useMachine } from "../machine.ts";
+import { notConnected } from "../presentation/gateway-state.ts";
 import { prepareChat } from "../prepare-chat.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
@@ -47,7 +60,7 @@ import { Avatar } from "./Avatar.tsx";
 import { ChevronIcon } from "./icons.tsx";
 import { HOLD_MS, type MessageEnv } from "./MessageActions.tsx";
 import { MessageFiles, type FileOpening } from "./MessageFiles.tsx";
-import { Txt } from "./ui.tsx";
+import { Button, Txt } from "./ui.tsx";
 
 /** Where "Open in <bot>" goes: the task, and the run the message started there, if named. */
 export type OpenTarget = { botId: string; key: string; runId: string | null };
@@ -161,6 +174,54 @@ function rawContent(
     source.running,
     source.truncated,
   );
+}
+
+export const OpenExchange = createContext<((other: Bot) => void) | null>(null);
+
+function ExchangeAction({
+  taskKey,
+  other,
+  startedKey,
+  drawnOn,
+}: {
+  taskKey: string;
+  other: Bot;
+  startedKey: string;
+  drawnOn: GatewayStamp;
+}) {
+  const open = useContext(OpenExchange);
+  const { client, send } = useRuntime();
+  const machine = useMachine();
+  const signal = useSyncExternalStore(client.store.subscribe, () => {
+    const state = client.store.get();
+    return sameStamp(drawnOn, state.connection) ? exchangeSignal(state, taskKey, other.id) : null;
+  });
+  const [read, retry] = useKeyedRead(
+    signal === null ? null : JSON.stringify([taskKey, other.id, startedKey, signal]),
+    () =>
+      send({
+        type: "readExchange",
+        key: taskKey,
+        botId: other.id,
+        startedKey,
+        stamp: gatewayStamp(drawnOn),
+      }),
+    client,
+  );
+  if (signal === null) return <Txt color="text-muted">{notConnected(machine)}</Txt>;
+  if (read.status === "error")
+    return (
+      <View>
+        <Txt accessibilityRole="alert">Couldn't load this exchange.</Txt>
+        <Button small label="Try again" onPress={retry} />
+      </View>
+    );
+  if (read.status !== "ready") return null;
+  if (read.value.status === "unsupported")
+    return <Txt color="text-muted">{updateExchange(machine)}</Txt>;
+  return open && hasMore(read.value) ? (
+    <Button testID="open-exchange" small label="Open full exchange" onPress={() => open(other)} />
+  ) : null;
 }
 
 export type FoundCard = { query: string; dismiss: () => void };
@@ -467,6 +528,14 @@ export function MessagedCard({
                   {go.label}
                 </Txt>
               </Pressable>
+            )}
+            {view.startedKey && view.who && files && (
+              <ExchangeAction
+                taskKey={taskKey}
+                other={view.who}
+                startedKey={view.startedKey}
+                drawnOn={files.drawnOn}
+              />
             )}
             <Pressable
               testID="messaged-raw-toggle"
