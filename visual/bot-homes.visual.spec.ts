@@ -390,6 +390,8 @@ for (const paired of ["the same pairing", "a new pairing"])
     const to = async (name: string) => {
       await otto(page, name).click();
       await expect(page.locator(".title-pill")).toHaveAccessibleName(new RegExp(`^Otto, ${name}`));
+      const chats = page.getByRole("list", { name: `Otto's tasks, ${name}` });
+      await chats.getByRole("button", { name: /^(Disk almost full|Studio storage)/ }).click();
     };
     const draft = page.getByTestId("app-card").frameLocator("iframe").getByLabel("Draft");
     await to("Studio");
