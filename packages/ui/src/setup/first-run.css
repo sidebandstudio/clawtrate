@@ -69,6 +69,12 @@
   line-height: 1.45;
 }
 
+.fr-hero .fr-answer {
+  max-width: 56ch;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
 /* A lead that ends in an "i" wraps balanced, the "i" kept with its last word. */
 .fr-hero p.fr-tipped {
   text-wrap: balance;

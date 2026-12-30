@@ -184,7 +184,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
         );
         // Kept on disk, and gone for the app once Undo is: the lists agree with the red line.
         await expect(dialog.getByTestId("delete-stays")).toContainText(
-          "Its tasks and routines stay on this computer's disk",
+          "Its tasks, with the files sent in them, and its routines",
         );
         // One or the other, never both.
         await expect(dialog).not.toContainText("can't be undone");
@@ -201,7 +201,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
         const box = dialog.getByRole("checkbox", { name: "Also remove this bot's folder" });
         await box.check();
         await expect(stops).toHaveText(STOPS);
-        await expect(dialog.getByTestId("delete-goes")).toContainText("Its tasks");
+        await expect(dialog.getByTestId("delete-goes")).toContainText(
+          "Its tasks, with the files sent in them",
+        );
         // With its folder the bot goes for good: no Undo, and the dialog says so.
         await expect(dialog.getByText("Deleting Pip can't be undone.")).toBeVisible();
         await expect(dialog).not.toContainText("You can undo this");
@@ -224,7 +226,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
   test.describe(`a bot with apps ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
-    test("#7014: deleting a bot names its saved apps among what goes, with its folder kept or not", async ({
+    test("#7785: deleting a bot names its saved apps among what stays, with its folder kept or not", async ({
       page,
     }) => {
       await openFixture(page, `${PIP}&access=admin&delapps=1`, "dark");
@@ -232,20 +234,22 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
       await page.getByRole("button", { name: "Delete bot…" }).click();
       const dialog = page.getByTestId("delete-bot");
       const goes = dialog.getByTestId("delete-goes").getByRole("listitem");
-      const apps = "Its 2 apps go too, with everything kept in them: Workouts, Shopping list.";
+      const kept = dialog
+        .getByTestId("delete-stays")
+        .getByText("Your 2 saved apps stay in Apps (Workouts, Shopping list).");
+      await expect(kept).toBeVisible();
       await expect(goes).toHaveText([
         "Pip, with its settings and its place in your sidebar",
-        apps,
         /Undo doesn't bring these back$/,
       ]);
       await settle(page);
       await expect(page).toHaveScreenshot(`delete-bot-engine-apps-dark-${size.name}.png`);
       await dialog.getByRole("checkbox", { name: "Also remove this bot's folder" }).check();
+      await expect(kept).toBeVisible();
       await expect(goes).toHaveText([
         "Pip, with its settings and its place in your sidebar",
-        "Its tasks",
+        "Its tasks, with the files sent in them",
         "Its routines",
-        apps,
         "Its folder, with its job, instructions, memory, skills and files",
       ]);
     });
@@ -257,6 +261,14 @@ const sentRestores = (page: Page) =>
       (
         window as unknown as { clawtrateFixture: { sent: Array<{ type: string }> } }
       ).clawtrateFixture.sent.filter((command) => command.type === "restoreBot").length,
+  );
+
+const sentMessages = (page: Page) =>
+  page.evaluate(
+    () =>
+      (
+        window as unknown as { clawtrateFixture: { sent: Array<{ type: string }> } }
+      ).clawtrateFixture.sent.filter((command) => command.type === "sendMessage").length,
   );
 
 /** Pip deleted on the engine with its folder kept: the notice that says so, with Undo. */
@@ -352,6 +364,40 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
       await expect(back).toBeVisible();
       expect(await uncovered(back)).toBe(true);
       expect(await sentRestores(page)).toBe(1);
+    });
+  });
+
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
+  test.describe(`a helper being waited for ${size.name}`, () => {
+    test.use(contextFor(size, "light"));
+
+    test("#6680: deleting a helper names the lead that waits and its team before anything is sent, Cancel leaves the wait, and Undo asks nothing again", async ({
+      page,
+    }) => {
+      const dialog = page.getByTestId("delete-bot");
+      const waits = dialog.getByTestId("delete-teams").getByRole("paragraph");
+      const line = "Marlow is waiting for Pip's answer in the team Homes, and won't get it.";
+      await openFixture(page, `${PIP}&access=admin&delwaiting=team`, "light");
+      await setConnection(page, { engine: true, computer: "this Mac", gatewayRequestedScopes: [] });
+      await page.getByRole("button", { name: "Delete bot…" }).click();
+      await expect(waits).toHaveText([line]);
+      expect(await uncovered(waits)).toBe(true);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`delete-bot-waited-for-${size.name}.png`);
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await expect(dialog).toHaveCount(0);
+      expect(await sentDeletes(page)).toEqual([]);
+
+      await page.getByRole("button", { name: "Delete bot…" }).click();
+      await expect(waits).toHaveText([line]);
+      await dialog.getByTestId("delete-type").fill("Pip");
+      await dialog.getByRole("button", { name: "Delete Pip" }).click();
+      const notice = page.getByTestId("rail-notice");
+      await expect(notice).toContainText("Pip was deleted");
+      await notice.getByRole("button", { name: "Undo" }).click();
+      await expect(page.getByText("Pip is back", { exact: true })).toBeAttached();
+      expect(await sentRestores(page)).toBe(1);
+      expect(await sentMessages(page)).toBe(0);
     });
   });
 
@@ -1120,3 +1166,40 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
     });
   });
 }
+
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
+  test.describe(`a bot with new messages ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#5911: the question before a bot's delete comes again when the bot has new messages", async ({
+      page,
+    }) => {
+      await openFixture(page, `${PIP}&access=admin`, "dark");
+      await setConnection(page, { engine: true, computer: "this Mac", gatewayRequestedScopes: [] });
+      // The host's answer to the engine's refusal, once: someone wrote to it since the dialog read it.
+      await page.evaluate(() => {
+        type Call = { type: string; botId: string };
+        const { clawtrateFixture: fixture } = window as unknown as {
+          clawtrateFixture: { invoke(command: Call): Promise<unknown> };
+        };
+        const invoke = fixture.invoke.bind(fixture);
+        let refused = false;
+        fixture.invoke = async (command) => {
+          if (command.type !== "deleteBot" || refused) return invoke(command);
+          refused = true;
+          const read = await invoke({ type: "readBotDelete", botId: command.botId });
+          return { kind: "changed", reason: "messages", read };
+        };
+      });
+      await page.getByRole("button", { name: "Delete bot…" }).click();
+      const dialog = page.getByRole("alertdialog", { name: "Delete Pip?" });
+      await dialog.getByTestId("delete-type").fill("Pip");
+      await dialog.getByRole("button", { name: "Delete Pip" }).click();
+      await expect(dialog.getByTestId("delete-note")).toHaveText("This bot has new messages.");
+      // Its name is typed again.
+      await expect(dialog.getByTestId("delete-type")).toHaveValue("");
+      await expect(dialog.getByRole("button", { name: "Delete Pip" })).toBeDisabled();
+      await settle(page);
+      await expect(dialog).toHaveScreenshot(`delete-bot-new-messages-dark-${size.name}.png`);
+    });
+  });

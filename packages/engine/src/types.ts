@@ -25,6 +25,7 @@ import type { T3View } from "./t3code/record.ts";
 import type { SubscriptionView } from "./subscriptions/record.ts";
 import type { StoredFile } from "./tools/put.ts";
 import type { KeptReaction } from "./tasks/marks.ts";
+import type { SaidIn } from "./tasks/said-after.ts";
 import type { Retry } from "./turns/retry.ts";
 import type { From, SaidThere, Speaker } from "./turns/speaker.ts";
 import type {
@@ -83,6 +84,8 @@ export interface Command {
    * server. Absent for the engine's own commands.
    */
   isTheirs?: (device: string | null) => boolean;
+  /** The device is an iPhone as far as the engine can tell (`Devices.phone`), said by the server. */
+  iPhone?: boolean;
   id: string;
   kind: string;
   payload: Payload;
@@ -224,7 +227,16 @@ export interface StateView
   chain(taskId: string): TaskChain;
   /** The bot's main task, if it has one. */
   mainTask(botId: string): Task | undefined;
+  /** The bot's tasks with a model or an effort of their own, archived ones too. */
+  tasksOnTheirOwn(botId: string): string[];
   messages(taskId: string): Message[];
+  /**
+   * Whether the message is a person's own and something below it in its task is part of a turn
+   * already: a reply, or a message that has begun a turn or gone into one. As its own turn begins, or
+   * as it is told to the running one, it takes the task's next place. Never when another message
+   * would then stand first that says something else of what the task is, such as a routine's.
+   */
+  overtaken(messageId: string): boolean;
   /**
    * The task's messages from here on: in one holding a conversation brought over, only what came
    * after the last line saying so.
@@ -243,7 +255,9 @@ export interface StateView
   /** The lines that say an add or a removal of a computer goes on (`computer-adds.ts`), in no order. */
   computersGoingOn(): { id: string; taskId: string; text: string }[];
   /** The receipt kept for the command `commandId`, if one came. */
-  receipt(commandId: string): Pick<Receipt, "kind" | "status" | "made" | "acceptedAt"> | undefined;
+  receipt(
+    commandId: string,
+  ): Pick<Receipt, "kind" | "status" | "made" | "acceptedAt" | "resultSequence"> | undefined;
   /**
    * The ids an accepted `task.start` made, `[task, message, first turn]`, for the message it sent:
    * the one record of a started task's brief from before handoffs were kept.
@@ -383,6 +397,8 @@ export interface StateView
   newsAfter(taskId: string, sequence: number): boolean;
   /** Those of these tasks that may be archived many at once at `now` (`tasks/at-rest.ts`), in order. */
   atRest(taskIds: readonly string[], now: number): string[];
+  /** Whether a person or a bot said something there after `sequence` (`tasks/said-after.ts`). */
+  saidAfter(sequence: number, where: SaidIn): boolean;
   /** Everyone's reactions on each of these messages that has any, by its id, in the order given. */
   reactionsOn(messageIds: readonly string[]): ReadonlyMap<string, readonly KeptReaction[]>;
   /** Who started each chat, by its id, of those that keep someone (`chatFrom`). */
@@ -409,6 +425,8 @@ export interface StateView
       moved?: KeptWriter;
     }
   >;
+  /** The message that sent `messageId` again, while it is there. */
+  sentAgain(messageId: string): string | undefined;
   /**
    * The product a chat was brought over from, and whether its bot goes on from what came over: it
    * does where the person is known to have written in it, but for a line that says otherwise.
@@ -471,6 +489,8 @@ export interface StateView
   turnsAt(taskId: string, at: number): Turn[];
   /** The message's own turn: never a retry of it, which is kept apart from the message's actions. */
   turnOfMessage(messageId: string): Turn | undefined;
+  /** Whether a retry without a destination would move a failed message to another plan or computer. */
+  retriesAfterMove(taskId: string, commandId: string, again: string | undefined): boolean;
   /** Whether a message of the task was sent for another machine. */
   sentElsewhere(taskId: string): boolean;
   /** The task's latest turn, of any status, a retry included. */
@@ -587,7 +607,8 @@ export interface StateView
    */
   personSpokeIn(turnId: string, after?: number): boolean;
   /**
-   * The bot's run that failed last, across its tasks, and whether one that began later finished.
+   * The bot's run that failed last, or that Clawtrate stopped at its time limit, across its tasks,
+   * and whether one that began later finished.
    * `same`: one begun later on that run's own model and subscription finished or is still going.
    */
   newestFailed(botId: string): { id: string; since: boolean; same: boolean } | undefined;
@@ -637,6 +658,8 @@ export interface StateView
   unfinishedTurns(): Turn[];
   /** The turn's latest attempt to start its work; undefined before its first began. */
   attempt(turnId: string): TurnAttempt | undefined;
+  /** The subscriptions the task's finished turns ran on with `model`, each once. */
+  finishedOn(taskId: string, model: string): string[];
   /**
    * What the worker had taken to give a turn's agent here, a message or an answer, and has no
    * outcome of: read at a start, before the worker runs, what the last process was giving as it
@@ -830,6 +853,8 @@ export interface Snapshot {
   requests: AgentRequest[];
   /** True when older messages were left out: `task.history` reads them. */
   earlier: boolean;
+  /** Of those left out, the person's own that still wait for their turn, in their order. */
+  waits?: Message[];
   /** The calls of its messages, those started among them, and any call on (`pageCalls`). */
   calls: Call[];
 }
@@ -847,7 +872,7 @@ export type Reader = (
   db: DatabaseSync,
   payload: Payload,
   state: StateView,
-) => { value: unknown } | { refused: string };
+) => { value: unknown } | { refused: string; oldest?: string };
 
 export type FollowResult =
   | { mode: "events"; events: StoredEvent[] }

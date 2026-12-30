@@ -357,6 +357,31 @@ it("#6096: Stop reaches a run that only answers while its agent program is getti
   expect(f.given).toEqual([]);
 });
 
+it("#7207: after a restart, finding posts handed over or still running skips settled chat events", async () => {
+  const { record, db, clock, chat } = await open();
+  chat.close();
+  const prepare = vi.spyOn(db, "prepare");
+  try {
+    const never = () => {
+      throw new Error("No chat is linked.");
+    };
+    new Chat({ record, db, clock, onlyAnswers: () => true, post: never, notify: never }).close();
+    const queries = prepare.mock.calls
+      .map(([sql]) => sql)
+      .filter((sql) => /FROM chat_events WHERE .*state = '(claimed|running)'/.test(sql));
+    expect(queries).toHaveLength(2);
+    for (const sql of queries) {
+      const plan = db
+        .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+        .all()
+        .map((row) => row.detail);
+      expect(plan.join("\n"), sql).toContain("chat_events_open");
+    }
+  } finally {
+    prepare.mockRestore();
+  }
+});
+
 it("#4187: with chat off, nothing is linked, taken, run or posted", async () => {
   const f = await open();
   const link = f.link();
@@ -499,7 +524,7 @@ it("#4187: a new chat in a thread stops nothing, and leaves its task and the oth
   expect(f.chat.start(SAM, waits)).toBe(true);
   await f.idle();
   expect(f.chat.outcome(waits)).toBe("posted");
-  expect(f.words(before)).toEqual(["waits", "runs", "The light is on.", "The light is on."]);
+  expect(f.words(before)).toEqual(["runs", "The light is on.", "waits", "The light is on."]);
   expect(f.words(after)).toEqual(["Afresh", "The light is on."]);
   f.clock.advance(1);
   await f.take(f.message(link, there));
@@ -1331,6 +1356,15 @@ it("#4187: its session is held to only answering, in an empty folder of its own,
   // Closed with its turn, and its folder goes.
   expect(f.closed).toEqual(["session-1"]);
   await vi.waitFor(() => expect(existsSync(cwd)).toBe(false));
+});
+
+it("#7490: an answer-only session gets no advice about reading files or making apps", async () => {
+  const f = await open();
+  await f.take(f.message(f.link()));
+  const session = f.opened[0]!;
+  expect(session.answersOnly).toBe(true);
+  expect(session.instructions).not.toContain("Skip shell commands");
+  expect(session.instructions).not.toContain("list_apps");
 });
 
 it("#4187: it is told the bot's own instructions and memory, never the person's profile", async () => {

@@ -156,6 +156,7 @@ export function Reader({
   announce,
   headingRef,
   heading,
+  dated,
   wide = false,
   onWide = () => {},
   creature = null,
@@ -180,6 +181,8 @@ export function Reader({
   headingRef: React.RefObject<HTMLHeadingElement | null>;
   /** What the head calls it where that isn't the file's name. */
   heading?: string;
+  /** What its head says of when it was last written, where that is more than the time. */
+  dated?: (at: number) => string;
   /** The pane has the whole window, which a PDF's reading view asks for. */
   wide?: boolean;
   /** `asked` when a question about the file was just sent from the reading view. */
@@ -285,9 +288,10 @@ export function Reader({
     [bridge],
   );
 
-  // The task list refreshes when Library returns. A file opened through the bot's folder
-  // has no list entry to tell us it changed, so read it again when the tab comes back.
-  const shouldRead = !outside && (!engine || source.kind !== "workspace" || visible);
+  // The engine lists the time the task touched a file. Another task can replace it without
+  // moving that time, so check the open file itself when Library returns.
+  const shouldRead = !outside && (!engine || visible);
+  const listedMissing = engine && !outside && listed?.missing === true;
   useEffect(() => {
     let live = true;
     queueMicrotask(() => {
@@ -297,7 +301,7 @@ export function Reader({
       live = false;
       generation.current += 1;
     };
-  }, [load, shouldRead]);
+  }, [load, shouldRead, listedMissing]);
 
   // While a file tool writes this path: say so; when its result lands, read it again.
   const path = source.path;
@@ -308,7 +312,7 @@ export function Reader({
   const writing = marks.get(path) === "writing";
   const wasWriting = useRef(writing);
   useEffect(() => {
-    if (wasWriting.current && !writing) {
+    if (shouldRead && wasWriting.current && !writing) {
       const last = transcript ? fileSteps(transcript, path).at(-1) : undefined;
       const failed = last?.status === "failed";
       load((changed) => {
@@ -321,7 +325,7 @@ export function Reader({
       });
     }
     wasWriting.current = writing;
-  }, [writing, transcript, path, load, announce, name, bot]);
+  }, [writing, transcript, path, load, announce, name, bot, shouldRead]);
   useEffect(() => {
     if (!note) return;
     const timer = setTimeout(() => setNote(null), NOTE_MS);
@@ -345,7 +349,7 @@ export function Reader({
   const held = (outcome as Unshown | null)?.data ? (outcome as Unshown) : null;
   const loadedFor = shown?.facts.updatedAt ?? held?.facts.updatedAt ?? null;
   useEffect(() => {
-    if (listedAt !== null && loadedFor !== null && listedAt > loadedFor && !writing) {
+    if (shouldRead && listedAt !== null && loadedFor !== null && listedAt > loadedFor && !writing) {
       queueMicrotask(() =>
         load((changed) => {
           if (changed) {
@@ -534,29 +538,31 @@ export function Reader({
     ],
   );
 
-  const facts = shown?.facts ?? (outcome && "facts" in outcome ? outcome.facts : null);
+  const opened = compare.opened ?? shown;
+  const facts = opened?.facts ?? (outcome && "facts" in outcome ? outcome.facts : null);
+  const text = opened?.text ?? null;
   // A Markdown file's clean form for Copy, built off the page's thread once it is open.
-  const copyForm = useCopyForm(isMarkdown(name) ? (shown?.text ?? null) : null);
+  const copyForm = useCopyForm(isMarkdown(name) ? text : null);
 
   const { copied, copy: copyNow } = useCopied();
   const copy = async () => {
-    if (!shown?.text) return;
+    if (text === null) return;
     // A Markdown file in Preview: its clean form beside its text, so a paste keeps its form, when
     // it is ready; the press never waits for it.
-    const html = isMarkdown(name) && current === "preview" ? copyForm(shown.text) : null;
-    const result = await copyNow(shown.text, html);
+    const html = isMarkdown(name) && current === "preview" ? copyForm(text) : null;
+    const result = await copyNow(text, html);
     if (result === "copied") {
       setActionNote(null);
       announce(`Copied ${name}`);
     } else {
-      const body = bodyRef.current?.querySelector(".code-view, .reader-preview");
+      const body = comparing ? null : bodyRef.current?.querySelector(".code-view, .reader-preview");
       if (body) selectContents(body);
       const said = body ? "Couldn't copy. The text is selected." : "Couldn't copy.";
       setActionNote(said);
       announce(said);
     }
   };
-  const bytes = shown?.data ?? held?.data ?? null;
+  const bytes = opened?.data ?? held?.data ?? null;
   // A file too large to show is saved by the host from where it is, as it is now, where it can.
   const tooLarge =
     engine && outcome?.status === "cannot-show" && outcome.limit.code === "text-too-large"
@@ -665,7 +671,7 @@ export function Reader({
                 {office.shown && <WideButton wide={whole} onWide={onWide} />}
               </>
             )}
-            {shown?.text !== null && shown?.text !== undefined && (
+            {text !== null && (
               <button
                 type="button"
                 className="icon-button"
@@ -684,7 +690,9 @@ export function Reader({
             {[
               folder || null,
               formatSize(facts?.size ?? null) || null,
-              facts?.updatedAt ? stampTime(facts.updatedAt, now) : null,
+              facts?.updatedAt
+                ? (dated?.(facts.updatedAt) ?? stampTime(facts.updatedAt, now))
+                : null,
             ]
               .filter(Boolean)
               .join(" · ")}
@@ -746,7 +754,13 @@ export function Reader({
       )}
       {tools.bar}
       <Outcome
-        outcome={wholeShown || office.reading ? null : outcome}
+        outcome={
+          wholeShown || office.reading
+            ? null
+            : listedMissing && outcome?.status === "failed" && shown
+              ? { status: "missing", facts: shown.facts }
+              : outcome
+        }
         why={office.why}
         name={name}
         bot={bot}
@@ -833,6 +847,7 @@ export function Reader({
             />
           ) : drawn && (current === "preview" || drawn.sourceOnly) ? (
             <WorkspaceKind
+              key={shown.hash}
               phase={drawn}
               name={name}
               view={current}
@@ -866,6 +881,7 @@ export function Reader({
             </>
           ) : (
             <MediaView
+              key={shown.hash}
               shown={shown}
               name={name}
               from={engine ? machineName(bridge.getState().connection) : "the gateway"}

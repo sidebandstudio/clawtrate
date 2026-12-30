@@ -33,6 +33,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { composing } from "../held-keys.ts";
 import { appearanceStore, useAppearance } from "../appearance/store.ts";
 import { THEMES } from "../appearance/themes.ts";
 import { THEME_DOTS } from "../appearance/theme-choice.ts";
@@ -40,8 +41,10 @@ import { Avatar } from "../Avatar.tsx";
 import { isMembers, letsPhonesIn } from "../access.ts";
 import { notYetOf } from "../background-engine.ts";
 import { useBridge } from "../bridge.tsx";
+import { modalOver } from "../bots/on-top.ts";
 import { useSpokenReplies } from "../call-offered.ts";
 import { findHistory, searchEarlier } from "../find-history.ts";
+import { homeName, namesHomes } from "../computer-title.ts";
 import { gatewayLabel, rowTime } from "../format.ts";
 import { ClockIcon, FileIcon, LinkIcon, PaletteIcon, SearchIcon, SettingsIcon } from "../icons.tsx";
 import { offersLanguage, useLanguages } from "../speech-languages.ts";
@@ -67,7 +70,7 @@ import { useAboutYou } from "../settings/AboutYouPage.tsx";
 import { computerUseShown } from "../settings/ComputerUsePage.tsx";
 import { NOTIFICATIONS_DEVICE_LABELS } from "../notify.ts";
 import { shownStamp } from "../stamp.ts";
-import { dragThread } from "../thread-links.ts";
+import { dragThread, LINK_CHAT_WORDS, linksHere } from "../thread-links.ts";
 import { couldnt, TASK_FAILED, TASK_MENU_WORDS } from "../task-menu.ts";
 import { runsBots } from "../whose.ts";
 import { findIn, indexLinks, nameRank, rankGroups, rankRows, textRank } from "./match.ts";
@@ -120,11 +123,15 @@ export type SearchTarget =
   | { kind: "bot"; botId: string }
   | { kind: "app"; id: string }
   | { kind: "task"; botId: string; key: string; latest?: true }
+  /** A bot of another connected computer, or with `key` a chat of it (#7325). */
+  | { kind: "away"; homeId: string; botId: string; key?: string }
   | { kind: "message"; botId: string; key: string; messageId: string; said: string }
   | { kind: "routine"; botId: string; id: string }
   | { kind: "file"; botId: string; path: string }
   | { kind: "theme"; id: string }
   | { kind: "setting"; section: SettingsSection; row?: string }
+  /** A bot's own model, in its settings. */
+  | { kind: "bot-model"; botId: string }
   /** Bring your bots over, on the machine searched. */
   | { kind: "bring-over" };
 
@@ -456,6 +463,7 @@ const stampOf = (connection: ClawtrateState["connection"]): HelloStamp | null =>
 export function SearchPalette({
   state,
   kept = null,
+  bot: inView = null,
   themesFirst = false,
   term = "",
   mac,
@@ -467,6 +475,8 @@ export function SearchPalette({
   term?: string;
   /** The gateway's own bot the person keeps open: listed, as in the sidebar (F-562). */
   kept?: string | null;
+  /** The bot in view: whose model "model" finds. */
+  bot?: string | null;
   themesFirst?: boolean;
   /** ⌘ on a Mac, Ctrl elsewhere. */
   mac: boolean;
@@ -478,6 +488,7 @@ export function SearchPalette({
   onClose: () => void;
 }) {
   const bridge = useBridge();
+  const modelBot = state.bots.find((each) => each.id === inView) ?? state.bots[0];
   const replies = useSpokenReplies(state.connection);
   const services = useSpeechServices(bridge.speech?.services);
   const speechServices = !!services?.offered.length;
@@ -560,6 +571,27 @@ export function SearchPalette({
     [state.bots],
   );
   const botName = useCallback((id: string) => botNames.get(id) ?? id, [botNames]);
+  // The other computers the sidebar lists: this app knows their bots and chats by name already.
+  const { botHomes } = state;
+  const others = namesHomes(botHomes) && botHomes!.some((home) => !home.current);
+  const elsewhere = useMemo(
+    () =>
+      !others
+        ? []
+        : botHomes!
+            .filter((home) => !home.current && home.connected)
+            .map((home) => ({
+              id: home.id,
+              on: homeName(home.name).name,
+              bots: listedBots(home),
+              names: new Map(botsToldApart(home.bots).map(({ id, name }) => [id, name])),
+              tasks: Object.values(listedTasks(home)).flatMap((list) => {
+                const titleOf = railTaskTitles(list, home.bots, undefined);
+                return list.map((task) => ({ ...task, title: titleOf(task) }));
+              }),
+            })),
+    [others, botHomes],
+  );
   // A task's link, as its rail row carries it: on the gateway the task list was read from.
   const linkGateway = (state.discovery.tasksRead ?? shownStamp(state.connection)).gatewayId;
 
@@ -1379,6 +1411,20 @@ export function SearchPalette({
         ...nameRank(bot.name, query),
         open: () => onOpen({ kind: "bot", botId: bot.id }),
       }));
+    for (const { id: homeId, on, bots } of elsewhere)
+      for (const bot of bots)
+        if (findIn(bot.name, query))
+          botRows.push({
+            key: `bot:${homeId}:${bot.id}`,
+            kind: "bot",
+            name: `${botRowName(bot)}, on ${on}`,
+            lead: <Avatar bot={bot} />,
+            first: <Marked text={bot.name} query={query} />,
+            second: bot.theme ? `${bot.theme} · ${on}` : on,
+            hint: "Open",
+            ...nameRank(bot.name, query),
+            open: () => onOpen({ kind: "away", homeId, botId: bot.id }),
+          });
     out.push({
       id: "bots",
       name: "Bots",
@@ -1397,10 +1443,10 @@ export function SearchPalette({
       .map((app) => ({
         key: `app:${app.id}`,
         kind: "app",
-        name: `App ${app.name}, ${botName(app.botId)}`,
+        name: app.botId ? `App ${app.name}, ${botName(app.botId)}` : `App ${app.name}`,
         lead: <AppTile icon={app.icon} tint={app.tint} />,
         first: <Marked text={app.name} query={query} />,
-        second: botName(app.botId),
+        second: app.botId ? botName(app.botId) : undefined,
         hint: "Open",
         ...nameRank(app.name, query),
         open: () => onOpen({ kind: "app", id: app.id }),
@@ -1439,6 +1485,28 @@ export function SearchPalette({
           open: () => onOpen({ kind: "task", botId: task.botId, key: task.key }),
         };
       });
+    for (const { id: homeId, on, bots, names, tasks: theirs } of elsewhere)
+      for (const task of theirs) {
+        const bot = bots.find((each) => each.id === task.botId);
+        if (!bot || !findIn(task.title, query)) continue;
+        const name = names.get(bot.id) ?? bot.name;
+        taskRows.push({
+          key: `task:${homeId}:${task.key}`,
+          kind: "task",
+          name: taskRowName(task.title, `${name} on ${on}`, rowTime(task.updatedAt)),
+          lead: <Avatar bot={bot} />,
+          first: <Marked text={task.title} query={query} />,
+          second: (
+            <>
+              {`${name} · ${on}`}
+              <ResultAge at={task.updatedAt} />
+            </>
+          ),
+          hint: "Open",
+          ...nameRank(task.title, query),
+          open: () => onOpen({ kind: "away", homeId, botId: bot.id, key: task.key }),
+        });
+      }
     // The engine answers these after the tasks above are drawn: they stand below, so none moves.
     const waiting = new Set(checks.keys());
     function whileChecking(key: string, row: Row): Row {
@@ -1642,6 +1710,22 @@ export function SearchPalette({
         hint: "Open",
         open: () => onOpen({ kind: "bring-over" }),
       });
+    // A bot's model is in that bot's settings, not a page of these (#6567): of the bot in view.
+    if (engineHere && modelBot && query.length >= 2 && findIn("Models", query)?.[0] === 0)
+      settingRows.unshift({
+        key: "setting:bot-model",
+        kind: "setting",
+        name: `Setting Model, ${modelBot.name}`,
+        lead: (
+          <span className="s-icon">
+            <SettingsIcon />
+          </span>
+        ),
+        first: <Marked text="Model" query={query} />,
+        second: `${modelBot.name}’s settings`,
+        hint: "Open",
+        open: () => onOpen({ kind: "bot-model", botId: modelBot.id }),
+      });
     out.push({
       id: "settings",
       name: "Settings",
@@ -1820,7 +1904,7 @@ export function SearchPalette({
       ];
       const settled = fileBots.every((bot) => bot.state !== "pending");
       const rows: Row[] = [];
-      // Only a failure, with its Try again, has a line.
+      // Only a failure, with its Try again, and a search that stopped early have a line.
       const lines: string[] = [];
       const retries: Row[] = [];
       for (const bot of fileBots) {
@@ -1845,6 +1929,7 @@ export function SearchPalette({
         }
         const result = bot.result!;
         if (result.status !== "searched") continue;
+        if (result.truncated) lines.push(SEARCH_WORDS.filesCut(name));
         for (const path of result.paths) {
           const slash = path.lastIndexOf("/");
           const file = path.slice(slash + 1);
@@ -1985,6 +2070,7 @@ export function SearchPalette({
     side,
     shortcut,
     listedBotsNow,
+    elsewhere,
     state.apps,
     state.discovery,
     state.connection.engine,
@@ -2066,6 +2152,7 @@ export function SearchPalette({
         notSearched: "Messages, files and routines",
         gatewayName,
         where,
+        others,
       });
 
   /** The rows and actions shown, in order, with the opening line and its action under its row. */
@@ -2258,11 +2345,12 @@ export function SearchPalette({
     const changeTheme = (event: globalThis.KeyboardEvent) => {
       if (
         event.defaultPrevented ||
-        event.isComposing ||
+        composing(event) ||
         event.altKey ||
         !event.shiftKey ||
         !(mac ? event.metaKey : event.ctrlKey) ||
-        event.key.toLowerCase() !== "y"
+        event.key.toLowerCase() !== "y" ||
+        modalOver() !== dialogRef.current
       )
         return;
       event.preventDefault();
@@ -2274,9 +2362,21 @@ export function SearchPalette({
     return () => host.removeEventListener("keydown", changeTheme, true);
   }, [mac]);
 
+  // What dragging a chat's row to the message box does, from the keyboard.
+  const linkable = state.connection.engine && !choosing ? active?.drag : undefined;
+  const target = linkable ? linksHere(linkable.key) : null;
+  const linkActive =
+    linkable && target
+      ? () => {
+          onClose();
+          target.link(linkable.link);
+        }
+      : null;
+
   const onKey = (event: KeyboardEvent<HTMLElement>) => {
     // The window's own shortcuts stay behind the palette while it is open.
     event.stopPropagation();
+    if (composing(event)) return;
     const command = mac ? event.metaKey : event.ctrlKey;
     if (command && event.key.toLowerCase() === "k") {
       event.preventDefault();
@@ -2284,7 +2384,7 @@ export function SearchPalette({
       return;
     }
     // An input method's keys, and Cancel's own, are left alone: only the field moves the list.
-    if (event.nativeEvent.isComposing || event.target !== fieldRef.current) return;
+    if (event.target !== fieldRef.current) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
       move(index + 1);
@@ -2303,7 +2403,8 @@ export function SearchPalette({
       event.preventDefault();
       if (!active) return;
       pick(active);
-      active.open();
+      if (command && linkActive) linkActive();
+      else active.open();
     } else if (event.key === "Enter") {
       // Shift+Enter hands a link to the browser only once the link confirmation exists (#71).
       event.preventDefault();
@@ -2543,7 +2644,8 @@ export function SearchPalette({
           where !== undefined && <p className="s-status s-idle">Results appear here as you type.</p>
         )}
         <p className="s-foot">
-          ↑↓ Move · ↵ {choosing ? "Choose" : "Open"} · Esc{" "}
+          ↑↓ Move · ↵ {choosing ? "Choose" : "Open"}
+          {linkActive && ` · ${mac ? "⌘↵" : "Ctrl+↵"} ${LINK_CHAT_WORDS.here}`} · Esc{" "}
           {choosing && !themesFirst ? "Back" : "Close"}
         </p>
         <p

@@ -19,13 +19,14 @@ import {
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
-import { OpenAppContext, useSaving } from "../apps/AppCard.tsx";
+import { OpenAppContext, useChatFormEdit, useSaving } from "../apps/AppCard.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CardEnvContext } from "../cards/context.tsx";
 import { HandedNote, handedNote, useHandedText, type HandedRead } from "../HandedPreview.tsx";
 import { CloseIcon, DownloadIcon, EditIcon, ExpandIcon, EyeIcon, RefreshIcon } from "../icons.tsx";
 import { draftScopeOf } from "../legacy-drafts.ts";
 import { pressedIn } from "../reading-line.ts";
+import { pageEditsHere } from "../unsent-here.ts";
 import { useLiveFrame } from "./live-frame.ts";
 import { useOnScreen } from "./PageFrame.tsx";
 import {
@@ -150,6 +151,8 @@ export function PageSurface({
   result,
   app,
   fills = false,
+  resting,
+  onEdited,
   start,
   marking = false,
   away = false,
@@ -167,6 +170,9 @@ export function PageSurface({
   result?: string;
   app?: AppSession;
   fills?: boolean;
+  /** A full app kept out of view between visits. */
+  resting?: boolean | undefined;
+  onEdited?: (edited: boolean) => void;
   start?: PageValues;
   marking?: boolean;
   away?: boolean;
@@ -184,6 +190,14 @@ export function PageSurface({
   onFailed?: () => number | undefined;
 }) {
   const element = useRef<HTMLIFrameElement>(null);
+  const atRest = useRef(resting);
+  useLayoutEffect(() => {
+    atRest.current = resting;
+    const frame = element.current;
+    if (!frame || resting === undefined) return;
+    if (resting && frame === document.activeElement) frame.blur();
+    frame.contentWindow?.postMessage({ openPage: true, resting }, "*");
+  }, [resting]);
   const [error, setError] = useState("");
   // Not drawn in its time. It may only be slow (#4288): it goes on starting under the note, which
   // goes once it draws.
@@ -200,6 +214,7 @@ export function PageSurface({
   // Each Try again: a runtime that didn't load is loaded again, and the frame starts afresh.
   const [attempt, setAttempt] = useState(0);
   const close = useEffectEvent(onClose);
+  const reportEdit = useEffectEvent((value: boolean) => onEdited?.(value));
   // What it is to start with wins over what it was left with: it is what the person saw last.
   const [carried] = useState(() => start ?? []);
   useLayoutEffect(() => {
@@ -246,6 +261,11 @@ export function PageSurface({
     const frame = element.current;
     if (!frame || !runtime) return;
     let started = false;
+    const hold = pageEditsHere();
+    const edited = (value: boolean) => {
+      hold(value);
+      reportEdit(value);
+    };
     let records: AppFrame | null = null;
     const root = document.documentElement;
     const scheme = window.matchMedia("(prefers-color-scheme: dark)");
@@ -265,7 +285,11 @@ export function PageSurface({
                 source,
                 runtime: runtime!.worker,
                 kept,
-                ...(app && { app: { connected: app.state.connected }, fills }),
+                ...(app && {
+                  app: { connected: app.state.connected },
+                  fills,
+                  resting: atRest.current,
+                }),
               }),
           dark: styles.colorScheme === "dark",
           theme: {
@@ -297,7 +321,12 @@ export function PageSurface({
         pressedIn(frame, data.pressed);
         return;
       }
+      if (typeof data.edited === "boolean") {
+        if (started) edited(data.edited);
+        return;
+      }
       if (data.listening) {
+        edited(false);
         started = false;
         // What was pressed in the page before is gone.
         pressedIn(frame, false);
@@ -381,6 +410,7 @@ export function PageSurface({
     scheme.addEventListener("change", update);
     window.addEventListener("message", receive);
     return () => {
+      edited(false);
       records?.close();
       clearTimeout(timeout);
       theme.disconnect();
@@ -411,7 +441,7 @@ export function PageSurface({
       <iframe
         key={attempt}
         ref={element}
-        inert={slow || away}
+        inert={slow || away || resting === true}
         sandbox="allow-scripts"
         referrerPolicy="no-referrer"
         title={title}
@@ -591,6 +621,7 @@ function PageSheet({
   const [controls, setControls] = useState(false);
   const [appNote, savingApp, saveApp] = useSaving();
   const openApp = useContext(OpenAppContext);
+  const onEdited = useChatFormEdit();
   const [revision, restart] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);
   const expand = useRef<HTMLButtonElement>(null);
@@ -687,6 +718,7 @@ function PageSheet({
   // A pick puts the person in the note field, also when it changes nothing: what they type next
   // goes on in the note they were writing.
   const field = useRef<HTMLTextAreaElement>(null);
+  const markButton = useRef<HTMLButtonElement>(null);
   const [picks, setPicks] = useState(0);
   useEffect(() => {
     if (picks > 0) field.current?.focus({ preventScroll: true });
@@ -835,6 +867,7 @@ function PageSheet({
               )}
               {editable && revises && live && drawn !== null && (
                 <button
+                  ref={markButton}
                   type="button"
                   className="icon-button"
                   aria-pressed={marking}
@@ -842,6 +875,13 @@ function PageSheet({
                   title={marking ? PAGE_EDIT_WORDS.done : PAGE_EDIT_WORDS.mark}
                   disabled={run !== null}
                   onClick={() => (marking ? markOff() : setMarking(true))}
+                  onKeyDown={(event) => {
+                    if (!marking || event.key !== "Escape") return;
+                    // Only marking ends: an expanded page stays open.
+                    event.preventDefault();
+                    event.stopPropagation();
+                    markOff();
+                  }}
                 >
                   <EditIcon aria-hidden="true" />
                 </button>
@@ -915,6 +955,7 @@ function PageSheet({
                         key={`${version}:${revision}`}
                         title={title}
                         source={drawn.text}
+                        onEdited={onEdited}
                         {...(result === undefined ? {} : { result })}
                         {...(drawn.start === undefined ? {} : { start: drawn.start })}
                         marking={marking}
@@ -924,9 +965,10 @@ function PageSheet({
                             part.at ? [{ key: id, id: part.id, ...part.at }] : [],
                           )}
                         onClose={() => {
-                          // While marking, Escape closes the note first, as it does in its field.
+                          // While marking, Escape closes an empty note first, as it does in its field.
                           if (!marking) setExpanded(false);
-                          else if (note && version !== null) dropDraft(version);
+                          else if (note && version !== null && note.text.trim() === "")
+                            dropDraft(version);
                           else markOff();
                         }}
                         onHeight={setHeight}
@@ -985,6 +1027,12 @@ function PageSheet({
                   onWrite={(text) => writeDraft(version, text)}
                   onAdd={() => addDraft(version)}
                   onCancel={() => dropDraft(version)}
+                  onEscape={() => {
+                    // Onto the button that ends marking, where the next Escape does that.
+                    field.current?.blur();
+                    dropEmptyDraft(version);
+                    markButton.current?.focus({ preventScroll: true });
+                  }}
                 />
               )}
             </div>

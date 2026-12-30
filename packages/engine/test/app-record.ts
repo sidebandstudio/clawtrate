@@ -88,6 +88,8 @@ export async function appSetUp() {
     shell: () => record.shell(clock.now, false, true),
     ...{ path, db, botsRoot, clock, send, ok, settled, task, taskId, make, answer, read },
     ...{ write, add },
+    /** The files' work of what was sent, done. */
+    drain: () => worker.drain(),
     get: (appId: string) => read<AppDetail>("app.get", { appId }),
     records: (appId: string, more: Given = {}) =>
       read<AppRecordsPage>("app.records", { appId, ...more }),

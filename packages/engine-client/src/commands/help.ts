@@ -153,6 +153,14 @@ function programCheck(
         `Bots on it can answer.${found}`,
         LOOK_SOURCE,
       );
+    case "needs-plan":
+      return check(
+        "program",
+        "problem",
+        `${name} is signed in.`,
+        "It needs a paid plan to run bots.",
+        LOOK_SOURCE,
+      );
     case "not-signed-in":
       return {
         ...check(
@@ -344,6 +352,14 @@ function thereProgram(
   switch (computer.program) {
     case "ready":
       return check("program", "ok", `${name} is installed and signed in.`, THERE_REASON, said);
+    case "needs-plan":
+      return check(
+        "program",
+        "problem",
+        `${name} needs a paid plan on ${computer.name}.`,
+        THERE_REASON,
+        said,
+      );
     case "not-signed-in":
       return {
         ...check(

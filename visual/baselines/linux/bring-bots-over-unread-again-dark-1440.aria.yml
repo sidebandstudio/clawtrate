@@ -21,7 +21,7 @@
   - status
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots run on an agent on your computer.
+  - paragraph: Your first bot runs on Claude Code. Clawtrate keeps its chats on this Mac.
   - heading "What your bots run on" [level=3]
   - list:
     - listitem:
@@ -42,13 +42,13 @@
   - list:
     - listitem:
       - checkbox "Otto"
-      - text: Otto Already here · nothing new
+      - text: Otto Already here · Check for new messages
     - listitem:
       - checkbox "Juniper" [checked]
-      - text: Juniper Already here · 1 file can't be read Claude Code
+      - text: Juniper Already here · Check for new messages · 1 file can't be read Claude Code
     - listitem:
       - checkbox "Marlow"
-      - text: Marlow Already here · nothing new
+      - text: Marlow Already here · Check for new messages
     - listitem:
       - checkbox "Pip"
       - text: Pip Already here · nothing new

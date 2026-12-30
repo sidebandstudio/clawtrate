@@ -458,6 +458,83 @@ describe("a question through the adapter", () => {
     });
   });
 
+  it("#5890: says which of OpenCode's questions take one of their choices alone, and an own answer to one is not taken", async () => {
+    const { acp, session, heard } = await turn();
+    const notes = { type: "string", title: "Notes" };
+    const questions = { q0: colorQuestion, q1: colorQuestion, q1_custom: colorCompanion };
+    const answered = acp.ask("elicitation/create", form({ ...questions, q2: notes }), 16);
+    void acp.ask("session/request_permission", PERMISSION, 17);
+    await flush();
+    const marks = heard.of("request").map(({ kind, optionsOnly }) => [kind, optionsOnly]);
+    expect(marks).toEqual([
+      ["question", true],
+      ["question", undefined],
+      ["question", undefined],
+      ["approval", undefined],
+    ]);
+    const say = (part: number, answer: RequestAnswer) =>
+      session.respond({ requestId: `acp:16/${part}`, answer });
+    await expect(say(1, { text: "green" })).rejects.toThrow("does not take that answer");
+    await say(1, { optionId: "blue" });
+    await say(2, { text: "green" });
+    await say(3, { text: "none" });
+    expect((await answered).result).toEqual({
+      action: "accept",
+      content: { q0: "blue", q1_custom: "green", q2: "none" },
+    });
+  });
+
+  it("#5890: a choice is sent back as OpenCode wrote it, whatever its card shows", async () => {
+    const { acp, session, heard } = await turn();
+    const oneOf = [
+      { const: " red ", title: " Red\n(warm) " },
+      { const: "decline", title: "Decline the paint" },
+    ];
+    for (const [id, choice] of oneOf.entries()) {
+      const question = form({ q0: { ...colorQuestion, oneOf } });
+      const answered = acp.ask("elicitation/create", question, 20 + id);
+      await flush();
+      const { options } = heard.of("request").at(-1)!;
+      expect(options.map(({ label }) => label)).toEqual(["Red (warm)", "Decline the paint"]);
+      const answer = { optionId: options[id]!.id };
+      await session.respond({ requestId: `acp:${20 + id}`, answer });
+      expect((await answered).result).toEqual({ action: "accept", content: { q0: choice.const } });
+    }
+  });
+
+  it("#5890: closing OpenCode's question ends its wait, also with choices left, and never chooses one", async () => {
+    const { acp, session, heard, prompt } = await turn();
+    const closed = { optionId: "decline" };
+    const oneOf = [{ const: "decline", title: "Decline" }];
+    for (const [id, field] of [colorQuestion, { ...colorQuestion, oneOf }].entries()) {
+      const answered = acp.ask("elicitation/create", form({ q0: field }), 30 + id);
+      await flush();
+      await session.respond({ requestId: `acp:${30 + id}`, answer: closed });
+      expect((await answered).result).toEqual({ action: "decline" });
+      expect(heard.of("request").at(-1)).toMatchObject({ status: "answered" });
+    }
+    // Asked together, they go together: what is said to the others would never reach OpenCode.
+    const three = { q0: colorQuestion, q1: colorQuestion, q2: colorQuestion };
+    const answered = acp.ask("elicitation/create", form(three), 32);
+    await flush();
+    await session.respond({ requestId: "acp:32/1", answer: { optionId: "red" } });
+    await session.respond({ requestId: "acp:32/2", answer: closed });
+    expect((await answered).result).toEqual({ action: "decline" });
+    const last = heard.of("request").slice(-3);
+    expect(last.map(({ id, status }) => [id, status])).toEqual([
+      ["acp:32/1", "answered"],
+      ["acp:32/2", "answered"],
+      ["acp:32/3", "dismissed"],
+    ]);
+    await expect(
+      session.respond({ requestId: "acp:32/3", answer: { optionId: "red" } }),
+    ).rejects.toThrow("no open request");
+    prompt.answer({ stopReason: "end_turn" });
+    expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
+    await session.startTurn({ turnId: "t2", text: "next", files: [] });
+    await acp.next("session/prompt");
+  });
+
   it("shows a form it cannot read with Decline, and declines only when the person does", async () => {
     const { acp, session, heard } = await turn();
     const answered = acp.ask(

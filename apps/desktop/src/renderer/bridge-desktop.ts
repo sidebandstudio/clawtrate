@@ -11,6 +11,7 @@ import {
   thermalStateOf,
 } from "@clawtrate/core";
 import { isNotAvailable } from "../../../../packages/ui/src/not-available.ts";
+import { plainRefusal, refusalWords } from "../../../../packages/ui/src/refusal-words.ts";
 import type { DesktopHostApi } from "../preload/index.ts";
 
 declare global {
@@ -191,6 +192,10 @@ export async function createDesktopBridge(
   let state: ClawtrateState | null = null;
   const holds = taskHolds(api, () => state!);
   const tasks = taskPrefetch(api, () => state!, holds);
+  const ask = (command: BridgeCommand) =>
+    tasks.send(command).then(answered, (error: unknown) => {
+      throw plainRefusal(error);
+    });
   // A reload keeps the window's engine session but drops this page's timers.
   // Release its speculative read even if the pointer left a moment ago.
   page?.addEventListener("pagehide", tasks.release);
@@ -234,11 +239,14 @@ export async function createDesktopBridge(
     },
     prefetchTask: tasks.prefetchTask,
     send: async (command) => {
-      answered(await tasks.send(command));
+      await ask(command);
     },
-    invoke: (command) =>
-      tasks.send(command).then(answered) as Promise<BridgeResultFor<typeof command>>,
-    attach: (file) => api.attach(file),
+    invoke: (command) => ask(command) as Promise<BridgeResultFor<typeof command>>,
+    // Said beside the file as it is: Electron puts words of its own before the host's.
+    attach: (file) =>
+      api.attach(file).catch((error: unknown) => {
+        throw new Error(refusalWords(error instanceof Error ? error.message : String(error)));
+      }),
     save: (file) => api.save(file),
     saveAppExport: (file) => api.saveAppExport(file),
     saveHanded: (file) => api.saveHanded(file),

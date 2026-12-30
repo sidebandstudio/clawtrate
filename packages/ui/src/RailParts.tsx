@@ -1,5 +1,6 @@
 import type { Bot } from "@clawtrate/core";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type SVGProps } from "react";
+import { composing } from "./held-keys.ts";
 import { BackIcon, ChevronIcon, CloseIcon, PlusIcon, SearchIcon } from "./icons.tsx";
 
 /** "All N bots" is offered from this many bots on. */
@@ -101,7 +102,7 @@ export function BotFilter({
       field.current?.focus({ preventScroll: true });
   }, []);
   const onKey = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing) return;
+    if (composing(event)) return;
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();

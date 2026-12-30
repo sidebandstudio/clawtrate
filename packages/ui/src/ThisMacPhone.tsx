@@ -18,6 +18,7 @@ import type {
 import { shownComputer } from "@clawtrate/engine/computer-name";
 import { PAIRED_LINES } from "@clawtrate/engine/paired-words";
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { composing } from "./held-keys.ts";
 import { useMachineChange } from "./machine-change.ts";
 import { useBridge } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
@@ -1240,6 +1241,7 @@ export function AddressFields({
           value={text}
           onChange={(event) => onText(event.target.value)}
           onKeyDown={(event) => {
+            if (composing(event)) return;
             if (event.key !== "Enter") return;
             // The press is this field's alone, and a held key makes no code (#5578).
             event.preventDefault();

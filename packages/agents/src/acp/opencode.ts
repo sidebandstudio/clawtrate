@@ -24,6 +24,8 @@ import { TRIED } from "../tried.ts";
 import {
   ASK_LABEL_MAX_CHARS,
   type AskedFor,
+  DECLINE,
+  DECLINE_CHOICE,
   type FormQuestion,
   type QuestionForm,
 } from "./asks.ts";
@@ -68,7 +70,8 @@ function question(
     const value = isRecord(entry) ? text(entry.const) : undefined;
     const label = isRecord(entry) ? nonEmpty(entry.title) : undefined;
     if (value === undefined || label === undefined) return undefined;
-    choices.push({ id: value, label: cleanText(label, ASK_LABEL_MAX_CHARS) || value });
+    const id = value === DECLINE.id ? DECLINE_CHOICE : value;
+    choices.push({ id, label: cleanText(label, ASK_LABEL_MAX_CHARS) || value });
   }
   return { title, prompt, choices };
 }
@@ -118,7 +121,8 @@ export function openCodeQuestions(request: unknown): QuestionForm | undefined {
       for (const [index, asked] of questions.entries()) {
         const answer = answers[index];
         if (answer === undefined) continue;
-        if ("optionId" in answer) content[asked.id] = answer.optionId;
+        if ("optionId" in answer)
+          content[asked.id] = answer.optionId === DECLINE_CHOICE ? DECLINE.id : answer.optionId;
         // The person's own words go to the companion, or to a question with no choices.
         else content[asked.companion ? `${asked.id}${COMPANION}` : asked.id] = answer.text;
       }

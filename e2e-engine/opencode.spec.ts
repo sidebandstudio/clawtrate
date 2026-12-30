@@ -488,6 +488,41 @@ test("#6452: signed in with only free models listed, a first bot starts on none 
   }
 });
 
+test("#7782: on a free model of OpenCode's, the bot's answer to a question sent in a thread shows there and in the chat, and counts", async ({
+  page,
+}) => {
+  const engine = await startOpenCodeEngine("not-found");
+  try {
+    const dialog = await firstBotOnOpenCode(page, engine, [{ ...FREE, isDefault: true }]);
+    await dialog.getByTestId("model-select").click();
+    await page.getByRole("menu", { name: "Model" }).getByRole("menuitemradio").first().click();
+    await dialog.getByRole("button", { name: "Enable free models" }).click();
+    await dialog.getByTestId("create").click();
+    await expect(dialog).toHaveCount(0);
+    await sendTheOrder(page);
+    const transcript = page.getByTestId("transcript");
+    const root = transcript.getByTestId("message").filter({ hasText: REPLY }).first();
+    await root.locator(".msg > .bubble").hover();
+    await root
+      .getByTestId("message-actions")
+      .getByRole("button", { name: "Reply in a thread" })
+      .click();
+    const thread = page.getByRole("dialog", { name: "Thread" });
+    await thread.getByTestId("thread-input").fill("With the tax?");
+    await page.keyboard.press("Enter");
+    await expect(thread.getByTestId("thread-count")).toHaveText("2 replies");
+    await expect(thread.getByTestId("thread-message")).toContainText([
+      REPLY,
+      "With the tax?",
+      REPLY,
+    ]);
+    await expect(transcript.getByText(REPLY, { exact: true })).toHaveCount(2);
+    expect(engine.opened[0]).toMatchObject({ agent: "opencode", model: FREE.id });
+  } finally {
+    await engine.close();
+  }
+});
+
 test("#6452: OpenCode's own default from a paid provider is shown before Create, and is where the first message goes", async ({
   page,
 }) => {

@@ -2,7 +2,7 @@
 // never asks which agent it is.
 
 import type { ProgramNeeds } from "./find.ts";
-import type { Blocked, BotRules } from "./rules.ts";
+import type { Blocked, BotRules, ReadScope } from "./rules.ts";
 import type { OwnSettings } from "./settings-files.ts";
 
 /** A permission mode the agent enforces itself. An adapter never fakes one by answering for the person. */
@@ -411,7 +411,8 @@ export type AgentLook =
    */
   | { readonly found: true; readonly couldNotLook: true }
   /**
-   * `plan` is the plan's short name, only when the program reports a known one. `models` is the
+   * `plan` is the plan's short name, only when the program reports a known one; `noPlanNamed` when it
+   * named no paid one for the account it is signed in with. `models` is the
    * program's own list, as it gave it, only when it gave one. `signedOutBecause`, only when signed
    * out: `unreachable` when this session cannot reach where the program keeps its sign-in.
    * `signedIn` is left out when nothing the program gave says whether it is signed in.
@@ -430,6 +431,7 @@ export type AgentLook =
       readonly signedOutBecause?: "unreachable";
       readonly onlyFree?: true;
       readonly plan?: string;
+      readonly noPlanNamed?: true;
       readonly models?: readonly AgentModel[];
       /** Only when `readLimits` said to ask and the program answered. */
       readonly limits?: AgentLimits;
@@ -629,11 +631,15 @@ export interface TurnStartedEvent {
   readonly turnId: string;
 }
 
-/** Settings confirmed by the program at dispatch, after any per-turn changes. */
+/**
+ * Settings the program confirmed for this turn alone, after any per-turn changes: at dispatch, or
+ * later when another model answers. The last one said is the turn's.
+ */
 export interface TurnSettingsEvent {
   readonly type: "turn_settings";
   readonly turnId: string;
-  readonly model: string;
+  /** Left out when the program changed it without saying to which. */
+  readonly model?: string;
   readonly effort?: string;
 }
 
@@ -737,11 +743,18 @@ export interface AskedPlace {
  * its files, a tool and its name, or more access. None where the call shows no such thing.
  */
 export interface RequestAction {
+  /** For Read in place of exact. "once" still honors an existing grant for every file. */
+  readonly readScope?: ReadScope | "once";
+  readonly externalDisk?: true;
+  /** Fresh folder identities, nearest first, stopping at the edge of the file's disk. */
+  readonly readFolders?: readonly string[];
   readonly kind: "command" | "file_change" | "tool" | "access";
   readonly command?: string;
   /** The files a change makes; for more access, every place it would let the program write. */
   readonly paths?: readonly string[];
   readonly tool?: string;
+  /** The server when the agent supplies it separately from the tool. */
+  readonly server?: string;
   /**
    * Why the program says it asks, in its own words: Codex gives one with a command or a change,
    * Claude Code a command's description. Or the engine's words in their place (`botReason`).
@@ -797,6 +810,8 @@ export interface RequestEvent {
   readonly ruleAsked?: true;
   /** A question the program says is answered with a secret, such as a key. */
   readonly secret?: true;
+  /** A question the program says takes one of its options alone, never words of the person's own. */
+  readonly optionsOnly?: true;
   /**
    * An approval its turn's end closed, so what it asked for never ran. None on one the program
    * took back itself: it may have settled that another way.
