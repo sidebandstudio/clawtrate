@@ -2795,7 +2795,7 @@ export type BridgeResultByType = {
   addBotReference: void;
   removeBotReference: void;
   saveBotSkill: { hash: string } | void;
-  removeBotSkill: { archived: string };
+  removeBotSkill: { archived: string; keptOther?: true };
   restoreBotSkill: void;
   listSharedSkills: SkillLibrary;
   readSharedSkill: SharedSkillRead;

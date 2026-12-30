@@ -859,6 +859,11 @@ export function TaskInfo({
     : "";
   const context = contextValue(task?.context);
   const place = workPlace(bot, state.workMachines, state.connection);
+  const screen = state.connection.virtualScreen
+    ? "watch"
+    : state.connection.macComputer && !state.connection.macAccessOnly && bot.canUseMac !== undefined
+      ? "paired"
+      : "unavailable";
   const version = transcript ? finishedChanges(transcript) : 0;
   const taskKey = task?.key ?? null;
   const load = useCallback(
@@ -1031,16 +1036,21 @@ export function TaskInfo({
             {!preview &&
               online &&
               engine &&
-              state.connection.virtualScreen &&
+              !bot.worksOn &&
               state.connection.scopes.includes("manage") && (
                 <VirtualScreen
                   key={JSON.stringify([
                     opened.gatewayId,
                     opened.target,
                     state.connection.hello,
+                    scope.connectedAt,
                     task.key,
+                    task.sessionId,
+                    screen,
                   ])}
                   taskKey={task.key}
+                  mode={screen}
+                  needs={task.macNeeds}
                   stamp={{ ...opened, hello: state.connection.hello }}
                 />
               )}

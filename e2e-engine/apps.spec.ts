@@ -345,7 +345,7 @@ test("#7342: a device that doesn't say apps will go deletes none: the chat and t
   }
 });
 
-test("#7032: the packing list keeps ten ticks from another device and Open in Apps asks before losing a draft", async ({
+test("#7032: the packing list keeps ten ticks from another device and a draft stays through Open in Apps", async ({
   page,
   browser,
 }) => {
@@ -439,7 +439,10 @@ test("#7032: the packing list keeps ten ticks from another device and Open in Ap
     const open = page.getByTestId("app-card").getByRole("button", { name: "Open in Apps" });
     await open.click();
     const ask = page.getByRole("alertdialog", { name: "Open in Apps?" });
-    await ask.getByRole("button", { name: "Keep editing" }).click();
+    const apps = page.getByTestId("apps-view");
+    await apps.getByRole("button", { name: "Back to apps" }).click();
+    await apps.getByRole("button", { name: "Back to conversation" }).click();
+    await expect(ask).toBeHidden();
     await expect(note).toHaveValue("");
     await expect(changed).toBeVisible();
     await refresh.click();

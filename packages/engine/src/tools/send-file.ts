@@ -5,6 +5,7 @@ import { hashText } from "../bots/files.ts";
 import { MAX_SENT_FILE_BYTES, MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
 import { shownName } from "../bots/index.ts";
 import { NotTakenError, type OfferedFile } from "../offer.ts";
+import { keysReviewed } from "./key-review.ts";
 import {
   botFile,
   defineTool,
@@ -113,6 +114,7 @@ export const sendFile = defineTool({
       const refused = context.refusal("file.send", { taskId, size, hash });
       if (refused !== undefined) return refuse(refused);
       const bytes = await whileItRuns(context, take);
+      await keysReviewed(context, [{ parts: path.split(/[\\/]/), bytes: () => bytes }]);
       return deliver(context, name, bytes, typeOf(bytes, name), caption, undefined, document);
     }
     const bytes = botFile(context, path, MAX_SENT_FILE_BYTES);
@@ -124,6 +126,7 @@ export const sendFile = defineTool({
           "sent. Ask again if it should still go.",
       );
     }
+    await keysReviewed(context, [{ parts: path.split(/[\\/]/), bytes: () => bytes }]);
     return deliver(context, name, bytes, typeOf(bytes, name), caption, path, document);
   },
 });
