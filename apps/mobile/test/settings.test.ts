@@ -12,6 +12,7 @@ import {
   longRestartLine,
   MAX_LIMIT_TEXT_CHARS,
   notBackLine,
+  DELETED_BOTS,
   parseLimits,
   QUIET_HOURS_DEFAULT,
   type BridgeCommand,
@@ -25,7 +26,9 @@ import {
   type GatewayAccount,
   type ProviderLimits,
   type UsageReport,
+  type UsageHistory,
 } from "@clawtrate/core";
+import { USAGE_REFUSED } from "../../../packages/ui/src/settings/usage-chart.ts";
 import {
   EngineRefusal,
   NotAvailable,
@@ -1372,6 +1375,7 @@ describe("Settings' access on iPhone", () => {
 
 /** The figures the usage list and Pip's detail get on a read-only connection. */
 function readUsage(command: BridgeCommand): unknown {
+  if (command.type === "readUsageHistory") return null;
   if (command.type === "readUsageLimits")
     return parseLimits({
       updatedAt: 1000,
@@ -1519,6 +1523,7 @@ async function usageSettings(
       now?: number;
       turnLimitMinutes?: number;
       bots?: ClawtrateState["bots"];
+      tasksByBot?: ClawtrateState["tasksByBot"];
       connection?: Partial<ClawtrateState["connection"]>;
       engineAgents?: EngineAgent[];
       accounts?: ClawtrateState["accounts"];
@@ -1532,6 +1537,7 @@ async function usageSettings(
         ...state,
         ...(next.turnLimitMinutes && { turnLimitMinutes: next.turnLimitMinutes }),
         bots: next.bots ?? state.bots,
+        tasksByBot: next.tasksByBot ?? state.tasksByBot,
         connection: { ...state.connection, ...next.connection },
         ...(next.engineAgents && { engineAgents: next.engineAgents }),
         ...(next.accounts && { accounts: next.accounts }),
@@ -2757,6 +2763,8 @@ describe("Limits on iPhone", () => {
     await screen.button("week-save");
     expect(screen.writes()[0]).toMatchObject({ createdAt: 42 });
     await screen.render({ bots: [{ ...fern(saved), createdAt: 43, botSequence: 2 }] });
+    expect(() => screen.byId("week-tokens")).toThrow();
+    await screen.button("usage-bot-fern");
     await screen.button("week-limit-open");
     native.announce.mockClear();
     await act(async () => pending.resolve());
@@ -2804,7 +2812,12 @@ describe("Limits on iPhone", () => {
     const screen = await open({
       bot: fern(saved),
       minutes: 23,
-      connection: { canManage: false, cantSetTurnLimit: true, cantRunComputer: true },
+      connection: {
+        canOperate: true,
+        canManage: false,
+        cantSetTurnLimit: true,
+        cantRunComputer: true,
+      },
     });
     await screen.button("turn-limit-open");
     expect(screen.text()).toContain("Only the owner can change this.");
@@ -2814,6 +2827,7 @@ describe("Limits on iPhone", () => {
     await screen.weekly();
     expect(screen.text()).toContain("2,000 tokens");
     expect(screen.text()).toContain("Only an Owner or a Manager");
+    expect(screen.text()).not.toContain("Usage is no longer available.");
     expect(() => screen.byId("week-limit-open")).toThrow();
     expect(screen.send.mock.calls.map(([c]) => c.type)).toEqual(["readUsageLimits"]);
   });
@@ -3106,7 +3120,296 @@ describe("iPhone Settings on the engine", () => {
     expect(accessLine(engineReads, "admin").toJSON()).toBeNull();
   });
 
-  it("Usage reads only the limits, with no period or counts; a gateway still reads and shows its counts", async () => {
+  const bots = [
+    { id: "pip", name: "Pip", createdAt: 10, botSequence: 1 },
+    { id: "otto", name: "Otto" },
+  ] as Bot[];
+  const usage = (range: UsageHistory["range"], count = 42): UsageHistory => {
+    const starts = Array.from({ length: 5 }, (_, i) => USAGE_NOW + (i - 4) * 86_400_000);
+    const row = {
+      bucket: 3,
+      botId: "pip",
+      account: "codex:codex",
+      agent: "codex",
+      model: null,
+      runs: 1,
+      counted: 1,
+      partly: 0,
+      unreported: 0,
+      tokens: { read: count, written: 0, reread: 0 },
+    };
+    const zero = { ...row, tokens: { read: 0, written: 0, reread: 0 } };
+    return {
+      range,
+      starts,
+      countedFrom: starts[1]!,
+      rows: [
+        row,
+        { ...zero, bucket: 1, counted: 0, unreported: 1 },
+        { ...zero, bucket: 2 },
+        { ...row, botId: "otto", tokens: { read: 5, written: 0, reread: 0 } },
+      ],
+    };
+  };
+  async function trends(read: (range: UsageHistory["range"]) => Promise<UsageHistory | null>) {
+    const screen = await usageSettings(
+      async (command) =>
+        command.type === "readUsageHistory" ? read(command.range) : readUsage(command),
+      undefined,
+      undefined,
+      true,
+    );
+    onTestFinished(() => {
+      screen.dispose();
+    });
+    await screen.render({
+      connection: { engine: true, computer: "Garden Mac", scopes: ["read", "operate", "manage"] },
+      bots,
+      accounts: { ...initialState.accounts, accounts: [own("codex")] },
+    });
+    await screen.button("usage-open");
+    return screen;
+  }
+
+  it("#8279: one By bot list opens each bot's trend and weekly limit, with idle bots last", async () => {
+    const screen = await trends(async (range) => usage(range));
+    await screen.render({
+      bots: [
+        { ...bots[0]!, id: "early", name: "Early", weekLimit: null },
+        { ...bots[0]!, id: "late", name: "Late", weekLimit: null, createdAt: USAGE_NOW },
+        { ...bots[0]!, weekLimit: { tokens: 2000, pause: true, held: true } },
+        bots[1]!,
+      ],
+    });
+    const row = (id: string) => screen.byId(`usage-bot-${id}`);
+    expect(row("pip").props.accessibilityLabel).toMatch(/^Pip, Up to 2K tokens .*42$/);
+    expect(textOf(row("pip"))).toContain("Up to 2K tokens");
+    expect(row("early").props.accessibilityLabel).toBe("Early, No weekly limit, Not counted yet");
+    expect(row("late").props.accessibilityLabel).toBe("Late, No weekly limit, 0");
+    expect(screen.text()).toMatch(
+      /Limits.*By bot · Total tokens.*Pip.*Otto.*Early.*Late.*Recorded runs/,
+    );
+    await screen.button("usage-bot-pip");
+    expect(textOf(screen.byId("usage-history-total"))).toBe("42");
+    expect(screen.text()).toContain("2,000 tokens");
+    expect(() => row("pip")).toThrow();
+    await screen.back();
+    await screen.back();
+    for (const words of ["usage over time", "weekly limit", "history"]) {
+      searchSettings(screen.renderer, words);
+      expect(screen.byId("usage-open")).toBeDefined();
+    }
+  });
+
+  it("#8279: deleted bots open their history without weekly controls or a missing bot warning", async () => {
+    const screen = await trends(async (range) => {
+      if (range === "7d") throw new Error(USAGE_REFUSED);
+      const data = usage(range);
+      return { ...data, rows: data.rows.map((row) => ({ ...row, botId: null })) };
+    });
+    await screen.button(`usage-bot-${DELETED_BOTS}`);
+    expect(textOf(screen.byId("usage-history-total"))).toBe("47");
+    expect(screen.text()).not.toMatch(/no longer available|weekly limit/i);
+    expect(() => screen.byId("week-limit-open")).toThrow();
+    await act(async () => screen.byId("usage-range").props.onSelectionChange("7d"));
+    expect(screen.text().match(/no longer available/g)).toHaveLength(1);
+  });
+
+  it("#8279: the chart and VoiceOver distinguish missing hours or days from zero, by provider and by bot", async () => {
+    const screen = await trends(async (range) => usage(range));
+    const chart = () => screen.byId("usage-chart").props;
+    expect(screen.send).toHaveBeenCalledWith({
+      type: "readUsageHistory",
+      range: "30d",
+      timeZone: expect.any(String),
+      stamp: { gatewayId: "fixture", target: 1 },
+    });
+    expect(chart().accessibilityRole).toBe("adjustable");
+    expect(chart().accessibilityValue.text).toContain("Codex 47");
+    await act(async () => screen.byId("usage-grouping").props.onSelectionChange("bot"));
+    expect(chart().accessibilityValue.text).toContain("Pip 42, Otto 5");
+    for (const expected of ["Pip 0", "Pip not reported", "not counted yet"]) {
+      await act(async () =>
+        chart().onAccessibilityAction({ nativeEvent: { actionName: "decrement" } }),
+      );
+      expect(chart().accessibilityValue.text).toContain(expected);
+    }
+    await act(async () => chart().onLayout({ nativeEvent: { layout: { width: 230 } } }));
+    await act(async () => chart().onPress({ nativeEvent: { locationX: 230 } }));
+    expect(chart().accessibilityValue.text).toContain("Pip 42, Otto 5");
+    expect(screen.byId("usage-bot-pip").props.accessibilityLabel).toBe("Pip, 42");
+    await screen.button("usage-bot-pip");
+    expect(chart().accessibilityValue.text).toContain("Codex 42");
+    expect(() => screen.byId("usage-grouping")).toThrow();
+    onTestFinished(() => void (native.window.fontScale = 1));
+    native.window.fontScale = 3.1;
+    await screen.render(openDuo("vertical"));
+    expect(modifierOf(screen.byId("usage-range").props, "pickerStyle")).toBe("menu");
+    expect(chart().accessibilityValue.text).toContain("Codex 42");
+    await screen.back();
+    expect(chart().accessibilityValue.text).toContain("Pip 42, Otto 5");
+  });
+
+  it("#8279: an older engine and a refused role leave the plans and recorded runs alone", async () => {
+    for (const read of [
+      async () => null,
+      async () => {
+        throw new Error(USAGE_REFUSED);
+      },
+    ]) {
+      const screen = await trends(read);
+      expect(screen.byId("usage-runs-toggle")).toBeDefined();
+      expect(screen.byId("usage-plan-codex:codex")).toBeDefined();
+      expect(() => screen.byId("usage-range")).toThrow();
+      expect(screen.text()).not.toMatch(/Try again|Only a Manager|Reading what/);
+    }
+  });
+
+  it("#8279: the last range stays while a read is out, a failure offers Try again, and the current bot alone gets its figures", async () => {
+    const wait = Promise.withResolvers<UsageHistory>();
+    let calls = 0;
+    const screen = await trends(async (range) => {
+      if (range === "30d") return usage(range);
+      return ++calls === 1 ? wait.promise : usage(range, 88);
+    });
+    const total = () => textOf(screen.byId("usage-history-total"));
+    await act(async () => screen.byId("usage-range").props.onSelectionChange("7d"));
+    expect(total()).toBe("47");
+    expect(screen.text()).toContain("Showing 30d");
+    await screen.button("usage-bot-pip");
+    expect(total()).toBe("42");
+    await screen.back();
+    await screen.button("usage-bot-otto");
+    await act(async () => wait.reject(new Error("read failed")));
+    expect(screen.text()).toContain("Couldn't read what your bots used from Garden Mac.");
+    expect(total).toThrow();
+    expect(() => screen.byId("usage-chart")).toThrow();
+    await screen.button("usage-history-retry");
+    expect(total()).toBe("5");
+    await screen.back();
+    expect(total()).toBe("93");
+    await screen.button("usage-bot-pip");
+    expect(total()).toBe("88");
+  });
+
+  it("#8279: a replacement bot with the same id gets a new reading and leaves the old detail", async () => {
+    const wait = Promise.withResolvers<UsageHistory>();
+    let calls = 0;
+    const screen = await trends(async (range) => (++calls === 1 ? usage(range) : wait.promise));
+    await screen.button("usage-bot-pip");
+    expect(textOf(screen.byId("usage-history-total"))).toBe("42");
+    const replacement = { ...bots[0]!, name: "Cedar", botSequence: 2 };
+    await screen.render({ bots: [replacement, bots[1]!] });
+    expect(() => screen.byId("usage-history-total")).toThrow();
+    expect(shownText(screen.byId("usage-screen"))).not.toContain("Pip");
+    await act(async () => wait.resolve(usage("30d", 8)));
+    expect(screen.byId("usage-bot-pip").props.accessibilityLabel).toBe("Cedar, 8");
+    await screen.button("usage-bot-pip");
+    await screen.render({ bots: [{ ...replacement, name: "Oak" }, bots[1]!] });
+    expect(shownText(screen.byId("usage-screen"))).toContain("Oak");
+    expect(calls).toBe(2);
+    await screen.render({ bots: [{ ...replacement, createdAt: 11 }, bots[1]!] });
+    expect(calls).toBe(3);
+    expect(screen.byId("usage-grouping")).toBeDefined();
+  });
+
+  it("#8279: finished runs refresh the open trend at most once a minute", async () => {
+    vi.useFakeTimers({ now: USAGE_NOW });
+    onTestFinished(() => void vi.useRealTimers());
+    let calls = 0;
+    const screen = await trends(async (range) => {
+      if (++calls === 3) throw new Error("Read failed");
+      return usage(range, calls);
+    });
+    await screen.button("usage-bot-pip");
+    const task = {
+      key: "garden",
+      botId: "pip",
+      sessionId: null,
+      title: "Garden",
+      preview: null,
+      updatedAt: null,
+      unread: false,
+    };
+    const finish = async () => {
+      await screen.render({ tasksByBot: { pip: [{ ...task, status: "running" }] } });
+      await screen.render({ tasksByBot: { pip: [{ ...task, status: "idle" }] } });
+    };
+    await finish();
+    await finish();
+    await act(async () => void vi.advanceTimersByTime(59_999));
+    expect(calls).toBe(1);
+    await act(async () => void vi.advanceTimersByTime(1));
+    expect(textOf(screen.byId("usage-history-total"))).toBe("2");
+    await act(async () => void vi.advanceTimersByTime(120_000));
+    expect(calls).toBe(2);
+    await finish();
+    await act(async () => void vi.advanceTimersByTime(0));
+    expect(calls).toBe(3);
+    expect(textOf(screen.byId("usage-history-total"))).toBe("2");
+    expect(screen.byId("usage-history-retry")).toBeDefined();
+    await finish();
+    await act(async () => void vi.advanceTimersByTime(59_999));
+    expect(calls).toBe(3);
+    await act(async () => void vi.advanceTimersByTime(1));
+    expect(textOf(screen.byId("usage-history-total"))).toBe("4");
+  });
+
+  it("#8279: Usage opened before identification reads history on the first computer to answer that target only", async () => {
+    const screen = await usageSettings(
+      async (command) =>
+        command.type === "readUsageHistory" ? usage(command.range) : readUsage(command),
+      undefined,
+      undefined,
+      true,
+    );
+    onTestFinished(() => {
+      screen.dispose();
+    });
+    await screen.render({
+      connection: { engine: true, gatewayId: null, status: "connecting" },
+      bots,
+    });
+    await screen.button("usage-open");
+    expect(screen.send).not.toHaveBeenCalled();
+    await screen.render({ connection: { gatewayId: "first", status: "connected" } });
+    expect(textOf(screen.byId("usage-history-total"))).toBe("47");
+    await screen.render({ connection: { gatewayId: "second" } });
+    expect(screen.send.mock.calls.filter(([c]) => c.type === "readUsageHistory")).toHaveLength(1);
+    expect(() => screen.byId("usage-history-total")).toThrow();
+  });
+
+  it("#8279: a refusal after opening a bot's trend explains why the figures went away", async () => {
+    const screen = await trends(async (range) => {
+      if (range === "7d") throw new Error(USAGE_REFUSED);
+      return usage(range);
+    });
+    await screen.button("usage-bot-pip");
+    await act(async () => screen.byId("usage-range").props.onSelectionChange("7d"));
+    expect(screen.text()).toContain("Usage is no longer available.");
+    expect(() => screen.byId("usage-history-total")).toThrow();
+    expect(screen.text()).not.toContain("Try again");
+  });
+
+  it("#8279: reconnecting reads again and a late answer from another computer is discarded", async () => {
+    const wait = Promise.withResolvers<UsageHistory>();
+    let calls = 0;
+    const screen = await trends(async (range) => (++calls === 2 ? wait.promise : usage(range)));
+    expect(textOf(screen.byId("usage-history-total"))).toBe("47");
+    await screen.render({ connection: { connectedAt: 2 } });
+    expect(calls).toBe(2);
+    expect(() => screen.byId("usage-history-total")).toThrow();
+    await screen.render({ connection: { gatewayId: "second", target: 2, connectedAt: 3 } });
+    await act(async () => wait.resolve(usage("30d", 97)));
+    expect(screen.text()).not.toContain("102");
+    expect(() => screen.byId("usage-history-total")).toThrow();
+    await screen.render({ visible: false });
+    await screen.render({ visible: true });
+    await screen.button("usage-open");
+    expect(textOf(screen.byId("usage-history-total"))).toBe("47");
+  });
+
+  it("Usage keeps the gateway's period and counts off the engine", async () => {
     const engine = await usageSettings(undefined, undefined, undefined, true);
     try {
       await engine.button("usage-open");
@@ -3415,7 +3718,10 @@ describe("iPhone Settings on the engine", () => {
         usage: { ...initialState.usage!, limits },
       });
       await screen.button("usage-open");
-      expect(screen.send.mock.calls.map(([call]) => call.type)).toEqual(["readUsageLimits"]);
+      expect(screen.send.mock.calls.map(([call]) => call.type).sort()).toEqual([
+        "readUsageHistory",
+        "readUsageLimits",
+      ]);
       expect(screen.text()).not.toContain(LIMITS_LOADING);
       expect(textOf(screen.byId("usage-plan-codex:codex"))).toMatch(/^Your ChatGPT plan42% used/);
     } finally {

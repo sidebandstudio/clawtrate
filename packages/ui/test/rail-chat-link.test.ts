@@ -856,6 +856,26 @@ describe("A chat link taken while another computer connects", () => {
   const needs = (app: Awaited<ReturnType<typeof launch>>) =>
     app.tree.root.findAllByProps({ "data-testid": "rail-need" });
 
+  it("#7560: a summary pressed while another computer opens shows Needs you once after the move", async () => {
+    const app = await launch(onStudio(windowOn("here", "connected")));
+    const answer = Promise.withResolvers<boolean>();
+    const invoke = app.bridge.invoke;
+    app.bridge.invoke = ((command: BridgeCommand) =>
+      command.type === "useBotHome" ? answer.promise : invoke(command)) as typeof invoke;
+    const [studio] = app.tree.root.findAllByProps({
+      "data-row": JSON.stringify(["studio", "otto"]),
+      "data-testid": "bot",
+    });
+    await act(async () => (studio!.props.onClick as () => void)());
+    await app.link(1, OPEN_LINK);
+    expect(waitingShown).not.toHaveBeenCalled();
+    await app.step(asking(windowOn("studio", "connected")));
+    expect(waitingShown).not.toHaveBeenCalled();
+    await act(async () => answer.resolve(true));
+    await app.settle();
+    expect(waitingShown).toHaveBeenCalledTimes(1);
+  });
+
   it("#6432: Studio's row shows at once while this computer is offline and opens only on press", async () => {
     const app = await launch(onStudio(hereOffline("connected")));
     await app.link(1, OPEN_LINK);
