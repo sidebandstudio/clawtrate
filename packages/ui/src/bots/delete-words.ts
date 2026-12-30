@@ -256,7 +256,7 @@ export function deleteLines(
   on?: string,
   /** The app offers Undo after this delete (`undoable`). */
   undo = false,
-): { goes: string[]; stays: string[] } {
+): { goes: string[]; stays: string[]; savedApps?: string } {
   const said = saidElsewhereLine(name);
   const folder = removeFolder && canRemoveFolder(read);
   const shared = read.folder === "shared" ? sharedLine(read) : null;
@@ -266,25 +266,31 @@ export function deleteLines(
   if (on !== undefined) {
     const bot = botGoesLine(name);
     const apps = read.apps && !read.apps.stay ? [appsGoLine(read.apps)] : [];
-    const kept = read.apps?.stay ? [appsStayLine(read.apps.count, read.apps.names)] : [];
+    const savedApps = read.apps?.stay
+      ? appsStayLine(read.apps.count, read.apps.names)
+      : !read.apps && read.unsavedApps
+        ? "Saved apps stay in Apps."
+        : undefined;
     if (read.unsavedApps) {
       const what = read.unsavedApps === 1 ? "1 unsaved app" : `${read.unsavedApps} unsaved apps`;
       const loss = folder
         ? `${what} and all entries in ${read.unsavedApps === 1 ? "it" : "them"} will be deleted.`
         : `${what} and ${read.unsavedApps === 1 ? "its" : "their"} entries will be hidden.`;
-      apps.push(kept.length ? loss : `${loss} Saved apps stay in Apps.`);
+      apps.push(loss);
     }
-    return folder
-      ? { goes: [bot, "Its tasks", "Its routines", ...apps, FOLDER_LINE], stays: [...kept, said] }
-      : {
-          goes: [bot, ...apps, ...(undo ? [endsLine(read.ends)] : [])],
-          stays: [
-            ...kept,
+    return {
+      ...(savedApps && { savedApps }),
+      goes: folder
+        ? [bot, "Its tasks", "Its routines", ...apps, FOLDER_LINE]
+        : [bot, ...apps, ...(undo ? [endsLine(read.ends)] : [])],
+      stays: folder
+        ? [said]
+        : [
             undo ? TASKS_STAY : `${TASKS_STAY}; the app can't bring them back`,
             shared ? `${FOLDER_LINE}. ${shared}.` : FOLDER_LINE,
             said,
           ],
-        };
+    };
   }
   const goes = [
     botGoesLine(name),

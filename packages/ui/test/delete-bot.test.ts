@@ -174,7 +174,8 @@ describe("Delete bot…: what goes and what stays", () => {
     const apps = { count: 2, names: ["Workouts", "Shopping list"], stay: true };
     for (const ticked of [false, true]) {
       const lines = deleteLines("Pip", read({ apps }), ticked, "this Mac");
-      expect(lines.stays).toContain("Your 2 saved apps stay in Apps (Workouts, Shopping list).");
+      expect(lines.savedApps).toBe("Your 2 saved apps stay in Apps (Workouts, Shopping list).");
+      expect(lines.stays).not.toContain(lines.savedApps);
       expect(lines.goes.join(" ")).not.toMatch(/apps?\b/);
     }
   });
@@ -184,13 +185,13 @@ describe("Delete bot…: what goes and what stays", () => {
     const mixed = read({ apps, unsavedApps: 2 });
     const permanent = deleteLines("Pip", mixed, true, "this Mac");
     expect(permanent.goes).toContain("2 unsaved apps and all entries in them will be deleted.");
-    expect(permanent.stays).toContain("Your saved app stays in Apps (Workouts).");
+    expect(permanent.savedApps).toBe("Your saved app stays in Apps (Workouts).");
     expect(deleteLines("Pip", mixed, false, "this Mac", true).goes).toContain(
       "2 unsaved apps and their entries will be hidden.",
     );
-    expect(deleteLines("Pip", read({ unsavedApps: 1 }), true, "this Mac").goes).toContain(
-      "1 unsaved app and all entries in it will be deleted. Saved apps stay in Apps.",
-    );
+    const unsaved = deleteLines("Pip", read({ unsavedApps: 1 }), true, "this Mac");
+    expect(unsaved.goes).toContain("1 unsaved app and all entries in it will be deleted.");
+    expect(unsaved.savedApps).toBe("Saved apps stay in Apps.");
   });
 
   it("#7014: on an older engine a bot's saved apps are among what goes, by their count and first names, with the folder kept or not; a bot without any keeps its lists", () => {
@@ -201,6 +202,7 @@ describe("Delete bot…: what goes and what stays", () => {
     const goes = (removeFolder: boolean, undo = false) =>
       deleteLines("Pip", withApps, removeFolder, "this Mac", undo).goes;
     expect(goes(false)).toEqual([pip, line]);
+    expect(deleteLines("Pip", withApps, false, "this Mac").savedApps).toBeUndefined();
     // Undo brings the apps back: they stand apart from the line of what it doesn't.
     expect(goes(false, true)).toEqual([
       pip,

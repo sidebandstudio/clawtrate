@@ -220,6 +220,33 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
       });
     });
 
+const SAVED_APPS = "Your 2 saved apps stay in Apps (Workouts, Shopping list).";
+
+for (const size of [
+  { name: "1024", width: 1024, height: 768 },
+  ...SIZES.filter((each) => each.phone),
+])
+  test.describe(`saved apps before scrolling ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#8093: Delete bot shows which saved apps stay without scrolling past routines", async ({
+      page,
+    }) => {
+      await openFixture(
+        page,
+        `${PIP}&access=admin&delapps=1&delroutines=team&delwaiting=team`,
+        "dark",
+      );
+      await setConnection(page, { engine: true, computer: "this Mac", gatewayRequestedScopes: [] });
+      await page.getByRole("button", { name: "Delete bot…" }).click();
+      const dialog = page.getByRole("alertdialog", { name: "Delete Pip?" });
+      await expect(dialog.getByTestId("delete-teams")).toContainText("Marlow is waiting");
+      await expect(dialog.getByTestId("delete-routines")).toContainText("Stock check");
+      await expect(dialog.getByText(SAVED_APPS)).toBeInViewport({ ratio: 1 });
+      await expect(dialog).toHaveAccessibleDescription(/Your 2 saved apps stay in Apps/);
+    });
+  });
+
 for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
   test.describe(`a bot with apps ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
@@ -232,10 +259,8 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
       await page.getByRole("button", { name: "Delete bot…" }).click();
       const dialog = page.getByTestId("delete-bot");
       const goes = dialog.getByTestId("delete-goes").getByRole("listitem");
-      const kept = dialog
-        .getByTestId("delete-stays")
-        .getByText("Your 2 saved apps stay in Apps (Workouts, Shopping list).");
-      await expect(kept).toBeVisible();
+      const kept = dialog.getByText(SAVED_APPS);
+      await expect(kept).toBeInViewport({ ratio: 1 });
       await expect(goes).toHaveText([
         "Pip, with its settings and its place in your sidebar",
         /Undo doesn't bring these back$/,

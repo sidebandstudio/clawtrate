@@ -521,9 +521,10 @@ export function DeleteBot({
     title = `Delete ${name}?`;
     body = (
       <>
-        <p className="b-delete-lead" id="b-delete-lead">
-          {undoLine(name, undo, facts.arriving)}
-        </p>
+        <div id="b-delete-lead">
+          <p className="b-delete-lead">{undoLine(name, undo, facts.arriving)}</p>
+          {!blocked && lines.savedApps && <p className="b-delete-lead">{lines.savedApps}</p>}
+        </div>
         {teamsShown && (
           <div id="b-delete-teams" data-testid="delete-teams">
             {teamLines.map((line, n) => (
