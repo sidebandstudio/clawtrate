@@ -992,6 +992,10 @@ export class EngineRecord {
     return () => this.#listeners.delete(listener);
   }
 
+  thin(now: number): boolean {
+    return transaction(this.#db, () => log.thin(this.#db, now));
+  }
+
   /**
    * Prunes expired account access and returns the number of events deleted. Receipts stay. Nothing
    * calls this today: a chat's `accounts-ended` line learns the device of a message that waits from

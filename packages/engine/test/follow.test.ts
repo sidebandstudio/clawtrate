@@ -7,6 +7,7 @@ import {
   RecordTooNewError,
   SCHEMA_VERSION,
 } from "../src/index.ts";
+import { saidAfter } from "../src/tasks/said-after.ts";
 import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
 
 const raw = (path: string, sql: string) => {
@@ -73,6 +74,100 @@ describe("follow", () => {
 });
 
 describe("prune", () => {
+  it("#8298: thinning resumes after a restart and leaves other events, recent pieces and receipts intact", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const taskId = taskIdOf(createTask(record));
+    sendMessage(record, taskId, "send");
+    const turnId = record.snapshot(taskId).turns[0]!.id;
+    record.commit({ id: "begin", kind: "turn.begin", payload: { turnId }, at: 2001 });
+    for (const detail of ["Looking", "Looking around"]) {
+      const payload = {
+        turnId,
+        itemId: "thought",
+        kind: "thinking",
+        title: "Thinking",
+        status: "running",
+        detail,
+      };
+      record.commit({ id: detail, kind: "turn.item", payload, at: 2001 });
+    }
+    const piece = (n: number, at = 2002) => ({
+      id: "piece-" + n,
+      kind: "turn.message",
+      at,
+      payload: { turnId, messageId: "reply", text: "x".repeat(n), whole: n === 152 },
+    });
+    const first = record.commit(piece(1));
+    for (let n = 2; n <= 150; n++) record.commit(piece(n));
+    record.commit(piece(151, 2003));
+    record.commit(piece(152, 2004));
+    const before = record.eventsAfter(0);
+    const now = EVENT_RETENTION_MS + 2003;
+    expect(record.thin(now)).toBe(true);
+    const left = record.eventsAfter(0);
+    expect(left.length).toBeLessThan(before.length);
+    expect(left.some((e) => e.occurredAt === 2002)).toBe(true);
+    record.close();
+
+    const again = openRecord(path);
+    onTestFinished(() => again.close());
+    expect(again.eventsAfter(0)).toEqual(left);
+    let count = left.length;
+    while (again.thin(now)) {
+      const remaining = again.eventsAfter(0).length;
+      expect(remaining).toBeLessThan(count);
+      count = remaining;
+    }
+    expect(again.eventsAfter(0)).toEqual(before.filter((event) => event.occurredAt !== 2002));
+    expect(again.commit(piece(1))).toMatchObject({
+      committed: false,
+      receipt: first.receipt,
+      events: [],
+    });
+    const last = before.at(-3)!.sequence;
+    expect(again.follow({ taskId, after: last - 1 }).mode).toBe("snapshot");
+    expect(again.follow({ taskId, after: last })).toEqual({
+      mode: "events",
+      events: before.slice(-2),
+    });
+    expect(
+      again.readers()["checkins.joined"]!({ botId: "bot-1", after: { at: 1, id: "a" }, since: 1 }),
+    ).toMatchObject({ value: { joined: [] } });
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    expect(saidAfter(db, 1, { botId: "another" })).toBe(false);
+  });
+
+  it("#8298: a crash leaves the last words of an unfinished reply and their unread and delete guards", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const taskId = taskIdOf(createTask(record));
+    sendMessage(record, taskId, "send");
+    const turnId = record.snapshot(taskId).turns[0]!.id;
+    record.commit({ id: "begin", kind: "turn.begin", payload: { turnId }, at: 2001 });
+    const seen = record.sequence;
+    for (const text of ["One", "One more"]) {
+      const payload = { turnId, messageId: "reply", text, whole: false };
+      record.commit({ id: text, kind: "turn.message", payload, at: 2002 });
+    }
+    record.close();
+    const again = openRecord(path);
+    onTestFinished(() => again.close());
+    again.commit({ id: "recover", kind: "turns.recover", payload: {}, at: 3000 });
+    expect(again.thin(EVENT_RETENTION_MS + 3001)).toBe(true);
+    expect(again.eventsAfter(seen).filter((e) => e.kind === "bot.message")).toHaveLength(1);
+    expect(again.snapshot(taskId).messages.at(-1)).toMatchObject({
+      text: "One more",
+      status: "whole",
+    });
+    expect(again.view((state) => state.newsAfter(taskId, seen))).toBe(true);
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    expect(saidAfter(db, seen, { taskId })).toBe(true);
+    expect(saidAfter(db, seen, { botId: "another" })).toBe(false);
+  });
+
   it("removes old events, keeps recent ones and what a state row still needs", () => {
     const path = recordPath();
     const record = testRecord(path);

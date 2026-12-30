@@ -35,9 +35,52 @@ export const toEvent = (row: Record<string, unknown>): StoredEvent => ({
   payload: JSON.parse(String(row.payload_json)) as StoredEvent["payload"],
 });
 
-/** The last sequence whose events were pruned: any after it is still kept. */
+// Older engines must see the replay gap too. Lists and delete guards still have all
+// their evidence, so keep the last full prune separate from the replay cursor.
+const BEFORE_THINNING = "events_before_thinning";
+const SCANNED = "events_scanned_through";
+const replayAfter = (db: DatabaseSync): number => Number(readMeta(db, PRUNED_THROUGH) ?? 0);
 export const prunedThrough = (db: DatabaseSync): number =>
-  Number(readMeta(db, PRUNED_THROUGH) ?? 0);
+  Number(readMeta(db, BEFORE_THINNING) ?? replayAfter(db));
+
+export function thin(db: DatabaseSync, now: number): boolean {
+  const after = Math.max(Number(readMeta(db, SCANNED) ?? 0), replayAfter(db));
+  const rows = stmt(
+    db,
+    `SELECT sequence, occurred_at, octet_length(payload_json) AS bytes
+    FROM events WHERE sequence > ? ORDER BY sequence LIMIT 64`,
+  ).all(after);
+  let through = after;
+  let bytes = 0;
+  for (const row of rows) {
+    if (Number(row.occurred_at) >= now - EVENT_RETENTION_MS) break;
+    bytes += Number(row.bytes);
+    // A larger event has to fit on its own or the sweep would stop there forever.
+    if (through > after && bytes > 128 * 1024) break;
+    through = Number(row.sequence);
+  }
+  if (through === after) return false;
+  // A crash can leave the last piece as the only evidence for newsAfter and saidAfter.
+  // Ending the turn makes its message whole without writing another bot.message.
+  const removed = stmt(
+    db,
+    `DELETE FROM events
+    WHERE sequence > ? AND sequence <= ? AND kind = 'bot.message'
+      AND json_extract(payload_json, '$.status') = 'streaming'
+      AND EXISTS (SELECT 1 FROM messages WHERE id = json_extract(events.payload_json, '$.messageId')
+        AND messages.task_id = events.task_id
+        AND (octet_length(text) <> octet_length(json_extract(events.payload_json, '$.text'))
+          OR text <> json_extract(events.payload_json, '$.text')))
+    RETURNING sequence`,
+  ).all(after, through);
+  if (removed.length) {
+    if (readMeta(db, BEFORE_THINNING) === undefined)
+      writeMeta(db, BEFORE_THINNING, replayAfter(db));
+    writeMeta(db, PRUNED_THROUGH, Math.max(...removed.map((row) => Number(row.sequence))));
+  }
+  writeMeta(db, SCANNED, through);
+  return true;
+}
 
 /** The last sequence ever given out, including events since pruned. */
 export function headSequence(db: DatabaseSync): number {
@@ -259,7 +302,7 @@ export function snapshot(db: DatabaseSync, taskId: string, limit?: number): Snap
  */
 export function follow(db: DatabaseSync, cursor: FollowCursor): FollowResult {
   const gone = db.prepare("SELECT 1 FROM tasks WHERE id = ?").get(cursor.taskId) === undefined;
-  if (gone || cursor.after < prunedThrough(db) || cursor.after > headSequence(db)) {
+  if (gone || cursor.after < replayAfter(db) || cursor.after > headSequence(db)) {
     return { mode: "snapshot", snapshot: snapshot(db, cursor.taskId, cursor.limit) };
   }
   const gap = db
@@ -296,7 +339,8 @@ export function prune(db: DatabaseSync, now: number): number {
     .get(now - EVENT_RETENTION_MS);
   const through =
     keep?.sequence === null || keep === undefined ? headSequence(db) : Number(keep.sequence) - 1;
-  if (through <= prunedThrough(db)) return 0;
+  if (through <= replayAfter(db)) return 0;
+  writeMeta(db, BEFORE_THINNING, through);
   writeMeta(db, PRUNED_THROUGH, through);
   return Number(db.prepare("DELETE FROM events WHERE sequence <= ?").run(through).changes);
 }

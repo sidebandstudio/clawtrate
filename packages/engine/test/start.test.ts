@@ -28,6 +28,7 @@ import { MAX_SECRET_BYTES, parseEngineArgs, readSecret, runEngine } from "../src
 import { logTo } from "../src/start.ts";
 import {
   ENGINE_RULES,
+  EVENT_RETENTION_MS,
   HomeInUseError,
   SESSION_OPEN_WAIT_MS,
   startEngine,
@@ -197,6 +198,35 @@ async function child(home: string, ending: "close" | "exit"): Promise<string> {
 }
 
 describe("starting the engine", () => {
+  it("#8298: a device away over a day gets the current snapshot and its original receipt", async () => {
+    const home = newHome();
+    const { engine, clock } = await start(
+      home,
+      scripted([[{ type: "say", pieces: ["All ", "done"] }]]).agents,
+    );
+    const first = await owner(engine.port);
+    const { taskId } = await botAndTask(first);
+    const send = { t: "command", id: "old", kind: "message.send", payload: { taskId, text: "Hi" } };
+    first.send(send);
+    const receipt = await until(first, (frame) => frame.t === "result" && frame.id === send.id);
+    await eventOf(first, "turn.ended");
+    const before = await snapshot(first, taskId);
+    clock.advance(EVENT_RETENTION_MS + 1);
+    const back = await owner(engine.port);
+    back.send({ t: "follow", stream: "task", taskId, after: 0 });
+    const frame = await until(back, (each) => each.taskId === taskId);
+    expect(frame).toMatchObject({
+      t: "task.snapshot",
+      messages: before.messages,
+      turns: before.turns,
+    });
+    back.send(send);
+    expect(await until(back, (each) => each.id === send.id)).toEqual({
+      ...receipt,
+      committed: false,
+    });
+  });
+
   it("starts on an empty folder, answers over its socket and keeps everything for the next start", async () => {
     const home = newHome();
     const first = scripted([say("Hello there")]);

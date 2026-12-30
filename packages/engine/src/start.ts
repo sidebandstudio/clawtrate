@@ -598,6 +598,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   // What the control socket says of this start (`ControlEngine`).
   const start = randomUUID();
   let running = false;
+  let stopThinning = (): void => {};
   let stopLooking = (): void => {};
   /** Stops a start held for an update's decision from looking again (`activation.ts`). */
   let stopWaiting = (): void => {};
@@ -626,6 +627,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     folderChecks.abort();
     running = false;
     stopLooking();
+    stopThinning();
     stopWaiting();
     asked?.close();
     // From here no folder read waits for a helper to start.
@@ -1287,6 +1289,17 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         stopLooking = clock.after(EXPIRED_LOOK_MS, lookForExpired);
       };
       lookForExpired();
+      // Yield to sockets and turns between batches, even with years of events to clear.
+      const thin = (): void => {
+        let delay = 60_000;
+        try {
+          if (record.thin(clock.now())) delay = 25;
+        } catch {
+          log?.("Could not remove old reply pieces. Will try again in a minute.");
+        }
+        stopThinning = clock.after(delay, thin);
+      };
+      stopThinning = clock.after(1000, thin);
       // This is the engine the update ended on: the bot's task says how it went.
       asked?.sayRestarted(sentBack);
       if (!checked) {
