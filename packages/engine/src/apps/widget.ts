@@ -268,7 +268,12 @@ export function fitAppValues(
       if (!Array.isArray(rows)) continue;
       const kept = rows.map((row) =>
         Object.fromEntries(
-          Object.entries(row as WidgetValues).filter(([name]) => fields.has(name)),
+          Object.entries(row as WidgetValues)
+            .filter(([name]) => fields.has(name))
+            .map(
+              ([name, value]) =>
+                [name, typeof value === "string" ? shownText(value) : value] as const,
+            ),
         ),
       );
       values[key] = kept;
@@ -278,14 +283,7 @@ export function fitAppValues(
     let excess = Buffer.byteLength(JSON.stringify(moment)) - MAX_WIDGET_DATA_BYTES;
     while (excess > 0) {
       const longest = shown.reduce((a, b) => (a.length > b.length ? a : b));
-      if (longest.length <= 1) {
-        for (const [row] of shown) {
-          if (!row) continue;
-          for (const [key, value] of Object.entries(row))
-            if (typeof value === "string") row[key] = shownText(value);
-        }
-        break;
-      }
+      if (longest.length <= 1) break;
       excess -= Buffer.byteLength(JSON.stringify(longest.pop())) + 1;
     }
   }

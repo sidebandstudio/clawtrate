@@ -2733,15 +2733,20 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
         task_id TEXT NOT NULL,
         design_json TEXT NOT NULL,
         data_json TEXT NOT NULL,
-        app_json TEXT,
         summary_json TEXT NOT NULL,
         as_of INTEGER NOT NULL,
         made_at INTEGER NOT NULL,
         changed_at INTEGER NOT NULL
       );
       CREATE INDEX widgets_by_bot ON widgets (bot_id);
-      CREATE INDEX app_records_by_collection ON app_records (app_id, collection, created_at, id);
       ALTER TABLE devices ADD COLUMN shows_widgets INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+  {
+    version: 134,
+    sql: `
+      ALTER TABLE widgets ADD COLUMN app_json TEXT;
+      CREATE INDEX app_records_by_collection ON app_records (app_id, collection, created_at, id);
     `,
   },
 ];

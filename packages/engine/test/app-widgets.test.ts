@@ -13,6 +13,24 @@ const count = { in: "sets", take: "count" };
 const weight = { in: "sets", take: "most", field: "weight" };
 const design = { name: "Lifts", sizes: { small: { type: "text", text: "{n} {unit}" } } };
 
+it("#7457: opening a version 133 record keeps widgets made before apps could supply values", async () => {
+  const s = await appSetUp();
+  const id = s.ok("widget.make", {
+    botId: "pip",
+    taskId: s.taskId,
+    design,
+    data: { values: { n: 5, unit: "kg" } },
+  });
+  s.db.exec(`DROP INDEX app_records_by_collection;
+    ALTER TABLE widgets DROP COLUMN app_json;
+    UPDATE meta SET value = '133' WHERE key = 'schema_version';`);
+  s.reopen();
+  expect(s.record().view((state) => state.shellWidgets())).toMatchObject([
+    { id, widget: { moments: [{ sizes: { small: { text: "5 kg" } } }] } },
+  ]);
+  expect(s.db.prepare("SELECT app_json FROM widgets").get()).toEqual({ app_json: null });
+});
+
 it("#7457: app questions use the chosen field, local days, Monday weeks and seven midnights", () => {
   const entries = [
     { day: "2026-12-29", weight: 8, exercise: "Squat" },
@@ -234,7 +252,9 @@ it("#7457: seven days of notes, lists and long charts refresh from one read of t
   expect(note.staleAt).toBeUndefined();
   expect(note.moments[0]!.sizes.small).toMatchObject({ text: "水".repeat(199) + "…" });
   const rows = s.record().view((state) => state.shellWidgets()[1]!.widget.moments);
-  expect(rows[6]!.sizes.small).toMatchObject({ items: [{ text: expect.stringMatching(/^水/) }] });
+  expect(rows[6]!.sizes.small).toMatchObject({
+    items: [{ text: expect.stringMatching(/^水/) }, { text: expect.stringMatching(/^zz/) }],
+  });
 });
 
 it("#7457: an undrawable refresh shows its age until the app recovers", async () => {
@@ -353,7 +373,7 @@ it("#7457: making and updating a widget respect the same Google restrictions as 
   expect(() => updateWidget.run({ widget, design }, later)).toThrow(KEPT_FROM_APP);
 });
 
-it("#7457: a refresh keeps all used fields and drops oldest rows only when the shown fields are too large", async () => {
+it("#7457: a refresh measures only the fields and shortened words the widget actually shows", async () => {
   const s = await appSetUp();
   vi.useFakeTimers({ now });
   const id = s.make();
@@ -376,7 +396,7 @@ it("#7457: a refresh keeps all used fields and drops oldest rows only when the s
     .view((state) => state.shellWidgets().map((w) => w.widget.moments[0]!.sizes.small));
   expect(shown).toMatchObject([
     { items: [{ text: "3" }, { text: "2" }, { text: "1" }] },
-    { items: [{ text: expect.stringMatching(/^33/) }, { text: expect.stringMatching(/^22/) }] },
+    { items: ["3", "2", "1"].map((n) => ({ text: n.repeat(199) + "…" })) },
   ]);
 });
 
