@@ -5267,7 +5267,7 @@ export type ClientFrame =
   | { t: "call"; id: string; kind: string; payload: Payload }
   /**
    * `after` is a sequence the client already holds, of a task stream; the shell is sent whole. A
-   * task's snapshot has its newest `limit` messages, `FOLLOW_PAGE` at most and when none is asked,
+   * task's snapshot has up to `limit` newest messages (`FOLLOW_PAGE` by default and at most),
    * and always its turns at work and its open requests.
    */
   /**

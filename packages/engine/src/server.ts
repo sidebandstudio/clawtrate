@@ -4024,6 +4024,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const { sequence, task, waits, ...rest } = snapshot;
     connection.tasks.set(taskId, sequence);
     connection.refreshes.delete(taskId);
+    // A device may have changed while the app held the line that names it above this page.
+    if (
+      upToDate &&
+      rest.earlier &&
+      !rest.messages.some(({ line }) => line?.kind === "accounts-ended")
+    )
+      upToDate = record.view((state) => state.endedByDevice(taskId) === undefined);
     const held = heldFor(rest, connection);
     const waiting = waits && heldFor({ messages: waits, turns: [] }, connection).messages;
     const shown = task && chatsFor([task], viewerOf(connection))[0];

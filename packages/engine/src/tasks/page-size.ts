@@ -9,12 +9,54 @@ import { MAX_ANSWER_BYTES } from "../wire/frames.ts";
 type Row = Record<string, unknown>;
 
 /** The columns of a page's messages `isPageTooLarge` goes by: a system line may be left out. */
-export const SIZED = `id, ordinal, turn_id,
+export const SIZED = `id, ordinal, turn_id, role,
   CASE WHEN role = 'system' THEN 0 ELSE octet_length(text) END AS bytes`;
 
-const STEPS = `FROM items WHERE turn_id IN (SELECT id FROM turns WHERE task_id = ?
-  AND (message_id IN (SELECT value FROM json_each(?)) OR id IN (SELECT value FROM json_each(?))))`;
+const RUNS = `FROM turns WHERE task_id = ?
+  AND (message_id IN (SELECT value FROM json_each(?)) OR id IN (SELECT value FROM json_each(?)))`;
+const STEPS = `FROM items WHERE turn_id IN (SELECT id ${RUNS})`;
 const BYTES = "octet_length(title) + octet_length(detail_json)";
+
+// Allow for the fields around each message and step. This is a target for opening a chat,
+// independent of the hard limit on a read's answer.
+const PAGE_BYTES = 448 * 1024;
+
+/** A newest-first page, cut only between runs. Never leave just a system line as the cursor:
+ * some people aren't sent it. A single run can use the whole page. */
+export function fittingMessages(db: DatabaseSync, taskId: string, rows: readonly Row[]): number {
+  const runs = stmt(
+    db,
+    `SELECT id, message_id,
+       (SELECT SUM(${BYTES} + 200) FROM items WHERE turn_id = turns.id) AS bytes
+     ${RUNS}`,
+  );
+  if (rows.length < 2) return rows.length;
+  const ids = rows.map((row) => row.id);
+  const turnIds = rows.map((row) => row.turn_id);
+  const index = new Map(ids.map((id, i) => [id, i]));
+  const starts = new Map<unknown, number>();
+  const sizes = rows.map((row) => Number(row.bytes) + 512);
+  for (const run of runs.all(taskId, JSON.stringify(ids), JSON.stringify(turnIds))) {
+    const start = index.get(run.message_id);
+    if (start !== undefined) starts.set(run.id, start);
+    // The count may already cut through a run. Its steps still come with its replies.
+    const at = start ?? turnIds.indexOf(run.id);
+    sizes[at] = sizes[at]! + Number(run.bytes ?? 0);
+  }
+
+  // Replies can have queued messages between them and their prompt. Include the prompt
+  // of every run we entered, or stop before the first of them.
+  let through = 0;
+  let keep = 0;
+  let bytes = 0;
+  for (const [i, row] of rows.entries()) {
+    if (row.turn_id !== null) through = Math.max(through, starts.get(row.turn_id) ?? rows.length);
+    bytes += sizes[i]!;
+    if (bytes > PAGE_BYTES && keep > 0) return keep;
+    if (i >= through && (keep > 0 || row.role !== "system")) keep = i + 1;
+  }
+  return rows.length;
+}
 
 /**
  * Whether an answer with these messages (`SIZED`) and, unless `steps` is false, their runs' steps is

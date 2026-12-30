@@ -434,6 +434,41 @@ describe("opening a message result", () => {
     expect(all(renderer, "search-row-note")).toEqual([]);
   });
 
+  it("#5913: Search loads a hit above a short first page, even with tied times", async () => {
+    const { client } = await phone([hit()]);
+    client.store.update((now) => ({
+      ...now,
+      connection: { ...now.connection, engine: true },
+      transcripts: {
+        ...now.transcripts,
+        [DISK]: transcript(
+          DISK,
+          [said("user", "u2:2", "Next", { timestamp: AT + 60_000, messageId: "u2" })],
+          { hasMore: true },
+        ),
+      },
+    }));
+    const send = client.session;
+    client.session = async (command) => {
+      if (command.type === "loadEarlier")
+        client.transcript(DISK, (now) => ({
+          ...now,
+          items: [...DISK_HISTORY, ...now.items],
+          hasMore: false,
+        }));
+      return send(command);
+    };
+    const { renderer, commands, opened } = await searchOn(client);
+    await type(renderer, "cache");
+    await act(() => sleep(PAUSE_MS + 50));
+    await settle(() => all(renderer, `search-option-message:${DISK}:b1`).length === 1);
+    await press(option(renderer, `message:${DISK}:b1`));
+    expect(commands.filter((c) => c.type === "loadEarlier")).toEqual([
+      { type: "loadEarlier", key: DISK },
+    ]);
+    expect(opened).toMatchObject([{ kind: "message", key: DISK, messageId: "b1" }]);
+  });
+
   it("a second result of a task whose history is still loading keeps the task held for that load, and opens", async () => {
     const asked = hit({
       messageId: "u1",

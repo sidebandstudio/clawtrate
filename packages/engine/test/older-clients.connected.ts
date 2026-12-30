@@ -1042,6 +1042,45 @@ describe.each(DESIGNERS)(
   },
 );
 
+it.each(ROWS)(
+  "#5913: $tag opens the newest run and reads the rest of a heavy chat in order",
+  async ({ tag, commit }) => {
+    const e = engine();
+    const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+    const ids: string[] = [];
+    for (let n = 0; n < 6; n++) {
+      e.ok("message.send", { taskId, text: `Check ${n}` });
+      const { id: turnId, messageId } = e.turns(taskId).at(-1)!;
+      e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+      e.ok("turn.item", {
+        turnId,
+        itemId: "check",
+        kind: "command",
+        status: "completed",
+        title: "check",
+        detail: "x".repeat(900 * 1024),
+      });
+      const reply = randomUUID();
+      e.ok("turn.message", { turnId, messageId: reply, text: "Done.", whole: true });
+      e.ok("turn.end", { turnId, status: "finished" });
+      ids.push(messageId, reply);
+    }
+    const { port } = await serve(e.record());
+    const older = await app(release(tag, commit), port, taskId);
+    let seen = await older.look((page) => page.status === "ready");
+    expect(seen.history).toEqual(ids.slice(-2));
+    while (seen.history.length < ids.length) {
+      const before = seen.history.length;
+      const page = await older.ask("earlier");
+      expect(page).not.toHaveProperty("error");
+      seen = page.look as Look;
+      expect(seen.history.length).toBeGreaterThan(before);
+      expect(seen.history).toEqual(ids.slice(-seen.history.length));
+    }
+    expect(seen.runs).toHaveLength(6);
+  },
+);
+
 describe.each(ROWS)(
   "$tag, through what a restart did to a turn",
   { timeout: 120_000 },

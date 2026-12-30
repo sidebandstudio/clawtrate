@@ -1526,6 +1526,90 @@ describe("reads", () => {
     expect(rest).toMatchObject({ stoppedEarly: false });
   });
 
+  it.each(["reply", "steps"])(
+    "#5913: a heavy %s leaves whole older runs for the next page",
+    async (what) => {
+      const record = testRecord();
+      const taskId = newTask(record);
+      const long = "ü".repeat(150 * 1024);
+      for (const n of [1, 2, 3]) {
+        say(record, taskId, `Check ${n}`);
+        const turnId = record.snapshot(taskId).turns.at(-1)!.id;
+        run(record, "turn.begin", { turnId });
+        if (what === "steps")
+          run(record, "turn.item", {
+            turnId,
+            itemId: "step",
+            kind: "command",
+            title: "check",
+            status: "completed",
+            detail: long,
+          });
+        run(record, "turn.message", {
+          turnId,
+          messageId: `reply-${n}`,
+          text: what === "reply" ? long : "Done",
+          whole: true,
+        });
+        run(record, "turn.end", { turnId, status: "finished" });
+      }
+      const all = record.snapshot(taskId);
+      const first = record.snapshot(taskId, FOLLOW_PAGE);
+      expect(first.earlier).toBe(true);
+      expect(first.messages).toEqual(all.messages.slice(-2));
+      expect(first.turns).toEqual(all.turns.slice(-1));
+      expect(first.items).toEqual(all.items.slice(-1));
+      const peer = await owner((await serve(record)).port);
+      const read = await ask(peer, "task.history", { taskId, before: first.messages[0]!.id });
+      expect(read.value).toMatchObject({
+        earlier: false,
+        messages: all.messages.slice(0, -2).map(({ id }) => ({ id })),
+        items: all.items.slice(0, -1).map(({ turnId, detail }) => ({ turnId, detail })),
+      });
+    },
+  );
+
+  it("#5913: a short page keeps a pin, waiting messages and a working run with its question", () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    say(record, taskId, "Waiting");
+    const { messageId, startsTurn: turnId } = say(record, taskId, "Now").events[0]!.payload;
+    run(record, "queued.send-now", { messageId });
+    run(record, "turn.begin", { turnId, canSteer: false });
+    run(record, "turn.request", {
+      turnId,
+      requestId: "question",
+      kind: "question",
+      prompt: "Which?",
+      options: [],
+      status: "open",
+    });
+    say(record, taskId, "Next");
+    const after = record.sequence;
+    run(record, "task.pin", { taskId, pinned: true });
+    for (const itemId of ["one", "two"])
+      run(record, "turn.item", {
+        turnId,
+        itemId,
+        kind: "command",
+        title: "check",
+        status: "completed",
+        detail: "x".repeat(600 * 1024),
+      });
+    expect(record.follow({ taskId, after, limit: FOLLOW_PAGE })).toMatchObject({
+      mode: "snapshot",
+      keepsEarlier: true,
+      snapshot: {
+        task: { pinned: true },
+        earlier: true,
+        messages: [{ text: "Next" }],
+        waits: [{ text: "Waiting" }],
+        requests: [{ turnId, status: "open" }],
+        items: [{ id: "one" }, { id: "two" }],
+      },
+    });
+  });
+
   it("follows a task with its newest messages and reads the page before", async () => {
     const record = testRecord();
     const taskId = newTask(record);
