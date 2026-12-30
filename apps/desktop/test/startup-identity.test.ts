@@ -3033,6 +3033,33 @@ describe("quitting with bots on this Mac", () => {
       true,
       lost,
     );
+  it("#7988: Quit asks once for the current window's edited pages and attachments and Cancel keeps the window", async () => {
+    recorded.tasks = { a: [{ ...open, status: "done" }] };
+    const window = await startWith("darwin", []);
+    const { webContents } = window;
+    recorded.handlers.get("clawtrate:unsent")!(
+      { sender: webContents, senderFrame: webContents.mainFrame },
+      true,
+      [],
+      0,
+      { pages: 2, files: 1 },
+    );
+    expect(quit()).toBe(true);
+    expect(recorded.ask).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: "Quit and lose 1 unsent attachment and changes on 2 pages?",
+        buttons: ["Cancel", "Quit anyway"],
+        defaultId: 0,
+        cancelId: 0,
+      }),
+    );
+    expect([window.closed, recorded.quits]).toEqual([false, 0]);
+    webContents.emit("render-process-gone", {}, { reason: "crashed" });
+    quit();
+    expect(recorded.ask).toHaveBeenCalledOnce();
+    await gone();
+  });
+
   const LOSES = "Some of your words can't be kept. Quit and lose them?";
 
   it("#6988: Quit asks about words that can't be kept, and Cancel, its default, leaves the app as it is", async () => {
