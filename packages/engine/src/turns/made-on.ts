@@ -41,6 +41,8 @@ const hashOf = (text: string): string =>
 export interface GivenText {
   /** Each of `PARTS`, "" for none; undefined for one not known now, which could not be read. */
   readonly parts: Readonly<Record<string, string | undefined>>;
+  /** Memory files whose visible part stops before the end of the file. */
+  readonly cut: ReadonlySet<string>;
   /** What it is told of each kind that changed, and of its memory without the person's profile. */
   readonly texts: Readonly<Record<GivenKind, string>>;
   readonly shared: string;
@@ -79,6 +81,7 @@ export function givenText(bot: BotSetup, machine: string | undefined): GivenText
       : scope === undefined || file === undefined
         ? kind
         : memoryPart(file, scope);
+  const cut = new Set(own.filter((part) => part.kind === "memory" && part.cut).map(partOf));
   const joined = (keep: (name: string) => boolean) =>
     own
       .filter((part) => keep(partOf(part)))
@@ -113,7 +116,7 @@ export function givenText(bot: BotSetup, machine: string | undefined): GivenText
   const gives =
     machine !== undefined || ownSettingsOnly(bot.agent, bot.botRules, bot.permissions === "ask");
   const hashes = PARTS.map((name) => hashOf(parts[name] ?? ""));
-  return { parts, texts, shared, gives, hash: kept(gives, hashes) };
+  return { parts, cut, texts, shared, gives, hash: kept(gives, hashes) };
 }
 
 /** Whether the conversation kept with `given` was given the bot's `AGENTS.md` by the engine. */
@@ -149,6 +152,9 @@ export function givenSaved(
   const now = after?.parts[part];
   if (given === undefined || was === undefined || now === undefined || hashes[at] !== hashOf(was))
     return given;
+  // Shortening a clipped file can bring other notes into view. The save itself
+  // told the bot nothing of them. Let the next turn receive the changed part.
+  if (before?.cut.has(part)) return given;
   hashes[at] = hashOf(now);
   return kept(engineGave(given), hashes);
 }

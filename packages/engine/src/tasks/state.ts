@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
-import { commandTitle, pastFolder } from "@clawtrate/core";
+import { commandTitle, jsonTextLength, MAX_BOT_TOOL_CHARS, pastFolder } from "@clawtrate/core";
 import { cutMiddle, shortAddress, webAddress } from "@clawtrate/core/web-address";
-import { leaveTaskApps } from "../apps/apps.ts";
+import { leaveTaskApps, unsavedOf } from "../apps/apps.ts";
 import { forgetGoogleReadIn } from "../connections/google-models.ts";
 import type { BotAgent } from "../bots/bot.ts";
 import { cancelTaskEffects } from "../effects.ts";
@@ -33,14 +33,16 @@ import {
 } from "../wire/frames.ts";
 import { keepDeletedRuns } from "../turns/run-limit.ts";
 import { readMadeOn } from "../turns/made-on.ts";
+import { TASK_ONLY } from "../turns/task-result.ts";
 import { titlePerson } from "../turns/speaker.ts";
 import { HIDDEN_QUESTION, STILL_ASKS } from "../turns/still-asks.ts";
-import { dropHeldIn, ITEMS, toItem, toldOf } from "../turns/state.ts";
+import { dropHeldIn, GIVEN_UP, ITEMS, toItem, toldOf } from "../turns/state.ts";
 import { questionStart } from "../question-words.ts";
 import { cutAtWord, graphemes, waitingToSettle } from "./commands.ts";
+import { dismissSuggestions, firstSuggestions } from "./first-suggestions.ts";
 import { markAs, markRead } from "./marks.ts";
 import { isPageTooLarge, SIZED } from "./page-size.ts";
-import { LAST_SAID, LAST_SHOWN, TIMES_ITS_TASK } from "./shown.ts";
+import { LAST_ROWS, LAST_SAID, LAST_SHOWN, LAST_SHOWN_AT, TIMES_ITS_TASK } from "./shown.ts";
 import { drawnWords } from "./words.ts";
 
 /** Length of a message excerpt. A missed run has a complete plain preview. */
@@ -136,11 +138,13 @@ const SEARCHED = `messages.id, messages.task_id, messages.role, messages.created
       WHEN octet_length(messages.text) <= ${PHRASE_BYTES}
         AND instr(fold_phrase(messages.text), ?) > 0 THEN '' END AS hit`;
 const SEARCHED_PAGE = `WHERE messages.role <> 'system' AND (? IS NULL OR tasks.bot_id = ?)
-    AND (? IS NULL OR messages.created_at < ?
-    OR (messages.created_at = ? AND messages.id < ?))
+    AND (messages.created_at, messages.id) < (?, ?)
   ORDER BY messages.created_at DESC, messages.id DESC LIMIT ?`;
 
-/** One page of a search, the newest messages first, read by `messages_by_time` and no other way. */
+/**
+ * One page of a search, the newest messages first, read by `messages_by_time` and no other way. It
+ * starts at its cursor there: a cursor that may be null would walk past every page before.
+ */
 const SEARCH_PAGE = `SELECT ${SEARCHED}
   FROM messages INDEXED BY messages_by_time JOIN tasks ON tasks.id = messages.task_id
   ${SEARCHED_PAGE}`;
@@ -212,7 +216,7 @@ const asksInLines = (
 function askedPrompt(prompt: string, action: RequestAction | undefined): string {
   const name = `${WEB_PAGE_TOOL}: `;
   const address =
-    action?.tool === WEB_PAGE_TOOL && prompt.startsWith(name)
+    action?.tool === WEB_PAGE_TOOL && action.server === undefined && prompt.startsWith(name)
       ? webAddress(prompt.slice(name.length))
       : null;
   if (address !== null) {
@@ -232,6 +236,12 @@ function askedAction(action: RequestAction | undefined): RequestAction | undefin
   // Kept there with no action: the whole text an engine tool's card cuts, `ownerOnly`,
   // `byOwner` and `stopAsking`. A draft's words are for its card alone.
   if (action?.kind === undefined || action.draft !== undefined) return undefined;
+  // A partial name can point to a different tool. Leave both names to the card if either won't fit.
+  const { tool, server } = action;
+  const named =
+    tool !== undefined &&
+    jsonTextLength(tool) <= MAX_BOT_TOOL_CHARS &&
+    (server === undefined || jsonTextLength(server) <= MAX_BOT_TOOL_CHARS);
   const paths = action.paths ?? [];
   return {
     kind: action.kind,
@@ -245,7 +255,8 @@ function askedAction(action: RequestAction | undefined): RequestAction | undefin
     ...(paths.length === 0 || paths.length > ASKING_MAX_PATHS
       ? {}
       : { paths: paths.map((path) => cutLine(path, ASKING_CALL_MAX_CHARS)) }),
-    ...(action.tool === undefined ? {} : { tool: cutLine(action.tool, ASKING_CALL_MAX_CHARS) }),
+    ...(named && { tool }),
+    ...(named && server !== undefined && { server }),
     ...(action.place === undefined
       ? {}
       : {
@@ -272,10 +283,12 @@ function openRequests(db: DatabaseSync): {
   asks: Map<string, ShellAsking>;
   open: Map<string, ShellOpenRequest[]>;
   hidden: Set<string>;
+  approvals: Set<string>;
 } {
   const picked = new Map<string, { row: Row; running: boolean; asks: boolean }>();
   const open = new Map<string, ShellOpenRequest[]>();
   const hidden = new Set<string>();
+  const approvals = new Set<string>();
   // Each change refreshes the shell. Start with the tasks at work so looking for open requests
   // never scans the full history of answered requests in row order.
   const rows = db
@@ -300,36 +313,52 @@ function openRequests(db: DatabaseSync): {
     const running = row.turn_status === "running";
     // The first question can be ordinary even when a later one ends with the run.
     if (running && row.hidden === 1) hidden.add(taskId);
+    if (running && row.kind === "approval") approvals.add(taskId);
     const held = picked.get(taskId);
     if (held === undefined || (running && !held.running) || (asks && !held.asks))
       picked.set(taskId, { row, running, asks });
   }
   const asks = new Map<string, ShellAsking>();
   for (const [taskId, { row, running }] of picked) asks.set(taskId, askingOf(row, running));
-  return { asks, open, hidden };
+  return { asks, open, hidden, approvals };
 }
 
-/** How the last run of a task with these open requests ended (`ShellTask.lastRun`). */
+/**
+ * Whether a turn only handed its work on to a task it started, as SQL on the handoffs row: the
+ * start that ended it (`delegation`).
+ */
+const HANDED_ON = `handoffs.tool = 'start_task' AND handoffs.reply_back IN (1, ${TASK_ONLY})
+  AND handoffs.turn_id IS NOT NULL`;
+
+/**
+ * How the last run of a task with these open requests ended (`ShellTask.lastRun`). One the time limit
+ * stopped is `failed` there, as nobody asked for that; one a person stopped leaves none.
+ */
 function lastRunOf(
   db: DatabaseSync,
   taskId: string,
   open: readonly ShellOpenRequest[],
-): Pick<ShellTask, "lastRun" | "cutOff"> | undefined {
+): Pick<ShellTask, "lastRun" | "cutOff" | "endedAs"> | undefined {
   if (open.length === 0) return undefined;
   const last = stmt(
     db,
-    `SELECT turns.id, turns.status, turns.failure_kind FROM turns
+    `SELECT turns.id, turns.status, turns.stop_reason, turns.failure_kind,
+       EXISTS (SELECT 1 FROM handoffs
+         WHERE handoffs.source_turn_id = turns.id AND ${HANDED_ON}) AS handed_on FROM turns
        JOIN messages ON messages.id = turns.message_id AND messages.source IS NULL
      WHERE turns.task_id = ? AND turns.status IN ('finished', 'failed', 'stopped')
      ORDER BY turns.rowid DESC LIMIT 1`,
   ).get(taskId);
-  if (last === undefined || last.status === "stopped") return undefined;
+  const limited = last?.status === "stopped" && last.stop_reason === "limit";
+  if (last === undefined || (last.status === "stopped" && !limited)) return undefined;
   const turnId = String(last.id);
-  const status = last.status === "failed" ? "failed" : "finished";
+  const status = last.status === "failed" || limited ? "failed" : "finished";
   const asks = open.some((each) => each.turnId === turnId);
   return {
     lastRun: { turnId, status, ...(asks && { asks }) },
     ...(last.failure_kind === "machine-away" && { cutOff: true }),
+    ...(limited && { endedAs: "time-limit" }),
+    ...(status === "finished" && last.handed_on === 1 && { endedAs: "handed-on" }),
   };
 }
 
@@ -366,6 +395,7 @@ function askingOf(row: Row, running: boolean): ShellAsking {
     ...(kept?.ownerOnly === true && { ownerOnly: true }),
     ...(kept?.byOwner === true && { byOwner: true }),
     ...(running && { live: true }),
+    ...(running && row.hidden === 1 && { endsWithRun: true }),
     ...(kept?.stopAsking !== undefined && { stopAsking: true }),
     ...(title !== undefined && { title }),
   };
@@ -379,7 +409,7 @@ export function askingFrom(
 ): ShellAsking | undefined {
   const rows = db
     .prepare(
-      `SELECT requests.*, turns.status = 'running' AS running
+      `SELECT requests.*, turns.status = 'running' AS running, ${HIDDEN_QUESTION} AS hidden
        FROM requests JOIN turns ON turns.id = requests.turn_id
        WHERE requests.task_id = ? AND requests.status = 'open' AND ${STILL_ASKS}
        ORDER BY running DESC, requests.rowid`,
@@ -432,17 +462,18 @@ function routineTasks(db: DatabaseSync): Map<string, ShellRoutine> {
 }
 
 /**
- * When the task's last message came that is no routine's run's, as SQL on the tasks row. Past
+ * When the task's newest message came that is no routine's run's, as SQL on the tasks row. Past
  * `ACTIVITY_SCAN_ROWS`, when the task was made; null for one a routine made that holds no other.
  */
 const ACTIVITY_AT = `COALESCE(
-  (SELECT recent.created_at FROM (SELECT created_at, check_in_id, turn_id, ordinal FROM messages
+  (SELECT MAX(created_at) FROM (SELECT recent.created_at FROM (
+      SELECT created_at, check_in_id, turn_id, ordinal FROM messages
       WHERE task_id = tasks.id AND ${TIMES_ITS_TASK}
       ORDER BY ordinal DESC LIMIT ${ACTIVITY_SCAN_ROWS}) AS recent
     WHERE recent.check_in_id IS NULL AND NOT EXISTS (SELECT 1 FROM turns
       JOIN messages AS asked ON asked.id = turns.message_id
       WHERE turns.id = recent.turn_id AND asked.check_in_id IS NOT NULL)
-    ORDER BY recent.ordinal DESC LIMIT 1),
+    ORDER BY recent.ordinal DESC LIMIT ${LAST_ROWS})),
   CASE WHEN (SELECT check_in_id FROM messages WHERE task_id = tasks.id
     ORDER BY ordinal LIMIT 1) IS NULL THEN tasks.created_at END)`;
 
@@ -479,7 +510,8 @@ function routineRuns(db: DatabaseSync): Map<string, ShellRoutineRun> {
            AND (turns.message_id = ran.message_id OR (asked.role = 'person'
              AND asked.check_in_id IS NULL AND asked.from_bot IS NULL))
          ORDER BY turns.rowid DESC LIMIT 1)
-     WHERE ended.message_id = ran.message_id AND ended.status IN ('finished', 'failed')
+     WHERE ended.message_id = ran.message_id
+       AND (ended.status IN ('finished', 'failed') OR ended.stop_reason = 'limit')
        AND ended.failure_kind IS NOT 'machine-away'
      ORDER BY ended.ended_at`,
   ).all();
@@ -489,7 +521,7 @@ function routineRuns(db: DatabaseSync): Map<string, ShellRoutineRun> {
       {
         id: String(row.check_in_id),
         endedAt: Number(row.ended_at),
-        ...(row.status === "failed" && { failed: true as const }),
+        ...(row.status !== "finished" && { failed: true as const }),
         ...(row.purpose === "brief" && { brief: true as const }),
       },
     ]),
@@ -501,12 +533,13 @@ function routineRuns(db: DatabaseSync): Map<string, ShellRoutineRun> {
  * `computer` says that the engine has a Mac to use, which a yes given in a task is for.
  */
 export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
-  const { asks, open, hidden } = openRequests(db);
+  const suggestions = firstSuggestions(db);
+  const { asks, open, hidden, approvals } = openRequests(db);
   const routines = routineTasks(db);
   const runs = routineRuns(db);
   return stmt(
     db,
-    `SELECT tasks.*, last.created_at AS last_message_at, last.status AS last_status,
+    `SELECT tasks.*, ${LAST_SHOWN_AT} AS last_message_at, last.status AS last_status,
          ${shown("said")} AS last_said,
          CASE WHEN said.role = 'system' THEN said.check_in_id END AS missed_id,
          CASE WHEN json_extract(said.missed_run_json, '$.kind') = 'routine-missed'
@@ -516,15 +549,31 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
              JOIN messages ON messages.id = turns.message_id AND messages.source IS NULL
            WHERE turns.task_id = tasks.id AND turns.status IN ('finished', 'failed', 'stopped')
            ORDER BY turns.rowid DESC LIMIT 1) END AS last_failure,
+         CASE tasks.status
+           WHEN 'stopped' THEN (SELECT IIF(turns.stop_reason = 'limit', 'time-limit', NULL)
+             FROM turns WHERE turns.task_id = tasks.id AND turns.status = 'stopped'
+             ORDER BY turns.rowid DESC LIMIT 1)
+           WHEN 'done' THEN (SELECT 'handed-on' FROM handoffs WHERE ${HANDED_ON}
+             AND handoffs.source_turn_id = (SELECT turns.id FROM turns
+               WHERE turns.task_id = tasks.id AND turns.status = 'finished'
+               ORDER BY turns.rowid DESC LIMIT 1) LIMIT 1)
+         END AS ended_as,
          (tasks.status = 'failed' AND EXISTS (SELECT 1 FROM retries
            WHERE retries.task_id = tasks.id AND retries.state = 'scheduled'
              AND retries.turn_id = (SELECT turns.id FROM turns WHERE turns.task_id = tasks.id
                ORDER BY turns.rowid DESC LIMIT 1))) AS waits_for_reset,
+         CASE WHEN tasks.status = 'failed' THEN (
+           SELECT json_object('turnId', retries.turn_id, 'at', retries.at, 'why', retries.why) FROM retries
+           WHERE retries.task_id = tasks.id AND ${GIVEN_UP}
+             AND retries.turn_id = (SELECT turns.id FROM turns WHERE turns.task_id = tasks.id
+               ORDER BY turns.rowid DESC LIMIT 1)) END AS not_tried_json,
          (SELECT turns.works_on FROM turns WHERE turns.task_id = tasks.id
            AND turns.status = 'queued' AND turns.works_on IS NOT NULL
            ORDER BY turns.rowid LIMIT 1) AS waits_for,
          (SELECT turns.subscription_id FROM turns WHERE turns.task_id = tasks.id
            AND turns.status = 'running' AND turns.works_on IS NULL LIMIT 1) AS runs_on,
+         (SELECT json_object('turnId', turns.id, 'startedAt', turns.started_at) FROM turns
+           WHERE turns.task_id = tasks.id AND turns.status = 'running' LIMIT 1) AS running,
          ${ACTIVITY_AT} AS activity_at,
          (tasks.can_use_mac > 0 AND EXISTS (SELECT 1 FROM bots
            WHERE bots.id = tasks.bot_id AND bots.works_on IS NULL)) AS may_use_mac
@@ -532,13 +581,15 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
          AND last.ordinal = ${LAST_SHOWN}
          LEFT JOIN messages AS said ON said.task_id = tasks.id AND said.ordinal = ${LAST_SAID}
        WHERE tasks.archived_at IS NULL
-       ORDER BY tasks.pinned DESC, COALESCE(last.created_at, tasks.created_at) DESC,
+       ORDER BY tasks.pinned DESC, COALESCE(last_message_at, tasks.created_at) DESC,
          tasks.rowid DESC`,
   )
     .all()
     .map((row) => ({
       ...toTask(row),
       lastMessageAt: row.last_message_at === null ? null : Number(row.last_message_at),
+      ...(suggestions &&
+        suggestions.taskId === row.id && { suggestionsAfter: suggestions.messageId }),
       ...(row.last_status === "streaming" && { replyInProgress: true as const }),
       ...(row.missed_id != null &&
         row.missed_run_json != null && {
@@ -556,10 +607,14 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
       filesRev: Number(row.files_rev),
       ...(asks.has(String(row.id)) && { asking: asks.get(String(row.id))! }),
       ...(hidden.has(String(row.id)) && { liveHiddenQuestion: true as const }),
+      ...(approvals.has(String(row.id)) && { liveApproval: true as const }),
       ...(row.last_failure === "machine-away" && { cutOff: true as const }),
+      ...(row.ended_as != null && { endedAs: row.ended_as as NonNullable<ShellTask["endedAs"]> }),
       ...(row.waits_for_reset === 1 && { waitsForReset: true as const }),
+      ...(row.not_tried_json != null && { notTriedAgain: notTriedOf(row.not_tried_json) }),
       ...(row.waits_for != null && { waitsFor: String(row.waits_for) }),
       ...(row.runs_on != null && { runsOn: runsOn(db, String(row.runs_on)) }),
+      ...(row.running != null && { running: JSON.parse(String(row.running)) }),
       ...(computer && row.may_use_mac === 1 && { mayUseMac: true as const }),
       ...openRequestsOf(row, open.get(String(row.id)) ?? []),
       ...lastRunOf(db, String(row.id), open.get(String(row.id)) ?? []),
@@ -567,6 +622,16 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
       ...(routines.has(String(row.id)) && { routine: routines.get(String(row.id))! }),
       ...(runs.has(String(row.id)) && { routineRun: runs.get(String(row.id))! }),
     }));
+}
+
+/** The try the engine gave up in a chat, from its row of `retries`. */
+function notTriedOf(json: unknown): NonNullable<ShellTask["notTriedAgain"]> {
+  const { turnId, at, why } = JSON.parse(String(json)) as {
+    turnId: string;
+    at: number;
+    why: string | null;
+  };
+  return { turnId, at, ...(why === "moved" && { moved: true as const }) };
 }
 
 /** The subscription a running turn began on, with what it was once it is removed. */
@@ -683,6 +748,9 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
     // A person's name is the person's doing: the task is read for them.
     if (source === "person") markRead(db, String(event.taskId), titledBy, event.occurredAt);
   },
+  "task.suggestions.dismissed"(db) {
+    dismissSuggestions(db);
+  },
   "task.pinned"(db, event) {
     setTask(db, event, { pinned: event.payload.pinned === true ? 1 : 0 });
     markRead(db, String(event.taskId), event.payload.speaker, event.occurredAt);
@@ -778,6 +846,9 @@ export function paging(payload: Payload): { limit: number; after: Cursor | null 
 export const afterValues = (after: Cursor | null) =>
   after === null ? [null, null, null, null] : [after.at, after.at, after.at, after.id];
 
+/** Where the first page of a search starts: after every message. */
+const NEWEST: Cursor = { at: Number.MAX_SAFE_INTEGER, id: "" };
+
 const optionalText = (payload: Payload, key: string): string | null | undefined => {
   const value = payload[key];
   if (value === undefined) return null;
@@ -802,10 +873,13 @@ const fold = (text: string): string => {
  */
 function unmark(text: string): string {
   if (text.includes("](")) text = text.replace(/\[([^[\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, "$1");
-  if (text.includes("*")) text = text.replace(/(?<!\w)\*{1,3}(?!\s)([^*]+)(?<!\s)\*{1,3}/g, "$1");
+  if (text.includes("*")) {
+    // Bold can start partway through a word. Require a matching pair and leave 2*3*4 and globs alone.
+    text = text.replace(/(?<![*/\\])(\*{2,3}|(?<!\w)\*)(?![\s*])([^*]+)(?<!\s)\1(?!\*)/g, "$2");
+  }
   // Keep long runs whole, as drawnWords does for a device token.
   if (text.includes("_") && !/[\w-]{43}/.test(text)) {
-    text = text.replace(/(?<!\w)_{1,2}(?!\s)([^_]+)(?<!\s)_{1,2}(?!\w)/g, "$1");
+    text = text.replace(/(?<![\w/\\])_{1,2}(?!\s)([^_]+)(?<!\s)_{1,2}(?!\w)/g, "$1");
   }
   if (text.includes("~~")) text = text.replace(/~~([^~]+)~~/g, "$1");
   return text.replace(/\s{2,}|[^\S ]/g, " ");
@@ -814,10 +888,16 @@ function unmark(text: string): string {
 /** Keep the contents of inline code literal. A blank line ends a phrase. */
 function paragraphWords(text: string): string {
   if (!text.includes("`")) return unmark(text).trim();
-  return text
-    .split(/(?<!`)`+([^`]+)`+/)
-    .map((part, i) => (i % 2 ? part : unmark(part)))
-    .join("")
+  // Keep both ends of emphasis around code in the same pass. Number even unmatched backticks
+  // so none can be mistaken for a placeholder. A link address can take a placeholder with it.
+  const spans: string[] = [];
+  const prose = text.replace(/(?<!`)`+([^`]+)`+|`+/g, (ticks, code?: string) => {
+    const index = spans.length;
+    spans.push(code ?? ticks);
+    return `\`${index}\``;
+  });
+  return unmark(prose)
+    .replace(/`(\d+)`/g, (_, index: string) => spans[Number(index)]!)
     .trim();
 }
 
@@ -903,6 +983,19 @@ function itemForWire(item: WorkItem): { item: WorkItem; cut: boolean } {
 
 /** Each read kind, by name. Each is in the scope table. */
 export const TASK_READERS: Record<string, Reader> = {
+  // An unlisted task can still be settled, on a removed bot, or simply beyond the list's end.
+  "tasks.missing"(db, { taskIds }) {
+    if (
+      !Array.isArray(taskIds) ||
+      !taskIds.length ||
+      taskIds.length > 100 ||
+      taskIds.some((id) => typeof id !== "string" || !id || id.length > 128)
+    ) {
+      return { refused: "Bad read." };
+    }
+    const task = stmt(db, "SELECT 1 FROM tasks WHERE id = ?");
+    return { value: { missing: taskIds.filter((id) => !task.get(id)) } };
+  },
   /** One bot's archived tasks, the last archived first, or with `text` those named so of any bot. */
   "tasks.archived"(db, payload) {
     const botId = optionalText(payload, "botId");
@@ -937,11 +1030,12 @@ export const TASK_READERS: Record<string, Reader> = {
     const query = plainPhrase(folded);
     const phrase = query.includes("\n") ? "" : query;
     const line = oneLine(folded);
+    const { at, id } = pages.after ?? NEWEST;
     // The newest messages after the cursor, at most `SEARCH_SCAN_ROWS`; the text only of a match.
     // The engine's own lines are not searched. An empty plain phrase would match every row.
     const scanned = withFold(db)
       .prepare(searchPage(db, botId))
-      .all(folded, phrase || null, botId, botId, ...afterValues(pages.after), SEARCH_SCAN_ROWS);
+      .all(folded, phrase || null, botId, botId, at, id, SEARCH_SCAN_ROWS);
     const rows = scanned.filter((row) => row.hit !== null);
     const cursor = (row: Record<string, unknown>) => ({
       at: Number(row.created_at),
@@ -1011,13 +1105,14 @@ export const TASK_READERS: Record<string, Reader> = {
   },
 
   // The count for the question, and at most one message to put ahead of the draft. The question before
-  // a delete asks too: `unsavedApps`, absent for none, go with the task.
-  "task.waiting"(_db, { taskId, messageId }, state) {
+  // a delete asks too: `unsavedApps`, absent for none, go with the task, by their ids too for who may
+  // delete it (`mayDelete`, the engine's word for who asks, never the app's).
+  "task.waiting"(_db, { taskId, messageId, mayDelete }, state) {
     if (typeof taskId !== "string") return { refused: "Bad read." };
     const waiting = waitingToSettle(state, taskId);
     const last = waiting[0] ?? null;
-    const unsavedApps = state.unsavedApps(taskId);
-    const summary = { count: waiting.length, last, ...(unsavedApps > 0 && { unsavedApps }) };
+    const unsaved = unsavedOf(state.unsavedApps(taskId), mayDelete === true);
+    const summary = { count: waiting.length, last, ...unsaved };
     if (last === null || last !== messageId) return { value: summary };
     const { id, text, files, links, quotes, app, createdAt, commandId } = state.message(last)!;
     const said = { id, text, files, links, quotes, createdAt, commandId };

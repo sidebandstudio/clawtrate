@@ -22,7 +22,10 @@ import {
 
 const LINK = "clawtrate://pair?host=studio.example.net&code=PICTURESONLYABCDEFGH";
 
-/** The fixture on this Mac's engine; `other` puts the app on the other computer's bots. */
+/**
+ * The fixture on this Mac's engine; `other` puts the app on the other computer's bots. Without
+ * `bots` it is an engine of its own: the chat open on this one would stay (#7283).
+ */
 async function open(page: Page, other?: Partial<ClawtrateState["connection"]>, bots = true) {
   await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed&other=connected`);
   await page.evaluate(
@@ -37,6 +40,7 @@ async function open(page: Page, other?: Partial<ClawtrateState["connection"]>, b
         connection: {
           ...state.connection,
           engine: true,
+          ...(bots ? {} : { gatewayId: "studio-engine" }),
           computer: other ? "studio" : "this Mac",
           ...(other
             ? {
@@ -802,6 +806,42 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(screen).not.toContainText("isn't connected yet");
     });
 
+    test("#7174: a saved computer keeps its SSH name and user when the sign-in is refused", async ({
+      page,
+    }) => {
+      const target = "sam@homelab";
+      const kept = { name: "studio", current: true, revoked: false, removal: null };
+      await open(
+        page,
+        {
+          status: "reconnecting",
+          otherComputer: { name: "studio", host: target, current: true, here: "this Mac" },
+          wait: { ...wait(2_000, 1), gaveUp: { why: "sign-in-failed" } },
+          machine: { kept, list: [{ ...kept, id: "home-studio", target }], run: null },
+        },
+        false,
+      );
+      const screen = page.getByTestId("other-screen");
+      await expect(screen).toContainText("studio refused the sign-in.");
+      await expect(screen).not.toContainText(
+        "Clawtrate has to be running on that computer already.",
+      );
+      await expect(screen.locator(".command code")).toBeHidden();
+      await screen.getByRole("button", { name: "Check name and user" }).click();
+      await expect(page.getByTestId("add-machine").getByRole("textbox")).toHaveValue(target);
+      await page.keyboard.press("Escape");
+      const settings = await computer(page);
+      await settings.locator('[data-machine="ssh"] .mh-open').click();
+      const card = settings.getByTestId("other-waiting");
+      await expect(card).toContainText("studio refused the sign-in.");
+      await expect(card).not.toContainText("Clawtrate has to be running on that computer already.");
+      await expect(card.locator(".command code")).toBeHidden();
+      await card.getByText("Other ways").click();
+      await expect(card.locator(".command code")).toHaveText(`ssh ${target}`);
+      await card.getByRole("button", { name: "Connect with a code" }).click();
+      await expect(page.getByTestId("other-computer").getByRole("textbox")).toBeVisible();
+    });
+
     test("#6053: a locked SSH key on Windows shows the command and Try again in the window and Settings", async ({
       page,
     }) => {
@@ -975,7 +1015,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await sheet.getByRole("button", { name: "Connect" }).click();
       await expect(
         sheet.getByText(
-          "This code couldn't be used. It may have been used already. Make a new one on that computer.",
+          "This code couldn't be used. It may have expired or been used already. Make a new one on that computer.",
         ),
       ).toBeVisible();
       await picture(page, `other-computer-used-dark-${size.name}.png`);

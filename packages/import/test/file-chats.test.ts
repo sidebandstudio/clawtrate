@@ -1,9 +1,10 @@
 import { linkSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { MAX_CHAT_EVENTS, MAX_LINE_CHARS } from "../src/limits.ts";
 import { readOpenClawHome, summarize, type OpenClawHome } from "../src/index.ts";
+import { Forward } from "../src/streams.ts";
 import { agentDatabase, all, message, treeHash, write, writeChat } from "./make-home.ts";
 
 const SESSIONS = "agents/main/sessions";
@@ -213,6 +214,39 @@ describe("the files an older chat list names", () => {
       home.skipped.find((each) => each.where.endsWith(`(agent:main:${key})`))?.why;
     expect(why("new")).toBe("written by a newer OpenClaw");
     expect(why("hard")).toBe("a file with more than one name");
+  });
+
+  it("#7896: a discarded answer stays out when a chat file changes during import", async () => {
+    const question = { ...message("m1", "user", "When?"), parentId: null };
+    const shown = { ...message("m2", "assistant", "Friday"), parentId: "m1" };
+    const hidden = { ...message("m3", "assistant", "Saturday"), parentId: "m1" };
+    const leaf = { type: "leaf", id: "l1", parentId: "m3", targetId: "m2" };
+    const dir = listHome(
+      { main: { sessionId: "f-1" } },
+      { "f-1.jsonl": transcript("f-1", [question, shown, hidden, leaf]) },
+    );
+    const home = readOpenClawHome(dir);
+    // Both versions show Friday. Only the order on disk changes between navigation and reading.
+    const take = Forward.prototype.take;
+    const spy = vi.spyOn(Forward.prototype, "take").mockImplementationOnce(function (
+      this: Forward<unknown>,
+      wanted,
+    ) {
+      writeFileSync(
+        join(dir, SESSIONS, "f-1.jsonl"),
+        transcript("f-1", [question, hidden, shown, leaf]),
+      );
+      return take.call(this, wanted);
+    });
+    try {
+      expect(await texts(home)).toEqual([["main", "file", ["When?"]]]);
+      expect(summarize(home).each[0]?.left.messagesNotReadYet).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+    const before = treeHash(dir);
+    expect(await texts(readOpenClawHome(dir))).toEqual([["main", "file", ["When?", "Friday"]]]);
+    expect(treeHash(dir)).toEqual(before);
   });
 
   it("report a line that is JSON but not an object as unreadable", async () => {

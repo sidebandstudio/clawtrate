@@ -38,6 +38,16 @@ Check the [Windows download page](https://clawtrate.dev/download/windows/) for b
 
 Open the [iPhone beta in TestFlight](https://testflight.apple.com/join/eHGeScRV) on your iPhone, then [connect to your Mac](https://clawtrate.dev/docs/#iphone-beta).
 
+## [Bot marketplace](https://clawtrate.dev/marketplace/)
+
+- [Find emails that need a reply](https://clawtrate.dev/marketplace/inbox-triage/)
+- [Prepare for a short meeting](https://clawtrate.dev/marketplace/meeting-prep/)
+- [Compare supplier quotes](https://clawtrate.dev/marketplace/research/)
+- [Check what’s due today](https://clawtrate.dev/marketplace/daily-brief/)
+- [Follow up after a tour](https://clawtrate.dev/marketplace/leasing/)
+- [Write a post for the last tray](https://clawtrate.dev/marketplace/bakery/)
+- [Find a client request on X](https://clawtrate.dev/marketplace/outreach/)
+
 ## Learn more
 
 - [Website and sample task](https://clawtrate.dev/#demo)

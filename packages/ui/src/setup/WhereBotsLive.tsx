@@ -11,6 +11,7 @@ import {
   MAX_SSH_NAME_CHARS,
 } from "@clawtrate/core";
 import { useEffect, useId, useState, type ReactNode } from "react";
+import { composing } from "../held-keys.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { botsInApp } from "../background-engine.ts";
 import { BackgroundEngineCard } from "../BackgroundEngine.tsx";
@@ -24,6 +25,7 @@ import {
   isTailscaleHost,
   Line,
   OtherWays,
+  SshChoices,
   THIS_WINDOW,
   useEnterLink,
   useOpenOtherComputer,
@@ -177,7 +179,7 @@ export function MachinesList({
               </Mark>
               <div className="fr-grow">
                 <p className="fr-name">{away}</p>
-                <p className="fr-line">{W.gatewayThere}</p>
+                <p className="fr-line">{W.gatewayHere}</p>
               </div>
               <Button primary onClick={() => (match ? onUse(away) : onAdd(away))}>
                 {W.choose(away)}
@@ -291,6 +293,7 @@ export function AddMachine({
           data-b-focus
           onChange={(event) => onName(event.target.value)}
           onKeyDown={(event) => {
+            if (composing(event)) return;
             // The press that opened this form, still held, starts no setup (#5578).
             if (event.key === "Enter" && !event.repeat) onAdd();
           }}
@@ -462,10 +465,14 @@ export function RunStopped({
   words,
   titleId,
   onAgain,
+  onCheck,
+  onConnected,
 }: {
   words: StopWords;
   titleId: string;
   onAgain: () => void;
+  onCheck: (target: string) => void;
+  onConnected?: (() => void) | undefined;
 }) {
   const infoId = useId();
   const { button } = words;
@@ -496,11 +503,15 @@ export function RunStopped({
             {words.code && <Code line={words.code} />}
             {button && (
               <div className="fr-acts">
+                {words.checkSsh && (
+                  <SshChoices target={words.checkSsh} onCheck={onCheck} onConnected={onConnected} />
+                )}
                 <Button primary onClick={onAgain}>
                   {W[button]}
                 </Button>
               </div>
             )}
+            {button && words.checkSsh && <p className="fr-line">{W.codeRequiresApp}</p>}
             {words.others && <OtherWays others={words.others} />}
           </div>
         </div>
@@ -703,6 +714,11 @@ export function WhereBotsLive({
                   words={words}
                   titleId="machine-run-title"
                   onAgain={() => add(shown.name)}
+                  onCheck={(name) => {
+                    clear();
+                    setView({ at: "add", name });
+                  }}
+                  onConnected={adding ? close : undefined}
                 />
               </>
             ) : (

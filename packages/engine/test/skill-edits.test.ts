@@ -1,5 +1,7 @@
 import {
   existsSync,
+  lstatSync,
+  rmSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -9,15 +11,18 @@ import {
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { createBot } from "../src/bots/index.ts";
+import { createBot, linkAfterSkillEdit } from "../src/bots/index.ts";
 import {
   NO_REMOVED_SKILL,
+  removeSkill,
+  restoreSkill,
   SKILL_DESCRIPTION_REFUSED,
   SKILL_NAME_REFUSED,
   skillBackTaken,
   skillTaken,
 } from "../src/bots/skill-edits.ts";
 import * as skills from "../src/bots/skills.ts";
+import { createOwnSkills } from "../src/bots/own-skills.ts";
 import { botCallers, botReaders } from "../src/bots/work.ts";
 import { CALL_SCOPES } from "../src/wire/scopes.ts";
 import { testRecord } from "./helpers.ts";
@@ -232,12 +237,187 @@ describe("a bot's own skills, changed from its settings", () => {
     for (const archived of ["..", "../skills", "tide-table", "x-1/../../y-2"]) {
       expect(call("bot.skill.undo", { archived })).toEqual({ refused: NO_REMOVED_SKILL });
     }
-    mkdirSync(join(folder, ".claude/skills/notes"), { recursive: true });
-    writeFileSync(join(folder, ".claude/skills/notes/SKILL.md"), "Notes.\n");
     expect(call("bot.skill.remove", { name: "notes" })).toEqual({
-      refused: "That bot has no such skill in its skills folder.",
+      refused: "That bot has no such skill.",
     });
-    expect(existsSync(join(folder, ".claude/skills/notes/SKILL.md"))).toBe(true);
+  });
+
+  it.each([
+    ["one place", [join(".claude", "skills")]],
+    ["the other place", [join(".agents", "skills")]],
+  ])(
+    "#7432: a skill installed where the agents' programs look is removed from %s, whole, and Undo puts it in the bot's skills",
+    (_, places) => {
+      const { folder, call } = setUp();
+      const all = ["skills", join(".claude", "skills"), join(".agents", "skills")];
+      const has = () => all.map((place) => existsSync(join(folder, place, "notes/SKILL.md")));
+      for (const place of places) {
+        mkdirSync(join(folder, place, "notes/scripts"), { recursive: true });
+        writeFileSync(join(folder, place, "notes/SKILL.md"), `Notes in ${place}.\n`);
+        writeFileSync(join(folder, place, "notes/scripts/run.sh"), "echo hi\n");
+      }
+      // Another one beside it stays.
+      mkdirSync(join(folder, places[0]!, "plans"), { recursive: true });
+      writeFileSync(join(folder, places[0]!, "plans/SKILL.md"), "Plans.\n");
+      const { value } = call("bot.skill.remove", { name: "notes" }) as {
+        value: { archived: string };
+      };
+      expect(has()).toEqual([false, false, false]);
+      const kept = readdirSync(join(folder, "archive/skills"));
+      expect(kept).toHaveLength(places.length);
+      const texts = kept.map((name) =>
+        readFileSync(join(folder, "archive/skills", name, "SKILL.md"), "utf8"),
+      );
+      expect(texts.sort()).toEqual(places.map((place) => `Notes in ${place}.\n`).sort());
+      expect(existsSync(join(folder, places[0]!, "plans/SKILL.md"))).toBe(true);
+      expect(call("bot.skill.undo", { archived: value.archived })).toEqual({
+        value: { name: "notes" },
+      });
+      // Its links lead there where the system makes them at once.
+      if (process.platform !== "win32") expect(has()).toEqual([true, true, true]);
+      expect(readFileSync(join(folder, "skills/notes/SKILL.md"), "utf8")).toBe(
+        `Notes in ${places[0]}.\n`,
+      );
+      expect(readFileSync(join(folder, "skills/notes/scripts/run.sh"), "utf8")).toBe("echo hi\n");
+    },
+  );
+
+  it.each(["Notes.", "Other."])(
+    "#8064: Undo restores the full 238-character name of a skill with two copies (%s)",
+    (text) => {
+      const { botsRoot, folder } = setUp();
+      const name = "a".repeat(238);
+      const first = join(folder, ".claude", "skills", name);
+      const other = join(folder, ".agents", "skills", name);
+      for (const dir of [first, other]) mkdirSync(dir, { recursive: true });
+      writeFileSync(join(first, "SKILL.md"), "Notes.");
+      writeFileSync(join(other, "SKILL.md"), text);
+      const key = removeSkill(botsRoot, "bot-1", name, 1800000000000);
+      expect(Buffer.byteLength(key)).toBeLessThanOrEqual(255);
+      expect(existsSync(other)).toBe(text !== "Notes.");
+      expect(restoreSkill(botsRoot, "bot-1", key)).toBe(name);
+      expect(readFileSync(join(first, "SKILL.md"), "utf8")).toBe("Notes.");
+      expect(readFileSync(join(other, "SKILL.md"), "utf8")).toBe(text);
+    },
+  );
+
+  function pair(otherText = "Notes.", otherScript = "echo hi") {
+    const { folder, call, read, botsRoot, record, report } = setUp();
+    report(["notes"]);
+    const install = (place: string, text: string, script: string) => {
+      const at = join(folder, place, "skills/notes");
+      mkdirSync(join(at, "scripts"), { recursive: true });
+      writeFileSync(join(at, "SKILL.md"), text);
+      writeFileSync(join(at, "scripts/run.sh"), script);
+      return at;
+    };
+    const first = install(".claude", "Notes.", "echo hi");
+    const second = install(".agents", otherText, otherScript);
+    const { value } = read("bot.skill", { name: "notes" }) as {
+      value: { hash: string; made?: string };
+    };
+    const remove = () =>
+      (
+        call("bot.skill.remove-checked", { name: "notes", hash: value.hash, made: value.made }) as {
+          value: { archived: string; keptOther?: true };
+        }
+      ).value;
+    // Recreate the callers so Undo has only the archive name and the record to go on.
+    const undo = (archived: string) =>
+      botCallers({ record, botsRoot })["bot.skill.undo"]!({ botId: "bot-1", archived });
+    return { first, second, folder, botsRoot, remove, undo, read, record };
+  }
+
+  it.each([
+    ["Other notes.", "echo hi"],
+    ["Notes.", "echo bye"],
+  ])(
+    "#8064: removing the shown copy leaves different instructions or scripts in place (%s, %s)",
+    (text, script) => {
+      const { first, second, botsRoot, remove, undo, folder, read } = pair(text, script);
+      const { archived, keptOther } = remove();
+      expect(existsSync(first)).toBe(false);
+      expect(readFileSync(join(second, "SKILL.md"), "utf8")).toBe(text);
+      expect(readFileSync(join(second, "scripts/run.sh"), "utf8")).toBe(script);
+      expect(keptOther).toBe(true);
+      expect(read("bot.commands", {})).toMatchObject({ value: { commands: [{ name: "notes" }] } });
+      expect(readdirSync(join(folder, "archive/skills"))).toEqual([archived]);
+      if (process.platform !== "win32") linkAfterSkillEdit(botsRoot, "bot-1");
+      expect(undo(archived)).toEqual({ value: { name: "notes" } });
+      expect(lstatSync(first).isDirectory()).toBe(true);
+      expect(readFileSync(join(first, "SKILL.md"), "utf8")).toBe("Notes.");
+      expect(readFileSync(join(first, "scripts/run.sh"), "utf8")).toBe("echo hi");
+      expect(readFileSync(join(second, "SKILL.md"), "utf8")).toBe(text);
+      expect(readFileSync(join(second, "scripts/run.sh"), "utf8")).toBe(script);
+    },
+  );
+
+  it("#8064: Settings records the paired removal before either move", () => {
+    const { first, second, record, remove } = pair();
+    const commit = record.commit.bind(record);
+    const present: boolean[][] = [];
+    vi.spyOn(record, "commit").mockImplementation((command) => {
+      if (command.kind === "skill.removing") present.push([existsSync(first), existsSync(second)]);
+      return commit(command);
+    });
+    remove();
+    expect(present).toEqual([[true, true]]);
+  });
+
+  it.each(["first", "second"])(
+    "#8064: after an interruption with only the %s copy archived one Undo restores the pair",
+    (half) => {
+      const { first, second, folder, botsRoot, record, remove, undo } = pair();
+      const original = [first, second].map((path) => lstatSync(path, { bigint: true }).ino);
+      const { archived } = remove();
+      const archive = join(folder, "archive/skills");
+      // The engine stopped between the two moves of Remove or of Undo.
+      const installed = half === "first" ? second : first;
+      renameSync(
+        join(archive, half === "first" ? archived.replace(/-both$/, "-other") : archived),
+        installed,
+      );
+      writeFileSync(join(installed, "scripts/run.sh"), "newer");
+      const own = createOwnSkills({
+        record,
+        botsRoot,
+        shared: { isShared: () => false, tookOut: () => false, waiting: () => [] },
+        moved() {},
+      });
+      expect.soft(own.lastRemoved("bot-1", "notes")).toBe(archived);
+      expect.soft(own.inArchive("bot-1", archived)).toBe(true);
+      if (process.platform !== "win32") linkAfterSkillEdit(botsRoot, "bot-1");
+      expect(undo(archived)).toEqual({ value: { name: "notes" } });
+      expect([first, second].map((path) => lstatSync(path, { bigint: true }).ino)).toEqual(
+        original,
+      );
+      expect(readFileSync(join(installed, "scripts/run.sh"), "utf8")).toBe("newer");
+      expect(readdirSync(archive)).toEqual([]);
+      expect(undo(archived)).toEqual({ refused: NO_REMOVED_SKILL });
+    },
+  );
+
+  it("#8064: Undo restores both identical folders in place and refuses a new occupant before moving either", () => {
+    const { first, second, folder, remove, undo } = pair();
+    const original = [first, second].map((path) => lstatSync(path, { bigint: true }).ino);
+    const { archived, keptOther } = remove();
+    expect(keptOther).toBeUndefined();
+    expect([first, second].map((path) => existsSync(path))).toEqual([false, false]);
+    const archive = join(folder, "archive/skills");
+    expect(readdirSync(archive)).toHaveLength(2);
+    mkdirSync(second);
+    writeFileSync(join(second, "SKILL.md"), "Newer.");
+    expect(undo(archived)).toEqual({ refused: skillBackTaken("notes") });
+    expect(readFileSync(join(second, "SKILL.md"), "utf8")).toBe("Newer.");
+    expect(existsSync(first)).toBe(false);
+    expect(readdirSync(archive)).toHaveLength(2);
+    rmSync(second, { recursive: true });
+    expect(undo(archived)).toEqual({ value: { name: "notes" } });
+    expect(readdirSync(archive)).toEqual([]);
+    expect([first, second].map((path) => lstatSync(path, { bigint: true }).ino)).toEqual(original);
+    for (const path of [first, second])
+      expect(readFileSync(join(path, "scripts/run.sh"), "utf8")).toBe("echo hi");
+    expect(existsSync(join(folder, "skills/notes"))).toBe(false);
   });
 
   it("#3651: add, remove and undo are refused while the bot's folder is missing, and need manage", () => {

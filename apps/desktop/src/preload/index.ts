@@ -17,6 +17,7 @@ import type {
   MacPermission,
   ClawtrateState,
   DesktopNotifications,
+  CopiedTheme,
   DraftCopyHost,
   DraftCopyState,
   HostInfo,
@@ -57,14 +58,16 @@ export type DesktopHostApi = {
    * passages and recordings not yet sent, or since when words stand in a field that keeps them
    * nowhere. A Mac's only: absent on other systems.
    */
-  setUnsent?(unsent: boolean | number, lost: readonly string[]): void;
+  setUnsent?(unsent: boolean | number, lost: readonly string[], entries: number): void;
   /** The page changed what it keeps in its storage, such as a draft: it goes to the disk soon. */
   storageWritten(atOnce: boolean): void;
-  /** The second copy of its unsent messages (`draft-copy.ts` in packages/ui). */
+  /** The second copy of its unsent messages and themes (`draft-copy.ts` in packages/ui). */
   draftCopy: DraftCopyHost["draftCopy"];
   draftsAre: DraftCopyHost["draftsAre"];
   draftsChanged: DraftCopyHost["draftsChanged"];
   onDraftCopyState: DraftCopyHost["onDraftCopyState"];
+  /** The theme in that copy, at once: the script in the page's head paints from it (index.html). */
+  copiedTheme(): CopiedTheme | null;
   /** The page's background, `#rrggbb`, for the window to show before the page draws. */
   setBackground(color: string): void;
   /** On Windows, leave F10 with the focused computer view while it handles keys. */
@@ -277,6 +280,11 @@ const api: DesktopHostApi = {
           ipcRenderer.removeListener("clawtrate:notifications:open", takeChosen);
       };
     },
+    onUnreached(listener) {
+      const unreached = (_event: IpcRendererEvent, homeId: string) => listener(homeId);
+      ipcRenderer.on("clawtrate:notifications:unreached", unreached);
+      return () => ipcRenderer.removeListener("clawtrate:notifications:unreached", unreached);
+    },
   },
   desktopUpdates: {
     get: () => ipcRenderer.invoke("clawtrate:update:get"),
@@ -312,7 +320,10 @@ const api: DesktopHostApi = {
     const reply = await ipcRenderer.invoke("clawtrate:hello");
     origin ??= reply.origin;
     homeId ??= reply.state.botHomeId;
-    return { info: reply.info, state: reply.state };
+    const name =
+      process.platform === "darwin" ? "macOS" : process.platform === "win32" ? "Windows" : "Linux";
+    const system = { name, version: process.getSystemVersion?.() ?? "" };
+    return { info: { ...reply.info, system }, state: reply.state };
   },
   send: (command) => ipcRenderer.invoke("clawtrate:command", command, origin),
   attach: (file) => ipcRenderer.invoke("clawtrate:attach", file, origin),
@@ -349,6 +360,7 @@ const api: DesktopHostApi = {
     ipcRenderer.on("clawtrate:draft-copy-state", handler);
     return () => ipcRenderer.removeListener("clawtrate:draft-copy-state", handler);
   },
+  copiedTheme: () => ipcRenderer.sendSync("clawtrate:copied-theme") as CopiedTheme | null,
   setBackground: (color) => ipcRenderer.send("clawtrate:background", color),
   computerKeys: (focused) => ipcRenderer.send("clawtrate:computer-keys", focused),
   windowMenu: (at) => ipcRenderer.send("clawtrate:window-menu", at),
@@ -421,8 +433,8 @@ const api: DesktopHostApi = {
   ...(process.platform === "darwin"
     ? {
         haptic: (kind: HapticKind) => ipcRenderer.send("clawtrate:haptic", kind),
-        setUnsent: (unsent: boolean | number, lost: readonly string[]) =>
-          ipcRenderer.send("clawtrate:unsent", unsent, lost),
+        setUnsent: (unsent: boolean | number, lost: readonly string[], entries: number) =>
+          ipcRenderer.send("clawtrate:unsent", unsent, lost, entries),
         macPermissions: {
           read: () => ipcRenderer.invoke("clawtrate:mac-permissions:get"),
           open: (permission: MacPermission) =>

@@ -1,0 +1,104 @@
+import { join } from "node:path";
+import { expect, test, type Page } from "@playwright/test";
+import { startRecordingEngine } from "./recording-engine.ts";
+import { seedBot } from "./seed.ts";
+
+const choices = [
+  ["Make me a small app", "Make me a small app to track my reading list."],
+  ["Do something every morning", "Every morning, ask me what I want to get done today."],
+  ["Work with a file", "Summarize the file I attach and list the next steps."],
+] as const;
+
+async function pictures(page: Page, name: string) {
+  const folder = process.env.CLAWTRATE_REFERENCE_PICTURES;
+  if (!folder) return;
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.screenshot({ path: join(folder, `${name}-${theme}-${width}.png`) });
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
+}
+
+for (const action of [...choices, "Dismiss", "Third message"] as const) {
+  const name = typeof action === "string" ? action : action[0];
+  test(`#8110: ${name} puts the first answer’s suggestions away for good without sending a suggestion`, async ({
+    page,
+  }) => {
+    const own = await startRecordingEngine();
+    try {
+      await seedBot(own.url, "Fern");
+      await page.goto(own.url);
+      await page
+        .getByTestId("bot-list")
+        .getByRole("button", { name: /^Fern(,|$)/ })
+        .click();
+      const field = page.getByTestId("composer-input");
+      const row = page.getByRole("group", { name: "Things to try" });
+      const say = async (words: string, count: number) => {
+        await field.fill(words);
+        await field.press("Enter");
+        await expect(
+          page.getByTestId("transcript").getByText("Hello from the scripted bot.", { exact: true }),
+        ).toHaveCount(count);
+      };
+      await expect(field).toBeVisible();
+      await expect(row).toHaveCount(0);
+      await say("Hello", 1);
+      for (const [label] of choices)
+        await expect(row.getByRole("button", { name: label })).toBeVisible();
+      if (action === choices[0]) {
+        await pictures(page, "after");
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await field.fill("My own words");
+        await expect(row).toHaveCount(0);
+        await expect(field).toHaveValue("My own words");
+        await field.fill("");
+      }
+      if (action === "Third message") {
+        await say("Another", 2);
+        await expect(row).toBeVisible();
+        await expect(
+          page.getByTestId("transcript").locator(".turn, .first-suggestions"),
+        ).toHaveText([
+          "Hello",
+          /Hello from the scripted bot/,
+          /Make me a small app/,
+          "Another",
+          /Hello from the scripted bot/,
+        ]);
+        await say("Last", 3);
+      } else if (action === "Dismiss") {
+        await row.getByRole("button", { name: "Dismiss suggestions" }).click();
+        await expect(field).toHaveValue("");
+      } else {
+        const choice = row.getByRole("button", { name: action[0] });
+        if (action === choices[0]) await choice.press("Enter");
+        else await choice.click();
+        await expect(field).toBeFocused();
+        await expect(field).toHaveValue(action[1]);
+        await field.fill("Edited");
+        await expect(field).toHaveValue("Edited");
+        await field.fill("");
+      }
+      await expect(row).toHaveCount(0);
+      await page.reload();
+      await expect(
+        page
+          .getByTestId("transcript")
+          .getByText("Hello from the scripted bot.", { exact: true })
+          .first(),
+      ).toBeVisible();
+      await expect(row).toHaveCount(0);
+      if (action === "Dismiss") await pictures(page, "before");
+      expect(own.turns).toEqual(
+        action === "Third message" ? ["Hello", "Another", "Last"] : ["Hello"],
+      );
+    } finally {
+      await own.stop();
+    }
+  });
+}

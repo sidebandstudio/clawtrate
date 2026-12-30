@@ -16,11 +16,12 @@ import {
   type TaskNotify,
 } from "@clawtrate/core";
 import { useLayoutEffect, useReducer, useRef, useState, type RefObject } from "react";
-import { useBridge } from "../bridge.tsx";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { useMinuteClock } from "../cards/context.tsx";
 import { WarnIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import {
+  botNotificationKey,
   botNotifyOff,
   botOffUntil,
   deviceNotifyOff,
@@ -164,22 +165,23 @@ export function NotificationsRow({
 }) {
   const host = useBridge().notifications;
   const snapshot = useNotificationsSnapshot(host);
+  const key = botNotificationKey(useClawtrateState(), botId);
   const field = useUntilField((whose) =>
-    whose === botId ? snapshot && botOffUntil(snapshot, botId) : undefined,
+    whose === key ? snapshot && botOffUntil(snapshot, botId) : undefined,
   );
   const { errors, save } = useBotNotificationSaves(host, field.refused);
   if (!host || !snapshot) return null;
   const speak = (until: number) =>
     announce(offUntilAnnouncement(`for ${name}`, until, snapshot.clock));
-  const pause = (offFor: OffFor) => save(botId, host.setOffFor({ botId }, offFor));
+  const pause = (offFor: OffFor) => save(key, host.setOffFor({ botId }, offFor));
   return (
     <NotificationsSwitch
       botId={botId}
       snapshot={snapshot}
-      error={errors.get(botId) ?? null}
-      field={field.isOf(botId) ? field : null}
+      error={errors.get(key) ?? null}
+      field={field.isOf(key) ? field : null}
       onPause={(offFor, timed) => {
-        if (timed) field.open(botId);
+        if (timed) field.open(key);
         else field.close();
         void pause(offFor).then((kept) => {
           // With its time field open it is said on leaving that.
@@ -192,7 +194,7 @@ export function NotificationsRow({
       speak={speak}
       onToggle={(on) => {
         field.close();
-        void save(botId, host.setBot(botId, on)).then((kept) => {
+        void save(key, host.setBot(botId, on)).then((kept) => {
           if (kept) announce(on ? `Notifications on for ${name}` : `Notifications off for ${name}`);
         });
       }}

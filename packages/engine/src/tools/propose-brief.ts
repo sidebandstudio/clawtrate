@@ -18,8 +18,7 @@ export const proposeBrief = defineTool({
     "for a brief at set times, or for a new time for the brief this chat already has. Nothing is " +
     "scheduled: the person checks the card, changes what they like, and turns it on or cancels " +
     "it. Give the days, the time and the time zone. When this chat already has a brief routine, " +
-    "the card proposes this as the change to it. Only the Clawtrate app on the person's computer " +
-    "can turn one on; the iPhone app can't yet, so never ask them to confirm it on their phone. " +
+    "the card proposes this as the change to it. " +
     "Never use schedule_check_in for a brief.",
   input: {
     days: z
