@@ -1,9 +1,16 @@
 // The real app surface and session. The frame holds the words and reports only the edited flag.
-import type { AppSummary, BridgeCommand, ClawtrateBridge } from "@clawtrate/core";
+import {
+  initialState,
+  type AppRecord,
+  type AppSummary,
+  type BridgeCommand,
+  type ClawtrateBridge,
+} from "@clawtrate/core";
 import { createElement, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AppSurface } from "../src/apps/AppSurface.tsx";
 import { openAlready } from "../src/apps/open-apps.ts";
+import { AppsView } from "../src/apps/AppsView.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { act, create, setUpRailWorld } from "./rail-harness.ts";
 
@@ -31,6 +38,7 @@ afterEach(async () => {
   if (tree) await act(async () => tree!.unmount());
   tree = null;
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 async function open(write?: Promise<void>) {
@@ -39,6 +47,7 @@ async function open(write?: Promise<void>) {
     connection: { gatewayId: "home", status: "connected", target: 1 },
     apps: [{ id, changed: 0 }],
   };
+  const saved: AppRecord[] = [];
   let read = async () => {};
   const bridge = {
     getState: () => state,
@@ -51,8 +60,25 @@ async function open(write?: Promise<void>) {
       if (command.type === "readApp") return {};
       if (command.type === "writeApp") {
         await write;
+        const person = { kind: "person", you: true } as const;
+        for (const op of command.ops) {
+          if (op.op !== "add") throw new Error("Expected an addition");
+          const at = saved.length + 1;
+          saved.push({
+            id: op.id,
+            collection: op.collection,
+            values: op.values,
+            revision: 1,
+            createdAt: at,
+            updatedAt: at,
+            createdBy: person,
+            updatedBy: person,
+          });
+        }
         return { outcome: "taken" };
       }
+      if (command.type === "readAppChanges")
+        return { records: saved.slice(command.after), removed: [], changed: saved.length };
       return { records: [], removed: [], next: null, changed: 0 };
     },
   } as unknown as ClawtrateBridge;
@@ -167,3 +193,126 @@ it("#7594: a connected app shows entries waiting for confirmation until the comp
   expect(line()).toBeUndefined();
   page.close();
 });
+
+// The words live only in the frame above. A new frame with the same source starts empty.
+async function library() {
+  vi.stubGlobal("document", { getElementById: () => null });
+  const connection = {
+    ...initialState.connection,
+    gatewayId: `library-${++serial}`,
+    status: "connected" as const,
+    target: 1,
+  };
+  let apps = ["A", "B", "C", "D"].map((id): AppSummary => ({
+    id,
+    name: id,
+    botId: "pip",
+    icon: "book",
+    tint: "green",
+    saved: true,
+    taskId: null,
+    pinnedAt: null,
+    openedAt: null,
+    version: 1,
+    proposed: null,
+    changed: 0,
+    updatedAt: 0,
+  }));
+  let level = "change";
+  const state = () => ({ ...initialState, connection, apps });
+  const bridge = {
+    getState: state,
+    subscribe: () => () => {},
+    async invoke(command: BridgeCommand) {
+      if (command.type === "readAppSource")
+        return { source: command.appId + command.n, collections: [] };
+      if (command.type === "readApp") return { access: [{ botId: "other", level }] };
+      return { records: [], removed: [], next: null, changed: 0 };
+    },
+  } as unknown as ClawtrateBridge;
+  const none = () => {};
+  const visit = (app: string) =>
+    act(async () => {
+      const children = createElement(AppsView, {
+        state: state(),
+        nav: { app, chat: false },
+        onNav: none,
+        onClose: none,
+        onChat: none,
+        onCloseChat: none,
+        onMade: none,
+        interactive: true,
+        narrow: false,
+        phone: false,
+        openBot: null,
+        strip: null,
+        request: null,
+        onRequest: none,
+      });
+      const node = createElement(BridgeProvider, { bridge, children });
+      if (tree) tree.update(node);
+      else tree = create(node);
+    });
+  const fields = () => tree!.root.findAll(({ type }) => type === "input");
+  const field = () => fields().find(({ props }) => props.name === "A1");
+  const type = (value: string) =>
+    act(async () => (field()!.props.onChange as (event: object) => void)({ target: { value } }));
+  await visit("A");
+  await type("beans");
+  await visit("B");
+  return {
+    visit,
+    type,
+    field,
+    sources: () => fields().map(({ props }) => props.name),
+    change(what: "design" | "deletion" | "access") {
+      if (what === "access") level = "read";
+      apps = apps
+        .filter(({ id }) => what !== "deletion" || id !== "A")
+        .map((app) =>
+          app.id === "A" ? { ...app, updatedAt: 1, version: what === "design" ? 2 : 1 } : app,
+        );
+      return visit("B");
+    },
+  };
+}
+
+it("#7861: an unfinished form stays alongside two recent apps until its field is cleared", async () => {
+  const apps = await library();
+  await apps.visit("C");
+  await apps.visit("D");
+  expect(apps.sources()).toEqual(["A1", "C1", "D1"]);
+  await apps.visit("A");
+  expect(apps.field()?.props.value).toBe("beans");
+  await apps.type("");
+  expect(apps.sources()).toEqual(["A1", "D1"]);
+  await apps.visit("B");
+  await apps.visit("C");
+  expect(apps.sources()).toEqual(["B1", "C1"]);
+});
+
+it("#7861: a design chosen elsewhere waits for the person to finish the hidden form", async () => {
+  const apps = await library();
+  await apps.change("design");
+  await apps.visit("C");
+  await apps.visit("D");
+  await apps.visit("A");
+  expect(apps.field()?.props.value).toBe("beans");
+  expect(
+    tree!.root.findAll(
+      ({ type, props }) => type === "button" && props.children === "Switch design",
+    ),
+  ).toHaveLength(1);
+  await apps.type("");
+  expect(apps.sources()).toEqual(["A2", "D1"]);
+});
+
+it.each(["deletion", "access"] as const)(
+  "#7861: a hidden form closes on %s changes even with words in it",
+  async (what) => {
+    const apps = await library();
+    expect(apps.field()?.props.value).toBe("beans");
+    await apps.change(what);
+    expect(apps.sources()).toEqual(["B1"]);
+  },
+);

@@ -189,9 +189,9 @@ function botsAndWords(
 export async function caughtUp(
   clients: Pick<EngineClient, "readNow" | "store">[],
   ms = 1_000,
-): Promise<void> {
+): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)));
+  const late = new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), ms)));
   const over = new AbortController();
   // No read goes on a connection that is closing. It still says connected a moment longer.
   const left = ({ store }: Pick<EngineClient, "store">) =>
@@ -202,10 +202,20 @@ export async function caughtUp(
       over.signal.addEventListener("abort", store.subscribe(check));
       check();
     });
-  const read = clients.map((client) => client.readNow("devices.list", {}) ?? left(client));
-  await Promise.race([Promise.allSettled(read), late]);
+  const read = clients.map(
+    (client) =>
+      client.readNow("devices.list", {})?.then(
+        () => true,
+        () => false,
+      ) ?? left(client).then(() => false),
+  );
+  const current = await Promise.race([
+    Promise.all(read).then((results) => results.every(Boolean)),
+    late,
+  ]);
   clearTimeout(timer);
   over.abort();
+  return current;
 }
 
 /**
@@ -219,7 +229,7 @@ export async function caughtUp(
 export function quitAsker(app: {
   now(): { own: Engine; background: Background; lost?: LostWords; entries?: number };
   show(dialog: QuitDialog, update: boolean): number | Promise<number>;
-  caughtUp(): Promise<void>;
+  caughtUp(): Promise<unknown>;
   /** The held quit goes ahead: it asks here once more, and is told `stop`. */
   quit(): void;
   /** Asked again, the person stayed. */
@@ -251,11 +261,14 @@ export function quitAsker(app: {
     agreed = true;
     app.quit();
   };
-  return (update = false): "keep" | "stop" | "cancel" | undefined => {
+  const current = (update: boolean) => {
+    const { own, background, lost, entries } = app.now();
+    return quitAsk(own, background, update, lost, entries);
+  };
+  const choose = (update = false): "keep" | "stop" | "cancel" | undefined => {
     if (agreed) return "stop";
     if (asking) return "cancel";
-    const { own, background, lost, entries } = app.now();
-    const ask = quitAsk(own, background, update, lost, entries);
+    const ask = current(update);
     if (ask === null) return undefined;
     asking = true;
     const shown = app.show(ask.dialog, update);
@@ -269,6 +282,44 @@ export function quitAsker(app: {
     }
     asking = false;
     return named(ask, shown);
+  };
+  // An app's unsaved entries have only a count: one more than the question said is a new loss.
+  const losses = () => {
+    const ask = current(true);
+    const entries = Array.from({ length: ask?.entries ?? 0 }, (_, at) => `app entry ${at + 1}`);
+    return [...(ask?.loses ?? []), ...entries];
+  };
+  return Object.assign(choose, { losses });
+}
+
+/**
+ * The engine's pause can lapse while the question is open. Ask again at handoff only
+ * for new work or draft keys the last question did not cover.
+ */
+export function restartQuestion(
+  own: () => Engine,
+  ask: () => "keep" | "stop" | "cancel" | undefined,
+  losses: () => readonly string[] = () => [],
+) {
+  let named: string[] | undefined;
+  let covered: readonly string[] = [];
+  return () => {
+    const engine = own();
+    const stops = engine ? stoppedBotIds(engine) : [];
+    const loses = losses();
+    if (
+      named &&
+      stops.every((id) => named?.includes(id)) &&
+      loses.every((key) => covered.includes(key))
+    )
+      return;
+    const choice = ask();
+    if (choice === "keep" || choice === "cancel") return choice;
+    // The first answer gets a second look at handoff. Every later yes needs a fresh pause too.
+    const renew = named !== undefined && choice === "stop";
+    named = stops;
+    covered = loses;
+    return renew ? ("again" as const) : undefined;
   };
 }
 

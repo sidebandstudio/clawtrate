@@ -1358,6 +1358,15 @@ it("#4187: its session is held to only answering, in an empty folder of its own,
   await vi.waitFor(() => expect(existsSync(cwd)).toBe(false));
 });
 
+it("#7490: an answer-only session gets no advice about reading files or making apps", async () => {
+  const f = await open();
+  await f.take(f.message(f.link()));
+  const session = f.opened[0]!;
+  expect(session.answersOnly).toBe(true);
+  expect(session.instructions).not.toContain("Skip shell commands");
+  expect(session.instructions).not.toContain("list_apps");
+});
+
 it("#4187: it is told the bot's own instructions and memory, never the person's profile", async () => {
   const f = await open();
   const own = (name: string, text: string) => writeFileSync(join(f.botsRoot, "maple", name), text);

@@ -272,8 +272,9 @@ export const listComputers = defineTool({
     "in Computers: each one's id and name, whether it is connected, and how it was added. When the " +
     "computer they use Clawtrate on is the one you run on, it also names computers found there " +
     "that aren't added yet. Call it only when the person asks about their computers. It changes nothing. Two things there only " +
-    "the person does, on a computer's page in Settings › Computers: Bring your bots over, with " +
-    "its Stop and Undo while it is open, and Verify with Tailscale. They paste a setup code " +
+    "the person does, on a computer's page in Settings › Computers: Bring your bots over, which " +
+    "copies bots of OpenClaw or Hermes and moves none of Clawtrate's, with its Stop and Undo while " +
+    "it is open, and Verify with Tailscale. They paste a setup code " +
     "under Add a computer there.",
   input: {},
   async run(_input, context) {

@@ -33,8 +33,6 @@ export const FIRST_ROWS = 5;
 export const EACH_BOTS = 24;
 /** Requests one lane keeps in flight. */
 export const POOL = 4;
-/** Tasks the device's list keeps (`MAX_LISTED_TASKS`). */
-export const LISTED = 500;
 /** The live region speaks this long after the last source in view answers. */
 export const SAY_AFTER_MS = 400;
 /** The gateway's message search reported its index still catching up (`indexing`). */
@@ -65,6 +63,8 @@ export const SEARCH_WORDS = {
   /** On the engine, offline: the machine by its name, never its address. */
   notConnectedOn: (on: string) =>
     `Messages and files weren't searched. Clawtrate isn't connected to ${on}.`,
+  /** With several computers, whose bots and chats are found by name everywhere (#7325). */
+  onlyOn: (on: string) => `Only messages and files on ${on} were searched.`,
   placeholder: "Search bots, tasks, messages, files, links, routines and settings",
   /** On the engine, which can't search routines yet (`asksRoutines`). */
   placeholderOnEngine: "Search bots, tasks, messages, files, links and settings",
@@ -551,7 +551,7 @@ export function unheldLine(
     return null;
   return wasListed
     ? "This task is no longer in this device's task list."
-    : `This task isn't in this device's task list, which keeps up to ${LISTED} tasks.`;
+    : "This task isn't in this device's task list.";
 }
 
 /**
@@ -717,6 +717,8 @@ export function searchStatus(at: {
   gatewayName: string;
   /** On the engine, the machine searched. */
   where?: string | undefined;
+  /** There are other computers, whose messages and files this search asks nobody for. */
+  others?: boolean;
 }): string[] {
   if (!at.query) return [];
   const found = at.groups.reduce((sum, group) => sum + group.count, 0);
@@ -751,6 +753,10 @@ export function searchStatus(at: {
         : "",
     ...(at.pending ? [] : unshown),
     ...stale,
+    // Offline, the line below says that nothing was searched here either.
+    at.others && at.where !== undefined && at.connected && !at.pending
+      ? SEARCH_WORDS.onlyOn(at.where)
+      : "",
     at.connected || at.notSearched === null
       ? ""
       : at.where === undefined

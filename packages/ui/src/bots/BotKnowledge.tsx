@@ -1063,6 +1063,7 @@ export function KnowledgePage({
                     <FileView
                       open={shown}
                       bot={name}
+                      admin={admin}
                       onClose={closeFile}
                       onRetry={() => void view(each.name)}
                     />
@@ -1194,6 +1195,7 @@ export function KnowledgePage({
           <FileView
             open={open}
             bot={name}
+            admin={admin}
             onClose={closeFile}
             onRetry={() => void view(open.name)}
           />
@@ -1207,11 +1209,13 @@ export function KnowledgePage({
 function FileView({
   open,
   bot,
+  admin,
   onClose,
   onRetry,
 }: {
   open: Open;
   bot: string;
+  admin: boolean;
   onClose: () => void;
   onRetry: () => void;
 }) {
@@ -1224,7 +1228,7 @@ function FileView({
           <p>
             <b>{gone ? fileGoneTitle(open.name, bot) : readFailedTitle(open.name)}</b>
           </p>
-          <p>{gone ? FILE_GONE_NEXT : READ_FAILED_NEXT}</p>
+          {admin && <p>{gone ? FILE_GONE_NEXT : READ_FAILED_NEXT}</p>}
           <div className="b-actions">
             {!gone && (
               <button type="button" className="button" data-size="sm" onClick={onRetry}>
