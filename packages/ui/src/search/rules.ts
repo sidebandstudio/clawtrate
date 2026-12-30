@@ -192,7 +192,109 @@ export type MessagesState =
       each: { bots: EachBot[] } | null;
       /** On the engine, what was read after `reply`, older each time, and whether more is on its way. */
       older?: SearchedOlder;
+      /** New rows above the phone's cut since the last change of query. */
+      added?: number;
     };
+
+const hitKey = (hit: MessageHit) => `${hit.sessionKey}:${hit.messageId}`;
+
+/** Every message found so far, wherever it is drawn. */
+const known = (now: MessagesState) =>
+  new Set(
+    now.status !== "done"
+      ? []
+      : [
+          now.reply,
+          ...(now.older?.replies ?? []),
+          ...(now.each?.bots.flatMap((bot) => bot.reply ?? []) ?? []),
+        ].flatMap((page) => page.hits.map(hitKey)),
+  );
+
+/** Where a search reads on. A page belongs in the list only while the list still ends where it starts. */
+export const readTo = (now: { reply: MessageSearch; older?: SearchedOlder }) =>
+  (now.older?.replies.at(-1) ?? now.reply).searchedTo;
+
+type Refresh = { first: MessageSearch; replies: MessageSearch[] };
+
+/** Reads from the newest message down to one already found. */
+export async function readRefresh(
+  now: () => MessagesState,
+  read: (after?: SearchedTo) => Promise<MessageSearch | null>,
+): Promise<Refresh | null> {
+  const first = await read();
+  if (!first) return null;
+  const replies: MessageSearch[] = [];
+  let page = first;
+  while (page.searchedTo && replies.length + 1 < SEARCH_PARTS) {
+    const held = known(now());
+    if (page.hits.some((hit) => held.has(hitKey(hit)))) break;
+    const next = await read(page.searchedTo);
+    if (!next) return null;
+    replies.push(next);
+    page = next;
+  }
+  return { first, replies };
+}
+
+/**
+ * Whether a search stopped before it got to this message. The engine reads by time and id, newest
+ * first; one without a cursor shows how far it got only by the last message it found.
+ */
+function beyond(hit: MessageHit, read: MessageSearch) {
+  if (!read.truncated) return false;
+  const last = read.hits.at(-1);
+  const at = read.searchedTo?.at ?? last?.timestamp;
+  const id = read.searchedTo?.id ?? last?.messageId;
+  return (
+    at == null ||
+    hit.timestamp === null ||
+    hit.timestamp < at ||
+    (hit.timestamp === at && hit.messageId < id!)
+  );
+}
+
+/** As far as the fresh pages reach they are the truth; what lies beyond them stays as it was. */
+export function refreshedMessages(
+  now: MessagesState,
+  { first, replies }: Refresh,
+  listed: ReadonlySet<string>,
+): MessagesState {
+  const older = first.searchedTo && { replies, reading: false };
+  const fresh = wholeReply(first, older);
+  const held = known(now);
+  // Nothing in common: there may be a gap between the two, so the list starts over.
+  if (
+    now.status !== "done" ||
+    ((older || !fresh.truncated) && !fresh.hits.some((hit) => held.has(hitKey(hit))))
+  )
+    return { status: "done", reply: first, listed, each: null, ...(older && { older }) };
+
+  const found = new Map(fresh.hits.map((hit) => [hitKey(hit), hit]));
+  const update = (page: MessageSearch): MessageSearch => ({
+    ...page,
+    titles: { ...page.titles, ...fresh.titles },
+    hits: page.hits.flatMap((hit) => found.get(hitKey(hit)) ?? (beyond(hit, fresh) ? hit : [])),
+  });
+  // Past the list's own end, a message comes with the page that reads on from there.
+  const end = readTo(now) && wholeReply(now.reply, now.older);
+  const added = fresh.hits.filter((hit) => !held.has(hitKey(hit)) && !(end && beyond(hit, end)));
+  const reply = update({
+    ...(older || now.older ? now.reply : first),
+    hits: now.reply.hits,
+    titles: now.reply.titles,
+    ...(first.settled && { settled: first.settled }),
+  });
+  return {
+    ...now,
+    reply: { ...reply, hits: [...added, ...reply.hits] },
+    listed: new Set([...now.listed, ...listed]),
+    added: (now.added ?? 0) + added.length,
+    ...(now.older && { older: { ...now.older, replies: now.older.replies.map(update) } }),
+    each: now.each && {
+      bots: now.each.bots.map((bot) => (bot.reply ? { ...bot, reply: update(bot.reply) } : bot)),
+    },
+  };
+}
 
 /** Some of a reply's hits, under the line that goes with them. */
 export type HitSection = {
@@ -216,6 +318,7 @@ export type MessagesGroup =
   | {
       drawn: "yes";
       count: number;
+      partial?: boolean;
       lines: string[];
       tone?: "danger";
       sections: HitSection[];
@@ -291,7 +394,14 @@ export function messagesGroup(
             reply,
           },
         ];
-      const r = bot.reply!;
+      // A refresh may have found more in this bot since it was asked.
+      const first = reply.hits.filter((hit) => hit.botId === bot.botId);
+      const held = new Set(first.map(hitKey));
+      const r = {
+        ...bot.reply!,
+        hits: [...first, ...bot.reply!.hits.filter((hit) => !held.has(hitKey(hit)))],
+        titles: { ...bot.reply!.titles, ...reply.titles },
+      };
       const flags = replyFlags(r);
       // A bot that found nothing isn't named, unless its reply says what it left out: then it
       // has its line and no rows, since its matches may be among what was left out.
@@ -332,6 +442,7 @@ export function messagesGroup(
     return {
       drawn: "yes",
       count: sections.reduce((sum, section) => sum + section.hits.length, 0),
+      partial: running || actions.length > 0 || each.bots.some((bot) => bot.reply?.truncated),
       lines: [],
       sections,
       actions,
@@ -341,6 +452,7 @@ export function messagesGroup(
   return {
     drawn: "yes",
     count: reply.hits.length,
+    partial: reply.truncated,
     // "No results" or a short list can be untrue while the gateway is still indexing.
     // With no match these are the search's own status lines instead (`searchStatus`).
     lines: reply.hits.length ? replyFlags(reply) : [],
@@ -386,7 +498,7 @@ export function olderGroup(messages: MessagesState): OlderGroup | null {
   });
   const count = replies.reduce((sum, part) => sum + part.hits.length, 0);
   const none = count + reply.hits.length === 0;
-  const to = [reply, ...replies].at(-1)!.searchedTo;
+  const to = readTo(messages);
   const below = asked !== undefined || (!reading && to !== undefined);
   const searching = reading && asked === undefined;
   if (count === 0 && !below && !searching) return null;
@@ -705,6 +817,7 @@ export type GroupFacts = {
   name: string;
   /** Results it found; drawn after the name. */
   count: number;
+  partial?: boolean;
   lines: readonly string[];
   tone?: "danger";
   sections: ReadonlyArray<{ line: string | null }>;
@@ -800,13 +913,18 @@ export function searchStatus(at: {
 export function announcement(drawn: readonly GroupFacts[], status: readonly string[]): string {
   const found = drawn.filter((group) => group.count > 0);
   const total = found.reduce((sum, group) => sum + group.count, 0);
-  const counts = found.map((group) =>
-    plural(group.count, GROUP_WORD[group.id][0], GROUP_WORD[group.id][1]),
+  const partial = drawn.some((group) => group.partial);
+  const counts = found.map(
+    (group) =>
+      (group.partial ? "at least " : "") +
+      plural(group.count, GROUP_WORD[group.id][0], GROUP_WORD[group.id][1]),
   );
   // Then each drawn group's own lines, as the screen shows them: a source that failed, a bot
   // that failed (Files' lines, Messages' per-bot lines), and what a reply left out.
   return [
-    total > 0 ? `${plural(total, "result")}: ${counts.join(", ")}.` : "",
+    total > 0
+      ? `${partial ? "At least " : ""}${plural(total, "result")}: ${counts.join(", ")}.`
+      : "",
     ...drawn.flatMap((group) =>
       group.tone === "danger"
         ? [`${group.name} couldn't be searched.`]

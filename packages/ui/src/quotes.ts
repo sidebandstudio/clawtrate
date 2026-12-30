@@ -10,6 +10,7 @@ import {
   MAX_QUOTED_DRAFTS,
   MAX_QUOTES,
   splitQuotes,
+  trimTyped,
   type Quote,
   type ReplyQuote,
 } from "@clawtrate/core";
@@ -450,7 +451,7 @@ export function recalled(text: string): { words: string; quotes: Quote[] } {
   const { command, quotes, words } = splitQuotes(text);
   if (quotes.length === 0) return { words: text, quotes: [] };
   // The command keeps its own line, so the message sent again is the same message.
-  return { words: [command, words.trim()].filter(Boolean).join("\n"), quotes };
+  return { words: [command, trimTyped(words)].filter(Boolean).join("\n"), quotes };
 }
 
 /** A recalled message's passages as a draft holds them, those of replies first. */

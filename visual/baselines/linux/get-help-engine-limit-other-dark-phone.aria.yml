@@ -99,7 +99,7 @@
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - group "You":
       - paragraph: Can you check the backup log from last night too?
-    - alert:
+    - group:
       - paragraph: This message didn't run
       - button "Dismiss this error"
       - paragraph: "Couldn't sign in to the AI service. Sign in again under Models in the OpenClaw app or run `openclaw configure`."

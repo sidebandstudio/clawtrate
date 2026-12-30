@@ -23,6 +23,7 @@ import {
   type ReviewedStart,
   type StarterBotId,
 } from "@clawtrate/core";
+import { sentText } from "../menu-rows.ts";
 import { modelsOf } from "./words.ts";
 
 export const FIRST_REQUEST = "First request";
@@ -106,8 +107,8 @@ export const requestNotSentWords = (bot: string) => `Your first request to ${bot
 export const sendRequestWords = (bot: string) => `Ask ${bot}`;
 
 /** What is sent: the request as the field shows it, without the blank lines around it. */
-export const requestText = (request: string) => request.trim();
-export const requestGiven = (request: string) => requestText(request) !== "";
+export const requestText = (request: string) => sentText([], request);
+export const requestGiven = (request: string) => request.trim() !== "";
 
 /**
  * What a failed Create says of the bot. `unconfirmed`: it may have been made (the answer was

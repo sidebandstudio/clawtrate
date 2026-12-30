@@ -153,7 +153,7 @@ export function attachedView(
       : messageRefusal(
           {
             sessionKey: message.taskKey,
-            text: message.text.trim(),
+            text: message.text,
             idempotencyKey: "x".repeat(36),
             queueMode: message.steer ? "steer" : "followup",
             replyToId: message.replyToId ?? null,

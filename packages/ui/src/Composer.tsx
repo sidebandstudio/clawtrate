@@ -32,6 +32,7 @@ import {
   refusedTaskId,
   refusedWeekLimit,
   takenBackSend,
+  trimTyped,
   unansweredSend,
   unsureSend,
   type AttachmentInfo,
@@ -1011,7 +1012,7 @@ export function quotesRefusal(
 ): string | null {
   if (quotes.length > MAX_QUOTES) return QUOTE_WORDS.over(quotes.length - MAX_QUOTES);
   // As it would go: past the text's own bounds the engine refuses it, so Send is held here.
-  const body = composedText(chips, quotes, words).trim();
+  const body = composedText(chips, quotes, words);
   if (
     quotes.length > 0 &&
     (body.length > MAX_MESSAGE_CHARS || jsonTextLength(body) > MAX_MESSAGE_JSON_CHARS)
@@ -2471,7 +2472,7 @@ export function Composer({
       sent !== undefined &&
       card?.status === "answered" &&
       typeof given?.optionId !== "string" &&
-      (typeof given?.text !== "string" || given.text === text.trim());
+      (typeof given?.text !== "string" || given.text === trimTyped(text));
     if (secret || confirmed) return clearAnswer(draftKey, text, meantFor);
     if (sent === null) endWhy(draftKey);
     setDraftAnswers(draftKey, null);
@@ -4021,7 +4022,7 @@ export function Composer({
         event.preventDefault();
         // Trailing whitespace can belong to a quoted table's last row.
         const back = recalled(last);
-        const words = back.words.trim();
+        const words = trimTyped(back.words);
         setText(words, { answers: null });
         setHandTo(wentTo === undefined ? null : goesBackTo(wentTo));
         bringBack(place, back.quotes, replies);
