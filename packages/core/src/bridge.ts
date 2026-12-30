@@ -465,7 +465,16 @@ export type BridgeCommand =
   | { type: "machineAdd"; name: string; by?: string; trust?: string }
   // `homeId`: the machine's own, among several; without it, the one in use.
   // `cancel`: ends the one under way for it instead, such as one that waits on Tailscale's check.
-  | { type: "machineConnectAgain"; by?: string; homeId?: string; cancel?: true; trust?: string }
+  // `newKey`: first has its engine make a new key, where the one devices check is gone or can't be
+  // read. That one answers once it is over: `done`, or `no-new-key` where there is still none.
+  | {
+      type: "machineConnectAgain";
+      by?: string;
+      homeId?: string;
+      cancel?: true;
+      trust?: string;
+      newKey?: true;
+    }
   | { type: "machineRemove"; homeId?: string }
   | { type: "machineForget"; homeId?: string }
   | { type: "machineUse"; computer: "this" | "machine"; homeId?: string }
@@ -6164,6 +6173,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...byOf(command.by),
         ...trustOf(command.trust),
         ...(command.cancel === true ? { cancel: true as const } : {}),
+        ...(command.newKey === true ? { newKey: true as const } : {}),
         ...(command.homeId === undefined
           ? {}
           : { homeId: shortText(command.homeId, MAX_ID_CHARS, "home") }),

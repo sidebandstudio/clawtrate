@@ -2832,6 +2832,16 @@ export const NOT_REVIEWED = `Nobody was shown the model this bot would start on.
 /** Why a bot already here as its import started isn't made anew: it was removed since. */
 export const REMOVED_SINCE = `The bot that was here was removed since. ${REVIEW_AGAIN}`;
 
+// What a client goes by, so it takes the engine's own: with it, what was asked for is gone already.
+/** Why a change to a bot the engine never had, or no longer keeps, is refused. */
+export const NO_SUCH_BOT = "That bot does not exist.";
+/** The same of one that was removed, which the engine still keeps. */
+export const BOT_REMOVED = "That bot is removed.";
+/** Why Undo of an import finds nothing of a chat it added. */
+export const NO_SUCH_TASK = "That task does not exist.";
+/** Why a change to a device that is no longer let in is refused. */
+export const NO_SUCH_DEVICE = "No such device.";
+
 /** Why Undo of an import leaves a chat it added: something was written in it since. */
 export const CHAT_WRITTEN_IN = "That chat has new messages since it was brought over.";
 
