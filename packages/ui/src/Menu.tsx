@@ -18,7 +18,7 @@ export type MenuEntry =
       disabled?: boolean;
       /** What it acts on, where its name doesn't say: a question, a run, a chat (`entriesInPlace`). */
       about?: string | null;
-      /** Drawn as unavailable, though `onSelect` still runs (`entriesInPlace`). */
+      /** What it did is over since the menu opened: drawn as unavailable, but `onSelect` still runs. */
       over?: boolean;
       tone?: "danger";
       icon?: ReactNode;

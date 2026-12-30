@@ -174,6 +174,9 @@ it("#5912: a correction goes when its file is cleared, its bot deleted or its co
   };
   const cleared = await correct();
   await cleared.press(clearFile("beds.txt"));
+  expect(cleared.text()).toContain("Clear this file?");
+  expect(isKept("Broad beans.")).toBe(true);
+  await cleared.press("Clear file");
   expect(items.size).toBe(0);
   await cleared.close();
   for (const way of ["bot", "computer"] as const) {
@@ -386,6 +389,27 @@ it("#5912: a shared skill saved anew is the same skill, changed, once the bot's 
   expect(page.text()).toContain(W.changedSince);
   expect(page.text()).not.toContain(W.anotherSince);
   expect(page.typed()).toBe("Low water first.");
+});
+
+it("#7071 #5912: Save doesn't go unseen over another folder with the same words", async () => {
+  const s = await ada();
+  await s.add("High water first.");
+  const page = await s.open("skill");
+  await page.until(() => page.typed() !== undefined);
+  await page.type("Low water first.");
+  const text = readFileSync(s.file, "utf8");
+  rmSync(join(s.folder, "skills", "tides"), { recursive: true });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  mkdirSync(join(s.folder, "skills", "tides"));
+  writeFileSync(s.file, text);
+  await page.press("Save");
+  await page.until(() => page.text().includes(W.changedSince));
+  expect(readFileSync(s.file, "utf8")).toBe(text);
+  expect(page.typed()).toBe("Low water first.");
+  // Seen now: only this press puts the typed text in its place.
+  await page.press("Save");
+  await page.until(() => page.button(W.cancel) === undefined);
+  expect(readFileSync(s.file, "utf8")).toContain("Low water first.");
 });
 
 it("#7149 #5912: Remove takes the very copy of a shared skill that was read, and leaves what is typed when it is another", async () => {

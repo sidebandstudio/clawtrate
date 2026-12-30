@@ -335,7 +335,7 @@ it("#6481: after a stop, Try again stays with the bot that misses a note, and wh
   expect(at.rows("bring-here")).toHaveLength(2);
   expect(at.rows("bring-missing")).toEqual(["FernNot brought over yet"]);
   expect(at.rows("bring-here")[1]).toContain(
-    `2 chats · may be incomplete1 file couldn't be read. ${HOW}`,
+    `2 chats · not complete yet1 file couldn't be read. ${HOW}`,
   );
   expect(at.again().map((node) => node.props["aria-label"])).toEqual(["Try again, Scout"]);
   await at.press(/^Try again$/);
@@ -347,7 +347,7 @@ it("#6481: after a stop, Try again stays with the bot that misses a note, and wh
   expect(at.ticked()).toEqual(["Scout"]);
   expect(at.rows("bring-bot").map((row) => row.replace("Claude Code", ""))).toEqual([
     "PebbleAlready here · Check for new messages",
-    "ScoutAlready here · may be incomplete · 1 file can't be read",
+    "ScoutAlready here · not complete yet · 1 file can't be read",
     "FernNew · 2 chats",
   ]);
 });

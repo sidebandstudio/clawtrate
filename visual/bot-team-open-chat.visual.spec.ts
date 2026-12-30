@@ -700,7 +700,7 @@ for (const [size, theme] of [
       await shot(page, "late");
     });
 
-    test("#4322: Stop all stops everyone, and the card says what it found of each bot", async ({
+    test("#4322: Stop all names the bots it asked and reports their confirmed stops", async ({
       page,
     }) => {
       await open(page, "beforeStop", { theme });
@@ -716,12 +716,12 @@ for (const [size, theme] of [
       await then(page, "stopped");
       await expect(page.getByTestId("team-stopped").getByRole("listitem")).toHaveText([
         "PipStopped after 30s",
-        "OttoStopped while it waited for you. Its request is closed",
+        "OttoStopped while waiting",
         "MarlowHad answered at 5:38 PM",
       ]);
       await expect(page.getByTestId("approval-card")).toHaveCount(0);
       await expect(stop).toHaveCount(0);
-      await expect(heard(page)).toContainText("Stopped. Nobody on the team is working.");
+      await expect(heard(page)).toContainText("Pip stopped. Otto stopped.");
       // Its own line says it: the lead's run has none beside it.
       await expect(chat(page).getByText("Completed actions are not undone.")).toHaveCount(1);
       await shot(page, "stopped");
@@ -1222,7 +1222,7 @@ test.describe("a team's open chat", () => {
     const play = () => new TeamPlay(PLAY_BOTS).you("Is it worth a tour?").wait(30);
     await openTeamChat(page, play().stop("waiting").scene());
     await expect(page.getByTestId("team-stopped").getByRole("listitem")).toHaveText([
-      "PipStopped while it waited for you",
+      "PipStopped while waiting",
     ]);
   });
 
@@ -1398,5 +1398,19 @@ test.describe("Settings over a Team chat that is still opening", () => {
     await settle(page);
     await expect(page.getByTestId("settings")).toBeVisible();
     await expect(name).toHaveValue("Trips next spring");
+  });
+});
+
+test.describe("a file in an answer", () => {
+  test.use(contextFor(WIDE));
+
+  test("#7158: a file another bot sent opens beside the team's chat", async ({ page }) => {
+    await open(page, "files");
+    await said(page, "Otto")
+      .getByRole("button", { name: /^nearby-sales\.csv.*Open in the Work pane/ })
+      .click();
+    const reader = page.getByTestId("artifact-reader");
+    await expect(reader.getByRole("heading", { name: "nearby-sales.csv" }).first()).toBeVisible();
+    await expect(page.getByTestId("team-heading")).toBeVisible();
   });
 });

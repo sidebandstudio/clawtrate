@@ -60,7 +60,10 @@ import * as stateBounds from "../../../packages/core/src/state-bounds.ts";
 import * as usageEngine from "../../../packages/core/src/usage-engine.ts";
 import * as wholeReads from "../../../packages/core/src/whole-reads.ts";
 import { isId } from "../../../packages/engine/src/agents/models.ts";
-import { MODEL_TEXT_MAX_CHARS } from "../../../packages/engine/src/wire/frames.ts";
+import {
+  MAX_MESSAGE_LINKS,
+  MODEL_TEXT_MAX_CHARS,
+} from "../../../packages/engine/src/wire/frames.ts";
 import {
   MAX_RESULT_CHARS,
   MAX_SNAPSHOTS_IN_FLIGHT,
@@ -485,6 +488,21 @@ function table(): string {
   }
   return lines.join("\n");
 }
+
+it("#8153: every message on a full page keeps all its linked chats at the engine task ID bound", () => {
+  const links = Array.from({ length: MAX_MESSAGE_LINKS }, (_, index) => ({
+    key: String(index).padStart(128, "t"),
+    title: `Chat ${index}`,
+    state: ["open", "archived", "gone", "unlinked"][index % 4],
+  }));
+  const items = Array.from({ length: stateBounds.MAX_HISTORY_ITEMS }, (_, index) => ({
+    id: String(index),
+    role: "user",
+    links,
+  }));
+  expect(bounds.enforce(at(T, "items"), items)).toBe(items);
+  expect(max(T, "items.item.links.item.key")).toBe(stateBounds.MAX_BRIEF_ID_CHARS);
+});
 
 it("#6461: every catalog keeps the longest OpenCode starting model ID intact", () => {
   // JSON escapes each unpaired surrogate as six characters.

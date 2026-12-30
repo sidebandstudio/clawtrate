@@ -22,6 +22,25 @@ const using = (tokens: number) => [
 ];
 
 describe("a bot's weekly limit in the app", () => {
+  it("#8203: the engine refuses a weekly limit meant for an earlier bot with the same id", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const createdAt = me.client.bot(botId)!.createdAt;
+    const save = (at: number) =>
+      me.apply({
+        type: "setBotWeekLimit",
+        botId,
+        stamp: stamp(me.client),
+        createdAt: at,
+        limit: { tokens: 2000, pause: true, once: false },
+      });
+    await expect(save(createdAt - 1)).rejects.toThrow(wire.BOT_REPLACED);
+    expect(limitOf(me, botId)).toBeNull();
+    await save(createdAt);
+    expect(limitOf(me, botId)?.tokens).toBe(2000);
+  });
+
   it("#4659: a limit set from one app reaches every app, the engine counts its week, and a new chat refused at it makes none", async () => {
     const { address, clock } = await engine([using(1500)]);
     const me = await peer(address);

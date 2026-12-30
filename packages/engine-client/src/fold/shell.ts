@@ -80,6 +80,7 @@ export function botOf(bot: ShellBot & Partial<BotCheckIns>, avatarUrl: string | 
     name: bot.name,
     // With its id, which bot this is: one made again under the same id is another (#3734).
     createdAt: bot.createdAt,
+    ...(bot.botSequence !== undefined && { botSequence: bot.botSequence }),
     ...(bot.missingFolder !== undefined && {
       missingFolder: bot.missingFolder,
     }),
@@ -260,6 +261,7 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
     ...(asking.byOwner === true && { byOwner: true }),
     ...settingAsked(asking.requestId),
     ...(asking.live === true && { live: true }),
+    ...(asking.kind === "question" && asking.endsWithRun === true && { endsWithRun: true }),
     ...(asking.stopAsking === true && { stopAsking: true }),
     ...(asking.inWords === true && { inWords: true }),
     ...(words(asking.title) && { title: asking.title }),
@@ -334,6 +336,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     status: waitsForReset ? "idle" : (TASK_STATUS[task.status] ?? "idle"),
     unread: task.unread,
     readThrough: task.lastSequence,
+    ...(task.suggestionsAfter && { suggestionsAfter: task.suggestionsAfter }),
     ...(task.replyInProgress && { replyInProgress: true }),
     // A person's mark: an open chat's read on opening leaves it (`useGatewayRead`).
     ...(task.markedUnreadAt === undefined ? {} : { unreadMarker: task.markedUnreadAt }),
@@ -350,6 +353,9 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(task.filesRev === undefined ? {} : { filesRev: task.filesRev }),
     ...(task.lastMessageAt === null && { noMessages: true as const }),
     ...(task.cutOff === true && { cutOff: true as const }),
+    ...((task.endedAs === "time-limit" || task.endedAs === "handed-on") && {
+      endedAs: task.endedAs,
+    }),
     ...(waitsForReset && { waitsForReset }),
     ...(task.status === "failed" &&
       task.notTriedAgain !== undefined && { notTriedAgain: task.notTriedAgain }),
@@ -360,9 +366,12 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
         ...(task.lastRun.asks === true && { asks: true as const }),
       },
     }),
+    ...(task.running && { running: task.running }),
     ...(task.waitsFor !== undefined && { waitsFor: task.waitsFor }),
     ...(task.activityAt !== undefined &&
       task.activityAt !== updatedAt && { activityAt: task.activityAt }),
+    ...(task.teamPreviewBy && { teamPreviewBy: task.teamPreviewBy }),
+    ...(task.askedFromChat && { askedFromChat: task.askedFromChat }),
     ...(task.teamChat && { teamChat: teamChatOf(task.teamChat) }),
     ...routineOf(task),
     ...routineRunOf(task),
@@ -472,8 +481,10 @@ const machineOf = (
   ...(machine.asksNotYet && {
     asksNotYet: { ...machine.asksNotYet, agents: machine.asksNotYet.agents.filter(offers) },
   }),
+  ...(machine.moveLink && { moveLink: machine.moveLink }),
   ...(machine.bringing === true && { bringing: true }),
   ...(typeof machine.sendsFiles === "boolean" && { sendsFiles: machine.sendsFiles }),
+  ...(machine.canDuplicate === true && { canDuplicate: true }),
   ...(machine.twoConnected === true && { twoConnected: true }),
   ...(models && { models }),
 });
@@ -629,6 +640,7 @@ export function foldShell(
   const ownersDevice = shell.ownersDevice === true;
   const savedAnswers = typeof shell.savedAnswers === "number" ? shell.savedAnswers : undefined;
   const makesNone = shell.cantMakeBots === true;
+  const runsHeld = shell.runsHeld === true;
   const reviews = shell.reviewsStarts === true;
   const cantSetTurnLimit = shell.cantSetTurnLimit === true;
   const cantRunComputer = shell.cantRunComputer === true;
@@ -654,6 +666,7 @@ export function foldShell(
   const botTeams = botTeamsOf(shell);
   const sameTeams = JSON.stringify(botTeams) === JSON.stringify(state.botTeams);
   const apps = appsOf(shell);
+  const widgets = shell.changed ? (shell.widgets ?? state.widgets) : shell.widgets;
   const sameApps = JSON.stringify(apps) === JSON.stringify(state.apps);
   const taskNews = shell.changed?.news;
   if (
@@ -664,6 +677,7 @@ export function foldShell(
     sameTeams &&
     sameApps &&
     shell.removedAppsWithoutBot === state.removedAppsWithoutBot &&
+    widgets === state.widgets &&
     bots === state.bots &&
     sameTasks &&
     sameDiscovery &&
@@ -677,6 +691,7 @@ export function foldShell(
     sameMachines &&
     elsewhere === (state.botsElsewhere === true) &&
     makesNone === (state.cantMakeBots === true) &&
+    runsHeld === (state.runsHeld === true) &&
     reviews === (state.reviewsStarts === true) &&
     sameWork &&
     sameJoining
@@ -690,12 +705,14 @@ export function foldShell(
     botsElsewhere: _elsewhere,
     cantMakeBots: _none,
     reviewsStarts: _reviews,
+    runsHeld: _held,
     ...known
   } = others;
   const {
     people: _people,
     apps: _apps,
     removedAppsWithoutBot: _removed,
+    widgets: _widgets,
     freeModelChoice: _choice,
     ...rest
   } = known;
@@ -717,9 +734,11 @@ export function foldShell(
     ...(botTeams && { botTeams: sameTeams ? state.botTeams! : botTeams }),
     ...(apps && { apps: sameApps ? state.apps! : apps }),
     ...(shell.removedAppsWithoutBot && { removedAppsWithoutBot: true }),
+    ...(widgets && { widgets }),
     ...(workMachines && { workMachines: sameMachines ? state.workMachines! : workMachines }),
     ...(elsewhere && { botsElsewhere: true as const }),
     ...(makesNone && { cantMakeBots: true as const }),
+    ...(runsHeld && { runsHeld: true as const }),
     ...(reviews && { reviewsStarts: true as const }),
     bots,
     tasksByBot: sameTasks ? state.tasksByBot : tasksByBot,

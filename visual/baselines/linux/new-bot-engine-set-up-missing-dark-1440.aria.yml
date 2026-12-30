@@ -10,11 +10,11 @@
     - listitem:
       - paragraph: Claude Code
       - paragraph: Needs a paid Claude plan. Not on this Mac.
-      - button "Set up"
+      - button "Set up Claude Code": Set up
     - listitem:
       - button "More agents" [expanded]
     - listitem:
       - paragraph: OpenCode
       - paragraph: Free models, no account needed, or your own provider. Not on this Mac.
-      - button "Set up"
+      - button "Set up OpenCode": Set up
   - button "Done"

@@ -42,6 +42,14 @@ describe("clawtrate.dev technical SEO metadata", () => {
   const PAGES = [
     ["index.html", "https://clawtrate.dev/"],
     ["integrations/index.html", "https://clawtrate.dev/integrations/"],
+    ["marketplace/index.html", "https://clawtrate.dev/marketplace/"],
+    ["marketplace/bakery/index.html", "https://clawtrate.dev/marketplace/bakery/"],
+    ["marketplace/daily-brief/index.html", "https://clawtrate.dev/marketplace/daily-brief/"],
+    ["marketplace/inbox-triage/index.html", "https://clawtrate.dev/marketplace/inbox-triage/"],
+    ["marketplace/leasing/index.html", "https://clawtrate.dev/marketplace/leasing/"],
+    ["marketplace/meeting-prep/index.html", "https://clawtrate.dev/marketplace/meeting-prep/"],
+    ["marketplace/outreach/index.html", "https://clawtrate.dev/marketplace/outreach/"],
+    ["marketplace/research/index.html", "https://clawtrate.dev/marketplace/research/"],
     ["pricing/index.html", "https://clawtrate.dev/pricing/"],
     ["use-cases/index.html", "https://clawtrate.dev/use-cases/"],
     ["privacy/index.html", "https://clawtrate.dev/privacy/"],
@@ -75,6 +83,16 @@ describe("clawtrate.dev technical SEO metadata", () => {
       expect(blocks.length).toBeGreaterThan(0);
     },
   );
+
+  it("#8152: the shared desktop and mobile menu on every page links to the marketplace", () => {
+    for (const path of [...PAGES.map(([path]) => path), "404.html"]) {
+      const menu = read(path).match(/<nav id="links"[^>]*>([\s\S]*?)<\/nav>/)![1]!;
+      const href = menu.match(/<a href="([^"]+)"[^>]*>Marketplace<\/a/)![1]!;
+      expect(new URL(href, "https://clawtrate.dev/" + path).href).toBe(
+        "https://clawtrate.dev/marketplace/",
+      );
+    }
+  });
 
   it("gives /download/ an absolute canonical pointing at /download/mac/", () => {
     expect(canonicalHref(read("download/index.html"))).toBe("https://clawtrate.dev/download/mac/");
@@ -117,16 +135,7 @@ describe("clawtrate.dev technical SEO metadata", () => {
   it("generates sitemap.xml for the indexable pages and omits /download/ and 404.html", () => {
     const xml = sitemapXml(fileURLToPath(SITE), "2026-12-14");
     const locs = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]!);
-    expect(locs).toEqual([
-      "https://clawtrate.dev/",
-      "https://clawtrate.dev/docs/",
-      "https://clawtrate.dev/download/mac/",
-      "https://clawtrate.dev/download/windows/",
-      "https://clawtrate.dev/integrations/",
-      "https://clawtrate.dev/pricing/",
-      "https://clawtrate.dev/privacy/",
-      "https://clawtrate.dev/use-cases/",
-    ]);
+    expect(locs).toEqual(PAGES.map(([, url]) => url).sort());
   });
 
   it("ships llms.txt with current install commands and links to every main page", () => {

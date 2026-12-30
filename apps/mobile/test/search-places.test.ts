@@ -69,6 +69,14 @@ describe("a task two screens hold", () => {
     expect(sent).toEqual([open("a"), open("a")]);
   });
 
+  it("#8198: every reader waiting for the same open hears its refusal", async () => {
+    const { sent, apply, refuse } = counted();
+    refuse.add("a");
+    const answers = await Promise.allSettled([apply(open("a")), apply(open("a"))]);
+    expect(answers.map(({ status }) => status)).toEqual(["rejected", "rejected"]);
+    expect(sent).toEqual([open("a")]);
+  });
+
   it("handed over, goes to the next screen to open it: that open sends nothing, and its close closes", async () => {
     const { sent, apply, handOver } = counted();
     await apply(open("a"));
