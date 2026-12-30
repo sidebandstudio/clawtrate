@@ -553,9 +553,16 @@ describe("while free models are off for the computer", () => {
 
 describe("Try again after a bringing over stopped partway", () => {
   /** The shell's hold on one bot's run on OpenCode that failed, with `was` chosen for it. */
-  async function failed(first: Now, was: Partial<BringRun["bots"][number]>, reason = "refused") {
+  async function failed(
+    first: Now,
+    was: Partial<BringRun["bots"][number]>,
+    reason = "refused",
+    result?: BringRun["result"],
+  ) {
     const at = host(first);
     at.invoke.mockImplementation(async (command) => {
+      if (command.type === "importStart" && result) return { importId: result.id };
+      if (command.type === "importResult") return result;
       if (command.type === "importStart") throw new Error(reason);
       return undefined;
     });
@@ -621,6 +628,39 @@ describe("Try again after a bringing over stopped partway", () => {
     });
     await at.again();
     expect([at.starts(), at.opened.mock.calls.length]).toEqual([1, 1]);
+  });
+
+  /** The run stopped after Pebble appeared. */
+  const begun: NonNullable<BringRun["result"]> = {
+    id: "1",
+    status: "stopped",
+    bots: [
+      {
+        source: "source:home:pebble",
+        botId: "pebble",
+        made: true,
+        came: {},
+        left: {},
+        unfinished: true,
+      },
+    ],
+  };
+
+  it("#8073: on an older engine a bot that came starts nothing, and opens the sheet on that run", async () => {
+    const at = await failed(paid(), { agent: "claude" }, "", begun);
+    await at.again();
+    expect([at.starts(), at.opened.mock.calls.length]).toEqual([1, 1]);
+    // Kept, with its Undo and its Check again.
+    expect(at.over().run?.result).toEqual(begun);
+  });
+
+  it("#8073: an engine that leaves a deleted bot alone is asked again at once, for what is new only", async () => {
+    const at = await failed(paid(), { agent: "claude" }, "", { ...begun, leavesRemoved: true });
+    await at.again();
+    expect([at.starts(), at.opened.mock.calls.length]).toEqual([2, 0]);
+    expect(at.invoke.mock.calls.map(([command]) => command)).toContainEqual(
+      expect.objectContaining({ type: "importStart", existing: ["source:home:pebble"] }),
+    );
   });
 });
 
