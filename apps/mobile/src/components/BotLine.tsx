@@ -17,6 +17,7 @@ import {
   refusedUndoBlocked,
   refusedUndoUnfinished,
   sameStamp,
+  type ClawtrateState,
   type ConnectionState,
   type GatewayStamp,
   type Store,
@@ -374,10 +375,11 @@ export function SettingChangeLine({
   const pressed = useSyncExternalStore(press.subscribe, press.get);
   const shows = settingChangeShows(change, change.replaced ? null : pressed, connection);
   const undo = () => {
+    const changeIn = (state: ClawtrateState) =>
+      state.transcripts[taskKey]?.items.find((item) => item.settingChange?.changeId === changeId)
+        ?.settingChange;
     const now = client.store.get();
-    const current = now.transcripts[taskKey]?.items.find(
-      (item) => item.settingChange?.changeId === changeId,
-    )?.settingChange;
+    const current = changeIn(now);
     if (
       out.has(key) ||
       !sameStamp(opened, now.connection) ||
@@ -387,11 +389,19 @@ export function SettingChangeLine({
       return;
     out.set(key, press);
     press.set({ refused: null });
+    // The change can be replaced and become current again while its row is off screen.
+    let finished = false;
+    const stop = client.store.subscribe((state) => {
+      if (sameStamp(opened, state.connection) && changeIn(state)?.replaced) finish(null);
+    });
     void send({ type: "undoSetting", changeId, stamp: opened }).then(
       () => finish(null),
       (error: unknown) => finish(settingUndoRefusal(error)),
     );
     function finish(result: LineUndo | null) {
+      if (finished) return;
+      finished = true;
+      stop();
       out.delete(key);
       press.set(result);
     }

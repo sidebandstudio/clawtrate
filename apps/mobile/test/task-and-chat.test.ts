@@ -9,6 +9,7 @@
 import "./row-gestures.ts";
 import {
   AttachmentStore,
+  ENGINE_UNCONFIRMED,
   gatewayStamp,
   threadLinkMarkdown,
   type BridgeCommand,
@@ -732,6 +733,32 @@ describe("a setting the bot changed", () => {
     expect(all(drawn, undo)).toHaveLength(0);
   });
 
+  it("#8251: a team manager can undo the bot's own skill removal but no other shared setting", async () => {
+    const { drawn, connect, update, press, sent } = await chat();
+    await act(async () => connect({ ownersAlone: true }));
+    expect(all(drawn, undo)).toHaveLength(0);
+    await update(setting({ setting: "own-skill" }, "Otto removed its skill Tide."));
+    await act(async () => press());
+    expect(sent("undoSetting")).toHaveLength(1);
+    await act(async () => connect({ canManage: false }));
+    await update(setting({ setting: "own-skill", changeId: "c2" }, "Otto removed its skill Wind."));
+    expect(all(drawn, undo)).toHaveLength(0);
+  });
+
+  it("#8251: an unanswered Undo stays unconfirmed and can be tried again after reconnecting", async () => {
+    const { drawn, connect, press, answer, line, sent } = await chat();
+    await act(async () => press());
+    await act(async () => connect({ status: "reconnecting" }));
+    await act(async () =>
+      answer.reject(Object.assign(new Error("No answer."), { name: "OutcomeUnknownError" })),
+    );
+    expect(all(drawn, undo)).toHaveLength(0);
+    await act(async () => connect({ status: "connected" }));
+    expect(line()).toBe(`${words}\n${more} ${ENGINE_UNCONFIRMED}`);
+    await act(async () => press());
+    expect(sent("undoSetting")).toHaveLength(2);
+  });
+
   it("#8251: reopening the chat takes over a pending Undo and redacts its refusal", async () => {
     const { drawn, press, answer, line } = await chat();
     await act(async () => press());
@@ -777,6 +804,22 @@ describe("a setting the bot changed", () => {
     expect(line()).toBe("Otto may use Studio.");
     expect(all(drawn, undo)).toHaveLength(1);
   });
+
+  it.each([false, true])(
+    "#8251: undoing a newer change restores Undo despite a late refusal (chat closed: %s)",
+    async (closed) => {
+      const { drawn, press, answer, update, line } = await chat();
+      await act(async () => press());
+      if (closed) await drawn.closeChat();
+      await update(setting({ replaced: true }));
+      await update(setting());
+      if (closed)
+        await act(async () => one(drawn, `task-${KEY}`).props.onPress({ nativeEvent: {} }));
+      await act(async () => answer.reject(new Error("No longer current.")));
+      expect(line()).toBe(`${words}\n${more}`);
+      expect(all(drawn, undo)).toHaveLength(1);
+    },
+  );
 });
 
 /** Touch and hold: the system's context menu it opens. */

@@ -3,6 +3,7 @@
 // too. The sentences themselves are `engineLineWords`'s; the desktop's lines are `MadeLine` and
 // `OwnRenameLine`.
 import {
+  ENGINE_UNCONFIRMED,
   refusedUndoUnfinished,
   refusedUndoUnknown,
   type Bot,
@@ -132,7 +133,8 @@ export function settingChangeShows(
   // A setting of one device's app is undone by that device's person, whatever else they may change.
   const may =
     change.yours === undefined
-      ? canChangeBots(connection) && connection.ownersAlone !== true
+      ? canChangeBots(connection) &&
+        (connection.ownersAlone !== true || change.setting === "own-skill")
       : change.yours && connection.status === "connected";
   return skillLineShows(
     { kind: "setting", undone: change.undone },
@@ -142,6 +144,8 @@ export function settingChangeShows(
 }
 
 export function settingUndoRefusal(error: unknown): LineUndo {
+  if (error instanceof Error && error.name === "OutcomeUnknownError")
+    return { refused: ENGINE_UNCONFIRMED, whole: true, again: true };
   return {
     refused: error instanceof Error ? error.message : String(error),
     whole: refusedUndoUnknown(error),
