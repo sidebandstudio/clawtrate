@@ -751,6 +751,31 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(newBot(page).getByRole("heading", { name: "Runs on", level: 2 })).toBeVisible();
     });
 
+    test("#7491: Set up opens Claude Code directly and Escape keeps the whole New bot draft", async ({
+      page,
+    }) => {
+      const choices = await accountStep(page);
+      await openCodeIs(page, "ready");
+      const request = newBot(page).getByRole("textbox", { name: "First request" });
+      await request.fill("Plan a walk.");
+      await choices.getByRole("button", { name: "Set up Claude Code" }).click();
+      const setup = page.getByTestId("first-run");
+      await expect(setup.getByRole("heading", { name: "Set up Claude Code" })).toBeVisible();
+      await expect(setup.locator("[data-agent]")).toHaveCount(1);
+      await expect(setup.getByRole("button", { name: "Install Claude Code" })).toBeVisible();
+      await expect(setup.getByRole("button", { name: /Set up/ })).toHaveCount(0);
+      await expect(setup).toContainText("Needs a paid Claude plan");
+      await page.keyboard.press("Escape");
+      await expect(request).toHaveValue("Plan a walk.");
+      await expect(choices.getByRole("radio", { name: CODEX })).toBeChecked();
+      await newBot(page).getByRole("button", { name: "Back to the picture" }).click();
+      await expect(newBot(page).getByRole("textbox", { name: "Name" })).toHaveValue("Viral");
+      await expect(newBot(page).getByRole("textbox", { name: "What is it for?" })).toHaveValue(
+        "Keeps my notes in order.",
+      );
+      expect((await commands(page)).filter((c) => c.type === "installAgent")).toEqual([]);
+    });
+
     test("#6980: Set up beside an agent that isn't on this Mac opens its row, in view, and Done comes back to what was typed", async ({
       page,
     }) => {
@@ -766,14 +791,14 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(newBot(page)).toHaveCount(0);
       const firstRun = page.getByTestId("first-run");
       const row = firstRun.locator('[data-agent="opencode"]');
-      await expect(row.getByRole("button", { name: "Set up" })).toBeVisible();
+      await expect(row.getByRole("button", { name: "Install OpenCode" })).toBeVisible();
       await picture(firstRun, `new-bot-engine-set-up-missing-dark-${size.name}.png`);
       await firstRun.getByRole("button", { name: "Done" }).click();
       await expect(choices.getByRole("radio", { name: CODEX })).toBeChecked();
       // In a low window the rows above it don't keep it out of sight.
       await page.setViewportSize({ width: size.width, height: 420 });
       await setUp.click();
-      await expect(row.getByRole("button", { name: "Set up" })).toBeInViewport();
+      await expect(row.getByRole("button", { name: "Install OpenCode" })).toBeInViewport();
       await openCodeIs(page, "ready");
       await firstRun.getByRole("button", { name: "Done" }).click();
       await expect(request).toHaveValue("Plan a walk.");
