@@ -62,6 +62,7 @@ import {
 import { emojiOf, giverOf, type KeptReaction, marksOf } from "../tasks/marks.ts";
 import { stillHere } from "../devices/writes.ts";
 import { senderOf } from "./sender.ts";
+import { wasInstruction } from "./repeats-answer.ts";
 import { t3ClosedItem, t3LeftCalls } from "../t3code/record.ts";
 import { botNamed, MAX_REPLY_CHARS } from "../tools/message-bot.ts";
 import { retriedTurns } from "../tools/tool.ts";
@@ -378,6 +379,8 @@ export function sendToTask(
     call?: MessageCall;
     /** The message it sends again (`turns/again-kept.ts`). */
     again?: string;
+    /** Whether what it sends again was an instruction (`turns/repeats-answer.ts`). */
+    instruction?: boolean;
     /** The task's bot, for a task the same write makes; kept in no event. */
     botId?: string;
     /** Who the words the engine carries are from (`turns/speaker.ts`). */
@@ -1789,6 +1792,7 @@ const PERSON: Record<string, Decider> = {
       ...(about && { app: about.id }),
       ...(call && { call }),
       ...(again !== undefined && { again }),
+      ...(named !== undefined && { instruction: wasInstruction(state, taskId, named) }),
     };
     const running = state.runningTurn(taskId);
     // Asked to wait (`queue`), it waits for a turn of its own even beside a turn that takes it. So

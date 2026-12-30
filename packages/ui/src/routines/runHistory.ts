@@ -16,7 +16,10 @@ export function runTime(
 export const runRevision = (each: Routine) =>
   `${each.id}:${each.lastRunAt}:${each.lastTurn}:${each.waitsOn}:${each.runsToCome}:${each.runningAt}:${each.waitingSessionKey}`;
 
-export function runTask(state: ClawtrateState, run: RoutineRun) {
+export function runTask(
+  state: Pick<ClawtrateState, "bots" | "tasksByBot" | "discovery">,
+  run: RoutineRun,
+) {
   if (!run.sessionKey || state.discovery.status !== "ready") return undefined;
   for (const bot of state.bots) {
     const task = state.tasksByBot[bot.id]?.find((task) => task.key === run.sessionKey);

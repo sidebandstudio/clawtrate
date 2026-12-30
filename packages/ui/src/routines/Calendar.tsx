@@ -8,7 +8,7 @@
 import type { Bot, CalendarRuns, Routine, RoutineRun } from "@clawtrate/core";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Avatar } from "../Avatar.tsx";
-import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { Note } from "../bots/parts.tsx";
 import { awayWait } from "../bots/works-on-words.ts";
 import { focusUnmoved } from "../chat-focus.ts";
@@ -191,9 +191,14 @@ export function Calendar({
   const from = strip[0]!;
   const to = addDays(strip.at(-1)!, 1);
   const bridge = useBridge();
-  const state = useClawtrateState();
-  const { connection, workMachines } = state;
-  const engine = connection.engine === true;
+  const engine = useClawtrateSelector((state) => state.connection.engine === true);
+  const workMachines = useClawtrateSelector((state) => state.workMachines);
+  const listedNow = useClawtrateSelector((state) => state.routines.routines);
+  const tasks = {
+    bots: useClawtrateSelector((state) => state.bots),
+    tasksByBot: useClawtrateSelector((state) => state.tasksByBot),
+    discovery: useClawtrateSelector((state) => state.discovery),
+  };
   const range = scope && `${scope}:${from}:${to}`;
   const [recorded, retry] = useKeyedRead(range, () =>
     bridge.invoke({ type: "readCalendarRuns", from, to, ...(botId === null ? {} : { botId }) }),
@@ -232,11 +237,11 @@ export function Calendar({
     // The shell updates tasks before the routine list. Follow the task only if the list
     // doesn't follow this turn, as for a bot beyond its limit. A skip can keep the last turn.
     if (engine && run.turn === "running") {
-      const listed = state.routines.routines.find((each) => each.id === run.jobId);
+      const listed = listedNow.find((each) => each.id === run.jobId);
       const followed =
         listed?.lastTurn === "running" &&
         (listed.lastRunAt === run.runAt || listed.lastStatus === "skipped");
-      const status = followed ? undefined : runTask(state, run)?.status;
+      const status = followed ? undefined : runTask(tasks, run)?.status;
       if (status && TURN_ENDED.has(status)) {
         if (latest && recorded.status === "loading") ended.add(run.jobId);
         asked.add(`${key}:${status}`);

@@ -150,7 +150,10 @@ const bridgeOf = (state: ClawtrateState) =>
     send: () => new Promise(() => {}),
     invoke: (command: BridgeCommand) => {
       reads.sent.push(command);
-      if (reads.keyed && command.type === "readCalendarRuns")
+      if (
+        reads.keyed &&
+        (command.type === "readCalendarRuns" || command.type === "readRoutineHistory")
+      )
         return reads.calendar instanceof Error
           ? Promise.reject(reads.calendar)
           : Promise.resolve(reads.calendar);
@@ -164,10 +167,11 @@ const page = (
   state: ClawtrateState,
   nav: RoutinesNav,
   onNav: (nav: RoutinesNav) => void,
+  bridge = bridgeOf(state),
   shown = true,
 ) =>
   createElement(BridgeProvider, {
-    bridge: bridgeOf(state),
+    bridge,
     children: createElement(RoutinesView, {
       state,
       owner: state.connection.gatewayId,
@@ -337,6 +341,72 @@ describe("#6385: Calendar's past runs", () => {
     expect(loading).not.toMatch(/Nothing scheduled|Some runs/u);
   });
 
+  it.each(["week", "history"] as const)(
+    "#7498: a chat update leaves the loaded runs alone in %s",
+    async (mode) => {
+      reads.keyed = true;
+      const nav = { ...WEEK, mode };
+      const onNav = vi.fn();
+      let visits = 0;
+      const runs = Array.from({ length: 20 }, (_, i) => ({
+        ...LATE,
+        botId: otto.id,
+        name: figs.name,
+        runId: String(i),
+        get runAt() {
+          visits++;
+          return at(16, 9, i);
+        },
+        dueAt: at(16, 9, i),
+      }));
+      reads.calendar = { runs, partial: false, ids: [figs.id], nextOffset: null };
+      let state = stateOf([figs]);
+      const listeners = new Set<(state: ClawtrateState) => void>();
+      const bridge = {
+        ...bridgeOf(state),
+        getState: () => state,
+        subscribe: (notify: (state: ClawtrateState) => void) => {
+          listeners.add(notify);
+          return () => {
+            listeners.delete(notify);
+          };
+        },
+      } as ClawtrateBridge;
+      let tree!: Renderer;
+      const update = () =>
+        act(async () => {
+          for (const notify of listeners) notify(state);
+          tree.update(page(state, nav, onNav, bridge));
+        });
+      await act(async () => {
+        tree = create(page(state, nav, onNav, bridge));
+      });
+      expect(visits).toBeGreaterThanOrEqual(runs.length);
+      visits = 0;
+      state = { ...state, transcripts: { ...state.transcripts } };
+      await update();
+      expect(visits).toBe(0);
+
+      state = { ...state, bots: [{ ...otto, name: "Pip" }] };
+      await update();
+      expect(visits).toBeGreaterThanOrEqual(runs.length);
+      const latest = vi.fn();
+      visits = 0;
+      await act(async () => tree.update(page(state, nav, latest, bridge)));
+      expect(visits).toBe(0);
+      const [row] = tree.root.findAll(
+        (node) =>
+          node.type === "button" &&
+          node.props["data-testid"] === (mode === "week" ? "occurrence" : "history-row") &&
+          String(node.props["aria-label"]).includes("Pip") &&
+          String(node.props["aria-label"]).includes("9:00"),
+      );
+      await act(async () => (row!.props.onClick as () => void)());
+      expect(latest).toHaveBeenCalledWith({ ...nav, routine: figs.id, run: runs[0] });
+      expect(onNav).not.toHaveBeenCalled();
+    },
+  );
+
   it("#6385: a run that ends, or waits for an answer, while Calendar is open says so", async () => {
     reads.keyed = true;
     const ran = { runId: "now", runAt: at(17, 11), dueAt: at(17, 11) };
@@ -428,7 +498,7 @@ function openCalendar() {
   let tree!: Renderer;
   return {
     async show(state: ClawtrateState, nav = WEEK, shown = true) {
-      const view = page(state, nav, () => {}, shown);
+      const view = page(state, nav, () => {}, undefined, shown);
       await act(async () => void (tree ? tree.update(view) : (tree = create(view))));
     },
     error: () => tree.root.findAllByProps({ "data-testid": "calendar-error" }).length > 0,

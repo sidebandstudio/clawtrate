@@ -2,11 +2,16 @@
 //
 //   client -> server  hello (first, once), command, read, call, follow, unfollow, ping, leave, work
 //   server -> client  welcome or refused (then the socket closes), result, answer, shell,
-//                     task.events, task.snapshot, task.live, pong, part, work
+//                     task.events, task.snapshot, task.live, task.trying-again, pong, part, work
 //
 // `task.live` carries a reply's text so far while it streams, to sockets following its task; it is
 // never stored and a piece may be dropped. A client drops what it holds from `task.live` for a
 // message when the stored message arrives whole (by `task.events` or `task.snapshot`).
+//
+// `task.trying-again` says that a turn's model is asked again, never stored either. Only a client
+// that said it reads it (`connection.understands` with `tryingAgain`) is sent it: when it begins,
+// when it is over (null), and after each answer to a follow while it goes on. So a client drops
+// what it holds of it when its follow is answered.
 //
 // The decoder takes only what a client may send: a missing field, an extra field or a wrong type
 // is malformed.
@@ -3537,6 +3542,9 @@ export interface LimitWindow {
   reading?: { value: number; unit: "percent"; denominator?: number };
 }
 
+/** The windows of a whole plan, by the ids its program gives them; any other is a part's own. */
+export const WHOLE_PLAN: readonly string[] = ["five_hour", "seven_day", "primary", "secondary"];
+
 /** The latest limits a program reported for a subscription, and when they were seen. */
 export interface SubscriptionLimits {
   windows: LimitWindow[];
@@ -3986,6 +3994,8 @@ export interface T3CodeHere {
 
 /** A task as the list shows it. */
 export interface ShellTask extends Task {
+  /** The answer under which to offer editable examples, while they are still available. */
+  suggestionsAfter?: string;
   /** When its last message was stored; null when it has none. */
   lastMessageAt: number | null;
   replyInProgress?: true;
@@ -5179,6 +5189,14 @@ export interface LivePiece {
   text: string;
 }
 
+/** A turn's model didn't answer and is asked again: which attempt this is, and of how many. */
+export interface TryingAgain {
+  attempt: number;
+  of: number;
+  /** Why, in the engine's own words; absent when it is none of them. */
+  reason?: "rate_limit" | "busy" | "connection";
+}
+
 export const ENGINE_PROTOCOL = 1;
 export const MAX_NAME_CHARS = 256;
 /** An answer to a read longer than this is not sent; the client is told it is too large. */
@@ -5406,6 +5424,7 @@ export type ServerFrame =
       apps?: true;
       /** Deleting a bot keeps its saved apps. */
       appsStay?: true;
+      pageEdits?: true;
       /** It sends a client that asks (`follow` with `changes`) only the tasks that changed. */
       shellChanges?: true;
       /** This connection may ask for `skills.inventory`. */
@@ -5567,6 +5586,7 @@ export type ServerFrame =
       upToDate?: true;
     }
   | ({ t: "task.live" } & LivePiece)
+  | { t: "task.trying-again"; taskId: string; turnId: string; trying: TryingAgain | null }
   /**
    * A code was redeemed, sent as it happens to every connection that follows the shell and holds
    * `manage` (the owner's among them), never to the device that paired. Not kept: a client not

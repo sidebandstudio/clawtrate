@@ -114,6 +114,7 @@ export type Runtime = {
   prepareScan: IosHost["prepareScan"];
   /** Notifications tapped; absent where nothing can be tapped, such as a check's stand-in host. */
   taps?: IosHost["taps"];
+  shortcuts?: IosHost["shortcuts"];
   /** Files opened in Clawtrate from another app; absent where none can be, as for `taps`. */
   opened?: IosHost["opened"];
   /** Approvals answered from their notifications, where they can be (`host/push.ts`). */
@@ -566,6 +567,7 @@ function createRuntime(
     pickers,
     prepareScan,
     taps,
+    shortcuts: ios.shortcuts,
     opened,
     answers,
     // Codes join from the welcome screens and from Use another machine; the Simulator's own engine

@@ -72,7 +72,7 @@ restTimers?.(asApp.resting);
 
 // The check of a page's values (#3918): at most 1,000 keys and 32 KiB of UTF-8, keys and values
 // together, each entry exactly a key and a value of text. Anything else is null. It is written the
-// same in worker.js, display.js and packages/core/src/apps.ts, and
+// same in worker.js, display.js and packages/core/src/page-merge.ts, and
 // packages/ui/test/page-values.test.ts holds the three to one table of cases.
 const pageValuesOf = (pairs) => {
   if (!Array.isArray(pairs) || pairs.length > 1000) return null;
@@ -95,7 +95,7 @@ let unsent = false;
 const sendGiven = () => {
   if (!unsent) return;
   unsent = false;
-  send({ kept: Array.from(given) });
+  send({ kept: Array.from(given), ...savingField });
 };
 const givenChanged = () => {
   if (unsent) return;
@@ -1105,6 +1105,7 @@ env.addEventListener("message", ({ data }) => {
   if (typeof data.resting === "boolean") return restTimers?.(data.resting);
   const interaction = /^(pointerdown|mousedown|click|keydown|input|change)$/.test(data.type);
   if (asApp && (data.ping || interaction)) env.pageApp.checkDay?.();
+  if (data.idle) return send({ idle: data.idle });
   if (data.ping) {
     send({ pong: true });
     return;
@@ -1187,6 +1188,7 @@ env.addEventListener("message", ({ data }) => {
     if (bubbles && !event.cancelBubble)
       env.dispatchEvent(Object.assign(new HostEvent(data.type, { cancelable: true }), data.props));
   } finally {
+    if (savingField) sendGiven();
     savingField = undefined;
     lift();
     // Mouse movement can be frequent even on a static page. Mutations already

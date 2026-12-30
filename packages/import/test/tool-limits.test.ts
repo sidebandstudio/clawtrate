@@ -156,3 +156,24 @@ it("#7882: command aliases and gateway and provider policies cannot silently lif
   const policy = { profile: "full", exec: { mode: "deny" } };
   expect(read({ tools: { byProvider: { [DECOY]: policy } } }).limits).toEqual(["unknown"]);
 });
+
+it("#8171: a bot that asks before code written into a command has a limit, even where all else is allowed", () => {
+  const limits = (shared: object, own: object = {}) =>
+    read({
+      tools: { exec: shared },
+      agents: { entries: { main: { tools: { exec: own } } } },
+    }).limits;
+  const strict = { strictInlineEval: true };
+  expect(limits({ ...strict, security: "full", ask: "off" })).toEqual(["askSome"]);
+  expect(limits({ ...strict, mode: "full" })).toEqual(["askSome"]);
+  // Set for all bots or for one, which can also lift it.
+  expect(limits({}, strict)).toEqual(["askSome"]);
+  expect(limits(strict, { mode: "full" })).toEqual(["askSome"]);
+  expect(limits(strict, { strictInlineEval: false })).toBeUndefined();
+  // Said once beside a wider one, and not at all where no command runs.
+  expect(limits({ ...strict, mode: "allowlist" })).toEqual(["commands", "askSome"]);
+  expect(limits({ ...strict, ask: "always" })).toEqual(["ask"]);
+  expect(limits({ ...strict, mode: "deny" })).toEqual(["noCommands"]);
+  expect(limits({ strictInlineEval: DECOY })).toEqual(["unknown"]);
+  expect(limits({ strictInlineEval: { $include: DECOY } })).toEqual(["included"]);
+});

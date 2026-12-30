@@ -19,9 +19,12 @@ export function endRoutineDraft(on: string, key: string): boolean {
 export function storeRoutine(on: string, key: string, left: Left): string | undefined {
   const { original, accepted, mine, opening, draft } = left;
   let missingFiles = left.missingFiles;
+  // The engine has those of the message or the routine it was started from, whatever becomes of this.
+  const started = left.mode.mode === "new" ? left.mode.from?.files : undefined;
   const strip = (d: Draft, base = original) => {
     if (!d.files?.length) return d;
-    const files = d.files.filter((f) => base?.files?.some((was) => was.id === f.id));
+    const had = [...(base?.files ?? []), ...(started ?? [])];
+    const files = d.files.filter((f) => had.some((was) => was.id === f.id));
     if (files.length !== d.files.length) missingFiles = true;
     return { ...d, files };
   };

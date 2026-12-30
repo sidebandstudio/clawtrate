@@ -1081,6 +1081,32 @@ describe("text cut short", () => {
     expect(found("ΟΣ **κόσμος**", "οσ κόσμος")).toBeDefined();
   });
 
+  it("#7941: Search finds a word that turns bold halfway through", () => {
+    expect(found("The blue**berry** pie.", "blueberry pie")).toMatchObject({
+      excerpt: "The blueberry pie.",
+      excerptPlain: true,
+    });
+    expect(found("A blue**ber**ry pie.", "blueberry pie")).toBeDefined();
+  });
+
+  it("#7941: Search finds a phrase across code inside bold text", () => {
+    expect(found("See **red `elm` wood** today.", "See red elm wood today")).toMatchObject({
+      excerpt: "See red elm wood today.",
+      excerptPlain: true,
+    });
+    const message = "Run **both `2*3*4` and `src/**/my_file.ts` now**.";
+    expect(found(message, "both 2*3*4 and src/**/my_file.ts now")).toBeDefined();
+    expect(found(message, "both 234")).toBeUndefined();
+    expect(found("Use **`blue**berry**` here**.", "blueberry here")).toBeUndefined();
+  });
+
+  it("#7941: Search keeps stars and underscores in file names and paths literal", () => {
+    for (const path of ["my_file.ts", "a*b*c.txt", "src/**/my_file.ts", "src/_draft_/a*.ts"]) {
+      expect(found(`Open **the \`${path}\` file**.`, `the ${path} file`)).toBeDefined();
+      expect(found(`Open ${path}.`, path)).toBeDefined();
+    }
+  });
+
   it("#7024: Search accepts formatted phrases and keeps literal marks and file names searchable", () => {
     const long = `${"Earlier. ".repeat(30)}The final invoice is due.`;
     expect(found(long, "**final**  invoice")?.excerpt).toContain("final invoice");

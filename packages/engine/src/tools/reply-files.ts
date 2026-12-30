@@ -7,7 +7,11 @@ import { isAbsolute, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { gfmFromMarkdown } from "mdast-util-gfm";
+import { gfm } from "micromark-extension-gfm";
 import { readBotBytes } from "../bots/index.ts";
+import { replyDocument } from "../reply-markup.ts";
 import type { EngineRecord } from "../record.ts";
 import type { CommitResult, Payload } from "../types.ts";
 import { MAX_SENT_FILE_BYTES } from "../wire/frames.ts";
@@ -18,12 +22,38 @@ import { typeOf } from "./send-file.ts";
 /** The most files one reply hands. */
 export const MAX_LINKED_FILES = 8;
 
-/**
- * An inline link's destination in Markdown, in angle brackets or bare, with its title kept: what
- * a link's `href` is, never its words.
- */
-const LINK =
-  /\]\(\s*(<[^<>\n]*>|[^\s()<>]+(?:\([^\s()]*\)[^\s()<>]*)*)((?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*)\)/g;
+/** The parser supplies the address and the exact span to replace, even with code in the label.
+ * Collect the whole reply before handing anything over. Code samples have no destinations. */
+function destinations(text: string) {
+  if (replyDocument(text)) return [];
+  const links: { start: number; end: number; href: string }[] = [];
+  try {
+    fromMarkdown(text, {
+      extensions: [gfm()],
+      mdastExtensions: [
+        gfmFromMarkdown(),
+        {
+          exit: {
+            resourceDestination(token) {
+              // Image descriptions become plain alternative text, even when they contain links.
+              if (
+                this.stack.some((parent, i) => i < this.stack.length - 1 && parent.type === "image")
+              )
+                return;
+              const node = this.stack.at(-1);
+              if (node?.type === "link" || node?.type === "image")
+                links.push({ start: token.start.offset, end: token.end.offset, href: node.url });
+            },
+          },
+        },
+      ],
+    });
+  } catch {
+    // A reply too deeply nested to parse stays exactly as written.
+    return [];
+  }
+  return links;
+}
 
 export interface ReplyFiles {
   /**
@@ -44,14 +74,18 @@ export function insideBot(href: string, folder: string, real: string): string | 
   let path = href;
   try {
     if (/^file:/i.test(path)) path = fileURLToPath(path);
-    // An agent's sandbox is the bot's folder: a path there is the folder's own.
-    else if (/^sandbox:/i.test(path)) path = decodeURI(path.replace(/^sandbox:\/*/i, ""));
-    else if (/^[a-z][\w+.-]*:/i.test(path) && !/^[a-z]:[/\\]/i.test(path)) return undefined;
-    else path = decodeURI(path);
+    else {
+      if (/^sandbox:/i.test(path)) path = path.slice("sandbox:".length).replace(/^\/+/, "");
+      else if (/^[a-z][\w+.-]*:/i.test(path) && !/^[a-z]:[/\\]/i.test(path)) return undefined;
+      // A literal # starts a fragment. An encoded one belongs to the name. A name
+      // must never turn into several path components when decoded.
+      path = path.split(/[?#]/, 1)[0]!;
+      if (/%(?:2f|5c)/i.test(path)) return undefined;
+      path = decodeURIComponent(path);
+    }
   } catch {
     return undefined;
   }
-  path = path.split(/[?#]/, 1)[0]!;
   if (path === "" || path.startsWith("~")) return undefined;
   if (!isAbsolute(path)) path = path.replace(/^\.\//, "");
   else {
@@ -141,16 +175,18 @@ export function createReplyFiles(options: {
           sweep();
         }
       };
-      const linked = text.replace(LINK, (whole, destination: string, title: string) => {
-        const href = destination.startsWith("<") ? destination.slice(1, -1) : destination;
+      let at = 0;
+      let rewritten = "";
+      for (const { start, end, href } of destinations(text)) {
         const path = insideBot(href, folder, real);
         const id = path === undefined ? null : fileOf(path);
-        if (id === null) return whole;
+        if (id === null) continue;
         const link = [record.engineId, taskId, id].map(encodeURIComponent).join("/");
-        return `](clawtrate://file/${link}${title})`;
-      });
+        rewritten += text.slice(at, start) + `clawtrate://file/${link}`;
+        at = end;
+      }
       if (unhanded.length > 0) commit("files.unhanded", { taskId, names: unhanded });
-      return linked;
+      return rewritten + text.slice(at);
     },
   };
 }

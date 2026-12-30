@@ -322,6 +322,7 @@ async function lostKey() {
 
 it("#7445: a computer that lost its key has a new one made over SSH, and is connected again by it", async () => {
   const { box, fake, runtime, connected, kept, had } = await lostKey();
+  await vi.waitFor(() => expect(fake.calls.at(-1)).toBe("close"));
   const before = fake.calls.length;
   expect(await runtime.makeKey(undefined, "window-one")).toEqual({ state: "done" });
   await connected();

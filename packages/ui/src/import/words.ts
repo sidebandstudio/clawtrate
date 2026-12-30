@@ -152,6 +152,25 @@ export const BRING_WORDS = {
     `Check ${PRODUCT_NAMES[product]} again to see what's left and bring it over. Nothing already here is copied twice.`,
   open: "Open",
   undo: "Undo",
+  undoTitle: (names: readonly string[]) =>
+    `Remove ${names.length === 1 ? names[0] : many(names.length, "bot")} again?`,
+  keep: "Keep",
+  remove: "Remove",
+  undoWarning: (n: number, product: ImportProduct, again: boolean, alsoChats: boolean) => {
+    const program = PRODUCT_NAMES[product];
+    const them = n === 1 ? "it" : "them";
+    return [
+      `Chats, memory, skills, routines, files and unsaved apps go too, also what's new since you brought ${them} over.`,
+      n === 1
+        ? `The original in ${program} stays as it is.`
+        : `The originals in ${program} stay as they are.`,
+      again && `You can bring ${them} over again.`,
+      alsoChats &&
+        "In bots already here, only chats added this time go, unless they changed since.",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  },
   done: "Done",
   stayedBehind: (n: number) => `${many(n, "thing")} stayed behind`,
   pausedNote: (product: ImportProduct) =>
