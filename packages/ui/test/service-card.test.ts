@@ -2,6 +2,7 @@
 // sends, what stays on screen when the engine tells of it no more, and where the app shows that
 // something waits. The looks are in visual/service-cards.visual.spec.ts.
 import {
+  badgeCount,
   initialState,
   type BridgeCommand,
   type ChatServiceName,
@@ -37,7 +38,6 @@ import {
 import { needsYouRows, settledAfter } from "../src/needs-you/fold.ts";
 import { needsYouWords } from "../src/needs-you/words.ts";
 import { taskState } from "../src/selection.ts";
-import { badgeCount } from "../src/unread.ts";
 
 type Instance = {
   type: unknown;

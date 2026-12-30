@@ -5,9 +5,10 @@ import { Awake } from "../src/day.ts";
 import { EngineRoom } from "../src/engine-room.ts";
 import { InstallationRoom } from "../src/installation-room.ts";
 import { LINES } from "../src/words.ts";
-import { ANSWER, MINUTE, SLACK, talks } from "./chat-both-ends.ts";
+import { ANSWER, MINUTE, POSTED, SLACK, talks } from "./chat-both-ends.ts";
 import { atSlack, bothEnds, chosen, type Ends } from "./chat-ends.ts";
 import { BOT } from "./stand-ins.ts";
+import { ANA } from "./world.ts";
 
 talks(SLACK);
 
@@ -340,6 +341,209 @@ it.each(["kept", "ended", "sent again"] as const)(
   },
 );
 
+describe("Post on a private Slack card", () => {
+  const posted = "Posted in this channel.";
+  const unsure = "Slack didn't confirm it. Look in this channel before you post it yourself.";
+
+  async function asked(answer = ANSWER) {
+    const ends = await bothEnds();
+    const person = atSlack(ends);
+    const linkId = await ends.link(person, "channel");
+    ends.answer = () => answer;
+    const thread = await person.types("Is the light on?", "channel");
+    await soon(() => expect(person.sees("channel").join()).toContain("[Post]"));
+    await ends.quiet();
+    const { slack } = ends.world;
+    const posts = () => slack.of("chat.postMessage");
+    const result = async (text: string) => {
+      await soon(() =>
+        expect(slack.of("respond").at(-1)?.body).toMatchObject({
+          response_type: "ephemeral",
+          replace_original: true,
+          attachments: [],
+          text,
+        }),
+      );
+      await ends.quiet();
+      expect(person.sees("channel")).toContain(`(only you) ${text}`);
+      expect(person.sees("channel").join()).not.toContain("[Post]");
+    };
+    return { ends, linkId, person, posts, result, slack, thread };
+  }
+
+  it("#6459: only the linked person sees the result, and pressing twice posts once in the original thread", async () => {
+    const { ends, person, posts, result, slack, thread } = await asked();
+    const [wait] = await ends.engine.waiting();
+    const value = `${wait!.linkId} ${wait!.reply!.digest} ${thread}`;
+    await ends.world.post(
+      ends.world.slackAction(
+        {
+          type: "block_actions",
+          channel: { id: "C0GENERAL" },
+          response_url: "https://hooks.slack.com/actions/T0/1/other",
+          actions: [{ action_id: "post", value, action_ts: ends.world.stamp() }],
+        },
+        "U0OTHER",
+      ),
+    );
+    await ends.quiet();
+    expect(slack.of("respond")).toEqual([]);
+    expect(posts()).toEqual([]);
+    const release = slack.hold(thread);
+    onTestFinished(release);
+    await person.presses("Post", "channel");
+    await soon(() => expect(posts()).toHaveLength(1));
+    expect(slack.of("respond")).toEqual([]);
+    await person.presses("Post", "channel");
+    release();
+    await result(posted);
+    expect(posts().map(({ body }) => body)).toMatchObject([
+      { channel: "C0GENERAL", thread_ts: thread, text: ANSWER },
+    ]);
+    expect(slack.of("respond")).toHaveLength(1);
+    expect(slack.of("respond")[0]!.address).not.toMatch(/other$/);
+  });
+
+  it("#6459: a second press while Slack takes the result leaves that result in place", async () => {
+    const { person, posts, result, slack } = await asked();
+    const release = slack.hold("respond");
+    onTestFinished(release);
+    await person.presses("Post", "channel");
+    await soon(() => expect(slack.of("respond")).toHaveLength(1));
+    await person.presses("Post", "channel");
+    release();
+    await result(posted);
+    expect(slack.of("respond")).toHaveLength(1);
+    expect(posts()).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      "refused",
+      { answer: { ok: false, error: "missing_scope" } },
+      "Not posted. Clawtrate is missing a permission in Slack.",
+    ],
+    ["unconfirmed", { drop: true }, unsure],
+  ] as const)(
+    "#6459: the %s reply says what happened privately and never goes again on reconnect",
+    async (_, turn, text) => {
+      const { ends, person, posts, result, slack } = await asked();
+      slack.next("chat.postMessage", turn);
+      await person.presses("Post", "channel");
+      await result(text);
+      await ends.blinks();
+      await ends.quiet();
+      expect(posts()).toHaveLength(1);
+      expect(ends.world.host.inRooms()).not.toContain(ANSWER);
+      expect(ends.world.lines.join()).not.toContain(ANSWER);
+    },
+  );
+
+  it("#6459: Slack can refuse the post and end the last link in the same answer", async () => {
+    const { ends, person, posts, slack } = await asked();
+    slack.next("chat.postMessage", { answer: { ok: false, error: "channel_is_archived" } });
+    await person.presses("Post", "channel");
+    await soon(() => expect(ends.engine.links()?.links).toMatchObject([{ trouble: "place-gone" }]));
+    await ends.world.host.settled();
+    expect(slack.of("respond").at(-1)?.body).toMatchObject({
+      response_type: "ephemeral",
+      replace_original: true,
+      text: "Not posted. This channel is gone in Slack.",
+    });
+    expect(posts()).toHaveLength(1);
+  });
+
+  it("#6459: an unconfirmed first part outweighs the parts that never went", async () => {
+    const { person, posts, result, slack } = await asked("A".repeat(4_000));
+    slack.next("chat.postMessage", { drop: true });
+    await person.presses("Post", "channel");
+    await result(unsure);
+    expect(posts()).toHaveLength(1);
+  });
+
+  it("#6459: a refused second part says only part was posted", async () => {
+    const { person, posts, result, slack } = await asked("A".repeat(4_000));
+    slack.next(
+      "chat.postMessage",
+      { answer: { ok: true, channel: "C0GENERAL", ts: "1800000001.000100" } },
+      { answer: { ok: false, error: "refused" } },
+    );
+    await person.presses("Post", "channel");
+    await result(
+      "Only part of this was posted in this channel. Slack refused it. Look there before you post the rest.",
+    );
+    expect(posts()).toHaveLength(2);
+  });
+
+  it("#6459: the result lost on the way to the service replaces the buttons once even if its confirmation is lost too", async () => {
+    const { ends, person, posts, result, slack, thread } = await asked();
+    const release = slack.hold(thread);
+    onTestFinished(release);
+    await person.presses("Post", "channel");
+    await soon(() => expect(posts()).toHaveLength(1));
+    ends.sticks("out");
+    release();
+    await soon(() => expect(ends.engine.links()?.waiting).toEqual([]));
+    expect(person.sees("channel").join()).toContain("[Post]");
+    const confirm = slack.hold("respond");
+    onTestFinished(confirm);
+    await ends.blinks();
+    await soon(() => expect(slack.of("respond")).toHaveLength(1));
+    ends.sticks("in");
+    confirm();
+    await result(posted);
+    await ends.blinks();
+    await ends.quiet();
+    expect(person.sees("channel").filter((line) => line.includes(posted))).toHaveLength(1);
+    expect(slack.of("respond")).toHaveLength(1);
+    expect(posts()).toHaveLength(1);
+  });
+
+  it("#6459: an engine restart during the post leaves a private warning even if Slack later accepts it", async () => {
+    const { ends, person, posts, result, slack, thread } = await asked();
+    const release = slack.hold(thread);
+    onTestFinished(release);
+    await person.presses("Post", "channel");
+    await soon(() => expect(posts()).toHaveLength(1));
+    const home = await ends.cutOff();
+    release();
+    await ends.start(home);
+    await result(unsure);
+    expect(posts()).toHaveLength(1);
+  });
+
+  it("#6459: after the service restarts the result goes only to the linked account and the stale card cannot post after unlinking", async () => {
+    const { ends, linkId, person, posts, slack, thread } = await asked();
+    const release = slack.hold(thread);
+    onTestFinished(release);
+    await person.presses("Post", "channel");
+    await soon(() => expect(posts()).toHaveLength(1));
+    ends.sticks("in");
+    release();
+    await ends.world.host.settled();
+    await ends.world.restart();
+    await soon(() => expect(ends.engine.links()?.reachable).toBe(false));
+    await ends.online();
+    await soon(() =>
+      expect(slack.of("chat.postEphemeral").at(-1)?.body).toMatchObject({
+        channel: "C0GENERAL",
+        thread_ts: thread,
+        user: ANA,
+        text: posted,
+      }),
+    );
+    await ends.engine.call("unlink", { linkId });
+    await soon(() => expect(slack.of("auth.revoke")).toHaveLength(1));
+    await person.presses("Post", "channel");
+    await ends.world.host.settled();
+    expect(slack.of("respond").at(-1)?.body).toMatchObject({
+      response_type: "ephemeral",
+      text: LINES.cardEnded(),
+    });
+    expect(posts()).toHaveLength(1);
+  });
+});
+
 it("#4187: at Slack an answer full of signs fits in its posts, in the words its card showed", async () => {
   const ends = await bothEnds();
   const person = atSlack(ends);
@@ -391,7 +595,7 @@ describe("a channel at Slack, for someone whose direct messages are linked", () 
       const card = `(only you) ${ANSWER} [Only you can see this.] [Post] [Don't post]`;
       await soon(() => expect(person.sees("channel")).toEqual([...before, card]));
       await person.presses("Post", "channel");
-      await soon(() => expect(person.sees("channel")).toEqual([...before, ANSWER]));
+      await soon(() => expect(person.sees("channel")).toEqual([...before, POSTED, ANSWER]));
       expect(person.sees("own")).toEqual([]);
     };
     return { ends, person, direct, asks, signedIn, linksAndAnswers };

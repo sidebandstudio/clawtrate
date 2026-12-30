@@ -16,6 +16,7 @@ import { SETTING_CHANGE_PROJECTORS, settingChangeView } from "./setting-changes.
 import { askedUpdateView } from "./asked-update.ts";
 import { MAKE_PROJECTORS, makeView } from "./bots/make.ts";
 import { BOT_PROJECTORS, botView, saidWithoutOf } from "./bots/record.ts";
+import { forgetLeadOnly } from "./bots/lead-only.ts";
 import { BOT_TEAM_CHAT_PROJECTORS, botTeamChatView } from "./bots/team-chat.ts";
 import { WIDGET_PROJECTORS, widgetView } from "./widgets.ts";
 import { APP_PROJECTORS, appView } from "./apps/apps.ts";
@@ -1218,6 +1219,8 @@ function keepTeamOrigins(db: DatabaseSync, tasks: string, id: string): void {
     `DELETE FROM meta WHERE key IN (
        SELECT ? || id FROM messages WHERE task_id IN (${tasks}) AND from_task IS NOT NULL)`,
   ).run(DETACHED_WRITE, id);
+  for (const row of db.prepare(`SELECT id FROM tasks WHERE id IN (${tasks})`).all(id))
+    forgetLeadOnly(db, String(row.id));
   db.prepare(
     `DELETE FROM meta WHERE key IN (SELECT ? || id FROM tasks WHERE id IN (${tasks}))`,
   ).run(DETACHED_TEAM, id);
