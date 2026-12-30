@@ -13,6 +13,7 @@ import {
   type GatewayAccount,
   type HelpCheck,
   type HelpState,
+  type Task,
 } from "@clawtrate/core";
 import { createElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
@@ -84,6 +85,7 @@ vi.mock("../src/runtime.ts", async () => {
   const { useSyncExternalStore } = await import("react");
   return {
     useRuntime: () => ({
+      client: { store },
       send,
       redact: (text: string) => text,
       redactExcerpt: (text: string) => text,
@@ -245,6 +247,138 @@ async function pasteCode(id: string, expiresAt: number) {
   await press("help-sign-in-send");
   expect(textOf(view!.root)).toContain(W.waitingFor("Codex"));
 }
+
+describe("Updating the bot's program in Get help", () => {
+  const old = {
+    agent: "codex",
+    state: "ready",
+    programNeeds: "runs",
+    canUpdate: true,
+    updateCommand: "update codex",
+    updateLosesChats: true,
+  } as EngineAgent;
+  const show = (row: EngineAgent) =>
+    act(async () => store.update((state) => ({ ...state, engineAgents: [row] })));
+
+  it("#8258: Get help waits for this computer's bots, follows the update and rechecks once the program is new enough", async () => {
+    const end = Promise.withResolvers<unknown>();
+    send.mockImplementation(async (command) =>
+      command.type === "updateAgent" ? end.promise : undefined,
+    );
+    await open(engineHelpChecks(answer(), PHONE));
+    await show(old);
+    expect(textOf(byId("help-program"))).not.toContain("Bots on it can answer.");
+    expect(textOf(view!.root)).toContain(W.losesChats("Codex", COMPUTER));
+    const update = byId("update-codex");
+    expect(update.props.accessibilityLabel).toContain("Codex");
+    await act(async () => {
+      update.props.onPress({ nativeEvent: {} });
+      update.props.onPress({ nativeEvent: {} });
+    });
+    expect(sent("updateAgent")).toEqual([{ type: "updateAgent", agent: "codex" }]);
+    expect(textOf(view!.root)).not.toContain(W.losesChats("Codex", COMPUTER));
+    await act(async () =>
+      store.update((state) => ({
+        ...state,
+        engineAgents: [{ ...old, updateWaits: true }],
+        tasksByBot: { pip: [{ status: "waiting" } as Task] },
+      })),
+    );
+    const waiting = "Codex updates once Pip finishes. Pip is waiting for an answer.";
+    expect(textOf(view!.root)).toContain(waiting);
+    expect(native.announced).toContain(waiting);
+    await show({ ...old, updating: true });
+    expect(textOf(view!.root)).toContain(W.updating("Codex"));
+    expect(all("update-codex")).toHaveLength(0);
+    await act(async () => end.resolve({ result: "installed" }));
+    await show({ agent: "codex", state: "ready" } as EngineAgent);
+    expect(all("agent-update-codex")).toHaveLength(0);
+    expect(sent("helpCheck")).toHaveLength(2);
+    expect(native.announced).toContain("Codex no longer needs an update.");
+  });
+
+  it("#8258: Get help rechecks an updated program whose sign-in is not known", async () => {
+    send.mockImplementation(async (command) =>
+      command.type === "updateAgent" ? { result: "installed" } : undefined,
+    );
+    await open(
+      engineHelpChecks(
+        answer({ agents: [{ agent: "codex", state: "unknown", signInCommand: null }] }),
+        PHONE,
+      ),
+    );
+    await show({ ...old, state: "unknown" });
+    await press("update-codex");
+    await show({ agent: "codex", state: "unknown" } as EngineAgent);
+    expect(sent("helpCheck")).toHaveLength(2);
+  });
+  it("#8258: Try again warns about lost chats after an update that another device started", async () => {
+    await open(engineHelpChecks(answer(), PHONE));
+    await show({ ...old, updateBroke: true });
+    expect(textOf(byId("update-codex"))).toContain("Try again");
+    expect(textOf(view!.root)).toContain(W.losesChats("Codex", COMPUTER));
+  });
+  it("#8258: Get help checks again when an update leaves no program", async () => {
+    send.mockImplementation(async (command) =>
+      command.type === "updateAgent" ? { result: "failed", reason: "installer-failed" } : undefined,
+    );
+    await open(engineHelpChecks(answer(), PHONE));
+    await show(old);
+    await press("update-codex");
+    await show({ agent: "codex", state: "not-found" } as EngineAgent);
+    expect(sent("helpCheck")).toHaveLength(2);
+  });
+  it("#8258: an update that waited when the connection dropped still says it is unconfirmed", async () => {
+    const end = Promise.withResolvers<unknown>();
+    send.mockImplementation(async (command) =>
+      command.type === "updateAgent" ? end.promise : undefined,
+    );
+    await open(engineHelpChecks(answer(), PHONE));
+    await show(old);
+    await press("update-codex");
+    await show({ ...old, updateWaits: true });
+    await act(async () =>
+      store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, status: "reconnecting" },
+      })),
+    );
+    await act(async () => end.reject(Object.assign(new Error(), { name: "OutcomeUnknownError" })));
+    await act(async () =>
+      store.update((state) => ({ ...state, connection: BASE.connection, engineAgents: [old] })),
+    );
+    expect(textOf(byId("update-codex"))).toContain("Try again");
+  });
+
+  it("#8258: Get help limits Update to this bot's program here and the person allowed to change it", async () => {
+    await open(engineHelpChecks(answer(), PHONE));
+    await show(old);
+    const press = byId("update-codex").props.onPress;
+    for (const change of [
+      { canManage: false },
+      { cantRunComputer: true },
+      { onlyReads: true },
+      { target: 4 },
+      { status: "disconnected" },
+    ] as const) {
+      await act(async () =>
+        store.update((state) => ({ ...state, connection: { ...BASE.connection, ...change } })),
+      );
+      expect(all("update-codex")).toHaveLength(0);
+      await act(async () => press({ nativeEvent: {} }));
+    }
+    await act(async () =>
+      store.update((state) => ({
+        ...state,
+        connection: BASE.connection,
+        bots: [{ ...BASE.bots[0]!, worksOn: "shed" }],
+      })),
+    );
+    expect(all("update-codex")).toHaveLength(0);
+    await act(async () => press({ nativeEvent: {} }));
+    expect(sent("updateAgent")).toEqual([]);
+  });
+});
 
 describe("#1649: Get help's repairs, on iPhone", () => {
   it("#1649: on iPhone, a check's sentence in place of a repair goes under its line and into the row's spoken label, with no button", async () => {

@@ -542,7 +542,7 @@ describe("a bot's profile on the engine", () => {
         },
       }));
     });
-    expect(tree(view)).toContain("Pip asks you before it changes anything or runs a command.");
+    expect(tree(view)).toContain("Pip asks before it changes anything or runs a command.");
   });
 
   it("#6942: Ask before changes says what the bot does on, off, and off with a rule to ask", async () => {
@@ -551,7 +551,7 @@ describe("a bot's profile on the engine", () => {
     const says = (words: string) =>
       view.root.findAll((node) => node.children.some((child) => child === words)).length > 0;
     const on =
-      "Pip asks you before it changes anything or runs a command that changes something, unless that was already allowed.";
+      "Pip asks before it changes anything or runs a command that changes something, unless that was already allowed.";
     const off = "Pip can change or delete files and run commands without checking with you.";
     expect(says(on)).toBe(true);
     await act(async () =>

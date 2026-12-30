@@ -37,6 +37,7 @@ import {
   FIRST_RUN_WORDS,
 } from "../../../../packages/ui/src/setup/first-run-words.ts";
 import { useAgentSignIn } from "../agent-sign-in.ts";
+import { AgentUpdate } from "../components/AgentUpdate.tsx";
 import { FreeModels } from "../components/FreeModels.tsx";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import { SheetHeader } from "../components/SheetHeader.tsx";
@@ -77,14 +78,14 @@ export function Providers({
   rename,
   onRename,
 }: {
-  state: Pick<ClawtrateState, "connection" | "accounts" | "bots" | "engineAgents">;
+  state: Pick<ClawtrateState, "connection" | "accounts" | "bots" | "engineAgents" | "tasksByBot">;
   now: number;
   onOpenBot: (botId: string) => void;
   contentStyle: ViewStyle;
   rename: Rename | null;
   onRename: SetRename;
 }) {
-  const { send, redact } = useRuntime();
+  const { send, redact, generation } = useRuntime();
   const { c } = useTheme();
   // At large text Copy fills the row, so a sign-in command goes above it, whole.
   const stack = stacked(useWindowDimensions().fontScale);
@@ -151,6 +152,7 @@ export function Providers({
         )}
         {groups.flatMap((group) =>
           group.accounts.map((account, at) => {
+            const program = at === 0 && engineAgents?.find((each) => each.agent === group.agent);
             const on = botsOn(account, accounts.bindings);
             const { line, warn, signIn } = providerRowState(
               account,
@@ -176,6 +178,9 @@ export function Providers({
                   strong
                   testID={`provider-${account.id}`}
                 />
+                {program && (
+                  <AgentUpdate key={`${generation}:${program.agent}`} state={state} row={program} />
+                )}
                 {offersFreeModels(account) && (
                   <>
                     <SettingsDivider />

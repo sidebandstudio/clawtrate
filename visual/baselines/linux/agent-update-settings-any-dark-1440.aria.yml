@@ -149,7 +149,7 @@
       - button "Knowledge"
     - region "Permissions":
       - heading "Permissions" [level=3]
-      - text: Ask before changes Otto asks you before it changes anything or runs a command.
+      - text: Ask before changes Otto asks before it changes anything or runs a command. A change here applies from the next run. To end a run, open its chat and press Stop.
       - switch "Ask before changes" [checked]
     - region "Model":
       - heading "Model" [level=3]

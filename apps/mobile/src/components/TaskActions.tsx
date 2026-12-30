@@ -48,6 +48,7 @@ import {
   AppState,
   Modal,
   Pressable,
+  ScrollView,
   TextInput,
   useWindowDimensions,
   View,
@@ -112,7 +113,7 @@ import { useRuntime } from "../runtime.ts";
 import type { PhoneClient } from "../engine.ts";
 import { dismissSheet, showSheet as showSystemSheet } from "../system-sheet.ts";
 import { putEditBack, takeOut } from "../take-out.ts";
-import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
+import { accessibilitySize, FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { useSheetAnimation } from "./motion.ts";
 import { ChevronIcon, SettleIcon } from "./icons.tsx";
 import { TaskTitleRow } from "./PriorityRow.tsx";
@@ -982,7 +983,7 @@ export function useTaskActions({
           })),
         },
         choose: ({ id, offer }) => {
-          const action = actions.find((each) => id === `task:${each}`);
+          const action = actions[menu.rows.findIndex((row) => row.id === id)];
           if (offer !== at.target || !action) return;
           const why = notHere(at, action !== "copy" && action !== "beside");
           if (why) return tell({ text: why, tone: "danger" });
@@ -1059,7 +1060,14 @@ export function useTaskActions({
     notice: notice && (
       <TaskNotice
         notice={notice}
-        onRestore={({ task, held, at }) => restore(task, held, at, true)}
+        undo={
+          restoring && notice.left
+            ? {
+                spoken: SETTLED_WORDS.row(restoring.task.title),
+                onPress: () => restore(restoring.task, restoring.held, restoring.at, true),
+              }
+            : undefined
+        }
         onDismiss={() => {
           handing.current = null;
           setNotice(null);
@@ -1149,15 +1157,29 @@ export function useTaskActions({
 /** The line under a list after an action: its words, Undo when it has one, and Dismiss. */
 export function TaskNotice({
   notice,
-  onRestore,
+  pinned = false,
+  undo,
   onDismiss,
 }: {
-  notice: Notice;
-  onRestore: (task: NonNullable<Notice["restore"]>) => void;
+  notice: Pick<Notice, "text" | "tone" | "retry">;
+  /** It stands over a screen, not in a list: its words scroll, so its buttons stay in reach. */
+  pinned?: boolean;
+  undo?: { spoken: string; onPress: () => void } | undefined;
   onDismiss: () => void;
 }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
+  const { fontScale, height } = useWindowDimensions();
+  const words = (
+    <Txt
+      testID="task-notice-text"
+      size={S["text-sm"]}
+      color={notice.tone === "danger" ? "danger" : "text"}
+      style={pinned ? undefined : { flexGrow: 1, flexShrink: 1, flexBasis: 160 }}
+    >
+      {notice.text}
+    </Txt>
+  );
   return (
     <View
       testID="task-notice"
@@ -1173,14 +1195,22 @@ export function TaskNotice({
         backgroundColor: c["bg-bubble"],
       }}
     >
-      <Txt
-        testID="task-notice-text"
-        size={S["text-sm"]}
-        color={notice.tone === "danger" ? "danger" : "text"}
-        style={{ flexGrow: 1, flexShrink: 1, flexBasis: 160 }}
-      >
-        {notice.text}
-      </Txt>
+      {pinned ? (
+        <ScrollView
+          testID="task-notice-words"
+          alwaysBounceVertical={false}
+          style={{
+            ...(accessibilitySize(fontScale)
+              ? { flexGrow: 0, flexShrink: 0, width: "100%" }
+              : { flexGrow: 1, flexShrink: 1, flexBasis: 160 }),
+            maxHeight: height / 3,
+          }}
+        >
+          {words}
+        </ScrollView>
+      ) : (
+        words
+      )}
       {notice.retry && (
         <Button
           testID="task-notice-retry"
@@ -1189,13 +1219,13 @@ export function TaskNotice({
           onPress={notice.retry}
         />
       )}
-      {notice.restore && notice.left && (
+      {undo && (
         <Button
           testID="task-notice-restore"
           label={UNDO_SETTLE}
-          spoken={redact(SETTLED_WORDS.row(notice.restore.task.title))}
+          spoken={redact(undo.spoken)}
           style={{ minHeight: TOUCH.taskRow }}
-          onPress={() => onRestore(notice.restore!)}
+          onPress={undo.onPress}
         />
       )}
       <Button
