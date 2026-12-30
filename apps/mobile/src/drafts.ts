@@ -138,6 +138,7 @@ export type KeptFile = {
   bytes: number;
   at: number;
   engine?: true;
+  gone?: true | "sent";
 };
 
 /** What a Send was pressed with: the words apart from their chip, the chip, and the reply's quote. */
@@ -477,7 +478,7 @@ const keysOf = (value: unknown): string[] =>
 /** A kept file as `KeptFile` has it, or none: its copy's name is one name, never a path. */
 const keptFileOf = (value: unknown): KeptFile[] => {
   if (!Array.isArray(value)) return [];
-  const [copy, name, mimeType, bytes, at, engine] = value as unknown[];
+  const [copy, name, mimeType, bytes, at, engine, gone] = value as unknown[];
   return words(copy) &&
     /^\w[\w.-]*$/.test(copy) &&
     words(name) &&
@@ -487,7 +488,17 @@ const keptFileOf = (value: unknown): KeptFile[] => {
     bytes >= 0 &&
     typeof at === "number" &&
     Number.isFinite(at)
-    ? [{ copy, name, mimeType, bytes, at, ...(engine === 1 && { engine: true as const }) }]
+    ? [
+        {
+          copy,
+          name,
+          mimeType,
+          bytes,
+          at,
+          ...(engine === 1 && { engine: true as const }),
+          ...((gone === true || gone === "sent") && { gone }),
+        },
+      ]
     : [];
 };
 
@@ -501,13 +512,13 @@ const quotesOf = (value: unknown): ReplyQuote[] =>
       typeof each.comment === "string",
   );
 /** A kept file as it is stored (`keptFileOf`). */
-const fileRow = ({ copy, name, mimeType, bytes, at, engine }: KeptFile) => [
+const fileRow = ({ copy, name, mimeType, bytes, at, engine, gone }: KeptFile) => [
   copy,
   name,
   mimeType,
   bytes,
   at,
-  ...(engine ? [1] : []),
+  ...(gone ? [engine ? 1 : 0, gone] : engine ? [1] : []),
 ];
 
 function parse(value: string | null): Kept {

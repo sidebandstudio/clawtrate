@@ -24,7 +24,7 @@ export type BotFilePhase =
   | { status: "saved" }
   | { status: "shared" }
   | { status: "too-large" }
-  | { status: "failed"; message: string };
+  | { status: "failed"; message: string; retryable: boolean };
 
 const LIMIT = `${MAX_CHAT_FILE_BYTES / 1_048_576} MB`;
 
@@ -95,7 +95,7 @@ export function botFileView(
       return {
         state: "failed",
         note: W.failed(phase.message),
-        action: "try-again",
+        action: phase.retryable ? "try-again" : null,
         busy: false,
       };
     case "ready":
