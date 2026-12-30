@@ -609,6 +609,15 @@ describe("New bot on the engine", () => {
               },
             );
             const asks = permissions === "ask";
+            if (first && windows && asks) {
+              expect(
+                radios(html).some((row) => row.checked),
+                at,
+              ).toBe(false);
+              expect(html, at).toContain("Choose what this bot runs on.");
+              expect(create(html), at).toContain("disabled");
+              continue;
+            }
             expect(choices(html), at).toEqual([
               { name: "Ask me first", checked: asks && !windows, off: windows },
               { name: "Let it work without asking", checked: !asks, off: false },
