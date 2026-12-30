@@ -2,7 +2,7 @@
 // stateless, one MCP server a request. Each agent session gets its own token; only its SHA-256 is
 // kept, in memory, with the bot and task it stands for, and every tool acts as that bot in that
 // task. The engine server checks `Host` and refuses an `Origin` before a request reaches here.
-import { planRefusal } from "../bots/plan-gate.ts";
+import { planRefusal, planRoutineRefusal } from "../bots/plan-gate.ts";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
@@ -1069,6 +1069,10 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           // Refuse before askPerson reads outgoing files or opens an approval.
           if (tool === messageBot || tool === startTask || tool === messageTask) {
             const refusal = record.view((state) => planRefusal(state, grant.taskId));
+            if (refusal) throw new ToolRefusal(refusal);
+          }
+          if (tool === scheduleCheckIn && input.new_task_each_time === true) {
+            const refusal = record.view((state) => planRoutineRefusal(state, grant.taskId));
             if (refusal) throw new ToolRefusal(refusal);
           }
           // From here the call is for one account and the same days, also while a card waits.

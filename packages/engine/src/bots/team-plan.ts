@@ -3,7 +3,7 @@
 import { CARD_TEXT_MAX_CHARS, denyingRule, TOOL_SERVER_NAME } from "@clawtrate/agents";
 import type { Decider, NewEvent, NewEffect, StateView } from "../types.ts";
 import { hasForbiddenControlCharacter, type TaskLine } from "../wire/frames.ts";
-import { nextOrdinal } from "../turns/commands.ts";
+import { nextOrdinal, whyCommandRefused } from "../turns/commands.ts";
 import { firstMessageOf, MAX_TASKS_PER_MESSAGE, MESSAGE_FULL } from "../turns/first-message.ts";
 import { startTaskFrom } from "../tools/record.ts";
 import { planChat } from "./plan-gate.ts";
@@ -55,6 +55,8 @@ export const TEAM_PLAN_DECIDERS: Record<string, Decider> = {
       const brief = typeof step.brief === "string" ? visibleText(step.brief).trim() : "";
       if (!brief || !brief.isWellFormed() || hasForbiddenControlCharacter(brief))
         return { refused: "Write what each helper should do." };
+      const refused = whyCommandRefused(state, helper.id, brief);
+      if (refused) return { refused };
       kept.push({ id: newId(), botId: helper.id, name: helper.name, brief });
     }
     if (kept.map((s) => s.brief).join("\n\n").length > CARD_TEXT_MAX_CHARS)

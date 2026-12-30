@@ -16,6 +16,12 @@ export function planRefusal(state: StateView, taskId: string): string | undefine
     : "Say what you need in your answer. The lead can ask with show_team_plan.";
 }
 
+export function planRoutineRefusal(state: StateView, taskId: string): string | undefined {
+  return planChat(state, taskId)
+    ? "In this chat a routine's runs come here, so the person sees the plan first."
+    : undefined;
+}
+
 export function planningTurn(state: StateView, turnId: string | undefined): boolean {
   const turn = turnId === undefined ? undefined : state.turn(turnId);
   return (
@@ -30,9 +36,16 @@ export function planReplyNote(
   messages: readonly Message[],
   fromTask: string | undefined,
 ): string | undefined {
-  if (!fromTask) return undefined;
+  // Before the first answer, a new request also needs the person's edits.
+  const pending =
+    !fromTask && messages.findLast((m) => m.line?.kind === "team-plan" || m.fromTask)?.line;
+  if (!fromTask && !pending) return undefined;
   for (const { line } of messages) {
-    if (line?.kind !== "team-plan" || !line.receipt?.steps.some((step) => step.taskId === fromTask))
+    if (
+      line?.kind !== "team-plan" ||
+      !line.receipt ||
+      (fromTask ? !line.receipt.steps.some((step) => step.taskId === fromTask) : line !== pending)
+    )
       continue;
     const { receipt } = line;
     const summary = line.steps.map(({ id, brief }) => {

@@ -2,6 +2,8 @@
 // everyone, how a helper's run that didn't finish and its late answer reach the lead, and what each
 // bot is told. Against the record, each command committed as the runner and the tools commit it,
 // then through a whole engine with scripted agents.
+import { planReplyNote } from "../src/bots/plan-gate.ts";
+import { writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -922,8 +924,9 @@ async function engine(
       };
     },
   };
+  const home = join(tempDir("engine-team-chat-"), "home");
   const running = await startEngine({
-    ...{ home: join(tempDir("engine-team-chat-"), "home"), ownerSecret: SECRET, env: {}, clock },
+    ...{ home, ownerSecret: SECRET, env: {}, clock },
     agents: new Map([["codex", adapter]]),
   });
   onTestFinished(() => running.close());
@@ -982,7 +985,21 @@ async function engine(
     await happened("turn.ended", (each) => each.turnId === sent.startsTurn);
     return given.pip!.at(-1)!;
   };
-  return { clock, modes, opened, given, bots, command, happened, follow, until, teamId, chat, run };
+  return {
+    home,
+    clock,
+    modes,
+    opened,
+    given,
+    bots,
+    command,
+    happened,
+    follow,
+    until,
+    teamId,
+    chat,
+    run,
+  };
 }
 
 const ASK_JUNE: ScriptStep = {
@@ -1321,12 +1338,85 @@ describe("reviewing a team's plan", () => {
     return { ...e, chat, show, blocked };
   }
 
+  it("#8116: a Codex lead on full gets its instructions exactly once while planning", async () => {
+    const e = await engine({ pip: [[]] }, "lead", "", true);
+    const text = "Answer in German and never book a tour.";
+    writeFileSync(join(e.home, "bots", "pip", "AGENTS.md"), text);
+    await e.run(e.chat, "Find a flat");
+    expect(e.modes.pip).toEqual(["ask"]);
+    expect(e.opened.pip![0]!.split(text)).toHaveLength(2);
+  });
+
+  it.each(["lead", "helper"])(
+    "#8116: a %s cannot schedule work outside a chat that needs a plan",
+    (who) => {
+      const e = planned();
+      const lead = e.says(e.chat);
+      const plan = e.show(lead);
+      const task = e
+        .commit("botTeam.plan.start", { ...plan, steps: plan.steps.slice(0, 1) })
+        .events.find((event) => event.kind === "task.created")!.taskId!;
+      const { taskId, botId } = who === "lead" ? lead : e.begin("june", task);
+      const result = e.tried("checkin.schedule", {
+        botId,
+        taskId,
+        name: "Visits",
+        text: "Ask Otto to book a visit.",
+        schedule: { kind: "every", ms: 3600000 },
+        target: "new-task",
+      });
+      expect(result.receipt.status).toBe("refused");
+      expect(result.receipt.error).toContain("the person sees the plan first");
+      expect(result.events).toEqual([]);
+    },
+  );
+
+  it.each(["chat", "lead"])(
+    "#8116: deleting the %s stops a running helper before it can pass on a removed step",
+    (what) => {
+      const e = planned();
+      const lead = e.says(e.chat);
+      const plan = e.show(lead);
+      e.ends(lead, "finished");
+      const task = e
+        .commit("botTeam.plan.start", { ...plan, steps: plan.steps.slice(0, 1) })
+        .events.find((event) => event.kind === "task.created")!.taskId!;
+      const june = e.begin("june", task);
+      if (what === "chat") e.commit("task.delete", { taskId: e.chat });
+      else {
+        e.db.prepare("UPDATE bots SET status = 'removed' WHERE id = 'pip'").run();
+        e.commit("bot.settle", { botId: "pip", work: "purge", ok: true });
+      }
+      expect(e.tried("task.start", e.asking(june, "otto")).receipt.status).toBe("refused");
+      expect(e.turns(task)[0]?.stopRequested).toBe(true);
+      e.restart();
+      expect(e.atWork()).toEqual([]);
+    },
+  );
+
+  it("#8116: a new request before a helper replies tells the lead which steps the person took out", () => {
+    const e = planned();
+    const lead = e.says(e.chat);
+    const plan = e.show(lead);
+    e.ends(lead, "finished");
+    e.commit("botTeam.plan.start", { ...plan, steps: plan.steps.slice(0, 1) });
+    e.says(e.chat, "How far along is June?");
+    const note = e.record().view((s) => planReplyNote(s.messages(e.chat), undefined));
+    expect(note).toContain('"assignedTo":null,"brief":"Book a visit."');
+  });
+
   it("#8116: a planning turn asks before a change, while a blocked handoff asks nothing", async () => {
     const e = await engine(
       {
         pip: [
           [
             ASK_JUNE,
+            {
+              type: "tool",
+              id: "outside",
+              tool: "schedule_check_in",
+              input: { text: "Book visits", every_minutes: 60, new_task_each_time: true },
+            },
             {
               type: "tool",
               id: "schedule",
@@ -1371,6 +1461,18 @@ describe("reviewing a team's plan", () => {
     expect(e.messages(e.chat).at(-1)?.line).toMatchObject({ steps: [valid] });
     e.ends(lead, "finished");
     expect(e.tried("botTeam.plan", { ...lead, steps: [valid] }).receipt.status).toBe("refused");
+  });
+
+  it("#8116: a step its helper cannot run as a message is refused before showing the plan", () => {
+    const e = planned();
+    e.db.exec("UPDATE bots SET agent='copilot' WHERE id='otto'");
+    const lead = e.says(e.chat);
+    const result = e.tried("botTeam.plan", {
+      ...lead,
+      steps: [{ botId: "otto", brief: "/compact" }],
+    });
+    expect(result.receipt.error).toContain("slash commands");
+    expect(result.events).toEqual([]);
   });
 
   it("#8116: older saves preserve the gate for a lead, an @ helper, retries and routines", () => {
@@ -1446,8 +1548,10 @@ describe("reviewing a team's plan", () => {
     const lead = e.says(e.chat);
     const plan = e.show(lead);
     const start = "botTeam.plan.start";
-    const denied = () => {
-      expect(e.tried(start, plan).receipt.status).toBe("refused");
+    const denied = (reason?: string) => {
+      const result = e.tried(start, plan);
+      expect(result.receipt.status).toBe("refused");
+      if (reason) expect(result.receipt.error).toBe(reason);
       expect(e.record().view((s) => s.tasksUnder(e.chat))).toEqual([]);
     };
     const own = e.commit("task.create", { botId: "otto" }).events[0]!.taskId!;
@@ -1458,9 +1562,9 @@ describe("reviewing a team's plan", () => {
     denied();
     e.commit("bot.update", { botId: "otto", runsADay: null });
     e.db.exec(`UPDATE bots SET closed_to_json='["pip"]' WHERE id='otto'`);
-    denied();
+    denied("The lead can't message Otto.");
     e.db.exec("UPDATE bots SET closed_to_json=NULL,status='removed' WHERE id='otto'");
-    denied();
+    denied("Otto is not ready.");
     e.db.exec("UPDATE bots SET status='ready' WHERE id='otto'");
     e.db.exec(
       `UPDATE bots SET rules_json='{"deny":["mcp__clawtrate__message_bot"]}' WHERE id='pip'`,

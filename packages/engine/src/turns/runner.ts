@@ -364,6 +364,7 @@ function settingsOf(state: StateView, taskId: string, botId: string, turnId: str
     fast,
     permissions,
     modelSubscription,
+    planning: planningTurn(state, turnId),
     taskModel: (sent ?? task).model,
     rules,
     askFirst,
@@ -500,6 +501,7 @@ export interface TurnRunnerOptions {
     botId: string,
     taskId?: string,
     sent?: SentFor,
+    planning?: boolean,
   ) => Promise<BotSetup | undefined>) & {
     current?(botId: string, sent?: SentFor): BotSettingsNow | undefined;
     missing?(botId: string): string | undefined;
@@ -3927,7 +3929,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     for (let tries = 1; ; tries++) {
       const botId = task.botId;
       const before = record.view((state) => settingsOf(state, task.id, botId, turn.id));
-      bot = await resolveBot(botId, task.id, sent);
+      bot = await resolveBot(botId, task.id, sent, before?.planning);
       if (bot === undefined) {
         const missing = record.view((state) => missingFolderLine(state.bot(botId)));
         const line = missing ?? resolveBot.missing?.(botId) ?? "This bot no longer exists.";

@@ -1,6 +1,6 @@
 // What only the engine's tools commit and read. None of these kinds is in the scope table, so no
 // client can send one; the tool endpoint commits them for the bot its token stands for.
-import { planRefusal } from "../bots/plan-gate.ts";
+import { planRefusal, planRoutineRefusal } from "../bots/plan-gate.ts";
 import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -453,7 +453,7 @@ export function startTaskFrom(
   const { botId, text, title, startedBy } = command.payload;
   const target = typeof botId === "string" ? state.bot(botId) : undefined;
   if (typeof botId !== "string" || target?.status !== "ready") {
-    return { refused: "That bot is not ready." };
+    return { refused: plan && target ? `${target.name} is not ready.` : "That bot is not ready." };
   }
   const body = words(text);
   if (body === undefined) return { refused: "A message needs text." };
@@ -498,7 +498,11 @@ export function startTaskFrom(
     return { refused: "Only the person's request can be handed to a task of your own." };
   // Only a new task is refused: one started before, and its reply, go on.
   if (fromBot !== undefined && isClosedTo(target.closedTo, fromBot)) {
-    return { refused: `You can't message ${target.name}.` };
+    return {
+      refused: plan
+        ? `The lead can't message ${target.name}.`
+        : `You can't message ${target.name}.`,
+    };
   }
   if (fromBot !== undefined && keptFromBot(state, parent.id, target.id)) {
     return { refused: notSentTo(target.name) };
@@ -911,6 +915,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     if (turn?.worksOn !== undefined && turn.worksOn !== bot.worksOn)
       return { refused: MOVED_DURING_RUN };
     const stale =
+      (target !== "one-task" ? planRoutineRefusal(state, task.id) : undefined) ??
       (turn && teamRunRefusal(state, turn.id)) ??
       (target === "one-task" ? teamChatRefusal(state, task.id) : undefined);
     if (stale) return { refused: stale };

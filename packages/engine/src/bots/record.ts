@@ -130,6 +130,7 @@ import {
   goneHandoffs,
   needsSubscription,
   STILL_ARRIVING,
+  stopTeamWorkOnDelete,
   stopTurn,
 } from "../turns/commands.ts";
 import { cancelRetriesForMove } from "../turns/retry.ts";
@@ -1043,7 +1044,11 @@ function instructionsOf(state: StateView, payload: Payload): Payload {
 /** The bot `payload` names goes from the record, with everything of its tasks. */
 function purged(state: StateView, payload: BotPurged): Decision {
   const gone = goneHandoffs(state, state.pendingHandoffsTo(payload.botId));
-  return { events: [...gone, { kind: "bot.purged", payload: { ...payload } }], effects: [] };
+  const stopped = stopTeamWorkOnDelete(state, { leadId: payload.botId });
+  return {
+    events: [...stopped.events, ...gone, { kind: "bot.purged", payload: { ...payload } }],
+    effects: stopped.effects,
+  };
 }
 
 /** What a bot's file work settles in its row. */
