@@ -106,7 +106,7 @@ function closedSocket(): EngineSocket {
 export const SETTLE_MS = 10_000;
 
 /** Resolves once `done` holds in the engine's state, or after `SETTLE_MS` with no change. */
-export function settled(engine: Pick<EngineClient, "store">, done: () => boolean): Promise<void> {
+export function settled(engine: Pick<PhoneClient, "store">, done: () => boolean): Promise<void> {
   if (done()) return Promise.resolve();
   return new Promise((resolve) => {
     let unsubscribe = () => {};

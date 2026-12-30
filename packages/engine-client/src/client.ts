@@ -67,6 +67,7 @@ import {
 import {
   applyEvents,
   applyLive,
+  applyTrying,
   earlierFrom,
   fromSnapshot,
   excerptWithoutOwn,
@@ -78,6 +79,7 @@ import {
   withEarlier,
   withSkipped,
   withoutOwn,
+  withoutTrying,
   type EarlierPage,
   type TaskRecord,
 } from "./fold/record.ts";
@@ -520,6 +522,8 @@ export interface EngineClient extends HostClient {
   bot(botId: string): ShellBot | undefined;
   /** How far in the engine's record its latest shell goes: what a person who looks now has seen. */
   seen(): number;
+  /** Only this connection's shell can confirm the source and support for its computer. */
+  canDuplicateOn(machineId: string | undefined): boolean;
   /** The subscriptions as the engine's latest shell has them; null before its first. */
   subscriptions(): readonly ShellSubscription[] | null;
   /** The engine's own key, as its welcome on this connection named it; null when it named none. */
@@ -716,11 +720,15 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     if (
       record.messages.length === 0 ||
       record.messages.length > MAX_CACHED_MESSAGES ||
-      record.messages.some((message) => message.links.length > 0)
+      record.messages.some(
+        (message) => message.links.length > 0 || message.line?.kind === "branched-from",
+      )
     )
       return;
     // Live pieces are ephemeral to an active follow; drop them before caching.
-    const kept = Object.keys(record.live).length > 0 ? { ...record, live: {} } : record;
+    const kept = withoutTrying(
+      Object.keys(record.live).length > 0 ? { ...record, live: {} } : record,
+    );
     cachedRecords.delete(taskId);
     cachedRecords.set(taskId, kept);
     if (cachedRecords.size > cacheClosedTasks) {
@@ -848,6 +856,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const stopped = new Promise<null>((resolve) => (ended = () => resolve(null)));
   /** Whether each snapshot so far said which command sent a message (`holds`). */
   let namesCommands = true;
+  /** The engine sends one large chat at a time, as one that echoes `settledPrompts` does. */
+  let sendsInTurn = false;
   /** Whether it has shown that it goes by a message's id (`knowsIds`). */
   let showedIds = false;
 
@@ -1071,6 +1081,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         engineId = frame.engineId;
         shellRead = true;
         unanswered.clear();
+        sendsInTurn = false;
         // The agent kinds this app reads, before the shell: an engine sends nothing of another.
         // And that it reads what a restart did to a turn (`Turn.recovery`), before any task: an
         // engine sends work a restart left unknown as an ordinary stop to an app that doesn't.
@@ -1082,9 +1093,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // And that it reads a routine's mark for its bot's daily run limit: no other app is sent it.
         // And whether its cards for T3 Code show the whole message: no other app is offered a yes.
         // And whether its card shows a draft a bot asks to save: no other app is sent its words.
+        // And that it reads that a run's model is asked again: no other app is sent it.
         // And whether it shows a code to be marked as the owner's own.
         // And that it joins the pieces of a long frame: any other app is sent it whole.
+        // And that it reads `settledPrompt`: any other app gets the chat again in place of the answer.
         // Its answer is not waited for; an engine from before it answers that it doesn't know it.
+        // It comes before the first shell, which needs to know `sendsInTurn`.
         send({
           t: "call",
           id: KINDS_CALL_ID,
@@ -1099,12 +1113,14 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             progress: readsProgress,
             mailFiles: showsMailFiles,
             dailyNotRun: true,
+            tryingAgain: true,
             briefOutcomes: true,
             t3Code: showsT3Code,
             markCode: showsMarkCode,
             drafts: showsDrafts,
             ...(showsNeedsPlan && { needsPlan: true }),
             parts: true,
+            settledPrompts: true,
           },
         });
         if (device && !saidHere) sayHere(frame.engineId);
@@ -1178,6 +1194,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       }
       case "result":
       case "answer":
+        if (frame.t === "answer" && frame.id === KINDS_CALL_ID && frame.ok)
+          sendsInTurn =
+            (frame.value as { settledPrompts?: unknown } | null)?.settledPrompts === true;
         if (frame.t === "answer" && frame.id === UNSEEN_CALL_ID) {
           if (!frame.ok && frame.reason === "unknown call") connection({ needsUnreadMark: true });
           return;
@@ -1204,6 +1223,25 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           wait.done();
         }
         const before = store.get();
+        // A team can hide or reveal past steps without moving the chat's cursor. An older engine
+        // sends every chat asked for at once, and would drop a slow connection again and again.
+        if (sendsInTurn && frame.ownersAlone !== before.connection.ownersAlone) {
+          cachedRecords.clear();
+          for (const taskId of records.keys()) client.reload(taskId);
+        } else if (sendsInTurn && frame.ownersDevice !== before.connection.ownersDevice) {
+          cachedRecords.clear();
+          for (const [taskId, held] of records) {
+            // An owner-only card can include the address of a computer.
+            if (held.requests.some((request) => request.ownerOnly)) {
+              client.reload(taskId);
+              continue;
+            }
+            if (frame.ownersDevice || !held.messages.some((message) => message.directInstruction))
+              continue;
+            const messages = held.messages.map(({ directInstruction: _, ...message }) => message);
+            setRecord(taskId, { ...held, messages });
+          }
+        }
         const { gatewayId, target, connectedAt } = before.connection;
         const read = { gatewayId, target, connectedAt };
         // Before the fold, which shows no list whose machine carries no mark now.
@@ -1251,6 +1289,20 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           // From each started task, card or not: an older engine names no recipient, so only
           // the bot that lists the task makes it a Messaged card.
           for (const [taskId, record] of records) {
+            const source = record.messages.find(
+              (message) => message.line?.kind === "branched-from",
+            )?.line;
+            if (source?.kind === "branched-from" && record.task) {
+              const { botId } = record.task;
+              const title = (state: ClawtrateState) =>
+                state.tasksByBot[botId]?.find((task) => task.key === source.taskId)?.title;
+              if (title(before) !== title(after)) {
+                // Only a fresh snapshot distinguishes a deleted source from an archived one.
+                if (title(after) === undefined) client.reload(taskId);
+                else show(taskId);
+                continue;
+              }
+            }
             const changed = record.items.some((item) => {
               const { startedTaskId: targetId, messagedBotId, askedBot } = item;
               if (targetId === undefined) {
@@ -1317,11 +1369,19 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         const fold = () =>
           setRecord(
             frame.taskId,
-            frame.t === "task.live" ? applyLive(held, frame) : applyEvents(held, frame.events),
+            frame.t === "task.live"
+              ? applyLive(held, frame)
+              : applyEvents(catchUp ? withoutTrying(held) : held, frame.events),
             catchUp,
           );
         if (catchUp) fold();
         else asNews(fold);
+        return;
+      }
+      case "task.trying-again": {
+        const held = records.get(frame.taskId);
+        if (held !== undefined && follows.has(frame.taskId))
+          setRecord(frame.taskId, applyTrying(held, frame.turnId, frame.trying));
         return;
       }
       case "join.waiting": {
@@ -2487,6 +2547,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     },
     bot: (botId) => bots.find((bot) => bot.id === botId),
     seen: () => shellSequence,
+    canDuplicateOn: (machineId) =>
+      ready &&
+      !shellRead &&
+      (machineId === undefined ||
+        store.get().workMachines?.some((each) => each.id === machineId && each.canDuplicate) ===
+          true),
     subscriptions: () => subscriptions,
     toldLimits: () => toldLimits(bots),
     offers: (value): value is BotAgent => offered(value),

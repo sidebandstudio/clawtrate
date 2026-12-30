@@ -1,8 +1,8 @@
 // What a bot team's open chat says (#4322), in words: who asked whom, who is at work, and what a
 // screen reader hears as that changes. Each from the engine's record, a bot by its own name.
-import type { TeamAtWork, TeamMember, TeamMemberState, TeamPart } from "@clawtrate/core";
+import type { TeamAtWork, TeamChat, TeamMember, TeamMemberState, TeamPart } from "@clawtrate/core";
 import { joinNames } from "../format.ts";
-import { HANDED_WORDS } from "../cards/HandedCard.tsx";
+import { HANDED_WORDS } from "../cards/handed-words.ts";
 
 /** The most faces one line shows before it counts the rest. */
 export const TEAM_FACES = 5;
@@ -20,6 +20,29 @@ export function fewNames(names: readonly string[]): string {
 }
 
 export const actionsWord = (count: number) => `${count} ${count === 1 ? "action" : "actions"}`;
+
+export const TEAM_CHAT_WORDS = {
+  who: "Who can see this?",
+  leads: (lead: string) => `${lead} leads`,
+  /**
+   * Who reads what a person writes. In a chat through the lead, what the other bots see is true for
+   * every bot in it, one asked by another helper too. `who` may see an open one (`whoMaySee`).
+   */
+  sees: (lead: string, goal: boolean, route: TeamChat["route"], who = "Any bot on the team") =>
+    [
+      `Your messages go to ${lead}, or to the bot you name with @.`,
+      route === "lead"
+        ? `Each other bot sees only what it's asked${goal ? ", the goal" : ""} and its own part.`
+        : `${who} may see messages here, including details from your accounts. Helpers may get only part of the chat.`,
+      "Joining shares no logins, accounts, memory or other chats.",
+    ]
+      .filter(Boolean)
+      .join(" "),
+  stop: (team: string) => `Stop everyone in ${team}`,
+  stopping: "Stopping everyone…",
+  stoppingSaid: (team: string) => `Stopping everyone in ${team}`,
+  notStopped: (team: string) => `Couldn't stop everyone in ${team}.`,
+} as const;
 
 export const OPEN_CHAT_WORDS = {
   /** `by` null: what a person asked, by naming the bot. */
@@ -123,7 +146,7 @@ export function stopResult({ was, run }: StopRows[number]) {
 }
 
 /** The latest Stop, including a result that arrived after the request. */
-function stopSaid(rows: StopRows, name: Name): string {
+export function stopSaid(rows: StopRows, name: Name): string {
   const lines = rows.flatMap((row) => {
     const bot = name(row.botId);
     switch (stopResult(row)) {

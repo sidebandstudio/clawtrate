@@ -101,6 +101,7 @@ import {
   type GivenText,
 } from "./made-on.ts";
 import { refusedAccess } from "../tools/google.ts";
+import { hidesPaths } from "../tools/key-review.ts";
 import { briefRunText, freezeBrief, handedBrief, type RunIds } from "../briefs/state.ts";
 import { worksElsewhere } from "../bots/bot.ts";
 import { scheduledTeamOf, teamRunRefusal } from "../checkins/team-target.ts";
@@ -177,7 +178,13 @@ import { TaskAnswer } from "./task-result.ts";
 import type { ChatReadOf } from "@clawtrate/core/chat-service";
 import type { LimitedInput, LimitedTurn } from "../chat/limited.ts";
 import { withoutAsks } from "../chat/reading.ts";
-import { CANT_ONLY_ANSWER, CANT_WORK, ONLY_ANSWERS_HERE, WORK_OFF } from "../chat/work.ts";
+import {
+  CANT_ONLY_ANSWER,
+  CANT_WORK,
+  noteBlockedFile,
+  ONLY_ANSWERS_HERE,
+  WORK_OFF,
+} from "../chat/work.ts";
 import type { Live } from "./live.ts";
 import type { LoadingTasks } from "./loading.ts";
 import {
@@ -1412,6 +1419,8 @@ interface Running {
   readonly unwritten: Map<string, { write: () => void; cancel: () => void }>;
   /** The items whose call's input has been reported: it goes once, in the first report. */
   readonly inputs: Set<string>;
+  /** Its calls that name a file only the owner is told of (`hidesPaths`). */
+  readonly unnamed: Set<string>;
   /**
    * The calls of the engine's own tools its handler took this turn, by item: the tool, and what the
    * handler has told of the call since. The first proof for an item holds; another tool's is not taken.
@@ -1493,6 +1502,7 @@ function newRunning(id: string, taskId: string): Running {
     unwritten: new Map(),
     whole: new Set(),
     inputs: new Set(),
+    unnamed: new Set(),
     engine: new Map(),
     reported: new Map(),
     began: new Map(),
@@ -2097,6 +2107,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     saysWhatToDo = false,
   ): void => {
     if (turn.ended || turn.leaving !== undefined) return;
+    live.triedAgain(turn.taskId, turn.id);
     if (
       endsLater !== undefined &&
       failure?.kind === "process_ended" &&
@@ -2277,6 +2288,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const endedByRestart = (turn: Running, reasons: readonly string[] = []): void =>
     leavesOnceWritten(turn, () => leaveByRestart(turn, reasons));
   const leaveByRestart = (turn: Running, reasons: readonly string[]): void => {
+    live.triedAgain(turn.taskId, turn.id);
     mustCommit(turn.taskId, `${turn.prefix}:restart-end`, "turn.restart.end", {
       turnId: turn.id,
       reasons: [...reasons],
@@ -2305,6 +2317,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const notGiven = (turn: Running): void =>
     waitsAgain(turn, NOT_SAVED_LINE, clock.now() + WRITE_AGAIN_MS);
   const goesAgain = (turn: Running, line: string, after: number | undefined): void => {
+    live.triedAgain(turn.taskId, turn.id);
     const requeued = mustCommit(turn.taskId, `${turn.prefix}:requeue`, "turn.requeue", {
       turnId: turn.id,
       ...(after !== undefined && { after }),
@@ -2814,6 +2827,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
                   { key: messageId },
                 );
             },
+            () => noteBlockedFile(record, turn.taskId, turn.id, clock.now()),
           );
     dropUnwritten(turn, messageId);
     turn.written.set(messageId, clock.now());
@@ -3134,6 +3148,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return;
     }
     if (event.type === "loading") return loading?.set(taskId, event.loading);
+    // Over only as its adapter says so or the turn ends: other events can be a helper's.
+    if (event.type === "trying_again")
+      return event.trying === null
+        ? live.triedAgain(taskId, turn.id)
+        : live.tryAgain(taskId, turn.id, event.trying);
     // Kept as the turn ends, in that commit, whatever ends it.
     if (event.type === "usage") {
       const { type: _type, turnId: _turnId, ...said } = event;
@@ -3229,6 +3248,27 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           const call = held.redeem?.(turn.id, event.engineReceipt, itemId);
           if (call !== undefined) markEngine(turn, { ...call, itemId }, false);
         }
+        // The call says a file's name to everyone before the owner is asked about the file.
+        const {
+          path,
+          file,
+          files: sent,
+        } = (event.input ?? {}) as { path?: unknown; file?: unknown; files?: unknown };
+        if (
+          kind === "tool_call" &&
+          record.view((state) => {
+            const tool = turn.engine.get(itemId)?.tool ?? title;
+            // A page or app call can hold the whole document before its owner sees the card.
+            if (/(?:preview_page|render_page|make_app|read_app|revise_app)$/.test(tool))
+              return state.severalPeople();
+            return (
+              /(?:send_file|message_bot|send_gmail|set_bot_picture)$/.test(tool) &&
+              hidesPaths(state, [path, file, ...(Array.isArray(sent) ? sent : [])])
+            );
+          })
+        )
+          turn.unnamed.add(itemId);
+        const unnamed = turn.unnamed.has(itemId);
         // A refused call's row says its words for the person; what the bot was told is kept beside.
         const forPerson = turn.engine.get(itemId)?.forPerson;
         const shown: Payload = {
@@ -3236,8 +3276,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           kind,
           status,
           title,
-          detail: forPerson ?? detail ?? null,
-          ...(forPerson !== undefined && { told: detail }),
+          detail: forPerson ?? (unnamed ? null : (detail ?? null)),
+          ...(!unnamed && forPerson !== undefined && { told: detail }),
           ...changed,
           ...(event.startedTaskId === undefined ? {} : { startedTaskId: event.startedTaskId }),
           ...engineFields(turn.engine.get(itemId)),
@@ -3250,7 +3290,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           report(
             turn,
             "turn.item",
-            { ...shown, ...inputOf(turn, itemId, files ? undefined : event.input) },
+            { ...shown, ...inputOf(turn, itemId, files || unnamed ? undefined : event.input) },
             // Of a thought, all of it so far comes each time.
             kind === "thinking" ? { key: itemId } : {},
           );
@@ -3311,6 +3351,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         return;
       }
       case "turn_ended": {
+        // It can go on in another session from here.
+        live.triedAgain(taskId, turn.id);
         if (event.outcome === "failed" && isTooLong(event.failure)) {
           return tooLong(turn, held, event.failure);
         }
@@ -3597,6 +3639,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     );
     const before = earlier.findLast((each) => each.role === "person");
     const noLine =
+      earlier.at(-1)?.line?.kind === "branched-from" ||
       (before?.via !== undefined &&
         record.view((state) => state.workOf(before.id)) === undefined) ||
       (earlier.some(({ line }) => line?.kind === "fresh-start") &&
@@ -3821,7 +3864,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const stuck = async (turn: Running, sent: SentFor): Promise<boolean> => {
     if (cantRunAsSent(turn, sent) === "unchecked") {
       if (sent.worksOn === null) await options.signIns?.lookAt(sent.subscription);
-      else await machines?.look?.(sent.worksOn, true);
+      else await machines?.look?.(sent.worksOn, "first");
       if (closing) throw new EngineClosingError();
     }
     return cantRunAsSent(turn, sent) !== false;
@@ -3933,7 +3976,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           );
         })
       ) {
-        await machines.look(machine, true);
+        await machines.look(machine, "first");
         deferIfPaused?.();
         return run(turn, deferIfPaused, true);
       }

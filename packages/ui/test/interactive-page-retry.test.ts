@@ -360,10 +360,14 @@ describe("what was set on a page whose frame was removed", () => {
   });
 });
 
-it("#7011: only a person's edits reach the host, as a flag, until the fields are cleared or removed", () => {
+it("#7011: only a person's edits reach the host, until the fields are cleared or removed", () => {
   const script = readFileSync(new URL("../../engine/pages/display.js", import.meta.url), "utf8");
   const told: object[] = [];
-  const context = { tell: (message: object) => told.push(message) };
+  const typed: unknown[] = [];
+  const context = {
+    tell: (message: object) =>
+      "typed" in message ? typed.push(message.typed) : told.push(message),
+  };
   // The display's field tracking in isolation, with the browser's controls standing in.
   const from = script.indexOf("  const originalFields =");
   const to = script.indexOf("  function draw(", from);
@@ -376,8 +380,12 @@ it("#7011: only a person's edits reach the host, as a flag, until the fields are
     editField(event: object): void;
     checkFields(): void;
   };
-  const note = { localName: "textarea", isConnected: true, value: "" };
-  const toggle = { localName: "input", type: "checkbox", isConnected: true, checked: false };
+  const label = (name: string) => ({ getAttribute: () => name });
+  const note = { ...label("Note"), localName: "textarea", isConnected: true, value: "" };
+  const toggle = {
+    ...{ ...label("Rain"), localName: "input", type: "checkbox" },
+    ...{ isConnected: true, checked: false },
+  };
   const input = (target: object, inputType: string, isTrusted = true) =>
     editField({ type: "input", isTrusted, target, inputType });
   observeField(note);
@@ -386,19 +394,25 @@ it("#7011: only a person's edits reach the host, as a flag, until the fields are
   observeField(note);
   input(note, "insertText", false);
   checkFields();
-  expect(told).toEqual([]);
+  expect([told, typed]).toEqual([[], []]);
   note.value = "private paste";
   input(note, "insertFromPaste");
   note.value = "dictated words";
   input(note, "insertText");
   toggle.checked = true;
   input(toggle, "");
+  expect(typed.at(-1)).toEqual([
+    ["Note", "dictated words", false],
+    ["Rain", "On", true],
+  ]);
   note.value = "";
   checkFields();
+  expect(typed.at(-1)).toEqual([["Rain", "On", true]]);
   expect(told).toEqual([{ edited: true }, { edited: true }, { edited: true }]);
   toggle.checked = false;
   input(toggle, "");
   expect(told.at(-1)).toEqual({ edited: false });
+  expect(typed.at(-1)).toEqual([]);
   note.value = "more";
   input(note, "insertText");
   note.isConnected = false;
@@ -406,6 +420,7 @@ it("#7011: only a person's edits reach the host, as a flag, until the fields are
   expect(told.slice(-2)).toEqual([{ edited: true }, { edited: false }]);
   // A partly typed number such as "-" or "1e" has no value until the number is complete.
   const amount = {
+    ...label("Amount"),
     localName: "input",
     type: "number",
     isConnected: true,
@@ -439,6 +454,7 @@ const textField = (id: string, value = "") => ({
   localName: "input",
   type: "text",
   matches: () => false,
+  getAttribute: (): string | null => null,
 });
 
 function pageFields(...fields: object[]) {
@@ -462,7 +478,11 @@ function pageFields(...fields: object[]) {
       part(runtime, "let told =", "const rectOf ="),
       "const worker = { postMessage: data => told(data) }; let writes = 0;",
       "function send(msg) {",
-      part(display, "      if (msg.kept)", "      if (!resting && msg.focus)"),
+      part(
+        display,
+        "      if (asApp && Number.isSafeInteger(msg.appWrite",
+        "      if (!resting && msg.focus)",
+      ),
       "}",
       "function reply(data) {",
       part(display, "    if (Array.isArray(data.pins))", "    // Marking and pins"),
@@ -501,6 +521,9 @@ function pageFields(...fields: object[]) {
     ].join("\n"),
     {
       asApp: true,
+      synced: false,
+      edit() {},
+      sendGiven() {},
       nodes: new Map(fields.map((field, i) => [i + 1, field])),
       edits,
       TextEncoder,
@@ -573,6 +596,7 @@ it.each(saveCases)(
       localName: choice ? "select" : "input",
       type: button ? "text" : choice ? "select-one" : "checkbox",
       checked: false,
+      ...(choice && { selectedOptions: [] }),
     };
     const other = textField("other");
     const { input, save, reply, checkFields, redraw, flags, writes } = pageFields(field, other);

@@ -3,6 +3,7 @@
 // the open app (`app-session.ts`) decides whether it goes again.
 import {
   APP_RECORDS_PAGE,
+  PAGE_ENGINE_UPDATE,
   type AppActivity,
   type AppChangesRead,
   type AppDetail,
@@ -48,6 +49,8 @@ async function written(
   if (pairingId !== undefined && pairingId !== (client.state.connection.pairingId ?? null))
     return { outcome: "unsent" };
   if (!client.sendsNow()) return { outcome: "unsent" };
+  if (kind === "app.values.set" && !client.state.connection.pageEdits)
+    return { outcome: "refused", why: PAGE_ENGINE_UPDATE };
   try {
     await client.commandOnce(kind, payload, writeId);
     return { outcome: "taken" };
@@ -114,8 +117,8 @@ export const APP_COMMANDS = {
   },
   writeApp: ({ appId, writeId, ops, stamp, pairingId }, { client }) =>
     written(client, stamp, "app.write", { appId, ops }, writeId, pairingId),
-  setAppValues: ({ appId, writeId, values, stamp, pairingId }, { client }) =>
-    written(client, stamp, "app.values.set", { appId, values }, writeId, pairingId),
+  setAppValues: ({ appId, writeId, was, set, stamp, pairingId }, { client }) =>
+    written(client, stamp, "app.values.set", { appId, was, set }, writeId, pairingId),
   listRemovedApps: async ({ stamp }, { client }) =>
     (await read<{ apps: RemovedApp[] }>(client, stamp, "apps.removed", {})).apps,
   readApp: ({ appId, stamp }, { client }) => read<AppDetail>(client, stamp, "app.get", { appId }),

@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { sendAgainPrefix } from "@clawtrate/core";
 import { readMeta, writeMeta } from "../schema.ts";
 import { PENDING_EFFECT, RUNNING_EFFECT } from "../effects.ts";
+import { firstAnswer } from "../tasks/first-suggestions.ts";
 import { stmt } from "../statements.ts";
 import { GIVE_CONTROL } from "../bots/mac-level.ts";
 import { STOP_ASKING } from "../bots/stop-asking.ts";
@@ -1563,6 +1564,7 @@ const projectors: Record<string, Projector> = {
       `UPDATE messages SET status = 'whole'
        WHERE task_id = ? AND turn_id = ? AND role = 'bot' AND status = 'streaming'`,
     ).run(event.taskId, turnId);
+    firstAnswer(db, event);
   },
   "turn.cancelled"(db, event) {
     const messageId = value(event, "messageId");

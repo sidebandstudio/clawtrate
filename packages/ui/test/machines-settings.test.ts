@@ -9,6 +9,7 @@ import {
   type ClawtrateState,
   type ClawtrateBridge,
   type ConnectionState,
+  type EngineUpdateState,
   type FoundMachine,
   type HostInfo,
   type KeptMachineEntry,
@@ -513,6 +514,16 @@ describe("an SSH machine's phone", () => {
     ],
     ["phone-code-failed", "Couldn't make a code. Press Try again.", "Try again"],
     ["failed", "Couldn't make a code. Press Try again.", "Try again"],
+    [
+      "key-gone",
+      "homelab lost the key your devices check. To add a device, make a new key. Devices that check the old key must then be connected again.",
+      "Make a new key",
+    ],
+    [
+      "key-unreadable",
+      "Clawtrate can't read the key your devices check on homelab. Restart homelab first. If that doesn't help, make a new key. Every device then has to be added again.",
+      "Try again",
+    ],
   ])(
     "%s: the row's grey line in its words, with its one button where it is",
     (state, line, button) => {
@@ -765,6 +776,47 @@ describe("#3973: several computers over SSH", () => {
     expect(at(removed, "box")).not.toContain(">Connect again<");
   });
 
+  it("#6441: a computer that restarts on its update says so on its row and its page, in use or not, with no Retry until that wait is over", () => {
+    const box = (current: boolean, engineUpdate: EngineUpdateState) => {
+      const entry = {
+        id: "box",
+        target: "box",
+        name: "box",
+        current,
+        revoked: false,
+        removal: null,
+      };
+      const connection: ConnectionState = {
+        ...base,
+        ...(current && {
+          status: "reconnecting" as const,
+          otherComputer: { name: "box", host: "box", current: true, here: "this Mac" },
+        }),
+        machine: { kept: entry, list: [entry], run: null },
+      };
+      const machine = machinesOf(connection, [], "darwin", [
+        { ...hereHome, current: !current },
+        { ...sshHome("box", "box", false), current, engineUpdate },
+      ]).find((each) => each.name === "box")!;
+      return { machine, page: page(connection, machine) };
+    };
+    const restarting = { phase: "restarting" } as const;
+    const failed = { phase: "failed", reason: "not-running", asked: true } as const;
+    const away = box(false, restarting);
+    expect(stateOf(away.machine, null)).toEqual({ word: "Restarting…" });
+    expect(away.page).toContain(">Restarting…<");
+    expect(away.page).not.toContain(">Retry<");
+    const inUse = box(true, restarting);
+    expect(stateOf(inUse.machine, "Reconnecting…")).toEqual({ word: "Restarting…" });
+    expect(inUse.page).not.toMatch(/Reconnecting|Offline|>Retry</);
+    // The host stopped trying, or the restart took too long.
+    expect(stateOf(inUse.machine, "Not connected")?.word).toBe("Not connected");
+    const over = box(false, failed);
+    expect(stateOf(over.machine, null)).toEqual({ word: "Offline" });
+    expect(over.page).toContain(">Retry<");
+    expect(stateOf(box(true, failed).machine, null)).toEqual({ word: "Reconnecting…" });
+  });
+
   it("#4082: a computer over SSH whose session its engine ended says why on its page, and one offline or left by a failed removal doesn't", () => {
     const box = (
       revoked: boolean,
@@ -831,7 +883,10 @@ describe("#3973: several computers over SSH", () => {
     (kind, found) => {
       const way =
         kind === "code" ? "make a setup code there and paste it here" : "press Connect again";
-      const then = kind === "code" ? "paste a new setup code here" : "press Connect again";
+      const then =
+        kind === "code"
+          ? ". If that doesn't help, make a new key there, in Settings › Computers. Then paste a new setup code here."
+          : ", then press Connect again. If that doesn't help, make a new key.";
       const [word, title, line] =
         found === "other"
           ? [
@@ -842,7 +897,7 @@ describe("#3973: several computers over SSH", () => {
           : [
               "No key",
               "studio has no key to show",
-              `Clawtrate checks a computer's key before it signs in. Update and restart Clawtrate on studio first. If that doesn't help, make a new key there, in Settings › Computers or with this command in Terminal. Then ${then}.`,
+              `Clawtrate checks a computer's key before it signs in. Update and restart Clawtrate on studio first${then}`,
             ];
       const wait = { since: 1, failed: 1, gaveUp: { why: "key", found } } as const;
       const entry = {
@@ -871,7 +926,14 @@ describe("#3973: several computers over SSH", () => {
         expect(html).toContain(`${line}<`);
         expect(html).toContain(kind === "code" ? ">Paste a setup code<" : ">Connect again<");
         const command = "clawtrate-engine pair --new-key";
-        expect(html.replace(/<[^>]*>/g, "").includes(command)).toBe(found === "none");
+        // Over SSH its key is made from here; else the command stands behind Other ways alone.
+        const none = found === "none";
+        const [open, closed] = html.split("<details");
+        expect(open!.replace(/<[^>]*>/g, "")).not.toContain(command);
+        expect(closed?.replace(/<[^>]*>/g, "").includes(command) ?? false).toBe(
+          none && kind === "code",
+        );
+        expect(html.includes(">Make a new key<")).toBe(none && kind === "ssh");
         for (const button of [">Retry<", ">Try now<", ">Try again<", ">Switch<"])
           expect(html).not.toContain(button);
       }

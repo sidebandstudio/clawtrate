@@ -107,6 +107,7 @@
     "test/briefs.test.ts",
     "test/push-address.test.ts",
     "test/push-choices.test.ts",
-    "test/push-computers.test.ts"
+    "test/push-computers.test.ts",
+    "test/polyfills.test.ts"
   ]
 }

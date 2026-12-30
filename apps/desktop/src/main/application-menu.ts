@@ -110,7 +110,7 @@ export function applicationMenu(
     { role: "zoomIn", accelerator: "CmdOrCtrl+=" },
     { role: "zoomOut", accelerator: "CmdOrCtrl+-" },
     separator,
-    shortcut("Show Work Panel", "\\"),
+    shortcut("Show or Hide Work Panel", "\\"),
     separator,
     { role: "togglefullscreen" },
   );
