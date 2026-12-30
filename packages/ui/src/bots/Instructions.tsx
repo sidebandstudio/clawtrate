@@ -375,10 +375,12 @@ export function useInstructionsEditor({
     const file = now.name;
     const clean = { text: now.text, base: now };
     const draft = drafts[file];
-    const expected = draft && (copies.current.get(draft) ?? JSON.stringify(draft));
+    let expected = draft && (copies.current.get(draft) ?? JSON.stringify(draft));
     // Retire our cached edit independently. A failed local write can hide a newer stored one.
     const local = kept.get(key);
     if (local && expected && JSON.stringify(keptOf(key)?.[file]) === expected) {
+      // When only memory had room for the bot's creation time, the disk still has the old copy.
+      expected = local[file]?.adoptedFrom ?? expected;
       const rest = { ...local };
       delete rest[file];
       if (Object.keys(rest).length) kept.set(key, rest);
