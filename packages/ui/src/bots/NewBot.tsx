@@ -88,6 +88,7 @@ import {
   COST_CHANGED,
   costChanged,
   costChangedWords,
+  NOT_CHECKED,
   createCommand,
   DRAFT as KEPT,
   firstDraft,
@@ -111,7 +112,6 @@ import {
   canFinish,
   choicesUsable,
   comesDue,
-  createBecame,
   endLost,
   connectionKey,
   createGoing,
@@ -736,8 +736,9 @@ export function NewBot({
   const unchecked = uncheckedIn(accounts.accounts);
   // Not known to be lost while its subscription's own look is still to come, or its engine is asked.
   const heldLost = held && ready && !heldUsable && !unchecked && !own.ending;
-  // Its subscription's look ended with no result (#7012): the engine is asked to close its id. The
-  // bot it made opens. One it never had makes none any more, and the dialog is free again.
+  // Its subscription's look ended with no result (#7012), or its model costs other than its press
+  // showed: the engine is asked to close its id. The bot it made opens. One it never had makes none
+  // any more, and the dialog is free again.
   const ends =
     held &&
     ready &&
@@ -745,7 +746,8 @@ export function NewBot({
     own.made === undefined &&
     !createGoing(own) &&
     !preparing &&
-    (own.ending || (unchecked && lookedOn === connectionKey(connection)));
+    (own.ending ||
+      (unchecked ? lookedOn === connectionKey(connection) : costChanged(own.choices, accounts)));
   // One that can't go at all: a subscription picked in its place ends it, and the next press is a
   // new Create (#3931). Never while it is on its way: its answer may still be the bot it made.
   const stuck = held && own.unconfirmed && !createGoing(own) && !preparing && heldLost ? own : null;
@@ -789,47 +791,36 @@ export function NewBot({
       setShownFirst({ on: `${openedOn} ${account}`, model, effort, shown });
     } else setStepState("account");
   }
-  // Its model costs other than its press showed: it never goes again. The engine is asked, by its
-  // id, whether it made the bot: then that one opens, its request unsent in the message field.
-  // Otherwise the Create ends, and the person chooses and presses again.
-  const costs = stuck !== null && costChanged(stuck.choices, accounts);
+  const costs =
+    own?.ending === COST_CHANGED || (stuck !== null && costChanged(stuck.choices, accounts));
   // Asked once a connection, and again once a bot is listed that wasn't.
   const asks =
-    (costs || ends) && canSubmitHere && admin
+    ends && canSubmitHere && admin
       ? [own?.id, connectionKey(connection), listedSince(own, bots)].join("\n")
       : null;
   useEffect(() => {
     const asked = keptAttempt(openedOn, first);
     if (asks === null || asked === null) return;
     let wanted = true;
-    if (ends) {
-      const still = () => uncheckedIn(bridge.getState().accounts.accounts);
-      void endLost(bridge, asked, first, still).then((became) => {
-        const now = keptAttempt(openedOn, first);
-        if (!wanted || now?.id !== asked.id || became === null) return;
-        if ("made" in became) return void attemptHeld(now, first, became.made);
-        attemptDone(now, first);
-        if (!first) setCreateRefused(became.refused);
-        announce(createRefusedWords(now.choices.name, became.refused));
-      });
-      return () => {
-        wanted = false;
-      };
-    }
-    void createBecame(bridge, asked).then((became) => {
+    const why = () => {
+      const { accounts: listed } = bridge.getState();
+      if (uncheckedIn(listed.accounts)) return NOT_CHECKED;
+      return costChanged(asked.choices, listed) ? COST_CHANGED : null;
+    };
+    void endLost(bridge, asked, first, why).then((became) => {
       const now = keptAttempt(openedOn, first);
-      if (!wanted || now?.id !== asked.id || became === "later" || became === "never") return;
-      if (became !== "not-made") return void attemptHeld(now, first, became.made);
+      if (!wanted || now?.id !== asked.id || became === null) return;
+      if ("made" in became) return void attemptHeld(now, first, became.made);
       attemptDone(now, first);
-      if (!first) setCreateRefused(COST_CHANGED);
-      announce(createRefusedWords(now.choices.name, COST_CHANGED));
+      if (!first) setCreateRefused(became.refused);
+      announce(createRefusedWords(now.choices.name, became.refused));
     });
     return () => {
       wanted = false;
     };
     // `uncheckedIn` goes by the Create's own subscription, which is never another's.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [asks, ends, bridge, openedOn, first, announce]);
+  }, [asks, bridge, openedOn, first, announce]);
   // The engine said after this opened that a Create of an earlier start made no bot: its form is back,
   // whole, while nothing is typed in this one. Before paint, and never over words of the person's.
   const takesForm = !held && !preparing && isBlank(draft);
@@ -1471,7 +1462,8 @@ export function NewBot({
       announce(`Created ${name}`);
       // The request was written for the model as its press showed it. At another cost it isn't
       // sent: it waits in the message field, for the person to send.
-      const changed = costChanged(choices, bridge.getState().accounts);
+      const changed =
+        own?.ending === COST_CHANGED || costChanged(choices, bridge.getState().accounts);
       const request = changed ? "" : (sent.request ?? "");
       // The first message goes on the connection this dialog was read on, or not at all: the
       // person's own request, if Create and ask sent one. Nothing else is sent, in first setup
@@ -1687,7 +1679,7 @@ export function NewBot({
   const elsewhere = connection.gatewayId !== null && connection.gatewayId !== openedOn;
   const unconfirmed = held && !preparing && !finishing && !elsewhere;
   const cannotGo = costs ? costChangedWords(name) : choiceGoneWords(name);
-  const unconfirmedLine = heldLost ? cannotGo : unconfirmedWords(name);
+  const unconfirmedLine = heldLost || costs ? cannotGo : unconfirmedWords(name);
 
   const notCreated = createRefused && !preparing && (
     <Note tone="danger" testId="create-not-sent">

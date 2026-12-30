@@ -10,11 +10,16 @@ export interface Device {
   purpose: Purpose;
 }
 
+interface Version {
+  startedAt: number;
+  revision: number;
+}
+
 export interface Store {
   register(device: Device, address?: string): string | undefined;
   find(address: string): Device | undefined;
   /** The newest for each engine: a phone gives all of its computers one address. */
-  keep(address: string, engineId: string, sealed: string): void;
+  keep(address: string, engineId: string, sealed: string, version?: Version): void;
   widgets(address: string): string[];
   drop(address: string, token: string): boolean;
   close(): void;
@@ -68,7 +73,22 @@ export function openStore(path: string, now = Date.now): Store {
   );
   const dropRow = db.prepare("DELETE FROM devices WHERE address = ? AND token = ?");
   const dropDestination = db.prepare("DELETE FROM destinations WHERE address = ? AND token = ?");
-  const keep = db.prepare("INSERT OR REPLACE INTO widgets VALUES (?, ?, ?, ?)");
+  if (
+    !db
+      .prepare("PRAGMA table_info(widgets)")
+      .all()
+      .some((row) => row.name === "startedAt")
+  ) {
+    db.exec(
+      "BEGIN; ALTER TABLE widgets ADD COLUMN startedAt INTEGER; ALTER TABLE widgets ADD COLUMN revision INTEGER; COMMIT",
+    );
+  }
+  const keep =
+    db.prepare(`INSERT OR REPLACE INTO widgets (address, engine, sealed, expires, startedAt, revision)
+    SELECT ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (
+      SELECT 1 FROM widgets WHERE address = ? AND engine = ? AND startedAt IS NOT NULL
+      AND (? IS NULL OR (startedAt, revision) >= (?, ?))
+    )`);
   const trim = db.prepare(
     "DELETE FROM widgets WHERE address = ? AND rowid NOT IN (SELECT rowid FROM widgets WHERE address = ? ORDER BY rowid DESC LIMIT ?)",
   );
@@ -105,8 +125,21 @@ export function openStore(path: string, now = Date.now): Store {
       }
     },
     find: (address) => findRow.get(address, address) as Device | undefined,
-    keep(address, engineId, sealed) {
-      keep.run(address, engineId, sealed, now() + WEEK);
+    keep(address, engineId, sealed, version) {
+      const { startedAt = null, revision = null } = version ?? {};
+      keep.run(
+        address,
+        engineId,
+        sealed,
+        now() + WEEK,
+        startedAt,
+        revision,
+        address,
+        engineId,
+        startedAt,
+        startedAt,
+        revision,
+      );
       trim.run(address, address, MAX_ENGINES);
     },
     widgets: (address) => read.all(address, now()).map((row) => String(row.sealed)),
