@@ -1645,7 +1645,14 @@ export function Composer({
     </Txt>
   );
   const stopButton = action && (
-    <Round testID="stop" label={redact(action.name)} fill="bg-bubble" onPress={stop}>
+    <Round
+      // A press held while the next run starts must not stop that one.
+      key={view.stoppable?.id}
+      testID="stop"
+      label={redact(action.name)}
+      fill="bg-bubble"
+      onPress={stop}
+    >
       <View style={{ width: 10, height: 10, borderRadius: 2.5, backgroundColor: c.text }} />
     </Round>
   );

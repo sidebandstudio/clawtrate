@@ -43,8 +43,8 @@ import { useBridge } from "../bridge.tsx";
 import { modalOver } from "../bots/on-top.ts";
 import { useSpokenReplies } from "../call-offered.ts";
 import { findHistory, searchEarlier } from "../find-history.ts";
-import { homeName, namesHomes } from "../computer-title.ts";
-import { gatewayLabel, rowTime, stampTime } from "../format.ts";
+import { namesHomes } from "../computer-title.ts";
+import { gatewayLabel, homeLabel, rowTime, stampTime } from "../format.ts";
 import { ClockIcon, FileIcon, LinkIcon, PaletteIcon, SearchIcon, SettingsIcon } from "../icons.tsx";
 import { offersLanguage, useLanguages } from "../speech-languages.ts";
 import { useSpeechServices } from "../speech-services.ts";
@@ -573,7 +573,7 @@ export function SearchPalette({
             .map((home) => ({
               home,
               id: home.id,
-              on: homeName(home.name).name,
+              on: homeLabel(home),
               bots: listedBots(home),
               names: new Map(botsToldApart(home.bots).map(({ id, name }) => [id, name])),
               tasks: Object.values(listedTasks(home)).flatMap((list) => {
@@ -596,7 +596,7 @@ export function SearchPalette({
       bot,
       task,
       title: taskByKey.get(task.key)!.title,
-      name: others && here ? `${botName(bot.id)} on ${homeName(here.name).name}` : botName(bot.id),
+      name: others && here ? `${botName(bot.id)} on ${homeLabel(here)}` : botName(bot.id),
       homeId: undefined as string | undefined,
     }));
     for (const { home, bots, names, on, tasks } of elsewhere) {
@@ -1447,34 +1447,40 @@ export function SearchPalette({
       return bot ? <Avatar bot={bot} /> : null;
     };
 
-    const botRows: Row[] = listedBotsNow
-      .filter((bot) => findIn(bot.name, query))
-      .map((bot: Bot) => ({
-        key: `bot:${bot.id}`,
+    const botRow = (bot: Bot, name: string, home?: { id: string; on: string }): Row => {
+      // A shared name already includes its label and, if needed, its place among the others.
+      const theme = name === bot.name ? bot.theme : null;
+      return {
+        ...(home && { remote: true as const }),
+        key: home ? `bot:${home.id}:${bot.id}` : `bot:${bot.id}`,
         kind: "bot",
-        name: botRowName(bot),
+        name: botRowName({ name, theme }) + (home ? `, on ${home.on}` : ""),
         lead: <Avatar bot={bot} />,
-        first: <Marked text={bot.name} query={query} />,
-        second: bot.theme ?? undefined,
+        first: (
+          <span title={name}>
+            <Marked text={name} query={query} />
+          </span>
+        ),
+        second: home ? (
+          <span className="s-computer">{theme ? `${theme} · ${home.on}` : home.on}</span>
+        ) : (
+          theme
+        ),
         hint: "Open",
         ...nameRank(bot.name, query),
-        open: () => onOpen({ kind: "bot", botId: bot.id }),
-      }));
-    for (const { id: homeId, on, bots } of elsewhere)
-      for (const bot of bots)
+        open: () =>
+          home
+            ? onOpen({ kind: "away", homeId: home.id, botId: bot.id })
+            : onOpen({ kind: "bot", botId: bot.id }),
+      };
+    };
+    const botRows = listedBotsNow
+      .filter((bot) => findIn(bot.name, query))
+      .map((bot) => botRow(bot, botName(bot.id)));
+    for (const home of elsewhere)
+      for (const bot of home.bots)
         if (findIn(bot.name, query))
-          botRows.push({
-            key: `bot:${homeId}:${bot.id}`,
-            remote: true,
-            kind: "bot",
-            name: `${botRowName(bot)}, on ${on}`,
-            lead: <Avatar bot={bot} />,
-            first: <Marked text={bot.name} query={query} />,
-            second: bot.theme ? `${bot.theme} · ${on}` : on,
-            hint: "Open",
-            ...nameRank(bot.name, query),
-            open: () => onOpen({ kind: "away", homeId, botId: bot.id }),
-          });
+          botRows.push(botRow(bot, home.names.get(bot.id) ?? bot.name, home));
     out.push({
       id: "bots",
       name: "Bots",
@@ -1549,7 +1555,7 @@ export function SearchPalette({
           first: <Marked text={task.title} query={query} />,
           second: (
             <>
-              {`${name} · ${on}`}
+              <span className="s-computer">{`${name} · ${on}`}</span>
               <ResultAge at={task.updatedAt} />
             </>
           ),

@@ -1339,7 +1339,10 @@ test("F-278: Delete asks first, with Cancel focused; Delete removes the task and
   await expect(taskRow(page, "Certificate renewal")).toHaveCount(0);
   await expect(taskRow(page, "Router firmware")).toBeFocused();
   expect(await sent(page, "deleteTask")).toEqual([
-    { type: "deleteTask", key: "agent:otto:cert-renewal", stamp: expect.any(Object), seen: 0 },
+    {
+      ...{ type: "deleteTask", key: "agent:otto:cert-renewal", stamp: expect.any(Object), seen: 0 },
+      reviewedApps: 0,
+    },
   ]);
   // A running task says its run is stopped first.
   await taskMenu(page, "Rotate the logs");

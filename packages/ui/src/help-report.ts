@@ -3,12 +3,18 @@ import type { FailureKind } from "@clawtrate/engine/wire";
 import { ENGINE_AGENT_NAMES } from "./bots/words.ts";
 import { ATTEMPT_WORDS, REPAIR_WORDS, SOURCE_URL } from "./help-prompt.ts";
 
+export const REPORT_CONTACT = "https://sideband.studio/contact";
+
 export const REPORT_WORDS = {
   title: "Report a problem",
   edit: "Describe what happened. You can edit the whole report. Leave out private details.",
   field: "Problem report",
   copy: "Copy report",
   copied: "Report copied.",
+  contact: "Write to us privately",
+  contactNotice: "Only the Clawtrate team reads this. Paste the report there.",
+  contactManual:
+    "The report is selected. Copy it with your keyboard, then press “Write to us privately” again.",
   github: "Open on GitHub",
   notice: "GitHub reports are public. You need a GitHub account to post one.",
   paste:
