@@ -20,7 +20,7 @@ import {
 import { FILE_GONE, type HandedFile, type Message } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { mailCopiesKept } from "../fold/cards.ts";
-import { isHandedPicture } from "../fold/transcript.ts";
+import { isHandedPicture, ownDocument } from "../fold/transcript.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo } from "./bots.ts";
@@ -38,7 +38,7 @@ const NO_MESSAGES: readonly Message[] = [];
  * A file the task's conversation shows from a bot, in what this client holds of it: one its bot
  * handed over, one that came with another bot's message, or one its bot sent another bot, which is
  * a file of the task that message started. Else one of an exchange read here (`exchangedFile`).
- * Never one the person gave.
+ * A person's own documents open here too, once sent.
  */
 function shownFile(
   client: EngineClient,
@@ -63,12 +63,19 @@ function shownFile(
     };
   }
   for (const message of record?.messages ?? NO_MESSAGES) {
-    const files = message.role === "bot" ? [message.file] : message.fromBot ? message.files : [];
+    if (message.role !== "person" && message.role !== "bot") continue;
+    const files = message.role === "bot" ? [message.file] : message.files;
     const file = files.find((each) => each?.id === id);
-    if (file) {
-      const { name, type, size } = file;
-      return { id, name, type, size, taskId, ...(message.role !== "bot" && { incoming: true }) };
-    }
+    if (!file) continue;
+    if (
+      message.role === "person" &&
+      !message.fromBot &&
+      (!ownDocument(message, file) ||
+        record?.turns.some((turn) => turn.messageId === message.id && turn.status === "queued"))
+    )
+      continue;
+    const { name, type, size } = file;
+    return { id, name, type, size, taskId, ...(message.role !== "bot" && { incoming: true }) };
   }
   for (const { startedTaskId, askedFiles } of record?.items ?? []) {
     const file = askedFiles?.find((each) => each.id === id);
@@ -199,7 +206,7 @@ async function allHanded(
   return all;
 }
 
-/** A file a person gave with a message of the task: only a save asks for one, never a read here. */
+/** Save can also ask for the original of a picture the person gave. */
 const givenFile = (client: EngineClient, taskId: string, id: string) =>
   client
     .record(taskId)
@@ -301,7 +308,7 @@ export const HANDED_COMMANDS = {
       ? read
       : { status: "failed", message: PICTURE_FAILED };
   },
-  /** A file from a bot, its bytes as the engine serves them, up to what a viewer takes. */
+  /** A file in the chat, its bytes as the engine serves them, up to what a viewer takes. */
   async readChatFile(command, viewer): Promise<ChatFileRead> {
     heldTo(viewer.client, command.stamp);
     const key = shownIn(viewer, command.key, command.artifactId);

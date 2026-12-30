@@ -15,6 +15,7 @@ import {
   cleanLine,
   cutText,
   emptyActivity,
+  guessKind,
   type EngineLine,
   type InterSessionMessage,
   isDrawnPictureSize,
@@ -87,14 +88,25 @@ const ROLES: Record<string, TranscriptItem["role"]> = {
   system: "system",
 };
 
+export const ownDocument = (message: Message, file: TaskFile) =>
+  message.role === "person" &&
+  senderOf(message) === null &&
+  (!message.from || message.from.you) &&
+  !message.writerUnknown &&
+  !message.cantChange &&
+  message.handed !== false &&
+  !isShownPictureType(file.type) &&
+  file.type !== "application/vnd.clawtrate.page" &&
+  !["audio", "video", "picture"].includes(guessKind(file.name));
+
 /** The files a person sent with a message, as a screen draws them. */
-const attachmentsOf = (message: Message) =>
+const attachmentsOf = (message: Message, delivered: boolean) =>
   message.files.map((file) => ({
     fileName: file.name,
     mimeType: file.type,
     sizeBytes: file.size,
-    // Only for a picture drawn from a smaller copy: any other is held whole as it is drawn.
-    ...(isShownPictureType(file.type) && isReducedPictureSize(file.size) && { fileId: file.id }),
+    ...(((delivered && ownDocument(message, file)) ||
+      (isShownPictureType(file.type) && isReducedPictureSize(file.size))) && { fileId: file.id }),
   }));
 
 /**
@@ -854,7 +866,7 @@ function itemOf(
     ...(message.directInstruction === true && { directInstruction: true as const }),
     ...(branchable && { branchable: true }),
     ...(brief ? { brief: true as const } : {}),
-    ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
+    ...(message.files.length > 0 ? { attachments: attachmentsOf(message, sender === null) } : {}),
     ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
     ...(message.app && { app: message.app }),
     ...(message.quotes && { quotes: message.quotes }),
@@ -1182,7 +1194,7 @@ function outgoing(
     leftAt: message.createdAt,
     createdAt: message.createdAt,
     error: null,
-    attachments: attachmentsOf(message),
+    attachments: attachmentsOf(message, false),
     ...(message.app && { app: message.app }),
     ...(message.quotes && { quotes: message.quotes }),
     ...(message.replyTo && {

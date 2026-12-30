@@ -4,7 +4,8 @@ import { fromBase64, type BridgeCommand, type ChatPicture } from "@clawtrate/cor
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
-import { BotFiles } from "../src/components/BotFiles.tsx";
+import { SentFiles } from "../src/components/SentFiles.tsx";
+import { BotFile, BotFiles } from "../src/components/BotFiles.tsx";
 import { SHARE_WORDS, type ShareFile } from "../src/host/share.ts";
 import { createInlinePictures, DISPLAY_PIXELS } from "../src/inline-pictures.ts";
 import { DARK } from "../src/theme/tokens.ts";
@@ -318,6 +319,37 @@ it.each(["row leaves", "gateway changes"] as const)(
     expect(images()).toHaveLength(0);
   },
 );
+
+it("#8423: a document you sent opens beside chat by its stored id and offers Save", async () => {
+  const onOpen = vi.fn();
+  phone(vi.fn());
+  await act(async () => {
+    tree = create(
+      createElement(SentFiles, {
+        taskKey: key,
+        messageKey: "sent",
+        files: [
+          { fileId: artifactId, fileName: "Map.pdf", mimeType: "application/pdf", sizeBytes: 4 },
+        ],
+        onScreen: false,
+        renderDocument: (file) =>
+          createElement(BotFile, {
+            key: file.artifactId,
+            file,
+            taskKey: key,
+            drawnOn: stamp,
+            canLoad: true,
+            onScreen: false,
+            fill: false,
+            onOpen,
+          }),
+      }),
+    );
+  });
+  await act(async () => host("bot-file-info").props.onPress({ nativeEvent: {} }));
+  expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ artifactId, name: "Map.pdf" }));
+  expect(host("bot-file-save").props.accessibilityLabel).toBe("Save Map.pdf");
+});
 
 it("F-115: opening a file beside chat carries its send time to the reader", async () => {
   const onOpen = vi.fn();

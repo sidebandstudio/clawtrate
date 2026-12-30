@@ -1,10 +1,10 @@
 // The files a person sent, on their message's side (F-557), as the desktop shows them
 // (`packages/ui/src/SentFiles.tsx`): every file above the words, in the order sent. A picture is
 // read once it is on screen: a quiet placeholder keeps its place while it loads, and a tap opens
-// it larger. A line shows only when it can't be shown, with Try again when the read failed. Any
-// other file is its name and size.
+// it larger. A line shows only when it can't be shown, with Try again when the read failed. A sent
+// document opens like one from a bot.
 
-import { pictureBytes, pictureFileName, type SentAttachment } from "@clawtrate/core";
+import { pictureBytes, pictureFileName, type ChatFile, type SentAttachment } from "@clawtrate/core";
 import {
   useEffect,
   useLayoutEffect,
@@ -41,6 +41,7 @@ import {
 import { loadSentPicture } from "../sent-pictures.ts";
 import { createViewer } from "../host/share.ts";
 import { S, useTheme, type Theme } from "../theme/index.ts";
+import { sentDocument } from "../../../../packages/ui/src/work/file-kind.ts";
 import { shownStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { CloseIcon, FileIcon, ShareIcon } from "./icons.tsx";
 import { Button, SHEET_TURNS, Txt } from "./ui.tsx";
@@ -423,12 +424,14 @@ export function SentFiles({
   messageKey,
   files,
   onScreen,
+  renderDocument,
   children,
 }: {
   taskKey: string;
   messageKey: string | null;
   files: readonly SentAttachment[];
   onScreen: boolean;
+  renderDocument?: ((file: ChatFile) => ReactNode) | undefined;
   /** The person's words, when the message has them. */
   children?: ReactNode;
 }) {
@@ -441,8 +444,10 @@ export function SentFiles({
           testID="sent-files"
           style={{ alignSelf: "stretch", alignItems: "flex-end", gap: 6 }}
         >
-          {files.map((file, index) =>
-            drawsAsPicture(file) ? (
+          {files.map((file, index) => {
+            const document = sentDocument(file);
+            if (document && renderDocument) return renderDocument(document);
+            return drawsAsPicture(file) ? (
               <SentPicture
                 key={index}
                 taskKey={taskKey}
@@ -453,8 +458,8 @@ export function SentFiles({
               />
             ) : (
               <FileLine key={index} file={file} line={null} testID="sent-file" />
-            ),
-          )}
+            );
+          })}
         </View>
       )}
       {children}

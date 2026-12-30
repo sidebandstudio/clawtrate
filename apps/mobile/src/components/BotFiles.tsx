@@ -158,7 +158,7 @@ function usePreview(
   return { viewer, active, reading, opener, error, setError, open };
 }
 
-function BotFile({
+export function BotFile({
   taskKey,
   file,
   drawnOn,

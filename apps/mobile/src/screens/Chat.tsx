@@ -136,7 +136,7 @@ import {
   notAskedWords,
   type SetupAsk,
 } from "../../../../packages/ui/src/bots/setup-ask.ts";
-import { BotFiles } from "../components/BotFiles.tsx";
+import { BotFile, BotFiles } from "../components/BotFiles.tsx";
 import { ServiceCard, useServiceCards } from "../components/ServiceCard.tsx";
 import { ApprovalCard } from "../components/ApprovalCard.tsx";
 import { AppTag } from "../components/AppTile.tsx";
@@ -771,6 +771,19 @@ function RowView({
           taskKey={taskKey}
           messageKey={row.messageKey}
           files={row.files}
+          renderDocument={
+            files &&
+            ((file) => (
+              <BotFile
+                key={file.artifactId}
+                taskKey={taskKey}
+                file={file}
+                {...files}
+                onScreen={onScreen}
+                fill={false}
+              />
+            ))
+          }
           onScreen={onScreen}
         >
           {bubble}
