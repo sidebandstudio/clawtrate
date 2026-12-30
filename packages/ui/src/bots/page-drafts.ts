@@ -11,8 +11,11 @@ import {
   draftKeys,
   dropDrafts,
   isSecretDraft,
+  keepDraftHere,
+  letGoTyped,
   onDropped,
   readDraft,
+  removeStoredDraft,
   storage,
   unkeptDrafts,
   writeDraft,
@@ -80,22 +83,25 @@ function fits(key: string, words: string): boolean {
   return long <= LONG_CHARS && all <= HALF_CHARS;
 }
 
-const kept = new Map<string, unknown>();
+// Keep the exact copy read or last written here. Parsing can reorder fields or leave some out.
+const kept = new Map<string, { draft: unknown; stored: string }>();
 const readers = new Set<() => void>();
 const keyOf = (scope: string | null, botId: string, page: Page) =>
   `${scope ?? ""}|${page}:${botId}`;
 
 function draftAt<T>(key: string, kind: DraftKind<T>): T {
-  if (kept.has(key)) return kept.get(key) as T;
+  const here = kept.get(key);
+  if (here) return here.draft as T;
+  const stored = readDraft(key);
   let draft: T | null = null;
   try {
-    const value: unknown = JSON.parse(readDraft(key) || "null");
+    const value: unknown = JSON.parse(stored || "null");
     if (typeof value === "object" && value !== null)
       draft = kind.parse(value as Record<string, unknown>);
   } catch {
     // Not a draft this page wrote.
   }
-  kept.set(key, draft ?? kind.blank);
+  kept.set(key, { draft: draft ?? kind.blank, stored: draft === null ? "" : stored });
   return draft ?? kind.blank;
 }
 
@@ -105,15 +111,21 @@ const wordsOf = <T>(kind: DraftKind<T>, draft: T) => {
   return stored !== null && kind.typed(stored) ? JSON.stringify(stored) : "";
 };
 
-function keep<T>(key: string, kind: DraftKind<T>, was: T, draft: T): void {
-  kept.set(key, draft);
+function keep<T>(key: string, kind: DraftKind<T>, draft: T): void {
+  const here = { draft, stored: kept.get(key)?.stored ?? "" };
+  kept.set(key, here);
   const words = wordsOf(kind, draft);
-  // What is kept there is let go only for a draft of this window's own: with none, it is another's.
-  if (words !== "" || wordsOf(kind, was) !== "") {
-    const isKept = fits(key, words);
-    // One held in memory alone stays so until it is empty: it is emptied first once it fits again.
-    if (isKept && isSecretDraft(key)) writeDraft(key, "");
-    writeDraft(key, words, !isKept);
+  if (!words || !fits(key, words)) {
+    // A save, Cancel or a change to a file held only here ends just our stored copy.
+    if (here.stored) removeStoredDraft(key, here.stored);
+    here.stored = "";
+    if (words) keepDraftHere(key, words);
+    else letGoTyped(key);
+  } else {
+    // A draft too long to keep now fits again.
+    if (isSecretDraft(key)) letGoTyped(key);
+    writeDraft(key, words);
+    if (!unkeptDrafts().has(key)) here.stored = words;
   }
   for (const read of [...readers]) read();
 }
@@ -139,7 +151,7 @@ export function usePageDraft<T>(
     (next: (was: T) => T) => {
       const was = draftAt(key, kind);
       const now = next(was);
-      if (now !== was) keep(key, kind, was, now);
+      if (now !== was) keep(key, kind, now);
     },
     [key, kind],
   );
@@ -165,8 +177,8 @@ export function movePageDraft<T>(
   ) as [string, string];
   const [was, other] = [draftAt(here, kind), draftAt(there, kind)];
   if (!kind.typed(was) || kind.typed(other)) return;
-  keep(there, kind, other, was);
-  keep(here, kind, was, kind.blank);
+  keep(there, kind, was);
+  keep(here, kind, kind.blank);
 }
 
 /** Whether a page's give is out, and how many of its gives were answered, refused ones included. */

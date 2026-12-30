@@ -621,6 +621,15 @@ describe("each changed line, on the engine and on a gateway", () => {
     expect(unconfirmed()).toBe(UNCONFIRMED);
   });
 
+  it("#7291: an answered engine card draws no conclusion about the sending device from missing gateway events", () => {
+    for (const on of ["this Mac", "Studio"])
+      expect(settlingRaw(true, [], [], on)).toEqual({ events: [], notes: [] });
+    expect(settlingRaw(true, [], []).notes).toEqual([
+      "This app did not receive the gateway's record of how it was settled.",
+      "This app sent nothing to settle it.",
+    ]);
+  });
+
   it("approvals and their Raw", () => {
     const card = {
       kind: "plugin",
@@ -641,9 +650,6 @@ describe("each changed line, on the engine and on a gateway", () => {
     const closed = { ...(card as object), status: "closed", decision: null } as never;
     expect(resolvedView(closed, [], undefined, undefined, "this Mac").sentence).toBe(
       "This request was settled while this app was not watching. How it was settled wasn't recorded.",
-    );
-    expect(settlingRaw(true, [], [], "this Mac").notes[0]).toBe(
-      "This app did not receive this Mac's record of how it was settled.",
     );
     expect(rawPlace("this Mac")).toEqual({
       region: "What this Mac sent",
