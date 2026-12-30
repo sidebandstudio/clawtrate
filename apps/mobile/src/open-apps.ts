@@ -26,7 +26,7 @@ export type OpenApp = {
 };
 
 export type OpenApps = {
-  waitingEntries(): Promise<number | null>;
+  waitingEntries(appId?: string): Promise<number | null>;
   /**
    * Opens the app, once its engine is there. With `trial`, a design's own collections, it is on a
    * copy of the records that goes with `release`; else every place that holds it has the same one.
@@ -335,11 +335,12 @@ export function createOpenApps(
       await store.delete(item);
       reading = Promise.resolve({});
     },
-    async waitingEntries() {
+    async waitingEntries(appId) {
       const kept = await read().catch(() => null);
       if (!kept) return null;
       let count = 0;
-      for (const { writes } of Object.values(kept)) {
+      for (const [id, { writes }] of Object.entries(kept)) {
+        if (appId !== undefined && id !== appId) continue;
         if (writes === undefined) continue;
         const entries = countStoredAppWrites(writes);
         // Restoring skips damaged entries. Forget needs the whole count.

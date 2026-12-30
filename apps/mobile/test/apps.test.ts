@@ -18,7 +18,7 @@ import { Alert } from "react-native";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { listDay } from "../../../packages/ui/src/format.ts";
-import type { AppActions } from "../src/app-actions.ts";
+import { useAppActions, type AppActions } from "../src/app-actions.ts";
 import { APP_SYMBOLS, appLine, APPS_WORDS as W, keptApps } from "../src/presentation/apps.ts";
 import { AppCard } from "../src/components/AppCard.tsx";
 import { OpenAppContext } from "../src/file-links.ts";
@@ -75,6 +75,7 @@ vi.mock("../src/runtime.ts", () => {
     send: (command: BridgeCommand) => send(command),
     client: { store: { get: () => latest } },
     redact: (text: string) => text,
+    openApps: { waitingEntries: (id: string) => waiting(id) },
     engine: true,
   };
   return { useRuntime: () => runtime, useClawtrateState: () => latest };
@@ -124,6 +125,7 @@ const withApps = (
 let latest: ClawtrateState;
 let view: ReactTestRenderer;
 const send = vi.fn<(command: BridgeCommand) => Promise<unknown>>(async () => undefined);
+const waiting = vi.fn(async (_id: string) => 0);
 const actions = {
   pin: vi.fn(),
   rename: vi.fn(),
@@ -422,6 +424,79 @@ describe("app history", () => {
       .findAll(ofType("Text"))
       .map((node) => node.children.join(""))
       .join(" ");
+
+  it("#8450: Delete for good counts changes waiting for this page and checks again on press", async () => {
+    send.mockResolvedValueOnce([{ ...removed, page: true, recordCount: 0 }]);
+    waiting.mockResolvedValueOnce(1).mockResolvedValueOnce(2);
+    await history("Recently deleted");
+    await press("app-purge-Sets");
+    expect(waiting).toHaveBeenCalledWith(sets.id);
+    const [, body, buttons] = vi.mocked(Alert.alert).mock.lastCall!;
+    expect(body).toContain("everything saved on it");
+    expect(body).not.toContain("0 entries");
+    expect(body).toContain("1 unsaved change on this device");
+    await act(async () => buttons!.find((b) => b.style === "destructive")!.onPress!());
+    expect(vi.mocked(Alert.alert).mock.lastCall![1]).toContain("2 unsaved changes on this device");
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("#8454: What changed follows a burst of edits and keeps earlier rows while reading", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const earlier = { ...change, change: 3, title: "Press" };
+    send
+      .mockResolvedValueOnce({ changes: [change], next: 4 })
+      .mockResolvedValueOnce({ changes: [earlier], next: null });
+    await history("What changed");
+    await press("app-earlier");
+    const pending = deferred<unknown>();
+    send.mockReturnValueOnce(pending.promise);
+    for (const changed of [5, 6, 7]) {
+      const state = withApps([{ ...sets, changed }]);
+      await act(async () =>
+        view.update(
+          createElement(
+            ThemeContext.Provider,
+            { value: themeFor("dark") },
+            createElement(AppHistory, { state, page: "What changed", appId: sets.id, onClose }),
+          ),
+        ),
+      );
+    }
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(text()).toContain("Press");
+    await act(async () =>
+      pending.resolve({
+        changes: [{ ...change, change: 7, title: "Row" }, { ...change, undoable: false }, earlier],
+        next: null,
+      }),
+    );
+    expect(text()).toContain("Row");
+    expect(text()).toContain("Press");
+    expect(byId("app-undo-4")).toHaveLength(0);
+  });
+
+  it("#8454: Use it accepts only the design still waiting for an answer", async () => {
+    let actions: AppActions;
+    function Page() {
+      actions = useAppActions(onClose);
+      return null;
+    }
+    await draw(withApps([sets]), createElement(Page));
+    actions!.answerDesign({ ...sets, proposed: 3 }, true);
+    expect(send).toHaveBeenCalledWith({
+      type: "useAppVersion",
+      appId: sets.id,
+      n: 3,
+      proposalOnly: true,
+      stamp,
+    });
+  });
 
   it("#7033: changes group by day across pages, keep their cursor on failure and say why Undo was refused", async () => {
     const restored = { ...change, change: 5, op: "add", restored: true, undoable: false };

@@ -3,13 +3,17 @@ import type {
   AppActivity,
   AppDetail,
   BridgeCommand,
+  ClawtrateState,
   RemovedApp,
 } from "../packages/core/src/index.ts";
 import { rail, sent, setState, surface, view } from "./apps-helpers.ts";
-import { contextFor, expect, openFixture, picture, SIZES, THEMES } from "./fixture.ts";
+import { contextFor, expect, openFixture, picture, pictureOnly, SIZES, THEMES } from "./fixture.ts";
 
 type FixtureWindow = {
-  clawtrateFixture: { invoke(command: BridgeCommand): Promise<unknown> };
+  clawtrateFixture: {
+    getState(): ClawtrateState;
+    invoke(command: BridgeCommand): Promise<unknown>;
+  };
 };
 
 const history = (page: Page) => page.getByTestId("app-history");
@@ -227,6 +231,41 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440"))
         await page.keyboard.press("Escape");
         await expect(view(page).getByRole("button", { name: "Recently deleted" })).toHaveCount(0);
       });
+      test("#8450: Delete for good follows changes waiting on this device", async ({ page }) => {
+        await start(page, "apps=refused");
+        await library(page);
+        await open(page, "Delete…");
+        await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+        await deleted(page);
+        await history(page).getByRole("button", { name: "Delete for good…" }).click();
+        const confirm = page.getByRole("alertdialog");
+        await expect(confirm).toContainText("196 entries");
+        await expect(confirm).toContainText("1 unsaved change on this device");
+        await pictureOnly(page).toHaveScreenshot(`apps-history-waiting-${theme}-${size.name}.png`);
+        await page.evaluate(() => {
+          const key = Object.keys(localStorage).find((key) => key.endsWith(":write-waiting"))!;
+          localStorage.removeItem(key);
+          window.dispatchEvent(new StorageEvent("storage", { key }));
+        });
+        await expect(confirm).not.toContainText("on this device");
+      });
+
+      test("#8450: Delete for good includes what the saved page keeps without an entry count", async ({
+        page,
+      }) => {
+        await start(page, "apps=filled");
+        await library(page);
+        await view(page).getByRole("button", { name: "More for Garden club budget" }).click();
+        await page.getByRole("menuitem", { name: "Delete…" }).click();
+        await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+        await deleted(page);
+        await history(page).getByRole("button", { name: "Delete for good…" }).click();
+        const confirm = page.getByRole("alertdialog");
+        await expect(confirm).toContainText("The page and everything saved on it will be lost.");
+        await expect(confirm).not.toContainText("0 entries");
+        await pictureOnly(page).toHaveScreenshot(`apps-history-page-${theme}-${size.name}.png`);
+      });
+
       test("#7130: Restore refuses an earlier deletion and shows the new row for another look", async ({
         page,
       }) => {
@@ -353,6 +392,36 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440"))
 
 test.describe("app history reads", () => {
   test.use(contextFor(SIZES[0]!));
+
+  test("#8454: What changed keeps the focused earlier row when its Undo goes away", async ({
+    page,
+  }) => {
+    await openFixture(page, "apps=some");
+    await work(page);
+    await open(page, "What changed…");
+    const list = history(page);
+    await list.getByText("Show earlier changes").click();
+    const row = list.locator(".a-event").nth(70);
+    const id = await row.locator("[id]").getAttribute("id");
+    await row.getByText("Undo").focus();
+    const top = (await row.boundingBox())!.y;
+    await page.evaluate((id) => {
+      const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
+      const { gatewayId, target } = fixture.getState().connection;
+      return fixture.invoke({
+        type: "undoAppChange",
+        appId: "app-workouts",
+        change: Number(id!.slice("change-".length)),
+        stamp: { gatewayId, target },
+      });
+    }, id);
+    await expect(list.locator(".a-event").first()).toContainText("Removed");
+    const previous = list.locator("#" + id);
+    await expect(previous.locator("..").getByText("Undo")).toHaveCount(0);
+    await expect(previous).toBeFocused();
+    await expect(previous).toBeInViewport();
+    expect(Math.abs((await previous.locator("..").boundingBox())!.y - top)).toBeLessThan(2);
+  });
 
   test("#6984: Export names the whole app and each collection even when labels match", async ({
     page,

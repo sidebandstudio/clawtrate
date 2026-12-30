@@ -177,6 +177,7 @@ export interface AppDetail extends AppSummary {
 export interface RemovedApp extends AppSummary {
   removedAt: number;
   purgedAt: number;
+  page?: true;
   readOnly?: true;
   recordCount: number;
 }

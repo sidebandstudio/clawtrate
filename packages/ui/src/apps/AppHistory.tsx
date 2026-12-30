@@ -7,15 +7,18 @@ import {
   type GatewayStamp,
   type RemovedApp,
 } from "@clawtrate/core";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { Confirm, Dialog } from "../bots/Dialog.tsx";
 import { clockTime, daysAgo, listDay } from "../format.ts";
 import { BackIcon, CloseIcon } from "../icons.tsx";
 import { forgetAppWrites } from "../kept-drafts.ts";
 import { browserDownload, hostSave } from "../work/download.ts";
+import { useActivityUpdates } from "./activity.ts";
 import { AppTile } from "./AppTile.tsx";
-import { activityValue, entryFacts, verb, who } from "./words.ts";
+import { onEntryCopy } from "./entry-copy.ts";
+import { pendingAppWrites } from "./open-apps.ts";
+import { activityValue, entryFacts, purgeBody, verb, who } from "./words.ts";
 
 export type HistoryPage = "Designs" | "What changed" | "Export" | "Recently deleted";
 const undone = { add: "Removed", update: "Reverted changes to", remove: "Restored" };
@@ -55,9 +58,21 @@ export function AppHistory({
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [purge, setPurge] = useState<RemovedApp | null>(null);
+  const [pending, setPending] = useState(0);
   const [attempt, setAttempt] = useState(0);
   const title = useRef<HTMLHeadingElement>(null);
   const { gatewayId, target } = stamp;
+  useLayoutEffect(() => {
+    if (!purge || !gatewayId) return;
+    const read = () => setPending(pendingAppWrites(gatewayId, purge.id));
+    read();
+    globalThis.addEventListener?.("storage", read);
+    const stop = onEntryCopy(read);
+    return () => {
+      globalThis.removeEventListener?.("storage", read);
+      stop();
+    };
+  }, [gatewayId, purge]);
   const refresh = () => setAttempt((n) => n + 1);
   useEffect(() => {
     setLoadFailed(false);
@@ -88,6 +103,34 @@ export function AppHistory({
     return () => void (here = false);
   }, [bridge, connected, gatewayId, target, page, appId, version, attempt]);
 
+  const changed = useClawtrateSelector(
+    (state) => state.apps?.find((app) => app.id === appId)?.changed,
+  );
+  const readActivity = (before?: number) =>
+    bridge.invoke({
+      type: "readAppActivity",
+      appId: appId!,
+      stamp,
+      ...(before !== undefined && { before }),
+    });
+  useActivityUpdates(
+    data && "changes" in data ? data : null,
+    changed,
+    busy,
+    readActivity,
+    (latest) => {
+      const id = title.current?.ownerDocument.activeElement?.getAttribute("aria-describedby");
+      if (
+        id?.startsWith("change-") &&
+        !latest.changes.some((row) => row.undoable && id === `change-${row.change}`)
+      )
+        document.getElementById(id)?.focus({ preventScroll: true });
+      setLoadFailed(false);
+      setData(latest);
+    },
+    () => setLoadFailed(true),
+  );
+
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
     setActionError("");
@@ -111,7 +154,8 @@ export function AppHistory({
             ? { type: "purgeApp", appId: app.id, removedAt: app.removedAt, stamp }
             : { type: "restoreApp", appId: app.id, removedAt: app.removedAt, stamp },
         );
-        if (remove && gatewayId !== null) forgetAppWrites(gatewayId, app.id);
+        if (remove && gatewayId && pendingAppWrites(gatewayId, app.id) === pending)
+          forgetAppWrites(gatewayId, app.id);
         setNotice(remove ? `Deleted ${app.name} for good` : `Restored ${app.name}`);
       } finally {
         refresh();
@@ -251,9 +295,7 @@ export function AppHistory({
                           const message =
                             failure instanceof Error ? failure.message : String(failure);
                           setRefusal({ change, message });
-                          const latest = await bridge
-                            .invoke({ type: "readAppActivity", appId: appId!, stamp })
-                            .catch(() => null);
+                          const latest = await readActivity().catch(() => null);
                           if (latest?.changes.some((row) => row.change === change)) setData(latest);
                           requestAnimationFrame(() =>
                             document.getElementById(`change-${change}`)?.focus(),
@@ -285,14 +327,7 @@ export function AppHistory({
               onClick={(event) => {
                 const button = event.currentTarget;
                 void run(async () => {
-                  const more = await bridge
-                    .invoke({
-                      type: "readAppActivity",
-                      appId: appId!,
-                      before: next,
-                      stamp,
-                    })
-                    .catch(() => null);
+                  const more = await readActivity(next).catch(() => null);
                   setData((current) => {
                     if (current !== data) return current;
                     return more
@@ -440,10 +475,14 @@ export function AppHistory({
       {purge && manages && connected && (
         <Confirm
           title={`Delete “${purge.name}” for good?`}
-          text={`The app and its ${purge.recordCount.toLocaleString()} ${purge.recordCount === 1 ? "entry" : "entries"} will be lost. This can’t be undone.`}
+          text={purgeBody(purge, pending)}
           action="Delete for good"
           onCancel={() => setPurge(null)}
-          onAction={() => recover(purge, true)}
+          onAction={() => {
+            const now = gatewayId ? pendingAppWrites(gatewayId, purge.id) : 0;
+            if (now !== pending) setPending(now);
+            else recover(purge, true);
+          }}
         />
       )}
     </>

@@ -31,7 +31,14 @@ import {
 } from "@expo/ui/swift-ui/modifiers";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Alert, useWindowDimensions, View } from "react-native";
-import { activityValue, entryFacts, verb, who } from "../../../../packages/ui/src/apps/words.ts";
+import { useActivityUpdates } from "../../../../packages/ui/src/apps/activity.ts";
+import {
+  activityValue,
+  entryFacts,
+  purgeBody,
+  verb,
+  who,
+} from "../../../../packages/ui/src/apps/words.ts";
 import { clockTime, listDay } from "../../../../packages/ui/src/format.ts";
 import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
 import { Button, Name, Txt } from "../components/ui.tsx";
@@ -58,11 +65,11 @@ export function AppHistory({
   onClose,
 }: HistoryParams & { state: ClawtrateState; onClose: () => void }) {
   const { c, scheme } = useTheme();
-  const { send, redact } = useRuntime();
+  const { send, redact, openApps } = useRuntime();
   const { use, manage } = appRights(state);
   const { gatewayId, target, connectedAt, status } = state.connection;
   const connected = status === "connected";
-  const version = state.apps?.find((app) => app.id === appId)?.version;
+  const { version, changed } = state.apps?.find((app) => app.id === appId) ?? {};
   const [data, setData] = useState<History | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [reads, setReads] = useState(0);
@@ -95,6 +102,25 @@ export function AppHistory({
   }, [send, redact, connected, connectedAt, gatewayId, target, version, appId, page, reads]);
 
   const stamp = gatewayStamp(state.connection);
+  const readActivity = (before?: number) =>
+    send({
+      type: "readAppActivity",
+      appId: appId!,
+      stamp,
+      ...(before !== undefined && { before }),
+    });
+  const say = (error: unknown) =>
+    Alert.alert(refusalWords(error, redact), undefined, undefined, {
+      userInterfaceStyle: scheme,
+    });
+  useActivityUpdates(
+    data && "changes" in data ? data : null,
+    changed,
+    busy,
+    readActivity,
+    setData,
+    say,
+  );
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
@@ -116,13 +142,9 @@ export function AppHistory({
       else refresh();
     } catch (error) {
       if (!mounted.current) return;
-      Alert.alert(refusalWords(error, redact), undefined, undefined, {
-        userInterfaceStyle: scheme,
-      });
+      say(error);
       if (command.type === "undoAppChange") {
-        const latest = await send({ type: "readAppActivity", appId: command.appId, stamp }).catch(
-          () => null,
-        );
+        const latest = await readActivity().catch(() => null);
         if (latest?.changes.some((row) => row.change === command.change))
           setData((current) => (current === data ? latest : current));
       } else refresh();
@@ -130,21 +152,25 @@ export function AppHistory({
       setBusy(false);
     }
   };
-  const purge = (app: RemovedApp) =>
+  const purge = async (app: RemovedApp, confirmed?: number | null) => {
+    const pending = await openApps.waitingEntries(app.id);
+    if (!mounted.current) return;
+    if (pending === confirmed)
+      return run({ type: "purgeApp", appId: app.id, removedAt: app.removedAt, stamp });
     Alert.alert(
       W.purgeTitle(redact(app.name)),
-      W.purgeBody(app.recordCount),
+      purgeBody(app, pending),
       [
         { text: W.cancel, style: "cancel" },
         {
           text: W.purge,
           style: "destructive",
-          onPress: () =>
-            void run({ type: "purgeApp", appId: app.id, removedAt: app.removedAt, stamp }),
+          onPress: () => void purge(app, pending),
         },
       ],
       { userInterfaceStyle: scheme },
     );
+  };
 
   const { fontScale } = useWindowDimensions();
   const Row = accessibilitySize(fontScale) ? VStack : HStack;
@@ -196,7 +222,7 @@ export function AppHistory({
                         name,
                         () => void run({ type: "restoreApp", appId: app.id, stamp }),
                       )}
-                      {button(`app-purge-${app.id}`, W.purge, name, () => purge(app))}
+                      {button(`app-purge-${app.id}`, W.purge, name, () => void purge(app))}
                     </Row>
                   )}
                 </VStack>
@@ -208,9 +234,7 @@ export function AppHistory({
       if (!changes.length) return line(W.noChanges);
       const earlier = async (before: number) => {
         setBusy(true);
-        const more = await send({ type: "readAppActivity", appId: appId!, before, stamp }).catch(
-          () => null,
-        );
+        const more = await readActivity(before).catch(() => null);
         setData((current) =>
           current !== data
             ? current
