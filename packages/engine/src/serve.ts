@@ -418,6 +418,7 @@ const parseControlArgs = (argv: readonly string[], forPair: boolean, json = fals
         here: { type: "boolean" },
         lan: { type: "boolean" },
         "new-key": { type: "boolean" },
+        "renew-for": { type: "string" },
         mine: { type: "boolean" },
       }),
       ...(json && { json: { type: "boolean" } }),
@@ -431,6 +432,7 @@ const parseControlArgs = (argv: readonly string[], forPair: boolean, json = fals
     here?: boolean;
     lan?: boolean;
     "new-key"?: boolean;
+    "renew-for"?: string;
     mine?: boolean;
     json?: boolean;
   };
@@ -769,10 +771,10 @@ const askInTerminal =
  * the command to move the old one by hand isn't printed: it comes from the control socket. Answers
  * whether it made one: an engine with a key to show makes no other.
  */
-async function renewKey(where: ControlPlace, root = false): Promise<boolean> {
+async function renewKey(where: ControlPlace, root = false, engineId?: string): Promise<boolean> {
   const made = await ask(
     where,
-    { request: "key-renew" },
+    { request: "key-renew", ...(engineId !== undefined && { engineId }) },
     root ? forRoot() : (reason) => new Refusal(reason, "failed"),
   );
   if (typeof made.byHand !== "string") return made.made === true;
@@ -805,6 +807,14 @@ export async function runPair(options: ControlCommandOptions): Promise<void> {
   const values = parseControlArgs(options.argv, true, true);
   const home = homeOf(values.home, options.personHome);
   const { platform } = options;
+  // The app over SSH asks only for renewal on the engine it knows. No setup code is needed.
+  const engineId = values["renew-for"];
+  if (engineId !== undefined) {
+    if (!engineId || Object.keys(values).some((key) => key !== "home" && key !== "renew-for"))
+      throw new Refusal("--renew-for takes an engine id and only goes with --home.", "usage");
+    await renewKey(placeOf(home, values.home, options), options.euid === 0, engineId);
+    return;
+  }
   if (values.mine === true) {
     const { host, tailscale, here, lan, "new-key": newKey, json } = values;
     if (host !== undefined || [tailscale, here, lan, newKey, json].includes(true))

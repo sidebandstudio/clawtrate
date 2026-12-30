@@ -447,7 +447,7 @@ const WRITES_NOT = [
   // A routine's words and Run now go by whose the routine is, and the rest of it by the role.
   ...["checkin.update", "checkin.line.undo", "checkin.run", "checkin.run.reviewed"],
   ...["checkin.keep", "checkin.claim", "checkin.confirmTeam"],
-  ...["checkin.enable", "checkin.disable", "checkin.remove", "checkin.restore"],
+  ...["checkin.enable", "checkin.disable", "checkin.skip", "checkin.remove", "checkin.restore"],
   // A chat's notes go by whose the chat is, where they are changed.
   ...["bot.memory.item", "bot.memory.edit", "bot.memory.restore", "bot.memory.revert"],
   ...["bot.memory.add", "bot.memory.write", "bot.memory.remove", "bot.memory.put-back"],
@@ -459,10 +459,11 @@ const WRITES_NOT = [
   ...["bot.skill.add", "bot.skill.remove", "bot.skill.undo", "botTeam.create", "botTeam.update"],
   ...["botTeam.remove", "botTeam.restore", "library.share", "library.edit", "library.rename"],
   ...["library.switch", "library.delete", "library.restore", "library.undo"],
+  ...["bot.skill.remove-checked", "library.delete-checked"],
   ...["profile.memory.item", "profile.memory.edit", "profile.memory.add"],
   ...["profile.memory.write", "profile.memory.remove", "profile.memory.put-back"],
   // Bringing bots over is the original owner's alone.
-  ...["import.start", "import.stop", "import.settle", "import.undo.task"],
+  ...["import.start", "import.stop", "import.settle", "import.undo.bot", "import.undo.task"],
   // Agent programs, subscriptions and the question a bot's page asks one.
   ...["agent.ask", "agent.ask.stop", "agent.ask.subscriptions", "agents.look", "agent.install"],
   ...[
@@ -818,6 +819,29 @@ describe("#3617: what waits in a chat, in each app's list", () => {
       e.ask(turnId, "approval", { ownerOnly: true });
       const { me, marked } = e.peers;
       expect(await waits({ me, marked }, taskId)).toEqual({ me: "approval", marked: "approval" });
+    }
+  });
+
+  it("#8155: only the writer sees a helper's unanswered question after Stop, and a secret stays closed", async () => {
+    const e = await engine();
+    e.team();
+    const members = ["ada", "bo"].map((botId) => ({ botId, role: "Plans" }));
+    const team = { name: "Trips", leadBotId: "ada", route: "open", members };
+    const teamId = e.done("botTeam.create", team).receipt.made[0]!;
+    const taskId = String(e.done("botTeam.chat", { teamId }, FROM.kit).events[0]!.taskId);
+    const lead = e.running(taskId, FROM.kit);
+    for (const secret of [false, true]) {
+      const { turnId } = e.starts(lead, "bo");
+      e.ask(turnId, "question", { secret });
+      e.done("turn.end", { turnId, status: "stopped" });
+    }
+    for (const [name, peer] of Object.entries(e.peers)) {
+      const { value } = await request(peer, "botTeam.asked", { taskId }, "read");
+      const { asked } = value as { asked: Frame[] };
+      expect(
+        asked.map((item) => item.openQuestion),
+        name,
+      ).toEqual([name === "kit", false]);
     }
   });
 
@@ -1223,7 +1247,10 @@ describe("#3617: a routine is the person's its words are from", () => {
       return request(peer, "checkin.create", { ...words, schedule, files });
     };
     const NOTHING = { ok: true, value: { uses: [], choose: [] } };
-    const NOT_HERE = { ok: false, reason: "That file is not in this task." };
+    const NOT_HERE = {
+      ok: false,
+      reason: "A file chosen for this routine isn't here any more. Remove it and add it again.",
+    };
 
     // With no team, every device that may change routines is the one person's.
     const alone = chatWith(FROM.me);
@@ -1593,4 +1620,20 @@ it("#3617: on an engine with one person nothing of whose a chat is shows and not
     expect(JSON.stringify([tasks, routines])).not.toMatch(/"(cantWrite|cantReword|whose)"/);
     e.end(turnId);
   }
+});
+
+it("#8156: only the person who can write in the source chat can branch it and write in the new one", async () => {
+  const e = await engine();
+  e.team();
+  const { taskId, turnId } = e.running(e.chat(FROM.sam), FROM.sam);
+  e.done("turn.hand", { turnId, told: [] });
+  const messageId = randomUUID();
+  e.done("turn.message", { turnId, messageId, text: "Here", whole: true });
+  e.end(turnId);
+  for (const peer of [e.peers.me, e.peers.kit])
+    expect(await request(peer, "task.branch", { taskId, messageId })).toMatchObject(chatOf("sam"));
+  const result = await request(e.peers.sam, "task.branch", { taskId, messageId });
+  expect(result).toMatchObject({ ok: true });
+  const [key] = result.made as string[];
+  expect(e.record.view((state) => chatPerson(state, key!))).toBe("sam");
 });

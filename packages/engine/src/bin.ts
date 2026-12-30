@@ -53,7 +53,7 @@ import type { Computer } from "./situation.ts";
 import { tailscaleStarter } from "./tunnel/tunnel.ts";
 import type { LanSetUp } from "./lan/lan.ts";
 import { PORT_TAKEN_EXIT, PortTakenError, startEngine, type Engine } from "./start.ts";
-import { runUpdate, UPDATE_FEED } from "./update.ts";
+import { packagedRoot, runUpdate, UPDATE_FEED } from "./update.ts";
 import { lastUpdateOf } from "./update-status.ts";
 import { updateStarter, type StartUpdate } from "./update-calls.ts";
 import { defaultWorkHome, runWorkCommand } from "./work.ts";
@@ -229,6 +229,15 @@ const ownProgramRoot = (): string | undefined =>
     ? dirname(dirname(dirname(import.meta.filename)))
     : undefined;
 
+/** The service may have resolved its entry just before an update moved current back. */
+export function serveProgramRoot(node: string, entry: string, version: string): string | undefined {
+  try {
+    return packagedRoot(node, entry, version).root;
+  } catch {
+    return undefined;
+  }
+}
+
 /** This program's own `update`, run outside the engine's service by `engine.update`. */
 const ownUpdate = (): StartUpdate =>
   updateStarter(process.execPath, import.meta.filename, process.platform);
@@ -249,6 +258,8 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
     process.once("SIGTERM", () => stop.abort());
     process.once("SIGINT", () => stop.abort());
     const real = realEngineOptions(process.env);
+    const programRoot =
+      serveProgramRoot(process.execPath, import.meta.filename, ENGINE_VERSION) ?? ownProgramRoot();
     const { closed } = await runServe({
       argv,
       ...real,
@@ -265,7 +276,7 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
       update: ownUpdate(),
       stdout,
       stop: stop.signal,
-      ...(ownProgramRoot() === undefined ? {} : { programRoot: ownProgramRoot()! }),
+      ...(programRoot === undefined ? {} : { programRoot }),
       ...(process.geteuid === undefined ? {} : { euid: process.geteuid() }),
       // Marking a device from the administrator's Terminal: a Mac first.
       ...(platform === "darwin" && {

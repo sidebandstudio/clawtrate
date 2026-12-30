@@ -7,6 +7,8 @@ import { expect, it } from "vitest";
 import { turnText } from "../../agents/src/context.ts";
 import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "../../agents/src/index.ts";
 import { bot, engine, peer, stamp, until } from "../../engine-client/test/engine.ts";
+import { openChat } from "@clawtrate/core";
+import { fillTeamHistory } from "../../engine-client/test/team.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { OpenTaskContext } from "../src/cards/context.tsx";
 import { TeamSwitched, teamReceives } from "../src/team-chat/TeamStart.tsx";
@@ -59,7 +61,7 @@ async function world(route: Route) {
       };
     },
   };
-  const { address } = await engine([], { agents: new Map([["codex", agent]]) });
+  const { address, pauseRuns } = await engine([], { agents: new Map([["codex", agent]]) });
   const me = await peer(address);
   const lark = await bot(me, "Lark", undefined, "full");
   const moss = await bot(me, "Moss", undefined, "full");
@@ -130,7 +132,7 @@ async function world(route: Route) {
   };
   return {
     ...{ me, given, next, lark, moss, reed, team, change, openChat, send, notice, receives },
-    ...{ earlier, opened, task },
+    ...{ earlier, opened, task, pauseRuns },
   };
 }
 
@@ -299,4 +301,30 @@ it("#6677: each chat says how it began to share, whatever the team chose since, 
   ]);
   expect((await its.notice(asked)).words[0]).toBe("The team now uses a Team chat.");
   expect(its.receives(asked)).toBe("Messages here go to Lark, who may still ask Moss.");
+});
+
+it("#8155: the Mac keeps a waiting helper in the chat after a hundred newer requests", async () => {
+  const { pauseRuns, me, next, earlier: key, lark, moss } = await world("open");
+  next[moss] = [{ type: "ask", id: "count", kind: "question", prompt: "How many?" }];
+  await me.apply({
+    type: "sendMessage",
+    key,
+    text: "Count",
+    mode: "auto",
+    attachmentIds: [],
+    handTo: moss,
+  });
+  await until(me.client, (s) => s.tasksByBot[moss]?.some((t) => t.waitingFor === "question"));
+  pauseRuns!(true, true);
+  await fillTeamHistory(me.client, key, moss);
+  const read = await me.apply({ type: "readTeamAsked", key, stamp: stamp(me.client) });
+  if (read.status !== "read") throw new Error("Missing team history");
+  expect(read.more).toBe(true);
+  const view = openChat(me.client.state.transcripts[key]!, lark, {
+    asked: read.asked,
+    entries: [],
+  });
+  expect(view.items.find((item) => item.team?.kind === "needs")?.team).toMatchObject({
+    ask: { botId: moss },
+  });
 });

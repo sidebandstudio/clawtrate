@@ -70,6 +70,10 @@ export const APPS_WORDS = {
   cancel: "Cancel",
   save: "Save",
   newDesign: "New design ready",
+  switchDesign: "Switch design",
+  switchQuestion: "Switch to the new design?",
+  switchWarning: "Switching will discard your unsaved changes.",
+  keepEditing: "Keep editing",
   tryingDesign: "This preview uses a copy. Changes won’t be saved.",
   preview: "Preview",
   endPreview: "Back to yours",
@@ -95,6 +99,7 @@ export const APPS_WORDS = {
   stopped: "This app stopped working.",
   newHint: (bot: string) =>
     `Say what you want it to do. ${bot} makes it in this chat, and you can try it there.`,
+  botDeleted: "The bot that made this app was deleted.",
   edit: "Edit with bot",
   editWith: (bot: string) => `Edit with ${bot}`,
   more: "More",

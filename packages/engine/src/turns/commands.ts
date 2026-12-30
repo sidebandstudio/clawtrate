@@ -23,7 +23,7 @@ import { putOnAllowed } from "../bots/allowed.ts";
 import { macControlRefusal } from "../bots/mac-level.ts";
 import { answerStopAsking, stopAskingRefusal } from "../bots/stop-asking.ts";
 import { CALL_OVER, finishedCut, NO_CALL } from "../calls/record.ts";
-import { ENGINE_CARD, letInByYes } from "../chat/tables.ts";
+import { DECLINE, ENGINE_CARD, letInByYes } from "../chat/tables.ts";
 import { hasAccountsToClose, ONLY_THEIRS } from "../chat/work.ts";
 import { scheduledTeamOf, teamRunRefusal } from "../checkins/team-target.ts";
 import { cantPassOnTo, keptFromBot } from "../connections/google-models.ts";
@@ -62,6 +62,7 @@ import {
 import { emojiOf, giverOf, type KeptReaction, marksOf } from "../tasks/marks.ts";
 import { stillHere } from "../devices/writes.ts";
 import { senderOf } from "./sender.ts";
+import { wasInstruction } from "./repeats-answer.ts";
 import { t3ClosedItem, t3LeftCalls } from "../t3code/record.ts";
 import { botNamed, MAX_REPLY_CHARS } from "../tools/message-bot.ts";
 import { retriedTurns } from "../tools/tool.ts";
@@ -104,7 +105,7 @@ import {
   folderToolsOffText,
   toolsShadowedText,
 } from "../wire/frames.ts";
-import { missingFolderLine, type BotRow } from "../bots/record.ts";
+import { line, missingFolderLine, type BotRow } from "../bots/record.ts";
 import { checkedChanges, EVENT_CHANGES_MAX } from "./changes.ts";
 import {
   inputWaits,
@@ -293,8 +294,8 @@ export function asksWithoutText(bot: string, agent: string, parts: string): stri
 const fileUnsaidText = (bot: string, agent: string): string =>
   `${agent} didn't say which file ${bot} wanted to read, so it wasn't read. If ${bot} needs it, name the file or attach it.`;
 
-/** The option id the agents take as declining a request. */
-export const DECLINE = "decline";
+// Defined there, so a module that needs it while this one still loads has it.
+export { DECLINE };
 
 type Answer = { optionId: string } | { text: string };
 type Decided = { events: NewEvent[]; effects: NewEffect[] };
@@ -378,6 +379,8 @@ export function sendToTask(
     call?: MessageCall;
     /** The message it sends again (`turns/again-kept.ts`). */
     again?: string;
+    /** Whether what it sends again was an instruction (`turns/repeats-answer.ts`). */
+    instruction?: boolean;
     /** The task's bot, for a task the same write makes; kept in no event. */
     botId?: string;
     /** Who the words the engine carries are from (`turns/speaker.ts`). */
@@ -826,14 +829,30 @@ function allowingForGood(
   request: AgentRequest,
   answer: Answer,
   commandId: string,
+  echoed: unknown,
 ): { events: NewEvent[] } | { refused: string } {
-  const allowed = allowedOf(request.action);
+  const action = request.action;
+  const read = action?.kind === "tool" && action.tool === "Read";
+  const scope = action?.readScope;
+  const shown = echoed as { kind?: unknown; path?: unknown } | null;
+  const allowed = read
+    ? scope && scope !== "once" && shown?.kind === scope.kind && shown.path === scope.path
+      ? scope.kind === "read_file"
+        ? scope
+        : action?.readFolders?.[0]
+          ? { ...scope, folderId: action.readFolders[0] }
+          : undefined
+      : undefined
+    : echoed === undefined
+      ? allowedOf(action)
+      : undefined;
   const bot = state.bot(state.task(request.taskId)?.botId ?? "");
   if (
     request.kind !== "approval" ||
     request.ruleAsked === true ||
     allowed === undefined ||
     bot === undefined ||
+    ruledOut(bot.rules, allowed) ||
     !("optionId" in answer) ||
     !ALLOW_ONCE.has(answer.optionId)
   ) {
@@ -863,20 +882,41 @@ function standingAnswer(
   if (asksForWords(state, id)) return undefined;
   // Asked about each time: no answer from before stands for this one.
   if (payload.ruleAsked === true) return undefined;
-  const allowed = allowedOf(payload.action as Parameters<typeof allowedOf>[0]);
+  const action = payload.action as RequestAction | undefined;
+  const scope = action?.kind === "tool" && action.tool === "Read" ? action.readScope : undefined;
+  // A prior grant for every file still stands. It is never made by a new answer.
+  const allowed = scope ? ({ kind: "tool", tool: "Read" } as const) : allowedOf(action);
   const bot = state.bot(state.task(taskId)?.botId ?? "");
   const options = Array.isArray(payload.options) ? (payload.options as { id?: unknown }[]) : [];
   const once = options.find((option) => typeof option.id === "string" && ALLOW_ONCE.has(option.id));
   if (allowed === undefined || bot === undefined || once === undefined) return undefined;
   const here = { ...allowed, ...givenOn(state, id) };
-  if (!bot.allowed.some((each) => sameAllowed(each, here)) || ruledOut(bot.rules, allowed)) {
-    return undefined;
-  }
+  if (ruledOut(bot.rules, allowed)) return undefined;
+  const matches = bot.allowed.some((each) => {
+    if (sameAllowed(each, here)) return true;
+    if (!scope || scope === "once" || each.on !== here.on) return false;
+    if (scope.kind === "read_file") return each.kind === "read_file" && each.path === scope.path;
+    if (
+      each.kind !== "read_folder" ||
+      !each.folderId ||
+      (scope.path !== each.path && !scope.path.startsWith(each.path + "/"))
+    )
+      return false;
+    // Index zero is the file's parent. The worker stops the list at the first change of disk.
+    const depth = scope.path.slice(each.path.length).split("/").length - 1;
+    return action?.readFolders?.[depth] === each.folderId;
+  });
+  if (!matches) return undefined;
   return { optionId: once.id as string };
 }
 
 /** An action as a run of real work asks for it: never one a person may allow for good. */
-const notExact = ({ exact: _, ...action }: RequestAction): RequestAction => action;
+const notExact = ({
+  exact: _,
+  readScope: _read,
+  readFolders: _folders,
+  ...action
+}: RequestAction): RequestAction => action;
 
 /** Why Send is refused for an email other than the one the card holds now. */
 export const MAIL_CHANGED = "This email changed. Review it again before sending.";
@@ -1704,8 +1744,30 @@ const PERSON: Record<string, Decider> = {
     const as = [command.payload.asRun, state.heldRun(taskId, command.id)].filter(
       (each) => each !== undefined,
     );
-    const held = as.length > 0;
+    // A retry names the plan and computer shown for its bot, and runs there or not at all.
+    const target = command.payload.retryOn;
+    if (target !== undefined) {
+      const bot = state.bot(task.botId);
+      if (
+        !bot ||
+        !target ||
+        typeof target !== "object" ||
+        !("subscription" in target) ||
+        !("worksOn" in target) ||
+        target.subscription !== bot.subscription ||
+        target.worksOn !== bot.worksOn
+      )
+        return { refused: NOT_AS_SHOWN };
+    }
+    const held = as.length > 0 || target !== undefined;
     if (!as.every((each) => runsAsItRan(state, taskId, each))) return { refused: NOT_AS_IT_RAN };
+    if (!held && state.retriesAfterMove(taskId, command.id, again))
+      return {
+        // A task refusal crosses the desktop bridge with just its own words.
+        refusedFor: taskId,
+        refused:
+          "This bot has moved to another plan or computer since. Send your message and files again as a new message.",
+      };
     const checked = checkedMessage(state, taskId, command.payload, { task, from: command.from });
     if ("refused" in checked) return checked;
     const { body } = checked;
@@ -1730,10 +1792,11 @@ const PERSON: Record<string, Decider> = {
       ...(about && { app: about.id }),
       ...(call && { call }),
       ...(again !== undefined && { again }),
+      ...(named !== undefined && { instruction: wasInstruction(state, taskId, named) }),
     };
     const running = state.runningTurn(taskId);
     // Asked to wait (`queue`), it waits for a turn of its own even beside a turn that takes it. So
-    // does one sent `asRun`: the running turn may be on another subscription. So does one sent once
+    // does a held retry: the running turn may be on another subscription. So does one sent once
     // the bot was changed: it is for what the bot runs on now, and that turn ends as it started.
     const sentFor = state.sendsFor(taskId);
     if (
@@ -2075,7 +2138,18 @@ const PERSON: Record<string, Decider> = {
     if (answer === undefined) return { refused: "That is not an answer to the question." };
     // Its program would never take them, and would wait on. Whatever app they come from.
     if (request.optionsOnly && "text" in answer) return { refused: TAKES_ITS_CHOICES };
-    const given = command.payload.answer as { optionId?: unknown; always?: unknown };
+    const given = command.payload.answer as {
+      optionId?: unknown;
+      always?: unknown;
+      readScope?: unknown;
+    };
+    if (
+      given.readScope !== undefined &&
+      (given.always !== undefined ||
+        given.optionId !== "allow_once" ||
+        asksForWords(state, request.turnId))
+    )
+      return { refused: NOT_FOR_GOOD };
     // With a Member's words in the turn, or in real work, never one its program would go on using.
     if (
       ALLOW_ON.has(given.optionId as string) &&
@@ -2087,12 +2161,15 @@ const PERSON: Record<string, Decider> = {
     // "For this session" always counts as once: it was never a yes for good.
     const older = given.always !== true && keepsItsOwn(request, given.optionId);
     const asked =
+      given.readScope !== undefined ||
       given.always === true ||
       (older &&
         given.optionId === ALLOW_ALWAYS &&
         command.from !== undefined &&
         command.from.allowed !== "operate");
-    const listed = asked ? allowingForGood(state, request, answer, command.id) : { events: [] };
+    const listed = asked
+      ? allowingForGood(state, request, answer, command.id, given.readScope)
+      : { events: [] };
     if ("refused" in listed && !older) return listed;
     const always = asked && !("refused" in listed);
     const forGood = "refused" in listed ? { events: [] } : listed;
@@ -2364,6 +2441,23 @@ export const endWaitingRuns = (
     },
     newId,
   );
+
+/** A subscription on another program which finished a run on this model, only if the
+ * current program never did. Removing a subscription keeps the program those runs used. */
+export function subscriptionLeft(
+  state: StateView,
+  taskId: string,
+  model: string,
+  agent: BotAgent,
+): string | undefined {
+  let left: string | undefined;
+  for (const id of state.finishedOn(taskId, model)) {
+    const ran = state.subscription(id)?.agent ?? state.subscriptionRemoval(id)?.agent;
+    if (ran === agent) return undefined;
+    if (ran !== undefined) left ??= id;
+  }
+  return left;
+}
 
 /** What the turn runner reports. These kinds are never in the scope table: no client sends them. */
 const RUNNER: Record<string, Decider> = {
@@ -2843,7 +2937,19 @@ const RUNNER: Record<string, Decider> = {
       hasAccountsToClose(state, turn.id)
     )
       shown = { ...asked, closesAccounts: true };
-    const offered = once ? options.filter((each) => !ALLOW_ON.has(each?.id)) : options;
+    // A runner from before file scopes still calls the whole Read tool exact.
+    const oldRead =
+      shown?.kind === "tool" &&
+      shown.tool === "Read" &&
+      (shown.exact === true ||
+        (shown.readScope &&
+          shown.readScope !== "once" &&
+          shown.readScope.kind === "read_folder" &&
+          !shown.readFolders?.length));
+    const offered =
+      (once || oldRead) && Array.isArray(options)
+        ? options.filter((each) => !ALLOW_ON.has(each?.id))
+        : options;
     // The whole text an approval's words cut, kept as given within its bound, or not at all.
     const whole =
       kind === "approval" && typeof given === "string" && given.length <= CARD_TEXT_MAX_CHARS
@@ -2856,7 +2962,12 @@ const RUNNER: Record<string, Decider> = {
       prompt,
       options: offered,
       status: standing === undefined ? status : "answered",
-      ...(shown === undefined ? {} : { action: work ? notExact(shown) : shown }),
+      ...(shown === undefined
+        ? {}
+        : {
+            action:
+              work || oldRead || (once && shown.readScope !== undefined) ? notExact(shown) : shown,
+          }),
       ...(typeof itemId === "string" ? { itemId } : {}),
       ...whole,
       ...(ownerOnly === true && { ownerOnly }),
@@ -3243,6 +3354,45 @@ const RUNNER: Record<string, Decider> = {
     }
     events.push(...maybeGiven(state, newId).map(placed), ...privateLeft(state));
     return recovered;
+  },
+
+  /**
+   * The runner's, as a waiting turn would start, for a task whose own `model` isn't on the list its
+   * bot's program gave. A list alone is no proof, as a program can take a model it doesn't list. So
+   * the task goes back to its bot's model only where runs of its own show that this one is another
+   * program's: it finished some on that model there, and none here. That is what a bot's change of
+   * program left before the change itself took such models back. The task says so once, and nothing
+   * is taken from one whose bot has no model to go on with.
+   */
+  "turn.model.left"(state, command, newId) {
+    const turn = state.turn(text(command, "turnId") ?? "");
+    const model = text(command, "model");
+    if (turn?.status !== "queued" || model === undefined) return NOTHING;
+    const task = state.task(turn.taskId);
+    const bot = task && state.bot(task.botId);
+    if (bot === undefined || task?.model !== model) return NOTHING;
+    // Its message was sent for another setup than its bot's and its task's now, and goes there.
+    const sent = state.sentFor(turn.id);
+    const elsewhere = movedSince(state, turn) || (turn.worksOn ?? null) !== bot.worksOn;
+    if (elsewhere || (sent !== undefined && sent.model !== model)) return NOTHING;
+    if (whyNotRunnable(state, { botId: bot.id, model: null }) !== undefined) return NOTHING;
+    const left = subscriptionLeft(state, task.id, model, bot.agent);
+    if (left === undefined) return NOTHING;
+    const listed = state.subscriptionState(left)?.models;
+    const models = JSON.parse(listed ?? "[]") as { id: string; name: string }[];
+    const name = models.find((each) => each.id === model)?.name ?? model;
+    const said =
+      `${AGENT_NAMES[bot.agent]} doesn't offer ${name}, this chat's own model. ` +
+      `The chat now uses ${bot.name}'s model.`;
+    const taskId = task.id;
+    return {
+      events: [
+        { kind: "task.model.set", taskId, payload: { model: null, effort: null } },
+        { kind: "turn.model.left", taskId, payload: { model } },
+        line(state, taskId, said, newId),
+      ],
+      effects: [],
+    };
   },
 
   /**

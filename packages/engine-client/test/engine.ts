@@ -82,6 +82,7 @@ export async function engine(
   turns: (readonly ScriptStep[])[],
   options: {
     home?: string;
+    port?: number;
     agent?: Omit<ScriptedAgentOptions, "turns">;
     look?: AgentAdapter["look"];
     computer?: Computer;
@@ -116,6 +117,7 @@ export async function engine(
   const clock = manualClock();
   const started = await startEngine({
     home,
+    ...(options.port !== undefined && { port: options.port }),
     ownerSecret: SECRET,
     agents: options.agents ?? new Map([["codex", agent]]),
     env: options.env ?? OWN_HOME,
@@ -238,8 +240,10 @@ export async function peer(
     rewrite?: (frame: Record<string, unknown>) => void;
     drop?: (frame: Record<string, unknown>) => boolean;
     reconnect?: boolean;
+    cacheClosedTasks?: number;
     fileLimits?: SendLimits;
     showsFiles?: boolean;
+    showsNeedsPlan?: boolean;
     /** Whether its app shows the engine's cards for T3 Code whole; it does by default. */
     showsT3Code?: boolean;
     /** Whether the client asks for the mark on a bot's progress notes; it does by default. */
@@ -271,8 +275,10 @@ export async function peer(
       : { credential: options.credential ?? SECRET }),
     clock,
     ...(options.reconnect === undefined ? {} : { reconnect: options.reconnect }),
+    ...(options.cacheClosedTasks && { cacheClosedTasks: options.cacheClosedTasks }),
     ...(options.fileLimits === undefined ? {} : { fileLimits: options.fileLimits }),
     ...(options.showsFiles === undefined ? {} : { showsFiles: options.showsFiles }),
+    showsNeedsPlan: options.showsNeedsPlan ?? false,
     showsT3Code: options.showsT3Code ?? true,
     readsProgress: options.readsProgress ?? true,
     ...(options.showsServiceWaits && { showsServiceWaits: true }),

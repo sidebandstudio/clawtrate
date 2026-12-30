@@ -76,7 +76,7 @@ export type ControlRequest =
   | { request: "lan-on"; port?: number }
   | { request: "lan-off" }
   /** A new key for the engine, where its last one is gone or can't be read. */
-  | { request: "key-renew" }
+  | { request: "key-renew"; engineId?: string }
   /** Whether the bots of a copied engine work on this computer. */
   | { request: "copied"; here: boolean };
 

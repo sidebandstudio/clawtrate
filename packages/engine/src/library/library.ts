@@ -688,7 +688,16 @@ export function createLibrary(options: {
       }),
       // Off every bot at once, kept with its switches until `library.restore` or its text goes.
       "library.delete": change((payload, caller) => {
-        rows.remove(text(payload, "skillId"), caller?.from, now());
+        rows.remove(
+          text(payload, "skillId"),
+          caller?.from,
+          now(),
+          payload.versionId === undefined ? undefined : text(payload, "versionId"),
+        );
+        return {};
+      }),
+      "library.delete-checked": change((payload, caller) => {
+        rows.remove(text(payload, "skillId"), caller?.from, now(), text(payload, "versionId"));
         return {};
       }),
       "library.restore": change((payload, caller) => {

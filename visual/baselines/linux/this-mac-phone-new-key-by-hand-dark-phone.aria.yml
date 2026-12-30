@@ -23,10 +23,8 @@
   - alertdialog "Make a new key?":
     - heading "Make a new key?" [level=2]
     - paragraph: Devices that check the old key stop connecting. Each needs a new setup code.
-    - alert: Clawtrate can't move the old key. Run this in Terminal on this Mac, then press Try again.
-    - code: sudo mv /Volumes/Bots/engine/lan/key.pem /Volumes/Bots/engine/lan/key-unreadable-1.pem
-    - button "Copy command"
-    - status
+    - alert: Clawtrate can't move the old key. Its file or folder may be locked.
+    - group: Other ways
     - button "Cancel"
     - button "Try again"
   - region "Paired devices":

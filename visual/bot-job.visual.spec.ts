@@ -148,7 +148,10 @@ for (const size of [WIDE, PHONE]) {
       await page.evaluate(() => {
         const { clawtrateFixture: bridge } = window as unknown as Fixture;
         const invoke = bridge.invoke.bind(bridge);
-        const reasons = ["Not connected to the engine.", "That task does not exist."];
+        const reasons = [
+          "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+          "That task does not exist.",
+        ];
         bridge.invoke = ((command: BridgeCommand) =>
           command.type === "sendSetupMessage"
             ? Promise.reject(new Error(reasons.shift()))
@@ -161,7 +164,11 @@ for (const size of [WIDE, PHONE]) {
       await expect(
         page.getByRole("heading", { name: "Your first request to Wren wasn't sent." }),
       ).toBeVisible();
-      await expect(page.getByText("Not connected to the engine.")).toBeVisible();
+      await expect(
+        page.getByText(
+          "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+        ),
+      ).toBeVisible();
       const line = page.getByTestId("request-line");
       await expect(line).toHaveCount(0);
 

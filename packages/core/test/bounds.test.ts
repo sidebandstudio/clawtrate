@@ -366,7 +366,10 @@ it("#5686: the line of a suggested bot keeps its 80-character name and the longe
       job: each.repeat(MAX_BOT_JOB_CHARS),
       receipt: null,
     };
-    const answered = { ...engineLine, receipt: { botId: "maple", name: each.repeat(80) } };
+    const answered = {
+      ...engineLine,
+      receipt: { botId: "maple", name: each.repeat(80), createdAt: 123 },
+    };
     const kept = enforce(TRANSCRIPT, { items: [{ engineLine }, { engineLine: answered }] });
     expect(kept.items.map((item) => item.engineLine)).toEqual([engineLine, answered]);
   }

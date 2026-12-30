@@ -57,6 +57,22 @@ const SENTENCES: Record<keyof ReturnType<typeof computerWords>, [string, string]
     "Screen capture needs confirmation on studio.",
     "Screen capture needs confirmation on the bot's computer.",
   ],
+  elsewhere: [
+    "This was sent, but Clawtrate couldn't tell where it landed on studio. The window may have moved, closed or been covered. Take a fresh screenshot, and don't repeat the action before you have looked.",
+    "This was sent, but Clawtrate couldn't tell where it landed on the bot's computer. The window may have moved, closed or been covered. Take a fresh screenshot, and don't repeat the action before you have looked.",
+  ],
+  behind: [
+    "The app there isn't the one in front on studio, so this wasn't sent. Bring it to the front with cmd+tab or cmd+space, then take a fresh screenshot.",
+    "The app there isn't the one in front on the bot's computer, so this wasn't sent. Bring it to the front with cmd+tab or cmd+space, then take a fresh screenshot.",
+  ],
+  slow: [
+    "System Settings didn't answer in time, so nothing was sent. Wait a moment, take a fresh screenshot and try again.",
+    "System Settings didn't answer in time, so nothing was sent. Wait a moment, take a fresh screenshot and try again.",
+  ],
+  slowRest: [
+    "System Settings didn't answer in time, so the rest wasn't sent. Wait a moment, take a fresh screenshot and try again.",
+    "System Settings didn't answer in time, so the rest wasn't sent. Wait a moment, take a fresh screenshot and try again.",
+  ],
   dialog: [
     "A person needs to answer the dialog on studio.",
     "A person needs to answer the dialog on the bot's computer.",
@@ -64,6 +80,10 @@ const SENTENCES: Record<keyof ReturnType<typeof computerWords>, [string, string]
   meanwhile: [
     "The person used studio meanwhile, so this wasn't sent.",
     "The person used the bot's computer meanwhile, so this wasn't sent.",
+  ],
+  meanwhileTyped: [
+    "The person used studio while it was typed.",
+    "The person used the bot's computer while it was typed.",
   ],
   meanwhileRest: [
     "The person used studio meanwhile, so the rest wasn't sent.",

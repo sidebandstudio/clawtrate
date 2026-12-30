@@ -9,6 +9,7 @@ import { readMeta, writeMeta } from "../schema.ts";
 import type { Payload, Projector, StoredEvent } from "../types.ts";
 import type { BotCheckIns, PersonShown, RoutineFile } from "../wire/frames.ts";
 import { filesOf, forgetFiles, keepFiles, routineFileView, type RoutineFileView } from "./files.ts";
+import { fireCommandId } from "./scheduler.ts";
 import { nextRun, type Schedule } from "./schedule.ts";
 import { countFrom, forgetCount } from "./unread.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
@@ -74,6 +75,12 @@ export interface CheckIn {
   unconfirmedTeam?: true;
   /** Null while it is off or has no run left. */
   nextRunAt: number | null;
+  /** The time left out of this schedule. Undo is available only until then. */
+  skipAt?: number;
+  /** Scheduled decisions since a skip elapsed, carried on a move without the local receipts. */
+  skipThrough?: number;
+  /** The last decision on a previous computer, whose receipts aren't here. */
+  movedThrough?: number;
   lastRunAt: number | null;
   lastStatus: RunStatus | null;
   lastError: string | null;
@@ -217,6 +224,9 @@ export const toCheckIn = (row: Row): CheckIn => ({
     row.team_hold === null &&
     row.team_target === "unconfirmed" && { unconfirmedTeam: true as const }),
   nextRunAt: orNull(row.next_run_at, Number),
+  ...(row.skip_at == null ? {} : { skipAt: Number(row.skip_at) }),
+  ...(row.skip_through == null ? {} : { skipThrough: Number(row.skip_through) }),
+  ...(row.moved_through == null ? {} : { movedThrough: Number(row.moved_through) }),
   lastRunAt: orNull(row.last_run_at, Number),
   lastStatus: orNull(row.last_status, String) as RunStatus | null,
   lastError: orNull(row.last_error, String),
@@ -252,6 +262,8 @@ export const routineMark = (routine: CheckIn): string => {
       ...[botId, name, text, schedule, target, taskId, enabled],
       ...[purpose, reads, deliver],
       ...(files === undefined ? [] : [files.map((file) => file.id)]),
+      ...(routine.skipAt === undefined ? [] : [routine.skipAt]),
+      ...(routine.movedThrough === undefined ? [] : [{ movedThrough: routine.movedThrough }]),
     ]),
   );
 };
@@ -267,6 +279,8 @@ export const toRun = (row: Row): CheckInRun => ({
   reason: orNull(row.reason, String),
 });
 
+type Scheduled = Pick<CheckIn, "id" | "schedule" | "skipAt" | "movedThrough">;
+
 export interface CheckInView extends RoutineFileView {
   /** Engine-only. Undefined for an ordinary chat, null for one detached from its team. */
   teamDestination(taskId: string): string | null | undefined;
@@ -279,6 +293,7 @@ export interface CheckInView extends RoutineFileView {
   /** A removed team still has a row until the next cleanup, even after Undo expires. */
   teamRemovedAt(taskId: string): number | undefined;
   checkIn(id: string): CheckIn | undefined;
+  nextCheckInRun(checkIn: Scheduled, after: number): number | null;
   /** Who made or last changed the routine, as recorded; nulls where nothing was (`turns/speaker.ts`). */
   checkInSpeaker(id: string): Speaker;
   /**
@@ -449,6 +464,30 @@ export const BY_HAND = `(check_in_runs.slot = check_in_runs.fired_at AND coalesc
     AND kind = 'checkin.fire'
   ORDER BY command_id DESC LIMIT 1), 1))`;
 
+export function skippedThrough({ skipAt, skipThrough, movedThrough }: CheckIn): number | undefined {
+  if (skipAt === undefined && skipThrough === undefined && movedThrough === undefined) return;
+  return Math.max(skipAt ?? 0, skipThrough ?? 0, movedThrough ?? 0);
+}
+
+function nextCheckInRun(db: DatabaseSync, checkIn: Scheduled, after: number): number | null {
+  const { schedule, skipAt, movedThrough } = checkIn;
+  let next = nextRun(schedule, Math.max(after, movedThrough ?? after));
+  // Undo clears the pending skip, but a clock change can still bring back a decided slot.
+  const receipt = db.prepare("SELECT kind, accepted_at FROM receipts WHERE command_id = ?");
+  while (next !== null) {
+    if (next === skipAt) {
+      next = nextRun(schedule, next);
+      continue;
+    }
+    const decided = receipt.get(fireCommandId(checkIn.id, next));
+    if (!decided) break;
+    // A tick covers the time it caught up through. A skip covers only its own slot.
+    const through = decided.kind === "checkin.fire" ? Number(decided.accepted_at) : next;
+    next = nextRun(schedule, Math.max(next, through));
+  }
+  return next;
+}
+
 export function checkInView(db: DatabaseSync): CheckInView {
   const whole = wholeCheckIn(db);
   const one = <T>(as: (row: Row) => T, sql: string, value: string): T | undefined => {
@@ -520,6 +559,7 @@ export function checkInView(db: DatabaseSync): CheckInView {
         taskId,
       ),
     checkInSpeaker: speaker,
+    nextCheckInRun: (checkIn, after) => nextCheckInRun(db, checkIn, after),
     checkInFrom(id) {
       const { person, of } = speaker(id);
       return person === SEVERAL ? (of ?? null) : person;
@@ -624,7 +664,7 @@ export function withCheckIns<T extends { id: string }>(
 /**
  * What a bot's change does to its check-ins, inside the change's transaction, at `at`. Removed,
  * the ones on are turned off with no next run; restored, those come back with their next run
- * from `at` (a `once` whose time has gone stays off, and the app shows it as Paused); purged,
+ * from `at` (a `once` whose time has gone stays off, and the app says nothing is scheduled); purged,
  * they and their runs are deleted.
  */
 export function botChanged(
@@ -647,7 +687,7 @@ export function botChanged(
       .all(botId)
       .map(toCheckIn);
     for (const checkIn of paused) {
-      const next = nextRun(checkIn.schedule, at);
+      const next = nextCheckInRun(db, checkIn, at);
       db.prepare(
         "UPDATE check_ins SET enabled = ?, paused_reason = NULL, next_run_at = ? WHERE id = ?",
       ).run(next === null ? 0 : 1, next, checkIn.id);
@@ -676,6 +716,9 @@ const COLUMNS: Record<string, { column: string; json?: boolean; flag?: boolean }
   pausedReason: { column: "paused_reason" },
   teamHold: { column: "team_hold" },
   nextRunAt: { column: "next_run_at" },
+  skipAt: { column: "skip_at" },
+  skipThrough: { column: "skip_through" },
+  movedThrough: { column: "moved_through" },
   lastRunAt: { column: "last_run_at" },
   lastStatus: { column: "last_status" },
   lastError: { column: "last_error" },
@@ -688,7 +731,33 @@ const COLUMNS: Record<string, { column: string; json?: boolean; flag?: boolean }
   askedFor: { column: "asked_for", flag: true },
 };
 
-function setFields(db: DatabaseSync, checkInId: string, fields: Payload): void {
+function decideSlot(db: DatabaseSync, event: StoredEvent, slot: number, runId?: string): void {
+  const id = fireCommandId(idOf(event), slot);
+  if (id === event.commandId) return;
+  // BY_HAND reads the latest decision for this slot, including a catch-up exactly on time.
+  const kind = runId === undefined ? "checkin.skip" : "checkin.fire";
+  db.prepare(
+    `INSERT INTO receipts (command_id, kind, accepted_at, result_sequence, status, made_json)
+     VALUES (?, ?, ?, ?, 'accepted', ?) ON CONFLICT (command_id) DO NOTHING`,
+  ).run(
+    id,
+    kind,
+    event.occurredAt,
+    event.sequence,
+    JSON.stringify(runId === undefined ? [] : [runId]),
+  );
+}
+
+function setFields(db: DatabaseSync, event: StoredEvent, fields: Payload): void {
+  const checkInId = idOf(event);
+  if ("skipAt" in fields) {
+    // When the exception leaves the schedule, a clock rollback must still find its slot decided.
+    // Undo and rescheduling before the slot leave it available.
+    const skipped = db
+      .prepare("SELECT skip_at FROM check_ins WHERE id = ?")
+      .get(checkInId)?.skip_at;
+    if (typeof skipped === "number" && skipped <= event.occurredAt) decideSlot(db, event, skipped);
+  }
   const sets: string[] = [];
   const values: (string | number | null)[] = [];
   for (const [key, value] of Object.entries(fields)) {
@@ -725,8 +794,8 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
       `INSERT INTO check_ins (id, bot_id, name, text, schedule_json, target, enabled,
          paused_reason, next_run_at, made_by, source_id, created_at, task_id, started_by_task,
          chain_depth, purpose, reads_json, deliver_json, change_id, chain_json, person_id, allowed,
-         unproven, asked_for, kept_for)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         unproven, asked_for, kept_for, moved_through)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       made.id,
       made.botId,
@@ -756,6 +825,7 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
       ...speakerColumns(db, event.payload.speaker),
       made.askedFor === false ? 0 : 1,
       keptFor(event.payload.speaker),
+      made.movedThrough ?? null,
     );
     keepFiles(db, made.id, event.payload, event.occurredAt);
     if (made.target === "one-task" && made.taskId != null) {
@@ -776,7 +846,7 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
         SELECT destination FROM team_routine_chats WHERE task_id = check_ins.task_id
       ) WHERE id = ?`).run(idOf(event));
     }
-    setFields(db, idOf(event), fields);
+    setFields(db, event, fields);
     keepFiles(db, idOf(event), event.payload, event.occurredAt);
     // Turned on again, or with something else to do or another time, it is to be judged anew.
     if (fields.enabled === true || "text" in fields || "schedule" in fields)
@@ -844,7 +914,7 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
     if (typeof sourceId === "string")
       db.prepare("DELETE FROM removed_check_in_sources WHERE source_id = ?").run(sourceId);
     db.prepare("UPDATE check_ins SET removed_at = NULL WHERE id = ?").run(id);
-    setFields(db, id, event.payload.fields as Payload);
+    setFields(db, event, event.payload.fields as Payload);
   },
   /** Gone for good, with its runs: deleted more than an hour before. */
   "checkin.purged"(db, event) {
@@ -901,6 +971,8 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
       if (first?.started_by_task != null && wasTeamChat(db, String(first.started_by_task)))
         writeMeta(db, FIRST_TASK + run.checkInId, run.taskId);
     }
-    setFields(db, run.checkInId, { ...last, ...fields });
+    // A late cron tick has a receipt for the original due time, even when it ran a later slot.
+    if ("nextRunAt" in fields) decideSlot(db, event, run.slot, run.id);
+    setFields(db, event, { ...last, ...fields });
   },
 };

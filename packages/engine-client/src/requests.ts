@@ -2,6 +2,7 @@
 // decides a command id once, so one whose answer a drop cut off is sent again, once, under the same
 // id; a call writes outside the record, so it is never sent twice.
 import {
+  ENGINE_AWAY,
   refusedWeekLimit,
   type ConnectionState,
   type KeyMissing,
@@ -27,7 +28,7 @@ import {
 } from "@clawtrate/engine/wire";
 import { NotAvailable, OutcomeUnknownError, ReadCutOff } from "./errors.ts";
 
-export const NOT_CONNECTED = "Not connected to the engine.";
+export const NOT_CONNECTED = ENGINE_AWAY;
 /** A command sent once under its own id while one under that id still waits: it never goes. */
 export const ALREADY_WAITING = "That is already waiting for the engine's answer.";
 
@@ -133,9 +134,6 @@ export type Committed = {
 
 type Request = Extract<ClientFrame, { t: "command" | "read" | "call" }>;
 
-/** Said when a run can't be tried again only as it ran, on an engine that would run it anywhere. */
-export const UPDATE_TO_TRY_AGAIN = "Update the engine to try this again.";
-
 type Support = Pick<
   ConnectionState,
   | "replyQuotes"
@@ -143,11 +141,14 @@ type Support = Pick<
   | "briefRoutines"
   | "routineGuards"
   | "routineFiles"
+  | "routineSkip"
   | "proposalReceipts"
   | "botTeamProposals"
   | "botEdits"
   | "queueSends"
   | "sendsAsRun"
+  | "copySource"
+  | "retryTargets"
 >;
 
 /** A command may already have taken effect. Never try it again where its fields would be ignored. */
@@ -160,14 +161,18 @@ export function canRepeat(
   },
   now: Support,
 ): boolean {
+  if (payload.copySource !== undefined && now.copySource !== true) return false;
   // A message asked to wait would steer on an engine that ignores `queue`.
   if (kind === "message.send" && payload.queue === true && now.queueSends !== true) return false;
   // One held to its failed run's plan and computer would run wherever its bot is now.
+  if (kind === "message.send" && payload.retryOn !== undefined && now.retryTargets !== true)
+    return false;
   if (kind === "message.send" && payload.asRun !== undefined && now.sendsAsRun !== true)
     return false;
   if (kind === "message.send" && Array.isArray(payload.quotes) && payload.quotes.length)
     return now.replyQuotes === true;
   if (kind === "bot.update" && payload.edit !== undefined) return now.botEdits === true;
+  if (kind === "checkin.skip") return now.routineSkip === true;
   if (
     (kind === "checkin.update" || kind === "checkin.remove") &&
     payload.ifChange !== undefined &&

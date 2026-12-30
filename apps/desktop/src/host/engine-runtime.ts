@@ -90,6 +90,8 @@ function welcomedBy(client: EngineClient, engineId: string): Promise<void> {
 
 const engineUrl = (port: number) => `ws://127.0.0.1:${port}/ws`;
 
+export { engineUrl as loopbackEngineUrl };
+
 export async function startEngineRuntime(
   options: EngineRuntimeOptions,
 ): Promise<EngineHostRuntime> {
@@ -124,6 +126,7 @@ export async function startEngineRuntime(
     showsMailFiles: true,
     showsT3Code: true,
     showsDrafts: true,
+    showsNeedsPlan: true,
     readsProgress: true,
     showsServiceWaits: true,
     showsWorkspaces: true,
