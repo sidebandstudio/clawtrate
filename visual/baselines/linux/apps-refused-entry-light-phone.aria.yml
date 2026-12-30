@@ -1,0 +1,13 @@
+- status
+- main "Workouts":
+  - button "Back to apps"
+  - heading "Workouts" [level=1]
+  - button "Edit with bot"
+  - button "More for Workouts"
+  - iframe
+  - group "This entry is too large or has an invalid field. You had typed:":
+    - status: "This entry is too large or has an invalid field. You had typed: Exercise: Standing calf raises"
+    - button "Discard"
+    - button "Copy what you typed"
+  - status
+- status

@@ -225,7 +225,7 @@
   // over, the person can still copy it.
   let toldTyped = "[]";
   const passwords = new WeakSet();
-  function tellTyped() {
+  function tellTyped(submitting = false) {
     const typed = [];
     let chars = 0;
     for (const field of editedFields.keys()) {
@@ -257,7 +257,7 @@
       chars += words.length;
       typed.push([label, words, picks, ...(passwords.has(field) ? [true] : [])]);
     }
-    const next = chars > 200000 ? null : typed;
+    const next = !submitting && chars > 200000 ? null : typed;
     const now = JSON.stringify(next);
     if (now === toldTyped) return;
     toldTyped = now;
@@ -1142,6 +1142,9 @@
       if (asApp && Number.isSafeInteger(msg.appWrite?.n)) {
         const { n } = msg.appWrite;
         const appWrite = appWriteOf(msg.appWrite);
+        // A long paste is too much to report on each keystroke. Give it once before
+        // the form can clear, in case the display or the session refuses this entry.
+        if (toldTyped === "null") tellTyped(true);
         const error =
           ++writes > 50
             ? "This app writes too often."
@@ -1151,7 +1154,25 @@
           if (field && editedFields.has(field) && edits.get(field) === msg.edit)
             savingFields.set(n, { field, edit: msg.edit, key: fieldKey(field) });
           tell({ appWrite });
-        } else worker.postMessage({ appReply: { n, error } });
+        } else {
+          worker.postMessage({ appReply: { n, error } });
+          // Only the display knows what the person typed, including which fields to cover.
+          // Never send the rejected write itself to the host.
+          if (editedFields.size) {
+            const long = Array.from(editedFields.keys()).some(
+              (field) => field.value?.length > 4000,
+            );
+            const why =
+              writes > 50
+                ? error
+                : msg.appWrite.ops?.length > MAX_APP_OPS
+                  ? "Too many changes at once."
+                  : long
+                    ? "A field is longer than 4,000 characters."
+                    : "This entry is too large or has an invalid field.";
+            tell({ appRefusal: why });
+          }
+        }
       }
       if (!resting && msg.focus) nodes.get(msg.focus)?.focus({ preventScroll: true });
       if (msg.blur) nodes.get(msg.blur)?.blur();

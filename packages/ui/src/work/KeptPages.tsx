@@ -20,7 +20,7 @@ import { createPortal } from "react-dom";
 import type { ClawtrateState } from "@clawtrate/core";
 import { shallowEqual, useClawtrateSelector } from "../bridge.tsx";
 import { CopyButton } from "../cards/parts.tsx";
-import { holdWords, pageEditsHere } from "../unsent-here.ts";
+import { holdRefused, holdWords, pageEditsHere } from "../unsent-here.ts";
 import { PageSurface } from "./InteractivePage.tsx";
 import { pageValues, type PageValues } from "./page-values.ts";
 import "../apps/surface.css";
@@ -70,6 +70,23 @@ export function usePagePlace(
     return JSON.stringify(where);
   });
 }
+
+// All views of an app share the entries that never reached its queue. The form itself
+// stays with its own chat and file. Neither key includes the design or the open session.
+export function useAppPlace(engine: string | null, pairing: string, app: string) {
+  return useClawtrateSelector(
+    ({ botHomeId }) => engine && JSON.stringify([botHomeId ?? null, engine, pairing, "", "", app]),
+  );
+}
+
+function appOf(place: string) {
+  const [home, engine, pairing, , , app] = JSON.parse(place) as Where;
+  return app && JSON.stringify([home, engine, pairing, "", "", app]);
+}
+
+type Refusal = { fields: readonly TypedField[]; reason: string };
+const sameField = (a: TypedField, b: TypedField) =>
+  a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3];
 
 /** The place a page had before it was saved as the app of `place`. */
 function asPage(place: string | null): string | null {
@@ -141,10 +158,58 @@ export function createKeptPages(lot: () => HTMLElement | null) {
   let made = 0;
   let now: Now | null = null;
   const left = new Map<string, { fields: readonly TypedField[]; hold(edited: boolean): void }>();
+  const entries = new Map<string, Refusal[]>();
   const listeners = new Set<() => void>();
   const tell = () => {
     for (const listener of [...listeners]) listener();
   };
+
+  function unlisted(place: string, fields: readonly TypedField[]) {
+    const app = appOf(place);
+    const copies = app ? entries.get(app) : undefined;
+    return copies
+      ? fields.filter(
+          (field) => !copies.some((copy) => copy.fields.some((each) => sameField(each, field))),
+        )
+      : fields;
+  }
+
+  function changeEntries(app: string, next: Refusal[]) {
+    if (next.length) entries.set(app, next);
+    else entries.delete(app);
+    for (const { place } of pages) if (place && appOf(place) === app) count(place);
+    holdRefused(app, next.length);
+    tell();
+  }
+
+  // Only an acceptance of the same fields can retire a previous refusal. An answer
+  // to an earlier write cannot take a newer copy away.
+  function entry(app: string, fields: readonly TypedField[], submitted?: ReadonlySet<string>) {
+    const same = (copy: Refusal) =>
+      copy.fields.length === fields.length &&
+      fields.every((field, i) => sameField(field, copy.fields[i]!));
+    // A background change or removal may have succeeded with the form still full.
+    const matches =
+      !submitted ||
+      fields.every(
+        ([, words, picked]) =>
+          submitted.has(words) ||
+          (picked && SWITCHED[words]?.some((value) => submitted.has(value))),
+      );
+    const before = matches ? entries.get(app)?.find(same) : undefined;
+    return (reason: string | undefined) => {
+      const current = entries.get(app) ?? [];
+      if (reason === undefined) {
+        if (before && current.includes(before))
+          changeEntries(
+            app,
+            current.filter((copy) => copy !== before),
+          );
+      } else if (fields.length && !(now && isGone(app, now))) {
+        changeEntries(app, [...current.filter((copy) => !same(copy)), { fields, reason }]);
+      }
+    };
+  }
 
   /** Its words wait like others not sent: a quit asks about them. */
   function count(place: string | null) {
@@ -154,7 +219,7 @@ export function createKeptPages(lot: () => HTMLElement | null) {
       if (page.typed === null) return true;
       // The engine has what a page kept as an app stored.
       const fields = page.view.props.app?.keepsValues ? onlyTyped(page) : page.typed;
-      return fields.some(([, , picked]) => !picked);
+      return unlisted(place, fields).some(([, , picked]) => !picked);
     };
     const holds = left.has(place) || pages.some((page) => page.place === place && words(page));
     holdWords(`engine:${engine}|${task}|form:${file}`, holds);
@@ -169,7 +234,7 @@ export function createKeptPages(lot: () => HTMLElement | null) {
   /** The page goes, and what was typed in it stays. */
   function leave(page: Page) {
     const { place } = page;
-    const fields = place === null ? [] : onlyTyped(page);
+    const fields = place === null ? [] : unlisted(place, onlyTyped(page));
     if (place !== null && fields.length > 0) {
       const before = left.get(place);
       const hold = before?.hold ?? pageEditsHere();
@@ -179,6 +244,7 @@ export function createKeptPages(lot: () => HTMLElement | null) {
     remove(page);
   }
   function dismiss(place: string) {
+    if (entries.has(place)) return changeEntries(place, []);
     left.get(place)?.hold(false);
     left.delete(place);
     count(place);
@@ -200,6 +266,8 @@ export function createKeptPages(lot: () => HTMLElement | null) {
     /** A page put away for `place`, by what its place needs to show it. */
     waiting,
     left: (place: string | null) => (place === null ? undefined : left.get(place)?.fields),
+    entry,
+    refused: (app: string | null) => (app ? entries.get(app) : undefined),
     dismiss,
     attach(
       slot: HTMLElement,
@@ -294,6 +362,7 @@ export function createKeptPages(lot: () => HTMLElement | null) {
       now = state;
       for (const page of pages)
         if (!page.view.drawn && page.place !== null && isGone(page.place, state)) remove(page);
+      for (const app of entries.keys()) if (isGone(app, state)) dismiss(app);
       for (const place of left.keys()) if (isGone(place, state)) dismiss(place);
     },
   };
@@ -398,18 +467,28 @@ export function KeptPage({
 }
 
 /** What was typed in a page that had to start over. */
-export function KeptWords({ place }: { place: string | null }) {
+export function KeptWords({ place, app = null }: { place: string | null; app?: string | null }) {
   const store = useContext(Pages);
   const read = () => store?.left(place);
-  const fields = useSyncExternalStore(store?.subscribe ?? NEVER, read, read);
-  if (!store || !fields || place === null) return null;
+  const left = useSyncExternalStore(store?.subscribe ?? NEVER, read, read);
+  const readEntries = () => store?.refused(app);
+  const copies = useSyncExternalStore(store?.subscribe ?? NEVER, readEntries, readEntries);
+  if (!store || (!left && !copies)) return null;
+  const fields = [...(left ?? []), ...(copies?.flatMap((copy) => copy.fields) ?? [])];
+  const title = copies ? copies.at(-1)!.reason + " You had typed:" : STARTED_OVER;
   const linesOf = (say: (field: TypedField) => string) =>
     fields.map((field) => (field[0] ? `${field[0]}: ${say(field)}` : say(field)));
   const lines = linesOf(([, words, , password]) => (password ? "••••••••" : words));
   return (
-    <div className="app-surface-bar" data-review="" role="group" aria-label={STARTED_OVER}>
+    <div
+      className="app-surface-bar"
+      data-review=""
+      data-refused={copies ? "" : undefined}
+      role="group"
+      aria-label={title}
+    >
       <p role="status">
-        <b>{STARTED_OVER}</b>
+        <b>{title}</b>
         {lines.map((line, index) => (
           <span key={index}>{line}</span>
         ))}
@@ -419,7 +498,10 @@ export function KeptWords({ place }: { place: string | null }) {
         className="button"
         data-variant="quiet"
         data-size="sm"
-        onClick={() => store.dismiss(place)}
+        onClick={() => {
+          if (place && left) store.dismiss(place);
+          if (app && copies) store.dismiss(app);
+        }}
       >
         Discard
       </button>

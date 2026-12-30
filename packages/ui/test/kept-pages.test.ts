@@ -260,3 +260,50 @@ it("#7990: a quit asks about what was typed, shown, put away or left, and says i
   expect(lost).toEqual([]);
   stop();
 });
+
+it("#7993: a refused entry warns once through a reset, a changed page and six other apps", () => {
+  const place = placeOf("t1");
+  const app = JSON.stringify(["here", "e1", "p1", "", "", "garden"]);
+  let count = 0;
+  const stop = followUnsent((_, lost, entries) => {
+    count = lost.length + entries;
+  });
+  const page = type(place, "beans");
+  const fields = page.typed!;
+  store.entry(app, fields)("Too many entries are waiting to be saved.");
+  expect(count).toBe(1);
+  store.typed(page, []);
+  store.edited(page, false);
+  store.detach(page);
+  for (let n = 0; n < 6; n++) store.detach(open(place.replace("garden", "other" + n)));
+  expect(count).toBe(1);
+  open(place, "2", { app: { values: () => [["note", "newer"]] } });
+  expect(store.refused(app)?.[0]?.fields).toEqual(fields);
+  for (const other of ["here", "e1", "p1", "garden"])
+    expect(store.refused(app.replace(other, "different"))).toBeUndefined();
+  store.entry(app, fields, new Set(["unrelated"]))(undefined);
+  expect(count).toBe(1);
+  store.entry(app, [["Idea", "peas", false]])(undefined);
+  expect(count).toBe(1);
+  store.entry(app, fields, new Set(["beans"]))(undefined);
+  expect(count).toBe(0);
+  expect(store.refused(app)).toBeUndefined();
+  store.entry(app, fields)("Not saved.");
+  store.follow(now({ pairingId: "p2" }));
+  expect(store.refused(app)).toBeUndefined();
+  expect(count).toBe(0);
+  stop();
+});
+
+it("#7993: copies survive another refusal, and a late success only clears its own copy", () => {
+  const app = JSON.stringify(["here", "e1", "p1", "", "", "garden"]);
+  const first: TypedField[] = [["Idea", "beans", false]];
+  const next: TypedField[] = [["Code", "peas", false, true]];
+  store.entry(app, first)("Not saved.");
+  const answer = store.entry(app, first);
+  store.entry(app, next)("Not saved.");
+  answer(undefined);
+  expect(store.refused(app)?.[0]?.fields).toEqual(next);
+  store.dismiss(app);
+  expect(store.refused(app)).toBeUndefined();
+});

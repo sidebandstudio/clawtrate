@@ -79,7 +79,14 @@ export type AppToPage =
   | { appReply: { n: number; ids: string[] } | { n: number; error: string } };
 
 export interface AppFrame {
-  receive(said: { appWrite?: unknown; kept?: unknown; editing?: boolean; edited?: boolean }): void;
+  receive(said: {
+    appWrite?: unknown;
+    /** A refusal before queuing, or acceptance even if the frame has since gone. */
+    result?: (error: string | undefined) => void;
+    kept?: unknown;
+    editing?: boolean;
+    edited?: boolean;
+  }): void;
   /** The frame is gone, or starts again: nothing more is told to it. What it wrote goes on. */
   close(): void;
 }
@@ -709,7 +716,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
         });
       }
       return {
-        receive({ appWrite, kept, editing: busy, edited: dirty }) {
+        receive({ appWrite, result, kept, editing: busy, edited: dirty }) {
           if (!open || closed) return;
           if (options.values && (busy !== undefined || dirty !== undefined)) {
             editing = busy ?? editing;
@@ -757,7 +764,10 @@ export function createAppSession(options: AppSessionOptions): AppSession {
           if (appWrite === undefined) return;
           const { n, ops } = asRecord(appWrite) ?? {};
           if (!Number.isSafeInteger(n)) return;
-          const refuse = (error: string) => say({ appReply: { n: n as number, error } });
+          const refuse = (error: string) => {
+            result?.(error);
+            say({ appReply: { n: n as number, error } });
+          };
           const given = pageOpsOf(ops);
           if (given === null) return refuse(NOT_AN_ENTRY);
           const now = Date.now();
@@ -771,9 +781,13 @@ export function createAppSession(options: AppSessionOptions): AppSession {
           const whole = appOpsOf(filled);
           if (whole === null) return refuse(NOT_AN_ENTRY);
           const ids = whole.flatMap((op) => (op.op === "add" ? [op.id] : []));
-          write({ ops: whole }, (error) =>
-            error === undefined ? say({ appReply: { n: n as number, ids } }) : refuse(error),
-          );
+          write({ ops: whole }, (error) => {
+            // A discarded or closed queue entry already has its own outcome.
+            if (error === undefined || error === TOO_MANY) result?.(error);
+            say({
+              appReply: error === undefined ? { n: n as number, ids } : { n: n as number, error },
+            });
+          });
         },
         close() {
           if (!open) return;

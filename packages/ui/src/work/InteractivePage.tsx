@@ -164,6 +164,7 @@ export function PageSurface({
   title,
   result,
   app,
+  appPlace,
   synced,
   onRefresh,
   fills = false,
@@ -187,6 +188,7 @@ export function PageSurface({
   title: string;
   result?: string;
   app?: AppSession;
+  appPlace?: string | null;
   synced?: boolean;
   onRefresh?: (offer: (() => void) | null) => void;
   fills?: boolean;
@@ -255,6 +257,20 @@ export function PageSurface({
   const [attempt, setAttempt] = useState(0);
   const close = useEffectEvent(onClose);
   const reportEdit = useEffectEvent((value: boolean) => onEdited?.(value));
+  const keptPages = useKeptPages();
+  const entry = useEffectEvent((fields: TypedField[] | null, ops?: unknown) => {
+    if (isAway.current || !appPlace || !fields?.length || !keptPages) return;
+    const submitted = Array.isArray(ops)
+      ? new Set(
+          ops.flatMap((op) =>
+            Object.values(
+              (op?.op === "add" ? op.values : op?.op === "update" ? op.set : null) ?? {},
+            ).map(String),
+          ),
+        )
+      : undefined;
+    return keptPages.entry(appPlace, fields, submitted);
+  });
   const typedNow = useEffectEvent((typed: TypedField[] | null) => onTyped?.(typed));
   // What it is to start with wins over what it was left with: it is what the person saw last.
   const [carried] = useState(() => start ?? []);
@@ -395,8 +411,13 @@ export function PageSurface({
         records.receive({ editing: data.editing });
         return;
       }
+      if (started && typeof data.appRefusal === "string") {
+        entry(typed)?.(data.appRefusal);
+        return;
+      }
       if (data.appWrite) {
-        records.receive({ appWrite: data.appWrite });
+        const result = entry(typed, data.appWrite.ops);
+        records.receive({ appWrite: data.appWrite, ...(result && { result }) });
         return;
       }
       if (data.escape) {

@@ -57,6 +57,12 @@
 .app-surface-bar[data-review] p {
   flex: 0 0 100%;
 }
+/* Keep Copy and Discard in reach even for a note thousands of letters long. */
+.app-surface-bar[data-refused] p {
+  max-height: min(18vh, 7rem);
+  overflow-y: auto;
+  user-select: text;
+}
 .app-surface-bar[data-quiet] p {
   flex: none;
 }

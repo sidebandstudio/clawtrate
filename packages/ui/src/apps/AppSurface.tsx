@@ -9,7 +9,13 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode, type RefObje
 import { shallowEqual, useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { Confirm } from "../bots/Dialog.tsx";
 import { PageSurface } from "../work/InteractivePage.tsx";
-import { KeptPage, KeptWords, useKeptPages, usePagePlace } from "../work/KeptPages.tsx";
+import {
+  KeptPage,
+  KeptWords,
+  useAppPlace,
+  useKeptPages,
+  usePagePlace,
+} from "../work/KeptPages.tsx";
 import { pageResult } from "../work/page-values.ts";
 import { onEntryCopy } from "./entry-copy.ts";
 import { drawApp, openAlready, openApp, type OpenApp } from "./open-apps.ts";
@@ -78,6 +84,7 @@ function Surface({
   const bridge = useBridge();
   const n = trial ?? app.version;
   const keptPages = useKeptPages();
+  const appPlace = useAppPlace(engine, pairing, app.id);
   const place = usePagePlace(keep?.task, keep?.file, app.id);
   // The form put away with the chat comes back in the design it was begun in.
   const [kept] = useState(() => keptPages?.waiting(place)?.about as Kept | undefined);
@@ -150,6 +157,7 @@ function Surface({
           source={running.sources.get(shown.n)!.source}
           collections={running.sources.get(shown.n)!.collections}
           session={running.session}
+          appPlace={trial === undefined ? appPlace : null}
           atRisk={running.atRisk}
           resting={resting}
           {...(keep && {
@@ -245,6 +253,7 @@ function Running({
   source,
   collections,
   session,
+  appPlace,
   atRisk,
   resting,
   onEdited,
@@ -260,6 +269,7 @@ function Running({
   source: string;
   collections: AppCollection[];
   session: AppSession;
+  appPlace: string | null;
   atRisk: () => number;
   resting: boolean | undefined;
   onEdited: (edited: boolean) => void;
@@ -302,7 +312,7 @@ function Running({
       </div>
     );
   const page = {
-    ...{ title: name, source, app: session, resting, onEdited },
+    ...{ title: name, source, app: session, appPlace, resting, onEdited },
     fills: height === undefined,
     synced: valuesVersion > 0,
     onRefresh: (offer: (() => void) | null) => {
@@ -331,7 +341,7 @@ function Running({
           />
         )}
       </div>
-      {place && <KeptWords place={place} />}
+      <KeptWords place={place ?? null} app={appPlace} />
       {offer}
       {total > 0 ? (
         <div
