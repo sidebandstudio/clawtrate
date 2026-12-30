@@ -749,6 +749,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(row.getByRole("button")).toHaveCount(0);
       await picture(surface, shot("restarting-long-panel"));
       await page.keyboard.press("Escape");
+      await expect(surface).toBeHidden();
       if (size.phone)
         await page
           .getByTestId("bot")
