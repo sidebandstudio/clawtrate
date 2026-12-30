@@ -64,7 +64,8 @@ function typedLength(name: string, value: string): number {
 }
 const LONG_CHARS = 512 * 1024;
 const HALF_CHARS = 2.5 * 1024 * 1024;
-function fits(key: string, words: string): boolean {
+type Source = { key: string; stored: string };
+function fits(key: string, words: string, from?: Source): boolean {
   const own = `clawtrate.draft.${key}`;
   if (!LONG.test(own)) return true;
   let long = typedLength(own, words);
@@ -75,6 +76,7 @@ function fits(key: string, words: string): boolean {
       const name = store.key(at) ?? "";
       if (name === own) continue;
       const value = store.getItem(name) ?? "";
+      if (from && name === `clawtrate.draft.${from.key}` && value === from.stored) continue;
       all += value.length;
       if (LONG.test(name)) long += typedLength(name, value);
     }
@@ -85,7 +87,7 @@ function fits(key: string, words: string): boolean {
 }
 
 // Keep the exact copy read or last written here. Parsing can reorder fields or leave some out.
-type Copy<T> = { key: string; draft: T; stored: string };
+type Copy<T> = Source & { draft: T; from?: Source };
 const kept = new Map<string, Copy<unknown>>();
 const readers = new Set<() => void>();
 const keyOf = (scope: string | null, botId: string, page: Page) =>
@@ -140,7 +142,7 @@ function keep<T>(page: string, kind: DraftKind<T>, draft: T): void {
   }
   const { key } = here;
   kept.set(page, here);
-  if (!words || !fits(key, words)) {
+  if (!words || !fits(key, words, here.from)) {
     // A save, Cancel or a change to a file held only here ends just our stored copy.
     if (here.stored) removeStoredDraft(key, here.stored);
     here.stored = "";
@@ -151,6 +153,10 @@ function keep<T>(page: string, kind: DraftKind<T>, draft: T): void {
     if (isSecretDraft(key)) letGoTyped(key);
     writeDraft(key, words);
     if (!unkeptDrafts().has(key)) here.stored = words;
+  }
+  if (here.from && (!words || (here.stored && keptDraft(key) === here.stored))) {
+    removeStoredDraft(here.from.key, here.from.stored);
+    delete here.from;
   }
   for (const read of [...readers]) read();
 }
@@ -181,13 +187,14 @@ export function usePageDraft<T>(
     },
     [key, kind],
   );
-  // With nothing typed, the page opens next time as it does the first.
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // A shared skill may have room for its draft now.
+    const copy = draftAt(key, kind);
+    if (copy.from) keep(key, kind, copy.draft);
+    return () => {
       if (!kind.typed(draftAt(key, kind).draft)) kept.delete(key);
-    },
-    [key, kind],
-  );
+    };
+  }, [key, kind]);
   // Only a new copy or a change elsewhere calls for looking through storage again.
   const [other, setOther] = useState<{ from: string; to: string } | null>(null);
   const written = !isUnkept && !!here.stored;
@@ -244,14 +251,23 @@ export function movePageDraft<T>(
   // Already counted against the size limit. Copy the exact words before letting go of the source.
   for (const source of new Set([was.key, ...copies(here)])) {
     const words = keptDraft(source);
-    if (!words || parse(kind, words) === null) continue;
+    const draft = parse(kind, words);
+    if (draft === null) continue;
+    const current = source === was.key && words === was.stored;
     const key = destination();
     writeDraft(key, words);
     if (unkeptDrafts().has(key) && !keptDraft(key)) writeDraft(key, words);
+    if (keptDraft(key) !== words) {
+      if (!kept.has(there) && (!pending || current)) {
+        moved = { key, draft, stored: "", from: { key: source, stored: words } };
+        kept.set(there, moved);
+        letGoTyped(source);
+      } else letGoTyped(key);
+      continue;
+    }
     letGoTyped(key);
-    if (keptDraft(key) !== words) continue;
     removeStoredDraft(source, words);
-    if (source === was.key && words === was.stored) moved = { ...was, key };
+    if (current) moved = { ...was, key };
     if (source !== was.key || !pending) letGoTyped(source);
   }
   if (pending) {

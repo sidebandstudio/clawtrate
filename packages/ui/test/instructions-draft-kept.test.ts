@@ -185,6 +185,36 @@ describe("F-739: unsaved instructions are kept across a closed window and a relo
     expect(field().props.value).toBe("Waters the beds.");
   });
 
+  it.each([false, true])(
+    "#8353: Cancel while full retires the old instructions beside Personality (next edit refused: %s)",
+    async (refused) => {
+      const key = "clawtrate.instructions-draft.engine-a\npip";
+      await open(10);
+      await type("Plans my week.");
+      const personality = { text: "Friendly.", base: read("SOUL.md", "Calm."), createdAt: 10 };
+      storage.set(
+        key,
+        JSON.stringify({ ...JSON.parse(storage.get(key)!), "SOUL.md": personality }),
+      );
+      await open(10);
+      const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+        throw new Error("Full");
+      });
+      try {
+        await type("Plans my month.");
+        await press("Cancel");
+        if (refused) await type("Plans my y");
+      } finally {
+        full.mockRestore();
+      }
+      await type("Plans my year.");
+      expect(JSON.parse(storage.get(key)!)).toEqual({
+        "AGENTS.md": expect.objectContaining({ text: "Plans my year." }),
+        "SOUL.md": personality,
+      });
+    },
+  );
+
   it("#8353: switching between refused edits preserves the other window's latest instructions", async () => {
     const key = "clawtrate.instructions-draft.engine-a\npip";
     const other = (text: string) =>

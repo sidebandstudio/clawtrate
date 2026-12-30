@@ -61,8 +61,8 @@ type Copies = Record<string, Draft>;
  * storage beside the message drafts, until each is saved or dropped or its bot or computer goes.
  * Nothing writes it to the gateway but Save.
  */
-// A failed edit is ours until saved. A failed adoption belongs only to the draft we found.
-type Pending = { draft: Draft | null; adoptedFrom?: string; replaces?: Draft };
+// A failed edit is ours until saved. A failed adoption or removal belongs only to the copy we found.
+type Pending = { draft: Draft | null; onlyFor?: string; replaces?: Draft };
 const kept = new Map<string, Record<string, Pending>>();
 const STORED = "clawtrate.instructions-draft.";
 // Older apps treat everything after the newline as the id and delete drafts for unlisted ids.
@@ -90,7 +90,7 @@ function keptOf(key: string): Copies | undefined {
     const [name] = slot.split("/");
     if (name !== "AGENTS.md" && name !== "SOUL.md") continue;
     const disk = stored?.[slot];
-    const from = pending?.[slot]?.adoptedFrom;
+    const from = pending?.[slot]?.onlyFor;
     if (stored && pending && from !== undefined && from !== JSON.stringify(disk))
       delete pending[slot];
     const local = pending?.[slot];
@@ -181,7 +181,7 @@ function replaceDrafts(key: string, drafts: Copies | undefined, changed: string 
       for (const [name, before] of Object.entries(changed)) {
         if (before === drafts?.[name]) continue;
         pending[name] = {
-          ...(pending[name] ?? { adoptedFrom: JSON.stringify(before) }),
+          ...(pending[name] ?? { onlyFor: JSON.stringify(before) }),
           draft: drafts?.[name] ?? null,
         };
       }
@@ -216,9 +216,18 @@ function release(key: string, previous: Draft | undefined, createdAt?: number) {
     const drafts = draftsFor(key, createdAt, stored) ?? {};
     const slot = slotOf(drafts, expected);
     if (slot) {
+      const before = JSON.stringify(stored[slot]);
       delete stored[slot];
-      if (Object.keys(stored).length) localStorage.setItem(STORED + key, JSON.stringify(stored));
-      else localStorage.removeItem(STORED + key);
+      try {
+        if (Object.keys(stored).length) localStorage.setItem(STORED + key, JSON.stringify(stored));
+        else localStorage.removeItem(STORED + key);
+      } catch {
+        // Retry the removal on the next write only if this exact copy is still there.
+        kept.set(key, {
+          ...kept.get(key),
+          [slot]: { draft: null, onlyFor: before, replaces: expected },
+        });
+      }
     }
   } catch {
     // Leave an unreadable copy alone.
@@ -242,7 +251,7 @@ function keep(
   const drafts = { ...saved, ...draftsFor(key, createdAt, saved) };
   const slot = slotOf(drafts, previous) ?? (drafts[name] ? `${name}/${randomId()}` : name);
   const before = drafts[slot];
-  const local = kept.get(key)?.[slot];
+  const replaces = kept.get(key)?.[slot]?.replaces ?? before;
   const edit = {
     ...draft,
     edit: randomId(),
@@ -252,7 +261,7 @@ function keep(
   replaceDrafts(key, drafts, slot);
   const failed = kept.get(key)?.[slot];
   // A run of failed writes may leave our last successful edit on disk.
-  if (failed && before) failed.replaces = local?.replaces ?? before;
+  if (failed && replaces) failed.replaces = replaces;
   if (!before) told();
   return edit;
 }

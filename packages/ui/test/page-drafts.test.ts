@@ -40,6 +40,7 @@ const KIND: PageDrafts.DraftKind<Words> = {
 let modules: typeof PageDrafts;
 let tree: { unmount(): void } | null = null;
 let draft: Words;
+let unkept: boolean;
 let change: (next: (was: Words) => Words) => void;
 
 const reload = async () => {
@@ -55,7 +56,7 @@ async function open(engineId = "engine-a", botId = "pip", kind = KIND) {
   await close();
   const connection = { engine: true, gatewayId: engineId, gatewayUrl: null } as never;
   function Page() {
-    [draft, change] = modules.usePageDraft(kind, connection, botId);
+    [draft, change, unkept] = modules.usePageDraft(kind, connection, botId);
     return null;
   }
   await act(async () => void (tree = create(createElement(Page))));
@@ -257,6 +258,34 @@ it("#8353: sharing leaves every source intact while storage refuses the destinat
   await reload();
   expect(storage).toEqual(before);
 });
+
+it.each(["open", "type"])(
+  "#8353: a refused move shows the skill edit and keeps the source until the next write (%s)",
+  async (retry) => {
+    await open("engine-a", "pip/tide", skill);
+    await type({ text: "High water" });
+    await close();
+    const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new Error("Full");
+    });
+    try {
+      modules.movePageDraft(skill, engine, "pip/tide", "/shared");
+      await open("engine-a", "/shared", skill);
+      expect(draft.text).toBe("High water");
+      expect(unkept).toBe(true);
+      expect(storage.has(own)).toBe(true);
+    } finally {
+      full.mockRestore();
+    }
+    if (retry === "open") await open("engine-a", "/shared", skill);
+    else await type({ text: "High water first" });
+    expect(unkept).toBe(false);
+    expect(storage.has(own)).toBe(false);
+    await reload();
+    await open("engine-a", "/shared", skill);
+    expect(draft.text).toBe(retry === "open" ? "High water" : "High water first");
+  },
+);
 
 it("#8353: sharing a skill moves the edit left after Cancel", async () => {
   await twoEdits();
