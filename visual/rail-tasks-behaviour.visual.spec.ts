@@ -442,7 +442,10 @@ type Fixture = {
   refuse: (type: string) => void;
   raceArchive: () => void;
   badge: number | null;
-  getState: () => { tasksByBot: Record<string, Array<{ key: string; unread: boolean }>> };
+  getState: () => {
+    tasksByBot: Record<string, Array<{ key: string; unread: boolean }>>;
+    transcripts: Record<string, { status: string }>;
+  };
 };
 
 test("F-769: Settle: a task that starts working as Settle goes out gets the Stop and settle question, not an error", async ({
@@ -919,6 +922,15 @@ test("F-022 #6366: a read-only viewer keeps the dot of a chat another device mar
   await expect(
     page.getByText("Yes. Last night's backup finished at 3:25 AM.", { exact: true }),
   ).toBeVisible();
+  // Its words can show before its open is answered, and only then does the visit read it.
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const bridge = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+        return bridge.getState().transcripts["agent:otto:backup-check"]?.status;
+      }),
+    )
+    .toBe("ready");
   await open("Disk almost full on the media box");
   await expect(row.locator(".unread-dot")).toHaveCount(0);
 });
