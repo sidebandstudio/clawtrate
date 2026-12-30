@@ -3,7 +3,6 @@ import {
   gatewayStamp,
   sameStamp,
   type ClawtrateState,
-  type ConnectionState,
   type EngineAgent,
   type GatewayAccount,
   type ProviderLimit,
@@ -85,6 +84,7 @@ import { useOpenedOn } from "../gateway-read.ts";
 import { NOT_YET } from "../not-available.ts";
 import { noLimitsFor, toldPlans } from "../presentation/usage.ts";
 import { useRuntime, type Runtime } from "../runtime.ts";
+import { useUsageRefresh } from "../../../../packages/ui/src/usage/history-refresh.ts";
 import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
 import type { UsageFigureKind } from "../../../../packages/ui/src/settings/usage-chart.ts";
 import { UsageTrend } from "./UsageTrend.tsx";
@@ -93,6 +93,7 @@ import {
   createUsageReader,
   readHistory,
   safeUsageError,
+  usageBotKey,
   type UsageRead,
   type UsageResult,
 } from "../usage-read.ts";
@@ -635,7 +636,12 @@ function BotList({
 }
 
 // The engine answers for every bot at once. Settings and its bot page share that one reading.
-export function useUsageHistory(runtime: Runtime, connection: ConnectionState, active: boolean) {
+export function useUsageHistory(
+  runtime: Runtime,
+  state: Pick<ClawtrateState, "connection" | "bots" | "tasksByBot">,
+  active: boolean,
+) {
+  const { connection, bots, tasksByBot } = state;
   const { send, generation } = runtime;
   const online = useInFront(
     active && !!connection.engine && !runtime.sample && connection.status === "connected",
@@ -645,7 +651,15 @@ export function useUsageHistory(runtime: Runtime, connection: ConnectionState, a
   const [grouping, setGrouping] = useState<UsageGrouping>("account");
   const zone = online ? deviceTimeZone() : "";
   const stamp = gatewayStamp(connection);
-  const scope = online ? JSON.stringify([generation, stamp, connection.connectedAt, zone]) : null;
+  const scope = online
+    ? JSON.stringify([
+        generation,
+        stamp,
+        connection.connectedAt,
+        zone,
+        bots.map(usageBotKey).sort(),
+      ])
+    : null;
   const [answer, retry] = useKeyedRead(
     scope && JSON.stringify([scope, range]),
     async () => {
@@ -656,7 +670,17 @@ export function useUsageHistory(runtime: Runtime, connection: ConnectionState, a
   );
   type Reading = Extract<typeof answer, { status: "ready" }>["value"];
   const [last, setLast] = useState<Reading>(null);
-  const reading = answer.status === "ready" ? answer.value : last?.scope === scope ? last : null;
+  const reading =
+    answer.status === "ready"
+      ? answer.value
+      : last?.scope === scope && (answer.status === "loading" || last.history.range === range)
+        ? last
+        : null;
+  useUsageRefresh(
+    online ? tasksByBot : null,
+    answer.status === "loading" ? null : (reading?.at ?? null),
+    retry,
+  );
   if (reading !== last) setLast(reading);
   if (!online || (answer.status === "ready" && !reading)) return null;
   return {
@@ -882,6 +906,9 @@ export function Usage({
         </>
       ) : (
         name !== null && <Heading>{name}</Heading>
+      )}
+      {mayRead && connection.engine && botId !== null && !history && (
+        <Note>Usage is no longer available.</Note>
       )}
       {history && mayRead && (
         <UsageTrend state={state} read={history} now={now} botId={botId} onBot={onBot} />

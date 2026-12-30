@@ -534,8 +534,11 @@ export function BotProfile({
     }
   };
   // Only the read itself says whether this engine grants usage. Ask for the shortest span.
-  const [usage] = useKeyedRead(engine && !runtime.sample ? scope : null, () =>
-    ask("usage", async () => (await readHistory(send, stamp, "24h", deviceTimeZone())) !== null),
+  const [usage] = useKeyedRead(
+    visible && engine && !runtime.sample ? scope : null,
+    () =>
+      ask("usage", async () => (await readHistory(send, stamp, "24h", deviceTimeZone())) !== null),
+    send,
   );
   const [identity, retryIdentity] = useKeyedRead(scope, () =>
     ask("identity", () => client.refreshProfileBot(bot.id, stamp)),
@@ -1293,9 +1296,7 @@ export function BotProfile({
                       />
                     </Native>
                   )}
-                  {(!engine ||
-                    usage.status === "error" ||
-                    (usage.status === "ready" && usage.value)) && (
+                  {(!engine || (usage.status === "ready" && usage.value)) && (
                     <OpenRow name="Usage" onPress={onUsage} id="profile-usage" />
                   )}
                 </FormSection>
@@ -1593,11 +1594,7 @@ export function ProfileUsage({
   const folded = useFoldedVerticalBar();
   const foldedBar = folded && !navBar;
   const [period, setPeriod] = useState<UsagePeriod>("week");
-  const history = useUsageHistory(
-    runtime,
-    state.connection,
-    profileConnection(state, stamp, bot.id) !== null,
-  );
+  const history = useUsageHistory(runtime, state, profileConnection(state, stamp, bot.id) !== null);
   return (
     <ScreenFrame
       top={!navBar}

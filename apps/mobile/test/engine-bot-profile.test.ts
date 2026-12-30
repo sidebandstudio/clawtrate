@@ -1,6 +1,6 @@
 // A bot's profile on iPhone on the engine, rendered over the phone's own engine client
 // (`engineClient` in src/engine.ts, as the app makes it) on a real engine in this process whose
-// agent lists its models and reports its skills: no Usage row, what the bot is for under its
+// agent lists its models and reports its skills: the Usage row, what the bot is for under its
 // heading, the model by its name with no Effort it doesn't report, the bot's own skill with its
 // text, and the agent's with one line. The profile over a gateway is in bot-profile.test.ts.
 
@@ -869,6 +869,20 @@ describe("a bot's profile on the engine", () => {
     await act(async () => toggle().props.onIsOnChange(false));
     expect(setBot).toHaveBeenCalledExactlyOnceWith(chosen.botId, false);
     expect(toggle().props.isOn).toBe(false);
+  });
+
+  it("#8279: a failed history read leaves Usage off the profile", async () => {
+    const chosen = await pip();
+    const { send } = runtime();
+    const read = vi.fn(async (command: BridgeCommand) => {
+      if (command.type === "readUsageHistory") throw new Error("Read failed");
+      return send(command);
+    });
+    runtime.mockReturnValue({ ...runtime(), send: read });
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes("bot-job-value"));
+    expect(read).toHaveBeenCalledWith(expect.objectContaining({ type: "readUsageHistory" }));
+    expect(ids(view)).not.toContain("profile-usage");
   });
 
   it("#8279: an engine that grants history adds Usage to the profile beside Routines and Files", async () => {

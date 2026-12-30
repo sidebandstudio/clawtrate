@@ -155,6 +155,8 @@ import { computersWords } from "../../../../packages/ui/src/settings/computers-w
 import { NOTIFICATIONS_PAGE_WORDS as N } from "../../../../packages/ui/src/settings/notifications-words.ts";
 import { noPlanLimits, planCard, PLAN_SECTION } from "../../../../packages/ui/src/usage/words.ts";
 import type { Panes } from "../presentation/panes.ts";
+import { namedStamp } from "../gateway-read.ts";
+import { usageBotKey } from "../usage-read.ts";
 import { listNames, toldPlans } from "../presentation/usage.ts";
 import { useSheetAnimation } from "../components/motion.ts";
 import { FONTS, S, stacked, type Appearance, useTheme } from "../theme/index.ts";
@@ -1041,9 +1043,26 @@ export function Settings({
   const [usage, setUsage] = useState<{
     botId: string | null;
     botName?: string;
+    botKey?: string | undefined;
     stamp: GatewayStamp;
     period: UsagePeriod;
   } | null>(null);
+  const onUsageComputer = sameStamp(usage?.stamp, gatewayStamp(connection));
+  const selectedBot =
+    onUsageComputer && usage?.botId && engine
+      ? state.bots.find((bot) => bot.id === usage.botId)
+      : undefined;
+  if (usage) {
+    const stamp = namedStamp(usage.stamp, connection);
+    if (stamp !== usage.stamp) setUsage({ ...usage, stamp });
+    if (
+      usage.botId &&
+      engine &&
+      onUsageComputer &&
+      usage.botKey !== (selectedBot && usageBotKey(selectedBot))
+    )
+      setUsage({ ...usage, botId: null });
+  }
   const [rename, setRename] = useState<Rename | null>(null);
   const sheet = useSheetAnimation();
   const vertical = useVerticalBar();
@@ -1207,11 +1226,7 @@ export function Settings({
   const searching = query.trim() !== "";
   const terms = query.trim().toLowerCase().split(/\s+/);
   const matches = (words: string) => terms.every((term) => words.toLowerCase().includes(term));
-  const history = useUsageHistory(
-    runtime,
-    connection,
-    visible && usage !== null && sameStamp(usage.stamp, gatewayStamp(connection)),
-  );
+  const history = useUsageHistory(runtime, state, visible && onUsageComputer);
   const usageTitle = engine && !history?.reading ? PLAN_SECTION : USAGE_TITLE;
   const plans = engine && !sample ? toldPlans(state.accounts.accounts, state.usage?.limits) : [];
   const planRows = plans.filter(({ name }) => matches(`${redact(name)} plan usage limits reset`));
@@ -1569,10 +1584,13 @@ export function Settings({
         state={state}
         now={now}
         botId={botId}
-        botName={selection.botName}
+        botName={selectedBot ? redact(selectedBot.name) : selection.botName}
         period={selection.period}
         onPeriod={(period) => setUsage({ ...selection, period })}
-        onBot={(next, botName) => setUsage({ ...selection, botId: next, botName })}
+        onBot={(next, botName) => {
+          const bot = state.bots.find((each) => each.id === next);
+          setUsage({ ...selection, botId: next, botName, botKey: bot && usageBotKey(bot) });
+        }}
       />,
     );
   const titles = {

@@ -1244,6 +1244,7 @@ async function usageSettings(
       visible?: boolean;
       now?: number;
       bots?: ClawtrateState["bots"];
+      tasksByBot?: ClawtrateState["tasksByBot"];
       connection?: Partial<ClawtrateState["connection"]>;
       engineAgents?: EngineAgent[];
       accounts?: ClawtrateState["accounts"];
@@ -1256,6 +1257,7 @@ async function usageSettings(
       state = {
         ...state,
         bots: next.bots ?? state.bots,
+        tasksByBot: next.tasksByBot ?? state.tasksByBot,
         connection: { ...state.connection, ...next.connection },
         ...(next.engineAgents && { engineAgents: next.engineAgents }),
         ...(next.accounts && { accounts: next.accounts }),
@@ -2224,7 +2226,7 @@ describe("iPhone Settings on the engine", () => {
   });
 
   const bots = [
-    { id: "pip", name: "Pip" },
+    { id: "pip", name: "Pip", createdAt: 10, botSequence: 1 },
     { id: "otto", name: "Otto" },
   ] as Bot[];
   const usage = (range: UsageHistory["range"], count = 42): UsageHistory => {
@@ -2334,20 +2336,120 @@ describe("iPhone Settings on the engine", () => {
     const total = () => textOf(screen.byId("usage-history-total"));
     await act(async () => screen.byId("usage-range").props.onSelectionChange("7d"));
     expect(total()).toBe("47");
-    expect(screen.text()).toContain("Reading what your bots used");
+    expect(screen.text()).toContain("Showing 30d");
     await screen.button("usage-bot-pip");
     expect(total()).toBe("42");
     await screen.back();
     await screen.button("usage-bot-otto");
     await act(async () => wait.reject(new Error("read failed")));
     expect(screen.text()).toContain("Couldn't read what your bots used from Garden Mac.");
-    expect(total()).toBe("5");
+    expect(total).toThrow();
+    expect(() => screen.byId("usage-chart")).toThrow();
     await screen.button("usage-history-retry");
     expect(total()).toBe("5");
     await screen.back();
     expect(total()).toBe("93");
     await screen.button("usage-bot-pip");
     expect(total()).toBe("88");
+  });
+
+  it("#8279: a replacement bot with the same id gets a new reading and leaves the old detail", async () => {
+    const wait = Promise.withResolvers<UsageHistory>();
+    let calls = 0;
+    const screen = await trends(async (range) => (++calls === 1 ? usage(range) : wait.promise));
+    await screen.button("usage-bot-pip");
+    expect(textOf(screen.byId("usage-history-total"))).toBe("42");
+    const replacement = { ...bots[0]!, name: "Cedar", botSequence: 2 };
+    await screen.render({ bots: [replacement, bots[1]!] });
+    expect(() => screen.byId("usage-history-total")).toThrow();
+    expect(shownText(screen.byId("usage-screen"))).not.toContain("Pip");
+    await act(async () => wait.resolve(usage("30d", 8)));
+    expect(screen.byId("usage-bot-pip").props.accessibilityLabel).toBe("Cedar, 8");
+    await screen.button("usage-bot-pip");
+    await screen.render({ bots: [{ ...replacement, name: "Oak" }, bots[1]!] });
+    expect(shownText(screen.byId("usage-screen"))).toContain("Oak");
+    expect(calls).toBe(2);
+    await screen.render({ bots: [{ ...replacement, createdAt: 11 }, bots[1]!] });
+    expect(calls).toBe(3);
+    expect(screen.byId("usage-grouping")).toBeDefined();
+  });
+
+  it("#8279: finished runs refresh the open trend at most once a minute", async () => {
+    vi.useFakeTimers({ now: USAGE_NOW });
+    onTestFinished(() => void vi.useRealTimers());
+    let calls = 0;
+    const screen = await trends(async (range) => {
+      if (++calls === 3) throw new Error("Read failed");
+      return usage(range, calls);
+    });
+    await screen.button("usage-bot-pip");
+    const task = {
+      key: "garden",
+      botId: "pip",
+      sessionId: null,
+      title: "Garden",
+      preview: null,
+      updatedAt: null,
+      unread: false,
+    };
+    const finish = async () => {
+      await screen.render({ tasksByBot: { pip: [{ ...task, status: "running" }] } });
+      await screen.render({ tasksByBot: { pip: [{ ...task, status: "idle" }] } });
+    };
+    await finish();
+    await finish();
+    await act(async () => void vi.advanceTimersByTime(59_999));
+    expect(calls).toBe(1);
+    await act(async () => void vi.advanceTimersByTime(1));
+    expect(textOf(screen.byId("usage-history-total"))).toBe("2");
+    await act(async () => void vi.advanceTimersByTime(120_000));
+    expect(calls).toBe(2);
+    await finish();
+    await act(async () => void vi.advanceTimersByTime(0));
+    expect(calls).toBe(3);
+    expect(textOf(screen.byId("usage-history-total"))).toBe("2");
+    expect(screen.byId("usage-history-retry")).toBeDefined();
+    await finish();
+    await act(async () => void vi.advanceTimersByTime(59_999));
+    expect(calls).toBe(3);
+    await act(async () => void vi.advanceTimersByTime(1));
+    expect(textOf(screen.byId("usage-history-total"))).toBe("4");
+  });
+
+  it("#8279: Usage opened before identification reads history on the first computer to answer that target only", async () => {
+    const screen = await usageSettings(
+      async (command) =>
+        command.type === "readUsageHistory" ? usage(command.range) : readUsage(command),
+      undefined,
+      undefined,
+      true,
+    );
+    onTestFinished(() => {
+      screen.dispose();
+    });
+    await screen.render({
+      connection: { engine: true, gatewayId: null, status: "connecting" },
+      bots,
+    });
+    await screen.button("usage-open");
+    expect(screen.send).not.toHaveBeenCalled();
+    await screen.render({ connection: { gatewayId: "first", status: "connected" } });
+    expect(textOf(screen.byId("usage-history-total"))).toBe("47");
+    await screen.render({ connection: { gatewayId: "second" } });
+    expect(screen.send.mock.calls.filter(([c]) => c.type === "readUsageHistory")).toHaveLength(1);
+    expect(() => screen.byId("usage-history-total")).toThrow();
+  });
+
+  it("#8279: a refusal after opening a bot's trend explains why the figures went away", async () => {
+    const screen = await trends(async (range) => {
+      if (range === "7d") throw new Error(USAGE_REFUSED);
+      return usage(range);
+    });
+    await screen.button("usage-bot-pip");
+    await act(async () => screen.byId("usage-range").props.onSelectionChange("7d"));
+    expect(screen.text()).toContain("Usage is no longer available.");
+    expect(() => screen.byId("usage-history-total")).toThrow();
+    expect(screen.text()).not.toContain("Try again");
   });
 
   it("#8279: reconnecting reads again and a late answer from another computer is discarded", async () => {

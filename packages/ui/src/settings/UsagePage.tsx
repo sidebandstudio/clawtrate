@@ -20,15 +20,7 @@ import {
   type UsageView,
   type WorkCounts,
 } from "@clawtrate/core";
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-} from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
@@ -60,6 +52,7 @@ import {
   SettingsRow,
 } from "./parts.tsx";
 import { Choice, useLimitsRead, useNow, useWindowShown } from "../usage/parts.tsx";
+import { useUsageRefresh } from "../usage/history-refresh.ts";
 import { usePlanReadings } from "../usage/limit-clock.ts";
 import { hasReset, percentLeft } from "../usage/limit-reading.ts";
 import { planCards, type UseGrouping } from "../usage/plan-use.ts";
@@ -122,8 +115,6 @@ const RANGE_NAMES: ReadonlyArray<readonly [UsageRange, string]> = USAGE_RANGES.m
 );
 /** The section, as a page inside it says the way back. */
 const USAGE = "Usage";
-/** Read again when a run ends, at most this often. */
-const READ_AGAIN_MS = 60_000;
 
 /**
  * The read of what runs used: once each time the page is opened, the range or the connection
@@ -177,33 +168,13 @@ function useHistory(range: UsageRange, active: boolean, shown: boolean) {
 
   const held = online && answer?.key === key ? answer : null;
   const history = held && typeof held.history !== "string" ? held.history : null;
-  // A run that ended has used more: read again, at most once a minute while the page is in view.
-  const running = Object.values(tasksByBot)
-    .flat()
-    .filter((task) => task?.status === "running")
-    .map((task) => task.key)
-    .sort()
-    .join("\n");
-  const before = useRef(running);
-  const [ended, setEnded] = useState(false);
-  useEffect(() => {
-    const now = running.split("\n");
-    if (before.current && before.current.split("\n").some((task) => !now.includes(task)))
-      setEnded(true);
-    before.current = running;
-  }, [running]);
   const at = history ? held!.at : null;
-  const readAgain = useCallback(() => {
-    setEnded(false);
-    setAgain((n) => n + 1);
-  }, []);
+  const inView = useWindowShown();
+  useUsageRefresh(tasksByBot, shown && inView ? at : null, () => setAgain((n) => n + 1));
 
   return {
     history,
     at,
-    /** The reading a run has ended since, while the page is shown: read again (`ReadAgain`). */
-    outdated: ended && shown ? at : null,
-    readAgain,
     /** An engine that doesn't keep it. */
     unavailable: held !== null && held.history === null,
     failed: held?.history === "failed",
@@ -218,17 +189,6 @@ function useHistory(range: UsageRange, active: boolean, shown: boolean) {
   };
 }
 type Read = ReturnType<typeof useHistory>;
-
-/** Reads again a minute after the reading `at`, once the window is in view. */
-function ReadAgain({ at, onRead }: { at: number; onRead: () => void }) {
-  const inView = useWindowShown();
-  useEffect(() => {
-    if (!inView) return;
-    const timer = setTimeout(onRead, Math.max(0, at + READ_AGAIN_MS - Date.now()));
-    return () => clearTimeout(timer);
-  }, [inView, at, onRead]);
-  return null;
-}
 
 /** One of the lines' colours, and its dash where colour alone isn't enough (usage-page.css). */
 const toneStyle = (tone: number) =>
@@ -1563,7 +1523,6 @@ export function useUsagePage({
     <SettingsPage wide>
       {top}
       <div className="u-page" data-testid="settings-usage" aria-busy={read.loading || undefined}>
-        {read.outdated !== null && <ReadAgain at={read.outdated} onRead={read.readAgain} />}
         <Status read={read} machine={machineName(state.connection)} />
         {read.loading && <Reading figure={figure} />}
         {report && history && (

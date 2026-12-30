@@ -185,7 +185,10 @@ export function UsageTrend({
         <Button label="Try again" testID="usage-history-retry" onPress={read.retry} />
       </View>
     ) : status === "loading" ? (
-      <Txt color="text-muted">{HISTORY_LOADING}</Txt>
+      <Txt color="text-muted">
+        {HISTORY_LOADING}
+        {reading && reading.history.range !== range ? ` Showing ${reading.history.range}.` : ""}
+      </Txt>
     ) : null;
   if (!reading || !report) return problem;
   const { history, at } = reading;
