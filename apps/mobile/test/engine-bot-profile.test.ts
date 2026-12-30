@@ -934,6 +934,68 @@ describe("a bot's profile on the engine", () => {
     expect(ids(returned)).not.toContain("skill-text");
   });
 
+  it("#8206: a new bot with the same ID cannot resume the deleted bot's draft", async () => {
+    const chosen = await pip();
+    const view = await profile(chosen);
+    await openOwn(view);
+    await pressButton(view, "skill-edit");
+    await typeSkill(view, "text", "For the old Pip only.");
+    await act(async () => view.unmount());
+
+    chosen.engine.store.update((state) => ({
+      ...state,
+      bots: state.bots.map((bot) => ({ ...bot, createdAt: bot.createdAt! + 1 })),
+    }));
+    const replacement = await profile(chosen);
+    await waitFor(() => ids(replacement).includes("profile-skill-prune"));
+    expect(ids(replacement)).not.toContain("skill-resume-prune");
+    await openOwn(replacement);
+    expect(ids(replacement)).not.toContain("skill-text");
+  });
+
+  it("#8206: replacing or editing the bot's own skill asks again before archiving it", async () => {
+    const chosen = await pip();
+    const { botId, engine, session, sent, stamp } = chosen;
+    const { skillId } = await session.apply({
+      type: "shareSkill",
+      name: "prune",
+      from: { description: "Shared.", text: "In spring." },
+      botIds: [],
+      stamp,
+    });
+    const read = engine.read.bind(engine);
+    let made = "1";
+    vi.spyOn(engine, "read").mockImplementation(async (kind, payload) => {
+      const result = await read(kind, payload);
+      return kind === "bot.skill" ? { ...(result as object), made } : result;
+    });
+    const view = await profile(chosen);
+    const id = `skill-switch-${skillId}`;
+    await waitFor(() => ids(view).includes(id));
+    const before = alert.mock.calls.length;
+    await act(async () => control(view, id).onIsOnChange(true));
+    await waitFor(() => alert.mock.calls.length > before);
+    const confirm = () =>
+      act(async () =>
+        alert.mock.calls.at(-1)![2].find((each) => each.text === "Use the shared one")!.onPress!(),
+      );
+    const archived = () =>
+      sent.some((each) => each.type === "switchSharedSkill" && each.archiveOwn);
+    for (const change of ["replace", "edit"]) {
+      const count = alert.mock.calls.length;
+      if (change === "replace") made = "2";
+      else
+        writeFileSync(join(chosen.home, "bots", botId, "skills/prune/SKILL.md"), "Cut in winter.");
+      await confirm();
+      await waitFor(() => alert.mock.calls.length > count || archived());
+      expect(archived()).toBe(false);
+      expect(alert.mock.calls.at(-1)![1]).toContain("changed");
+    }
+    await confirm();
+    await waitFor(() => ids(view).includes(id) && control(view, id).isOn);
+    expect(archived()).toBe(true);
+  });
+
   it("#8206: confirming an old choice cannot archive a bot's skill under a shared skill's new name", async () => {
     const chosen = await pip();
     const { engine, session, stamp, botId, sent } = chosen;
@@ -1023,6 +1085,32 @@ describe("a bot's profile on the engine", () => {
     expect(ids(view)).not.toContain("skill-edit");
   });
 
+  it("#8206: a run installs a readable shared skill on the open profile without reloading the library", async () => {
+    const chosen = await pip();
+    const { botId, session, stamp, engine, sent } = chosen;
+    const { skillId } = await session.apply({
+      type: "shareSkill",
+      name: "water",
+      from: { description: "Water plants.", text: "At dawn." },
+      botIds: [botId],
+      stamp,
+    });
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes(`skill-switch-${skillId}`));
+    expect(ids(view)).not.toContain("profile-skill-water");
+    await act(async () => {
+      const { key } = await session.apply({ type: "createTask", botId, text: "Hi", label: null });
+      await until(engine, (state) =>
+        state.tasksByBot[botId]?.some((task) => task.key === key && task.status === "done"),
+      );
+    });
+    await waitFor(() => ids(view).includes("profile-skill-water"));
+    expect(sent.filter((each) => each.type === "listSharedSkills")).toHaveLength(1);
+    await openOwn(view, "water");
+    expect(tree(view)).toContain("At dawn.");
+    expect(ids(view)).not.toContain("skill-edit");
+  });
+
   it("#8206: runs refresh unused skills without reloading the library or interrupting an open skill editor", async () => {
     const chosen = await pip({ skills: true });
     const { botId, engine, sent } = chosen;
@@ -1031,19 +1119,18 @@ describe("a bot's profile on the engine", () => {
     await pressButton(view, "skill-edit");
     await typeSkill(view, "text", "Still typing.");
     const reads = () =>
-      sent.filter(
-        (each) =>
-          each.type === "listSharedSkills" ||
-          each.type === "listBotSkills" ||
-          each.type === "readBotSkill",
-      );
+      sent.filter((each) => each.type === "listSharedSkills" || each.type === "readBotSkill");
     const before = reads();
     for (const status of ["running", "done"] as const) {
+      const folders = sent.filter((each) => each.type === "listBotSkills").length;
       const looks = sent.filter((each) => each.type === "listUnusedSkills").length;
       await act(async () =>
         engine.store.update((state) => ({
           ...state,
-          bots: state.bots.map((bot) => ({ ...bot, commandsRev: (bot.commandsRev ?? 0) + 1 })),
+          bots:
+            status === "running"
+              ? state.bots.map((bot) => ({ ...bot, commandsRev: (bot.commandsRev ?? 0) + 1 }))
+              : state.bots,
           tasksByBot: {
             ...state.tasksByBot,
             [botId]: state.tasksByBot[botId]!.map((task) => ({ ...task, status })),
@@ -1051,6 +1138,7 @@ describe("a bot's profile on the engine", () => {
         })),
       );
       await waitFor(() => sent.filter((each) => each.type === "listUnusedSkills").length > looks);
+      await waitFor(() => sent.filter((each) => each.type === "listBotSkills").length > folders);
       expect(reads()).toEqual(before);
       expect(control(view, "skill-text")).toMatchObject({ editable: true, value: "Still typing." });
     }

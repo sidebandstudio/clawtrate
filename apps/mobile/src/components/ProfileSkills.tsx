@@ -41,23 +41,27 @@ type Draft = { name: string; description: string; text: string; base: BotSkillRe
 // A notification can replace the whole navigation stack. Each computer keeps its client.
 const drafts = new WeakMap<PhoneClient, Map<string, Map<string | null, Draft>>>();
 
-function skillDrafts(client: PhoneClient, botId: string) {
+function skillDrafts(client: PhoneClient, botKey: string) {
   let bots = drafts.get(client);
   if (!bots) drafts.set(client, (bots = new Map()));
-  let kept = bots.get(botId);
-  if (!kept) bots.set(botId, (kept = new Map()));
+  let kept = bots.get(botKey);
+  if (!kept) bots.set(botKey, (kept = new Map()));
   return kept;
 }
 
 export function useSkillChanges(
-  botId: string,
+  bot: Bot,
   page: object | null,
   shown: ShownStamp | null,
   refresh: () => void,
 ) {
   const { client, send, redactExcerpt } = useRuntime();
-  const [removed, setUndo] = useState<(Undo & { botId: string; stamp: GatewayStamp }) | null>(null);
-  const undo = removed?.botId === botId && sameStamp(removed.stamp, shown) ? removed : null;
+  const botId = bot.id;
+  const botKey = JSON.stringify([botId, bot.createdAt]);
+  const [removed, setUndo] = useState<(Undo & { botKey: string; stamp: GatewayStamp }) | null>(
+    null,
+  );
+  const undo = removed?.botKey === botKey && sameStamp(removed.stamp, shown) ? removed : null;
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string>();
   const pending = useRef(false);
@@ -76,15 +80,12 @@ export function useSkillChanges(
       current.current !== page ||
       !now.connection.canManage ||
       !now.connection.library ||
-      !now.bots.some((each) => each.id === botId)
+      !now.bots.some((each) => each.id === botId && each.createdAt === bot.createdAt)
     )
       throw new Error(CONNECTION_CHANGED);
     return editStamp(now, shown);
   };
-  const run = async (
-    work: (stamp: GatewayStamp) => Promise<Undo | void>,
-    refused?: (error: unknown) => boolean,
-  ) => {
+  const run = async (work: (stamp: GatewayStamp) => Promise<Undo | void | "asking">) => {
     if (!shown || current.current !== page || pending.current) return;
     pending.current = true;
     setBusy(true);
@@ -92,14 +93,13 @@ export function useSkillChanges(
     try {
       const stamp = check();
       const next = await work(stamp);
-      setUndo(next ? { ...next, botId, stamp } : null);
+      if (next === "asking") return;
+      setUndo(next ? { ...next, botKey, stamp } : null);
       if (next) AccessibilityInfo.announceForAccessibility(next.text);
       refresh();
     } catch (error) {
-      if (!refused?.(error)) {
-        setFailure(refusalWords(error, redactExcerpt));
-        refresh();
-      }
+      setFailure(refusalWords(error, redactExcerpt));
+      refresh();
     } finally {
       pending.current = false;
       setBusy(false);
@@ -116,7 +116,7 @@ export function useSkillChanges(
   return {
     run,
     check,
-    drafts: skillDrafts(client, botId),
+    drafts: skillDrafts(client, botKey),
     busy,
     failure,
     clear: () => setFailure(undefined),
@@ -200,44 +200,42 @@ export function SharedSkills({
     const waits =
       library.waiting?.filter((each) => each.botId === botId && each.skillId === skill.id) ?? [];
     const skillId = skill.id;
-    const toggle = (next: boolean, archiveOwn = false) => {
+    const toggle = (next: boolean, confirmed?: string) => {
       if (changes.held || away || next === on) return;
-      void changes.run(
-        async (stamp) => {
-          if (archiveOwn) {
-            const { shared } = await send({ type: "listSharedSkills" });
-            changes.check();
-            const current = shared.find((each) => each.id === skillId);
-            if (current?.name !== skill.name || current.versionId !== skill.versionId)
-              throw new Error("This shared skill changed. Check it before turning it on.");
-            if (!client.store.get().connection.libraryOwn) throw new Error(CONNECTION_CHANGED);
+      void changes.run(async (stamp) => {
+        const command = { type: "switchSharedSkill", skillId, botId, on: next, stamp } as const;
+        if (!confirmed) {
+          try {
+            await send(command);
+            AccessibilityInfo.announceForAccessibility(next ? W.turnedOn(name) : W.turnedOff(name));
+            return;
+          } catch (error) {
+            if (!next || !refusedOwnSkill(error) || !client.store.get().connection.libraryOwn)
+              throw error;
           }
-          await send({
-            type: "switchSharedSkill",
-            skillId,
-            botId,
-            on: next,
-            stamp,
-            ...(archiveOwn && { archiveOwn }),
-          });
-          if (archiveOwn) return { skillId, text: W.uses(name, W.theShared) };
-          AccessibilityInfo.announceForAccessibility(next ? W.turnedOn(name) : W.turnedOff(name));
-        },
-        (error) => {
-          if (
-            !next ||
-            archiveOwn ||
-            !refusedOwnSkill(error) ||
-            !client.store.get().connection.libraryOwn
-          )
-            return false;
-          Alert.alert(W.which(clean(skill.name), name), W.whichText(name, W.theShared), [
-            { text: W.keep(name), style: "cancel" },
-            { text: W.takeOf(W.theShared), onPress: () => toggle(true, true) },
-          ]);
-          return true;
-        },
-      );
+        }
+        const fresh = await send({ type: "listSharedSkills" });
+        changes.check();
+        const current = fresh.shared.find((each) => each.id === skillId);
+        if (current?.name !== skill.name || current.versionId !== skill.versionId)
+          throw new Error("This shared skill changed. Check it before turning it on.");
+        const local = fresh.own.find((each) => each.botId === botId && sameName(each, skill));
+        if (!local) throw new Error(W.gone(clean(skill.name)));
+        const { hash, made } = await send({ type: "readBotSkill", botId, name: local.name });
+        changes.check();
+        if (!client.store.get().connection.libraryOwn) throw new Error(CONNECTION_CHANGED);
+        const version = JSON.stringify([local.name, made, hash, local.hash]);
+        if (confirmed === version) {
+          await send({ ...command, archiveOwn: true });
+          return { skillId, text: W.uses(name, W.theShared) };
+        }
+        const changed = confirmed ? `${name}'s own skill changed. ` : "";
+        Alert.alert(W.which(clean(skill.name), name), changed + W.whichText(name, W.theShared), [
+          { text: W.keep(name), style: "cancel" },
+          { text: W.takeOf(W.theShared), onPress: () => toggle(true, version) },
+        ]);
+        return "asking";
+      });
     };
     return (
       <FormSwitch

@@ -586,34 +586,58 @@ export function BotProfile({
   const running = (state.tasksByBot[bot.id] ?? [])
     .filter((task) => task.status === "running")
     .map((task) => task.key)
-    .sort()
-    .join();
+    .sort();
+  const [runs, setRuns] = useState({ running, ended: 0 });
+  if (runs.running.length !== running.length || runs.running.some((key, i) => running[i] !== key)) {
+    const ended = runs.running.some((key) => !running.includes(key));
+    setRuns({ running, ended: runs.ended + (ended ? 1 : 0) });
+  }
   const [skillSaves, setSkillSaves] = useState(0);
   const skillsKey =
     scope === null
       ? null
-      : JSON.stringify([scope, skillSaves, state.connection.library, bot.worksOn]);
-  const [skills, retrySkills] = useKeyedRead(skillsKey, () =>
+      : JSON.stringify([scope, bot.createdAt, skillSaves, state.connection.library, bot.worksOn]);
+  const libraryKey = engine && state.connection.library ? skillsKey : null;
+  const [library, retryLibrary] = useKeyedRead(libraryKey, () =>
+    ask("skill-library", () => send({ type: "listSharedSkills" }), libraryKey!),
+  );
+  const folderKey =
+    libraryKey === null ? skillsKey : JSON.stringify([libraryKey, bot.commandsRev, runs.ended]);
+  const [readSkills, retryFolder] = useKeyedRead(folderKey, () =>
     ask(
       "skills",
       async () => {
-        if (!engine || !state.connection.library)
-          return { ...(await client.readProfileSkills(bot.id, stamp)), listed: null, own: [] };
-        const [folder, listed] = await Promise.all([
-          send({ type: "listBotSkills", botId: bot.id }),
-          send({ type: "listSharedSkills" }).catch(() => null),
-        ]);
-        return {
-          rows: profileSkillRows(folder, listed, bot.id),
-          truncated: false,
-          listed,
-          own: folder.own.filter((each) => !each.shared),
-        };
+        if (libraryKey === null) return client.readProfileSkills(bot.id, stamp);
+        return send({ type: "listBotSkills", botId: bot.id });
       },
-      skillsKey!,
+      folderKey!,
     ),
   );
-  const listed = skills.status === "ready" ? skills.value.listed : null;
+  // A run can install shared copies. Keep the open editor usable while its folder is read again.
+  const [seen, setSeen] = useState({ skillsKey, read: readSkills });
+  if (readSkills.status === "ready" && seen.read !== readSkills)
+    setSeen({ skillsKey, read: readSkills });
+  const folder =
+    readSkills.status === "loading" && seen.skillsKey === skillsKey ? seen.read : readSkills;
+  const listed = folder.status === "ready" && library.status === "ready" ? library.value : null;
+  const skills = useMemo(() => {
+    if (folder.status !== "ready") return folder;
+    if ("rows" in folder.value)
+      return { status: "ready" as const, value: { ...folder.value, own: [] } };
+    if (library.status === "loading") return library;
+    return {
+      status: "ready" as const,
+      value: {
+        rows: profileSkillRows(folder.value, listed, bot.id),
+        truncated: false,
+        own: folder.value.own.filter((each) => !each.shared),
+      },
+    };
+  }, [folder, library, listed, bot.id]);
+  const retrySkills = () => {
+    retryLibrary();
+    retryFolder();
+  };
   // As on the Mac, looked at again as a run starts or ends, as the agent lists its skills anew, and
   // as a skill's page opens.
   const unusedKey =
@@ -816,7 +840,7 @@ export function BotProfile({
             ? "Couldn't load this bot's skills."
             : null;
   const skillChanges = useSkillChanges(
-    bot.id,
+    bot,
     detail ?? listed,
     visible && !skillReason && listed && (detail === null || detail.kind === "botSkill")
       ? roster
@@ -1578,6 +1602,7 @@ export function BotProfile({
                           </Txt>
                         )}
                         <SkillEditor
+                          key={bot.createdAt}
                           back={backFromSkill}
                           close={finishSkill}
                           botId={bot.id}
