@@ -675,6 +675,9 @@ for (const theme of ["dark", "light"] as const) {
         await expect(
           shown.getByRole("heading", { name: "homelab refused the sign-in." }),
         ).toBeVisible();
+        await expect(
+          shown.getByText("Clawtrate has to be running on that computer already."),
+        ).toBeVisible();
         const command = shown.locator(".command code");
         await expect(command).toBeHidden();
         await picture(page, name("sign-in-failed"));
@@ -748,6 +751,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(
         shown.getByRole("heading", { name: "Your SSH key for homelab is locked" }),
       ).toBeVisible();
+      await expect(
+        shown.getByText("Clawtrate has to be running on that computer already."),
+      ).toBeVisible();
       await expect(shown.locator(".fr-acts").getByRole("button")).toHaveText([
         "Connect with a code",
         "Check again",
@@ -765,6 +771,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await machineRun(page, run("homelab", "connected", "stopped", { reach }));
       await expect(
         shown.getByRole("heading", { name: "Your SSH key for homelab is locked" }),
+      ).toBeVisible();
+      await expect(
+        shown.getByText("Clawtrate has to be running on that computer already."),
       ).toBeVisible();
       await expect(shown.locator("code")).toHaveCount(0);
       await expect(shown.getByText("Other ways")).toHaveCount(0);

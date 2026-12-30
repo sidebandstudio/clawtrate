@@ -50,7 +50,13 @@ import { MessageFiles, type FileOpening } from "./MessageFiles.tsx";
 import { Txt } from "./ui.tsx";
 
 /** Where "Open in <bot>" goes: the task, and the run the message started there, if named. */
-export type OpenTarget = { botId: string; key: string; runId: string | null };
+export type OpenTarget = {
+  botId: string;
+  key: string;
+  runId: string | null;
+  messageId?: string;
+  compose?: true;
+};
 
 /** The state's mark, held still: a ring while under way or not known, else a disc, in its tone. */
 function Mark({ mark, tone }: { mark: string; tone: "accent" | "warn" | "danger" | null }) {

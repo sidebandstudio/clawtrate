@@ -32,5 +32,6 @@
       - paragraph: It needs its passphrase. Connect with a code instead, or unlock the key and press Check again.
       - button "Connect with a code"
       - button "Check again"
+      - paragraph: Clawtrate has to be running on that computer already.
       - group: Other ways
 - status

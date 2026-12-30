@@ -95,6 +95,7 @@ export const MACHINE_WORDS = {
   checkAgain: "Check again",
   checkSsh: "Check name and user",
   connectByCode: "Connect with a code",
+  codeRequiresApp: "Clawtrate has to be running on that computer already.",
   checkInTerminal: "To check the sign-in in Terminal, run this command.",
   pressTryAgain: "Press Try again.",
   thenTryAgain: "Then press Try again.",
@@ -201,6 +202,15 @@ const W = MACHINE_WORDS;
 export const MACHINE_STEPS = ["connected", "installing", "keep-running", "connect"] as const;
 
 /**
+ * How a key is made on a computer added with a setup code: no device may ask for that from here. A
+ * Mac whose bots run without the app has no button for it either.
+ */
+export const keyByHand = (name: string) => ({
+  line: `If Clawtrate on ${name} has no Make a new key, set ${name} up here over SSH and make it from its page. Or run this in Terminal on ${name}:`,
+  code: `${ENGINE_PROGRAM} pair --new-key`,
+});
+
+/**
  * A listed computer whose engine didn't show the key the app knows it by: `list`, at its row's end;
  * `words`, on its page and wherever the app says why it isn't connected; `sheet`, for a setup code.
  */
@@ -215,9 +225,19 @@ export const KEY_FOUND = {
         }
       : {
           title: `${atStart} has no key to show`,
-          line: `Clawtrate checks a computer's key before it signs in. Update and restart Clawtrate on ${name} first. If that doesn't help, make a new key there, in Settings › Computers or with this command in Terminal. Then ${ssh ? "press Connect again" : "paste a new setup code here"}.`,
-          code: `${ENGINE_PROGRAM} pair --new-key`,
+          ...(ssh
+            ? {
+                line: `Clawtrate checks a computer's key before it signs in. Update and restart Clawtrate on ${name} first, then press Connect again. If that doesn't help, make a new key.`,
+                newKey: true as const,
+              }
+            : {
+                line: `Clawtrate checks a computer's key before it signs in. Update and restart Clawtrate on ${name} first. If that doesn't help, make a new key there, in Settings › Computers. Then paste a new setup code here.`,
+                others: keyByHand(name),
+              }),
         },
+  /** The same where a computer is added, away from the page that has Make a new key. */
+  adding: (name: string) =>
+    `Clawtrate checks a computer's key before it signs in. Update and restart Clawtrate on ${name} first. If that doesn't help, open ${name} in Settings › Computers and press Make a new key.`,
   sheet: {
     other: (host: string) => ({
       line: `${host} shows another key than the one in this code.`,
@@ -269,6 +289,8 @@ export type StopWords = {
   byCode?: true;
   /** What a person who knows why can do in Terminal, behind Other ways. */
   others?: { line: string; code: string };
+  /** Its engine has no key to show: its page has Make a new key, which asks first. */
+  newKey?: true;
   /** It stopped where its window asks (`TrustComputer.tsx`): that was cancelled, or is still to come. */
   asked?: true;
   button?: "tryAgain" | "checkAgain" | "installAgain" | "connect";
@@ -452,6 +474,7 @@ export function stopWords(
     case "key": {
       const { found } = result as MachineResult & { found: KeyFound };
       const { line, ...words } = KEY_FOUND.words(found, name, true);
+      if (found === "none" && !added) return { title: words.title, line: [KEY_FOUND.adding(name)] };
       return { ...words, line: [line] };
     }
     case "other-version":
@@ -594,6 +617,8 @@ export const MACHINES_WORDS = {
   /** Under it, where a device that joins waits for a yes. */
   removeThisMacBack: (here: string) =>
     `To come back, it needs a yes on another device, or the administrator's command on ${here}.`,
+  /** Said of any computer whose Remove takes along a message typed here for a bot there. */
+  unsentGoes: "Messages you haven't sent there go too, with their files.",
   /** Add a computer, or Remove, pressed while another window's setup runs: nothing else happens. */
   setupElsewhere: "A computer is being set up in another window.",
   /** The same, pressed while a removal runs, or a setup in this window. */

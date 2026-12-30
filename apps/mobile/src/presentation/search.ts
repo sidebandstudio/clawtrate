@@ -9,6 +9,7 @@
 // gateway answered on another is never in it, and another gateway's view is empty until Search
 // has started again for it.
 
+import { teamTitle } from "./bot-teams.ts";
 import type { DraftPreview } from "../drafts.ts";
 import {
   botMainConversationKey,
@@ -308,7 +309,7 @@ export function searchView(input: SearchInput): SearchView {
       .flatMap(tasksUnderBot)
       .flatMap((task): SearchRow[] => {
         // Core cuts a title, perhaps through a credential, so its edges are scrubbed too.
-        const title = redactExcerpt(task.title);
+        const title = redactExcerpt(teamTitle(state.botTeams, task));
         const mark = findIn(title, query);
         if (!mark) return [];
         const when = rowTime(task.updatedAt, now);
@@ -358,12 +359,25 @@ export function searchView(input: SearchInput): SearchView {
           ...(section.tone ? { tone: section.tone } : {}),
           rows: newestFirst(section.hits).map((hit): SearchRow => {
             const bot = botName(hit.botId);
-            const title =
-              hit.sessionKey === mainKey(hit.botId)
+            const task = taskByKey.get(hit.sessionKey);
+            const source = hit.teamAnswerIn ? taskByKey.get(hit.teamAnswerIn) : undefined;
+            const team = source?.teamChat ? source : undefined;
+            const started = task?.askedFromChat ?? task?.startedBy?.fromKey;
+            const fallback =
+              !team &&
+              (hit.teamAnswerIn ||
+                (hit.role === "assistant" &&
+                  hit.teamAnswerIn === undefined &&
+                  started &&
+                  taskByKey.get(started)?.teamChat))
+                ? `Opens in ${bot}’s task. The team message couldn't be located.`
+                : null;
+            const destination = team ?? task;
+            const title = destination?.teamChat
+              ? redactExcerpt(teamTitle(state.botTeams, destination))
+              : hit.sessionKey === mainKey(hit.botId)
                 ? bot
-                : redactExcerpt(
-                    hitTitle(taskByKey.get(hit.sessionKey), section.reply, hit.sessionKey),
-                  );
+                : redactExcerpt(hitTitle(task, section.reply, hit.sessionKey));
             const when = rowTime(hit.timestamp, now);
             // Scrubbed as the gateway sent it, before its white space is made one.
             const scrubbed = redactExcerpt(hit.snippet);
@@ -384,20 +398,24 @@ export function searchView(input: SearchInput): SearchView {
               time: when,
               address: null,
               second: snippet,
-              spoken: messageRowName(title, sender, bot, hit.timestamp, snippet),
-              note: null,
-              open: {
-                kind: "message",
-                hit: {
-                  key: hit.sessionKey,
-                  botId: hit.botId,
-                  messageId: hit.messageId,
-                  timestamp: hit.timestamp,
-                  sessionId: hit.sessionId,
-                  wasListed: listedKeys.has(hit.sessionKey),
-                },
-                said: openedSaid(title, sender, bot, hit.timestamp),
-              },
+              spoken: [messageRowName(title, sender, bot, hit.timestamp, snippet), fallback]
+                .filter(Boolean)
+                .join(". "),
+              note: fallback ? { text: fallback } : null,
+              open: team
+                ? { kind: "task", key: team.key, botId: team.botId }
+                : {
+                    kind: "message",
+                    hit: {
+                      key: hit.sessionKey,
+                      botId: hit.botId,
+                      messageId: hit.messageId,
+                      timestamp: hit.timestamp,
+                      sessionId: hit.sessionId,
+                      wasListed: listedKeys.has(hit.sessionKey),
+                    },
+                    said: openedSaid(title, sender, bot, hit.timestamp),
+                  },
             };
           }),
         })),

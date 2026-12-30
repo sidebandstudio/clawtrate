@@ -51,6 +51,7 @@ import { ChevronIcon, CloseIcon } from "../icons.tsx";
 import { BackTo } from "../settings/parts.tsx";
 import { homeInside, otherInside } from "../computer-title.ts";
 import { BringOverRow } from "../import/BringParts.tsx";
+import { restarts } from "../engine-update.ts";
 import { atStart, hereOf } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { JoinButtons, JoinWaiting } from "../JoinWait.tsx";
@@ -61,6 +62,7 @@ import {
   againOf,
   type Again,
   EndedCard,
+  MakeNewKeyThere,
   OtherWays,
   SshChoices,
   endedLineOf,
@@ -103,9 +105,10 @@ import {
   MACHINES_WORDS as W,
   passphraseWords,
   removeFailed,
+  type StopWords,
 } from "./machine-words.ts";
 import { namesNone, opensOnRun, tailscaleName, WhereBotsLive } from "./WhereBotsLive.tsx";
-import { engineToForget, forgetComputer } from "../bots/forget-typed.ts";
+import { engineToForget, forgetComputer, useUnsentAt } from "../bots/forget-typed.ts";
 import { AddPage, WorkPage, WorkRemoveSheet } from "./WorkMachines.tsx";
 import { AddComputer, ComputerBots, ComputersList } from "../settings/ComputersPage.tsx";
 import { ComputerDetails, MacUse, type ComputerPages } from "../settings/ComputerDetails.tsx";
@@ -300,9 +303,15 @@ export function stateOf(
   if (machine.state === "trying")
     return waiting === W.notConnected
       ? { tone: "danger", word: W.notConnected }
-      : { word: waiting ?? OTHER_WORDS.trying };
+      : { word: restarts(machine) ? OTHER_WORDS.restartingWord : (waiting ?? OTHER_WORDS.trying) };
   if (machine.state === "offline")
-    return { word: machine.connecting ? OTHER_WORDS.connectingWord : "Offline" };
+    return {
+      word: machine.connecting
+        ? OTHER_WORDS.connectingWord
+        : restarts(machine)
+          ? OTHER_WORDS.restartingWord
+          : "Offline",
+    };
   if (machine.state === "ended") return { tone: "danger", word: W.notConnected };
   return null;
 }
@@ -459,6 +468,7 @@ function AwayCard({
   again,
   why,
   onConnectAgain,
+  onNewKey,
   onInstall,
   nameRow,
 }: {
@@ -471,6 +481,8 @@ function AwayCard({
   why: string | null;
   /** Null once Clawtrate was removed there, or may have been: Remove finishes it. */
   onConnectAgain: (() => void) | null;
+  /** Make a new key pressed, for one over SSH that has none to show. */
+  onNewKey: () => void;
   /** Install again, once Clawtrate isn't there any more. */
   onInstall: () => void;
   nameRow: ReactNode;
@@ -497,8 +509,9 @@ function AwayCard({
     machine.state === "offline" && machine.passphrase && !again.connecting && !checked
       ? passphraseWords(homeInside(machine), here)
       : null;
-  const problem = failed ?? locked;
-  const command = problem ? problem.code : keyed && "code" in keyed ? keyed.code : undefined;
+  const problem: StopWords | null = failed ?? locked;
+  const command = problem?.code;
+  const keyWords: Pick<StopWords, "title" | "others" | "newKey"> | null = problem ?? keyed;
   // This Mac's background side, beside the app's own: what its bots do (#4124).
   const line = machine.thisMac
     ? `${W.keepsWorking}.`
@@ -538,7 +551,8 @@ function AwayCard({
                 failed?.button === "installAgain" ? onInstall : onConnectAgain,
               ))
         : machine.state === "offline" && machine.homeId
-          ? button(
+          ? !restarts(machine) &&
+            button(
               locked ? MACHINE_WORDS.checkAgain : "Retry",
               () => void bridge.send({ type: "retryBotHome", homeId: machine.homeId! }),
             )
@@ -585,7 +599,7 @@ function AwayCard({
           <CommandLine command={command} label="Copy command" />
         </div>
       )}
-      {problem?.others && <OtherWays others={problem.others} />}
+      {keyWords?.others && <OtherWays others={keyWords.others} />}
       {again.join && <JoinWaiting join={again.join} computer={homeInside(machine)} />}
       {under && (
         <div className="settings-card-row other-actions">
@@ -607,6 +621,11 @@ function AwayCard({
               }
             />
           )}
+          {keyWords?.newKey &&
+            onConnectAgain &&
+            !again.connecting &&
+            !checked &&
+            button(KEY_WORDS.make, onNewKey)}
           {(problem?.checkSsh || problem?.byCode) && <SshChoices target={problem.checkSsh} />}
           {main}
         </div>
@@ -637,8 +656,8 @@ export type Refused =
   | `mark-${MarkMissing["why"]}`;
 
 /**
- * What a refusal says, and its one button: Try again (`retry` keeps it running first), or Install
- * again.
+ * What a refusal says, and its main button: Try again (`retry` keeps it running first), Make a new
+ * key, or Install again.
  */
 export const refusalOf = (state: Refused | "failed", name: string) => {
   switch (state) {
@@ -652,9 +671,10 @@ export const refusalOf = (state: Refused | "failed", name: string) => {
         button: "retry",
       } as const;
     case "key-gone":
-      return { line: [KEY_WORDS.there.gone(name)], button: "again" } as const;
+      return { line: [KEY_WORDS.overSsh.gone(name)], button: "newKey" } as const;
+    // Asked for once more first; Make a new key stands under it.
     case "key-unreadable":
-      return { line: [KEY_WORDS.there.unreadable(name)], button: "again" } as const;
+      return { line: [KEY_WORDS.overSsh.unreadable(name)], button: "again" } as const;
     case "mark-unconfirmable":
       return { line: [cannotMark("unconfirmable", name)], button: "again" } as const;
     case "mark-not-administrator":
@@ -686,6 +706,7 @@ export function MachinePhoneRow({
   busy,
   settingUp = false,
   onPress,
+  onNewKey,
   children,
 }: {
   name: string;
@@ -695,6 +716,8 @@ export function MachinePhoneRow({
   /** A setup run holds the machine: the line says Make a code waits for it. */
   settingUp?: boolean;
   onPress: () => void;
+  /** Make a new key under its line, for a key that is there and can't be read. */
+  onNewKey?: (() => void) | undefined;
   children?: ReactNode;
 }) {
   return (
@@ -723,9 +746,24 @@ export function MachinePhoneRow({
               ? OTHER_WORDS.makeCode
               : stop.button === "install"
                 ? MACHINE_WORDS.installAgain
-                : MACHINE_WORDS.tryAgain}
+                : stop.button === "newKey"
+                  ? KEY_WORDS.make
+                  : MACHINE_WORDS.tryAgain}
         </button>
       </div>
+      {onNewKey && (
+        <div className="settings-card-row other-actions">
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            aria-disabled={busy || undefined}
+            onClick={onNewKey}
+          >
+            {KEY_WORDS.make}
+          </button>
+        </div>
+      )}
       {children}
     </div>
   );
@@ -761,6 +799,7 @@ function MachinePhone({
   /** Opened from Settings › Your iPhone, where only a phone is meant. */
   const [forPhone, setForPhone] = useState(false);
   const [refused, setRefused] = useState<Refused | "failed" | null>(null);
+  const [askingKey, setAskingKey] = useState(false);
   // Only the newest ask's answer is taken; a closed sheet takes none.
   const asked = useRef(0);
   // Another owner (`phoneSheetKey`) closes the sheet, and nothing asked before it is taken after.
@@ -768,6 +807,7 @@ function MachinePhone({
     setCode(null);
     setAsking(false);
     setRefused(null);
+    setAskingKey(false);
   });
   const busyLine = useBusyLine();
   const run = connection.machine?.run;
@@ -802,6 +842,7 @@ function MachinePhone({
   };
   const press = () => {
     if (busy) return;
+    if (stop?.button === "newKey") return setAskingKey(true);
     setForPhone(false);
     if (stop?.button !== "install") return make(stop?.button === "retry");
     if (busyLine !== null) return onTurnedAway();
@@ -832,7 +873,15 @@ function MachinePhone({
       busy={busy}
       settingUp={settingUp}
       onPress={press}
+      onNewKey={refused === "key-unreadable" ? () => !busy && setAskingKey(true) : undefined}
     >
+      {askingKey && (
+        <MakeNewKeyThere
+          name={name}
+          onMade={() => make(false)}
+          onClose={() => setAskingKey(false)}
+        />
+      )}
       {code && (
         <Dialog
           kind="confirm"
@@ -945,6 +994,8 @@ export function MachinePage({
   const [paired, setPaired] = useState<readonly string[]>([]);
   /** Remove all phones and apps is asking. */
   const [removing, setRemoving] = useState(false);
+  /** Make a new key is asking: here, as its card goes while the computer is connected again. */
+  const [askingKey, setAskingKey] = useState(false);
   const phoneTo =
     machine.kind === "code"
       ? other && otherInside(other, connection.computer)
@@ -1030,6 +1081,7 @@ export function MachinePage({
           : endedLineOf({ ...machine, ssh: machine.kind === "ssh" })
       }
       onConnectAgain={onlyRemove || machine.kind === "here" ? null : onConnectAgain}
+      onNewKey={() => setAskingKey(true)}
       onInstall={onInstall}
       nameRow={nameRow}
     />
@@ -1068,6 +1120,7 @@ export function MachinePage({
       check={own}
       tailscale={tailscale}
       onAgain={onConnectAgain}
+      onNewKey={() => setAskingKey(true)}
       onInstall={onInstall}
       nameRow={nameRow}
     />
@@ -1092,15 +1145,17 @@ export function MachinePage({
   ) : machine.state === "offline" && machine.homeId ? (
     <div className="facts settings-card">
       <div className="settings-card-row">
-        <State>Offline</State>
-        <button
-          type="button"
-          className="button"
-          data-size="sm"
-          onClick={() => void bridge.send({ type: "retryBotHome", homeId: machine.homeId! })}
-        >
-          Retry
-        </button>
+        <State>{restarts(machine) ? OTHER_WORDS.restartingWord : "Offline"}</State>
+        {!restarts(machine) && (
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            onClick={() => void bridge.send({ type: "retryBotHome", homeId: machine.homeId! })}
+          >
+            Retry
+          </button>
+        )}
       </div>
       {nameRow}
     </div>
@@ -1109,6 +1164,13 @@ export function MachinePage({
     <div className="settings-cards mh-cards" data-testid="machine-page" onClickCapture={held}>
       {state}
       {temporary && <SavePairing key={temporary.id} home={temporary} />}
+      {askingKey && (
+        <MakeNewKeyThere
+          name={homeInside(machine)}
+          homeId={machine.homeId}
+          onClose={() => setAskingKey(false)}
+        />
+      )}
       <ComputerBots machine={machine} />
       {live &&
         isThisMac(machine) &&
@@ -1382,6 +1444,7 @@ export function RemoveSheet({
   const [engineId] = useState(() =>
     engineToForget(machine.homeId, botHomes, machine.current ? connection.gatewayId : null),
   );
+  const unsent = useUnsentAt(engineId);
   // This Mac's background engine as the sheet opened on it: the host does nothing once that isn't
   // so any more.
   const [drawn] = useState<BackgroundEngineDrawn | null>(() => {
@@ -1487,11 +1550,11 @@ export function RemoveSheet({
     <Dialog
       kind="confirm"
       labelledBy="machine-remove-title"
-      describedBy={
-        machine.called === undefined
-          ? "machine-remove-line"
-          : "machine-remove-own machine-remove-line"
-      }
+      describedBy={[
+        ...(machine.called === undefined ? [] : ["machine-remove-own"]),
+        "machine-remove-line",
+        ...(unsent ? ["machine-remove-unsent"] : []),
+      ].join(" ")}
       onClose={onClose}
       testId="machine-remove"
       role="alertdialog"
@@ -1532,6 +1595,8 @@ export function RemoveSheet({
                 : W.removeCodeLine(name)}
           </p>
         )}
+        {/* Also under a failure: Try again and Only remove it from here take them along too. */}
+        {unsent && <p id="machine-remove-unsent">{W.unsentGoes}</p>}
         {refused !== null && (
           <p className="form-error" role="alert" data-testid="setup-elsewhere">
             {refused}

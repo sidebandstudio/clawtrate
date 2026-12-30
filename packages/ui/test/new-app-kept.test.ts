@@ -156,6 +156,17 @@ async function start(first = "e1", answer: () => Promise<unknown> = async () => 
   return {
     sent,
     openApps,
+    async search() {
+      await press((props) => props["aria-label"] === "Search");
+      return find(
+        (props) => props.role === "combobox" && props["aria-label"] === "Search",
+        "input",
+      )!;
+    },
+    async findAppResult() {
+      const result = find((props) => props["data-kind"] === "app", "div")!;
+      await act(async () => (result.props.onClick as () => void)());
+    },
     settings: (open: boolean) =>
       act(async () => tree.update(draw(open ? createElement("section") : null))),
     needsYou: () =>
@@ -198,6 +209,38 @@ async function start(first = "e1", answer: () => Promise<unknown> = async () => 
         const form = tree.root.findAll(({ type }) => type === "form").at(-1)!;
         (form.props.onSubmit as (event: object) => void)({ preventDefault() {} });
       }),
+    async switchHome(
+      id: string,
+      apps: AppSummary[],
+      first: "present" | "ended" | "removed" | "replaced" = "present",
+      levels: AppAccess[] = [],
+      connection: Partial<ClawtrateState["connection"]> = {},
+    ) {
+      await act(async () => {
+        access = levels;
+        const state = on(id);
+        const homes = first === "removed" ? ["desk"] : ["studio", "desk"];
+        now = {
+          ...state,
+          apps,
+          botHomeId: id,
+          connection: { ...state.connection, ...connection },
+          botHomes: homes.map((home) => ({
+            id: home,
+            name: home,
+            current: home === id,
+            connected: true,
+            gatewayId: home === "studio" && first === "replaced" ? "new" : home,
+            ...(home === "studio" &&
+              first === "ended" && { ended: true as const, connected: false }),
+            bots: state.bots,
+            tasksByBot: state.tasksByBot,
+          })),
+        };
+        for (const listener of listeners) listener(now);
+        tree.update(draw());
+      });
+    },
     /** Another computer comes into use, and Apps is opened there. */
     async turnTo(engine: string) {
       await act(async () => {
@@ -349,9 +392,90 @@ const sample = (id: string): AppSummary => ({
   updatedAt: 1,
 });
 
-it("#7050: the last two apps keep their forms through Back, a chat and switching apps", async () => {
+it("#8130: Search keeps the words that found an app only on its own computer", async () => {
+  const window = await start("studio");
+  await window.switchHome("studio", [sample("garden")]);
+  const field = await window.search();
+  await act(async () =>
+    (field.props.onChange as (event: object) => void)({ target: { value: "garden" } }),
+  );
+  await window.findAppResult();
+  await window.connection("reconnecting");
+  await window.connection("connected");
+  expect((await window.search()).props.value).toBe("garden");
+  await window.findAppResult();
+  await window.switchHome("desk", []);
+  expect((await window.search()).props.value).toBe("");
+});
+
+it.each(["removed", "ended", "replaced"] as const)(
+  "#7959: only edited forms stay on another computer and go when it is %s",
+  async (change) => {
+    const window = await start();
+    await window.switchHome("studio", [sample("garden"), sample("expenses")]);
+    await window.openApps("garden");
+    await act(async () =>
+      (window.page("garden")!.props.onChange as (event: object) => void)({
+        target: { value: "tomatoes" },
+      }),
+    );
+    await window.openApps("expenses");
+    await window.switchHome("desk", []);
+    expect(window.page("garden")?.props.value).toBe("tomatoes");
+    expect(window.page("garden")?.props.disabled).toBe(true);
+    expect(window.page("expenses")).toBeUndefined();
+    await window.switchHome("desk", [], change);
+    expect(window.page("garden")).toBeUndefined();
+  },
+);
+
+it("#7959: the computer alone cannot replace a form before it confirms the pairing", async () => {
   const window = await start();
-  await window.list(["garden", "expenses", "trips"].map(sample));
+  const garden = sample("garden");
+  const pairing = { pairingId: "first" };
+  await window.switchHome("studio", [garden], "present", [], pairing);
+  await window.openApps("garden");
+  await act(async () =>
+    (window.page("garden")!.props.onChange as (event: object) => void)({
+      target: { value: "tomatoes" },
+    }),
+  );
+  await window.switchHome("desk", []);
+  // No library yet, then the engine id but no pairing id.
+  await window.switchHome("studio", [], "present", [], { status: "reconnecting", gatewayId: null });
+  expect(window.page("garden")?.props.value).toBe("tomatoes");
+  await window.switchHome("studio", [garden]);
+  await window.openApps("garden");
+  expect(window.page("garden")?.props.value).toBe("tomatoes");
+  await window.switchHome("studio", [garden], "present", [], pairing);
+  expect(window.page("garden")?.props.value).toBe("tomatoes");
+  await window.switchHome("studio", [garden], "present", [], { ...pairing, gatewayId: "new" });
+  expect(window.page("garden")?.props.value).not.toBe("tomatoes");
+});
+
+it.each(["deleted", "given less access"])(
+  "#7959: on return the edited form goes if the app was %s",
+  async (change) => {
+    const window = await start();
+    const garden = sample("garden");
+    await window.switchHome("studio", [garden], "present", [{ botId: "wren", level: "change" }]);
+    await window.openApps("garden");
+    await act(async () =>
+      (window.page("garden")!.props.onChange as (event: object) => void)({
+        target: { value: "tomatoes" },
+      }),
+    );
+    await window.switchHome("desk", []);
+    expect(window.page("garden")?.props.value).toBe("tomatoes");
+    // A removed bot can take its grant with it without changing the app summary.
+    await window.switchHome("studio", change === "deleted" ? [sample("expenses")] : [garden]);
+    expect(window.page("garden")).toBeUndefined();
+  },
+);
+
+it("#7050: an unfinished form survives Back and a chat alongside the two most recent unedited apps", async () => {
+  const window = await start();
+  await window.list(["garden", "expenses", "trips", "recipes"].map(sample));
   await window.openApps("garden");
   await act(async () =>
     (window.page("garden")!.props.onChange as (event: object) => void)({
@@ -368,7 +492,12 @@ it("#7050: the last two apps keep their forms through Back, a chat and switching
   expect(window.page("garden")?.props.value).toBe("tomatoes");
   expect(window.page("garden")?.props.disabled).toBe(false);
   await window.openApps("trips");
+  expect(window.page("expenses")?.props.disabled).toBe(true);
+  expect(window.page("garden")?.props.value).toBe("tomatoes");
+  await window.openApps("recipes");
   expect(window.page("expenses")).toBeUndefined();
+  expect(window.page("trips")?.props.disabled).toBe(true);
+  expect(window.page("recipes")?.props.disabled).toBe(false);
   expect(window.page("garden")?.props.value).toBe("tomatoes");
   expect(isKept("tomatoes")).toBe(false);
 });

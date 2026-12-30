@@ -823,6 +823,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       const screen = page.getByTestId("other-screen");
       await expect(screen).toContainText("studio refused the sign-in.");
+      await expect(screen).not.toContainText(
+        "Clawtrate has to be running on that computer already.",
+      );
       await expect(screen.locator(".command code")).toBeHidden();
       await screen.getByRole("button", { name: "Check name and user" }).click();
       await expect(page.getByTestId("add-machine").getByRole("textbox")).toHaveValue(target);
@@ -831,6 +834,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await settings.locator('[data-machine="ssh"] .mh-open').click();
       const card = settings.getByTestId("other-waiting");
       await expect(card).toContainText("studio refused the sign-in.");
+      await expect(card).not.toContainText("Clawtrate has to be running on that computer already.");
       await expect(card.locator(".command code")).toBeHidden();
       await card.getByText("Other ways").click();
       await expect(card.locator(".command code")).toHaveText(`ssh ${target}`);
@@ -856,6 +860,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       const steps = async (card: ReturnType<Page["getByTestId"]>) => {
         await expect(card).toContainText("Your SSH key for studio is locked");
+        await expect(card).not.toContainText(
+          "Clawtrate has to be running on that computer already.",
+        );
         await expect(card.locator(".other-actions").getByRole("button")).toHaveText([
           "Connect with a code",
           "Check again",
