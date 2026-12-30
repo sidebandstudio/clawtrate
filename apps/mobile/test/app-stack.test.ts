@@ -1,7 +1,8 @@
 import {
   AttachmentStore,
   createStore,
-  toBase64,
+  MAX_BOT_FILE_BYTES,
+  utf8Strict,
   writeBotFile,
   gatewayStamp,
   initialState,
@@ -102,11 +103,14 @@ const native = vi.hoisted(() => ({
   },
   /** How many times a Duplicate sheet was mounted. */
   duplicateSheets: 0,
-}));
-
-const pickers = {
-  read: vi.fn(async () =>
-    toBase64(
+  modals: 0,
+  peak: 0,
+  holdDismiss: false,
+  dismiss: null as (() => void) | null,
+  blocked: false,
+  resume: null as (() => void) | null,
+  json: vi.fn(async () =>
+    utf8Strict(
       writeBotFile({
         writtenBy: null,
         name: "Wren",
@@ -117,8 +121,12 @@ const pickers = {
         job: null,
         instructions: {},
       }),
-    ),
+    )!,
   ),
+}));
+
+const pickers = {
+  read: vi.fn(async () => ""),
   remove: vi.fn(),
 };
 
@@ -131,7 +139,30 @@ vi.mock("@react-navigation/native-stack", async () =>
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
   View: "View",
-  Modal: "Modal",
+  Modal: ({
+    visible,
+    onDismiss,
+    ...props
+  }: {
+    visible: boolean;
+    onDismiss: () => void;
+    children?: ReactNode;
+  }) => {
+    useEffect(() => {
+      native.modals++;
+      native.peak = Math.max(native.peak, native.modals);
+    }, []);
+    useEffect(() => {
+      if (visible) return;
+      const dismiss = () => {
+        native.modals--;
+        onDismiss();
+      };
+      if (native.holdDismiss) native.dismiss = dismiss;
+      else dismiss();
+    }, [visible, onDismiss]);
+    return createElement("Modal", { ...props, visible });
+  },
   ScrollView: "ScrollView",
   Image: "Image",
   useWindowDimensions: () => ({ width: 390, height: 600, fontScale: 1, scale: 3 }),
@@ -227,7 +258,18 @@ vi.mock("../src/screens/Connect.tsx", async (load) => ({
   SetupCodeEntry: "SetupCodeEntry",
   Welcome: "Welcome",
 }));
-vi.mock("../src/host/index.ts", () => ({ APP_VERSION: "0.1.0", SetupCodeScanner: "Scanner" }));
+vi.mock("../src/host/index.ts", () => ({
+  APP_VERSION: "0.1.0",
+  SetupCodeScanner: "Scanner",
+  openedJson: native.json,
+  whenFileCanOpen: (open: () => void) => {
+    if (native.blocked) native.resume = open;
+    else open();
+    return () => {
+      native.resume = null;
+    };
+  },
+}));
 vi.mock("../src/components/KeyboardPadding.tsx", () => ({ KeyboardPadding: "KeyboardPadding" }));
 vi.mock("../src/components/Creature.tsx", () => ({ Creature: "Creature" }));
 vi.mock("../src/screens/Settings.tsx", () => ({ Settings: "Settings" }));
@@ -235,9 +277,16 @@ vi.mock("../src/screens/NewBot.tsx", () => ({ NewBotSheet: "NewBotSheet" }));
 vi.mock("../src/components/BotCopy.tsx", async (load) => ({
   ...(await load<object>()),
   ImportSheet: "ImportSheet",
-  DuplicateSheet: ({ bot }: { bot: Bot }) => {
-    useEffect(() => void (native.duplicateSheets += 1), []);
-    return createElement("DuplicateSheet", { bot });
+  DuplicateSheet: ({ bot, onClose }: { bot: Bot; onClose: (copy: null) => void }) => {
+    useEffect(() => {
+      native.duplicateSheets++;
+      native.modals++;
+      native.peak = Math.max(native.peak, native.modals);
+      return () => {
+        native.modals--;
+      };
+    }, []);
+    return createElement("DuplicateSheet", { bot, onClose });
   },
 }));
 vi.mock("../src/components/ui.tsx", () => ({
@@ -703,7 +752,11 @@ afterEach(async () => {
   native.cancelSetup.mockClear();
   native.send.mockClear();
   native.launchTap = null;
-  pickers.read.mockClear();
+  native.holdDismiss = native.blocked = false;
+  native.duplicateSheets = 0;
+  native.modals = native.peak = 0;
+  native.dismiss = native.resume = null;
+  native.json.mockClear();
   pickers.remove.mockClear();
 });
 
@@ -1003,13 +1056,136 @@ describe("Files opened from another app", () => {
       await act(async () => shown(root, "ImportSheet").props.onClose(null));
     }
     const json = file("notes.clawtrate-bot.json", "application/json");
-    pickers.read.mockResolvedValueOnce("e30=");
+    native.json.mockResolvedValueOnce("{}");
     await openFile(json);
     expect(host(root, "ImportSheet")).toHaveLength(0);
     expect(rows(root)).toHaveLength(1);
     await tap(rows(root)[0]!);
     expect(one.attached.get(draftKey(one.client.state.connection, mainKey))).toMatchObject([json]);
     expect(pickers.remove).not.toHaveBeenCalled();
+  });
+
+  it("#8187: Import handles bot JSON from a newer version or over its size limit, while large ordinary JSON stays attachable", async () => {
+    paired();
+    const { root } = await draw();
+    const large = MAX_BOT_FILE_BYTES + 1;
+    native.json.mockResolvedValueOnce('{"formatVersion":999,"format":"clawtrate.bot"}');
+    for (const copy of [file("future.json"), file("large.json", "application/json", large)]) {
+      await openFile(copy);
+      expect(shown(root, "ImportSheet").props.opened).toEqual(copy);
+      await act(async () => shown(root, "ImportSheet").props.onClose(null));
+    }
+    native.json.mockResolvedValueOnce('{"bot":{"format":"clawtrate.bot"}}');
+    await openFile(file("notes.json", "application/json", large));
+    expect(rows(root)).toHaveLength(1);
+  });
+
+  it("#8187: when the last computer connects and none allows adding bots, explain once and offer the next file", async () => {
+    const { one, machines } = paired();
+    const two = pair(machines, 2);
+    const online = { ...two.client.store.get(), cantMakeBots: true as const };
+    one.client.store.update((state) => ({ ...state, cantMakeBots: true }));
+    two.client.store.set({ ...online, connection: { ...online.connection, status: "connecting" } });
+    machines.set([one, two]);
+    const { root } = await draw();
+    vi.mocked(Alert.alert).mockClear();
+    const copy = file("wren.clawtratebot");
+    await openFile(copy);
+    await openFile(pdf);
+    expect(pickers.remove).not.toHaveBeenCalled();
+    expect(Alert.alert).not.toHaveBeenCalled();
+    await act(async () => {
+      two.client.store.set(online);
+      machines.set([one, two]);
+    });
+    expect(Alert.alert).toHaveBeenCalledExactlyOnceWith(
+      "You can't add bots on any connected computer.",
+    );
+    expect(pickers.remove).toHaveBeenCalledExactlyOnceWith(copy.uri);
+    expect(root.findByProps({ children: pdf.name })).toBeDefined();
+  });
+
+  it("#8187: an open Duplicate stays up, then the file waits for the native presenter to be free", async () => {
+    paired();
+    const { root } = await draw();
+    await press(shown(root, "Home"), "onDuplicate");
+    await openFile(pdf);
+    expect(rows(root)).toHaveLength(0);
+    expect(native.modals).toBe(1);
+    native.blocked = true;
+    await act(async () => host(root, "DuplicateSheet")[0]!.props.onClose(null));
+    expect(rows(root)).toHaveLength(0);
+    native.blocked = false;
+    await act(async () => native.resume!());
+    expect(rows(root)).toHaveLength(1);
+    expect(native.peak).toBe(1);
+  });
+
+  it("#8187: a file waits behind Settings on the stack", async () => {
+    paired();
+    const { root } = await draw();
+    await press(shown(root, "Home"), "onSettings");
+    await openFile(pdf);
+    expect(rows(root)).toHaveLength(0);
+    await act(async () => shown(root, "Settings").props.onClose());
+    expect(rows(root)).toHaveLength(1);
+  });
+
+  it("#8187: a pending file leaves an existing computer question and its answer alone", async () => {
+    const { one, machines } = paired();
+    machines.set([one, pair(machines, 2)]);
+    const { root } = await draw();
+    await press(host(root, "Home")[0]!, "onNewBot");
+    const [, choose] = native.picker.mock.calls[0]!;
+    native.blocked = true;
+    await openFile(pdf);
+    await act(async () => machines.set([one]));
+    await act(async () => choose(0));
+    expect(shown(root, "NewBotSheet")).toBeDefined();
+    expect(rows(root)).toHaveLength(0);
+  });
+
+  it("#8187: the next file waits for the native sheet to finish dismissing", async () => {
+    paired();
+    const { root } = await draw();
+    native.holdDismiss = true;
+    await openFile(pdf);
+    await openFile(picture);
+    await tap(root.findByProps({ testID: "file-cancel" }));
+    expect(root.findAllByProps({ children: picture.name })).toHaveLength(0);
+    await act(async () => native.dismiss!());
+    expect(root.findByProps({ children: picture.name })).toBeDefined();
+    expect(native.peak).toBe(1);
+  });
+
+  it("#8187: a second bot waits until Import on the other computer closes before asking where to put it", async () => {
+    const { one, machines } = paired();
+    machines.set([one, pair(machines, 2)]);
+    const { root } = await draw();
+    const first = file("wren.clawtratebot");
+    const next = file("robin.clawtratebot");
+    await openFile(first);
+    await openFile(next);
+    await act(async () => native.picker.mock.calls[0]![1](1));
+    expect(shown(root, "ImportSheet").props.opened).toEqual(first);
+    expect(native.picker).toHaveBeenCalledTimes(1);
+    await act(async () => shown(root, "ImportSheet").props.onClose(null));
+    expect(native.picker).toHaveBeenCalledTimes(2);
+    await act(async () => native.picker.mock.calls[1]![1](0));
+    expect(shown(root, "ImportSheet").props.opened).toEqual(next);
+  });
+
+  it("#8187: refreshing the same computers leaves the original import choice live", async () => {
+    const { one, machines } = paired();
+    const two = pair(machines, 2);
+    machines.set([one, two]);
+    const { root } = await draw();
+    await openFile(file("wren.clawtratebot"));
+    const [, choose] = native.picker.mock.calls[0]!;
+    await act(async () => machines.set([one, two]));
+    expect(native.picker).toHaveBeenCalledTimes(1);
+    await act(async () => choose(1));
+    expect(shown(root, "ImportSheet").props.state.connection.gatewayId).toBe("engine-2");
   });
 
   it("#8187: cancelling the computer choice for a bot file deletes its copy and offers the next file", async () => {
@@ -1172,7 +1348,12 @@ describe("Files opened from another app", () => {
     const notes = file("notes.txt", "text/plain");
     one.attached.add(key, [notes]);
     await openFile(pdf);
+    native.holdDismiss = true;
+    vi.mocked(Alert.alert).mockClear();
     await tap(rows(root)[0]!);
+    expect(Alert.alert).not.toHaveBeenCalled();
+    await act(async () => native.dismiss!());
+    expect(native.modals).toBe(0);
     expect(one.attached.get(key)).toMatchObject([large, notes]);
     expect(pickers.remove).toHaveBeenCalledExactlyOnceWith(pdf.uri);
     expect(Alert.alert).toHaveBeenCalledWith(

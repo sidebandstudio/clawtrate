@@ -7,7 +7,7 @@ const START = "  // BEGIN Clawtrate opened files";
 const END = "  // END Clawtrate opened files";
 const CLASS = "class SceneDelegate: ExpoAppSceneDelegate {\n";
 
-/** Where the scene keeps a file opened in the app, for `src/host/index.ts` to take. */
+/** Where the scene keeps files opened in the app until ClawtrateShare takes them. */
 export const OPENED_FILE = "clawtrate.openedFile";
 
 // iOS connects the scene of a file that launches the app with no URL, and hands the file over just
@@ -15,8 +15,10 @@ export const OPENED_FILE = "clawtrate.openedFile";
 // `Linking.getInitialURL()` never sees it (#6036).
 const KEEP = `${START}
   override func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
-    if let file = URLContexts.first(where: { $0.url.isFileURL })?.url {
-      UserDefaults.standard.set(file.absoluteString, forKey: "${OPENED_FILE}")
+    let files = URLContexts.compactMap { $0.url.isFileURL ? $0.url.absoluteString : nil }
+    if !files.isEmpty {
+      let waiting = UserDefaults.standard.stringArray(forKey: "${OPENED_FILE}") ?? []
+      UserDefaults.standard.set(waiting + files, forKey: "${OPENED_FILE}")
     }
     super.scene(scene, openURLContexts: URLContexts)
   }

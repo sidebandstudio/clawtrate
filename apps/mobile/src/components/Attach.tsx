@@ -374,30 +374,35 @@ export function FileBotSheet({
   const { pickers, redact } = useRuntime();
   const { c } = useTheme();
   const sheet = useSheetAnimation();
-  const taken = useRef(false);
+  // A new sheet, an alert or a change of computer must wait until UIKit releases this one.
+  const after = useRef<(() => void) | null>(null);
+  const [visible, setVisible] = useState(true);
   const cancel = () => {
-    if (taken.current) return;
-    taken.current = true;
+    if (after.current) return;
+    after.current = onClose;
     pickers.remove(file.uri);
-    onClose();
+    setVisible(false);
   };
   const choose: ChooseChat = (machine, route) => {
-    if (taken.current) return;
+    if (after.current) return;
     const { attached, drafts, client } = machine;
     const { connection } = client.store.get();
     const key = draftKey(connection, route.key);
     if (drafts.secret(key)) return Alert.alert(SECRET_IN_BOX);
-    taken.current = true;
     const most = fileCountLimit(connection.sendLimits);
     const cut = attached.add(key, [file], { generation: attached.generation(), most });
-    if (cut) Alert.alert(notAdded(cut, most));
-    onClose();
-    onOpen(machine, route);
+    after.current = () => {
+      if (cut) Alert.alert(notAdded(cut, most));
+      onClose();
+      if (!machine.machines || machine.machines.get().includes(machine)) onOpen(machine, route);
+    };
+    setVisible(false);
   };
   return (
     <Modal
       supportedOrientations={SHEET_TURNS}
-      visible
+      visible={visible}
+      onDismiss={() => after.current?.()}
       animationType={sheet}
       presentationStyle="pageSheet"
       onRequestClose={cancel}

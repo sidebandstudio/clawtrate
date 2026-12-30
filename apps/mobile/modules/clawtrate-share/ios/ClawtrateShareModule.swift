@@ -31,6 +31,22 @@ public final class ClawtrateShareModule: Module {
   public func definition() -> ModuleDefinition {
     Name("ClawtrateShare")
 
+    // The scene appends on the main queue. A second delivery can't land between reading and clearing.
+    AsyncFunction("takeOpenedFiles") { () -> [String] in
+      let defaults = UserDefaults.standard
+      let key = "clawtrate.openedFile"
+      let files = defaults.stringArray(forKey: key) ?? []
+      if !files.isEmpty { defaults.removeObject(forKey: key) }
+      return files
+    }.runOnQueue(.main)
+
+    // A native alert, picker or sheet can still be up after its React screen has left.
+    AsyncFunction("canPresentFile") { () -> Bool in
+      guard let top = Self.presenter() else { return false }
+      return top.presentingViewController == nil && top.transitionCoordinator == nil
+        && top.view.window?.windowLevel == .normal
+    }.runOnQueue(.main)
+
     AsyncFunction("share") { (id: String, uri: String, promise: Promise) in
       var settled = false
       let settle = { [weak self] (end: String, activityType: String?) in

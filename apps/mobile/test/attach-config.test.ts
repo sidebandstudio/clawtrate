@@ -69,7 +69,7 @@ describe("the app's configuration for files", () => {
     });
   });
 
-  it("#6036: the scene keeps a file that launches the app, which comes before JavaScript listens", async () => {
+  async function openedScene() {
     const app = JSON.parse(readFileSync(join(import.meta.dirname, "../app.json"), "utf8"));
     expect(app.expo.plugins).toContain("./config/with-opened-files.mjs");
     type Mod = (config: object) => Promise<unknown>;
@@ -97,13 +97,32 @@ describe("the app's configuration for files", () => {
     await prebuild();
     // Run again, as a second prebuild does: still one override.
     await prebuild();
-    const written = readFileSync(scene, "utf8");
+    return { written: readFileSync(scene, "utf8"), OPENED_FILE };
+  }
+
+  it("#6036: the scene keeps a file that launches the app, which comes before JavaScript listens", async () => {
+    const { written, OPENED_FILE } = await openedScene();
     expect(written.match(/openURLContexts URLContexts/g)).toHaveLength(1);
     expect(written).toContain(
-      `UserDefaults.standard.set(file.absoluteString, forKey: "${OPENED_FILE}")`,
+      `UserDefaults.standard.set(waiting + files, forKey: "${OPENED_FILE}")`,
     );
     expect(written).toContain("super.scene(scene, openURLContexts: URLContexts)");
     expect(written).toContain("  // Extension point for config plugins.\n}\n");
+  });
+
+  it("#8187: the scene keeps every file handed over until the main queue takes them together", async () => {
+    const { written, OPENED_FILE } = await openedScene();
+    expect(written).toContain("URLContexts.compactMap");
+    expect(written).toContain(`stringArray(forKey: "${OPENED_FILE}")`);
+    expect(written).toContain("set(waiting + files,");
+    const share = readFileSync(
+      join(import.meta.dirname, "../modules/clawtrate-share/ios/ClawtrateShareModule.swift"),
+      "utf8",
+    );
+    expect(share).toContain(`let key = "${OPENED_FILE}"`);
+    expect(share).toMatch(
+      /takeOpenedFiles[\s\S]*stringArray\(forKey: key\)[\s\S]*removeObject\(forKey: key\)[\s\S]*return files\s*\}.runOnQueue\(.main\)/,
+    );
   });
 
   it("F-284: asks only for the camera, in plain words, and gives the reason the file picker reads a file's date", () => {

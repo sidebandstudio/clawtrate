@@ -6,7 +6,7 @@
 // and the new-bot sheets open over the stack. The shell stays up through every reconnect once it
 // has something to show.
 
-import { fromBase64, MAX_BOT_FILE_BYTES, readBotFile } from "@clawtrate/core";
+import { BOT_FILE_FORMAT, MAX_FILE_BYTES } from "@clawtrate/core";
 import type {
   AppSummary,
   Bot,
@@ -170,6 +170,7 @@ import {
 } from "./runtime.ts";
 import { machineLabel, useMachines } from "./machine.ts";
 import { dismissSheet, showSheet } from "./system-sheet.ts";
+import { openedJson, whenFileCanOpen } from "./host/index.ts";
 import type { PickedFile } from "./host/pickers.ts";
 import { followShortcuts, receiveShortcut } from "./shortcuts.ts";
 import type { NoticeAnswer, Tap } from "./host/push.ts";
@@ -303,6 +304,15 @@ function machineFor(machines: readonly Runtime[], engineId: string) {
   return machines.find(
     (each) => (each.engineSession?.engineId ?? each.client.state.connection.gatewayId) === engineId,
   );
+}
+
+// Import owns validation, including versions and size. An ordinary JSON file belongs in chat.
+function botJson(text: string) {
+  try {
+    return JSON.parse(text.replace(/^\uFEFF/, ""))?.format === BOT_FILE_FORMAT;
+  } catch {
+    return false;
+  }
 }
 
 function workRoute(state: ClawtrateState, row: WorkRow, from: WorkList): Route {
@@ -731,13 +741,14 @@ function Screens({
   }, []);
   const arriving = useRef(destination);
   const available = (each: Runtime) => {
-    const { state } = each.client;
+    const state = each.client.store.get();
     return (
       state.connection.status === "connected" && canOperate(state.connection) && makesBots(state)
     );
   };
   /** Where a new bot goes: this computer alone, else the one the person picks of those that can. */
   const chooseMachine = (
+    owner: object,
     can: (each: Runtime) => boolean,
     go: (chosen: Runtime) => void,
     cancel?: () => void,
@@ -746,7 +757,7 @@ function Screens({
     const choices = machines.filter(can);
     if (!choices.length) return;
     showSheet(
-      sheet.current,
+      owner,
       {
         title: "Where should the new bot live?",
         options: [...choices.map(machineLabel), "Cancel"],
@@ -761,56 +772,93 @@ function Screens({
     );
   };
   const { pickers } = runtime;
-  // Only JSON needs a look inside. Leave the copy for Import or the draft.
-  const [checked, setChecked] = useState<{ file: PickedFile; bot: boolean } | null>(null);
-  const json =
-    openedFile && /\.json$/i.test(openedFile.name) && openedFile.bytes <= MAX_BOT_FILE_BYTES;
+  const [checked, setChecked] = useState<{
+    file: PickedFile;
+    kind: "bot" | "chat" | "unreadable";
+  } | null>(null);
+  const [offered, setOffered] = useState<PickedFile | null>(null);
+  const file =
+    engine &&
+    !sample &&
+    !adding &&
+    !settingsOpen &&
+    !duplicating &&
+    !SHEETS.includes(stackName) &&
+    ready
+      ? openedFile
+      : null;
+  // One too large for a chat is refused there, unread.
+  const json = file && /\.json$/i.test(file.name) && file.bytes <= MAX_FILE_BYTES;
   useEffect(() => {
-    if (!openedFile || !json || sample) return;
+    if (!file || !json) return;
     let live = true;
-    void pickers.read(openedFile.uri).then(
-      (content) => {
-        if (!live) return;
-        const bytes = fromBase64(content);
-        setChecked({ file: openedFile, bot: !!bytes && readBotFile(bytes).ok });
+    void openedJson(file).then(
+      (text) => {
+        if (live) setChecked({ file, kind: botJson(text) ? "bot" : "chat" });
       },
       () => {
-        if (!live) return;
-        pickers.remove(openedFile.uri);
-        takeFile();
-        Alert.alert("The file couldn't be read.");
+        if (live) setChecked({ file, kind: "unreadable" });
       },
     );
     return () => {
       live = false;
     };
-  }, [openedFile, json, sample, pickers, takeFile]);
-  const file =
-    !sample && stackName !== "import" && (!json || checked?.file === openedFile)
-      ? openedFile
-      : null;
-  const botFile = file && (json ? checked?.bot : /\.clawtratebot$/i.test(file.name));
+  }, [file, json]);
+  const kind = json
+    ? checked?.file === file
+      ? checked.kind
+      : null
+    : file && /\.clawtratebot$/i.test(file.name)
+      ? "bot"
+      : "chat";
   const takesFile = (each: Runtime) => !!each.engine && available(each);
-  const fileGoes = botFile && (multiple ? machines.some(takesFile) : takesFile(runtime));
+  const computers = multiple ? machines : [runtime];
+  // Connection and notification updates can replace the array without changing any choice.
+  const importers =
+    kind === "bot"
+      ? computers
+          .filter(takesFile)
+          .map((each) => String(each.generation))
+          .join(",")
+      : "";
+  const waiting =
+    kind === "bot" &&
+    !importers &&
+    computers.some((each) => each.client.store.get().connection.status !== "connected");
   useEffect(() => {
-    if (!fileGoes || !file || !nav.isReady()) return;
-    chooseMachine(
-      takesFile,
-      (chosen) => {
-        takeFile();
-        if (chosen === runtime) nav.navigate("import", { file });
-        else visitMachine(chosen, { name: "import", file });
-      },
-      () => {
+    if (!file || !kind || waiting || !nav.isReady() || nav.getCurrentRoute()?.name === "import")
+      return;
+    const stop = whenFileCanOpen(() => {
+      if (kind === "chat") return setOffered(file);
+      const discard = () => {
         pickers.remove(file.uri);
         takeFile();
-      },
-    );
-    const owner = sheet.current;
-    return () => dismissSheet(owner);
-    // The navigator is ready again on coming back from connecting another computer.
+      };
+      if (!importers) {
+        Alert.alert(
+          kind === "unreadable"
+            ? "The file couldn't be read."
+            : "You can't add bots on any connected computer.",
+        );
+        return discard();
+      }
+      chooseMachine(
+        file,
+        takesFile,
+        (chosen) => {
+          if (chosen === runtime) nav.navigate("import", { file });
+          else visitMachine(chosen, { name: "import", file });
+        },
+        discard,
+      );
+    });
+    return () => {
+      stop();
+      dismissSheet(file);
+    };
+    // The picker reads the current choices again at the press.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fileGoes, file, ready, machines]);
+  }, [file, kind, waiting, importers, multiple, ready]);
   // An ended engine session leaves the shell: nothing it holds can be reached again.
   const ended = !!engineSession && connection.error?.code === DEVICE_SESSION_ENDED;
   if (adding || ended || (!multiple && !inShell(state, keptMismatchNow))) {
@@ -1088,7 +1136,7 @@ function Screens({
   const listLeft = split ? layout.list.x : 0;
   const chatLeft = split ? chatPane(layout, hidden).x : 0;
   const newBot = () =>
-    chooseMachine(available, (chosen) =>
+    chooseMachine(sheet.current, available, (chosen) =>
       chosen === runtime
         ? nav.dispatch(StackActions.push("newBot"))
         : visitMachine(chosen, { name: "newBot" }),
@@ -1360,6 +1408,8 @@ function Screens({
   const followShown = () => {
     const route = nav.getCurrentRoute();
     setStackName(route?.name ?? "home");
+    // A different computer mounts a new navigator before Import. Keep the queue still until then.
+    if (route?.name === "import" && openedFile && route.params?.file === openedFile) takeFile();
     // Sending the request or removing its tag leaves the same app under the chat.
     setOverApps(
       (route?.name === "new" || route?.name === "task") &&
@@ -2162,11 +2212,10 @@ function Screens({
           onOpen={openOnMachine}
         />
       )}
-      {file && !botFile && engine && (
+      {file && offered === file && (
         <FileBotSheet
-          key={file.uri}
           file={file}
-          machines={multiple ? machines : [runtime]}
+          machines={computers}
           onClose={takeFile}
           onOpen={(machine, route) => {
             setSettingsOpen(false);
