@@ -5,7 +5,7 @@
 // runs more than four times a day is one row on each coming day it runs; its recorded runs are
 // still listed. A day from today on can start a routine that runs once on it.
 
-import type { Bot, Routine, RoutineRun } from "@clawtrate/core";
+import type { Bot, CalendarRuns, Routine, RoutineRun } from "@clawtrate/core";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
@@ -15,6 +15,7 @@ import { focusUnmoved } from "../chat-focus.ts";
 import { haptic } from "../haptics.ts";
 import { BackIcon, ChevronIcon, PlusIcon } from "../icons.tsx";
 import { STARTED_BY_HAND, outcomeOf } from "./History.tsx";
+import { runTask } from "./runHistory.ts";
 import { useKeyedRead } from "./read.ts";
 import {
   frequent,
@@ -149,7 +150,8 @@ function SpanSwitch({
 }
 
 export function Calendar({
-  gateway,
+  scope,
+  revision,
   routines,
   botId,
   bots,
@@ -161,8 +163,9 @@ export function Calendar({
   onOpenRun,
   onAdd,
 }: {
-  /** The engine the routines are from: a read for another is never shown. */
-  gateway: string;
+  /** The connection and bot in view, null while hidden or offline. */
+  scope: string | null;
+  revision: string;
   routines: Routine[];
   /** One bot's routines only: their runs are read from that bot's whole list. */
   botId: string | null;
@@ -189,42 +192,57 @@ export function Calendar({
     days === 3 ? columns : Array.from({ length: 7 }, (_, index) => addDays(weekOf(cursor), index));
   const from = strip[0]!;
   const to = addDays(strip.at(-1)!, 1);
-  const revision = routines
-    .map(
-      (each) =>
-        `${each.id}:${each.lastRunAt}:${each.lastTurn}:${each.waitsOn}:${each.runsToCome}:${each.waitingSessionKey}`,
-    )
-    .join(",");
   const bridge = useBridge();
-  const { connection, workMachines } = useClawtrateState();
+  const state = useClawtrateState();
+  const { connection, workMachines } = state;
   const engine = connection.engine === true;
-  // Read again for other dates, another engine's routines or bot, or as routines run and
-  // their runs end or wait for an answer.
-  const readKey = `${gateway}:${botId ?? ""}:${from}:${to}:${revision}`;
-  const [recorded, retry] = useKeyedRead(readKey, () =>
+  const range = scope && `${scope}:${from}:${to}`;
+  const [recorded, retry] = useKeyedRead(range && `${range}:${revision}`, () =>
     bridge.invoke({ type: "readCalendarRuns", from, to, ...(botId === null ? {} : { botId }) }),
   );
-  const read = recorded.status === "ready" ? recorded.value : null;
+  const [last, setLast] = useState<{ range: string; read: CalendarRuns; tasks: string } | null>(
+    null,
+  );
+  const read =
+    recorded.status === "ready"
+      ? recorded.value
+      : recorded.status === "loading" && last?.range === range
+        ? last.read
+        : null;
   // Read from another list than the one shown, which changed meanwhile: not every run is here until
   // the list is read again, and with it these runs.
   const stale =
     read !== null &&
     (read.ids.length !== routines.length || routines.some((each) => !read.ids.includes(each.id)));
   useEffect(() => {
-    if (stale) void bridge.invoke({ type: "refreshRoutines" });
-  }, [bridge, stale, read]);
+    if (stale && recorded.status === "ready") void bridge.invoke({ type: "refreshRoutines" });
+  }, [bridge, stale, recorded.status, read]);
   const complete = read !== null && !read.partial && !stale;
   const byId = useMemo(() => new Map(routines.map((each) => [each.id, each])), [routines]);
   const viewer = viewerZone();
   const gridRef = useRef<HTMLDivElement>(null);
 
   const chips: Chip[] = [];
+  let tasks = "";
   for (const run of read?.runs ?? []) {
     const routine = byId.get(run.jobId);
     if (!routine) continue;
+    // The shell updates tasks before the routine list. Follow the task only if the list
+    // doesn't follow this turn, as for a bot beyond its limit. A skip can keep the last turn.
+    if (engine && run.turn === "running") {
+      const listed = state.routines.routines.find((each) => each.id === run.jobId);
+      const followed =
+        listed?.lastTurn === "running" &&
+        (listed.lastRunAt === run.runAt || listed.lastStatus === "skipped");
+      if (!followed) tasks += `${runTask(state, run)?.status},`;
+    }
     // At the time it was due; still the run the engine decided on, by its id or when it fired.
     const at = run.dueAt ?? run.runAt;
     chips.push({ key: runKey(run.jobId, run.runId, run.runAt), routine, at, run, running: false });
+  }
+  if (range && read && (last?.range !== range || last.read !== read || last.tasks !== tasks)) {
+    if (last?.range === range && last.read === read) retry();
+    setLast({ range, read, tasks });
   }
   // A time drawn with what ran then isn't drawn again as running, waiting or to come.
   const drawn = new Set(chips.map((chip) => `${chip.routine.id}:${chip.at}`));
