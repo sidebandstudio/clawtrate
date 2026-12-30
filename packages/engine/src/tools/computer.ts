@@ -361,6 +361,12 @@ async function confirmApp(
   }
 }
 
+/**
+ * How long a view still says that the bot looks once its picture is there. A view asks about once a
+ * second, and a picture is there sooner.
+ */
+const LOOKED_MS = 1000;
+
 type Permission = "accessibility" | "recording";
 type Waiting = { turnId: string; requestId: string; open: boolean };
 
@@ -426,6 +432,8 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
     needsPicture: "control" | "setup" | "person" | undefined;
     /** Its bot has been given a picture of the Mac. */
     saw?: true;
+    /** Until when a view says that it looks, on this process's own clock. */
+    looks?: number;
     /** While its call waits for macOS to give this. */
     needs?: Permission | undefined;
     /** While its call waits for control of the Mac to come back. */
@@ -927,15 +935,21 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
             const mine = (inFlight =
               prepare || action.action === "screenshot" ? undefined : new AbortController());
             const until = mine ? AbortSignal.any([signal, mine.signal]) : signal;
+            const looking = !prepare && action.action === "screenshot";
+            run.looks = looking ? Infinity : 0;
             try {
               result = await askMac(
                 () => (prepare ? prepare(signal) : host.perform(action, until)),
                 mine !== undefined,
               );
               if (!prepare && action.action === "type") typingAtStop = stoppedTyping(result);
-              if (result.status === "picture" && !view.held()) run.needsPicture = undefined;
+              if (result.status === "picture" && !view.held()) {
+                run.needsPicture = undefined;
+                if (looking) run.looks = performance.now() + LOOKED_MS;
+              }
             } finally {
               if (inFlight === mine) inFlight = undefined;
+              if (run.looks === Infinity) run.looks = 0;
             }
             if (mine?.signal.aborted && !signal.aborted && result.status === "failed") {
               // The app may not say how far it got. It is never sent again: the bot looks first.
@@ -1073,10 +1087,15 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
     ): Record<string, DirectRequest | DirectCall> {
       return {
         ...(host?.preview &&
-          view.callers(record, (taskId) => {
-            const run = owner;
-            return run?.taskId === taskId && !run.stop.signal.aborted && mayUse({ record }, run);
-          })),
+          view.callers(
+            record,
+            (taskId) => {
+              const run = owner;
+              return run?.taskId === taskId && !run.stop.signal.aborted && mayUse({ record }, run);
+            },
+            () => performance.now() < (owner?.looks ?? 0),
+            () => (owner?.saw ? owner.turnId : undefined),
+          )),
         "computer.set"({ botId, on }: Payload) {
           const { receipt } = commit("computer.permission", { botId, on });
           // The record refuses a switch only for a bot that is gone or works on another computer.

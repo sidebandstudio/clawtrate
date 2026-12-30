@@ -1,7 +1,7 @@
 // The plain name a bot's Knowledge page gives a file or steps (#3857): a name with nothing plain
 // before its extension takes the fallback's and keeps its own extension.
 import { describe, expect, it } from "vitest";
-import { plainName } from "../src/bots/BotKnowledge.tsx";
+import { plainName } from "../src/bots/knowledge.ts";
 
 describe("plainName", () => {
   it("#3857: a name with no Latin letters keeps its own extension", () => {

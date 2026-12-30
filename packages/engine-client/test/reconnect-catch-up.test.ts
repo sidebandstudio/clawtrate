@@ -433,6 +433,60 @@ describe("a followed task after the engine connection comes back", () => {
     earlier: false,
   };
 
+  it("#8369: rechecking an earlier link keeps the running reply and ignores a lost or refused answer", async () => {
+    const { client, connect, welcome, give, sent, lastFollow } = setUp();
+    await connect();
+    welcome("engine-1");
+    give(shell);
+    client.follow("t1");
+    give({
+      ...latest,
+      turns: [{ id: "run", taskId: "t1", messageId: "m2", status: "running", startedAt: 5 }],
+    });
+    const loading = client.loadEarlier("t1");
+    const links = [{ taskId: "old", name: "Notes", state: "archived" }];
+    give({
+      t: "answer",
+      id: sent.at(-1)!.id,
+      ok: true,
+      value: { ...previous, messages: [{ ...previous.messages[0], links }] },
+    });
+    await loading;
+    const piece = { t: "task.live", taskId: "t1", turnId: "run", messageId: "reply" };
+    give({ ...piece, text: "Still" });
+    const chat = () => client.state.transcripts.t1!;
+    const reconnect = () => {
+      client.pause();
+      const before = sent.length;
+      client.retry();
+      welcome("engine-1");
+      give(shell);
+      give({ t: "task.events", taskId: "t1", events: [] });
+      expect(lastFollow()).toMatchObject({ after: 3 });
+      expect(chat().live?.text).toBe("Still");
+      const reads = sent.slice(before).filter((frame) => frame.kind === "tasks.missing");
+      expect(reads.map((read) => read.payload)).toEqual([{ taskIds: ["old"] }]);
+      return reads[0]!.id;
+    };
+    const lost = reconnect();
+    const refused = reconnect();
+    expect(refused).not.toBe(lost);
+    const answer = { t: "answer", ok: true, value: { missing: ["old"] } };
+    give({ ...answer, id: lost });
+    give({ t: "answer", id: refused, ok: false, reason: "not allowed" });
+    await new Promise(setImmediate);
+    expect(chat().items[0]?.links).toEqual([{ key: "old", title: "Notes", state: "archived" }]);
+    give({ t: "answer", id: reconnect(), ok: false, reason: "unknown read" });
+    await new Promise(setImmediate);
+    expect(chat().items[0]?.links?.[0]?.state).toBe("archived");
+    const id = reconnect();
+    give({ ...piece, text: "Still writing" });
+    give({ ...answer, id });
+    await new Promise(setImmediate);
+    expect(chat().items[0]).toMatchObject({ id: "m1", links: [{ key: "old", state: "gone" }] });
+    expect(chat().live?.text).toBe("Still writing");
+  });
+
   for (const change of ["reload", "cached reopen", "invalidation"]) {
     it(`#6505: a delayed page cannot join the same first message after ${change}`, async () => {
       const { client, connect, welcome, give, sent } = setUp({ cacheClosedTasks: 1 });

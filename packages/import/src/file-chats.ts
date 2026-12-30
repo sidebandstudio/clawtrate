@@ -133,7 +133,7 @@ export function readFileChats(
         where: join(folder.path, found.name),
         root,
         owner,
-        key,
+        id,
         at: startedAt ?? 0,
       };
       const chat: OpenClawChat = {
@@ -205,7 +205,7 @@ type Reading = {
   rel: string;
   where: string;
   owner: Owner;
-  key: string;
+  id: string;
   at: number;
   skipped: Skipped[];
 };
@@ -282,7 +282,7 @@ async function* readFileMessages(reading: Reading): AsyncGenerator<SaidMessage> 
           "event" in decoded &&
           toMessage(
             decoded.event,
-            { ...reading.owner, session: reading.key, seq: line },
+            { ...reading.owner, session: reading.id, seq: line },
             reading.at,
           );
         if (message) yield message;

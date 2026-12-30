@@ -145,6 +145,8 @@ export type OpenClawToolCall = { id: string; name: string; arguments: unknown };
 
 export type OpenClawMessage = {
   source: SourceId;
+  /** The event within this session, even if the transcript moves from a file to the database. */
+  eventId?: string;
   role: "user" | "assistant" | "toolResult";
   /** Milliseconds since the epoch. */
   at: number;
@@ -213,7 +215,11 @@ export type OpenClawBot = {
   chats: OpenClawChat[];
 };
 
+/** One warning for the whole home, independent of which bots the person chooses. */
+export type RoutineWarning = "unchecked" | { withoutBot: number };
+
 export type OpenClawHome = {
+  routineWarning?: RoutineWarning;
   dir: string;
   id: string;
   /** The OpenClaw version that last wrote `openclaw.json`. */

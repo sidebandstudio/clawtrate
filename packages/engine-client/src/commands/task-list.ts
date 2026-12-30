@@ -187,7 +187,13 @@ export const TASK_LIST_COMMANDS = {
       return;
     }
     heldTo(client, command.stamp);
-    await client.command("task.mark", { taskId: command.key, unread: command.unread });
+    // Sent again after a reconnect, it reads only what the person had seen.
+    const seen = command.unread ? undefined : listed(client, command.key);
+    await client.command("task.mark", {
+      taskId: command.key,
+      unread: command.unread,
+      ...(seen && { ifMarkedAt: seen.unreadMarker ?? null, readThrough: seen.readThrough }),
+    });
   },
   async waitingToSettle({ key, stamp }, { client }) {
     heldTo(client, stamp);
@@ -330,6 +336,9 @@ export const TASK_LIST_COMMANDS = {
     return {
       answers: answers.map((answer) => ({
         ...answer,
+        ...(answer.title !== undefined && {
+          title: titleOf(client.hideOwnExcerpt(answer.title)),
+        }),
         ...(answer.archivedTitle !== undefined && {
           archivedTitle: titleOf(client.hideOwnExcerpt(answer.archivedTitle)),
         }),

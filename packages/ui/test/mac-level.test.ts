@@ -560,8 +560,12 @@ describe("#4657: the choice in a bot's own settings", () => {
       expect(way(none)).toEqual([]);
       await act(() => tree!.unmount());
       const on = await drawn({ settledMac }, { tasks: [task("Trip")] });
-      expect(line(on)).toEqual([]);
       expect(way(on)).toEqual([]);
+    });
+
+    it("#7453: with the switch on, it says that the bot doesn't ask", async () => {
+      const on = await drawn({}, { tasks: [task("Trip")] });
+      expect(line(on)).toEqual(["Allowed without asking"]);
     });
 
     it("#7046: an engine that says nothing of tasks leaves the switch without a line, as before", async () => {

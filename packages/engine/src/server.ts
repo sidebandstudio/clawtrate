@@ -18,9 +18,11 @@ import {
   UNNAMED_ACTIONS,
 } from "./computer-requests.ts";
 import { computerNames } from "./computer-names.ts";
+import { COPIED_CALLS, COPIED_OWNER_CALLS, copiedRefusal } from "./copied.ts";
 import type { DirectRequest } from "./bots/work.ts";
 import { CHANGED, reviewGuard } from "./checkins/commands.ts";
 import type { CheckFiles } from "./checkins/scheduler.ts";
+import { reviewTeam } from "./checkins/team-create.ts";
 import type { ListedCheckIn, ShownCheckIn } from "./checkins/state.ts";
 import {
   createDevices,
@@ -67,6 +69,7 @@ import {
   chatFor,
   archivable,
   unreadFor,
+  answersFor,
   hitsFor,
   movedFor,
   isToldApart,
@@ -142,7 +145,7 @@ import type { EngineRecord } from "./record.ts";
 import { NOT_IN_TASK } from "./tools/files.ts";
 import { answersReply } from "./tools/record.ts";
 import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
-import type { Live } from "./turns/live.ts";
+import type { Live, LivePiece } from "./turns/live.ts";
 import type { LoadingTasks } from "./turns/loading.ts";
 import { mayBeSettled, MESSAGE_NOT_SETTLEABLE } from "./turns/settle.ts";
 import type { KeptWork } from "./keep-work.ts";
@@ -237,6 +240,7 @@ import type {
   BotPurged,
   Call,
   CanAsk,
+  CopiedState,
   DevicePaired,
   AppRecord,
   GoogleOffer,
@@ -293,6 +297,11 @@ const CHANGES_ONE: ReadonlySet<string> = new Set([
  * (`connection.understands` with `parts`): each is a sign that the engine is still there.
  */
 export const PART_CHARS = 64 * 1024;
+/**
+ * A reply's pieces go to a window at most this often (#7204), each the whole text so far. The Mac's
+ * chat shows only that it is being written; the iPhone's draws the words, in these steps.
+ */
+export const LIVE_EVERY_MS = 100;
 /** A `task.live` piece for a socket with more than this waiting is dropped; the stored text follows. */
 export const MAX_LIVE_BUFFERED_BYTES = 64 * 1024;
 /** Until `hello` is accepted, `ws` closes the socket (1009) on a frame longer than this. */
@@ -422,6 +431,7 @@ interface WhereItRuns {
 }
 
 export interface EngineServerOptions {
+  skillSamples?: boolean;
   record: EngineRecord;
   /** Takes a Stop the record refused (`TurnRunner.stopUnsaved`): whether it stopped anything. */
   stopUnsaved?: (command: Command) => boolean;
@@ -443,6 +453,8 @@ export interface EngineServerOptions {
   calls?: boolean;
   /** Whether the people of a shared engine are managed here: `PEOPLE`, and only a test says otherwise. */
   people?: boolean;
+  /** How far apart a growing reply's pieces go: `LIVE_EVERY_MS`, and only a test says otherwise. */
+  liveEveryMs?: number;
   /** Said in the local owner's `welcome` alone, with or without an account. */
   google?: GoogleOffer;
   /** Origins let in besides the server's own. A socket from a browser page sends one. */
@@ -506,6 +518,13 @@ export interface EngineServerOptions {
   ownWork?: Pick<KeptWork, "shell" | "subscribe">;
   /** Whether the engine's own update waits for turns before its restart, sent in the shell. */
   updates?: Pick<EngineUpdates, "waits" | "subscribe">;
+  /** While this engine is a copy whose bots don't work here: sent in the shell, and it changes nothing. */
+  copied?: {
+    state(): CopiedState | undefined;
+    from(): string | undefined;
+    phones(): boolean;
+    subscribe(changed: () => void): () => void;
+  };
   /** The bots' own skills, for the Undo of a bot's change to one. */
   skills?: OwnSkills;
   /** A device session has been made or has ended. */
@@ -635,7 +654,8 @@ export type OwnerCall =
   | "tunnel.off"
   | "lan.on"
   | "lan.off"
-  | "key.renew";
+  | "key.renew"
+  | "copied.answer";
 
 /** The call by which a connection says what its app understands, before a task is sent to it. */
 const UNDERSTANDS = "connection.understands";
@@ -963,6 +983,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     options;
   const { bufferedAmount = (socket: WebSocket) => socket.bufferedAmount } = options;
   const { calls: callsOn = CALLS, people: peopleManaged = PEOPLE } = options;
+  const { liveEveryMs = LIVE_EVERY_MS } = options;
   if (typeof host !== "string" || host === "") throw new Error("The host must be named.");
   checkOwnerSecret(ownerSecret);
   /**
@@ -1154,6 +1175,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const guard = record.view((state) => reviewGuard(state, routine));
       return guard === undefined ? read : { value: { ...routine, runGuard: guard } };
     },
+    "checkin.team": (payload: Payload, _signal?: AbortSignal, caller?: Caller) =>
+      record.view((state) => reviewTeam(state, payload, caller?.from)),
     "devices.list": (_payload: Payload, _signal?: AbortSignal, caller?: Caller) => ({
       value: devices
         .list(
@@ -1375,6 +1398,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       apps,
       widgets,
       teamChats,
+      record.taskList,
     );
     return { shell, teamChats };
   };
@@ -1444,6 +1468,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ? listed
         : listed.map(({ allowedReads: _reads, ...bot }) => bot);
     const onlyReads = viewer.standing === "unassigned";
+    const copy = options.copied?.state();
+    const copiedFrom = isLocalOwner(connection, connection.scopes ?? [], connection.deviceId)
+      ? options.copied?.from()
+      : undefined;
     const you = record.view((state) => viewerShown(state, viewer));
     const personAt = tools?.personAtMac?.task();
     const usedIn = watchesMac(connection) ? tools?.macSession?.task() : undefined;
@@ -1462,8 +1490,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         t: "shell" as const,
         ...shared,
         ...(connection.widgets && { widgetVersion: nextWidgetVersion() }),
-        // Which machine a bot works on, was allowed something on, or a run waits for, goes with the
-        // machines alone.
+        // Which machine a bot works on, was allowed something on, or a run waits for or is on, goes
+        // with the machines alone.
         bots: managing
           ? bots.map((bot) => {
               // Read with no team too: a program that needs an update is then asked again.
@@ -1487,10 +1515,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             })),
         tasks: chatsFor(
           waitsFor(told, viewer).map(
-            ({ waitsFor: machine, teamChat, askedFromChat, teamPreviewBy, ...task }) => ({
+            ({
+              waitsFor: machine,
+              runningOn,
+              teamChat,
+              askedFromChat,
+              teamPreviewBy,
+              ...task
+            }) => ({
               ...task,
               ...(managing && machine !== undefined && { waitsFor: machine }),
               ...(apart.includes(task.id) && { sendsApart: true as const }),
+              ...(managing && runningOn !== undefined && { runningOn }),
               ...(connection.botTeams && askedFromChat && { askedFromChat }),
               ...(connection.botTeams && teamChat && { teamChat }),
               ...(connection.botTeams &&
@@ -1554,6 +1590,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           answersJoins(connection) && { joining: { letIn: letsIn(connection), ...joins } }),
         ...(updates?.waits() === true && { updateWaits: true as const }),
         ...(runsHeld && { runsHeld: true as const }),
+        ...(copy !== undefined && { copied: copy }),
+        ...(copiedFrom !== undefined && {
+          copiedFrom,
+          ...(options.copied!.phones() && { copiedPhones: true as const }),
+        }),
         ...(isOwnersDevice(connection) && { ownersDevice: true as const }),
         ...((viewer.owner || viewer.person !== null) &&
           viewer.scopes.includes("read") && {
@@ -2805,6 +2846,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return record.commit(sent);
     }
   };
+  /** Someone follows the shell: a look at the programs it shows, none of which a copy starts. */
+  const lookAround = (): void => {
+    if (copyRefuses() !== undefined) return;
+    tunnel?.followed();
+    programs?.followed();
+  };
+  /** Why nothing is changed here now: this engine is a copy whose bots don't work here. */
+  const copyRefuses = (): string | undefined => {
+    const state = options.copied?.state();
+    return state === undefined ? undefined : copiedRefusal(state, names.own());
+  };
 
   // A checked Run now goes through receive again for fresh permissions, without a second read.
   const checked = new WeakMap<ClientFrame, string[]>();
@@ -2845,6 +2897,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const refused =
       theirs === true ? undefined : roleRefusal(role, judgedAs(kind, payload), names.own());
     if (refused !== undefined) return { t: "result", id, ok: false, reason: refused };
+    const copy = copyRefuses();
+    if (copy !== undefined) return { t: "result", id, ok: false, reason: copy };
     // The rest of a call's commands still work, so one from before calls went off can be ended.
     if (kind === "call.start" && !callsOn) return { t: "result", id, ok: false, reason: CALLS_OFF };
     if (APPS_OFF !== undefined && isOfApps(kind))
@@ -3118,6 +3172,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         id,
         kind,
         payload: given,
+        ...(frame.since !== undefined && { since: frame.since }),
         at: clock.now(),
         ...(deviceId && { deviceId, iPhone: devices.phone(deviceId) }),
         ...(from && { from }),
@@ -3311,6 +3366,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         : deletes !== undefined
           ? { ...frame.payload, mayDelete }
           : frame.payload;
+    if (
+      kind === "agent.ask" &&
+      payload.skillSample !== undefined &&
+      (!options.skillSamples || !scopes.includes("manage"))
+    )
+      return { t: "answer", id, ok: false, reason: "not allowed" };
     const [needs, table] =
       frame.t === "read"
         ? [readScope(kind), readTable]
@@ -3334,6 +3395,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const refused =
       needs === undefined || leaves ? undefined : roleRefusal(role, kind, names.own());
     if (refused !== undefined) return { t: "answer", id, ok: false, reason: refused };
+    const copy =
+      frame.t === "call" && needs !== undefined && !COPIED_CALLS.has(kind)
+        ? copyRefuses()
+        : undefined;
+    if (copy !== undefined) return { t: "answer", id, ok: false, reason: copy };
     if (APPS_OFF !== undefined && isOfApps(kind))
       return { t: "answer", id, ok: false, reason: APPS_OFF };
     if (
@@ -3404,15 +3470,22 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             })
         : frame.t === "read" && kind === "help.check"
           ? (given: Payload) =>
-              readHelp(record, programs, given, () => clock.now(), {
-                look: callers["agents.look"],
-                signal: connection.gone.signal,
-                ...(options.lowOnSpace && { lowOnSpace: options.lowOnSpace }),
-                ...(seesMachines(connection) && {
-                  there: helpThere,
-                  ...(machines && { lookThere: (id: string) => machines.look(id) }),
-                }),
-              })
+              // A copy answers with what was found before: a fresh look would start the programs.
+              readHelp(
+                record,
+                programs,
+                copyRefuses() ? { ...given, fresh: false } : given,
+                () => clock.now(),
+                {
+                  look: callers["agents.look"],
+                  signal: connection.gone.signal,
+                  ...(options.lowOnSpace && { lowOnSpace: options.lowOnSpace }),
+                  ...(seesMachines(connection) && {
+                    there: helpThere,
+                    ...(machines && { lookThere: (id: string) => machines.look(id) }),
+                  }),
+                },
+              )
           : frame.t === "read" && (kind === "checkin.teamRecovery" || kind === "checkin.nextTeam")
             ? (given: Payload) =>
                 heldTeam(
@@ -3430,9 +3503,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
                     if (!scopes.includes("read") || (!caller.owner && person === null))
                       return { refused: "not allowed" };
                     const who = caller.owner ? null : person;
-                    return frame.t === "read"
-                      ? record.savedAnswers(who, connection.kinds, given)
-                      : record.saveAnswer(who, connection.kinds, given, clock.now());
+                    if (frame.t !== "read")
+                      return record.saveAnswer(who, connection.kinds, given, clock.now());
+                    const read = record.savedAnswers(who, connection.kinds, given);
+                    if (read.value === undefined) return read;
+                    const { answers, next } = read.value;
+                    const viewer = viewerOf(connection);
+                    return record.view((state) => ({
+                      value: { answers: answersFor(state, answers, viewer), next },
+                    }));
                   }
                 : isOfApps(kind)
                   ? (given: Payload) => {
@@ -3898,29 +3977,98 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           isTheirCall(each.deviceId ?? null, scopes, deviceId)),
     );
 
-  // One live.follow subscription per followed task, stringifying each streaming piece once across
-  // all connections watching that task.
-  const liveChannels = new Map<string, { followers: Set<Connection>; unfollow: () => void }>();
+  /**
+   * What streams in one followed task, for every connection that follows it: one subscription, each
+   * piece made into a frame once. A message's first piece goes at once, and so does any that comes
+   * `liveEveryMs` after the last; the ones between wait for the timer, only the newest of each
+   * message. An event of the task never overtakes them (`beforeEvent`).
+   */
+  type LiveChannel = {
+    followers: Set<Connection>;
+    /**
+     * By message, until it is whole: its newest piece the record hasn't got, `held` while it is not
+     * sent yet. `aloud`: it is a reply on a call, read out as it is written, so nothing of it waits.
+     */
+    pieces: Map<string, { piece?: LivePiece; held: boolean; aloud: boolean }>;
+    /** Cancels the timer, while a piece went less than `liveEveryMs` ago. */
+    timer?: (() => void) | undefined;
+    unfollow: () => void;
+  };
+  const liveChannels = new Map<string, LiveChannel>();
+  const sendPiece = (piece: LivePiece, followers: Iterable<Connection>): void => {
+    let encoded: string | undefined;
+    for (const follower of [...followers]) {
+      // A slow socket never holds a turn up: the piece is dropped, the stored message follows.
+      if (
+        follower.pending.size > 0 ||
+        typeof follower.tasks.get(piece.taskId) !== "number" ||
+        bufferedAmount(follower.socket) > MAX_LIVE_BUFFERED_BYTES
+      )
+        continue;
+      encoded ??= JSON.stringify({ t: "task.live", ...piece } satisfies ServerFrame);
+      sendText(follower, encoded);
+    }
+  };
+  /** Sends every piece held, in the order their messages began. */
+  const sendHeld = (channel: LiveChannel): void => {
+    for (const each of channel.pieces.values()) {
+      if (!each.held) continue;
+      each.held = false;
+      sendPiece(each.piece!, channel.followers);
+    }
+  };
+  /** From a piece sent on: what comes within `liveEveryMs` waits, and goes when it is over. */
+  const pace = (channel: LiveChannel): void => {
+    if (liveEveryMs === 0) return;
+    channel.timer ??= clock.after(liveEveryMs, () => {
+      channel.timer = undefined;
+      if (![...channel.pieces.values()].some((each) => each.held)) return;
+      sendHeld(channel);
+      pace(channel);
+    });
+  };
+  const onPiece = (channel: LiveChannel, piece: LivePiece): void => {
+    const { messageId, turnId } = piece;
+    let known = channel.pieces.get(messageId);
+    const first = known === undefined;
+    if (known === undefined) {
+      const aloud = record.view((state) => state.turnCall(turnId)) !== undefined;
+      channel.pieces.set(messageId, (known = { held: false, aloud }));
+    }
+    known.piece = piece;
+    known.held = true;
+    if (!first && !known.aloud && channel.timer !== undefined) return;
+    sendHeld(channel);
+    pace(channel);
+  };
+  /**
+   * Before an event of the task is sent: what is held goes first, so nothing is told out of order. A
+   * reply as the record keeps it carries its newest words itself, so none of it is sent after them.
+   */
+  const beforeEvent = ({ taskId, kind, payload }: StoredEvent): void => {
+    const channel = taskId === null ? undefined : liveChannels.get(taskId);
+    if (channel === undefined) return;
+    const written = kind === "bot.message" ? String(payload.messageId) : undefined;
+    const reply = written === undefined ? undefined : channel.pieces.get(written);
+    if (reply !== undefined) {
+      delete reply.piece;
+      reply.held = false;
+      if (payload.status === "whole") channel.pieces.delete(written!);
+    }
+    sendHeld(channel);
+    if (kind === "turn.ended") channel.pieces.clear();
+    if (channel.pieces.size === 0) stopPace(channel);
+  };
+  const stopPace = (channel: LiveChannel): void => {
+    channel.timer?.();
+    channel.timer = undefined;
+  };
   const subscribeLive = (connection: Connection, taskId: string): (() => void) => {
     let channel = liveChannels.get(taskId);
     if (channel === undefined) {
-      const followers = new Set<Connection>();
-      const unfollow = live!.follow(taskId, (piece) => {
-        let encoded: string | undefined;
-        for (const follower of [...followers]) {
-          // A slow socket never holds a turn up: the piece is dropped, the stored message follows.
-          if (
-            follower.pending.size > 0 ||
-            typeof follower.tasks.get(taskId) !== "number" ||
-            bufferedAmount(follower.socket) > MAX_LIVE_BUFFERED_BYTES
-          )
-            continue;
-          encoded ??= JSON.stringify({ t: "task.live", ...piece } satisfies ServerFrame);
-          sendText(follower, encoded);
-        }
-      });
-      channel = { followers, unfollow };
-      liveChannels.set(taskId, channel);
+      const made: LiveChannel = { followers: new Set(), pieces: new Map(), unfollow: () => {} };
+      made.unfollow = live!.follow(taskId, (piece) => onPiece(made, piece));
+      liveChannels.set(taskId, (channel = made));
     }
     channel.followers.add(connection);
     return () => {
@@ -3930,8 +4078,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (current.followers.size === 0) {
         liveChannels.delete(taskId);
         current.unfollow();
+        stopPace(current);
       }
     };
+  };
+  /** To one that begins to follow a task midway: the words the record hasn't got yet, all of them. */
+  const catchUpLive = (connection: Connection, taskId: string): void => {
+    if (!connection.live.has(taskId)) return;
+    for (const { piece } of liveChannels.get(taskId)?.pieces.values() ?? [])
+      if (piece !== undefined) sendPiece(piece, [connection]);
   };
 
   const waitsForRoom = ({ pending, socket }: Connection) =>
@@ -3960,8 +4115,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       connection.nth = 0;
       shellViews.clear();
       if (takesShell(connection)) sendShell(connection);
-      tunnel?.followed();
-      return programs?.followed();
+      return lookAround();
     }
     const { taskId } = frame;
     connection.delivered = true;
@@ -4522,8 +4676,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     // Only a device that came in over the local network is told the others.
     const lanShown = connection.lan && deviceId !== undefined ? lan?.shown() : undefined;
     const key = options.key?.now();
+    const wordsRemoved = record.wordsRemoved();
     send(connection, {
       t: "welcome",
+      ...(wordsRemoved !== undefined && { wordsRemoved }),
       ...(scopes.includes("owner") && {
         connections: true as const,
         unknownAccounts: true as const,
@@ -4548,7 +4704,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       briefRoutines: true,
       routineGuards: true,
       routineFiles: true,
+      teamRoutines: true,
       routineSkip: true,
+      repeatsSince: true,
       checksBots: true,
       proposalReceipts: true,
       pageRevisions: true,
@@ -4558,6 +4716,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       queueSends: true,
       sendsAsRun: true,
       copySource: true,
+      ...(options.skillSamples &&
+        given.includes("manage") &&
+        given.includes("operate") && { skillSamples: true as const }),
       ...(seesMachines(connection) && { retryTargets: true as const }),
       waitsAsSent: true,
       ...(given.includes("operate") && { handTo: {}, branchTask: true }),
@@ -4751,7 +4912,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const { worksOn } = frame.payload;
         const kind = judgedAs(frame.kind, frame.payload);
         const onto = kind === "bot.relocate" && typeof worksOn === "string" ? worksOn : undefined;
-        const may = scopes.includes("manage") && roleRefusal(role, kind) === undefined;
+        const may =
+          scopes.includes("manage") &&
+          copyRefuses() === undefined &&
+          roleRefusal(role, kind) === undefined;
         // The Undo of a paired device's new name, or of what a bot did to its own skill: the server has
         // the name, or the folder, and puts it back.
         const back =
@@ -4962,7 +5126,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       case "follow":
         if (!scopes.includes(FOLLOW_SCOPE) && role !== "unclaimed")
           return refuse(connection, "credential");
-        return follow(connection, frame);
+        follow(connection, frame);
+        if (frame.stream === "task") catchUpLive(connection, frame.taskId);
+        return;
       case "unfollow":
         if (frame.stream === "shell") {
           connection.shell = false;
@@ -5278,10 +5444,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   tools?.listening(`http://${local}${MCP_PATH}`);
 
   /**
-   * A bot's whole message, an open request, a stop by the turn limit or a promised try that wasn't
-   * made (`ShellTask.notTriedAgain`), in a task no socket follows, or only one that said no one
-   * reads it (`task.unseen`), leaves it unread. With a team it is so for the person whose chat it is,
-   * and only their own sockets count.
+   * A socket holding a task out of sight (`task.unseen`) doesn't count as reading it.
+   * With a team only the sockets of the person whose chat it is count.
    */
   const markUnread = (event: StoredEvent): void => {
     const { taskId } = event;
@@ -5293,8 +5457,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       (event.kind === "request.changed" && event.payload.status === "open") ||
       (event.kind === "turn.ended" && event.payload.stopReason === "limit") ||
       (event.kind === "turn.retry.cancelled" && NOT_TRIED.has(String(event.payload.why)));
-    if (!arrived || taskId === null) return;
+    const failed = event.kind === "turn.ended" && event.payload.status === "failed";
+    if ((!arrived && !failed) || taskId === null) return;
     try {
+      if (failed && !record.view((state) => state.failedRoutineRun(String(event.payload.turnId))))
+        return;
       const whose = record.view((state) =>
         state.team() ? { person: chatPerson(state, taskId) } : undefined,
       );
@@ -5477,6 +5644,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     notify(event);
     screens?.event(event);
     if (event.taskId === null) return;
+    beforeEvent(event);
     const { taskId } = event;
     const settles = record.view((state) => state.team() && settlesAccounts(state, event));
     // One text for each view a connection has.
@@ -5531,6 +5699,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const unsubscribeLinks = options.serviceLinks?.subscribe(queueShell);
   const unsubscribeMachines = machines?.subscribe(queueShell);
   const unsubscribeUpdates = updates?.subscribe(queueShell);
+  const unsubscribeCopied = options.copied?.subscribe(() => {
+    queueShell();
+    if ([...connections].some((connection) => connection.shell)) lookAround();
+  });
   const unsubscribePerson = tools?.personAtMac?.subscribe(queueShell);
   const unsubscribeSession = tools?.macSession?.subscribe(queueShell);
   const unsubscribeLoading = loading?.subscribe(queueShell);
@@ -5556,6 +5728,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     unsubscribeLinks?.();
     unsubscribeMachines?.();
     unsubscribeUpdates?.();
+    unsubscribeCopied?.();
     unsubscribePerson?.();
     unsubscribeSession?.();
     unsubscribeLoading?.();
@@ -5602,6 +5775,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     },
     owner: {
       async call(kind, payload, signal, byAdministrator = false) {
+        const copy = COPIED_OWNER_CALLS.has(kind) ? undefined : copyRefuses();
+        // A code for this computer itself lets in the app that asks the person, over SSH.
+        const isForHere = kind === "device.code.create" && payload.host === null;
+        if (copy !== undefined && !isForHere) return { refused: copy };
         if (Object.hasOwn(deviceCallTable, kind)) {
           const door = byAdministrator ? {} : { door: true as const };
           return deviceCallTable[kind]!(payload, { deviceId: undefined, host: local, ...door });

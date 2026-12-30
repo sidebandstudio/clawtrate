@@ -66,6 +66,7 @@ import {
   shownStamp,
   type ShownStamp,
 } from "./stamp.ts";
+import { ChatOrigin } from "./chat-origin.ts";
 import { focusNextFrame, focusUnmoved } from "./chat-focus.ts";
 import { copyText } from "./clipboard.ts";
 import {
@@ -87,6 +88,7 @@ import {
   ArchiveIcon,
   ArrowDownIcon,
   ArrowUpIcon,
+  BellOffIcon,
   CheckIcon,
   ChatsIcon,
   ChevronIcon,
@@ -170,6 +172,7 @@ import { connectionDot } from "./connection-dot.ts";
 import { ordinaryUpdate, updatingPresence, type UpdatingHere } from "./bots/update-words.ts";
 import { InPlaceField, NEEDS_A_NAME } from "./bots/InPlace.tsx";
 import {
+  couldnt,
   APPS_CHANGED,
   archivedMenuItems,
   CHECK_APPS,
@@ -191,6 +194,7 @@ import {
   taskMenuItems,
   UNDO_SETTLE,
 } from "./task-menu.ts";
+import { unsure } from "./task-model.ts";
 import { isUnread } from "./unread.ts";
 import { makesBots, startsChats } from "./whose.ts";
 import {
@@ -214,6 +218,7 @@ import { draftScopeOf } from "./legacy-drafts.ts";
 import { chatOn, forgetLastRead } from "./return-place.ts";
 import { leavesHere } from "./gone-chat.ts";
 import { dropQuotes } from "./quotes.ts";
+import { QUIET_WORDS, spokenQuiet, useQuiet } from "./quiet-menu.tsx";
 import { taskDeleted } from "./unsent-here.ts";
 import { recordingIn } from "./Composer.tsx";
 import { forgetWords } from "./kept-drafts.ts";
@@ -676,6 +681,7 @@ function TaskRows({
   now,
   onScreenKey,
   linkOf,
+  quietOf,
   menuKey,
 }: {
   bot: Bot;
@@ -718,6 +724,8 @@ function TaskRows({
   onScreenKey: string | null;
   /** A task's link as text, carried by its row's drag onto a composer; null while it has none. */
   linkOf: (task: Task) => string | null;
+  /** That its notifications are off, and until when; null while they are on. */
+  quietOf: (task: Task) => string | null;
   /** The task whose menu is open: its row keeps its "…" in place of its mark. */
   menuKey: string | null;
 }) {
@@ -933,9 +941,11 @@ function TaskRows({
         ?.querySelector<HTMLElement>(".task"),
     );
   };
-  const showTip = (element: HTMLElement, text: string) => {
+  const showTip = (element: HTMLElement, name: string, quiet: string | null) => {
     const title = element.querySelector(".task-title");
-    if (!title || title.scrollWidth <= title.clientWidth) return onTip(null);
+    const cut = title !== null && title.scrollWidth > title.clientWidth;
+    const text = [cut ? name : null, quiet].filter((each) => each !== null).join(" · ");
+    if (text === "") return onTip(null);
     const rect = element.getBoundingClientRect();
     const fits = rect.right + 12 + 280 < window.innerWidth;
     onTip({
@@ -982,8 +992,12 @@ function TaskRows({
     const run = under && !own ? stampTime(task.routine!.at, now) : null;
     const title = run ?? titleOf(task);
     const name = run === null ? title : `${under!.name}, ${run}`;
+    const quiet = quietOf(task);
     const spoken =
-      name + (task.pinned ? ", pinned" : "") + (state ? SPOKEN[state] : unread ? ", unread" : "");
+      name +
+      (task.pinned ? ", pinned" : "") +
+      (state ? SPOKEN[state] : unread ? ", unread" : "") +
+      (quiet === null ? "" : `, ${spokenQuiet(quiet)}`);
     if (local?.renaming === task.key) {
       return (
         <RenameField
@@ -1043,9 +1057,9 @@ function TaskRows({
             onTip(null);
             onTaskMenu(task, event.currentTarget, event.clientX, event.clientY);
           }}
-          onMouseEnter={(event) => showTip(event.currentTarget, title)}
+          onMouseEnter={(event) => showTip(event.currentTarget, title, quiet)}
           onMouseLeave={() => onTip(null)}
-          onFocus={(event) => showTip(event.currentTarget, title)}
+          onFocus={(event) => showTip(event.currentTarget, title, quiet)}
           onBlur={() => onTip(null)}
         >
           <span className="task-title">{title}</span>
@@ -1054,6 +1068,7 @@ function TaskRows({
           ) : task.pinned ? (
             <PinIcon className="task-pin" />
           ) : null}
+          {quiet !== null && <BellOffIcon className="task-pin task-quiet" />}
           {state === "working" && task.runStartedAt !== undefined && (
             <RunTime start={task.runStartedAt} />
           )}
@@ -1154,6 +1169,15 @@ type MenuState =
   /** "Move to": the sections a bot can go to, in place of its menu. */
   | { kind: "move"; botId: string; trigger: HTMLElement; x: number; y: number }
   | { kind: "task"; botId: string; key: string; trigger: HTMLElement; x: number; y: number }
+  /** "Notifications" of a bot, or of its task `key`, in place of its menu. */
+  | {
+      kind: "quiet";
+      botId: string;
+      key: string | null;
+      trigger: HTMLElement;
+      x: number;
+      y: number;
+    }
   | {
       kind: "archived";
       task: ArchivedTask;
@@ -1206,6 +1230,8 @@ export const Rail = memo(function Rail({
   onFold,
   foldKeys = "⌘B",
   top,
+  aboveList,
+  botsPaused = false,
   notice,
   unseen = false,
   onOpenSettings,
@@ -1271,6 +1297,10 @@ export const Rail = memo(function Rail({
   foldKeys?: string;
   /** The one-pane layout's brand and update button, at the start of the top band (titlebar.md). */
   top?: ReactNode;
+  /** A question that stays above the scrolling list in one pane. */
+  aboveList?: ReactNode;
+  /** The engine is connected but its copied bots are waiting for permission to run. */
+  botsPaused?: boolean;
   /** A quiet line above the gateway row: the devices asking to use this gateway (setup-effortless.md §5). */
   notice?: ReactNode;
   /** The bots are there but this app can't see them (another computer out of reach): no empty line. */
@@ -1331,6 +1361,7 @@ export const Rail = memo(function Rail({
 }) {
   const send = useCommand();
   const bridge = useBridge();
+  const captureChat = useContext(ChatOrigin);
   const cantMakeBots = useClawtrateSelector((state) => state.cantMakeBots);
   const now = useSyncExternalStore(railClock.minutes, railClock.minute, railClock.minute);
   /**
@@ -1463,7 +1494,9 @@ export const Rail = memo(function Rail({
         state:
           loading ??
           (connection.status === "connected"
-            ? "Running"
+            ? botsPaused
+              ? "Paused"
+              : "Running"
             : // Another computer that let this one go, could not restart, or that the host
               // stopped trying: not connected.
               connection.otherComputer?.current &&
@@ -1479,9 +1512,11 @@ export const Rail = memo(function Rail({
   // The name given on this device, or else the address (titlebar.md, section 4).
   const gateway = engineAt?.computer ?? connection.gatewayName ?? address;
   const dot =
-    saved && connection.status === "connected"
-      ? "busy"
-      : presenceDot(connection, wait.stage, catchingUp, updating);
+    engineAt?.state === "Paused"
+      ? "idle"
+      : saved && connection.status === "connected"
+        ? "busy"
+        : presenceDot(connection, wait.stage, catchingUp, updating);
   // Under Settings' list the computer shows only while its state says something: its gear leads
   // where the person already is.
   const news = useNews(
@@ -1546,7 +1581,7 @@ export const Rail = memo(function Rail({
       return arrange(
         other,
         home.tasksByBot,
-        shared ? fromSidebar(shared, sort) : { ...local, sort },
+        shared ? fromSidebar(shared, sort, local.manual) : { ...local, sort },
       );
     });
     return {
@@ -1668,6 +1703,20 @@ export const Rail = memo(function Rail({
   const runner = useActionRunner(setAnnouncement);
   // A chat link's own notices, so neither takes the other's place.
   const linkNotices = useActionRunner(setAnnouncement);
+  const quiet = useQuiet({
+    now,
+    connection,
+    tasksRead: discovery.tasksRead,
+    announce: setAnnouncement,
+    refuse: (text) => runner.tell({ text, tone: "danger" }),
+  });
+  /** A menu's "Notifications" shows its choices in the menu's place. */
+  const openQuiet = (key: string | null) => () =>
+    setMenu((current) =>
+      current?.kind === "bot" || current?.kind === "task"
+        ? { ...current, kind: "quiet", key }
+        : current,
+    );
   const [dialog, putDialog] = useState<(DialogSpec & { nth: number }) | null>(null);
   /**
    * The question asked last. One that waits for the engine before it opens takes its number as it is
@@ -1681,9 +1730,14 @@ export const Rail = memo(function Rail({
   useEffect(() => {
     asking.current += 1;
   }, [botHomeId]);
-  if (dialog?.botId && !bots.some((each) => each.id === dialog.botId)) setDialog(null);
+  if (
+    dialog?.botId &&
+    !bots.some((each) => each.id === dialog.botId && (dialog.sameBot?.(each) ?? true))
+  )
+    setDialog(null);
   const menuBotId =
-    menu && (menu.kind === "bot" || menu.kind === "move" || menu.kind === "task")
+    menu &&
+    (menu.kind === "bot" || menu.kind === "move" || menu.kind === "task" || menu.kind === "quiet")
       ? menu.botId
       : menu?.kind === "archived"
         ? menu.task.botId
@@ -1778,6 +1832,7 @@ export const Rail = memo(function Rail({
     const row = rowKey(bot, homes.get(bot));
     if (creating.has(row)) return;
     creating.add(row);
+    const stillHere = captureChat();
     void runner.run(`start a task for ${bot.name}`, async () => {
       let key: string;
       try {
@@ -1786,10 +1841,11 @@ export const Rail = memo(function Rail({
         creating.delete(row);
       }
       if (bridge.getState().botHomeId !== botHomeId) return;
+      setAnnouncement(`Started a new task for ${bot.name}.`);
+      if (!stillHere()) return;
       selection.selectTask(bot.id, key);
       setFocusTask({ key, bot: bot.id, composer: true });
       onOpen({ composer: true });
-      setAnnouncement(`Started a new task for ${bot.name}.`);
     });
   };
 
@@ -1930,6 +1986,13 @@ export const Rail = memo(function Rail({
               await takeBackBeforeSettling(bridge, task.key, stamp, waiting);
               await act(true);
             } catch (failure) {
+              // It may have settled: pressed again, this would stop what started since.
+              if (unsure(failure)) {
+                runner.tell({ text: couldnt(TASK_FAILED.archive(title), failure), tone: "danger" });
+                if (trigger?.isConnected) trigger.focus();
+                else setFocusTask({ key: next, bot: bot.id });
+                return;
+              }
               // A row started or went elsewhere, or a new one arrived before the archive.
               // Ask again about what still waits. A retry never takes a draft back twice.
               await askStop(nth);
@@ -2102,12 +2165,14 @@ export const Rail = memo(function Rail({
     open = false,
   ) => {
     notSettling(task.key);
+    const stillHere = captureChat();
     void runner.run(TASK_FAILED.restore(task.title), async () => {
       await bridge.invoke({ type: "restoreTask", key: task.key });
       haptic("return");
       goneFromArchive(task);
-      if (open) openTask(task.botId, task.key);
       setAnnouncement(TASK_SAID.restored(task.title));
+      if (!stillHere()) return;
+      if (open) openTask(task.botId, task.key);
       setFocusTask({ key: task.key, bot: task.botId });
     });
   };
@@ -2538,7 +2603,7 @@ export const Rail = memo(function Rail({
         if (
           home.current ||
           !home.gatewayId ||
-          (home.sidebar?.status === "ok" && home.sidebar.prefs)
+          (home.sidebar?.status === "ok" && home.sidebar.prefs?.order.length)
         )
           continue;
         const ids = there.filter((bot) => homes.get(bot) === home).map((bot) => bot.id);
@@ -2911,6 +2976,7 @@ export const Rail = memo(function Rail({
                 },
           ]
         : []),
+      ...quiet.item(bot, openQuiet(null)),
       ...(only && onlyItems.includes("rename")
         ? [
             {
@@ -3223,6 +3289,7 @@ export const Rail = memo(function Rail({
             },
           ]
         : []),
+      ...quiet.item(bot, openQuiet(task.key), task),
       {
         kind: "item",
         label: TASK_MENU_WORDS.copyLink,
@@ -3668,7 +3735,8 @@ export const Rail = memo(function Rail({
             now={now}
             onScreenKey={away ? null : onScreenKey}
             linkOf={away ? () => null : linkOf}
-            menuKey={!away && menu?.kind === "task" ? menu.key : null}
+            quietOf={(task) => quiet.words(bot, home, task)}
+            menuKey={!away && (menu?.kind === "task" || menu?.kind === "quiet") ? menu.key : null}
           />
         )}
       </BotChats>
@@ -3698,6 +3766,7 @@ export const Rail = memo(function Rail({
     const where = on === undefined ? null : homeName(on);
     const machine = on ? `, ${on}${offline ? `, ${offline.toLowerCase()}` : ""}` : "";
     const chats = `${bot.name}'s chats${machine}`;
+    const quietNow = quiet.words(bot, home);
     return (
       <li
         key={rowKey(bot, home)}
@@ -3710,7 +3779,11 @@ export const Rail = memo(function Rail({
           className="bot-head"
           data-open={selected || undefined}
           data-menu-open={
-            (!away && (menu?.kind === "bot" || menu?.kind === "move") && menu.botId === bot.id) ||
+            (!away &&
+              (menu?.kind === "bot" ||
+                menu?.kind === "move" ||
+                (menu?.kind === "quiet" && menu.key === null)) &&
+              menu.botId === bot.id) ||
             undefined
           }
         >
@@ -3766,18 +3839,26 @@ export const Rail = memo(function Rail({
                   primary: bot.isDefault,
                   label: bot.theme,
                   loading: !away && discovery.status === "loading",
-                }) + machine
+                }) +
+                (quietNow === null ? "" : `, ${spokenQuiet(quietNow)}`) +
+                machine
               }
-              title={on || pictures ? bot.name + machine : undefined}
+              title={
+                [on || pictures ? bot.name + machine : null, quietNow]
+                  .filter((each) => each !== null)
+                  .join(" · ") || undefined
+              }
               onClick={() => resume(bot, Boolean(home))}
               onContextMenu={onContextMenu(bot)}
             >
               <Presence bot={bot} state={summary.state} primary={bot.isDefault} />
               {pictures && summary.unread && <span className="unread-dot rail-unread" />}
+              {pictures && quietNow !== null && <BellOffIcon className="rail-quiet" />}
               {/* The name and a larger picture: no preview and no time (#790). The picture carries
               the state; the dot says something is unread. */}
               <span className="bot-line">
                 <bdi className="bot-name">{bot.name}</bdi>
+                {quietNow !== null && <BellOffIcon className="bot-quiet" />}
                 {bot.theme && <span className="bot-label">{bot.theme}</span>}
                 {summary.unread && <span className="unread-dot" />}
               </span>
@@ -3994,6 +4075,7 @@ export const Rail = memo(function Rail({
           )}
         </div>
       </div>
+      {aboveList}
       <OnscreenContext.Provider value={observeOnscreen}>
         <ul
           className="bot-list"
@@ -4345,6 +4427,44 @@ export const Rail = memo(function Rail({
             />
           );
         })()}
+      {menu?.kind === "quiet" &&
+        (() => {
+          const bot = bots.find((b) => b.id === menu.botId);
+          const task =
+            bot && menu.key !== null
+              ? withMain(bot).find((each) => each.key === menu.key)
+              : undefined;
+          if (!bot || (menu.key !== null && !task)) return null;
+          const name = task ? titleIn(bot.id, task) : bot.name;
+          const { trigger } = menu;
+          return (
+            <Menu
+              key={`${bot.id} ${menu.key ?? ""}`}
+              inPlace="close"
+              label={task ? QUIET_WORDS.ofTask(name) : QUIET_WORDS.ofBot(name)}
+              className="rail-menu"
+              style={{
+                left: Math.max(8, Math.min(menu.x, window.innerWidth - 244)),
+                top: Math.max(8, Math.min(menu.y, window.innerHeight - 320)),
+              }}
+              entries={quiet.choices(
+                bot,
+                {
+                  name,
+                  close: () => closeMenu(true),
+                  ask: (spec) => {
+                    setMenu(null);
+                    setDialog({ ...spec, returnTo: trigger });
+                  },
+                },
+                task,
+              )}
+              onClose={closeMenu}
+              trigger={trigger}
+              fitWindow
+            />
+          );
+        })()}
       {menu?.kind === "archived" && (
         <Menu
           label={menu.task.title}
@@ -4358,7 +4478,13 @@ export const Rail = memo(function Rail({
           trigger={menu.trigger}
         />
       )}
-      {dialog && <RailDialog key={dialog.nth} spec={dialog} onClose={() => setDialog(null)} />}
+      {dialog && (
+        <RailDialog
+          key={dialog.nth}
+          spec={dialog}
+          onClose={() => putDialog((open) => (open?.nth === dialog.nth ? null : open))}
+        />
+      )}
       {/* A menu covers the row it belongs to, so its title's tooltip would only get in the way. */}
       {tip && !menu && (
         <div

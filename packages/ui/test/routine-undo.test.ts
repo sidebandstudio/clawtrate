@@ -16,11 +16,11 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { hapticsFrom, type HapticKind } from "../src/haptics.ts";
 import type { RailNotice } from "../src/RailActions.tsx";
 import {
-  deletesAtOnce,
   routineEntries,
   useRoutineActions,
   type RoutineActions,
 } from "../src/routines/Actions.tsx";
+import { deletesAtOnce } from "../src/routines/runnable.ts";
 import { restoreNote } from "../src/routines/refusals.ts";
 import { ROUTINE_SAID, UNDO } from "../src/routines/words.ts";
 

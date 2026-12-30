@@ -281,6 +281,29 @@ describe("OpenCode too old for any bot", () => {
     }
   });
 
+  it("#8410: Claude Code and Codex too old for any bot say to update them, never that the check failed", () => {
+    for (const [agent, name] of [
+      ["claude", "Claude Code"],
+      ["codex", "Codex"],
+    ] as const)
+      for (const state of ["ready", "unknown", "not-signed-in", "unchecked"] as const) {
+        const html = renderToStaticMarkup(
+          createElement(BridgeProvider, {
+            bridge,
+            children: createElement(FirstRun, {
+              agents: [{ ...row(agent, state), programNeeds: "runs" }],
+              ...{ accounts: [], computer: "this Mac", first: true },
+              ...{ onStart: () => {}, onClose: () => {} },
+            }),
+          }),
+        );
+        expect(html).toContain(`Update ${name} on this Mac to use it.`);
+        expect(html).toContain(`>${W.checkAgain}<`);
+        for (const no of [W.unchecked(name), `>${W.ready}<`, `>${W.signIn}<`])
+          expect(html, `${agent} ${state} ${no}`).not.toContain(no);
+      }
+  });
+
   it("#5467: too old only for one that asks, it is ready", () => {
     const html = page("ready", false, {}, { programNeeds: "asks" });
     expect(openCodeRow(html)).toContain(`>${W.ready}<`);

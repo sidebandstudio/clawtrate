@@ -2568,6 +2568,8 @@ describe("#3617: what each role may ask for", () => {
       "bot.restore",
       "bot.purge",
       "checkin.create",
+      "checkin.team.create",
+      "checkin.team",
       "checkin.update",
       "checkin.enable",
       "checkin.disable",

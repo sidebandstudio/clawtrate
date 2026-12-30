@@ -423,6 +423,14 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/engine/login-path.ts:NAMES": "static, the four names read from a login shell",
   "apps/desktop/src/engine/login-path.ts:DEBUG_TRAP_SHELLS": "static, five shell names",
   "apps/desktop/src/engine/mode.ts:REAL_KINDS": "static, the two agent kinds a run may name",
+  "apps/desktop/src/main/update/computer-versions.ts:computerVersions>saved":
+    "last known version for offline homes, one per current home plus homes awaiting discovery from the 256 KiB file, removed when a known home goes away",
+  "apps/desktop/src/main/update/computer-versions.ts:computerVersions>previous":
+    "to tell a removed home from one still loading, only the home ids from the last observation",
+  "apps/desktop/src/main/update/computers.ts:startUpdateList>checks":
+    "to avoid repeat calls on reconnect, one entry per engine start asked since the last desktop feed read, cleared on the next read or close",
+  "apps/desktop/src/main/update/computers.ts:startUpdateList>seen":
+    "to join dropped routes and date disconnects, the last live start and version per current home, pruned at every observation",
   "apps/desktop/src/main/update/feed.ts:FILE_KEYS": "static, the three artifacts a feed names",
   "apps/desktop/src/main/update/windows-feed.ts:ROOT_FIELDS":
     "static, the fields a Windows feed has",
@@ -543,6 +551,8 @@ const ALLOWED: Record<string, string> = {
     "one time per pairing whose sidebar was written this launch",
   "apps/desktop/src/host/saved-view.ts:savedViews>from":
     "one per chat record written, until its task is no longer listed or its pairing goes",
+  "apps/desktop/src/host/saved-view.ts:savedViews>heard":
+    "one number or null per pairing whose engine said its chats changed, until the pairing is cleared or forgotten",
   "apps/desktop/src/host/this-mac.ts:UPDATES_OVER":
     "static, the five engine states an update shows over",
   "apps/desktop/src/host/this-mac.ts:NOT_LATER":

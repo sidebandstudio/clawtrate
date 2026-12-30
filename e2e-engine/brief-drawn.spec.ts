@@ -194,7 +194,7 @@ test("#6368: a brief answers once (#3534) and shows that reply after a later run
   const question = card.getByTestId("question-card");
   await expect(question).toContainText("Which bed should I water?");
   await expect(card.getByRole("button", { name: /^Dismiss/ })).toHaveCount(0);
-  await question.getByRole("radio", { name: "North bed" }).click();
+  await question.getByRole("button", { name: "North bed" }).click();
   // Answered in the engine's record: the card says so, Answer goes, and so does the count.
   await expect(question).toHaveAttribute("data-state", "answered");
   await expect(question).toContainText("North bed");

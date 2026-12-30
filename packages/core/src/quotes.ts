@@ -271,6 +271,15 @@ function readPlace(where: string): string | null {
   return name && name.length <= MAX_QUOTE_SHEET_CHARS && sentPlace(place) === where ? place : null;
 }
 
+/**
+ * The words as they are sent, without the blanks around them. The first line of several keeps its
+ * indent: pasted code means something else without it.
+ */
+export function trimTyped(text: string): string {
+  const lines = text.trimEnd().replace(/^\s*[\r\n]/, "");
+  return /[\r\n]/.test(lines) ? lines : lines.trimStart();
+}
+
 /** A passage's first line as the message carries it: the item, where, and whether it was cut. */
 const headLine = (quote: Quote) =>
   `> Quoting "${quote.title}"${quote.where ? `, ${sentPlace(quote.where)}` : ""}${
@@ -293,7 +302,7 @@ export function quotedMessage(quotes: readonly Quote[], words: string, command =
       "\n",
     ),
   );
-  return [command.trim(), ...blocks, words.trim()].filter(Boolean).join("\n\n");
+  return [command.trim(), ...blocks, trimTyped(words)].filter(Boolean).join("\n\n");
 }
 
 const HEAD =

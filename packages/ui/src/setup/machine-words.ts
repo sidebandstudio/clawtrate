@@ -526,6 +526,7 @@ export const MACHINES_WORDS = {
   notConnected: "Not connected",
   /** This computer's own line: where the bots live, and where they don't yet (its row ends it). */
   hereOn: (here: string, inApp: boolean) => `Bots work while ${awake(here, inApp)}.`,
+  /** In its place where this computer's bots came with a copy and don't work here (`CopiedRow`). */
   hereOff: (here: string, inApp: boolean) => `Bots here work while ${awake(here, inApp)}`,
   /** A machine added over SSH that the app isn't working with, and that didn't let it go. */
   notInUse: "Not in use",
@@ -606,6 +607,23 @@ export const MACHINES_WORDS = {
   removeCodeTitle: (name: string, here: string) => `Remove ${name} from ${here}?`,
   removeCodeLine: (name: string) => `Clawtrate and your bots keep running on ${name}.`,
   removedCode: (name: string, here: string) => `Removed ${name} from ${here}.`,
+  /** Under what any of these removals does, while something typed for its bots goes with it (#6468). */
+  removeTyped: (
+    { chats, entries, unsaved }: { chats: number; entries: number; unsaved: boolean },
+    from: string,
+  ) => {
+    const what = [
+      ...(chats === 0
+        ? []
+        : [`unsent words or files in ${chats} ${chats === 1 ? "chat" : "chats"}`]),
+      ...(entries === 0 ? [] : [`${entries} unsaved app ${entries === 1 ? "entry" : "entries"}`]),
+      ...(unsaved ? ["unsaved changes for its bots"] : []),
+    ];
+    const last = what.pop()!;
+    const all = what.length === 0 ? last : `${what.join(", ")} and ${last}`;
+    return `${all[0]!.toUpperCase()}${all.slice(1)} will be deleted from ${from}. To keep any, go back and copy them first.`;
+  },
+  removeWithTyped: "Delete and remove",
   /**
    * This Mac's background engine (#4124): its row's grey line, and what Remove says of it, which
    * takes it from this app, not from this Mac.
@@ -618,8 +636,6 @@ export const MACHINES_WORDS = {
   /** Under it, where a device that joins waits for a yes. */
   removeThisMacBack: (here: string) =>
     `To come back, it needs a yes on another device, or the administrator's command on ${here}.`,
-  /** Said of any computer whose Remove takes along a message typed here for a bot there. */
-  unsentGoes: "Messages you haven't sent there go too, with their files.",
   /** Add a computer, or Remove, pressed while another window's setup runs: nothing else happens. */
   setupElsewhere: "A computer is being set up in another window.",
   /** The same, pressed while a removal runs, or a setup in this window. */
@@ -695,6 +711,16 @@ export const MACHINES_WORDS = {
   noBotsThere: (name: string, home: string) => `${name} stops running bots for ${home}.`,
   noSubscription: "No subscription chosen",
   removeWorkFailed: (name: string) => `Couldn't remove ${name}. Press Try again.`,
+  /** Remove's sheet, first: the bots with a run in progress on `name`; `maybe`, one that may be. */
+  runsThere: (bots: readonly string[], name: string, maybe: boolean) =>
+    `${namesInLine(bots)} ${bots.length === 1 ? "has a run" : "have runs"} in progress${maybe ? ", which may be" : ""} on ${name}. Removing that computer can interrupt ${bots.length === 1 ? "it" : "them"}.`,
+  /** The same where Remove stops the engine on `name` itself, so every run of its bots. */
+  runsStopped: (bots: readonly string[], name: string) =>
+    `${namesInLine(bots)} ${bots.length === 1 ? "has a run" : "have runs"} in progress. Removing ${name} can interrupt ${bots.length === 1 ? "it" : "them"}.`,
+  stopUnknown: (name: string) =>
+    `Clawtrate can't tell right now if a run is in progress on ${name}. Removing that computer can interrupt one.`,
+  runsUnknown: (name: string) =>
+    `Clawtrate isn't connected to your bots right now, so it can't tell if a run is in progress on ${name}. Removing that computer can interrupt one.`,
   // Add a computer: a code for one to join, and setting one up over SSH.
   workTitle: "Run your bots on another computer",
   workLine: (home: string) =>
