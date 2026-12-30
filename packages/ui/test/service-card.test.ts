@@ -2,6 +2,7 @@
 // sends, what stays on screen when the engine tells of it no more, and where the app shows that
 // something waits. The looks are in visual/service-cards.visual.spec.ts.
 import {
+  badgeCount,
   initialState,
   type BridgeCommand,
   type ChatServiceName,
@@ -37,7 +38,6 @@ import {
 import { needsYouRows, settledAfter } from "../src/needs-you/fold.ts";
 import { needsYouWords } from "../src/needs-you/words.ts";
 import { taskState } from "../src/selection.ts";
-import { badgeCount } from "../src/unread.ts";
 
 type Instance = {
   type: unknown;
@@ -563,6 +563,61 @@ describe("what the chat reads", () => {
     await act(() => vi.advanceTimersByTimeAsync(5_000).then(() => {}));
     expect(now()).toEqual(["posted"]);
     // Settled, so nothing is read any more.
+    const reads = sent.length;
+    await act(() => vi.advanceTimersByTimeAsync(60_000).then(() => {}));
+    expect(sent).toHaveLength(reads);
+  });
+
+  it("#7187: a reply going out from another window says how it ended, also when the reads just as it ends fail", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms).then(() => {}));
+    // This window has read that it is going out, or still offers it.
+    for (const stands of ["posting", "post"] as const) {
+      const { change, engine, now, sent } = await chat([card({ stands })]);
+      await change({ task: task([{ ...waiting[0], stands }]) });
+      expect(now()).toEqual([stands]);
+      // It went out: the list empties, and the read that follows fails, as does the next.
+      engine.has = [card({ stands: "posted" })];
+      engine.down = true;
+      await change({ task: task(undefined) });
+      await wait(5_000);
+      expect(now()).toEqual([stands]);
+      engine.down = false;
+      await wait(5_000);
+      expect(now()).toEqual(["posted"]);
+      // Settled, so nothing is read any more, and nothing was ever posted from here.
+      const reads = sent.length;
+      await wait(60_000);
+      expect(sent).toHaveLength(reads);
+      expect(sent.every(({ type }) => type === "readServiceWaits")).toBe(true);
+      await act(() => view!.unmount());
+    }
+  });
+
+  it("#7187: Post pressed here says how it ended once a read gets through, and posts once", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const { change, decide, engine, now, sent } = await chat([card()]);
+    await decide("post");
+    engine.has = [card({ stands: "posted" })];
+    engine.down = true;
+    await change({ task: task(undefined) });
+    engine.down = false;
+    await act(() => vi.advanceTimersByTimeAsync(5_000).then(() => {}));
+    expect(now()).toEqual(["posted"]);
+    expect(sent.filter(({ type }) => type === "decideServiceWait")).toHaveLength(1);
+  });
+
+  it("#7187: with every card settled, a read that fails isn't tried again", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const { change, engine, now, sent } = await chat([card()]);
+    engine.has = [card({ stands: "posted" })];
+    await change({ task: task(undefined) });
+    expect(now()).toEqual(["posted"]);
+    engine.down = true;
+    await change({ hello: 2 });
     const reads = sent.length;
     await act(() => vi.advanceTimersByTimeAsync(60_000).then(() => {}));
     expect(sent).toHaveLength(reads);

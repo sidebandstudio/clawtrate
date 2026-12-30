@@ -21,6 +21,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -763,9 +764,28 @@ export function useConnectionsSection({
     if (kind !== "disconnected") setCame({ accountId: of.id, ...words });
     if (kind === "disconnected" || kind === "removed-here") setEnded(of);
   };
+  // A pending question belongs to this visit to the account. Opening another menu also
+  // leaves it behind, even if the person closes the menu before the question arrives.
+  const asking = useRef<symbol | null>(null);
+  const leaveQuestion = useCallback(() => {
+    if (asking.current === null) return;
+    asking.current = null;
+    setBusy(false);
+  }, []);
+  const onAccount = shown && !services.page && !notYet && account !== undefined;
+  useLayoutEffect(
+    () => leaveQuestion,
+    [leaveQuestion, bridge, gatewayId, target, hello, onAccount, page, account?.id],
+  );
+  useLayoutEffect(() => {
+    if (over !== null) leaveQuestion();
+  }, [leaveQuestion, over]);
+
   /** Asks the engine the question to show before Disconnect: nothing changes until it is answered. */
   const askDisconnect = async () => {
     if (busy || !account) return;
+    const request = Symbol();
+    asking.current = request;
     setOver(null);
     setCame(null);
     setEnded(null);
@@ -779,6 +799,14 @@ export function useConnectionsSection({
         reviewed,
       })
       .catch((): GoogleRemovalQuestion => ({ kind: "failed" }));
+    if (asking.current !== request) {
+      if (question.kind === "ask")
+        void bridge
+          .invoke({ type: "googleRemovalAnswer", id: question.id, yes: false })
+          .catch(() => {});
+      return;
+    }
+    asking.current = null;
     setBusy(false);
     if (question.kind === "ask") setOver({ disconnect: { account, question, reviewed, stamp } });
     else removalCame(account, "failed");

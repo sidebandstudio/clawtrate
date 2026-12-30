@@ -53,8 +53,13 @@ function searching(state = at()) {
     refuse: (error: Error) => void;
   }> = [];
   const search = createSearch({
-    ask: (query, botId) =>
-      new Promise((answer, refuse) => asked.push({ query, botId, answer, refuse })),
+    send: (command) => {
+      if (command.type === "searchMessages")
+        return new Promise<MessageSearch>((answer, refuse) =>
+          asked.push({ query: command.query, botId: command.botId, answer, refuse }),
+        ) as never;
+      throw new Error(`Unexpected ${command.type}`);
+    },
     read: () => now.state,
   });
   return { search, asked, now };
@@ -65,6 +70,19 @@ beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
 
 describe("the message search", () => {
+  it("#8288: a new query and the removal of the old results arrive together", async () => {
+    const { search, asked } = searching();
+    search.type("disk");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    asked[0]!.answer(reply("disk"));
+    await flush();
+    expect(search.get().messages.status).toBe("done");
+    const changes: string[] = [];
+    search.subscribe(() => changes.push(search.get().messages.status));
+    search.type("disks");
+    expect(changes).toEqual(["searching"]);
+  });
+
   it("is asked once typing pauses for 250 ms, for the latest text, trimmed", async () => {
     const { search, asked } = searching();
     search.type("d");

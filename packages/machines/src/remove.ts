@@ -2,15 +2,17 @@
 // the box. Everything else under `~/.clawtrate-engine`, the bots included, is left.
 import { boxNamed } from "./box.ts";
 import { callOptions, isWhole, noProgram, USER_PATTERN } from "./checks.ts";
+import { ENGINE_ID_PATTERN } from "./connect.ts";
 import { readLines } from "./look.ts";
 import { SSH_FAILED } from "./reach.ts";
 import {
   lastJsonObject,
-  REMOVE_SCRIPT,
+  CHECKED_REMOVE,
   scriptCommand,
-  SERVICE_UNINSTALL_SCRIPT,
+  CHECKED_UNINSTALL,
   STATUS_SCRIPT,
-  TUNNEL_OFF_SCRIPT,
+  CHECKED_TUNNEL_OFF,
+  UNVERIFIED,
   TUNNEL_RECORD_LIMIT,
 } from "./scripts.ts";
 import type { Lingering, RemoveResult, RemoveStep, StopSignal, Transport } from "./transport.ts";
@@ -25,36 +27,43 @@ export const lingerOffCommandFor = (user: string): string => `loginctl disable-l
 export async function remove(
   transport: Transport,
   name: string,
-  options: { signal?: StopSignal } = {},
+  options: { engineId: string; running: boolean; signal?: StopSignal },
 ): Promise<RemoveResult> {
   const box = boxNamed(transport, name);
   if (box === null) return { state: "bad-name" };
+  const unverified = { state: "installation-unverified" } as const;
+  if (!ENGINE_ID_PATTERN.test(options.engineId)) return unverified;
+  const args = [options.engineId, options.running ? "running" : "stopped"];
   const call = callOptions(REMOVE_TIMEOUT_MS, options.signal);
   // First, while the engine still runs to take its entry off Tailscale. What the engine says is not
   // read: what it could not remove, and an add Tailscale may still finish, stay in its record, which
   // the last script reads once the engine is stopped. `ssh`'s own failure means the box wasn't
   // reached: nothing more is tried.
-  const first = await box.run(scriptCommand(TUNNEL_OFF_SCRIPT, []), call);
-  if (isWhole(first) && first.code === SSH_FAILED) return { state: "remove-failed", at: "reach" };
-  const uninstalled = await box.run(scriptCommand(SERVICE_UNINSTALL_SCRIPT, []), call);
-  // `sh` found no program to run, so there is none whose service could be installed.
-  const gone = noProgram(uninstalled);
+  const first = await box.run(scriptCommand(CHECKED_TUNNEL_OFF, args), call);
+  if (!isWhole(first)) return { state: "remove-failed", at: "no-answer" };
+  if (first.code === UNVERIFIED || noProgram(first)) return unverified;
+  if (first.code === SSH_FAILED) return { state: "remove-failed", at: "reach" };
+  const uninstalled = await box.run(scriptCommand(CHECKED_UNINSTALL, args), call);
+  if (uninstalled.code === UNVERIFIED || noProgram(uninstalled)) return unverified;
   if (!isWhole(uninstalled) || uninstalled.code === SSH_FAILED)
     return { state: "remove-failed", at: "no-answer" };
   const said = lastJsonObject(uninstalled.stdout);
-  if (!gone && (said?.installed !== false || said.refused !== undefined)) {
+  if (said?.installed !== false || said.refused !== undefined) {
     return { state: "remove-failed", at: "service" };
   }
   // An engine a person started by hand runs on from `program/` once its service is gone: nothing is
-  // removed while one answers. A program that is not there (127) runs no engine.
+  // removed while one answers.
   const status = await box.run(scriptCommand(STATUS_SCRIPT, []), call);
-  if (!isWhole(status)) return { state: "remove-failed", at: "no-answer" };
-  if (!noProgram(status)) {
-    const running = lastJsonObject(status.stdout)?.running;
-    if (running === true) return { state: "remove-failed", at: "running" };
-    if (running !== false) return { state: "remove-failed", at: "no-answer" };
-  }
-  const removed = await box.run(scriptCommand(REMOVE_SCRIPT, []), call);
+  if (!isWhole(status) || status.code === SSH_FAILED)
+    return { state: "remove-failed", at: "no-answer" };
+  // The service was taken off. A last check that fails leaves the program in place.
+  const partial = { state: "remove-failed", at: "program" } as const;
+  if (noProgram(status)) return partial;
+  const running = lastJsonObject(status.stdout)?.running;
+  if (running === true) return { state: "remove-failed", at: "running" };
+  if (running !== false) return { state: "remove-failed", at: "no-answer" };
+  const removed = await box.run(scriptCommand(CHECKED_REMOVE, [options.engineId, "stopped"]), call);
+  if (removed.code === UNVERIFIED || noProgram(removed)) return partial;
   if (!isWhole(removed) || removed.code === SSH_FAILED)
     return { state: "remove-failed", at: "no-answer" };
   const lines = readLines(removed.stdout);

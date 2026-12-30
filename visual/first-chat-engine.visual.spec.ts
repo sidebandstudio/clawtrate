@@ -5,8 +5,7 @@ import { test, type Page } from "@playwright/test";
 import type { ClawtrateState, EngineAgent, GatewayAccount } from "../packages/core/src/index.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
 
-const WITHOUT =
-  "While Otto asks before changes, it can't hand parts of its work to helper agents on OpenCode.";
+const WITHOUT = "While this is on, helper agents stay off.";
 const OPENCODE: EngineAgent = {
   agent: "opencode",
   state: "ready",

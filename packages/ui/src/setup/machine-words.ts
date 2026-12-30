@@ -92,8 +92,10 @@ export const MACHINE_WORDS = {
   linger: (name: string) =>
     `Your bots there stop when you sign out of ${name}, and ${name} didn't let Clawtrate change that. To keep them running, run this once on ${name}:`,
   // What stopped a run: one line, then the one thing to do.
-  check: "Check that ",
-  worksThen: " works in Terminal, then press Try again.",
+  checkSsh: "Check name and user",
+  connectByCode: "Connect with a code",
+  codeRequiresApp: "Clawtrate has to be running on that computer already.",
+  checkInTerminal: "To check the sign-in in Terminal, run this command.",
   pressTryAgain: "Press Try again.",
   thenTryAgain: "Then press Try again.",
   // A computer whose key isn't known here: its window (`TrustComputer.tsx`), and what it leaves.
@@ -132,7 +134,7 @@ export const MACHINE_WORDS = {
     `Run this once in Terminal and accept ${whose} key, then press Try again.`,
   runToForget: (name: string) =>
     `If you set ${name} up again, run this in Terminal to forget its old key, then press Try again.`,
-  signInFailed: (name: string) => `Couldn't sign in to ${name} over SSH.`,
+  signInFailed: (name: string) => `${name} refused the sign-in.`,
   unreachable: (name: string) => `Can't reach ${name}.`,
   checkOnline: (name: string) => `Check the name, and that ${name} is on and online.`,
   /** The same for one already added: it has no name to check any more. */
@@ -257,6 +259,16 @@ export const KEY_FOUND = {
 /** A part of a stop's line: words, or the machine's command to run in Terminal, in its face. */
 export type LinePart = string | { command: string };
 
+/** A refused sign-in or a failure without a known cause, never a change of key. */
+export function sshProblem(title: string, target: string) {
+  return {
+    title,
+    line: [`Clawtrate tried ${target} over SSH.`],
+    checkSsh: target,
+    others: { line: MACHINE_WORDS.checkInTerminal, code: `ssh ${target}` },
+  };
+}
+
 /** What a stopped run says: its one line, then the one thing to do. */
 export type StopWords = {
   title: string;
@@ -265,7 +277,9 @@ export type StopWords = {
   code?: string;
   /** The explanation behind an "i". */
   info?: LinePart[];
-  /** What a person who knows why can do in Terminal, behind Other ways: never beside a way on. */
+  /** The SSH name to check, which may differ from the name in Computers. */
+  checkSsh?: string;
+  /** What a person who knows why can do in Terminal, behind Other ways. */
   others?: { line: string; code: string };
   /** Its engine has no key to show: its page has Make a new key, which asks first. */
   newKey?: true;
@@ -332,7 +346,6 @@ export function stopWords(
   name = run.name,
 ): StopWords {
   const { call, result } = stop;
-  const ssh = { command: `ssh ${run.name}` };
   const tryAgain = { button: "tryAgain" } as const;
   const notRunning = W.notRunningTitle(name);
   const nobody = JOIN_WORDS.nobody.there(name, `press ${W.tryAgain}`);
@@ -351,7 +364,7 @@ export function stopWords(
         return { title: W.notConnectedYet(name), asked: true, button: "connect" };
       if (why === "unsaved") return { title: W.keyUnsaved(here, name), ...tryAgain };
       const accept = (whose: string) => ({
-        others: { line: W.runToAccept(whose), code: ssh.command },
+        others: { line: W.runToAccept(whose), code: `ssh ${run.name}` },
       });
       if (why === "settings")
         return { title: W.keySettings(here, name), ...accept(`${name}'s`), ...tryAgain };
@@ -371,7 +384,7 @@ export function stopWords(
           info: [...W.keyLockedInfo],
           ...tryAgain,
         };
-      return { title: W.signInFailed(name), line: [W.check, ssh, W.worksThen], ...tryAgain };
+      return { ...sshProblem(W.signInFailed(name), run.name), ...tryAgain };
     case "unreachable": {
       const online = added ? W.checkOn(name) : W.checkOnline(run.name);
       return {
@@ -403,7 +416,7 @@ export function stopWords(
           info: [W.noSshInfo(here)],
           ...tryAgain,
         };
-      return { title: W.sshFailed, line: [W.check, ssh, W.worksThen], ...tryAgain };
+      return { ...sshProblem(W.sshFailed, run.name), ...tryAgain };
     case "key-not-kept":
       return {
         title: W.keyNotKept(name),
@@ -571,8 +584,9 @@ export const MACHINES_WORDS = {
   /** Behind its "i": where such an address points, and where to run the commands that remove it. */
   tailscaleOff: (name: string, several: boolean) =>
     `If the address is still there, it points to a port Clawtrate no longer uses. To remove it, run ${several ? "these" : "this"} on ${name}: `,
-  unverified: (name: string) =>
-    `Couldn't confirm that Clawtrate on ${name} is the same installation. Nothing was removed.`,
+  unverified: (name: string, unsettled: boolean) =>
+    `Couldn't confirm that Clawtrate on ${name} is the same installation. Nothing was removed.` +
+    (unsettled ? " If it's the right computer, restart it and sign in there, then try again." : ""),
   cantReach: (name: string) => `Couldn't reach ${name} to remove Clawtrate.`,
   cantRemove: (name: string) =>
     `Couldn't remove Clawtrate from ${name}. It's still installed there, and your bots keep running.`,
@@ -704,7 +718,7 @@ export const MACHINES_WORDS = {
  */
 export const removeFailed = (result: MachineResult, name: string, atStart = name) =>
   result.state === "installation-unverified"
-    ? MACHINES_WORDS.unverified(name)
+    ? MACHINES_WORDS.unverified(name, atOf(result) === "unsettled")
     : {
         list: () => MACHINES_WORDS.saveFailed(atStart),
         unknown: MACHINES_WORDS.unconfirmed,

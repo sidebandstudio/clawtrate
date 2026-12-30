@@ -677,6 +677,29 @@ describe("a version", () => {
     expect(kept).toHaveLength(MAX_APP_VERSIONS);
     expect([kept[0], kept.at(-1)]).toEqual([MAX_APP_VERSIONS + 3, 1]);
   });
+
+  it("#7837: discarded designs make room before one that was used", async () => {
+    const s = await appSetUp();
+    const appId = s.make();
+    s.ok("app.save", { appId });
+    for (const n of [2, 3]) {
+      revise(s, appId);
+      s.ok("app.version.use", { appId, n });
+    }
+    for (let n = 4; n <= MAX_APP_VERSIONS + 5; n += 1) {
+      revise(s, appId);
+      s.ok("app.version.setAside", { appId, n });
+    }
+    const { versions } = s.get(appId);
+    expect(versions).toHaveLength(MAX_APP_VERSIONS);
+    expect(versions.slice(-3).map(({ n, state }) => [n, state])).toEqual([
+      [3, "used"],
+      [2, "used"],
+      [1, "used"],
+    ]);
+    s.ok("app.version.use", { appId, n: 2 });
+    expect(s.get(appId).version).toBe(2);
+  });
 });
 
 describe("undo", () => {
@@ -1184,6 +1207,25 @@ describe("what goes with an app's chat and bot", () => {
     expect(s.shell().bots.find(({ id }) => id === "pip")?.status).toBe("ready");
     await s.settled("bot.remove", { botId: "pip", stopWork: true, reviewedApps: 2 });
     expect(s.shell().bots.find(({ id }) => id === "pip")?.status).toBe("removed");
+  });
+
+  it("#7342: as many apps as the question showed, but another one, hold the delete of a chat and of a bot", async () => {
+    const s = await appSetUp();
+    const shown = s.make();
+    s.ok("app.save", { appId: shown });
+    const other = s.make();
+    const CHANGED =
+      "The apps that would go with it have changed. Check what goes, then delete again.";
+    const before = { reviewedApps: 1, reviewedAppIds: [shown] };
+    const now = { reviewedApps: 1, reviewedAppIds: [other] };
+    expect(s.send("task.delete", { taskId: s.taskId, ...before }).error).toBe(CHANGED);
+    const remove = { botId: "pip", stopWork: true };
+    expect(s.send("bot.remove", { ...remove, ...before }).error).toBe(CHANGED);
+    await s.settled("bot.remove", { ...remove, ...now });
+    expect(s.send("bot.purge", { botId: "pip", ...before }).error).toBe(CHANGED);
+    await s.settled("bot.restore", { botId: "pip" });
+    s.ok("task.delete", { taskId: s.taskId, ...now });
+    expect(s.db.prepare("SELECT id FROM apps").all()).toEqual([{ id: shown }]);
   });
 
   it("#7342: the engine can still delete a chat itself", async () => {

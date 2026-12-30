@@ -32,7 +32,7 @@ async function played(
    */
   during?: (
     kind: string,
-    send: (text: string) => void,
+    send: (text: string, inThread?: boolean) => void,
     press: (choice: string | { text: string }) => boolean,
   ) => void,
 ) {
@@ -51,8 +51,12 @@ async function played(
   onTestFinished(() => runner.close());
   const taskId = taskIdOf(createTask(record));
   const kinds: string[] = [];
-  const send = (text: string) =>
-    record.commit({ id: randomUUID(), kind: "message.send", payload: { taskId, text }, at: 6000 });
+  /** `inThread`: as a reply to the bot's first words. */
+  const send = (text: string, inThread = false) => {
+    const replyTo = record.snapshot(taskId).messages.find(({ role }) => role === "bot")?.id;
+    const payload = { taskId, text, ...(inThread && { replyTo }) };
+    record.commit({ id: randomUUID(), kind: "message.send", payload, at: 6000 });
+  };
   const press = (choice: string | { text: string }) => {
     const open = record.snapshot(taskId).requests.find((each) => each.status === "open");
     if (open === undefined) return false;
@@ -78,9 +82,58 @@ async function played(
     messages,
     words: words(messages),
     // A reload reads the record afresh.
+    stored: () => openRecord(path).snapshot(taskId).messages,
     reloaded: () => words(openRecord(path).snapshot(taskId).messages),
   };
 }
+
+describe("#7816: the bot's words after a message sent in a thread while it works", () => {
+  const play = (inThread: boolean) => {
+    let sent = false;
+    const steps: ScriptStep[] = [
+      say("I'll look at the beds."),
+      work("look"),
+      { type: "heed", saying: "About that: " },
+      work("dig"),
+      say("All done."),
+    ];
+    return played(
+      steps,
+      new ScriptedAgent({ turns: [steps], capabilities: { canSteer: true } }),
+      (kind, send) => {
+        if (kind !== "item.changed" || sent) return;
+        sent = true;
+        send("Why?", inThread);
+      },
+    );
+  };
+  const threads = (messages: readonly { role: string; text: string; thread?: unknown }[]) =>
+    messages.filter(({ role }) => role === "bot").map(({ text, thread }) => [text, thread]);
+
+  it("#7816: only the first of them belong in its thread, also when the bot works on and after a restart", async () => {
+    const { messages, words, stored } = await play(true);
+    const first = messages.find(({ role }) => role === "bot")!;
+    const thread = messages.find(({ status }) => status === "steered")?.replyTo;
+    expect(thread).toMatchObject({ messageId: first.id, text: first.text });
+    const expected = [
+      ["I'll look at the beds.", undefined],
+      ["About that: Why?", thread],
+      ["All done.", undefined],
+    ];
+    expect(threads(messages)).toEqual(expected);
+    expect(threads(stored())).toEqual(expected);
+    expect(words[1]?.progress).toBe(true);
+  });
+
+  it("#7816: belong in no thread when it was sent to the chat", async () => {
+    const { messages } = await play(false);
+    expect(threads(messages).map(([, thread]) => thread)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+});
 
 describe("progress notes", () => {
   it("#3704: words an action followed are progress, the words after the last action the answer", async () => {
