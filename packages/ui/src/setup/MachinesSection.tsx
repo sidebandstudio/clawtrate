@@ -500,7 +500,7 @@ function AwayCard({
       : null;
   const problem = failed ?? locked;
   const command = problem?.code;
-  const keyWords: Pick<StopWords, "others" | "newKey"> | null = failed ?? keyed;
+  const keyWords: Pick<StopWords, "title" | "others" | "newKey"> | null = failed ?? keyed;
   // This Mac's background side, beside the app's own: what its bots do (#4124).
   const line = machine.thisMac
     ? `${W.keepsWorking}.`
