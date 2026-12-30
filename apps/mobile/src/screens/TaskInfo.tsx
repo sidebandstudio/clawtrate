@@ -752,47 +752,40 @@ function useSentInChat(
     key: string;
     connectedAt: number | null;
     after: number | null;
-    list: HandedFileList | null;
-  }>({ key, connectedAt: connection.connectedAt, after: null, list: null });
-  const { after, list } = pages;
+    page: HandedFileList | null;
+    files: HandedFileList["files"];
+  }>({ key, connectedAt: connection.connectedAt, after: null, page: null, files: [] });
+  const { after, page, files } = pages;
   const [read, retry] = useKeyedRead(
     older && online ? JSON.stringify([key, connection.connectedAt, after]) : null,
-    async () => {
-      // Start before the oldest loaded delivery so Show more never spends a page on those rows.
-      const before =
-        after ??
-        transcript?.items.reduce<number | null>(
-          (oldest, { handedOrdinal }) =>
-            handedOrdinal !== undefined && (oldest === null || handedOrdinal < oldest)
-              ? handedOrdinal
-              : oldest,
-          null,
-        ) ??
-        null;
-      const page = await send({
-        type: "listHandedFiles",
-        key: taskKey!,
-        stamp: opened,
-        after: before,
-      });
-      return after === null || !list ? page : { ...page, files: [...list.files, ...page.files] };
-    },
+    () => send({ type: "listHandedFiles", key: taskKey!, stamp: opened, after }),
     send,
   );
-  if (pages.key !== key || (online && pages.connectedAt !== connection.connectedAt))
-    setPages({ key, connectedAt: connection.connectedAt, after: null, list: null });
-  else if (read.status === "ready" && read.value !== list) setPages({ ...pages, list: read.value });
-  const entries = useMemo(
-    () =>
-      here && transcript ? handedOverEntries(transcript, older && list ? list.files : []) : [],
-    [here, transcript, older, list],
+  const shown = useMemo(
+    () => (here && transcript ? handedOverEntries(transcript, files) : null),
+    [here, transcript, files],
   );
-  const next = list?.next;
+  if (pages.key !== key || (online && pages.connectedAt !== connection.connectedAt))
+    setPages({ key, connectedAt: connection.connectedAt, after: null, page: null, files: [] });
+  else if (read.status === "ready" && read.value !== page) {
+    // Keep overlaps in case a new snapshot holds fewer messages. Only stop on a file
+    // the person hasn't seen, including when history caught up during the read.
+    const { files: added, next } = read.value;
+    const more = next != null && added.every((file) => shown?.seen.has(file.artifactId));
+    setPages({
+      ...pages,
+      page: read.value,
+      files: [...files, ...added],
+      after: more ? next : after,
+    });
+  }
+  const entries = shown?.entries ?? [];
+  const next = page?.next;
   return {
     entries,
     drawnOn: history ?? { ...opened, connectedAt: connection.connectedAt },
     loading: older && online && read.status === "loading",
-    empty: older && read.status === "ready" && entries.length === 0,
+    empty: older && read.status === "ready" && next == null && entries.length === 0,
     offline: older && !online,
     error: older && online && read.status === "error" ? read.error : null,
     retry,

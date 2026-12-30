@@ -23,6 +23,7 @@ import {
 } from "@clawtrate/engine/wire";
 import { describe, expect, it, vi } from "vitest";
 import type { EngineClient } from "../src/client.ts";
+import { MAX_SHOWN_FILES } from "../src/commands/exchange.ts";
 import { HANDED_COMMANDS, handedForSave } from "../src/commands/handed.ts";
 import { filesRefusedLine } from "../src/fold/files-refused.ts";
 import { EngineRefusal } from "../src/requests.ts";
@@ -471,6 +472,22 @@ describe("the files of one name sent before a message", () => {
       expect(handedForSave(client, connection, KEY, id).name).toBe(`note-${id.slice(1)}.txt`);
     }
     expect(() => parseBridgeCommand({ ...command, after: 0 })).toThrow("invalid place");
+  });
+
+  it("#8192: the client drops old file metadata while keeping the newest files available for Save", async () => {
+    const client = engineOf(
+      Array.from({ length: MAX_SHOWN_FILES + 1 }, (_, i) => at(i + 1)),
+      600,
+    );
+    await list(client);
+    const newest = `f${MAX_SHOWN_FILES + 1}`;
+    expect(handedForSave(client, connection, KEY, newest).name).toBe(
+      `note-${MAX_SHOWN_FILES + 1}.txt`,
+    );
+    expect(() => handedForSave(client, connection, KEY, "f1")).toThrow("The file didn't load.");
+    await list(client, { title: "note-1.txt", before: "asked" });
+    expect(handedForSave(client, connection, KEY, "f1").name).toBe("note-1.txt");
+    expect(() => handedForSave(client, connection, KEY, "f2")).toThrow("The file didn't load.");
   });
 
   it("#4223: finds an older file of the name past the newest 200 the chat's list shows", async () => {

@@ -307,8 +307,76 @@ const listed = (seq: number) => ({
 });
 const more = "Show more files sent in chat";
 
+const delivery = (seq: number) => ({ ...handed(`m${seq}`, seq, listed(seq)), handedOrdinal: seq });
+
+it("#8192: a smaller snapshot after reconnect keeps the files between it and the old history", async () => {
+  const prior = [delivery(2), delivery(3)];
+  const renderer = await draw(...prior);
+  const back = { ...state.connection, hello: state.connection.hello + 1, connectedAt: 6 };
+  const files = [4, 3, 2, 1].map(listed);
+  renderer.list.mockImplementation(async (after) => ({
+    files: files.filter((file) => after == null || file.seq < after),
+    total: files.length,
+    next: null,
+  }));
+  await renderer.partial(prior, { ...state.connection, status: "disconnected" });
+  await renderer.partial(prior, back);
+  await renderer.partial([delivery(4)], back);
+  expect(rows(renderer)).toEqual(files.map((file) => `file: ${file.name}`));
+  expect(renderer.list.mock.calls).toEqual([[null]]);
+});
+
+it("#8192: one Show more gets past a full page loaded behind the sheet", async () => {
+  const renderer = await draw();
+  const all = Array.from({ length: 60 }, (_, i) => listed(60 - i));
+  renderer.list.mockImplementation(async (after) => {
+    const left = all.filter((file) => after == null || file.seq < after);
+    const files = left.slice(0, 25);
+    return { files, total: 60, next: left.length > 25 ? files.at(-1)!.seq : null };
+  });
+  await renderer.partial();
+  expect(rows(renderer)).toHaveLength(25);
+  await renderer.partial(Array.from({ length: 51 }, (_, i) => delivery(i + 10)));
+  expect(rows(renderer)).toHaveLength(51);
+  await press(renderer, more);
+  expect(renderer.list.mock.calls).toEqual([[null], [36], [11]]);
+  expect(rows(renderer)).toEqual(all.map((file) => `file: ${file.name}`));
+  expect(textOf(renderer.root)).not.toContain("Show more");
+});
+
+it("#8192: the first read continues past files that appeared while it was waiting", async () => {
+  const renderer = await draw();
+  const first = Promise.withResolvers<HandedFileList>();
+  renderer.list
+    .mockReturnValueOnce(first.promise)
+    .mockResolvedValueOnce({ files: [listed(2)], total: 3, next: 2 });
+  await renderer.partial();
+  await renderer.partial([delivery(3)]);
+  await act(async () => first.resolve({ files: [listed(3)], total: 3, next: 3 }));
+  expect(rows(renderer)).toEqual(["file: report-3.pdf", "file: report-2.pdf"]);
+  expect(textOf(renderer.root)).toContain("Show more");
+});
+
+it("#8192: a large picture the bot only looked at stays out of Sent in chat", async () => {
+  const picture = {
+    alt: "sent.png",
+    artifactId: "sent",
+    sizeBytes: 6 * 1024 * 1024,
+    mimeType: "image/png",
+    width: null,
+    height: null,
+    prompt: null,
+  };
+  const renderer = await draw(
+    said("assistant", "reply", "", {
+      pictures: [picture, { ...picture, alt: "seen.png", artifactId: "seen", lookedAt: true }],
+    }),
+  );
+  expect(rows(renderer)).toEqual(["file: sent.png"]);
+});
+
 it("#8192: Sent in chat keeps live files while older pages load, retries the same page and opens and saves an older file", async () => {
-  const recent = { ...handed("m3", 3, listed(3)), handedOrdinal: 3 };
+  const recent = delivery(3);
   const renderer = await draw(recent);
   const first = Promise.withResolvers<HandedFileList>();
   renderer.list
@@ -319,8 +387,8 @@ it("#8192: Sent in chat keeps live files while older pages load, retries the sam
   expect(textOf(renderer.root)).toContain("Sent in chat");
   expect(textOf(renderer.root)).toContain("Loading files…");
   expect(rows(renderer)).toEqual(["file: report-3.pdf"]);
-  await renderer.partial([{ ...handed("m4", 4, listed(4)), handedOrdinal: 4 }, recent]);
-  await act(async () => first.resolve({ files: [listed(2)], total: 3, next: 2 }));
+  await renderer.partial([delivery(4), recent]);
+  await act(async () => first.resolve({ files: [listed(3), listed(2)], total: 3, next: 2 }));
   expect(rows(renderer)).toEqual([
     "file: report-4.pdf",
     "file: report-3.pdf",
@@ -330,7 +398,7 @@ it("#8192: Sent in chat keeps live files while older pages load, retries the sam
   expect(textOf(renderer.root)).toContain("Read refused.");
   expect(rows(renderer)).toHaveLength(3);
   await press(renderer, "Try again");
-  expect(renderer.list.mock.calls).toEqual([[3], [2], [2]]);
+  expect(renderer.list.mock.calls).toEqual([[null], [2], [2]]);
   expect(rows(renderer)).toEqual([4, 3, 2, 1].map((n) => `file: report-${n}.pdf`));
   expect(textOf(renderer.root)).not.toContain("Show more");
   await press(renderer, "report-1.pdf, 1 KB");

@@ -541,16 +541,16 @@ export type HandedOverEntry =
  * file first, with the files the record says are one document as one entry at the place of its
  * newest format, by the desktop Library's rules (`sentEntries`).
  */
-export function handedOverEntries(
-  transcript: Transcript,
-  listed: readonly HandedFileEntry[],
-): HandedOverEntry[] {
+export function handedOverEntries(transcript: Transcript, listed: readonly HandedFileEntry[]) {
   const seen = new Set<string>();
   const rows = [...transcript.items].reverse().flatMap((item) =>
-    handedOverFiles(item)
+    handedOverFiles(
+      item.pictures
+        ? { ...item, pictures: item.pictures.filter((picture) => !picture.lookedAt) }
+        : item,
+    )
       .sort((a, b) => (b.sentAt ?? 0) - (a.sentAt ?? 0))
-      .filter(({ artifactId, picture }) => {
-        if (picture?.lookedAt) return false;
+      .filter(({ artifactId }) => {
         if (artifactId === null) return true;
         if (seen.has(artifactId)) return false;
         seen.add(artifactId);
@@ -584,7 +584,7 @@ export function handedOverEntries(
       else entries.push({ id: entry.item, files: [entry.file] });
     }
   }
-  return entries;
+  return { entries, seen };
 }
 
 /** A bot's turn with each of its files under the bubble of the row that carried it, the rest at its end. */
