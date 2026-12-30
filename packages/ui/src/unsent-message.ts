@@ -65,7 +65,7 @@ export function discard(chat: Place, shown: Unsent): void {
   if (now.chips === shown.chips) writeDraftChips(key, []);
   const was = new Set(shown.quotes.map((quote) => JSON.stringify(quote)));
   for (const quote of now.quotes)
-    if (was.has(JSON.stringify(quote))) removeQuote(placeOf(chat), quote.id);
+    if (was.has(JSON.stringify(quote))) removeQuote(placeOf(chat), quote.id, shown.quotes);
   const gone = now.files.filter((file) => shown.files.some((each) => each.key === file.key));
   letGoFiles(gone);
   if (gone.length > 0)

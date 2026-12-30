@@ -190,6 +190,7 @@ import {
 } from "./private-files.ts";
 import { holdRecording, useWaitingRecording } from "./unsent-here.ts";
 import { attachedSize, DEFAULT_LIMITS, messageRefusal, refusalFor } from "./file-limits.ts";
+import { refusedFilesReason } from "./file-refusals.ts";
 import { atStart } from "./format.ts";
 import {
   ArrowUpIcon,
@@ -830,7 +831,7 @@ const replacedIn = (home: string, draft: string, { start, end }: { start: number
   start < end && secretAnswerTo(home) === null ? draft : null;
 
 export type AddDraft = (words: string, keys: readonly string[]) => void;
-export type AttachFiles = (files: FileList) => void;
+export type AttachFiles = (files: FileList | File[]) => void;
 
 /** True on a Mac, where ⌘ is the command key; elsewhere Ctrl stands for it. */
 const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
@@ -1924,7 +1925,8 @@ export function Composer({
         const chips = send.chips.map(({ insert }) => insert);
         setTokens((current) => current.filter(({ insert }) => !chips.includes(insert)));
         setTaskKeys((current) => current.filter((key) => !send.tasks.includes(key)));
-        for (const { id } of send.quotes) removeQuote(place, id);
+        const shown = quotesAt(place);
+        for (const { id } of send.quotes) removeQuote(place, id, shown);
         return null;
       }
       // One that may have arrived can still be edited there.
@@ -2050,9 +2052,15 @@ export function Composer({
     },
     [setText],
   );
+  // Changing the app tag changes how the words are saved, even while the same microphone listens.
+  const putHere = useRef(putWords);
+  useLayoutEffect(() => {
+    putHere.current = putWords;
+  }, [putWords]);
   const dictation = useMemo(
-    () => (speech ? createDictation(speech, setDictating, putWords) : null),
-    [speech, putWords],
+    () =>
+      speech ? createDictation(speech, setDictating, (words) => putHere.current(words)) : null,
+    [speech],
   );
   // Another task or bot opened, or the conversation left: the words heard so far go into this
   // task's draft, written as the composer goes, and the microphone is let go. A stand-in's
@@ -2548,6 +2556,7 @@ export function Composer({
         quotesRefused ??
         readingRefused ??
         whole ??
+        refusedFilesReason(files) ??
         missingFilesReason(files) ??
         (unread
           ? `Choose ${unread.name}${unreadPlace ? ` (${unreadPlace})` : ""} again, or remove it to send without it.`

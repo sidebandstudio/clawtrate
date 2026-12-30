@@ -507,13 +507,14 @@ export function remember(
     false,
     () => entryId,
   );
+  if (!saved.existed) savedByTurn(place, keyOf(botId, file), source, entryId);
   if (saved.existed && source.by === "person" && source.from !== undefined) {
     place.record.memoryRows().label(keyOf(botId, file), saved.text, source, at);
   }
   return saved;
 }
 
-/** The block with its line ending, its file's hash and the two sides of the gap it left. */
+/** The removed bytes as text, the file's hash and the two sides of the gap it left. */
 interface ArchivedCut {
   text: string;
   key: string;
@@ -885,12 +886,27 @@ function keptOf(
 }
 
 /**
- * By record, task and the key of each file looked at as its turn began: the lasting ids of the items
- * there then.
+ * Each task's view of its memory files when the turn began. The lasting id follows an
+ * edit, so hold it to the source too, even if only a link's address changed.
  */
-const givenItems = new WeakMap<EngineRecord, Map<string, Map<string, Set<string>>>>();
+type GivenFiles = Map<string, Map<string, string>>;
+const givenItems = new WeakMap<EngineRecord, Map<string, GivenFiles>>();
 const SAVED_SINCE =
   "That note was saved by someone else after this run began, so it isn't the one you were given, and nothing was changed. Ask the person before you change it.";
+
+/** Advance only the note the turn itself saved. An Undo can carry an older turn's source. */
+function savedByTurn(
+  place: MemoryPlace,
+  key: string,
+  source: MemorySource,
+  entryId: string | undefined,
+): void {
+  if (source.by !== "bot" || entryId === undefined) return;
+  const given = givenItems.get(place.record)?.get(source.taskId)?.get(key);
+  if (given === undefined) return;
+  const hash = place.record.memoryRows().entrySources(key).get(entryId);
+  if (hash !== undefined) given.set(entryId, hash);
+}
 
 /**
  * Refuses a bot's change of an item somebody else saved since its turn began (#6687). A bot names an
@@ -905,9 +921,13 @@ function heldToGiven(
 ): void {
   const given = givenItems.get(place.record)?.get(taskId)?.get(key);
   if (by.by !== "bot" || given === undefined || kept.entryId === undefined) return;
-  // What its own turn saved, and what its program wrote in the file itself, is no one else's.
-  if (given.has(kept.entryId) || kept.source.by === "earlier" || sameSource(kept.source, by))
+  const hash = given.get(kept.entryId);
+  if (hash !== undefined) {
+    if (place.record.memoryRows().entrySources(key).get(kept.entryId) === hash) return;
+  } else if (kept.source.by === "earlier" || sameSource(kept.source, by)) {
+    // A new note the program wrote in its file or the turn saved itself.
     return;
+  }
   throw new BotError("invalid", asMessage(SAVED_SINCE));
 }
 
@@ -999,7 +1019,7 @@ export function forget(
           if (found === undefined) return undefined;
           const saved = keptOf(place, key, content, found, at);
           heldToGiven(place, taskId, key, saved, source);
-          const rest = cutMemoryItem(content, found);
+          const rest = cutMemoryItem(content, found, "archive");
           if (rest !== undefined && holdsExactly(place, botId, file, content)) {
             const { start } = found;
             const tail = rest.length - start;
@@ -1305,7 +1325,10 @@ export function replace(
       if (entry !== undefined) dropEntry(place, botId, file, entry);
       throw error;
     }
-    if (done !== undefined) return done;
+    if (done !== undefined) {
+      savedByTurn(place, key, source, entryId);
+      return done;
+    }
   }
   if (current !== undefined) {
     throw new BotError(
@@ -2363,6 +2386,8 @@ interface Removed {
   words: string;
   before: string;
   after: string;
+  /** Forgetting the same note again can leave the same file as the first removal. */
+  used: boolean;
   saved: KeptItem;
 }
 const removals = new WeakMap<EngineRecord, Map<string, Removed>>();
@@ -2428,7 +2453,10 @@ export function removeItem(
         const saved = keptOf(place, key, content, item, at);
         const [words, after] = [hashText(text), hashText(next)];
         const made = madeAt(place, botId);
-        cut = { text, removed: { botId, made, file, start, words, before, after, saved } };
+        cut = {
+          text,
+          removed: { botId, made, file, start, words, before, after, saved, used: false },
+        };
         return next;
       },
       PERSON,
@@ -2482,7 +2510,11 @@ export function putItemBack(
   const save = appSave(place, botId);
   save?.candidates([key]);
   save?.reserve(key);
-  if (read(place, botId, file).hash === removed.before) return false;
+  if (read(place, botId, file).hash === removed.before) {
+    removed.used = true;
+    return false;
+  }
+  if (removed.used) throw changed();
   change(
     place,
     botId,
@@ -2498,6 +2530,7 @@ export function putItemBack(
     true,
     () => saved.entryId,
   );
+  removed.used = true;
   return true;
 }
 
@@ -2578,10 +2611,10 @@ export function seeMemory(
   }
   if (by !== undefined || taskId === undefined) return;
   const rows = place.record.memoryRows();
-  const tasks = givenItems.get(place.record) ?? new Map<string, Map<string, Set<string>>>();
+  const tasks = givenItems.get(place.record) ?? new Map<string, GivenFiles>();
   givenItems.set(place.record, tasks);
   const keys = files.map((file) => keyOf(botId, file));
-  tasks.set(taskId, new Map(keys.map((key) => [key, new Set(rows.entryIds(key))])));
+  tasks.set(taskId, new Map(keys.map((key) => [key, rows.entrySources(key)])));
 }
 
 /**
