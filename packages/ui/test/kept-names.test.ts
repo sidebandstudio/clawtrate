@@ -111,6 +111,7 @@ const LEFT_OUT = {
     "preferences.ts writePreference(key",
     "rail-width.ts writePreference(KEY",
     "rail-width.ts writePreference(UNFOLDED_KEY",
+    "roster.ts writePreference(SORT_KEY",
     "roster.ts writePreference(from",
     "roster.ts writePreference(rosterKey(now.scope)",
     "roster.ts writePreference(rosterKey(scope)",

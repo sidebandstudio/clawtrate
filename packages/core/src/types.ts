@@ -2686,6 +2686,8 @@ export type BotHome = {
   engineId?: string;
   /** `tasksByBot` is its engine's own list, read since it connected. */
   tasksRead?: true;
+  /** False when the window alone knows which replies were read on this computer. */
+  canOperate?: boolean;
   /** Its engine's version, as that engine says it, while it is connected. */
   engineVersion?: string;
   /** Where that engine's own update stands, as `engineUpdate` says it where the bots live. */
