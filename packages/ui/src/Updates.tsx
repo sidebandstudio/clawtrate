@@ -236,7 +236,10 @@ function updateRow(
         if (s.install.reason === "artifact-changed")
           return { line: refusalLine(s.install.reason), action: "Check for updates" };
         if (s.install.reason === "inspection-failed")
-          return { line: `Clawtrate ${offered(state.version)} was downloaded.` };
+          return {
+            line: `Clawtrate ${offered(state.version)} was downloaded.`,
+            action: "Check for updates",
+          };
       }
       if (restartCapability(s))
         return {

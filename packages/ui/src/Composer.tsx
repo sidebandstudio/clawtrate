@@ -379,7 +379,7 @@ export function recordingIn(engineId: string | null, taskKey: string): (() => vo
   if (!engineId) return null;
   const home = draftHome(`engine:${engineId}|${taskKey}`);
   const shown = () =>
-    shownDictation?.home() === home && shownDictation.session.hasRecording()
+    shownDictation?.home() === home && shownDictation.session.hasRecording(true)
       ? shownDictation.session
       : null;
   const waiting = () =>
@@ -395,7 +395,7 @@ export function recordingIn(engineId: string | null, taskKey: string): (() => vo
     if (parked) {
       keptRecording = null;
       parked.drop?.();
-      holdRecording(!!shownDictation && shownDictation.session.view().phase !== "off");
+      holdRecording(null, !!shownDictation && shownDictation.session.view().phase !== "off");
     }
   };
 }
@@ -545,7 +545,10 @@ export function followDraft(
   // What all of it is for in one draft, read before any of it moves.
   const own = together(draftAnswers(was), ...(others.trim() === "" ? [] : [keptAnswers(was)]));
   const marks = privateCopies(was, now);
-  const moved = moveKept(was, now, holds(there), ...marks, ...quoteCopy(gatewayId, from, to));
+  // Storage can't speak for words it didn't take.
+  const moved = unkeptDrafts().has(now)
+    ? "join"
+    : moveKept(was, now, holds(there), ...marks, ...quoteCopy(gatewayId, from, to));
   if (moved === true && holds(there)) {
     Object.assign(there, { text: "", handTo: null, chips: [], tasks: [], files: [], names: [] });
     theirs.length = 0;
@@ -2180,10 +2183,12 @@ export function Composer({
   // An update doesn't install by itself over one, nor over a dictation under way.
   useEffect(() => {
     const at = dictation?.view();
-    const here = !!at && (at.phase !== "off" || !!at.kept);
-    holdRecording(here || (keptRecording?.home ?? false));
-  }, [dictating, dictation, keptElsewhere]);
-  useEffect(() => () => holdRecording(keptRecording?.home ?? false), []);
+    const waiting = dictation?.hasRecording()
+      ? (listedAs.get(draftKey) ?? draftKey)
+      : keptRecording?.home;
+    holdRecording(waiting ?? null, !!at && at.phase !== "off");
+  }, [dictating, dictation, keptElsewhere, draftKey]);
+  useEffect(() => () => holdRecording(keptRecording?.home ?? null), []);
   // A window hidden or closed does the same, into the box; one only behind another keeps listening.
   useLayoutEffect(() => {
     if (!dictation) return;

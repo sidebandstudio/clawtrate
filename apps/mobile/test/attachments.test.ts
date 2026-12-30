@@ -23,7 +23,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createAttached, DeviceFull, type Attached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
-import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
+import { createDrafts, MAX_DRAFTS, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
 import {
   createPickers,
   openedFile,
@@ -1965,6 +1965,144 @@ describe("files and the end of the app, on the engine", () => {
   /** The files the drafts item keeps, by draft. */
   const keptFiles = (storage: ReturnType<typeof memoryStorage>) =>
     (JSON.parse(storage.data.get(DRAFTS_KEY) ?? "{}") as { files?: unknown }).files;
+
+  const pip = "engine-test|new:pip";
+  const ada = "engine-test|new:ada";
+
+  it("#8272: switching before storage answers keeps earlier fields with the bot's saved draft and out of Send", async () => {
+    const storage = memoryStorage();
+    const first = await launch(storage);
+    first.drafts.set(ada, "Saved", null, ["Beds"]);
+    const legacy = "engine-test|field:new:ada";
+    first.attached.add(legacy, [chosen(first.pickers, "private.txt", "text/plain", NOTES)]);
+    first.drafts.set(pip, "Earlier", null, ["Plan"]);
+    const earlier = `engine-test|${first.drafts.moveNew(pip, ada)}`;
+    first.attached.add(earlier, [chosen(first.pickers, "plan.txt", "text/plain", NOTES)]);
+    await first.drafts.saveBeforePairing();
+
+    const drafts = createDrafts(storage);
+    const pickers = fakePickers();
+    const attached = createAttached(new AttachmentStore({ newId: randomUUID }), pickers, {
+      drafts,
+      pickers,
+      folder: "f",
+      device: "iPhone",
+    });
+    drafts.set(pip, "Today", null, ["Walk"]);
+    const field = `engine-test|${drafts.moveNew(pip, ada)}`;
+    await drafts.ready;
+    expect(attached.get(field)).toEqual([]);
+    expect(drafts.get(field)).toBe("Today");
+    expect(drafts.taskKeys(field)).toEqual(["Walk"]);
+    const held = drafts.hold(field, drafts.get(field), "ada");
+    held.linked(drafts.taskKeys(field), "Today");
+    await attached.send(field, async (ids) => expect(ids).toEqual([]));
+    held.went();
+    drafts.closeNew(field);
+    expect(drafts.get(ada)).toBe("Saved\n\nEarlier");
+    expect(drafts.taskKeys(ada)).toEqual(["Beds", "Plan"]);
+    expect(
+      attached
+        .get(ada)
+        .map((chip) => chip.name)
+        .sort(),
+    ).toEqual(["plan.txt", "private.txt"]);
+    expect(pickers.removed).toEqual([]);
+  });
+
+  it("#8272: switches before storage answers never push out the bot's saved draft", async () => {
+    const storage = memoryStorage();
+    const first = createDrafts(storage);
+    first.set(ada, "Saved");
+    for (let each = 2; each < MAX_DRAFTS; each++) first.set(`engine-test|task-${each}`, "Kept");
+    await first.saveBeforePairing();
+
+    const drafts = createDrafts(storage);
+    for (const text of ["One", "Two"]) {
+      drafts.set(pip, text);
+      drafts.closeNew(`engine-test|${drafts.moveNew(pip, ada)}`);
+    }
+    await drafts.ready;
+    expect(drafts.get(ada)).toBe("Saved\n\nOne\n\nTwo");
+  });
+
+  it("#8272: switching bots sends only the files chosen for this message and leaves a file-only draft alone", async () => {
+    const storage = memoryStorage();
+    const { drafts, attached, pickers } = await launch(storage);
+    attached.add(ada, [chosen(pickers, "saved.txt", "text/plain", NOTES)]);
+    const [saved] = attached.get(ada);
+    drafts.set(pip, "Read the plan", null, ["Plan"]);
+    attached.add(pip, [chosen(pickers, "plan.txt", "text/plain", NOTES)]);
+    const [plan] = attached.get(pip);
+    const field = `engine-test|${drafts.moveNew(pip, ada)}`;
+    expect(attached.get(field)).toEqual([plan]);
+    expect(attached.get(pip)).toEqual([]);
+    expect(drafts.taskKeys(field)).toEqual(["Plan"]);
+    await attached.send(field, async (ids) => expect(ids).toHaveLength(1));
+    expect(pickers.reads).toEqual([plan!.uri]);
+    expect(pickers.removed).toEqual([plan!.uri]);
+    expect(attached.get(ada)).toEqual([saved]);
+  });
+
+  it("#8272: Back keeps both files even when their copies are temporary and the message is over the limit", async () => {
+    const { drafts, attached, pickers } = await launch(memoryStorage());
+    pickers.keep = () => {
+      throw new DeviceFull();
+    };
+    attached.add(ada, [chosen(pickers, "saved.txt", "text/plain", NOTES)]);
+    const field = `engine-test|${drafts.moveNew(pip, ada)}`;
+    expect(attached.get(field)).toEqual([]);
+    attached.add(field, [
+      chosen(pickers, "large.txt", "text/plain", ENGINE_SEND_LIMITS.fileBytes + 1),
+    ]);
+    drafts.closeNew(field);
+    const chips = attached.get(ada);
+    expect(chips.map((chip) => chip.name)).toEqual(["saved.txt", "large.txt"]);
+    const message = { taskKey: "", text: "", steer: false };
+    expect(attachedView(chips, message, { ...ENGINE_SEND_LIMITS, files: 1 }).note).toBeTruthy();
+    expect(attachedView(chips, message, ENGINE_SEND_LIMITS).sendReason).toBe(ATTACH_WORDS.tooLarge);
+    expect(pickers.removed).toEqual([]);
+  });
+
+  for (const close of [true, false]) {
+    it(`#8272: files added after a switch return with the saved draft on ${close ? "Back" : "restart with New task open"}`, async () => {
+      const storage = memoryStorage();
+      const { drafts, attached, pickers } = await launch(storage);
+      drafts.set(ada, "Saved");
+      attached.add(ada, [chosen(pickers, "saved.txt", "text/plain", NOTES)]);
+      if (close) drafts.set(pip, "Read the plan");
+      const field = `engine-test|${drafts.moveNew(pip, ada)}`;
+      attached.add(field, [chosen(pickers, "plan.txt", "text/plain", NOTES)]);
+      if (close) drafts.closeNew(field);
+      await drafts.saveBeforePairing();
+      const next = await launch(storage);
+      expect(next.drafts.get(ada)).toBe(close ? "Saved\n\nRead the plan" : "Saved");
+      expect(next.attached.get(ada).map((chip) => chip.name)).toEqual(["saved.txt", "plan.txt"]);
+      expect(next.attached.get(field)).toEqual([]);
+      expect(next.pickers.swept).toEqual([["f", ["1", "2"]]]);
+      expect(pickers.removed).toEqual([]);
+    });
+  }
+
+  it("#8272: a file-only switch leaves a send in progress with its own draft", async () => {
+    const storage = memoryStorage();
+    const { drafts, attached, pickers } = await launch(storage);
+    attached.add(pip, [chosen(pickers, "sending.txt", "text/plain", NOTES)]);
+    const [sending] = attached.get(pip);
+    const accepted = deferred<void>();
+    const sent = attached.send(pip, () => accepted.promise);
+    attached.add(pip, [chosen(pickers, "next.txt", "text/plain", NOTES)]);
+    const [next] = attached.get(pip);
+    drafts.moveNew(pip, ada);
+    await drafts.saveBeforePairing();
+    const back = await launch(storage);
+    expect(back.attached.get(pip).map((chip) => chip.name)).toEqual(["sending.txt"]);
+    expect(back.attached.get(ada).map((chip) => chip.name)).toEqual(["next.txt"]);
+    accepted.resolve();
+    await sent;
+    expect(pickers.removed).toEqual([sending!.uri]);
+    expect(attached.get(ada)).toEqual([next]);
+  });
 
   it("#6052: a file in the box is kept in the app's own folder with its draft and is back in the box after iOS ends the app; removed, it goes from both", async () => {
     const storage = memoryStorage();

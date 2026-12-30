@@ -6,7 +6,7 @@
 // behind the turn until the card is answered. Every name and text is invented.
 
 import { waitForScreen } from "./fixtures/render.ts";
-import { bot, stamp } from "../../../packages/engine-client/test/engine.ts";
+import { bot, peer, stamp } from "../../../packages/engine-client/test/engine.ts";
 import * as core from "@clawtrate/core";
 import { toBase64, UNSURE_MS, type ConnectionState, type Task } from "@clawtrate/core";
 import { notificationAsync } from "expo-haptics";
@@ -20,18 +20,20 @@ import { createAttached } from "../src/attached.ts";
 import { RETRY_FIRST_MS } from "@clawtrate/engine-client";
 import { SENDS_ITSELF_MS } from "../../../packages/engine-client/src/client.ts";
 import { createDrafts, DRAFTS_KEY } from "../src/drafts.ts";
+import { questionKey } from "../src/question-drafts.ts";
 import { linkedOn } from "../src/engine.ts";
 import { homeWork } from "../src/lists.ts";
 import type { Pasted, Picked, Pickers } from "../src/host/pickers.ts";
 import type { Runtime } from "../src/runtime.ts";
 import { chatScreen, drawAppearing, engineChat, type ScriptStep } from "./fixtures/engine-chat.ts";
-import { memoryStorage, sleep, until } from "./fixtures/waits.ts";
+import { deferred, memoryStorage, sleep, until } from "./fixtures/waits.ts";
 
 type Sheet = {
   options: { title?: string; options: string[]; cancelButtonIndex?: number };
   choose: (index: number) => void;
 };
 const native = vi.hoisted(() => ({
+  fontScale: 1,
   alert: vi.fn(),
   announced: [] as string[],
   sheets: [] as Sheet[],
@@ -65,7 +67,7 @@ vi.mock("react-native", async () => {
       dismiss: () => {},
     },
     Linking: { openURL: async (url: string) => void native.opened.push(url) },
-    useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
+    useWindowDimensions: () => ({ width: 390, height: 844, fontScale: native.fontScale, scale: 3 }),
     ActionSheetIOS: {
       showActionSheetWithOptions: (options: Sheet["options"], choose: Sheet["choose"]) =>
         native.sheets.push({ options, choose }),
@@ -134,6 +136,7 @@ const ASKING: ScriptStep[] = [
 const AFTER: ScriptStep[] = [{ type: "say", pieces: ["Noted."] }];
 
 beforeEach(() => {
+  native.fontScale = 1;
   listHeight = 700;
   vi.mocked(notificationAsync).mockClear();
   native.sheets = [];
@@ -623,6 +626,442 @@ describe("a bot's question card in a chat on the engine", () => {
     },
   ];
 
+  async function helperChat(steps = ASKING) {
+    const chat = await engineChat([
+      [
+        {
+          type: "tool",
+          id: "send",
+          tool: "message_bot",
+          input: { bot: "June", message: PICK, wait: true },
+        },
+        ...steps,
+      ],
+    ]);
+    const { me, botId, key } = chat;
+    const helper = await bot(me, "June");
+    await me.apply({
+      type: "setBotPermissions",
+      botId,
+      permissions: "full",
+      stamp: stamp(me.client),
+    });
+    await chat.session.apply({
+      type: "sendMessage",
+      key,
+      text: ASK,
+      mode: "auto",
+      attachmentIds: [],
+    });
+    const task = () => me.client.state.tasksByBot[helper]?.find((each) => each.waitingFor);
+    await until(
+      () =>
+        !!task() &&
+        !!me.client.state.transcripts[key]?.runs[0]?.steps.some((step) => step.messaged?.turnId),
+    );
+    const target = task()!;
+    const storage = memoryStorage();
+    const runtime = chat.runtime({ drafts: createDrafts(storage, me.client.store) });
+    const open = vi.fn();
+    const screen = chatScreen(chat);
+    const { renderer } = await drawAppearing(
+      chat,
+      (state) => cloneElement(screen(state), { onOpenTask: open }),
+      { runtime, createNodeMock },
+    );
+    expect(all(renderer, "messaged-card")).toHaveLength(1);
+    return { chat, runtime, renderer, target, storage, open };
+  }
+
+  it("#8202: at the largest size VoiceOver names the helper and answering reaches only its previewed task", async () => {
+    native.fontScale = 3.1;
+    const { chat, renderer, target } = await helperChat();
+    expect(one(renderer, "messaged-toggle").props.accessibilityLabel).toContain("June");
+    expect(textOf(one(renderer, "messaged-state"))).toBe("Waiting for you");
+    await waitForScreen(() => all(renderer, "question-option-A").length === 1);
+    expect(textOf(one(renderer, "question-title"))).toBe(ROUTE);
+    expect(one(renderer, "messaged-state").parent).toBe(one(renderer, "messaged-toggle"));
+    expect(one(renderer, "question-option-A").props.style({ pressed: false })).toMatchObject({
+      flexDirection: "column",
+    });
+    expect(one(renderer, "question-dismiss").props.accessibilityLabel).toContain("June");
+    expect(chat.commands).toContainEqual({ type: "openSession", key: target.key, preview: true });
+    await press(one(renderer, "question-option-A"));
+    await waitForScreen(() =>
+      chat.commands.some(
+        (command) => command.type === "closeSession" && command.key === target.key,
+      ),
+    );
+    expect(chat.commands.filter((command) => command.type === "answerQuestion")).toMatchObject([
+      { key: target.key, stamp: stamp(chat.me.client), questionId: target.asking!.requestId },
+    ]);
+    expect(chat.sent("request.answer")).toMatchObject([{ answer: { optionId: "lake" } }]);
+  });
+
+  it("#8202: scrolling keeps the reader’s place, folding releases the preview and June shares one draft across chats and launches", async () => {
+    focus.mockClear();
+    const { chat, renderer, target, runtime, storage } = await helperChat();
+    await waitForScreen(() => all(renderer, "question-own").length === 1);
+    const place = runtime.drafts.place(chat.me.client.state.connection, target.key).key;
+    await act(async () => runtime.drafts.set(place, "Keep this message"));
+    await act(async () => one(renderer, "question-own").props.onChangeText("Old bridge"));
+    const list = one(renderer, "transcript");
+    await act(async () => {
+      one(renderer, "question-own").props.onFocus();
+      list.props.onScrollBeginDrag();
+      list.props.onScroll({
+        nativeEvent: {
+          contentOffset: { y: 1200 },
+          contentSize: { height: 2100 },
+          layoutMeasurement: { height: 700 },
+        },
+      });
+      list.props.onScrollEndDrag();
+    });
+    scrollTo.mockClear();
+    listHeight = 240;
+    await act(async () =>
+      list.props.onLayout({ nativeEvent: { layout: { width: 390, height: listHeight } } }),
+    );
+    expect(scrollTo).not.toHaveBeenCalled();
+    listHeight = 700;
+    await press(one(renderer, "messaged-toggle"));
+    expect(textOf(one(renderer, "messaged-state"))).toBe("Waiting for you");
+    expect(all(renderer, "question-card")).toHaveLength(0);
+    expect(chat.commands).toContainEqual({ type: "closeSession", key: target.key, preview: true });
+    await press(one(renderer, "messaged-toggle"));
+    await waitForScreen(() => all(renderer, "question-own").length === 1);
+    expect(one(renderer, "question-own").props.value).toBe("Old bridge");
+    expect(focus).not.toHaveBeenCalled();
+    await act(async () => renderer.unmount());
+    const helper = chatScreen(
+      { ...chat, botId: target.botId, key: target.key },
+      { bot: chat.me.client.state.bots.find((bot) => bot.id === target.botId)! },
+    );
+    const { renderer: own } = await drawAppearing(chat, helper, { runtime, createNodeMock });
+    await waitForScreen(() => all(own, "question-card").length === 1);
+    expect(one(own, "composer-field").props.value).toBe("Old bridge");
+    await act(async () => one(own, "composer-field").props.onChangeText("Footpath"));
+    await until(() => storage.data.get(DRAFTS_KEY)?.includes("Footpath") === true);
+    await act(async () => own.unmount());
+    const drafts = createDrafts(storage, chat.me.client.store);
+    await drafts.ready;
+    const { renderer: again } = await drawAppearing(chat, chatScreen(chat), {
+      runtime: chat.runtime({ drafts }),
+      createNodeMock,
+    });
+    await waitForScreen(() => all(again, "question-own").length === 1);
+    expect(one(again, "question-own").props.value).toBe("Footpath");
+    await press(one(again, "question-send-own"));
+    await waitForScreen(
+      () => chat.sent("request.answer").length > 0 && drafts.questionId(place) === null,
+    );
+    expect(chat.sent("request.answer")).toMatchObject([{ answer: { text: "Footpath" } }]);
+    expect(drafts.aside(place)).toBe("Keep this message");
+  });
+
+  it("#8202: a private answer survives folding but is never saved for another launch", async () => {
+    const { renderer, runtime, target, chat, storage } = await helperChat([
+      { ...ASKING[0]!, secret: true } as ScriptStep,
+    ]);
+    await waitForScreen(() => all(renderer, "question-own").length === 1);
+    const place = runtime.drafts.place(chat.me.client.state.connection, target.key).key;
+    await act(async () => one(renderer, "question-own").props.onChangeText("Hidden bridge"));
+    await press(one(renderer, "messaged-toggle"));
+    await press(one(renderer, "messaged-toggle"));
+    await waitForScreen(() => all(renderer, "question-own").length === 1);
+    expect(one(renderer, "question-own").props.value).toBe("Hidden bridge");
+    expect(runtime.drafts.secret(place)).toBe(true);
+    expect([...storage.data.values()].join("")).not.toContain("Hidden bridge");
+  });
+
+  for (const secret of [false, true]) {
+    it(`#8202: ${secret ? "clearing a secret" : "editing an answer"} in June's chat discards the refused inline retry`, async () => {
+      const { chat, renderer, runtime, target } = await helperChat([
+        { ...ASKING[0]!, secret } as ScriptStep,
+      ]);
+      await waitForScreen(() => all(renderer, "question-own").length === 1);
+      await act(async () => one(renderer, "question-own").props.onChangeText("Old bridge"));
+      vi.spyOn(chat.session, "apply").mockRejectedValueOnce(new Error("Try later"));
+      await press(one(renderer, "question-send-own"));
+      expect(all(renderer, "question-try-again")).toHaveLength(1);
+      await act(async () => renderer.unmount());
+      const helper = chatScreen(
+        { ...chat, botId: target.botId, key: target.key },
+        { bot: chat.me.client.state.bots.find((bot) => bot.id === target.botId)! },
+      );
+      const { renderer: own } = await drawAppearing(chat, helper, { runtime, createNodeMock });
+      await waitForScreen(() => all(own, "question-try-again").length === 1);
+      const retry = one(own, "question-try-again").props;
+      await act(async () => {
+        one(own, "composer-field").props.onChangeText(secret ? "" : "Footpath");
+        if (secret) retry.onPress({ nativeEvent: {} });
+      });
+      expect(chat.commands.filter((command) => command.type === "answerQuestion")).toHaveLength(1);
+      expect(all(own, "question-error")).toHaveLength(0);
+      const place = runtime.drafts.place(chat.me.client.state.connection, target.key).key;
+      expect(runtime.questions.get(questionKey(place, target.asking!.requestId))).toMatchObject({
+        attempt: null,
+        refused: null,
+      });
+    });
+  }
+
+  it("#8202: a refused preview never releases another screen's hold", async () => {
+    const { chat, renderer, target } = await helperChat();
+    await waitForScreen(() => all(renderer, "question-own").length === 1);
+    await press(one(renderer, "messaged-toggle"));
+    chat.commands.length = 0;
+    const apply = chat.session.apply.bind(chat.session);
+    vi.spyOn(chat.session, "apply").mockImplementation(async (command) => {
+      if (command.type === "openSession") throw new Error("Four chats open");
+      return apply(command);
+    });
+    await press(one(renderer, "messaged-toggle"));
+    expect(textOf(one(renderer, "messaged-body"))).toContain("June needs your approval.");
+    await press(one(renderer, "messaged-toggle"));
+    expect(chat.commands.filter(({ type }) => type !== "readExchange")).toEqual([
+      { type: "openSession", key: target.key, preview: true },
+    ]);
+  });
+
+  it("#8202: folding a loaded card releases its preview before another screen can take it over", async () => {
+    const { chat, renderer, target } = await helperChat();
+    await waitForScreen(() => all(renderer, "question-own").length === 1);
+    chat.commands.length = 0;
+    act(() => one(renderer, "messaged-toggle").props.onPress({ nativeEvent: {} }));
+    expect(chat.commands).toEqual([{ type: "closeSession", key: target.key, preview: true }]);
+  });
+
+  it("#8202: a preview acquired after folding releases its hold exactly once on success", async () => {
+    const { chat, renderer, target } = await helperChat();
+    await waitForScreen(() => all(renderer, "question-own").length === 1);
+    await press(one(renderer, "messaged-toggle"));
+    chat.commands.length = 0;
+    const opening = deferred<void>();
+    const apply = chat.session.apply.bind(chat.session);
+    vi.spyOn(chat.session, "apply").mockImplementation(async (command) => {
+      if (command.type === "openSession") await opening.promise;
+      return apply(command);
+    });
+    await press(one(renderer, "messaged-toggle"));
+    await press(one(renderer, "messaged-toggle"));
+    const closes = () => chat.commands.filter((command) => command.type === "closeSession");
+    expect(closes()).toHaveLength(0);
+    await act(async () => opening.resolve());
+    await waitForScreen(() => closes().length > 0);
+    expect(closes()).toEqual([{ type: "closeSession", key: target.key, preview: true }]);
+  });
+
+  it("#8202: only the messaged run's ordinary open questions appear, and a read-only helper has no controls", async () => {
+    const { chat, renderer, target } = await helperChat();
+    await waitForScreen(() => all(renderer, "question-card").length === 1);
+    const { store } = chat.me.client;
+    const transcript = store.get().transcripts[target.key]!;
+    const card = transcript.questions[0]!;
+    await act(async () =>
+      store.update((state) => ({
+        ...state,
+        tasksByBot: { ...state.tasksByBot, [target.botId]: [{ ...target, cantWrite: true }] },
+        transcripts: {
+          ...state.transcripts,
+          [target.key]: {
+            ...transcript,
+            questions: [
+              { ...card, id: "other", runId: "elsewhere" },
+              { ...card, id: "form", ordinary: false },
+              { ...card, id: "closed", status: "closed" },
+              card,
+            ],
+          },
+        },
+      })),
+    );
+    expect(all(renderer, "question-card")).toHaveLength(1);
+    expect(all(renderer, "question-own")).toHaveLength(0);
+    expect(one(renderer, "question-option-A").props.disabled).toBe(true);
+    await press(one(renderer, "question-option-A"));
+    expect(chat.sent("request.answer")).toHaveLength(0);
+  });
+
+  it("#8202: reconnecting waits for the helper's own history before sending a waiting choice once", async () => {
+    const { chat, renderer, target } = await helperChat();
+    await waitForScreen(() => all(renderer, "question-option-A").length === 1);
+    const { store } = chat.me.client;
+    const connection = store.get().connection;
+    const transcript = store.get().transcripts[target.key]!;
+    await act(async () =>
+      store.update((state) => ({
+        ...state,
+        connection: { ...connection, status: "disconnected" },
+      })),
+    );
+    await press(one(renderer, "question-option-A"));
+    await act(async () =>
+      store.update((state) => ({
+        ...state,
+        connection,
+        transcripts: { ...state.transcripts, [target.key]: { ...transcript, behind: true } },
+      })),
+    );
+    expect(chat.sent("request.answer")).toHaveLength(0);
+    await act(async () =>
+      store.update((state) => ({
+        ...state,
+        transcripts: { ...state.transcripts, [target.key]: transcript },
+      })),
+    );
+    await waitForScreen(() => all(renderer, "messaged-body").length === 0);
+    expect(chat.sent("request.answer")).toMatchObject([{ answer: { optionId: "lake" } }]);
+  });
+
+  it("#8202: an offline answer waits and a different computer never sees or sends it", async () => {
+    const { chat, renderer } = await helperChat();
+    await waitForScreen(() => all(renderer, "question-option-A").length === 1);
+    const { store } = chat.me.client;
+    const connection = store.get().connection;
+    await act(async () =>
+      store.update((state) => ({
+        ...state,
+        connection: { ...connection, status: "disconnected" },
+      })),
+    );
+    await press(one(renderer, "question-option-A"));
+    expect(all(renderer, "question-waits")).toHaveLength(1);
+    await act(async () =>
+      store.update((state) => ({ ...state, connection: { ...connection, gatewayId: "other" } })),
+    );
+    expect(all(renderer, "question-card")).toHaveLength(0);
+    expect(chat.sent("request.answer")).toHaveLength(0);
+  });
+
+  it("#8202: an answer on another device removes the open request without a second answer", async () => {
+    const { chat, renderer, target } = await helperChat();
+    await waitForScreen(() => all(renderer, "question-option-A").length === 1);
+    const other = await peer(chat.address);
+    await other.apply({ type: "openSession", key: target.key });
+    await until(() => !!other.client.state.transcripts[target.key]?.questions.length);
+    await act(async () =>
+      other.apply({
+        type: "answerQuestion",
+        key: target.key,
+        stamp: stamp(other.client),
+        questionId: target.asking!.requestId,
+        answers: { answer: ["Trail"] },
+      }),
+    );
+    await waitForScreen(() => all(renderer, "messaged-body").length === 0);
+    expect(chat.sent("request.answer")).toHaveLength(0);
+    expect(chat.commands).toContainEqual({ type: "closeSession", key: target.key, preview: true });
+  });
+
+  it("#8202: June's command, details and authority checks precede a single approval in her task", async () => {
+    const command = "git status";
+    const { chat, renderer, target } = await helperChat([
+      {
+        ...approval("accept")[0]!,
+        action: { kind: "command", command, exact: true },
+      } as ScriptStep,
+    ]);
+    await waitForScreen(() => all(renderer, "approval-approve").length === 1);
+    expect(textOf(one(renderer, "approval-asked"))).toBe(command);
+    await press(one(renderer, "approval-details"));
+    expect(textOf(one(renderer, "approval-call"))).toBe(command);
+    const { store } = chat.me.client;
+    const connection = store.get().connection;
+    await act(async () =>
+      store.update((state) => ({
+        ...state,
+        connection: { ...connection, canApprove: false, canManage: false },
+      })),
+    );
+    expect(all(renderer, "approval-always")).toHaveLength(0);
+    await press(one(renderer, "approval-approve"));
+    expect(chat.sent("request.answer")).toHaveLength(0);
+    await act(async () => store.update((state) => ({ ...state, connection })));
+    await press(one(renderer, "approval-approve"));
+    await waitForScreen(() => all(renderer, "messaged-body").length === 0);
+    expect(chat.commands.filter((command) => command.type === "resolveApproval")).toMatchObject([
+      { key: target.key, approvalId: target.asking!.requestId, decision: "allow-once" },
+    ]);
+    expect(chat.sent("request.answer")).toMatchObject([{ answer: { optionId: "accept" } }]);
+  });
+
+  it("#8202: another person's approval and an incomplete decision never offer a yes", async () => {
+    const { chat, renderer, target } = await helperChat(approval("accept"));
+    await waitForScreen(() => all(renderer, "approval-card").length === 1);
+    const { store } = chat.me.client;
+    const transcript = store.get().transcripts[target.key]!;
+    const card = transcript.approvals[0]!;
+    for (const change of [
+      { you: { answer: false, decline: false }, canAnswer: [{ name: "Robin" }] },
+      { decisionCut: true },
+    ]) {
+      await act(async () =>
+        store.update((state) => ({
+          ...state,
+          transcripts: {
+            ...state.transcripts,
+            [target.key]: { ...transcript, approvals: [{ ...card, ...change }] },
+          },
+        })),
+      );
+      expect(all(renderer, "approval-approve")).toHaveLength(0);
+      expect(all(renderer, "approval-always")).toHaveLength(0);
+      if (change.you) {
+        expect(textOf(one(renderer, "approval-who"))).toContain("Robin");
+        expect(all(renderer, "approval-deny")).toHaveLength(0);
+      }
+    }
+  });
+
+  it("#8202: a stopped approval closes and releases the task", async () => {
+    const { chat, renderer, target } = await helperChat(approval("accept"));
+    await waitForScreen(() => all(renderer, "approval-card").length === 1);
+    const runId = chat.me.client.state.transcripts[target.key]!.approvals[0]!.runId!;
+    await act(async () => chat.session.apply({ type: "stopRun", key: target.key, runId }));
+    await waitForScreen(() => all(renderer, "messaged-body").length === 0);
+    expect(chat.commands).toContainEqual({ type: "closeSession", key: target.key, preview: true });
+    expect(chat.sent("request.answer")).toHaveLength(0);
+  });
+
+  it("#8202: mail and Mac access take the reader to June's chat with no inline decision", async () => {
+    const { chat, renderer, target, open } = await helperChat(approval("accept"));
+    await waitForScreen(() => all(renderer, "approval-card").length === 1);
+    const { store } = chat.me.client;
+    const transcript = store.get().transcripts[target.key]!;
+    for (const action of [
+      { computer: "consent" },
+      { macBlocked: true },
+      { mail: { state: "waiting" } },
+    ]) {
+      await act(async () =>
+        store.update((state) => ({
+          ...state,
+          transcripts: {
+            ...state.transcripts,
+            [target.key]: {
+              ...transcript,
+              approvals: transcript.approvals.map((card) => ({
+                ...card,
+                action: { kind: "tool", ...action } as core.ApprovalAction,
+              })),
+            },
+          },
+        })),
+      );
+      expect(textOf(one(renderer, "messaged-body"))).toContain("June needs your approval.");
+      expect(all(renderer, "approval-approve")).toHaveLength(0);
+      expect(all(renderer, "mail-card")).toHaveLength(0);
+    }
+    await press(one(renderer, "messaged-open"));
+    expect(open).toHaveBeenCalledWith({
+      botId: target.botId,
+      key: target.key,
+      runId: transcript.approvals[0]!.runId,
+    });
+  });
+
   async function teamChat(steps: ScriptStep[]) {
     const chat = await engineChat([steps]);
     const { me, botId } = chat;
@@ -800,7 +1239,7 @@ describe("a bot's question card in a chat on the engine", () => {
     }
   });
 
-  it("#8155: a waiting helper has a named approval in the team and Stop reaches it without a lead run", async () => {
+  async function teamApproval() {
     const { chat, renderer, key, helper } = await teamChat(approval("accept"));
     await act(async () => {
       await chat.session.apply({
@@ -813,6 +1252,11 @@ describe("a bot's question card in a chat on the engine", () => {
       });
     });
     await waitForScreen(() => all(renderer, "approval-deny").length === 1);
+    return { chat, renderer, key, helper };
+  }
+
+  it("#8155: a waiting helper has a named approval in the team and Stop reaches it without a lead run", async () => {
+    const { chat, renderer, key, helper } = await teamApproval();
     expect(textOf(one(renderer, "team-request"))).toContain("June");
     expect(homeWork(chat.me.client.state, {}, new Map()).needs).toMatchObject([
       { bot: { id: helper }, chat: { key }, badge: "Approval" },
@@ -824,19 +1268,48 @@ describe("a bot's question card in a chat on the engine", () => {
     );
   });
 
-  it("#8155: a decision in Studio goes to the helper’s request once and stays under her name", async () => {
-    const { chat, renderer, key, helper } = await teamChat(approval("accept"));
-    await act(async () => {
-      await chat.session.apply({
-        type: "sendMessage",
-        key,
-        handTo: helper,
-        text: "Clear it",
-        mode: "auto",
-        attachmentIds: [],
-      });
+  it("#8202: Studio keeps the helper's Mac controls and the waiting email with Don't send", async () => {
+    const { chat, renderer } = await teamApproval();
+    const { store } = chat.me.client;
+    const request = homeWork(store.get(), {}, new Map()).needs[0]!;
+    const change = (action: core.ApprovalAction) =>
+      act(async () =>
+        store.update((state) => {
+          const transcript = state.transcripts[request.key]!;
+          return {
+            ...state,
+            transcripts: {
+              ...state.transcripts,
+              [request.key]: {
+                ...transcript,
+                approvals: transcript.approvals.map((card) => ({ ...card, action })),
+              },
+            },
+          };
+        }),
+      );
+    await change({ kind: "access", computer: "consent" });
+    expect(all(renderer, "approval-approve")).toHaveLength(1);
+    expect(all(renderer, "approval-deny")).toHaveLength(1);
+    await change({
+      kind: "access",
+      mail: {
+        from: "desk@example.com",
+        to: ["ferry@example.com"],
+        cc: [],
+        bcc: [],
+        subject: "Ferry times",
+        body: "The ferry leaves at six.",
+        digest: "5f".repeat(32),
+        state: "waiting",
+      },
     });
-    await waitForScreen(() => all(renderer, "approval-deny").length === 1);
+    expect(textOf(one(renderer, "team-request"))).toContain("The ferry leaves at six.");
+    expect(all(renderer, "mail-decline")).toHaveLength(1);
+  });
+
+  it("#8155: a decision in Studio goes to the helper’s request once and stays under her name", async () => {
+    const { chat, renderer } = await teamApproval();
     const request = homeWork(chat.me.client.state, {}, new Map()).needs[0]!;
     await press(one(renderer, "approval-deny"));
     await waitForScreen(() => all(renderer, "approval-folded").length === 1);
@@ -1348,6 +1821,186 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
     act(async () => chat.runtime.drafts.set(draftOf(chat), words));
   const sentText = (chat: Awaited<ReturnType<typeof asked>>) =>
     JSON.stringify([chat.chat.sent("message.send"), chat.chat.sent("request.answer")]);
+
+  async function askAgain(secret = false) {
+    const storage = memoryStorage();
+    const drawn = await asked(ASKING, false, false, {
+      after: [
+        {
+          type: "ask",
+          id: "meal",
+          kind: "question",
+          prompt: "What should I pack for lunch?",
+          ...(secret && { secret: true as const }),
+        },
+      ],
+      runtime: { drafts: createDrafts(storage) },
+    });
+    const { chat, renderer, transcript } = drawn;
+    const { runId, id } = transcript().questions[0]!;
+    await act(async () => one(renderer, "composer-field").props.onChangeText("Follow the river"));
+    await act(async () => {
+      await chat.session.apply({ type: "stopRun", key: chat.key, runId: runId! });
+      await until(() => transcript().runs.find((run) => run.id === runId)?.state === "stopped");
+      await chat.session.apply({
+        type: "sendMessage",
+        key: chat.key,
+        text: "Plan lunch too",
+        mode: "auto",
+        attachmentIds: [],
+      });
+    });
+    await waitForScreen(() => all(renderer, "question-own").length === 2);
+    expect(drawn.runtime.drafts.questionId(draftOf(drawn))).toBe(id);
+    await press(all(renderer, "question-own")[1]!);
+    return { ...drawn, storage };
+  }
+
+  it("#8271: Own answer keeps both runs' words with their questions across a restart and a late answer", async () => {
+    const drawn = await askAgain();
+    const { chat, renderer, runtime, storage, transcript } = drawn;
+    expect(one(renderer, "composer-field").props.value).toBe("");
+    expect(all(renderer, "send")).toHaveLength(0);
+    await act(async () => one(renderer, "composer-field").props.onChangeText("Sandwiches"));
+    await press(all(renderer, "question-own")[0]!);
+    expect(one(renderer, "composer-field").props.value).toBe("Follow the river");
+    await act(async () => renderer.unmount());
+    await runtime.drafts.saveBeforePairing();
+    const drafts = createDrafts(storage, chat.me.client.store);
+    await drafts.ready;
+    const { renderer: again } = await drawAppearing(chat, chatScreen(chat), {
+      runtime: chat.runtime({ drafts }),
+      createNodeMock,
+    });
+    await waitForScreen(() => all(again, "question-own").length === 2);
+    expect(one(again, "composer-field").props.value).toBe("Follow the river");
+    await press(one(again, "send"));
+    await waitForScreen(() => drafts.questionId(draftOf(drawn)) === transcript().questions[1]!.id);
+    expect(one(again, "composer-field").props.value).toBe("Sandwiches");
+    await press(one(again, "send"));
+    await settle(() => chat.sent("request.answer").length === 2);
+    expect(chat.sent("request.answer")).toMatchObject([
+      { requestId: "route", answer: { text: "Follow the river" } },
+      { requestId: "meal", answer: { text: "Sandwiches" } },
+    ]);
+  });
+
+  it("#8271: closing the first answer never offers its words as the waiting run's answer", async () => {
+    const { renderer: first, chat, runtime } = await askAgain();
+    await act(async () => first.unmount());
+    const { renderer } = await drawAppearing(chat, chatScreen(chat), { runtime, createNodeMock });
+    await waitForScreen(() => all(renderer, "question-own").length === 2);
+    await press(all(renderer, "question-own")[0]!);
+    await focusField(renderer);
+    await press(one(renderer, "answer-clear"));
+    expect(one(renderer, "composer-field").props.value).toBe("Follow the river");
+    expect(all(renderer, "send-as-answer")).toHaveLength(0);
+  });
+
+  it("#8271: closing two previews never hands the first answer to the second question", async () => {
+    const { renderer, chat } = await askAgain();
+    const own = (index: number) => press(all(renderer, "question-own")[index]!);
+    await focusField(renderer);
+    await own(0);
+    await press(one(renderer, "answer-clear"));
+    await own(1);
+    await press(one(renderer, "answer-clear"));
+    expect(one(renderer, "composer-field").props.value).toBe("Follow the river");
+    await own(1);
+    expect(one(renderer, "composer-field").props.value).toBe("");
+    expect(all(renderer, "send")).toHaveLength(0);
+    await own(0);
+    await press(one(renderer, "send"));
+    await settle(() => chat.sent("request.answer").length === 1);
+    expect(chat.sent("request.answer")).toMatchObject([
+      { requestId: "route", answer: { text: "Follow the river" } },
+    ]);
+  });
+
+  it("#8271: choosing an option keeps the unused words through another question and a restart", async () => {
+    const { renderer, chat, runtime, storage } = await askAgain();
+    await press(all(renderer, "question-own")[0]!);
+    await press(one(renderer, "question-option-A"));
+    await waitForScreen(() => all(renderer, "question-own").length === 1);
+    await press(one(renderer, "question-own"));
+    expect(one(renderer, "composer-field").props.value).toBe("");
+    await act(async () => renderer.unmount());
+    await runtime.drafts.saveBeforePairing();
+    const drafts = createDrafts(storage, chat.me.client.store);
+    await drafts.ready;
+    const { renderer: again } = await drawAppearing(chat, chatScreen(chat), {
+      runtime: chat.runtime({ drafts }),
+      createNodeMock,
+    });
+    await focusField(again);
+    await waitForScreen(() => all(again, "answer-clear").length === 1);
+    await press(one(again, "answer-clear"));
+    expect(one(again, "composer-field").props.value).toBe("Follow the river");
+    await press(one(again, "question-own"));
+    expect(one(again, "composer-field").props.value).toBe("");
+  });
+
+  it("#8271: switching, closing and settling questions keeps each unsent answer or sends it to its own question", async () => {
+    for (const end of ["option", "dismiss", "send"]) {
+      const { renderer, chat } = await askAgain();
+      await focusField(renderer);
+      const own = (index: number) => press(all(renderer, "question-own")[index]!);
+      const field = () => one(renderer, "composer-field").props;
+      await act(async () => field().onChangeText("Sandwiches"));
+      await own(0);
+      await press(one(renderer, "answer-clear"));
+      await own(1);
+      expect(field().value).toBe("Sandwiches");
+      await own(0);
+      expect(field().value).toBe("Follow the river");
+      if (end === "send") await press(one(renderer, "send"));
+      else {
+        await own(1);
+        await press(all(renderer, end === "option" ? "question-option-A" : "question-dismiss")[0]!);
+      }
+      await waitForScreen(() => all(renderer, "question-own").length === 1);
+      expect(field().value).toBe("Sandwiches");
+      await press(one(renderer, "send"));
+      await waitForScreen(() => all(renderer, "question-own").length === 0);
+      expect(chat.sent("request.answer").at(-1)).toMatchObject({
+        requestId: "meal",
+        answer: { text: "Sandwiches" },
+      });
+      if (end === "send") {
+        expect(chat.sent("request.answer")[0]).toMatchObject({
+          requestId: "route",
+          answer: { text: "Follow the river" },
+        });
+        expect(field().value).toBe("");
+      } else expect(field().value).toBe("Follow the river");
+    }
+  });
+
+  it("#8271: a late Send as the answer press cannot take another question's draft", async () => {
+    const drawn = await askAgain();
+    const { renderer, chat } = drawn;
+    await written(drawn, EARLIER);
+    const send = one(renderer, "send-as-answer").props.onPress;
+    await press(all(renderer, "question-own")[0]!);
+    await act(async () => one(renderer, "composer-field").props.onChangeText("Along the river"));
+    await act(async () => send());
+    expect(chat.sent("request.answer")).toEqual([]);
+  });
+
+  it("#8271: switching to a private question keeps the other answer out of the message and the secret out of storage", async () => {
+    const drawn = await askAgain(true);
+    const { renderer, runtime, storage } = drawn;
+    expect(one(renderer, "composer-field").props.value).toBe("");
+    expect(runtime.drafts.aside(draftOf(drawn))).toBe("");
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await press(all(renderer, "question-own")[0]!);
+    expect(one(renderer, "composer-field").props.value).toBe(TYPED);
+    await runtime.drafts.saveBeforePairing();
+    expect(JSON.stringify([...storage.data])).not.toContain(TYPED);
+    await act(async () => one(renderer, "composer-field").props.onChangeText(""));
+    await press(all(renderer, "question-own")[0]!);
+    expect(one(renderer, "composer-field").props.value).toBe("Follow the river");
+  });
 
   it("#8183: a saved or held app change keeps its task while an early answer sends on its own", async () => {
     for (const via of ["load", "held", "refused"]) {
