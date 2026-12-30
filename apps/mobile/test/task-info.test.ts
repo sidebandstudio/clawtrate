@@ -91,6 +91,7 @@ const drawn: ReactTestRenderer[] = [];
 
 afterEach(() => {
   for (const renderer of drawn.splice(0)) act(() => renderer.unmount());
+  vi.useRealTimers();
   sheets.length = 0;
 });
 
@@ -155,8 +156,9 @@ async function draw(
   await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
   drawn.push(renderer);
   /** Draws the screen again over a new state, as the app does when the connection changes. */
-  const redraw = (now: ClawtrateState) => {
+  const redraw = (now: ClawtrateState, next = task) => {
     shown = now;
+    task = next;
     return act(async () => renderer.update(tree()));
   };
   return Object.assign(renderer, { redraw, open, send });
@@ -235,6 +237,327 @@ describe("Task details", () => {
     expect(open()).toHaveLength(0);
     await screen.redraw(state);
     expect(open()).toHaveLength(0);
+  });
+
+  const mac = {
+    ...machine,
+    connection: { ...machine.connection, virtualScreen: false, macComputer: true },
+  };
+  const local = { ...BOT, canUseMac: false };
+  const watching = { status: "frame", jpeg: "first", working: true, control: false };
+  const held = { ...watching, control: true, frameId: "fresh", validForMs: 1200 };
+  const button = (screen: ReactTestRenderer, label: string) =>
+    screen.root.find(
+      (node) => String(node.type) === "Pressable" && node.props.accessibilityLabel === label,
+    );
+  const press = (screen: ReactTestRenderer, label: string) =>
+    act(async () => {
+      button(screen, label).props.onPress({ nativeEvent: {} });
+    });
+  const tick = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+    });
+  async function watch() {
+    const screen = await draw(TASK, listed([]), true, mac, undefined, undefined, local);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    screen.send.mockClear().mockResolvedValueOnce(watching);
+    await press(screen, "Watch screen, Garden");
+    const read = screen.send.mock.calls[0]![0];
+    expect(read).toEqual({
+      type: "viewMac",
+      key: TASK.key,
+      full: true,
+      view: expect.any(String),
+      stamp: { ...stamp, hello: 7 },
+    });
+    if (read.type !== "viewMac") throw new Error("Expected a view");
+    const control = {
+      type: "controlMac",
+      remote: { key: TASK.key, view: read.view },
+      stamp: read.stamp,
+    };
+    const take = async () => {
+      screen.send.mockResolvedValueOnce(true).mockResolvedValueOnce(held);
+      await press(screen, "Take control");
+      expect(screen.send).toHaveBeenCalledWith({ ...control, take: true });
+      expect(texts(screen)).toContain("You have control. Bot input is paused.");
+    };
+    return { screen, read, control, take };
+  }
+
+  it("#3350: only a Mac offered to this device for a local bot can be watched and controlled", async () => {
+    for (const connection of [
+      { ...mac.connection, macComputer: false },
+      { ...mac.connection, macAccessOnly: true },
+      { ...mac.connection, scopes: ["read", "operate"] },
+    ]) {
+      const screen = await draw(
+        TASK,
+        listed([]),
+        true,
+        { ...mac, connection },
+        undefined,
+        undefined,
+        local,
+      );
+      expect(byId(screen, "virtual-screen-open")).toHaveLength(0);
+      if (connection.scopes.includes("manage"))
+        expect(texts(screen).join(" ")).toContain("Screen viewing is unavailable");
+    }
+    for (const bot of [BOT, { ...local, worksOn: "away" }]) {
+      const screen = await draw(TASK, listed([]), true, mac, undefined, undefined, bot);
+      expect(byId(screen, "virtual-screen-open")).toHaveLength(0);
+    }
+  });
+
+  it("#3350: Watching hands back the same view and a picture from before Take control cannot undo it", async () => {
+    const { screen, take, control } = await watch();
+    const old = Promise.withResolvers<unknown>();
+    screen.send.mockReturnValueOnce(old.promise);
+    await tick();
+    await take();
+    await act(async () => old.resolve(watching));
+    expect(button(screen, "Take control").props.accessibilityState.checked).toBe(true);
+    screen.send.mockResolvedValueOnce(false).mockResolvedValueOnce(watching);
+    await press(screen, "Watching");
+    expect(screen.send).toHaveBeenCalledWith({ ...control, take: false });
+    expect(button(screen, "Watching").props.accessibilityState.checked).toBe(true);
+    expect(buttons(screen)).not.toContain("Type");
+  });
+
+  it("#3350: locking during Take control releases even a pending claim and foregrounding starts a different view", async () => {
+    const { screen, read, control } = await watch();
+    const pending = Promise.withResolvers<boolean>();
+    screen.send.mockReturnValueOnce(pending.promise);
+    await press(screen, "Take control");
+    expect(texts(screen)).not.toContain("You have control. Bot input is paused.");
+    await act(async () => appChanges.forEach((change) => change("inactive")));
+    expect(screen.send).toHaveBeenLastCalledWith({ ...control, take: false });
+    expect(byId(screen, "virtual-screen-picture")).toHaveLength(0);
+    screen.send.mockResolvedValueOnce(watching);
+    await act(async () => appChanges.forEach((change) => change("active")));
+    expect(screen.send).toHaveBeenLastCalledWith({
+      ...read,
+      view: expect.not.stringMatching(read.view!),
+    });
+    await act(async () => pending.resolve(true));
+    expect(buttons(screen)).not.toContain("Type");
+  });
+
+  it("#3350: a refused take stays on Watching and points to Accessibility on the Mac", async () => {
+    const { screen, control } = await watch();
+    screen.send
+      .mockRejectedValueOnce(new Error("refused"))
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(watching);
+    await press(screen, "Take control");
+    expect(screen.send).toHaveBeenCalledWith({ ...control, take: false });
+    expect(texts(screen).join(" ")).toContain("Check Accessibility");
+    expect(button(screen, "Watching").props.accessibilityState.checked).toBe(true);
+    expect(buttons(screen)).not.toContain("Type");
+  });
+
+  it("#3350: a failed hand-back stops renewing the old view even when the Mac still reports a pause", async () => {
+    const { screen, take, read } = await watch();
+    await take();
+    screen.send
+      .mockRejectedValueOnce(new Error("disconnected"))
+      .mockResolvedValueOnce({ ...watching, control: true, occupied: true });
+    await press(screen, "Watching");
+    expect(screen.send).toHaveBeenLastCalledWith({
+      ...read,
+      view: expect.not.stringMatching(read.view!),
+    });
+    expect(texts(screen).join(" ")).toContain("Couldn’t confirm the handoff");
+    expect(buttons(screen)).not.toContain("Type");
+  });
+
+  it("#3350: a takeover removes typing and closing cannot release the other device", async () => {
+    const { screen, take, control } = await watch();
+    await take();
+    screen.send.mockResolvedValueOnce({ ...watching, control: true, occupied: true, taken: true });
+    await tick();
+    expect(texts(screen)).toContain("Another device took control. Bot input is paused.");
+    expect(buttons(screen)).not.toContain("Type");
+    await press(screen, "Close");
+    expect(screen.send).not.toHaveBeenCalledWith({ ...control, take: false });
+  });
+
+  it("#3350: a stalled refresh drops control and its late picture cannot restore it", async () => {
+    const { screen, take, control, read } = await watch();
+    await take();
+    const slow = Promise.withResolvers<unknown>();
+    screen.send.mockReturnValueOnce(slow.promise);
+    await tick();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4000);
+    });
+    expect(screen.send).toHaveBeenLastCalledWith({ ...control, take: false });
+    await act(async () => slow.resolve(held));
+    expect(byId(screen, "virtual-screen-picture")).toHaveLength(0);
+    screen.send.mockResolvedValueOnce(watching);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(screen.send).toHaveBeenLastCalledWith({
+      ...read,
+      view: expect.not.stringMatching(read.view!),
+    });
+    expect(buttons(screen)).not.toContain("Type");
+  });
+
+  it("#3350: a slow picture doesn’t stretch the time this phone says it has control", async () => {
+    const { screen, take, control } = await watch();
+    await take();
+    const slow = Promise.withResolvers<unknown>();
+    screen.send
+      .mockReturnValueOnce(slow.promise)
+      .mockReturnValueOnce(Promise.withResolvers<unknown>().promise);
+    await tick();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    await wait(3000);
+    await act(async () => slow.resolve(held));
+    await wait(990);
+    expect(texts(screen)).toContain("You have control. Bot input is paused.");
+    await wait(10);
+    expect(screen.send).toHaveBeenLastCalledWith({ ...control, take: false });
+    expect(texts(screen)).not.toContain("You have control. Bot input is paused.");
+  });
+
+  it("#3350: a yes that arrives after the lease ended hands control back instead of claiming it", async () => {
+    const { screen, control } = await watch();
+    const late = Promise.withResolvers<boolean>();
+    screen.send.mockReturnValueOnce(late.promise);
+    await press(screen, "Take control");
+    await act(async () => void (await vi.advanceTimersByTimeAsync(4000)));
+    screen.send.mockImplementation(async (command) =>
+      command.type === "controlMac" ? false : new Promise(() => {}),
+    );
+    await act(async () => late.resolve(true));
+    expect(screen.send).toHaveBeenCalledWith({ ...control, take: false });
+    expect(texts(screen)).not.toContain("You have control. Bot input is paused.");
+    expect(texts(screen)).toContain("Couldn’t change control. Check the Mac and try again.");
+  });
+
+  it("#3350: losing the Mac capability hands back control and discards the screen", async () => {
+    const { screen, take, control } = await watch();
+    await take();
+    await screen.redraw({ ...mac, connection: { ...mac.connection, macAccessOnly: true } });
+    expect(screen.send).toHaveBeenCalledWith({ ...control, take: false });
+    expect(byId(screen, "virtual-screen-picture")).toHaveLength(0);
+    await screen.redraw(mac);
+    expect(byId(screen, "virtual-screen-close")).toHaveLength(0);
+  });
+
+  it("#3350: a new session in the same chat removes the old picture and hands back control", async () => {
+    const { screen, take, control } = await watch();
+    await take();
+    await screen.redraw(mac, { ...TASK, sessionId: "next" });
+    expect(screen.send).toHaveBeenCalledWith({ ...control, take: false });
+    expect(byId(screen, "virtual-screen-picture")).toHaveLength(0);
+    expect(byId(screen, "virtual-screen-close")).toHaveLength(0);
+  });
+
+  it("#3350: disconnecting drops the picture, a pending refresh and this phone’s lease", async () => {
+    const { screen, take, control } = await watch();
+    await take();
+    const late = Promise.withResolvers<unknown>();
+    screen.send.mockReturnValueOnce(late.promise);
+    await tick();
+    await screen.redraw({ ...mac, connection: { ...mac.connection, status: "disconnected" } });
+    expect(screen.send).toHaveBeenCalledWith({ ...control, take: false });
+    await screen.redraw({ ...mac, connection: { ...mac.connection, hello: 8 } });
+    await act(async () => late.resolve(held));
+    expect(byId(screen, "virtual-screen-picture")).toHaveLength(0);
+    expect(buttons(screen)).not.toContain("Type");
+  });
+
+  it("#3350: a locked Mac, sleeping display, missing recording permission or failed view gives the next step without a picture", async () => {
+    const { screen } = await watch();
+    for (const [status, step] of [
+      ["locked", "Unlock it"],
+      ["display", "Wake or connect"],
+      ["recording", "Screen Recording"],
+      ["failed", "Check the connection"],
+    ] as const) {
+      screen.send.mockResolvedValueOnce({ status, control: false, working: false });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(status === "locked" ? 250 : 1000);
+      });
+      expect(texts(screen).join(" ")).toContain(step);
+      expect(byId(screen, "virtual-screen-picture")).toHaveLength(0);
+      expect(buttons(screen)).not.toContain("Take control");
+    }
+  });
+
+  it("#3350: taps and swipes use the loaded picture, excluding its bars, and keep the frame at touch down", async () => {
+    const { screen, take, control } = await watch();
+    await take();
+    const image = byId(screen, "virtual-screen-picture")[0]!;
+    const surface = image.parent!;
+    const touch = (y: number) => ({ nativeEvent: { locationX: 150, locationY: y, touches: [{}] } });
+    surface.props.onLayout({ nativeEvent: { layout: { width: 200, height: 200 } } });
+    surface.props.onTouchStart(touch(100));
+    surface.props.onTouchEnd(touch(100));
+    image.props.onLoad({
+      nativeEvent: { source: { ...image.props.source, width: 800, height: 400 } },
+    });
+    surface.props.onTouchStart(touch(20));
+    surface.props.onTouchEnd(touch(20));
+    expect(screen.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: "inputMac" }));
+    surface.props.onTouchStart(touch(100));
+    screen.send.mockResolvedValueOnce({ ...held, frameId: "newer" });
+    await tick();
+    screen.send.mockResolvedValueOnce(true).mockResolvedValueOnce({ ...held, frameId: "next" });
+    await act(async () => surface.props.onTouchEnd(touch(100)));
+    const input = { ...control, type: "inputMac", frameId: "fresh" };
+    expect(screen.send).toHaveBeenCalledWith({
+      ...input,
+      input: { action: "click", x: 0.75, y: 0.5 },
+    });
+    screen.send.mockResolvedValueOnce("own-window").mockResolvedValueOnce(held);
+    surface.props.onTouchStart(touch(100));
+    await act(async () => surface.props.onTouchEnd(touch(60)));
+    expect(screen.send).toHaveBeenCalledWith({
+      ...input,
+      frameId: "next",
+      input: { action: "scroll", x: 0.75, y: 0.5, direction: "down", amount: 2 },
+    });
+    expect(texts(screen).join(" ")).toContain("Clawtrate can’t be used through the screen");
+  });
+
+  it("#3350: text goes once, never on a stale picture, with a warning if the Mac didn’t answer", async () => {
+    const { screen, take, control } = await watch();
+    await take();
+    const image = byId(screen, "virtual-screen-picture")[0]!;
+    image.props.onLoad({ nativeEvent: { source: image.props.source } });
+    const field = screen.root.find(
+      (node) =>
+        String(node.type) === "TextInput" &&
+        node.props.accessibilityLabel === "Text to type on the Mac",
+    );
+    await act(async () => field.props.onChangeText("x".repeat(33)));
+    expect(button(screen, "Type").props.disabled).toBe(true);
+    await act(async () => field.props.onChangeText("hello"));
+    screen.send.mockResolvedValueOnce({ ...held, validForMs: 0 });
+    await tick();
+    await press(screen, "Type");
+    expect(texts(screen).join(" ")).toContain("Input wasn’t sent");
+    screen.send.mockResolvedValueOnce(held);
+    await tick();
+    screen.send.mockRejectedValueOnce(new Error("unavailable")).mockResolvedValue(held);
+    await press(screen, "Type");
+    await tick();
+    expect(
+      screen.send.mock.calls
+        .map(([command]) => command)
+        .filter((command) => command.type === "inputMac"),
+    ).toEqual([
+      { ...control, type: "inputMac", frameId: "fresh", input: { action: "type", text: "hello" } },
+    ]);
+    expect(texts(screen).join(" ")).toContain("Couldn’t confirm the input");
+    expect(field.props.value).toBe("hello");
   });
 
   it("#2185: the app switcher covers the computer screen being watched", async () => {

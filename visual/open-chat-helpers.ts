@@ -324,7 +324,7 @@ export class TeamPlay {
     this.ends("stopped");
     this.tell("message.sent", {
       ...{ messageId: `stop-${this.n}`, role: "system", ordinal: this.next() },
-      ...{ text: "Everyone at work in this chat was stopped.", chatStopped: { runs } },
+      ...{ text: "Everyone at work in this chat was asked to stop.", chatStopped: { runs } },
     });
     return this;
   }

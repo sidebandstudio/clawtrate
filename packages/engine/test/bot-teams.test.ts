@@ -262,7 +262,14 @@ describe("a bot of a bot team", () => {
         .all()
         .map(({ name }) => String(name));
       expect(tables).toEqual(expect.arrayContaining(["bots", "connection_grants", "effects"]));
-      const rows = tables.map((table) => [table, s.db.prepare(`SELECT * FROM "${table}"`).all()]);
+      const rows = tables.map((table) => [
+        table,
+        s.db
+          .prepare(`SELECT * FROM "${table}"`)
+          .all()
+          // Undo records the last team restoration it checked, which grants no bot access.
+          .filter((row) => table !== "meta" || row.key !== "team-lead-only-through"),
+      ]);
       return { rows, files: filesIn(s.botsRoot) };
     };
     const before = everything();
@@ -493,6 +500,33 @@ describe("the bot teams on the wire", () => {
     for (const frame of later) expect(frame).toEqual({ ...first, sequence: frame.sequence });
     // The welcome alone says that this engine keeps teams.
     expect(older.texts.slice(1).join()).not.toMatch(/botTeam|Homes/);
+  });
+
+  it("#7082: a person alone goes back to the newest chat without a recorded writer, even with an older one pinned", async () => {
+    const s = await setUp();
+    const teamId = s.homes();
+    const older = s.ok("botTeam.chat", { teamId });
+    const newer = s.ok("botTeam.chat", { teamId });
+    expect(s.record().view((state) => state.chatFrom(newer))).toBeNull();
+    s.ok("task.pin", { taskId: older, pinned: true });
+    const { port } = await serve(s.record());
+    const peer = await owner(port);
+    peer.send({ t: "follow", stream: "shell", botTeams: true });
+    const [shell] = await until(peer, { t: "ping" }, "pong");
+    expect((shell!.tasks as Frame[])[0]?.id).toBe(older);
+    expect(shell!.botTeams).toEqual([{ ...s.teams()[0], chatId: newer }]);
+  });
+
+  it("#7082: a connection that cannot see the lead's tasks gets no team chat id", async () => {
+    const s = await setUp();
+    const teamId = s.homes();
+    const chat = s.ok("botTeam.chat", { teamId });
+    const { port } = await serve(s.record());
+    const peer = await owner(port, ["claude"]);
+    peer.send({ t: "follow", stream: "shell", botTeams: true });
+    const [shell] = await until(peer, { t: "ping" }, "pong");
+    expect(shell).toMatchObject({ t: "shell", tasks: [] });
+    expect(JSON.stringify(shell)).not.toContain(chat);
   });
 
   it("#4322: an app that asks is sent the teams with its shell, each with its chat, and again after a change", async () => {

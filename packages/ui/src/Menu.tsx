@@ -15,6 +15,8 @@ export type MenuEntry =
       onSelect: () => void;
       /** Shown, reachable, and announced as unavailable; choosing it does nothing. */
       disabled?: boolean;
+      /** What it did is over since the menu opened: drawn as unavailable, but `onSelect` still runs. */
+      over?: boolean;
       tone?: "danger";
       icon?: ReactNode;
       hint?: string;
@@ -29,6 +31,8 @@ export type MenuEntry =
       onSelect: () => void;
       /** As an item's: shown, reachable, and announced as unavailable. */
       disabled?: boolean;
+      /** As an item's. */
+      over?: boolean;
       /** The language its label is in, where it isn't the app's: it is read out and drawn in it. */
       lang?: string;
       note?: string;
@@ -322,7 +326,7 @@ export function Menu({
                   role="menuitemradio"
                   aria-checked={entry.checked}
                   lang={entry.lang}
-                  aria-disabled={entry.disabled || undefined}
+                  aria-disabled={entry.disabled || entry.over || undefined}
                   aria-label={entry.label}
                   aria-description={entry.note}
                   tabIndex={-1}
@@ -350,7 +354,7 @@ export function Menu({
                   className="menu-item"
                   role="menuitem"
                   data-tone={entry.tone}
-                  aria-disabled={entry.disabled || undefined}
+                  aria-disabled={entry.disabled || entry.over || undefined}
                   aria-label={entry.note ? entry.label : undefined}
                   aria-description={entry.note}
                   tabIndex={-1}

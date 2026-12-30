@@ -2,7 +2,7 @@
 // team, Remove team with its Undo, and the team's chat. Wide and at phone width, dark and light.
 import { test, type Locator, type Page } from "@playwright/test";
 import { RAIL_NOTICE_MS } from "../packages/ui/src/task-menu.ts";
-import type { ClawtrateState } from "../packages/core/src/index.ts";
+import type { ClawtrateState, NoticeTarget } from "../packages/core/src/index.ts";
 import {
   contextFor,
   escapeSettings,
@@ -151,6 +151,52 @@ for (const [size, theme] of [
       }
     });
 
+    test("#8112: a ready team fills New team and its roles follow a new lead until edited", async ({
+      page,
+    }) => {
+      if (size.phone) await page.emulateMedia({ reducedMotion: "reduce" });
+      const settings = await open(page, theme, "none");
+      await settings.getByTestId("new-team").click();
+      const sheet = page.getByTestId("bot-team-sheet");
+      const choices = sheet.getByRole("group", { name: "Start with" });
+      await expect(choices.getByRole("button")).toHaveCount(3);
+      await shot(page, "start-with");
+      await choices.getByRole("button", { name: "Research and write" }).click();
+      await expect(choices).toHaveCount(0);
+      await expect(sheet.getByLabel("Team name")).toHaveValue("Research and write");
+      await expect(sheet.getByLabel("Shared goal")).toHaveValue(/draft/);
+      await expect(sheet.getByLabel("Example task")).toHaveValue(/growing herbs/);
+      await expect(sheet.getByRole("checkbox", { checked: true })).toHaveCount(2);
+      await shot(page, "ready");
+      await sheet.getByRole("button", { name: "Set roles" }).click();
+      const roles = sheet.getByRole("textbox");
+      await expect(roles.first()).toHaveValue(/Write the draft/);
+      await expect(roles.last()).toHaveValue(/Find reliable sources/);
+      await expect
+        .poll(() =>
+          roles.evaluateAll((fields) =>
+            fields.every((field) => field.scrollHeight <= field.clientHeight + 1),
+          ),
+        )
+        .toBe(true);
+      await shot(page, "ready-roles");
+      await sheet.getByTestId("team-lead").click();
+      await page.getByRole("menuitemradio", { checked: false }).click();
+      await expect(roles.first()).toHaveValue(/Find reliable sources/);
+      await expect(roles.last()).toHaveValue(/Write the draft/);
+      await roles.first().fill("Check the dates.");
+      await sheet.getByRole("button", { name: "Back" }).click();
+      await sheet.getByLabel("Team name").clear();
+      await expect(choices).toHaveCount(0);
+      await sheet.getByLabel("Shared goal").clear();
+      await expect(sheet.getByLabel("Example task")).toHaveValue("");
+      await choices.getByRole("button", { name: "Look after my website" }).click();
+      await expect(sheet.getByLabel("Team name")).toHaveValue("Look after my website");
+      await sheet.getByRole("button", { name: "Set roles" }).click();
+      await expect(roles.first()).toHaveValue("Check the dates.");
+      await expect(roles.last()).toHaveValue(/visitors/);
+    });
+
     test("#4322: New team asks for a name and two bots, then who leads and each one's role, and shows the team", async ({
       page,
     }) => {
@@ -244,6 +290,19 @@ for (const [size, theme] of [
       await expect(sheet.getByRole("textbox")).toHaveValue(/^Find listings/);
       await shot(page, "describe");
       await sheet.getByRole("button", { name: "Cancel" }).click();
+      await expect(sheet).toHaveCount(0);
+      await expect(settings.getByTestId("describe-team")).toBeFocused();
+      // With words of the person's own it asks first, starting on the answer that keeps them.
+      await settings.getByTestId("describe-team").click();
+      await sheet.getByRole("textbox").fill("Find a flat");
+      await page.keyboard.press("Escape");
+      const question = page.getByRole("alertdialog", { name: "Discard changes?" });
+      await expect(question.getByRole("button", { name: "Keep editing" })).toBeFocused();
+      await shot(page, "describe-discard");
+      await page.keyboard.press("Escape");
+      await expect(sheet.getByRole("textbox")).toHaveValue("Find a flat");
+      await page.keyboard.press("Escape");
+      await question.getByRole("button", { name: "Discard" }).click();
       await expect(sheet).toHaveCount(0);
       await expect(settings.getByTestId("describe-team")).toBeFocused();
     });
@@ -678,7 +737,9 @@ test.describe("bot teams, one size", () => {
     await sheet.getByLabel("Team name").fill("Homes");
     await sheet.getByRole("button", { name: "Set roles" }).click();
     await sheet.getByRole("button", { name: "Save changes" }).click();
-    await expect(sheet.getByRole("alert")).toHaveText("The engine didn't confirm it.");
+    await expect(sheet.getByRole("alert")).toHaveText(
+      "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+    );
     await sheet.getByRole("button", { name: "Save changes" }).click();
     await expect(sheet).toHaveCount(0);
     await expect(settings.getByTestId("rail-notice")).toContainText("Updated Homes");
@@ -695,7 +756,9 @@ test.describe("bot teams, one size", () => {
     await sheet.getByRole("checkbox", { name: "Marlow" }).check();
     await sheet.getByRole("button", { name: "Set roles" }).click();
     await sheet.getByRole("button", { name: "Create team" }).click();
-    await expect(sheet.getByRole("alert")).toHaveText("The engine didn't confirm it.");
+    await expect(sheet.getByRole("alert")).toHaveText(
+      "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+    );
     await sheet.getByRole("button", { name: "Create team" }).click();
     await expect(sheet).toHaveCount(0);
     await expect(settings.getByTestId("rail-notice")).toContainText("Created Release check");
@@ -752,6 +815,47 @@ test.describe("bot teams, one size", () => {
     await expect(page.getByRole("menuitemradio")).toHaveText(["Second", "Third"]);
   });
 
+  for (const way of ["pressing ⌘,", "returning from a notification"])
+    test(`#5912: Set roles keeps the whole new team after ${way}`, async ({ page }) => {
+      const settings = await open(page, "dark", "one&notify=on");
+      const sheet = page.getByTestId("bot-team-sheet");
+      await settings.getByTestId("new-team").click();
+      await sheet.getByLabel("Team name").fill("Release check");
+      await sheet.getByLabel("Shared goal").fill("Say whether this week's version is ready.");
+      for (const name of ["Otto", "Marlow"]) await sheet.getByRole("checkbox", { name }).check();
+      await sheet.getByRole("button", { name: "Set roles" }).click();
+      const role = sheet.getByRole("textbox", { name: "Marlow" });
+      await role.fill("Reads the notes.");
+      if (way === "returning from a notification") {
+        await page.evaluate(() => {
+          const { clawtrateFixture, clawtrateNotifications } = window as unknown as {
+            clawtrateFixture: { getState(): ClawtrateState };
+            clawtrateNotifications: { choose(target: NoticeTarget): void };
+          };
+          const { connection, tasksByBot } = clawtrateFixture.getState();
+          const { key, sessionId } = tasksByBot.otto!.find((task) => task.sessionId)!;
+          clawtrateNotifications.choose({
+            ...{ gatewayId: connection.gatewayId!, botId: "otto", taskKey: key },
+            ...{ sessionId: sessionId!, card: null },
+          });
+        });
+        await expect(sheet).toHaveCount(0);
+        await toTeams(page);
+        await settings.getByTestId("new-team").click();
+      } else {
+        await page.keyboard.press("ControlOrMeta+,");
+        await expect(role).toBeFocused();
+      }
+      await expect(sheet.getByRole("heading", { name: "Set roles" })).toBeVisible();
+      await expect(role).toHaveValue("Reads the notes.");
+      await sheet.getByRole("button", { name: "Back" }).click();
+      await expect(sheet.getByLabel("Team name")).toHaveValue("Release check");
+      await expect(sheet.getByLabel("Shared goal")).toHaveValue(
+        "Say whether this week's version is ready.",
+      );
+      await expect(sheet.getByText("2 selected")).toBeVisible();
+    });
+
   const describe = async (settings: Locator, goal = "") => {
     await settings.getByTestId("describe-team").click();
     const sheet = settings.page().getByRole("dialog", { name: "Describe a team" });
@@ -796,7 +900,7 @@ test.describe("bot teams, one size", () => {
     await expect(box).toHaveValue("Set up a bot team: Compare flats and bring me three");
   });
 
-  test("#5506: a description takes the place of the last one left as it was, nothing else does, and it goes after a draft", async ({
+  test("#5912: a second description goes after the first one, nothing takes either away, and the same one goes in once", async ({
     page,
   }) => {
     const settings = await open(page, "dark", "one");
@@ -812,14 +916,18 @@ test.describe("bot teams, one size", () => {
     await expect(box).toHaveValue("Set up a bot team: Find a flat");
     await again();
     await describe(settings, "Find a house");
-    await expect(box).toHaveValue("Set up a bot team: Find a house");
-    // Only a description does: neither an empty one nor a change to a team takes it away.
+    const both = /^Set up a bot team: Find a flat\s+Set up a bot team: Find a house$/;
+    await expect(box).toHaveValue(both);
+    await again();
+    await describe(settings, "Find a house");
+    await expect(box).toHaveValue(both);
+    // Neither an empty one nor a change to a team takes them away.
     await again();
     await describe(settings);
-    await expect(box).toHaveValue("Set up a bot team: Find a house");
+    await expect(box).toHaveValue(both);
     await again();
     await settings.getByTestId("ask-team-change").click();
-    await expect(box).toHaveValue("Set up a bot team: Find a house");
+    await expect(box).toHaveValue(both);
     await box.fill("Half a thought");
     await again();
     await describe(settings, "Find a boat");
@@ -1052,7 +1160,11 @@ test.describe("bot teams, one size", () => {
         { key, lost },
       );
       await page.clock.runFor(2500);
-      await expect(sheet.getByRole("alert")).toContainText("Couldn't confirm a new chat with Pip");
+      await expect(sheet.getByRole("alert")).toContainText(
+        lost === "missing"
+          ? "Couldn't confirm a new chat with Pip"
+          : "A new chat with Pip was made, but this request couldn't be put in it.",
+      );
       await expect(sheet.getByRole("textbox")).toHaveValue("Check the release");
       await expect(sheet.getByTestId("describe-team-bot")).toContainText("Pip");
       expect(await chatCommands(page)).toEqual([{ type: "newTask", botId: "pip", label: null }]);
@@ -1083,6 +1195,13 @@ test.describe("bot teams, one size", () => {
       await page.evaluate(() => (window as unknown as ChatFixture).clawtrateFixture.releaseRail());
       await settle(page);
       await expect(page.getByTestId("bot-teams")).toBeVisible();
+      if (!target) {
+        // The description is in no chat: its sheet asks before it goes.
+        await page.keyboard.press("Escape");
+        const question = page.getByRole("alertdialog", { name: "Discard changes?" });
+        await question.getByRole("button", { name: "Discard" }).click();
+        await expect(question).toHaveCount(0);
+      }
       await escapeSettings(page);
       await expect(box).toHaveValue("Still working on this");
       if (target) {

@@ -10,7 +10,7 @@ import type { BotTeam } from "@clawtrate/core";
 import { bot, engine, peer, stamp, until } from "../../engine-client/test/engine.ts";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
 import { Composer } from "../src/Composer.tsx";
-import { teamSendName } from "../src/team-chat/at-team.tsx";
+import { teamSendName } from "../src/team-chat/at-team.ts";
 import { teamReceives } from "../src/team-chat/TeamStart.tsx";
 import { TeamHeading } from "../src/TeamChat.tsx";
 import { ThreadLinksContext } from "../src/ThreadLink.tsx";

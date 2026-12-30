@@ -663,7 +663,9 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("other-key-ways"));
       });
 
-      test("5: a sign-in the machine refused", async ({ page }) => {
+      test("#7174: after a refused sign-in, check the name or use a code without retrying", async ({
+        page,
+      }) => {
         await open(page, FOUND, theme);
         const shown = await added(page);
         await machineRun(
@@ -671,9 +673,32 @@ for (const theme of ["dark", "light"] as const) {
           run("homelab", "connected", "stopped", { reach: { state: "sign-in-failed" } }),
         );
         await expect(
-          shown.getByRole("heading", { name: "Couldn't sign in to homelab over SSH." }),
+          shown.getByRole("heading", { name: "homelab refused the sign-in." }),
         ).toBeVisible();
+        await expect(
+          shown.getByText("Clawtrate has to be running on that computer already."),
+        ).toBeVisible();
+        const command = shown.locator(".command code");
+        await expect(command).toBeHidden();
         await picture(page, name("sign-in-failed"));
+        await shown.getByText("Other ways").click();
+        await expect(command).toHaveText("ssh homelab");
+        await expect(command).toBeVisible();
+        const before = await calls(page);
+        await shown.getByRole("button", { name: "Connect with a code" }).click();
+        await expect(page.getByTestId("other-computer").getByRole("textbox")).toBeVisible();
+        await page.keyboard.press("Escape");
+        await shown.getByRole("button", { name: "Check name and user" }).click();
+        const field = page.getByTestId("add-machine").getByRole("textbox");
+        await expect(field).toHaveValue("homelab");
+        await field.fill("sam@homelab");
+        expect(await calls(page)).toEqual(before);
+        await page.getByTestId("add-machine").getByRole("button", { name: "Add" }).click();
+        await expect.poll(() => calls(page)).toHaveLength(before.length + 1);
+        expect((await calls(page)).at(-1)).toMatchObject({
+          type: "machineAdd",
+          name: "sam@homelab",
+        });
       });
 
       test("6: ready on a Linux machine whose bots would stop at sign-out", async ({ page }) => {
@@ -1002,7 +1027,7 @@ test.describe("Where your bots live, after an OpenClaw gateway", () => {
           shown.getByText("Bring your bots over with their chats. Your OpenClaw stays as it is."),
         ).toBeVisible();
         await expect(firstRow(page)).toHaveAttribute("data-machine", "here");
-        await expect(firstRow(page)).toContainText("Your OpenClaw gateway is here. Ready now.");
+        await expect(firstRow(page)).toContainText("Your OpenClaw gateway is here.");
         await expect(mainButtons(page)).toHaveText(["Use this Mac"]);
         await picture(page, `where-bots-live-gateway-here-dark-${size.name}.png`);
       });

@@ -38,8 +38,7 @@ export const BOT_COMMANDS_DECIDERS: Record<string, Decider> = {
     return { events: [{ kind: "bot.commands.seen", payload }], effects: [] };
   },
   /**
-   * The engine's, once a person removed one of the bot's own skills from its settings: neither
-   * program loads it now, so the kept list drops it until a session reports again.
+   * Drop the command until a session reports again, unless this program still has its copy.
    */
   "bot.skill.removed"(state, command) {
     const { botId, name } = command.payload;
@@ -49,7 +48,9 @@ export const BOT_COMMANDS_DECIDERS: Record<string, Decider> = {
     const touched = state.madeDepth(botId) > 0 ? [{ kind: "bot.touched", payload: { botId } }] : [];
     return {
       events: [
-        skillGone(botId, name),
+        ...(command.payload.keptOther && state.bot(botId)?.agent === "codex"
+          ? []
+          : [skillGone(botId, name)]),
         ...settingWritten(state, ownSkillKey(botId, name), command.id),
         ...touched,
       ],

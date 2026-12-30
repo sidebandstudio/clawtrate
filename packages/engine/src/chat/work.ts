@@ -11,10 +11,12 @@
 // - Its tools are a list of its own, and any other is refused.
 // - Each request leaves one line in its chat: where it came from and what was allowed.
 import { DECLINES, WEB_TOOLS } from "@clawtrate/agents";
+import type { EngineRecord } from "../record.ts";
 import type { AgentRequest, NewEvent, StateView } from "../types.ts";
 import { ENGINE_RULES } from "../rules.ts";
 import { accountsClosedBy, SERVICE_NAMES, workIn } from "../turns/speaker.ts";
 import type { ChatService, ConnectionCapability } from "../wire/frames.ts";
+import { REPORT_ID_PREFIX } from "../worker.ts";
 import type { Outside } from "./tables.ts";
 
 /** The one card of a request that asks for a connected account: this, then the account's id. */
@@ -61,6 +63,38 @@ export const NOT_AS_IT_IS: ReadonlySet<string | null> = new Set([
   CANT_ONLY_ANSWER,
   ONLY_ANSWERS_HERE,
 ]);
+
+/** What whoever asked for a file is told when it didn't go (`tools/key-review.ts`). */
+export const FILE_NOT_SENT =
+  "A file wasn't sent. It may hold a key or sign-in, and the computer's owner didn't approve it.";
+
+const fileNoticeId = (turnId: string): string => `${REPORT_ID_PREFIX}file-not-sent:${turnId}`;
+
+/** Says it in the task, once a turn. */
+export function noteBlockedFile(
+  record: EngineRecord,
+  taskId: string,
+  turnId: string,
+  at: number,
+): void {
+  const payload = { taskId, text: FILE_NOT_SENT };
+  record.commit({ id: fileNoticeId(turnId), kind: "turn.line", payload, at });
+}
+
+/**
+ * Whether a file of the turn was held back. Its card says so too, as a turn can end, and its answer
+ * go out, before the call that waited has said it in the task.
+ */
+export const fileHeldBack = (state: StateView, turnId: string): boolean =>
+  state.receipt(fileNoticeId(turnId)) !== undefined ||
+  state
+    .requestsOf(turnId)
+    .some(
+      ({ ownerOnly, files, answer }) =>
+        ownerOnly === true &&
+        files !== undefined &&
+        (answer as { optionId?: string } | null)?.optionId !== "allow_once",
+    );
 
 /** What the chat says where a request wanted an account it is closed to. */
 export const CLOSED: Record<Outside, string> = {

@@ -871,6 +871,17 @@ button.status-line[data-tool]:hover > .status-meter {
   gap: 4px 8px;
 }
 
+/* It names the computer, whose name can be long: the button takes more lines, never more than the card. */
+.button.reset-try[data-size="sm"] {
+  height: auto;
+  max-width: 100%;
+  min-height: 30px;
+  padding-block: 5px;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .turn-error-reason.reset-wait {
   column-gap: 14px;
 }
@@ -1052,6 +1063,35 @@ button.status-line[data-tool]:hover > .status-meter {
 
 .composer-row[hidden] {
   display: none;
+}
+
+/* What the next message runs on, under the field's own row (NextRun.tsx). */
+.next-run {
+  padding: 2px 9px 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  animation: rise var(--dur-base) var(--ease-out) both;
+}
+
+.next-run-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-height: 30px;
+}
+
+.next-run b {
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+.next-run-on {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Dictate: the bar stands in for the row, and the pill's edge turns the colour of a microphone
@@ -1566,6 +1606,38 @@ button.status-line[data-tool]:hover > .status-meter {
   color: var(--danger);
 }
 
+/* One that couldn't be read: its name over the reason, which wraps where the box is narrow, beside
+   Choose again and Remove. */
+.chip[data-unread] {
+  height: auto;
+  padding-block: var(--space-1);
+  border-radius: var(--radius-md);
+}
+
+.chip[data-unread] > :not(.chip-unread) {
+  flex: none;
+}
+
+.chip-unread {
+  display: grid;
+  min-width: 0;
+}
+
+.chip[data-twin] .chip-unread b {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.chip-unread span {
+  white-space: normal;
+}
+
+/* Only the reason is in the danger colour. */
+.chip[data-unread] .chip-apart {
+  color: var(--text-muted);
+}
+
 .chip-remove {
   display: grid;
   place-items: center;
@@ -1590,14 +1662,18 @@ button.status-line[data-tool]:hover > .status-meter {
   animation: thread-in 140ms ease-out;
 }
 
-/* A thread's row held over the field: the field shows it takes it. */
+.attachments .thread-link-face {
+  flex: none;
+}
+
+/* Another chat held over the conversation: the field shows it takes it. */
 .composer-box[data-drop="thread"] {
   box-shadow:
     inset 0 0 0 2px var(--accent-line),
     0 0 0 3px var(--accent-soft);
 }
 
-/* A file held over the conversation: one target over all of it, ringed as the field is (Conversation.tsx). */
+/* A file or another chat held over the conversation: one target over all of it, ringed as the field is (Conversation.tsx). */
 .file-drop {
   position: absolute;
   inset: 8px;
@@ -1780,6 +1856,58 @@ button.status-line[data-tool]:hover > .status-meter {
   border-radius: 8px;
   background: var(--danger-soft);
   font-size: var(--text-sm);
+}
+
+/* A task with a namesake can be opened for a look before sending. */
+.thread-link .thread-link-check {
+  flex: none;
+  padding-inline: 3px;
+  color: var(--accent);
+  font-weight: var(--weight-medium);
+}
+
+/* In a narrow composer, leave the task title its own line above the detail. */
+@container main (max-width: 560px) {
+  .attachments .thread-link:has(.thread-link-check) {
+    border-radius: var(--radius-md);
+    padding-block: 4px;
+  }
+
+  .attachments .thread-link-open:has(.thread-link-check) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 1px 6px;
+    line-height: 1.25;
+    text-align: left;
+  }
+
+  .attachments .thread-link-open:has(.thread-link-check) > :first-child {
+    grid-row: 1 / 3;
+  }
+
+  .attachments .thread-link-open .thread-link-check {
+    grid-area: 1 / 3 / 3 / 4;
+  }
+
+  .attachments .thread-link-open .thread-link-state {
+    grid-column: 2;
+    font-size: var(--text-sm);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .attachments .thread-link-open .thread-link-state::before {
+    content: none;
+  }
+}
+
+/* What the links above let the bot read, once sent. */
+.attachments-reach {
+  margin: 6px 0 0;
+  padding: 0 4px;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  text-wrap: pretty;
 }
 
 /* The access bar: the composer's place on the read tier. */
@@ -2956,8 +3084,27 @@ button.reaction {
   min-height: 48px;
 }
 
-[data-input="touch"] .composer-menu-description {
+[data-input="touch"] .composer-menu-description:not([data-apart]) {
   display: none;
+}
+
+/* What tells two tasks of one name apart is never cut: short of room, it goes under the name. */
+@media (max-width: 520px) {
+  .composer-menu-row:has(> [data-apart]) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 10px;
+    padding-block: 6px;
+  }
+
+  .composer-menu-row > [data-apart] {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    white-space: normal;
+  }
+
+  .composer-menu-row:has(> [data-apart]) > .composer-menu-tag {
+    grid-column: 2;
+  }
 }
 
 /* Settings › General: the turn time limit, a number of minutes on its row (F-100). */

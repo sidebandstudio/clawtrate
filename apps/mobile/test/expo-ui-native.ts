@@ -52,6 +52,7 @@ export function useNativeState<T>(initial: T) {
 // A view with slots or views in its props is a function, since a host element's name can't hold
 // them or draw them.
 const host = (name: string) => (props: object) => createElement(name, props);
+export const Background = Object.assign(host("Background"), { Content: "Background.Content" });
 export const TextField = Object.assign(host("TextField"), { Placeholder: "TextField.Placeholder" });
 export const ContextMenu = Object.assign(host("ContextMenu"), {
   Items: "ContextMenu.Items",
