@@ -1742,6 +1742,74 @@ describe("the shell and the connection", () => {
     expect(renamed.tasksByBot.ada?.[0]?.title).toBe("Beds");
   });
 
+  it("#8323: changing one task keeps the other bot and its list without reading its previews again", () => {
+    const frame = shell("Garden");
+    let previews = 0;
+    frame.bots.push({ ...frame.bots[0]!, id: "pip", name: "Pip" });
+    frame.tasks.push({
+      ...frame.tasks[0]!,
+      id: "p1",
+      botId: "pip",
+      get preview() {
+        previews++;
+        return "Hi";
+      },
+    });
+    const first = foldShell(initialState, frame, read);
+    previews = 0;
+    const changed = { nth: 1, at: [0], gone: [], of: 2 };
+    const tasks = [{ ...frame.tasks[0]!, title: "Beds" }, frame.tasks[1]!];
+    const next = foldShell(first, { ...frame, tasks, changed }, read);
+    expect(next.tasksByBot.ada?.[0]?.title).toBe("Beds");
+    expect(next.bots[1]).toBe(first.bots[1]);
+    expect(next.tasksByBot.pip).toBe(first.tasksByBot.pip);
+    expect(previews).toBe(0);
+  });
+
+  it("#8323: incremental task lists match a full fold through random edits, moves, removals and defaults", () => {
+    let seed = 8323;
+    const pick = (n: number) => {
+      seed = (seed * 48271) % 2147483647;
+      return seed % n;
+    };
+    const frame = shell("Garden");
+    const base = frame.tasks[0]!;
+    const { bots, tasks } = frame;
+    bots.push({ ...bots[0]!, id: "pip", name: "Pip" });
+    let state = foldShell(initialState, frame, read);
+    for (let nth = 1; nth <= 200; nth++) {
+      const bot = bots[pick(bots.length)]!;
+      const at: number[] = [];
+      const gone: string[] = [];
+      const action = tasks.length ? pick(5) : 0;
+      if (action === 0) {
+        at.push(pick(tasks.length + 1));
+        tasks.splice(at[0]!, 0, { ...base, id: `new-${nth}`, botId: bot.id });
+      } else if (action === 1) {
+        gone.push(tasks.splice(pick(tasks.length), 1)[0]!.id);
+      } else if (action === 2) {
+        bot.model = pick(2) ? "m" : null;
+        bot.fast = !bot.fast;
+        bot.agent = pick(2) ? "codex" : "claude";
+      } else {
+        const old = tasks.splice(pick(tasks.length), 1)[0]!;
+        at.push(pick(tasks.length + 1));
+        tasks.splice(at[0]!, 0, {
+          ...old,
+          title: String(nth),
+          preview: `**${nth}**`,
+          pinned: !old.pinned,
+          fast: pick(2) ? true : null,
+          model: pick(2) ? "own" : null,
+          runsOn: { id: String(pick(3)) },
+        });
+      }
+      const changed = { nth, at, gone, of: tasks.length };
+      state = foldShell(state, { ...frame, changed }, read);
+      expect(state).toEqual(foldShell(initialState, frame, read));
+    }
+  });
+
   it("#3612: the shell leaves a missed routine's literal preview out of Markdown cleanup", () => {
     const preview = 'The routine "A_B" was missed at 2026-12-07 07:30 (America/New_York).';
     const frame = shell("Garden");

@@ -27,7 +27,7 @@ import { lastRun, nextRun } from "../src/checkins/schedule.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { moveTo } from "./moved.ts";
 import { BEFORE_BRIEFS, BEFORE_SUBSCRIPTIONS, recordPath, testRecord } from "./helpers.ts";
-import { connect, serve, SECRET } from "./socket.ts";
+import { connect, manualClock, owner, serve, SECRET } from "./socket.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -181,6 +181,77 @@ describe("check-ins", () => {
       prepare.mockRestore();
       db.close();
     }
+  });
+
+  it.each(["immediate", "shared"] as const)(
+    "#8323: answers a read between due routines and respects edits, pauses and removals with a %s folder check",
+    async (folder) => {
+      const e = engine();
+      await e.worker.stop();
+      const ids = Array.from({ length: 20 }, () =>
+        create(e, { kind: "once", at: T0 + HOUR }),
+      ).sort();
+      const [edit, pause, remove, move] = ids.slice(-5);
+      const ran: string[] = [];
+      const peer = await owner((await serve(e.record)).port);
+      e.record.subscribe((event) => {
+        if (event.kind !== "checkin.ran") return;
+        ran.push(String(event.payload.checkInId));
+        if (ran.length === 1)
+          peer.send({ t: "read", id: "read", kind: "checkin.get", payload: { checkInId: edit } });
+      });
+      const clock = manualClock();
+      clock.jump(T0);
+      const recheckBot = vi.fn(() => (folder === "shared" ? Promise.resolve() : undefined));
+      const scheduler = createCheckInScheduler({ record: e.record, clock, recheckBot });
+      onTestFinished(() => scheduler.stop());
+      scheduler.start();
+      clock.advance(HOUR);
+      expect(await peer.next()).toMatchObject({ t: "answer", id: "read", ok: true });
+      expect(ran.length).toBeGreaterThan(0);
+      expect(ran.length).toBeLessThan(ids.length - 5);
+      e.clock.set(clock.now());
+      e.command("checkin.update", { checkInId: edit, text: "New plan." });
+      e.command("checkin.disable", { checkInId: pause });
+      e.command("checkin.remove", { checkInId: remove });
+      e.command("checkin.update", {
+        checkInId: move,
+        schedule: { kind: "once", at: T0 + 2 * HOUR },
+      });
+      clock.advance(MINUTE);
+      await vi.waitFor(() =>
+        expect(ran).toEqual(ids.filter((id) => ![pause, remove, move].includes(id))),
+      );
+      expect(sent(e.record, edit!)[0]?.text).toBe("New plan.");
+      expect(checkIn(e.record, move!)?.nextRunAt).toBe(T0 + 2 * HOUR);
+      expect(scheduler.lastError).toBeUndefined();
+      if (folder === "shared") expect(recheckBot).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("#8323: closing mid-tick leaves only the remaining slots due on restart", async () => {
+    const path = recordPath();
+    const e = engine(path);
+    await e.worker.stop();
+    const ids = Array.from({ length: 8 }, () => create(e, { kind: "once", at: T0 + HOUR })).sort();
+    e.clock.set(T0 + HOUR);
+    e.scheduler.start();
+    e.scheduler.tick();
+    await new Promise((resolve) => setImmediate(resolve));
+    e.scheduler.stop();
+    const fired = ids.filter((id) => runs(e.record, id).length);
+    expect(fired.length).toBeGreaterThan(0);
+    expect(fired.length).toBeLessThan(ids.length);
+    expect(fired).toEqual(ids.slice(0, fired.length));
+    e.record.close();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(e.scheduler.lastError).toBeUndefined();
+    const again = engine(path);
+    again.clock.set(T0 + HOUR);
+    expect(again.scheduler.tick()).toBe(ids.length - fired.length);
+    expect(again.scheduler.tick()).toBe(0);
+    for (const id of ids) expect(runs(again.record, id)).toHaveLength(1);
+    await again.worker.drain();
   });
 
   it("#7940: repeated ticks share a pending file check and Stop prevents it from firing", async () => {
