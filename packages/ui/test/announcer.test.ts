@@ -197,7 +197,13 @@ const bridge = {
 } as unknown as ClawtrateBridge;
 
 /** The window's state with `bots`, and the conversation open on `bot`'s task. */
-function view(bots: Bot[], bot: Bot | undefined, working: Run, connected = true) {
+function view(
+  bots: Bot[],
+  bot: Bot | undefined,
+  working: Run,
+  connected = true,
+  restarting = false,
+) {
   const task = bot === undefined ? null : taskOf(bot);
   const tr = bot === undefined ? undefined : transcript(bot, working);
   const connection = {
@@ -237,6 +243,7 @@ function view(bots: Bot[], bot: Bot | undefined, working: Run, connected = true)
       online: true,
       current: true,
       machine: "engine-a",
+      restarting,
     }),
   });
 }
@@ -350,6 +357,12 @@ describe("#4109: words the live region quotes before another bot's wait", () => 
     await show(next);
     expect(heard).toEqual(["", words]);
   });
+});
+
+it("#8231: an engine that restarts on its update isn't read out as a lost connection", async () => {
+  await show(view([otto], otto, false));
+  await show(view([otto], otto, false, false, true));
+  expect(heard).toEqual(["", "Engine restarting…"]);
 });
 
 describe("the conversation's live region when a bot is deleted", () => {
