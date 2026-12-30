@@ -3,7 +3,6 @@ import {
   cleanFileName,
   fitFileName,
   type AppActivity,
-  type AppActor,
   type AppDetail,
   type GatewayStamp,
   type RemovedApp,
@@ -13,14 +12,12 @@ import { useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { Confirm, Dialog } from "../bots/Dialog.tsx";
 import { clockTime, daysAgo, listDay } from "../format.ts";
 import { BackIcon, CloseIcon } from "../icons.tsx";
+import { forgetAppWrites } from "../kept-drafts.ts";
 import { browserDownload, hostSave } from "../work/download.ts";
 import { AppTile } from "./AppTile.tsx";
-import { activityValue, entryFacts } from "./words.ts";
+import { activityValue, entryFacts, verb, who } from "./words.ts";
 
 export type HistoryPage = "Designs" | "What changed" | "Export" | "Recently deleted";
-const who = (actor: AppActor) =>
-  actor.kind === "bot" ? actor.name : actor.you ? "You" : (actor.name ?? "Someone");
-const verb = { add: "Added", update: "Changed", remove: "Removed" };
 const undone = { add: "Removed", update: "Reverted changes to", remove: "Restored" };
 
 export function AppHistory({
@@ -112,8 +109,9 @@ export function AppHistory({
         await bridge.invoke(
           remove
             ? { type: "purgeApp", appId: app.id, removedAt: app.removedAt, stamp }
-            : { type: "restoreApp", appId: app.id, stamp },
+            : { type: "restoreApp", appId: app.id, removedAt: app.removedAt, stamp },
         );
+        if (remove && gatewayId !== null) forgetAppWrites(gatewayId, app.id);
         setNotice(remove ? `Deleted ${app.name} for good` : `Restored ${app.name}`);
       } finally {
         refresh();
@@ -203,13 +201,13 @@ export function AppHistory({
       if (!changes.length) return <p className="a-access-line">No recent changes</p>;
       return (
         <>
-          {changes.map(({ change, at, by, op, title: entry, fields, undoable }, i) => (
+          {changes.map(({ change, at, by, op, restored, title: entry, fields, undoable }, i) => (
             <Fragment key={change}>
               {(!i || daysAgo(at, changes[i - 1]!.at) !== 0) && <h3>{listDay(at)}</h3>}
               <div className="a-event">
                 <div id={`change-${change}`} tabIndex={-1}>
                   <strong>
-                    {verb[op]} {entry}
+                    {restored ? "Restored" : verb[op]} {entry}
                   </strong>
                   {op === "update"
                     ? fields.map(({ type, label, before, value }, index) => (
@@ -320,29 +318,34 @@ export function AppHistory({
       return (
         <>
           <div className="a-event">
-            <div>
-              <strong>{data.name}</strong>
-              <span>Whole app and entries</span>
+            <div id="export-whole">
+              <strong>Whole app and entries</strong>
+              <span>{data.name}</span>
             </div>
             <button
               type="button"
               className="button"
               data-size="sm"
               disabled={busy}
+              id="save-json"
+              aria-labelledby="save-json export-whole"
               onClick={() => save(data, null)}
             >
               Save JSON
             </button>
           </div>
-          {data.collections.map(({ key, label }) => (
+          {data.collections.map(({ key, label }, i) => (
             <div className="a-event" key={key}>
-              <strong id={`export-${key}`}>{label}</strong>
+              <strong id={`export-entries-${key}`}>
+                {data.collections.length > 1 && `${i + 1}. `}Entries in {label}
+              </strong>
               <button
                 type="button"
                 className="button"
                 data-size="sm"
                 disabled={busy}
-                aria-describedby={`export-${key}`}
+                id={`save-csv-${key}`}
+                aria-labelledby={`save-csv-${key} export-entries-${key}`}
                 onClick={() => save(data, key)}
               >
                 Save CSV

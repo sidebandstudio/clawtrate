@@ -33,7 +33,17 @@ import {
 } from "@clawtrate/core";
 import { digest, engineSigned, randomToken } from "./crypto.ts";
 import { createDiscord } from "./discord.ts";
-import { begins, DAY, ENDED, KEEP_MS, MINUTE, minuteLimit, settles, sweep } from "./room.ts";
+import {
+  begins,
+  DAY,
+  ENDED,
+  HOLD_MS,
+  KEEP_MS,
+  MINUTE,
+  minuteLimit,
+  settles,
+  sweep,
+} from "./room.ts";
 import type {
   ChatRemoved,
   Delivered,
@@ -53,6 +63,8 @@ export interface SocketState {
   nonce: string;
   signed: boolean;
   at: number;
+  /** The key, version and address the listener signed for, on a socket of its own. */
+  listener?: string;
   /** How many frames came on it since its engine signed in. */
   frames?: number;
   /** What its engine is at work on: kept here it costs no row. */
@@ -110,11 +122,6 @@ const KEEPS = {
   "late:": KEEP_MS,
   away: KEEP_MS,
 };
-/**
- * How long a question waits for a computer that is gone, from when it was asked. Its words are in
- * memory meanwhile and nowhere else, so its room stays awake that long.
- */
-export const HOLD_MS = 2 * MINUTE;
 /** After this its person reads that it waits. */
 export const SAY_MS = 10_000;
 /**
@@ -279,6 +286,12 @@ const deletionKey = (linkId: string, question: Question) =>
   "eventId" in question
     ? `${linkId} event ${question.eventId}`
     : `${linkId} time ${question.sentAt}`;
+/**
+ * When its wait began. One that Discord's listener brought may have waited there already, and it says
+ * itself when it was written.
+ */
+const askedAt = (delivery: ChatDelivery, now: number): number =>
+  delivery.unsigned === undefined ? now : Math.min(now, delivery.sentAt);
 const laneOf = ({ linkId, threadId }: { linkId: string; threadId: string }) =>
   `${linkId} ${threadId}`;
 /** Those whose sign stands where this one's does. A command has a place of its own. */
@@ -697,6 +710,7 @@ export class EngineRoom implements EnginePort {
     // After a restart the id alone can remain. Its original wait ends in the usual way.
     const waiting = this.#waiting();
     if (waiting.some((one) => named(one) === name)) return true;
+    if (at + HOLD_MS <= this.#parts.now()) return false;
     const all = [...this.#held.values()].map((one) => one.delivery);
     const { eventId, linkId, senderId, threadId } = delivery;
     const theirs = all.filter((one) => one.senderId === senderId).length;
@@ -931,7 +945,7 @@ export class EngineRoom implements EnginePort {
     const before = this.#delivered.get(name);
     if (before) return before.answer;
     if (this.#takenBack(delivery, at)) return "taken-back";
-    const answer = this.#deliver(delivery, at);
+    const answer = this.#deliver(delivery, askedAt(delivery, at));
     this.#delivered.set(name, { answer, until: at + HOLD_MS + CHAT_GOT_MS });
     return answer;
   }
@@ -1731,17 +1745,18 @@ export class EngineRoom implements EnginePort {
       throw new Refused("refused");
     const under = this.#sending.get(sendId);
     if (under) return under;
-    // It names its card, so said again it changes nothing. Any other one could: a "done" said late
-    // would end the next question of its thread.
-    const { as, status } = record(frame.what)!;
-    const keep = as !== "card-gone";
+    // Taking a card down twice changes nothing. Its result can be a new private message
+    // after a restart, so it needs the same protection as a post.
+    const { as, status, posted, text } = record(frame.what)!;
+    const keep = as !== "card-gone" || (posted === true && typeof text === "string");
     // Refused, a "Working on it" or a card would stand there for hours.
-    const ends = !keep || (as === "status" && ENDED_AS.has(status));
+    const ends = as === "card-gone" || (as === "status" && ENDED_AS.has(status));
+    const name = `${linkId} ${eventId}`;
     // Its `got` was lost with the connection before, and this says as much.
-    this.#heardOf(`${linkId} ${eventId}`, "running");
-    const late = typeof eventId === "string" && kept.get(`late:${linkId} ${eventId}`);
+    this.#heardOf(name, "running");
+    const late = typeof eventId === "string" && kept.get(`late:${name}`);
     // Of a press, as nothing of a question's names a card that goes.
-    if (late && !keep) return { outcome: "failed", why: "too-late" };
+    if (late && as === "card-gone") return { outcome: "failed", why: "too-late" };
     let send = frame as unknown as ChatSend;
     const isIts = (run: Run) => run.linkId === linkId && run.eventId === eventId;
     // The engine never heard that all of it was posted.

@@ -10,10 +10,19 @@ import { asideName, copyName, WRITTEN_FILE } from "../src/record-copy.ts";
 import { ENGINE_ID, MIGRATIONS, migrateTo, openDatabase } from "../src/schema.ts";
 import type { Scope } from "../src/wire/frames.ts";
 
-const BEFORE_APP_MESSAGES = "ALTER TABLE messages DROP COLUMN app_id;";
+const BEFORE_APP_WIDGETS =
+  "DROP INDEX app_records_by_collection; ALTER TABLE widgets DROP COLUMN app_json;";
+const BEFORE_WIDGETS = `${BEFORE_APP_WIDGETS} DROP TABLE widgets; ALTER TABLE devices DROP COLUMN shows_widgets;`;
+const BEFORE_SKIP = `${BEFORE_WIDGETS} ALTER TABLE check_ins DROP COLUMN skip_at;
+  ALTER TABLE check_ins DROP COLUMN skip_through;
+  ALTER TABLE check_ins DROP COLUMN moved_through;`;
+/** Routines kept no files before `ROUTINE_FILES_MIGRATION`. */
+export const BEFORE_ROUTINE_FILES = `${BEFORE_SKIP} DROP TABLE check_in_files; ALTER TABLE files DROP COLUMN for_routine;`;
+/** No message named the app it was written from. */
+const BEFORE_APP_MESSAGES = `${BEFORE_ROUTINE_FILES} ALTER TABLE messages DROP COLUMN app_id;`;
 /** No app was kept before its migration (`APPS_MIGRATION`). */
-const BEFORE_APPS = `DROP TABLE app_access; DROP TABLE app_changes; DROP TABLE app_removed_records; DROP TABLE app_records;
-  DROP TABLE app_versions; DROP TABLE apps; ${BEFORE_APP_MESSAGES}`;
+const BEFORE_APPS = `${BEFORE_APP_MESSAGES} DROP TABLE app_access; DROP TABLE app_changes; DROP TABLE app_removed_records; DROP TABLE app_records;
+  DROP TABLE app_versions; DROP TABLE apps;`;
 const BEFORE_SAVED_ANSWERS = `${BEFORE_APPS} DROP TABLE saved_answers;`;
 /** Before team chat receipts could be found by task id. */
 export const BEFORE_TEAM_CHAT_RECEIPT = `${BEFORE_SAVED_ANSWERS} DROP INDEX receipts_by_team_chat;`;
@@ -265,7 +274,7 @@ export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COL
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record with only the latest migration undone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_APP_MESSAGES;
+export const BEFORE_LAST_MIGRATION = BEFORE_APP_WIDGETS;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;

@@ -5,23 +5,47 @@
 // and not known, which offers a check that only reads and a separate retry.
 
 import {
+  ENGINE_UNCONFIRMED,
   changedFields,
+  sameSchedule,
   fieldsOf,
   listedBots,
   randomId,
+  sha256Hex,
+  utf8Bytes,
   type ClawtrateState,
   type Routine,
   type RoutineFields,
   type RoutineWrite,
+  type Task,
 } from "@clawtrate/core";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
 import { focusUnmoved } from "../chat-focus.ts";
+import {
+  DISCARD_WORDS,
+  finishRoutineSheet,
+  keepSheet,
+  keptSheet,
+  sheetKey,
+} from "../kept-sheets.ts";
+import { useDraftsFull } from "../draft-copy.ts";
+import { readRoutineDraft, storeRoutine, endRoutineDraft } from "./kept.ts";
 import { haptic } from "../haptics.ts";
 import { ChevronIcon, ClockIcon, CloseIcon } from "../icons.tsx";
-import { Dialog } from "../bots/Dialog.tsx";
+import { Dialog, focusInside } from "../bots/Dialog.tsx";
 import { Note, Select } from "../bots/parts.tsx";
+import { RoutineModel } from "../bots/BotsModel.tsx";
+import { useNowUntil } from "../bots/UsedUp.tsx";
 import {
   draftOf,
   AT_A_TIME,
@@ -35,6 +59,9 @@ import {
   problems,
   SCHEDULE_KINDS,
   nextRunLine,
+  scheduleOf,
+  skipGuard,
+  skipPreview,
   WEEK_DAYS,
   whenWords,
   withKind,
@@ -47,15 +74,23 @@ import {
 } from "./draft.ts";
 import { RoutineSummary } from "./RoutineSummary.tsx";
 import { useKeyedRead } from "./read.ts";
+import { inTeamChat } from "./runnable.ts";
 import { scheduleWords, viewerZone, zoneCity } from "./schedule.ts";
 import { botZones, ZoneSelect } from "./ZoneSelect.tsx";
 import { atStart, machineName } from "../format.ts";
 import { othersRoutineWords } from "../others-chat-words.ts";
 import { TimeScale } from "./TimeScale.tsx";
+import { draftFiles, Files, filesProblem, useNamedFiles } from "./Files.tsx";
+import { ROUTINE_FILES } from "./words.ts";
 
 /** A new routine may start from a filled form (a template, a copy, a day on the calendar). */
 export type EditorTarget =
-  | { mode: "new"; botId: string | null; from?: Draft }
+  | {
+      mode: "new";
+      botId: string | null;
+      from?: Draft;
+      source?: { chat: string } | { routine: string };
+    }
   | { mode: "edit"; routine: Routine };
 
 /** How long Save waits before saying the answer hasn't come; a later answer still counts. */
@@ -73,17 +108,62 @@ type Check =
 
 type Save =
   | { status: "idle" }
-  | { status: "saving" }
+  | ({ status: "saving" } & Sent)
   | { status: "refused"; error: string }
   | { status: "not-sent"; reason: "admin" | "offline" | "gateway" | "changed" }
   /**
-   * `sent` is what this save asked for, and `asked` how: a create by its draft's
-   * key, or an edit from `original` held to `expected`. A check compares with both.
+   * A check compares what the engine has with what this save asked for.
    */
-  | { status: "unknown"; error: string; sent: RoutineFields; asked: Asked; check: Check }
+  | ({ status: "unknown"; error: string; check: Check } & Sent)
   | { status: "conflict"; current: Routine };
 
-type Asked = { key: string } | { id: string; original: RoutineFields; expected: RoutineFields };
+/**
+ * A create and its command id, or an edit from `original` held to `expected`.
+ */
+type Sent = { sent: RoutineFields; asked: Asked };
+
+/** The editor as something else closed it, with changes that aren't saved (`kept-sheets.ts`). */
+export type Left = {
+  /** The exact copy last kept on disk, before another window could write there. */
+  written?: string | undefined;
+  /** Whether that copy has the words as they are now. */
+  stored?: boolean | undefined;
+  missingFiles?: boolean;
+  pending?: boolean;
+  commandId?: string;
+  restored?: boolean;
+  mode: EditorTarget;
+  original: RoutineFields | null;
+  accepted: Routine | undefined;
+  /** The draft the changes were made to, and the draft with them. */
+  opening: Draft;
+  draft: Draft;
+  mine: Mine | null;
+  /** A save in doubt, to check: one without an answer yet is, so it isn't made twice. */
+  save: Save;
+};
+type Mine = { draft: Draft; base: RoutineFields };
+
+type Asked =
+  | { key: string; botId: string }
+  | { id: string; original: RoutineFields; expected: RoutineFields };
+
+/** What the editor is kept under on the engine: its routine, or what a new one started from. */
+const keptAs = (engineId: string, target: EditorTarget, pairing: string): string => {
+  if (target.mode === "edit")
+    return sheetKey(engineId, target.routine.botId, "routine", target.routine.id, pairing);
+  const { source } = target;
+  // A copy's goes with the routine it is of.
+  if (source && "routine" in source)
+    return sheetKey(engineId, target.botId, "routine", source.routine, pairing, "copy");
+  const { name = "", text = "", when, date = "", files = [] } = target.from ?? {};
+  const day = when === "once" ? date : "";
+  // The same words from another chat, or with other files, are another routine.
+  const chat = source ? [source.chat] : [];
+  const own = files.map((file) => file.id);
+  const start = sha256Hex(utf8Bytes(JSON.stringify([name, text, day, ...chat, ...own])));
+  return sheetKey(engineId, target.botId, "new-routine", start, pairing);
+};
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -94,18 +174,55 @@ function Preview({
   on,
   engine,
   edit,
+  clearsSkip,
 }: {
   draft: Draft;
   now: number;
   on: string;
   engine: boolean;
   edit: PreviewEdit | undefined;
+  clearsSkip: boolean;
 }) {
-  const { text, hasNext } = nextRunLine(draft, now, on, engine, edit);
+  // A new or changed interval starts at Save. Keep its preview current even while
+  // the person leaves the form open without typing.
+  const interval = draft.when === "every" && !draft.cron.trim();
+  const [minute, setMinute] = useState(now);
+  useEffect(() => {
+    if (!interval) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = () => {
+      const at = Date.now();
+      setMinute(at);
+      timer = setTimeout(tick, 60_000 - (at % 60_000));
+    };
+    tick();
+    return () => clearTimeout(timer);
+  }, [interval]);
+  const routine = edit?.current;
+  const skipAt = routine?.skipAt;
+  const current = useNowUntil([skipAt]);
+  const schedule = scheduleOf(draft);
+  const skip = skipPreview(edit, schedule, current, clearsSkip);
+  const unchanged = routine && sameSchedule(routine.schedule, schedule);
+  const saved =
+    unchanged && routine.enabled && !routine.gated && schedule.kind === "every"
+      ? routine.nextRunAt
+      : undefined;
+  const { text, hasNext } = skip?.next
+    ? { text: skip.next, hasNext: true }
+    : nextRunLine(draft, interval ? minute : now, on, engine, edit, saved ?? undefined);
   return (
     <p className="r-preview" aria-live={hasNext ? "polite" : undefined} data-testid="preview">
       <ClockIcon />
-      <span>{text}</span>
+      <span>
+        {text}
+        {skip && (
+          <>
+            <br />
+            {skip.line}
+          </>
+        )}
+      </span>
     </p>
   );
 }
@@ -134,9 +251,15 @@ function Field({
   );
 }
 
+const asCompared = (draft: Draft) => JSON.stringify({ ...draft, files: draft.files ?? [] });
+
+/** A Save that waits for the look at the chat's files: the files and draft it was pressed on, and where. */
+type Pressed = { shown: string; draft: Draft; on: string };
+
 export function Editor({
   state,
   target,
+  openChat = null,
   onClose,
   onSaved,
   onDetails,
@@ -146,6 +269,8 @@ export function Editor({
 }: {
   state: ClawtrateState;
   target: EditorTarget;
+  /** The chat open beside Routines, whose files the instructions may name. */
+  openChat?: Task | null;
   onClose: () => void;
   onSaved: (routine: Routine, created: boolean) => void;
   /**
@@ -169,10 +294,25 @@ export function Editor({
   const who = atStart(on);
   const engine = connection.engine === true;
   const [now] = useState(() => Date.now());
-  const [mode, setMode] = useState(target);
+  const engineId = connection.gatewayId ?? connection.saved?.engineId ?? null;
+  const [gateway, setGateway] = useState(engineId);
+  const [openedFor] = useState(target);
+  const [pairing] = useState(connection.pairingId);
+  const sheetId = useMemo(
+    () => (gateway === null ? null : keptAs(gateway, openedFor, pairing ?? "")),
+    [gateway, openedFor, pairing],
+  );
+  const [left] = useState(() => {
+    if (gateway === null || sheetId === null) return null;
+    return keptSheet<Left>(sheetId) ?? readRoutineDraft(gateway, sheetId, openedFor);
+  });
+  const owned = useRef(left);
+  const diskFull = useDraftsFull();
+  const [unkept, setUnkept] = useState(false);
+  const [mode, setMode] = useState(left?.mode ?? target);
   const id = mode.mode === "edit" ? mode.routine.id : null;
   const cached = store.routines.find((each) => each.id === id);
-  const removed = id !== null && store.removed?.id === id;
+  const removed = id !== null && !cached && store.removed?.id === id;
   // The global list is capped; only a gateway read or removal event can confirm deletion.
   const [read] = useKeyedRead(
     id && !cached && !removed && connection.status === "connected"
@@ -184,9 +324,9 @@ export function Editor({
   const initial = mode.mode === "edit" ? mode.routine : undefined;
   // What the editor opened with: a save writes only what differs from it.
   const [original, setOriginal] = useState<RoutineFields | null>(() =>
-    initial ? fieldsOf(initial) : null,
+    left ? left.original : initial ? fieldsOf(initial) : null,
   );
-  const [accepted, setAccepted] = useState(initial);
+  const [accepted, setAccepted] = useState(left ? left.accepted : initial);
   // On an engine several people share, another person's routine: its words are only read here, and
   // on a device that is nobody's yet all of it is.
   const kept = mode.mode === "edit" ? (live ?? mode.routine) : undefined;
@@ -195,35 +335,37 @@ export function Editor({
   // A bot's usual zone is read only from a list that holds all of its routines (F-196).
   const complete = store.omitted === 0;
   const [draft, setDraft] = useState<Draft>(() =>
-    target.mode === "new" && target.from
-      ? target.from
-      : openingDraft(
-          initial,
-          (target.mode === "new" && target.botId) ||
-            (shown.find((each) => each.isDefault) ?? shown[0])?.id ||
-            "main",
-          store.routines,
-          now,
-          complete,
-        ),
+    left
+      ? left.draft
+      : target.mode === "new" && target.from
+        ? target.from
+        : openingDraft(
+            initial,
+            (target.mode === "new" && target.botId) ||
+              (shown.find((each) => each.isDefault) ?? shown[0])?.id ||
+              "main",
+            store.routines,
+            now,
+            complete,
+          ),
   );
   // And always the bot the draft is for, whichever way the editor was opened.
   const offered = bots.filter((each) => shown.includes(each) || each.id === draft.botId);
-  // The gateway treats a second add with the same key as an edit of the first, so a
-  // retry after a check that found nothing gets a new key: that save may still land,
-  // and its key must not overwrite what it became since.
-  const key = useRef(randomId());
-  const [save, setSave] = useState<Save>({ status: "idle" });
+  // A create found changed becomes an edit here. Its disk copy must never reopen as New.
+  const [createdBy, setCreatedBy] = useState(left?.commandId);
+  const [save, setSave] = useState<Save>(left?.save ?? { status: "idle" });
   /** The gateway said it has no such routine. */
   const [gone, setGone] = useState(false);
   const [checkedAt, setCheckedAt] = useState<number | null>(null);
   // The draft as the person had it when they chose to see the other version, kept through later
   // ones. With the fields it was edited from, so only what the person changed is restored.
-  const [mine, setMine] = useState<{ draft: Draft; base: RoutineFields } | null>(null);
-  const [gateway, setGateway] = useState(connection.gatewayId);
-  // The host's target as the editor opened: a Connect, Disconnect or switch since refuses a save.
+  const [mine, setMine] = useState<Mine | null>(left?.mine ?? null);
+  // An SSH reconnect can give the same engine a new target. Never follow another engine.
   const [openedTarget] = useState(connection.target);
-  const stamp = { gatewayId: gateway, target: openedTarget };
+  const stamp = {
+    gatewayId: gateway,
+    target: gateway !== null && connection.gatewayId === gateway ? connection.target : openedTarget,
+  };
   // The hello that was current when the editor opened: a later one is another
   // connection, whose identity cannot be told from this draft's gateway's.
   const [openedAt] = useState(connection.connectedAt);
@@ -246,14 +388,92 @@ export function Editor({
   useEffect(() => {
     if (gateway === null && connection.connectedAt !== openedAt) onClose();
   }, [gateway, connection.connectedAt, openedAt, onClose]);
+  const replaced =
+    (gateway !== null && engineId !== null && engineId !== gateway) ||
+    (pairing && connection.pairingId && connection.pairingId !== pairing);
   useEffect(() => {
-    if (gateway !== null && connection.gatewayId !== null && connection.gatewayId !== gateway)
-      onClose();
-  }, [gateway, connection.gatewayId, onClose]);
+    if (replaced) onClose();
+  }, [replaced, onClose]);
 
-  const errors: Problems = checkedAt === null ? {} : problems(draft, checkedAt, engine);
+  // A restart keeps only enough to check the receipt. It never resends a stripped draft.
+  const [receipt] = useKeyedRead(
+    left?.pending && left.commandId && !replaced && admin && connection.routineGuards
+      ? JSON.stringify([gateway, stamp.target, connection.hello, left.commandId])
+      : null,
+    () => bridge.invoke({ type: "readRoutineCreate", commandId: left!.commandId!, stamp }),
+  );
+
   const bot = bots.find((each) => each.id === draft.botId);
   const botName = bot?.name ?? draft.botId;
+  // The files its runs are given: named in the open chat, or in the bot's own when that is another's.
+  // Never one of someone else's, whose files the engine gives no routine but theirs.
+  const tasks = state.tasksByBot[draft.botId];
+  // Make routine has no fallback. A namesake in the bot's main chat can be a different file.
+  const source = target.mode === "new" ? target.source : undefined;
+  const fromMessage = source && "chat" in source ? source.chat : null;
+  const main = fromMessage === null ? tasks?.find((each) => each.isMain === true) : undefined;
+  // Opened through a link it can be in no list: the engine answers for it, also when it is gone.
+  const written =
+    tasks?.find((each) => each.key === fromMessage) ??
+    (openChat?.key === fromMessage ? openChat : undefined);
+  const candidate = fromMessage === null ? openChat : written?.teamChat ? undefined : written;
+  const chat =
+    candidate?.botId === draft.botId && !candidate.channel && !candidate.cantWrite
+      ? candidate
+      : main?.cantWrite
+        ? undefined
+        : main;
+  const canFile = admin && connection.routineFiles === true && !theirs;
+  // A bot team's routine takes none: one it has can only be removed.
+  const noFiles = kept !== undefined && inTeamChat(state, kept);
+  const fileChat = canFile && !noFiles ? (chat?.key ?? null) : null;
+  // The one chat its runs go to can have a model of its own.
+  const runsIn = state.tasksByBot[draft.botId]?.find((each) => each.key === kept?.sharedSessionKey);
+  const named = useNamedFiles(
+    // With no chat to name files from, those it was given are asked about all the same.
+    canFile && !noFiles ? (fileChat ?? main?.key ?? null) : null,
+    // An instruction left as it was adds nothing to a routine that is already made.
+    !left?.restored && fileChat !== null && (mode.mode === "new" || draft.text !== original?.text)
+      ? draft.text
+      : "",
+    stamp,
+    {
+      chosen: (draft.files ?? [])
+        .map((file) => file.id)
+        .filter((each) => !original?.files?.some((file) => file.id === each)),
+      routineId: id,
+      on: JSON.stringify([bot?.model, bot?.google, runsIn?.modelOverride]),
+    },
+  );
+  const files = draftFiles(draft, named.found);
+  const { held, ...filesSeen } = files;
+  const filesShown = JSON.stringify([filesSeen, named.failed]);
+  // Save pressed before the chat was looked at: with nothing new found it goes on, else the person
+  // sees the files first. It stands for this very draft, here and now (`endsPress`).
+  const [pressed, setPressed] = useState<Pressed | "look" | null>(null);
+  const pressedOn = JSON.stringify([
+    mode.mode,
+    id,
+    fileChat,
+    stamp.target,
+    gateway,
+    connection.connectedAt,
+  ]);
+  const [adding, setAdding] = useState(false);
+  const problemsAt = (at: number, asNew: boolean): Problems => {
+    const file = filesProblem(files, asNew);
+    return { ...problems(draft, at, engine), ...(file === undefined ? {} : { files: file }) };
+  };
+  const errors: Problems = checkedAt === null ? {} : problemsAt(checkedAt, mode.mode === "new");
+  // Why its bot can't run with a file is said with the files as it is chosen, and only there.
+  const filesError =
+    errors.files === undefined
+      ? pressed === "look" && held === undefined
+        ? ROUTINE_FILES.look
+        : undefined
+      : errors.files === held
+        ? undefined
+        : errors.files;
   const deleted = id !== null && (gone || removed || (read.status === "ready" && !read.value));
   const saving = !deleted && save.status === "saving";
   const busy = saving || (!deleted && save.status === "unknown");
@@ -291,6 +511,17 @@ export function Editor({
             changedFields(fieldsOf(accepted), fieldsOf(live)).length > 0)
         ? live
         : null;
+  /** Saved or discarded: nothing of it is kept. */
+  const over = useCallback(
+    (held: Left | null = owned.current) => {
+      if (held && gateway && sheetId)
+        finishRoutineSheet(gateway, sheetId, held.draft, held.written);
+      if (owned.current?.draft === held?.draft) owned.current = null;
+    },
+    [gateway, sheetId],
+  );
+  const current = changed ?? live ?? accepted;
+  const guard = current && skipGuard(connection, current);
   const set = (change: Partial<Draft>) => setDraft((each) => ({ ...each, ...change }));
 
   const focusField = (field: keyof Problems) => {
@@ -301,7 +532,7 @@ export function Editor({
     });
   };
   const focusError = (found: Problems) => {
-    const first = (["name", "text", "when", "cron"] as const).find((each) => found[each]);
+    const first = (["name", "text", "files", "when", "cron"] as const).find((each) => found[each]);
     if (!first) return;
     if (first === "cron")
       bodyRef.current
@@ -310,18 +541,46 @@ export function Editor({
     focusField(first);
   };
 
+  const [missingFiles, setMissingFiles] = useState(left?.missingFiles ?? false);
+  const [opening] = useState(left?.opening ?? draft);
+  const form = useMemo(
+    () => ({
+      mode,
+      original,
+      accepted,
+      opening,
+      draft,
+      mine,
+      ...(createdBy && { commandId: createdBy }),
+    }),
+    [mode, original, accepted, opening, draft, mine, createdBy],
+  );
+  const needsFiles = missingFiles || adding || !named.settled || named.found.uses.length > 0;
   const submit = (against = accepted, asNew = mode.mode === "new") => {
     if (asNew && mode.mode === "edit" && !accepted?.canRecreate) return;
     const submittedAt = Date.now();
     setCheckedAt(submittedAt);
-    const found = problems(draft, submittedAt, engine);
-    if (Object.keys(found).length > 0) {
-      focusError(found);
-      return;
+    setPressed(null);
+    // A retry sends the original choices, even if the clock, machine zone or chat files moved.
+    const retry = save.status === "unknown" && "key" in save.asked;
+    let fields: RoutineFields;
+    if (retry) fields = save.sent;
+    else {
+      const found = problemsAt(submittedAt, asNew);
+      if (Object.keys(found).length > 0) {
+        focusError(found);
+        return;
+      }
+      fields = fieldsOfDraft(draft);
+      if (files.files.length > 0) fields.files = files.files;
+      if (original && against && (against.payload !== "agentTurn" || against.textCut))
+        fields.text = original.text;
+      const schedule = fields.schedule;
+      if (asNew && schedule.kind === "every" && schedule.anchorMs == null)
+        fields.schedule = { ...schedule, anchorMs: submittedAt };
+      if (asNew && schedule.kind === "cron" && schedule.tz === null)
+        fields.schedule = { ...schedule, tz: viewerZone() };
     }
-    const fields = fieldsOfDraft(draft);
-    if (original && against && (against.payload !== "agentTurn" || against.textCut))
-      fields.text = original.text;
     setAccepted(against);
     if (asNew && mode.mode === "edit") {
       setMode({ mode: "new", botId: draft.botId });
@@ -331,12 +590,37 @@ export function Editor({
     const asked: Asked =
       !asNew && mode.mode === "edit" && original && against
         ? { id: mode.routine.id, original, expected: fieldsOf(against) }
-        : { key: key.current };
+        : retry
+          ? save.asked
+          : { key: randomId(), botId: draft.botId };
     const id = (attempt.current += 1);
     const sentOn = connection.gatewayId;
-    setSave({ status: "saving" });
+    // Mark the draft before Create leaves. If storage refuses, leave no draft to retry.
+    if ("key" in asked && !retry && gateway && sheetId) {
+      const held: Left = {
+        ...form,
+        commandId: asked.key,
+        missingFiles: needsFiles,
+        save: { status: "idle" },
+      };
+      held.written = storeRoutine(gateway, sheetId, held);
+      held.stored = held.written !== undefined;
+      if (!held.written && !endRoutineDraft(gateway, sheetId))
+        return setSave({ status: "refused", error: "Clawtrate couldn’t clear the saved draft." });
+      owned.current = held;
+    }
+    const submitted = owned.current;
+    setSave({ status: "saving", sent: fields, asked });
     const settle = (result: RoutineWrite) => {
+      // Also once something else closed the editor: what it kept is saved.
+      if (result.status === "saved") over(submitted);
       if (id !== attempt.current || sentOn !== state.connection.gatewayId) return;
+      // A retry that never left or was refused before reaching the record proves nothing.
+      if (retry && (result.status === "not-sent" || result.status === "refused")) {
+        const error = result.status === "refused" ? result.error : save.error;
+        setSave({ ...save, error, check: { status: "idle" } });
+        return;
+      }
       if (result.status === "saved") onSaved(result.routine, asNew);
       else if (result.status === "deleted") {
         setSave({ status: "idle" });
@@ -353,7 +637,11 @@ export function Editor({
                 check: { status: "idle" },
               },
         );
-      else setSave(result);
+      else {
+        setSave(result);
+        // It may be for a file that left the chat since: what the words name is looked at again.
+        if (result.status === "refused") named.again();
+      }
     };
     const timer = setTimeout(() => {
       if (id === attempt.current)
@@ -370,25 +658,53 @@ export function Editor({
         );
     }, ANSWER_MS);
     const request =
-      !asNew && mode.mode === "edit" && original && against
+      "id" in asked
         ? bridge.invoke({
             type: "updateRoutine",
-            id: mode.routine.id,
-            original,
+            id: asked.id,
+            original: asked.original,
             edit: fields,
-            expected: { ...fieldsOf(against), updatedAt: against.updatedAt },
+            expected: { ...asked.expected, updatedAt: against!.updatedAt },
             stamp,
+            ...guard,
           })
-        : bridge.invoke({
-            type: "createRoutine",
-            input: { ...fields, botId: draft.botId },
-            key: key.current,
-            stamp,
-          });
+        : // Let the desktop copy's queued change go to the host first.
+          Promise.resolve().then(() =>
+            bridge.invoke({
+              type: "createRoutine",
+              input: { ...fields, botId: asked.botId },
+              key: asked.key,
+              reuseKey: true,
+              stamp,
+            }),
+          );
     void request
       .then(settle, (error: unknown) => settle({ status: "unknown", error: errorText(error) }))
       .finally(() => clearTimeout(timer));
   };
+
+  // An edit, a file on its way, a change from elsewhere or another connection: only a new press saves.
+  const endsPress =
+    pressed !== null &&
+    pressed !== "look" &&
+    (pressed.draft !== draft ||
+      pressed.on !== pressedOn ||
+      !admin ||
+      adding ||
+      deleted ||
+      !!changed);
+  useEffect(() => {
+    if (pressed === null || pressed === "look") return;
+    if (endsPress) return setPressed(null);
+    if (!named.settled) return;
+    if (pressed.shown === filesShown) submit();
+    else {
+      setPressed("look");
+      focusField("files");
+    }
+    // `submit` is made each render, and reads this one's draft.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pressed, endsPress, named.settled, filesShown]);
 
   /** Reads only: does the gateway show what this save asked for? */
   const check = async () => {
@@ -407,6 +723,7 @@ export function Editor({
           ? await bridge.invoke({
               type: "checkRoutineCreate",
               key: asked.key,
+              reuseKey: true,
               input: sent,
               stamp,
             })
@@ -420,11 +737,15 @@ export function Editor({
       }
       // The gateway may only not have applied this save yet: its answer can still come and settle it.
       if (found.status === "unchanged") return at({ status: "unchanged" });
-      if (found.status === "matches" && "key" in asked) return onSaved(found.routine, true);
+      if (found.status === "matches" && "key" in asked) {
+        over();
+        return onSaved(found.routine, true);
+      }
       if (found.status === "matches") return at({ status: "matches", routine: found.routine });
       if ("key" in asked) {
         // It landed, then changed: the editor now edits it, from what this save
         // sent, so the other change is kept unless the person changes it too.
+        setCreatedBy(asked.key);
         setMode({ mode: "edit", routine: found.routine });
         setOriginal(sent);
       }
@@ -444,7 +765,64 @@ export function Editor({
     setSave({ status: "idle" });
   };
 
+  // What was typed is never dropped by a stray Escape: a changed draft asks first, also while its
+  // computer is away.
+  // Where the editor goes once the person discards: closed, or the routine's page.
+  const [asking, setAsking] = useState<(() => void) | null>(() => (left?.pending ? onClose : null));
+  /** The field the keyboard was in as the question came. */
+  const cameFrom = useRef("");
+  // A file on its way is the person's choice too. One added and taken out again leaves no change.
+  const dirty =
+    missingFiles || mine !== null || adding || asCompared(draft) !== asCompared(opening);
+  // Of a routine that was deleted, only what can be saved as a new one is.
+  const unsaved = dirty && (!deleted || accepted?.canRecreate === true);
+  // While a save is in flight its dialog stays: Cancel, Close and Escape wait for the answer.
+  const leave = (then: () => void) => {
+    if (saving) return;
+    setPressed(null);
+    if (asking) setAsking(null);
+    else if (unsaved) {
+      cameFrom.current = document.activeElement?.id ?? "";
+      setAsking(() => then);
+    } else {
+      over();
+      then();
+    }
+  };
+  const close = left?.pending ? onClose : () => leave(onClose);
+  // The question takes the form's place in one dialog, so the keyboard is moved here: to Keep
+  // editing, and from there back to the field it was in.
+  const sheet = useRef<HTMLDivElement>(null);
+  const asks = asking !== null;
+  const asked = useRef(asks);
+  useLayoutEffect(() => {
+    const dialog = sheet.current?.closest("dialog");
+    if (!dialog || asked.current === asks) return;
+    asked.current = asks;
+    const field = asks ? null : document.getElementById(cameFrom.current);
+    if (field && dialog.contains(field)) field.focus();
+    else focusInside(dialog);
+  }, [asks]);
+
   const notes: ReactNode[] = [];
+  if (missingFiles)
+    notes.push(
+      <Note tone="warn" key="files" testId="editor-files-missing">
+        <p role="alert">
+          Clawtrate couldn&apos;t keep all the files you chose. Choose the files again if you still
+          need them.
+        </p>
+      </Note>,
+    );
+  if (unkept || (diskFull && unsaved))
+    notes.push(
+      <Note tone="warn" key="storage" testId="editor-unkept">
+        <p role="alert">
+          {diskFull ? "This computer is full." : "Clawtrate couldn’t store your latest changes."}{" "}
+          Save the routine or copy your changes before closing Clawtrate.
+        </p>
+      </Note>,
+    );
   if (save.status === "refused")
     notes.push(
       <Note tone="danger" key="refused" testId="editor-refused">
@@ -496,12 +874,13 @@ export function Editor({
             </>
           ) : c.status === "missing" ? (
             <>
-              <strong>{who} has no routine from this form yet.</strong> The save may still arrive.
-              Saving again makes a new routine, so if the first save arrives too, there will be two.
+              <strong>{who} hasn’t confirmed this save yet.</strong> Saving again won’t make a
+              second routine.
             </>
           ) : (
             <>
-              <strong>Not confirmed.</strong> {save.error} This may or may not have saved.{" "}
+              <strong>Not confirmed.</strong>{" "}
+              {save.error !== ENGINE_UNCONFIRMED && `${save.error} `}This may or may not have saved.{" "}
               {c.status === "failed"
                 ? `Couldn't check: ${c.error}`
                 : `Check what ${on} has before saving again.`}
@@ -525,7 +904,15 @@ export function Editor({
             </button>
           )}
           {c.status === "matches" && (
-            <button type="button" className="button" data-size="sm" onClick={onClose}>
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              onClick={() => {
+                over();
+                onClose();
+              }}
+            >
               Close
             </button>
           )}
@@ -535,10 +922,7 @@ export function Editor({
               className="button"
               data-size="sm"
               data-variant="quiet"
-              onClick={() => {
-                key.current = randomId();
-                submit();
-              }}
+              onClick={() => submit()}
             >
               Save again
             </button>
@@ -598,7 +982,7 @@ export function Editor({
             className="button"
             data-size="sm"
             data-variant="quiet"
-            onClick={onClose}
+            onClick={() => close()}
           >
             Close
           </button>
@@ -646,10 +1030,16 @@ export function Editor({
     </label>
   );
 
-  const current = changed ?? live ?? accepted;
   const edit = !deleted && original && current ? { original, current } : undefined;
   const preview = (
-    <Preview draft={draft} now={checkedAt ?? now} on={on} engine={engine} edit={edit} />
+    <Preview
+      draft={draft}
+      now={checkedAt ?? now}
+      on={on}
+      engine={engine}
+      edit={edit}
+      clearsSkip={!!guard}
+    />
   );
   let when: ReactNode;
   if (draft.locked) {
@@ -849,37 +1239,70 @@ export function Editor({
     if (noteKeys) bodyRef.current?.scrollTo({ top: 0 });
   }, [noteKeys]);
 
-  // What was typed is never dropped by a stray Escape or click outside: a changed draft asks first.
-  const [opening] = useState(draft);
-  // Where the editor goes once the person discards: closed, or the routine's page.
-  const [asking, setAsking] = useState<(() => void) | null>(null);
-  const dirty = JSON.stringify(draft) !== JSON.stringify(opening);
-  const unsaved = dirty && !deleted;
   useEffect(() => {
     if (!unsaved) return;
     onUnsaved?.(true);
     return () => onUnsaved?.(false);
   }, [unsaved, onUnsaved]);
-  // While a save is in flight its dialog stays: Cancel, Close and Escape wait for the answer.
-  const leave = (then: () => void) => {
-    if (saving) return;
-    if (asking) setAsking(null);
-    else if (dirty && admin && !deleted) setAsking(() => then);
-    else then();
-  };
-  const close = () => leave(onClose);
+  // Write each change while the form is still open. A forced end runs no cleanup.
+  useLayoutEffect(() => {
+    if (gateway === null || sheetId === null || left?.pending || replaced) return;
+    const inDoubt = save.status === "saving" || save.status === "unknown";
+    const current: Left = {
+      restored: left?.restored ?? false,
+      ...form,
+      missingFiles: needsFiles,
+      save: inDoubt
+        ? {
+            status: "unknown",
+            error: save.status === "unknown" ? save.error : "No answer before this closed.",
+            sent: save.sent,
+            asked: save.asked,
+            check: { status: "idle" },
+          }
+        : { status: "idle" },
+    };
+    if ((!dirty && !inDoubt) || deleted) {
+      over();
+      return setUnkept(false);
+    }
+    const written = inDoubt ? undefined : storeRoutine(gateway, sheetId, current);
+    current.written = written ?? owned.current?.written;
+    current.stored = inDoubt ? owned.current?.stored : written !== undefined;
+    owned.current = current;
+    keepSheet(sheetId, current, current.stored);
+    if (!inDoubt) setUnkept(!written);
+  }, [gateway, sheetId, left, form, save, dirty, deleted, needsFiles, replaced, over]);
   const title = mode.mode === "new" ? "New routine" : readOnly ? "Routine" : "Edit routine";
   if (asking)
     return (
       <Dialog kind="confirm" labelledBy="r-discard-title" onClose={close} testId="routine-editor">
-        <div className="b-sheet r-dialog r-discard">
+        <div className="b-sheet r-dialog r-discard" ref={sheet}>
           <header className="b-head">
             <h2 id="r-discard-title" tabIndex={-1}>
-              Discard changes?
+              {left?.pending ? title : DISCARD_WORDS.title}
             </h2>
           </header>
           <div className="b-body">
-            <p>Your changes to this routine haven&apos;t been saved.</p>
+            {left?.pending ? (
+              <>
+                <p>
+                  {receipt.status === "ready" && receipt.value
+                    ? "This routine was created. Look in Routines for any later changes."
+                    : "Clawtrate closed while this was being saved. Look in Routines before you create it again."}
+                </p>
+                <input className="input" aria-label="Routine name" readOnly value={draft.name} />
+                <textarea
+                  className="input"
+                  id="e-text"
+                  aria-label="Instructions"
+                  readOnly
+                  value={draft.text}
+                />
+              </>
+            ) : (
+              <p>Your changes to this routine haven&apos;t been saved.</p>
+            )}
           </div>
           <footer className="b-foot">
             <div className="b-actions">
@@ -887,12 +1310,20 @@ export function Editor({
                 type="button"
                 className="button"
                 data-b-focus=""
-                onClick={() => setAsking(null)}
+                onClick={left?.pending ? onClose : () => setAsking(null)}
               >
-                Keep editing
+                {left?.pending ? "Close" : DISCARD_WORDS.cancel}
               </button>
-              <button type="button" className="button" data-variant="danger" onClick={asking}>
-                Discard
+              <button
+                type="button"
+                className="button"
+                data-variant="danger"
+                onClick={() => {
+                  over();
+                  asking();
+                }}
+              >
+                {DISCARD_WORDS.action}
               </button>
             </div>
           </footer>
@@ -901,7 +1332,7 @@ export function Editor({
     );
   return (
     <Dialog kind="create" labelledBy="r-edit-title" onClose={close} testId="routine-editor">
-      <div className="b-sheet r-dialog">
+      <div className="b-sheet r-dialog" ref={sheet}>
         <header className="b-head">
           <h2 id="r-edit-title" tabIndex={-1}>
             {title}
@@ -923,7 +1354,7 @@ export function Editor({
                   className="input"
                   id="e-name"
                   data-field="name"
-                  data-b-focus={theirs ? undefined : ""}
+                  data-b-focus={theirs || files.files.some((each) => each.lost) ? undefined : ""}
                   maxLength={MAX_NAME_CHARS}
                   autoComplete="off"
                   placeholder="Morning briefing"
@@ -959,6 +1390,14 @@ export function Editor({
                 </div>
               )}
             </div>
+            {engine && bot && (
+              <RoutineModel
+                key={bot.id}
+                state={state}
+                bot={bot}
+                taskKey={draft.target === "isolated" ? undefined : kept?.sharedSessionKey}
+              />
+            )}
             <Field id="e-text" label="Instructions" error={errors.text}>
               <textarea
                 className="input"
@@ -977,6 +1416,30 @@ export function Editor({
                 </p>
               )}
             </Field>
+            {fromMessage !== null && canFile && !chat && (
+              <p className="r-hint" role="status">
+                Couldn&apos;t look for files in the original chat.
+              </p>
+            )}
+            {(fileChat !== null || files.files.length > 0) && (
+              <Files
+                draft={draft}
+                found={named.found}
+                failed={named.failed && fileChat !== null}
+                chat={fileChat}
+                chatName={chat?.isMain === true ? null : (chat?.title ?? null)}
+                botName={botName}
+                now={now}
+                stamp={stamp}
+                readOnly={!canFile}
+                error={filesError}
+                onDraft={(update) => {
+                  setMissingFiles(false);
+                  setDraft(update);
+                }}
+                onAdding={setAdding}
+              />
+            )}
             <div className="r-timing">
               {when}
               {!draft.locked && tzField}
@@ -1056,8 +1519,13 @@ export function Editor({
                   type="button"
                   className="button r-primary"
                   data-variant="primary"
-                  disabled={saving}
-                  onClick={() => submit()}
+                  disabled={saving || adding}
+                  onClick={() => {
+                    if (named.settled && held === undefined) return submit();
+                    // What stopped it may be over by now: that is asked once more.
+                    if (named.settled) named.again();
+                    setPressed({ shown: filesShown, draft, on: pressedOn });
+                  }}
                 >
                   {saving ? "Saving…" : mode.mode === "new" ? "Create routine" : "Save changes"}
                 </button>

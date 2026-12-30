@@ -162,7 +162,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           mimeType: "text/plain",
           buffer: Buffer.from("Beans"),
         });
-        await expect(chips(page)).toHaveText([/beds\.txt/, /seeds\.txt5 B/]);
+        await expect(chips(page)).toHaveText([/seeds\.txt5 B/, /beds\.txt/]);
         await expect(page.getByTestId("send")).toBeEnabled();
         await page.getByTestId("send").click();
         await expect(chips(page)).toHaveCount(0);
@@ -170,6 +170,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         baseExpect(last.text).toBe(words);
         baseExpect(last.attachmentIds).toHaveLength(2);
         baseExpect(last.engineFiles?.map((file) => file.fileName)).toEqual(["beds.txt"]);
+        baseExpect(last.attachmentIds?.[1]).toBe(last.engineFiles![0]!.id);
       });
     });
   }
@@ -184,7 +185,7 @@ test("#4791: of two files with one name that are gone, one added again leaves th
   await page.getByTestId("send").click();
   await expect(chips(page)).toHaveText([/Wasn't kept/, /Wasn't kept/]);
   await add(page, "notes.txt");
-  await expect(chips(page)).toHaveText([/1 of 2.*Wasn't kept/, /^notes\.txt2 of 2.*5 B$/]);
+  await expect(chips(page)).toHaveText([/^notes\.txt1 of 2.*5 B$/, /2 of 2.*Wasn't kept/]);
   await expect(page.getByTestId("send")).toBeDisabled();
   await add(page, "notes.txt");
   await expect(chips(page)).toHaveText([/^notes\.txt1 of 2.*5 B$/, /^notes\.txt2 of 2.*5 B$/]);
@@ -230,7 +231,7 @@ test("#5864: files that come back all stay, more than a message carries too, and
   );
   const box = page.locator(".composer");
   await add(page, "seeds.txt");
-  await expect(chips(page)).toHaveText([/beds/, /rows/, /seeds\.txt5 B/]);
+  await expect(chips(page)).toHaveText([/seeds\.txt5 B/, /beds/, /rows/]);
   await expect(box.getByText("No files added")).toHaveCount(0);
   await expect(
     box.getByText("3 files attached. A message can carry up to 2 files."),
@@ -239,5 +240,5 @@ test("#5864: files that come back all stay, more than a message carries too, and
   // One more of its own is refused, and takes nothing away.
   await add(page, "more.txt");
   await expect(box.getByText("No files added. This message is full.")).toBeVisible();
-  await expect(chips(page)).toHaveText([/beds/, /rows/, /seeds\.txt5 B/]);
+  await expect(chips(page)).toHaveText([/seeds\.txt5 B/, /beds/, /rows/]);
 });

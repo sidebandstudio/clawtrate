@@ -5,6 +5,7 @@ import { hashText } from "../bots/files.ts";
 import { MAX_SENT_FILE_BYTES, MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
 import { shownName } from "../bots/index.ts";
 import { NotTakenError, type OfferedFile } from "../offer.ts";
+import { keysReviewed } from "./key-review.ts";
 import {
   botFile,
   defineTool,
@@ -68,7 +69,7 @@ export const sendFile = defineTool({
   description:
     "Hands the person a file or a picture from your own folder: it appears in this task as a " +
     `message with the file, which the person can open or save. At most ${MAX_SENT_FILE_BYTES / MB} ` +
-    `MB a file and ${MAX_TASK_FILE_BYTES / MB} MB in one task. Returns the file's name, type and ` +
+    `MB a file and ${MAX_TASK_FILE_BYTES / (1024 * MB)} GB in one task. Returns the file's name, type and ` +
     `size once it is in the task, or why it was refused. For documents, use only the returned ` +
     "link if you need to refer to the file again. Never write a file's path in a reply. When you " +
     "send one document in several formats, such as a PDF and a Word file, give each the same " +
@@ -113,6 +114,7 @@ export const sendFile = defineTool({
       const refused = context.refusal("file.send", { taskId, size, hash });
       if (refused !== undefined) return refuse(refused);
       const bytes = await whileItRuns(context, take);
+      await keysReviewed(context, [{ parts: path.split(/[\\/]/), bytes: () => bytes }]);
       return deliver(context, name, bytes, typeOf(bytes, name), caption, undefined, document);
     }
     const bytes = botFile(context, path, MAX_SENT_FILE_BYTES);
@@ -124,6 +126,7 @@ export const sendFile = defineTool({
           "sent. Ask again if it should still go.",
       );
     }
+    await keysReviewed(context, [{ parts: path.split(/[\\/]/), bytes: () => bytes }]);
     return deliver(context, name, bytes, typeOf(bytes, name), caption, path, document);
   },
 });

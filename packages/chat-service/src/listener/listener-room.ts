@@ -85,6 +85,7 @@ export class ListenerRoom implements ListenerPort {
     }
     if (!frame) return socket.close(CLOSED.frame, "frame");
     if (!socket.state?.signed) return this.#signIn(socket, frame);
+    if (!this.#isOurs(socket)) return;
     if (frame.t === "answer") {
       const answer = answerOf(frame.answer);
       return void (typeof frame.id === "string" && this.#calls.get(frame.id)?.(answer));
@@ -126,16 +127,34 @@ export class ListenerRoom implements ListenerPort {
       ));
     if (!known) return socket.close(CLOSED.refused, "sign-in");
     for (const one of this.#host.sockets())
-      if (one.state?.signed && one.state.id !== state.id) {
-        one.state = { ...one.state, signed: false };
+      if (one.state?.id !== state.id && this.#isOurs(one)) {
+        one.state = { ...one.state!, signed: false };
         one.close(CLOSED.replaced, "replaced");
         this.#lost();
       }
-    socket.state = { id: state.id, nonce: "", signed: true, at: this.#parts.now() };
+    const at = this.#parts.now();
+    socket.state = { id: state.id, nonce: "", signed: true, at, listener: this.#signsFor() };
     // Left alone it would keep the room awake for the rest of its time, after each connection.
     this.#late.get(state.id)?.();
     this.#late.delete(state.id);
     this.#frame(socket, { t: "ready" });
+  }
+
+  #signsFor(): string {
+    const { discord, origin } = this.#parts.settings;
+    return `${discord?.listenerKey} ${CHAT_PROTOCOL} ${origin}`;
+  }
+  /**
+   * Whether a listener that signed in is still the one these settings name. The host may hand its
+   * socket on to a service with another key. One that isn't hears nothing and is no longer heard.
+   */
+  #isOurs(socket: RoomSocket): boolean {
+    const { state } = socket;
+    if (!state?.signed) return false;
+    if (state.listener === this.#signsFor()) return true;
+    socket.state = { ...state, signed: false };
+    socket.close(CLOSED.refused, "sign-in");
+    return false;
   }
 
   closed(socket: RoomSocket): void {
@@ -167,7 +186,7 @@ export class ListenerRoom implements ListenerPort {
   ): { answer: Promise<CallAnswer>; id: string; at?: RoomSocket } {
     const id = randomToken(12);
     const busy = { ok: false, why: "slow-down" } as const;
-    const at = this.#host.sockets().find((one) => one.state?.signed);
+    const at = this.#host.sockets().find((one) => this.#isOurs(one));
     if (!at || this.#calls.size >= MAX_CALLS) return { id, answer: Promise.resolve(busy) };
     const answer = new Promise<CallAnswer>((resolve) => {
       const settle = (given: CallAnswer) => {

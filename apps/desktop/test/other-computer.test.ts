@@ -36,7 +36,7 @@ import {
   type ComputerStore,
   type OtherComputerRuntime,
 } from "../src/host/other-computer.ts";
-import { followEngine, MAX_REQUESTS_KEPT, startNotifications } from "../src/main/notifications.ts";
+import { followEngine, startNotifications } from "../src/main/notifications.ts";
 import { startHostRuntime } from "../src/host/runtime.ts";
 import { heldWaits } from "./machines/engine-box.ts";
 
@@ -1483,7 +1483,7 @@ describe("#2112: With Tailscale on this computer", () => {
   });
 });
 
-it("#3875 review: across 100 pairings again, questions answered meanwhile keep no more than MAX_REQUESTS_KEPT open", async () => {
+it("#3875 review: across 100 pairings, forgetting a computer closes its question exactly once", async () => {
   const count = 100;
   const local = await thisMac();
   const remote = await otherComputer(
@@ -1572,6 +1572,7 @@ it("#3875 review: across 100 pairings again, questions answered meanwhile keep n
     oldIds.add(homeId);
     await runtime.forget(homeId);
     expect(runtime.homeClients().has(homeId)).toBe(false);
+    expect(handles[i]!.closes).toBe(1);
     const question = await until(
       remote.owner.store,
       (state) => state.transcripts[key]?.questions[0],
@@ -1592,9 +1593,8 @@ it("#3875 review: across 100 pairings again, questions answered meanwhile keep n
       ),
     );
   }
-  // Each was answered while its computer was forgotten, so nothing here could match it. Past the
-  // limit the oldest were closed, and a stop closes what is kept: never more than the limit open.
-  expect(handles.filter((entry) => entry.closes === 1)).toHaveLength(count - MAX_REQUESTS_KEPT);
+  // Neither an answer while the computer is gone nor a new pairing closes a banner again.
+  expect(handles.every((entry) => entry.closes === 1)).toBe(true);
   notifications.stop();
   expect(handles.every((entry) => entry.closes === 1)).toBe(true);
   expect(statuses).toHaveLength(count);
@@ -1747,7 +1747,9 @@ it("#3971: a computer added again while its session is good keeps its id, its pl
   const store = sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox());
   const { runtime } = await app(await thisMac(), store);
   expect(await runtime.connect(await studio.link())).toEqual({ kind: "connected" });
-  const botId = await until(runtime.client.store, (state) => state.bots[0]?.id);
+  const first = await until(runtime.client.store, (state) => state.bots[0]);
+  const botId = first.id;
+  expect(first.createdAt).toEqual(expect.any(Number));
   const id = runtime.client.state.botHomeId!;
   expect(await runtime.rename(id, "Den")).toEqual({ state: "renamed" });
   const notifications = await switchesOver(runtime);
@@ -1763,6 +1765,12 @@ it("#3971: a computer added again while its session is good keeps its id, its pl
     [officeId, false],
   ]);
   expect(codeHomes(runtime)[0]).toMatchObject({ name: "Den", called: "Den" });
+  // Connecting can finish before the new session lists its bots. The switch follows this bot
+  // only once its creation time matches, even though the computer has the same id.
+  const back = await until(runtime.client.store, (state) =>
+    state.bots.find((bot) => bot.id === botId),
+  );
+  expect(back.createdAt).toBe(first.createdAt);
   expect((await notifications.get()).off).toEqual([botId]);
   // The next launch reads it by that id too, and its earlier session is let go there.
   await runtime.written();

@@ -16,7 +16,7 @@
     - group:
       - text: Denied Let Otto work without asking first
       - time
-      - paragraph: Otto still asks you before changes.
+      - paragraph: Ask before changes stayed on for Otto.
     - text: Otto finished without replying.
     - status
   - button "Attach files"

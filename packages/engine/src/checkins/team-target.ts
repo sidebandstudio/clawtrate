@@ -14,6 +14,9 @@ const LOST = "The original team chat is gone. Make a new routine in the team cha
 const EXPIRED =
   "The original team can no longer be restored. Make a new routine in the team chat you want.";
 
+/** Why a routine in a bot team's chat is given no files, however it is made or changed. */
+export const NO_TEAM_FILES = "A routine in a bot team's chat can't keep files.";
+
 /** For a new schedule, only the root of a team chat has a destination to hold. */
 export function teamChatRefusal(state: StateView, taskId: string): string | undefined {
   const target = state.teamDestination(taskId);
@@ -43,16 +46,21 @@ export function teamChatRefusal(state: StateView, taskId: string): string | unde
   return undefined;
 }
 
+/** The team chat the routine was made for, as it was then; undefined for any other routine. */
+const teamOf = (state: StateView, { id, target, taskId }: CheckIn): string | undefined =>
+  state.scheduledTeam(id, target === "one-task" ? (taskId ?? undefined) : undefined);
+
+/** Whether the routine was made for a bot team's chat, whatever became of the team since. */
+export const isOfTeam = (state: StateView, routine: CheckIn): boolean =>
+  teamOf(state, routine) !== undefined;
+
 /** Compared before dispatch, even when a routine is disabled and Run now is pressed. */
 export function teamHold(
   state: StateView,
   routine: CheckIn,
   at?: number,
 ): { pause: "team" | "team-lost"; reason: string } | undefined {
-  const saved = state.scheduledTeam(
-    routine.id,
-    routine.target === "one-task" ? (routine.taskId ?? undefined) : undefined,
-  );
+  const saved = teamOf(state, routine);
   if (saved === undefined) return undefined;
   if (saved === "unconfirmed") return { pause: "team-lost", reason: TEAM_UNCONFIRMED };
   const { taskId } = routine;

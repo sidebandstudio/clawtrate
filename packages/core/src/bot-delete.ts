@@ -36,6 +36,10 @@ export type FolderStatus = "own" | "shared" | "unknown";
 
 /** What the dialog showed of the bot. A delete is sent only while all of it is unchanged. */
 export type BotDeleteReview = {
+  /** How many apps the dialog said would go with the bot. */
+  reviewedApps?: number;
+  /** Which ones, on an engine that says so. */
+  reviewedAppIds?: string[];
   /** SHA-256 of the bot's whole name as the gateway gives it, however long; null when unlisted. */
   nameDigest: string | null;
   /** The gateway's creation record; null when it keeps none for this bot. */
@@ -65,6 +69,11 @@ export type BotDeleteRead = BotDeleteReview & {
   confirm: ConfirmTarget;
   /** The gateway lists the bot now. */
   listed: boolean;
+  /**
+   * On an engine: how far in its record this read goes, to send back with the delete, which then
+   * takes no message that came later.
+   */
+  seen?: number;
   /** The gateway's default bot, Clawtrate's Main Bot: never deleted from Clawtrate. */
   main: boolean;
   /**
@@ -72,6 +81,20 @@ export type BotDeleteRead = BotDeleteReview & {
    * are its tasks and leave the app with it. Shown only: a delete isn't held to them.
    */
   leads?: { team: string; chats: number }[];
+  /**
+   * Who waits for the bot's answer as this was read, each named by its id's bot now, on an engine
+   * that says so. `chat`: a person's message went on to the bot from that bot's chat, which waits.
+   * `team`: whose chat it was asked in. Shown only, as `leads` is.
+   */
+  waiting?: { bot: string; by: "bot" | "chat"; team: string | null }[];
+  /**
+   * The saved apps this bot made. Older engines take them with the bot.
+   */
+  apps?: { count: number; names: string[]; stay?: boolean };
+  /** The engine counts unsaved apps separately, including ones outside the list. */
+  unsavedApps?: number;
+  /** Which ones, from an engine that says so. */
+  unsavedAppIds?: string[];
   /** The bot's own routines, on an engine. Shown only, as `leads` is. */
   routines?: BotRoutinesNow;
   /** Deleted with its folder kept, `restoreBot` can put the bot back. Absent when it can't. */
@@ -134,8 +157,12 @@ export type ChangedReason =
   | "moved"
   /** Another bot now uses the folder, or other bots than the dialog named. */
   | "shared"
+  /** Another number of apps would go with it. */
+  | "apps"
   /** Anything else the dialog showed. */
   | "changed"
+  /** Someone wrote to the bot, or it did, after the dialog read it (`BotDeleteRead.seen`). */
+  | "messages"
   /** Removing files was asked for a bot whose folder can't be offered for removal. */
   | "files";
 
@@ -253,8 +280,23 @@ export const nameDigestOf = (name: string | null): string =>
 export const confirmMatches = (typed: string, target: ConfirmTarget): boolean =>
   typed.trim() === target.text;
 
+/** The apps that go with a bot or a chat because nobody saved them, as the engine said it. */
+export type UnsavedApps = { unsavedApps?: number; unsavedAppIds?: string[] };
+
+/** What a question said of the apps that go, to send back with the delete. */
+export const reviewedAppsOf = ({ unsavedApps, unsavedAppIds }: UnsavedApps) => ({
+  ...(unsavedApps && { reviewedApps: unsavedApps }),
+  ...(unsavedApps && unsavedAppIds && { reviewedAppIds: [...unsavedAppIds] }),
+});
+
+/** Whether the same apps go now as a question said: by their number where one names none. */
+export const sameApps = (said: UnsavedApps, now: UnsavedApps): boolean =>
+  (said.unsavedApps ?? 0) === (now.unsavedApps ?? 0) &&
+  (now.unsavedAppIds ?? []).every((id) => said.unsavedAppIds?.includes(id) ?? true);
+
 /** What of a read the dialog showed, to send back with the delete. */
 export const reviewOf = (read: BotDeleteRead): BotDeleteReview => ({
+  ...reviewedAppsOf(read),
   nameDigest: read.nameDigest,
   createdAt: read.createdAt,
   workspace: read.workspace,

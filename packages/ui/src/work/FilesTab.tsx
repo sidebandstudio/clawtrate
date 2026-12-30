@@ -24,6 +24,7 @@ import {
   type ReactNode,
 } from "react";
 import { clockTime } from "../format.ts";
+import { menuHasKeyboard } from "../window-keys.ts";
 import {
   BackIcon,
   FileIcon,
@@ -564,6 +565,7 @@ export function FilesTab({
 
   // Escape goes Back while docked; ⌘[ goes Back anywhere in Files.
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (menuHasKeyboard()) return;
     if ((event.metaKey || event.ctrlKey) && event.key === "[") {
       event.preventDefault();
       back();
@@ -786,6 +788,12 @@ export function FilesTab({
           wide={wide}
           onWide={onWide}
           creature={creature}
+          sentToCompare={
+            connection.engine === true
+              ? (request, kind) =>
+                  transcript ? filesToCompare(transcript, sent.rows, request, kind) : []
+              : undefined
+          }
         />
       )}
       {level.kind === "artifact" && (

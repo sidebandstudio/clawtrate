@@ -1,0 +1,10 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - heading "Set up your first bot" [level=1]
+  - group "Claude Code":
+    - status: Waiting for Claude Code
+    - button "Cancel"
+  - button "Resume"
+  - status
+- status

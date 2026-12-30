@@ -98,7 +98,7 @@
       - button "Knowledge"
     - region "Permissions":
       - heading "Permissions" [level=3]
-      - text: Ask before changes Otto can change or delete files and run commands without checking with you.
+      - text: Ask before changes Otto can change or delete files and run commands without checking with you. A change here applies from the next run. To end a run, open its chat and press Stop.
       - switch "Ask before changes"
       - button "Rules None"
     - region "Where it works":
@@ -129,7 +129,7 @@
   - heading "This Mac removes" [level=3]
   - list:
     - listitem: Otto, with its settings and its place in your sidebar
-    - listitem: Its tasks
+    - listitem: Its tasks, with the files sent in them
     - listitem: Its routines
     - listitem: Its folder, with its job, instructions, memory, skills and files
   - checkbox "Also remove this bot's folder" [checked]

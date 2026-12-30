@@ -78,10 +78,9 @@ function engine(...turns: ScriptStep[][]) {
 }
 
 const BY_ITSELF =
-  "Ada can answer by itself and read most files on the computer it runs on. " +
-  "It asks before it changes files or runs a command.";
-const HELPERS =
-  "While Ada asks before changes, it can't hand parts of its work to helper agents on OpenCode.";
+  "With Ask before changes on, Ada can answer by itself and read most files on the computer it " +
+  "runs on, and asks before it changes files or runs a command.";
+const HELPERS = "While this is on, helper agents stay off.";
 
 it("#6641: says what a bot does by itself and when it asks once, in the first chat a person writes in", async () => {
   const e = engine(without("helpers"), without("helpers"), without("helpers"));
@@ -91,6 +90,20 @@ it("#6641: says what a bot does by itself and when it asks once, in the first ch
   await e.write(second);
   expect(e.said(second)).toEqual([BY_ITSELF]);
   expect(e.said(first)).toEqual([]);
+});
+
+it("#6994: the line an older chat keeps promises asking only with the setting on, so it holds once that is off", async () => {
+  const e = engine(without("helpers"), []);
+  const taskId = await e.chat();
+  await e.write(taskId);
+  await e.command("bot.update", { botId: "ada", permissions: "full" });
+  await e.write(taskId);
+  const [line, ...more] = e.said(taskId);
+  expect(more).toEqual([]);
+  expect(line).toMatch(
+    /^With Ask before changes on, Ada can .*, and asks before it changes files/u,
+  );
+  expect(line).not.toContain("It asks");
 });
 
 it("#6641: never says it in a chat that a routine or another bot began, also once a person writes there", async () => {
@@ -126,7 +139,7 @@ it("#6641: the chat names nothing the bot works without, also when that changes;
   expect(e.inSettings()).toBe(HELPERS);
   await e.write(taskId);
   expect(e.said(taskId)).toEqual([BY_ITSELF]);
-  expect(e.inSettings()).toBe(`${HELPERS} It also works without the tools you added to OpenCode.`);
+  expect(e.inSettings()).toBe("While this is on, helper agents and your own tools stay off.");
 });
 
 it("#6641: the chat's line says that the bot's rules hold too", async () => {
@@ -141,13 +154,13 @@ it.each<[AskPart[], string]>([
   [["helpers"], HELPERS],
   [
     ["helpers", "agent", "plugins"],
-    `${HELPERS} It also works without the agent and the plugins you added to OpenCode.`,
+    "While this is on, helper agents and your own agents and plugins stay off.",
   ],
   [
     ["helpers", "agent", "tools", "plugins"],
-    `${HELPERS} It also works without the agent, the tools and the plugins you added to OpenCode.`,
+    "While this is on, helper agents and your own agents, tools and plugins stay off.",
   ],
-  [["tools"], "While Ada asks before changes, it works without the tools you added to OpenCode."],
+  [["tools"], "While this is on, your own tools stay off."],
 ])("#6641: the bot's settings name %j, and nothing else", async (parts, line) => {
   const e = engine(without(...parts));
   await e.write(await e.chat());
@@ -178,7 +191,7 @@ it("#5080: a bot's settings say it too, only while the bot asks first and on tha
   const e = engine(without("helpers", "tools"), []);
   expect(e.inSettings()).toBe(HELPERS);
   await e.write(await e.chat());
-  expect(e.inSettings()).toBe(`${HELPERS} It also works without the tools you added to OpenCode.`);
+  expect(e.inSettings()).toBe("While this is on, helper agents and your own tools stay off.");
   await e.command("bot.update", { botId: "ada", permissions: "full" });
   expect(e.inSettings()).toBeUndefined();
   await e.command("bot.update", { botId: "ada", permissions: "ask" });

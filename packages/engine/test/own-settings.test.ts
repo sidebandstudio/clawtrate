@@ -799,6 +799,20 @@ describe("#4239: Undo of a bot's own setting, and what the bot is told, when som
     expect(d.lines().map((line) => line.undone)).toEqual([false, true]);
   });
 
+  it("#7094: an Undo on a full disk can be pressed again, and then it does what it says", async () => {
+    const d = direct();
+    const instructions = d.file("AGENTS.md").text;
+    await d.run(setInstructions, { text: "# Mine\n" });
+    const { changeId } = d.lines()[0]!;
+    const full = d.failing("bot.setting.undoing", () => {
+      throw Object.assign(new Error("database or disk is full"), { errcode: 13 });
+    });
+    expect(() => d.undo(changeId, full)).toThrow(unfinished);
+    expect(d.file("AGENTS.md").text).toBe("# Mine\n");
+    d.undo(changeId);
+    expect(d.file("AGENTS.md").text).toBe(instructions);
+  });
+
   it("#4239: an Undo that can't be kept writes nothing, and one that meets a newer edit leaves it", async () => {
     const d = direct();
     const instructions = d.file("AGENTS.md").text;

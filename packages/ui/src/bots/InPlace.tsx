@@ -11,8 +11,10 @@ import {
   type Bot,
 } from "@clawtrate/core";
 import { useEffect, useId, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
+import { composing } from "../held-keys.ts";
 import { sentence } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { keptSheet, useKeptSheet } from "../kept-sheets.ts";
 
 /** Text as a save compares it: spaces collapsed and the ends trimmed. */
 const plain = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -36,7 +38,11 @@ export const submitsOn = (event: {
   repeat: boolean;
   isComposing: boolean;
   keyCode?: number;
-}) => event.key === "Enter" && !event.repeat && !event.isComposing && event.keyCode !== 229;
+}) => event.key === "Enter" && !event.repeat && !composing(event);
+
+/** What was typed in a field that closed before it could save, and the value it was typed over. */
+export type KeptText = { text: string; over: string };
+const openEditors = new WeakMap<KeptText, () => boolean>();
 
 /** What an emptied field that can't be empty says, instead of sending (a name). */
 export const NEEDS_A_NAME = "A bot needs a name.";
@@ -56,6 +62,7 @@ export function InPlaceField({
   className,
   testId,
   saves = true,
+  keptAs = null,
   onSave,
   onDone,
 }: {
@@ -75,13 +82,17 @@ export function InPlaceField({
   testId: string;
   /** False while the value can't be changed here: the field keeps its text and sends nothing. */
   saves?: boolean;
+  /** Its key among the kept sheets (`kept-sheets.ts`): it opens on the text left there. */
+  keptAs?: string | null;
   /** Throws to keep the field open with the error's words under it. */
   onSave: (text: string) => Promise<void>;
-  /** `saved` is false when nothing was sent. */
-  onDone: (saved: boolean) => void;
+  /** A reopened field's save finished on its earlier row, so this one needs to read it. */
+  onDone: (saved: boolean, from?: "reopened") => void;
 }) {
   const ref = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
-  const [text, setText] = useState(value);
+  const [text, setText] = useState(() => (keptAs && keptSheet<KeptText>(keptAs)?.text) || value);
+  const draft: KeptText | null = plain(text) === plain(value) ? null : { text, over: value };
+  const over = useKeptSheet(keptAs, draft);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Whether the error refuses the text, as against a label changed elsewhere: only a refusal is red.
@@ -94,6 +105,22 @@ export function InPlaceField({
     ref.current?.select();
   }, []);
 
+  // A save can finish after the field was reopened with the same draft. Only a mounted
+  // copy can close its editor. Never keep the editor alive with the draft after it leaves.
+  useEffect(() => {
+    if (!keptAs || !draft) return;
+    openEditors.set(draft, () => {
+      if (settled.current || !ref.current) return false;
+      settled.current = true;
+      over();
+      onDone(true, "reopened");
+      return true;
+    });
+    return () => {
+      openEditors.delete(draft);
+    };
+  });
+
   const commit = async () => {
     if (busy || settled.current || !saves) return;
     if (!allowEmpty && emptyWords && !plain(text)) {
@@ -105,6 +132,7 @@ export function InPlaceField({
     const next = fieldSends(text, value, allowEmpty);
     if (next === null) {
       settled.current = true;
+      over();
       onDone(false);
       return;
     }
@@ -112,9 +140,12 @@ export function InPlaceField({
     setError(null);
     try {
       await onSave(next);
-      // Left by Escape, or given way to another field, while the save was out: whatever is open
-      // now, and its text, isn't this save's to end.
-      if (settled.current || !ref.current) return;
+      if (settled.current || !ref.current) {
+        const copy = keptAs && keptSheet<KeptText>(keptAs);
+        if (copy && copy.text === text && copy.over === value && !openEditors.get(copy)?.()) over();
+        return;
+      }
+      over();
       settled.current = true;
       onDone(true);
     } catch (failure) {
@@ -143,6 +174,7 @@ export function InPlaceField({
       setError(null);
     },
     onKeyDown: (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      if (composing(event)) return event.stopPropagation();
       if (event.key === "Enter") {
         event.preventDefault();
         const { repeat, isComposing, keyCode } = event.nativeEvent;
@@ -151,6 +183,7 @@ export function InPlaceField({
         event.preventDefault();
         event.stopPropagation();
         settled.current = true;
+        over();
         onDone(false);
       }
       // The rail's and the pane's own keys belong to their rows, not the field.

@@ -218,6 +218,7 @@ it("#6796: after a rename the menu, the questions before deleting and settling, 
   await press("Cancel");
   await menu(earlier);
   await press("Delete…");
+  await waitUntil(() => asked() !== "", "the question before deleting");
   expect(asked()).toBe("Delete “Orders · Lark and Moss”?");
   await press("Cancel");
 

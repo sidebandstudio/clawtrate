@@ -21,16 +21,21 @@ export type ListedDevice = {
   cantChange?: true;
   /** Beside `cantChange`: another device of this person's, which they may remove. */
   mayRemove?: true;
+  /** The team member the device belongs to, when the engine names them. */
+  person?: string;
   /** Another person's or their own, with a team: who made the code it joined with (`JoinedNotice`). */
   by?: MadeBy;
   /** They may say so, there: with a `team`, it then does more than approve their bots' emails. */
   mayMark?: "alone" | "team";
   /** Beside `mayMark`: it is shown nothing there until they say so. */
   waits?: true;
-  /** Beside `mayMark`: an iPhone, whose app can't send an email yet. */
+  /**
+   * An iPhone, whatever it is called. Told on the engine's own computer alone, and by an older engine
+   * only beside `mayMark`. Its app can't send an email yet.
+   */
   iphone?: true;
   /**
-   * Beside `iphone`: whether its app has said it can show the code to be marked. Absent from an
+   * Beside `iphone` and `mayMark`: whether its app has said it can show the code to be marked. Absent from an
    * engine that doesn't tell.
    */
   markCode?: boolean;

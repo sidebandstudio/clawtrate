@@ -62,6 +62,7 @@ import { APP_SETTINGS_TOOLS } from "./app-settings.ts";
 import { listBotTeams, proposeBotTeam } from "./bot-teams.ts";
 import { cutResult } from "./limits.ts";
 import { asksFirst, askPerson, NotAllowed } from "./asking.ts";
+import { hidesPaths } from "./key-review.ts";
 import { DECLINE } from "../turns/commands.ts";
 import { makeBot } from "./make-bot.ts";
 import { forgetTool, MEMORY_TOOLS_ELSEWHERE, rememberTool, replaceMemoryTool } from "./memory.ts";
@@ -94,6 +95,8 @@ import { RUN_SETTING_TOOLS } from "./run-settings.ts";
 import { ACCESS_TOOLS } from "./access-settings.ts";
 import { ASKED_BOT_TOOLS } from "./asked-bots.ts";
 import { removeSubscription, SETTING_CHANGE_TOOLS } from "./change-setting.ts";
+import { APPS_OFF } from "../apps/on.ts";
+import { makeWidget, updateWidget, widgetGuide } from "./widgets.ts";
 import { APP_TOOLS } from "./apps.ts";
 import { listRoutines, ROUTINE_TOOLS } from "./routines.ts";
 import { scheduleCheckIn } from "./schedule-check-in.ts";
@@ -123,7 +126,13 @@ import {
 
 export const MCP_PATH = "/mcp";
 /** What may leave a stored file that nothing holds. */
-const SWEPT_AFTER = new Set(["task.deleted", "bot.purged", "turn.cancelled", "file.dropped"]);
+const SWEPT_AFTER = new Set([
+  "task.deleted",
+  "bot.purged",
+  "turn.cancelled",
+  "file.dropped",
+  "checkin.purged",
+]);
 /** A request's body is read up to this many bytes; a longer one is answered 413. */
 export const MAX_TOOL_REQUEST_BYTES = 256 * 1024;
 /**
@@ -137,6 +146,8 @@ export const MAX_CALLS_HELD = 32;
 export const PROGRESS_MS = 20_000;
 /** One agent session holds at most this many tickets, or receipts, not yet taken; the oldest go. */
 export const MAX_PROOFS_HELD = 64;
+
+const WIDGET_TOOLS: readonly Tool[] = [widgetGuide, makeWidget, updateWidget];
 
 export const TOOLS: readonly Tool[] = [
   renameBot,
@@ -152,7 +163,8 @@ export const TOOLS: readonly Tool[] = [
   messageTask,
   scheduleCheckIn,
   ...ROUTINE_TOOLS,
-  ...APP_TOOLS,
+  ...(APPS_OFF === undefined ? APP_TOOLS : []),
+  ...WIDGET_TOOLS,
   makeBot,
   listBotTeams,
   proposeBotTeam,
@@ -278,6 +290,8 @@ export const MANAGING: ReadonlySet<Tool> = new Set([
  * beside them that only read stay out.
  */
 export const OWNERS_CHANGES: ReadonlySet<Tool> = new Set<Tool>([
+  makeWidget,
+  updateWidget,
   setMacAccess,
   setMacLevel,
   ...ACCESS_TOOLS,
@@ -353,6 +367,8 @@ export interface ToolEndpointOptions {
   /** The store in `home`, when the engine shares it; else the endpoint opens it. */
   files?: FileStore;
   clock?: { now(): number };
+  /** The engine's log, told why a page's temporary browser failed. */
+  log?: (line: string) => void;
 }
 
 /** A task that the engine's Mac is held for now, and each change of it. */
@@ -419,6 +435,7 @@ interface Grant {
           existed?: true;
           refused?: true;
           refusedFiles?: FilesRefused;
+          forPerson?: string;
           placed?: (itemId: string) => void;
         }
       >
@@ -609,9 +626,14 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
 
   // A turn's end ends what waits on it, and so does a Stop of it: an answer given meanwhile is a
   // message, not one for a call being cut off. A question it asked stays open. The files of a deleted
-  // task, a purged bot, a cancelled message and a dropped file go.
+  // task, a purged bot or routine, a cancelled message and a dropped file go, and those a routine is
+  // given no more.
   const unsubscribe = record.subscribe((event) => {
-    if (SWEPT_AFTER.has(event.kind)) sweepFiles();
+    if (
+      SWEPT_AFTER.has(event.kind) ||
+      (event.payload.files !== undefined && event.kind === "checkin.changed")
+    )
+      sweepFiles();
     if (event.kind === "computer.changed" && event.payload.on === false) {
       const { botId, taskId } = event.payload;
       if (taskId === undefined) computer?.revoke(botId);
@@ -713,6 +735,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     ...(options.help === undefined ? {} : { help: options.help }),
     checks,
     now: () => clock.now(),
+    ...(options.log === undefined ? {} : { log: options.log }),
     ...(options.skills === undefined ? {} : { skills: options.skills() }),
     botsRoot,
     ...(grant.elsewhere && { elsewhere: true }),
@@ -811,19 +834,25 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     sendsFiles,
     work,
     known,
-  }: Pick<Grant, "botId" | "elsewhere" | "sendsFiles" | "work" | "known">): readonly Tool[] =>
-    work
-      ? workTools(google)
-      : elsewhere
-        ? sendsFiles
-          ? TOOLS_SENDING
-          : TOOLS_ELSEWHERE
-        : [
-            ...TOOLS,
-            ...macTools,
-            ...google,
-            ...(options.t3Code === undefined ? [] : t3CodeTools(botId, known)),
-          ];
+  }: Pick<Grant, "botId" | "elsewhere" | "sendsFiles" | "work" | "known">): readonly Tool[] => {
+    if (work) return workTools(google);
+    const tools = elsewhere
+      ? sendsFiles
+        ? TOOLS_SENDING
+        : TOOLS_ELSEWHERE
+      : [
+          ...TOOLS,
+          ...macTools,
+          ...google,
+          ...(options.t3Code === undefined ? [] : t3CodeTools(botId, known)),
+        ];
+    return options
+      .devices?.()
+      ?.list()
+      .some((phone) => phone.widgets)
+      ? tools
+      : tools.filter((tool) => !WIDGET_TOOLS.includes(tool));
+  };
   const t3CodeTools = (botId: string, known: boolean): readonly Tool[] => {
     const deny = record.view((state) => state.bot(botId)?.rules?.deny) ?? [];
     const changes = givesT3Changes(deny, known);
@@ -966,6 +995,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         let placed: ((itemId: string) => void) | undefined;
         let refused: true | undefined;
         let refusedFiles: FilesRefused | undefined;
+        let forPerson: string | undefined;
         let isError = false;
         const settled = grant.elsewhere ? undefined : saysUnderWay(extra);
         const notHandedOff = () => {
@@ -1079,7 +1109,11 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             if (!done && (asking || ruleAsked || must)) {
               unheld = false;
               unasked = !ruleAsked && !must && tool.allowed?.(input, call) === true;
-              if (!unasked) approved = await askPerson(tool, input, call, held, ruleAsked);
+              if (!unasked) {
+                // No await between confirmation and the synchronous write of a schedule.
+                const confirm = await askPerson(tool, input, call, held, ruleAsked);
+                approved = confirm();
+              }
             }
           }
           heldToTeam();
@@ -1093,7 +1127,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             ...(unheld && { unheld }),
           });
           keepChanges(record, botsRoot, before, { turnId });
-          ({ text, startedTaskId, png, title, existed, placed } =
+          ({ text, startedTaskId, png, title, existed, placed, forPerson } =
             typeof result === "string" ? { text: result } : result);
         } catch (error) {
           isError = true;
@@ -1101,11 +1135,14 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             text = error.message;
             title = error.title;
             placed = error.placed;
+            forPerson = error.forPerson;
             // It refuses only before it starts a task, so the message went to no bot. When that is
             // how its card ended, the card says it.
             if (tool === messageBot && !(error instanceof NotAllowed)) {
               refused = true;
-              refusedFiles = error.files;
+              const { files } = error;
+              const hidden = record.view((state) => hidesPaths(state, [files?.name]));
+              refusedFiles = files && hidden ? { why: files.why } : files;
             }
           } else if (error instanceof BotError) text = sentence(error.message);
           else {
@@ -1136,6 +1173,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           ...(!isError && existed === true ? { existed } : {}),
           ...(refused === true ? { refused } : {}),
           ...(refusedFiles === undefined ? {} : { refusedFiles }),
+          ...(forPerson === undefined ? {} : { forPerson }),
         };
         if (claim !== undefined && Object.keys(titled).length > 0)
           grant.onCall?.({ ...claim, tool: tool.name, ...titled });
@@ -1219,13 +1257,14 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     for (const tool of tools) {
       register(server, tool, context, grant, call, madeIn, limitAsks, file);
     }
-    // A send or a start in T3 Code this session isn't offered, called all the same: it says why not.
+    // A program may still call a tool it saw before a phone was unpaired or a rule changed.
     // Real work from a private chat has nothing of T3 Code's, as any tool not on its list.
-    if (!grant.elsewhere && !grant.work && options.t3Code !== undefined) {
+    if (!grant.work) {
       const called = new Set(
         asked.flatMap(({ method, params }) => (method === "tools/call" ? [params?.name] : [])),
       );
-      for (const tool of T3_CODE_CHANGES)
+      const changes = !grant.elsewhere && options.t3Code !== undefined ? T3_CODE_CHANGES : [];
+      for (const tool of [...changes, ...WIDGET_TOOLS])
         if (called.has(tool.name) && !tools.includes(tool))
           register(server, tool, context, grant, call, madeIn);
     }
@@ -1238,6 +1277,14 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         ({ method, params }) =>
           method === "tools/call" && params?._meta?.progressToken !== undefined,
       );
+    if (streams && !response.shouldKeepAlive) {
+      // The transport explicitly asks for keep-alive on progress streams. Set a header so
+      // Node merges writeHead through setHeader, and keep this reply's connection policy.
+      response.setHeader("Connection", "close");
+      const setHeader = response.setHeader.bind(response);
+      response.setHeader = (name, value) =>
+        setHeader(name, name.toLowerCase() === "connection" ? "close" : value);
+    }
     const transport = new StreamableHTTPServerTransport({ enableJsonResponse: !streams });
     response.once("close", () => void server.close().catch(() => {}));
     await server.connect(transport);

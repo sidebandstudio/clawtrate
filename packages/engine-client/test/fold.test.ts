@@ -27,6 +27,7 @@ import {
   type Message,
   type ServerFrame,
   type StoredEvent,
+  type Turn,
   type WorkItem,
 } from "@clawtrate/engine/wire";
 import {
@@ -44,6 +45,7 @@ import { refusal, welcomed } from "../src/fold/connection.ts";
 import {
   applyEvents,
   applyLive,
+  earlierFrom,
   fromSnapshot,
   shownRecord,
   withoutOwn,
@@ -175,6 +177,82 @@ describe("the task record", () => {
       model: null,
       reportedEffort: "low",
     });
+  });
+
+  it("#6788: a run keeps the model it asked for beside the one reported, and says so where none was recorded", () => {
+    const started = (model?: string) =>
+      applyEvents(empty, [
+        event("message.sent", {
+          ...{ messageId: "m1", role: "person", ordinal: 1, text: "Go", startsTurn: "u1" },
+        }),
+        event("turn.began", { turnId: "u1", ...(model !== undefined && { model }), handed: true }),
+      ]);
+    const ended = (model: string | undefined, end: Record<string, unknown>) =>
+      applyEvents(started(model), [
+        event("turn.ended", { turnId: "u1", status: "finished", handed: true, ...end }),
+      ]);
+    const run = (record: ReturnType<typeof started>) => {
+      const { model, asked } = transcriptOf("t1", record, 1).runs[0]!;
+      return { model, asked };
+    };
+    const model = "opencode/fern-1:free";
+    // Until it ends, only what it asked for is known.
+    expect(run(started(model))).toEqual({ model: null, asked: { model } });
+    expect(run(ended(model, {}))).toEqual({ model: null, asked: { model, unrecorded: true } });
+    // The same one reported needs no second name; another stands beside it.
+    expect(run(ended("fern-1", { ranModel: "fern-1" }))).toEqual({
+      model: "fern-1",
+      asked: undefined,
+    });
+    expect(run(ended("fern-1", { ranModel: "moss-2" }))).toEqual({
+      ...{ model: "moss-2", asked: { model: "fern-1" } },
+    });
+    // One with its maker, which the engine keeps only from the list of the run's subscription.
+    const on = { subscriptionId: "opencode" };
+    expect(run(ended(model, { ...on, ranModel: model }))).toEqual({ model, asked: undefined });
+    expect(run(ended("fern-1", { ...on, ranModel: model }))).toEqual({
+      ...{ model, asked: { model: "fern-1" } },
+    });
+    // From a run whose subscription isn't known, and what no list could have, count as none.
+    for (const end of [
+      { ranModel: model },
+      ...["https://private.invalid/m", "/folder/name", "a/../b", "private.invalid/m", "a b/c"].map(
+        (ranModel) => ({ ...on, ranModel }),
+      ),
+    ])
+      expect(run(ended("fern-1", end)), JSON.stringify(end)).toEqual({
+        ...{ model: null, asked: { model: "fern-1", unrecorded: true } },
+      });
+    // One that asked for the program's own pick names none, and none is taken from elsewhere.
+    expect(run(ended(undefined, {}))).toEqual({ model: null, asked: undefined });
+    // A model it refused, and a run its program never had, used none. What was typed as a model with
+    // a slash may be a folder: it is one only once a program took it.
+    for (const end of [
+      { status: "failed", failureKind: "model-refused", failureChoice: model },
+      { status: "stopped", handed: false },
+    ]) {
+      expect(run(ended("fern-1", end))).toEqual({ model: null, asked: { model: "fern-1" } });
+      expect(run(ended(model, end))).toEqual({ model: null, asked: undefined });
+    }
+    // Put back to wait, its next attempt may ask for another.
+    const waits = applyEvents(started(model), [event("turn.requeued", { turnId: "u1" })]);
+    expect(run(waits).asked).toBeUndefined();
+    // As the agents' lists have them.
+    for (const id of ["gpt-5.4", "opus[1m]", "a/b-3.5", "a/b/c-3.5:free", "a/c:8b", "a/@b/c/d"])
+      expect(run(ended(id, {})).asked, id).toEqual({ model: id, unrecorded: true });
+    // Neither an address, a place on a disk nor free text is a model's name.
+    const host = "private.invalid";
+    const number = [192, 0, 2, 1].join(".");
+    for (const odd of [
+      ...[`https://${host}/m`, host, `${host}/m`, "localhost:8080/v1"],
+      ...[number, `${number}:80`, `${number}/m`, `a/${number}/m`, "me@private/m"],
+      ...["a/me:pw@private/m", "a/private:8080/m", `a/${host}/m`, `me@${host}`],
+      ...["/folder/name", "~/m", "C:\\m", "C:/m", "./m", "../m", "a/../b", "a/./b", "a//b", "a/"],
+      ...["src/index.ts", "folder/name/m.gguf", "a/b/c/d/e", ".env", "a\nb", "a b", "a/b c"],
+      "x".repeat(101),
+      `a/${"x".repeat(99)}`,
+    ])
+      expect(run(ended(odd, {})).asked, odd).toBeUndefined();
   });
 
   it("#6491: a new attempt replaces its request and an end replaces the whole report", () => {
@@ -1385,6 +1463,21 @@ describe("approvals", () => {
     ]);
   });
 
+  it("#5718: a Read from an older engine and a scoped Read both leave shared approvals at once or deny", () => {
+    const read = { kind: "tool", tool: "Read" } as const;
+    const readScope = { kind: "read_folder", path: "/work/May" } as const;
+    for (const action of [{ ...read, exact: true as const }, { ...read, readScope }, read]) {
+      const request = ask(o("allow_once", "always_allow", "decline"), { action });
+      expect(approvalCard(request, null).allowedDecisions).toEqual(["allow-once", "deny"]);
+      expect(optionFor(request, "allow-always")).toBeUndefined();
+    }
+    expect(allowedActionOf({ ...read, readScope, on: "studio" })).toEqual({
+      ...readScope,
+      on: "studio",
+    });
+    expect(allowedActionOf({ ...read, exact: true })).toEqual(read);
+  });
+
   it("#3705: a connector approval from an older engine offers only Allow once and Deny", () => {
     const request = ask(o("allow_once", "always_allow", "decline"), {
       action: { kind: "tool", tool: "mcp__mail__send", exact: true },
@@ -1393,6 +1486,38 @@ describe("approvals", () => {
     expect(optionFor(request, "allow-always")).toBeUndefined();
     expect(optionFor(request, "allow-once")).toBe("allow_once");
     expect(optionFor(request, "deny")).toBe("decline");
+  });
+
+  it("#7288: Only these files leaves a change of a listed file with just one use, for the bot that has the rule", () => {
+    const request = ask(o("allow_once", "always_allow", "decline"), {
+      action: { kind: "file_change", paths: ["/work/notes.md"], exact: true },
+    });
+    const record = { ...empty, requests: [request] };
+    const rules = { deny: [], writeOnly: ["notes.md"] };
+    const ada = { id: "ada", name: "Ada" };
+    const bo = { id: "bo", name: "Bo", rules };
+    const offered = (bots: (typeof ada)[]) =>
+      transcriptOf("t1", record, 1, undefined, bots).approvals[0]!.allowedDecisions;
+    const limited = { ...ada, rules };
+    expect(offered([bo, limited])).toEqual(["allow-once", "deny"]);
+    expect(offered([bo, ada])).toEqual(["allow-once", "allow-always", "deny"]);
+    expect(optionFor(request, "allow-always", rules)).toBeUndefined();
+    expect(optionFor(request, "allow-once", rules)).toBe("allow_once");
+    expect(optionFor(request, "deny", rules)).toBe("decline");
+  });
+
+  it("#7289: the last command that fits offers Always allow and one character more leaves Allow once and Deny", () => {
+    const command = (size: number) =>
+      ask(o("accept", "acceptForSession", "decline"), {
+        action: { kind: "command", command: "x".repeat(size), exact: true },
+      });
+    expect(approvalCard(command(4096), null).allowedDecisions).toEqual([
+      "allow-once",
+      "allow-always",
+      "deny",
+    ]);
+    expect(approvalCard(command(4097), null).allowedDecisions).toEqual(["allow-once", "deny"]);
+    expect(optionFor(command(4097), "allow-always")).toBeUndefined();
   });
 
   it("#3705: offers Always allow, the engine's own, only for an exact action, sent as the option that allows once", () => {
@@ -1857,7 +1982,10 @@ describe("the shell and the connection", () => {
       connectedAt: 9,
       hello: 1,
       pushKinds: false,
+      pushOffUntil: false,
       pushBotCode: false,
+      pushWidgets: false,
+      pushActivities: false,
       routineRestore: false,
       macComputer: false,
     });
@@ -1889,6 +2017,9 @@ describe("the shell and the connection", () => {
     expect(
       welcomed(initialState.connection, { ...welcome, scopes: [], pushKinds: true }, 9).pushKinds,
     ).toBe(true);
+    expect(
+      welcomed(connection, { ...welcome, scopes: [], pushActivities: true }, 10),
+    ).toMatchObject({ pushWidgets: false, pushActivities: true });
     // An engine that keeps a deleted routine to put back says so; one from before says nothing.
     expect(
       welcomed(initialState.connection, { ...welcome, scopes: [], routineRestore: true }, 9)
@@ -3283,6 +3414,55 @@ describe("a task a bot started with start_task", () => {
       expect(whose(record(live.messages as Message[]))).toEqual(theirs);
     });
 
+    it("#5980: the line for messages too large to show stays when the message below it is taken back", () => {
+      const all = record([message("m1", 5), message("m2", 6), message("m3", 7)]);
+      const gone = (messageId: string) => event("turn.cancelled", { turnId: "u9", messageId });
+      const shown = (now: TaskRecord) =>
+        transcriptOf("a1", now, 5, undefined, bots).items.map(({ id }) => id);
+      const above = { below: "m1", from: "large", tooLarge: true as const };
+      const held = { ...all, skipped: [above] };
+      expect(shown(held)).toEqual(["too-large-messages:large", "m1", "m2", "m3"]);
+      const once = applyEvents(held, [gone("m1")]);
+      expect(shown(once)).toEqual(["too-large-messages:large", "m2", "m3"]);
+      // The page before is still read from what was passed over, not from the message now below it.
+      expect(earlierFrom(once)).toBe("large");
+      expect(shown(applyEvents(once, [gone("m2")]))).toEqual(["too-large-messages:large", "m3"]);
+
+      // Two such places that meet have one line, whichever of them was too large.
+      const line = { below: "m2", from: "line" };
+      const both = { ...all, skipped: [above, line] };
+      expect(shown(applyEvents(both, [gone("m1")]))).toEqual([
+        "too-large-messages:large",
+        "m2",
+        "m3",
+      ]);
+      const other = { ...line, tooLarge: true as const };
+      const hidden = { ...all, skipped: [{ below: "m1", from: "hidden" }, other] };
+      const met = applyEvents(hidden, [gone("m1")]);
+      expect(shown(met)).toEqual(["too-large-messages:hidden", "m2", "m3"]);
+      expect(earlierFrom(met)).toBe("hidden");
+      // A message with nothing passed over above it takes no line with it.
+      expect(applyEvents(both, [gone("m3")]).skipped).toBe(both.skipped);
+    });
+
+    it("#6307: a waiting message that moves to where it ran leaves the line for messages too large to show in its place", () => {
+      const all = record([message("m1", 5), message("m2", 6), message("m3", 7)]);
+      const waits = { id: "u9", messageId: "m1", status: "queued" } as Turn;
+      const skipped = [{ below: "m1", from: "large", tooLarge: true as const }];
+      const held = { ...all, turns: [waits], skipped };
+      const moves = [
+        event("turn.began", { turnId: "u9", handed: true, ordinal: 8 }),
+        event("message.steered", { messageId: "m1", turnId: "u1", queuedTurnId: "u9", ordinal: 8 }),
+      ];
+      for (const moved of moves) {
+        const now = applyEvents(held, [moved]);
+        expect(now.messages.map(({ id }) => id)).toEqual(["m2", "m3", "m1"]);
+        expect(now.skipped).toEqual([{ ...skipped[0], below: "m2" }]);
+        // The page before is still read from what was passed over.
+        expect(earlierFrom(now)).toBe("large");
+      }
+    });
+
     it("F-565: never waits in the person's outbox while its turn is queued", () => {
       const queued = applyEvents(record([]), [
         event("message.sent", {
@@ -3835,5 +4015,154 @@ describe("a bot's questions and the person's answers", () => {
       expect(item).not.toHaveProperty("sender");
       expect(item).not.toHaveProperty("brief");
     }
+  });
+});
+
+describe("#7782: a bot's answer to a question asked in a thread", () => {
+  const person = (messageId: string, ordinal: number, more: Record<string, unknown>) =>
+    event("message.sent", { messageId, role: "person", text: messageId, ordinal, ...more });
+  const inThread = { replyTo: { messageId: "b1", text: "b1", from: "bot" } };
+  const bot = (messageId: string, turnId: string, ordinal: number) =>
+    event("bot.message", { messageId, turnId, text: messageId, status: "whole", ordinal });
+  const began = (turnId: string) => event("turn.began", { turnId, canSteer: true });
+  const ended = (turnId: string) => event("turn.ended", { turnId, status: "finished" });
+  const first = [
+    person("m1", 1, { startsTurn: "u1" }),
+    began("u1"),
+    bot("b1", "u1", 2),
+    ended("u1"),
+  ];
+  /** Each of the bot's messages, with the message whose thread it is in. */
+  const threads = (events: StoredEvent[], from = empty) => {
+    const record = applyEvents(from, events);
+    const said = transcriptOf("t1", record, 5).items.flatMap(({ blocks: [block], role }) =>
+      role === "assistant" && block?.kind === "text"
+        ? [[block.text, block.replyToId ?? null] as const]
+        : [],
+    );
+    return { record, said: Object.fromEntries(said) };
+  };
+
+  it("#7782: is in that thread, its progress and the answers in the chat are not", () => {
+    const { said } = threads([
+      ...first,
+      person("m2", 3, { startsTurn: "u2", ...inThread }),
+      began("u2"),
+      bot("p2", "u2", 4),
+      event("message.progress", { messageIds: ["p2"], progress: true }),
+      bot("b2", "u2", 5),
+      ended("u2"),
+      person("m3", 6, { startsTurn: "u3" }),
+      began("u3"),
+      bot("b3", "u3", 7),
+      ended("u3"),
+    ]);
+    expect(said).toEqual({ b1: null, p2: null, b2: "b1", b3: null });
+  });
+
+  it("#7782: goes by the last message the run was given, not one that still waits", () => {
+    const steered = (messageId: string, ordinal: number, more = {}) =>
+      person(messageId, ordinal, { status: "steered", turnId: "u2", ...more });
+    const handed = (messageId: string) => event("message.handed", { messageId });
+    const { record, said } = threads([
+      ...first,
+      person("m2", 3, { startsTurn: "u2" }),
+      began("u2"),
+      bot("b2", "u2", 4),
+      steered("s1", 5, inThread),
+      handed("s1"),
+      bot("b3", "u2", 6),
+      steered("s2", 7),
+      handed("s2"),
+      bot("b4", "u2", 8),
+      steered("s3", 9, inThread),
+      bot("b5", "u2", 10),
+      ended("u2"),
+    ]);
+    expect(said).toEqual({ b1: null, b2: null, b3: "b1", b4: null, b5: null });
+    expect(record.messages.find(({ id }) => id === "s3")?.handed).toBe(false);
+  });
+
+  it("#7816: is in that thread at once when the bot says it while it works, and stays there as it works on", () => {
+    const thread = { messageId: "b1", text: "b1", from: "bot" };
+    const asked = [
+      ...first,
+      person("m2", 3, { startsTurn: "u2" }),
+      began("u2"),
+      person("s1", 4, { status: "steered", turnId: "u2", ...inThread }),
+      event("message.handed", { messageId: "s1" }),
+      bot("b2", "u2", 5),
+      event("bot.message", {
+        ...{ messageId: "b3", turnId: "u2", text: "b", status: "streaming", ordinal: 6, thread },
+      }),
+      bot("b3", "u2", 6),
+    ];
+    const { record, said } = threads(asked);
+    expect(said).toEqual({ b1: null, b2: null, b3: "b1" });
+    const later = threads(
+      [
+        event("message.progress", { messageIds: ["b2", "b3"], progress: true }),
+        bot("b4", "u2", 7),
+        ended("u2"),
+      ],
+      record,
+    );
+    expect(later.said).toEqual({ b1: null, b2: null, b3: "b1", b4: "b1" });
+    // The bot's words say whose thread they are in, and quote nothing in the chat.
+    const item = transcriptOf("t1", later.record, 5).items.find(({ id }) => id === "b3");
+    expect(item).toMatchObject({ progress: true });
+    expect(item).not.toHaveProperty("replyTo");
+  });
+
+  it("#7782: joins the thread as its run ends, since until then its words can still be progress", () => {
+    const asked = [
+      ...first,
+      person("m2", 3, { startsTurn: "u2", ...inThread }),
+      began("u2"),
+      bot("b2", "u2", 4),
+    ];
+    const { record, said } = threads(asked);
+    expect(said).toEqual({ b1: null, b2: null });
+    expect(threads([ended("u2")], record).said).toEqual({ b1: null, b2: "b1" });
+  });
+
+  it("#7782: stays in the thread past an answered question, in its run and after it", () => {
+    const question = event("request.changed", {
+      ...{ turnId: "u2", requestId: "q1", kind: "question", prompt: "Which bed?" },
+      ...{ options: [{ id: "north", label: "North" }], status: "pending" },
+    });
+    const answers = { turnId: "u2", requestId: "q1" };
+    const asking = [...first, person("m2", 3, { startsTurn: "u2", ...inThread }), began("u2")];
+    const inRun = threads([
+      ...asking,
+      question,
+      person("a1", 4, { turnId: "u2", answers }),
+      bot("b2", "u2", 5),
+      ended("u2"),
+    ]);
+    expect(inRun.said).toEqual({ b1: null, b2: "b1" });
+    const later = threads([
+      ...asking,
+      question,
+      ended("u2"),
+      person("a1", 4, { startsTurn: "u3", answers }),
+      began("u3"),
+      bot("b3", "u3", 5),
+      ended("u3"),
+    ]);
+    expect(later.said).toEqual({ b1: null, b3: "b1" });
+  });
+
+  it("#7782: joins the thread once an earlier page brings the question", () => {
+    const { record } = threads([
+      ...first,
+      person("m2", 3, { startsTurn: "u2", ...inThread }),
+      began("u2"),
+      bot("b2", "u2", 4),
+      ended("u2"),
+    ]);
+    const late = { ...record, messages: record.messages.filter(({ id }) => id !== "m2") };
+    expect(threads([], late).said).toEqual({ b1: null, b2: null });
+    expect(threads([], record).said).toEqual({ b1: null, b2: "b1" });
   });
 });

@@ -10,6 +10,7 @@ import { makeHermesHome } from "../../import/test/hermes/make-hermes-home.ts";
 import { makeHome, treeHash } from "../../import/test/make-home.ts";
 import {
   botEffectHandlers,
+  CHAT_BATCH_MESSAGES,
   checkBots,
   checkImports,
   importEffectHandlers,
@@ -19,6 +20,7 @@ import {
   type ImportRow,
   type StoredEvent,
 } from "../src/index.ts";
+import { CHAT_CHANGED } from "../src/wire/frames.ts";
 import { openTestRecord } from "./helpers.ts";
 
 const T0 = 1_764_500_000;
@@ -303,6 +305,42 @@ describe.each(products)("an import from %s cut short by a restart", (product) =>
 });
 
 describe("an import cut short", () => {
+  it.each(["import.messages", "import.landed"])(
+    "#7357: a damaged %s entry leaves the saved progress and chats intact at restart",
+    async (kind) => {
+      const { from } = SOURCES.OpenClaw();
+      const { e, importId, result } = await cut(from, nth(kind, 1));
+      const saved = whole(e.record);
+      expect(saved.chats.length).toBeGreaterThan(0);
+      e.record.close();
+
+      // As left running with an earlier report, before the last batch of messages.
+      const { source, botId } = result.bots[0]!;
+      const report = {
+        bots: [{ source, botId, came: {}, left: {} }],
+        progress: { ...result.progress, messages: { done: 0 } },
+      };
+      expect(result.progress.messages.done).toBeGreaterThan(0);
+      const db = new DatabaseSync(join(e.home, "record.sqlite"));
+      try {
+        db.prepare(
+          "UPDATE imports SET status = 'running', ended_at = NULL, counts_json = ? WHERE id = ?",
+        ).run(JSON.stringify(report), importId);
+        expect(
+          db.prepare("UPDATE events SET payload_json = '{' WHERE kind = ?").run(kind).changes,
+        ).toBe(1);
+      } finally {
+        db.close();
+      }
+      const after = open(from, e.home);
+      expect(after.result(importId)).toEqual(
+        expect.objectContaining({ status: "stopped", ...report }),
+      );
+      expect(whole(after.record)).toEqual(saved);
+      after.record.close();
+    },
+  );
+
   it("#6481: writes one landing for each bot, however many files it has", async () => {
     const e = open(SOURCES.Hermes().from);
     const kinds: string[] = [];
@@ -351,10 +389,10 @@ describe("an import cut short", () => {
     expect(bot.made).toBeUndefined();
     const added = Object.keys(bot.added ?? {});
     expect(added).toHaveLength(2);
-    // Kept as an import that isn't cut keeps it.
+    // Kept as an import that isn't cut keeps it: up to the chat's line (#6695), under its message.
     for (const [taskId, was] of Object.entries(bot.added!))
       expect(was).toEqual({
-        ordinal: 1,
+        ordinal: 2,
         look: e.record.view((state) => state.taskLook(taskId)),
       });
     const send = (kind: string, payload: object) =>
@@ -417,5 +455,189 @@ describe("an import cut short", () => {
       [false, false],
       [true, false],
     ]);
+  });
+});
+
+it("#6690: cut short beside a bot with its name, one keeps the label that tells them apart and is finished, not made again", async () => {
+  const { from } = SOURCES.OpenClaw();
+  const first = open(from);
+  const mine = first.record.commit({
+    id: "mine",
+    kind: "bot.create",
+    payload: { name: "Scout", job: "", agent: "codex" },
+    at: Date.now(),
+  }).receipt.made[0]!;
+  first.record.close();
+  const { e } = await cut(from, nth("import.bot", 2), first.home);
+  const scouts = () =>
+    new Map(
+      e.record
+        .shell()
+        .bots.filter((bot) => bot.name === "Scout")
+        .map((bot) => [bot.id, bot.label]),
+    );
+  const under = e.preview()[1]!;
+  expect(under).toMatchObject({ name: "Scout", unfinished: true });
+  // It is here by now: the list doesn't offer it as another one to make.
+  expect(under).not.toHaveProperty("namesakeLabel");
+  const labels = new Map([
+    [mine, null],
+    [under.botId, "From OpenClaw"],
+  ]);
+  expect(scouts()).toEqual(labels);
+  expect((await bringAll(e)).status).toBe("done");
+  expect(scouts()).toEqual(labels);
+  expect(e.preview()[1]).not.toHaveProperty("unfinished");
+});
+
+describe("Undo of the chats an import added to a bot already here, each with its line", () => {
+  /** A bot here from a first import, and `chats` new in its source since, of so many messages. */
+  async function later(chats: Record<string, number>) {
+    const { from, dir } = SOURCES.Hermes();
+    const first = open(from);
+    await bringAll(first);
+    first.record.close();
+    const db = new DatabaseSync(join(dir, "state.db"));
+    for (const [id, messages] of Object.entries(chats)) {
+      db.prepare(
+        "INSERT INTO sessions (id, source, started_at, title, archived) VALUES (?, 'cli', ?, ?, 0)",
+      ).run(id, T0 + 5000, id);
+      const add = db.prepare(
+        "INSERT INTO messages (session_id, role, content, timestamp) VALUES (?, 'user', ?, ?)",
+      );
+      for (let n = 1; n <= messages; n++) add.run(id, `Line ${n}`, T0 + 5000 + n);
+    }
+    db.close();
+    return { from, home: first.home };
+  }
+
+  /** The import of `home` ended by a Stop or a restart right after its `n`th page of messages. */
+  const ENDS = {
+    async Stop(from: ImportFrom, home: string, n: number) {
+      const e = open(from, home);
+      const page = nth("import.messages", n);
+      const off = e.record.subscribe((event) => {
+        if (!page(event)) return;
+        off();
+        const importId = e.record.shell().import?.id;
+        e.record.commit({ id: "stop", kind: "import.stop", payload: { importId }, at: Date.now() });
+      });
+      const worker = e.work();
+      const result = await bringAll(e, worker);
+      return { e, worker, result };
+    },
+    async restart(from: ImportFrom, home: string, n: number) {
+      const { e, result } = await cut(from, nth("import.messages", n), home);
+      return { e, worker: e.work(), result };
+    },
+  };
+  const addedBy = (row: ImportRow) => row.bots[0]!.added ?? {};
+  const lineAt = (e: Opened, taskId: string) => {
+    const last = e.record.snapshot(taskId).messages.at(-1)!;
+    return last.line?.kind === "fresh-start" ? last.ordinal : undefined;
+  };
+  const titleOf = (e: Opened, taskId: string) =>
+    e.record.view((state) => state.task(taskId))?.title;
+  const send = (e: Opened, kind: string, payload: object) =>
+    e.record.commit({ id: randomUUID(), kind, payload: payload as never, at: Date.now() }).receipt;
+  /** Pins one of `row`'s chats: Undo keeps it, and removes every other. */
+  const undoesTheRest = (e: Opened, row: ImportRow) => {
+    const [first, ...rest] = Object.keys(addedBy(row));
+    const touched = first!;
+    expect(send(e, "task.pin", { taskId: touched, pinned: true }).error).toBeNull();
+    const undo = (taskId: string) => send(e, "import.undo.task", { importId: row.id, taskId });
+    expect(undo(touched)).toMatchObject({ status: "refused", error: CHAT_CHANGED });
+    expect(rest.map((taskId) => undo(taskId).error)).toEqual(rest.map(() => null));
+    expect([touched, ...rest].map((id) => titleOf(e, id) !== undefined)).toEqual([
+      true,
+      ...rest.map(() => false),
+    ]);
+  };
+
+  describe.each(["Stop", "restart"] as const)("after a %s", (end) => {
+    it("#6695: takes each chat nobody touched, also once the next import finished the rest", async () => {
+      const { from, home } = await later({ "s-one": 1, "s-two": 1, "s-three": 1, "s-four": 1 });
+      const { e, worker, result } = await ENDS[end](from, home, 2);
+      expect(result.status).toBe("stopped");
+      const added = addedBy(result);
+      expect(Object.keys(added)).toHaveLength(2);
+      // Kept with the line counted: it came in the commit of the chat's last message.
+      for (const [taskId, was] of Object.entries(added))
+        expect([lineAt(e, taskId), was.ordinal]).toEqual([2, 2]);
+      const rest = await bringAll(e, worker);
+      expect(Object.keys(addedBy(rest))).toHaveLength(2);
+      undoesTheRest(e, result);
+      undoesTheRest(e, rest);
+    });
+
+    it("#6695: takes a chat whose line only the next import wrote, after its last full page", async () => {
+      const { from, home } = await later({ "s-full": CHAT_BATCH_MESSAGES });
+      const { e, worker, result } = await ENDS[end](from, home, 1);
+      const taskId = Object.keys(addedBy(result))[0]!;
+      expect(addedBy(result)[taskId]?.ordinal).toBe(CHAT_BATCH_MESSAGES);
+      expect(lineAt(e, taskId)).toBeUndefined();
+      const rest = await bringAll(e, worker);
+      expect(addedBy(rest)).toEqual({});
+      expect(lineAt(e, taskId)).toBe(CHAT_BATCH_MESSAGES + 1);
+      const undone = send(e, "import.undo.task", { importId: result.id, taskId });
+      expect(undone.error).toBeNull();
+      expect(titleOf(e, taskId)).toBeUndefined();
+    });
+  });
+
+  it.each(["whole", "cut short"] as const)(
+    "#6695: takes a chat an earlier engine brought, which kept no line, once a later import wrote it: an import %s",
+    async (how) => {
+      const { from, home } = await later({ "s-one": 1, "s-two": 1 });
+      const before = open(from, home);
+      const old = await bringAll(before);
+      before.record.close();
+      // As that engine leaves it: no line, and none counted in what Undo is held to.
+      const db = new DatabaseSync(join(home, "record.sqlite"));
+      db.exec("DELETE FROM messages WHERE source LIKE 'import-line:hermes:%'");
+      if (how === "whole") {
+        for (const taskId of Object.keys(addedBy(old)))
+          db.prepare(
+            "UPDATE imports SET counts_json = json_set(counts_json, ?, 1) WHERE id = ?",
+          ).run(`$.bots[0].added."${taskId}".ordinal`, old.id);
+      } else {
+        db.exec("DELETE FROM events WHERE kind = 'import.landed'");
+        db.prepare(
+          "UPDATE imports SET status = 'running', ended_at = NULL, counts_json = '{}' WHERE id = ?",
+        ).run(old.id);
+      }
+      db.close();
+      const e = open(from, home);
+      const row = e.result(old.id);
+      expect(row.status).toBe(how === "whole" ? "done" : "stopped");
+      expect(Object.values(addedBy(row)).map((was) => was.ordinal)).toEqual([1, 1]);
+      expect(Object.keys(addedBy(row)).map((id) => lineAt(e, id))).toEqual([undefined, undefined]);
+      expect(addedBy(await bringAll(e))).toEqual({});
+      expect(Object.keys(addedBy(row)).map((id) => lineAt(e, id))).toEqual([2, 2]);
+      undoesTheRest(e, row);
+    },
+  );
+
+  it("#6695: takes a chat brought over twice, and the same chat when it is brought over again after that", async () => {
+    const { from, home } = await later({ "s-one": 1, "s-two": 1 });
+    const e = open(from, home);
+    const worker = e.work();
+    const first = await bringAll(e, worker);
+    expect(addedBy(await bringAll(e, worker))).toEqual({});
+    const undoAll = (row: ImportRow) =>
+      Object.keys(addedBy(row)).map(
+        (taskId) => send(e, "import.undo.task", { importId: row.id, taskId }).error,
+      );
+    expect(undoAll(first)).toEqual([null, null]);
+    const again = await bringAll(e, worker);
+    const back = Object.keys(addedBy(again));
+    expect(back.map((id) => [titleOf(e, id), lineAt(e, id)]).sort()).toEqual([
+      ["s-one", 2],
+      ["s-two", 2],
+    ]);
+    // The first import's Undo is over: it names none of the chats that came since.
+    for (const taskId of back)
+      expect(send(e, "import.undo.task", { importId: first.id, taskId }).status).toBe("refused");
+    undoesTheRest(e, again);
   });
 });

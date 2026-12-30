@@ -339,7 +339,7 @@ it("the bot of a one-to-one chat brought over from OpenClaw reads of each messag
   const context = { botId: task.botId, taskId, record } as ToolContext;
   const { text } = (await readTask.run({ task_id: taskId }, context)) as { text: string };
   const told = (JSON.parse(text).messages as { text: string; from?: string }[]).filter(
-    (each) => each.text !== "Done.",
+    (each) => each.text !== "Done." && each.text !== FRESH_START_TEXT,
   );
   const someone = `Someone (${NOT_KNOWN})`;
   expect(told.map(({ from }) => from)).toEqual([someone, someone, someone]);

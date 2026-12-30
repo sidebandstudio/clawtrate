@@ -1,5 +1,10 @@
 import { test, type Page } from "@playwright/test";
-import type { AppActivity, BridgeCommand, RemovedApp } from "../packages/core/src/index.ts";
+import type {
+  AppActivity,
+  AppDetail,
+  BridgeCommand,
+  RemovedApp,
+} from "../packages/core/src/index.ts";
 import { rail, sent, setState, surface, view } from "./apps-helpers.ts";
 import { contextFor, expect, openFixture, picture, SIZES, THEMES } from "./fixture.ts";
 
@@ -222,6 +227,35 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440"))
         await page.keyboard.press("Escape");
         await expect(view(page).getByRole("button", { name: "Recently deleted" })).toHaveCount(0);
       });
+      test("#7130: Restore refuses an earlier deletion and shows the new row for another look", async ({
+        page,
+      }) => {
+        await start(page);
+        await library(page);
+        await open(page, "Delete…");
+        await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+        await expect(view(page).getByRole("button", { name: "Recently deleted" })).toBeVisible();
+        await page.evaluate(() => {
+          const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
+          const invoke = fixture.invoke.bind(fixture);
+          fixture.invoke = async (command) => {
+            const answer = await invoke(command);
+            if (command.type !== "listRemovedApps") return answer;
+            fixture.invoke = invoke;
+            const [app] = answer as RemovedApp[];
+            return [{ ...app, name: "Garden", removedAt: app!.removedAt - 1 }];
+          };
+        });
+        await deleted(page);
+        await expect(history(page)).toContainText("Garden");
+        const restore = history(page).getByRole("button", { name: "Restore" });
+        await restore.click();
+        await expect(history(page).getByRole("alert")).toContainText("restored and deleted again");
+        await expect(history(page)).toContainText("Workouts");
+        await restore.click();
+        await expect(history(page)).toContainText("Restored Workouts");
+        await expect(history(page)).toContainText("No recently deleted apps");
+      });
       test("#6634: the last deleted app stays reachable and a stale confirmation reloads its count", async ({
         page,
       }) => {
@@ -319,6 +353,36 @@ for (const size of SIZES.filter((s) => s.phone || s.name === "1440"))
 
 test.describe("app history reads", () => {
   test.use(contextFor(SIZES[0]!));
+
+  test("#6984: Export names the whole app and each collection even when labels match", async ({
+    page,
+  }) => {
+    await openFixture(page, "apps=some");
+    await work(page);
+    await page.evaluate(() => {
+      const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
+      const invoke = fixture.invoke.bind(fixture);
+      fixture.invoke = async (command) => {
+        const result = await invoke(command);
+        if (command.type !== "readApp") return result;
+        const app = result as AppDetail;
+        const sets = { ...app.collections[0]!, label: app.name };
+        return { ...app, collections: [sets, { ...sets, key: "other" }] };
+      };
+    });
+    await open(page, "Export…");
+    await expect(history(page).getByRole("strong")).toHaveText([
+      "Whole app and entries",
+      "1. Entries in Workouts",
+      "2. Entries in Workouts",
+    ]);
+    for (const name of [
+      "Save JSON Whole app and entries Workouts",
+      "Save CSV 1. Entries in Workouts",
+      "Save CSV 2. Entries in Workouts",
+    ])
+      await expect(history(page).getByRole("button", { name, exact: true })).toBeVisible();
+  });
 
   test("#6634: Export counts stored changes even when the app fails to load", async ({ page }) => {
     await openFixture(page, "apps=refused");
@@ -422,6 +486,25 @@ test.describe("app history reads", () => {
     }));
     await expect(history(page).getByText("Show earlier changes")).toBeVisible();
     await expect(history(page).getByRole("alert")).toHaveCount(0);
+  });
+
+  test("#7785: with no bots or apps left, the sidebar still leads to Recently deleted", async ({
+    page,
+  }) => {
+    await openFixture(page, "apps=some");
+    await library(page);
+    await open(page, "Delete…");
+    await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+    await setState(page, (state) => ({
+      ...state,
+      bots: [],
+      apps: [],
+      removedAppsWithoutBot: true,
+    }));
+    await library(page);
+    await deleted(page);
+    await history(page).getByRole("button", { name: "Restore" }).click();
+    await expect(history(page).getByText("Restored Workouts")).toBeVisible();
   });
 
   test("#6634: Recently deleted stays reachable after a failed lookup", async ({ page }) => {

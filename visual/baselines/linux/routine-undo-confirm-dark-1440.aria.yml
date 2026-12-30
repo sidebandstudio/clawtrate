@@ -90,9 +90,9 @@
         - switch "Nightly backup check, Otto, runs on schedule" [checked]
         - button "More for Nightly backup check, Otto"
       - listitem:
-        - button "Morning digest, Marlow, Weekdays, next run tomorrow 8:00 AM, last today, done":
+        - button "Morning digest, Marlow, Weekdays, next run tomorrow 8:00 AM, done today at 8:00 AM":
           - time: 8:00 AM
-          - text: Morning digest Marlow · Weekdays
+          - text: Morning digest Marlow · Weekdays · Done today at 8:00 AM
         - switch "Morning digest, Marlow, runs on schedule" [checked]
         - button "More for Morning digest, Marlow"
   - region "Wed, Nov 18":
@@ -143,7 +143,7 @@
   - status
   - alertdialog "Delete Plan the week for Pip?":
     - heading "Delete Plan the week for Pip?" [level=2]
-    - paragraph: It won't run again, and Clawtrate can't show its runs afterwards. Its last run was Nov 13 at 10:40 PM.
+    - paragraph: It won't run again, and Clawtrate can't show its runs afterwards. Its last run was Nov 13 at 5:40 PM.
     - button "Cancel"
     - button "Delete"
 - status

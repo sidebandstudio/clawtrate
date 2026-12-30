@@ -4,7 +4,7 @@
 // when history shows that call, so the question shows once; otherwise after the message that
 // started its run (`placeCards`), or, while its run isn't placed, at the end, before what the run
 // writes and the line that says what it does. On the engine a card goes where it arrived among its
-// run's rows, one waiting for the person at the end, and only an open question is a card. The
+// run's rows, one waiting for the person at the end, and private answers stay on their cards. The
 // words and the rules for an answer are the desktop's (packages/ui/src/cards/model.ts,
 // question-draft.ts). A connection the gateway sends no
 // questions (it lacks `operator.questions`, as a read-only one does) sees only the run's ask-user
@@ -43,7 +43,8 @@ import {
   oldestPending,
   placeCards,
 } from "../../../../packages/ui/src/cards/placement.ts";
-import { itemTitle } from "../../../../packages/ui/src/cards/question-draft.ts";
+import { itemTitle, privateAnswerWords } from "../../../../packages/ui/src/cards/question-draft.ts";
+import { clockTime } from "../../../../packages/ui/src/format.ts";
 import { shelfMessages, withOpenQuestions } from "../../../../packages/ui/src/live.ts";
 import { elsewhere } from "./composer.ts";
 import type { ShownRow } from "./outbox.ts";
@@ -148,9 +149,7 @@ export function withQuestions(
   given: Transcript,
   connection: Pick<ConnectionState, "canAnswer" | "engine">,
 ): ChatShownRow[] {
-  // On the engine a question is a card only while it is open: answered, the answer is the
-  // person's own row under the question; skipped or closed, it leaves nothing.
-  const transcript = withOpenQuestions(given, connection.engine === true);
+  const transcript = withOpenQuestions(given, connection.engine === true, true);
   const approvals = connection.engine ? transcript.approvals : [];
   const lateQuestions = selectLateQuestions(transcript);
   const pending = transcript.questions.filter((card) => card.status === "pending");
@@ -312,9 +311,9 @@ export function answersHere(
  * It shows in full whether or not this connection can answer it; where it can't, its access line
  * is the way. A record this app can't answer is no place to send anyone.
  */
-export function cardToShow(transcript: Pick<Transcript, "questions">): string | null {
+export function cardToShow(transcript: Pick<Transcript, "questions" | "runs">): string | null {
   const ref = oldestPending(
-    { approvals: [], questions: transcript.questions },
+    { approvals: [], questions: transcript.questions, runs: transcript.runs },
     { canApprove: false, canAnswer: true },
   );
   return ref?.id ?? null;
@@ -326,7 +325,7 @@ export type SettledLine = {
   title: string;
   /** One row per answer: the option's letter and words, or a typed answer as typed. */
   answers: AnsweredRow[];
-  /** How it ended, when it wasn't answered: "Dismissed", "Closed: the run ended". */
+  /** What the card says in place of an answer. */
   note: string | null;
 };
 
@@ -360,17 +359,23 @@ export function settledLines(
   run: Pick<Run, "state" | "outcomeKnown"> | undefined,
   redact: (text: string) => string = (text) => text,
 ): SettledLine[] {
+  let note = card.status === "answered" ? null : settledNote(card, run);
+  if (card.status === "answered" && card.delivery !== undefined) {
+    note = redact(privateAnswerWords(card));
+    if (card.delivery === "given" && card.answeredAt !== undefined)
+      note += ` ${clockTime(card.answeredAt)}`;
+  }
   return card.questions.map((item) => ({
     id: item.id,
     title: redact(itemTitle(item)),
     answers:
-      card.status === "answered"
+      note === null
         ? answeredRows(item, card.answers?.[item.id]).map((row) => ({
             ...row,
             text: redact(row.text),
           }))
         : [],
-    note: card.status === "answered" ? null : settledNote(card, run),
+    note,
   }));
 }
 

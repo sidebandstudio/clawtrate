@@ -48,6 +48,7 @@ import {
   type ChatPicture,
   type RoutineBrief,
   waitsForWords,
+  widgetsByRun,
 } from "@clawtrate/core";
 import {
   createContext,
@@ -98,6 +99,7 @@ import {
 import { useEngineMachine } from "../bridge.tsx";
 import { callSelector, type CallRef } from "../work/links.tsx";
 import { callsClawtrateTool, failedCallEndedOn, failedCallKept } from "../live.ts";
+import { WidgetCard } from "../widgets/WidgetCard.tsx";
 import { MemoryReceipts } from "../memory/MemoryReceipt.tsx";
 import { BriefReply } from "../brief/BriefReply.tsx";
 import { drawnBrief } from "../brief/words.ts";
@@ -131,6 +133,7 @@ type Groups = FeedGroup<FeedRef>[];
 type Placed = { pictures: ReadonlySet<string>; files: ReadonlySet<ChatFile> };
 
 type Feeds = {
+  widgets: Map<string, string[]>;
   /** The groups of each assistant history item, by item id, and the pictures drawn with a bubble. */
   items: Map<string, { groups: Groups; revision: number; placed: Placed }>;
   /** The groups of each run drawn from the engine, by run id. */
@@ -1071,6 +1074,7 @@ export function ActionScope({
       toolRuns,
       reasonsInView,
       keptCalls: endedOn,
+      widgets: widgetsByRun(transcript.runs),
     } satisfies Feeds;
   }, [
     transcript,
@@ -1506,6 +1510,9 @@ export function RunLine({
       {notes.length > 0 && <SkillNoteLine notes={notes} taskKey={taskKey} botName={botName} />}
       {ctx?.quiet && isTerminal(run.state) && <ChangeLines run={run} />}
       <MemoryReceipts run={run} />
+      {feeds?.widgets.get(run.id)?.map((id) => (
+        <WidgetCard key={id} id={id} readOnly={env?.readOnly ?? true} />
+      ))}
     </>
   );
   // Without commands shown there is no run line at all (#3888).
@@ -1536,6 +1543,7 @@ export function RunLine({
         line={line}
         model={run.model}
         reportedEffort={run.reportedEffort}
+        asked={run.asked}
         fold={fold}
         single={calls.length === 1 ? calls[0] : undefined}
       >
@@ -1573,7 +1581,12 @@ export function WorkingLine({
       <div className="run-actions">
         <Groups groups={held.groups} revision={held.revision} reply={() => null} />
       </div>
-      <RunRecord runId={run.id} model={run.model} reportedEffort={run.reportedEffort} />
+      <RunRecord
+        runId={run.id}
+        model={run.model}
+        reportedEffort={run.reportedEffort}
+        asked={run.asked}
+      />
     </>
   ) : !blocked && feeds?.toolRuns.has(run.id) ? (
     <LiveActions runId={run.id} callId={callId} />

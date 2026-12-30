@@ -269,23 +269,42 @@ describe("New bot's first request", () => {
   });
 
   it("#3734: a lost answer, or a Create still waiting, leaves the bot unconfirmed", () => {
-    const lost = Object.assign(new Error("The engine didn't confirm it."), {
-      name: "OutcomeUnknownError",
-    });
+    const lost = Object.assign(
+      new Error(
+        "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+      ),
+      {
+        name: "OutcomeUnknownError",
+      },
+    );
     expect(createOutcome(lost)).toBe("unconfirmed");
     expect(
-      createOutcome(new Error(`${ELECTRON}OutcomeUnknownError: The engine didn't confirm it.`)),
+      createOutcome(
+        new Error(
+          `${ELECTRON}OutcomeUnknownError: Your bots' computer didn't confirm this. Check whether it changed before you try again.`,
+        ),
+      ),
     ).toBe("unconfirmed");
-    expect(createOutcome(new Error("The engine didn't confirm it."))).toBe("unconfirmed");
+    expect(
+      createOutcome(
+        new Error(
+          "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+        ),
+      ),
+    ).toBe("unconfirmed");
     expect(createOutcome(new HostReplyLost())).toBe("unconfirmed");
     expect(
       createOutcome(
         new Error(`${ELECTRON}Error: That is already waiting for the engine's answer.`),
       ),
     ).toBe("unconfirmed");
-    expect(createOutcome(new Error(`${ELECTRON}Error: Not connected to the engine.`))).toBe(
-      "not-sent",
-    );
+    expect(
+      createOutcome(
+        new Error(
+          `${ELECTRON}Error: Clawtrate isn't connected to your bots' computer right now. Try again once it is.`,
+        ),
+      ),
+    ).toBe("not-sent");
     expect(createOutcome(new Error("Not connected to the preview host"))).toBe("not-sent");
     expect(createOutcome(new Error(CHANGED_WHILE_CHOOSING))).toBe("not-sent");
     expect(createOutcome(new Error("A bot is already called Ada."))).toBe("refused");
@@ -308,7 +327,12 @@ describe("New bot's first request", () => {
     expect(first).toMatchObject({ unconfirmed: false, request: "Plan my week.", listed: ["otto"] });
     expect(keptAttempt(ON)).toEqual(first);
     // Its answer was lost: the next try is the same Create, now Create alone if so pressed.
-    const lost = attemptAfter(first, new Error("The engine didn't confirm it."));
+    const lost = attemptAfter(
+      first,
+      new Error(
+        "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+      ),
+    );
     expect(lost).toEqual({ ...first, unconfirmed: true });
     expect(attemptFor(lost, "", ["otto"], ON, CHOSE)).toEqual({
       id: first.id,
@@ -319,7 +343,12 @@ describe("New bot's first request", () => {
       choices: CHOSE,
     });
     // A try that never went says nothing new of the first: still the same Create, unconfirmed.
-    const unsent = attemptAfter(lost!, new Error("Not connected to the engine."));
+    const unsent = attemptAfter(
+      lost!,
+      new Error(
+        "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+      ),
+    );
     expect(unsent).toEqual({ ...first, unconfirmed: true });
     expect(keptAttempt(ON)).toEqual(unsent);
     // The engine answered: refused, the next press is a new Create.
@@ -334,7 +363,12 @@ describe("New bot's first request", () => {
 
   it("#3734: an unconfirmed Create is tried again by itself only once a bot is listed that wasn't when it went", () => {
     const went = attemptFor(null, "Plan my week.", ["otto"], ON, CHOSE);
-    const lost = attemptAfter(went, new Error("The engine didn't confirm it."));
+    const lost = attemptAfter(
+      went,
+      new Error(
+        "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+      ),
+    );
     // Nothing new listed, or a confirmed Create: nothing goes by itself.
     expect(listedSince(lost, [{ id: "otto" }])).toBe(false);
     expect(listedSince(went, [{ id: "otto" }, { id: "ada" }])).toBe(false);
@@ -350,7 +384,12 @@ describe("New bot's first request", () => {
   it("#3734: a Create that finishes by itself sends what its press sent, and an edit made since waits unsent", () => {
     // Create and ask sent the request; its answer was lost; the request was edited, unpressed.
     const pressed = attemptFor(null, "Plan my week.", ["otto"], ON, CHOSE);
-    const lost = attemptAfter(pressed, new Error("The engine didn't confirm it."))!;
+    const lost = attemptAfter(
+      pressed,
+      new Error(
+        "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+      ),
+    )!;
     const edit = "Plan my month instead.";
     // Once a bot is listed, the try that goes by itself sends what the press sent, under its id:
     // the edit goes to the bot's message field, to send with a press of its own.
@@ -393,7 +432,12 @@ describe("New bot's first request", () => {
     });
     // A Create whose answer was lost, and words typed while it waited: the try that goes by
     // itself sends nothing still, and the words wait.
-    const lost = attemptAfter(pressed, new Error("The engine didn't confirm it."))!;
+    const lost = attemptAfter(
+      pressed,
+      new Error(
+        "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+      ),
+    )!;
     expect(lost.request).toBe("");
     expect(firstRequestAsk("ada", lost.request, STAMP, lost)).toBeUndefined();
     expect(unsentDraft("ada", lost.request, "Plan my month.")).toEqual({
@@ -420,7 +464,13 @@ describe("New bot's first request", () => {
     const pressed = attemptFor(null, "Plan my week.", [], ON, CHOSE, true);
     expect(keptAttempt(ON, true)).toEqual(pressed);
     expect(keptAttempt(ON)).toBeNull();
-    const lost = attemptAfter(pressed, new Error("The engine didn't confirm it."), true);
+    const lost = attemptAfter(
+      pressed,
+      new Error(
+        "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+      ),
+      true,
+    );
     expect(keptAttempt(ON, true)).toEqual({ ...pressed, unconfirmed: true });
     // The try after the bot is listed, by itself or pressed: the same Create.
     expect(attemptFor(lost, "Plan my week.", ["juniper"], ON, CHOSE, true).id).toBe(pressed.id);
@@ -478,7 +528,9 @@ describe("New bot's first request", () => {
     // Pressed on one plan and model; its answer lost.
     const lost = attemptAfter(
       attemptFor(null, "Plan my week.", ["otto"], ON, CHOSE),
-      new Error("The engine didn't confirm it."),
+      new Error(
+        "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+      ),
     )!;
     // A try after it, with the dialog showing another plan and model since (a reconnect, a plan
     // suggested): the same Create, with what its own press chose. Only the request is the try's.
@@ -494,7 +546,9 @@ describe("New bot's first request", () => {
     // One that never went and was never unconfirmed takes what the next press chooses.
     const unsent = attemptAfter(
       attemptFor(null, "", [], "elsewhere", CHOSE),
-      new Error("Not connected to the engine."),
+      new Error(
+        "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+      ),
     )!;
     expect(unsent.unconfirmed).toBe(false);
     expect(attemptFor(unsent, "", [], "elsewhere", shown).choices).toEqual(shown);
@@ -506,13 +560,23 @@ describe("New bot's first request", () => {
       attemptFor(standing, "", [], ON, CHOSE, false, undefined, form);
     const made = { botId: "ada", missing: [] };
     const went = press(null, "moss");
-    const unsent = attemptAfter(went, new Error("Not connected to the engine."))!;
+    const unsent = attemptAfter(
+      went,
+      new Error(
+        "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+      ),
+    )!;
     expect(press({ ...unsent, made }, "moss")).toEqual({ ...unsent, made });
     const other = press({ ...unsent, made }, "fern");
     expect(other).toEqual({ ...went, id: other.id, form: "fern" });
     expect(other.id).not.toBe(went.id);
     expect(keptAttempt(ON)).toEqual(other);
-    const lost = attemptAfter(other, new Error("The engine didn't confirm it."))!;
+    const lost = attemptAfter(
+      other,
+      new Error(
+        "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+      ),
+    )!;
     expect(press({ ...lost, made }, "fern")).toEqual({ ...lost, made });
     expect(press({ ...lost, made }, "moss")).toMatchObject({
       id: lost.id,
@@ -524,7 +588,9 @@ describe("New bot's first request", () => {
   it("#3734: a Create belongs to the engine it was sent to: another engine never tries it", () => {
     const lost = attemptAfter(
       attemptFor(null, "Plan my week.", ["otto"], ON, CHOSE),
-      new Error("The engine didn't confirm it."),
+      new Error(
+        "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+      ),
     )!;
     // Another engine has none of it: nothing kept for it, nothing standing on it.
     expect(keptAttempt("another")).toBeNull();
@@ -537,7 +603,9 @@ describe("New bot's first request", () => {
     // One kept for another engine is never shown here.
     const there = attemptAfter(
       attemptFor(null, "Plan my week.", [], "another", CHOSE),
-      new Error("The engine didn't confirm it."),
+      new Error(
+        "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+      ),
     )!;
     expect(draw("Plan my week.")).not.toContain('data-testid="create-unconfirmed"');
     attemptDone(there);
@@ -546,7 +614,12 @@ describe("New bot's first request", () => {
   it("#3931: a Create stays through a switch to another engine, New bot's and first setup's, and goes again once back", () => {
     const now = connectionKey(connection);
     const pressed = attemptFor(null, "Plan my week.", ["otto"], ON, CHOSE, false, now);
-    const lost = attemptAfter(pressed, new Error("The engine didn't confirm it."))!;
+    const lost = attemptAfter(
+      pressed,
+      new Error(
+        "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+      ),
+    )!;
     const first = attemptHeld(attemptFor(null, "Plan my month.", [], ON, CHOSE, true, now), true);
     // On the connection it went on, with nothing listed since, a lost Create waits.
     const otto = [{ id: "otto" }];
@@ -638,11 +711,12 @@ describe("New bot's first request", () => {
     const own = { draft: { name: "Ada", request: "Plan my week." }, step: "account" };
     remember("new-bot", own);
     const proposal = { messageId: "m1", proposalId: "p1" };
-    openSuggested({ name: "Maple", job: "Plans the week.", proposal, on: ON });
+    const maple = { name: "Maple", job: "Plans the week.", proposal, on: ON };
+    openSuggested(maple);
     expect(isSuggested(own)).toBe(false);
     expect(isSuggested(recall("new-bot"))).toBe(true);
     expect(openedDraft()).toEqual({
-      draft: { name: "Maple", job: "Plans the week.", suggested: { proposal, on: ON } },
+      draft: { name: "Maple", job: "Plans the week.", suggested: maple },
       step: "look",
     });
     // Another suggestion takes its place, and the card has the first one's words.
@@ -719,7 +793,14 @@ describe("New bot's first request", () => {
     expect(madeAlready(held, accounts, "this Mac")).toBeNull();
     // A try whose answer is lost forgets nothing.
     const again = attemptFor(held, held.request, [], ON, CHOSE);
-    expect(attemptAfter(again, new Error("The engine didn't confirm it."))).toMatchObject({ made });
+    expect(
+      attemptAfter(
+        again,
+        new Error(
+          "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+        ),
+      ),
+    ).toMatchObject({ made });
     close();
   });
 
@@ -730,7 +811,13 @@ describe("New bot's first request", () => {
     for (const first of [false, true]) {
       const sent = attemptFor(null, "Plan my week.", [], ON, CHOSE, first);
       expect(row(draw("Plan my week.", first, gone))).toContain('aria-disabled="true"');
-      attemptAfter(sent, new Error("The engine didn't confirm it."), first);
+      attemptAfter(
+        sent,
+        new Error(
+          "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+        ),
+        first,
+      );
       expect(row(draw("Plan my week.", first, gone))).not.toContain("aria-disabled");
     }
   });

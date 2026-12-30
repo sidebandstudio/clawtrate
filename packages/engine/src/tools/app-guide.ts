@@ -3,9 +3,10 @@ import { APP_ICONS, APP_TINTS } from "../wire/frames.ts";
 // How a bot writes an app. It is given only to one that is about to make or revise one, by
 // `list_apps` or `read_app`, so no other run pays for it.
 const SHAPE =
-  'A collection is {key:"sets",fields:[{key:"weight",type:"number",label:"Weight, lb",required:true}]}. Use short camelCase keys. Types: text, number, yesno (boolean), date (YYYY-MM-DD), time (epoch ms), choice (give options, an array of strings). Labels, one (singular noun on a collection), required and default are optional.';
+  'A collection is {key:"sets",fields:[{key:"weight",type:"number",label:"Weight, lb",required:true}]}. Short camelCase keys. Types: text, number, yesno (boolean), date (YYYY-MM-DD), time (epoch ms), choice (give options, an array of strings). Labels, one (singular noun on a collection), required and default are optional.';
 const SOURCE =
-  "Give jsx, html with app.records(key), a path to either in your folder, or edits: [{find,replace}] with each find unique in the last source. After a failed check send only what changes.";
+  "Give jsx, html with app.records(key), a path to one in your folder, or edits: [{find,replace}], each find unique in the last source. After a failed check send only what changes.";
+const QUIET = "Don't mention files or the browser that checks it.";
 
 const fields = {
   name: "Water",
@@ -73,7 +74,7 @@ export const EXAMPLE = { ...fields, jsx };
 
 export const MAKING = `How to write an app
 
-Write it at once, no plan. Copy this shape. Aim under 90 lines and 3.5 KB of JSX for a simple app. Build only what was asked. Improve it later on request. Use dollars and pounds unless the person's words or language suggest otherwise.
+Write it at once, no plan. Copy this shape. Aim under 90 lines and 3.5 KB of JSX. Build only what was asked. Use dollars and pounds unless the person's words suggest otherwise.
 
 Example make_app arguments
 ${JSON.stringify(fields)}
@@ -83,21 +84,23 @@ ${jsx}
 Layout and controls
 - The host shows the title. No CSS needed. split stacks at 360 px and puts form and section side by side at 700. For logging start with today and last values. For mostly looking (subscriptions, chores) put section first with the figure and list, then form. Most urgent or newest first.
 - import { useState, useRef, useEffect } from "react" is allowed. Use controlled inputs inside labels. No FormData, reset(), links, dialogs or external resources. Use type="date" for a day. Convert number inputs to Number.
-- Other buttons need type="button". Use className="plain" for text only. Name repeated actions with aria-label. For Edit above the form use const form = useRef(null), <form ref={form}> and form.current.scrollIntoView() in the handler. Put Delete in the edit form.
-- Stepper takes typed values between steps. It gives a number or "" when cleared. Defaults are step 1, min 0. Call today() each render for local YYYY-MM-DD, today(-1) for yesterday (any whole day offset). Apps repaint at midnight and on waking to a new day. dayText(day) gives a short local date.
+- Other buttons need type="button". Use className="plain" for text only. Name repeated actions with aria-label. For Edit above the form use const form = useRef(null), <form ref={form}> and form.current.scrollIntoView(). Put Delete in the edit form.
+- Stepper takes typed values between steps. It gives a number or "" when cleared. Defaults are step 1, min 0. Call today() each render for local YYYY-MM-DD, today(-1) for yesterday. Apps repaint on a new day. dayText(day) gives a short local date.
 - Also from "clawtrate/app", <Pills label="Cycle" options={["Monthly","Yearly"]} value={cycle} onChange={setCycle}/> picks one string. <Trend points={rows.map(r => [dayText(r.day),r.ml])} unit="ml"/> shows the latest figure and adds a line at two points. Oldest first, unit optional.
 
 Data
-- items are live, oldest first, with id, fields, createdAt, updatedAt and by. Always pass the original entry to drinks.update(entry,{ml:300}) so newer edits are protected. Only named fields change. On add, omit optional fields for defaults ("" also omits numbers and dates). null clears an optional field. The host offers Undo after drinks.remove(id). add, update and remove return promises that resolve when saved and reject on Discard. Offline entries are kept and sent automatically on reconnect. Reset the form immediately when needed. Never disable a button waiting for a write.
-- For a draft that survives restart, import useDraft from "clawtrate/app". const [draft,setDraft] = useDraft("new",{}). Keep the original entry there too, not just its id. setDraft({}) clears it.
-- Short camelCase keys. Types are text, number, yesno (boolean), date, time (epoch ms), choice (give options as an array of strings). label, one (singular collection noun), required and default are optional.
+- A widget can show a saved app and follow its entries automatically. Call widget_guide.
+- items are live, oldest first, with id, fields, createdAt, updatedAt and by. Always pass the original entry to drinks.update(entry,{ml:300}) to protect newer edits. Only named fields change. On add, omit optional fields for defaults ("" also omits numbers and dates). null clears an optional field. add, update and remove(id) return promises that resolve when saved and reject on Discard. Offline entries are kept and sent on reconnect. Undo is under What changed in the app's menu, once open in Apps. Reset the form immediately when needed. Never disable a button waiting for a write.
+- For a draft that stays when the person leaves the app and comes back, import useDraft from "clawtrate/app". Quitting Clawtrate loses it, so never say it is saved. const [draft,setDraft] = useDraft("new",{}). Keep the original entry there too, not just its id. setDraft({}) clears it.
+- Short camelCase keys. Types are text, number, yesno (boolean), date, time (epoch ms), choice (give options, an array of strings). label, one (singular collection noun), required and default are optional.
 - icon choices are ${APP_ICONS.join(", ")}. Tints are ${APP_TINTS.join(", ")}.
 
 Check and share
 - Only the check sees sample. Include a long name where relevant and today for lists filtered by day. check is a JavaScript string. fill and press match aria-label, button text or field label, exact then first substring. press toggles checkboxes too. see and gone wait for a substring to appear or disappear in page text outside fields. All ignore case and whitespace. wrote() checks for any write so far, even one already checked.
-- make_app checks and shares the app. ${SOURCE} Inspect the picture, fix issues with revise_app and say briefly what it does.`;
+- make_app checks and shares the app. ${SOURCE} Inspect the picture, fix issues with revise_app and answer briefly. Say only what the app shows now. A new app starts empty unless you add entries. ${QUIET}`;
 
 export const REVISING =
   `Call revise_app with app, note (what changes) and edits. ${SOURCE} ` +
-  `In adds give only new collections or fields under their collection key. ${SHAPE} Omitted field settings stay as they were. New required fields need a default. Allow for null on older entries. ` +
-  "A field never changes its type or goes away: add another and stop showing the old one.";
+  `In adds give only new collections or fields under their collection key. ${SHAPE} Omitted settings stay. New required fields need a default. Allow for null on older entries. ` +
+  "Fields never change type or go away: add another and hide the old one. " +
+  QUIET;

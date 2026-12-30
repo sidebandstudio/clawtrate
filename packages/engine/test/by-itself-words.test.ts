@@ -60,6 +60,14 @@ it("#6641: on Claude Code a command that only looks runs by itself, and one that
     expect(onlyLooks(command, folder, folder)).toBe(false);
 });
 
+it("#6994: a line kept in the chat says of asking what holds with the setting on, in words of its agent", () => {
+  expect(doesByItself("Ada", { ...ask, agent: "claude", askFirst: ["shell"], kept: true })).toBe(
+    "With Ask before changes on, Ada can answer and read most files in its folder by itself, and " +
+      "asks before it changes files or runs a command that changes something, unless that was " +
+      `already allowed. ${RULES}`,
+  );
+});
+
 it("#6641: a bot that works without asking says so, and that some things still need a yes", () => {
   expect(doesByItself("Ada", { ...full, agent: "claude" })).toBe(
     "Ada can read and change files and run commands without asking. " +

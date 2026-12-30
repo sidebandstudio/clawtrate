@@ -319,6 +319,29 @@ describe("#6382: a fact edited in About you", () => {
     expect(page.file()).toBe(elsewhere);
   });
 
+  it("#6556: an edit that reads like another fact says so and stays there to correct", async () => {
+    const page = await general(PROFILE);
+    await page.open();
+    await page.shown(() => page.facts().length === 2);
+    await page.press("Edit");
+    await page.shown(page.typed);
+    await page.type(JAZZ);
+    await page.save();
+    await page.shown(() =>
+      page
+        .text()
+        .includes("Another note already says this. Change the words, or forget one of the two."),
+    );
+    expect(page.typed()).toBe(JAZZ);
+    expect(page.file()).toBe(PROFILE);
+
+    await page.type(`${PLAN} And jazz.`);
+    await page.save();
+    await page.shown(() => page.text().includes("See the plan. And jazz."));
+    expect(page.typed()).toBeUndefined();
+    expect(page.file()).toBe(PROFILE.replace(PLAN, `${PLAN} And jazz.`));
+  });
+
   it("#6382: an editor whose page closed before its fact was read doesn't open on the next visit", async () => {
     let answer!: () => void;
     const held = new Promise<undefined>((resolve) => (answer = () => resolve(undefined)));

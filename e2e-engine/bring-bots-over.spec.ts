@@ -47,12 +47,14 @@ async function missingProgress(page: Page) {
 
 /**
  * Brings the made-up home's two bots over, with the window's bridge as `bridge` makes it; `landed`
- * looks at the sheet once both are here, and leaves it where it found it.
+ * looks at the sheet once both are here, and leaves it where it found it; `opened` goes on from the
+ * first bot's open chat.
  */
 async function bringsBoth(
   page: Page,
   bridge?: (page: Page) => Promise<void>,
   landed?: (sheet: Locator) => Promise<void>,
+  opened?: () => Promise<void>,
 ) {
   const made = makeHome();
   const dir = mkdtempSync(join(tmpdir(), "bring-"));
@@ -96,6 +98,7 @@ async function bringsBoth(
     await expect(sheet.getByTestId("bring-bot")).toHaveText([/^Pebble/, /^Scout/]);
     await pickFrom(sheet.getByRole("button", { name: /^Runs on, Pebble: / }), "Codex");
     await pickFrom(sheet.getByRole("button", { name: /^Runs on, Scout: / }), "Claude Code");
+    await expect(sheet.getByRole("radio", { name: "Let it work without asking" })).toBeChecked();
     await sheet.getByRole("button", { name: "Bring 2 bots over" }).click();
     await expect(sheet.getByRole("heading", { name: "2 bots are here" })).toBeVisible({
       timeout: 30_000,
@@ -111,6 +114,8 @@ async function bringsBoth(
       ["Pebble", "codex"],
       ["Scout", "claude"],
     ]);
+    // #5850: nothing else was chosen, so both work without asking, as a new bot does.
+    expect(bots.map((bot) => bot.permissions)).toEqual(["full", "full"]);
     await expect(sheet.getByRole("button", { name: "Undo" })).toHaveCount(1);
     await landed?.(sheet);
     await sheet.getByTestId("bring-here").first().getByRole("button", { name: "Open" }).click();
@@ -125,6 +130,7 @@ async function bringsBoth(
     const line = transcript.getByTestId("fresh-start");
     await expect(line).toContainText("Brought over from OpenClaw on");
     await expect(line).toContainText("Pebble can read these messages when you ask.");
+    await opened?.();
   } finally {
     for (const stop of stops) await stop().catch(() => {});
     rmSync(dir, { recursive: true, force: true });
@@ -144,6 +150,19 @@ test("F-751: brings two bots over on different agents in one run and keeps the m
   });
   await bringsBoth(page);
   expect(starts).toBe(1);
+});
+
+test("#6695: a chat outside Main says where it was brought over from", async ({ page }) => {
+  await bringsBoth(page, undefined, undefined, async () => {
+    const rail = page.getByTestId("bot-list");
+    await rail.getByRole("button", { name: /^Telegram(,|$)/ }).click();
+    const transcript = page.getByTestId("transcript");
+    await expect(transcript.getByText("Hi again")).toBeVisible();
+    const line = transcript.getByTestId("fresh-start");
+    await expect(line).toHaveCount(1);
+    await expect(line).toContainText("Brought over from OpenClaw on");
+    await expect(line).toContainText("Pebble can read these messages when you ask.");
+  });
 });
 
 test("F-727: shows every item that stayed behind, where it was, under why", async ({ page }) => {

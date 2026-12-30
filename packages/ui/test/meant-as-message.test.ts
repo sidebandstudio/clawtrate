@@ -6,13 +6,19 @@ import {
   type BridgeCommand,
   type ClawtrateBridge,
   type ClawtrateState,
+  type DraftCopyState,
 } from "@clawtrate/core";
 import { createElement, type ComponentProps } from "react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { unsentWords } from "../../../apps/desktop/src/main/unsent-words.ts";
+import { tempDir } from "../../../test/temp-dir.ts";
 import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Composer, followDraft, storeAgain } from "../src/Composer.tsx";
+import { draftCopy } from "../src/draft-copy.ts";
+import { entryOf, entryValue } from "../src/kept-drafts.ts";
+import { addLinkWords } from "../src/link-words.ts";
 import { ThreadLinksContext, type ThreadLinks } from "../src/ThreadLink.tsx";
 import { act, create, setUpRailWorld, storage, textOf } from "./rail-harness.ts";
 
@@ -101,6 +107,7 @@ async function box(
     gateway?: string;
     task?: string;
     queueSends?: boolean;
+    accept?: boolean;
     tasks?: string[];
     /** The window it is drawn in. */
     on?: typeof HERE;
@@ -114,6 +121,7 @@ async function box(
     ? [{ after: 0, event: { kind: "words" as const, text: more.heard, final: true } }]
     : [];
   const sent: BridgeCommand[] = [];
+  const announced: string[] = [];
   const may = { status: "connected", engine: true, canAnswer: true, canOperate: true, queueSends };
   const on = { gatewayId: "e1", target: 1, connectedAt: 9 };
   const connection = { ...initialState.connection, ...on, ...may };
@@ -133,6 +141,7 @@ async function box(
       if (type !== "answerQuestion" && type !== "sendMessage")
         return Promise.resolve(type === "listArchived" ? { tasks: [], more: false } : null);
       sent.push(command);
+      if (more.accept) return Promise.resolve({ messageId: "m2" });
       return new Promise((_, no) => (refuse = no));
     },
   } as unknown as ClawtrateBridge;
@@ -147,7 +156,8 @@ async function box(
       ...{ transcript: transcriptOf("t1", now, 50), connected, canAnswer: true },
       ...{ notesHost: {}, notices: [], needsYou: null, limits: null, onNotice: none },
       ...{ focusRef: { current: null }, onReview: none, onDismissNotice: none },
-      ...{ onClearNotices: none, onAnnounce: none },
+      onClearNotices: none,
+      onAnnounce: (words: string) => void announced.push(words),
     } as unknown as ComponentProps<typeof Composer>);
     const children = createElement(ThreadLinksContext.Provider, { value: LISTED }, composer);
     return createElement(BridgeProvider, { bridge, children });
@@ -160,6 +170,10 @@ async function box(
     tree.root.findAll(
       (node) => typeof node.type === "string" && node.props["data-testid"] === testId,
     )[0];
+  const answerButton = () =>
+    found("as-message")?.findAll(
+      (node) => node.type === "button" && textOf(node).trim() === BUTTON,
+    )[0];
   const field = () => found("composer-input")!.props as unknown as Field;
   const change = (value: string, inputType = "insertText") =>
     act(() =>
@@ -170,6 +184,7 @@ async function box(
     );
   return {
     gateway,
+    announced,
     sent: () => sent.splice(0),
     value: () => field().value,
     /** The line over the box, and what Send says it does. */
@@ -178,6 +193,13 @@ async function box(
       return line ? textOf(line.findAllByProps({ className: "shelf-text" })[0]!) : null;
     },
     sendName: () => found("send")!.props["aria-label"],
+    /** What it says under the field of words that a restart would lose; null for nothing. */
+    keeps: () => {
+      const line = tree.root.findAll(
+        (node) => node.type === "p" && node.props.className === "attachments-note",
+      )[0];
+      return line ? textOf(line) : null;
+    },
     type: (value: string) => change(value),
     paste: (value: string) => change(value, "insertFromPaste"),
     /** ⌘Z, after which the field holds `value`. */
@@ -189,25 +211,36 @@ async function box(
       await act(() => void (tree = create(draw(now))));
       await settle();
     },
+    answerButton,
     async asAnswer() {
-      const [button] = found("as-message")!.findAll(
-        (node) => node.type === "button" && textOf(node).trim() === BUTTON,
-      );
-      await act(() => (button!.props.onClick as () => void)());
+      await act(() => (answerButton()!.props.onClick as () => void)());
       await settle();
     },
     async press(testId: string) {
       await act(() => (found(testId)!.props.onClick as (event: object) => void)({ detail: 0 }));
       await settle();
     },
+    /** The rows of "How to send", once it is open, and a press on one. */
+    rows: () =>
+      tree.root.findAll(
+        ({ type, props }) => type === "button" && String(props.role).startsWith("menuitem"),
+      ),
+    async menu() {
+      const [word] = tree.root.findAllByProps({ className: "send-mode" });
+      await act(() => (word!.props.onClick as () => void)());
+    },
+    async row(at: number) {
+      await act(() => (this.rows()[at]!.props.onClick as () => void)());
+      await settle();
+    },
     async unlink() {
       const [remove] = tree.root.findAllByProps({ "aria-label": "Remove Beds" });
       await act(() => (remove!.props.onClick as () => void)());
     },
-    async enter() {
+    async enter(altKey = false) {
       const currentTarget = { selectionStart: 0, selectionEnd: 0, setSelectionRange: none };
       const at = { preventDefault: none, stopPropagation: none, currentTarget };
-      await act(() => field().onKeyDown({ ...at, key: "Enter", nativeEvent: {} }));
+      await act(() => field().onKeyDown({ ...at, key: "Enter", altKey, nativeEvent: {} }));
       await settle();
     },
     async refuse() {
@@ -218,6 +251,44 @@ async function box(
   };
 }
 type Box = Awaited<ReturnType<typeof box>>;
+
+it("#7142: Option-Return at rest sends and announces the same as Return", async () => {
+  const send = async (altKey: boolean) => {
+    const on = await box(empty, { accept: true });
+    await on.type("Water the beds.");
+    await on.enter(altKey);
+    const commands = on
+      .sent()
+      .map((command) =>
+        command.type === "sendMessage" ? { text: command.text, mode: command.mode } : command.type,
+      );
+    await on.end();
+    return { commands, announced: on.announced };
+  };
+  const ordinary = await send(false);
+  expect(ordinary.commands).toEqual([{ text: "Water the beds.", mode: "auto" }]);
+  expect(ordinary.announced).not.toContain("Sends when it's done");
+  expect(await send(true)).toEqual(ordinary);
+});
+
+it("#7142: Option-Return still queues and says so when a run offers Queue", async () => {
+  const on = await box(atWork(true), { accept: true, queueSends: true });
+  await on.type("Water the beds.");
+  await on.enter(true);
+  expect(on.sent()).toMatchObject([{ type: "sendMessage", mode: "queue" }]);
+  expect(on.announced).toContain("Sends when it's done");
+  await on.end();
+});
+
+it("#7142: Option-Return still steers when the run cannot queue", async () => {
+  const on = await box(atWork(true), { accept: true, queueSends: false });
+  await on.type("Water the beds.");
+  await on.enter(true);
+  expect(on.sent()).toMatchObject([{ type: "sendMessage", mode: "auto" }]);
+  expect(on.announced).not.toContain("Sends when it's done");
+  await on.end();
+});
+
 /** The app starts again: only what the browser's storage has of the chat's draft is there. */
 async function restarted(on: Box, record: Record_): Promise<Box> {
   await on.end();
@@ -302,6 +373,24 @@ it("#6328: an answer refused because its question closed is back as a message, a
   await on.end();
 });
 
+it("#5890: words for a question that takes only its choices are a message, and an answer refused with its question still open stays in the box", async () => {
+  const on = await box(asks(working, 3, "q1", { optionsOnly: true }));
+  await on.type("The north one");
+  expect([on.says(), on.sendName()]).toEqual([null, "Wait"]);
+  await on.enter();
+  expect(on.sent()).toMatchObject([{ type: "sendMessage", text: "The north one" }]);
+  await on.end();
+
+  // As an app from before the mark has it.
+  const older = await box(asked);
+  await older.type("The north one");
+  await older.enter();
+  expect(older.sent()).toMatchObject(ANSWER());
+  await older.refuse();
+  expect(older.value()).toBe("The north one");
+  await older.end();
+});
+
 it("#6328: it is a message also once the chat was left and opened again, and after a restart", async () => {
   // The question came while the chat was open, and while it wasn't.
   for (const first of [asked, working]) {
@@ -364,8 +453,8 @@ it.each([true, false])(
     const sent = on.sent();
     expect(sent).toMatchObject(ANSWER());
     expect(JSON.stringify(sent)).toContain("The north one");
-    expect([on.value(), on.says()]).toEqual(["", null]);
-    // Refused, it is back in the box, and the answer still, also once the chat was left.
+    // In the box until the engine has it. Refused, it is the answer still, also once the chat was left.
+    expect([on.value(), on.says()]).toEqual(["The north one", null]);
     await on.refuse();
     expect([on.value(), on.says()]).toEqual(["The north one", null]);
     await on.reopen();
@@ -373,6 +462,18 @@ it.each([true, false])(
     await on.end();
   },
 );
+
+it("#7010: words from a link wait while the answer in the box is on its way", async () => {
+  const on = await box(asked);
+  await on.type(NORTH);
+  await on.enter();
+  expect(on.sent()).toMatchObject(ANSWER());
+  await act(() => addLinkWords({ gatewayId: "e1", taskKey: "t1", text: "Try this" }));
+  expect(on.value()).toBe(NORTH);
+  await on.refuse();
+  expect(on.value()).toBe(`${NORTH}\n\nTry this`);
+  await on.end();
+});
 
 it("#6328: once the box was empty, what is typed answers the open question", async () => {
   const on = await box(working);
@@ -409,6 +510,25 @@ it("#6328: with the question closed elsewhere the line goes, and the words are a
   expect([on.value(), on.says()]).toEqual([BEGUN, null]);
   await on.enter();
   expect(on.sent()).toMatchObject([{ type: "sendMessage", text: BEGUN }]);
+  await on.end();
+});
+
+it("#7349: releasing Send as the answer over the next question sends nothing", async () => {
+  const on = await box(working);
+  await on.type(BEGUN);
+  await on.show(asked);
+  const held = on.answerButton();
+  expect(held).toBeDefined();
+  await on.show(asked);
+  expect(on.answerButton()).toBe(held);
+  // Another device answers and the bot asks again in one update. A press ends in a click
+  // only if it ends on the very button it began on.
+  await on.show(askedAgain);
+  if (held === on.answerButton()) await on.asAnswer();
+  expect(on.sent()).toEqual([]);
+  expect([on.value(), on.says()]).toEqual([BEGUN, LINE]);
+  await on.asAnswer();
+  expect(on.sent()).toMatchObject(ANSWER("u1:q2"));
   await on.end();
 });
 
@@ -499,7 +619,7 @@ it("#6328: what a new bot's chat holds is for the same once that chat is listed"
     await first.show(asked);
     await first.end();
     followDraft(gateway, "e1", "agent:ada:main", "t1");
-    expect(storage.has(`clawtrate.draft-answers.${gateway}|agent:ada:main`)).toBe(false);
+    expect(storage.has(`clawtrate.draft-entry.${gateway}|agent:ada:main`)).toBe(false);
     const on = await box(asked, { gateway });
     if (isAnswer) await answers(on, "The north one");
     else await goesAsMessage(on, "The north one");
@@ -518,13 +638,13 @@ it("#6328: a message typed on in one window while another begins the answer is a
   await a.type(`${BEGUN} beans`);
   await a.end();
   const again = await box(asked, { gateway, on: await openWindow() });
-  await goesAsMessage(again, `${BEGUN} beans`);
+  await goesAsMessage(again, `${BEGUN} beans\nThe north one`);
   await answers(b, "The north one");
   await again.end();
   await b.end();
 });
 
-it("#6328: an answer typed on in one window while another begins a message is the answer still, once its window is loaded again", async () => {
+it("#6328: an answer typed on in one window while another begins a message is a message with that, once its window is loaded again", async () => {
   const gateway = `engine:meant-${++boxes}`;
   const a = await box(working, { gateway, on: await openWindow() });
   const b = await box(asked, { gateway, on: await openWindow() });
@@ -534,14 +654,14 @@ it("#6328: an answer typed on in one window while another begins a message is th
   await b.type("The north one");
   await b.end();
   const again = await box(asked, { gateway, on: await openWindow() });
-  await answers(again, "The north one");
+  await goesAsMessage(again, `The north one\n${BEGUN}`);
   await a.show(asked);
   await goesAsMessage(a);
   await again.end();
   await a.end();
 });
 
-it("#6328: a message a window was loaded with stays one there as another window begins the answer, and the chat opened again shows that answer as one", async () => {
+it("#6328: a message a window was loaded with stays one there as another window begins the answer, and the chat opened again shows both as a message", async () => {
   const gateway = `engine:meant-${++boxes}`;
   const b = await box(working, { gateway, on: await openWindow() });
   const first = await box(working, { gateway, on: await openWindow() });
@@ -552,9 +672,9 @@ it("#6328: a message a window was loaded with stays one there as another window 
   await b.type("The north one");
   await a.show(asked);
   expect([a.value(), a.says(), a.sendName()]).toEqual([BEGUN, LINE, "Send when it's done"]);
-  // Nothing was typed in this window, so what the other one keeps is what is there now.
+  // Nothing was typed in this window, so what is kept now is what is there.
   await a.reopen();
-  await answers(a, "The north one");
+  await goesAsMessage(a, `${BEGUN}\nThe north one`);
   await a.end();
   await b.end();
 });
@@ -577,11 +697,11 @@ async function opened(gateway: string, record = asked) {
 
 it.each(
   ["pasted", "undone", "dictated"].flatMap((how) => [
-    [how, "message", "answer"],
-    [how, "answer", "message"],
+    [how, "message"],
+    [how, "answer"],
   ]),
 )(
-  "#6328: with no room for words %s in another window, the %s kept there stays one, and once there is room they are kept as the %s",
+  "#6328: with no room for words %s in another window, the %s kept there stays one, and once there is room they are kept with it as a message",
   async (how, kept) => {
     const gateway = `engine:meant-${++boxes}`;
     const isAnswer = kept === "answer";
@@ -608,13 +728,13 @@ it.each(
     expect(showsNow(b)).toEqual(shown(LONG, !isAnswer));
     room = Infinity;
     again();
-    expect(await opened(gateway)).toEqual(shown(LONG, !isAnswer));
+    expect(await opened(gateway)).toEqual(shown(`${words}\n${LONG}`, false));
     await a.end();
     await b.end();
   },
 );
 
-it("#6328: words kept with no room for the question they answer are a message, never the answer to the one kept before", async () => {
+it("#6328: words with no room beside an answer another window kept leave that as it is, and are never part of it", async () => {
   const gateway = `engine:meant-${++boxes}`;
   const early = asks(working, 3, "the-one-asked-first");
   const later = applyEvents(early, [
@@ -629,7 +749,7 @@ it("#6328: words kept with no room for the question they answer are a message, n
   await a.type("The south one");
   room = 0;
   await b.type(NORTH);
-  expect(await opened(gateway, now)).toEqual(shown(NORTH, false));
+  expect(await opened(gateway, now)).toEqual(shown("The south one", true));
   await a.end();
   await b.end();
 });
@@ -680,12 +800,17 @@ it.each([
     for (const text of texts)
       expect(
         [...storage].filter(([name, value]) => name.includes(gateway) && value.includes(text)),
-      ).toEqual([[`clawtrate.draft.${gateway}|t1`, together]]);
+      ).toEqual([
+        [
+          `clawtrate.draft-entry.${gateway}|t1`,
+          entryValue(together, mine && theirs ? "u1:q1" : null),
+        ],
+      ]);
     await b.end();
   },
 );
 
-it("#6328: an answer that can't move for want of room is no answer with the message another window kept, which stays one", async () => {
+it("#6328: an answer that can't move for want of room is no answer with the message another window kept, and both stay as one", async () => {
   const gateway = `engine:meant-${++boxes}`;
   const here = await openWindow();
   const a = await box(asked, { gateway, task: STAND_IN, on: here });
@@ -699,7 +824,297 @@ it("#6328: an answer that can't move for want of room is no answer with the mess
   expect(showsNow(still)).toEqual(shown(`${NORTH}\n\n${BEGUN}`, false));
   await still.end();
   const later = await box(asked, { gateway, task: STAND_IN, on: await openWindow() });
-  expect(showsNow(later)).toEqual(shown(BEGUN, false));
+  expect(showsNow(later)).toEqual(shown(`${NORTH}\n${BEGUN}`, false));
   await later.end();
   await b.end();
+});
+
+/** What the storage holds after each change `change` makes to it: there if the app ends right then. */
+async function endsIn(gateway: string, change: () => Promise<void>) {
+  const { setItem, removeItem } = globalThis.localStorage;
+  const ends: Map<string, string>[] = [];
+  const save = () => void ends.push(new Map(storage));
+  globalThis.localStorage.setItem = (key, value) => (setItem(key, value), save());
+  globalThis.localStorage.removeItem = (key) => (removeItem(key), save());
+  try {
+    await change();
+  } finally {
+    Object.assign(globalThis.localStorage, { setItem, removeItem });
+  }
+  const name = `clawtrate.draft-entry.${gateway}|t1`;
+  return ends.map((end) => ({ end, words: entryOf(end.get(name) ?? "").words }));
+}
+/** The app starts again with `end` alone: what the box shows over `record`, and what Enter sends. */
+async function startsWith(gateway: string, end: Map<string, string>, record: Record_) {
+  storage.clear();
+  for (const [name, value] of end) storage.set(name, value);
+  const on = await box(record, { gateway, on: await openWindow() });
+  const shows = showsNow(on);
+  await on.enter();
+  const [sent] = on.sent();
+  await on.end();
+  return { shows, answered: sent?.type === "answerQuestion" ? sent.questionId : null };
+}
+
+it.each([
+  ["a message beside an answer", asked, NORTH, working, BEGUN],
+  ["the answer to an earlier question beside an answer", askedAgain, SOUTH, asked, NORTH],
+  ["an answer beside a message", working, BEGUN, asked, NORTH],
+] as const)(
+  "#6864: wherever the app ends as one window writes %s, no words answer a question they weren't for",
+  async (_, first, was, second, now) => {
+    const gateway = `engine:meant-${++boxes}`;
+    const a = await box(first, { gateway, on: await openWindow() });
+    const b = await box(second, { gateway, on: await openWindow() });
+    await a.type(was);
+    const ends = await endsIn(gateway, () => b.type(now));
+    await a.end();
+    await b.end();
+    const both = `${was}\n${now}`;
+    expect(ends.some(({ words }) => words === both)).toBe(true);
+    const asks = first === askedAgain ? askedAgain : asked;
+    for (const { end, words } of ends)
+      if (words === both)
+        expect(await startsWith(gateway, end, asks)).toEqual({
+          ...{ shows: shown(both, false), answered: null },
+        });
+  },
+);
+
+it("#6864: an answer refused once another question is open is a message, wherever the app ends", async () => {
+  const gateway = `engine:meant-${++boxes}`;
+  const on = await box(asked, { gateway, on: await openWindow() });
+  await on.type(NORTH);
+  await on.enter();
+  expect(on.sent()).toMatchObject(ANSWER());
+  await on.show(askedAgain);
+  const ends = await endsIn(gateway, () => on.refuse());
+  expect([on.value(), on.says()]).toEqual([NORTH, LINE]);
+  await on.end();
+  expect(ends.length).toBeGreaterThan(0);
+  for (const { end } of ends)
+    expect(await startsWith(gateway, end, askedAgain)).toEqual({
+      ...{ shows: shown(NORTH, false), answered: null },
+    });
+});
+
+const NOT_KEPT = "Won't be kept if Clawtrate closes.";
+const OLDER = "Water the beds behind the shed, and the pots by the door";
+/** A chat whose draft an earlier version kept, `left` characters short of full, as its box is drawn. */
+async function olderDraft(left: number, record: Record_ = working, entry?: string) {
+  const gateway = `engine:meant-${++boxes}`;
+  const [alone, own] = [`clawtrate.draft.${gateway}|t1`, `clawtrate.draft-entry.${gateway}|t1`];
+  storage.set(alone, OLDER);
+  if (entry !== undefined) storage.set(own, entry);
+  const on = await box(record, { gateway, on: await openWindow() });
+  room = left;
+  const names = () => [...storage.keys()].filter((name) => name === alone || name === own);
+  /** What a start has in the box, and what it says of it. */
+  const restart = async (now: Record_ = working) => {
+    const again = await box(now, { gateway, on: await openWindow() });
+    const seen = [again.value(), again.keeps()];
+    await again.end();
+    return seen;
+  };
+  return { ...on, gateway, alone, own, names, restart };
+}
+
+it("#6864: in a nearly full storage the newest words typed on an earlier version's draft are there after a restart", async () => {
+  const on = await olderDraft(20);
+  await on.type(`${OLDER}s`);
+  expect([on.value(), on.keeps()]).toEqual([`${OLDER}s`, null]);
+  expect(on.names()).toEqual([on.alone]);
+  await on.type(`${OLDER}s too`);
+  expect(await on.restart()).toEqual([`${OLDER}s too`, null]);
+  await on.end();
+});
+
+it("#6864: wherever the app ends in a nearly full storage, an earlier version's draft is there as it was or as it is now", async () => {
+  const on = await olderDraft(20);
+  const ends = await endsIn(on.gateway, () => on.type(`${OLDER}s`));
+  await on.end();
+  expect(ends.length).toBeGreaterThan(0);
+  room = Infinity;
+  for (const { end } of ends) {
+    storage.clear();
+    for (const [name, value] of end) storage.set(name, value);
+    expect([OLDER, `${OLDER}s`]).toContain((await on.restart())[0]);
+  }
+});
+
+it("#6864: with an entry beside an earlier version's words and no room for one of both, all of it stays, and the box says so", async () => {
+  const on = await olderDraft(5, working, entryValue("The north one", "u1:q1"));
+  const both = `The north one\n${OLDER}`;
+  expect(on.value()).toBe(both);
+  const before = [...storage];
+  await on.type(`${both}s`);
+  expect([on.value(), on.keeps()]).toEqual([`${both}s`, NOT_KEPT]);
+  expect([...storage]).toEqual(before);
+  // Each once, and nothing of what wasn't kept.
+  expect(await on.restart()).toEqual([both, null]);
+  await on.end();
+});
+
+it("#6864: refused altogether, an earlier version's words stay as they were, and the box says that the new ones aren't kept", async () => {
+  const on = await olderDraft(0);
+  const before = [...storage];
+  await on.type(`${OLDER}s`);
+  expect([on.value(), on.keeps()]).toEqual([`${OLDER}s`, NOT_KEPT]);
+  expect([...storage]).toEqual(before);
+  expect(await on.restart()).toEqual([OLDER, null]);
+  // Shorter it fits, and nothing says otherwise.
+  await on.type("Water the beds");
+  expect(on.keeps()).toBeNull();
+  expect(await on.restart()).toEqual(["Water the beds", null]);
+  await on.end();
+});
+
+it.each(["sent", "emptied"])(
+  "#6864: with room again the words kept under the earlier name are one entry, and once %s nothing of them is left",
+  async (how) => {
+    for (const later of [true, false]) {
+      const on = await olderDraft(20);
+      await on.type(`${OLDER}s`);
+      expect(on.names()).toEqual([on.alone]);
+      if (later) {
+        room = Infinity;
+        await on.type(`${OLDER}s too`);
+        expect(on.names()).toEqual([on.own]);
+        expect(entryOf(storage.get(on.own)!)).toEqual({ words: `${OLDER}s too`, answers: null });
+      }
+      if (how === "sent") await on.enter();
+      else await on.type("");
+      expect([on.value(), on.names()]).toEqual(["", []]);
+      expect(await on.restart()).toEqual(["", null]);
+      await on.end();
+    }
+  },
+);
+
+it("#6864: an answer kept for want of room under the earlier name answers in its window, and is a message after a restart", async () => {
+  const on = await olderDraft(60, asked);
+  await on.type("");
+  const older = "x".repeat(50);
+  storage.set(on.alone, older);
+  room = 20;
+  await on.type(NORTH);
+  // An earlier version's words are there again, with no room to take them into an entry.
+  const both = `${older}\n${NORTH}`;
+  expect(on.names()).toEqual([on.alone]);
+  expect(storage.get(on.alone)).toBe(both);
+  expect([on.says(), on.keeps()]).toEqual([null, null]);
+  const again = await box(asked, { gateway: on.gateway, on: await openWindow() });
+  await goesAsMessage(again, both);
+  await again.end();
+  await on.end();
+});
+
+it("#6864: a secret answer typed over an earlier version's words is kept nowhere, and those stay as they were", async () => {
+  const on = await olderDraft(20);
+  await on.show(asks(working, 3, "q1", { secret: true }));
+  const before = [...storage];
+  await on.type("made-up-gate-key");
+  expect([...storage]).toEqual(before);
+  expect(await on.restart()).toEqual([OLDER, null]);
+  await on.end();
+});
+
+it("#6864: words with a question kept apart, as a build in between had them, are a message", async () => {
+  const gateway = `engine:meant-${++boxes}`;
+  storage.set(`clawtrate.draft.${gateway}|t1`, NORTH);
+  storage.set(`clawtrate.draft-answers.${gateway}|t1`, "u1:q1");
+  expect(await opened(gateway)).toEqual(shown(NORTH, false));
+});
+
+/**
+ * A start of the desktop app on the folder `dir`: what is typed goes to the storage and to the
+ * copy, and an empty storage takes the copy. `quit` ends it, and gives the names in the copy.
+ */
+async function desktop(dir: string) {
+  let tell = (_: DraftCopyState) => {};
+  const words = unsentWords(dir, (state) => tell(state));
+  const page = draftCopy({
+    draftCopy: words.copy,
+    draftsAre: words.replace,
+    draftsChanged: words.change,
+    onDraftCopyState: (listener) => {
+      tell = listener;
+      return () => {};
+    },
+  });
+  const { setItem, removeItem } = globalThis.localStorage;
+  const told = (name: string, does: () => void) => {
+    const was = storage.get(name) ?? null;
+    does();
+    page.changed(name, was, storage.get(name) ?? null, false);
+  };
+  globalThis.localStorage.setItem = (name, value) => told(name, () => setItem(name, value));
+  globalThis.localStorage.removeItem = (name) => told(name, () => removeItem(name));
+  await page.start();
+  return async () => {
+    await settle();
+    words.now();
+    Object.assign(globalThis.localStorage, { setItem, removeItem });
+    return JSON.stringify((await words.copy())?.drafts);
+  };
+}
+
+it("#6864: an answer of several lines comes back from the copy whole, to its own question alone", async () => {
+  const lines = 'The north one\n\n"u1:q2"\nand the gate';
+  for (const [now, questionId] of [
+    [asked, transcriptOf("t1", asked, 50).questions[0]!.id],
+    [askedAgain, null],
+    [closed, null],
+  ] as const) {
+    storage.clear();
+    const dir = tempDir("unsent-answers-");
+    const gateway = `engine:meant-${++boxes}`;
+    const quit = await desktop(dir);
+    const on = await box(asked, { gateway, on: await openWindow() });
+    await on.type(lines);
+    await on.end();
+    expect(await quit()).toContain("draft-entry");
+    // The browser's storage is lost, and the bot has gone on by the next start.
+    storage.clear();
+    const end = await desktop(dir);
+    const again = await box(now, { gateway, on: await openWindow(), accept: true });
+    expect([again.value(), again.says()]).toEqual([lines, now === askedAgain ? LINE : null]);
+    await again.enter();
+    const [sent] = again.sent();
+    expect(sent).toMatchObject(
+      questionId === null
+        ? { type: "sendMessage", text: lines }
+        : { type: "answerQuestion", questionId },
+    );
+    expect(JSON.stringify(sent)).toContain(JSON.stringify(lines).slice(1, -1));
+    await again.end();
+    // Sent, it is in neither, so no start brings it back.
+    expect(await end()).not.toContain("draft-entry");
+  }
+});
+
+it("#6864: a private answer typed in the box is in no copy, and none comes back", async () => {
+  storage.clear();
+  const dir = tempDir("unsent-answers-");
+  const gateway = `engine:meant-${++boxes}`;
+  const quit = await desktop(dir);
+  const on = await box(asks(working, 3, "q1", { secret: true }), { gateway });
+  await on.type("made-up-gate-key");
+  await on.end();
+  expect(await quit()).not.toContain("made-up");
+  expect(JSON.stringify([...storage])).not.toContain("made-up");
+});
+
+it("#7273: another question in place of the one the open menu was for: Send answer there makes no answer to it", async () => {
+  const on = await box(asked);
+  await on.type("North");
+  await on.menu();
+  expect(on.rows()[0]!.props["aria-label"]).toBe("Send answer");
+  await on.show(askedAgain);
+  expect(on.rows()[0]!.props).toMatchObject({ "aria-label": "Send answer", "aria-disabled": true });
+  await on.row(0);
+  expect([on.rows(), on.value(), on.sent()]).toEqual([[], "North", []]);
+  // The words are still no answer to the second one.
+  await goesAsMessage(on, "North");
+  await on.end();
 });

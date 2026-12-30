@@ -11,6 +11,12 @@ export interface SchedulerClock {
   after(ms: number, fn: () => void): () => void;
 }
 
+/** An interrupted check has no result. A routine without files need not wait. */
+export type CheckFiles = (
+  id: string,
+  stop: AbortSignal,
+) => string[] | Promise<string[] | undefined>;
+
 export interface CheckInScheduler {
   /** Fires due check-ins and counts those sent now. A folder check may finish later. */
   tick(): number;
@@ -52,8 +58,10 @@ export function createCheckInScheduler(options: {
   away?: (botId: string) => { away: string; two?: true } | undefined;
   /** Whether the turn does nothing but wait for an answer, and may end for its routine's next run. */
   mayEnd?: (turnId: string) => boolean;
+  /** The ids of the routine's files whose bytes are gone, of those not known to be. */
+  lostFiles?: CheckFiles;
 }): CheckInScheduler {
-  const { record, clock, recheckBot, away, mayEnd } = options;
+  const { record, clock, recheckBot, away, mayEnd, lostFiles } = options;
   let cancel: (() => void) | undefined;
   let lastError: unknown;
   /** The last time the computer slept: two ticks came much further apart than `TICK_MS`. */
@@ -62,27 +70,44 @@ export function createCheckInScheduler(options: {
   const checking = new Map<string, AbortController>();
   const retry = new Map<string, number>();
 
-  const fire = (due: Due[], now: number): number => {
+  const fire = (due: Due[], now: number, checked?: string[]): number => {
     let sent = 0;
     for (const { id, botId, nextRunAt: slot } of due) {
       try {
-        // A one-time routine waits for its bot's folder, as fired it would spend its only run on
-        // a failure; it stays due, so it runs once the bot is ready again.
-        const waits = record.view(
-          (state) =>
-            state.bot(botId)?.failure === "missing" && state.checkIn(id)?.schedule.kind === "once",
-        );
-        if (waits) continue;
+        // A scan can outlive a clock change or edit. Even an empty commit spends the slot's id.
+        if (slot > now) continue;
+        const ready = record.view((state) => {
+          const current = state.checkIn(id);
+          if (!current?.enabled || current.nextRunAt !== slot) return false;
+          // A one-time routine waits rather than spending its only run on a missing folder.
+          return current.schedule.kind !== "once" || state.bot(botId)?.failure !== "missing";
+        });
+        if (!ready) continue;
         const payload = { checkInId: id, slot };
         const last = record.view((state) => state.lastSentRun(id)?.turnId) ?? undefined;
+        const key = fireCommandId(id, slot);
+        if (checking.has(key)) continue;
+        const scan = new AbortController();
+        const lost = checked ?? lostFiles?.(id, scan.signal) ?? [];
+        if (!Array.isArray(lost)) {
+          checking.set(key, scan);
+          void lost.then((ids) => {
+            if (scan.signal.aborted) return;
+            checking.delete(key);
+            // Keep the original due-time decision even if reading took it past the grace period.
+            if (ids && clock.now() >= slot) fire([{ id, botId, nextRunAt: slot }], now, ids);
+          });
+          continue;
+        }
         const fired = record.commit({
-          id: fireCommandId(id, slot),
+          id: key,
           kind: "checkin.fire",
           payload: {
             ...payload,
             ...away?.(botId),
             ...(last !== undefined && mayEnd?.(last) && { ends: last }),
             ...(slept && slot > slept.from && slot <= slept.to && { asleep: true }),
+            ...(lost.length > 0 && { lost }),
           },
           at: now,
         });

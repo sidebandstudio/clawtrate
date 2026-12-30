@@ -36,7 +36,7 @@
 // leaves behind and how to remove it.
 
 import { extractFile, uncache } from "@electron/asar";
-import { appScripts, holdsLiteral } from "./app-scripts.ts";
+import { appScripts, appsProblem, holdsLiteral } from "./app-scripts.ts";
 import { requireOrdinaryBuild } from "../../../packages/engine/scripts/computer-build.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -531,6 +531,8 @@ export function buildEnvironment(
     ...kept(base),
     // The same sign-in settings the engine's connections.node is built with (connections.ts).
     ...kept(base, RELEASE_CONNECTION_VARIABLES),
+    // Whether the app's own engine has apps, as the engine packages are built (apps/on.ts).
+    ...kept(base, ["CLAWTRATE_APPS"]),
     CSC_KEYCHAIN: signing.keychain,
     CSC_NAME: signing.identity,
     APPLE_KEYCHAIN: signing.keychain,
@@ -663,6 +665,12 @@ export function requireCompiledSender(app: string): void {
     )
   )
     stop(`${app}: its own engine is not built with ${PUSH_SENDER_URL}.`);
+}
+
+/** The app's own engine must have apps on or off as `CLAWTRATE_APPS` asks. */
+export function requireCompiledApps(app: string, asked: string | undefined): void {
+  const problem = appsProblem(join(app, "Contents/Resources/app.asar"), asked);
+  if (problem) stop(`${app}: ${problem}.`);
 }
 
 /**
@@ -1489,6 +1497,7 @@ async function prepareLocked(
       requireCompiledFeed(app);
       requireCompiledPackage(app, enginePkg);
       requireCompiledSender(app);
+      requireCompiledApps(app, given.CLAWTRATE_APPS);
       requireAppConnections(app, signIn);
       if (checked.teamId !== signing.teamId)
         stop(`${key} is signed by team ${checked.teamId}, not ${signing.teamId}.`);

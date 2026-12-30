@@ -35,6 +35,7 @@ import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useSyncExternalStore, type ComponentRef, type ReactNode } from "react";
 import { Pressable, TextInput, useWindowDimensions, View } from "react-native";
 import { canOperate } from "../../../../packages/ui/src/access.ts";
+import { secretOver } from "../../../../packages/ui/src/cards/placement.ts";
 import {
   answersAtOnce,
   answersOf,
@@ -119,10 +120,16 @@ export function QuestionCard({
   // Its answer so far is kept where the composer keeps the chat's draft: for the gateway shown.
   const key = questionKey(drafts.place(props.connection, props.taskKey).key, card.id);
   const settled = card.status !== "pending";
+  const over = !settled && secretOver(card, run);
   // An expired or unconfirmed question may still become a late card with this draft.
   useEffect(() => {
-    if (settled && card.status !== "expired" && card.status !== "closed") questions.clear(key);
-  }, [settled, card.status, key, questions]);
+    if (
+      over ||
+      card.delivery === "not-given" ||
+      (settled && card.status !== "expired" && card.status !== "closed")
+    )
+      questions.clear(key);
+  }, [over, settled, card.status, card.delivery, key, questions]);
   const name = redact(botName);
   if (settled) return <Folded card={card} run={run} />;
   const shown = redactCard(card, redact);
@@ -134,7 +141,7 @@ export function QuestionCard({
       name={name}
       entryKey={key}
       stamp={opened}
-      source={{ kind: "live", card: shown }}
+      source={{ kind: "live", card: shown, over }}
     />
   );
 }
@@ -405,7 +412,7 @@ function Pending({
   othersChat = false,
 }: {
   source:
-    | { kind: "live"; card: Question }
+    | { kind: "live"; card: Question; over: boolean }
     | { kind: "late"; card: LateQuestion; sessionId: string | null };
   items: QuestionItem[];
   name: string;
@@ -424,6 +431,7 @@ function Pending({
   const { c } = useTheme();
   const stack = accessibilitySize(useWindowDimensions().fontScale);
   const live = source.kind === "live" ? source.card : null;
+  const over = source.kind === "live" && source.over;
   const late = source.kind === "late" ? source.card : null;
   const plain = live !== null && asksApproval(live);
   const submitting = live?.submitting === true;
@@ -444,7 +452,11 @@ function Pending({
     ? `No answer in time. ${name} went with ${items[0]!.options[0]!.label}.`
     : late
       ? lateQuestionLine(late, name)
-      : null;
+      : over
+        ? W.asksAgain(name, live?.delivery === "not-given")
+        : live?.delivery === "not-given"
+          ? W.notGiven(name)
+          : null;
   // Send's wait (`sendWait`), and offline too: Send goes to core's outbox then, which holds a
   // message until the connection is back, but core holds no answer.
   const wait = sends ?? (connection.status === "connected" ? null : "waiting");
@@ -465,6 +477,7 @@ function Pending({
 
   /** The attempt goes to core, bound to where the card was shown; its outcome is this entry's. */
   const dispatch = (attempt: QuestionAttempt) => {
+    if (over && attempt.kind === "answer") return;
     const target = { key: taskKey, stamp };
     let command: BridgeCommand;
     if (attempt.kind === "late") {
@@ -562,6 +575,7 @@ function Pending({
     questions.update(key, (was) => ({
       ...was,
       choices: { ...was.choices, [item.id]: typedDraft(own) },
+      keepOwn: !!connection.engine && !!live && !items.some((each) => each.secret),
       attempt: null,
       refused: null,
       waiting: false,
@@ -609,11 +623,15 @@ function Pending({
         )}
       </View>
       {line !== null && (
-        <Txt testID="late-question-line" size={S["text-sm"]} color="text-muted">
+        <Txt
+          testID={late ? "late-question-line" : "question-note"}
+          size={S["text-sm"]}
+          color="text-muted"
+        >
           {redact(line)}
         </Txt>
       )}
-      {items.map((item, number) => {
+      {(over ? [] : items).map((item, number) => {
         const draft = draftOf(drafts, item.id);
         const typed = draft.own.trim() !== "";
         return (
@@ -818,7 +836,7 @@ function Pending({
           )}
         </View>
       )}
-      {!instant && !readOnly && (
+      {!instant && !readOnly && !over && (
         <View style={{ gap: S["space-2"] }}>
           <Button
             label={late && !busy ? "Send" : sendWords(busy, several)}

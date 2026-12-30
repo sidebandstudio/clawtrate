@@ -38,7 +38,7 @@ import type { Writable } from "node:stream";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as sleep } from "node:timers/promises";
-import { parseArgs } from "node:util";
+import { isDeepStrictEqual, parseArgs } from "node:util";
 import { createGunzip } from "node:zlib";
 import type { ControlAnswer } from "./control.ts";
 import {
@@ -46,18 +46,22 @@ import {
   isFull,
   latestAside,
   latestCopy,
+  recordSchema,
   removeCopies,
   roomFor,
   type FreeBytes,
 } from "./record-copy.ts";
 import {
+  backFromNewer,
   cleanUp,
   isNeeded,
   readBack,
   readSwitch,
+  RETURN_LOCK,
   retireBack,
   retireSwitch,
   switchedAt,
+  takeHomeLock,
   writeBack,
   writeSwitch,
   type PendingSwitch,
@@ -91,6 +95,7 @@ import {
 } from "./version.ts";
 import { UPDATE_BEGUN } from "./update-calls.ts";
 import { lookAtLock, processStartedAt, UPDATE_LOCK } from "./update-lock.ts";
+import { UPDATE_BOT_WAIT_MINUTES } from "./update-words.ts";
 
 export { LOCK_STALE_MS, processStartedAt, UPDATE_LOCK, updateRunning } from "./update-lock.ts";
 
@@ -132,7 +137,7 @@ export const UPDATE_WAITS = {
    * stops the ones still at work, and the engine that starts records what it did to each
    * (`Turn.recovery`).
    */
-  turns: 10 * 60_000,
+  turns: UPDATE_BOT_WAIT_MINUTES * 60_000,
   /** The service's engine answering on the new version after its restart, its start finished. */
   up: 60_000,
   /**
@@ -453,7 +458,7 @@ export function updateRuns(root: string): boolean {
  * `<root>/current` the version's own folder, or `inUse`, another version's beside it, as an update
  * or an install leaves it until the engine restarts. Anything else is refused `not-packaged`.
  */
-function packagedRoot(
+export function packagedRoot(
   node: string,
   entry: string,
   version: string,
@@ -1494,9 +1499,62 @@ function endSwitch(pending: PendingSwitch): void {
   retireBack(pending.home, pending);
 }
 
+/** Finish the restore here. The version we are about to start may predate safe replacement. */
+async function returnAfterInterruption(
+  root: string,
+  pending: PendingSwitch,
+  options: UpdateOptions,
+  held: boolean,
+): Promise<void> {
+  const { home, from, to, schema: reads } = pending;
+  try {
+    // A held service owns the home lock. Prevent another start before asking it again,
+    // so even if it dies after answering, no migration can begin while the links move.
+    const lock = takeHomeLock(home, held ? RETURN_LOCK : undefined);
+    try {
+      let schema: number | undefined;
+      if (held) {
+        const answer = await options.ask(home);
+        if (
+          answer.ok ||
+          answer.reason !== "held" ||
+          answer.service !== true ||
+          answer.version !== to ||
+          typeof answer.schema !== "number" ||
+          answer.schema > reads
+        )
+          throw new Error("The service no longer holds the previous record.");
+        schema = answer.schema;
+      } else schema = recordSchema(home);
+      // The new engine could have committed while we waited for it.
+      if (
+        !isDeepStrictEqual(readSwitch(home) ?? readBack(home), pending) ||
+        !sameFolder(join(root, CURRENT_LINK), join(root, to)) ||
+        !existsSync(join(root, from))
+      )
+        throw installedMeanwhile();
+      if (schema === undefined || !Number.isSafeInteger(schema))
+        throw new Error("The record's version could not be read.");
+      if (schema > reads) {
+        const now = (options.clock ?? SYSTEM_CLOCK).now();
+        backFromNewer(home, { version: from, reads, now }, lock, pending);
+      }
+      sendBack(root, pending);
+    } finally {
+      lock.release();
+    }
+  } catch (error) {
+    if (error instanceof Refusal || isFull(error)) throw refusalFor(error);
+    throw new Refusal(
+      `The interrupted update could not safely return to ${from}. Both versions are kept. Check the engine with ${options.program ?? PROGRAM_NAME} status and try again.`,
+      "not-running",
+    );
+  }
+}
+
 /**
  * Sends a service whose engine did not commit on `to` back to `from`: `current` back, `previous`
- * as it was, one restart. `from`, at its own start, puts back the copy `to` made when `to` never
+ * as it was, one restart. Unless the updater already did so, `from` puts back the copy when `to` never
  * opened to apps, and retires the switch; when `to` did open, `from` points `current` at it again,
  * and `to` runs. Until `from` is known to run on a record it reads, `to` and the switch are kept.
  * Always throws, but for the one case where `to` turns out to have committed.
@@ -1507,9 +1565,12 @@ async function goBackFrom(
   service: PackagedService,
   waits: typeof UPDATE_WAITS,
   pending: PendingSwitch,
+  held = false,
 ): Promise<{ running: boolean }> {
   const { from, to, kept } = pending;
-  sendBack(root, pending);
+  if (options.version === to && pending.migrates !== false)
+    await returnAfterInterruption(root, pending, options, held);
+  else sendBack(root, pending);
   const upAgain = await committed(service, root, from, options, waits, true);
   if (upAgain === "committed" && sameFolder(join(root, CURRENT_LINK), join(root, from))) {
     endSwitch(pending);
@@ -1550,8 +1611,8 @@ async function goBackFrom(
 /**
  * Finishes a switch a run killed part-way left (`SWITCH_FILE`), before this run does anything
  * else. On `to`, an engine that has committed is left running, and the switch retired; one still
- * closed is waited for; one that holds the record, or does not answer, is sent back as at the end
- * of an update (`goBackFrom`), and that is this run's answer. On `from`, an engine that runs means
+ * closed is waited for. On a migration, the updater running on `to` must be able to put the
+ * record back itself before returning to `from`. On `from`, an engine that runs means
  * `to` never started and the switch is retired; one that does not is started again, and `from`
  * puts back what it may at its own start. On neither, the version put in use since ends it once
  * it has committed. Never clears a different switch.
@@ -1562,7 +1623,8 @@ async function finishSwitch(
   waits: typeof UPDATE_WAITS,
   say: Say,
   note: UpdateNote,
-): Promise<void> {
+  backTo?: string,
+): Promise<string | undefined> {
   const service = serviceFor(options, root, undefined);
   if (service === undefined) return;
   // The switch, or, retired by `to` at its commit, this update's note of sending it back.
@@ -1590,7 +1652,14 @@ async function finishSwitch(
       return;
     }
     try {
-      const { running } = await goBackFrom(options, root, service, waits, pending);
+      const { running } = await goBackFrom(
+        options,
+        root,
+        service,
+        waits,
+        pending,
+        outcome === "held",
+      );
       if (running) {
         note.ended("updated");
         say(
@@ -1598,7 +1667,9 @@ async function finishSwitch(
         );
       }
     } catch (error) {
-      if (!(error instanceof Refusal)) throw error;
+      if (!(error instanceof Refusal) || error.reason !== "rolled-back") throw error;
+      // Go back already reached the version the person chose.
+      if (pending.from === backTo && pending.to === options.version) return backTo;
       throw new Refusal(
         `An update to ${pending.to} that did not finish was undone. ${error.message}`,
         error.reason,
@@ -1761,7 +1832,15 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
     const letInstallsIn = takeInstallLock(root);
     try {
       // A switch a killed run left is finished first, before tidying removes what it needs.
-      await finishSwitch(options, root, waits, say, noted);
+      const backTo = values.back ? versionKept(root) : undefined;
+      const restored = await finishSwitch(options, root, waits, say, noted, backTo);
+      if (restored !== undefined) {
+        noted.goesBack(restored);
+        noted.ended("updated");
+        say(`Now running ${restored}, the version kept from before.`);
+        answer({ back: true, from: options.version, to: restored });
+        return;
+      }
       noted.starts();
       // A switch still unresolved keeps every version and lets no other start: nothing is tidied.
       const unresolved = serviceFor(options, root, undefined);

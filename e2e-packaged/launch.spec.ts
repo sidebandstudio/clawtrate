@@ -8,11 +8,14 @@ import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_pr
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import {
+  closeSync,
+  constants,
   cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -25,7 +28,7 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { gatedSpawn, processIdentity } from "../e2e/processes.ts";
-import { appScripts, holdsLiteral } from "../apps/desktop/packaging/app-scripts.ts";
+import { appScripts, appsProblem, holdsLiteral } from "../apps/desktop/packaging/app-scripts.ts";
 import { fuseMismatches } from "../apps/desktop/packaging/fuse-check.ts";
 import { checkUniversal } from "../apps/desktop/packaging/mac-slices.ts";
 import { macSigningRequested, windowsSigningRequested } from "../apps/desktop/packaging/signing.ts";
@@ -35,9 +38,10 @@ import { SLOW_START_MS, STARTING_TITLE } from "../apps/desktop/src/main/starting
 import { recordSuccessor } from "../e2e/run-record.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { HANDED_OVER, twoPagePdf } from "../e2e-engine/handed.ts";
+import { appsAskedOff } from "../packages/engine/src/apps/on.ts";
 import { CALLS } from "../packages/engine/src/calls/on.ts";
 import { RECORD as ENGINE_RECORD } from "../packages/engine/src/record-copy.ts";
-import { CLOSED_MS } from "../packages/engine/src/record-switch.ts";
+import { ATTEMPT_FILE, CLOSED_MS } from "../packages/engine/src/record-switch.ts";
 import { migrateTo, SCHEMA_VERSION } from "../packages/engine/src/schema.ts";
 import { checkCall, checkNoCall } from "./call.ts";
 import { checkDictate, checkKeptDictate } from "./dictate.ts";
@@ -277,12 +281,14 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // holds anything unsent, and `macPermissions` reads whether macOS lets the app see and use the
   // screen, and opens the page of each in System Settings. `draftCopy`, `draftsAre` and
   // `draftsChanged` read and write the second copy of unsent messages, and `onDraftCopyState` hears
-  // whether it could be written (#6853). Anything else here is a regression.
+  // whether it could be written (#6853). `copiedTheme` reads the theme in it for the first picture
+  // (#6863). Anything else here is a regression.
   expect(page_.host).toEqual([
     "attach",
     "chatOnScreen",
     "chooseFolder",
     "computerKeys",
+    "copiedTheme",
     "desktopUpdates",
     "draftCopy",
     "draftsAre",
@@ -959,6 +965,23 @@ test("#6292: the Mac app's own engine carries the sender its build was given, an
   expect(scripts.filter((text) => text.includes("push.clawtrate.dev"))).toEqual([]);
 });
 
+test("a package made with CLAWTRATE_APPS=off has an engine without apps, and its window shows none", async () => {
+  test.skip(!appsAskedOff(process.env.CLAWTRATE_APPS), "Only for a package made with apps off");
+  const resources = WINDOWS ? "resources" : "Contents/Resources";
+  expect(appsProblem(join(realpathSync(APP), resources, "app.asar"), "off")).toBeUndefined();
+  const { state } = await hello();
+  expect(state.connection).toMatchObject({ status: "connected", apps: false });
+  expect(state.apps).toBeUndefined();
+  await expect(page.getByRole("button", { name: "Routines", exact: true })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Apps", exact: true })).toHaveCount(0);
+  await expect(page.getByText("Apps", { exact: true })).toHaveCount(0);
+  // Search names what it looks through: no apps among it.
+  await page.keyboard.press("ControlOrMeta+k");
+  const search = "Search bots, tasks, messages, files, links and settings";
+  await expect(page.getByPlaceholder(search, { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+});
+
 test("#3636: the Mac app includes its speech helper, and a setup sandbox has no Dictate and never starts it", async () => {
   expect(
     await page.evaluate(
@@ -1285,6 +1308,18 @@ test("#5901: a long start shows the small window first, then a chat with every r
   const dir = realpathSync.native(
     mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "long-start-")),
   );
+  let pending: { path: string; fd: number } | undefined;
+  // Also release the reader if the copy never opens its debugging port.
+  const releaseMigration = () => {
+    if (!pending) return;
+    const { path, fd } = pending;
+    pending = undefined;
+    try {
+      rmSync(path);
+    } finally {
+      closeSync(fd);
+    }
+  };
   let port = 0;
   /** The titles of the app's pages, from Chromium itself: none of them is asked anything. */
   const titles = async () => {
@@ -1304,6 +1339,14 @@ test("#5901: a long start shows the small window first, then a chat with every r
         migrateTo(record, SCHEMA_VERSION - 1);
       } finally {
         record.close();
+      }
+      // On a busy Mac the small window can come and go between two looks at Chromium.
+      // Hold this copy at its read of the previous migration attempt until we see the window.
+      // Removing the pipe and closing the writer leaves it with no previous attempt.
+      if (!WINDOWS) {
+        const path = join(home, ATTEMPT_FILE);
+        execFileSync("/usr/bin/mkfifo", [path]);
+        pending = { path, fd: openSync(path, constants.O_RDWR | constants.O_NONBLOCK) };
       }
     },
     async (shown) => {
@@ -1328,9 +1371,13 @@ test("#5901: a long start shows the small window first, then a chat with every r
     },
     async (opened) => {
       port = opened;
-      await expect.poll(titles, { timeout: 20_000, intervals: [100] }).toContain(STARTING_TITLE);
+      try {
+        await expect.poll(titles, { timeout: 20_000, intervals: [100] }).toContain(STARTING_TITLE);
+      } finally {
+        releaseMigration();
+      }
     },
-  );
+  ).finally(releaseMigration);
 });
 
 test("#6134: a message's words and files are there after a quit and after a forced end, and go with it", async () => {
@@ -1490,6 +1537,12 @@ test("#6853: a message's words and file outlive the browser's storage, and a sen
     await expect(transcript.getByText(words, { exact: true })).toHaveCount(1);
     await expect(shown.getByTestId("composer-input")).toHaveValue("");
     await expect(chips(shown)).toHaveCount(0);
+    // The chat shows the words before the engine has them, and quitting then puts them back in the
+    // box. The reply says that they arrived.
+    await expect(transcript.getByText("Hello from the scripted bot.", { exact: true })).toHaveCount(
+      1,
+      { timeout: 30_000 },
+    );
   });
   // The old storage is back, with the message still in its box.
   const broughtBack = () => {
@@ -1502,6 +1555,39 @@ test("#6853: a message's words and file outlive the browser's storage, and a sen
     await expect(transcript.getByText(words, { exact: true })).toHaveCount(1);
     await expect(shown.getByTestId("composer-input")).toHaveValue("");
     await expect(chips(shown)).toHaveCount(0);
+  });
+});
+
+test("#6863: the theme in use outlives the browser's storage", async () => {
+  test.skip(!WINDOWS, "a copy on macOS seals its data under a Keychain that is gone as it ends");
+  const dir = realpathSync.native(
+    mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "theme-kept-")),
+  );
+  const storage = join(dir, "data", "Local Storage");
+  const connected = (shown: Page) =>
+    expect
+      .poll(async () => (await hello(shown)).state.connection.gatewayId, { timeout: 30_000 })
+      .not.toBeNull();
+  await withCopy(
+    dir,
+    [],
+    () => {},
+    async (shown) => {
+      await connected(shown);
+      await shown.evaluate(() => localStorage.setItem("clawtrate.theme", "light"));
+    },
+  );
+  const thrownAway = () => {
+    expect(existsSync(storage), "the browser's storage").toBe(true);
+    rmSync(storage, { recursive: true });
+  };
+  await withCopy(dir, [], thrownAway, async (shown) => {
+    await connected(shown);
+    const theme = await shown.evaluate(() => ({
+      stored: localStorage.getItem("clawtrate.theme"),
+      attribute: document.documentElement.dataset.theme,
+    }));
+    expect(theme).toEqual({ stored: "light", attribute: "light" });
   });
 });
 

@@ -90,9 +90,9 @@
         - switch "Nightly backup check, Otto, runs on schedule" [checked]
         - button "More for Nightly backup check, Otto"
       - listitem:
-        - button "Morning digest, Marlow, Weekdays, next run tomorrow 8:00 AM, last today, done":
+        - button "Morning digest, Marlow, Weekdays, next run tomorrow 8:00 AM, done today at 8:00 AM":
           - time: 8:00 AM
-          - text: Morning digest Marlow · Weekdays
+          - text: Morning digest Marlow · Weekdays · Done today at 8:00 AM
         - switch "Morning digest, Marlow, runs on schedule" [checked]
         - button "More for Morning digest, Marlow"
         - text: You haven't opened the last 23 runs.

@@ -100,9 +100,9 @@
         - switch "Inbox tidy-up, Pip, runs on schedule" [checked]
         - button "More for Inbox tidy-up, Pip"
       - listitem:
-        - button "Morning digest, Marlow, Weekdays, next run tomorrow 5:40 PM, last today, done":
+        - button "Morning digest, Marlow, Weekdays, next run tomorrow 5:40 PM, done today at 8:00 AM":
           - time: 5:40 PM
-          - text: Morning digest Marlow · Weekdays
+          - text: Morning digest Marlow · Weekdays · Done today at 8:00 AM
         - switch "Morning digest, Marlow, runs on schedule" [checked]
         - button "More for Morning digest, Marlow"
   - region "Wed, Nov 18":

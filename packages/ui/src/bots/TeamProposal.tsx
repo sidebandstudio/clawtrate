@@ -16,7 +16,8 @@ import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../cards/context.tsx";
 import { ChatsIcon, CheckIcon } from "../icons.tsx";
 import { unmarkedChangeWords } from "../others-chat-words.ts";
-import { BotTeamSheet } from "../settings/BotTeams.tsx";
+import { sheetKey } from "../kept-sheets.ts";
+import { BotTeamSheet, teamToOpen } from "../settings/BotTeams.tsx";
 import { OpenSettings } from "../settings-close.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import "./team-proposal.css";
@@ -101,7 +102,7 @@ function ProposalHere({
   const bridge = useBridge();
   const state = useClawtrateState();
   /** The team as it was when Review was pressed: the sheet stays about it, whatever happens to it. */
-  const [reviewing, setReviewing] = useState<{ team: BotTeam | null } | null>(null);
+  const [reviewing, setReviewing] = useState<{ team: BotTeam | null; keptAs: string } | null>(null);
   const teams = state.botTeams ?? [];
   const team = teams.find((each) => each.id === line.teamId);
 
@@ -127,11 +128,15 @@ function ProposalHere({
         name={name}
         team={team}
         why={messageId === undefined ? W.update : whyNot(line, team, state, name)}
-        onReview={() => setReviewing({ team: team ?? null })}
+        onReview={() => {
+          const engineId = state.connection.gatewayId ?? "";
+          const keptAs = sheetKey(engineId, null, "review-team", line.proposalId);
+          setReviewing({ team: teamToOpen(keptAs, team ?? null), keptAs });
+        }}
       />
       {reviewing && (
         <BotTeamSheet
-          team={reviewing.team}
+          {...reviewing}
           suggested={{
             team: line.team,
             by: W.by(name),
