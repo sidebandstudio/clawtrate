@@ -174,11 +174,7 @@ it.each<[string, { withoutPlugins?: true }, string]>([
     "OpenCode has no sign-in Ada can use. Sign-ins that come from a plugin don't work while Ada " +
       "asks before changes. Let Ada run on something else.",
   ],
-  [
-    "says where to sign in otherwise",
-    {},
-    "OpenCode isn't signed in. Sign in to it in Settings, then try again.",
-  ],
+  ["names the signed-out agent otherwise", {}, "OpenCode isn't signed in."],
 ])("#5080: a run that needs a sign-in %s", async (_, more, line) => {
   const failure = { kind: "auth_required" as const, choice: "one", ...more };
   const e = engine([{ type: "end", outcome: "failed", failure }]);
