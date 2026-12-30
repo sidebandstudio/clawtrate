@@ -1,5 +1,6 @@
-import { open, rename, rm, writeFile } from "node:fs/promises";
+import { open, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { rm } from "../update-tree-fs.ts";
 import { parseVersion } from "./version.ts";
 
 type Sighting = { home: string; engine: string; version: string; at: number };

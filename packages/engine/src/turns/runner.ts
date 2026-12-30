@@ -2097,6 +2097,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     saysWhatToDo = false,
   ): void => {
     if (turn.ended || turn.leaving !== undefined) return;
+    live.triedAgain(turn.taskId, turn.id);
     if (
       endsLater !== undefined &&
       failure?.kind === "process_ended" &&
@@ -2277,6 +2278,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const endedByRestart = (turn: Running, reasons: readonly string[] = []): void =>
     leavesOnceWritten(turn, () => leaveByRestart(turn, reasons));
   const leaveByRestart = (turn: Running, reasons: readonly string[]): void => {
+    live.triedAgain(turn.taskId, turn.id);
     mustCommit(turn.taskId, `${turn.prefix}:restart-end`, "turn.restart.end", {
       turnId: turn.id,
       reasons: [...reasons],
@@ -2305,6 +2307,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const notGiven = (turn: Running): void =>
     waitsAgain(turn, NOT_SAVED_LINE, clock.now() + WRITE_AGAIN_MS);
   const goesAgain = (turn: Running, line: string, after: number | undefined): void => {
+    live.triedAgain(turn.taskId, turn.id);
     const requeued = mustCommit(turn.taskId, `${turn.prefix}:requeue`, "turn.requeue", {
       turnId: turn.id,
       ...(after !== undefined && { after }),
@@ -3134,6 +3137,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return;
     }
     if (event.type === "loading") return loading?.set(taskId, event.loading);
+    // Over only as its adapter says so or the turn ends: other events can be a helper's.
+    if (event.type === "trying_again")
+      return event.trying === null
+        ? live.triedAgain(taskId, turn.id)
+        : live.tryAgain(taskId, turn.id, event.trying);
     // Kept as the turn ends, in that commit, whatever ends it.
     if (event.type === "usage") {
       const { type: _type, turnId: _turnId, ...said } = event;
@@ -3311,6 +3319,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         return;
       }
       case "turn_ended": {
+        // It can go on in another session from here.
+        live.triedAgain(taskId, turn.id);
         if (event.outcome === "failed" && isTooLong(event.failure)) {
           return tooLong(turn, held, event.failure);
         }

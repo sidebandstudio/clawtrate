@@ -12,7 +12,7 @@ import {
 } from "@clawtrate/core";
 import { isNotAvailable } from "../../../../packages/ui/src/not-available.ts";
 import { plainRefusal, refusalWords } from "../../../../packages/ui/src/refusal-words.ts";
-import type { DesktopHostApi } from "../preload/index.ts";
+import type { DesktopHostApi } from "../preload/host-api.ts";
 
 declare global {
   interface Window {
