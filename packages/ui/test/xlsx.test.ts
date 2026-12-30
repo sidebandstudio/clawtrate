@@ -18,9 +18,12 @@ import { deflateRawSync } from "node:zlib";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { htmlTable } from "../src/rich-copy.ts";
 import { ARTIFACT_WORDS, bodyOf, typeWords } from "../src/work/artifact.ts";
 import { contentPhase } from "../src/work/ArtifactReader.tsx";
+import { cellsQuote } from "../src/work/cells-quote.ts";
 import { downloadBytes } from "../src/work/download.ts";
+import { rangeText } from "../src/work/table-copy.ts";
 import { XLSX_WORDS } from "../src/work/xlsx/words.ts";
 import { readXlsxOffThread, readXlsxPhase, XlsxBody } from "../src/work/xlsx/XlsxBody.tsx";
 import { cellRef, dateText, readXlsx, shapeOf, sheetHead } from "../src/work/xlsx/xlsx.ts";
@@ -78,6 +81,166 @@ describe("a spreadsheet read into tables", () => {
       ["", "saved"],
       ["x", ""],
     ]);
+  });
+
+  it("#8422: hidden and filtered rows and hidden columns stay out of the table, merges, copies and quotes", async () => {
+    const xml = sheetXml([], ["A1:C1", "C3:D4"])
+      .replace(
+        "<sheetData>",
+        `<sheetViews><sheetView><pane ySplit="2" state="frozen"/></sheetView></sheetViews>
+      <cols><col min="2" max="2" hidden="1"/></cols><sheetData>
+      <row r="1"><c t="str"><v>Name</v></c><c r="C1"><v>12</v></c></row>
+      <row hidden='true'><c r="A2"><v>900</v></c></row>
+      <row><c t="str"><v>Travel</v></c><c><v>999</v></c><c><v>200</v></c><c><f>1</f></c></row>
+      <row hidden="1" r="4"><c><f>2</f></c></row>
+      <row r="5"><c t="str"><v>Due</v></c><c r="C5"><f>1</f></c><c><v>7</v></c></row>`,
+      )
+      .replace("</sheetData>", '</sheetData><autoFilter ref="A1:D5"/>');
+    const workbook = await one(xml);
+    const { table, unsaved, name } = workbook.sheets[0]!;
+    expect(table).toEqual({
+      rows: [
+        ["Name", "", ""],
+        ["Travel", "200", ""],
+        ["Due", "", "7"],
+      ],
+      columns: 3,
+      widest: 3,
+      totalRows: 3,
+    });
+    expect([...unsaved]).toEqual(["2:1"]);
+    const markup = renderToStaticMarkup(createElement(XlsxBody, { workbook, name: "fees.xlsx" }));
+    expect(markup).toContain("2 hidden rows and 1 hidden column aren&#x27;t shown.");
+    const rows = table.rows.slice(1);
+    const range = { anchor: { row: 0, column: 0 }, focus: { row: 1, column: 2 } };
+    expect(rangeText(rows, range)).toBe("Travel\t200\t\nDue\t\t7");
+    expect(htmlTable(null, rows)).toBe(
+      "<table><tbody><tr><td>Travel</td><td>200</td><td></td></tr><tr><td>Due</td><td></td><td>7</td></tr></tbody></table>",
+    );
+    expect(
+      cellsQuote({
+        title: "fees.xlsx",
+        sheet: name,
+        head: table.rows[0]!,
+        rows,
+        range,
+        filtered: false,
+        sorted: false,
+      })?.text,
+    ).toBe("Name\t\t\nTravel\t200\t\nDue\t\t7");
+  });
+
+  it("#8422: a sheet with only hidden rows says why there are no visible values", async () => {
+    const xml = sheetXml([[{ n: "900" }]]).replace("<row ", '<row hidden="1" ');
+    const workbook = await one(xml);
+    const markup = renderToStaticMarkup(createElement(XlsxBody, { workbook, name: "fees.xlsx" }));
+    expect(markup).toContain("1 hidden row isn&#x27;t shown.");
+    expect(markup).toContain("This sheet has no visible values.");
+    expect(markup).not.toContain("900");
+  });
+
+  it("#8422: only visible rows use the preview limit, including when hidden rows follow it", async () => {
+    const xml = sheetXml(
+      Array.from({ length: MAX_TABLE_ROWS + 3 }, (_, i) => [{ n: String(i + 1) }]),
+    )
+      .replace('<row r="2">', '<row hidden="1" r="2">')
+      .replace(`<row r="${MAX_TABLE_ROWS + 3}">`, '<row hidden="1">');
+    const { table } = (await one(xml)).sheets[0]!;
+    expect(table.rows).toHaveLength(MAX_TABLE_ROWS);
+    expect(table.rows.at(-1)).toEqual([String(MAX_TABLE_ROWS + 1)]);
+    expect(table.totalRows).toBe(MAX_TABLE_ROWS + 1);
+  });
+
+  it("#8422: Excel escapes are read once in names, shared and inline text and saved results", async () => {
+    const literal = "_x005F_x0041_";
+    const xml = sheetXml([
+      [{ s: 0 }, { inline: literal }, { str: literal, f: "A1" }, { inline: "_x0041__x000A_B" }],
+    ]);
+    const book = await one(xml, [literal], { sheets: [{ name: "_x0041_", xml }] });
+    expect(book.sheets[0]!.name).toBe("A");
+    expect(book.sheets[0]!.table.rows[0]).toEqual(["_x0041_", "_x0041_", "_x0041_", "A\nB"]);
+  });
+
+  async function formattedRows(cases: readonly (readonly [string, string, ...string[]])[]) {
+    const xml = sheetXml(
+      cases.map(([, n], i) => [
+        { n, style: i + 1 },
+        { n: "-" + n, style: i + 1 },
+        { n: "0", style: i + 1 },
+        { s: 0, style: i + 1 },
+      ]),
+    );
+    const formats = cases
+      .map(
+        ([code], i) =>
+          `<numFmt numFmtId="${164 + i}" formatCode="${code.replaceAll('"', "&quot;")}"/>`,
+      )
+      .join("");
+    const styles = cases.map((_, i) => `<xf numFmtId="${164 + i}"/>`).join("");
+    const files = workbookFiles({ sheets: [{ name: "One", xml }], strings: ["Text"] });
+    const file = files.find((file) => file.name === "xl/styles.xml")!;
+    file.data = `<styleSheet><numFmts>${formats}</numFmts><cellXfs><xf/>${styles}</cellXfs></styleSheet>`;
+    const { table } = (await readXlsx(zip(files))).sheets[0]!;
+    return table.rows;
+  }
+
+  it("#8422: text sections, colours and signs preserve dates, percentages and accounting amounts", async () => {
+    const cases = [
+      ["m/d/yy;@", "46021.5", "2025-12-30", "-46021.5", "1899-12-31"],
+      ["[$-409]mmmm d, yyyy;@", "46021.5", "2025-12-30", "-46021.5", "1899-12-31"],
+      ["yyyy\\-mm\\-dd;@", "46021.5", "2025-12-30", "-46021.5", "1899-12-31"],
+      ["h:mm;@", "0.5", "12:00", "-0.5", "00:00"],
+      ["[$-409]h:mm\\ AM/PM;@", "0.5", "12:00", "-0.5", "00:00"],
+      ["[h]:mm:ss;@", "1.5", "36:00:00", "-1.5", "0:00:00"],
+      ["yyyy-mm-ddThh:mm", "46021.5", "2025-12-30 12:00", "-46021.5", "00:00"],
+      ["h:mm a/p", "0.5", "12:00", "-0.5", "00:00"],
+      ["0.0%;-0.0%", "0.123", "12.3%", "-12.3%", "0.0%"],
+      ["0.00%;[Red]-0.00%", "0.123", "12.30%", "-12.30%", "0.00%"],
+      ["[Blue]0.0%", "0.123", "12.3%", "-12.3%", "0.0%"],
+      ["0.0\\ %", "0.123", "12.3 %", "-12.3 %", "0.0 %"],
+      ["0.00%;[Red](0.00%);0.00%;@", "0.123", "12.30%", "(12.30%)", "0.00%"],
+      ["#,##0.00_);[Red]\\(#,##0.00\\)", "1234.5", "1,234.50", "(1,234.50)", "0.00"],
+      ["#,##0.00;(#,##0.00)", "1234.5", "1,234.50", "(1,234.50)", "0.00"],
+      ["[$€-407]#,##0.00", "1234.5", "€1,234.50", "-€1,234.50", "€0.00"],
+      ["#,##0.00\\ [$€-407]", "1234.5", "1,234.50 €", "-1,234.50 €", "0.00 €"],
+      ["\\$#,##0", "1234", "$1,234", "-$1,234", "$0"],
+      [
+        '_($* #,##0.00_);_($* (#,##0.00);_($* "-"??_);_(@_)',
+        "1234.5",
+        "$1,234.50",
+        "$(1,234.50)",
+        "$-",
+      ],
+      ['0.00;0.00" kg"', "1234.5", "1234.5", "-1234.5", "0"],
+      ["[>100]0.00;0.0", "1234.5", "1234.5", "-1234.5", "0"],
+    ] as const;
+    const rows = await formattedRows(cases);
+    cases.forEach(([code, , positive, negative, zero], i) => {
+      expect(rows[i], code).toEqual([positive, negative, zero, "Text"]);
+    });
+  });
+
+  it("#8422: decimals, percentages and times round at the last place shown, and unknown formats keep the stored number", async () => {
+    const cases = [
+      ["0.0#%", "0.12345", "12.35%"],
+      ["0.0#%", "0.12", "12.0%"],
+      ["0.##", "2.675", "2.68"],
+      ["0.##", "12", "12"],
+      ["#,##0.0#", "2500.05", "2,500.05"],
+      ["#,##0.0#", "2500", "2,500.0"],
+      ["$#,##0.00", "2500", "$2,500.00"],
+      ['0.00 "USD"', "123", "123.00 USD"],
+      ["mm:ss.00", "0.00075", "01:04.80"],
+      ["mm:ss.00", String(59.996 / 86400), "01:00.00"],
+      ["[h]:mm:ss.0", "1.00075", "24:01:04.8"],
+      ["[ss].00", "1.5", "129600.00"],
+      ["yyyy-mm-dd hh:mm:ss.00", String(46000 + 86399.996 / 86400), "2025-12-10 00:00:00.00"],
+      ["[>100]0%;0.00", "101", "10100%"],
+      ["0.00E+00", "123.45", "123.45"],
+      ["0.00 USD", "123", "123"],
+    ] as const;
+    const rows = await formattedRows(cases);
+    expect(rows.map((row) => row[0])).toEqual(cases.map(([, , shown]) => shown));
   });
 
   it("#6464: a formula with no saved result is marked in its cell and stays an empty string; a blank, zeros and saved empty text aren't marked", async () => {

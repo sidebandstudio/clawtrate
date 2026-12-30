@@ -304,11 +304,11 @@ const HELD = {
   detail: "The disk is full.",
 } as const;
 const HELD_LINE =
-  "The engine 2.0.0 is not open to apps. It failed to start 3 times in a row, so it is staying closed and has left its record as it was before the update. The last failure: The disk is full.";
+  "The engine 2.0.0 is not open to apps. It failed to start 3 times in a row, so it is staying closed. Its record was put back. The last failure: The disk is full.";
 /** What it answers once tried again with no room for its copy: its failures are counted from none. */
 const NO_COPY = { ...HELD, why: "no-copy", failures: 0, detail: "ENOSPC" } as const;
 const NO_COPY_LINE =
-  "The engine 2.0.0 is not open to apps. It could not keep a copy of its record before changing it (ENOSPC), so it is staying closed and has changed nothing.";
+  "The engine 2.0.0 is not open to apps. It could not keep a copy of its record before changing it (ENOSPC), so it is staying closed and the update wasn't installed.";
 const ENABLE = ["loginctl", "--no-ask-password", "enable-linger", "person"];
 /** What `install` runs about lingering while it is off: a look, a try, and a look again. */
 const LINGER_TRIED = [LINGER, ENABLE, LINGER];

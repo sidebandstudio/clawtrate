@@ -850,6 +850,27 @@ describe("streamed text after a drop", () => {
     expect(transcriptOf("t1", ended, 1).live).toBeNull();
   });
 
+  it("#6447: a snapshot that doesn't go on top of the messages loaded here replaces them, the older ones too", () => {
+    const message = (id: string, ordinal: number, text: string) =>
+      event("message.sent", { messageId: id, role: "person", text, ordinal, startsTurn: `u${id}` });
+    const held = applyEvents(empty, [
+      message("m1", 1, "stand-in-alpha-lantern-901"),
+      message("m2", 2, "Later."),
+    ]);
+    const page = {
+      ...({ t: "task.snapshot", taskId: "t1", sequence: held.sequence, task } as const),
+      ...{ messages: held.messages.slice(1), turns: held.turns.slice(1), items: [], requests: [] },
+      earlier: true,
+    };
+    // What the engine sends then never says that it goes on top of all before it (`upToDate`).
+    const now = fromSnapshot(page, held);
+    expect(now.messages.map(({ id }) => id)).toEqual(["m2"]);
+    expect(now.earlier).toBe(true);
+    expect(JSON.stringify(now)).not.toContain("lantern");
+    const kept = fromSnapshot({ ...page, upToDate: true }, held);
+    expect(kept.messages.map(({ id }) => id)).toEqual(["m1", "m2"]);
+  });
+
   it("#157: goes with a task a snapshot says is gone, as with task.deleted, and a later piece is not kept", () => {
     const queued = event("message.sent", {
       messageId: "m4",
@@ -2015,6 +2036,23 @@ describe("the shell and the connection", () => {
     expect(foldShell(on, { ...shell("Garden"), work: moved }, read).engineWork).toEqual(moved);
     // An engine that moves no bots of this computer, as another computer's, gives no `work`.
     expect(foldShell(on, shell("Garden"), read)).not.toHaveProperty("engineWork");
+  });
+
+  it("#7319: carries that the engine was copied from another computer, while it says so", () => {
+    const from = "the-first-engine";
+    const asks = {
+      ...shell("Garden"),
+      ...{ copied: "asking" as const, copiedFrom: from, copiedPhones: true as const },
+    };
+    const on = foldShell(initialState, asks, read);
+    expect(on.engineCopied).toEqual({ state: "asking", from, phones: true });
+    expect(foldShell(on, asks, read)).toBe(on);
+    const elsewhere = { ...shell("Garden"), copied: "not-here" as const };
+    expect(foldShell(on, elsewhere, read).engineCopied).toEqual({ state: "not-here" });
+    // Its bots work there since: this computer's own app still knows where it was copied from.
+    const works = { ...shell("Garden"), copiedFrom: from };
+    expect(foldShell(on, works, read).engineCopied).toEqual({ from });
+    expect(foldShell(on, shell("Garden"), read)).not.toHaveProperty("engineCopied");
   });
 
   it("#1649: says whether a bot can check another, as each welcome does", () => {

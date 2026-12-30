@@ -838,6 +838,38 @@ const historyRunOf = (client: EngineClient, run: HistoryRun): RoutineHistoryRun 
   botId: run.botId,
 });
 
+// An older engine can silently ignore extra fields on an ordinary routine, so a team message
+// never uses that command, and nothing of it goes to an engine without `teamRoutines`.
+async function teamReview(
+  client: EngineClient,
+  selection: {
+    taskId: string;
+    botId: string;
+    teamId: string;
+    teamRevision: number;
+    stamp: GatewayStamp;
+  },
+) {
+  const { taskId, botId, teamId, teamRevision, stamp } = selection;
+  const { hello, teamRoutines } = client.state.connection;
+  if (!stamp.gatewayId || !teamRoutines || notSent(client, stamp, "canManage")) return null;
+  try {
+    const reply = await client.readNow("checkin.team", { taskId, botId, teamId, teamRevision });
+    if (
+      notSent(client, stamp, "canManage", hello) ||
+      !reply ||
+      typeof reply !== "object" ||
+      !("guard" in reply) ||
+      typeof reply.guard !== "string" ||
+      !/^[0-9a-f]{64}$/u.test(reply.guard)
+    )
+      return null;
+    return { guard: reply.guard };
+  } catch {
+    return null;
+  }
+}
+
 /** Only an explicit review may carry a guard. An older engine returns ordinary detail. */
 async function reviewRoutine(client: EngineClient, id: string, stamp: GatewayStamp) {
   const { hello } = client.state.connection;
@@ -1052,6 +1084,54 @@ export const ROUTINE_COMMANDS = {
     };
   },
 
+  readTeamRoutine(command, { client }) {
+    return teamReview(client, command);
+  },
+  async createTeamRoutine(command, { client, signal }) {
+    const { taskId, teamId, teamRevision, stamp, guard, input, commandId, again } = command;
+    const { botId } = input;
+    const { hello } = client.state.connection;
+    const held = notSent(client, stamp, "canManage");
+    if (held) return held;
+    const place = { taskId, teamId, teamRevision, botId };
+    // Sent again it isn't looked at first: a team changed since would keep it from the engine, which
+    // answers its id with what it did the first time, or refuses it for good.
+    const review = again
+      ? client.state.connection.teamRoutines && { guard }
+      : await teamReview(client, { ...place, stamp });
+    if (
+      !review ||
+      review.guard !== guard ||
+      signal.aborted ||
+      notSent(client, stamp, "canManage", hello) ||
+      input.target !== "other" ||
+      input.delivery !== "none"
+    )
+      return { status: "not-sent", reason: "changed" };
+    let id: string | undefined;
+    try {
+      const payload = { ...place, guard, ...checkInFields(input, EVERY_FIELD) };
+      const result = await client.commandOnce("checkin.team.create", payload, commandId, signal);
+      id = result.made[0];
+    } catch (error) {
+      return failed(error);
+    }
+    // The destination guard doesn't cover the message. Confirm the complete saved record.
+    const unknown = { status: "unknown" as const, error: new OutcomeUnknownError().message };
+    if (!id || notSent(client, stamp, "canManage", hello)) return unknown;
+    const back = await readBack(client, id);
+    if (back.status !== "saved" || notSent(client, stamp, "canManage", hello)) return unknown;
+    const { routine } = back;
+    return routine.id === id &&
+      routine.botId === botId &&
+      routine.sharedSessionKey === taskId &&
+      !routine.textCut &&
+      routine.enabled &&
+      routine.nextRunAt !== null &&
+      sameFields(fieldsOf(routine), input)
+      ? back
+      : unknown;
+  },
   async createRoutine(command, { client }) {
     const held = notSent(client, command.stamp, "canManage");
     if (held !== null) return held;

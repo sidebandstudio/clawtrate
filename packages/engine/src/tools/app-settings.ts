@@ -117,11 +117,12 @@ export const APP_SETTINGS_TOOL_WORDS = {
     " Nothing tells you when it is ready.",
   downloading: (version: string | undefined, device: string | undefined) =>
     `Clawtrate ${version} is being downloaded on ${at(device)} already.`,
+  // A manual download may already be with the installer, even when the handoff is unconfirmed.
   ready: (version: string | undefined, device: string | undefined, byItself = false) =>
-    `Clawtrate ${version} is ready on ${at(device)}. ` +
-    (byItself
-      ? `It ${installs}`
-      : `Only the person can restart to update: the button is in ${APP_UPDATES_PLACE} there.`),
+    byItself
+      ? `Clawtrate ${version} is ready on ${at(device)}. It ${installs}`
+      : `Clawtrate ${version} was downloaded on ${at(device)}. ` +
+        `The person can check ${APP_UPDATES_PLACE} there and restart if offered.`,
   updateFailed: (device: string | undefined) =>
     `That didn't work on ${at(device)}. ${APP_UPDATES_PLACE} there says why.`,
   updateBusy: (device: string | undefined) =>

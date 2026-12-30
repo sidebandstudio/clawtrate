@@ -788,17 +788,17 @@ export const BOT_COMMANDS = {
       client.read("bot.files", { botId }),
       client.read("bot.commands", { botId }),
       // Beside the list, which is shown without them when they can't be read.
-      library ? sharedSkills(client, botId).catch(() => []) : [],
+      library ? sharedSkills(client, botId).catch(() => null) : null,
       library ? deletedSkills(client, botId).catch(() => []) : [],
       library ? ownSkills(client, botId).catch(() => null) : null,
     ])) as [
       { files: FileEntry[] },
       BotCommands,
-      SharedSkill[],
+      SharedSkill[] | null,
       DeletedSkill[],
       Awaited<ReturnType<typeof ownSkills>> | null,
     ];
-    const left = [...shared, ...deleted].flatMap(({ name, bots }) => {
+    const left = [...(shared ?? []), ...deleted].flatMap(({ name, bots }) => {
       const bot = bots?.find((each) => each.botId === botId);
       return bot?.left === undefined ? [] : [{ name: bot.copyName ?? name, why: bot.left }];
     });
@@ -815,12 +815,19 @@ export const BOT_COMMANDS = {
             .map(({ name, description }) => ({ name, description: description ?? null }));
     // Its copy of a shared skill is in its folder too, and none of its own.
     const isCopy = (name: string) => its?.own.every((each) => each.name !== name) === true;
+    const descriptions = new Map(
+      commands.filter((each) => each.kind === "skill").map((each) => [each.name, each.description]),
+    );
     const found = [...own].map(([name, editable]) => ({
       ...{ name, editable },
+      ...(descriptions.get(name) && { description: descriptions.get(name)! }),
       ...(isCopy(name) && { shared: true as const }),
     }));
     return {
       ...{ own: found, agent },
+      ...(shared && {
+        standings: shared.flatMap(({ id, bots }) => bots.map((each) => ({ ...each, skillId: id }))),
+      }),
       ...(left.length > 0 && { left }),
       ...(its?.waiting && { waiting: its.waiting }),
     };

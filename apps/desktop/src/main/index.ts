@@ -94,6 +94,7 @@ import { sandboxCalls } from "../setup/call.ts";
 import { sandboxSpeech } from "../setup/dictate.ts";
 import { hapticGate, loadHaptics } from "./haptics.ts";
 import { applicationMenu, enableWindowCommands, isMenuShortcut } from "./application-menu.ts";
+import { CHAT_UPDATES, observeUpdates } from "./chat-updates.ts";
 import { startDesktopUpdates } from "./update/build-info.ts";
 import {
   APPLICATIONS_PLACE,
@@ -145,6 +146,7 @@ import {
   electronNotifier,
   followEngine,
   notificationFileAt,
+  notificationsOfCopy,
   serveNotifications,
   startNotifications,
   systemNotifierFor,
@@ -228,7 +230,7 @@ import { sealedMachineStore, withMachines, type MachinesRuntime } from "../host/
 import { computerAsking } from "../host/computer-asks.ts";
 import { carryAppSettings, pageSettings } from "../host/app-settings.ts";
 import { carryComputers } from "../host/computer-requests.ts";
-import { savedViews } from "../host/saved-view.ts";
+import { pairingId, savedViews } from "../host/saved-view.ts";
 import { answerWaitingFiles, WindowFiles } from "../host/waiting-files.ts";
 import { windowRecovery } from "../host/window-recovery.ts";
 import {
@@ -306,6 +308,8 @@ function openExternally(raw: string): void {
 let engineProcess: DesktopEngine | null = null;
 /** The client of the process we stop, even while the window shows a different machine. */
 let thisMac: HostClient | null = null;
+/** The engine this Mac's own was copied from with the app (#7319): what the app kept has its id. */
+let thisMacCopiedFrom: string | undefined;
 /**
  * The engine, in a process of its own, another computer's or a machine's reached over SSH, and its
  * client, once it listens.
@@ -1283,6 +1287,7 @@ async function startOnEngine(): Promise<boolean> {
   // What only the app's own engine has: its quit, its menu bar item and login item, and its owner.
   if (!started.joined) {
     thisMac = started.client;
+    thisMacCopiedFrom = started.copiedFrom;
     thisMacGoogle = started.google ?? null;
     started.client.store.subscribe(google.check);
   }
@@ -1721,6 +1726,7 @@ async function startInterface(): Promise<void> {
     policy.attachments.keepIn(join(userDir, "waiting-files"));
   const asksPassword = () => asksForPassword(join(process.resourcesPath, "..", ".."));
   const misplaced = place === "finder" ? "mac-translocated-finder" : "mac-translocated";
+  let onFeedRead: (() => void) | undefined;
   const updates = await startDesktopUpdates({
     version: app.getVersion(),
     packaged: app.isPackaged,
@@ -1741,6 +1747,7 @@ async function startInterface(): Promise<void> {
     changed(snapshot) {
       if (window && !window.isDestroyed())
         window.webContents.send("clawtrate:update:changed", snapshot);
+      if (onFeedRead) queueMicrotask(onFeedRead);
     },
   });
   const { runningTrack } = updates.get();
@@ -1762,6 +1769,39 @@ async function startInterface(): Promise<void> {
   }
   // At launch and every hour, by itself: nothing downloads unless background downloads are on.
   updates.checkHourly();
+  // Keep the existing updater independent of the optional list, including module and disk failures.
+  void observeUpdates(CHAT_UPDATES, async () => {
+    const previous = updates.get().lastCheck?.readAt ?? null;
+    const { startUpdateList, computerListHandler } = await import("./update/computers.ts");
+    const changed = () => {
+      if (!window || window.isDestroyed()) return;
+      const sender = window.webContents;
+      if (fromAppPage({ sender, senderFrame: sender.mainFrame }))
+        sender.send("clawtrate:update:computers-changed");
+    };
+    const list = await startUpdateList({
+      changed,
+      previous,
+      store: client.store,
+      clients: engine!.homeClients,
+      desktop: () => updates.get(),
+      directory: userDir,
+      platform: process.platform,
+    });
+    if (quitting) {
+      await list.close();
+      return;
+    }
+    app.once("will-quit", () => {
+      onFeedRead = undefined;
+      void list.close();
+    });
+    ipcMain.handle("clawtrate:update:computers", computerListHandler(fromAppPage, list.read));
+    onFeedRead = () => {
+      void list.check().catch(() => {});
+    };
+    onFeedRead();
+  });
   let saver = false;
   if (process.platform === "darwin") {
     let locked = false;
@@ -2299,6 +2339,9 @@ async function startInterface(): Promise<void> {
   // System notifications (docs/design/notifications.md): made here from the engine's state, so
   // they come with the window closed too. Choosing one brings the window, which takes its task.
   // Only a person's own packaged app reaches the system: never a development build or a test.
+  const ownEngine = engine!.local.state.connection.gatewayId;
+  const notificationFile = notificationFileAt(join(userDir, "notifications.json"));
+  const localHome = (device: string) => pairingId({ kind: "local", device });
   const notifications = startNotifications({
     system: systemNotifierFor(SETUP.kind, () =>
       electronNotifier(
@@ -2307,12 +2350,22 @@ async function startInterface(): Promise<void> {
         appUserModelId ? removeWindowsToasts : undefined,
       ),
     ),
-    file: notificationFileAt(join(userDir, "notifications.json")),
+    file:
+      thisMacCopiedFrom === undefined || ownEngine === null
+        ? notificationFile
+        : notificationsOfCopy(
+            notificationFile,
+            addedOnceFile(join(userDir, `notifications-of-${ownEngine}`)),
+            [
+              [thisMacCopiedFrom, ownEngine],
+              [localHome(thisMacCopiedFrom), localHome(ownEngine)],
+            ],
+          ),
     platform: process.platform,
     focused: inFront,
     current: () => client.state,
     homes: engine!,
-    ownEngine: engine!.local.state.connection.gatewayId,
+    ownEngine,
     joined: thisMac === null,
     openedWith,
     startedAway: atLogin,
@@ -2406,6 +2459,7 @@ async function startInterface(): Promise<void> {
       }),
       driven: () => macDriven,
       tell: (chat) => {
+        if (chat !== null) notifications.atChat(chat);
         if (window && !window.isDestroyed()) sessions.get(window.webContents.id)?.present?.(chat);
       },
     });

@@ -692,11 +692,16 @@ for (const size of [WIDE, PHONE]) {
       await open(page, "pictures-sent");
       await drawn(page, MINE);
       await expect(page.locator(".sent-picture-loading")).toHaveCount(0);
+      const context = await page.evaluateHandle(() => HTMLCanvasElement.prototype.getContext);
       await breakDrawing(page);
       await page.getByTestId("sent-files").last().scrollIntoViewIfNeeded();
       await page.locator(".sent-picture").getByRole("button", { name: "More" }).click();
       await item(page, MINE, "Open in default app").click();
       await expect(failure(page)).toHaveText(NOT_DRAWN);
+      // The check for button fills needs a working canvas for the document rows.
+      await page.evaluate((get) => {
+        HTMLCanvasElement.prototype.getContext = get;
+      }, context);
       const box = (await failure(page).boundingBox())!;
       expect(box.x).toBeGreaterThanOrEqual(8);
       expect(box.x + box.width).toBeLessThanOrEqual(size.width - 8);

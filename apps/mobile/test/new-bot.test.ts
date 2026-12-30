@@ -14,12 +14,13 @@ import {
   type AvatarChoice,
   type Bot,
   type BotCreationState,
+  type BotMade,
   type BridgeCommand,
   type ClawtrateState,
   type GatewayAccount,
   type EngineAgent,
 } from "@clawtrate/core";
-import { defaultModelName } from "@clawtrate/engine-client";
+import { defaultModelName, OutcomeUnknownError } from "@clawtrate/engine-client";
 import { AccessibilityInfo } from "react-native";
 import { createElement, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
@@ -42,6 +43,8 @@ import {
   useNewBotDraft,
 } from "../src/presentation/new-bot.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
+import { createDrafts, DRAFTS_KEY, MAX_DRAFTS } from "../src/drafts.ts";
+import { memoryStorage } from "./fixtures/waits.ts";
 import { creaturePng } from "./fixtures/creature-png.ts";
 import { creates, engineCreates } from "./fixtures/engine-creates.ts";
 import { plainBot } from "./fixtures/plain-state.ts";
@@ -190,6 +193,9 @@ async function sheet(
   defaultModel: string | null,
   admin = true,
   options?: {
+    storage?: ReturnType<typeof memoryStorage>;
+    receipt?: BotMade;
+    redact?: Runtime["redact"];
     accounts?: GatewayAccount[];
     models?: ClawtrateState["accounts"]["models"];
     labels?: boolean;
@@ -244,6 +250,7 @@ async function sheet(
   });
   let refreshResult: Promise<void> | null = null;
   const send = vi.fn(async (command: BridgeCommand): Promise<unknown> => {
+    if (command.type === "readBotMade") return options?.receipt ?? { kind: "unread" };
     if (command.type === "createBot" || command.type === "finishBot") return creation;
     if (command.type === "refreshAccounts" && refreshResult) return refreshResult;
     return undefined;
@@ -251,15 +258,17 @@ async function sheet(
   const created = vi.fn();
   const focus = vi.fn();
   let drafts!: ReturnType<typeof useNewBotDraft>;
+  const kept = createDrafts(options?.storage ?? memoryStorage());
   const runtime = {
+    drafts: kept,
     send,
-    redact: (text: string) => text,
+    redact: options?.redact ?? ((text: string) => text),
     client: { store: { get: () => state } },
     ...(options?.engine ? { engine: true } : {}),
     ...(options?.simulator && { simulator: true }),
   } as unknown as Runtime;
   function Screens() {
-    const draftState = useNewBotDraft(state.connection.gatewayId);
+    const draftState = useNewBotDraft(state.connection, runtime);
     drafts = draftState;
     return open
       ? createElement(NewBotSheet, {
@@ -287,6 +296,7 @@ async function sheet(
   const host = (id: string) =>
     renderer.root.find((node) => typeof node.type === "string" && node.props.testID === id);
   return {
+    kept,
     send,
     created,
     focus,
@@ -300,7 +310,7 @@ async function sheet(
       renderer.root.findAll(
         (node) => typeof node.type === "string" && node.props.testID?.startsWith("creature-"),
       ),
-    job: (text = JOB) => act(async () => host("new-bot-job").props.onChangeText(text)),
+    job: (text = JOB) => act(async () => void host("new-bot-job").props.onChangeText(text)),
     host,
     press: (id: string) => act(async () => host(id).props.onPress({ nativeEvent: {} })),
     text: () => JSON.stringify(renderer.toJSON()),
@@ -311,7 +321,7 @@ async function sheet(
           node.props.accessibilityRole === "radio" &&
           node.props.accessibilityLabel.startsWith(label),
       ),
-    type: (name: string) => act(async () => host("new-bot-name").props.onChangeText(name)),
+    type: (name: string) => act(async () => void host("new-bot-name").props.onChangeText(name)),
     setOpen: (next: boolean) => {
       open = next;
       return revise();
@@ -361,6 +371,333 @@ async function sheet(
     },
   };
 }
+
+describe("New bot after a restart", () => {
+  const open = async (
+    storage: ReturnType<typeof memoryStorage>,
+    options?: Parameters<typeof sheet>[2],
+  ) => {
+    await act(async () => drawn.pop()?.unmount());
+    return sheet("openai/model", true, { engine: true, storage, ...options });
+  };
+  const fill = async (storage: ReturnType<typeof memoryStorage>) => {
+    const ui = await open(storage);
+    await ui.type("Fern");
+    await ui.job();
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-ask-first-full");
+    return ui;
+  };
+
+  it.each(["Next", "Create"])(
+    "#8387: a full Keychain at %s warns and the last saved draft already has the receipt id",
+    async (at) => {
+      const storage = memoryStorage();
+      const ui = await open(storage);
+      await ui.type("Fern");
+      await ui.job();
+      if (at === "Create") await ui.press("new-bot-next");
+      vi.spyOn(storage, "set").mockRejectedValue(new Error("Full"));
+      if (at === "Next") await ui.press("new-bot-next");
+      ui.send.mockImplementation(engineCreates(ui.send.getMockImplementation()!));
+      await ui.press("new-bot-create");
+      const commandId = creates(ui.send)[0]!.commandId;
+      expect(ui.text()).toContain("Couldn't save");
+      const back = await open(storage, { receipt: { kind: "none" } });
+      expect(back.send).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "readBotMade", commandId }),
+      );
+      if (at === "Next") await back.press("new-bot-next");
+      await back.press("new-bot-create");
+      expect(creates(back.send)).toMatchObject([{ commandId }]);
+    },
+  );
+
+  it("#8387: the fields wait for the Keychain and opening a card meanwhile preserves the personal draft", async () => {
+    const storage = memoryStorage();
+    await fill(storage);
+    const read = Promise.withResolvers<string>();
+    vi.spyOn(storage, "get").mockReturnValueOnce(read.promise);
+    const ui = await open(storage);
+    expect(ui.text()).not.toContain("new-bot-name");
+    await ui.suggest({ name: "Maple", job: JOB, proposal: SUGGESTION });
+    await act(async () => {
+      read.resolve(storage.data.get(DRAFTS_KEY)!);
+      await ui.kept.ready;
+    });
+    expect(ui.host("new-bot-name").props.value).toBe("Maple");
+    await ui.leave();
+    const back = await open(storage);
+    await back.press("new-bot-back");
+    expect(back.host("new-bot-name").props.value).toBe("Fern");
+  });
+
+  it("#8387: repeated Keychain read failures still let Create reach the computer", async () => {
+    const storage = memoryStorage();
+    vi.spyOn(storage, "get").mockRejectedValue(new Error("Unavailable"));
+    const ui = await open(storage);
+    await ui.type("Fern");
+    await ui.job();
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-create");
+    expect(creates(ui.send)).toMatchObject([{ name: "Fern" }]);
+    expect(ui.created).toHaveBeenCalledOnce();
+    expect(storage.data.size).toBe(0);
+  });
+
+  it("#8387: a successful Keychain read saves edits made while it was unavailable without another edit", async () => {
+    const storage = memoryStorage();
+    const read = vi.spyOn(storage, "get").mockRejectedValue(new Error("Unavailable"));
+    const ui = await open(storage);
+    await ui.type("Fern");
+    await ui.job();
+    expect(storage.data.size).toBe(0);
+    read.mockRestore();
+    await act(async () => ui.kept.reload());
+    const back = await open(storage);
+    expect(back.host("new-bot-name").props.value).toBe("Fern");
+    expect(back.host("new-bot-job").props.value).toBe(JOB);
+  });
+
+  it("#8387: a credential in one card leaves another card and the personal draft on disk", async () => {
+    const storage = memoryStorage();
+    const ui = await open(storage, { redact: (text) => text.replaceAll("held-code", "••••") });
+    await ui.type("Fern");
+    const card = { name: "Maple", job: JOB, proposal: SUGGESTION };
+    await ui.suggest(card);
+    await ui.type("Rowan");
+    await ui.leave();
+    await ui.suggest({ ...card, proposal: { ...SUGGESTION, proposalId: "other" } });
+    await ui.job("Check held-code");
+    expect(storage.data.get(DRAFTS_KEY) ?? "").not.toContain("held-code");
+    const back = await open(storage);
+    expect(back.host("new-bot-name").props.value).toBe("Fern");
+    await back.suggest(card);
+    expect(back.host("new-bot-name").props.value).toBe("Rowan");
+  });
+
+  it("#8387: a lost answer is checked after the request ends and again on reconnect", async () => {
+    const storage = memoryStorage();
+    const ui = await fill(storage);
+    const answer = Promise.withResolvers<never>();
+    ui.creation(answer.promise);
+    await ui.press("new-bot-create");
+    const commandId = creates(ui.send)[0]!.commandId;
+    const read = expect.objectContaining({ type: "readBotMade", commandId });
+    expect(ui.send).not.toHaveBeenCalledWith(read);
+    await act(async () => answer.reject(new OutcomeUnknownError()));
+    expect(ui.send).toHaveBeenCalledWith(read);
+    await ui.status("disconnected");
+    const send = ui.send.getMockImplementation()!;
+    ui.send.mockImplementation(async (command) =>
+      command.type === "readBotMade" ? { kind: "made", botId: "fern" } : send(command),
+    );
+    await ui.status("connected");
+    expect(ui.host("new-bot-name").props.value).toBe("");
+    expect(storage.data.size).toBe(0);
+  });
+
+  it("#8387: refused suggestions stay bounded and never displace the personal draft", async () => {
+    const storage = memoryStorage();
+    const ui = await open(storage);
+    await ui.type("Fern");
+    for (let i = 0; i <= MAX_DRAFTS; i++) {
+      await ui.suggest({
+        name: "Maple " + i,
+        job: JOB,
+        proposal: { ...SUGGESTION, proposalId: String(i) },
+      });
+      await ui.press("new-bot-next");
+      ui.send.mockRejectedValueOnce(new Error(BOT_PROPOSAL_ANSWERED));
+      await ui.press("new-bot-create");
+      await ui.leave();
+    }
+    const kept = storage.data.get(DRAFTS_KEY)!;
+    expect(kept).toContain("Fern");
+    expect(kept).not.toContain('"Maple 0"');
+    const back = await open(storage);
+    await back.press("new-bot-back");
+    expect(back.host("new-bot-name").props.value).toBe("Maple " + MAX_DRAFTS);
+  });
+
+  it("#8387: New bot keeps the step, name, job, look, account and permissions only on its computer and pairing", async () => {
+    const storage = memoryStorage();
+    const connection = { pairingId: "phone" };
+    const ui = await open(storage, { connection });
+    await ui.type("Fern");
+    await ui.job();
+    await ui.press("new-bot-picture");
+    await ui.press("creature-teal");
+    const picture = ui.picture();
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-ask-first-full");
+    await ui.leave();
+    for (const other of [{ ...connection, gatewayId: "shed" }, { pairingId: "again" }]) {
+      const away = await open(storage, { connection: other });
+      expect(away.host("new-bot-name").props.value).toBe("");
+    }
+    const back = await open(storage, {
+      connection,
+      accounts: [account, { ...account, id: "openai:other", label: "Other" }],
+    });
+    expect(back.radio("OpenAI · Work").props.accessibilityState.checked).toBe(true);
+    expect(back.radio("Let it work without asking").props.accessibilityState.checked).toBe(true);
+    await back.press("new-bot-back");
+    expect(back.host("new-bot-name").props.value).toBe("Fern");
+    expect(back.host("new-bot-job").props.value).toBe(JOB);
+    expect(back.picture()).toEqual(picture);
+  });
+
+  it("#8387: only a chosen picture starts a draft, and making its bot clears it", async () => {
+    const storage = memoryStorage();
+    const ui = await open(storage);
+    expect(storage.data.size).toBe(0);
+    await ui.press("new-bot-picture");
+    await ui.press("creature-teal");
+    const picture = ui.picture();
+    const back = await open(storage);
+    expect(back.picture()).toEqual(picture);
+    await back.job();
+    await back.press("new-bot-next");
+    await back.press("new-bot-create");
+    expect(back.created).toHaveBeenCalledOnce();
+    expect(storage.data.size).toBe(0);
+    expect((await open(storage)).picture()).not.toEqual(picture);
+  });
+
+  it("#8387: a suggestion keeps its edits on its card and making it uncovers the earlier draft", async () => {
+    const storage = memoryStorage();
+    const ui = await open(storage);
+    await ui.type("Fern");
+    const suggestion = { name: "Maple", job: JOB, proposal: SUGGESTION };
+    await ui.suggest(suggestion);
+    await ui.type("Willow");
+    await ui.leave();
+    const back = await open(storage);
+    await back.suggest(suggestion);
+    expect(back.host("new-bot-name").props.value).toBe("Willow");
+    const active = await open(storage);
+    await active.press("new-bot-next");
+    await active.press("new-bot-create");
+    expect(creates(active.send)).toMatchObject([{ name: "Willow", proposal: SUGGESTION }]);
+    const own = await open(storage);
+    expect(own.host("new-bot-name").props.value).toBe("Fern");
+    await own.suggest(suggestion);
+    expect(own.host("new-bot-name").props.value).toBe("Maple");
+  });
+
+  it("#8387: a Create still waiting when the phone closes is checked by id and cleared when made", async () => {
+    const storage = memoryStorage();
+    const ui = await fill(storage);
+    ui.creation(new Promise(() => {}));
+    await ui.press("new-bot-create");
+    const back = await open(storage, { receipt: { kind: "made", botId: "fern" } });
+    expect(back.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "readBotMade",
+        commandId: creates(ui.send)[0]!.commandId,
+      }),
+    );
+    expect(creates(back.send)).toEqual([]);
+    expect(back.host("new-bot-name").props.value).toBe("");
+    expect(storage.data.size).toBe(0);
+  });
+
+  it("#8387: a lost answer with no receipt yet retries under the original Create id after restart", async () => {
+    const storage = memoryStorage();
+    const ui = await fill(storage);
+    ui.send.mockImplementation(engineCreates(ui.send.getMockImplementation()!));
+    await ui.press("new-bot-create");
+    const back = await open(storage, {
+      receipt: { kind: "none" },
+      accounts: [{ ...account, id: "openai:another" }],
+    });
+    await back.press("new-bot-create");
+    expect(creates(back.send)).toMatchObject([{ commandId: creates(ui.send)[0]!.commandId }]);
+    expect(storage.data.size).toBe(0);
+  });
+
+  it("#8387: a refused Create leaves the words for a fresh try", async () => {
+    const storage = memoryStorage();
+    const ui = await fill(storage);
+    ui.send.mockRejectedValueOnce(new Error("Name taken."));
+    await ui.press("new-bot-create");
+    const back = await open(storage);
+    await back.press("new-bot-create");
+    expect(creates(back.send)[0]!.name).toBe("Fern");
+    expect(creates(back.send)[0]!.commandId).not.toBe(creates(ui.send)[0]!.commandId);
+  });
+
+  it.each(["account", "program"])(
+    "#8387: a vanished %s takes its permission with it",
+    async (gone) => {
+      const storage = memoryStorage();
+      await fill(storage);
+      const other = { ...account, id: "openai:other", label: "Other" };
+      const accounts = gone === "account" ? [other] : [other, { ...account, status: "not-found" }];
+      const back = await open(storage, { accounts });
+      expect(back.radio("OpenAI · Other").props.accessibilityState.checked).toBe(true);
+      expect(back.radio("Ask me first").props.accessibilityState.checked).toBe(true);
+      await back.press("new-bot-create");
+      expect(creates(back.send)).toMatchObject([{ account: other.id, permissions: "ask" }]);
+    },
+  );
+
+  it("#8387: forgetting a computer removes its draft and its suggestions", async () => {
+    const storage = memoryStorage();
+    const ui = await fill(storage);
+    await ui.suggest({ name: "Maple", job: JOB, proposal: SUGGESTION });
+    await ui.leave();
+    const back = await open(storage);
+    expect(back.text()).toContain("new-bot-create");
+    await act(async () => back.kept.forgetGateway(stamp.gatewayId));
+    expect(storage.data.size).toBe(0);
+    expect((await open(storage)).host("new-bot-name").props.value).toBe("");
+  });
+
+  it("#8387: damaged and older forms leave New bot usable and other drafts intact", async () => {
+    const storage = memoryStorage();
+    const ui = await fill(storage);
+    await act(async () => ui.kept.set("gateway-1|chat", "Earlier"));
+    const kept = storage.data.get(DRAFTS_KEY)!;
+    expect(kept).toContain("Fern");
+    for (const broken of [kept.replace('"Fern"', "42"), kept.replace('"step"', '"oldStep"')]) {
+      storage.data.set(DRAFTS_KEY, broken);
+      const back = await open(storage);
+      expect(back.host("new-bot-name").props.value).toBe("");
+      expect(back.kept.get("gateway-1|chat")).toBe("Earlier");
+      await back.type("Oak");
+    }
+  });
+
+  it("#8387: New bot keeps only the account id and leaves a credential in memory only", async () => {
+    const storage = memoryStorage();
+    const ui = await open(storage, { accounts: [{ ...account, label: "Private label" }] });
+    await ui.type("Fern");
+    await ui.job();
+    await ui.press("new-bot-next");
+    expect(storage.data.get(DRAFTS_KEY)).toContain(account.id);
+    expect(storage.data.get(DRAFTS_KEY)).not.toContain("Private label");
+    const back = await open(storage, { redact: (text) => text.replaceAll("held-code", "••••") });
+    await back.press("new-bot-back");
+    await back.job("Check held-code");
+    expect(back.host("new-bot-job").props.value).toBe("Check held-code");
+    expect(storage.data.size).toBe(0);
+  });
+
+  it("#8387: a full store still lets the person edit and create a restored bot", async () => {
+    const storage = memoryStorage();
+    await fill(storage);
+    const back = await open(storage);
+    vi.spyOn(storage, "set").mockRejectedValue(new Error("Full"));
+    await back.press("new-bot-back");
+    await back.type("Oak");
+    await back.press("new-bot-next");
+    await back.press("new-bot-create");
+    expect(creates(back.send)).toMatchObject([{ name: "Oak" }]);
+    expect(back.created).toHaveBeenCalledOnce();
+  });
+});
 
 describe("New bot on iPhone", () => {
   it("F-035: a random look can be any creature, part and colour the picker offers", () => {

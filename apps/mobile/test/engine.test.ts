@@ -378,7 +378,12 @@ describe("the app on an engine", () => {
     );
     // The engine gives a file its type from its bytes and name.
     expect(sent.attachments).toEqual([
-      { fileName: "notes.md", mimeType: "text/plain", sizeBytes: NOTES.length },
+      {
+        fileId: expect.any(String),
+        fileName: "notes.md",
+        mimeType: "text/plain",
+        sizeBytes: NOTES.length,
+      },
     ]);
   });
 

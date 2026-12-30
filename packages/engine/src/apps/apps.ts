@@ -78,6 +78,7 @@ export const APP_ACCESS_BAD = "A bot can read an app's entries, change them, or 
 export const APP_ACCESS_OWN = "The bot that made an app can always use it.";
 export const APP_NO_PAGE = "That page can't be kept as an app.";
 export const APP_PAGE_KEPT = "That page is an app already.";
+export const APP_PAGE_ENTRIES = "A saved page can't show entries. Make a new app instead.";
 export const APP_NO_VALUES = "That app keeps entries, not what a page sets.";
 export { APP_VALUES_BAD };
 
@@ -690,6 +691,8 @@ export const APP_DECIDERS: Record<string, Decider> = {
     if (app === undefined || by === undefined || state.appLevel(app, String(botId)) === "none")
       return { refused: APP_GONE };
     if (app.botId !== botId) return { refused: APP_NOT_ITS_BOT };
+    if (app.fileId !== null && Array.isArray(adds) && adds.length)
+      return { refused: APP_PAGE_ENTRIES };
     const version = nextVersion(app.collections, adds, payload);
     if ("refused" in version) return version;
     const { collections, ...made } = version;
@@ -843,6 +846,9 @@ export const APP_DECIDERS: Record<string, Decider> = {
       return { refused: APP_VERSION_NOT_PROPOSED };
     const shape = shapeWith(app, version);
     if ("refused" in shape) return shape;
+    // An older engine may have left a proposal waiting. Used versions keep the existing shape.
+    if (app.fileId !== null && shape.collections.length > app.collections.length)
+      return { refused: APP_PAGE_ENTRIES };
     return only(useVersion(app, version.n, shape.collections));
   },
 

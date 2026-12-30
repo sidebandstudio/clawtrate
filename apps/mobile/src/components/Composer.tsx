@@ -51,8 +51,10 @@ import {
   atMenuRows,
   isStopNow,
   parseThreadLinkMarkdown,
+  rowsReadOn,
   sameStamp,
   takenBackSend,
+  trimTyped,
   THREAD_LINK_WORDS,
   TICK_MS,
   unansweredSend,
@@ -105,7 +107,7 @@ import {
   tasksRefusal,
 } from "../../../../packages/ui/src/menu-rows.ts";
 import { LINK_OFFER, onlyLink, usePastedLinks } from "../../../../packages/ui/src/pasted-links.ts";
-import { tooManyLinks } from "../../../../packages/ui/src/thread-links.ts";
+import { goneLinksNote, tooManyLinks } from "../../../../packages/ui/src/thread-links.ts";
 import {
   backTitle,
   chatStop,
@@ -876,7 +878,7 @@ export function Composer({
       say(redact(TEAM_CHAT_WORDS.stoppingSaid(team.info.name)));
       void send(action.command).catch((error) =>
         setNotice({
-          title: redact(TEAM_CHAT_WORDS.notStopped(team.info.name)),
+          title: redact(TEAM_CHAT_WORDS.notStopped(team.info.name, error)),
           reason: refusalWords(error, redact),
         }),
       );
@@ -964,7 +966,7 @@ export function Composer({
         key: taskKey,
         stamp: opened,
         questionId: card.id,
-        answers: { [card.questions[0]!.id]: [words.trim()] },
+        answers: { [card.questions[0]!.id]: [trimTyped(words)] },
       });
       questions.update(entryKey, (now) => ({ ...now, sent: true }));
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
@@ -1079,12 +1081,21 @@ export function Composer({
     }
   };
   const linkedBody = (token: MenuRow | null, words: string, hasFiles: boolean) => {
-    const plain = token?.kind === "bot" ? words.trim() : bodyOf(token, words);
+    const plain = bodyOf(token, words);
     if (taskKeys.length === 0) return { body: plain, keys: [] };
     // Offline, no list can make the links: the words wait with their tasks, never go without them.
     if (client.store.get().connection.status !== "connected") throw new Error(TASK_LINKS_OFFLINE);
     const stillHere = drafts.taskKeys(draftKey);
-    const linked = linkTasks(taskKeys.filter((key) => stillHere.includes(key)));
+    const wanted = taskKeys.filter((key) => stillHere.includes(key));
+    const linked = linkTasks(wanted);
+    // Left behind, a chip would go with a later message once its chat is back.
+    const gone = wanted.length - linked.length;
+    if (gone > 0)
+      throw new Error(
+        rowsReadOn(client.store.get()) === null
+          ? TASK_LINKS_OFFLINE
+          : goneLinksNote(Array(gone).fill(undefined))!,
+      );
     const body = withThreadLinks(plain, linked);
     if (!body.trim() && !hasFiles) throw new Error(THREAD_LINK_WORDS.gone);
     return { body, keys: linked.map(({ link }) => link.key) };
@@ -1435,7 +1446,7 @@ export function Composer({
           (each) =>
             each.status === "failed" &&
             each.botId === bot.id &&
-            each.text === body.trim() &&
+            each.text === body &&
             each.label === null,
         );
       if (refused) void send({ type: "dismissCreation", creationId: refused.id }).catch(() => {});
@@ -1465,7 +1476,7 @@ export function Composer({
         const pending = client.store
           .get()
           .creations.find(
-            (each) => each.botId === bot.id && each.text === body.trim() && each.label === null,
+            (each) => each.botId === bot.id && each.text === body && each.label === null,
           );
         if (pending) {
           setNotice({ title: M.notSure, reason: M.checking });

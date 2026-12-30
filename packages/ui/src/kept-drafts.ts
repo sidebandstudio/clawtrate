@@ -85,11 +85,10 @@ export function drawnNoMore(key: string): void {
   choices.delete(key);
 }
 /** All the browser keeps for `key` goes into what this window writes there next. */
-export function takeOver(key: string): void {
+export function takeOver(key: string, here = choices.get(key)): void {
   const kept = keptDraft(key);
-  const here = choices.get(key);
-  if (here && kept && kept !== mine.get(key))
-    choices.set(key, togetherWith(here, keptChoices(key)));
+  if (here)
+    choices.set(key, kept && kept !== mine.get(key) ? togetherWith(here, keptChoices(key)) : here);
   mine.set(key, kept);
 }
 /** What stands above and below this window's words in `kept`. With no box drawn, all is as it read it. */
@@ -342,12 +341,13 @@ export function keptChoices(key: string): Choices {
     return { to: null, app: null };
   }
 }
-export const draftRecipient = (key: string) => (choices.get(key) ?? keptChoices(key)).to;
+export const draftChoices = (key: string) => choices.get(key) ?? keptChoices(key);
+export const draftRecipient = (key: string) => draftChoices(key).to;
 export const needsRecipient = (key: string) => draftRecipient(key) === "null";
 /** Whether `value` at the entry `name` says that the person took the app out of a draft. */
 export const takesAppOut = (name: string, value: string): boolean =>
   value === "" && name.startsWith(partAt("-app", ""));
-export const readDraftApp = (key: string) => (choices.get(key) ?? keptChoices(key)).app;
+export const readDraftApp = (key: string) => draftChoices(key).app;
 
 function saveChoices(key: string, here: Choices, others: string) {
   const kept = keptChoices(key);
@@ -366,7 +366,7 @@ function saveChoices(key: string, here: Choices, others: string) {
   }
 }
 export function changeChoices(key: string, change: Partial<Choices>): void {
-  const here = { ...(choices.get(key) ?? keptChoices(key)), ...change };
+  const here = { ...draftChoices(key), ...change };
   choices.set(key, here);
   try {
     const others = keptBeside(key);
@@ -573,7 +573,7 @@ export function shownWords(key: string, shared = false): string {
     const latest = keptDraft(at);
     // Merge from storage without replacing the parts only this window could keep.
     if (failedParts.has(at)) return keptWords(key, latest);
-    drafts.set(at, latest);
+    if (!unkept.has(at)) drafts.set(at, latest);
   } else if (!drafts.has(at)) drafts.set(at, readDraft(at));
   return keptWords(key);
 }

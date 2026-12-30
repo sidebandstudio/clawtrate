@@ -526,6 +526,7 @@ export const MACHINES_WORDS = {
   notConnected: "Not connected",
   /** This computer's own line: where the bots live, and where they don't yet (its row ends it). */
   hereOn: (here: string, inApp: boolean) => `Bots work while ${awake(here, inApp)}.`,
+  /** In its place where this computer's bots came with a copy and don't work here (`CopiedRow`). */
   hereOff: (here: string, inApp: boolean) => `Bots here work while ${awake(here, inApp)}`,
   /** A machine added over SSH that the app isn't working with, and that didn't let it go. */
   notInUse: "Not in use",

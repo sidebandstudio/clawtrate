@@ -296,6 +296,11 @@ export function useConnectionsSection({
   // account, or with a new write for the two.
   const [notRemoved, setNotRemoved] = useState<readonly NotRemoved[]>([]);
   const moreButton = useRef<HTMLButtonElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const addApp = (event: React.MouseEvent<HTMLButtonElement>) => {
+    addButton.current = event.currentTarget;
+    setOver("add-app");
+  };
 
   // Each account's times leaving the list: a write whose account left while it was under way
   // drops its answer, even once the account is back.
@@ -819,7 +824,7 @@ export function useConnectionsSection({
       accounts={accounts}
       reviewed={reviewed}
       stamp={stamp}
-      fallbackFocus={moreButton}
+      fallbackFocus={page.page === "list" ? addButton : moreButton}
       onDone={signedIn}
       onAgain={(accountId, asked) => {
         if (page.page !== "account" || account?.id !== accountId)
@@ -1102,7 +1107,7 @@ export function useConnectionsSection({
             className="button cx-add-button"
             data-variant="primary"
             aria-haspopup="dialog"
-            onClick={() => setOver("add-app")}
+            onClick={addApp}
           >
             <PlusIcon />
             {CONNECT_WORDS.addApp}
@@ -1116,7 +1121,7 @@ export function useConnectionsSection({
           <NoConnections
             told={state.connections !== undefined}
             notHere={notHere}
-            onAdd={member ? null : () => setOver("add-app")}
+            onAdd={member ? null : addApp}
           />
         ) : (
           <div className="cx-by">

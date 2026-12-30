@@ -107,6 +107,7 @@ vi.mock("../src/host/index.ts", () => {
     },
     randomId: randomUUID,
     devEngine: null,
+    forgetOpened: async () => {},
     keychain: {
       get: async (key) => {
         if (host.keychainLocked) throw new Error("The phone is locked.");
@@ -950,6 +951,27 @@ describe("joining an engine by its link", () => {
     } finally {
       phone.client.stop();
       await asOwner((owner) => owner.call("device.revoke", { deviceId: joined[0]!.id }));
+      host.session = null;
+      host.opened = [];
+      vi.resetModules();
+    }
+  });
+
+  it("#8325: an unpaired launch preserves deliveries until the last computer is forgotten", async () => {
+    vi.resetModules();
+    const ios = (await import("../src/host/index.ts")).createIosHost();
+    const forget = vi.spyOn(ios, "forgetOpened");
+    const { startRuntime, shownRuntime } = await import("../src/runtime.ts");
+    host.session = null;
+    const phone = startRuntime();
+    try {
+      expect(await redeem(phone.setupCodes!, await newLink())).toBe("paired");
+      expect(forget).not.toHaveBeenCalled();
+      await shownRuntime.get().engineSession!.forget();
+      expect(forget).toHaveBeenCalledOnce();
+    } finally {
+      forget.mockRestore();
+      shownRuntime.get().client.stop();
       host.session = null;
       host.opened = [];
       vi.resetModules();
