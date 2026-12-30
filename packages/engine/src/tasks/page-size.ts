@@ -27,6 +27,7 @@ export function fittingMessages(db: DatabaseSync, taskId: string, rows: readonly
   const runs = stmt(
     db,
     `SELECT id, message_id,
+       EXISTS(SELECT 1 FROM messages WHERE id = turns.message_id AND task_id = turns.task_id) AS has_prompt,
        (SELECT SUM(${BYTES} + 200) FROM items WHERE turn_id = turns.id) AS bytes
      ${RUNS}`,
   );
@@ -36,12 +37,17 @@ export function fittingMessages(db: DatabaseSync, taskId: string, rows: readonly
   const index = new Map(ids.map((id, i) => [id, i]));
   const starts = new Map<unknown, number>();
   const sizes = rows.map((row) => Number(row.bytes) + 512);
+  let minimum = 1;
   for (const run of runs.all(taskId, JSON.stringify(ids), JSON.stringify(turnIds))) {
-    const start = index.get(run.message_id);
+    // A run brought over starting with a tool call has no prompt anywhere in the chat.
+    const start = run.has_prompt ? index.get(run.message_id) : turnIds.lastIndexOf(run.id);
     if (start !== undefined) starts.set(run.id, start);
     // The count may already cut through a run. Its steps still come with its replies.
     const at = start ?? turnIds.indexOf(run.id);
-    sizes[at] = sizes[at]! + Number(run.bytes ?? 0);
+    const steps = Number(run.bytes ?? 0);
+    sizes[at] = sizes[at]! + steps;
+    // Only the opening snapshot can carry a run whose steps exceed a history answer.
+    if (steps > MAX_ANSWER_BYTES) minimum = Math.max(minimum, at + 1);
   }
 
   // Replies can have queued messages between them and their prompt. Include the prompt
@@ -52,7 +58,7 @@ export function fittingMessages(db: DatabaseSync, taskId: string, rows: readonly
   for (const [i, row] of rows.entries()) {
     if (row.turn_id !== null) through = Math.max(through, starts.get(row.turn_id) ?? rows.length);
     bytes += sizes[i]!;
-    if (bytes > PAGE_BYTES && keep > 0) return keep;
+    if (bytes > PAGE_BYTES && keep >= minimum) return keep;
     if (i >= through && (keep > 0 || row.role !== "system")) keep = i + 1;
   }
   return rows.length;

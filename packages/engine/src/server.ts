@@ -4854,10 +4854,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           );
           const deliver = readingPage ? writeText : sendText;
           if (Buffer.byteLength(text) <= MAX_ANSWER_BYTES) return deliver(connection, text);
-          const oldest =
+          const messages =
             history && answer.t === "answer" && answer.ok
-              ? (answer.value as { messages: Message[] }).messages[0]?.id
+              ? (answer.value as { messages: Message[] }).messages
               : undefined;
+          // Escaping and the viewer's fields can put a page over the limit after its size check.
+          if (messages && messages.length > 1) {
+            const payload = { ...request.payload, limit: Math.floor(messages.length / 2) };
+            const smaller = direct(scopes, { ...request, payload }, connection, caller, role);
+            if (smaller instanceof Promise) return void smaller.then(reply);
+            return reply(smaller);
+          }
+          const oldest = messages?.[0]?.id;
           const tooLarge: ServerFrame = {
             t: "answer",
             id: frame.id,

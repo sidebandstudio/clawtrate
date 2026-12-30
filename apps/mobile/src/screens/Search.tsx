@@ -185,7 +185,9 @@ export function Search({
     letGo();
   };
 
+  const cancelCovered = useEffectEvent(cancelOpening);
   useLayoutEffect(() => {
+    if (covered && asked.current?.status === "loading") cancelCovered();
     search.cover(covered);
     search.roster(kept);
     search.connection(state.connection);

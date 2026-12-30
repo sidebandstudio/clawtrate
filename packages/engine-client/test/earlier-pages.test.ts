@@ -3,7 +3,8 @@
 import type { SQLInputValue } from "node:sqlite";
 import type { ScriptStep } from "@clawtrate/agents";
 import type { TranscriptItem } from "@clawtrate/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { EngineRefusal } from "../src/index.ts";
 import { bot, engine, peer, until, type Peer } from "./engine.ts";
 import { team } from "./team.ts";
 
@@ -95,6 +96,15 @@ async function readAll(me: Peer, key: string) {
 }
 
 describe("an earlier page too large to send", () => {
+  it("#5913: opening a chat keeps every step of an older run too large for history", async () => {
+    const { key, address, ids } = await chat([works(5000), answers()]);
+    const me = await reader(address, key);
+    await readAll(me, key);
+    expect(shown(me, key)).toEqual(ids);
+    expect(steplessRuns(me, key)).toEqual([]);
+    expect(me.client.record(key)!.items).toHaveLength(10);
+  });
+
   it("#5905: long replies come in smaller pages, each message once and in order", async () => {
     const { key, address, ids } = await chat([...times(50, answers(84)), ...times(50, answers())]);
     const me = await reader(address, key);
@@ -111,7 +121,7 @@ describe("an earlier page too large to send", () => {
     expect(me.client.state.transcripts[key]).toMatchObject({ hasMore: false });
     // What was shown before stays the same row, so the reader's place holds.
     expect(me.client.state.transcripts[key]!.items.at(-1)).toBe(newest);
-    expect(asked(me)).toEqual([100, 50, 50]);
+    expect(asked(me)).toEqual([100, 50]);
   }, 60_000);
 
   it("#5905: runs with many large steps come with every step, and a size that fit is kept for the next page", async () => {
@@ -121,12 +131,17 @@ describe("an earlier page too large to send", () => {
       ...times(50, answers()),
     ]);
     const me = await reader(address, key);
+    // An earlier engine refuses the first two reads instead of shortening the page itself.
+    const read = vi
+      .spyOn(me.client, "read")
+      .mockRejectedValueOnce(new EngineRefusal("too large"))
+      .mockRejectedValueOnce(new EngineRefusal("too large"));
     for (const from of [75, 50, 0]) {
       await me.apply({ type: "loadEarlier", key });
       expect(shown(me, key)).toEqual(ids.slice(from));
     }
     // Refused twice, then never again: the size that fit goes on, and grows once pages fit.
-    expect(asked(me)).toEqual([100, 50, 25, 25, 50]);
+    expect(read.mock.calls.map(([, payload]) => payload.limit)).toEqual([100, 50, 25, 25, 50]);
 
     const { turns, items } = me.client.record(key)!;
     expect(new Set(turns.map(({ id }) => id)).size).toBe(turns.length);

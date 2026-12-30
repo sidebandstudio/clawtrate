@@ -1633,6 +1633,35 @@ describe("reads", () => {
     expect(last.value).toMatchObject({ messages: [{ text: "Message 1" }], earlier: false });
   });
 
+  it.each(["x", "\n"])(
+    "#5913: a history read of 100 gives a smaller page only when the answer is too large (%j)",
+    async (letter) => {
+      const path = recordPath();
+      const record = testRecord(path);
+      const taskId = newTask(record);
+      for (let n = 0; n < 5; n++) say(record, taskId, "Message");
+      const ids = record.snapshot(taskId).messages.map(({ id }) => id);
+      const db = new DatabaseSync(path);
+      onTestFinished(() => db.close());
+      db.prepare("UPDATE messages SET text = ?").run(
+        letter.repeat(letter === "x" ? 1100 * 1024 : 600 * 1024),
+      );
+      const peer = await owner((await serve(record)).port);
+      const read = (limit: number) => ask(peer, "task.history", { taskId, before: ids[4], limit });
+      const partial = await read(100);
+      expect(partial).toMatchObject({ ok: true, value: { earlier: true } });
+      const messages = (partial.value as { messages: { id: string }[] }).messages;
+      expect(messages.length).toBeGreaterThan(0);
+      expect(messages.map(({ id }) => id)).toEqual(ids.slice(4 - messages.length, 4));
+      expect((await read(2)).value).toMatchObject({ messages: [{ id: ids[2] }, { id: ids[3] }] });
+      db.prepare("UPDATE messages SET text = ?").run("x".repeat(200 * 1024));
+      expect((await read(150)).value).toMatchObject({
+        earlier: false,
+        messages: ids.slice(0, 4).map((id) => ({ id })),
+      });
+    },
+  );
+
   it("#5905: a page too large names its oldest message, and leaves its runs' steps out when asked", async () => {
     const record = testRecord();
     const taskId = newTask(record);
@@ -1706,11 +1735,11 @@ describe("reads", () => {
       value: { messages: [{ id: ids[0] }, { id: ids[1] }] },
     });
 
-    // Messages too large together are refused the same way, without their steps too.
+    // Messages too large together fit separately, without their steps too.
     const words = db.prepare("UPDATE messages SET text = ? WHERE id IN (?, ?)");
     words.run("ü".repeat(1024 * 1024 + 1), ids[0]!, ids[1]!);
     const long = await ask(peer, "task.history", { taskId, before: ids[2], steps: false });
-    expect(long).toMatchObject({ ok: false, reason: "too large", oldest: ids[0] });
+    expect(long).toMatchObject({ ok: true, value: { earlier: true, messages: [{ id: ids[1] }] } });
     const one = await ask(peer, "task.history", { taskId, before: ids[2], limit: 1 });
     expect(one).toMatchObject({ ok: true, value: { messages: [{ id: ids[1] }] } });
   });

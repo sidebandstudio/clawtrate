@@ -5,7 +5,7 @@ import { leaveTaskApps } from "../apps/apps.ts";
 import { forgetGoogleReadIn } from "../connections/google-models.ts";
 import type { BotAgent } from "../bots/bot.ts";
 import { cancelTaskEffects } from "../effects.ts";
-import { FOLLOW_PAGE, page } from "../log.ts";
+import { page } from "../log.ts";
 import { broughtMarks, keptWriter } from "../moved-writer.ts";
 import { stmt } from "../statements.ts";
 import type {
@@ -41,7 +41,7 @@ import { questionStart } from "../question-words.ts";
 import { cutAtWord, graphemes, waitingToSettle } from "./commands.ts";
 import { dismissSuggestions, firstSuggestions } from "./first-suggestions.ts";
 import { markAs, markRead } from "./marks.ts";
-import { fittingMessages, isPageTooLarge, SIZED } from "./page-size.ts";
+import { isPageTooLarge, SIZED } from "./page-size.ts";
 import { LAST_ROWS, LAST_SAID, LAST_SHOWN, LAST_SHOWN_AT, TIMES_ITS_TASK } from "./shown.ts";
 import { drawnWords } from "./words.ts";
 
@@ -1143,15 +1143,15 @@ export const TASK_READERS: Record<string, Reader> = {
          ORDER BY ordinal DESC LIMIT ?`,
       )
       .all(taskId, place.before, place.limit);
-    // After a short opening page the app asks for more than the usual 100. Older apps
-    // cannot retry a refused answer with a smaller count.
-    if (steps && place.limit > FOLLOW_PAGE && rows.length) {
-      place.limit = fittingMessages(db, taskId, rows);
+    // Older apps can't retry a refused page. Keep the exact window whenever it fits,
+    // otherwise halve it as the newer apps do, before materializing any large steps.
+    const accountsClosed = payload.accountsClosed === true;
+    const oldest = rows.at(-1)?.id;
+    while (isPageTooLarge(db, state, taskId, rows, { steps, accountsClosed })) {
+      if (rows.length === 1) return { refused: ANSWER_TOO_LARGE, oldest: String(oldest) };
+      place.limit = Math.floor(rows.length / 2);
       rows.length = place.limit;
     }
-    const accountsClosed = payload.accountsClosed === true;
-    if (isPageTooLarge(db, state, taskId, rows, { steps, accountsClosed }))
-      return { refused: ANSWER_TOO_LARGE, oldest: String(rows.at(-1)!.id) };
     return { value: page(db, taskId, { ...place, steps }) };
   },
 
