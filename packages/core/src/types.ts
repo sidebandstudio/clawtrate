@@ -954,6 +954,12 @@ export type Task = {
   activityAt?: number | null;
   /** On the engine, it is a chat of a bot team, not of one since removed. */
   teamChat?: TeamChat;
+  /** The team chat that asked for this task's latest run. */
+  askedFromChat?: string;
+  teamPreviewBy?:
+    | { botId: string }
+    | { messageId: string; from?: PersonShown | undefined }
+    | { routine: true };
   /** On the engine, the routine one of whose runs made this task (`routine-runs.ts`). */
   routine?: TaskRoutine;
   /**
@@ -1902,6 +1908,8 @@ export type ImportPreview = { product: ImportProduct; bots: ImportBotPreview[] }
 export type ImportResult = {
   id: string;
   status: "running" | "done" | "failed" | "stopped";
+  /** The engine never makes a bot again that `importStart` calls `existing`; an older one may. */
+  leavesRemoved?: true;
   bots: {
     source: string;
     botId: string | null;
@@ -2745,6 +2753,11 @@ export type ClawtrateState = {
   botsElsewhere?: true;
   /** With a team, this person makes no bot on this engine, also where it has none yet. */
   cantMakeBots?: true;
+  /**
+   * On an engine an update just started, which runs nothing until that update has seen it stay up:
+   * a message sent meanwhile waits there.
+   */
+  runsHeld?: true;
   /** The engine holds a bot to what the person saw (`ReviewedStart`); absent from one before that. */
   reviewsStarts?: true;
   /** On the engine, the import running there, while one runs. */

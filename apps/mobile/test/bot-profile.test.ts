@@ -529,7 +529,7 @@ it.each([
         }),
       ),
     );
-    expect(JSON.stringify(view.toJSON())).toContain(`You answered Always allow for these. ${lead}`);
+    expect(JSON.stringify(view.toJSON())).toContain(`Answered with Always allow. ${lead}`);
     await act(async () =>
       view.root.findByProps({ label: "Remove" }).props.onPress({ nativeEvent: {} }),
     );

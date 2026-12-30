@@ -14,14 +14,14 @@ const LIMITS = {
 const CHATGPT = { type: "chatgpt", email: null, planType: "plus", workspaceName: null };
 
 /** `limits` answers the ask: a snapshot, "refused", "empty" for no answer in it, or "slow" for never. */
-function standIn(limits: unknown, account: unknown = CHATGPT) {
+function standIn(limits: unknown, account: unknown = CHATGPT, initialized: object = {}) {
   const methods: string[] = [];
   const waits: { ms: number; wake: () => void }[] = [];
   const clock: Clock = { sleep: (ms) => new Promise((wake) => waits.push({ ms, wake })) };
   const start = () => {
     const frames = new EventEmitter();
     const answer = (method: string): Record<string, unknown> | undefined => {
-      if (method === "initialize") return { result: {} };
+      if (method === "initialize") return { result: initialized };
       if (method === "account/read") return { result: { account, requiresOpenaiAuth: true } };
       if (method === "account/rateLimits/read" && limits === "slow") return undefined;
       if (method === "account/rateLimits/read" && limits === "empty") return { result: null };
@@ -105,4 +105,13 @@ describe("the limits a look asks Codex for", () => {
       limits: { windows: [{ id: "primary" }, { id: "secondary" }] },
     });
   });
+});
+
+it("#5792: a look gives the version Codex names itself with", async () => {
+  const named = standIn("refused", CHATGPT, { userAgent: "codex-cli/0.122.0 (Mac OS 15.6.0)" });
+  expect(await named.look()).toMatchObject({ version: "0.122.0" });
+  for (const userAgent of ["codex/0.156.1/words (OS)", "codex/soon", { toString: null }]) {
+    const look = await standIn("refused", CHATGPT, { userAgent }).look();
+    expect(look).toEqual({ found: true, signedIn: true, plan: "plus" });
+  }
 });

@@ -2793,7 +2793,7 @@ export type BridgeResultByType = {
   addBotReference: void;
   removeBotReference: void;
   saveBotSkill: { hash: string } | void;
-  removeBotSkill: { archived: string };
+  removeBotSkill: { archived: string; keptOther?: true };
   restoreBotSkill: void;
   listSharedSkills: SkillLibrary;
   readSharedSkill: SharedSkillRead;
@@ -2943,6 +2943,8 @@ export type BridgeResultFor<C extends BridgeCommand> = BridgeResultByType[C["typ
 export type HostInfo = {
   kind: "desktop" | "web";
   version: string;
+  /** The app's system, or the web host's kernel, for Get help. */
+  system?: { name: string; version: string };
   /** The name this device gives the gateway when it pairs, for example "Clawtrate Desktop". */
   deviceName?: string;
   /** Set by a host that runs on the person's own computer, for This Mac in Machines and updates. */

@@ -9,7 +9,7 @@ import {
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { runOf } from "../../engine-client/src/fold/runs.ts";
-import { teamAtRows } from "../src/team-chat/at-team.tsx";
+import { teamAtRows } from "../src/team-chat/at-team.ts";
 import { atWorkSaid, fewNames, memberWord, teamSaid } from "../src/team-chat/words.ts";
 
 const name = (id: string) => id[0]!.toUpperCase() + id.slice(1);
