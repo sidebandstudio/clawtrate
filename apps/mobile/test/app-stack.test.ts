@@ -23,7 +23,7 @@ import {
 import { selectionAsync } from "expo-haptics";
 import { ActionSheetIOS, Alert } from "react-native";
 import { act, create, type ReactTestRenderer, type ReactTestInstance } from "react-test-renderer";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { DEVICE_SESSION_ENDED, type EngineSocket } from "@clawtrate/engine-client";
 import { welcomed } from "../../../packages/engine-client/src/fold/connection.ts";
 import { shownComputer } from "../../../packages/engine/src/computer-name.ts";
@@ -1117,6 +1117,20 @@ describe("Files opened from another app", () => {
       picture,
     ]);
     expect(two.drafts.files()?.get(key)).toMatchObject([{ copy: "opened-first" }]);
+  });
+
+  it("#8325: drafts that can't be read hold an opened file back for three seconds only", async () => {
+    const { one, machines } = paired();
+    const two = pair(machines, 2);
+    two.drafts = createDrafts({ ...memoryStorage(), get: () => new Promise(() => {}) });
+    machines.set([one, two]);
+    const { root } = await draw();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    await openFile({ ...pdf, opened: "opened-first" });
+    expect(rows(root)).toHaveLength(0);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(3_000)));
+    expect(rows(root).length).toBeGreaterThan(0);
   });
 
   it("#8325: forgetting the last computer clears waiting files before another pairing", async () => {

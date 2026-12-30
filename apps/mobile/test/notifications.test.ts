@@ -31,6 +31,8 @@ import type { Runtime } from "../src/runtime.ts";
 const host = vi.hoisted(() => ({
   opened: [] as string[],
   pending: [] as { id: string; uri: string }[],
+  /** While set, the folder opened files wait in cannot be readied. */
+  fullPhone: false,
   canPresentFile: vi.fn(async () => true),
   /** Each frame the app sent the engine, as it went. */
   sent: [] as string[],
@@ -65,7 +67,10 @@ vi.mock("expo", () => ({
   requireNativeModule: () => ({
     isSimulator: () => false,
     sweep: async () => {},
-    openedFiles: async () => [...host.pending],
+    openedFiles: async (keep: boolean) => {
+      if (keep && host.fullPhone) throw new Error("No room.");
+      return [...host.pending];
+    },
     finishOpenedFile: async (id: string) => {
       const index = host.pending.findIndex((item) => item.id === id);
       if (index >= 0) host.pending.splice(index, 1);
@@ -1108,6 +1113,23 @@ it("#8325: a restart offers waiting files in order, skipping a missing copy and 
   next.pickers.remove(last.uri);
   expect(pending).toEqual([]);
   expect(copies.size).toBe(0);
+});
+
+it("#8325: forgetting clears a waiting file even when the phone couldn't ready its folder", async () => {
+  const { createIosHost, enqueue, pending } = await openedFiles();
+  const ios = createIosHost();
+  const received = vi.fn();
+  host.fullPhone = true;
+  onTestFinished(() => {
+    host.fullPhone = false;
+  });
+  enqueue("one.pdf");
+  ios.opened(received);
+  await Promise.resolve();
+  expect(received).not.toHaveBeenCalled();
+  expect(pending).toHaveLength(1);
+  await ios.forgetOpened();
+  expect(pending).toEqual([]);
 });
 
 it("#8325: forgetting clears both offered and unread deliveries, leaving a later unpaired file alone", async () => {

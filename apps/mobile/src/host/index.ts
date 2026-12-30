@@ -107,7 +107,8 @@ const SHARE_FOLDER = "clawtrate-share";
 
 /** What modules/clawtrate-share gives JavaScript: the sheet for one file, settled exactly once. */
 type NativeShare = {
-  openedFiles(): Promise<{ id: string; uri: string }[]>;
+  /** `keep`: also readies the folder they wait in, outside backups, or fails. */
+  openedFiles(keep: boolean): Promise<{ id: string; uri: string }[]>;
   finishOpenedFile(id: string): Promise<void>;
   canPresentFile(): Promise<boolean>;
   share(id: string, uri: string): Promise<{ end: SheetEnd["end"]; activityType: string }>;
@@ -241,7 +242,7 @@ function iosOpened(
     const at = generation;
     let files;
     try {
-      files = await native.openedFiles();
+      files = await native.openedFiles(!!listener);
     } catch {
       // Keep the queue intact if iOS could not protect its folder.
       return;

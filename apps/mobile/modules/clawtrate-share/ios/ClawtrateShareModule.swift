@@ -34,7 +34,7 @@ public final class ClawtrateShareModule: Module {
 
     // The scene appends on the main queue, including while an earlier file waits for a bot.
     let key = "clawtrate.openedFile"
-    AsyncFunction("openedFiles") { () throws -> [[String: String]] in
+    AsyncFunction("openedFiles") { (keep: Bool) throws -> [[String: String]] in
       let defaults = UserDefaults.standard
       let waiting = defaults.array(forKey: key) ?? []
       // Earlier builds queued just the URL.
@@ -43,7 +43,7 @@ public final class ClawtrateShareModule: Module {
         return item as? [String: String]
       }
       if waiting.first is String { defaults.set(files, forKey: key) }
-      if !files.isEmpty {
+      if keep, !files.isEmpty {
         var directory = URL.applicationSupportDirectory.appending(path: "Opened")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var values = URLResourceValues()

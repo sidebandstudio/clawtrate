@@ -2516,16 +2516,24 @@ export function App() {
     },
     () => !files.length || machines.every(({ drafts }) => drafts.loaded()),
   );
+  // Drafts that can't be read must not hold the file back for good.
+  const [waited, setWaited] = useState(false);
+  useEffect(() => {
+    if (restored) return;
+    const timer = setTimeout(() => setWaited(true), 3_000);
+    return () => clearTimeout(timer);
+  }, [restored]);
+  const settled = restored || waited;
   const held = useMemo(
     () =>
-      restored
+      settled
         ? files.filter(
             ({ opened }) => opened && machines.some(({ drafts }) => drafts.storedFile(opened)),
           )
         : [],
-    [restored, files, machines],
+    [settled, files, machines],
   );
-  const openedFile = restored && !held.length ? (files[0] ?? null) : null;
+  const openedFile = settled && !held.length ? (files[0] ?? null) : null;
   useEffect(() => {
     if (!held.length) return;
     for (const file of held) base.pickers.remove(file.uri);
