@@ -105,9 +105,8 @@ import {
   menuAt,
   tasksRefusal,
 } from "../../../../packages/ui/src/menu-rows.ts";
-import { goneLinksNote } from "../../../../packages/ui/src/gone-links.ts";
 import { LINK_OFFER, onlyLink, usePastedLinks } from "../../../../packages/ui/src/pasted-links.ts";
-import { tooManyLinks } from "../../../../packages/ui/src/thread-links.ts";
+import { goneLinksNote, tooManyLinks } from "../../../../packages/ui/src/thread-links.ts";
 import {
   backTitle,
   chatStop,
