@@ -246,6 +246,7 @@ export function useRefreshAccounts(
 export function botAccounts(
   { connection, accounts, engineAgents }: ClawtrateState,
   stamp: GatewayStamp,
+  settingUp: boolean,
 ) {
   const connected = sameStamp(stamp, connection) && connection.status === "connected";
   const { connectedAt } = connection;
@@ -254,9 +255,11 @@ export function botAccounts(
   const failed = connected && accounts.status === "error";
   const ready = currentRead && accounts.status === "ready";
   const shared = ready ? sharedAccounts(accounts) : [];
-  // On the engine, its machine's name; there, one account that can answer is chosen for you.
   const on = engineMachine(connection);
-  const answering = shared.filter((a) => on !== undefined && engineState(a, on) === null);
+  // Another agent becoming ready mustn't take the place of a sign-in still on screen.
+  const answering = settingUp
+    ? []
+    : shared.filter((a) => on !== undefined && engineState(a, on) === null);
   const setup =
     ready && on && !answering.length && engineAgents?.length
       ? { rows: engineAgents, computer: on }

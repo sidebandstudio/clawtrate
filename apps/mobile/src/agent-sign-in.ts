@@ -35,7 +35,13 @@ import { useTheme } from "./theme/index.ts";
  * a sign-in's page and code, held by this screen alone; or how it ended.
  */
 export type Doing =
-  | { key: string; step: "busy" | "said"; words: string | null; ref?: string }
+  | {
+      key: string;
+      step: "busy" | "said";
+      words: string | null;
+      ref?: string;
+      stopped?: string | null;
+    }
   | ({ key: string; step: "device"; url: string; code: string; expiresAt: number } & Mark)
   | ({ key: string; step: "paste"; url: string; expiresAt: number; sent: boolean } & Mark);
 /** A sign-in's own mark (`id`); from an engine that gives none, whether it was seen running. */
@@ -124,8 +130,8 @@ export function useAgentSignIn(state: SignInState, onFinished?: () => void) {
       ...(ref && { ref }),
     }).catch(() => {});
   };
-  const said = (key: string, words: string) => {
-    setDoing({ key, step: "said", words });
+  const said = (key: string, words: string, stopped?: string | null) => {
+    setDoing({ key, step: "said", words, ...(stopped !== undefined && { stopped }) });
     AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
   };
   const stopHeld = () => {
@@ -285,15 +291,17 @@ export function useAgentSignIn(state: SignInState, onFinished?: () => void) {
     void send({ type: "sendAgentSignInCode", ...signInOf(paste.key), code }).catch(() => {
       if (
         left.current ||
-        !current() ||
+        !sameStamp(connection, client.store.get().connection) ||
         held.current?.step !== "paste" ||
         held.current.ref !== paste.ref
       )
         return;
-      said(paste.key, W.codeRefused);
+      // The client retries a referenced stop on reconnect, never the code.
       stop(paste.key, paste.ref);
+      said(paste.key, current() ? W.codeRefused : W.signInDidnt, paste.id ?? null);
     });
     return true;
   };
-  return { doing, install, start, cancel, sendCode, leave, current, check };
+  const busy = doing !== null && doing.step !== "said";
+  return { doing, busy, install, start, cancel, sendCode, leave, current, check };
 }

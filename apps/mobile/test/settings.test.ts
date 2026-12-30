@@ -2951,6 +2951,38 @@ describe("Providers in iPhone Settings on the engine", () => {
     });
   });
 
+  it("#8262: Subscriptions tells a manager who can sign in to Kiro and offers no Sign in button", () => {
+    const { renderer } = settings(
+      vi.fn(async () => {}),
+      { ...connected, cantRunComputer: true },
+      null,
+      () => {},
+      undefined,
+      true,
+      {},
+      {
+        accounts: {
+          ...accounts,
+          accounts: [account("kiro:kiro", { status: "missing" })],
+          bindings: [],
+        },
+        engineAgents: [
+          {
+            agent: "kiro",
+            state: "not-signed-in",
+            signsInBy: "code",
+            signInCommand: "kiro-cli login",
+          } as EngineAgent,
+        ],
+      },
+    );
+    press(renderer, "providers-open");
+    expect(textOf(renderer.root.findByProps({ testID: "providers-sign-in-kiro" }))).toBe(
+      "Only the owner can do this.",
+    );
+    expect(byRole(renderer, "button", FIRST_RUN_WORDS.signIn)).toEqual([]);
+  });
+
   it("#5615: a signed-out agent the engine signs in by a code has Sign in in place of its command, which asks how, sends the account chosen and shows the code; an engine from before keeps the command", async () => {
     const kiro = {
       agent: "kiro",

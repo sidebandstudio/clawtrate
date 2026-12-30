@@ -683,3 +683,32 @@ it("#8262: the first bot keeps its message, name and picture across the browser 
   expect(p.host("send").props.disabled).toBe(false);
   expect(p.send.mock.calls.some(([cmd]) => cmd.type === "stopAgentSignIn")).toBe(false);
 });
+
+it("#8262: the first bot waits for its device sign-in even when another agent becomes ready", async () => {
+  const p = await phone(["codex", "claude"]);
+  const { accounts } = p.read();
+  const row = { agent: "codex", state: "not-signed-in", canSignIn: true } as EngineAgent;
+  const codex = { ...account("codex"), id: "codex:codex", status: "missing" } as const;
+  await p.revise({ accounts: { ...accounts, accounts: [codex] }, engineAgents: [row] });
+  p.send.mockResolvedValueOnce({
+    result: "started",
+    id: "s1",
+    way: "device",
+    code: "ABCD-5678",
+    url: "https://example.invalid/code",
+    expiresAt: Date.now() + 60_000,
+  });
+  await p.press("setup-sign-in-codex");
+  await p.revise({
+    accounts: { ...accounts, accounts: [codex, account("claude")] },
+    engineAgents: [{ ...row, signingIn: true }],
+  });
+  expect(p.flow.first?.setup?.doing).toMatchObject({ step: "device", code: "ABCD-5678" });
+  expect(p.host("send").props.disabled).toBe(true);
+  await p.revise({
+    accounts,
+    engineAgents: [{ ...row, state: "ready", lastSignIn: "finished", lastSignInId: "s1" }],
+  });
+  expect(p.flow.first?.choices).toHaveLength(2);
+  expect(p.flow.first?.setup).toBeNull();
+});

@@ -56,6 +56,7 @@ const dimensions = vi.hoisted(() => ({ scale: 3, fontScale: 1 }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn(async () => true) }));
 vi.mock("react-native", () => ({
   AppState: { currentState: "active" },
+  Linking: { openURL: vi.fn(async () => {}) },
   ActionSheetIOS: { showActionSheetWithOptions: chooser, dismissActionSheet: vi.fn() },
   StyleSheet: { hairlineWidth: 1 },
   AccessibilityInfo: {
@@ -317,6 +318,10 @@ async function sheet(
     },
     creation: (next: Promise<{ botId: string; missing: BotCreationState["missing"] }>) => {
       creation = next;
+    },
+    status: (status: "connected" | "disconnected") => {
+      state = { ...state, connection: { ...state.connection, status } };
+      return revise();
     },
     reconnect: (gatewayId: string) => {
       const connection = { ...state.connection, gatewayId, target: state.connection.target + 1 };
@@ -1527,6 +1532,80 @@ describe("Setting up an agent in New bot", () => {
     await ui.press("new-bot-next");
     return { ...ui, face };
   };
+
+  it("#8262: choosing Claude after setup keeps that choice when only Codex can answer later", async () => {
+    const ui = await open([missing]);
+    const ready = { ...codex, status: "ok" } as const;
+    const claude = { ...ready, id: "claude:claude", provider: "claude" };
+    await ui.setAccounts([ready, claude]);
+    await act(async () => ui.radio("Claude").props.onPress({ nativeEvent: {} }));
+    expect(ui.radio("Claude").props.accessibilityState.checked).toBe(true);
+    await ui.setAccounts([ready, { ...claude, status: "missing" }]);
+    expect(ui.radio("Claude").props.accessibilityState.checked).toBe(true);
+    expect(ui.radio("Codex").props.accessibilityState.checked).toBe(false);
+    expect(ui.host("new-bot-create").props.disabled).toBe(true);
+  });
+
+  it("#8262: New bot keeps the device code when another agent becomes ready during sign-in", async () => {
+    const row = { ...missing, state: "not-signed-in", canSignIn: true } as const;
+    const ui = await open([row]);
+    ui.send.mockResolvedValueOnce({
+      result: "started",
+      way: "device",
+      id: "s1",
+      code: "ABCD-5678",
+      url: "https://example.invalid/code",
+      expiresAt: Date.now() + 60_000,
+    });
+    await ui.press("setup-sign-in-codex");
+    const claude = { ...codex, id: "claude:claude", provider: "claude", status: "ok" } as const;
+    await ui.setAccounts([{ ...codex, status: "missing" }, claude], [{ ...row, signingIn: true }]);
+    expect(ui.text()).toContain("ABCD-5678");
+    await ui.setAccounts(
+      [{ ...codex, status: "ok" }, claude],
+      [{ ...row, state: "ready", lastSignInId: "s1", lastSignIn: "finished" }],
+    );
+    expect(ui.text()).not.toContain("ABCD-5678");
+    expect(ui.radio("Claude").props.accessibilityState.checked).toBe(false);
+  });
+
+  it("#8262: losing the reply to a pasted code stops that sign-in by reference and offers a fresh start without resending the code", async () => {
+    const row = { agent: "claude", state: "not-signed-in", canSignIn: true } as EngineAgent;
+    const ui = await open([row], { clientId: "phone" });
+    const start = {
+      result: "started",
+      way: "paste",
+      id: "s1",
+      url: "https://example.invalid/sign-in",
+      expiresAt: Date.now() + 60_000,
+    };
+    ui.send.mockResolvedValueOnce(start);
+    await ui.press("setup-sign-in-claude");
+    const sent = (type: BridgeCommand["type"]) =>
+      ui.send.mock.calls.map(([cmd]) => cmd).filter((cmd) => cmd.type === type);
+    const first = sent("signInAgent")[0]!;
+    expect(first).toMatchObject({ agent: "claude", away: true, ref: expect.any(String) });
+    await ui.setAccounts(
+      [{ ...codex, provider: "claude", id: "claude:claude", status: "missing" }],
+      [{ ...row, signingIn: true, signingInId: "s1" }],
+    );
+    await act(async () => ui.host("setup-paste").props.onChangeText("code-456"));
+    const reply = Promise.withResolvers<unknown>();
+    ui.send.mockImplementationOnce(() => reply.promise);
+    await ui.press("setup-send");
+    await ui.status("disconnected");
+    await act(async () => reply.reject(new Error("Connection lost")));
+    await ui.status("connected");
+    expect(sent("stopAgentSignIn")).toEqual([{ ...first, type: "stopAgentSignIn" }]);
+    expect(ui.host("setup-sign-in-claude").props.disabled).toBe(false);
+    ui.send.mockResolvedValueOnce({ ...start, id: "s2" });
+    await ui.press("setup-sign-in-claude");
+    expect(sent("signInAgent")).toHaveLength(2);
+    expect(ui.host("setup-paste").props.value).toBe("");
+    expect(sent("sendAgentSignInCode")).toEqual([
+      { type: "sendAgentSignInCode", agent: "claude", code: "code-456" },
+    ]);
+  });
 
   it("#8262: New bot installs once, signs in by device code and continues with the same name, job and picture only once ready", async () => {
     const ui = await open([missing]);

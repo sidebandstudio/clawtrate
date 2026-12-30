@@ -217,7 +217,6 @@ function NewBot({
   const pending = useRef(false);
   const handledCreation = useRef(false);
   const active = useRef(false);
-  const autoChosen = useRef<boolean | "setting-up">(false);
   const [working, setWorking] = useState(false);
   const [jobMissing, setJobMissing] = useState(false);
   /** What the last press's failure says, its picture's or its Create's. */
@@ -229,8 +228,12 @@ function NewBot({
       active.current = false;
     };
   }, []);
-  const { currentRead, failed, ready, shared, on, answering, setup } = botAccounts(state, stamp);
   const signIn = useAgentSignIn(state);
+  const { currentRead, failed, ready, shared, on, answering, setup } = botAccounts(
+    state,
+    stamp,
+    signIn.busy,
+  );
   const named =
     on === undefined
       ? firstNewBotAccount(accounts, shared)
@@ -238,17 +241,9 @@ function NewBot({
         ? answering[0]!.id
         : null;
   useEffect(() => {
-    if (!onAccount) return;
-    if (setup) autoChosen.current = "setting-up";
-    else if (
-      named &&
-      (autoChosen.current === "setting-up" || (!autoChosen.current && draft.account === null))
-    ) {
-      autoChosen.current = true;
-      setDraft({ account: named });
-    }
-  }, [draft.account, named, onAccount, setDraft, setup]);
-  const plan = currentRead ? accountPlan(accounts, draft.account) : null;
+    if (onAccount && draft.account === null && named) setDraft({ account: named });
+  }, [draft.account, named, onAccount, setDraft]);
+  const plan = currentRead && !setup ? accountPlan(accounts, draft.account) : null;
   // Only the engine keeps it; an agent it can't hold to ask first keeps working without asking.
   const canAskFirst = !decidesItself(state.engineAgents, plan?.provider);
   const permissions = canAskFirst ? (draft.permissions ?? "ask") : "full";

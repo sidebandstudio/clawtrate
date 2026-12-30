@@ -88,9 +88,8 @@ function Code({
 }
 
 export function AgentSetup({ state, setup }: { state: ClawtrateState; setup: Setup }) {
-  const { computer, doing } = setup;
+  const { computer, doing, busy } = setup;
   if (!mayUpdateAgent(state.connection)) return <Txt color="text-muted">{OWNER_DOES}</Txt>;
-  const busy = doing !== null && doing.step !== "said";
   const step = (row: EngineAgent) => {
     const { agent } = row;
     const { name, maker } = AGENT_FACTS[agent];
@@ -135,7 +134,11 @@ export function AgentSetup({ state, setup }: { state: ClawtrateState; setup: Set
         )
       );
     }
-    if (row.signingIn) return <Txt color="text-muted">{W.signingIn(name)}</Txt>;
+    const stopped =
+      held?.step === "said" &&
+      held.stopped !== undefined &&
+      (!row.signingInId || row.signingInId === held.stopped);
+    if (row.signingIn && !stopped) return <Txt color="text-muted">{W.signingIn(name)}</Txt>;
     const missing = row.state === "not-found";
     if (!missing && row.state !== "not-signed-in") return null;
     const allowed = missing ? row.canInstall : startsSignIn(row);

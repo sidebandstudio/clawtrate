@@ -29,7 +29,8 @@ import {
   subscriptionName,
 } from "../../../../packages/ui/src/bots/runs-on-words.ts";
 import { ENGINE_AGENT_NAMES } from "../../../../packages/ui/src/bots/words.ts";
-import { runsComputer } from "../../../../packages/ui/src/access.ts";
+import { OWNER_DOES, runsComputer } from "../../../../packages/ui/src/access.ts";
+import { mayUpdateAgent } from "../../../../packages/ui/src/setup/agent-update.ts";
 import { copiedWords } from "../../../../packages/ui/src/cards/raw-format.ts";
 import {
   DEVICE_LINE,
@@ -232,6 +233,17 @@ export function Providers({
         )}
         {byHand.map(({ agent, command, key, byCode }) => {
           if (byCode) {
+            if (!mayUpdateAgent(connection))
+              return (
+                <Txt
+                  key={agent}
+                  testID={`providers-sign-in-${agent}`}
+                  size={S["text-sm"]}
+                  color="text-muted"
+                >
+                  {OWNER_DOES}
+                </Txt>
+              );
             const held = signIn.doing?.key === key ? signIn.doing : null;
             const said = held?.step === "said" ? held.words : null;
             return (

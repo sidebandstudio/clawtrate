@@ -284,7 +284,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
     state.apps?.some((app) => app.saved)
   )
     return { first: null, starters };
-  const { on, shared, answering, failed, ready, setup } = botAccounts(state, shown);
+  const { on, shared, answering, failed, ready, setup } = botAccounts(state, shown, signIn.busy);
   const agents = new Map<string, (typeof answering)[number]>();
   for (const account of answering) {
     if (account.startsHere || !agents.has(account.provider)) agents.set(account.provider, account);
