@@ -172,8 +172,8 @@
           - list:
             - listitem:
               - radio "OpenCode" [checked]
-        - radiogroup "Kiro · Uses its default model":
-          - heading "Kiro · Uses its default model" [level=4]
+        - radiogroup "Kiro":
+          - heading "Kiro" [level=4]
           - list:
             - listitem:
               - radio "Kiro Turn off Otto's Google access first. Kiro may use chats to improve its AI." [disabled]

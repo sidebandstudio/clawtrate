@@ -691,7 +691,9 @@ test.describe("bot teams, one size", () => {
     await sheet.getByLabel("Team name").fill("Homes");
     await sheet.getByRole("button", { name: "Set roles" }).click();
     await sheet.getByRole("button", { name: "Save changes" }).click();
-    await expect(sheet.getByRole("alert")).toHaveText("The engine didn't confirm it.");
+    await expect(sheet.getByRole("alert")).toHaveText(
+      "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+    );
     await sheet.getByRole("button", { name: "Save changes" }).click();
     await expect(sheet).toHaveCount(0);
     await expect(settings.getByTestId("rail-notice")).toContainText("Updated Homes");
@@ -708,7 +710,9 @@ test.describe("bot teams, one size", () => {
     await sheet.getByRole("checkbox", { name: "Marlow" }).check();
     await sheet.getByRole("button", { name: "Set roles" }).click();
     await sheet.getByRole("button", { name: "Create team" }).click();
-    await expect(sheet.getByRole("alert")).toHaveText("The engine didn't confirm it.");
+    await expect(sheet.getByRole("alert")).toHaveText(
+      "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+    );
     await sheet.getByRole("button", { name: "Create team" }).click();
     await expect(sheet).toHaveCount(0);
     await expect(settings.getByTestId("rail-notice")).toContainText("Created Release check");
@@ -765,10 +769,8 @@ test.describe("bot teams, one size", () => {
     await expect(page.getByRole("menuitemradio")).toHaveText(["Second", "Third"]);
   });
 
-  for (const way of ["⌘, again", "a notification"])
-    test(`#5912: a new team at Set roles is there whole after ${way} took its sheet away`, async ({
-      page,
-    }) => {
+  for (const way of ["pressing ⌘,", "returning from a notification"])
+    test(`#5912: Set roles keeps the whole new team after ${way}`, async ({ page }) => {
       const settings = await open(page, "dark", "one&notify=on");
       const sheet = page.getByTestId("bot-team-sheet");
       await settings.getByTestId("new-team").click();
@@ -778,7 +780,7 @@ test.describe("bot teams, one size", () => {
       await sheet.getByRole("button", { name: "Set roles" }).click();
       const role = sheet.getByRole("textbox", { name: "Marlow" });
       await role.fill("Reads the notes.");
-      if (way === "a notification")
+      if (way === "returning from a notification") {
         await page.evaluate(() => {
           const { clawtrateFixture, clawtrateNotifications } = window as unknown as {
             clawtrateFixture: { getState(): ClawtrateState };
@@ -791,10 +793,13 @@ test.describe("bot teams, one size", () => {
             ...{ sessionId: sessionId!, card: null },
           });
         });
-      else await page.keyboard.press("ControlOrMeta+,");
-      await expect(sheet).toHaveCount(0);
-      await toTeams(page);
-      await settings.getByTestId("new-team").click();
+        await expect(sheet).toHaveCount(0);
+        await toTeams(page);
+        await settings.getByTestId("new-team").click();
+      } else {
+        await page.keyboard.press("ControlOrMeta+,");
+        await expect(role).toBeFocused();
+      }
       await expect(sheet.getByRole("heading", { name: "Set roles" })).toBeVisible();
       await expect(role).toHaveValue("Reads the notes.");
       await sheet.getByRole("button", { name: "Back" }).click();
@@ -1109,7 +1114,11 @@ test.describe("bot teams, one size", () => {
         { key, lost },
       );
       await page.clock.runFor(2500);
-      await expect(sheet.getByRole("alert")).toContainText("Couldn't confirm a new chat with Pip");
+      await expect(sheet.getByRole("alert")).toContainText(
+        lost === "missing"
+          ? "Couldn't confirm a new chat with Pip"
+          : "A new chat with Pip was made, but this request couldn't be put in it.",
+      );
       await expect(sheet.getByRole("textbox")).toHaveValue("Check the release");
       await expect(sheet.getByTestId("describe-team-bot")).toContainText("Pip");
       expect(await chatCommands(page)).toEqual([{ type: "newTask", botId: "pip", label: null }]);

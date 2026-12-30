@@ -197,6 +197,29 @@ const work = (
   more: Partial<Extract<ScriptStep, { type: "work" }>> = {},
 ): ScriptStep => ({ type: "work", id, kind, title, ...more });
 
+/** The same designs whether the bot makes them in this run or they are already in Apps. */
+export const workouts = () =>
+  ({
+    name: "Workouts",
+    icon: "dumbbell",
+    tint: "green",
+    collections: WORKOUT_COLLECTIONS,
+    html: workoutsHtml(),
+  }) as const;
+
+export const addSetDesign = () => ({
+  note: "Call it Add set.",
+  adds: [
+    {
+      key: "sets",
+      fields: [
+        { key: "unit", type: "text", label: "Unit", required: true, default: "kg" } as const,
+      ],
+    },
+  ],
+  html: workoutsHtml().replaceAll("Log set", "Add set"),
+});
+
 /**
  * The script a turn plays, by a phrase in its message; undefined for the web host's own. `asks`:
  * its session was opened to ask first, so a change waits on the person, as an agent's does.
@@ -205,17 +228,12 @@ function scriptOf(turn: TurnInput, asks: boolean): ScriptStep[] | undefined {
   const { text } = turn;
   if (text === "Make a workout tracker")
     return [
+      { type: "tool", id: "guide", tool: "list_apps", input: { making: true } },
       {
         type: "tool",
         id: "make-workouts",
         tool: "make_app",
-        input: {
-          name: "Workouts",
-          icon: "dumbbell",
-          tint: "green",
-          collections: WORKOUT_COLLECTIONS,
-          html: workoutsHtml(),
-        },
+        input: workouts(),
       },
       { type: "say", pieces: ["Here’s your tracker."] },
     ];
@@ -226,17 +244,7 @@ function scriptOf(turn: TurnInput, asks: boolean): ScriptStep[] | undefined {
         type: "tool",
         id: "revise-workouts",
         tool: "revise_app",
-        input: {
-          app,
-          note: "Call it Add set.",
-          adds: [
-            {
-              key: "sets",
-              fields: [{ key: "unit", type: "text", label: "Unit", required: true, default: "kg" }],
-            },
-          ],
-          html: workoutsHtml().replaceAll("Log set", "Add set"),
-        },
+        input: { app, ...addSetDesign() },
       },
       { type: "say", pieces: ["You can try the new design now."] },
     ];
@@ -578,7 +586,10 @@ export type ScriptEngine = {
 
 export type ScriptEngineOptions = {
   /** A check's own steps for a turn, or undefined to play the usual script. */
-  answer?: (turn: TurnInput) => ScriptStep[] | undefined;
+  answer?: (
+    turn: TurnInput,
+    session: Parameters<AgentAdapter["openSession"]>[0],
+  ) => ScriptStep[] | undefined;
   /** Its agent steers a running turn with a message sent into it. */
   canSteer?: boolean;
   /** How its agent names a task; without it, it has none and names nothing. */
@@ -615,7 +626,9 @@ export async function startScriptEngine(options: ScriptEngineOptions = {}): Prom
         subscribe: (listener) => session.subscribe(listener),
         startTurn(turn) {
           turns.push(turn);
-          script.push(options.answer?.(turn) ?? scriptOf(turn, asks) ?? scriptFor(turn.text));
+          script.push(
+            options.answer?.(turn, input) ?? scriptOf(turn, asks) ?? scriptFor(turn.text),
+          );
           return session.startTurn(turn);
         },
         async steerTurn(steer) {

@@ -19,6 +19,7 @@ import { homeId as homeIdOf } from "./home-ids.ts";
 import { readSchedules } from "./schedules.ts";
 import { sameFolder } from "./same-folder.ts";
 import { readSkills } from "./skills.ts";
+import { limitsOf } from "./tool-limits.ts";
 import type {
   GoneReason,
   LeftReason,
@@ -273,7 +274,10 @@ function readBots(
     if (id === gatewayBot && roster.size > 1 && bot.chats.length === 0 && !chatsLeft)
       hidden = { id, from: mark, to: skipped.length };
     const model = entry.model ?? config.defaultModel;
-    bots.push(model === undefined ? bot : { ...bot, model });
+    const limits = limitsOf(config.policy, entry.policy);
+    if (limits.length) bot.limits = limits;
+    if (model !== undefined) bot.model = model;
+    bots.push(bot);
   }
   reportRemovedBots(context, roster);
   return {

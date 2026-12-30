@@ -90,7 +90,7 @@ Layout and controls
 
 Data
 - items are live, oldest first, with id, fields, createdAt, updatedAt and by. Always pass the original entry to drinks.update(entry,{ml:300}) to protect newer edits. Only named fields change. On add, omit optional fields for defaults ("" also omits numbers and dates). null clears an optional field. add, update and remove(id) return promises that resolve when saved and reject on Discard. Offline entries are kept and sent on reconnect. Undo is under What changed in the app's menu, once open in Apps. Reset the form immediately when needed. Never disable a button waiting for a write.
-- For a draft that survives restart, import useDraft from "clawtrate/app". const [draft,setDraft] = useDraft("new",{}). Keep the original entry there too, not just its id. setDraft({}) clears it.
+- For a draft that stays when the person leaves the app and comes back, import useDraft from "clawtrate/app". Quitting Clawtrate loses it, so never say it is saved. const [draft,setDraft] = useDraft("new",{}). Keep the original entry there too, not just its id. setDraft({}) clears it.
 - Short camelCase keys. Types are text, number, yesno (boolean), date, time (epoch ms), choice (give options, an array of strings). label, one (singular collection noun), required and default are optional.
 - icon choices are ${APP_ICONS.join(", ")}. Tints are ${APP_TINTS.join(", ")}.
 

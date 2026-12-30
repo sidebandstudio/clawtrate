@@ -1192,6 +1192,15 @@
   padding: 0 16px;
 }
 
+.card .request-actions .button[data-read] {
+  height: auto;
+  min-height: 36px;
+  max-width: 100%;
+  padding-block: var(--space-2);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .card .request-foot {
   margin: 10px 0 0;
   font-size: var(--text-sm);
@@ -1252,6 +1261,17 @@
   font-size: var(--text-md);
   line-height: 1.5;
   color: var(--text-muted);
+}
+
+.card .unsent-answer {
+  max-height: 40vh;
+  overflow-y: auto;
+  margin: var(--space-3) 0 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-pane);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .card .request-ended {
@@ -1599,7 +1619,7 @@
   color: var(--text-muted);
 }
 
-.card .own-answer .icon-button {
+.card .own-answer .icon-button:where(:not([data-variant="quiet"])) {
   background: var(--bg-inverse);
   box-shadow: none;
   color: var(--text-inverse);

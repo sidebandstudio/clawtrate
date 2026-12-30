@@ -3,6 +3,7 @@ import {
   type BridgeCommand,
   randomId,
   type ReplyQuote,
+  type RetryTarget,
   takenBackSend,
   unansweredSend,
   unsureSend,
@@ -60,6 +61,7 @@ function send(
   queue = false,
   past?: true,
   app?: string,
+  retryOn?: RetryTarget,
 ): Promise<string> {
   const reply = replyTo === undefined ? {} : { replyTo };
   const shown = {
@@ -83,6 +85,7 @@ function send(
       ...(quotes?.length && { quotes }),
       ...(queue && !outgoing.now && { queue: true as const }),
       ...(past && { pastWeekLimit: true as const }),
+      ...(retryOn && { retryOn }),
     };
     const { made } = await client.command("message.send", payload, outgoing);
     return made[0]!;
@@ -208,6 +211,13 @@ export const TASK_COMMANDS = {
       .finally(() => command.aside && client.unfollow(task.key, true));
     return task;
   },
+  async branchTask(command, { client, mine }) {
+    if (!client.state.connection.branchTask)
+      throw new Error("This engine can't start a task from a reply.");
+    const taskId = mine(command.key);
+    const { made } = await client.command("task.branch", { taskId, messageId: command.messageId });
+    return { key: made[0]! };
+  },
   async newTask(command, { client }) {
     return { key: await newTask(client, command.botId, command.label) };
   },
@@ -280,6 +290,8 @@ export const TASK_COMMANDS = {
         isMessageSendId(id) ? id : undefined,
         false,
         past,
+        undefined,
+        command.retryOn,
       ),
     });
     if (id === undefined) return go();
@@ -440,6 +452,20 @@ export const TASK_COMMANDS = {
     const given = command.answers[ANSWER];
     if (keys.length !== 1 || given?.length !== 1) throw new Error(ONE_ANSWER);
     const answer = answerOf(request, given[0]);
+    // Codex appends Skip to its choices. A normal answer would become a new message
+    // if the run ends before it arrives. An option or typed answer named Skip still counts.
+    const choice = given[0];
+    if (
+      request.kind === "question" &&
+      typeof choice === "object" &&
+      choice.option === request.options.length - 1 &&
+      "optionId" in answer &&
+      answer.optionId === "decline" &&
+      request.options[choice.option]?.label === "Skip"
+    ) {
+      await client.command("request.skip", { turnId: request.turnId, requestId: request.id });
+      return;
+    }
     const payload = { turnId: request.turnId, requestId: request.id, answer };
     // A private one goes once. After a drop its question says whether it is needed again.
     if (request.secret)
@@ -472,6 +498,29 @@ export const TASK_COMMANDS = {
     if (permission !== undefined && command.decision === "deny") {
       if (command.installClawtrate !== undefined) throw new Error(NO_SUCH_DECISION);
       await client.command("request.skip", { turnId: request.turnId, requestId: request.id });
+      return;
+    }
+    const { readScope } = command;
+    if (readScope !== undefined) {
+      const action = request.action;
+      const offered = action?.readScope;
+      if (
+        command.decision !== "allow-always" ||
+        action?.kind !== "tool" ||
+        action.tool !== "Read" ||
+        !offered ||
+        offered === "once" ||
+        offered.kind !== readScope.kind ||
+        offered.path !== readScope.path ||
+        optionFor(request, "allow-once") !== "allow_once"
+      )
+        throw new Error(NO_SUCH_DECISION);
+      await client.command("request.answer", {
+        turnId: request.turnId,
+        requestId: request.id,
+        // A previous engine understands just this one use. Never send it an unscoped "always".
+        answer: { optionId: "allow_once", readScope },
+      });
       return;
     }
     const optionId = optionFor(request, command.decision);

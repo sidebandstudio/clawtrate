@@ -54,6 +54,8 @@ Packaged first run is a workflow of its own. It skips drafts, and the `full chec
 
 Run `pnpm ci:plan` to see the choice and the reason for each job, with your staged, unstaged and new files. `--committed` leaves those out, and a base such as `main` takes the place of `origin/main`. Its last section covers the workflows with paths of their own: the iPhone Simulator, the packaged first run, the engine proofs, the engine update, the mark proof and the two engines. `unknown` there means it couldn't read the workflow. GitHub decides which workflows start.
 
+Run `node tools/refresh-browser-times.ts` with `gh` signed in and `unzip` installed to update both suites’ `durations.json` files from the last three complete runs of each suite in passing merge groups. It looks back up to 12 groups and skips suites with retries. New specs use their suite’s median time until measured.
+
 To repeat one browser job, use the spec's path from `pnpm ci:plan`, or set `CLAWTRATE_PLAYWRIGHT_SHARD` to the job's number and the total:
 
 ```bash

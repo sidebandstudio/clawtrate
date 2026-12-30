@@ -74,6 +74,7 @@ export function BotAskFirst({
         ].join(" ")
       }
       disabled={!admin || going !== null || (notYet !== null && permissions !== "ask")}
+      refused={error !== null}
       onSwitch={(next) => {
         setError(null);
         setGoing(next);

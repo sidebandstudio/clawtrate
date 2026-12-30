@@ -160,6 +160,7 @@
   - status
 - dialog "Search":
   - combobox "Search"
+  - button "Unread"
   - paragraph: ↑↓ Move · ↵ Open · Esc Close
   - status
 - status

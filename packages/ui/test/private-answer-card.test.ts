@@ -85,7 +85,10 @@ async function app() {
   ]);
   const sent: BridgeCommand[] = [];
   let took = Promise.withResolvers<null>();
-  const card = async (first: Transcript, { task = "t1", engine = "e1" } = {}) => {
+  const card = async (
+    first: Transcript,
+    { task = "t1", engine = "e1", answerOnly = false } = {},
+  ) => {
     const on = { gatewayId: engine, target: 1, connectedAt: 9 };
     const may = { status: "connected", engine: true, canAnswer: true, canOperate: true };
     const connection = { ...initialState.connection, ...on, ...may };
@@ -102,7 +105,11 @@ async function app() {
           return (took = Promise.withResolvers<null>()).promise;
         },
       } as unknown as CardEnv;
-      const view = createElement(QuestionCardView, { card: transcript.questions[0]!, domId: "q" });
+      const view = createElement(QuestionCardView, {
+        card: transcript.questions[0]!,
+        domId: "q",
+        answerOnly,
+      });
       return createElement(BridgeProvider, {
         bridge,
         children: createElement(CardEnvContext.Provider, { value }, view),
@@ -119,6 +126,14 @@ async function app() {
       tree.root.findAll((each) => is(each.type)).map((each) => each.props as unknown as Drawn);
     const none = () => {};
     const at = {
+      field: () => tree.root.findAll((node) => node.type === "textarea")[0]!.props,
+      reveals: () => tree.root.findAllByProps({ "aria-label": "Show answer" }).length,
+      toggle: (name: string) =>
+        act(() => {
+          const button = tree.root.findAllByProps({ "aria-label": name })[0]!;
+          (button.props.onClick as () => void)();
+        }),
+      option: () => tree.root.findAllByProps({ role: "radio" })[0]!.props,
       fields: () => those((tag) => tag === "textarea").map(({ value }) => value),
       says: (words: string) =>
         tree.root.findAll((each) => typeof each.type === "string" && textOf(each).includes(words))
@@ -167,6 +182,118 @@ async function app() {
 }
 const kept = () => JSON.stringify([...storage]);
 
+it("#7038: an empty answer reopened after a failed delivery has nothing to reveal", async () => {
+  const here = await app();
+  const at = await here.card(chat([asks(), answered, came("not-given", { reopened: true })]));
+  expect(at.fields()).toEqual([""]);
+  expect(at.reveals()).toBe(0);
+  await at.type(WORDS);
+  await at.toggle("Show answer");
+  await at.type("");
+  expect(at.reveals()).toBe(0);
+  await at.type(WORDS);
+  expect(at.field().style).toMatchObject({ WebkitTextSecurity: "disc" });
+  expect(at.reveals()).toBe(1);
+  await at.close();
+});
+
+it("#7038: the card hides a multiline secret again on send, including when the answer comes back", async () => {
+  const here = await app();
+  const at = await here.card(chat([asks()]));
+  const words = WORDS + "\nsecond line";
+  expect(at.field()).toMatchObject({
+    autoComplete: "off",
+    spellCheck: false,
+    autoCorrect: "off",
+    autoCapitalize: "off",
+    style: { WebkitTextSecurity: "disc" },
+  });
+  expect(at.field()["aria-describedby"]).toBeTruthy();
+  expect(at.says("A screen reader may read")).toBe(true);
+  await at.type(words);
+  await at.toggle("Show answer");
+  expect(at.field().style).toBeUndefined();
+  expect(at.field().spellCheck).toBe(false);
+  await at.toggle("Hide answer");
+  expect(at.field().style).toMatchObject({ WebkitTextSecurity: "disc" });
+  await at.toggle("Show answer");
+  await at.enter();
+  expect(here.sent).toMatchObject([{ type: "answerQuestion", answers: { answer: [words] } }]);
+  expect(at.field().style).toMatchObject({ WebkitTextSecurity: "disc" });
+  await here.fails("OutcomeUnknownError", "The engine didn't confirm it.");
+  expect(at.fields()).toEqual([words]);
+  expect(at.field().style).toMatchObject({ WebkitTextSecurity: "disc" });
+  await at.close();
+  const plain = await here.card(chat([asks(false)], "t2"), { task: "t2" });
+  expect(plain.field().style).toBeUndefined();
+  expect(plain.field().spellCheck).toBeUndefined();
+  expect(plain.says("A screen reader may read")).toBe(false);
+  await plain.close();
+});
+
+it("#7284: an answer stays masked when the same question returns without its secret mark", async () => {
+  const here = await app();
+  const at = await here.card(chat([asks()]));
+  await at.type(WORDS);
+  await at.toggle("Show answer");
+  await at.now(chat([asks(false)]));
+  expect(at.fields()).toEqual([WORDS]);
+  expect(at.field().style).toMatchObject({ WebkitTextSecurity: "disc" });
+  await at.type(WORDS + " more");
+  expect(at.field().style).toMatchObject({ WebkitTextSecurity: "disc" });
+  await at.enter();
+  await here.takes();
+  expect(at.field().style).toMatchObject({ WebkitTextSecurity: "disc" });
+  expect(kept()).toBe("[]");
+  await at.close();
+});
+
+it("#7284: a settled question in a Brief or embedded request leaves the unsent answer for its chat", async () => {
+  const here = await app();
+  // Both views draw the same answer-only card with the source task's key.
+  const at = await here.card(chat([asks(false)]), { answerOnly: true });
+  await at.type("By the pond");
+  await at.now(
+    chat([asks(false), ["request.answered", { ...Q, answer: { text: "In the shed" } }]]),
+  );
+  expect(at.says("In the shed")).toBe(true);
+  await at.close();
+  expect(kept()).toContain("By the pond");
+});
+
+it("#7038: a different question in the same card never shows the previous secret", async () => {
+  const here = await app();
+  const at = await here.card(chat([asks()]));
+  await at.type(WORDS);
+  await at.toggle("Show answer");
+  await at.now(chat([["request.changed", { ...Q, ...QUESTION, requestId: "q2" }]]));
+  expect(at.fields()).toEqual([""]);
+  expect(at.field().style).toBeUndefined();
+  await at.close();
+});
+
+it("#7038: a browser without a text mask hides the field contents until Show answer", async () => {
+  vi.stubGlobal("CSS", { supports: () => false });
+  try {
+    const here = await app();
+    const at = await here.card(chat([asks()]));
+    await at.type(WORDS);
+    expect(at.field().style).toMatchObject({ opacity: 0 });
+    await at.toggle("Show answer");
+    expect(at.field().style).toBeUndefined();
+    expect(at.fields()).toEqual([WORDS]);
+    vi.stubGlobal("CSS", {
+      supports: (name: string, value: string) =>
+        name === "-webkit-text-security" && value === "disc",
+    });
+    await at.toggle("Hide answer");
+    expect(at.field().style).toEqual({ WebkitTextSecurity: "disc" });
+    await at.close();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("#6447: a private answer typed on its card is never in this device's storage, whatever becomes of it, and an ordinary one is while it waits", async () => {
   const here = await app();
   const at = await here.card(chat([asks()]));
@@ -176,7 +303,10 @@ it("#6447: a private answer typed on its card is never in this device's storage,
   expect(here.sent).toMatchObject([{ type: "answerQuestion", answers: { answer: [WORDS] } }]);
   expect(kept()).toBe("[]");
   // Not confirmed: the words are on the card still, for the person to send, and nowhere else.
-  await here.fails("OutcomeUnknownError", "The engine didn't confirm it.");
+  await here.fails(
+    "OutcomeUnknownError",
+    "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+  );
   expect([at.fields(), kept(), here.sent.length]).toEqual([[WORDS], "[]", 1]);
   await at.enter();
   await here.takes();
@@ -340,4 +470,79 @@ it("#7157: Escape while an answer is on its way leaves the words to try again", 
   expect(at.fields()).toEqual(["By the gate"]);
   expect(here.sent).toMatchObject([{ type: "answerQuestion" }]);
   await at.close();
+});
+
+it.each(["normal", "full", "same window"])(
+  "#7519: different answers survive reopening without sending unseen words (%s)",
+  async (mode) => {
+    const transcript = chat([asks(false)]);
+    const card = transcript.questions[0]!;
+    const item = card.questions[0]!;
+    const questions = [
+      { ...item, id: "where" },
+      {
+        ...item,
+        id: "when",
+        options: [{ index: 0, label: "Monday", description: null, value: null }],
+      },
+    ];
+    const both = { ...transcript, questions: [{ ...card, questions }] };
+    const first = await app();
+    const a = await first.card(both);
+    const second = await app();
+    const b = await second.card(both);
+    const full =
+      mode === "normal"
+        ? null
+        : vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+            throw new Error("Full");
+          });
+    try {
+      await a.type("Park");
+    } finally {
+      full?.mockRestore();
+    }
+    if (mode === "same window") {
+      await act(() => (a.option().onClick as () => void)());
+    } else {
+      await act(() => (b.option().onClick as () => void)());
+      expect(b.fields()[0]).toBe("");
+      expect(a.option()["aria-checked"]).toBe(false);
+      await a.type("Garden");
+    }
+    await a.close();
+    await b.close();
+    expect([...first.sent, ...second.sent]).toEqual([]);
+    const again = await (await app()).card(both);
+    expect(again.fields()[0]).toBe(mode === "same window" ? "Park" : "Garden");
+    expect(again.option()["aria-checked"]).toBe(true);
+    await again.type("");
+    await again.close();
+    const cleared = await (await app()).card(both);
+    expect(cleared.fields()[0]).toBe("");
+    expect(cleared.option()["aria-checked"]).toBe(true);
+    await cleared.close();
+  },
+);
+
+it("#7519: one private question keeps the entire card in its own window", async () => {
+  const transcript = chat([asks(false)]);
+  const question = transcript.questions[0]!;
+  const item = question.questions[0]!;
+  const questions = [item, { ...item, id: "other", secret: true as const }];
+  const both = { ...transcript, questions: [{ ...question, questions }] };
+  const a = await (await app()).card(both);
+  await a.type("Garden");
+  expect(kept()).not.toContain("Garden");
+  // A later copy of the question may no longer carry the private mark.
+  await a.now({
+    ...transcript,
+    questions: [{ ...question, questions: [item, { ...item, id: "other" }] }],
+  });
+  await a.type("Garden path");
+  expect(kept()).not.toContain("Garden");
+  const b = await (await app()).card(both);
+  expect(b.fields()[0]).toBe("");
+  await b.close();
+  await a.close();
 });

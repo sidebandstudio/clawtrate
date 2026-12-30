@@ -11,6 +11,9 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 /** Only the explicit direct-capture refusal has this meaning. Discard all driver text. */
 export class CaptureConfirmationRequired extends Error {}
 
+/** Nothing was sent, as the app there isn't in front. The driver's text names it, so discard that too. */
+export class NotInFront extends Error {}
+
 export interface Driver {
   call(
     name: string,
@@ -144,7 +147,18 @@ export async function startDriver(
       )
     )
       throw new CaptureConfirmationRequired();
-    if (result.isError || "toolResult" in result) throw new Error("Computer action refused.");
+    // A text that went in only partly comes as an error that says how much of it did.
+    const partly =
+      name === "type_text" &&
+      (result.structuredContent as { effect?: unknown } | undefined)?.effect === "partial";
+    if (
+      result.isError === true &&
+      (result.structuredContent as { code?: unknown } | undefined)?.code ===
+        "background_unavailable"
+    )
+      throw new NotInFront();
+    if ((result.isError && !partly) || "toolResult" in result)
+      throw new Error("Computer action refused.");
     if (!Array.isArray(result.content)) throw new Error("Invalid computer response.");
     const image = result.content.find(
       (part) => part.type === "image" && part.mimeType === "image/png",

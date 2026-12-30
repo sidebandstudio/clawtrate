@@ -1,7 +1,14 @@
 // Parity rows for the shell's frame: the title pill, the rail's search and the keyboard
 // shortcuts that move between bots.
 import { expect, test, type Page } from "@playwright/test";
-import { contextFor, openFixture, OTTO_DISK, settingsPage, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  escapeSettings,
+  openFixture,
+  OTTO_DISK,
+  settingsPage,
+  SIZES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 
@@ -9,6 +16,33 @@ const box = async (page: Page, selector: string) => (await page.locator(selector
 
 test.describe("the title pill", () => {
   test.use(contextFor(WIDE, "light"));
+
+  test("#7404: the menu's Work Panel command works in a chat and changes nothing under Settings or Routines", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed`, "light");
+    const panel = page.getByTestId("work-panel");
+    const choose = () =>
+      page.evaluate(() => {
+        const host = window as unknown as { windowMenuShortcut(keys: KeyboardEventInit): void };
+        host.windowMenuShortcut({ key: "\\", code: "Backslash", metaKey: true });
+      });
+    await choose();
+    await expect(panel).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+,");
+    await expect(settingsPage(page).first()).toBeVisible();
+    await choose();
+    await escapeSettings(page);
+    await expect(panel).toBeVisible();
+    await choose();
+    await expect(panel).toHaveCount(0);
+    await page.getByRole("button", { name: "Routines", exact: true }).click();
+    await expect(page.getByTestId("routines-view")).toBeVisible();
+    await choose();
+    await page.keyboard.press("ControlOrMeta+1");
+    await expect(page.getByTestId("routines-view")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Show work panel" })).toBeVisible();
+  });
 
   test("F-062: floats at the top centre with the bot's small avatar and name, and opens the details", async ({
     page,
