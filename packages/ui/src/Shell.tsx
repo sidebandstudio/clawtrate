@@ -1,8 +1,8 @@
 import {
+  appBadge,
   botMainConversation,
   callSteps,
   gatewayStamp,
-  listedTasks as listedTasksOf,
   mapSessionRow,
   NO_SUCH_TASK,
   NOT_OPEN_IN_VIEW,
@@ -89,7 +89,7 @@ import {
   type Swipe,
 } from "./history.ts";
 import { useShowCommands } from "./preferences.ts";
-import { badgeCount, quietOnCall, type HiddenTask } from "./unread.ts";
+import { quietOnCall, type HiddenTask } from "./unread.ts";
 import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
 import { useChatCovered } from "./open-over-window.ts";
 import { leavingLoses } from "./typed-words.ts";
@@ -117,6 +117,7 @@ import { requestBotSettings, setBotSettingsOpener } from "./bots/settings-reques
 import { setChatOpener, type ChatOpener } from "./memory/source-chat.ts";
 import { leaveTaskModelRequest, setTaskModelOpener } from "./task-model-request.ts";
 import { waitingLine, waitingMachine, workPlace } from "./bots/works-on-words.ts";
+import { StarterOfferDialog, useStarterOffer } from "./bots/StarterOffer.tsx";
 import { NewBot } from "./bots/NewBot.tsx";
 import { MACHINES_WORDS } from "./setup/machine-words.ts";
 import { MARKED_DEVICES, OWN_MARK_WORDS } from "./setup/own-mark-words.ts";
@@ -972,6 +973,8 @@ export function Shell({
       read.connection.hello,
       allBots,
       read.bots,
+      read.accounts.accounts,
+      read.accounts.readOn,
       teamsRead,
       routinesRead,
     ],
@@ -1145,7 +1148,7 @@ export function Shell({
   // Another device that joined as this person: its notice, and what Remove on it asks.
   const joined = useJoinedDevice(themeNotice.tell, setChatNote);
   const unsent = useLeftWords(read, bridge, deletedChat?.task.key);
-  const dialogShown =
+  const otherDialog =
     unsent.open !== null ||
     joined.asking ||
     shortcuts !== false ||
@@ -1157,6 +1160,11 @@ export function Shell({
     importing ||
     (waitingDialogOpen && !settingsShown);
   // Every dialog the shell opens itself: none opens over another, by a shortcut or by itself.
+  const starters = useStarterOffer(
+    state,
+    otherDialog || waitingDialogOpen || inert || settingsShown,
+  );
+  const dialogShown = otherDialog || starters !== null;
   const shellDialogOpen = dialogShown || waitingDialogOpen;
   useEffect(() => {
     if (firstBotSetup && firstGateway !== null)
@@ -1447,22 +1455,14 @@ export function Shell({
     (!atHide?.onCall || hiddenTask.updatedAt !== atHide.updatedAt)
   )
     setAtHide({ key: hiddenTask.key, updatedAt: hiddenTask.updatedAt, onCall: true });
-  // Only tasks of the bots the sidebar lists (F-562): a count always has something to open.
   // This window's own call: its replies are heard, so they count for nothing, hidden or not.
-  const countHere = () =>
-    badgeCount(
-      listedTasksOf(state, selection.kept),
-      selection.unreadSeen,
-      conversationVisible ? (task?.key ?? null) : null,
-      atHide,
-      calling,
-    );
-  // Bot and chat keys can be the same on two computers. Only this one has the window's read marks.
-  let badge = botHomes ? 0 : countHere();
-  for (const home of botHomes ?? []) {
-    if (!home.connected) continue;
-    badge += home.current ? countHere() : badgeCount(listedTasksOf(home), {}, null);
-  }
+  const badge = appBadge(state, {
+    kept: selection.kept,
+    seen: selection.unreadSeen,
+    onScreenKey: conversationVisible ? (task?.key ?? null) : null,
+    atHide,
+    calling,
+  });
   useEffect(() => {
     onUnreadCount?.(badge);
   }, [badge, onUnreadCount]);
@@ -3726,6 +3726,7 @@ export function Shell({
             }}
           />
         )}
+        {starters && <StarterOfferDialog {...starters} />}
         {newBot && (
           <NewBot
             state={state}

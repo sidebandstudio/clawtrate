@@ -587,7 +587,7 @@ describe("nothing found, stale and offline", () => {
     });
     expect(shown.groups.map((group) => group.id)).toEqual(["tasks"]);
     expect(shown.status).toEqual([
-      "Messages weren't searched: home.example:18789 isn't connected.",
+      "Messages, files and routines weren't searched: home.example:18789 isn't connected.",
     ]);
   });
 
@@ -781,7 +781,7 @@ describe("another connection", () => {
     });
     expect(shown.groups.map((group) => group.id)).toEqual(["tasks"]);
     expect(shown.status).toEqual([
-      "Messages weren't searched: home.example:18789 isn't connected.",
+      "Messages, files and routines weren't searched: home.example:18789 isn't connected.",
     ]);
     // Connected again, it waits for Search to ask again.
     const back = view({

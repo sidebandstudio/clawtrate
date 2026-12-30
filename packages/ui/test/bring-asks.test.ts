@@ -218,6 +218,9 @@ it("#5850: what was chosen stays for the same bots after a stop, also in a sheet
     (back.props.onClick as () => void)();
   });
   await other.click(/^Bring over$/);
+  // Reopening a listed home waits for a fresh preview before offering its choices.
+  expect(other.choice()).toEqual([]);
+  await other.look([fern, scout]);
   expect(other.choice()).toEqual(FREELY);
 });
 

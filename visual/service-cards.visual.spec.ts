@@ -244,9 +244,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "Post this in #desk on Slack?",
       ]);
       await page.getByTestId("needs-you").getByRole("button", { name: "Review" }).click();
-      await expect(
-        cards.first().getByRole("button", { name: "Answer", exact: true }),
-      ).toBeFocused();
+      const answer = cards.first().getByRole("button", { name: "Answer", exact: true });
+      await expect(answer).toBeFocused();
+      // On a phone Review scrolls Answer into the place just occupied by Post.
+      await expect(answer).toBeEnabled();
       // Answered, the next one is what Review goes to.
       await page.keyboard.press("Enter");
       await expect(cards).toHaveCount(2);

@@ -42,6 +42,13 @@ export function keptAnswers<T extends object>(
     set: (key: string, answers: T, secret = false, part?: string) =>
       holds(answers) ? keepWords(at(key), JSON.stringify(answers), secret, part) : clear(key),
     isSecret: (key: string) => isSecretWords(at(key)),
+    /** A receipt can come back to a different editor of this same question. */
+    clearOnReceipt(key: string) {
+      const shown = shownWords(at(key));
+      return () => {
+        if (shownWords(at(key)) === shown) clear(key);
+      };
+    },
     delete: clear,
   };
 }

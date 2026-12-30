@@ -63,3 +63,11 @@ export {
 } from "./link.ts";
 export type { EngineSocket, MarkEnd } from "./socket.ts";
 export type { BotPurged, DeviceCode, DevicePaired } from "@clawtrate/engine/wire";
+export {
+  connectionOf,
+  failedWith,
+  pairedDevicesHost,
+  sameConnection,
+  type JoinedDevice,
+  type PairedDevicesHost,
+} from "./commands/paired-devices.ts";

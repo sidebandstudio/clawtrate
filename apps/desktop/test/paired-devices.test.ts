@@ -12,9 +12,11 @@ import {
   type EngineSocket,
   type PairedDevice,
 } from "@clawtrate/engine-client";
+import { FAULT_UNKNOWN } from "@clawtrate/engine/wire";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
 import {
+  failedWith,
   pairedDevicesHost,
   type DevicesOn,
   type PairedDevicesHost,
@@ -400,6 +402,12 @@ describe("Paired devices on a client without manage, whose connection changes, o
     expect(writes).toEqual([]);
     expect(await host.remove(latest.stamp, device.id, page)).toEqual({ kind: "done" });
     expect(writes).toEqual(["device.revoke"]);
+  });
+
+  it("#8238: a write after which the engine doesn't know what was done is unknown, not refused", () => {
+    for (const reason of [FAULT_UNKNOWN, `The disk is full. ${FAULT_UNKNOWN}`])
+      expect(failedWith(new EngineRefusal(reason))).toEqual({ kind: "unknown" });
+    expect(failedWith(new EngineRefusal("not allowed"))).toMatchObject({ kind: "failed" });
   });
 
   it("a write whose call fails without a refusal or proof it never went is unknown", async () => {
