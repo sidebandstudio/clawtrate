@@ -1567,6 +1567,7 @@ describe("notifications to a closed device", () => {
         engineId: record.engineId,
         sequence: record.sequence(),
         startedAt: 0,
+        asOf: clock.now(),
         revision: expect.any(Number),
         widgets: widgets(),
         working: [],
