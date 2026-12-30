@@ -30,6 +30,7 @@ export const keyboardType = modifier("keyboardType");
 export const labelsHidden = modifier("labelsHidden");
 export const labelStyle = modifier("labelStyle");
 export const lineLimit = modifier("lineLimit");
+export const minimumScaleFactor = modifier("minimumScaleFactor");
 export const listRowBackground = modifier("listRowBackground");
 export const listRowInsets = modifier("listRowInsets");
 export const listStyle = modifier("listStyle");
