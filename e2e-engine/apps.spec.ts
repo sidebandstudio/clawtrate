@@ -345,7 +345,7 @@ test("#7342: a device that doesn't say apps will go deletes none: the chat and t
   }
 });
 
-test("#7032: a tick on the old packing list keeps all ten ticks from the other device", async ({
+test("#7032: the packing list keeps ten ticks from another device and Open in Apps asks before losing a draft", async ({
   page,
   browser,
 }) => {
@@ -436,6 +436,11 @@ test("#7032: a tick on the old packing list keeps all ten ticks from the other d
     await expect(note).toBeFocused();
     await expect(changed).toBeVisible();
     await note.blur();
+    const open = page.getByTestId("app-card").getByRole("button", { name: "Open in Apps" });
+    await open.click();
+    const ask = page.getByRole("alertdialog", { name: "Open in Apps?" });
+    await ask.getByRole("button", { name: "Keep editing" }).click();
+    await expect(note).toHaveValue("");
     await expect(changed).toBeVisible();
     await refresh.click();
     await expect(changed).toBeHidden();
@@ -455,6 +460,13 @@ test("#7032: a tick on the old packing list keeps all ten ticks from the other d
     await review.getByRole("button", { name: "Try again" }).click();
     await expect.poll(async () => (await saved()).get("note")).toBe("Mine");
     await expect(review).toBeHidden();
+    await refresh.click();
+    await expect(changed).toBeHidden();
+    await open.click();
+    await expect(
+      page.getByTestId("apps-view").frameLocator("iframe").getByRole("textbox"),
+    ).toHaveValue("Mine");
+    await expect(ask).toBeHidden();
   } finally {
     await other.close();
     await engine.stop();

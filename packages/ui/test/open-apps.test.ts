@@ -79,7 +79,8 @@ const bridge = {
         return { records: records.slice(command.after), removed: [], changed: records.length };
       }
       default:
-        if (refuse && command.type === "writeApp") return { outcome: "refused", why: "Changed." };
+        if (refuse && (command.type === "writeApp" || command.type === "setAppValues"))
+          return { outcome: "refused", why: "Changed." };
         return { outcome: "taken" };
     }
   },
@@ -772,6 +773,53 @@ describe("the entries an earlier start left waiting", () => {
     expect(writes()).toEqual([]);
     expect([...kept]).toEqual(waiting);
   });
+
+  it.each(["computer", "pairing"])(
+    "#7032: a held page change is reviewed only on its original %s",
+    async (switching) => {
+      pairing = "first";
+      values = [["note", "saved"]];
+      go(true);
+      const app = await open();
+      const leave = drawApp(app, engine, id);
+      await settled();
+      refuse = true;
+      app.session.open(() => {}).receive({ kept: [["note", "mine"]] });
+      await settled();
+      const shown = app.session.state;
+      expect(shown.review?.canRetry).toBe(true);
+      const held = [...kept];
+      refuse = false;
+      sent = [];
+      if (switching === "computer") engine = "other";
+      else pairing = "next";
+      go(true);
+      await sendKeptEntries(bridge);
+      const other = await openApp(bridge, engine, id, 1, false);
+      await settled();
+      expect(other.session.state.pending).toBe(0);
+      expect(other.session.values()).toEqual(values);
+      app.session.retry(shown);
+      expect([...kept]).toEqual(held);
+      other.stop();
+      engine = "eng";
+      pairing = "first";
+      values = [["note", "newer"]];
+      go(true);
+      const { session } = await open();
+      await settled();
+      expect(session.values()).toEqual([["note", "mine"]]);
+      expect(session.state.review?.page?.before).toEqual(values);
+      expect(sent.some(({ type }) => type === "setAppValues")).toBe(false);
+      session.retry(session.state);
+      await settled();
+      expect(sent.filter(({ type }) => type === "setAppValues")).toMatchObject([
+        { pairingId: "first", was: values, set: [["note", "mine"]] },
+      ]);
+      expect(kept.size).toBe(0);
+      leave();
+    },
+  );
 
   it("#7832: a whole page from an older app waits until it is opened", async () => {
     const entry = { id: "old", pairing, change: { values: [["a", "2"]] }, refused: null };

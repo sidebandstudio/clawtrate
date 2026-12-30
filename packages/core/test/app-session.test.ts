@@ -1592,6 +1592,29 @@ describe("an app that was a page", () => {
     expect(session.values()).toEqual([["note", "later"]]);
   });
 
+  it("#7032: discarding a refused page edit leaves its later edit for a separate review", async () => {
+    const { session, engine, page: here, follow } = await opened({}, { values: [] });
+    engine.values = [["note", "away"]];
+    here.frame.receive({ kept: [["note", "first"]] });
+    await settled();
+    expect(session.state.why).toBe(PAGE_CHANGED);
+    follow(false);
+    here.frame.receive({ kept: [["note", "later"]] });
+    expect(session.state.unsaved).toBe(2);
+    session.discard(session.state);
+    follow();
+    await settled();
+    expect(engine.writes).toHaveLength(1);
+    expect(session.state.review?.page).toEqual({
+      before: [["note", "away"]],
+      values: [["note", "later"]],
+    });
+    session.retry(session.state);
+    await settled();
+    expect(engine.values).toEqual([["note", "later"]]);
+    expect(session.state.pending).toBe(0);
+  });
+
   it("#7032: discarding a refused save waits for Refresh when another field has a draft", async () => {
     const { session, engine, page: here } = await opened({}, { values: [] });
     engine.values = [["note", "away"]];
