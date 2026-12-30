@@ -27,6 +27,7 @@ import type * as StripModule from "../src/components/Strip.tsx";
 import { shownStamp } from "../../../packages/ui/src/stamp.ts";
 import { createArrangements } from "../src/arrangements.ts";
 import { FOLDED_KEY, UNFOLDED_KEY } from "../src/folded.ts";
+import { countedHolds } from "../src/holds.ts";
 import type { NativeStackNavigationOptions } from "@react-navigation/native-stack";
 import { ConversationList } from "../src/screens/ConversationList.tsx";
 import { NavBarScreen } from "../src/components/NavBar.tsx";
@@ -578,6 +579,50 @@ describe("Computer use on Home", () => {
     expect(native.announced).toEqual([unknown]);
     await show(disk, {}, { hello: 2, connectedAt: 123 });
     expect(stop().props.disabled).toBe(false);
+  });
+
+  it("#8250: Home says a refusal after reconnecting only for the same run still using the Mac", async () => {
+    const { drawn, calls, show, disk, stop, store } = await home();
+    const refused = Promise.withResolvers<void>();
+    calls.mockReturnValueOnce(refused.promise);
+    await press(stop());
+    await show(disk, {}, { status: "reconnecting" });
+    await show(disk, {}, { hello: 2, connectedAt: 123 });
+    await act(async () => refused.reject(new EngineRefusal("Still working.")));
+    const line = "Couldn't stop Otto. Still working.";
+    expect(textOf(one(drawn, "task-notice-text"))).toBe(line);
+    expect(native.announced).toEqual([line]);
+    expect(stop().props.disabled).toBe(false);
+
+    const late = Promise.withResolvers<void>();
+    calls.mockReturnValueOnce(late.promise);
+    await press(stop());
+    await show(disk, {}, { status: "reconnecting" });
+    await show(disk, {}, { hello: 3, connectedAt: 456 });
+    await act(async () => {
+      store.update((state) => ({
+        ...state,
+        transcripts: { [disk]: transcript(disk, [], { runs: [run("later")], loadedAt: 456 }) },
+      }));
+      late.reject(new OutcomeUnknownError());
+    });
+    expect(native.announced).toEqual([line]);
+  });
+
+  it("#8250: a chat opened during Stop's preview is seen at once and stays seen when Stop lets go", async () => {
+    const chat = await engineChat([]);
+    const { key, session } = chat;
+    await session.apply({ type: "closeSession", key });
+    const { apply } = countedHolds((command) => session.apply(command));
+    await apply({ type: "openSession", key, preview: true });
+    expect(chat.sent("task.unseen").at(-1)).toEqual({ taskId: key, unseen: true });
+    await apply({ type: "openSession", key });
+    expect(chat.sent("task.unseen").at(-1)).toEqual({ taskId: key, unseen: false });
+    await apply({ type: "closeSession", key });
+    expect(session.openTasks().has(key)).toBe(true);
+    expect(chat.sent("task.unseen").at(-1)).toEqual({ taskId: key, unseen: false });
+    await apply({ type: "closeSession", key });
+    expect(session.openTasks().has(key)).toBe(false);
   });
 
   it("#8250: a Stop the engine took needs no retry when only the updated list was lost", async () => {

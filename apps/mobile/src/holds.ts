@@ -2,7 +2,7 @@
 // once however many times it is asked and closes it at the first close. Two screens can now hold
 // one task: a chat, and Search reading the task's history to open a message in it
 // (screens/Search.tsx). So the app counts its own holds and sends `openSession` for the first and
-// `closeSession` for the last; every other command goes through as it came. Search hands its hold
+// when a preview becomes a chat, and `closeSession` for the last. Search hands its hold
 // to the chat it opens (`handOver`), so the task stays open, read once, from one to the other.
 
 import type { BridgeCommand, BridgeResultFor } from "@clawtrate/core";
@@ -20,7 +20,7 @@ export type Holds = {
 };
 
 export function countedHolds(apply: Apply): Holds {
-  const holds = new Map<string, number>();
+  const holds = new Map<string, { count: number; preview: boolean }>();
   // A hold handed over and not taken yet, by its key: what taking it back checks.
   const handing = new Map<string, object>();
   // Opening and closing a task answer nothing.
@@ -28,22 +28,30 @@ export function countedHolds(apply: Apply): Holds {
   const counted = async <C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>> => {
     if (command.type === "openSession") {
       // The hold handed over becomes this one's.
-      if (handing.delete(command.key)) return nothing<C>();
-      const count = holds.get(command.key) ?? 0;
-      holds.set(command.key, count + 1);
-      if (count > 0) return nothing<C>();
+      if (!command.preview && handing.delete(command.key)) return nothing<C>();
+      const held = holds.get(command.key);
+      if (held) {
+        held.count++;
+        // The bridge must know when replies in a preview start being read.
+        if (!held.preview || command.preview) return nothing<C>();
+        held.preview = false;
+      } else {
+        holds.set(command.key, { count: 1, preview: command.preview === true });
+      }
       try {
         return await apply(command);
       } catch (error) {
-        // Not open after all: the next hold asks again.
-        holds.delete(command.key);
+        if (held) {
+          held.count--;
+          held.preview = true;
+        } else holds.delete(command.key);
         throw error;
       }
     }
     if (command.type === "closeSession") {
-      const count = holds.get(command.key) ?? 0;
-      if (count > 1) {
-        holds.set(command.key, count - 1);
+      const held = holds.get(command.key);
+      if (held && held.count > 1) {
+        held.count--;
         return nothing<C>();
       }
       holds.delete(command.key);
@@ -54,11 +62,11 @@ export function countedHolds(apply: Apply): Holds {
   return {
     apply: counted,
     handOver(key) {
-      const count = holds.get(key) ?? 0;
-      if (count === 0 || handing.has(key)) return () => {};
+      const held = holds.get(key);
+      if (!held || handing.has(key)) return () => {};
       // Another screen holds it already: this hold goes now.
-      if (count > 1) {
-        holds.set(key, count - 1);
+      if (held.count > 1) {
+        held.count--;
         return () => {};
       }
       const token = {};

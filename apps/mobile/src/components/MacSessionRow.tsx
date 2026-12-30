@@ -1,4 +1,4 @@
-import type { ClawtrateState, ConnectionState } from "@clawtrate/core";
+import { sameStamp, type ClawtrateState, type ConnectionState } from "@clawtrate/core";
 import { OutcomeUnknownError } from "@clawtrate/engine-client";
 import { useLayoutEffect, useRef, useState } from "react";
 import { AccessibilityInfo, useWindowDimensions, View } from "react-native";
@@ -54,13 +54,15 @@ export function MacSessionRow({
   }, []);
   const sameConnection = (now: ConnectionState) =>
     sameShown(connection, now) && connection.hello === now.hello;
+  const { key } = task;
+  const hasMac = (now: ClawtrateState) => {
+    const session = macSession(now);
+    return session?.bot.id === bot.id && session.task.key === key;
+  };
   const current = () => {
     const now = client.store.get();
-    if (!mounted.current || !sameConnection(now.connection)) return null;
-    const session = macSession(now);
-    return session?.bot.id === bot.id && session.task.key === task.key ? session : null;
+    return mounted.current && sameConnection(now.connection) && hasMac(now);
   };
-  const { key } = task;
   // A team-wide Stop names only the chat. It could stop a later run before the phone hears of it.
   const action = chatStop(key, bot.name, runId);
   const stillRunning = () => current() && macRun(client.store.get(), key, bot.name) === runId;
@@ -90,8 +92,18 @@ export function MacSessionRow({
         reason instanceof OutcomeUnknownError ? null : refusalWords(reason, redact),
       );
       const line = redact(`${title} ${detail}`);
-      const now = client.store.get().connection;
-      if (now.status !== "connected" && sameConnection(now)) return onLost(line);
+      const now = client.store.get();
+      if (!sameConnection(now.connection)) {
+        // A Stop can be answered on the next connection, after Home replaced this row.
+        if (
+          sameStamp(connection, now.connection) &&
+          hasMac(now) &&
+          macRun(now, key, bot.name) === runId
+        )
+          onLost(line);
+        return;
+      }
+      if (now.connection.status !== "connected") return onLost(line);
       if (!stillRunning()) return;
       setError(line);
       AccessibilityInfo.announceForAccessibilityWithOptions(line, { queue: true });
