@@ -1437,7 +1437,7 @@ export function BotProfile({
                         // The profile's own rows take no edits while a page covers them; this is that page.
                         shown={visible && scope !== null && connection.canManage ? roster : null}
                         offer={offer}
-                        t3Code={state.t3Code === true}
+                        state={state}
                       />
                     )}
                   </>

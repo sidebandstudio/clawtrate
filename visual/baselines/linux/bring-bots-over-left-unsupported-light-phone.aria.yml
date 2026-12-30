@@ -33,7 +33,7 @@
       - text: "6"
     - listitem:
       - paragraph: Pictures and files inside messages
-      - paragraph: The messages came over without them.
+      - paragraph: Only the words come over. Messages with just pictures or files stay behind.
       - text: "38"
     - listitem:
       - paragraph: Messages not read this time

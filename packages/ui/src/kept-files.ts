@@ -36,6 +36,8 @@ export type Attached = {
   file: File | null;
   /** The host's id once it holds the file, or the engine's (`onEngine`). */
   info: AttachmentInfo | null;
+  /** A question refused at the weekly limit keeps the file and page it was written for. */
+  reading?: { key: string; page: number | null };
   /** The engine keeps it with this draft, under `info`'s id. */
   onEngine?: true;
   /** This device's disk has it under `info`'s id: it is there after a restart. */
@@ -44,7 +46,10 @@ export type Attached = {
   wasNamed?: true;
   /** Added while a secret was asked for: neither it nor its name is ever written to the disk. */
   besideSecret?: true;
-  /** It is not kept over a restart: the disk is `full`, or can't take it for another reason. */
+  /**
+   * It is not kept over a restart: the disk is `full`, or can't take it for another reason, or the
+   * browser has no room for what one that could not be read was.
+   */
   unkept?: "full" | "other" | undefined;
   /** Nothing is left of it to send: gone from where it was kept, or sent with another message. */
   missing?: "gone" | "sent";
@@ -98,7 +103,7 @@ const staysUnread = (file: Attached) =>
   file.unreadable === true && !file.besideSecret && entryOf(file) !== null;
 /** A file that lives in this window alone: a restart loses it. */
 export const isOnlyHere = (file: Attached) =>
-  !file.onEngine && !staysUnread(file) && (!file.onDisk || file.unkept !== undefined);
+  !file.onEngine && (file.unkept !== undefined || (!file.onDisk && !staysUnread(file)));
 /** One that waits on this device, and is still there. */
 export const isHere = (file: Attached) => !file.onEngine && !file.missing;
 /** Still being read or written: the host hasn't confirmed a local copy for the next start. */
@@ -304,9 +309,26 @@ function setKept(key: string, files: readonly Attached[]): void {
   if (order.length > 1) put(ORDER + key, order);
   for (const { name, was, now } of lists) if (was.length + now.length > 0) put(name, now);
   if (lists.every(({ now }) => now.length === 0)) put(ORDER + key, []);
+  markUnread(key, files);
   storeFiles();
   // One that is new here may have come back with its message: whether it is there still.
   if (without(infosOf(files.filter(isHere)), infosOf(were)).length > 0) askSoon();
+}
+
+/** Marks those that could not be read by whether the browser took what they were just now. */
+function markUnread(key: string, files: readonly Attached[]): void {
+  const named = storedAt(UNREAD + key).map(({ id }) => id);
+  const isWrong = (file: Attached) =>
+    staysUnread(file) && named.includes(file.key) === (file.unkept !== undefined);
+  if (!files.some(isWrong)) return;
+  // Once what called this is through: a box is being drawn with them.
+  void Promise.resolve().then(() =>
+    changeKept(key, (all) =>
+      all.map((file) =>
+        isWrong(file) ? { ...file, unkept: file.unkept ? undefined : "other" } : file,
+      ),
+    ),
+  );
 }
 
 /** Writes what the browser keeps of the draft `key`'s files once more, as it has room again. */

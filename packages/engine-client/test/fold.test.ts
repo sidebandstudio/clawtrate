@@ -1488,6 +1488,38 @@ describe("approvals", () => {
     expect(optionFor(request, "deny")).toBe("decline");
   });
 
+  it("#7288: Only these files leaves a change of a listed file with just one use, for the bot that has the rule", () => {
+    const request = ask(o("allow_once", "always_allow", "decline"), {
+      action: { kind: "file_change", paths: ["/work/notes.md"], exact: true },
+    });
+    const record = { ...empty, requests: [request] };
+    const rules = { deny: [], writeOnly: ["notes.md"] };
+    const ada = { id: "ada", name: "Ada" };
+    const bo = { id: "bo", name: "Bo", rules };
+    const offered = (bots: (typeof ada)[]) =>
+      transcriptOf("t1", record, 1, undefined, bots).approvals[0]!.allowedDecisions;
+    const limited = { ...ada, rules };
+    expect(offered([bo, limited])).toEqual(["allow-once", "deny"]);
+    expect(offered([bo, ada])).toEqual(["allow-once", "allow-always", "deny"]);
+    expect(optionFor(request, "allow-always", rules)).toBeUndefined();
+    expect(optionFor(request, "allow-once", rules)).toBe("allow_once");
+    expect(optionFor(request, "deny", rules)).toBe("decline");
+  });
+
+  it("#7289: the last command that fits offers Always allow and one character more leaves Allow once and Deny", () => {
+    const command = (size: number) =>
+      ask(o("accept", "acceptForSession", "decline"), {
+        action: { kind: "command", command: "x".repeat(size), exact: true },
+      });
+    expect(approvalCard(command(4096), null).allowedDecisions).toEqual([
+      "allow-once",
+      "allow-always",
+      "deny",
+    ]);
+    expect(approvalCard(command(4097), null).allowedDecisions).toEqual(["allow-once", "deny"]);
+    expect(optionFor(command(4097), "allow-always")).toBeUndefined();
+  });
+
   it("#3705: offers Always allow, the engine's own, only for an exact action, sent as the option that allows once", () => {
     const action = { kind: "command" as const, command: "git status", exact: true as const };
     const exact = ask(o("accept", "acceptForSession", "decline", "cancel"), { action });

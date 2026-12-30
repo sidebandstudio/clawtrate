@@ -38,6 +38,7 @@ import { focusNextFrame } from "../chat-focus.ts";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { canChangeBots } from "../bots/line-words.ts";
 import {
+  isAgentsOwn,
   LOW_LEFT,
   providerName,
   providerPlan,
@@ -61,6 +62,8 @@ import {
   SettingsRow,
 } from "./parts.tsx";
 import { Choice, useLimitsRead, useNow, useWindowShown } from "../usage/parts.tsx";
+import { usePlanReadings } from "../usage/limit-clock.ts";
+import { hasReset, percentLeft } from "../usage/limit-reading.ts";
 import { planCards, type UseGrouping } from "../usage/plan-use.ts";
 import { PRICE_SOURCES } from "../usage/prices.ts";
 import { BotLimits } from "../usage/BotLimits.tsx";
@@ -1004,7 +1007,7 @@ function Quota({
   labelled?: boolean;
 }) {
   const label = labelled && <small className="u-quota-label">{title}</small>;
-  if (window.resetAt !== null && window.resetAt <= now)
+  if (hasReset(window, now))
     return (
       <span className="u-quota" data-testid="limit-waiting">
         {label}
@@ -1013,7 +1016,7 @@ function Quota({
         </small>
       </span>
     );
-  const left = Math.min(100, Math.max(0, 100 - Math.round(window.usedPercent)));
+  const left = percentLeft(window.usedPercent);
   const reset = window.resetAt === null ? null : `in ${untilReset(window.resetAt, now)}`;
   return (
     <span className="u-quota" data-tone={left <= LOW_LEFT ? "low" : undefined}>
@@ -1037,6 +1040,19 @@ function Quota({
   );
 }
 
+/** The program's sign-in belongs to its default account. Older engines may omit the others' checks. */
+function planStatus(account: GatewayAccount) {
+  if (isAgentsOwn(account)) return account.status;
+  if (account.ownSignIn === "not-signed-in" && account.ownSignedOutBecause !== "unreachable")
+    return "missing";
+  if (
+    account.ownSignIn === "not-found" ||
+    (account.ownSignIn === undefined && account.status === "not-found")
+  )
+    return "not-found";
+  return null;
+}
+
 /** Each plan's limits on the engine: what is left in each window, and when it resets. */
 export function PlanLimits({
   tone,
@@ -1046,9 +1062,8 @@ export function PlanLimits({
   onOpenAccount: (account: string) => void;
 }) {
   const state = useClawtrateState();
-  const now = useNow();
+  const { limits, now } = usePlanReadings(state.usage?.limits);
   const [how, setHow] = useState(false);
-  const limits = state.usage?.limits;
   const accounts = state.accounts.accounts;
   const resets = (
     <button
@@ -1097,15 +1112,10 @@ export function PlanLimits({
   const hidden = limits.providers.flatMap((each) => (each.notTold ? [each.account] : []));
   const told = plansOf(accounts, limits).filter(({ account }) => !hidden.includes(account.id));
   if (told.length === 0 && hidden.length > 0) return null;
-  const plans = told.map(({ account, windows: read, none, endedAt }) => {
+  const plans = told.map(({ account, windows, none, endedAt }) => {
     const name = providerName(account, accounts);
-    const windows = read.map((each) =>
-      each.readAt === undefined && limits.updatedAt !== null
-        ? { ...each, readAt: limits.updatedAt }
-        : each,
-    );
     // A window whose reset has passed says so in its own place, and the others stay.
-    const live = windows.filter((each) => each.resetAt === null || each.resetAt > now);
+    const live = windows.filter((each) => !hasReset(each, now));
     return {
       account,
       name,
@@ -1117,7 +1127,7 @@ export function PlanLimits({
       plan: planState({
         name,
         provider: account.provider,
-        status: account.status,
+        status: planStatus(account),
         windows: live.length > 0 ? live : windows,
         none,
         noReading: noReadingYet(account.provider),

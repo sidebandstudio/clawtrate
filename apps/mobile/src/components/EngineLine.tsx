@@ -8,7 +8,13 @@ import type { ShownEngineLine } from "../presentation/engine-lines.ts";
 import { FONTS, S, useTheme } from "../theme/index.ts";
 import { Txt } from "./ui.tsx";
 
-export function EngineLine({ words }: { words: ShownEngineLine }) {
+export function EngineLine({
+  words,
+  open,
+}: {
+  words: ShownEngineLine;
+  open?: (() => void) | undefined;
+}) {
   const { c } = useTheme();
   return (
     <Txt
@@ -33,6 +39,14 @@ export function EngineLine({ words }: { words: ShownEngineLine }) {
         </Txt>
       )}
       {words.before}
+      {words.branch &&
+        (words.branch.open && open ? (
+          <Txt color="accent" size={S["text-sm"]} accessibilityRole="link" onPress={open}>
+            {words.branch.title}
+          </Txt>
+        ) : (
+          words.branch.title
+        ))}
       {words.path !== null && (
         <Txt size={S["text-sm"] * 0.92} color="text-faint" style={{ fontFamily: FONTS.mono }}>
           {words.path}

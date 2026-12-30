@@ -10,6 +10,7 @@ import {
   type Bot,
   type BridgeCommand,
   type ClawtrateState,
+  type PageValues,
 } from "@clawtrate/core";
 import { createElement, type ReactElement } from "react";
 import { Alert } from "react-native";
@@ -587,9 +588,9 @@ it("#6634: pinned apps keep the order they were pinned in, whatever changed sinc
   );
 });
 
-const appEngine = () =>
+const appEngine = (values?: PageValues) =>
   vi.fn(async ({ type }: BridgeCommand) => {
-    if (type === "readApp") return {};
+    if (type === "readApp") return values ? { values } : {};
     if (type === "readAppRecords") return { records: [], next: null, changed: 0 };
     if (type === "readAppChanges") return { records: [], removed: [], changed: 0 };
     return { outcome: "taken" };
@@ -653,6 +654,35 @@ it("#6634: a chat and its app share a draft and finish an offline entry after bo
   reopened.release();
   await again.forget();
   expect(await keychain.get("engine.apps.")).toBeNull();
+});
+
+it("#7032: the phone sends a page edit without waiting for the Keychain", async () => {
+  const keychain = memoryStorage();
+  const state = withApps([app("sets")]);
+  const store = createStore(state);
+  const pending = deferred<void>();
+  let sent = false;
+  const send = async ({ type }: BridgeCommand) => {
+    if (type === "readApp") return { values: [] };
+    if (type === "setAppValues") sent = true;
+    return { outcome: "taken" };
+  };
+  const open = createOpenApps(keychain, { store }, send as Runtime["send"]);
+  const link = open.hold("sets");
+  const { session } = await link.opened;
+  await until(() => session.state.status === "ready");
+  store.set(withApps(state.apps!, { status: "reconnecting" }));
+  const save = vi.spyOn(keychain, "set").mockImplementation(() => pending.promise);
+  session.open(() => {}).receive({ kept: [["n", "1"]] });
+  await until(() => save.mock.calls.length > 0);
+  store.set(state);
+  try {
+    await until(() => sent);
+    expect(save.mock.calls[0]![1]).not.toContain("fresh");
+  } finally {
+    pending.resolve();
+  }
+  link.release();
 });
 
 function appCard() {
@@ -793,13 +823,18 @@ it("#7832: on launch only listed apps with entries for this computer send them i
   });
 });
 
+const waitingPage = JSON.stringify([
+  { id: "one", change: { before: [], values: [["name", "Pear"]] } },
+]);
+
 it("#7832: restoring an app during its first read sends its waiting entry once", async () => {
-  const writes = JSON.stringify([{ id: "one", change: { values: [] } }]);
-  const keychain = memoryStorage({ "engine.apps.": JSON.stringify({ sets: { writes } }) });
+  const keychain = memoryStorage({
+    "engine.apps.": JSON.stringify({ sets: { writes: waitingPage } }),
+  });
   const state = withApps([app("sets")]);
   const store = createStore(state);
   const read = deferred<Record<string, never>>();
-  const write = appEngine().mockReturnValueOnce(read.promise);
+  const write = appEngine([]).mockReturnValueOnce(read.promise);
   const open = createOpenApps(keychain, { store }, write as Runtime["send"]);
   await sleep(0);
   store.set(withApps([]));
@@ -813,11 +848,12 @@ it("#7832: restoring an app during its first read sends its waiting entry once",
 });
 
 it("#7832: a failed start waits for a reconnect and a refusal waits for the person", async () => {
-  const writes = JSON.stringify([{ id: "one", change: { values: [] } }]);
-  const keychain = memoryStorage({ "engine.apps.": JSON.stringify({ sets: { writes } }) });
+  const keychain = memoryStorage({
+    "engine.apps.": JSON.stringify({ sets: { writes: waitingPage } }),
+  });
   const state = withApps([app("sets")]);
   const store = createStore(state);
-  const engine = appEngine();
+  const engine = appEngine([]);
   const write = vi
     .fn(async (command: BridgeCommand) =>
       command.type === "setAppValues"
@@ -836,9 +872,9 @@ it("#7832: a failed start waits for a reconnect and a refusal waits for the pers
   expect(write.mock.calls.map(([c]) => c.type)).toEqual([
     "readApp",
     "readApp",
-    "readAppRecords",
-    "readAppChanges",
+    "readApp",
     "setAppValues",
+    "readApp",
   ]);
   write.mockClear();
   store.set(withApps(state.apps!, { status: "reconnecting" }));
@@ -848,7 +884,7 @@ it("#7832: a failed start waits for a reconnect and a refusal waits for the pers
   expect(keychain.data.get("engine.apps.")).toContain("An entry changed.");
   const page = open.hold("sets");
   expect((await page.opened).session.state).toMatchObject({ unsaved: 1, why: "An entry changed." });
-  expect(write.mock.calls.filter(([c]) => c.type === "readApp")).toHaveLength(1);
+  expect(write.mock.calls.filter(([c]) => c.type === "readApp")).toHaveLength(2);
   page.release();
 });
 
@@ -856,7 +892,7 @@ it.each(["Keychain", "app"])(
   "#7832: forgetting while reading the %s stops a waiting entry",
   async (step) => {
     const stored = JSON.stringify({
-      sets: { writes: JSON.stringify([{ id: "one", change: { values: [] } }]) },
+      sets: { writes: waitingPage },
     });
     const read = deferred<string>();
     const appRead = deferred<Record<string, never>>();
