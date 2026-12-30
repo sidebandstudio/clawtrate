@@ -54,6 +54,7 @@ import { SETTLED_LINE } from "./import/started.ts";
 import { HIDDEN_QUESTION } from "./turns/still-asks.ts";
 import { MESSAGE_SETTLED } from "./turns/settle.ts";
 import { keepWriters } from "./import/writers.ts";
+import { heldToSince } from "./changed-since.ts";
 import { helperChanges } from "./checkins/helper.ts";
 import { teamCreateHash } from "./checkins/team-create.ts";
 import { withCheckIns } from "./checkins/state.ts";
@@ -1289,11 +1290,12 @@ export class EngineRecord {
     // The ids the decider made are kept on the receipt, so a repeat can answer with them after pruning.
     const made: string[] = [];
     const state = this.#state(db);
-    const decision = decide(state, command, () => {
+    const decided = decide(state, command, () => {
       const id = this.#newId();
       made.push(id);
       return id;
     });
+    const decision = heldToSince(db, state, command, decided);
     const settle = db.prepare(
       `UPDATE receipts SET status = ?, error = ?, result_sequence = ?, made_json = ?,
          refused_for = ?, refused_kind = ?, refused_detail_json = ? WHERE command_id = ?`,

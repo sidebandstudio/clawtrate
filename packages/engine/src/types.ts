@@ -90,6 +90,8 @@ export interface Command {
   id: string;
   kind: string;
   payload: Payload;
+  /** The last sequence its app had as the person pressed, on a press sent again (`changed-since.ts`). */
+  since?: number;
   /** Milliseconds since the epoch. */
   at: number;
 }
