@@ -28,7 +28,9 @@ it("#6524: Who can see this separates the recipient, exposed details and account
   const words = TEAM_CHAT_WORDS.sees("Fern", true, "open");
   expect(words).toContain("Your messages go to Fern, or to the bot you name with @.");
   expectAccountWarning(words);
-  expect(words).toContain("Joining shares no logins, accounts, memory or other chats.");
+  expect(words).toContain(
+    "Joining shares no logins, accounts or other chats. Bots here also get the notes shared with this team.",
+  );
 });
 
 it("#6524: the empty chat names the default answerer and warns who may see messages", () => {
@@ -58,8 +60,8 @@ it("#6524: Through the lead still limits helpers to their assignment and any goa
   for (const goal of [false, true]) {
     expect(TEAM_CHAT_WORDS.sees("Fern", goal, "lead")).toBe(
       "Your messages go to Fern, or to the bot you name with @. " +
-        `Each other bot sees only what it's asked${goal ? ", the goal" : ""} and its own part. ` +
-        "Joining shares no logins, accounts, memory or other chats.",
+        `From this chat, each other bot sees only what it's asked${goal ? ", the goal" : ""} and its own part. ` +
+        "Joining shares no logins, accounts or other chats. Bots here also get the notes shared with this team.",
     );
   }
 });

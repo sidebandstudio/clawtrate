@@ -76,6 +76,7 @@ test("#8114: share a single note by keyboard and stop from another window before
     const note = await openNote(page);
     await note.getByRole("button", { name: "Share with a team" }).press("Enter");
     await expect(note.getByText(/June gets this note/)).toBeVisible();
+    await expect(note).toContainText("Bots you add to Research later get it too.");
     await expect(note.getByRole("button", { name: "Share", exact: true })).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(note.getByText("Shared with Research", { exact: true })).toBeVisible();
@@ -99,7 +100,9 @@ test("#8114: share a single note by keyboard and stop from another window before
     expect(received[0]).toContain(selected);
     expect(received[0]).not.toContain(other);
     await shared.getByRole("button", { name: "Stop sharing" }).press("Enter");
-    await expect(shared.getByText(/next run starts without it/)).toBeVisible();
+    await expect(shared).toContainText(
+      "Clawtrate stops giving them this note. A chat that already had it may still remember it.",
+    );
     await ask("Ask again", 2);
     expect(received[1]).not.toContain(selected);
     expect(received[1]).not.toContain(other);

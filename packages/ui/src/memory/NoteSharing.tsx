@@ -8,11 +8,12 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { useBridge } from "../bridge.tsx";
 
-const stopped = "Their next run starts without it. What they already said or saved stays.";
+const stopped =
+  "Clawtrate stops giving them this note. A chat that already had it may still remember it.";
 
 function whoGetsIt(names: string[], team: string, source: string) {
   const who = new Intl.ListFormat("en").format(names);
-  return `${who} ${names.length === 1 ? "gets" : "get"} this note when they work in ${team}. Clawtrate gives them no other note of ${source}’s unless you share it too. Sharing doesn’t change which files your bots can open.`;
+  return `${who} ${names.length === 1 ? "gets" : "get"} this note when they work in ${team}. Bots you add to ${team} later get it too. Clawtrate gives them no other note of ${source}’s unless you share it too. Sharing doesn’t change which files your bots can open.`;
 }
 
 export function NoteSharing({

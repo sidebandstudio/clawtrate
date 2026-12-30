@@ -418,7 +418,7 @@ for (const [size, theme] of [
       await heading(page).click();
       await expect(sheet(page).getByRole("heading")).toHaveText("Who can see this?");
       await expect(sheet(page)).toContainText(
-        "Your messages go to Otto, or to the bot you name with @. Each other bot sees only what it's asked, the goal and its own part. Joining shares no logins, accounts, memory or other chats.",
+        "Your messages go to Otto, or to the bot you name with @. From this chat, each other bot sees only what it's asked, the goal and its own part. Joining shares no logins, accounts or other chats. Bots here also get the notes shared with this team.",
       );
       await expect(sheet(page).getByRole("listitem")).toHaveText([
         /^Otto\s*Lead$/,

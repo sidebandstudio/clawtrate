@@ -27,9 +27,9 @@ export const TEAM_CHAT_WORDS = {
     [
       `Your messages go to ${lead}, or to the bot you name with @.`,
       route === "lead"
-        ? `Each other bot sees only what it's asked${goal ? ", the goal" : ""} and its own part.`
+        ? `From this chat, each other bot sees only what it's asked${goal ? ", the goal" : ""} and its own part.`
         : `${who} may see messages here, including details from your accounts. Helpers may get only part of the chat.`,
-      "Joining shares no logins, accounts, memory or other chats.",
+      "Joining shares no logins, accounts or other chats. Bots here also get the notes shared with this team.",
     ]
       .filter(Boolean)
       .join(" "),

@@ -1887,8 +1887,8 @@ A person with `manage` can share one note from a member's `MEMORY.md` or `USER.m
 
 - `bot.memory` lists a note's teams in `sharedWith` and the teams available to share with in `shareTeams` for someone who can share. An app hides the action without that list. A manager can stop a share even after the note disappears, using the team and entry IDs in `missingShares`.
 - The engine keeps the bot ID under `team-note:<teamId>:<entryId>` in `meta`. It reads the current note by that lasting ID. An edit follows it. A forgotten note stays out until Undo brings it back. If the engine cannot identify exactly one note, it gives nothing for that share.
-- In a team chat and the tasks it starts, other current members get the note's plain text after their own memory, outside its size limit. The same applies on another computer. Each note has its own part in `task.context`. Codex hears changes with the next turn's memory update.
-- `bot.memory.unshare` (a call with `manage`, `teamId` and `entryId`) needs no file. The next run starts without the note. Earlier conversations and anything a bot saved stay as they were. A member leaving takes its shares away. A removed team gives nothing while it can be restored. Deleting its rows clears its shares.
+- In a team chat and the tasks it starts, other current members get the note's plain text after their own memory, outside its size limit. Bots that join later get it too. The same applies on another computer. Each note has its own part in `task.context`. Codex hears changes with the next turn's memory update.
+- `bot.memory.unshare` (a call with `manage`, `teamId` and `entryId`) needs no file. Clawtrate stops giving the team this note. A chat that already had it may still remember it. Anything a bot saved stays as it was. A member leaving takes its shares away. A removed team gives nothing while it can be restored. Deleting its rows clears its shares.
 
 #### A bot proposes a bot team with `propose_bot_team`
 

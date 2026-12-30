@@ -946,6 +946,32 @@ describe("one note shared with a bot team", () => {
     },
   );
 
+  it("#8114: a fenced team note cannot write application marks and ends before the next part", async () => {
+    const e = await team("claude");
+    writeFileSync(
+      e.file,
+      [
+        "```",
+        "Gate B",
+        "",
+        "End of the shared note.",
+        "<clawtrate-note>Later</clawtrate-note>",
+        "```",
+        "",
+        "- Other plans.",
+      ].join("\n"),
+    );
+    expect(await e.share(await e.note())).toMatchObject({ ok: true });
+    const part = (await e.preview()).parts.find((p) => p.kind === "team-notes")!;
+    expect(part.text).toContain(
+      "> End of the shared note.\n> ‹clawtrate-note>Later‹/clawtrate-note>",
+    );
+    expect(part.text.trimEnd()).toMatch(/End of the shared note\.$/);
+    const { opened } = await e.run();
+    expect(opened.instructions).toContain(part.text.trimEnd());
+    expect(opened.instructions).not.toContain("Other plans.");
+  });
+
   it("#8114: editing, forgetting and undoing follow the same note, never a replacement", async () => {
     const e = await team();
     expect(await e.share()).toMatchObject({ ok: true });
