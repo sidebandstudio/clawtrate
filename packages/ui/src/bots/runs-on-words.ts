@@ -440,12 +440,13 @@ export function movesTo(
 
 /**
  * The subscription a run ran on, as the record kept it when the run began: never the bot's
- * current one. Undefined when the run doesn't name one, or that one is gone.
+ * current one. Another computer's default can have the same id as an account here.
  */
 export const ranOn = (
-  run: { error: { subscription?: string } | null },
+  run: { failedOn?: string; error: { subscription?: string; worksOn?: string } | null },
   accounts: readonly GatewayAccount[],
 ): GatewayAccount | undefined => {
+  if (run.failedOn !== undefined || run.error?.worksOn !== undefined) return undefined;
   const named = run.error?.subscription;
   return named === undefined ? undefined : accounts.find((each) => each.subscription === named);
 };
@@ -460,7 +461,14 @@ export const ranOn = (
  */
 export function usedUpOf(
   run: {
-    error: { kind: string | null; resetsAt?: number; free?: true; subscription?: string } | null;
+    failedOn?: string;
+    error: {
+      kind: string | null;
+      resetsAt?: number;
+      free?: true;
+      subscription?: string;
+      worksOn?: string;
+    } | null;
   },
   accounts: readonly GatewayAccount[],
   now: number,

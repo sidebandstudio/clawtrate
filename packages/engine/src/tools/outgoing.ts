@@ -7,9 +7,9 @@ import { BotError, hashText, readBytes, walk } from "../bots/files.ts";
 import { shownName } from "../bots/index.ts";
 import {
   MAX_FILE_NAME_BYTES,
+  MAX_MESSAGE_FILE_BYTES,
   MAX_MESSAGE_FILES,
   MAX_SENT_FILE_BYTES,
-  MAX_TASK_FILE_BYTES,
   type FilesRefused,
 } from "../wire/frames.ts";
 import { safeName } from "../turns/files.ts";
@@ -34,7 +34,7 @@ export interface Carrier {
   readonly most: number;
 }
 
-const MESSAGE: Carrier = { a: "a", noun: "message", most: MAX_TASK_FILE_BYTES };
+const MESSAGE: Carrier = { a: "a", noun: "message", most: MAX_MESSAGE_FILE_BYTES };
 /** The files of an email: at most 25 MB together. */
 export const EMAIL: Carrier = { a: "an", noun: "email", most: MAX_MAIL_FILE_BYTES };
 

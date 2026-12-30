@@ -8,6 +8,7 @@ import {
   type ComputerSession,
 } from "../computer.ts";
 import {
+  KNOWS_BEHIND_FROM,
   KNOWS_OLD_FROM,
   KNOWS_PERSON_FROM,
   lane,
@@ -22,18 +23,27 @@ import { windowlessComputer } from "./session.ts";
 
 const failed = { status: "failed" } as const;
 
-/** Which copy is in the way, or that there is none, is the engine's own answer. The app never sends it. */
+/**
+ * Which copy is in the way, or that there is none, is the engine's own answer. The app never sends it.
+ * Only the app's own engine hears that System Settings is slow.
+ */
 const sendable = (result: ComputerPreview | ComputerResult) =>
   result.status === "copies" ||
   result.status === "outside" ||
   result.status === "absent" ||
-  result.status === "unopened"
+  result.status === "unopened" ||
+  result.status === "slow"
     ? failed
     : result;
 
-/** The answer in words the engine that asked knows. Without `person` its bot has to look again. */
+/**
+ * The answer in words the engine that asked knows. Without `person` its bot has to look again. Without
+ * `elsewhere` it hears that it was sent and to check it, and the next input waits for a look.
+ */
 function known(result: ReturnType<typeof sendable>, id: number) {
   if (result.status === "old" && id < KNOWS_OLD_FROM) return failed;
+  if (result.status === "behind" && id < KNOWS_BEHIND_FROM) return failed;
+  if (result.status === "elsewhere" && id < KNOWS_BEHIND_FROM) return { status: "sent" as const };
   return result.status === "person" && id < KNOWS_PERSON_FROM
     ? { ...result, status: "stale" as const }
     : result;

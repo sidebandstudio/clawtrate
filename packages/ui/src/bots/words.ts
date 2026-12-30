@@ -33,17 +33,25 @@ export const ASK_FIRST_CHOICES = [
   { id: "full", name: "Let it work without asking" },
 ] as const;
 
-/** What a new bot starts on, until the person chooses. It is always sent, never left to the engine. */
+/**
+ * What a new bot, and one brought over, starts on until the person chooses. New bot always sends it,
+ * never leaving it to the engine.
+ */
 export const NEW_BOT_ASKS = "full";
 
 /**
  * Under "Let it work without asking", while it is chosen. `computer`: the one the bot runs on, as
  * inside a sentence. Where that isn't known by name, "this computer" could be read as the one in
- * front of the person, so none is named.
+ * front of the person, so none is named. `names`: the bots it is said of, beside others.
  */
-export const worksFreeLine = (computer: string | undefined): string =>
-  `It can change or delete files and run commands on ${
-    computer && computer !== "this computer" ? computer : "the computer this bot runs on"
+export const worksFreeLine = (
+  computer: string | undefined,
+  names: readonly string[] = [],
+): string =>
+  `${names.length > 1 ? "The new bots" : (names[0] ?? "It")} can change or delete files and run commands on ${
+    computer && computer !== "this computer"
+      ? computer
+      : `the computer ${names.length > 1 ? "these bots run" : "this bot runs"} on`
   } without checking with you.`;
 
 /** First setup keeps the chosen permission in sight over Create. */
