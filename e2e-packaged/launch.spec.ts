@@ -579,6 +579,19 @@ test("F-735: Settings and New Task do the same thing once by menu or keyboard", 
   }
 });
 
+test("#8164: the packaged app exposes no chat update list, saves no versions and shows no batch controls", async () => {
+  expect(
+    await page.evaluate(() => {
+      const { desktopUpdates } = (
+        window as unknown as { clawtrateHost: { desktopUpdates: DesktopUpdates } }
+      ).clawtrateHost;
+      return "computers" in desktopUpdates;
+    }),
+  ).toBe(false);
+  expect(existsSync(join(USER_DATA, "computer-versions.json"))).toBe(false);
+  await expect(page.getByRole("button", { name: /^(Update all|Review updates)$/ })).toHaveCount(0);
+});
+
 test("starts with the update tracks compiled into the packaged app", async () => {
   const updates = await page.evaluate(() =>
     (

@@ -93,6 +93,7 @@ import { sandboxCalls } from "../setup/call.ts";
 import { sandboxSpeech } from "../setup/dictate.ts";
 import { hapticGate, loadHaptics } from "./haptics.ts";
 import { applicationMenu, enableWindowCommands, isMenuShortcut } from "./application-menu.ts";
+import { CHAT_UPDATES, observeUpdates } from "./chat-updates.ts";
 import { startDesktopUpdates } from "./update/build-info.ts";
 import {
   APPLICATIONS_PLACE,
@@ -1712,6 +1713,7 @@ async function startInterface(): Promise<void> {
     policy.attachments.keepIn(join(userDir, "waiting-files"));
   const asksPassword = () => asksForPassword(join(process.resourcesPath, "..", ".."));
   const misplaced = place === "finder" ? "mac-translocated-finder" : "mac-translocated";
+  let onFeedRead: (() => void) | undefined;
   const updates = await startDesktopUpdates({
     version: app.getVersion(),
     packaged: app.isPackaged,
@@ -1732,6 +1734,7 @@ async function startInterface(): Promise<void> {
     changed(snapshot) {
       if (window && !window.isDestroyed())
         window.webContents.send("clawtrate:update:changed", snapshot);
+      if (onFeedRead) queueMicrotask(onFeedRead);
     },
   });
   const { runningTrack } = updates.get();
@@ -1753,6 +1756,31 @@ async function startInterface(): Promise<void> {
   }
   // At launch and every hour, by itself: nothing downloads unless background downloads are on.
   updates.checkHourly();
+  // Keep the existing updater independent of the optional list, including module and disk failures.
+  void observeUpdates(CHAT_UPDATES, async () => {
+    const previous = updates.get().lastCheck?.readAt;
+    const { startUpdateList } = await import("./update/computers.ts");
+    const list = await startUpdateList({
+      store: client.store,
+      clients: engine!.homeClients,
+      desktop: () => updates.get(),
+      directory: userDir,
+      platform: process.platform,
+    });
+    if (quitting) {
+      await list.close();
+      return;
+    }
+    app.once("will-quit", () => {
+      onFeedRead = undefined;
+      void list.close();
+    });
+    ipcMain.handle("clawtrate:update:computers", () => list.read());
+    onFeedRead = () => {
+      if (updates.get().lastCheck?.readAt !== previous) void list.check().catch(() => {});
+    };
+    onFeedRead();
+  });
   let saver = false;
   if (process.platform === "darwin") {
     let locked = false;

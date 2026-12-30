@@ -297,6 +297,7 @@
     },
     "notYet": [],
     "reads": [
+      "appUpdates.computers",
       "appUpdates.get",
       "appUpdates.subscribe",
       "appearance.background",

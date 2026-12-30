@@ -961,3 +961,20 @@ describe("through the session", () => {
     expect(sent.map((frame) => frame.payload)).toEqual([{ now: true }, { now: true }]);
   });
 });
+
+it("#8164: a released app can still check and start an update against a newer engine", async () => {
+  const s = stand();
+  s.welcome("new-start", "0.2.258");
+  s.updates.check();
+  s.calls[0]!.answer({ result: "available", current: "0.2.258", newest: "0.2.259" });
+  await s.settle();
+  expect(s.shown()).toMatchObject({ phase: "available", newest: "0.2.259" });
+  s.updates.update(false);
+  expect(s.calls.map(({ kind, payload }) => [kind, payload])).toEqual([
+    ["engine.update.check", {}],
+    ["engine.update", {}],
+  ]);
+  s.calls[1]!.answer({ result: "updated", from: "0.2.258", to: "0.2.259" });
+  await s.settle();
+  expect(s.shown()).toMatchObject({ phase: "updated", atNextStart: true });
+});

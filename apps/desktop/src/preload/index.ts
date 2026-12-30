@@ -35,6 +35,7 @@ import { contextBridge, ipcRenderer, webFrame, type IpcRendererEvent } from "ele
 import { desktopCall } from "./call.ts";
 import { desktopSpeech, dictatePress } from "./dictate.ts";
 import { desktopServices } from "./speech-services.ts";
+import { CHAT_UPDATES } from "../main/chat-updates.ts";
 import type { MenuShortcut } from "../main/application-menu.ts";
 
 export type DesktopHostApi = {
@@ -284,6 +285,11 @@ const api: DesktopHostApi = {
     },
   },
   desktopUpdates: {
+    ...(CHAT_UPDATES
+      ? {
+          computers: () => ipcRenderer.invoke("clawtrate:update:computers").catch(() => null),
+        }
+      : {}),
     get: () => ipcRenderer.invoke("clawtrate:update:get"),
     check: (track, revision) =>
       typeof revision === "number" && Number.isSafeInteger(revision) && revision >= 0

@@ -242,6 +242,8 @@ export interface DesktopUpdateReply {
  * Check and Download contact the release source. Confirmed Restart may serve a local handoff.
  */
 export interface DesktopUpdates {
+  /** Read only. Null while the host has no list, including builds with chat updates off. */
+  computers?(): Promise<UpdateComputer[] | null>;
   get(): Promise<DesktopUpdateSnapshot>;
   subscribe(listener: (snapshot: DesktopUpdateSnapshot) => void): () => void;
   check(expectedTrack: UpdateTrack, expectedRevision: number): Promise<DesktopUpdateReply>;
@@ -263,4 +265,38 @@ export interface DesktopUpdates {
    * that one: it gets the same answer, and the person is asked nothing again.
    */
   restart(offerId: string, seenRevision: number): Promise<DesktopUpdateReply>;
+}
+
+/** One installation the desktop host knows about. Only a null reason means ready here. */
+export interface UpdateComputer {
+  kind: "app" | "bundle" | "engine";
+  name: string;
+  homeId: string | null;
+  engineId: string | null;
+  engineStartId: string | null;
+  /** The app for a bundle. The engine's own welcome is kept separately even if they differ. */
+  running: string | null;
+  engineVersion: string | null;
+  lastSeen: { version: string; at: number } | null;
+  offered: string | null;
+  checkedAt: number | null;
+  work: { bot: string; title: string }[];
+  reason:
+    | null
+    | UpdateInstallRefusal
+    | import("./types.ts").EngineUpdateFailure
+    | "offline"
+    | "connecting"
+    | "ended"
+    | "replaced"
+    | "key-changed"
+    | "key-missing"
+    | "passphrase"
+    | "unchecked"
+    | "checking"
+    | "current"
+    | "not-verified"
+    | "next-start"
+    | "in-progress"
+    | "unknown-version";
 }
