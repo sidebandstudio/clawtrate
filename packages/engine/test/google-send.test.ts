@@ -2747,6 +2747,28 @@ async function opening(s: Setup, botId = "ada", args: Frame = note) {
   return { taskId, call, reply, request, state };
 }
 
+it("#8140: losing permission to send while Gmail stays connected closes the waiting email", async () => {
+  const s = await setup();
+  await choices(s).set("send", "ask");
+  await choices(s).set("read", "allow");
+  const card = await opening(s);
+
+  const { keychain } = s.google;
+  await keychain.set(s.desk, { ...(await keychain.get(s.desk))!, expires: 1 });
+  s.fake.granted = ["gmail.readonly"];
+  await refreshed(s);
+  expect(s.record.shell().connections).toMatchObject([
+    { id: s.desk, state: "connected", grants: [{ capability: "read", mode: "allow" }] },
+  ]);
+  const state = card.state();
+  const late = await s.send(card.request);
+  expect(state).toBe("refused");
+  expect(late).toMatchObject({ ok: false, reason: CARD_CLOSED });
+  expect(await card.reply).toEqual(SENDING_OFF);
+  expect(s.history()).toEqual([{ capability: "send", outcome: "blocked", count: 0 }]);
+  expect(s.fake.sent).toEqual([]);
+});
+
 for (const [what, turnOff] of TURNED_OFF) {
   it(`#4244: ${what} closes that bot's waiting email on that account at once and for good, and no other`, async () => {
     const s = await setup();

@@ -6,6 +6,7 @@ import type {
   AppSessionState,
   AppValue,
   AppValues,
+  PageValues,
 } from "@clawtrate/core";
 import { clockTime, clockWithSeconds, listDay } from "../format.ts";
 
@@ -112,11 +113,24 @@ export function entryFacts(fields: AppChange["fields"]): string {
     .join("");
 }
 
+function pageReview(saved: PageValues, next: PageValues) {
+  const now = new Map(saved);
+  const mine = new Map(next);
+  const lines = [];
+  for (const key of new Set([...now.keys(), ...mine.keys()])) {
+    if (now.get(key) === mine.get(key)) continue;
+    lines.push(`${key} · ${now.get(key) ?? "Not set"} → ${mine.get(key) ?? "Remove"}`);
+  }
+  if (lines.length) lines.unshift("Try again replaces the saved values shown here with yours.");
+  return lines;
+}
+
 /** Identify the record here even when a filter hides it in the app itself. */
 export function reviewLines(
   collections: AppCollection[],
-  items: NonNullable<AppSessionState["review"]>["items"],
+  { page, items }: Pick<NonNullable<AppSessionState["review"]>, "page" | "items">,
 ): string[] {
+  if (page) return pageReview(page.before, page.values);
   return items.map(({ op, now }) => {
     const key = op.op === "add" ? op.collection : now?.collection;
     const collection = collections.find((each) => each.key === key);
