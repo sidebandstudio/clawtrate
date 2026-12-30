@@ -229,6 +229,76 @@ describe("check-ins", () => {
     },
   );
 
+  it("#8323: a clock rollback between sends leaves the later cron slot due", async () => {
+    const e = engine();
+    await e.worker.stop();
+    const hourly = { kind: "cron", expression: "0 * * * *", timeZone: "UTC" };
+    const ids = [create(e, hourly), create(e, hourly)].sort();
+    e.scheduler.start();
+    onTestFinished(() => e.scheduler.stop());
+    e.clock.set(T0 + 2 * HOUR);
+    e.scheduler.tick();
+    e.clock.set(T0 + HOUR);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(runs(e.record, ids[0]!)).toMatchObject([{ slot: T0 + 2 * HOUR }]);
+    expect(runs(e.record, ids[1]!)).toMatchObject([{ slot: T0 + HOUR, firedAt: T0 + HOUR }]);
+    expect(checkIn(e.record, ids[1]!)?.nextRunAt).toBe(T0 + 2 * HOUR);
+  });
+
+  it("#8323: a file replaced after its scan is checked again before the routine runs", async () => {
+    const e = engine();
+    await e.worker.stop();
+    const taskId = e.command("task.create", { botId: "bot-1" }).receipt.made[0]!;
+    const put = (name: string) =>
+      e.command("file.put", {
+        taskId,
+        name,
+        type: "text/plain",
+        size: 1,
+        hash: name[0]!.repeat(64),
+        forRoutine: true,
+      }).receipt.made[0]!;
+    const id = create(e, { kind: "once", at: T0 + HOUR }, { files: [put("a.txt")] });
+    const lostFiles = async () => {
+      const file = e.record.view((s) => s.keptFiles(id)[0]!);
+      return file.name === "b.txt" ? [file.id] : [];
+    };
+    const scheduler = createCheckInScheduler({ ...e, lostFiles });
+    scheduler.start();
+    onTestFinished(() => scheduler.stop());
+    e.clock.set(T0 + HOUR);
+    scheduler.tick();
+    await Promise.resolve();
+    const edit = e.command("checkin.update", { checkInId: id, files: [put("b.txt")] });
+    expect(edit.receipt.error).toBeNull();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(runs(e.record, id)).toEqual([]);
+    scheduler.tick();
+    await vi.waitFor(() =>
+      expect(runs(e.record, id)).toMatchObject([
+        { status: "failed", reason: "b.txt is missing. Choose it again." },
+      ]),
+    );
+  });
+
+  it("#8323: a second sleep between sends leaves both missed runs attributed to the first sleep", async () => {
+    const e = engine();
+    const daily = { kind: "cron", expression: "0 10 * * *", timeZone: "UTC" };
+    const ids = [create(e, daily), create(e, daily)];
+    const clock = manualClock();
+    clock.jump(T0);
+    const scheduler = createCheckInScheduler({ record: e.record, clock });
+    scheduler.start();
+    onTestFinished(() => scheduler.stop());
+    clock.advance(HOUR + 20 * MINUTE);
+    clock.advance(HOUR);
+    await new Promise((resolve) => setImmediate(resolve));
+    for (const id of ids)
+      expect(runs(e.record, id)).toMatchObject([
+        { status: "skipped-missed", reason: "The computer was asleep when it was due." },
+      ]);
+  });
+
   it("#8323: closing mid-tick leaves only the remaining slots due on restart", async () => {
     const path = recordPath();
     const e = engine(path);
