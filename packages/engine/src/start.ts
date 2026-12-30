@@ -342,6 +342,7 @@ export const RUNS_PAUSED_MS = 2 * 60_000;
 
 export const SYSTEM_CLOCK: TurnClock = {
   now: Date.now,
+  elapsed: () => performance.now(),
   after(ms, fn) {
     const timer = setTimeout(fn, ms);
     timer.unref();

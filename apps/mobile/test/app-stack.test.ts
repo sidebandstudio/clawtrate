@@ -2045,6 +2045,56 @@ describe("F-207: a tapped notification", () => {
     expect(shown(root, "NewBotSheet").props.state.connection.gatewayId).toBe("engine-1");
   });
 
+  it("#7457: a widget button fills an empty draft and adds each new line once without sending", async () => {
+    const machines = createStore<readonly Runtime[]>([]);
+    const phone = pair(machines, 1);
+    machines.set([phone]);
+    native.base = phone;
+    const { root } = await draw();
+    const { key } = phone.drafts.place(phone.client.state.connection, first.key);
+    const button = (say: string) => act(async () => native.tapped!({ ...tap, say }));
+    await button("Swap dinner");
+    expect(shown(root, "Chat").props.name).toBe(first.key);
+    expect(phone.drafts.get(key)).toBe("Swap dinner");
+    await button("Show the recipe");
+    await button("Swap dinner");
+    expect(phone.drafts.get(key)).toBe("Swap dinner\nShow the recipe");
+    expect(native.send).not.toHaveBeenCalled();
+  });
+
+  it("#7457: a widget button at launch waits for the task list and the saved draft", async () => {
+    const machines = createStore<readonly Runtime[]>([]);
+    const phone = pair(machines, 1);
+    machines.set([phone]);
+    native.base = phone;
+    const read = Promise.withResolvers<string>();
+    phone.drafts = createDrafts({ ...memoryStorage(), get: () => read.promise });
+    const { drafts, client } = phone;
+    const listed = client.store.get();
+    const { key } = drafts.place(listed.connection, first.key);
+    phone.taps!.launched = () => ({ ...tap, say: "Swap dinner" });
+    const store = createStore<ClawtrateState>({
+      ...listed,
+      discovery: initialState.discovery,
+      tasksByBot: {},
+    });
+    Object.assign(client, { store });
+    const renderer = await draw();
+    expect(host(renderer.root, "Chat")).toHaveLength(0);
+    await act(async () => {
+      store.set(listed);
+      renderer.update(createElement(App, {}));
+    });
+    expect(shown(renderer.root, "Chat").props.name).toBe(first.key);
+    expect(drafts.get(key)).toBe("");
+    await act(async () => {
+      read.resolve(JSON.stringify({ drafts: { [key]: "Use the beans" } }));
+      await drafts.ready;
+    });
+    expect(drafts.get(key)).toBe("Use the beans\nSwap dinner");
+    expect(native.send).not.toHaveBeenCalled();
+  });
+
   it("that launched the app opens its task once the engine's welcome and list are in", async () => {
     native.launchTap = tap;
     client.store.set({ ...initialState, bots: [bot], tasksByBot: { [bot.id]: [first, second] } });

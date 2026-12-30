@@ -130,6 +130,36 @@ it("F-704 F-073: the answer and its question survive relaunch together, until ch
   expect(next.questionId(key)).toBeNull();
 });
 
+it("#7457: widget words wait with the message set aside for an answer", async () => {
+  const key = draftKey({ gatewayId: "machine", target: 1 }, TASK);
+  const drafts = createDrafts(memoryStorage());
+  await drafts.ready;
+  drafts.set(key, "Coast", undefined, undefined, "route");
+  await drafts.appendMessage(key, "Show the map");
+  expect(drafts.questionId(key)).toBe("route");
+  expect(drafts.get(key)).toBe("Coast");
+  expect(drafts.aside(key)).toBe("Show the map");
+  drafts.set(key, "Private", undefined, undefined, {
+    answer: "code",
+    secret: true,
+    aside: "Later",
+  });
+  await drafts.appendMessage(key, "Show the map");
+  expect(drafts.secret(key)).toBe(true);
+  expect(drafts.get(key)).toBe("Private");
+  expect(drafts.aside(key)).toBe("Later\nShow the map");
+});
+
+it("#7457: only a whole line in the draft counts as a repeated widget tap", async () => {
+  const key = draftKey({ gatewayId: "machine", target: 1 }, TASK);
+  const drafts = createDrafts(memoryStorage());
+  await drafts.ready;
+  drafts.set(key, "Show the map tomorrow");
+  await drafts.appendMessage(key, "Show the map");
+  await drafts.appendMessage(key, "Show the map");
+  expect(drafts.get(key)).toBe("Show the map tomorrow\nShow the map");
+});
+
 it("#6526: an Edit's words over an emptied answer go in front of what it set aside, not in the answer", async () => {
   const drafts = createDrafts(memoryStorage());
   await drafts.ready;

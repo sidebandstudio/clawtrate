@@ -15,7 +15,7 @@ import {
   type TaskServiceWait,
   type Transcript,
 } from "@clawtrate/core";
-import { createContext, useCallback, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
 import { useBridge } from "../bridge.tsx";
 
 /** One card. `seen`: it waited while the task was open. `gone`: the engine tells of it no more. */
@@ -44,6 +44,10 @@ export function waitsAfter(
   return [...now, ...left].sort((a, b) => a.seq - b.seq);
 }
 
+/** Whether it waits for the person or is going out: how it ends is still to be read. */
+const unsettled = ({ stands }: Pick<ServiceWaitCard, "stands">): boolean =>
+  waitsForAnswer(stands) || stands === "posting";
+
 /**
  * Whether a read tells of something waiting, or going out, that the task list doesn't. The list is
  * about to, or it never will: what is settled at once is gone from it before it was told.
@@ -53,9 +57,9 @@ export const unlisted = (
   listed: readonly TaskServiceWait[],
 ): boolean =>
   read.some(
-    ({ seq, stands }) =>
-      (waitsForAnswer(stands) || stands === "posting") &&
-      !listed.some((each) => each.seq === seq && each.stands === stands),
+    (card) =>
+      unsettled(card) &&
+      !listed.some((each) => each.seq === card.seq && each.stands === card.stands),
   );
 
 /** Without each late message that has its answer under way or given: its run shows that. */
@@ -82,7 +86,7 @@ export const NO_WAITS: ServiceWaits = {
 };
 export const ServiceWaitsContext = createContext<ServiceWaits>(NO_WAITS);
 
-/** A read that failed while something waits is tried again after this long. */
+/** A read that failed while something waits, or a card shows no end, is tried again after this long. */
 const RETRY_MS = 5_000;
 /** One that tells of more than the task list does is followed by another after this long. */
 const AGAIN_MS = 2_000;
@@ -106,6 +110,8 @@ export function useServiceWaits(
   // The engine tells only of the links it still has: without one of this bot's, nothing waits.
   const linked = links?.links.some(({ botId }) => botId === task?.botId) === true;
   const told = JSON.stringify(task?.serviceWaits ?? []);
+  // What went out has left the list, and only a read says how it ended.
+  const endless = useEffectEvent(() => held.waits.some((each) => !each.gone && unsettled(each)));
 
   useEffect(() => {
     if (!connected || key === null) return;
@@ -134,7 +140,7 @@ export function useServiceWaits(
           if (more) retry = setTimeout(read, AGAIN_MS);
         },
         () => {
-          if (!over && waits) retry = setTimeout(read, RETRY_MS);
+          if (!over && (waits || endless())) retry = setTimeout(read, RETRY_MS);
         },
       );
     read();
