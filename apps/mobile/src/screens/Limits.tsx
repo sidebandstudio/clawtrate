@@ -6,8 +6,8 @@ import {
   type WeekLimit,
   type WeekLimitAsked,
 } from "@clawtrate/core";
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AccessibilityInfo, ScrollView, TextInput, View } from "react-native";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ScrollView, TextInput, type TextInputProps, View } from "react-native";
 import { ENGINE_AGENT_NAMES } from "../../../../packages/ui/src/bots/words.ts";
 import { unmarkedChangeWords } from "../../../../packages/ui/src/others-chat-words.ts";
 import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
@@ -34,23 +34,21 @@ import {
   weekRow,
 } from "../../../../packages/ui/src/usage/week-limit-words.ts";
 import { deviceTimeZone } from "../../../../packages/ui/src/usage/words.ts";
+import { Uncovered, useFormAlert } from "../components/FormWords.tsx";
 import { SettingsGroup, settingsColumn } from "../components/SettingsRows.tsx";
-import { Button, Choice, Txt } from "../components/ui.tsx";
+import { Button, Choice, fieldStyle, Txt } from "../components/ui.tsx";
 import { sharedMachineLabel } from "../machine.ts";
 import { isNotAvailable } from "../not-available.ts";
 import { phoneMachine } from "../presentation/gateway-state.ts";
 import { useRuntime } from "../runtime.ts";
-import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
+import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { safeUsageError } from "../usage-read.ts";
-
-// Settings keeps a popped page drawn during the slide. A reply there must stay silent.
-export const LimitPageActive = createContext(true);
 
 const local = new Intl.NumberFormat();
 const numerals = Array.from({ length: 10 }, (_, n) => local.format(n));
 
 function digits(text: string) {
-  const plain = Array.from(text.trim().normalize("NFKC"), (char) => {
+  const plain = Array.from(text, (char) => {
     const n = numerals.indexOf(char);
     if (n >= 0) return String(n);
     if (/[٠-٩۰-۹]/.test(char)) return String(char.charCodeAt(0) & 15);
@@ -59,45 +57,19 @@ function digits(text: string) {
   if (/^\d+$/.test(plain)) return plain;
   // Accept pasted numbers grouped on this phone, without turning a fraction into a larger limit.
   const number = plain.replace(/\D/g, "");
-  if (local.format(Number(number)) === text.trim()) return number;
-  return /^\d{1,3}([, ٬])\d{3}(?:\1\d{3})*$/.test(plain) ? number : "";
+  return local.format(Number(number)) === text ? number : "";
 }
 
 export const minutesText = (n: number) => `${n} ${n === 1 ? "minute" : "minutes"}`;
 
-function NumberField({
-  id,
-  label,
-  value,
-  change,
-  busy,
-}: {
-  id: string;
-  label: string;
-  value: string;
-  change: (value: string) => void;
-  busy: boolean;
-}) {
+function NumberField(props: TextInputProps) {
   const { c } = useTheme();
   return (
     <TextInput
-      testID={id}
-      accessibilityLabel={label}
       keyboardType="number-pad"
-      autoFocus={id === "week-tokens"}
       selectTextOnFocus
-      editable={!busy}
-      value={value}
-      onChangeText={change}
-      style={{
-        minHeight: TOUCH.roundButton,
-        padding: S["space-3"],
-        borderRadius: S["radius-md"],
-        backgroundColor: c["bg-inset"],
-        color: c.text,
-        fontFamily: FONTS.regular,
-        fontSize: S["text-base"],
-      }}
+      style={{ ...fieldStyle(c), minHeight: TOUCH.roundButton }}
+      {...props}
     />
   );
 }
@@ -106,12 +78,14 @@ function LimitButtons({
   kind,
   label,
   busy,
+  waiting = false,
   save,
   cancel,
 }: {
   kind: "week" | "turn";
   label: string;
   busy: boolean;
+  waiting?: boolean;
   save: () => void;
   cancel: () => void;
 }) {
@@ -123,7 +97,7 @@ function LimitButtons({
         label={label}
         testID={`${kind}-save`}
         busy={busy}
-        disabled={busy}
+        disabled={busy || waiting}
         onPress={save}
       />
       <Button large label={W.cancel} testID={`${kind}-cancel`} disabled={busy} onPress={cancel} />
@@ -133,16 +107,24 @@ function LimitButtons({
 
 const card = { padding: S["space-4"], gap: S["space-3"] };
 
-function useLimitSave(connection: ConnectionState) {
+function useLimitSave<Value>(
+  connection: ConnectionState,
+  recorded: Value,
+  same: (a: Value, b: Value) => boolean = Object.is,
+) {
+  type Notice = { words: string; after: Value; before?: Value };
   const runtime = useRuntime();
   const { client, send, redact, engineSession } = runtime;
   const machine = sharedMachineLabel(runtime) ?? redact(phoneMachine(connection, engineSession));
-  const active = useContext(LimitPageActive);
+  const active = useContext(Uncovered);
   const live = useRef(false);
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<(Notice & { seen: Value }) | null>(null);
+  // The save and its recorded value can reach the screen in either order.
+  if (notice && !same(notice.seen, recorded))
+    setNotice(same(notice.after, recorded) ? { ...notice, seen: recorded } : null);
   useLayoutEffect(() => {
     live.current = active;
     return () => {
@@ -158,18 +140,14 @@ function useLimitSave(connection: ConnectionState) {
         : null;
   const problem = (error: unknown) =>
     isNotAvailable(error) ? old : safeUsageError(error, connection.gatewayUrl, redact, machine);
-  useEffect(() => {
-    const words = error ?? notice;
-    if (active && words)
-      AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
-  }, [active, error, notice]);
+  useFormAlert(error ?? (busy ? undefined : notice?.words));
   const clear = () => {
     setError(null);
     setNotice(null);
   };
   const save = async (
     command: Extract<BridgeCommand, { type: "setBotWeekLimit" | "setTurnLimit" }>,
-    words: string,
+    saved: Notice,
     done: () => void,
   ) => {
     const current = () => {
@@ -186,12 +164,12 @@ function useLimitSave(connection: ConnectionState) {
     if (!current() || pending.current || reason) return;
     pending.current = true;
     setBusy(true);
-    clear();
+    setError(null);
     try {
       await send(command);
       if (current()) {
         done();
-        setNotice(words);
+        setNotice({ ...saved, seen: recorded });
       }
     } catch (failure) {
       if (current()) setError(problem(failure));
@@ -204,10 +182,10 @@ function useLimitSave(connection: ConnectionState) {
     <Txt accessibilityRole="alert" color="danger">
       {error}
     </Txt>
-  ) : notice ? (
-    <Txt>{notice}</Txt>
+  ) : notice && !busy ? (
+    <Txt>{notice.words}</Txt>
   ) : null;
-  return { machine, old, reason, busy, save, clear, setError, feedback, problem, active };
+  return { machine, old, reason, busy, save, clear, setError, feedback, problem, active, notice };
 }
 
 export function TurnLimit({
@@ -218,7 +196,7 @@ export function TurnLimit({
   minutes: number | undefined;
 }) {
   const { client } = useRuntime();
-  const action = useLimitSave(connection);
+  const action = useLimitSave(connection, minutes);
   const [draft, setDraft] = useState<{ typed: string; seen: number } | null>(null);
   const why =
     action.reason ??
@@ -247,7 +225,7 @@ export function TurnLimit({
     }
     void action.save(
       { type: "setTurnLimit", minutes: next },
-      `Replies stop after ${minutesText(next)}`,
+      { words: `Replies stop after ${minutesText(next)}`, after: next },
       () => setDraft(null),
     );
   };
@@ -272,11 +250,11 @@ export function TurnLimit({
           ) : (
             <>
               <NumberField
-                id="turn-minutes"
-                label={`${T.title} minutes`}
+                testID="turn-minutes"
+                accessibilityLabel={`${T.title} minutes`}
                 value={draft?.typed ?? String(minutes)}
-                busy={action.busy}
-                change={(typed) => {
+                editable={!action.busy}
+                onChangeText={(typed) => {
                   action.clear();
                   setDraft({ typed, seen: draft?.seen ?? minutes });
                 }}
@@ -324,7 +302,7 @@ export function WeeklyLimit({
   online: boolean;
 }) {
   const { client, send, redact } = useRuntime();
-  const action = useLimitSave(connection);
+  const action = useLimitSave(connection, bot.weekLimit ?? null, sameKeptLimit);
   const name = redact(bot.name);
   const why =
     action.reason ??
@@ -349,9 +327,6 @@ export function WeeklyLimit({
     }
   }, [now, week, retry]);
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [undo, setUndo] = useState<{ before: WeekLimit | null; after: WeekLimit | null } | null>(
-    null,
-  );
   const [history] = useKeyedRead(
     draft && week?.reports ? scope : null,
     () => send({ type: "readUsageHistory", stamp, range: "30d", timeZone: deviceTimeZone() }),
@@ -363,7 +338,6 @@ export function WeeklyLimit({
   const reports = week?.reports !== false && was?.held !== false;
   const edit = (change: Partial<Draft>) => {
     action.clear();
-    setUndo(null);
     if (draft) setDraft({ ...draft, ...change });
     else if (week)
       setDraft({
@@ -388,16 +362,16 @@ export function WeeklyLimit({
       current.botSequence !== bot.botSequence
     )
       return;
-    const seen = restore ? undo?.after : draft ? draft.seen : bot.weekLimit;
+    const seen = restore ? action.notice?.after : draft ? draft.seen : bot.weekLimit;
     if (!sameKeptLimit(current.weekLimit, seen ?? null)) {
       if (draft) setDraft({ ...draft, seen: current.weekLimit });
-      if (restore) setUndo(null);
+      if (restore) action.clear();
       return action.setError(W.changed);
     }
     if (sameLimit(to, askedOf(was))) return cancel();
-    const until = to?.once ? (restore ? undo?.before?.until : draft?.end) : undefined;
+    const until = to?.once ? (restore ? action.notice?.before?.until : draft?.end) : undefined;
     if (until !== undefined && until <= week.from) {
-      if (restore) setUndo(null);
+      if (restore) action.clear();
       return action.setError(W.weekOver);
     }
     const after = to && {
@@ -410,15 +384,13 @@ export function WeeklyLimit({
       {
         type: "setBotWeekLimit",
         botId: bot.id,
+        ...(bot.createdAt !== undefined && { createdAt: bot.createdAt }),
         limit: to,
         stamp,
         ...(until !== undefined && { until }),
       },
-      limitSaved(name, after, week),
-      () => {
-        setDraft(null);
-        setUndo(!restore && reports ? { before: was, after } : null);
-      },
+      { words: limitSaved(name, after, week), after, ...(!restore && reports && { before: was }) },
+      () => setDraft(null),
     );
   };
   const tokens = draft && tokensTyped(digits(draft.typed));
@@ -437,8 +409,21 @@ export function WeeklyLimit({
       label={W.remove}
       labelColor="danger"
       testID="week-remove"
-      disabled={action.busy}
+      disabled={action.busy || !week}
       onPress={() => change(null)}
+    />
+  );
+  const choice = (
+    key: "pause" | "warn" | "every" | "once",
+    selected: boolean,
+    onPress: () => void,
+  ) => (
+    <Choice
+      label={W[key]}
+      selected={selected}
+      disabled={action.busy}
+      testID={`week-${key}`}
+      onPress={onPress}
     />
   );
   const summary = week && reports ? weekRow(week) : null;
@@ -499,27 +484,28 @@ export function WeeklyLimit({
             )
           )}
           {(!draft || !reports) && action.feedback}
-          {undo && !why && week && reports && (
+          {action.notice?.before !== undefined && !why && week && reports && (
             <Button
               label="Undo"
               testID="week-undo"
               disabled={action.busy}
-              onPress={() => change(askedOf(undo.before), true)}
+              onPress={() => change(askedOf(action.notice?.before ?? null), true)}
             />
           )}
         </View>
       </SettingsGroup>
-      {draft && preview && week && !why && reports && (
+      {draft && preview && !why && reports && (
         <>
           <SettingsGroup>
             <View style={card}>
               <Txt weight="medium">{W.field}</Txt>
               <NumberField
-                id="week-tokens"
-                label={W.field}
+                autoFocus
+                testID="week-tokens"
+                accessibilityLabel={W.field}
                 value={draft.typed}
-                change={(typed) => edit({ typed })}
-                busy={action.busy}
+                onChangeText={(typed) => edit({ typed })}
+                editable={!action.busy}
               />
               {last && <Txt color="text-muted">{lastWeekWords(last)}</Txt>}
               <Txt>
@@ -534,41 +520,20 @@ export function WeeklyLimit({
             </View>
           </SettingsGroup>
           <SettingsGroup title={W.atLimit}>
-            <Choice
-              label={W.pause}
-              selected={draft.pause}
-              disabled={action.busy}
-              testID="week-pause"
-              onPress={() => edit({ pause: true })}
-            />
-            <Choice
-              label={W.warn}
-              selected={!draft.pause}
-              disabled={action.busy}
-              testID="week-warn"
-              onPress={() => edit({ pause: false })}
-            />
+            {choice("pause", draft.pause, () => edit({ pause: true }))}
+            {choice("warn", !draft.pause, () => edit({ pause: false }))}
           </SettingsGroup>
           <SettingsGroup title={W.duration}>
-            <Choice
-              label={W.every}
-              selected={!draft.once}
-              disabled={action.busy}
-              testID="week-every"
-              onPress={() => edit({ once: false })}
-            />
-            <Choice
-              label={W.once}
-              selected={draft.once}
-              disabled={action.busy}
-              testID="week-once"
-              onPress={() => edit({ once: true, end: week.resetsAt })}
-            />
+            {choice("every", !draft.once, () => edit({ once: false }))}
+            {choice("once", draft.once, () =>
+              edit({ once: true, end: week?.resetsAt ?? draft.end }),
+            )}
           </SettingsGroup>
           <Txt color="text-muted">{limitEnds(draft.once, was, week)}</Txt>
           {action.feedback}
           <LimitButtons
             kind="week"
+            waiting={!week}
             label={was ? W.save : W.set}
             busy={action.busy}
             save={() => (asked ? change(asked) : action.setError(TOKENS_REFUSED))}

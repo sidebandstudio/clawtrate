@@ -147,7 +147,8 @@ import {
   type UpdatePress,
 } from "../presentation/engine-update.ts";
 import { TURN_LIMIT } from "../../../../packages/ui/src/settings/turn-limit.ts";
-import { LimitPageActive, minutesText, TurnLimit } from "./Limits.tsx";
+import { Uncovered } from "../components/FormWords.tsx";
+import { minutesText, TurnLimit } from "./Limits.tsx";
 import { Bar, Usage, USAGE_TITLE } from "./Usage.tsx";
 import { OWNER_UPDATES, runsComputer } from "../../../../packages/ui/src/access.ts";
 import { BOT_SETTINGS_SECTIONS } from "../../../../packages/ui/src/bots/settings-sections.ts";
@@ -948,9 +949,9 @@ function PageStack({
         const [opening, page] = held.drawn.get(value) ?? [0, draw(value)];
         return (
           <NavigationDestination key={value} value={value}>
-            <LimitPageActive.Provider value={path.at(-1) === value}>
+            <Uncovered.Provider value={path.at(-1) === value}>
               <Opening.Provider value={opening}>{page}</Opening.Provider>
-            </LimitPageActive.Provider>
+            </Uncovered.Provider>
           </NavigationDestination>
         );
       })}

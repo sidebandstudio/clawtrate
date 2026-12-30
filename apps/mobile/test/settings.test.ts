@@ -2106,6 +2106,105 @@ describe("Limits on iPhone", () => {
     return { ...screen, writes, type, weekly };
   };
 
+  it("#8203: German limits reject commas used as decimal points and superscripts, and accept local grouping", async () => {
+    const german = new Intl.NumberFormat("de-DE");
+    // Intl exposes format as a getter, though TypeScript declares it as a method.
+    const prototype: { format: unknown } = Intl.NumberFormat.prototype;
+    const format = vi.spyOn(prototype, "format", "get").mockReturnValue(german.format);
+    onTestFinished(() => {
+      format.mockRestore();
+    });
+    const screen = await open({ minutes: 50 });
+    await screen.button("turn-limit-open");
+    screen.type("turn-minutes", "0,100");
+    await screen.button("turn-save");
+    expect(screen.text()).toContain("Use a whole number of minutes from 1 to 1440.");
+    await screen.back();
+    await screen.weekly();
+    await screen.button("week-limit-open");
+    for (const value of ["1,250", "1000¹", "1 250", "1.25"]) {
+      screen.type("week-tokens", value);
+      await screen.button("week-save");
+      expect(screen.text()).toContain("Use a whole number from");
+    }
+    expect(screen.writes()).toEqual([]);
+    screen.type("week-tokens", "1.250");
+    await screen.button("week-save");
+    expect(screen.writes()[0]).toMatchObject({ limit: { tokens: 1250 } });
+  });
+
+  it("#8203: a finished run leaves the same weekly field focused and blocks Save until the new count arrives", async () => {
+    const next = Promise.withResolvers<typeof week>();
+    const screen = await open({
+      read: vi.fn().mockResolvedValueOnce(week).mockReturnValueOnce(next.promise),
+    });
+    await screen.weekly();
+    await screen.button("week-limit-open");
+    screen.type("week-tokens", "1500");
+    const field = screen.byId("week-tokens");
+    await screen.render({ bots: [{ ...fern(), usedAt: USAGE_NOW }] });
+    expect(screen.byId("week-tokens")).toBe(field);
+    expect(field.props.editable).toBe(true);
+    expect(screen.byId("week-save").props.disabled).toBe(true);
+    await screen.button("week-save");
+    expect(screen.writes()).toEqual([]);
+    screen.type("week-tokens", "1501");
+    await act(async () => next.resolve({ ...week, used: 1600 }));
+    expect(screen.byId("week-tokens")).toBe(field);
+    expect(field.props.value).toBe("1501");
+    expect(screen.text()).toContain("New work will pause immediately.");
+    await screen.button("week-save");
+    expect(screen.writes()[0]).toMatchObject({ limit: { tokens: 1501 } });
+  });
+
+  it("#8203: removal, Undo and a retry identify the bot that was on screen", async () => {
+    const screen = await open({
+      bot: { ...fern(saved), createdAt: 41 },
+      write: vi
+        .fn()
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new Error("Storage full.")),
+    });
+    await screen.weekly();
+    await screen.button("week-limit-open");
+    await screen.button("week-remove");
+    await screen.render({ bots: [{ ...fern(), createdAt: 41 }] });
+    await screen.button("week-undo");
+    expect(screen.text()).toContain("Storage full.");
+    await screen.button("week-undo");
+    expect(screen.writes()).toMatchObject([
+      { createdAt: 41, limit: null },
+      { createdAt: 41, limit: { tokens: 2000 } },
+      { createdAt: 41, limit: { tokens: 2000 } },
+    ]);
+  });
+
+  it("#8203: a later time limit retires the saved confirmation", async () => {
+    const screen = await open({ minutes: 50 });
+    await screen.button("turn-limit-open");
+    screen.type("turn-minutes", "12");
+    await screen.button("turn-save");
+    await screen.render({ turnLimitMinutes: 12 });
+    expect(screen.text()).toContain("Replies stop after 12 minutes");
+    await screen.render({ turnLimitMinutes: 20 });
+    expect(screen.text()).not.toContain("Replies stop after 12 minutes");
+  });
+
+  it("#8203: a later weekly limit retires the confirmation and Undo even if the old value returns", async () => {
+    const screen = await open();
+    await screen.weekly();
+    await screen.button("week-limit-open");
+    screen.type("week-tokens", "2000");
+    await screen.button("week-save");
+    await screen.render({ bots: [fern(saved)] });
+    expect(screen.text()).toContain("Weekly limit saved");
+    expect(screen.byId("week-undo")).toBeDefined();
+    await screen.render({ bots: [fern({ ...saved, pause: false })] });
+    await screen.render({ bots: [fern(saved)] });
+    expect(screen.text()).not.toContain("Weekly limit saved");
+    expect(() => screen.byId("week-undo")).toThrow();
+  });
+
   it("#8203: Usage lists even an idle bot and previews its weekly pause, warning and partial count in dark mode at large type", async () => {
     const screen = await open();
     const scale = native.window.fontScale;
@@ -2124,13 +2223,13 @@ describe("Limits on iPhone", () => {
     });
     expect(screen.byId("week-pause").props.accessibilityState.checked).toBe(true);
     expect(screen.byId("week-every").props.accessibilityState.checked).toBe(true);
-    for (const invalid of ["999", "1,00", "1.5", "1000000000001"]) {
+    for (const invalid of ["999", "1,00", "1.5", "1000000000001", "1000¹"]) {
       screen.type("week-tokens", invalid);
       await screen.button("week-save");
       expect(screen.text()).toContain("Use a whole number from 1,000 to 1,000,000,000,000.");
     }
     expect(screen.writes()).toEqual([]);
-    screen.type("week-tokens", "١٬٠٠٠");
+    screen.type("week-tokens", "١٠٠٠");
     expect(screen.text()).toContain("New work will pause immediately.");
     expect(screen.text()).toContain(
       "Runs that have already started, or are waiting, still finish.",
@@ -2159,7 +2258,8 @@ describe("Limits on iPhone", () => {
     });
     await screen.weekly();
     await screen.button("week-limit-open");
-    screen.type("week-tokens", "1 000 000");
+    const localMillion = (1_000_000).toLocaleString();
+    screen.type("week-tokens", localMillion);
     await screen.button("week-once");
     expect(screen.text()).toContain("This replaces its weekly limit.");
     const save = screen.byId("week-save");
@@ -2170,7 +2270,7 @@ describe("Limits on iPhone", () => {
     expect(screen.writes()).toHaveLength(1);
     await act(async () => reply.reject(new Error("Storage full.")));
     expect(screen.text()).toContain("Storage full.");
-    expect(screen.byId("week-tokens").props.value).toBe("1 000 000");
+    expect(screen.byId("week-tokens").props.value).toBe(localMillion);
     await screen.button("week-save");
     expect(screen.writes()).toHaveLength(2);
     expect(screen.writes()[1]).toMatchObject({
@@ -2244,19 +2344,19 @@ describe("Limits on iPhone", () => {
       },
     ]);
     await screen.render({ bots: [fern(saved)] });
-    await screen.button("week-undo");
-    expect(screen.text()).toContain("Its limit was changed since.");
+    expect(() => screen.byId("week-undo")).toThrow();
     expect(screen.writes()).toHaveLength(1);
   });
 
   it("#8203: the same bot id used again gets a fresh read and no earlier save or announcement", async () => {
     const pending = Promise.withResolvers<void>();
-    const screen = await open({ write: () => pending.promise });
+    const screen = await open({ bot: { ...fern(), createdAt: 42 }, write: () => pending.promise });
     await screen.weekly();
     await screen.button("week-limit-open");
     screen.type("week-tokens", "1000");
     await screen.button("week-save");
-    await screen.render({ bots: [{ ...fern(saved), botSequence: 2 }] });
+    expect(screen.writes()[0]).toMatchObject({ createdAt: 42 });
+    await screen.render({ bots: [{ ...fern(saved), createdAt: 43, botSequence: 2 }] });
     await screen.button("week-limit-open");
     native.announce.mockClear();
     await act(async () => pending.resolve());

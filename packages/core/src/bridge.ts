@@ -1674,6 +1674,7 @@ export type BridgeCommand =
   | {
       type: "setBotWeekLimit";
       botId: string;
+      createdAt?: number;
       limit: WeekLimitAsked | null;
       until?: number;
       stamp: GatewayStamp;
@@ -5394,6 +5395,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "setBotWeekLimit",
         botId: botId(command.botId),
         limit: command.limit === null ? null : weekLimitOf(command.limit),
+        ...(command.createdAt !== undefined && {
+          createdAt: count(command.createdAt, Number.MAX_SAFE_INTEGER, "creation time"),
+        }),
         ...weekLimitEnd(command.until),
         stamp: gatewayStampOf(command.stamp),
       };

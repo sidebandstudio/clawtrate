@@ -507,9 +507,11 @@ export const BOT_COMMANDS = {
   },
   async setBotWeekLimit(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, limit: weekLimit, until } = command;
+    const { botId, limit: weekLimit, until, createdAt } = command;
     await client.command("bot.update", {
-      ...{ botId, weekLimit },
+      botId,
+      weekLimit,
+      ...(createdAt !== undefined && { madeAt: createdAt }),
       ...(until !== undefined && { weekLimitUntil: until }),
     });
   },
