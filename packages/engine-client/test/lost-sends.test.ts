@@ -859,6 +859,43 @@ describe("what became of a message sent before", () => {
     expect(said(later, key)).toEqual(["Hi", "Next"]);
   });
 
+  for (const older of [false, true])
+    it(`#6638: a first request nobody could say of goes again under its own id, once, and a press that didn't go proves nothing (${older ? "an engine that can't close it" : "this engine"})`, async () => {
+      const { me, key, line, server } = await idle({
+        rewrite: (frame) => {
+          if (older && frame.kind === "message.settle") frame.kind = "message.unknown";
+        },
+      });
+      const id = newSendId();
+      const stamp = {
+        gatewayId: me.client.state.connection.gatewayId,
+        target: me.client.state.connection.target,
+      };
+      const ask = { type: "sendSetupMessage", key, text: "Next", stamp, id } as const;
+      line.dead = true;
+      const ended = endOf(me.apply(ask));
+      await expect.poll(() => sends(me)[0]!.at(-1)?.id, { interval: 5 }).toBe(id);
+      const [lost] = sends(me)[0]!.slice(-1);
+      // The engine takes it, and its answer never comes.
+      expect(await letThrough(server.address, lost!)).toMatchObject({ ok: true });
+      await drop(me);
+      me.clock.step(SENDS_ITSELF_MS);
+      me.clock.advance(SENDS_ITSELF_MS);
+      expect(unsureSend(await ended)).toBe(true);
+      // With no connection the press goes nowhere: what became of the first isn't known by that.
+      expect(await endOf(me.apply({ ...ask, again: true }))).toMatchObject({
+        message: NOT_CONNECTED,
+      });
+      expect((await me.apply({ type: "findSent", key, sendId: id })).found).toBe("unsure");
+      line.dead = false;
+      await back(me);
+      await me.apply({ ...ask, again: true });
+      await until(me.client, () => said(me, key)?.includes("Next") === true);
+      expect(said(me, key)).toEqual(["Hi", "Next"]);
+      expect(sends(me).map((all) => all.at(-1)?.id)).toEqual([id, id]);
+      expect(await find(me, key, id)).toBe("sent");
+    });
+
   it("#5864: one with files goes under the id it was given", async () => {
     const { me, key } = await idle();
     const { session, id } = await withFile(me, key);

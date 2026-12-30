@@ -1,0 +1,82 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats" [expanded]
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
+            - listitem:
+              - button "Disk almost full on the media box"
+              - button "Settle Disk almost full on the media box"
+            - listitem:
+              - button "Weekly backup check, unread": Weekly backup check
+              - button "Settle Weekly backup check"
+            - listitem:
+              - button "Show 11 more"
+            - listitem:
+              - button "Settled"
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
+        - listitem:
+          - button "Marlow's chats"
+          - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
+        - listitem:
+          - button "Pip's chats"
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+  - status
+  - group "Apps":
+    - button "Apps"
+    - button "Shopping list"
+    - button "Workouts"
+  - button "Routines"
+  - button "Devbox, running."
+  - button "Settings"
+- separator "Sidebar width"
+- main "Workouts":
+  - button "Back to apps"
+  - heading "Workouts" [level=1]
+  - button "Edit with bot"
+  - button "Pin"
+  - button "More for Workouts"
+  - iframe
+  - group "1 entry not saved":
+    - status: 1 entry not saved Add to Sets · Exercise Squat · Weight in kg 102.5 · Reps 3 · Date Nov 16 This set changed on another device.
+    - button "Discard"
+    - button "Try again"
+  - status
+  - dialog "Export":
+    - heading "Export" [level=2]
+    - button "Close"
+    - status: 1 change on this device isn’t saved yet, so it may be missing from the file.
+    - strong: Whole app and entries
+    - text: Workouts
+    - button "Save JSON Whole app and entries Workouts": Save JSON
+    - strong: Entries in Sets
+    - button "Save CSV Entries in Sets": Save CSV
+- status

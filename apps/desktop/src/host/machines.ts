@@ -40,7 +40,6 @@ import {
   DEVICE_SESSION_ENDED,
   ENGINE_SEND_LIMITS,
   engineLink,
-  engineUrl,
   RESTART_RETRY_MS,
   RETRY_FIRST_MS,
   RETRY_MAX_MS,
@@ -55,6 +54,7 @@ import {
   type EngineSocket,
   type PairedDevice,
   type StartRecovery,
+  workFileForSave,
 } from "@clawtrate/engine-client";
 import { shownComputer } from "@clawtrate/engine/computer-name";
 import { compareVersions } from "@clawtrate/engine/version";
@@ -90,7 +90,7 @@ import {
   revokeCancelled,
   type RemovalSlot,
 } from "./cancelled-devices.ts";
-import { windowSession } from "./engine-runtime.ts";
+import { loopbackEngineUrl, windowSession } from "./engine-runtime.ts";
 import { deviceJoins, deviceMarks, markedAlready } from "./device-marks.ts";
 import type { JoinedDevice } from "./paired-devices.ts";
 import { keyedSocket, keyUrl, showsKey } from "./key-way.ts";
@@ -1222,6 +1222,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           home.engineVersion !== last.engineVersion ||
           home.engineUpdate !== last.engineUpdate ||
           home.ended !== last.ended ||
+          home.unsavedPairing !== last.unsavedPairing ||
           home.replaced !== last.replaced ||
           home.keyFound !== last.keyFound ||
           home.passphrase !== last.passphrase ||
@@ -1650,8 +1651,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       showsMailFiles: true,
       showsT3Code: true,
       showsDrafts: true,
+      showsNeedsPlan: true,
       readsProgress: true,
       showsServiceWaits: true,
+      showsWorkspaces: true,
     });
     dials.set(client, dial);
     return client;
@@ -1956,8 +1959,12 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     if (made.state !== "connected") return made;
     // Nothing kept refers to `made`, which holds the code: only these.
     const { engineId, ended, pair } = made;
+    if (why === "remove" && (machine.kept?.engineId ?? engineOf(machine)) !== engineId) {
+      await made.close();
+      return { state: "installation-unverified" };
+    }
     const way = wayIn(made, watching);
-    const url = engineUrl(`127.0.0.1:${made.enginePort}`);
+    const url = loopbackEngineUrl(made.enginePort);
     const openMs = pair === undefined ? joinWaitMs : FORWARD_TIMEOUT_MS;
     const held: Held = {
       close: made.close,
@@ -2140,8 +2147,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         showsMailFiles: true,
         showsT3Code: true,
         showsDrafts: true,
+        showsNeedsPlan: true,
         readsProgress: true,
         showsServiceWaits: true,
+        showsWorkspaces: true,
       });
       const outcome = await joined(pairing, url, engineId, signal, watching, openMs, sendBy);
       if (outcome === "in" && paired !== null) {
@@ -2300,6 +2309,25 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     await writing;
     return null;
   };
+  /** An SSH name can lead to a new installation even while an old connection is open. */
+  const checkInstallation = async (
+    there: Extract<ConnectResult, { state: "connected" }>,
+    watching: Watching,
+    engineId: string | null,
+    key?: string,
+  ): Promise<"same" | "other" | "no-answer"> => {
+    try {
+      if (there.engineId !== engineId) return "other";
+      if (key === undefined) return "same";
+      const url = loopbackEngineUrl(there.enginePort);
+      let found: KeyFound | null = null;
+      const shown = await showsKey(wayIn(there, watching)(url, key, (what) => (found = what)));
+      return found !== null ? "other" : shown ? "same" : "no-answer";
+    } finally {
+      await there.close();
+    }
+  };
+
   /**
    * Runs the update of `machine`'s engine over SSH, once the engine that answers there is the one
    * this app knows: `engineId`, which also shows the key kept for it. `stops`: the person was told
@@ -2357,20 +2385,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       if (there.state === "connect-failed") return await notRun();
       if (down && there.state === "not-running") return await run();
       if (there.state !== "connected") return failed("not-connected", "no-answer");
-      let shown = true;
-      let found = null as KeyFound | null;
-      try {
-        const url = engineUrl(`127.0.0.1:${there.enginePort}`);
-        if (there.engineId !== engineId) found = "other";
-        else if (kept?.key !== undefined)
-          shown = await showsKey(wayIn(there, watching)(url, kept.key, (what) => (found = what)));
-      } finally {
-        await there.close();
-      }
-      if (found !== null) return failed("not-connected", "other");
+      const match = await checkInstallation(there, watching, engineId, kept?.key);
+      if (match !== "same") return failed("not-connected", match);
       const running = runningOn(machine);
-      if (!shown || (!stops && !down && running === null))
-        return failed("not-connected", "no-answer");
+      if (!stops && !down && running === null) return failed("not-connected", "no-answer");
       // It is back or was updated meanwhile, or a bot started since the person was asked.
       if (down || (running !== null && running !== from)) return "not-run";
       // Who is at work is known only of the connection the person was asked on, once its list is
@@ -3063,10 +3081,44 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       const { name } = machine;
       // Removed there already: what is left is the entry's write.
       if (machine.uninstalled !== null) return removedThere(machine, machine.uninstalled);
+      // Keep the identity from before any reconnect, including after a previous removal attempt.
+      const expected = machine.kept!;
+      const engineId = expected.engineId ?? engineOf(machine);
       // Revoking needs this device let in there, with no pairing: skipped once it was let go.
       let unreached: MachineResult | null = null;
       if (!machine.revoked && machine.client?.state.connection.status !== "connected")
         unreached = await connectOver(machine, signal, "remove");
+      // This check also covers a session that ended and a stale, still connected client.
+      if (unreached?.state === "installation-unverified") {
+        machine.removal = unreached;
+        refresh();
+        return unreached;
+      }
+      const watching = watch(machine, Date.now(), signal);
+      try {
+        const there = await connect(transport, name, {
+          signal,
+          code: false,
+          onCheck: watching.onCheck,
+        });
+        // A stopped service can still be uninstalled. A running engine must identify itself.
+        const canRemove =
+          there.state === "not-running" ||
+          (there.state === "connected" &&
+            (await checkInstallation(there, watching, engineId, expected.key)) === "same");
+        if (!canRemove || signal.aborted) {
+          machine.removal =
+            there.state === "connect-failed"
+              ? machine.unsure
+                ? { ...UNREACHED, ...UNSURE }
+                : UNREACHED
+              : { state: "installation-unverified" };
+          refresh();
+          return machine.removal;
+        }
+      } finally {
+        watching.end();
+      }
       // Said in its entry before anything is taken off: if its last write fails, or the app quits
       // before it, the next launch knows that Clawtrate may be gone there. A write that fails here
       // stops nothing.
@@ -3324,6 +3376,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         ? handedForSave(used.client!, stamp, taskId, fileId)
         : computers.handedFile(stamp, taskId, fileId);
     },
+    workFile: (stamp, file) => {
+      const used = inUse();
+      return used ? workFileForSave(used.client!, stamp, file) : computers.workFile(stamp, file);
+    },
     reattach: (engine) => computers.reattach(engine),
     detach: () => computers.detach(),
     async stop() {
@@ -3371,6 +3427,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       await computers.use(computer);
       await leave();
     },
+    savePairing: (homeId) => computers.savePairing(homeId),
     async forget(homeId) {
       const used = inUse();
       if (homeId !== undefined || used === null) return computers.forget(homeId);

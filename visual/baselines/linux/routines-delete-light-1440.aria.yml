@@ -71,6 +71,7 @@
   - definition: New York
   - term: Next run
   - definition: Tomorrow, Tue Nov 17, 8:00 AM New York time
+  - paragraph: The next answer will be in a new task under Marlow.
   - region "Runs":
     - heading "Runs" [level=3]
     - list "Runs":
@@ -87,8 +88,8 @@
       - listitem:
         - button "Nov 11 8:00 AM, Done": Nov 11 8:00 AM Done
   - status
-  - alertdialog "Delete Morning digest?":
-    - heading "Delete Morning digest?" [level=2]
+  - alertdialog "Delete Morning digest for Marlow?":
+    - heading "Delete Morning digest for Marlow?" [level=2]
     - paragraph: It won't run again, and Clawtrate can't show its runs afterwards. Its last run was today at 8:00 AM.
     - button "Cancel"
     - button "Delete"

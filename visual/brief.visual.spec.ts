@@ -13,7 +13,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { test, type Browser, type Locator, type Page } from "@playwright/test";
 import { expect, NOW, picture, settle, type Theme } from "./fixture.ts";
-import type { QuestionCard, RoutineBrief } from "../packages/core/src/index.ts";
+import type { ClawtrateBridge, QuestionCard, RoutineBrief } from "../packages/core/src/index.ts";
 import type { Fixture } from "./link-chips-helpers.ts";
 
 const OUT = process.env.BRIEF_PICTURES;
@@ -1281,6 +1281,103 @@ async function changeQuestions(page: Page, edit: (questions: QuestionCard[]) => 
     { key: ASKING_TASK, questions: edit(questions) },
   );
 }
+
+for (const status of ["answered", "dismissed", "closed"] as const)
+  test(`#6368: a question ${status === "answered" ? "answered in a later run" : status} needs no earlier page`, async ({
+    page,
+  }) => {
+    await open(page, "dark");
+    await page.evaluate(
+      ({ key, id, status }) => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => {
+          const chat = state.transcripts[key]!;
+          const later = {
+            id: "late",
+            role: "user" as const,
+            messageId: "late",
+            intoRun: "later",
+            timestamp: Date.now(),
+            model: null,
+            blocks: [{ kind: "text" as const, text: "One copy" }],
+            answers: { id, question: "How many copies?" },
+          };
+          const updated = {
+            ...chat,
+            hasMore: true,
+            loadedAt: Date.now(),
+            items: status === "answered" ? [...chat.items, later] : chat.items,
+            questions: chat.questions.map((each) =>
+              each.id === id
+                ? {
+                    ...each,
+                    status,
+                    answers: status === "answered" ? { answer: ["One copy"] } : null,
+                  }
+                : each,
+            ),
+          };
+          return { ...state, transcripts: { ...state.transcripts, [key]: updated } };
+        });
+      },
+      { key: ASKING_TASK, id: ASKED_CARD, status },
+    );
+    await run(page, 400);
+    const first = card(page, 0);
+    await expect(answerButton(first)).toHaveCount(0);
+    if (status === "answered")
+      await expect(first.getByRole("button", { name: "Open task", exact: true })).toBeVisible();
+    await expect(first.getByRole("button", { name: "Details", exact: true })).toHaveCount(0);
+  });
+
+for (const moved of [false, true])
+  test(`#6368: checking earlier messages by keyboard ${moved ? "leaves focus where the person moved it" : "hands focus to the button above"}`, async ({
+    page,
+  }) => {
+    await open(page, "dark");
+    await changeQuestions(page, (questions) =>
+      questions.map((each) =>
+        each.id === ASKED_CARD
+          ? { ...each, status: "answered", answers: { [each.questions[0]!.id]: ["One copy"] } }
+          : each,
+      ),
+    );
+    await page.evaluate((key) => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: ClawtrateBridge & Fixture;
+      };
+      const chat = (hasMore: boolean) =>
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          transcripts: {
+            ...state.transcripts,
+            [key]: { ...state.transcripts[key]!, loadedAt: Date.now(), hasMore },
+          },
+        }));
+      chat(true);
+      // The earlier page arrives when the test asks for it.
+      const send = clawtrateFixture.send.bind(clawtrateFixture);
+      clawtrateFixture.send = async (command) => {
+        if (command.type !== "loadEarlier") return send(command);
+        await new Promise((resolve) => addEventListener("earlier-page", resolve, { once: true }));
+        chat(false);
+      };
+    }, ASKING_TASK);
+    await run(page, 400);
+    const first = card(page, 0);
+    await first.getByRole("button", { name: "Details", exact: true }).press("Enter");
+    await first.getByRole("button", { name: "Check earlier messages" }).press("Enter");
+    await run(page, 100);
+    await expect(first.getByRole("button", { name: "Loading…" })).toBeFocused();
+    const sources = first.getByRole("button", { name: "1 source" });
+    if (moved) await sources.focus();
+    await page.evaluate(() => dispatchEvent(new Event("earlier-page")));
+    await run(page, 100);
+    await expect(first.getByRole("button", { name: "Loading…" })).toHaveCount(0);
+    await expect(
+      moved ? sources : first.getByRole("button", { name: "Hide details" }),
+    ).toBeFocused();
+  });
 
 test.describe("#3534: answering a brief's question from its card", () => {
   test("#3534: one write from the card, shown answered from the record, the count going 2, 1, gone", async ({

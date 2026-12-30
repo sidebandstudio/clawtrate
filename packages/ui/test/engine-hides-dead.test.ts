@@ -325,7 +325,15 @@ describe("the main window and a task on the engine", () => {
       const button = (html: string) => /<button[^>]*data-bs="duplicate-bot"[^>]*>/.exec(html)?.[0];
       const away = draw(true, undefined, (state) => ({
         ...state,
-        bots: state.bots.map((bot) => ({ ...bot, worksOn: "machine-1" })),
+        workMachines: [
+          { id: "machine-1", name: "Air", connected: true, lastSeenAt: 0, canDuplicate: true },
+        ],
+        bots: state.bots.map((bot) => ({
+          ...bot,
+          worksOn: "machine-1",
+          createdAt: 1,
+          botSequence: 1,
+        })),
       }));
       for (const html of [draw(true), away]) {
         expect(button(html)).toBeDefined();

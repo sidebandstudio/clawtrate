@@ -1,5 +1,5 @@
 import type { Step } from "./runs.ts";
-import type { ClawtrateState } from "./types.ts";
+import type { ClawtrateState, ImportProduct } from "./types.ts";
 
 export const MAX_MEMORY_BYTES = 256 * 1024;
 export const ROOT_MEMORY = ["MEMORY.md", "USER.md"] as const;
@@ -8,6 +8,12 @@ export type MemoryFile = {
   path: string;
   hash: string | null;
   modifiedAt: number | null;
+  /**
+   * On the engine, the app it was brought over from (#6692), and `broughtAt` when, while it is as it
+   * came: who wrote it there, and when, isn't known. An older engine never says so.
+   */
+  broughtFrom?: ImportProduct;
+  broughtAt?: number;
 };
 
 export type MemoryDocument = MemoryFile & { content: string };
@@ -33,6 +39,11 @@ export type MemorySource =
 /** One memory item as the engine lists it, with who saved it and when it last changed. */
 export type MemoryEntry = {
   id: string;
+  /**
+   * This item in this version of its file, which reading its source and editing it name (#6382). An
+   * older engine never sends one.
+   */
+  revision?: string;
   scope: MemoryScope;
   /** The task whose notes hold it, for scope `task`. */
   taskId?: string;
@@ -43,11 +54,32 @@ export type MemoryEntry = {
    * engine never says so.
    */
   leftOut?: true;
+  /** Too large to forget from the app, as Undo couldn't bring it back (#6390). */
+  tooLarge?: true;
   file: string;
   text: string;
   source: MemorySource;
   updatedAt: number;
+  /**
+   * The app it was brought over from, on an item "earlier" that came with an import (#6692):
+   * `updatedAt` is then when it was brought over. Who wrote it there, and when, isn't known. An
+   * older engine never says so.
+   */
+  broughtFrom?: ImportProduct;
+  /**
+   * The item's own for as long as it lives, whatever it reads, and never another's (#6687): what an
+   * edit and a removal hold it to. An older engine sends none.
+   */
+  entryId?: string;
 };
+/**
+ * On the engine: the item one call of `remember` saved, as it is now (#6687), `changed` when it reads
+ * otherwise than when it was saved; `gone` once it was removed; `unknown` where the engine can't tell
+ * which it is, as for a call from before it kept that. Never found by its words.
+ */
+export type RememberedEntry =
+  | { state: "here"; entry: MemoryEntry; changed?: true }
+  | { state: "gone" | "unknown" };
 /**
  * On the engine, what `bot.references` answers (#3857): what a bot has of the references a person gave it.
  * Each file the person gave and hasn't taken back, with `missing` once it is gone from its
@@ -59,6 +91,9 @@ export interface BotReferences {
   files: { name: string; size: number; addedAt: number; missing?: true; imported?: true }[];
   memory: {
     id: string;
+    /** As listed with it (`MemoryEntry`): Remove takes this very item, and no other. */
+    revision?: string;
+    entryId?: string;
     scope: MemoryScope;
     taskId?: string;
     cantChange?: true;
@@ -66,7 +101,14 @@ export interface BotReferences {
     from: ReferenceOrigin;
     updatedAt: number;
   }[];
-  steps: { name: string; description: string; from: ReferenceOrigin; addedAt: number }[];
+  steps: {
+    name: string;
+    description: string;
+    from: ReferenceOrigin;
+    addedAt: number;
+    hash?: string;
+    made?: string;
+  }[];
 }
 /**
  * On the engine, a file the person gave the bot that a run read, by the name they gave it and when
@@ -94,6 +136,13 @@ export function fileReadState(
 export type MemoryUnread = { scope: MemoryScope; taskId?: string; file: string; reason: string };
 /** On the engine: the items of the files it read, and those it couldn't. */
 export type MemoryItems = { items: MemoryEntry[]; unread: MemoryUnread[] };
+/** On the engine: one item as its file holds it, without its list mark, and the revision it is of. */
+export type MemoryItemSource = { text: string; revision: string };
+/**
+ * On the engine: a removed item as its file held it, and `undo`, with which that very text goes back
+ * where it was (#6390). Held only while Undo is offered.
+ */
+export type MemoryCut = { undo: string; text: string };
 export type MemoryList = { files: MemoryFile[]; notesError: string | null; truncated: boolean };
 
 /**
@@ -101,17 +150,17 @@ export type MemoryList = { files: MemoryFile[]; notesError: string | null; trunc
  * row's Undo names (`undoForgottenMemory`). Null for any other call, or one that failed.
  */
 export function forgottenItem(
-  step: Pick<Step, "engineTool" | "engineTitle" | "status"> | undefined,
+  step: Pick<Step, "engineTool" | "engineTitle" | "status" | "toolCallId"> | undefined,
   turnId: string | undefined,
   taskKey: string,
   state: Pick<ClawtrateState, "tasksByBot">,
-): { botId: string; turnId: string; text: string } | null {
+): { botId: string; turnId: string; itemId: string; text: string } | null {
   if (step?.engineTool !== "forget" || step.status !== "done" || !step.engineTitle) return null;
   const task = Object.values(state.tasksByBot)
     .flat()
     .find((each) => each.key === taskKey);
-  if (task === undefined || turnId === undefined) return null;
-  return { botId: task.botId, turnId, text: step.engineTitle };
+  if (task === undefined || turnId === undefined || !step.toolCallId) return null;
+  return { botId: task.botId, turnId, itemId: step.toolCallId, text: step.engineTitle };
 }
 
 /** What Undo on a "Forgot" row says once the item is back. */

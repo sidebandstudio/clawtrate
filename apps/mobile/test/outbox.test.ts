@@ -282,6 +282,32 @@ describe("your messages while core's outbox holds them (F-075, F-287)", () => {
       expect(said(outgoingRow(message(status), false))).toBe("waiting | Sends when reconnected");
     expect(said(outgoingRow(message("sent"), false))).toBe("yours");
   });
+
+  it("#6527: one on its way says the Mac's words: Still sending… with Take back once it has gone unanswered, Sending again… after a reconnect, Taking it back… with nothing to press", () => {
+    const going = (extra: Partial<OutgoingMessage>, still = false) =>
+      said(
+        outgoingRow(
+          message("sending", { onItsWay: true, ...extra }),
+          true,
+          true,
+          false,
+          false,
+          undefined,
+          undefined,
+          still,
+        ),
+      );
+    expect(going({})).toBe("waiting | Sending");
+    expect(going({}, true)).toBe("waiting | Still sending… | Take back=cancelQueued");
+    expect(going({ carried: "waiting" })).toBe(
+      "waiting | Sends when reconnected | Take back=cancelQueued",
+    );
+    expect(going({ carried: "again" })).toBe("waiting | Sending again…");
+    expect(going({ takingBack: true }, true)).toBe("waiting | Taking it back…");
+    expect(going({ carried: "waiting", takingBack: true })).toBe("waiting | Taking it back…");
+    // VoiceOver hears Sent once one sent again is in the chat.
+    expect(spokenState(undefined, true, "Sending again…", true)).toBe("Sent");
+  });
 });
 
 describe("where your messages go among the chat's rows", () => {

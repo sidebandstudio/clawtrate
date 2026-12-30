@@ -8,6 +8,7 @@ import type { useActionRunner } from "../RailActions.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import type { RoutineActions } from "./Actions.tsx";
 import { useKeyedRead } from "./read.ts";
+import { ownerOf } from "./schedule.ts";
 import { keepNote } from "./refusals.ts";
 
 export const UNREAD_RUNS_WORDS = {
@@ -59,7 +60,8 @@ export function useUnreadRuns(
       return said !== undefined && said.change === routine.change ? said.runs : null;
     },
     opened: (id) => put(id, true),
-    async keep({ id, name }) {
+    async keep({ id, name, botId }) {
+      const bot = ownerOf(bridge.getState().bots, botId).name;
       const shown = shownStamp(connection);
       put(id, true);
       let result: RoutineKeep;
@@ -70,7 +72,7 @@ export function useUnreadRuns(
         const error = failure instanceof Error ? failure.message : String(failure);
         result = { status: "unknown", error };
       }
-      const note = keepNote(name, result);
+      const note = keepNote(name, bot, result);
       if (note === null) return;
       put(id, false);
       tell({ tone: "danger", text: note });
@@ -82,15 +84,15 @@ export function UnreadRunsLine({
   routine,
   unread,
   actions,
-  named,
+  bot,
   onEdit,
   onLeft,
 }: {
   routine: Routine;
   unread: UnreadRuns;
   actions: Pick<RoutineActions, "pending" | "setEnabled">;
-  /** In a list each button names its routine. */
-  named: boolean;
+  /** In the list each button names its routine and bot. */
+  bot: string | null;
   onEdit: () => void;
   /** The line went with the focus in it, and nothing else has the focus since. */
   onLeft: () => void;
@@ -113,7 +115,7 @@ export function UnreadRunsLine({
     void unread.keep(routine);
     if (had) onLeft();
   };
-  const { name } = routine;
+  const name = bot === null ? null : `${routine.name}, ${bot}`;
   return (
     <div className="r-unread" ref={line} data-testid="routine-unread">
       <span>{UNREAD_RUNS_WORDS.line(runs)}</span>
@@ -125,7 +127,7 @@ export function UnreadRunsLine({
           data-variant="quiet"
           // Not disabled, which would drop focus while it pauses.
           aria-disabled={busy || undefined}
-          aria-label={named ? `${UNREAD_RUNS_WORDS.pause} ${name}` : undefined}
+          aria-label={name ? `${UNREAD_RUNS_WORDS.pause} ${name}` : undefined}
           onClick={() => void pause()}
         >
           {UNREAD_RUNS_WORDS.pause}
@@ -135,7 +137,7 @@ export function UnreadRunsLine({
           className="button"
           data-size="sm"
           data-variant="quiet"
-          aria-label={named ? `${UNREAD_RUNS_WORDS.edit} ${name}` : undefined}
+          aria-label={name ? `${UNREAD_RUNS_WORDS.edit} ${name}` : undefined}
           onClick={onEdit}
         >
           {UNREAD_RUNS_WORDS.edit}
@@ -145,7 +147,7 @@ export function UnreadRunsLine({
           className="button"
           data-size="sm"
           data-variant="quiet"
-          aria-label={named ? `${UNREAD_RUNS_WORDS.keepSaid}: ${name}` : UNREAD_RUNS_WORDS.keepSaid}
+          aria-label={name ? `${UNREAD_RUNS_WORDS.keepSaid}: ${name}` : UNREAD_RUNS_WORDS.keepSaid}
           onClick={keep}
         >
           {UNREAD_RUNS_WORDS.keep}

@@ -9,7 +9,8 @@ import { readDraft, writeDraft } from "../src/kept-drafts.ts";
 import { keptFilesOf } from "../src/kept-files.ts";
 import { quotesAt } from "../src/quotes.ts";
 import { takeBackBeforeSettling } from "../src/settle-waiting.ts";
-import { describe, expect, it } from "vitest";
+import { undoOnOffer } from "../src/undo-shortcut.ts";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { bot, engine, peer, until } from "../../engine-client/test/engine.ts";
 import {
   SETTLED_WORDS,
@@ -78,6 +79,17 @@ it("#5883: Stop and settle counts only what goes back in this chat's message box
   );
 });
 
+it("#6649: Stop and settle says where waiting messages go beside a draft for another bot", () => {
+  const said = (waiting: number) => stopAndSettleQuestion("Beds", "Otto", waiting, true).body[1];
+  expect(said(0)).toBeUndefined();
+  expect(said(1)).toBe(
+    "Your draft stays in the message box. Your waiting message appears above it.",
+  );
+  expect(said(2)).toBe(
+    "Your draft stays in the message box. Your 2 waiting messages appear above it.",
+  );
+});
+
 it("#5883: on an older engine the rail checks again when Stop and settle is confirmed", async () => {
   const stamp = { gatewayId: "garden", target: 1 };
   const asked = { count: 0, last: null, older: true } as const;
@@ -95,7 +107,7 @@ it("#5883: on an older engine the rail checks again when Stop and settle is conf
 
 it("#5883: after a failed settle, words, files, links and quotes stay in order once", async () => {
   const stamp = { gatewayId: "garden", target: 1 };
-  const place = { gatewayId: "garden", taskKey: "beds", sessionId: "beds" };
+  const place = { gatewayId: "garden", taskKey: "beds" };
   const home = "engine:garden|beds";
   writeDraft(home, "New words");
   const queue = ["First", "Second"];
@@ -234,6 +246,142 @@ describe("F-769: Settle in the rail's task block", () => {
       "the reopened task to be open",
     );
     expect(me.client.state.bots.find((b) => b.id === ottoId)?.archivedTasks).toBeUndefined();
+
+    await act(async () => {
+      tree.unmount();
+    });
+  });
+  it("#7169: settling keeps the chat chosen before the answer arrives and leaves focus there", async () => {
+    storage.clear();
+    const { address, clock } = await engine([
+      [{ type: "say", pieces: ["Done."] }],
+      [{ type: "say", pieces: ["Done."] }],
+      [{ type: "say", pieces: ["Done."] }],
+    ]);
+    const me = await peer(address);
+    const botId = await bot(me, "Otto");
+    for (const label of ["First", "Second", "Third"]) {
+      clock.advance(1);
+      const { key } = await me.apply({ type: "createTask", botId, text: label, label });
+      await until(me.client, (state) =>
+        state.tasksByBot[botId]?.some((task) => task.key === key && task.status === "done"),
+      );
+    }
+    let release!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const focus = vi.fn();
+    vi.stubGlobal("CSS", { escape: (key: string) => key });
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const createNodeMock = ({ props }: Instance) =>
+      props["data-testid"] === "bot-list" ? { querySelector: () => ({ focus }) } : null;
+    const tree = await drawRail(
+      {
+        ...me,
+        apply: async (command) => {
+          if (command.type === "archiveTask") await wait;
+          return me.apply(command);
+        },
+      },
+      {},
+      { createNodeMock },
+    );
+    await pressBot(tree, botId);
+    const [first, middle, last] = rows(tree) as [Instance, Instance, Instance];
+    await press(first);
+    const circle = () =>
+      taskBlock(tree)!.findAllByProps({ "data-testid": "task-settle", "data-current": true })[0]!;
+    await press(circle(), { currentTarget: ROW });
+    expect(first.props["data-settling"]).toBe(true);
+    await press(last);
+    expect(last.props["aria-current"]).toBe("true");
+    focus.mockClear();
+    release();
+    await waitUntil(() => !!notice(tree) && rows(tree).length === 2, "the first chat to settle");
+    expect(last.props["aria-current"]).toBe("true");
+    expect(focus).not.toHaveBeenCalled();
+    // Without a later choice the neighbouring row still opens.
+    await press(circle(), { currentTarget: ROW });
+    await waitUntil(() => rows(tree).length === 1, "the last chat to settle");
+    expect(middle.props["aria-current"]).toBe("true");
+    expect(focus).toHaveBeenCalledOnce();
+    await act(async () => tree.unmount());
+  });
+
+  it("#6744: a settled task reopened from Search takes its notice and its Undo with it, and no other task's", async () => {
+    storage.clear();
+    const { address } = await engine([
+      [{ type: "say", pieces: ["Checked."] }],
+      [{ type: "say", pieces: ["Read."] }],
+      [{ type: "say", pieces: ["Watered."] }],
+    ]);
+    const me = await peer(address);
+    const ottoId = await bot(me, "Otto");
+    const keys: string[] = [];
+    for (const label of ["Check the logs", "Read the report", "Water the beans"]) {
+      const { key } = await me.apply({ type: "createTask", botId: ottoId, text: label, label });
+      keys.push(key);
+      await until(
+        me.client,
+        (state) =>
+          state.tasksByBot[ottoId]?.some((t) => t.key === key && t.status === "done") ?? false,
+      );
+    }
+    const [logs, report, beans] = keys as [string, string, string];
+    const restores = () =>
+      me.sockets
+        .flatMap((socket) => socket.sent)
+        .filter((frame) => frame.t === "command" && frame.kind === "task.restore");
+    /** What Search sends as a result in a settled chat is pressed (`reopen`). */
+    const reopenFromSearch = async (key: string) => {
+      const { gatewayId, target, hello } = me.client.state.connection;
+      const stamp = { gatewayId, target, hello };
+      await act(async () => {
+        await me.apply({ type: "restoreTask", key, stamp });
+      });
+      await waitUntil(() => rowOf(tree, key).length === 1, "the reopened row");
+    };
+
+    // The notice is in sight, as Cmd/Ctrl+Z asks before it runs its Undo.
+    const inSight = { getClientRects: () => [{}], closest: () => null, contains: () => false };
+    const createNodeMock = ({ props }: Instance) =>
+      props["data-testid"] === "rail-notice" ? inSight : null;
+    const tree = await drawRail(me, {}, { createNodeMock });
+    await pressBot(tree, ottoId);
+    const other = "engine:garden|report";
+    writeDraft(other, "Half a thought");
+    for (const [key, title] of [
+      [report, "Read the report"],
+      [logs, "Check the logs"],
+    ] as const) {
+      await press(circleOf(tree, title)[0]!, { currentTarget: ROW });
+      await waitUntil(() => rowOf(tree, key).length === 0, `${title} to leave`);
+    }
+    expect(textOf(notice(tree)!)).toContain("Settled “Check the logs”");
+    expect(undoOnOffer()).toBeDefined();
+
+    // Another chat reopened leaves this one's Undo as it is.
+    await reopenFromSearch(report);
+    expect(textOf(notice(tree)!)).toContain("Settled “Check the logs”");
+    expect(undoOnOffer()).toBeDefined();
+
+    // This one reopened: it isn't settled any more, and there is nothing to put back.
+    await reopenFromSearch(logs);
+    expect(notice(tree)).toBeUndefined();
+    expect(undoOnOffer()).toBeUndefined();
+    expect(restores()).toHaveLength(2);
+    expect(readDraft(other)).toBe("Half a thought");
+
+    // The next one settled has its own, which puts that one back.
+    await press(circleOf(tree, "Water the beans")[0]!, { currentTarget: ROW });
+    await waitUntil(() => rowOf(tree, beans).length === 0, "the last row to leave");
+    expect(textOf(notice(tree)!)).toContain("Settled “Water the beans”");
+    await act(async () => undoOnOffer()!());
+    await waitUntil(() => rowOf(tree, beans).length === 1, "Undo to put it back");
+    expect(restores()).toHaveLength(3);
 
     await act(async () => {
       tree.unmount();

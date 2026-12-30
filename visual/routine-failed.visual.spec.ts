@@ -1,6 +1,6 @@
 // Run now on a routine's failed run, in its chat and on its page under Routines.
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, NOW, SIZES } from "./fixture.ts";
+import { contextFor, expect, NOW, pictureOnly, SIZES } from "./fixture.ts";
 import { onEngine, OPEN, TASK, type Fixture } from "./link-chips-helpers.ts";
 
 const NAME = "Nightly backup check";
@@ -97,5 +97,55 @@ for (const size of [SIZES.find((each) => each.name === "1440")!, SIZES.find((eac
       await run.click();
       await expect(run).toHaveCount(0);
       expect(await ran(page)).toBe(1);
+    });
+
+    test("#6498: after Run now, its page names the failed run's chat and the new run's", async ({
+      page,
+    }) => {
+      await page.goto(`/?scene=main&theme=dark&access=admin&routines=on`);
+      await page.locator(".app").waitFor();
+      await onEngine(page);
+      // The engine's client says which run a press started, and the chat it is in.
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: Fixture & {
+            invoke(command: { type: string }): Promise<Record<string, unknown>>;
+          };
+        };
+        const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
+        const key = "agent:otto:retry";
+        let runId: unknown;
+        clawtrateFixture.invoke = async (command) => {
+          const answer = await invoke(command);
+          if (command.type === "runRoutineNow") {
+            ({ runId } = answer);
+            clawtrateFixture.setState((state) => {
+              const chats = state.tasksByBot.otto!;
+              const chat = { ...chats[0]!, key };
+              return { ...state, tasksByBot: { ...state.tasksByBot, otto: [chat, ...chats] } };
+            });
+            return { ...answer, sessionKey: key };
+          }
+          if (command.type !== "readRoutineRuns" || runId === undefined) return answer;
+          const runs = (answer.runs as { runId: string }[]).map((each) =>
+            each.runId === runId ? { ...each, sessionKey: key, turn: "done" } : each,
+          );
+          return { ...answer, runs };
+        };
+      });
+      if (size.phone) await page.getByRole("button", { name: "Back to bots" }).click();
+      await page.getByRole("button", { name: "Routines", exact: true }).click();
+      const view = page.getByTestId("routines-view");
+      await view.getByRole("button", { name: "History", exact: true }).click();
+      await view
+        .getByRole("button", { name: new RegExp(NAME) })
+        .first()
+        .click();
+      await view.getByRole("button", { name: `Run now: ${NAME}` }).click();
+      await expect(view.getByTestId("missed-run-started")).toContainText("New run: Done");
+      await expect(view.getByRole("button", { name: "Open failed run's chat" })).toBeVisible();
+      await expect(view.getByRole("button", { name: "Open new run's chat" })).toBeVisible();
+      expect(await ran(page)).toBe(1);
+      await pictureOnly(view).toHaveScreenshot(`routine-retried-page-dark-${size.name}.png`);
     });
   });

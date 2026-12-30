@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 export type Read<T> =
   | { status: "loading" }
@@ -11,11 +11,21 @@ export type Read<T> =
  * slower answer for something else never stands in for it. A null key reads
  * nothing. The second value reads again.
  */
-export function useKeyedRead<T>(key: string | null, read: () => Promise<T>): [Read<T>, () => void] {
-  const [answer, setAnswer] = useState<{ key: string; value: Read<T> } | null>(null);
+export function useKeyedRead<T>(
+  key: string | null,
+  read: () => Promise<T>,
+  source?: object,
+): [Read<T>, () => void] {
   const [again, setAgain] = useState(0);
-  // A retry is a read of its own: until it answers, the last one's error is not shown.
-  const current = key === null ? null : `${key}#${again}`;
+  // A review belongs to one uninterrupted read on its bridge. Losing access and getting it
+  // back must not reveal the previous answer while the next read is in flight.
+  const current = useMemo(
+    () => (key === null ? null : source ? { key, again, source } : `${key}#${again}`),
+    [key, again, source],
+  );
+  const [answer, setAnswer] = useState<{ key: NonNullable<typeof current>; value: Read<T> } | null>(
+    null,
+  );
   useEffect(() => {
     if (current === null) return;
     let live = true;

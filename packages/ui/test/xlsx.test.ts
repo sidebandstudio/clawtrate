@@ -12,13 +12,17 @@ import {
   MAX_XLSX_SHEETS,
   MAX_XLSX_TEXT,
   type ChatFile,
+  type ClawtrateBridge,
 } from "@clawtrate/core";
 import { deflateRawSync } from "node:zlib";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ARTIFACT_WORDS, bodyOf, typeWords } from "../src/work/artifact.ts";
 import { contentPhase } from "../src/work/ArtifactReader.tsx";
+import { downloadBytes } from "../src/work/download.ts";
 import { XLSX_WORDS } from "../src/work/xlsx/words.ts";
-import { readXlsxOffThread, readXlsxPhase } from "../src/work/xlsx/XlsxBody.tsx";
+import { readXlsxOffThread, readXlsxPhase, XlsxBody } from "../src/work/xlsx/XlsxBody.tsx";
 import { cellRef, dateText, readXlsx, shapeOf, sheetHead } from "../src/work/xlsx/xlsx.ts";
 import { zip } from "./docx-fixtures.ts";
 import { budgetXlsx, longXlsx, sheetXml, workbookFiles } from "./xlsx-fixtures.ts";
@@ -74,6 +78,145 @@ describe("a spreadsheet read into tables", () => {
       ["", "saved"],
       ["x", ""],
     ]);
+  });
+
+  it("#6464: a formula with no saved result is marked in its cell and stays an empty string; a blank, zeros and saved empty text aren't marked", async () => {
+    const formula = (type: string, saved: string) => `<c${type}><f>A1*2</f>${saved}</c>`;
+    const cells: Array<[string, string, boolean]> = [
+      // No result, or an empty one where the cell's type has no empty value, as some writers leave it.
+      [formula("", ""), "", true],
+      [formula("", "<v></v>"), "", true],
+      [formula("", "<v/>"), "", true],
+      [formula(' t="b"', "<v/>"), "", true],
+      [formula(' t="str"', ""), "", true],
+      [formula(' t="inlineStr"', ""), "", true],
+      ['<c><f t="shared" si="0"/></c>', "", true],
+      // A saved empty text is a result, and so is a zero.
+      [formula(' t="str"', "<v></v>"), "", false],
+      [formula(' t="inlineStr"', "<is><t></t></is>"), "", false],
+      [formula("", "<v>0</v>"), "0", false],
+      // A saved result that can't be read isn't said to be missing.
+      [formula(' t="s"', "<v>99</v>"), "", false],
+      ["<c/>", "", false],
+      ["<c><v>0</v></c>", "0", false],
+    ];
+    const book = await one(
+      sheetXml([[{ inline: "Fee" }]]).replace(
+        "</sheetData>",
+        `${cells.map(([xml]) => `<row>${xml}</row>`).join("")}</sheetData>`,
+      ),
+    );
+    const { table, unsaved } = book.sheets[0]!;
+    expect(table.rows).toEqual([["Fee"], ...cells.map(([, text]) => [text])]);
+    expect(cells.map((_, at) => unsaved.has(`${at + 1}:0`))).toEqual(
+      cells.map(([, , marked]) => marked),
+    );
+    expect(unsaved.size).toBe(cells.filter(([, , marked]) => marked).length);
+    // The formula itself never leaves the reader.
+    expect(JSON.stringify({ ...book, unsaved: [...unsaved] })).not.toContain("A1*2");
+  });
+
+  it("#6464: marks count from the table's own first cell, a merged range marks only its first cell, and none falls outside the table", async () => {
+    const none = "<f>1+1</f>";
+    // Start at B4. The formula on the distant row is outside the preview.
+    const far = MAX_TABLE_ROWS + 4;
+    const xml = sheetXml([], ["C5:D5", "C6:D6"]).replace(
+      "<sheetData>",
+      `<sheetData>
+        <row r="1"><c r="A1"/></row>
+        <row r="4"><c r="B4"><v>1</v></c><c r="D4"><v>2</v></c></row>
+        <row r="5"><c r="B5"><v>3</v></c><c r="C5">${none}</c><c r="D5">${none}</c></row>
+        <row r="6"><c r="C6"><v>4</v></c><c r="D6">${none}</c></row>
+        <row r="${far}"><c r="Z${far}">${none}</c></row>`,
+    );
+    const { table, unsaved } = (await one(xml)).sheets[0]!;
+    expect(table.rows).toEqual([
+      ["1", "", "2"],
+      ["3", "", ""],
+      ["", "4", ""],
+    ]);
+    expect([...unsaved]).toEqual(["1:1"]);
+  });
+
+  it("#6464: a sheet of nothing but formulas with no saved results isn't called empty", async () => {
+    const shown = async (xml: string) =>
+      renderToStaticMarkup(
+        createElement(XlsxBody, { workbook: await one(xml), name: "fees.xlsx" }),
+      );
+    const bare = sheetXml([[{ n: "471365", f: "1+1" }]]).replace("<v>471365</v>", "");
+    expect(await shown(bare)).toContain("The formulas in this sheet have no saved results.");
+    expect(await shown(sheetXml([]))).toContain("This sheet is empty.");
+  });
+
+  it("#6464: past the preview's rows, a sheet of formulas with no saved results says so, what the preview covers, and that Save has the rest", async () => {
+    const xml = sheetXml(
+      Array.from({ length: MAX_TABLE_ROWS + 1 }, () => [{ n: "471365", f: "1+1" }]),
+    ).replaceAll("<v>471365</v>", "");
+    const workbook = await one(xml);
+    const [sheet] = workbook.sheets;
+    expect(sheet!.table).toMatchObject({ rows: [], totalRows: MAX_TABLE_ROWS + 1 });
+    expect(sheet).toMatchObject({ empty: false });
+    expect(sheet!.unsaved.size).toBe(MAX_TABLE_ROWS);
+    const markup = renderToStaticMarkup(createElement(XlsxBody, { workbook, name: "fees.xlsx" }));
+    expect(markup).toContain(
+      `The formulas in the first ${MAX_TABLE_ROWS} rows have no saved results. Save gives the whole file.`,
+    );
+  });
+
+  it("#6464: a heading that is a formula with no saved result says so, and still names its column", async () => {
+    const xml = sheetXml([
+      [{ inline: "Shipment" }, { n: "471365", f: "1+1" }, null],
+      [{ inline: "East" }, { n: "2" }, { n: "3" }],
+    ]).replace("<v>471365</v>", "");
+    const markup = renderToStaticMarkup(
+      createElement(XlsxBody, { workbook: await one(xml), name: "fees.xlsx" }),
+    );
+    expect(markup).toContain('aria-label="Column 2, formula with no saved result"');
+    expect(markup).toContain('aria-label="Column 3"');
+    expect(markup.match(/No saved result/g)).toHaveLength(1);
+  });
+
+  it("#6554: a formula alone in the last column keeps its heading and explains the missing result", async () => {
+    const xml = sheetXml([[{ n: "7" }, { n: "", f: "A1*2" }]]).replace("<v></v>", "");
+    const workbook = await one(xml);
+    const { table, unsaved } = workbook.sheets[0]!;
+    expect(table.rows).toEqual([["7", ""]]);
+    expect([...unsaved]).toEqual(["0:1"]);
+    const markup = renderToStaticMarkup(createElement(XlsxBody, { workbook, name: "fees.xlsx" }));
+    expect(markup).toContain('aria-label="Column 2, formula with no saved result"');
+    expect(markup.match(/No saved result/g)).toHaveLength(1);
+  });
+
+  it("#6554: a formula alone in the last row explains the missing result and leaves its neighbour blank", async () => {
+    const workbook = await one(
+      sheetXml([
+        [{ n: "7" }, { n: "0" }],
+        [{ n: "", f: "A1*2" }, null],
+      ]),
+    );
+    const { table, unsaved } = workbook.sheets[0]!;
+    expect(table.rows).toEqual([
+      ["7", "0"],
+      ["", ""],
+    ]);
+    expect([...unsaved]).toEqual(["1:0"]);
+    const markup = renderToStaticMarkup(createElement(XlsxBody, { workbook, name: "fees.xlsx" }));
+    expect(markup).toMatch(
+      /data-cell="0:0"[^>]*aria-label="Formula with no saved result"[^>]*><span[^>]*>No saved result<\/span>/,
+    );
+    expect(markup).toMatch(/data-cell="0:1"[^>]*><\/td>/);
+    expect(markup.match(/Formula with no saved result/g)).toHaveLength(1);
+  });
+
+  it("#6554: missing results can start the table and reach its column limit without marking cells beyond it", async () => {
+    const formula = { n: "", f: "B2*2" };
+    const gap = Array.from({ length: MAX_TABLE_COLUMNS - 3 }, () => null);
+    const workbook = await one(sheetXml([[formula], [null, { n: "7" }, ...gap, formula, formula]]));
+    const { table, unsaved } = workbook.sheets[0]!;
+    expect(table.columns).toBe(MAX_TABLE_COLUMNS);
+    expect(table.widest).toBe(MAX_TABLE_COLUMNS + 1);
+    expect(table.rows[1]![1]).toBe("7");
+    expect([...unsaved]).toEqual(["0:0", `1:${MAX_TABLE_COLUMNS - 1}`]);
   });
 
   it("F-651: dates in the 1900 and 1904 calendars, the day that never was, and the formats it recognises", () => {
@@ -512,6 +655,28 @@ describe("a spreadsheet in the reader", () => {
   afterEach(() => vi.useRealTimers());
   const file = (name: string): ChatFile =>
     ({ name, mimeType: null, sizeBytes: null, artifactId: "a" }) as unknown as ChatFile;
+
+  it("#6554: Save hands the host the original workbook bytes after previewing a formula at the edge", async () => {
+    const xml = sheetXml([[{ n: "7" }], [null, { n: "", f: "A1*2" }]]);
+    const bytes = zip(workbookFiles({ sheets: [{ name: "Fees", xml }], strings: [], deflate }));
+    const original = Uint8Array.from(bytes);
+    const name = "fees.xlsx";
+    const phase = contentPhase(file(name), null, bytes);
+    if (phase.status !== "content") throw new Error("content");
+    const preview = await readXlsxPhase(phase, readXlsx, () => true);
+    if (!preview?.xlsx) throw new Error("workbook");
+    expect([...preview.xlsx.sheets[0]!.unsaved]).toEqual(["1:1"]);
+    const save = vi.fn(async ({ name }: { name: string; data: ArrayBuffer }) => ({
+      status: "saved" as const,
+      name,
+    }));
+    const result = await downloadBytes({ save } as unknown as ClawtrateBridge, name, preview.data);
+    expect(result?.ok).toBe(true);
+    expect(save).toHaveBeenCalledTimes(1);
+    const [saved] = save.mock.calls[0]!;
+    expect(saved.name).toBe(name);
+    expect(new Uint8Array(saved.data)).toEqual(original);
+  });
 
   it("F-651: a read answered after the reader moved on is dropped; one that can't be read says so", async () => {
     const phase = contentPhase(file("trail-budget.xlsx"), null, budgetXlsx());

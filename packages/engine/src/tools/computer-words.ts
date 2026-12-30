@@ -1,3 +1,4 @@
+import type { MacBlock } from "../wire/frames.ts";
 import { data } from "../situation.ts";
 
 /**
@@ -36,8 +37,27 @@ export function computerWords(host?: string) {
     "capture-failed": `Clawtrate couldn't capture the screen on ${it}.`,
     confirmation: `Screen capture needs confirmation on ${it}.`,
     dialog: `A person needs to answer the dialog on ${it}.`,
+    /** A press that did it itself, by closing its window or opening another, looks the same. */
+    elsewhere:
+      `This was sent, but Clawtrate couldn't tell where it landed on ${it}. The window may have ` +
+      "moved, closed or been covered. Take a fresh screenshot, and don't repeat the action " +
+      "before you have looked.",
+    /** Another app is in front of the one there. Never which one. */
+    behind:
+      `The app there isn't the one in front on ${it}, so this wasn't sent. Bring it to the front ` +
+      "with cmd+tab or cmd+space, then take a fresh screenshot.",
+    /** While it loads a page. The bot must not take it for a missing permission. */
+    slow:
+      "System Settings didn't answer in time, so nothing was sent. " +
+      "Wait a moment, take a fresh screenshot and try again.",
+    /** The same with a part of a text typed. */
+    slowRest:
+      "System Settings didn't answer in time, so the rest wasn't sent. " +
+      "Wait a moment, take a fresh screenshot and try again.",
     // The person used the keyboard or mouse there: before it, or with a part of a text typed.
     meanwhile: `The person used ${it} meanwhile, so this wasn't sent.`,
+    /** While a piece of a text was typed, so nothing is known of the rest of it. */
+    meanwhileTyped: `The person used ${it} while it was typed.`,
     meanwhileRest: `The person used ${it} meanwhile, so the rest wasn't sent.`,
     /** They went on for too long. The bot passes it on to them. */
     busy: `You're using ${it}. Tell me when I can go on.`,
@@ -52,3 +72,25 @@ export function computerWords(host?: string) {
 }
 
 export type ComputerWords = ReturnType<typeof computerWords>;
+
+/** The card on a Mac that couldn't be used yet (`macBlocked`), for an app that doesn't draw it itself. */
+export function macBlockedPrompt(block: MacBlock, host?: string): string {
+  const it = data(host ?? "") || "the bot's computer";
+  const found: Record<MacBlock, string> = {
+    locked: `${it} is locked. Unlock it`,
+    display: `${it} has no available display. Wake or connect it`,
+    absent: `Clawtrate isn't installed on ${it}. Put it in Applications there and open it once`,
+    old: `Clawtrate on ${it} is too old for this. Update it there`,
+    copies:
+      `There is more than one copy of Clawtrate on ${it}. ` +
+      "Keep only the one in Applications there",
+    outside: `Clawtrate isn't in the Applications folder on ${it}. Move it there and open it`,
+    unopened: `Clawtrate didn't open on ${it}. Open it there once`,
+    unknown: `Clawtrate couldn't check ${it}. The check gave no reason`,
+  };
+  const said =
+    `${found[block]}, ${block === "unknown" ? "so" : "then"} check again. ` +
+    `Checking ${block === "unopened" ? "opens Clawtrate once more" : "only looks"} and allows ` +
+    "nothing. If the bot still needs your OK, it asks separately.";
+  return host === undefined ? said.replace(/^the/u, "The") : said;
+}

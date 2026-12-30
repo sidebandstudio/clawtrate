@@ -32,7 +32,7 @@ import {
   type HeldAsk,
   type Listing,
   type MadeBot,
-} from "../src/bots/first-request.ts";
+} from "../src/bots/first-request-window.ts";
 import type { SetupAsk } from "../src/bots/setup-ask.ts";
 import { Shell } from "../src/Shell.tsx";
 import { followUnsent } from "../src/unsent-here.ts";

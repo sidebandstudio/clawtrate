@@ -112,6 +112,7 @@
     - 'button "Rule to add: Use mail to send"': Use mail to send
     - 'button "Rule: Can''t use"': Can't use
     - button "Add"
+    - status: This rule can't be checked against past actions.
     - paragraph: Codex can't ask before each use of a connected tool. You can turn the tool off instead.
     - heading "Only these files" [level=4]
     - paragraph: "A folder covers what's in it. Nothing chosen: no file changes."

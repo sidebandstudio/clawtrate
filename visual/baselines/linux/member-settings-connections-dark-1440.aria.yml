@@ -1,0 +1,31 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Connections"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+- separator "Sidebar width"
+- region "Connections":
+  - heading "Connections" [level=3]
+  - heading "No connections to show" [level=4]
+  - paragraph: Ask the owner to connect an account, such as Gmail, and choose what each bot can do with it.
+  - status
+- status

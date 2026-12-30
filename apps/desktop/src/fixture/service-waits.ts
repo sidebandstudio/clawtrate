@@ -2,6 +2,7 @@
 // task one that such messages came to, and answers the cards' commands as an engine would, with no
 // service behind them. No channel, message or file here is real, and nothing is posted anywhere.
 //   reply      an answer waits for a yes in #desk: one file goes with it, and one can't
+//   workspace  the same with no file, on a computer that says which workspace #desk is in
 //   unnamed    an answer waits, in a Discord channel with no name to say
 //   long       a long answer waits
 //   first      an answer in the person's own direct messages waits, as an earlier request asked
@@ -37,6 +38,7 @@ import { DESK, servicesScene } from "./service-links.ts";
 
 const SCENES = [
   "reply",
+  "workspace",
   "unnamed",
   "long",
   "first",
@@ -74,7 +76,9 @@ const FILES = [
 
 type Reply = NonNullable<ServiceWaitCard["reply"]>;
 /** One message of the chat, asked `ago` minutes before now, and what waits or became of it. */
-type Row = Partial<Pick<ServiceWaitCard, "stands" | "service" | "place" | "read" | "readFirst">> & {
+type Row = Partial<
+  Pick<ServiceWaitCard, "stands" | "service" | "place" | "workspace" | "read" | "readFirst">
+> & {
   ask?: string;
   ago?: number;
   reply?: Partial<Reply>;
@@ -86,6 +90,7 @@ type Row = Partial<Pick<ServiceWaitCard, "stands" | "service" | "place" | "read"
 
 const ROWS: Record<WaitsScene, Row[]> = {
   reply: [{ reply: { files: FILES } }],
+  workspace: [{ workspace: "Harbour Press" }],
   unnamed: [{ service: "discord", place: null }],
   long: [{ reply: { text: LONG } }],
   first: [{ place: null, readFirst: { accounts: ["desk@example.com"], canAllow: true } }],
@@ -125,9 +130,9 @@ let cards: ServiceWaitCard[] = [];
 let presses: "taken" | "refused" | "held" = "taken";
 
 const told = (): TaskServiceWait[] =>
-  cards.flatMap(({ at, place, seq, service, stands }) =>
+  cards.flatMap(({ at, place, seq, service, stands, workspace }) =>
     stands === "start" || stands === "post" || stands === "posting"
-      ? [{ seq, stands, service, place, at }]
+      ? [{ seq, stands, service, place, ...(workspace && { workspace }), at }]
       : [],
   );
 
@@ -152,7 +157,7 @@ export function waitsScene(scene: WaitsScene, state: ClawtrateState, now: number
   const turns: NonNullable<TaskRows["turns"]> = [];
   cards = ROWS[scene].flatMap((row, index): ServiceWaitCard[] => {
     const { ago = 5, ask = ASK, place = "#desk", reply, service = "slack", stands = "post" } = row;
-    const { from, here, read, readFirst } = row;
+    const { from, here, read, readFirst, workspace } = row;
     const seq = index + 1;
     const [messageId, turnId] = [`asked-${seq}`, `turn-${seq}`];
     const sentAt = now - ago * MINUTE;
@@ -191,6 +196,7 @@ export function waitsScene(scene: WaitsScene, state: ClawtrateState, now: number
       stands,
       service,
       place,
+      ...(workspace && { workspace }),
       at: stands === "start" ? sentAt + 21 * MINUTE : sentAt,
       sentAt,
       messageId,

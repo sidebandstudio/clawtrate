@@ -291,8 +291,19 @@ async function draw(
           : options.away
             ? {
                 ...live,
+                workMachines: [
+                  {
+                    id: "machine-1",
+                    name: "Air",
+                    connected: true,
+                    lastSeenAt: 0,
+                    canDuplicate: true as const,
+                  },
+                ],
                 bots: live.bots.map((bot) =>
-                  options.away!.includes(bot.id) ? { ...bot, worksOn: "machine-1" } : bot,
+                  options.away!.includes(bot.id)
+                    ? { ...bot, worksOn: "machine-1", createdAt: 0, botSequence: 1 }
+                    : bot,
                 ),
               }
             : live;

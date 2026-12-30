@@ -83,7 +83,7 @@ it("#3348: the app's private stream opens only for activity and never resumes a 
   expect(open).toHaveBeenCalledTimes(3);
 });
 
-it.each(["copies", "outside", "absent", "old"] as const)(
+it.each(["copies", "outside", "absent"] as const)(
   "#4270: the app never sends the engine's own answer %s, and the session stays open",
   async (status) => {
     const [socket, peer] = duplexPair();
@@ -235,6 +235,37 @@ it("#3348: input expires in transit and during the last Mac checks before dispat
   engine.activity!(null);
 });
 
+it("#6835: after a stop the Mac answers only once the driver it closed is gone", async () => {
+  const gone = Promise.withResolvers<void>();
+  const typing = Promise.withResolvers<void>();
+  const call: Driver["call"] = async (name, _, stop) => {
+    if (name === "get_desktop_state") {
+      const size = { screen_width: 600, screen_height: 400, scale_factor: 1 };
+      return { details: { ...size, screenshot_width: 600, screenshot_height: 400 }, png: "p" };
+    }
+    typing.resolve();
+    return new Promise((_, reject) => stop.addEventListener("abort", () => reject(stop.reason)));
+  };
+  const host = macComputer(
+    async () => "ready",
+    async () => true,
+    async () => ({ call, close: vi.fn(), gone: gone.promise }),
+  );
+  await host.perform(shot, signal);
+  const stop = new AbortController();
+  const text = host.perform({ action: "type", text: "Hello" }, stop.signal);
+  await typing.promise;
+  stop.abort();
+  expect(await text).toMatchObject({ status: "failed", typed: { count: 0, unsure: true } });
+  const answered = vi.fn();
+  const check = host.perform({ action: "check" }, signal).then(answered);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  expect(answered).not.toHaveBeenCalled();
+  gone.resolve();
+  await check;
+  expect(answered).toHaveBeenCalledWith({ status: "ready" });
+});
+
 it("#3348: a handoff cancels the previous driver before binding the next one", async () => {
   const held = Promise.withResolvers<ComputerResult>();
   const started = Promise.withResolvers<AbortSignal>();
@@ -329,6 +360,33 @@ it.each([
   peer.destroy();
   expect(perform).not.toHaveBeenCalled();
   expect(app.destroyed).toBe(true);
+});
+
+it("#7296: the linked Mac says that an app isn't in front or a press may have gone astray, and an engine from before that hears what it knows", async () => {
+  const perform = vi.fn<ComputerHost["perform"]>(async () => ({ status: "behind" }));
+  const engine = viaMacSession({ perform, close: vi.fn() });
+  const active = actor();
+  engine.activity!(active);
+  expect(await engine.perform(key, signal)).toEqual({ status: "behind" });
+  expect(active.stop).not.toHaveBeenCalled();
+  engine.activity!(null);
+  for (const [id, answer, status] of [
+    [2_000_000, "behind", "failed"],
+    [2_000_000, "elsewhere", "sent"],
+    [3_000_000, "behind", "behind"],
+    [3_000_000, "elsewhere", "elsewhere"],
+    // Only the app's own engine knows this one.
+    [3_000_000, "slow", "failed"],
+  ] as const) {
+    perform.mockResolvedValue({ status: answer });
+    const [app, peer] = duplexPair();
+    acceptComputer(app, () => ({ perform, close: vi.fn() }), vi.fn(), vi.fn());
+    peer.write(`${JSON.stringify(show)}\n${JSON.stringify({ op: "bot", id, action: key })}\n`);
+    let said = "";
+    peer.on("data", (part: Buffer) => (said += part.toString()));
+    await vi.waitFor(() => expect(said).toContain(`{"id":${id},"result":{"status":"${status}"}}`));
+    peer.destroy();
+  }
 });
 
 it("#4192: the linked Mac says when input would land in Clawtrate, and the session stays open", async () => {

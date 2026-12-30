@@ -1209,6 +1209,71 @@ export const useHeldChatLink = () => useContext(HeldChatLink);
 /** Held to come to the window, these do nothing in it. */
 const MODIFIERS = new Set(["Alt", "Control", "Meta", "Shift"]);
 
+/** Closing the warning leaves the same action on the computer's page. */
+export function SavePairing({ home, later }: { home: BotHome; later?: () => void }) {
+  const bridge = useBridge();
+  const [state, setState] = useState<"ready" | "saving" | "failed">("ready");
+  const save = async () => {
+    if (state === "saving") return;
+    setState("saving");
+    const saved = await bridge
+      .invoke({ type: "otherComputerSave", homeId: home.id })
+      .catch(() => false);
+    setState(saved ? "ready" : "failed");
+  };
+  const line = `The connection to ${homeInside(home)} lasts only until you quit Clawtrate.`;
+  const problem = state === "failed" && (
+    <span role="alert" className="form-error">
+      Couldn’t save the connection. Try again when secure storage is available.
+    </span>
+  );
+  const button = (
+    <button
+      type="button"
+      className="button"
+      data-variant="primary"
+      aria-disabled={state === "saving"}
+      onClick={() => void save()}
+    >
+      {state === "saving" ? "Saving…" : "Save again"}
+    </button>
+  );
+  if (!later)
+    return (
+      <div className="facts settings-card">
+        <div className="settings-card-row">
+          <span className="settings-card-text">
+            <span className="settings-card-title other-wrap">{line}</span>
+            {problem}
+          </span>
+          {button}
+        </div>
+      </div>
+    );
+  return (
+    <Dialog
+      kind="confirm"
+      labelledBy="save-pair-title"
+      describedBy="save-pair-line"
+      focusSelf
+      onClose={later}
+      testId="temporary-computer"
+    >
+      <div className="b-confirm">
+        <h2 id="save-pair-title">Couldn’t save this connection</h2>
+        <p id="save-pair-line">{line} You can try again in Settings → Computers.</p>
+        {problem}
+        <div className="b-actions">
+          <button type="button" className="button" onClick={later}>
+            Later
+          </button>
+          {button}
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
 /**
  * Holds the sheet for the window, and opens it for a setup link from another app. A chat link is
  * held for the sidebar (`useHeldChatLink`). `onSsh` goes on to adding a computer over SSH, once the
@@ -1242,6 +1307,10 @@ export function OtherComputerSheetProvider({
   // How an add's wait for a yes ended while its sheet was closed, for the next sheet to say.
   const [missed, setMissed] = useState<SheetProblem | null>(null);
   const { botHomes } = useClawtrateState();
+  const [later, setLater] = useState<string[]>([]);
+  const temporary = botHomes?.find((home) => home.unsavedPairing && !later.includes(home.id));
+  if (later.some((id) => !botHomes?.some((home) => home.id === id && home.unsavedPairing)))
+    setLater(later.filter((id) => botHomes?.some((home) => home.id === id && home.unsavedPairing)));
   // Once it is connected, nothing is left to say of its code.
   if (left !== null && botHomes?.some((home) => home.id === left.homeId && home.connected))
     setLeft(null);
@@ -1362,6 +1431,13 @@ export function OtherComputerSheetProvider({
           </LinkEnterer.Provider>
         </CodeLeftOver.Provider>
       </CodeAddUnderWay.Provider>
+      {!open && !adding && temporary && (
+        <SavePairing
+          key={temporary.id}
+          home={temporary}
+          later={() => setLater((ids) => [...ids, temporary.id])}
+        />
+      )}
       {open && (
         <OpenedLinkTaker.Provider value={taker}>
           <FromSettings.Provider value={settingsOpen}>

@@ -1,0 +1,42 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- dialog "Welcome to Clawtrate":
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your first bot runs on Claude Code. Clawtrate keeps its chats on this Mac.
+  - heading "What your bots run on" [level=3]
+  - list:
+    - listitem:
+      - paragraph: Claude Code
+      - paragraph: Your Claude plan
+      - status: Ready
+    - listitem:
+      - paragraph: Codex
+      - paragraph: Works with any ChatGPT plan, even the free one. Not on this Mac.
+      - button "Set up"
+  - paragraph: You're set.
+  - button "Set up your first bot"
+- dialog "From OpenClaw":
+  - button "Back"
+  - heading "From OpenClaw" [level=2]
+  - button "Close"
+  - paragraph: Runs on
+  - list:
+    - listitem:
+      - checkbox "Otto"
+      - text: Otto Already here · Check for new messages
+    - listitem:
+      - checkbox "Juniper" [checked]
+      - text: Juniper Already here · Check for new messages · 1 file can't be read Claude Code
+    - listitem:
+      - checkbox "Marlow"
+      - text: Marlow Already here · Check for new messages
+    - listitem:
+      - checkbox "Pip"
+      - text: Pip Already here · nothing new
+  - paragraph: Changes you made to a bot here are kept.
+  - button "Bring over what's new"
+- status

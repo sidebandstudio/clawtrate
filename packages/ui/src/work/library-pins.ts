@@ -178,17 +178,6 @@ export function togglePin(
   );
 }
 
-/** Drop the pins of `keys`, files that are gone; nothing is written when none is pinned. */
-export function dropPins(
-  scope: string,
-  fallback: string | null,
-  botId: string,
-  keys: readonly string[],
-): void {
-  const pins = readPins(scope, fallback, botId);
-  if (pins.some((pin) => keys.includes(pin.key))) write(scope, botId, withoutPins(pins, keys));
-}
-
 /** Forget what was read, so the next read is from storage again, as after a restart (tests). */
 export function forgetHeldPins(): void {
   held.clear();
@@ -204,8 +193,6 @@ export type LibraryPins = {
   rankOf: (key: string, also?: readonly string[]) => number | undefined;
   /** Pin the file now under `key`, or unpin it and each of `also`. */
   toggle: (key: string, also?: readonly string[]) => void;
-  /** Drop pins whose files are gone, without a word. */
-  drop: (keys: readonly string[]) => void;
 };
 
 /** One bot's pins on the gateway connected now. With no gateway known, none, and none kept. */
@@ -239,17 +226,5 @@ export function useLibraryPins(
     },
     [scope, fallback, botId, keysOf],
   );
-  const drop = useCallback(
-    (keys: readonly string[]) => {
-      if (scope !== null)
-        dropPins(
-          scope,
-          fallback,
-          botId,
-          keys.flatMap((key) => matchingKeys(key, taskKey)),
-        );
-    },
-    [scope, fallback, botId, taskKey],
-  );
-  return { available: scope !== null, rankOf, toggle, drop };
+  return { available: scope !== null, rankOf, toggle };
 }

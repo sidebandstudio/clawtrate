@@ -10,8 +10,11 @@ import {
   type CopyPlan,
   type CopyRow,
   type GatewayAccount,
+  type WorkMachine,
 } from "@clawtrate/core";
+import { OWNER_DOES, runsComputer } from "../access.ts";
 import { atStart, engineMachine } from "../format.ts";
+import { awayLine } from "./works-on-words.ts";
 import { EFFORT_LABEL } from "./words.ts";
 
 /** Whether this connection can duplicate: offline and below admin are said, never offered. */
@@ -31,14 +34,22 @@ export function copyUnavailable(name: string, offer: CopyOffer, on?: string): st
   return null;
 }
 
-/**
- * Why Duplicate… isn't offered for this bot on this connection; null when it is. A bot on another
- * computer is offered too: the engine says when that computer isn't there for its copy.
- */
-export const duplicateReason = (
-  bot: Pick<Bot, "name">,
+/** Why Duplicate… isn't offered for this bot on this connection, or null when it is. */
+export function duplicateReason(
+  bot: Pick<Bot, "name" | "worksOn" | "createdAt" | "botSequence">,
   connection: ConnectionState,
-): string | null => copyUnavailable(bot.name, copyOffer(connection), engineMachine(connection));
+  machines?: readonly WorkMachine[],
+): string | null {
+  const why = copyUnavailable(bot.name, copyOffer(connection), engineMachine(connection));
+  if (why || bot.worksOn === undefined) return why;
+  if (!runsComputer(connection)) return OWNER_DOES;
+  const machine = machines?.find((each) => each.id === bot.worksOn);
+  if (!machine?.canDuplicate)
+    return `${bot.name} works on another computer, so Clawtrate can't duplicate it yet.`;
+  if (connection.engine && (bot.createdAt === undefined || bot.botSequence === undefined))
+    return `Clawtrate can't verify when ${bot.name} was created. Reconnect and try again.`;
+  return !machine.connected || machine.twoConnected ? awayLine(machine) : null;
+}
 
 export const NAME_LABEL = "Name of the copy";
 export const defaultCopyName = (name: string) => `${name} copy`;
@@ -186,6 +197,10 @@ export function unconfirmedLine(name: string, listed: boolean | null, on?: strin
     ? `Couldn't confirm creation. ${who} lists a bot called ${name}. Open it to review it.`
     : `Couldn't confirm creation. ${who} doesn't list a bot called ${name}.`;
 }
+
+/** Above a form that stays while the app is on another computer than `on`, the one it is for. */
+export const keptForLine = (on: string): string =>
+  `Clawtrate is now connected to another computer. What you typed stays here. Go back to ${on} to finish.`;
 
 /** Why Duplicate's dialog no longer applies: another computer, or a new connection. */
 export function elsewhereLine(where: "gateway" | "connection"): string {

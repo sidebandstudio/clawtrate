@@ -12,7 +12,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { scriptFor, STEER_ME, STEERED } from "../apps/desktop/src/engine/scripted-agents.ts";
 import { startHostRuntime, type EngineHostRuntime } from "../apps/desktop/src/host/runtime.ts";
 import { createAccessToken, startWebHost } from "../apps/desktop/src/web-host/server.ts";
@@ -20,10 +20,12 @@ import {
   ScriptedAgent,
   type AgentAdapter,
   type ScriptStep,
+  type ScriptedAgentOptions,
   type TurnInput,
 } from "../packages/agents/src/index.ts";
 import { startEngine, type Engine } from "../packages/engine/src/index.ts";
 import { AGENTS } from "../packages/engine/src/wire/frames.ts";
+import { WORKOUT_COLLECTIONS, workoutsHtml } from "../tools/sample-apps.ts";
 
 /** What the scripts say, for the checks that look for it. */
 export const SAID = {
@@ -45,6 +47,7 @@ export const SAID = {
   startedSlow: "I started a task for the path.",
   draftAfter: "Want it shorter?",
   draftText: "Fair. Mine sits on two open projects and says so in the readme.",
+  draftAgain: "Fair. Mine sits on three open projects and says so in the readme.\r\nThanks.",
   planned: "I wrote the plan.",
   readThenPlanned: "I read this task, then wrote the plan.",
   revised: "I revised the plan.",
@@ -194,12 +197,75 @@ const work = (
   more: Partial<Extract<ScriptStep, { type: "work" }>> = {},
 ): ScriptStep => ({ type: "work", id, kind, title, ...more });
 
+/** The same designs whether the bot makes them in this run or they are already in Apps. */
+export const workouts = () =>
+  ({
+    name: "Workouts",
+    icon: "dumbbell",
+    tint: "green",
+    collections: WORKOUT_COLLECTIONS,
+    html: workoutsHtml(),
+  }) as const;
+
+export const addSetDesign = () => ({
+  note: "Call it Add set.",
+  adds: [
+    {
+      key: "sets",
+      fields: [
+        { key: "unit", type: "text", label: "Unit", required: true, default: "kg" } as const,
+      ],
+    },
+  ],
+  html: workoutsHtml().replaceAll("Log set", "Add set"),
+});
+
 /**
  * The script a turn plays, by a phrase in its message; undefined for the web host's own. `asks`:
  * its session was opened to ask first, so a change waits on the person, as an agent's does.
  */
 function scriptOf(turn: TurnInput, asks: boolean): ScriptStep[] | undefined {
   const { text } = turn;
+  if (text === "Make a workout tracker")
+    return [
+      { type: "tool", id: "guide", tool: "list_apps", input: { making: true } },
+      {
+        type: "tool",
+        id: "make-workouts",
+        tool: "make_app",
+        input: workouts(),
+      },
+      { type: "say", pieces: ["Here’s your tracker."] },
+    ];
+  const app = /^> About the app "Workouts" \(id (\S+)\)\n\nCall it Add set$/.exec(text)?.[1];
+  if (app)
+    return [
+      {
+        type: "tool",
+        id: "revise-workouts",
+        tool: "revise_app",
+        input: { app, ...addSetDesign() },
+      },
+      { type: "say", pieces: ["You can try the new design now."] },
+    ];
+  // A partial answer after the engine refuses a reference from an earlier run.
+  if (text.includes("Use yesterday's message for the morning brief."))
+    return [
+      {
+        type: "tool",
+        id: "publish-brief",
+        tool: "publish_brief",
+        input: {
+          title: "Morning brief",
+          needs_you: [],
+          overnight: [],
+          today: [
+            { text: "Packing list", sources: [{ kind: "message", id: "old-task:message:84" }] },
+          ],
+        },
+      },
+      { type: "say", pieces: ["I checked the list."] },
+    ];
   // "Routine tool <tool> <input as JSON>": the bot calls its routine tool with that input, then
   // says what the call read back, as an agent tells the person what it found.
   const routine = /^Routine tool (\w+) (\{.*\})$/.exec(text);
@@ -341,6 +407,11 @@ function scriptOf(turn: TurnInput, asks: boolean): ScriptStep[] | undefined {
     const pieces = LONG_REPLY.match(/[\s\S]{1,500}/g)!;
     return [{ type: "say", pieces }];
   }
+  const projects = /\bdraft with (four|five) projects\b/i.exec(text)?.[1];
+  if (projects)
+    return [{ type: "say", pieces: [DRAFT_REPLY.replace("two open", `${projects} open`)] }];
+  if (/\bdraft another\b/i.test(text))
+    return [{ type: "say", pieces: [DRAFT_REPLY.replace(SAID.draftText, SAID.draftAgain)] }];
   if (/\bdraft one\b/i.test(text)) return [{ type: "say", pieces: [DRAFT_REPLY] }];
   if (/\bnarrate\b/i.test(text))
     return [
@@ -514,10 +585,17 @@ export type ScriptEngine = {
 };
 
 export type ScriptEngineOptions = {
+  /** A check's own steps for a turn, or undefined to play the usual script. */
+  answer?: (
+    turn: TurnInput,
+    session: Parameters<AgentAdapter["openSession"]>[0],
+  ) => ScriptStep[] | undefined;
   /** Its agent steers a running turn with a message sent into it. */
   canSteer?: boolean;
   /** How its agent names a task; without it, it has none and names nothing. */
   nameTask?: (text: string) => string;
+  /** The model and effort its agent reports it runs on; without it, it reports none. */
+  ran?: ScriptedAgentOptions["ran"];
 };
 
 export async function startScriptEngine(options: ScriptEngineOptions = {}): Promise<ScriptEngine> {
@@ -532,20 +610,25 @@ export async function startScriptEngine(options: ScriptEngineOptions = {}): Prom
     options.nameTask === undefined
       ? {}
       : { nameTask: async ({ text }: { text: string }) => options.nameTask!(text) };
+  // An agent's report comes with its session's id.
+  const reporting = () =>
+    options.ran === undefined ? {} : { sessionId: randomUUID(), ran: options.ran };
   const adapter: AgentAdapter = {
     kind: "scripted",
     capabilities: () => new ScriptedAgent({ turns: [], ...capabilities }).capabilities(),
     ...naming,
     async openSession(input) {
       const script: ScriptStep[][] = [];
-      const agent = new ScriptedAgent({ turns: script, clock, ...capabilities });
+      const agent = new ScriptedAgent({ turns: script, clock, ...capabilities, ...reporting() });
       const session = await agent.openSession(input);
       const asks = input?.permissionMode === "ask";
       return {
         subscribe: (listener) => session.subscribe(listener),
         startTurn(turn) {
           turns.push(turn);
-          script.push(scriptOf(turn, asks) ?? scriptFor(turn.text));
+          script.push(
+            options.answer?.(turn, input) ?? scriptOf(turn, asks) ?? scriptFor(turn.text),
+          );
           return session.startTurn(turn);
         },
         async steerTurn(steer) {

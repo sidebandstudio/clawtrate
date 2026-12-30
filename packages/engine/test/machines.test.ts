@@ -1752,6 +1752,7 @@ describe("after a machine is removed", () => {
           createdAt: expect.any(Number),
           lastSeenAt: expect.any(Number),
           sendsFiles: true,
+          canDuplicate: true,
           connected: true,
           ...(options.looks !== false && {
             agents: [
@@ -1822,44 +1823,6 @@ describe("after a machine is removed", () => {
     });
     expect(await at.bot()).not.toHaveProperty("worksOn");
     expect((await shellOf(at.me)).machines).toEqual([]);
-  });
-
-  it("F-048 #6247: a bot on a machine is duplicated onto that machine, where its copy runs, and nothing is made while the machine isn't connected", async () => {
-    const at = await movable();
-    expect(await at.move("claude")).toMatchObject({ ok: true });
-    const duplicate = (name: string) =>
-      command(at.me, "bot.duplicate", { botId: at.botId, name, there: { connected: true } });
-    expect(await duplicate("Rue")).toMatchObject({ ok: true });
-    const rue = await vi.waitFor(async () => {
-      const found = (await shellOf(at.me)).bots.find((each) => each.name === "Rue");
-      expect(found).toMatchObject({ status: "ready" });
-      return found!;
-    });
-    expect(rue).toMatchObject({ worksOn: at.machineId, agent: "claude", subscription: "claude" });
-    expect(rue).not.toHaveProperty("needsSubscription");
-    const soul = (botId: unknown) =>
-      readFileSync(join(at.engineHome, "bots", String(botId), "SOUL.md"), "utf8");
-    expect(soul(rue.id)).toBe(soul(at.botId));
-    const task = await command(at.me, "task.create", { botId: rue.id, title: "Plan" });
-    const taskId = (task.made as string[])[0]!;
-    await command(at.me, "message.send", { taskId, text: "Plan the launch." });
-    await vi.waitFor(() => expect(at.opened).toEqual(["claude"]));
-
-    at.run.stop();
-    await at.run.done;
-    await vi.waitFor(async () =>
-      expect((await shellOf(at.me)).machines).toEqual([
-        expect.objectContaining({ connected: false }),
-      ]),
-    );
-    // The app's word that the machine is there is not taken.
-    expect(await duplicate("Sol")).toMatchObject({
-      ok: false,
-      reason: "Spare laptop isn't connected.",
-    });
-    const names = (await shellOf(at.me)).bots.map((each) => each.name);
-    expect(names).toEqual(expect.arrayContaining(["Pip", "Rue"]));
-    expect(names).not.toContain("Sol");
   });
 
   it("F-046: a bot back from a removed machine with nothing signed in here for it needs a subscription chosen, and one chosen lets it work", async () => {

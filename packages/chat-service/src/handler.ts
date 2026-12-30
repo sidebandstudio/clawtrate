@@ -42,7 +42,10 @@ export const FILES_A_MINUTE = 60;
 export const FILES_A_DAY = 1_000;
 const COOKIE = "__Host-clawtrate-link";
 
-export type Handler = (request: Request, client: string) => Promise<Response>;
+export type Handler = {
+  (request: Request, client: string): Promise<Response>;
+  expire(): void;
+};
 
 /**
  * Pages with a way into Clawtrate, for a button in Slack or Discord, which open only web addresses:
@@ -67,10 +70,17 @@ export const SOCKETS_A_DAY = 500;
 export const networkOf = (client: string): string =>
   client.includes(":") ? client.split("::")[0]!.split(":").slice(0, 4).join(":") : client;
 /** Asked before a socket reaches a room, so an invented engine costs nothing but this. */
-export function createSocketLimit(now: () => number): (network: string) => boolean {
+export function createSocketLimit(now: () => number) {
   const minute = minuteLimit(SOCKETS_A_MINUTE, now);
   const day = minuteLimit(SOCKETS_A_DAY, now, DAY);
-  return (network) => minute(network) && day(network);
+  const sockets = (network: string) => minute(network) && day(network);
+  return Object.assign(sockets, {
+    expire() {
+      const at = now();
+      minute.expire(at);
+      day.expire(at);
+    },
+  });
 }
 
 async function readBody(request: Request): Promise<Uint8Array<ArrayBuffer> | null> {
@@ -196,21 +206,22 @@ export function createHandler(parts: Parts): Handler {
 
   const back = async (url: URL, request: Request): Promise<Response> => {
     const [engineId, secret, state, more] = (url.searchParams.get("state") ?? "").split(".");
-    const code = url.searchParams.get("code");
+    const given = url.searchParams.get("code");
+    const code = given && given.length <= 2048 ? given : null;
     if (!engineId || !engineIdOf(`/engine/${engineId}`) || !secret || !state || more !== undefined)
       return page(410, PAGES.over);
     const name = `${engineId}.${secret}`;
-    const admin = !code && url.searchParams.get("error") === NOT_ALLOWED;
+    const admin = !given && url.searchParams.get("error") === NOT_ALLOWED;
     const taken = await parts.engine(engineId).returned(name, {
       state,
       cookie: cookieOf(request),
-      code: code && code.length <= 2048 ? code : null,
+      code,
       admin,
     });
     if (taken === null) return page(410, PAGES.over);
     if (taken === "refused") return page(200, PAGES.refused);
     const link = `clawtrate://chat-link?${new URLSearchParams({ request: name, code: taken.code })}`;
-    return page(200, admin ? PAGES.admin : PAGES.back, link);
+    return page(200, admin ? PAGES.admin : code === null ? PAGES.refused : PAGES.back, link);
   };
 
   /** The raw body when Slack signed it, lately. */
@@ -369,7 +380,15 @@ export function createHandler(parts: Parts): Handler {
     return Response.json(came);
   };
 
-  return async (request, client) => {
+  const expire = () => {
+    const at = parts.now();
+    pages.expire(at);
+    pagesToday.expire(at);
+    files.expire(at);
+    filesToday.expire(at);
+  };
+  const handle = async (request: Request, client: string) => {
+    expire();
     const url = new URL(request.url);
     const { pathname } = url;
     const { method } = request;
@@ -400,11 +419,13 @@ export function createHandler(parts: Parts): Handler {
       const returning = pathname === "/slack/return" || pathname === "/discord/return";
       if (name === undefined && !returning) return answer(404);
       if (method !== "GET") return answer(405);
-      if (!pages(client) || !pagesToday(client)) return answer(429);
+      const network = networkOf(client);
+      if (!pages(network) || !pagesToday(network)) return answer(429);
       return name !== undefined ? await openLink(name, request) : await back(url, request);
     } catch {
       parts.log("A request failed.");
       return answer(500);
     }
   };
+  return Object.assign(handle, { expire });
 }

@@ -1,6 +1,7 @@
 // A thread's chat with a bot (#4187): files that come with a message, the order in a thread, and
 // a new chat. Stand-ins only, on loopback.
 import { expect, it } from "vitest";
+import { FIGURES_TEXT, NAMED_FILE_TEXT, TRASH_TEXT } from "../src/situation.ts";
 import { CHANNEL, chatEngine, chatService, DIRECT, soon } from "./chat-service-stand-in.ts";
 
 const NOTES = { id: "F1", name: "notes.txt", type: "text/plain", size: 11 };
@@ -64,6 +65,9 @@ it("#4187: a text file the person attached is given as text with its message, ne
   expect(context!.match(/<\/attached-files>/g)).toHaveLength(1);
   expect(context!.endsWith("</attached-files>")).toBe(true);
   expect(engine.opened[0]!.instructions).not.toContain("Petrel");
+  // A run that opens no file isn't told where to look for one, nor to run a command.
+  for (const words of [NAMED_FILE_TEXT, TRASH_TEXT, FIGURES_TEXT])
+    expect(engine.opened[0]!.instructions).not.toContain(words);
 
   // It goes with its own message alone: later the bot knows that it was there, and to ask for it.
   service.deliver(linkId, { threadId: "100.1", text: "And the others?" });

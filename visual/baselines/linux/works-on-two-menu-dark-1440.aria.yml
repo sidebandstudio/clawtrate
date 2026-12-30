@@ -151,7 +151,7 @@
       - button "Knowledge"
     - region "Permissions":
       - heading "Permissions" [level=3]
-      - text: Ask before changes Otto asks you before it changes anything or runs a command that changes something.
+      - text: Ask before changes Otto can change or delete files and run commands without checking with you.
       - switch "Ask before changes"
       - button "Rules None"
     - region "Where it works":
@@ -176,7 +176,8 @@
     - paragraph: No skills yet.
     - button "Add skill"
     - heading "Manage" [level=3]
-    - button "Duplicate…"
+    - button "Duplicate…" [disabled]
+    - button "About Duplicate"
     - button "Export…"
     - button "Delete bot…"
   - status

@@ -63,7 +63,15 @@ function entryOf(client: EngineClient, chatId: string, entry: BotTeamEntry): Tea
   if (entry.kind === "request") {
     const { request } = entry;
     return drawnAs(request) === "approval"
-      ? { ...from, kind: "approval", card: approvalCard(request, botId) }
+      ? {
+          ...from,
+          kind: "approval",
+          card: approvalCard(
+            request,
+            botId,
+            client.state.bots.find((bot) => bot.id === botId)?.rules,
+          ),
+        }
       : { ...from, kind: "question", card: questionCard(request) };
   }
   const handed = entry.files.map((file) => {

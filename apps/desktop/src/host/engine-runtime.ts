@@ -18,6 +18,7 @@ import {
   NotAvailable,
   type EngineClient,
   type StartRecovery,
+  workFileForSave,
 } from "@clawtrate/engine-client";
 import { randomBytes, randomUUID } from "node:crypto";
 import { googleHost } from "./google.ts";
@@ -89,6 +90,8 @@ function welcomedBy(client: EngineClient, engineId: string): Promise<void> {
 
 const engineUrl = (port: number) => `ws://127.0.0.1:${port}/ws`;
 
+export { engineUrl as loopbackEngineUrl };
+
 export async function startEngineRuntime(
   options: EngineRuntimeOptions,
 ): Promise<EngineHostRuntime> {
@@ -123,8 +126,10 @@ export async function startEngineRuntime(
     showsMailFiles: true,
     showsT3Code: true,
     showsDrafts: true,
+    showsNeedsPlan: true,
     readsProgress: true,
     showsServiceWaits: true,
+    showsWorkspaces: true,
     // The local owner's client notices an engine that stops answering on an open connection (#2576).
     liveness: true,
   });
@@ -225,6 +230,7 @@ export async function startEngineRuntime(
     session: (policy, recovery = createStartRecovery()) =>
       windowSession(client, policy, attached === null, attached?.retry, recovery),
     handedFile: (stamp, taskId, fileId) => handedForSave(client, stamp, taskId, fileId),
+    workFile: (stamp, file) => workFileForSave(client, stamp, file),
     reattach: attach,
     detach,
     async stop() {

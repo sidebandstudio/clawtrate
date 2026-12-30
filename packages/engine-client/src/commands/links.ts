@@ -2,9 +2,15 @@
 // chip, and names the chips' tasks on the send (`linkKeys`). Only those are sent as `links`, which
 // the engine lets the task's bot read: a link in the text, typed or pasted, is text and grants
 // nothing.
-import { MAX_ARCHIVED_LISTED, threadLinkMarkdown, type LinkedThread } from "@clawtrate/core";
+import {
+  MAX_ARCHIVED_LISTED,
+  rowsReadOn,
+  threadLinkMarkdown,
+  type LinkedThread,
+} from "@clawtrate/core";
 import { LINK_ARCHIVED, LINK_GONE, type Task } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
+import { NotAvailable } from "../errors.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers } from "../session.ts";
 
@@ -24,12 +30,17 @@ export const botOf = (client: EngineClient, taskId: string) =>
     .flat()
     .find((task) => task.key === taskId)?.botId;
 
+/** It isn't known whether a chip's task is there: the send can be tried again as it is. */
+export const LINKS_NOT_READ = "Its tasks couldn't be read. Send it again.";
+
 /**
  * The refusal of a chip whose task the list no longer holds, in the engine's words and with what
- * became of it: archived when one of the bots' archived tasks (`botId`'s first) is it, else gone,
- * as when that read fails.
+ * became of it: archived when one of the bots' archived tasks (`botId`'s first) is it, else gone.
+ * Neither is known, and no task is named, while the list is still arriving on this connection or
+ * when the connection ends before the archived ones are read.
  */
 async function unlisted(client: EngineClient, botId: string | undefined, key: string) {
+  if (rowsReadOn(client.state) === null) return new Error(LINKS_NOT_READ);
   return (await archived(client, botId, key))
     ? new EngineRefusal(LINK_ARCHIVED, key, "archived")
     : new EngineRefusal(LINK_GONE, key, "gone");
@@ -43,8 +54,10 @@ async function archived(client: EngineClient, botId: string | undefined, key: st
       const { tasks } = (await client.read("tasks.archived", read)) as { tasks: Task[] };
       if (tasks.some((task) => task.id === key)) return true;
     }
-  } catch {
-    // Not known: it is not there to link.
+  } catch (error) {
+    // The engine's own no: it is not there to link.
+    if (!(error instanceof EngineRefusal || error instanceof NotAvailable))
+      throw new Error(LINKS_NOT_READ, { cause: error });
   }
   return false;
 }

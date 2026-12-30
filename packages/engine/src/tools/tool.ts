@@ -24,7 +24,8 @@ import { REPORT_ID_PREFIX } from "../worker.ts";
 import type { FileStore } from "./files.ts";
 import type { OfferedFile } from "../offer.ts";
 import type { OutgoingFile } from "./outgoing.ts";
-import type { CanAsk, FilesRefused, MemoryScope } from "../wire/frames.ts";
+import type { CanAsk, ChatGoing, FilesRefused, MemoryScope } from "../wire/frames.ts";
+import type { ChatApproved } from "../turns/chat-note.ts";
 import type { TurnSignIn } from "./sign-in.ts";
 import type { HelpReach } from "./check-bot.ts";
 import type { RunChecks } from "./run-checks.ts";
@@ -61,6 +62,8 @@ export interface ToolContext {
   readonly skills?: OwnSkills | undefined;
   /** The engine's time. */
   now?(): number;
+  /** The engine's log. A line holds nothing of a page, a file, a person or a bot. */
+  readonly log?: (line: string) => void;
   /** What `check_bot` looks at besides the programs; undefined until the engine server listens. */
   help?(): HelpReach | undefined;
   /** What a run that called `check_bot` is held to from there (`run-checks.ts`). */
@@ -105,6 +108,11 @@ export interface ToolContext {
   readonly noAccess?: true;
   /** The files the call would send, as they were when the person said yes to it (`asking.ts`). */
   readonly approved?: readonly OutgoingFile[];
+  /**
+   * What of its chat the call may send along: what would have gone as the card said it
+   * (`Tool.sends`). Absent for a call nobody was asked about.
+   */
+  readonly approvedChat?: ChatApproved;
   /** Runs a write of the bot's memory (`MemoryPlace.saving`); absent where none is told. */
   saving?(file: string, scope: MemoryScope, save: () => void): void;
   /** Removes the stored files no task holds. */
@@ -329,7 +337,9 @@ export function nextAskId(context: ToolContext, tool: string, same: unknown): st
  * The task an earlier attempt of `turn` started already for the same request, when `turn` retries a
  * turn that stopped on a usage limit: from the failed turns it retries, oldest first, each in the
  * order it made them, the first task started with the same tool, for the same bot, from exactly the
- * same text with the same files, by their names and bytes, that `found` does not hold yet. The text
+ * same text with the same files, by their names and bytes, that `found` does not hold yet. With no
+ * such task, one whose text is otherwise the same (`sameWords`), while every one like it was asked
+ * in the same text: of two that differ, neither is taken for the other. The text
  * is the message the task's first turn was started with, never a later one. A `start_task` that
  * hands the work over is never found: its turn ends handed off, not on a usage limit. Nor is a task
  * whose first turn stopped on a usage limit itself, or was cancelled, its message with it.
@@ -350,11 +360,12 @@ export function askedBefore(
   if (ask.tool === "start_task" && ask.handoff !== undefined) return undefined;
   const body = typeof ask.text === "string" ? ask.text.trim() : "";
   if (body === "") return undefined;
+  // `message_bot` sends its text as given, `start_task` without the blanks at its ends.
+  const text = ask.tool === "message_bot" ? String(ask.text) : body;
   const files = ask.files ?? [];
+  const alike: { handoff: Handoff; ran: Turn; text: string }[] = [];
   for (const handoff of retriedTurns(state, turn).flatMap((id) => state.handoffsOf(id))) {
-    if (found.has(handoff.taskId) || handoff.tool !== ask.tool || handoff.botId !== ask.botId) {
-      continue;
-    }
+    if (handoff.tool !== ask.tool || handoff.botId !== ask.botId) continue;
     if (handoff.tool === "start_task" && (handoff.replyBack || handoff.taskOnly)) continue;
     const ran = handoff.turnId === null ? undefined : state.turn(handoff.turnId);
     if (ran === undefined) continue;
@@ -367,12 +378,27 @@ export function askedBefore(
       asked.files.every(
         ({ id, name }, at) => name === files[at]!.name && state.fileHash(id) === files[at]!.hash,
       );
-    if (!same || asked.text !== body) continue;
-    // A retry must neither read a reply from another computer nor repeat the request.
-    if (turn.worksOn !== undefined && ran.worksOn !== turn.worksOn) return OTHER_COMPUTER;
-    return handoff;
+    if (same && sameWords(asked.text) === sameWords(text)) {
+      alike.push({ handoff, ran, text: asked.text });
+    }
   }
-  return undefined;
+  const left = alike.filter(({ handoff }) => !found.has(handoff.taskId));
+  const first =
+    left.find((each) => each.text === text) ??
+    (new Set(alike.map((each) => each.text)).size === 1 ? left[0] : undefined);
+  if (first === undefined) return undefined;
+  // A retry must neither read a reply from another computer nor repeat the request.
+  if (turn.worksOn !== undefined && first.ran.worksOn !== turn.worksOn) return OTHER_COMPUTER;
+  return first.handoff;
+}
+
+/**
+ * `text` without the blanks at its ends that change nothing it says. The first line of several
+ * keeps its indentation: in code or YAML that is part of what was asked.
+ */
+function sameWords(text: string): string {
+  const body = text.trim();
+  return body.includes("\n") ? text.trimEnd().replace(/^(?:[^\S\n]*\n)+/, "") : body;
 }
 
 /** A task a call started, or found started already by an earlier attempt of its turn. */
@@ -514,23 +540,28 @@ export class ToolRefusal extends Error {
   readonly files: FilesRefused | undefined;
   /** As `ToolResult.placed`: a refused call that keeps what it did by its work item. */
   readonly placed: ((itemId: string) => void) | undefined;
+  /** What went wrong as the call's row says it, where the message also tells the bot what to do. */
+  readonly forPerson: string | undefined;
   constructor(
     message?: string,
     {
       title,
       files,
       placed,
+      forPerson,
       ...options
     }: ErrorOptions & {
       title?: string | undefined;
       files?: FilesRefused;
       placed?: (itemId: string) => void;
+      forPerson?: string;
     } = {},
   ) {
     super(message, options);
     this.title = title;
     this.files = files;
     this.placed = placed;
+    this.forPerson = forPerson;
   }
 }
 
@@ -612,6 +643,14 @@ export interface Tool<Shape extends z.ZodRawShape = z.ZodRawShape> {
     input: z.infer<z.ZodObject<Shape>>,
     context: ToolContext,
   ): Promise<readonly OutgoingFile[] | undefined>;
+  /**
+   * For a tool that messages another bot: what of its chat the call would send along now, for the
+   * card to say (`said`, undefined for none). `run` gets `approved` as `context.approvedChat`.
+   */
+  sends?(
+    input: z.infer<z.ZodObject<Shape>>,
+    context: ToolContext,
+  ): { said?: ChatGoing; approved: ChatApproved } | undefined;
   /**
    * Whether a call would find what an earlier attempt of its turn did already, and so do nothing
    * (`madeAlready`), or only show the person a card to make it from: nobody is asked about it, and it

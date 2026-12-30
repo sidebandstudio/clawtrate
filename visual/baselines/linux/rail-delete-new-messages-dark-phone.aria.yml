@@ -1,0 +1,6 @@
+- dialog "Delete “Certificate renewal warning”?":
+  - heading "Delete “Certificate renewal warning”?" [level=2]
+  - paragraph: This removes the task and its conversation from this Mac. It can't be undone. What Otto saved to memory during it stays.
+  - alert: This chat has new messages.
+  - button "Cancel"
+  - button "Delete"

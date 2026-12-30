@@ -1,6 +1,8 @@
 // How many of a waiting message's files show under its words (`ShelfFiles`), by their widths alone.
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { filesThatFit } from "../src/ShelfFiles.tsx";
+import { filesThatFit, ShelfFiles } from "../src/ShelfFiles.tsx";
 
 const row = { more: 40, gap: 10, room: 200 };
 
@@ -27,4 +29,18 @@ describe("#6306: the files under a waiting message", () => {
     expect(filesThatFit([500, 500, 500], row)).toBe(1);
     expect(filesThatFit([500, 60, 60, 60, 60], row)).toBe(3);
   });
+});
+
+it("#6484: queued copies keep their positions across other files and the surviving file stands alone", () => {
+  const map = { fileName: "café.txt", mimeType: "text/plain", sizeBytes: 15 };
+  const show = (files: (typeof map)[]) =>
+    renderToStaticMarkup(createElement(ShelfFiles, { files })).replace(/<[^>]*>/g, "");
+  expect(
+    show([
+      map,
+      { ...map, fileName: "blank.txt", sizeBytes: 0 },
+      { ...map, fileName: "cafe\u0301.txt" },
+    ]),
+  ).toContain("café.txt 1 of 2 · 15 B blank.txt 0 B cafe\u0301.txt 2 of 2 · 15 B");
+  expect(show([map])).toContain("café.txt 15 B");
 });

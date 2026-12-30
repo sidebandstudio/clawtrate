@@ -117,18 +117,24 @@ export async function sentWithLinks(page: Page, unlinked = false): Promise<void>
   );
 }
 
+/** Otto's task the draft can link, listed beside the open one. */
+export const BACKUP = "agent:otto:backup-check";
+
 /**
  * The page open on the task with one chip kept in its draft, as "@" leaves one: the task's own
- * thread, or another of the bot's tasks. Its key.
+ * thread, another of the bot's tasks or `BACKUP`. Its key.
  */
-export async function withKeptChip(page: Page, which: "own" | "other"): Promise<string> {
+export async function withKeptChip(
+  page: Page,
+  which: "own" | "other" | typeof BACKUP,
+): Promise<string> {
   await openFixture(page, OPEN);
   const key = await page.evaluate(
     ({ task, which }) => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
       const state = clawtrateFixture.getState();
-      const key =
-        which === "own" ? task : state.tasksByBot.otto!.find((each) => each.key !== task)!.key;
+      const other = () => state.tasksByBot.otto!.find((each) => each.key !== task)!.key;
+      const key = which === "own" ? task : which === "other" ? other() : which;
       // These chips are the engine's: a draft there is kept per engine, by its id.
       const draft = `engine:${state.connection.gatewayId}|${task}`;
       localStorage.setItem(`clawtrate.draft-tasks.${draft}`, JSON.stringify([key]));

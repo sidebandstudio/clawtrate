@@ -1,7 +1,13 @@
 // A bot's memory on the engine, in three groups, and the words for each item's source. Plain
 // functions with no React, so the iPhone's memory screen reads the same groups and words.
 
-import { engineRowTitle, type MemoryEntry, type MemoryFile } from "@clawtrate/core";
+import {
+  engineRowTitle,
+  type ImportProduct,
+  type MemoryEntry,
+  type MemoryFile,
+} from "@clawtrate/core";
+import { PRODUCT_NAMES } from "../engine-lines.ts";
 import { daysAgo, listDay, rowTime } from "../format.ts";
 
 export const ABOUT_YOU = "About you";
@@ -14,13 +20,21 @@ export const conversationLine = (bot: string) =>
 export const profileOffLine = (bot: string) =>
   `${bot} doesn't use your profile, so About you isn't shown here.`;
 export const NOTES = "Notes";
-export const notesLine = (bot: string) => `Files ${bot} wrote for itself.`;
+/** Under Notes: who wrote one that was brought over isn't known (#6692), so then it isn't said. */
+export const notesLine = (bot: string, notes: readonly MemoryFile[] = []) =>
+  notes.some((note) => note.broughtFrom !== undefined)
+    ? `Files in ${bot}'s memory.`
+    : `Files ${bot} wrote for itself.`;
 export const BACK_TO_MEMORY = "Back to memory";
 export const USES_PROFILE = "Uses your profile";
 /** What a forgotten item's Undo stands beside: "Forgot “…”", cut at 60 characters. */
 export const forgotLine = (text: string) =>
   `Forgot “${text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text}”`;
-export const usesProfileLine = (bot: string) => `${bot} gets what you've shared in About you.`;
+/** Under an item that stands in place of its Forget, before its file's name. */
+export const TOO_LARGE_TO_FORGET =
+  "This note is too large to forget here. Edit the original file to remove it.";
+export const usesProfileLine = (bot: string, on = true) =>
+  `${bot} ${on ? "gets" : "doesn't get"} what you've shared in About you.`;
 
 /** Over the page of a memory longer than a turn is given, beside Preview context. */
 export const tooLongLine = (bot: string) =>
@@ -62,15 +76,22 @@ export function readingStops({ personal, bot, tasks }: MemoryGroups): ReadonlySe
   ]);
 }
 
+const fromApp = (product: ImportProduct) => `From ${PRODUCT_NAMES[product]}`;
+
 /** A bot's name and a conversation's name, by id; null for one the app no longer has. */
 export type MemoryNames = {
   bot: (botId: string) => string | null;
   task: (taskId: string) => string | null;
 };
 
-/** "You", "Pip in Plan the week" or "Earlier", then when it last changed: "You · 5:36 PM". */
+/**
+ * "You", "Pip in Plan the week" or "Earlier", then when it last changed: "You · 5:36 PM". One brought
+ * over says from where and that the time is when it came: "From OpenClaw · Brought over 5:36 PM".
+ */
 export function memorySourceLine(entry: MemoryEntry, names: MemoryNames, now = Date.now()): string {
-  const { source } = entry;
+  const { source, broughtFrom } = entry;
+  if (broughtFrom !== undefined)
+    return `${fromApp(broughtFrom)} · Brought over ${rowTime(entry.updatedAt, now)}`;
   let who: string;
   if (source.by === "person") who = "You";
   else if (source.by === "earlier") who = "Earlier";
@@ -82,10 +103,35 @@ export function memorySourceLine(entry: MemoryEntry, names: MemoryNames, now = D
   return `${who} · ${rowTime(entry.updatedAt, now)}`;
 }
 
+/** Said after the source of a memory whose chat isn't among the bot's: nothing opens it (#6696). */
+export const SOURCE_CHAT_GONE = "Its chat is settled or deleted";
+export const OPENING_CHAT = "Opening…";
+/** Read out once the chat shows the exchange. */
+export const sourceShown = (bot: string) => `Showing where ${bot} saved this.`;
+export const SOURCE_NOT_FOUND = "Opened the chat, but couldn't find where this was saved in it.";
+
 /**
- * The item a "Remembered" row saved: the one whose text reads as the row's title, in the profile,
- * the bot's memory or the row's own conversation. The engine keeps no call input, so the call's
- * scope is not known: null when no item matches, or more than one, so Forget never takes another.
+ * The same line around `chat`, the name of the chat a bot saved it in. That is null for any other
+ * source and for a chat the app doesn't have, and then `before` is the whole line.
+ */
+export function memorySourceParts(
+  entry: MemoryEntry,
+  names: MemoryNames,
+  now = Date.now(),
+): { before: string; chat: string | null; after: string } {
+  const { source } = entry;
+  const line = memorySourceLine(entry, names, now);
+  const chat = source.by === "bot" ? names.task(source.taskId) : null;
+  if (source.by !== "bot" || chat === null) return { before: line, chat: null, after: "" };
+  const before = `${names.bot(source.botId) ?? "A removed bot"} in `;
+  return { before, chat, after: line.slice(before.length + chat.length) };
+}
+
+/**
+ * The item a "Remembered" row saved, as the iPhone's chat still finds it: the one whose text reads as
+ * the row's title, in the profile, the bot's memory or the row's own conversation; null when none or
+ * more than one does. The Mac reads the call's very item instead (`readRememberedEntry`, #6687), as
+ * another item can read the same once this one was edited.
  */
 export function rememberedItem(
   items: readonly MemoryEntry[],
@@ -115,3 +161,16 @@ export const noteTitle = (path: string): string => noteName(path).split("/").at(
 /** A note's day in the list, with its year when that is another one. */
 export const noteTime = (at: number, now = Date.now()): string =>
   daysAgo(at, now) < 7 ? rowTime(at, now) : listDay(at, now);
+
+/**
+ * Of a note brought over, from where, and when it came or was changed since, as `time` says it; null
+ * for any other note.
+ */
+export function noteOrigin(note: MemoryFile, time: (at: number) => string): string | null {
+  const { broughtFrom, broughtAt, modifiedAt } = note;
+  if (broughtFrom === undefined) return null;
+  if (broughtAt !== undefined) return `${fromApp(broughtFrom)} · Brought over ${time(broughtAt)}`;
+  return modifiedAt === null
+    ? fromApp(broughtFrom)
+    : `${fromApp(broughtFrom)} · Changed ${time(modifiedAt)}`;
+}

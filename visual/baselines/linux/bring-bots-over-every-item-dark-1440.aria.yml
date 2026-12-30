@@ -21,7 +21,7 @@
   - status
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots run on an agent on your computer, with your own plan or free models.
+  - paragraph: Your first bot runs on Claude Code. Clawtrate keeps its chats on this Mac.
   - heading "What your bots run on" [level=3]
   - list:
     - listitem:
@@ -75,6 +75,14 @@
       - paragraph: Trip ideas
       - paragraph: Juniper
       - text: "8"
+  - heading "Other files in a bot's folder" [level=3]
+  - list:
+    - listitem:
+      - paragraph: workspace/TOOLS.md
+      - paragraph: Otto
+    - listitem:
+      - paragraph: workspace/packing-list.csv
+      - paragraph: Otto
   - heading "Links to files kept elsewhere" [level=3]
   - list:
     - listitem:

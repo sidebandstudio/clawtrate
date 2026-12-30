@@ -352,6 +352,10 @@
   justify-content: flex-end;
 }
 
+.sp-describe-sheet .b-foot > .b-actions {
+  flex-wrap: wrap;
+}
+
 .sp-team-pick {
   margin-top: 19px;
 }
@@ -502,6 +506,54 @@
 
 .sp-team-role + .b-hint {
   margin-top: 14px;
+}
+
+/* How the lead works, right under who leads: in the sheet the choice takes the line under its words. */
+.sp-team-lead > .sp-card {
+  margin-top: 10px;
+}
+
+.sp-team-lead .sp-row {
+  flex-wrap: wrap;
+  gap: 11px 13px;
+  padding: 13px 14px;
+}
+
+.sp-team-lead .sp-row > .sp-words {
+  flex-basis: 0;
+}
+
+.sp-card[data-testid="lead-permission"] :is(.sp-icon, .avatar) {
+  width: 34px;
+  height: 34px;
+}
+
+.sp-card[data-testid="lead-permission"] .sp-line {
+  color: var(--text-muted);
+}
+
+.sp-team-lead .sp-row > .sp-beside {
+  flex-basis: 100%;
+}
+
+.sp-team-lead .sp-lead-choice {
+  flex: 1;
+}
+
+.sp-lead-choice > button {
+  flex: 1;
+  white-space: nowrap;
+}
+
+.sp-lead-choice > button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.sp-lead-error {
+  display: block;
+  margin-top: 4px;
+  color: var(--danger);
 }
 
 /* Review team, a bot's suggestion on one page, and the page behind its Edit members: the title

@@ -47,6 +47,7 @@ export interface BotTeamChat {
   taskId: string;
   /** Whose task the chat is: who leads in it, whoever leads the team now. */
   leadBotId: string;
+  teamId: string;
   /** The team's name and goal as they are now. */
   name: string;
   goal: string | null;
@@ -66,13 +67,20 @@ export interface BotTeamChatView {
    * sent, the finished answers of its lead, and those of other bots that came back to it. Each
    * by its message there, or, for an answer a call waited for, by the task it was written in, with
    * when it was said. None of `without`, nothing of a run that hasn't finished, no note on the way
-   * to an answer, and nothing a bot wrote to itself from another task.
+   * to an answer, and nothing a bot wrote to itself from another task. With `among`, only those of
+   * it, each looked up by its id, however much else was said.
    */
   saidInChat(
     chat: Pick<BotTeamChat, "taskId" | "leadBotId">,
     without: readonly string[],
     limit: number,
+    among?: readonly string[],
   ): { id: string; at: number }[];
+  /** Whether anything was said in the chat, as `saidInChat` has it, but for `without`. */
+  anySaidInChat(
+    chat: Pick<BotTeamChat, "taskId" | "leadBotId">,
+    without: readonly string[],
+  ): boolean;
   /**
    * Who spoke in the chat, each kind of word once, but for the messages `without`: `own`, one a
    * person or a routine sent there, not what a bot brought. `unknown` is as in `StateView.wordsOf`.
@@ -106,9 +114,12 @@ const HANDOFF_GONE = `SELECT tasks.id, (SELECT up.id FROM json_each(tasks.chain_
       AND (SELECT first_message_id FROM messages WHERE messages.task_id = tasks.id
         ORDER BY ordinal LIMIT 1) IN (SELECT id FROM messages)`;
 
-/** ?1 the chat, ?2 its lead, ?3 what is left out, ?4 how many. */
-const SAID_IN_CHAT = `SELECT id, at FROM (
-    SELECT m.id, m.created_at AS at, m.ordinal AS n FROM messages m
+/**
+ * What was said in the chat: ?1 the chat, ?2 its lead, ?3 what is left out. With `among`, the list
+ * of ids that is ?5 comes first (`CROSS JOIN` keeps that order), so only those rows are read.
+ */
+const said = (among: boolean) => `(
+    SELECT m.id, m.created_at AS at, m.ordinal AS n FROM ${among ? "json_each(?5) AS one CROSS JOIN messages m ON m.id = one.value" : "messages m"}
     WHERE m.task_id = ?1 AND m.line_json IS NULL AND CASE m.role
       WHEN 'person' THEN m.from_bot IS NULL OR m.check_in_id IS NOT NULL
         OR (m.from_task IS NOT NULL AND m.from_bot <> ?2)
@@ -119,12 +130,23 @@ const SAID_IN_CHAT = `SELECT id, at FROM (
             AND answer.role = 'bot' AND answer.progress IS NOT 1 AND trim(answer.text) <> ''))
       ELSE 0 END
     UNION ALL
-    SELECT h.task_id, h.given_at, 0 FROM turns s JOIN handoffs h ON h.source_turn_id = s.id
+    SELECT h.task_id, h.given_at, 0 FROM ${
+      among
+        ? "json_each(?5) AS one CROSS JOIN handoffs h ON h.task_id = one.value CROSS JOIN turns s ON s.id = h.source_turn_id"
+        : "turns s JOIN handoffs h ON h.source_turn_id = s.id"
+    }
       JOIN tasks t ON t.id = h.task_id
     WHERE s.task_id = ?1 AND h.source_task_id = ?1 AND h.tool = 'message_bot'
       AND h.reply_back = ${REPLY_GIVEN} AND h.given_at IS NOT NULL
       AND h.bot_id <> ?2
-  ) WHERE id NOT IN ${LIST(3)} ORDER BY at DESC, n DESC LIMIT ?4`;
+  ) WHERE id NOT IN ${LIST(3)}`;
+
+/** The newest ?4 of it. */
+const newestSaid = (among: boolean) =>
+  `SELECT id, at FROM ${said(among)} ORDER BY at DESC, n DESC LIMIT ?4`;
+const SAID_IN_CHAT = newestSaid(false);
+const SAID_AMONG = newestSaid(true);
+const ANY_SAID_IN_CHAT = `SELECT 1 FROM ${said(false)} LIMIT 1`;
 
 /** ?1 the chat, ?2 what is left out. */
 const WORDS_IN_CHAT = `SELECT person_id, ${allowedNow("messages")} AS allowed, by_client,
@@ -232,18 +254,24 @@ export const botTeamChatView = (db: DatabaseSync): BotTeamChatView => ({
     return {
       taskId: String(row.task_id),
       leadBotId: String(row.bot_id),
+      teamId: String(row.team_id),
       name: String(row.name),
       goal: row.goal === null ? null : String(row.goal),
       members: began.map(({ botId, role }) => ({ botId, role: now.get(botId) ?? role })),
       ...(row.route === "open" && { open: true }),
     };
   },
-  saidInChat: ({ taskId, leadBotId }, without, limit) =>
+  saidInChat: ({ taskId, leadBotId }, without, limit, among) =>
     db
-      .prepare(SAID_IN_CHAT)
-      .all(taskId, leadBotId, JSON.stringify(without), limit)
+      .prepare(among ? SAID_AMONG : SAID_IN_CHAT)
+      .all(
+        ...[taskId, leadBotId, JSON.stringify(without), limit],
+        ...(among ? [JSON.stringify(among)] : []),
+      )
       .map((row) => ({ id: String(row.id), at: Number(row.at) }))
       .reverse(),
+  anySaidInChat: ({ taskId, leadBotId }, without) =>
+    db.prepare(ANY_SAID_IN_CHAT).get(taskId, leadBotId, JSON.stringify(without)) !== undefined,
   wordsInChat: (taskId, without) =>
     db
       .prepare(WORDS_IN_CHAT)
@@ -335,7 +363,7 @@ export function withTeamChats(db: DatabaseSync, state: StateView, tasks: ShellTa
 }
 
 /**
- * The line a Stop leaves in an open chat: the runs it stopped (`found`), and the bots that had
+ * The line a Stop leaves in an open chat: the runs it asked to stop (`found`), and the bots that had
  * answered what was asked in the same round, since the last message that came to the lead from a
  * person or a routine before the first of those runs was asked for.
  */
@@ -367,7 +395,7 @@ function stoppedLine(
       : [],
   );
   const chatStopped: ChatStopped = { kind: "team-chat-stopped", runs: [...found, ...answered] };
-  const text = "Everyone at work in this chat was stopped.";
+  const text = "Everyone at work in this chat was asked to stop.";
   return {
     kind: "message.sent",
     taskId: chatId,

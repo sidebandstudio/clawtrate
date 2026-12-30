@@ -17,6 +17,7 @@ import {
 } from "react";
 import { canOperate } from "../access.ts";
 import { command } from "../Composer.tsx";
+import { menuHasKeyboard } from "../window-keys.ts";
 import { addQuote, type QuotePlace } from "../quotes.ts";
 import { takesChats } from "../whose.ts";
 import { pdfQuote, type PagePiece } from "./pdf-quote.ts";
@@ -352,7 +353,12 @@ export function useAskAboutThis({
     const onKey = (event: KeyboardEvent) => {
       if (!command(event) || event.shiftKey || event.altKey || event.key.toLowerCase() !== "l")
         return;
-      if (event.defaultPrevented || !body.contains(event.target as Node | null)) return;
+      if (
+        event.defaultPrevented ||
+        !body.contains(event.target as Node | null) ||
+        menuHasKeyboard()
+      )
+        return;
       event.preventDefault();
       ask(shown.quote);
     };

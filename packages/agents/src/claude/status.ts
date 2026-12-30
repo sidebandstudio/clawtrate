@@ -29,6 +29,11 @@ export interface ClaudeStatus {
   /** The plan's short name, one of `CLAUDE_PLANS`, when signed in to one. */
   readonly plan?: string;
   /**
+   * Signed in with a Claude account, for which it named no paid plan. Not there for an API key, for a
+   * plan this build doesn't know, nor from a version that says nothing of plans.
+   */
+  readonly noPlanNamed?: true;
+  /**
    * With `signedIn` false, only on macOS: this session's keychain list has no login keychain, so
    * the program cannot reach the sign-in it keeps there, and the person may be signed in at the
    * screen.
@@ -46,6 +51,9 @@ export const KEYCHAIN_LIST_MAX_CHARS = 4096;
 
 /** The plans' short names Claude Code is known to report; any other is not passed on. */
 export const CLAUDE_PLANS: readonly string[] = ["pro", "max", "team", "enterprise"];
+
+/** What it says in place of a paid plan. Any other word is a plan this build doesn't know. */
+const NO_PLAN: readonly unknown[] = [null, "free"];
 
 /** The version in what `claude --version` printed: its first word. */
 export const versionIn = (printed: string): string | undefined =>
@@ -98,10 +106,12 @@ export function loginKeychainUnreachable(list: ClaudeCommandResult): boolean {
 }
 
 /**
- * Signed in, with a known plan when through claude.ai; false when the program says it is signed
- * out, whatever its exit; null for any other answer. Nothing else is read.
+ * Signed in, with a known plan, or that it named no paid one, when through claude.ai; false when the
+ * program says it is signed out, whatever its exit; null for any other answer. Nothing else is read.
  */
-function signedInAs(status: ClaudeCommandResult): { plan?: string } | false | null {
+function signedInAs(
+  status: ClaudeCommandResult,
+): Pick<ClaudeStatus, "plan" | "noPlanNamed"> | false | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(status.stdout);
@@ -113,9 +123,7 @@ function signedInAs(status: ClaudeCommandResult): { plan?: string } | false | nu
   if (loggedIn === false) return false;
   if (loggedIn !== true || status.exitCode !== 0) return null;
   const plan: unknown = Reflect.get(parsed, "subscriptionType");
-  return Reflect.get(parsed, "authMethod") === "claude.ai" &&
-    typeof plan === "string" &&
-    CLAUDE_PLANS.includes(plan)
-    ? { plan }
-    : {};
+  if (Reflect.get(parsed, "authMethod") !== "claude.ai") return {};
+  if (NO_PLAN.includes(plan)) return { noPlanNamed: true };
+  return typeof plan === "string" && CLAUDE_PLANS.includes(plan) ? { plan } : {};
 }

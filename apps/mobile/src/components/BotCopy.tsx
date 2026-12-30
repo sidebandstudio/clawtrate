@@ -10,6 +10,7 @@
 import {
   botFileName,
   cleanJob,
+  selectedForCopy,
   copyName,
   fromBase64,
   gatewayStamp,
@@ -40,12 +41,13 @@ import { Image, Modal, Pressable, ScrollView, TextInput, View } from "react-nati
 import {
   addNotYetLine,
   asksNotYetFact,
-  cantGoHere,
+  botNotYet,
   notYetOn,
 } from "../../../../packages/ui/src/bots/asks-not-yet.ts";
 import {
   copyOffer,
   defaultCopyName,
+  duplicateReason,
   NAME_LABEL,
   unconfirmedLine,
 } from "../../../../packages/ui/src/bots/copy-words.ts";
@@ -436,7 +438,7 @@ export function DuplicateSheet({
   onClose,
 }: {
   state: ClawtrateState;
-  bot: Pick<Bot, "id" | "name" | "permissions">;
+  bot: Bot;
   /** `open`: the copy, once it is made. */
   onClose: (open: string | null) => void;
 }) {
@@ -459,9 +461,16 @@ export function DuplicateSheet({
     close.current = onClose;
   });
   const named = copyName(name);
-  // The copy would ask before changes as this one does, where its agent can't yet.
-  const agent = state.accounts.bindings.find((each) => each.botId === bot.id)?.provider;
-  const notYet = cantGoHere(state.accounts, bot, agent);
+  const machine = state.workMachines?.find((each) => each.id === bot.worksOn);
+  const here = state.bots.find((each) => each.id === bot.id);
+  const notYet =
+    !here || here.worksOn !== bot.worksOn || here.botSequence !== bot.botSequence
+      ? `${bot.name} changed. Close this sheet and open Duplicate again.`
+      : (duplicateReason(here, state.connection, state.workMachines) ??
+        (here.permissions === "ask" || machine?.asksNotYet?.limited
+          ? botNotYet(state, here)
+          : null));
+  const [selection] = useState(() => selectedForCopy(bot, state.connection.gatewayId));
   const ended = (outcome: BotCopyOutcome) => {
     if (!live.current) return;
     if (outcome.kind === "made") return close.current(outcome.plan.botId);
@@ -483,7 +492,16 @@ export function DuplicateSheet({
   const duplicate = () => {
     if (named === null || phase !== "form" || refusedName || notYet !== null) return;
     setPhase("making");
-    send({ type: "duplicateBot", botId: bot.id, stamp, name: named, copy: [], job: "" }).then(
+    send({
+      type: "duplicateBot",
+      botId: bot.id,
+      ...(selection.source && { source: selection.source }),
+      ...(bot.worksOn && { worksOn: bot.worksOn }),
+      stamp,
+      name: named,
+      copy: [],
+      job: "",
+    }).then(
       ended,
       // No outcome came back: nothing says the copy wasn't made, so nothing is sent again.
       () => ended({ kind: "unconfirmed", name: named, listed: null, botId: null }),
@@ -514,6 +532,9 @@ export function DuplicateSheet({
         }}
         onSubmit={duplicate}
       />
+      {machine && !notYet && (
+        <Txt color="text-muted">{redact(`The copy will also work on ${machine.name}.`)}</Txt>
+      )}
     </Sheet>
   );
 }

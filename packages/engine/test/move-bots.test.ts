@@ -46,6 +46,7 @@ import {
   MOVE_OTHER_JOIN,
   MOVE_UNKNOWN_JOIN,
   MOVE_NOT_TAKEN,
+  leavingFor,
   MOVE_NO_ASK_FIRST,
   MOVE_NO_LIMITS,
   MOVE_NO_WEEK_LIMIT,
@@ -705,6 +706,54 @@ describe("moving this computer's bots to the engine it joined", () => {
       until: expect.any(Number),
       held: true,
     });
+  });
+
+  it("#7347: a routine file stops the check and the move before an older computer gets any part", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    await at.restartMac((db) => {
+      db.prepare(`INSERT INTO check_in_files (id, check_in_id, ordinal, name, type, size, hash)
+        SELECT 'plan', id, 0, 'plan.txt', 'text/plain', 4, ? FROM check_ins WHERE bot_id = ?`).run(
+        "a".repeat(64),
+        at.wren,
+      );
+    });
+    const own = at.mac.running.own!;
+    const parent = join(at.work, "bots", at.home.running.engineId);
+    mkdirSync(parent, { recursive: true });
+    const sent: Payload[] = [];
+    const ask = async (part: Payload) => {
+      sent.push(part);
+      throw new MoveRefused(MOVE_NOT_ALLOWED);
+    };
+    // The home takes all of each bot's limits. Only routine files are missing.
+    const takes = [true, true, MOVED_LIMITS] as const;
+    const move = (botId: string) =>
+      moveOut(own, ask, parent, "home/join", [botId], undefined, ...takes);
+    const why = "Update Clawtrate on";
+    await expect(leavingFor(own, parent, "home/join", at.wren, ...takes)).rejects.toThrow(why);
+    await expect(move(at.wren)).rejects.toThrow(why);
+    expect(sent).toEqual([]);
+    await stillHere(at);
+    await expect(move(at.otto)).rejects.toThrow(MOVE_NOT_ALLOWED);
+    expect(sent).toHaveLength(1);
+    const link = at.startLink();
+    await at.allowed();
+    expect(await link.running.check([at.wren])).toBeUndefined();
+    const [moved] = await link.running.move([at.wren]);
+    // The destination holds its record exclusively until it closes.
+    link.stop();
+    await at.home.running.close();
+    const db = new DatabaseSync(join(at.homeHome, "record.sqlite"), { readOnly: true });
+    try {
+      expect(
+        db
+          .prepare(`SELECT f.name FROM check_in_files f JOIN check_ins c
+        ON c.id = f.check_in_id WHERE c.bot_id = ? AND f.lost_at IS NOT NULL`)
+          .all(moved!.botId),
+      ).toEqual([{ name: "plan.txt" }]);
+    } finally {
+      db.close();
+    }
   });
 
   it("#4659: a bot held to a weekly limit isn't sent to an engine from before those, and the move says why; with the limit removed it goes", async () => {
@@ -1479,6 +1528,128 @@ describe("moving this computer's bots to the engine it joined", () => {
     expect(listed.checkIns).toContainEqual(
       expect.objectContaining({ name: "Standup", enabled: true, taskId: main.id }),
     );
+  });
+
+  /** Wren leads a bot team with Otto, whose chat has a brief and a routine Wren made itself. */
+  async function teamRoutines(at: At) {
+    const made = async (kind: string, payload: Frame) => {
+      const result = await command(at.mac.me, kind, payload);
+      expect(result).toMatchObject({ ok: true });
+      return (result.made as string[])[0]!;
+    };
+    const teamId = await made("botTeam.create", {
+      name: "Launch crew",
+      route: "lead",
+      leadBotId: at.wren,
+      members: [
+        { botId: at.wren, role: "Collect" },
+        { botId: at.otto, role: "Check" },
+      ],
+    });
+    const chat = await made("botTeam.chat", { teamId });
+    const schedule = { kind: "cron", expression: "0 9 * * *", timeZone: "UTC" };
+    const standing = { botId: at.wren, text: "What's next?", target: "one-task", schedule };
+    const deliver = { chat: true, phone: false };
+    const brief = { purpose: "brief", reads: [{ kind: "tasks" }], deliver };
+    await made("checkin.create", { ...standing, ...brief, name: "Team brief", taskId: chat });
+    await made("checkin.create", { ...standing, name: "Team check" });
+    // As the bot itself schedules one in the team's chat.
+    await at.restartMac((db) =>
+      db
+        .prepare(
+          `UPDATE check_ins SET made_by = 'bot', task_id = ?1, team_target =
+             (SELECT destination FROM team_routine_chats WHERE task_id = ?1)
+           WHERE name = 'Team check'`,
+        )
+        .run(chat),
+    );
+    expect(await routinesOf(at.mac.me, at.wren)).toEqual([
+      { name: "Morning", enabled: true },
+      { name: "Team brief", enabled: true },
+      { name: "Team check", enabled: true },
+    ]);
+    return { chat, teamId };
+  }
+  const checkInsOf = async (peer: Peer, botId: string) =>
+    ((await ask(peer, "read", "checkins.list", { botId })).value as { checkIns: Frame[] }).checkIns;
+  /** As a routine lands that a person has to turn on. */
+  const CAME_OFF = { enabled: false, pausedReason: "imported", nextRunAt: null };
+
+  it.each(["at once", "after a move that was cut off"])(
+    "#7013: a routine of a bot team's chat arrives turned off, moved %s, and any other as it was",
+    async (when) => {
+      const at = await thisComputerAndHome({ joined: true });
+      await teamRoutines(at);
+      if (when !== "at once") await cutAfterDrop(at);
+      const { botId } = await movedHome(at);
+      const checkIns = await checkInsOf(at.home.me, botId);
+      expect(checkIns).toMatchObject([
+        { name: "Morning", enabled: true, pausedReason: null },
+        { name: "Team brief", ...CAME_OFF },
+        { name: "Team check", ...CAME_OFF },
+      ]);
+      expect(await messagesOf(at.home.me, (await mainOf(at, botId)).id)).toContainEqual(MOVED);
+      // It stays the person's to turn on.
+      const { id } = checkIns[1]!;
+      expect(await command(at.home.me, "checkin.enable", { checkInId: id })).toMatchObject({
+        ok: true,
+      });
+    },
+  );
+
+  it("#7013: a team's lead moved to another computer and back has the team's routines off, or as a person set them there, and never in the team's chat", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const { chat } = await teamRoutines(at);
+    const { botId, link } = await movedHome(at);
+    const there = await checkInsOf(at.home.me, botId);
+    expect(await command(at.home.me, "checkin.enable", { checkInId: there[2]!.id })).toMatchObject({
+      ok: true,
+    });
+    // It works on the other computer by itself now, which then joins this one.
+    const onlyThere = { botId, worksOn: null, subscription: "codex" };
+    expect(await command(at.home.me, "bot.relocate", onlyThere)).toMatchObject({ ok: true });
+    link.stop();
+    await link.running.done;
+    await at.mac.running.close();
+    const first = await startEngine({
+      ...{ home: at.macHome, ownerSecret: SECRET, env: {}, remoteTurns: true },
+      agents: new Map([["codex", answering("Noted.")]]),
+    });
+    onTestFinished(() => first.close());
+    const me = await owner(first.port);
+    const work = join(tempDir("move-back-"), "work");
+    setWork(work, { on: true });
+    const { code } = (await ask(me, "call", "machine.code.create")).value as { code: string };
+    const address = `ws://localhost:${first.port}`;
+    await joinHome(work, { address, engineId: first.engineId }, code, "Other Mac");
+    const stop = new AbortController();
+    const running = startWork({
+      ...{ home: work, env: { PATH: "/usr/bin", HOME: "/machine/own" }, signal: stop.signal },
+      agents: new Map([["codex", answering("On the other Mac.")]]),
+      own: at.home.running.own!,
+    });
+    onTestFinished(async () => {
+      stop.abort();
+      await running.done;
+    });
+    const machineId = readWork(work).home!.id;
+    await settle(async () =>
+      expect(await ask(me, "call", "machine.move.allow", { machineId, bots: 1 })).toEqual({
+        value: null,
+      }),
+    );
+    const [back] = await running.move([botId]);
+
+    const here = await checkInsOf(me, back!.botId);
+    expect(here).toMatchObject([
+      { name: "Morning", enabled: true },
+      { name: "Team brief", ...CAME_OFF },
+      { name: "Team check", enabled: true },
+    ]);
+    for (const { taskId } of here.slice(1)) {
+      expect(taskId).not.toBeNull();
+      expect(taskId).not.toBe(chat);
+    }
   });
 
   it("F-713 #2535: a move stopped just after this computer moved the bot's folder is finished by moving again", async () => {

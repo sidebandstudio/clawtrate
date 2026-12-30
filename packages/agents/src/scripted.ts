@@ -28,6 +28,7 @@ import type {
   WorkItemKind,
   WorkItemStatus,
 } from "./adapter.ts";
+import { NotTakenError } from "./adapter.ts";
 import type { Clock } from "./clock.ts";
 import { forConversation, turnText } from "./context.ts";
 import { ENGINE_TICKET, startedTaskOf, TOOL_SERVER_NAME } from "./engine-tools.ts";
@@ -83,6 +84,7 @@ export type ScriptStep =
       readonly ownerOnly?: true;
       readonly ruleAsked?: true;
       readonly secret?: true;
+      readonly optionsOnly?: true;
     }
   /** Waits on the injected clock. */
   | { readonly type: "pause"; readonly ms: number }
@@ -325,6 +327,8 @@ class ScriptedSession implements AgentSession {
     if (!turn || asking?.id !== input.requestId) {
       throw new Error(`no open request ${input.requestId}`);
     }
+    if (asking.optionsOnly && "text" in input.answer)
+      throw new NotTakenError(`request ${input.requestId} does not take that answer`);
     this.#beforeActing?.();
     turn.asking = null;
     this.#emitFor(turn, { ...asking, status: "answered" });
@@ -381,7 +385,7 @@ class ScriptedSession implements AgentSession {
         this.#emitFor(turn, shown);
       } else if (step.type === "ask") {
         const { id, kind, prompt, options = [], action, itemId, text, textCut } = step;
-        const { ownerOnly, ruleAsked, secret, within } = step;
+        const { ownerOnly, ruleAsked, secret, optionsOnly, within } = step;
         turn.asking = {
           type: "request",
           turnId: turn.id,
@@ -398,6 +402,7 @@ class ScriptedSession implements AgentSession {
           ...(ownerOnly === undefined ? {} : { ownerOnly }),
           ...(ruleAsked === undefined ? {} : { ruleAsked }),
           ...(secret === undefined ? {} : { secret }),
+          ...(optionsOnly === undefined ? {} : { optionsOnly }),
         };
         // The resume handle is set first: a listener may answer while the request is emitted.
         const answered = new Promise<RequestAnswer | undefined>((resolve) => (turn.wake = resolve));
@@ -472,7 +477,9 @@ class ScriptedSession implements AgentSession {
     } catch (error) {
       // Ended with the turn: the turn's own end settles the item.
       if (calling.signal.aborted) return;
-      const detail = error instanceof Error ? error.message : String(error);
+      const message = error instanceof Error ? error.message : String(error);
+      const cause = error instanceof Error ? error.cause : undefined;
+      const detail = cause instanceof Error ? `${message}: ${cause.message}` : message;
       this.#emitFor(turn, { ...item, status: "failed", detail });
     } finally {
       if (turn.calling === calling) turn.calling = null;

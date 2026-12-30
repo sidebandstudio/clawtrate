@@ -145,9 +145,11 @@ describe("a bot that asks before changes, on OpenCode on Windows", () => {
   });
 
   it("#6247: a copy of a bot on another computer where it can ask is made there, though it can't ask here", () => {
-    const { commit, bots } = onWindows({ agent: "opencode", worksOn: "linux" });
-    const there = { runs: true, connected: true };
-    expect(commit("bot.duplicate", { name: "Ada two", there })).toBe("accepted");
+    const { commit, bots, ada } = onWindows({ agent: "opencode", worksOn: "linux" });
+    const there = { known: true, runs: true, connected: true, reported: true, ready: ["opencode"] };
+    expect(
+      commit("bot.duplicate", { name: "Ada two", there, worksOn: "linux", copySource: ada() }),
+    ).toBe("accepted");
     expect(bots().find(({ name }) => name === "Ada two")).toMatchObject({
       worksOn: "linux",
       permissions: "ask",
@@ -155,16 +157,28 @@ describe("a bot that asks before changes, on OpenCode on Windows", () => {
   });
 
   it("#6247: a copy of a bot on a Windows computer isn't made there, though it can ask here, as a bot moved there isn't", () => {
-    const there = { runs: true, connected: true };
+    const there = { known: true, runs: true, connected: true, reported: true, ready: ["opencode"] };
     const windows = onWindows({ agent: "opencode", worksOn: "windows" }, "linux");
-    expect(windows.commit("bot.duplicate", { name: "Ada two", there })).toBe(line("Ada two"));
+    expect(
+      windows.commit("bot.duplicate", {
+        name: "Ada two",
+        there,
+        worksOn: "windows",
+        copySource: windows.ada(),
+      }),
+    ).toBe(line("Ada two"));
     expect(windows.bots()).toHaveLength(1);
     // Nor with full access, where that computer doesn't allow it.
     const full = { agent: "opencode", permissions: "full", worksOn: "limited" } as const;
     const limited = onWindows(full, "linux");
-    expect(limited.commit("bot.duplicate", { name: "Ada two", there })).toBe(
-      LIMITED.replace("for Ada.", "for Ada two."),
-    );
+    expect(
+      limited.commit("bot.duplicate", {
+        name: "Ada two",
+        there,
+        worksOn: "limited",
+        copySource: limited.ada(),
+      }),
+    ).toBe(LIMITED.replace("for Ada.", "for Ada two."));
     expect(limited.bots()).toHaveLength(1);
     expect(
       onWindows({ agent: "opencode" }, "linux").commit("bot.duplicate", { name: "Ada two" }),
@@ -287,7 +301,9 @@ describe("a bot that asks before changes, on OpenCode on Windows", () => {
 
   it("is brought over from another product as before, with full access, and moved here as it was", () => {
     const { record, commit, bots } = onWindows();
-    expect(commit("import.bot", { source: "s", name: "Cy", agent: "opencode" })).toBe("accepted");
+    // What the person saw it start on: OpenCode's name alone brings none over (#6462).
+    const seen = { engine: "gw", ...TO_OPENCODE, effort: null, permissions: "full" };
+    expect(commit("import.bot", { source: "s", name: "Cy", agent: seen })).toBe("accepted");
     expect(bots().find(({ name }) => name === "Cy")!.permissions).toBe("full");
     const limits = { permissions: "ask", usesProfile: true };
     const moved = { source: "m", name: "Dot", agent: "opencode", limits };
@@ -430,7 +446,7 @@ function runnerOnWindows(permissions: "ask" | "full") {
   const db = new DatabaseSync(path);
   const add = db.prepare(
     `INSERT INTO bots (id, name, picture_json, agent, subscription, model, model_subscription, permissions, created_at, status)
-     VALUES (?, ?, 'null', 'opencode', 'opencode', 'one', 'opencode', ?, 0, 'ready')`,
+     VALUES (?, ?, 'null', 'opencode', 'opencode', 'studio/one', 'opencode', ?, 0, 'ready')`,
   );
   add.run("ada", "Ada", permissions);
   add.run("bob", "Bob", "full");
