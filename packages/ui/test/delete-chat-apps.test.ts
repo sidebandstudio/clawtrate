@@ -87,12 +87,14 @@ async function chats(theirs = false) {
   // What a freshly opened question puts the focus on, each time it does.
   const focused: string[] = [];
   const createNodeMock = ({ props }: Instance) =>
-    props.role === "dialog"
-      ? {
-          querySelector: (selector: string) =>
-            selector.includes("cancel") ? { focus: () => focused.push("Cancel") } : null,
-        }
-      : null;
+    props.className === "rail-find"
+      ? { focus: () => focused.push("Search") }
+      : props.role === "dialog"
+        ? {
+            querySelector: (selector: string) =>
+              selector.includes("cancel") ? { focus: () => focused.push("Cancel") } : null,
+          }
+        : null;
   const props = theirs ? { tasksByBot: { [botId]: marked } } : {};
   const tree = await drawRail(me, props, { createNodeMock });
   await pressBot(tree, botId);
@@ -111,9 +113,8 @@ async function chats(theirs = false) {
   // Four rows stand under a bot, and its main chat is one of them.
   await press("Show 1 more");
   /** What the question says of the chat, one line each. */
-  const ask = async (key: string, item = "Delete…") => {
-    const row = () =>
-      taskBlock(tree)?.findAllByProps({ "data-testid": "task", "data-key": key })[0];
+  const ask = async (key: string, item = "Delete…", kind = "task") => {
+    const row = () => taskBlock(tree)?.findAllByProps({ "data-testid": kind, "data-key": key })[0];
     await waitUntil(() => row() !== undefined, "the chat's row");
     await act(async () => (row()!.props.onContextMenu as (event: unknown) => void)(at));
     await press(item);
@@ -283,6 +284,32 @@ it("#6634: a question that takes another's place starts with its own focus, on C
   await s.ask(s.two);
   await waitUntil(() => s.title() === s.names.two, "the second question");
   expect(s.focused).toEqual(["Cancel", "Cancel"]);
+  await s.close();
+});
+
+it("#7559: deleting a settled chat leaves the keyboard on the other computer when it answers late", async () => {
+  const s = await chats();
+  const { me } = s;
+  await act(async () => {
+    await me.apply({ type: "archiveTask", key: s.none, stop: false, stamp: stamp(me.client) });
+  });
+  await waitUntil(() => me.client.state.bots.some((bot) => bot.archivedTasks), "the settled chat");
+  await s.press("Settled");
+  await s.ask(s.none, "Delete…", "archived-task");
+  await waitUntil(() => s.title() !== undefined, "Delete to ask");
+  const apply = me.apply.bind(me);
+  me.apply = (async (command: Parameters<typeof apply>[0]) => {
+    const result = await apply(command);
+    // A system notification brings a different computer forward before the reply arrives.
+    if (command.type === "deleteTask")
+      me.client.store.update((state) => ({ ...state, botHomeId: "studio" }));
+    return result;
+  }) as typeof apply;
+  await s.press("Delete");
+  await waitUntil(() => s.title() === undefined, "Delete to finish");
+  expect(me.client.state.botHomeId).toBe("studio");
+  // With no bot rows mounted in the stand-in, the rail would focus Search.
+  expect(s.focused).toEqual(["Cancel"]);
   await s.close();
 });
 

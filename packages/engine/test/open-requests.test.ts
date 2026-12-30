@@ -37,6 +37,30 @@ const listed = (record: EngineRecord, taskId: string): ShellTask =>
   record.shell().tasks.find((task) => task.id === taskId)!;
 
 describe("open requests", () => {
+  it("#7244: only the question that needs its running bot ends with the run", () => {
+    const record = testRecord();
+    const taskId = taskIdOf(run(record, "task.create", { botId: "bot-1" }));
+    const turnId = started(record, taskId);
+    ask(record, turnId, "ordinary");
+    run(record, "turn.request", {
+      turnId,
+      requestId: "hidden",
+      kind: "question",
+      secret: true,
+      prompt: "Key?",
+      options: [],
+      status: "open",
+    });
+    const row = listed(record, taskId);
+    expect(row.liveHiddenQuestion).toBe(true);
+    expect(row.asking).not.toHaveProperty("endsWithRun");
+    expect(
+      record.view((state) => state.askingFrom(taskId, (_, id) => id === "hidden")),
+    ).toMatchObject({ requestId: "hidden", endsWithRun: true });
+    answer(record, taskId, turnId, "ordinary");
+    expect(listed(record, taskId).asking).toMatchObject({ requestId: "hidden", endsWithRun: true });
+  });
+
   it("#7403: a live approval counts behind a question until the approval is answered", () => {
     const record = testRecord();
     const taskId = taskIdOf(run(record, "task.create", { botId: "bot-1" }));

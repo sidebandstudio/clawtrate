@@ -2136,7 +2136,7 @@ describe("#1649: a bot finds what is wrong with one, repairs it and checks that 
     await e.say(MORE);
     const newest = String(replies(await e.ended(1)).at(-1));
     expect(newest).toMatch(
-      /Its newest run that failed, [^:]+:\d\d \([^)]+\): Codex didn't say why\./u,
+      /Its newest run that failed, [^:]+:\d\d \([^)]+\): the chat it ran in shows the reason\./u,
     );
     const folder = join(e.home, "bots", e.bo);
     renameSync(folder, `${folder}-away`);

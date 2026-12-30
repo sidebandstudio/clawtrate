@@ -164,6 +164,7 @@ import {
   caughtUp,
   menuBarOf,
   quitAsker,
+  restartQuestion,
   type QuitDialog,
   stoppedBotIds,
   worksWithoutWindow,
@@ -199,6 +200,7 @@ import { ENGINE_PACKAGE } from "./engine-package.ts";
 import { machineTransport } from "./machines/transport.ts";
 import {
   ALREADY_SAVING,
+  chosenFolder,
   markDownloaded,
   safeFileName,
   untilStopped,
@@ -1104,6 +1106,7 @@ async function saveHandedFiles(
       : await dialog.showOpenDialog(options);
     const folder = chosen.filePaths[0];
     if (chosen.canceled || !folder || gone.signal.aborted) return { status: "cancelled" };
+    const checkFolder = await chosenFolder({ stat }, folder);
     const ends: Extract<HandedFilesSaveResult, { status: "done" }>["files"] = [];
     // A disk where marking one got stuck isn't waited for again: the rest are saved unmarked.
     let marks = true;
@@ -1122,6 +1125,7 @@ async function saveHandedFiles(
           file.size,
           untilStopped(file.pieces(), gone.signal),
           mark,
+          checkFolder,
         );
         ends.push({ status: "saved", name });
       } catch (error) {
@@ -1502,6 +1506,10 @@ async function startInterface(): Promise<void> {
     autoUpdater.on("before-quit-for-update", ending);
     powerMonitor.on("shutdown", ending);
   }
+  // Asked as the page's head is read, before its window is the app's: a mode and colours only.
+  ipcMain.on("clawtrate:copied-theme", (event) => {
+    event.returnValue = event.senderFrame === event.sender.mainFrame ? words.theme() : null;
+  });
   ipcMain.handle("clawtrate:draft-copy", async (event) => {
     // The page asks as it starts, before its window is the app's.
     await ready.promise;
@@ -1633,7 +1641,15 @@ async function startInterface(): Promise<void> {
   ipcMain.handle(
     "clawtrate:update:restart",
     withUpdates((updates, id: unknown, seen: unknown) =>
-      updates.askRestart(id, seen, () => confirmQuit(true)),
+      updates.askRestart(
+        id,
+        seen,
+        restartQuestion(
+          () => thisMac?.state ?? null,
+          () => confirmQuit(true),
+          askQuit.losses,
+        ),
+      ),
     ),
   );
   ipcMain.handle(
@@ -1709,7 +1725,12 @@ async function startInterface(): Promise<void> {
     store: createUpdatePreferenceStore(join(userDir, "update-preferences.json")),
     // The Windows installer waits for the app to quit before it updates it.
     ...(process.platform === "win32" && { quitAfterLaunch: () => app.quit() }),
-    pauseRuns: async (on) => engineProcess?.pauseRuns(on),
+    pauseRuns: async (on, startsOnly) => {
+      const confirmed = await engineProcess?.pauseRuns(on, startsOnly);
+      if (confirmed === false) return false;
+      // Include runs which began just before the pause, even while the dialog blocked main.
+      if (on && thisMac && engine && startsOnly) return caughtUp([engine.local]);
+    },
     ...(process.platform === "darwin" && { asksPassword }),
     ...(place && { misplaced }),
     changed(snapshot) {
@@ -2267,6 +2288,7 @@ async function startInterface(): Promise<void> {
     current: () => client.state,
     homes: engine!,
     ownEngine: engine!.local.state.connection.gatewayId,
+    joined: thisMac === null,
     openedWith,
     startedAway: atLogin,
     now: () => Date.now(),

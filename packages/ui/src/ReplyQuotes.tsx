@@ -257,12 +257,22 @@ export function QuoteAction({
       const sight = wrap.getBoundingClientRect();
       const rects = Array.from(range.getClientRects());
       const visible = rects.filter((rect) => inSight([rect], sight));
-      const end = visible.at(-1);
-      el.hidden = !end;
+      // Hidden, the box would take the keyboard with it: while a comment is written it stays at the
+      // edge its passage went past (#7274).
+      const end = visible.at(-1) ?? (editing ? rects.at(-1) : undefined);
+      el.hidden = !visible.length && !editing;
       if (!end) return;
-      const above = end.bottom + el.offsetHeight + 8 > sight.bottom;
-      const top = above ? visible[0]!.top - el.offsetHeight - 8 : end.bottom + 8;
-      el.style.top = Math.max(4, top - sight.top) + "px";
+      if (visible.length) {
+        const above = end.bottom + el.offsetHeight + 8 > sight.bottom;
+        const top = above ? visible[0]!.top - el.offsetHeight - 8 : end.bottom + 8;
+        el.style.top = Math.max(4, top - sight.top) + "px";
+      } else {
+        // Clear of the header, as what the chat scrolls to is.
+        const chat = wrap.querySelector(".transcript");
+        const clear = chat ? Number.parseFloat(getComputedStyle(chat).scrollPaddingTop) || 4 : 4;
+        const lowest = sight.height - el.offsetHeight - 8;
+        el.style.top = Math.max(clear, Math.min(end.bottom + 8 - sight.top, lowest)) + "px";
+      }
       el.style.left =
         Math.max(4, Math.min(sight.width - el.offsetWidth - 4, end.right - sight.left - 16)) + "px";
     };

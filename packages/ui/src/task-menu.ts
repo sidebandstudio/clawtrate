@@ -170,10 +170,16 @@ export function deleteQuestion(
       : unsavedApps === 1
         ? `1 app made here that ${theirs ? "hasn't been saved" : "you haven't saved"} goes too, with everything kept in it.`
         : `${unsavedApps} apps made here that ${theirs ? "haven't been saved" : "you haven't saved"} go too, with everything kept in them.`;
+  // The engine keeps copies of a chat's files, and the bot's notes on it: both go at once. The files
+  // they are copies of stay where they are, which "Clawtrate's copies" says.
+  const goes =
+    on === undefined
+      ? `This removes the task and its conversation from the gateway. It can't be undone. What ${botName} saved to memory during it stays.`
+      : `This removes the task, its conversation and ${botName}'s notes on it from ${on}, with Clawtrate's copies of the files sent in it. It can't be undone. Anything else ${botName} saved to its memory or folder stays.`;
   return {
     title: `Delete “${title}”?`,
     body: [
-      `This removes the task and its conversation from ${on ?? "the gateway"}. It can't be undone. What ${botName} saved to memory during it stays.`,
+      goes,
       ...(unsavedApps !== 0 ? [`${apps} Saved apps stay in Apps.`] : []),
       ...(recording ? ["Your Dictate recording in this task goes too."] : []),
       ...(active ? ["Its run is stopped first."] : []),

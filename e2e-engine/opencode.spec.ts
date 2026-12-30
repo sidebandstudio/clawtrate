@@ -166,12 +166,10 @@ test("F-753: not on the computer, Set up installs OpenCode, and it is Ready only
   }
 });
 
-/** Enabling free models on the computer and choosing one in New bot are separate decisions. */
 async function freeModelsFromNewBot(page: Page) {
   const row = page.getByTestId("first-run").locator('[data-agent="opencode"]');
   await expect(row).toContainText("Don't send anything private.");
   await expect(row).toContainText("Free models will be available to all bots on this Mac.");
-  await expect(row).toContainText("choose OpenCode when you return to Runs on.");
   const enable = row.getByRole("button", { name: "Enable free models", exact: true });
   await expect(enable).toBeVisible();
   await expect(enable).toBeEnabled();
@@ -304,9 +302,7 @@ test("#5467: with only its free models, New bot's OpenCode row leads to their ch
     // Back at New bot, with what was typed kept.
     await expect(dialog).toContainText("Otto");
     await expect(choice).toBeEnabled();
-    await expect(choice).not.toBeChecked();
     await expect(page.getByTestId("bot-list")).not.toContainText("Otto");
-    await choice.click();
     await expect(choice).toBeChecked();
     await dialog.getByTestId("create").click();
     await expect(dialog).toHaveCount(0);

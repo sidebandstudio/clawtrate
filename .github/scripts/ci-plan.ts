@@ -389,6 +389,8 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/reply-tags.ts",
   // A question's card and its words elsewhere read its Markdown with the engine's own code.
   "packages/engine/src/question-words.ts",
+  // The chat and engine recognize the same HTML and SVG replies.
+  "packages/engine/src/reply-markup.ts",
   // The brief fixture works out a routine's next run as the engine does.
   "packages/engine/src/checkins/schedule.ts",
   // Routines says a schedule in the words a routine's approval card has.
@@ -545,6 +547,7 @@ export const E2E_ENGINE_SHARED_PATHS = [
   "packages/engine/test/google-server.ts",
   "packages/engine/test/ports.ts",
   "packages/engine/test/socket.ts",
+  "packages/engine/test/stand-in-mac.ts",
   "packages/import/test/hermes/hermes-tables.ts",
   "packages/import/test/hermes/make-hermes-home.ts",
   "packages/import/test/make-home.ts",
