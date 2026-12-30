@@ -9,7 +9,7 @@ import { Dialog } from "./bots/Dialog.tsx";
 import { ChevronIcon, CloseIcon } from "./icons.tsx";
 import { OTHER_WORDS } from "./OtherComputer.tsx";
 import { OpenSettings } from "./settings-close.ts";
-import { whoMaySee } from "./team-chat/at-team.tsx";
+import { whoMaySee } from "./team-chat/at-team.ts";
 import { TEAM_CHAT_WORDS } from "./team-chat/words.ts";
 import { TitleHome } from "./TitleHome.tsx";
 import "./team-chat.css";

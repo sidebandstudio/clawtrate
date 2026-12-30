@@ -249,7 +249,7 @@ import {
   teamSendName,
   whoMaySee,
   type OpenChatBox,
-} from "./team-chat/at-team.tsx";
+} from "./team-chat/at-team.ts";
 import "./team-chat/open-chat.css";
 import { AT_MENU_WORDS, ForeignAnswerError, linkableInBatches, shownAt } from "./at-menu.ts";
 import { menuHasKeyboard } from "./window-keys.ts";

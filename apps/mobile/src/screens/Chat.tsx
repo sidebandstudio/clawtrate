@@ -55,7 +55,7 @@ import { runningTurn } from "@clawtrate/engine-client";
 import { teamTitle } from "../presentation/bot-teams.ts";
 import { useTeamHistory, useTeamRead } from "../../../../packages/ui/src/team-chat/reads.ts";
 import { OPEN_CHAT_WORDS, TEAM_CHAT_WORDS } from "../../../../packages/ui/src/team-chat/words.ts";
-import { whoMaySee } from "../../../../packages/ui/src/team-chat/at-team.tsx";
+import { whoMaySee } from "../../../../packages/ui/src/team-chat/at-team.ts";
 import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
 import {
   liveRead,

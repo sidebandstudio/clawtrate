@@ -154,7 +154,7 @@ import {
   TEAM_BOX_WORDS,
   teamSendName,
   whoMaySee,
-} from "../../../../packages/ui/src/team-chat/at-team.tsx";
+} from "../../../../packages/ui/src/team-chat/at-team.ts";
 import { TEAM_CHAT_WORDS } from "../../../../packages/ui/src/team-chat/words.ts";
 import { takesChats } from "../../../../packages/ui/src/whose.ts";
 import { ComposerMenu, SkillLine, TokenChip, useMenuRead, type Outside } from "./ComposerMenu.tsx";
