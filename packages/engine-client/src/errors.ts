@@ -1,4 +1,5 @@
 // The errors this client adds to core's own.
+import { ENGINE_UNCONFIRMED } from "@clawtrate/core";
 
 export const NOT_AVAILABLE = "This isn't available yet.";
 
@@ -22,7 +23,7 @@ export class OutcomeUnknownError extends Error {
   readonly made: readonly string[] | undefined;
   /** When the engine took it, where its answer came and said so (`Committed.at`). */
   readonly at: number | undefined;
-  constructor(message = "The engine didn't confirm it.", made?: readonly string[], at?: number) {
+  constructor(message = ENGINE_UNCONFIRMED, made?: readonly string[], at?: number) {
     super(message);
     this.name = "OutcomeUnknownError";
     this.made = made;

@@ -5,6 +5,7 @@
 // and not known, which offers a check that only reads and a separate retry.
 
 import {
+  ENGINE_UNCONFIRMED,
   changedFields,
   sameSchedule,
   fieldsOf,
@@ -180,6 +181,21 @@ function Preview({
   edit: PreviewEdit | undefined;
   clearsSkip: boolean;
 }) {
+  // A new or changed interval starts at Save. Keep its preview current even while
+  // the person leaves the form open without typing.
+  const interval = draft.when === "every" && !draft.cron.trim();
+  const [minute, setMinute] = useState(now);
+  useEffect(() => {
+    if (!interval) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = () => {
+      const at = Date.now();
+      setMinute(at);
+      timer = setTimeout(tick, 60_000 - (at % 60_000));
+    };
+    tick();
+    return () => clearTimeout(timer);
+  }, [interval]);
   const routine = edit?.current;
   const skipAt = routine?.skipAt;
   const current = useNowUntil([skipAt]);
@@ -200,7 +216,7 @@ function Preview({
           text: `Next run · ${next === null ? nextRunWords(routine, current) : previewTime(routine, next, current)}`,
           hasNext: true,
         }
-      : nextRunLine(draft, now, on, engine, edit, saved ?? undefined);
+      : nextRunLine(draft, interval ? minute : now, on, engine, edit, saved ?? undefined);
   return (
     <p className="r-preview" aria-live={hasNext ? "polite" : undefined} data-testid="preview">
       <ClockIcon />
@@ -306,7 +322,7 @@ export function Editor({
   const [mode, setMode] = useState(left?.mode ?? target);
   const id = mode.mode === "edit" ? mode.routine.id : null;
   const cached = store.routines.find((each) => each.id === id);
-  const removed = id !== null && store.removed?.id === id;
+  const removed = id !== null && !cached && store.removed?.id === id;
   // The global list is capped; only a gateway read or removal event can confirm deletion.
   const [read] = useKeyedRead(
     id && !cached && !removed && connection.status === "connected"
@@ -872,7 +888,8 @@ export function Editor({
             </>
           ) : (
             <>
-              <strong>Not confirmed.</strong> {save.error} This may or may not have saved.{" "}
+              <strong>Not confirmed.</strong>{" "}
+              {save.error !== ENGINE_UNCONFIRMED && `${save.error} `}This may or may not have saved.{" "}
               {c.status === "failed"
                 ? `Couldn't check: ${c.error}`
                 : `Check what ${on} has before saving again.`}

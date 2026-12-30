@@ -1,6 +1,6 @@
 // #6452: a Create whose answer was lost, and whose model costs something else by the time it could
-// go again, under the same id. It never goes again: the engine is only asked whether it made the
-// bot. One that never reached it ends, and waits for another press. One the engine made opens, and
+// go again, under the same id. It never goes again: the engine is asked whether it made the bot. One
+// that never reached it has its id closed, and waits for another press. One the engine made opens, and
 // its request, written for the model as it was shown, waits unsent in its message field.
 import { initialState, type ClawtrateBridge, type ClawtrateState } from "@clawtrate/core";
 import { createElement, useSyncExternalStore } from "react";
@@ -80,7 +80,9 @@ function accountsOf(connectedAt: number, free: boolean) {
 }
 
 type Became = { kind: string; botId?: string };
-type Sent = { type: string; model?: string; commandId?: string };
+type Sent = { type: string; name?: string; model?: string; commandId?: string };
+/** Asks which bot a Create made and closes its id: a name no bot can have. */
+const closing = (each: Sent) => each.type === "createBot" && each.name === " ";
 
 /**
  * New bot, or first setup, filled in with a request; `became` is what the engine says of a Create
@@ -108,12 +110,20 @@ async function window(first: boolean, became: Became, yes = false) {
   const sent: Sent[] = [];
   // How the Create's answers end: each waits until it is settled.
   const answers: { resolve: (made: object) => void; reject: (error: Error) => void }[] = [];
+  let says = became;
+  let lookup: Promise<Became> | undefined;
+  let closes = true;
   const bridge = {
     info: { kind: "desktop", version: "1.0.0", readOnly: false },
     ...{ getState: () => state, subscribe, send: () => Promise.resolve() },
     invoke: (command: Sent) => {
       sent.push(command);
-      if (command.type === "readBotMade") return Promise.resolve(became);
+      if (command.type === "readBotMade") return lookup ?? Promise.resolve(says);
+      if (closing(command)) {
+        if (!closes) return Promise.reject(new Error("The engine didn't confirm it."));
+        if (says.kind === "none") says = { kind: "refused" };
+        return Promise.reject(new Error("A bot needs a name."));
+      }
       if (command.type !== "createBot") return new Promise(() => {});
       return new Promise((resolve, reject) => answers.push({ resolve, reject }));
     },
@@ -165,7 +175,9 @@ async function window(first: boolean, became: Became, yes = false) {
     /** The Create's answer is lost with the connection. */
     lose: () =>
       act(async () => {
-        const lost = new Error("The engine didn't confirm it.");
+        const lost = new Error(
+          "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+        );
         answers.at(-1)!.reject(Object.assign(lost, { name: "OutcomeUnknownError" }));
       }),
     answer: () => act(async () => answers.at(-1)!.resolve({ botId: MADE.id, missing: [] })),
@@ -177,7 +189,11 @@ async function window(first: boolean, became: Became, yes = false) {
         state = { ...state };
         for (const listener of [...listeners]) listener();
       }),
-    creates: () => sent.filter((each) => each.type === "createBot"),
+    creates: () => sent.filter((each) => each.type === "createBot" && !closing(each)),
+    /** The ids it was asked to close; `loses`: the answers to that are lost from now on. */
+    closed: () => sent.filter(closing).map((each) => each.commandId),
+    loses: (lost: boolean) => void (closes = !lost),
+    waitFor: (answer: Promise<Became>) => void (lookup = answer),
     asked: () => sent.filter((each) => each.type === "readBotMade"),
   };
 }
@@ -206,7 +222,9 @@ describe.each(cases)(
       const { connection, accounts } = at.look(10, true);
       await at.change({ connection, accounts });
       expect(at.creates()).toHaveLength(1);
-      expect(at.asked().map((each) => each.commandId)).toEqual([at.creates()[0]!.commandId]);
+      const id = at.creates()[0]!.commandId;
+      // Before its id is closed, and once it is.
+      expect(at.asked().map((each) => each.commandId)).toEqual([id, id]);
       expect(at.opened).toEqual([]);
       expect(keptAttempt("gw", first)).toBeNull();
       // What was typed stays, and the reason stands where the press was.
@@ -284,20 +302,74 @@ describe.each(cases)(
   },
 );
 
-it("#6452: an engine that can't say what became of it is sent nothing, and the person is told", async () => {
+it("#6452: an engine that can't say what became of it has its id closed, and the person is told", async () => {
   const at = await window(false, { kind: "older" });
   await at.press();
   await at.lose();
   await at.change(at.look(10, true));
   expect(at.creates()).toHaveLength(1);
-  expect(at.off()).toBe(true);
-  expect(at.text()).toContain(
-    "OpenCode changed what its model costs since. Nothing more was sent.",
-  );
+  expect(at.closed()).toEqual([at.creates()[0]!.commandId]);
+  expect(at.text()).toContain(COST_CHANGED);
   await at.close();
   expect(at.creates()).toHaveLength(1);
   at.end();
 });
+
+describe.each([true, false])(
+  "#7020: a lost Create whose model's cost changed (closed: %s)",
+  (away) => {
+    it("#7020: the price returns during recovery and the first request waits in the message field", async () => {
+      const at = await window(false, NONE);
+      const lookup = Promise.withResolvers<Became>();
+      at.waitFor(lookup.promise);
+      await at.press();
+      await at.lose();
+      if (away) await at.close();
+      await at.change({ ...at.look(10, true), bots });
+      expect(at.asked()).toHaveLength(1);
+      await at.change(at.look(10, false));
+      await act(async () => lookup.resolve(WAS_MADE));
+      expect(at.creates()).toHaveLength(1);
+      if (away) expect(at.away).toMatchObject([{ ask: undefined, draft: UNSENT }]);
+      else expect(at.opened[0]?.slice(2, 4)).toEqual([undefined, UNSENT]);
+      expect(keptAttempt("gw", false)).toBeNull();
+      at.end();
+    });
+
+    it("#7020: its id is closed before New bot is free, so it makes no bot when the cost is back", async () => {
+      const at = await window(false, NONE);
+      await at.press();
+      await at.lose();
+      if (away) await at.close();
+      await at.change(at.look(10, true));
+      expect(at.closed()).toEqual([at.creates()[0]!.commandId]);
+      expect(keptAttempt("gw", false)).toBeNull();
+      at.end();
+    });
+
+    it("#7020: with that answer lost it stays, never goes again at the old cost, and is asked about again", async () => {
+      const at = await window(false, NONE);
+      at.loses(true);
+      await at.press();
+      await at.lose();
+      if (away) await at.close();
+      await at.change(at.look(10, true));
+      expect(keptAttempt("gw", false)).not.toBeNull();
+      if (!away) expect(at.text()).toContain("OpenCode changed what its model costs since.");
+      await at.change(at.look(11, false));
+      expect(keptAttempt("gw", false)).not.toBeNull();
+      at.loses(false);
+      await at.change(at.look(12, false));
+      expect(at.creates()).toHaveLength(1);
+      expect(new Set(at.closed())).toEqual(new Set([at.creates()[0]!.commandId]));
+      expect(keptAttempt("gw", false)).toBeNull();
+      if (away)
+        expect(at.failed).toMatchObject([{ why: createRefusedWords("Juniper", COST_CHANGED) }]);
+      else expect(at.text()).toContain(COST_CHANGED);
+      at.end();
+    });
+  },
+);
 
 it("#6452: a bot answered once its model is free keeps its request unsent", async () => {
   const at = await window(false, NONE);

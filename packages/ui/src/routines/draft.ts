@@ -522,6 +522,14 @@ export type PreviewEdit = { original: RoutineFields; current: Routine };
 /** The next three runs of what the draft writes, using the connected scheduler's clock rules. */
 export function nextRuns(draft: Draft, now: number, engine = false, edit?: PreviewEdit): number[] {
   const schedule = scheduleOf(draft);
+  // A save leaves unchanged timing alone. Keep the engine's next run across clock
+  // changes and use it as the starting point for intervals too.
+  const current =
+    engine && edit && sameSchedule(edit.original.schedule, schedule) ? edit.current : null;
+  const saved =
+    current?.enabled && !current.gated && sameSchedule(current.schedule, schedule)
+      ? current.nextRunAt
+      : null;
   if (schedule.kind === "cron") {
     try {
       const tz = schedule.tz ?? viewerZone();
@@ -537,18 +545,7 @@ export function nextRuns(draft: Draft, now: number, engine = false, edit?: Previ
       const runs: number[] = [];
       if (engine) {
         const timed = { kind: "cron", expression: schedule.expr!, timeZone: tz } as const;
-        // A save sends only fields changed from the original. Searching again after a clock
-        // change can skip a run the engine already scheduled for later today.
-        const current =
-          edit && sameSchedule(edit.original.schedule, schedule) ? edit.current : null;
-        let at =
-          current?.enabled &&
-          !current.gated &&
-          current.nextRunAt !== null &&
-          current.nextRunAt >= now &&
-          sameSchedule(current.schedule, schedule)
-            ? current.nextRunAt
-            : nextRun(timed, now);
+        let at = saved !== null && saved >= now ? saved : nextRun(timed, now);
         while (at !== null && at < end && runs.length < 3) {
           runs.push(at);
           at = nextRun(timed, at);
@@ -582,7 +579,7 @@ export function nextRuns(draft: Draft, now: number, engine = false, edit?: Previ
     enabled: true,
     gated: false,
     schedule,
-    nextRunAt: schedule.kind === "every" ? now + schedule.everyMs! : null,
+    nextRunAt: schedule.kind === "every" ? (saved ?? now + schedule.everyMs!) : null,
   } as Routine;
   return occurrences(probe, now, now + 400 * DAY).slice(0, 3);
 }
