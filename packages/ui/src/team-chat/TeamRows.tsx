@@ -4,7 +4,6 @@
 // too is the one row in a box, and names them.
 import {
   type Bot,
-  type Run,
   type TeamAsk,
   type TeamClosing,
   type TeamItem,
@@ -28,8 +27,9 @@ import { RunEnding } from "../LiveTurn.tsx";
 import { runDuration } from "../live.ts";
 import { Markdown } from "../Markdown.tsx";
 import { Pictures } from "../Pictures.tsx";
+import { fileSender } from "../work/file-sender.ts";
 import { useBotOf, useTeamChat } from "./context.ts";
-import { actionsWord, OPEN_CHAT_WORDS as W, TEAM_FACES } from "./words.ts";
+import { actionsWord, OPEN_CHAT_WORDS as W, stopResult, TEAM_FACES } from "./words.ts";
 import "./open-chat.css";
 
 /** Another bot's answer taller than this shows its first lines until the rest is asked for. */
@@ -331,7 +331,13 @@ function AnswerRow({
         </p>
       )}
       <Pictures taskKey={ask.taskKey} openTask={taskKey} pictures={pictures} />
-      <BotFiles taskKey={ask.taskKey} files={files} sentAt={item.timestamp} />
+      <BotFiles
+        taskKey={ask.taskKey}
+        openTask={taskKey}
+        files={files}
+        sender={fileSender(ask.botId, bot.name)}
+        sentAt={item.timestamp}
+      />
     </Said>
   );
 }
@@ -436,6 +442,7 @@ function SettledRequest({
 function NeedsRow({ item, ask }: { item: TeamItem; ask: TeamAsk }) {
   const env = useCardEnv();
   const bot = useBotOf()(ask.botId);
+  const run = ask.stand?.run;
   const name = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
     const row = name.current?.closest(".team-said");
@@ -456,7 +463,7 @@ function NeedsRow({ item, ask }: { item: TeamItem; ask: TeamAsk }) {
         </Meta>
       }
     >
-      <BotRequests taskKey={ask.taskKey} bot={bot} env={env} />
+      {run && <BotRequests taskKey={ask.taskKey} bot={bot} env={env} runId={run.id} />}
     </Said>
   );
 }
@@ -468,12 +475,21 @@ function EndedRow({ item, ask }: { item: TeamItem; ask: TeamAsk }) {
   // Its card while that is how it stands: tried again or answered since, the engine's words of then.
   const failed = stand?.state === "failed" && stand.run !== null ? stand.run : null;
   const told = item.blocks.map((block) => (block.kind === "text" ? block.text : "")).join(" ");
+  // A direct request can finish with a file that stayed in the helper's own chat.
+  const direct = ask.messageId !== null && stand?.state === "no-reply";
   const words =
     stand?.state === "stopped"
       ? W.halted(bot.name)
-      : told || (stand?.state === "no-reply" ? W.noAnswer(bot.name) : W.notAnswered(bot.name));
+      : direct
+        ? W.finished(bot.name)
+        : told || (stand?.state === "no-reply" ? W.noAnswer(bot.name) : W.notAnswered(bot.name));
+  const meta = (
+    <Meta bot={bot} at={item.timestamp}>
+      {direct && <OpenTheirs ask={ask} bot={bot} />}
+    </Meta>
+  );
   return (
-    <Said bot={bot} item={item} meta={<Meta bot={bot} at={item.timestamp} />}>
+    <Said bot={bot} item={item} meta={meta}>
       {failed ? (
         <RunEnding
           // Nothing is sent again from here: its answer would not come back to this chat.
@@ -498,34 +514,23 @@ function StoppedRow({
   rows: Extract<TeamPart, { kind: "stopped" }>["rows"];
 }) {
   const { lead, goTo, entries, chat } = useTeamChat();
-  const env = useCardEnv();
   const botOf = useBotOf();
   const id = useId();
-  const standOf = new Map(
-    chat.items.flatMap(({ team }) =>
-      team?.kind === "asked" ? team.asks.map((ask) => [ask.taskKey, ask.stand] as const) : [],
-    ),
-  );
-  const words = ({ taskKey, runId, was, row }: (typeof rows)[number]): string => {
-    const stand = standOf.get(taskKey);
-    const run: Run | null | undefined =
-      taskKey === env.taskKey ? env.runOf(runId) : stand?.run?.id === runId ? stand.run : null;
-    if (was === "answered") {
+  const words = (each: (typeof rows)[number]): string => {
+    const { taskKey, was, row, run, actions } = each;
+    const result = stopResult(each);
+    if (result === "answered") {
       const answer = entries.find((each) => each.kind === "answer" && each.taskKey === taskKey);
       const at = answer?.at ?? chat.items.find((each) => teamRowOf(each) === row)?.timestamp;
       return at == null ? "Had answered" : `Had answered at ${clockTime(at)}`;
     }
-    if (was === "queued") return "Stopped before it began";
-    if (was === "waiting") {
-      // What is read of the team holds nothing the lead itself asked.
-      if (taskKey === env.taskKey) return "Stopped while it waited for you";
-      const asked = entries.findLast((each) => each.kind !== "answer" && each.taskKey === taskKey);
-      const what = asked?.kind === "question" ? "question" : "request";
-      return `Stopped while it waited for you. Its ${what} is closed`;
-    }
+    if (result === "queued") return "Cancelled before it started";
+    if (result === "asked") return "Asked to stop";
+    if (result === "finished") return "Finished";
+    if (result === "failed") return "Couldn't finish";
+    if (was === "waiting") return "Stopped while waiting";
     const after = run && runDuration(run);
-    const count = taskKey === env.taskKey ? 0 : (stand?.actions ?? 0);
-    return `Stopped${after ? ` after ${after}` : ""}${count ? ` · ${actionsWord(count)}` : ""}`;
+    return `Stopped${after ? ` after ${after}` : ""}${actions ? ` · ${actionsWord(actions)}` : ""}`;
   };
   const shown = rows.toSorted((a, b) => Number(b.botId === lead.id) - Number(a.botId === lead.id));
   return (

@@ -4,11 +4,13 @@
 import {
   countStoredAppWrites,
   createAppSession,
+  hasQueuedAppWrites,
   MAX_APP_WRITES,
   type AppLink,
   type AppSession,
   type AppSource,
   type ClawtrateBridge,
+  type ClawtrateState,
 } from "@clawtrate/core";
 import { storage } from "../kept-drafts.ts";
 import { atRisk, dropEntry, extraEntries, extraEntry, keepEntry } from "./entry-copy.ts";
@@ -19,9 +21,8 @@ const MOST_RESTING = 6;
 export interface OpenApp {
   /** Another one once its session is: a frame belongs to one session. */
   readonly key: string;
+  readonly pairing: string;
   readonly session: AppSession;
-  /** The page it was made from keeps what is set on it in the engine (`AppDetail.values`). */
-  readonly keepsValues: boolean;
   readonly sources: Map<number, AppSource>;
   places: number;
   atRisk(): number;
@@ -33,40 +34,73 @@ const open = new Map<string, OpenApp>();
 let made = 0;
 
 // Each window only edits the writes it saw. A new entry in another tab has a key of its own.
-function storeOf(id: string) {
+function storeOf(id: string, pairing?: string) {
   const prefix = `clawtrate.app-writes.${id}:`;
   let seen = new Map<string, string>();
+  // Entries from before #7870 have no pairing and still resume when the app opens.
+  function belongs(entry: { pairing?: unknown }) {
+    return pairing === undefined || entry.pairing === undefined || entry.pairing === pairing;
+  }
   function stored(key: string) {
     const local = extraEntry(key);
     const raw = storage().getItem(key);
     return local?.saved === raw ? local.value : raw;
   }
   return {
-    current(writeId: string) {
+    current(writeId: string, peek = false) {
       try {
         const key = prefix + writeId;
         const raw = stored(key);
-        if (raw === seen.get(key)) return true;
-        if (!raw) return false;
+        const old = seen.get(key);
+        if (!raw || !old) return false;
+        if (raw === old) return true;
+        // Checking whether two edits can combine doesn't accept the other window's write.
+        if (peek) return false;
         const entry = JSON.parse(raw);
-        if (entry?.id !== writeId || typeof entry.refused !== "string") {
+        const before = JSON.parse(old);
+        const retry =
+          typeof entry?.attempt === "string" &&
+          (entry.attempt !== before.attempt || entry.change?.discarded === true);
+        if (
+          entry?.id !== writeId ||
+          entry.pairing !== before.pairing ||
+          (!retry && typeof entry.refused !== "string")
+        ) {
           seen.delete(key);
           return false;
         }
         seen.set(key, raw);
-        return { refused: entry.refused as string };
+        return retry ? { replaced: raw } : { refused: entry.refused as string };
       } catch (error) {
         return !(error instanceof SyntaxError);
+      }
+    },
+    discardRetry(slot: string) {
+      const key = prefix + slot;
+      const old = seen.get(key);
+      try {
+        if (!old || stored(key) !== old) return false;
+        const value = JSON.stringify({
+          ...JSON.parse(old),
+          change: { discarded: true },
+          refused: null,
+        });
+        storage().setItem(key, value);
+        seen.set(key, value);
+        dropEntry(key, false);
+        return true;
+      } catch {
+        return false;
       }
     },
     read(): string | null {
       seen = new Map();
       for (const [key, entry] of extraEntries())
-        if (key.startsWith(prefix)) seen.set(key, entry.value);
+        if (key.startsWith(prefix) && belongs(JSON.parse(entry.value))) seen.set(key, entry.value);
       try {
         for (const key of seen.keys()) {
           const raw = stored(key);
-          if (raw) seen.set(key, raw);
+          if (raw && belongs(JSON.parse(raw))) seen.set(key, raw);
           else seen.delete(key);
         }
         const local = storage();
@@ -76,7 +110,8 @@ function storeOf(id: string) {
           const value = local.getItem(key);
           if (!value) continue;
           try {
-            if (prefix + JSON.parse(value)?.id === key) seen.set(key, value);
+            const entry = JSON.parse(value);
+            if (prefix + entry?.id === key && belongs(entry)) seen.set(key, value);
           } catch {
             // One damaged entry leaves the others readable.
           }
@@ -88,13 +123,19 @@ function storeOf(id: string) {
     },
     write(kept: string | null) {
       const next = new Map<string, string>();
-      for (const entry of JSON.parse(kept ?? "[]") as { id: string }[])
-        next.set(prefix + entry.id, JSON.stringify(entry));
+      for (const entry of JSON.parse(kept ?? "[]") as { id: string }[]) {
+        const old = seen.get(prefix + entry.id);
+        // An entry keeps the pairing it was made with.
+        const made = old ? (JSON.parse(old) as { pairing?: string }).pairing : pairing;
+        next.set(prefix + entry.id, JSON.stringify({ ...entry, pairing: made }));
+      }
       for (const key of seen.keys()) {
         if (next.has(key)) continue;
-        dropEntry(key);
+        const local = extraEntry(key);
+        if (local && belongs(JSON.parse(local.value))) dropEntry(key);
         try {
-          storage().removeItem(key);
+          const raw = storage().getItem(key);
+          if (raw && belongs(JSON.parse(raw))) storage().removeItem(key);
         } catch {
           // Storage may be unavailable.
         }
@@ -118,21 +159,33 @@ function storeOf(id: string) {
   };
 }
 
-function linkOf(bridge: ClawtrateBridge, gatewayId: string, appId: string): AppLink {
+function linkOf(
+  bridge: ClawtrateBridge,
+  gatewayId: string,
+  appId: string,
+  pairing: string,
+): AppLink {
   const on = () => ({
     appId,
     stamp: { gatewayId, target: bridge.getState().connection.target },
   });
   return {
+    values: async () => (await bridge.invoke({ type: "readApp", ...on() })).values!,
     records: (after) =>
       bridge.invoke({ type: "readAppRecords", ...on(), ...(after !== undefined && { after }) }),
     changes: (after) => bridge.invoke({ type: "readAppChanges", ...on(), after }),
-    write: (writeId, change) =>
-      "ops" in change
-        ? bridge.invoke({ type: "writeApp", ...on(), writeId, ...change })
-        : bridge.invoke({ type: "setAppValues", ...on(), writeId, ...change }),
+    write(writeId, change) {
+      if (pairingOf(bridge) !== pairing) return Promise.resolve({ outcome: "unsent" as const });
+      const entry = { ...on(), writeId, pairingId: pairing || null };
+      return "ops" in change
+        ? bridge.invoke({ type: "writeApp", ...entry, ...change })
+        : bridge.invoke({ type: "setAppValues", ...entry, ...change });
+    },
   };
 }
+
+/** Whose entries are made here: those of This Mac's own engine have no pairing. */
+const pairingOf = (bridge: ClawtrateBridge) => bridge.getState().connection.pairingId ?? "";
 
 const nameOf = (gatewayId: string, appId: string) => `${gatewayId}.${appId}`;
 
@@ -145,11 +198,17 @@ export function pendingAppWrites(gatewayId: string, appId: string): number {
 }
 
 /** The app as it is open already, with version `n` read; null when either has to be read. */
-export function openAlready(gatewayId: string, appId: string, n: number): OpenApp | null {
+export function openAlready(
+  gatewayId: string,
+  appId: string,
+  n: number,
+  pairing = "",
+): OpenApp | null {
   const app = open.get(nameOf(gatewayId, appId));
   // One that keeps values starts with the newest, which another device may have set.
-  if (!app || app.session.state.status === "closed" || !app.sources.has(n)) return null;
-  return app.keepsValues && app.places === 0 ? null : app;
+  if (!app || app.pairing !== pairing) return null;
+  if (app.session.state.status === "closed" || !app.sources.has(n)) return null;
+  return app.session.keepsValues && app.places === 0 ? null : app;
 }
 
 const opening = new Map<string, Promise<OpenApp>>();
@@ -165,9 +224,10 @@ export function openApp(
   trial: boolean,
 ): Promise<OpenApp> {
   if (trial) return readApp(bridge, gatewayId, appId, n, true);
-  const already = openAlready(gatewayId, appId, n);
+  const pairing = pairingOf(bridge);
+  const already = openAlready(gatewayId, appId, n, pairing);
   if (already) return Promise.resolve(already);
-  const asked = `${nameOf(gatewayId, appId)}.${n}`;
+  const asked = JSON.stringify([gatewayId, appId, n, pairing]);
   const going =
     opening.get(asked) ??
     readApp(bridge, gatewayId, appId, n, false).finally(() => opening.delete(asked));
@@ -184,15 +244,19 @@ async function readApp(
 ): Promise<OpenApp> {
   const on = { appId, stamp: { gatewayId, target: bridge.getState().connection.target } };
   const id = nameOf(gatewayId, appId);
-  const store = storeOf(id);
+  const pairing = pairingOf(bridge);
+  const store = storeOf(id, pairing);
   const [source, detail] = await Promise.all([
     bridge.invoke({ type: "readAppSource", ...on, n }),
     bridge.invoke({ type: "readApp", ...on }),
   ]);
   const now = trial ? undefined : open.get(id);
+  if (pairingOf(bridge) !== pairing || (now?.pairing && !pairing))
+    throw new Error("The connection changed.");
   const { values } = detail;
   const goesOn =
     now &&
+    now.pairing === pairing &&
     now.session.state.status !== "closed" &&
     (values === undefined || now.places > 0 || store.read() !== null);
   if (goesOn) {
@@ -201,24 +265,117 @@ async function readApp(
   }
   now?.stop();
   const session = createAppSession({
-    ...{ appId, gatewayId, link: linkOf(bridge, gatewayId, appId) },
+    ...{ appId, gatewayId, link: linkOf(bridge, gatewayId, appId, pairing) },
     ...(values && { values }),
     ...(trial ? { trial: source.collections } : { store }),
   });
-  session.follow(bridge.getState());
-  const unfollow = bridge.subscribe((state) => session.follow(state));
+  function follow(state: ClawtrateState) {
+    const { connection } = state;
+    if (
+      connection.status === "connected" &&
+      connection.gatewayId === gatewayId &&
+      (connection.pairingId ?? "") !== pairing
+    ) {
+      // Wait for a missing pairing. A different one retires even a drawn session.
+      if (connection.pairingId) app.stop();
+      return;
+    }
+    session.follow(state);
+  }
+  let unfollow: (() => void) | undefined;
   const app: OpenApp = {
-    ...{ key: String(++made), session, keepsValues: values !== undefined, places: 0 },
+    key: String(++made),
+    pairing,
+    session,
+    places: 0,
     sources: new Map([[n, source]]),
     atRisk: () => (trial ? 0 : atRisk(`clawtrate.app-writes.${id}:`)),
     stop() {
-      unfollow();
+      unfollow?.();
       session.close();
       if (open.get(id) === app) open.delete(id);
     },
   };
   if (!trial) open.set(id, app);
+  follow(bridge.getState());
+  if (session.state.status !== "closed") unfollow = bridge.subscribe(follow);
   return app;
+}
+
+/** Whether an earlier start left entries that can go by themselves. */
+function leftToSend(name: string, pairing: string): boolean {
+  const already = open.get(name);
+  if (already && already.session.state.status !== "closed") return false;
+  const kept = storeOf(name, pairing).read();
+  if (!kept || !hasQueuedAppWrites(kept)) return false;
+  // A saved page has no records. Leave a mixed queue for the person to open.
+  const entries = JSON.parse(kept) as {
+    change?: { ops?: unknown };
+    refused?: unknown;
+    pairing?: unknown;
+  }[];
+  const records = Array.isArray(entries[0]?.change?.ops);
+  return entries.every(
+    (entry) =>
+      Array.isArray(entry.change?.ops) === records &&
+      (entry.pairing === pairing ||
+        (entry.pairing === undefined && typeof entry.refused === "string")),
+  );
+}
+
+/** Settles once nothing of the app is on its way: all is in, was refused, or waits for the engine. */
+function settled({ session }: OpenApp): Promise<void> {
+  return new Promise((resolve) => {
+    const look = () => {
+      const { status, connected, pending, unsaved } = session.state;
+      if (connected && (status === "loading" || (status === "ready" && pending > unsaved))) return;
+      stop();
+      resolve();
+    };
+    const stop = session.subscribe(look);
+    look();
+  });
+}
+
+let sending = false;
+/**
+ * Sends the entries an earlier start left waiting, one app after the other, without their page
+ * being opened. What the engine refuses stays kept, and the app shows it once it is opened.
+ */
+export async function sendKeptEntries(bridge: ClawtrateBridge): Promise<void> {
+  if (sending) return;
+  sending = true;
+  const tried = new Set<string>();
+  try {
+    for (;;) {
+      const { connection, apps = [], discovery } = bridge.getState();
+      const { status, gatewayId } = connection;
+      // Until the engine has said which apps it has, the list can be one kept from before.
+      if (status !== "connected" || !gatewayId || discovery.botsRead?.gatewayId !== gatewayId)
+        return;
+      const names = [...extraEntries()].map(([name]) => name);
+      const local = storage();
+      for (let i = 0; i < local.length; i++) names.push(local.key(i) ?? "");
+      const next = apps.find(({ id }) => {
+        const name = nameOf(gatewayId, id);
+        return (
+          !tried.has(name) &&
+          names.some((each) => each.startsWith(`clawtrate.app-writes.${name}:`)) &&
+          leftToSend(name, pairingOf(bridge))
+        );
+      });
+      if (!next) return;
+      tried.add(nameOf(gatewayId, next.id));
+      const app = await openApp(bridge, gatewayId, next.id, next.version, false).catch(() => null);
+      if (!app) continue;
+      await settled(app);
+      drawApp(app, gatewayId, next.id)();
+    }
+  } catch {
+    // Storage may be unavailable.
+  } finally {
+    sending = false;
+  }
 }
 
 /** Says that a place draws the app, until what this returns is called. */

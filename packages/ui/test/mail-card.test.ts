@@ -101,7 +101,7 @@ it.each([
   [
     "a lost answer, as the desktop app passes it on",
     new Error(
-      "Error invoking remote method 'command': OutcomeUnknownError: The engine didn't confirm it.",
+      "Error invoking remote method 'command': OutcomeUnknownError: Your bots' computer didn't confirm this. Check whether it changed before you try again.",
     ),
     "This may not have gone through.",
   ],

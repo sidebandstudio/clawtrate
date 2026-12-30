@@ -13,6 +13,7 @@ import {
   chatService,
   discord,
   DIRECT,
+  DISCORD_CHANNEL,
   DISCORD_DIRECT,
   soon,
 } from "./chat-service-stand-in.ts";
@@ -136,6 +137,73 @@ it("#4187: a card names the files that go with the answer, and they go once it i
   await soon(() => expect(service.posted.map(({ what }) => what.as)).toContain("files"));
   expect(service.handed).toMatchObject([{ name: "plan.txt" }]);
 });
+
+async function shared(place: typeof CHANNEL) {
+  const { at, engine, linkId, service } = await handing(
+    { "plan.txt": "Nine boats." },
+    place.placeId,
+  );
+  const signed = place.service === "discord";
+  service.deliver(linkId, signed ? at.interaction() : { threadId: "100.1" });
+  await soon(() => expect(service.cards()).toHaveLength(1));
+  const { card } = service.cards()[0]!;
+  const post = () => {
+    const press = signed
+      ? at.interaction({ type: 3, data: { custom_id: `post ${card}` } })
+      : { threadId: "100.1" };
+    service.deliver(linkId, { ...press, kind: "press", card, press: "post" });
+  };
+  return { engine, linkId, service, post };
+}
+
+it.each([CHANNEL, DISCORD_CHANNEL])(
+  "#6459: when the bot changes after the words went, the private result says only part was posted ($service)",
+  async (place) => {
+    const { engine, linkId, service, post } = await shared(place);
+    const held = Promise.withResolvers<void>();
+    service.sending = async ({ what }) => {
+      if (what.as === "post") await held.promise;
+      return { outcome: "posted" };
+    };
+    post();
+    await soon(() => expect(service.sends.some(({ what }) => what.as === "post")).toBe(true));
+    await engine.call("bot", { linkId, botId: "cedar", was: "maple" });
+    held.resolve();
+    await soon(() => expect(service.posted.at(-1)?.what.as).toBe("card-gone"));
+    expect(service.posted.at(-1)?.what).toMatchObject({
+      posted: true,
+      text: "Only part of this was posted in this channel. Look there before you post the rest.",
+    });
+    expect(service.texts()).toEqual(["Here it is."]);
+    expect(service.handed).toHaveLength(0);
+  },
+);
+
+it.each([CHANNEL, DISCORD_CHANNEL])(
+  "#6459: a full service gets the private result again under the same id without reposting ($service)",
+  async (place) => {
+    const { engine, service, post } = await shared(place);
+    const ids: string[] = [];
+    service.calling = (call) => {
+      if (call.kind !== "send" || call.what.as !== "card-gone") return;
+      ids.push(call.sendId);
+      if (ids.length === 1) return { refused: "full" };
+    };
+    post();
+    await soon(() => expect(ids).toHaveLength(1));
+    for (let step = 0; step < 13; step++) {
+      engine.clock.advance(5_000);
+      await engine.waiting();
+    }
+    await soon(() =>
+      expect(service.posted.at(-1)?.what).toMatchObject({ text: "Posted in this channel." }),
+    );
+    expect(ids).toEqual([ids[0], ids[0]]);
+    expect(service.signedIn).toHaveLength(1);
+    expect(service.texts()).toEqual(["Here it is."]);
+    expect(service.handed).toHaveLength(1);
+  },
+);
 
 it("#4187: a file that can't go is told as one that stays, and Post sends the others", async () => {
   const { engine, linkId, service } = await handing(

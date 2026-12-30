@@ -13,7 +13,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { rowTime } from "../../../packages/ui/src/format.ts";
+import { rowTime, stampTime } from "../../../packages/ui/src/format.ts";
 import { dayAndTime, type MessagesState } from "../../../packages/ui/src/search/rules.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { searchView, type SearchInput, type SearchRow } from "../src/presentation/search.ts";
@@ -102,6 +102,8 @@ function view(over: Partial<SearchInput> = {}) {
   return searchView({
     query: "disk",
     scope: "all",
+    local: null,
+    seen: {},
     state: state(),
     kept: null,
     messages: done(),
@@ -131,6 +133,150 @@ describe("before anything is typed", () => {
 });
 
 describe("the groups", () => {
+  it("#6366: Unread includes older tasks and main chats across bots, leaving out local reads and Needs you", () => {
+    const first = { ...task("first", "otto", "First", 10), unread: true };
+    const main = { ...task("main", "pip", "Pip", 20), isMain: true, unread: true };
+    const shown = view({
+      query: "",
+      scope: "unread",
+      seen: { local: 30 },
+      drafts: new Map([[first.key, { text: "Save notes", at: NOW }]]),
+      state: state({
+        tasksByBot: {
+          otto: [
+            DISK,
+            { ...first, key: "ask", status: "waiting", waitingFor: "question" },
+            { ...first, key: "approve", status: "waiting", waitingFor: "approval" },
+            { ...first, key: "local", updatedAt: 30 },
+            { ...first, key: "other", cantWrite: true, waitsForOthers: true },
+            first,
+          ],
+          pip: [{ ...main, key: "newer", isMain: false, updatedAt: 40 }, main],
+        },
+      }),
+    });
+    expect(shown.groups.map((group) => group.id)).toEqual(["tasks"]);
+    const tasks = rows(shown.groups[0]!);
+    expect(tasks.map((row) => row.key)).toEqual(["task:first", "task:main", "task:newer"]);
+    expect(tasks[0]?.spoken).toContain("First, Otto · Draft Save notes");
+    expect(tasks[1]?.first).toBe("Main");
+  });
+
+  it("#6366: Unread distinguishes two runs of the same routine yesterday", () => {
+    const times = [NOW - 86_400_000, NOW - 82_800_000];
+    const runs = times.map((at) => ({
+      ...task(String(at), "otto", "Brief", at),
+      unread: true,
+      routine: { id: "daily", name: "Brief", at },
+    }));
+    const shown = view({
+      query: "",
+      scope: "unread",
+      state: state({ tasksByBot: { otto: runs } }),
+    });
+    expect(rows(shown.groups[0]!).map((row) => row.time)).toEqual(
+      times.map((at) => stampTime(at, NOW)),
+    );
+  });
+
+  it("#6366: Unread waits for this connection’s tasks before announcing or offering a reply", () => {
+    const read = { gatewayId: "test", target: 1, connectedAt: 5 };
+    for (const unread of [false, true]) {
+      const current = state({
+        connection: { ...state().connection, ...read, engine: true },
+        discovery: { ...state().discovery, tasksRead: { ...read, connectedAt: 4 } },
+        tasksByBot: { otto: [{ ...DISK, unread }] },
+      });
+      const show = () => view({ query: "", scope: "unread", state: current });
+      expect(show()).toMatchObject({ groups: [], said: "Loading tasks" });
+      current.discovery.tasksRead = read;
+      expect(show().found).toBe(unread ? 1 : 0);
+    }
+  });
+
+  it("#6366: Unread checks open questions before a marked task’s history arrives", () => {
+    const marked: Task = { ...DISK, unread: true, unreadMarker: 5, status: "queued" };
+    const show = (task: Task) =>
+      view({
+        query: "",
+        scope: "unread",
+        state: state({ tasksByBot: { otto: [task] } }),
+      });
+    expect(show(marked).found).toBe(0);
+    expect(show({ ...marked, openRequests: ["ask"] }).found).toBe(0);
+    expect(show({ ...marked, openRequests: [] }).found).toBe(1);
+  });
+
+  it("#6366: a marked task leaves Needs you for Unread only when the question is settled", () => {
+    const chat = history(DISK.key, "message", "Do this");
+    const current = state({
+      tasksByBot: { otto: [{ ...DISK, unread: true, unreadMarker: 5, status: "running" }] },
+      transcripts: { [DISK.key]: chat },
+    });
+    const show = () => view({ query: "", scope: "unread", state: current });
+    chat.approvals = [];
+    chat.questions = [{ status: "pending" } as Transcript["questions"][number]];
+    expect(show().found).toBe(0);
+    chat.questions = [];
+    expect(show().found).toBe(1);
+  });
+
+  it("#6366: Unread shows a deliberate mark but not a partial reply or another person's work", () => {
+    const reply = { ...DISK, unread: true };
+    const shown = view({
+      query: "",
+      scope: "unread",
+      state: state({
+        tasksByBot: {
+          otto: [
+            { ...reply, key: "partial", status: "running" },
+            { ...reply, key: "elsewhere", waitsForOthers: true },
+            { ...reply, key: "team", cantWrite: true },
+            { ...reply, key: "empty", noMessages: true },
+            { ...reply, key: "marked", noMessages: true, unreadMarker: 20 },
+          ],
+        },
+      }),
+    });
+    expect(rows(shown.groups[0]!).map((row) => row.key)).toEqual(["task:marked"]);
+  });
+
+  it("#6366: a long unread list uses the same Show all action as the other scopes", () => {
+    const replies = Array.from({ length: 8 }, (_, i) => ({
+      ...DISK,
+      key: String(i),
+      unread: true,
+    }));
+    const input = {
+      scope: "unread",
+      query: "",
+      state: state({ tasksByBot: { otto: replies } }),
+    } as const;
+    const first = view(input).groups[0]!;
+    expect(rows(first)).toHaveLength(5);
+    expect(rows(view({ ...input, shown: new Set(["tasks"]) }).groups[0]!)).toHaveLength(5);
+    expect(first.actions[0]?.open).toEqual({ kind: "show-all", group: "unread" });
+    const shown = new Set(["unread"] as const);
+    expect(rows(view({ ...input, shown }).groups[0]!)).toHaveLength(8);
+    expect(
+      rows(view({ ...input, shown, scope: "messages", query: "disk" }).groups[0]!),
+    ).toHaveLength(5);
+  });
+
+  it("#6366: typing a bot name narrows just the unread tasks", () => {
+    const shown = view({
+      scope: "unread",
+      query: "ott",
+      state: state({
+        tasksByBot: {
+          otto: [{ ...DISK, unread: true }, task("read", "otto", "Other")],
+          pip: [{ ...task("pip", "pip", "Another"), unread: true }],
+        },
+      }),
+    });
+    expect(rows(shown.groups[0]!).map((row) => row.key)).toEqual([`task:${DISK.key}`]);
+  });
+
   it("F-708: shows a task draft in Search without treating it as a message", () => {
     const shown = view({ drafts: new Map([[DISK.key, { text: "Save the plan", at: NOW }]]) });
     const row = rows(shown.groups[0]!)[0]!;
@@ -441,7 +587,7 @@ describe("nothing found, stale and offline", () => {
     });
     expect(shown.groups.map((group) => group.id)).toEqual(["tasks"]);
     expect(shown.status).toEqual([
-      "Messages weren't searched: home.example:18789 isn't connected.",
+      "Messages, files and routines weren't searched: home.example:18789 isn't connected.",
     ]);
   });
 
@@ -635,7 +781,7 @@ describe("another connection", () => {
     });
     expect(shown.groups.map((group) => group.id)).toEqual(["tasks"]);
     expect(shown.status).toEqual([
-      "Messages weren't searched: home.example:18789 isn't connected.",
+      "Messages, files and routines weren't searched: home.example:18789 isn't connected.",
     ]);
     // Connected again, it waits for Search to ask again.
     const back = view({

@@ -1,0 +1,42 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Home server widget. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Home server widget" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 2:39 PM
+    - group "You":
+      - paragraph: Show my home server on a widget.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: I’ll check the server every half hour.
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - group: Made the widget Home server
+    - 'region "Widget: Home server"':
+      - text: Home server On your iPhone, add a Clawtrate widget and pick Home server
+      - button "Remove"
+      - figure "Small":
+        - text: Small
+        - group "Home server, small":
+          - text: Home server 1 thing to look at Disk 81%
+          - img "81%"
+          - text: Memory 46%
+          - img "46%"
+          - text: From 3 hours ago
+      - figure "Medium":
+        - text: Medium
+        - group "Home server, medium": Home server 1 thing to look at Photos Up 41 days Backups Last ran Sunday Media Up 6 days From 3 hours ago
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status
+- status

@@ -83,7 +83,7 @@ for (const size of SIZES.filter((each) => each.phone || each.name === "1440"))
         for (const name of ["Otto", "Quartermaster of the Family Calendar"]) {
           const line = botRow(page, name).locator(".sp-line");
           await expect(line).toContainText("The next run tries again.");
-          await expect(line).not.toContainText("From its next run");
+          await expect(line).not.toContainText("Used from the next run that starts on its own.");
           const cut = await line.evaluate(
             (each) =>
               each.scrollWidth > each.clientWidth || each.scrollHeight > each.clientHeight + 1,
@@ -122,7 +122,7 @@ for (const size of SIZES.filter((each) => each.phone || each.name === "1440"))
       await tide.click();
       const row = botRow(page, "Otto");
       await check(row, "can still use it");
-      await expect(row).not.toContainText("Off from its next run");
+      await expect(row).not.toContainText("Off from the next run that starts on its own.");
       await row.scrollIntoViewIfNeeded();
       await picture(page, `settings-page-skills-removal-bot-dark-${size.name}.png`);
     });
@@ -326,7 +326,9 @@ for (const size of SIZES.filter((each) => each.phone).concat(WIDE)) {
         await page.getByRole("button", { name: "Use the shared one" }).click();
         await expect(pip).toBeFocused();
         await expect(pip).toHaveAttribute("aria-checked", "true");
-        await expect(skills).toContainText("Pip uses the shared one from its next run.");
+        await expect(skills).toContainText(
+          "Pip uses the shared one from the next run that starts on its own.",
+        );
         await skills.getByRole("button", { name: "Undo" }).click();
         await expect(heading(page)).toBeFocused();
         await expect(pip).toHaveAttribute("aria-checked", "false");
@@ -397,7 +399,9 @@ for (const size of SIZES.filter((each) => each.phone).concat(WIDE)) {
           "aria-checked",
           "true",
         );
-        await expect(botRow(page, "Otto")).toContainText("From its next run");
+        await expect(botRow(page, "Otto")).toContainText(
+          "Used from the next run that starts on its own.",
+        );
         await page.getByRole("button", { name: "Back to Skills" }).click();
         await expect(
           skills

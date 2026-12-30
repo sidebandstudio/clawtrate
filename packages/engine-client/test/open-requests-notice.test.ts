@@ -168,6 +168,24 @@ describe("a run that ends while an earlier run's question waits in its chat", ()
     ]);
   });
 
+  it("#7370: a run the time limit stopped is told of once while an earlier question waits, which stays", () => {
+    const e = chat();
+    e.end(e.first, "finished");
+    const late = e.begin(3000);
+    run(e.record, "turn.limit", { turnId: late });
+    e.end(late, "stopped");
+    e.look();
+    expect(e.told).toEqual(["question", "Stopped at the time limit."]);
+    expect(listed(e.record, e.taskId)).toMatchObject({
+      ...{ status: "waiting", asking: { requestId: "q1" } },
+      openRequests: [{ requestId: "q1", turnId: e.first }],
+    });
+    // Nor again as the question closes, which leaves the chat stopped.
+    e.close();
+    expect(listed(e.record, e.taskId)).toMatchObject({ status: "stopped", endedAs: "time-limit" });
+    expect(e.told).toHaveLength(2);
+  });
+
   it("#5349: a run that asked and then failed is told of as it fails, not as its question closes", () => {
     const e = chat();
     e.end(e.first, "failed", "other");

@@ -10,6 +10,7 @@
 
 import {
   CHANGED_WHILE_CHOOSING,
+  ENGINE_AWAY,
   HostReplyLost,
   MADE_THEN_REMOVED,
   MAX_MESSAGE_CHARS,
@@ -125,7 +126,8 @@ export function createOutcome(error: unknown): "unconfirmed" | "not-sent" | "ref
   )
     return "unconfirmed";
   if (
-    /Not connected to the (engine|preview host)/.test(words) ||
+    words.includes(ENGINE_AWAY) ||
+    words.includes("Not connected to the preview host") ||
     words.includes(CHANGED_WHILE_CHOOSING)
   )
     return "not-sent";
@@ -214,8 +216,8 @@ export type CreateAttempt = {
   again?: true;
   /** The shell said it can't go again (`choiceGoneAway`): it waits only for New bot to say why. */
   told?: true;
-  /** Its engine was asked to close its id (`endLost`): it never goes again, and is only asked about. */
-  ending?: true;
+  /** Why its engine was asked to close its id (`endLost`): it never goes again, and is only asked about. */
+  ending?: string;
   /** The bot its engine answered with, where nothing could finish it: no longer in doubt. */
   made?: CreatedBot;
   /** While no dialog holds it: New bot's draft, or first setup's, as it was left. */

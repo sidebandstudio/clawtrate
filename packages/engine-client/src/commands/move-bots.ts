@@ -15,10 +15,10 @@ export const MOVE_COMMANDS = {
       return typeof moveId === "string" ? { kind: "started", moveId } : { kind: "failed" };
     }, refusedOr);
   },
-  async moveAllow({ machineId, bots }, { client }): Promise<MoveAllow> {
+  async moveAllow({ machineId, bots, linkId }, { client }): Promise<MoveAllow> {
     if (!client.state.connection.canManage) return { kind: "failed" };
     return client
-      .call("machine.move.allow", { machineId, bots })
+      .call("machine.move.allow", { machineId, bots, ...(linkId !== undefined && { linkId }) })
       .then(() => ({ kind: "allowed" }), refusedOr);
   },
 } satisfies Handlers;
