@@ -317,7 +317,7 @@ function redactRow(
     };
   // An action's calls, scrubbed before anything reads them, and its words read from them.
   if (row.kind === "action") return scrubAction(row, ctx, redact);
-  if (row.kind === "bot" && row.cut) {
+  if (row.kind === "bot" && (row.cut || row.streaming)) {
     const marker =
       row.cut === "gateway" && row.text.endsWith(GATEWAY_CUT_NOTE) ? GATEWAY_CUT_NOTE : "";
     return { ...row, text: excerpt(row.text.slice(0, row.text.length - marker.length)) + marker };
