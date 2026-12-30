@@ -26,6 +26,11 @@ export function DecideButton({ ref, onClick, ...props }: ComponentProps<"button"
       ref={both}
       data-arriving={ready || props["aria-disabled"] ? undefined : ""}
       aria-disabled={!ready || props["aria-disabled"] || undefined}
+      onFocus={(event) => {
+        // Review can scroll this choice into another's place just before it gets focus.
+        standsStill(event.currentTarget);
+        props.onFocus?.(event);
+      }}
       onClick={(event) => {
         if (!own.current || standsStill(own.current)) onClick?.(event);
       }}
