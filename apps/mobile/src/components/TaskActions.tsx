@@ -1184,9 +1184,9 @@ export function TaskNotice({
           testID="task-notice-words"
           alwaysBounceVertical={false}
           style={{
-            flexGrow: 1,
-            flexShrink: 1,
-            flexBasis: accessibilitySize(fontScale) ? "100%" : 160,
+            ...(accessibilitySize(fontScale)
+              ? { flexGrow: 0, flexShrink: 0, width: "100%" }
+              : { flexGrow: 1, flexShrink: 1, flexBasis: 160 }),
             maxHeight: height / 3,
           }}
         >
