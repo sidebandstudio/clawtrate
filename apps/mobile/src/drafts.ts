@@ -41,6 +41,7 @@ import type {
   MenuRow,
   ReplyQuote,
 } from "@clawtrate/core";
+import { createQuestionDrafts, type CardWords, type QuestionDrafts } from "./question-drafts.ts";
 import { COMPOSER_WORDS } from "./presentation/composer.ts";
 import type { ReplyTarget } from "./presentation/message-actions.ts";
 import { sentText } from "../../../packages/ui/src/menu-rows.ts";
@@ -189,15 +190,23 @@ function combine(parts: readonly Draft[], field = parts.at(-1)!): Draft {
     if (answering.secret) question.secret = true;
     const replies: string[] = [];
     const aside: string[] = [];
+    const apps = new Set<string | null>();
     for (const part of parts) {
       const to = answerOf(part.question);
-      if (to?.aside) aside.push(to.aside);
+      if (to?.aside) {
+        aside.push(to.aside);
+        apps.add(part.app);
+      }
       if (to?.chooseBot || part.chip?.kind === "bot") question.chooseBot = true;
       if (to?.answer === answering.answer) replies.push(part.text);
-      else if (!to?.secret) aside.push(bodyOf(part.chip, part.text));
+      else if (!to?.secret && (part.text.trim() || part.chip)) {
+        aside.push(bodyOf(part.chip, part.text));
+        apps.add(part.app);
+      }
     }
     if (aside.length) question.aside = lines(...aside);
-    return { text: replies.filter(Boolean).join("\n"), chip: null, question, app: null };
+    const app = apps.size === 1 ? [...apps][0]! : null;
+    return { text: replies.filter(Boolean).join("\n"), chip: null, question, app };
   }
   const back = parts.slice(0, -1).map(({ text, chip, question, app }) => {
     const to = answerOf(question);
@@ -211,6 +220,7 @@ function combine(parts: readonly Draft[], field = parts.at(-1)!): Draft {
 export type DraftPreview = { text: string; at: number };
 
 export type Drafts = {
+  questions: QuestionDrafts;
   revision(): number;
   list(engineId: string | null): Map<string, DraftPreview>;
   lastBot(engineId: string | null): string | null;
@@ -365,6 +375,7 @@ const record = (value: unknown): value is Record<string, unknown> =>
 const words = (value: unknown): value is string => typeof value === "string" && value !== "";
 
 type Kept = {
+  cards: CardWords[];
   edited?: Record<string, unknown>;
   apps?: Record<string, unknown>;
   last?: { engineId: string; botId: string };
@@ -450,6 +461,15 @@ function parse(value: string | null): Kept {
     if (!record(kept)) throw new Error("not drafts");
     const answers = record(kept.answers) ? kept.answers : {};
     return {
+      cards: (Array.isArray(kept.cards) ? kept.cards : []).filter(
+        (row): row is CardWords =>
+          Array.isArray(row) &&
+          words(row[0]) &&
+          named(row[0]) &&
+          words(row[1]) &&
+          record(row[2]) &&
+          Object.values(row[2]).every(words),
+      ),
       ...(record(kept.apps) && { apps: kept.apps }),
       ...(record(kept.edited) && { edited: kept.edited }),
       ...(record(kept.last) &&
@@ -523,6 +543,7 @@ function parse(value: string | null): Kept {
     };
   } catch {
     return {
+      cards: [],
       drafts: [],
       held: [],
       edits: [],
@@ -573,6 +594,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
   const item = session ? `engine.drafts.${session}` : DRAFTS_KEY;
   let revision = 0;
   let last: Kept["last"];
+  const questions = createQuestionDrafts(state);
   const edited = new Map<string, number>();
   const drafts = new Map<string, { text: string; app: string | null }>();
   const appOf = (key: string) => drafts.get(key)?.app ?? null;
@@ -665,9 +687,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
         return [key, ["", parked(answering)]];
       }),
     );
-    const apps = [...kept].flatMap(([key, [text]]) =>
-      text && appOf(key) ? [[key, appOf(key)]] : [],
-    );
+    const apps = [...kept].flatMap(([key]) => (appOf(key) ? [[key, appOf(key)]] : []));
     const keptAnswers = [...kept].flatMap(([key, [, question]]) =>
       question === null ? [] : [[key, question] as const],
     );
@@ -676,7 +696,9 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       const kept = answerOf(answers.get(key))?.secret ? list.filter((file) => file.engine) : list;
       return kept.length > 0 ? [[key, kept]] : [];
     });
+    const cards = questions.kept();
     const done =
+      cards.length ||
       last ||
       order.size > 0 ||
       holding.length > 0 ||
@@ -688,6 +710,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
             JSON.stringify({
               ...(session && edited.size && { edited: Object.fromEntries(edited) }),
               ...(last && { last }),
+              ...(cards.length && { cards }),
               // Every draft, oldest change first, as it gives way here: a chip alone, no words.
               drafts: Object.fromEntries([...kept].map(([key, [text]]) => [key, text])),
               ...(apps.length && { apps: Object.fromEntries(apps) }),
@@ -787,7 +810,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     if (kept) answers.set(key, kept);
     else answers.delete(key);
     drafts.delete(key);
-    if (text !== "") drafts.set(key, { text, app });
+    if (text !== "" || (app && emptied?.aside)) drafts.set(key, { text, app });
     touch(key);
   };
 
@@ -966,6 +989,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       earlyOrder.clear();
       earlyChips.clear();
       earlyTasks.clear();
+      questions.restore(kept.cards.filter(([place]) => !dropped.has(place)));
       dropped.clear();
       read = true;
       // Sent before iOS ended the app and not known to have gone: back ahead of the draft, in
@@ -1002,6 +1026,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     }));
   };
   const ready = reload().catch(() => {});
+  questions.subscribe(() => void write());
 
   const bringBack = (
     each: Pick<Holding, "text" | "chip" | "taskKeys" | "drafted"> & { app?: string | null },
@@ -1112,8 +1137,10 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
   }
 
   return {
+    questions,
     get,
-    app: appOf,
+    // The app and links belong to the message waiting behind the answer.
+    app: (key) => (answerOf(answers.get(key)) ? null : appOf(key)),
     revision: () => revision,
     list: (engineId) => {
       const rows = new Map<string, DraftPreview>();
@@ -1201,7 +1228,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       notify();
     },
     chip: (key) => chips.get(key) ?? null,
-    taskKeys: getTaskKeys,
+    taskKeys: (key) => (get(key) && answerOf(answers.get(key)) ? NO_TASKS : getTaskKeys(key)),
     removeTask: (key, task) => {
       if (!getTaskKeys(key).includes(task)) return;
       assignTasks(
@@ -1371,6 +1398,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     },
     drop: (key) => {
       if (!read) dropped.add(key);
+      questions.drop(key);
       assign(key, "");
       assignChip(key, null);
       assignTasks(key, NO_TASKS);
@@ -1386,6 +1414,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     },
     forgetGateway: async (gatewayId) => {
       await reload();
+      questions.forgetGateway(gatewayId);
       if (last?.engineId === gatewayId) last = undefined;
       if (confirmed?.gatewayId === gatewayId) confirmed = null;
       for (const keys of [drafts, answers, chips, tasks, returned, lost, order, edited, files]) {
@@ -1411,6 +1440,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     forget: () => {
       forgotten = true;
       confirmed = null;
+      questions.forget();
       drafts.clear();
       answers.clear();
       local.clear();

@@ -5,14 +5,17 @@
 // ids, has its own. As drafts do, what was put together before the gateway named itself moves to
 // that gateway once the same connection names it, and goes with a connection replaced; a press
 // that waited there doesn't move, as a waiting Send doesn't once its draft moves. Read and changed
-// at once, never from a render's copy, so a second tap in the same render sees the first. Not kept
-// across launches. Cleared once the question has settled, and a deleted task's all at once
-// (`drop`), which a late outcome of one of them doesn't bring back.
+// at once, never from a render's copy, so a second tap in the same render sees the first. Only words
+// typed for a non-secret engine question survive a launch. A settled question and a deleted
+// task's entries go, and a late outcome of one of them doesn't bring it back.
 
 import type { ConnectionState, LateChoice, QuestionAnswer, Transcript } from "@clawtrate/core";
 import { pendingCards } from "../../../packages/ui/src/cards/placement.ts";
-import type { Drafts as Choices } from "../../../packages/ui/src/cards/question-draft.ts";
-import { draftKey, gatewayOf } from "./drafts.ts";
+import {
+  typedDraft,
+  type Drafts as Choices,
+} from "../../../packages/ui/src/cards/question-draft.ts";
+import { transcriptInSync } from "../../../packages/ui/src/live-flags.ts";
 
 // A stopped turn can leave its question open indefinitely. Only the turn
 // waiting for this question can claim an empty composer without a press.
@@ -65,6 +68,7 @@ export type QuestionAttempt =
 export type QuestionEntry = {
   /** What is chosen and typed, for each question of the card. */
   choices: Choices;
+  keepOwn?: boolean;
   /** The last press: what it sent, or sends once Send would go. */
   attempt: QuestionAttempt | null;
   /** The attempt waits until Send would go (`sendWait`), while its card is in the chat. */
@@ -95,7 +99,12 @@ export const MAX_QUESTION_DRAFTS = 50;
 /** An entry's key: where the chat's draft is kept (`Drafts.place`), and the question. */
 export const questionKey = (place: string, question: string) => JSON.stringify([place, question]);
 
+export type CardWords = [place: string, question: string, fields: Record<string, string>];
+
 export type QuestionDrafts = {
+  kept(): CardWords[];
+  restore(cards: CardWords[]): void;
+  forget(): void;
   get(key: string): QuestionEntry;
   update(key: string, change: (entry: QuestionEntry) => QuestionEntry): void;
   clear(key: string): void;
@@ -107,7 +116,10 @@ export type QuestionDrafts = {
 
 /** Who the gateway is, followed as the drafts follow it. */
 export type QuestionDraftsState = {
-  get(): { connection: Pick<ConnectionState, "gatewayId" | "target"> };
+  get(): {
+    connection: Pick<ConnectionState, "gatewayId" | "target" | "connectedAt">;
+    transcripts: Record<string, Transcript>;
+  };
   subscribe(listener: () => void): () => void;
 };
 
@@ -130,18 +142,33 @@ export function createQuestionDrafts(state?: QuestionDraftsState): QuestionDraft
   };
 
   const follow = () => {
-    const { connection } = state!.get();
+    const { connection, transcripts } = state!.get();
     const mine = `${UNNAMED}${connection.target}|`;
+    const gateway = `${connection.gatewayId}|`;
     let changed = false;
     for (const [key, entry] of [...entries]) {
       const [place, question] = JSON.parse(key) as [string, string];
-      if (!place.startsWith(UNNAMED)) continue;
+      if (!place.startsWith(UNNAMED)) {
+        if (!entry.keepOwn || !connection.gatewayId || !place.startsWith(gateway)) continue;
+        // A helper's card can leave the team chat before its own task finishes loading.
+        const transcript = transcripts[place.slice(gateway.length)];
+        if (!transcript || !transcriptInSync(connection, transcript)) continue;
+        const card = transcript.questions.find((card) => card.id === question);
+        if (card?.status === "pending" && !card.questions.some((item) => item.secret)) continue;
+        entries.delete(key);
+        changed = true;
+        continue;
+      }
       if (place.startsWith(mine) && connection.gatewayId === null) continue;
       entries.delete(key);
       changed = true;
       if (!place.startsWith(mine)) continue;
-      const named = draftKey(connection, place.slice(mine.length));
-      put(questionKey(named, question), { ...EMPTY, choices: entry.choices });
+      const named = gateway + place.slice(mine.length);
+      put(questionKey(named, question), {
+        ...EMPTY,
+        choices: entry.choices,
+        ...(entry.keepOwn && { keepOwn: true }),
+      });
     }
     if (changed) notify();
   };
@@ -151,6 +178,38 @@ export function createQuestionDrafts(state?: QuestionDraftsState): QuestionDraft
   }
 
   return {
+    kept: () =>
+      [...entries].flatMap(([key, entry]): CardWords[] => {
+        if (!entry.keepOwn || entry.sent) return [];
+        const [place, question] = JSON.parse(key) as [string, string];
+        if (place.startsWith(UNNAMED)) return [];
+        const fields = Object.entries(entry.choices).flatMap(([id, { own }]) =>
+          own ? [[id, own]] : [],
+        );
+        return fields.length ? [[place, question, Object.fromEntries(fields)]] : [];
+      }),
+    restore(cards) {
+      if (!cards.length) return;
+      const early = new Map(entries);
+      entries.clear();
+      for (const [place, question, fields] of cards) {
+        const key = questionKey(place, question);
+        const now = early.get(key);
+        if (now && !now.keepOwn) continue;
+        const choices = { ...now?.choices };
+        for (const [id, own] of Object.entries(fields)) {
+          // A choice or a field emptied during the read supersedes its earlier words.
+          const typed = Object.hasOwn(choices, id) ? choices[id] : undefined;
+          if (!typed || typed.own) choices[id] = typedDraft(typed ? own + "\n" + typed.own : own);
+        }
+        if (now) early.set(key, { ...now, choices });
+        else put(key, { ...EMPTY, choices, keepOwn: true });
+      }
+      for (const [key, entry] of early) put(key, entry);
+      if (state) follow();
+      notify();
+    },
+    forget: () => forget(() => true),
     get: (key) => entries.get(key) ?? EMPTY,
     update: (key, change) => {
       if (dropped.has(key)) return;
@@ -161,7 +220,7 @@ export function createQuestionDrafts(state?: QuestionDraftsState): QuestionDraft
       if (entries.delete(key)) notify();
     },
     drop: (place) => forget((each) => each === place),
-    forgetGateway: (gatewayId) => forget((place) => gatewayOf(place) === gatewayId),
+    forgetGateway: (gatewayId) => forget((place) => place.startsWith(`${gatewayId}|`)),
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

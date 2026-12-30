@@ -750,6 +750,56 @@ describe("a bot's question card in a chat on the engine", () => {
     );
   });
 
+  it("#8182: a helper's own field returns after a restart until answered or skipped, and a secret never reaches storage", async () => {
+    for (const end of ["answer", "skip", "secret"]) {
+      const steps = end === "secret" ? [{ ...ASKING[0]!, secret: true } as ScriptStep] : ASKING;
+      const { chat, renderer, key, helper } = await teamChat(steps);
+      await act(async () => {
+        await chat.session.apply({
+          type: "sendMessage",
+          key,
+          handTo: helper,
+          text: "Plan",
+          mode: "auto",
+          attachmentIds: [],
+        });
+      });
+      await waitForScreen(() => all(renderer, "question-own").length === 1);
+      await act(async () => renderer.unmount());
+      const storage = memoryStorage();
+      const writes = vi.spyOn(storage, "set");
+      const open = async () => {
+        const drafts = createDrafts(storage, chat.me.client.store);
+        const { renderer } = await drawAppearing(chat, chatScreen({ ...chat, key }), {
+          runtime: chat.runtime({ drafts }),
+          createNodeMock,
+        });
+        await waitForScreen(() => all(renderer, "question-own").length === 1);
+        return { renderer, drafts };
+      };
+      const first = await open();
+      await act(async () => one(first.renderer, "question-own").props.onChangeText("By the coast"));
+      await first.drafts.saveBeforePairing();
+      await act(async () => first.renderer.unmount());
+      await first.drafts.handOver();
+      const again = await open();
+      if (end === "secret") {
+        expect(writes.mock.calls.flat().join("")).not.toContain("By the coast");
+        expect(one(again.renderer, "question-own").props.value).toBe("");
+      } else {
+        expect(one(again.renderer, "question-own").props.value).toBe("By the coast");
+        expect(one(again.renderer, "composer-field").props.value).toBe("");
+        await press(
+          one(again.renderer, end === "answer" ? "question-send-own" : "question-dismiss"),
+        );
+        await waitForScreen(() => all(again.renderer, "question-own").length === 0);
+        await again.drafts.saveBeforePairing();
+        expect(storage.data.get(DRAFTS_KEY) ?? "").not.toContain("By the coast");
+      }
+      await act(async () => again.renderer.unmount());
+    }
+  });
+
   it("#8155: a waiting helper has a named approval in the team and Stop reaches it without a lead run", async () => {
     const { chat, renderer, key, helper } = await teamChat(approval("accept"));
     await act(async () => {
@@ -1298,6 +1348,55 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
     act(async () => chat.runtime.drafts.set(draftOf(chat), words));
   const sentText = (chat: Awaited<ReturnType<typeof asked>>) =>
     JSON.stringify([chat.chat.sent("message.send"), chat.chat.sent("request.answer")]);
+
+  it("#8183: a saved or held app change keeps its task while an early answer sends on its own", async () => {
+    for (const via of ["load", "held", "refused"]) {
+      const drawn = await asked();
+      const { chat, renderer, transcript } = drawn;
+      const key = draftOf(drawn);
+      const id = transcript().questions[0]!.id;
+      await act(async () => renderer.unmount());
+      const other = await chat.session.apply({
+        type: "newTask",
+        botId: chat.botId,
+        label: "Trail map",
+      });
+      const { client } = chat.me;
+      Object.assign(client, { linkTasks: (keys: readonly string[]) => linkedOn(client, keys) });
+      const storage = memoryStorage();
+      let drafts = createDrafts(storage);
+      await drafts.ready;
+      drafts.set(key, EARLIER, null, [other.key], null, "trips");
+      const held = via === "load" ? null : drafts.hold(key, EARLIER);
+      held?.linked([other.key], EARLIER);
+      await drafts.saveBeforePairing();
+      if (via !== "refused") drafts = createDrafts(storage);
+      drafts.set(key, "By the coast", undefined, undefined, id);
+      if (via === "refused") held!.back();
+      await drafts.ready;
+      expect(drafts.taskKeys(key), via).toEqual([]);
+      expect(drafts.app(key), via).toBeNull();
+      await drafts.saveBeforePairing();
+      drafts = createDrafts(storage);
+      await drafts.ready;
+      const { renderer: again } = await drawAppearing(chat, chatScreen(chat), {
+        runtime: chat.runtime({ drafts }),
+        createNodeMock,
+      });
+      expect(drafts.questionId(key)).toBe(id);
+      expect(drafts.taskKeys(key)).toEqual([]);
+      await waitForScreen(() => all(again, "question-card").length === 1);
+      expect(one(again, "composer-field").props.value).toBe("By the coast");
+      expect(one(again, "composer-field").props.placeholder).toBe("Your answer");
+      await press(one(again, "send"));
+      await settle(() => transcript().questions[0]?.status === "answered");
+      expect(chat.sent("request.answer")).toMatchObject([{ answer: { text: "By the coast" } }]);
+      await waitForScreen(() => one(again, "composer-field").props.value === EARLIER);
+      expect(drafts.app(key), via).toBe("trips");
+      expect(drafts.taskKeys(key), via).toEqual([other.key]);
+      await act(async () => again.unmount());
+    }
+  });
 
   it("#8155: closing a newer answer preview brings back the parked message and the older answer", async () => {
     const drawn = await asked();
