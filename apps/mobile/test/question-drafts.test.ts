@@ -2,6 +2,8 @@
 // gateway: what was put together before the gateway named itself moves to it once the same
 // connection names it, without a press that waited; another connection's goes.
 
+import { initialState } from "@clawtrate/core";
+import { transcript } from "./fixtures/run-model.ts";
 import { describe, expect, it } from "vitest";
 import { memoryStorage } from "./fixtures/waits.ts";
 import { createDrafts, draftKey } from "../src/drafts.ts";
@@ -13,7 +15,11 @@ function connectionState(gatewayId: string | null, target: number) {
   let connection = { gatewayId, target };
   const listeners = new Set<() => void>();
   return {
-    get: () => ({ connection, transcripts: {}, creations: [] }),
+    get: () => ({
+      connection: { ...initialState.connection, ...connection },
+      transcripts: {},
+      creations: [],
+    }),
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -77,6 +83,36 @@ describe("an answer put together before the gateway named itself", () => {
   });
 });
 
+it("#8182: only the same engine and question recover a field, until a current transcript drops it", async () => {
+  const storage = memoryStorage();
+  const key = questionKey(`gw-1|${TASK}`, "ask_1");
+  const first = createDrafts(storage);
+  await first.ready;
+  first.questions.update(key, (entry) => ({ ...entry, keepOwn: true, choices: typed }));
+  await first.saveBeforePairing();
+  const state = connectionState("gw-2", 3);
+  const chat = transcript(TASK, [], { status: "loading" });
+  const again = createDrafts(storage, {
+    ...state,
+    get: () => ({ ...state.get(), transcripts: { [TASK]: chat } }),
+  });
+  again.questions.update(key, (entry) => ({
+    ...entry,
+    keepOwn: true,
+    choices: { route: { picked: [], own: "Sunday" } },
+  }));
+  await again.ready;
+  expect(again.questions.get(questionKey(`gw-2|${TASK}`, "ask_1")).choices).toEqual({});
+  expect(again.questions.get(questionKey(`gw-1|${TASK}`, "ask_2")).choices).toEqual({});
+  state.set({ gatewayId: "gw-1", target: 4 });
+  expect(again.questions.get(key).choices.route?.own).toBe("Coast weekend\nSunday");
+  chat.status = "ready";
+  state.set({ gatewayId: "gw-1", target: 4 });
+  expect(again.questions.get(key).choices).toEqual({});
+  await again.saveBeforePairing();
+  expect(storage.data.size).toBe(0);
+});
+
 it("F-704 F-073: the answer and its question survive relaunch together, until changed to a message or dropped", async () => {
   const storage = memoryStorage();
   const key = draftKey({ gatewayId: "machine", target: 1 }, TASK);
@@ -92,6 +128,36 @@ it("F-704 F-073: the answer and its question survive relaunch together, until ch
   next.set(key, "Weekend", undefined, undefined, "name");
   await next.drop(key);
   expect(next.questionId(key)).toBeNull();
+});
+
+it("#7457: widget words wait with the message set aside for an answer", async () => {
+  const key = draftKey({ gatewayId: "machine", target: 1 }, TASK);
+  const drafts = createDrafts(memoryStorage());
+  await drafts.ready;
+  drafts.set(key, "Coast", undefined, undefined, "route");
+  await drafts.appendMessage(key, "Show the map");
+  expect(drafts.questionId(key)).toBe("route");
+  expect(drafts.get(key)).toBe("Coast");
+  expect(drafts.aside(key)).toBe("Show the map");
+  drafts.set(key, "Private", undefined, undefined, {
+    answer: "code",
+    secret: true,
+    aside: "Later",
+  });
+  await drafts.appendMessage(key, "Show the map");
+  expect(drafts.secret(key)).toBe(true);
+  expect(drafts.get(key)).toBe("Private");
+  expect(drafts.aside(key)).toBe("Later\nShow the map");
+});
+
+it("#7457: only a whole line in the draft counts as a repeated widget tap", async () => {
+  const key = draftKey({ gatewayId: "machine", target: 1 }, TASK);
+  const drafts = createDrafts(memoryStorage());
+  await drafts.ready;
+  drafts.set(key, "Show the map tomorrow");
+  await drafts.appendMessage(key, "Show the map");
+  await drafts.appendMessage(key, "Show the map");
+  expect(drafts.get(key)).toBe("Show the map tomorrow\nShow the map");
 });
 
 it("#6526: an Edit's words over an emptied answer go in front of what it set aside, not in the answer", async () => {

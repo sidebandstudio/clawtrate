@@ -57,6 +57,21 @@ export type PushChoices = {
   quiet: QuietHours;
 };
 
+export function canStartActivity(
+  device: boolean | number,
+  choices: PushChoices,
+  botId: string,
+  now: number,
+) {
+  return (
+    device !== false &&
+    !(typeof device === "number" && stillOff(device, now)) &&
+    !choices.off.includes(botId) &&
+    !choices.bots?.some(({ id, until }) => id === botId && stillOff(until, now)) &&
+    !inQuietHours(choices.quiet, new Date(now))
+  );
+}
+
 const NONE_OFF: PushChoices = { offKinds: [], off: [], quiet: QUIET_HOURS_DEFAULT };
 
 /** The bot's code in a notification, as the engine's `botCodeOf` makes it from the key's `auth`. */
@@ -87,6 +102,8 @@ export type Push = {
   ask(): void;
   /** What iOS said last; null until it has answered. */
   permission: Store<Permission | null>;
+  /** Re-pairing replaces the runtime but keeps the same engine’s data. */
+  stop(): void;
   /** This engine was removed: its bots' names go from the extension, and none are written again. */
   forget(engineId: string): void;
   /** "Show what bots say": null in a build without briefs. */
@@ -130,15 +147,17 @@ const turned = <T>(list: readonly T[], item: T, on: boolean) =>
 // The sender keeps one address for this phone, and a registration replaces the last one, so every
 // computer is given the one address (#5925). The extension has one key, so "Show what bots say" is
 // one switch for every computer; `forgot` is that key going, which a computer waits for.
-// `moved` is the address the phone moved to once a computer was removed without hearing it.
+// `moved` tells the remaining computers to pick up the new addresses.
 const phones = new WeakMap<
   PushHost,
   {
     address: Promise<string> | null;
+    startToken: string | undefined;
+    tokens: Map<string, { token: string; address: Promise<string> }>;
     words: Store<boolean>;
     device: Store<boolean | number>;
     forgot: Promise<void>;
-    moved: Store<string | null>;
+    moved: Store<number>;
   }
 >();
 
@@ -148,36 +167,44 @@ export function createPush(
   kept: Pick<ReadsStore, "get" | "set">,
   engineId?: string,
 ): Push {
-  const { sender, system, briefs, keychain } = host;
+  const { sender, system, briefs, keychain, widgets } = host;
   const choicesKey = engineId ? `${CHOICES}.${engineId}` : CHOICES;
   const saved = kept.get(DEVICE);
   const phone = phones.get(host) ?? {
     address: null,
+    startToken: undefined,
+    tokens: new Map<string, { token: string; address: Promise<string> }>(),
     device: createStore<boolean | number>(
       saved === "off" ? false : stillOff(Number(saved), Date.now()) ? Number(saved) : true,
     ),
     words: createStore(briefs !== null && kept.get(SHOW_WORDS) === "on"),
     forgot: Promise.resolve(),
-    moved: createStore<string | null>(null),
+    moved: createStore(0),
   };
   phones.set(host, phone);
   const { words, device } = phone;
   // Once a launch. Given the address it kept, the sender keeps it with this launch's token; one it
   // doesn't know gets a new one.
-  const register = async () => {
-    const registration = await system.registration();
-    const held = await keychain.get(ADDRESS);
+  const register = async (purpose?: "widgets" | "activity-start" | "activity", token?: string) => {
+    const registration = await system.registration(token);
+    const item = purpose ? `${ADDRESS}.${purpose}` : ADDRESS;
+    const held = purpose === "activity" ? null : await keychain.get(item);
     const response = await fetch(`${sender.replace(/\/$/, "")}/register`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ...registration, ...(held !== null && { address: held }) }),
+      body: JSON.stringify({
+        ...registration,
+        for: purpose,
+        ...(held !== null && { address: held }),
+      }),
     });
     if (!response.ok) throw new Error(`The sender answered ${response.status}.`);
     const { address } = (await response.json()) as { address?: unknown };
     if (typeof address !== "string" || address === "")
       throw new Error("The sender sent no address.");
     // The sender already moved to it, so the computers are given it even if the Keychain refused.
-    if (address !== held) await keychain.set(ADDRESS, address).catch(() => {});
+    if (purpose !== "activity" && address !== held)
+      await keychain.set(item, address).catch(() => {});
     return address;
   };
   const addressNow = () =>
@@ -185,6 +212,16 @@ export function createPush(
       phone.address = null;
       throw error;
     }));
+  const tokenAddress = (purpose: "widgets" | "activity-start", token: string) => {
+    const kept = phone.tokens.get(purpose);
+    if (kept?.token === token) return kept.address;
+    const address = register(purpose, token).catch((error: unknown) => {
+      if (phone.tokens.get(purpose)?.token === token) phone.tokens.delete(purpose);
+      throw error;
+    });
+    phone.tokens.set(purpose, { token, address });
+    return address;
+  };
   const permission = createStore<Permission | null>(null);
   const waitingKey = `${WAITING}.${engineId ?? ""}`;
   const waiting = createStore(typeof device.get() === "number" && kept.get(waitingKey) === "on");
@@ -192,38 +229,66 @@ export function createPush(
   const choices = createStore(keptChoices(kept.get(choicesKey)));
   // The zone quiet hours last went in, or null when none went.
   let zoneSent: string | null = null;
-  const tell = async (answer: Permission) => {
-    if (answer === "denied" || device.get() === false) {
-      await engine.call("device.push.clear", {});
-      return;
+  const updates = new Map<string, { token: string; sending: boolean }>();
+  const sendActivity = async (turnId: string) => {
+    const update = updates.get(turnId);
+    if (!update || update.sending) return;
+    update.sending = true;
+    try {
+      const address = await register("activity", update.token);
+      if (updates.get(turnId) !== update) return;
+      await engine.call("device.activity.set", { turnId, address });
+      if (updates.get(turnId) === update) updates.delete(turnId);
+    } finally {
+      update.sending = false;
     }
-    if (answer === "granted") {
-      const registered = await addressNow();
-      const key = briefs && words.get() ? await briefs.key() : null;
+  };
+  const tell = async (answer: Permission) => {
+    const on = device.get();
+    const connection = engine.store.get().connection;
+    const { pushKinds: kinds, pushOffUntil, pushBotCode, gatewayId } = connection;
+    const screens = widgets && connection.pushWidgets;
+    const activities = widgets && connection.pushActivities;
+    // Switched off here, the phone gets no alert and no new Live Activity; its widgets go on.
+    const address = answer === "granted" && on !== false ? await addressNow() : undefined;
+    const key = briefs && words.get() && (address || screens) ? await briefs.key() : null;
+    const token = screens && key ? await widgets.widgetToken().catch(() => null) : null;
+    const { startToken } = phone;
+    const [widgetAddress, activityStart] = await Promise.all([
+      token ? tokenAddress("widgets", token).catch(() => undefined) : undefined,
+      activities && startToken && on !== false
+        ? tokenAddress("activity-start", startToken).catch(() => undefined)
+        : undefined,
+    ]);
+    if (forgotten || permission.get() !== answer || device.get() !== on) return;
+    const display = key && words.get();
+    const shown = display && widgetAddress;
+    if (address || shown || activityStart) {
       const { offKinds, off, quiet, bots = [] } = choices.get();
-      const on = device.get();
       const now = Date.now();
       const end = typeof on === "number" && stillOff(on, now) ? on : null;
       const active = bots.filter(({ until }) => stillOff(until, now));
-      const { pushKinds: kinds, pushOffUntil, pushBotCode } = engine.store.get().connection;
-      // Turned off while registering: the clear that followed stands, and so does the address
-      // without its key.
-      if (permission.get() === "granted" && on !== false) {
-        zoneSent = quiet.on && kinds ? viewerZone() : null;
-        await engine.call("device.push.set", {
-          address: registered,
-          ...(key && words.get() && { key }),
-          ...(offKinds.length > 0 && kinds && { offKinds }),
-          ...(off.length > 0 && { off }),
-          ...(pushOffUntil &&
-            (end !== null || active.length > 0) && { offUntil: { device: end, bots: active } }),
-          ...(zoneSent && { quiet: { ...quiet, timeZone: zoneSent } }),
-          ...(pushBotCode && { botCode: true }),
-        });
-        if (pushOffUntil && on === device.get()) waiting.set(false);
-        // Written once an engine took the key: a computer let go of takes nothing.
-        writeNames();
-      }
+      zoneSent = quiet.on && kinds ? viewerZone() : null;
+      await engine.call("device.push.set", {
+        ...(address && { address }),
+        ...(display && { key }),
+        ...(shown && { widgets: shown }),
+        ...(activityStart && { activityStart }),
+        ...(offKinds.length > 0 && kinds && { offKinds }),
+        ...(off.length > 0 && { off }),
+        ...(pushOffUntil &&
+          (end !== null || active.length > 0) && { offUntil: { device: end, bots: active } }),
+        ...(zoneSent && { quiet: { ...quiet, timeZone: zoneSent } }),
+        ...(pushBotCode && { botCode: true }),
+      });
+      if (pushOffUntil && on === device.get()) waiting.set(false);
+      writeNames();
+    } else if (answer === "denied" || on === false) await engine.call("device.push.clear", {});
+    if (widgets && gatewayId && !forgotten) {
+      quietly(
+        widgets.widgetPush(gatewayId, shown ? JSON.stringify({ sender, address: shown }) : null),
+      );
+      if (activities) for (const turnId of updates.keys()) quietly(sendActivity(turnId));
     }
   };
   // Nothing here is shown. What never reached the engine goes with the next connection; what it
@@ -234,6 +299,7 @@ export function createPush(
   // The last tell failed, so the app coming to the front tells again.
   let missed = false;
   const told = (answer: Permission, wait = PUSH_RETRY_MS): Promise<void> => {
+    if (forgotten) return Promise.resolve();
     clearTimeout(retry);
     missed = false;
     const mine = ++tells;
@@ -250,6 +316,19 @@ export function createPush(
   // The bots and engine last written, so a state change that leaves them as they were writes nothing.
   let named: [unknown, unknown] = [null, null];
   let forgotten = false;
+  const observer = widgets?.addListener("activityTokens", (event) => {
+    const connection = engine.store.get().connection;
+    const enabled = connection.pushActivities && connection.status === "connected";
+    if (event.engineId) {
+      if (event.engineId !== (engineId ?? connection.gatewayId) || !event.turnId) return;
+      if (updates.get(event.turnId)?.token !== event.apnsToken)
+        updates.set(event.turnId, { token: event.apnsToken, sending: false });
+      if (enabled) quietly(sendActivity(event.turnId));
+    } else if (event.apnsToken !== phone.startToken) {
+      phone.startToken = event.apnsToken;
+      phone.moved.update((value) => value + 1);
+    }
+  });
   const writeNames = () => {
     const { connection, bots } = engine.store.get();
     const engineId = connection.gatewayId;
@@ -271,38 +350,37 @@ export function createPush(
       // A failure is tried again at the next change.
       .catch(() => (named = [null, null]));
   };
-  engine.store.subscribe(writeNames);
+  const unname = engine.store.subscribe(writeNames);
   writeNames();
   const keep = (next: PushChoices) => {
     choices.set(next);
     kept.set(choicesKey, JSON.stringify(next));
   };
+  const canTell = () => permission.get() === "granted" || (widgets && permission.get() !== null);
   const choose = (next: PushChoices) => {
     keep(next);
-    if (permission.get() === "granted") quietly(told("granted"));
+    if (canTell()) quietly(told(permission.get()!));
   };
   // Off: the key goes first, so a brief already on its way shows the fixed words. One the phone
   // couldn't let go of goes from the engine all the same.
-  words.subscribe(() => {
+  const unwords = words.subscribe(() => {
     named = [null, null];
     quietly(
-      phone.forgot
-        .catch(() => {})
-        .then(() => (permission.get() === "granted" ? told("granted") : writeNames())),
+      phone.forgot.catch(() => {}).then(() => (canTell() ? told(permission.get()!) : writeNames())),
     );
   });
   const stopDevice = device.subscribe(() => {
     const connected = engine.store.get().connection.status === "connected";
     waiting.set(!connected && typeof device.get() === "number");
-    if (connected && permission.get() === "granted") quietly(told("granted"));
+    if (connected && canTell()) quietly(told(permission.get()!));
   });
   // A computer not connected now is given the new address with its next connection.
-  phone.moved.subscribe(() => {
-    if (permission.get() === "granted" && engine.store.get().connection.status === "connected")
-      quietly(told("granted"));
+  const unmoved = phone.moved.subscribe(() => {
+    if (canTell() && engine.store.get().connection.status === "connected")
+      quietly(told(permission.get()!));
   });
   // A shell lists every bot the engine has: a bot switched off and since deleted is let go.
-  engine.onShell(() => {
+  const unshell = engine.onShell(() => {
     const { off, bots: ends = [] } = choices.get();
     const bots = new Set(engine.store.get().bots.map(({ id }) => id));
     const left = off.filter((id) => bots.has(id));
@@ -315,6 +393,19 @@ export function createPush(
   const ask = () => system.ask().then(read).then(told);
   // The first send of a launch looks; two sends in a row ask once.
   let looked: Promise<unknown> | null = null;
+  const stop = () => {
+    if (forgotten) return;
+    forgotten = true;
+    ++tells;
+    clearTimeout(retry);
+    updates.clear();
+    observer?.remove();
+    unname();
+    unwords();
+    stopDevice();
+    unmoved();
+    unshell();
+  };
   quietly(now());
   return {
     permission,
@@ -367,9 +458,9 @@ export function createPush(
       return true;
     },
     setQuiet: (quiet) => choose({ ...choices.get(), quiet }),
+    stop,
     forget: (engineId) => {
-      forgotten = true;
-      stopDevice();
+      stop();
       if (briefs) quietly(briefs.forgetNames(engineId));
     },
     showWords: briefs && {
@@ -388,7 +479,12 @@ export function createPush(
       const moved = zoneSent !== null && zoneSent !== viewerZone();
       quietly(
         now().then((answer) =>
-          open && before !== null && (answer !== before || moved || missed)
+          open &&
+          before !== null &&
+          (answer !== before ||
+            moved ||
+            missed ||
+            (widgets && engine.store.get().connection.pushWidgets))
             ? told(answer)
             : undefined,
         ),
@@ -400,7 +496,24 @@ export function createPush(
       quietly(
         keychain.delete(ADDRESS).then(async () => {
           phone.address = null;
-          if (permission.get() === "granted") phone.moved.set(await addressNow());
+          // Register without the old addresses even when this was the last computer.
+          if (widgets) {
+            await Promise.allSettled(
+              (["widgets", "activity-start"] as const).map(async (purpose) => {
+                const old = phone.tokens.get(purpose);
+                await old?.address.catch(() => {});
+                await keychain.delete(ADDRESS + "." + purpose);
+                phone.tokens.delete(purpose);
+                const token =
+                  purpose === "widgets"
+                    ? (old?.token ?? (await widgets.widgetToken()))
+                    : phone.startToken;
+                if (token) await tokenAddress(purpose, token);
+              }),
+            );
+          }
+          if (permission.get() === "granted") await addressNow();
+          phone.moved.update((value) => value + 1);
         }),
       ),
   };

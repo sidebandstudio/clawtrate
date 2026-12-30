@@ -120,6 +120,7 @@ import {
   letGoTyped,
   showsWords,
   markArrived,
+  finishMove,
   moveKept,
   needsRecipient,
   readDraft,
@@ -178,6 +179,7 @@ import {
   filesBack,
   markPrivate,
   movePrivate,
+  privateCopies,
   privateSent,
 } from "./private-files.ts";
 import { holdRecording, useWaitingRecording } from "./unsent-here.ts";
@@ -272,6 +274,7 @@ import {
   bringBack,
   heldAgain,
   moveQuotes,
+  quoteCopy,
   onQuotes,
   putQuotesBack,
   quotesAt,
@@ -496,7 +499,6 @@ export function followDraft(
     text !== "" || handTo !== null || chips.length > 0 || tasks.length > 0 || files.length > 0;
   // Left at the stand-in when storage had no room: tried again.
   if (arrivedAt.get(now) === was) arrivedAt.delete(now);
-  movePrivate(was, now);
   listedAs.set(was, now);
   const [box, there] = [draftAt(was, from), draftAt(now, to)];
   /** What is kept there goes in too, unless storage didn't take this window's own. */
@@ -512,10 +514,10 @@ export function followDraft(
   }
   // Another window may have taken what is held here to the conversation already, and then left
   // nothing kept at the stand-in.
-  if (
-    (draftArrived(was) && keptDraft(was) === "") ||
-    !(holds(box) || earlierWords(was) || quotesKeptAt(gatewayId, from))
-  ) {
+  const arrived = draftArrived(was) && keptDraft(was) === "";
+  if (arrived || !(holds(box) || earlierWords(was) || quotesKeptAt(gatewayId, from))) {
+    if (arrived) finishMove(was, now);
+    movePrivate(was, now);
     takeEarlier(was);
     if (box.text && box.text === there.text && box.app !== null && there.app === null)
       writeDraftApp(now, box.app);
@@ -535,28 +537,33 @@ export function followDraft(
   const mine = { text: answers === null ? joined(box.text, others) : box.text, handTo: box.handTo };
   // What all of it is for in one draft, read before any of it moves.
   const own = together(draftAnswers(was), ...(others.trim() === "" ? [] : [keptAnswers(was)]));
+  const marks = privateCopies(was, now);
+  const moved = moveKept(was, now, holds(there), ...marks, ...quoteCopy(gatewayId, from, to));
+  if (moved === true && holds(there)) {
+    Object.assign(there, { text: "", handTo: null, chips: [], tasks: [], files: [], names: [] });
+    theirs.length = 0;
+  }
   if (holds(there)) theirs.push(draftAnswers(now));
   const meant = together(own, ...theirs);
-  if (holds(there)) {
+  if (moved === "join") {
     markArrived(was);
-  } else if (!moveKept(was, now)) {
+  } else if (!moved) {
     arrivedAt.delete(was);
     arrivedAt.set(now, was);
-    movePrivate(now, was);
     takeOver(was);
     // As one draft there, and in this window whatever storage does.
     writeWords(was, mine.text, { answers, ...mixed, meant: own });
     writeDraftHandTo(was, box.handTo);
     writeDraftChips(was, box.chips);
     writeDraftTasks(was, box.tasks);
-    moveQuotes(gatewayId, from, to);
+    moveQuotes(gatewayId, from, to, true);
     return mine.text === box.text;
   }
+  movePrivate(was, now);
   arrivedAt.set(was, now);
   if (takesAll) takeOver(now);
   // What went there of a draft that holds a secret answer is what is set aside from it.
   if (answers !== null && !holds(there)) writeEntry(now, "", false, earlierWords(was), own);
-  // Taken away first: a full store has room for a draft once, not twice.
   moveEarlier(was, now);
   letGoTyped(was);
   if (holds(there)) {
@@ -737,6 +744,20 @@ function writeDraftList(key: string, values: string[]): void {
   } catch {
     // Storage may be unavailable; the draft still lives for this page.
   }
+}
+
+/** A chip counts once, even if its preview and its saved copy arrive separately. */
+function fileReminder(names: string[], files: Attached[], previous?: ReadonlySet<string>) {
+  const missingFiles = [...names];
+  const counted = new Set<string>();
+  for (const file of files) {
+    if (file.besideSecret) continue;
+    counted.add(file.key);
+    if (previous?.has(file.key)) continue;
+    const at = missingFiles.indexOf(file.name);
+    if (at !== -1) missingFiles.splice(at, 1);
+  }
+  return { missingFiles, counted };
 }
 
 function missingFileNote(names: string[]): string {
@@ -1607,13 +1628,15 @@ export function Composer({
     tokens.length > 0 ||
     taskKeys.length > 0 ||
     files.some((file) => !isOnlyHere(file));
-  const [missingFiles, setMissingFiles] = useState(() => {
-    if (files.some(isOnlyHere) || !hasDraft) return [];
-    const names = readDraftList(namesKey);
-    for (const { name } of files) if (names.includes(name)) names.splice(names.indexOf(name), 1);
-    return names;
-  });
-  if (missingFiles.length && (files.some(isOnlyHere) || !hasDraft)) setMissingFiles([]);
+  const [reminder, setReminder] = useState(() =>
+    fileReminder(hasDraft ? readDraftList(namesKey) : [], files),
+  );
+  const { missingFiles, counted } = reminder;
+  if (missingFiles.length) {
+    if (!hasDraft) setReminder(fileReminder([], []));
+    else if (files.some((file) => !file.besideSecret && !counted.has(file.key)))
+      setReminder(fileReminder(missingFiles, files, counted));
+  }
   useEffect(() => {
     // The name of one added beside a secret may be part of that: nothing keeps it.
     const lasting = files.filter((file) => !file.besideSecret);
@@ -3163,7 +3186,7 @@ export function Composer({
           const others = current.filter((file) => !isTaken(file));
           return inOrder(home, pressed, back, others, ({ key }) => key);
         });
-        if (missingFiles.length) setMissingFiles(missingFiles);
+        if (reminder.missingFiles.length) setReminder(reminder);
         setTokens((current) => inOrder(home, pressed, chips, current, ({ insert }) => insert));
         setTaskKeys((current) => {
           const others = current.filter((key) => !sentKeys.includes(key));
@@ -3350,7 +3373,7 @@ export function Composer({
       text,
       files,
       changeFiles,
-      missingFiles,
+      reminder,
       tokens,
       handTo,
       hideAnswer,

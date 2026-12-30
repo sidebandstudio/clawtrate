@@ -18,9 +18,10 @@ import {
   type Transcript,
   type TranscriptBlock,
 } from "@clawtrate/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { approvalCard } from "../../../packages/engine-client/src/fold/cards.ts";
-import { answerTarget } from "../src/question-drafts.ts";
+import { createDrafts, draftKey } from "../src/drafts.ts";
+import { answerTarget, createQuestionDrafts, questionKey } from "../src/question-drafts.ts";
 import { homeModel, homeWork, taskRows } from "../src/lists.ts";
 import { accessWords, phoneAccess } from "../src/presentation/access.ts";
 import { composerView } from "../src/presentation/composer.ts";
@@ -38,6 +39,8 @@ import {
 } from "../src/presentation/questions.ts";
 import { chatRows, runningWords } from "../src/transcript.ts";
 import { said as message, stepText, toolStep } from "./fixtures/run-model.ts";
+import { connected, plainClient } from "./fixtures/plain-chat.ts";
+import { memoryStorage } from "./fixtures/waits.ts";
 
 const KEY = "agent:otto:saturday";
 const RUN = "run-q";
@@ -219,7 +222,7 @@ describe("where a question card goes among the chat's rows", () => {
 });
 
 describe("an engine's question once it is settled (F-113, F-302)", () => {
-  const ENGINE = { ...ANSWERS, engine: true };
+  const ENGINE = { ...ANSWERS, engine: true } as const;
   const QUESTION = "Which route should I plan for Saturday?";
   /** The engine's card of a question, as the fold makes it. */
   const engineCard = (extra: Partial<QuestionCard>) =>
@@ -252,6 +255,59 @@ describe("an engine's question once it is settled (F-113, F-302)", () => {
   });
 
   const secret = { ...card().questions[0]!, secret: true } as const;
+
+  const place = draftKey(ENGINE, KEY);
+  const asked = engineCard({});
+  const key = questionKey(place, asked.id);
+  const privateCard = engineCard({ questions: [secret] });
+  const typed = { keepOwn: true, choices: { route: { picked: [], own: "After" } } };
+
+  it("#8182: typing from a stale card never writes a known secret to the Keychain", async () => {
+    const client = plainClient(connected({}, ENGINE));
+    client.put(transcript({ questions: [asked] }));
+    const storage = memoryStorage();
+    // Another listener can write before the drafts hear that the question became secret.
+    client.store.subscribe(() => drafts.set(place, "A message"));
+    const drafts = createDrafts(storage, client.store);
+    await drafts.ready;
+    drafts.questions.update(key, (entry) => ({ ...entry, ...typed }));
+    await drafts.saveBeforePairing();
+    const writes = vi.spyOn(storage, "set");
+    client.put(transcript({ questions: [privateCard] }));
+    drafts.questions.update(key, (entry) => ({ ...entry, ...typed }));
+    await drafts.saveBeforePairing();
+    expect(writes.mock.calls.flat().join("")).not.toContain("After");
+  });
+
+  it("#8182: even a transcript behind the engine discards known secrets on restore and on a later update", () => {
+    const client = plainClient(connected({}, ENGINE));
+    const questions = createQuestionDrafts(client.store);
+    const behind = transcript({ questions: [privateCard], behind: true });
+    client.put(behind);
+    questions.restore([[place, asked.id, { route: "Before" }]]);
+    expect(questions.get(key).choices).toEqual({});
+    client.put(transcript({ questions: [asked] }));
+    questions.update(key, (entry) => ({ ...entry, ...typed }));
+    client.put(behind);
+    expect(questions.get(key).choices).toEqual({});
+    expect(questions.kept()).toEqual([]);
+  });
+
+  it("#8182: naming the engine joins a question's words and drops secret or settled drafts", () => {
+    for (const card of [asked, privateCard, engineCard({ status: "dismissed" })]) {
+      const client = plainClient(connected({}, { ...ENGINE, gatewayId: null }));
+      const questions = createQuestionDrafts(client.store);
+      questions.restore([[place, asked.id, { route: "Before" }]]);
+      const unnamed = questionKey(draftKey(client.state.connection, KEY), asked.id);
+      questions.update(unnamed, (entry) => ({ ...entry, ...typed }));
+      client.set(() =>
+        connected({ transcripts: { [KEY]: transcript({ questions: [card] }) } }, ENGINE),
+      );
+      expect(questions.get(unnamed).choices).toEqual({});
+      if (card === asked) expect(questions.get(key).choices.route?.own).toBe("Before\nAfter");
+      else expect(questions.get(key).choices).toEqual({});
+    }
+  });
 
   it("#6952: an older engine's private answer is neither a message nor a claim about delivery", () => {
     const older = engineCard({

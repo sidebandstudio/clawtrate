@@ -5,6 +5,7 @@ import { DECIDERS } from "./commands.ts";
 import { enqueueEffect, RUNNING_EFFECT, settle } from "./effects.ts";
 import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
+import { followAppWidgets, shellWidgets } from "./widgets.ts";
 import { shellApps } from "./apps/apps.ts";
 import { readApp, type AppReadFor } from "./apps/reads.ts";
 import type { GivenReference } from "./bots/references.ts";
@@ -383,7 +384,13 @@ export class EngineRecord {
    * `at`, the time now, leaves out a usage limit whose reset has passed. With several people,
    * `teamChats` takes the matching chats for each team so the server can pick each person's.
    */
-  shell(at = Date.now(), computer = false, apps = false, teamChats?: Map<string, string[]>): Shell {
+  shell(
+    at = Date.now(),
+    computer = false,
+    apps = false,
+    widgets = false,
+    teamChats?: Map<string, string[]>,
+  ): Shell {
     const state = this.#state(this.#db);
     return transaction(
       this.#db,
@@ -414,6 +421,7 @@ export class EngineRecord {
         ),
         botTeams: shellBotTeams(this.#db, teamChats && state.team() ? teamChats : undefined),
         ...(apps && shellApps(this.#db)),
+        ...(widgets && { widgets: shellWidgets(this.#db) }),
         ...shellImport(this.#db),
         connections: shellConnections(this.#db),
         subscriptions: shellSubscriptions(this.#db, at),
@@ -1086,6 +1094,7 @@ export class EngineRecord {
       },
       options,
     );
+    followAppWidgets(this, this.#db, options.now);
     return this.#worker;
   }
 
