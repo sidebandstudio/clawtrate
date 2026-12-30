@@ -21,7 +21,7 @@
   - status
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots run on an agent on your computer.
+  - paragraph: Your first bot runs on Claude Code. Clawtrate keeps its chats on this Mac.
   - heading "What your bots run on" [level=3]
   - list:
     - listitem:
@@ -31,7 +31,7 @@
     - listitem:
       - paragraph: Codex
       - paragraph: Works with any ChatGPT plan, even the free one. Not on this Mac.
-      - button "Set up"
+      - button "Set up Codex": Set up
   - heading "Bring your bots over" [level=3]
   - paragraph: Found 1 in OpenClaw
   - paragraph: Copies them here. Nothing changes where they are now.
@@ -52,6 +52,11 @@
     - listitem:
       - checkbox "Wren" [checked]
       - text: Wren New · 3 chats · 1 skill Claude Code
+  - heading "Ask before changes" [level=4]
+  - radiogroup "Ask before changes":
+    - radio "Ask me first"
+    - radio "Let it work without asking" [checked]
   - paragraph: Changes you made to a bot here are kept.
+  - paragraph: Wren can change or delete files and run commands on this Mac without checking with you.
   - button "Bring over what's new"
 - status

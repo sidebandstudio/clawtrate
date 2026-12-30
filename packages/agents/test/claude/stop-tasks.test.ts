@@ -26,8 +26,9 @@ import { KEPT_TOOLS } from "../../src/claude/asks.ts";
 import type { QueryLike, RunQuery } from "../../src/claude/launch.ts";
 import { AsyncQueue } from "../../src/claude/queue.ts";
 import { ASKS_EVERY_TIME_FROM } from "../../src/claude/version.ts";
+import { nothingAbove } from "../../../../test/own-folders.ts";
 import { tempDir } from "../../../../test/temp-dir.ts";
-import { claude, saysVersion } from "./harness.ts";
+import { claude, OWN, saysVersion } from "./harness.ts";
 
 // No test may start Claude Code: the SDK's own `query` throws if anything reaches it.
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
@@ -136,9 +137,8 @@ class Heard {
 
 async function open(p: Program, more: Record<string, unknown> = {}) {
   const session = await p.adapter.openSession({
-    cwd: "/tmp",
+    ...OWN,
     instructions: "",
-    env: { PATH: claude.dir },
     ...more,
   });
   return { session, heard: new Heard(session) };
@@ -605,6 +605,7 @@ describe("a session kept to the bot's folder", () => {
   };
   /** Such a session, whose program says `frames` before its first turn. */
   const kept = async (p: Program, frames: readonly unknown[] = [first(LIST)], more = {}) => {
+    nothingAbove();
     const opened = await open(p, {
       cwd: tempDir("claude-helpers-"),
       permissionMode: "ask",

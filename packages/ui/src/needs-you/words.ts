@@ -4,11 +4,13 @@
 
 import {
   approvalHeadline,
+  connectedTool,
   fileName,
   ownersLines,
   placeAsk,
   toolUse,
   webAsk,
+  type ApprovalCard,
   type TaskAsking,
   type TaskServiceWait,
 } from "@clawtrate/core";
@@ -18,6 +20,7 @@ import { macBlockedWords, macBlockOf } from "../cards/mac-blocked-words.ts";
 import { macControlTitle } from "../cards/mac-control-words.ts";
 import { stopAskingTitle } from "../cards/stop-asking-words.ts";
 import { SERVICE_NAMES } from "../connections/service-words.ts";
+import { atStart } from "../format.ts";
 
 export const NEEDS_YOU = "Needs you";
 /** A row whose request was answered or closed, here or on another device. */
@@ -52,6 +55,19 @@ export const aboutItsMac = (of: { action?: { computer?: string }; setting?: stri
  */
 export const macAsk = (words: string, on: string | undefined): string =>
   on === undefined ? words : words.replace(/this Mac(?!.*this Mac)/su, () => itsOwn(on));
+
+/** What a card for a bot's Mac was allowed for, once answered. `allow-once` there lasts for the task. */
+export function macAllowedLine(
+  card: Pick<ApprovalCard, "action" | "allowedDecisions" | "decision">,
+  bot: string,
+  machine: string,
+): string {
+  const use = card.action?.macLevel === "view" ? "see" : "use";
+  const forTask = card.decision === "allow-once" && card.allowedDecisions.includes("allow-always");
+  const long =
+    card.decision === "allow-always" ? "in every task" : forTask ? "for this task" : "for this run";
+  return `${atStart(bot)} was allowed in Clawtrate to ${use} ${machine} ${long}.`;
+}
 
 /**
  * What a yes to a bot's Mac lets it do there: see the screen, and on View and control click and type
@@ -91,6 +107,8 @@ function allowing(asking: TaskAsking, bot: string, on: string | undefined, scope
       return `Allowing lets ${bot} change files.`;
     }
     case "tool": {
+      const connected = connectedTool(action);
+      if (connected) return `Allowing lets ${bot} use ${connected.words}.`;
       const site = webAsk(action, asking.prompt)?.site;
       if (site) return `Allowing lets ${bot} open ${site}.`;
       return action.tool
@@ -185,8 +203,10 @@ export function needsYouWords(row: NeedsYouRow, settled = false, on?: string, sc
   return {
     kind: settled ? NO_LONGER_WAITING : kind,
     ...(!settled && placeOf(asking, botName, label)),
-    // It names a site, or the workspace its reply goes to, so the row shows it to its end.
-    ...((webAsk(asking.action, asking.prompt) || (row.service?.workspace && !settled)) && {
+    // Show the whole site, connected tool or workspace the reply goes to.
+    ...((connectedTool(asking.action) ||
+      webAsk(asking.action, asking.prompt) ||
+      (row.service?.workspace && !settled)) && {
       whole: true,
     }),
     decision,

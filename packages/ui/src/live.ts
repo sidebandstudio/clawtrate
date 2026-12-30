@@ -4,6 +4,7 @@
 // (docs/design/conversation.md, sections 4, 5, 15, 16 and 17).
 
 import {
+  widgetCall,
   engineRowTitle,
   newTaskMade,
   neverRan,
@@ -11,7 +12,9 @@ import {
   notRunCause,
   notRunRetryKey,
   notRunRetryRecorded,
+  personRowFrom,
   replyAwaited,
+  rowAt,
   repeatedNotRun,
   retryPlan,
   type NotRunCause,
@@ -58,6 +61,7 @@ import {
 import type { FolderWords, HandoffStop, RecoveryReason } from "@clawtrate/core";
 import { RUNS_ON_WORDS } from "./bots/runs-on-words.ts";
 import { availableScreen, machineName, sentence } from "./format.ts";
+import { refusalWords } from "./refusal-words.ts";
 
 /** The state avatar's states (section 4). */
 export type AvatarState =
@@ -78,12 +82,7 @@ export function currentRun(transcript: Transcript | undefined): Run | undefined 
 export { folderWords, questionPending };
 export type { FolderWords };
 
-/**
- * A refusal's own words. In the desktop app they arrive after Electron's and the host's error name
- * ("Error invoking remote method '…': Error: …").
- */
-export const refusalWords = (message: string) =>
-  message.replace(/^Error invoking remote method '[^']*': (?:\w+: )?/, "");
+export { refusalWords };
 
 const folderMessage = (message: string | null | undefined) => message && refusalWords(message);
 
@@ -182,6 +181,9 @@ const TOOL_WORDS = new Map<string, ToolWords>([
     ["change a routine's message", "Changing a routine's message", "Changed a routine's message"],
   ],
   ["remove_routine", ["remove a routine", "Removing a routine", "Removed a routine"]],
+  ["widget_guide", ["read the widget guide", "Reading the widget guide", "Read the widget guide"]],
+  ["make_widget", ["make a widget", "Making a widget", "Made a widget"]],
+  ["update_widget", ["update a widget", "Updating a widget", "Updated a widget"]],
   ["list_apps", ["look at your apps", "Looking at your apps", "Looked at your apps"]],
   ["read_app", ["read an app", "Reading an app", "Read an app"]],
   [
@@ -396,6 +398,16 @@ export function clawtrateToolRow(
       done: `Checked whether ${t3} is on`,
       title: t3,
     };
+  if (code === "make_widget" || code === "update_widget") {
+    const title = titleText(widgetCall(call.engineTitle ?? "").name);
+    if (title && !call.existed)
+      return {
+        action,
+        running,
+        done: `${code === "make_widget" ? "Made" : "Updated"} the widget ${title}`,
+        title,
+      };
+  }
   // What changed, in full: "Added Bench press, 185 lb, to Workout tracker".
   const entries = code === "change_app_records" ? titleText(call.engineTitle) : null;
   if (entries !== null) return { action, running, done: entries, title: entries };
@@ -457,7 +469,8 @@ export function failedCallEndedOn(
 ): { callId: string; reasonShown: boolean } | null {
   const last = run.steps.findLast((step) => step.kind === "tool" && step.toolCallId);
   if (last?.status !== "failed") return null;
-  const reasonShown = Boolean(lineOf(callFromStep(last, run), ctx).detail);
+  const detail = lineOf(callFromStep(last, run), ctx).detail.trim();
+  const reasonShown = detail !== "" && detail === run.error?.message.trim();
   return { callId: last.toolCallId!, reasonShown };
 }
 
@@ -478,6 +491,9 @@ const TOOL_NOUNS: Record<string, string> = {
   change_routine_schedule: "A routine",
   change_routine_message: "A routine",
   remove_routine: "A routine",
+  widget_guide: "Widget guide",
+  make_widget: "A widget",
+  update_widget: "A widget",
   list_apps: "Your apps",
   read_app: "An app",
   read_app_records: "An app's entries",
@@ -949,16 +965,29 @@ export function openQuestion(
   transcript: Transcript | undefined,
   engine: boolean,
 ): QuestionCard | null {
+  return openQuestions(transcript, engine)[0] ?? null;
+}
+/** All of those, the oldest first. */
+function openQuestions(transcript: Transcript | undefined, engine: boolean): QuestionCard[] {
   const asker = currentRun(transcript) ?? lastRun(transcript);
-  return (
-    transcript?.questions.find(
-      (card) =>
-        card.status === "pending" &&
-        card.ordinary &&
-        takesAnswer(card) &&
-        (!engine || card.runId === asker?.id),
-    ) ?? null
+  return (transcript?.questions ?? []).filter(
+    (card) =>
+      card.status === "pending" &&
+      card.ordinary &&
+      takesAnswer(card) &&
+      (!engine || card.runId === asker?.id),
   );
+}
+const asksSecret = ({ questions }: QuestionCard) =>
+  questions.some(({ secret, allowsOther }) => secret && allowsOther);
+/**
+ * Whether only the person can say which open question words are for: there are several, also on one
+ * card, and one asks for a secret. The message box answers none of them then; each is answered on its
+ * card.
+ */
+export function mustChoose(transcript: Transcript | undefined, engine: boolean): boolean {
+  const open = openQuestions(transcript, engine);
+  return open.flatMap(({ questions }) => questions).length > 1 && open.some(asksSecret);
 }
 
 /**
@@ -979,9 +1008,10 @@ function lastInChat(card: QuestionCard, transcript: Transcript): boolean {
 }
 
 /**
- * The question, if any, that asks for a secret in the message box now, by id: words typed there are
- * its answer, also offline, and beside a file or a chip, which only keep them from answering. None
- * once the person chose to write a message instead (`queueFor`).
+ * The open question, if any, that asks for a secret now, by id: words typed in the message box may be
+ * its answer, also offline, beside a file or a chip, beside another question (`mustChoose`), and as
+ * its run is being stopped, until its card has closed. None once the person chose to write a message
+ * instead (`queueFor`).
  */
 export function secretAsked(
   transcript: Transcript | undefined,
@@ -989,17 +1019,17 @@ export function secretAsked(
 ): string | null {
   // Offline nobody may answer, and the words are there again once connected.
   const may = options.canAnswer || !options.connected;
-  const card = may ? openQuestion(transcript, options.engine === true) : null;
-  const [asked, more] = card?.questions ?? [];
-  if (!transcript || !card || !asked?.secret || !asked.allowsOther || more) return null;
+  const open = may ? openQuestions(transcript, options.engine === true) : [];
+  const card = open.find(asksSecret);
+  if (!transcript || !card) return null;
   const run = currentRun(transcript);
-  if (card.id === options.queueFor && (!run?.steerable || options.queueSends)) return null;
+  if (open[0]!.id === options.queueFor && (!run?.steerable || options.queueSends)) return null;
   // Only the run that asked takes a secret.
   if (!run) return null;
   const waits = options.engine
     ? run.pendingCards.some(({ kind }) => kind === "question")
     : questionPending(transcript, run);
-  return waits && run.state !== "stopping" ? card.id : null;
+  return waits || run.state === "stopping" ? card.id : null;
 }
 
 /**
@@ -1041,17 +1071,20 @@ export function composerFor(
   const first =
     options.canAnswer && !offline ? openQuestion(transcript, options.engine === true) : null;
   const open = held ? first : null;
-  const typed = open?.questions.length === 1 && open.questions[0]!.allowsOther ? open : null;
+  const choose = open !== null && mustChoose(transcript, options.engine === true);
+  const typed =
+    !choose && open?.questions.length === 1 && open.questions[0]!.allowsOther ? open : null;
   const answers = options.wordsOnly === false ? null : typed;
   // Nothing above is the person's here to answer. The iPhone reads "Answer above" word for word.
   const forOthers = !!run && !!transcript && onlyOthers(run, transcript);
-  const asking = open
-    ? typed
-      ? "Type your answer, or pick one above"
-      : "Pick an answer above"
-    : forOthers
-      ? `Message ${options.bot}`
-      : `Answer above, or message ${options.bot}`;
+  const asking =
+    open && !choose
+      ? typed
+        ? "Type your answer, or pick one above"
+        : "Pick an answer above"
+      : forOthers
+        ? `Message ${options.bot}`
+        : `Answer above, or message ${options.bot}`;
   const holdWord = answers ? "Answer" : "Wait";
   // A secret may begin as a command does.
   const command = options.command === true && first?.questions[0]?.secret !== true;
@@ -1428,9 +1461,9 @@ function ownRow(run: Run, calls: ReadonlySet<string>, item: TranscriptItem): boo
  */
 export function callsWithoutRow(run: Run, items: readonly TranscriptItem[]): boolean {
   const calls = callIds(run);
-  const at = items.findIndex((item) => item.id === run.anchorItemId);
+  const at = rowAt(items, run.anchorItemId);
   if (calls.size === 0 || at === -1) return false;
-  const next = items.findIndex((item, i) => i > at && item.role === "user");
+  const next = personRowFrom(items, at + 1);
   return (
     !items
       .slice(at + 1, next === -1 ? undefined : next)
@@ -1495,7 +1528,7 @@ export function nextRunRow(
   run: Run,
   transcript: Pick<Transcript, "items" | "runs">,
 ): string | null {
-  const at = transcript.items.findIndex((item) => item.id === run.anchorItemId);
+  const at = rowAt(transcript.items, run.anchorItemId);
   if (at < 0) return null;
   const starts = new Set(
     transcript.runs.filter((each) => each !== run).map((each) => each.anchorItemId),

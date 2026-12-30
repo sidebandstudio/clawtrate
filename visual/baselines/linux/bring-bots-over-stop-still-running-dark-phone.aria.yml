@@ -6,7 +6,7 @@
   - status
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots run on an agent on your computer.
+  - paragraph: Your first bot runs on Claude Code. Clawtrate keeps its chats on this Mac.
   - heading "What your bots run on" [level=3]
   - list:
     - listitem:
@@ -16,7 +16,7 @@
     - listitem:
       - paragraph: Codex
       - paragraph: Works with any ChatGPT plan, even the free one. Not on this Mac.
-      - button "Set up"
+      - button "Set up Codex": Set up
   - heading "Bring your bots over" [level=3]
   - paragraph: Found 4 in OpenClaw
   - paragraph: Copies them here. Nothing changes where they are now.

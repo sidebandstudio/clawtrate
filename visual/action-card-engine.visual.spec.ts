@@ -733,6 +733,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           command.type === "resolveApproval" ? new Promise(() => {}) : invoke(command);
       });
       const allow = transcript(page).getByRole("button", { name: "Allow for this task" });
+      await expect(allow).toBeEnabled();
       await allow.focus();
       await page.keyboard.press("Enter");
       await expect(allow).toBeDisabled();
@@ -803,7 +804,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await page.keyboard.press("Escape");
         const allowed = { status: "answered", answer: { optionId: "allow_once" } };
         const done = transcript(page).getByText(
-          `Clawtrate is installed on ${mac}. Otto can still use it in every task.`,
+          `Clawtrate was installed on ${mac} again. Otto could already use it in every task.`,
           { exact: true },
         );
         for (const status of ["skipped", "closed", "answered"]) {
@@ -840,6 +841,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           ),
         )
         .toMatchObject({ approvalId: "turn-1:reinstall", decision: "deny" });
+      // The fixture resolves Stop after sending it. Let it finish before reusing the request id.
+      await expect(
+        transcript(page).getByText("Computer use stopped.", { exact: true }),
+      ).toBeVisible();
       // #3617: a Manager, whose no the engine takes and whose yes it doesn't.
       await pairedMac(page);
       await show({
@@ -948,7 +953,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             },
           }));
         });
-        await card.locator(".request-actions button").first().press("Enter");
+        const decision = card.locator(".request-actions button").first();
+        await expect(decision).toBeEnabled();
+        await decision.press("Enter");
         await expect
           .poll(() =>
             page.evaluate(() =>
@@ -1824,6 +1831,21 @@ for (const [size, theme] of [
       await expect(card).toContainText(`Otto couldn't finish this turn`);
       await expect(card.getByRole("button", { name: "Details" })).toBeVisible();
       await expect(card).not.toContainText("The reason is under Details.");
+    });
+
+    test("#7397: the tool and the run each say why they failed when the reasons differ", async ({
+      page,
+    }) => {
+      const held = titledTools("failed");
+      const reason = "The connection closed.";
+      await onTurn(
+        page,
+        { ...held, turns: [{ ...held.turns[0]!, failureMessage: reason }] },
+        "show",
+        theme,
+      );
+      await expect(cardsInView(page).locator(":scope > summary")).toContainText(FAILED_RENDER);
+      await expect(transcript(page).getByTestId("turn-error")).toContainText(reason);
     });
 
     test("#3339: the failed call with nothing said under it: the card says the reason", async ({

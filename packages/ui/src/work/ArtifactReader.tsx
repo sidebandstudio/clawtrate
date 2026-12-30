@@ -171,6 +171,15 @@ export function firstPhase(file: ChatFile): ArtifactPhase {
   return { status: "loading" };
 }
 
+/**
+ * `firstPhase`, but a host that saves a file by its ids is asked for one too large to show too. It
+ * finds the file then, so Save still works once the file's message is no longer loaded (#6565).
+ */
+const openingPhase = (bridge: ClawtrateBridge, file: ChatFile): ArtifactPhase => {
+  const first = firstPhase(file);
+  return first.status === "too-large" && bridge.saveHanded ? { status: "loading" } : first;
+};
+
 const TEXT_BODIES = new Set<ArtifactBody>(["markdown", "html", "code", "table", "json", "svg"]);
 
 /** Bodies with a preview and, beside it, Source: the text as it came. */
@@ -400,12 +409,12 @@ export function ArtifactReader({
   // While it is open, the docked pane is at its reading width (#1370).
   useReading();
   const { file } = request;
-  const [phase, setPhase] = useState<ArtifactPhase>(() => firstPhase(file));
+  const [phase, setPhase] = useState<ArtifactPhase>(() => openingPhase(bridge, file));
   const generation = useRef(0);
   const requestRef = useRef(request);
   const load = useCallback(() => {
     const request = requestRef.current;
-    if (firstPhase(request.file).status !== "loading") return;
+    if (openingPhase(bridge, request.file).status !== "loading") return;
     generation.current += 1;
     const mine = generation.current;
     setPhase({ status: "loading" });
@@ -499,6 +508,7 @@ export function ArtifactReader({
   // body stays drawn underneath, hidden, and the pane goes back to where it was read on Close.
   const [comparing, setComparing] = useState(false);
   const compareRef = useRef<HTMLDivElement>(null);
+  const visibleBody = comparing ? compareRef : bodyRef;
   const readAt = useRef<number | null>(null);
   const kind = content?.preview && comparisonOf(content);
   const choices = kind && others ? others(kind) : [];
@@ -521,7 +531,7 @@ export function ArtifactReader({
     pdf: content?.body === "pdf",
     view,
     drawn: content,
-    bodyRef: comparing ? compareRef : bodyRef,
+    bodyRef: visibleBody,
     headingRef,
   });
   // The reading view: the conversation's own composer floats over the file and asks about it.
@@ -545,7 +555,7 @@ export function ArtifactReader({
     wide,
     onWide,
     rootRef,
-    bodyRef,
+    bodyRef: visibleBody,
     place,
     file: asked,
     paged: isPdf,
@@ -737,7 +747,7 @@ export function ArtifactReader({
               !editable(event.target)
             ) {
               event.preventDefault();
-              selectPageText(bodyRef.current);
+              selectPageText(visibleBody.current);
               return;
             }
             // The reading view's own keys: the previous and next file.
@@ -950,7 +960,7 @@ export function ArtifactView({
       entries: [{ kind: "item", label: COMPARE_WORDS.action, onSelect: onCompare }],
     });
   if (content || savesByIds) headActions.push(headItems.save(name, onDownload));
-  if (content?.text != null)
+  if (content?.text)
     headActions.push({
       id: "copy",
       width: 36,
@@ -1671,6 +1681,7 @@ export function ArtifactBodyView({
           <OpenablePicture
             url={url!}
             alt={name}
+            name={name}
             onError={onCannotDraw}
             inPane
             {...(picturePlace ? { place: picturePlace } : {})}

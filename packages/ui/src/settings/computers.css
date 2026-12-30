@@ -58,6 +58,13 @@
   }
 }
 
+.mh-bots-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 /* When the program and model don't fit beside the name, give them the next line. */
 .b-settings .mh-bots > div {
   flex-wrap: wrap;

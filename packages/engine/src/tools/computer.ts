@@ -11,6 +11,8 @@ import { computerView } from "./computer-view.ts";
 import {
   computerWords,
   macBlockedPrompt,
+  macInputLine,
+  typedCount,
   type ComputerWords,
   usedByBot,
 } from "./computer-words.ts";
@@ -60,6 +62,15 @@ export const COMPUTER_RULES =
   "there is more than one copy of it, tell the person that in its own words. Never install, " +
   "update, delete, move or open a copy yourself.";
 
+/** What was already typed at Stop. A closed connection can lose the Mac's last answer. */
+function stoppedTyping({ status, typed }: ComputerResult): string | undefined {
+  if (typed?.count) return `Typing stopped after ${typedCount(typed)}.`;
+  if (typed || status === "failed")
+    return "Typing stopped, but some text may already be in the field.";
+  if (status === "sent" || status === "confirmed")
+    return "The text was sent before computer use stopped.";
+}
+
 /** Said first when typing stopped part-way, so the bot types nothing twice. */
 function typedSoFar(action: ComputerAction, { typed }: ComputerResult) {
   if (action.action !== "type" || !typed) return "";
@@ -73,39 +84,78 @@ function typedSoFar(action: ComputerAction, { typed }: ComputerResult) {
   return (
     `Typed the first ${typed.count} of ${all.length} characters, ending in ` +
     `${JSON.stringify(ending)}, then stopped. Don't type that part again. ` +
-    (typed.unsure ? "The next few characters may have been typed too. " : "")
+    (typed.unsure
+      ? "The next few characters may have been typed too: " +
+        "look at the field with a screenshot before you go on. "
+      : "")
   );
 }
 
-function resultOf(result: ComputerResult, words: ComputerWords, typed = "") {
-  const refuse = (reason: string): never => {
-    throw new ToolRefusal(typed + reason);
+function resultOf(
+  action: ComputerAction,
+  result: ComputerResult,
+  words: ComputerWords,
+  typed = "",
+) {
+  const refuse = (reason: string, forPerson?: string): never => {
+    throw new ToolRefusal(typed + reason, forPerson ? { forPerson } : undefined);
   };
   switch (result.status) {
     case "picture":
       return { text: `Screenshot, ${result.width} by ${result.height} pixels.`, png: result.png };
     case "sent":
-      if (typed) return typed + "Type the rest next.";
+      if (typed && result.typed)
+        return {
+          text: typed + "Type the rest next.",
+          forPerson: `Typing paused after ${typedCount(result.typed)}.`,
+        };
       return "Input sent. Check the result with a screenshot.";
     case "confirmed":
       return "Done.";
     case "stale":
-      return refuse("Take a fresh screenshot before using those coordinates.");
-    case "locked":
-    case "display":
+      // What to do is said already, and that nothing more was sent isn't known.
+      if (typed && result.typed?.unsure)
+        return refuse(
+          "The screen may have changed while it was typed.",
+          macInputLine(action.action, "stale", result.typed),
+        );
+      return refuse(
+        `The screen may have changed since your last screenshot, so ` +
+          `${typed ? "nothing more was" : "this wasn't"} sent. ${LOOK_FIRST}`,
+        macInputLine(action.action, "stale", result.typed),
+      );
     case "copies":
     case "outside":
     case "absent":
     case "old":
+      return refuse(words[result.status]);
+    case "locked":
+    case "display":
     case "accessibility":
     case "recording":
-      return refuse(words[result.status]);
+      return refuse(
+        words[result.status],
+        result.typed && macInputLine(action.action, result.status, result.typed),
+      );
+    case "behind":
+      return refuse(
+        typed ? words.behindRest : words.behind,
+        macInputLine(action.action, "behind", result.typed),
+      );
+    case "elsewhere":
+      return refuse(words[result.status], macInputLine(action.action, result.status, result.typed));
+    case "slow":
+      return refuse(
+        typed ? words.slowRest : words.slow,
+        macInputLine(action.action, "slow", result.typed),
+      );
     case "own-window":
       return refuse(
         "Clawtrate's own window is only for the person. Press cmd+space to open another app.",
+        macInputLine(action.action, "own-window", result.typed),
       );
     default:
-      return refuse(words.failed);
+      return refuse(words.failed, result.typed && stoppedTyping(result));
   }
 }
 
@@ -381,7 +431,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
     needs?: Permission | undefined;
     /** While its call waits for control of the Mac to come back. */
     waits?: boolean;
-    stopReason?: string;
+    stopReason?: "busy" | "dialog" | "confirmation" | "capture-failed" | "unopened";
   };
   let owner: Run | undefined;
   /**
@@ -630,7 +680,8 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
     description:
       COMPUTER_RULES +
       " Clawtrate asks for access. Take a screenshot first. Use pixels from the latest screenshot " +
-      "for x,y and drag to to_x,to_y. Scroll by lines. Give keys like cmd+space or enter, or text to type.",
+      "for x,y and drag to to_x,to_y. Scroll by lines. Give keys like cmd+space or enter, or text to type. " +
+      "After anything that opens or brings forward another window, take a screenshot before you type or click again.",
     input,
     async run(args, context) {
       const words = computerWords(name?.());
@@ -667,7 +718,15 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
         return refuse(inUse(by, owners, botId));
       };
       if (run.turnId !== turn.id) return taken(run);
-      if (run.stopReason) return run.stopReason;
+      const ended = (why: NonNullable<Run["stopReason"]>, typed?: ComputerResult["typed"]) => {
+        const text = words[why];
+        const forPerson =
+          action.action !== "screenshot" && (why === "busy" || why === "dialog")
+            ? macInputLine(action.action, why === "busy" ? "person" : why, typed)
+            : text;
+        return { text, forPerson };
+      };
+      if (run.stopReason) return ended(run.stopReason);
       if (run.stop.signal.aborted) return refuse(stopped);
       if (run.busy) return refuse(words.inUse);
       const take = () => {
@@ -700,6 +759,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
         run.stop.abort();
         return refuse(reason);
       };
+      let typingAtStop: string | undefined;
       try {
         const allowed = () => mayUse(context, run);
         const onThisMac = () =>
@@ -830,7 +890,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
         if (run.needsPicture === "setup" && action.action !== "screenshot" && !missing) {
           run.inspected = true;
           if (signal.aborted || !allowed()) return refuse(cutOff());
-          return LOOK_FIRST;
+          return { text: LOOK_FIRST, forPerson: macInputLine(action.action, "setup") };
         }
         start();
         // Only the active app can confirm the grant and take the discarded setup frame.
@@ -863,10 +923,21 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
             const prepare = missing === "recording" ? host.prepareCapture?.bind(host) : undefined;
             missing = undefined;
             if (!prepare && run.needsPicture && action.action !== "screenshot") {
-              if (run.needsPicture === "setup") return LOOK_FIRST;
-              if (run.needsPicture === "person") return refuse(`${words.meanwhile} ${LOOK_FIRST}`);
-              return refuse(
+              if (run.needsPicture === "setup")
+                return { text: LOOK_FIRST, forPerson: macInputLine(action.action, "setup") };
+              if (run.needsPicture === "person")
+                throw new ToolRefusal(`${words.meanwhile} ${LOOK_FIRST}`, {
+                  forPerson: macInputLine(action.action, "person"),
+                });
+              throw new ToolRefusal(
                 `${partly}Control returned. Take a fresh screenshot before continuing.`,
+                {
+                  forPerson:
+                    typingAtStop ??
+                    (partly
+                      ? "The input may have arrived before someone took control."
+                      : "The input wasn't sent because someone took control."),
+                },
               );
             }
             // A rule can come while the person sets the Mac up, or holds it.
@@ -881,6 +952,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
                 () => (prepare ? prepare(signal) : host.perform(action, until)),
                 mine !== undefined,
               );
+              if (!prepare && action.action === "type") typingAtStop = stoppedTyping(result);
               if (result.status === "picture" && !view.held()) run.needsPicture = undefined;
             } finally {
               if (inFlight === mine) inFlight = undefined;
@@ -904,16 +976,23 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
               const waited = await waitForPerson(run.taskId, bot.name, signal, run.stop.signal);
               if (signal.aborted) break;
               if (waited.status === "person") {
-                run.stopReason = words.busy;
+                run.stopReason = "busy";
                 run.stop.abort();
                 host.close();
-                return `${words.busy} ${SAY_THAT}${typed && ` ${typed.trim()}`}`;
+                return {
+                  ...ended("busy", result.typed),
+                  text: `${words.busy} ${SAY_THAT}${typed && ` ${typed.trim()}`}`,
+                };
               }
               if (waited.status === "stale" || (waited.status === "ready" && result.typed)) {
                 run.needsPicture ??= "person";
-                return refuse(
-                  `${typed}${typed ? words.meanwhileRest : words.meanwhile} ${LOOK_FIRST}`,
-                );
+                const text =
+                  typed && result.typed?.unsure
+                    ? typed + words.meanwhileTyped
+                    : `${typed}${typed ? words.meanwhileRest : words.meanwhile} ${LOOK_FIRST}`;
+                throw new ToolRefusal(text, {
+                  forPerson: macInputLine(action.action, "person", result.typed),
+                });
               }
               result = { ...waited, typed: result.typed };
               // All they did was before the bot's latest picture, so what it had planned still holds.
@@ -937,7 +1016,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
         }
         // Losing an app that never opened ends the run too, but nobody pressed Stop.
         if (result.status === "unopened" && !context.signal.aborted) {
-          run.stopReason = words.unopened;
+          run.stopReason = "unopened";
           // A viewer's Stop covers the turn. Nor does one wait that had the Mac, or has lost it.
           if (
             !waits ||
@@ -945,7 +1024,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
             owner !== run ||
             view.stopped(taskId, turn.id)
           )
-            return run.stopReason;
+            return ended(run.stopReason);
           // Its connection never opens again. A new one opens only at the person's press.
           const next = begin(run);
           next.busy = true;
@@ -956,28 +1035,34 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
           );
           if (live.aborted) return refuse(cutOff());
           if (again) return await tool.run(args, context);
-          next.stopReason = words.unopened;
+          next.stopReason = "unopened";
           next.stop.abort();
-          return next.stopReason;
+          return ended(next.stopReason);
         }
         const typed = typedSoFar(action, result);
-        if (signal.aborted) return refuse(tooMuch() ? typed + cutOff() : stopped);
+        if (result.status === "stale" && action.action === "screenshot" && !signal.aborted)
+          return refuse("Windows moved while the picture was taken. Take another screenshot.");
+        if (signal.aborted) {
+          const reason = tooMuch() ? typed + cutOff() : stopped;
+          if (typingAtStop) throw new ToolRefusal(reason, { forPerson: typingAtStop });
+          return refuse(reason);
+        }
         if (
           result.status === "capture-failed" ||
           result.status === "confirmation" ||
           result.status === "dialog"
         ) {
-          run.stopReason = words[result.status];
+          run.stopReason = result.status;
           run.stop.abort();
           host.close();
-          return typed + run.stopReason;
+          return { ...ended(result.status, result.typed), text: typed + words[result.status] };
         }
         if (result.status === "locked" || result.status === "display") run.stop.abort();
         if (result.status === "picture" && !run.saw) {
           run.saw = true;
           session.tell();
         }
-        return resultOf(result, words, typed);
+        return resultOf(action, result, words, typed);
       } catch (error) {
         if (signal.aborted && !(error instanceof ToolRefusal)) return refuse(cutOff());
         throw error;
