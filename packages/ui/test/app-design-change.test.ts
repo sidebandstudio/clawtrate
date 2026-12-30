@@ -202,7 +202,7 @@ it("#7594: a connected app shows entries waiting for confirmation until the comp
     accept = done;
   });
   const app = await open(reply);
-  const session = openAlready("home", app.id, 1)!.session;
+  const session = openAlready("home", app.id, 1, "first")!.session;
   const page = session.open(() => {});
   const add = (n: number) =>
     act(() => {
