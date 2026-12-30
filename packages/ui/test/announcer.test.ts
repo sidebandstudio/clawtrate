@@ -341,6 +341,17 @@ describe("the conversation's polite live region", () => {
     expect(region()).toBe("Copied");
     await read(first, second, third, later);
     expect(region()).toBe("Otto: Fourth.");
+    // One that left the list is no news when it is back.
+    await press("Copied");
+    await read(first, second, third);
+    await read(first, second, third, later);
+    expect(region()).toBe("Copied");
+    // Nor is what loads into a list that held none.
+    await show(view([otto], juniper, "loading"));
+    await show(view([otto], otto, "loading"));
+    await read();
+    await read(first, second);
+    expect(region()).toBe("Copied");
   });
 
   it("#8425: loading an older failure before a running turn never raises an alert", async () => {

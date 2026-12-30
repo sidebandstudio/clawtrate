@@ -3237,16 +3237,14 @@ export function Conversation({
   else if (!known && read.alerts.size) setRead({ ...here, known: before });
   else if (runs && known && known !== before) {
     if (!before) setRead(here);
-    else if (
-      known.size !== before.size ||
-      runs.some(({ id }) => known.get(id) !== before.get(id))
-    ) {
+    else if (runs.some(({ id }) => known.get(id) !== before.get(id))) {
       // Loading earlier messages puts history before the first run already in view.
       const first = runs.findIndex(({ id }) => before.has(id));
-      for (const [i, run] of runs.entries())
-        if (i >= first && known.get(run.id) && before.get(run.id) !== run.state)
-          here.alerts.add(run.id);
-      setRead(here);
+      if (first >= 0)
+        for (const run of runs.slice(first))
+          if (known.get(run.id) && before.get(run.id) !== run.state) here.alerts.add(run.id);
+      // A run that left the list and comes back is no news.
+      setRead({ ...here, known: new Map([...before, ...known]) });
     }
   }
   const { alerts } = read;
