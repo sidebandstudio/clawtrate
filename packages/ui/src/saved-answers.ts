@@ -1,12 +1,20 @@
-import type { BridgeResultByType, ClawtrateState, HelloStamp } from "@clawtrate/core";
+import {
+  sameStamp,
+  type BridgeResultByType,
+  type ClawtrateState,
+  type HelloStamp,
+} from "@clawtrate/core";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useBridge } from "./bridge.tsx";
 import { wordsOf } from "./cards/first-words.ts";
 import { botListStamp } from "./stamp.ts";
 
 type Page = BridgeResultByType["readSavedAnswers"];
-export type SavedAnswer = Page["answers"][number];
-type Saved = Page & {
+/** One listed: `text` is its first line, `start` its first words as read, `nextOffset` after them. */
+export type SavedAnswer = Page["answers"][number] & { start: string };
+type Saved = {
+  answers: SavedAnswer[];
+  next: Page["next"];
   stamp: HelloStamp;
   deletion: number | undefined;
   listed: ReadonlyMap<string, ReadonlySet<string>>;
@@ -35,6 +43,14 @@ export function savedViewer({ connection, discovery }: ClawtrateState) {
   );
 }
 
+/** Whether what was read at `stamp` may stay to read: its engine is away, or only just back. */
+const isAway = ({ connection, discovery }: ClawtrateState, { target }: HelloStamp) =>
+  connection.target === target &&
+  !connection.saved &&
+  (connection.status === "connected"
+    ? botListStamp(connection, discovery) === null
+    : ["connecting", "reconnecting", "disconnected"].includes(connection.status));
+
 /**
  * The marks a fresh read leaves. A removed answer isn't in it, so its row stays by its mark, unless
  * its chat may be what was deleted: one no longer listed, with a deletion since.
@@ -59,7 +75,7 @@ function marksAfter(
 
 /**
  * The person's saved answers while `on`, newest first, read when asked for and kept nowhere else.
- * Null while they aren't shown.
+ * Null while they aren't shown. Those read stay to read while their engine is `away`.
  */
 export function useSavedAnswers(state: ClawtrateState, on: boolean) {
   const bridge = useBridge();
@@ -71,6 +87,7 @@ export function useSavedAnswers(state: ClawtrateState, on: boolean) {
   );
   const [view, setView] = useState<Saved | null>(null);
   const [marks, setMarks] = useState<ReadonlyMap<string, SavedMark>>(new Map());
+  const away = on && !show && !!view?.pages && isAway(state, view.stamp);
 
   const listed = useMemo(
     () =>
@@ -96,7 +113,14 @@ export function useSavedAnswers(state: ClawtrateState, on: boolean) {
           (a, b) => b.savedAt - a.savedAt || (a.messageId < b.messageId ? 1 : -1),
         );
   }, [view, marks]);
-  if (stamp === null ? view !== null : view?.stamp !== stamp) {
+  if (away) {
+    // As it was read, until the engine is back.
+  } else if (view?.pages && stamp && stamp !== view.stamp && sameStamp(stamp, view.stamp)) {
+    // Back: what was shown stays until it is read again, and a chat may have gone meanwhile.
+    const { failed: _, ...rest } = view;
+    const again = { busy: "refreshing" as const, before: marks, deleted: true };
+    setView({ ...rest, stamp, deletion, listed, ...again });
+  } else if (stamp === null ? view !== null : view?.stamp !== stamp) {
     setMarks(new Map());
     setView(
       stamp && { stamp, deletion, listed, answers: [], next: null, pages: 0, busy: "listing" },
@@ -120,12 +144,12 @@ export function useSavedAnswers(state: ClawtrateState, on: boolean) {
   }
 
   useEffect(() => {
-    if (!view?.busy) return;
+    if (away || !view?.busy) return;
     const { busy, ...list } = view;
     const again = busy === "refreshing";
     let current = true;
     const readPages = async () => {
-      const answers = again ? [] : [...list.answers];
+      const answers: SavedAnswer[] = again ? [] : [...list.answers];
       let next = again ? null : list.next;
       let read = 0;
       do {
@@ -138,7 +162,7 @@ export function useSavedAnswers(state: ClawtrateState, on: boolean) {
         read += 1;
         for (const answer of page.answers) {
           const line = wordsOf(answer.text) || answer.text.trim().split("\n", 1)[0]!.trim();
-          answers.push({ ...answer, text: line });
+          answers.push({ ...answer, text: line, start: answer.text });
         }
         next = page.next;
       } while (again && next && read < list.pages);
@@ -148,13 +172,15 @@ export function useSavedAnswers(state: ClawtrateState, on: boolean) {
       setView((now) => (now === view ? { ...done, answers, next, pages } : now));
     };
     void readPages().catch(() => {
+      // Its engine went away, not the answers: they are read again once it is back.
+      if (isAway(bridge.getState(), list.stamp)) return;
       const kept = again ? { ...list, answers: [], next: null, pages: 0 } : list;
       if (current) setView((now) => (now === view ? { ...kept, failed: true } : now));
     });
     return () => {
       current = false;
     };
-  }, [bridge, view]);
+  }, [bridge, view, away]);
 
   const more = useCallback(
     () =>
@@ -205,7 +231,8 @@ export function useSavedAnswers(state: ClawtrateState, on: boolean) {
   );
 
   return useMemo(
-    () => (stamp && view?.stamp === stamp ? { ...view, answers, marks, more, mark } : null),
-    [stamp, view, answers, marks, more, mark],
+    () =>
+      view && (away || view.stamp === stamp) ? { ...view, answers, marks, away, more, mark } : null,
+    [stamp, view, answers, marks, away, more, mark],
   );
 }

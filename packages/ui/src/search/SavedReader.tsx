@@ -5,21 +5,34 @@ import { Markdown } from "../Markdown.tsx";
 import { MessageBoundary } from "../MessageBoundary.tsx";
 import { SEARCH_WORDS } from "./rules.ts";
 
-export type SavedRead = { messageId: string; title: string; why: string };
+export type SavedRead = {
+  messageId: string;
+  title: string;
+  why: string;
+  /** Its first words, as the list read them, and where the rest begins. */
+  start: string;
+  from?: number;
+};
 
 /**
  * A saved answer read in Search, where its chat can't show it. It opens no chat, marks nothing read
- * and keeps nothing: a file it names is its words alone.
+ * and keeps nothing: a file it names is its words alone. What it has read stays while the engine is
+ * away, and the rest is read once it is back.
  */
 export function SavedReader({
   messageId,
   title,
   why,
+  start,
+  from: rest,
   stamp,
+  away,
   wide,
   onBack,
 }: SavedRead & {
   stamp: HelloStamp;
+  /** The computer it is on, by name, while that isn't connected. */
+  away: string | null;
   /** Without it the field has a Back of its own. */
   wide: boolean;
   onBack: () => void;
@@ -27,13 +40,14 @@ export function SavedReader({
   const bridge = useBridge();
   const own = useRef<HTMLElement>(null);
   const [part, setPart] = useState<{ text: string; from?: number; busy: boolean; line?: string }>({
-    text: "",
-    busy: true,
+    text: start,
+    busy: rest !== undefined,
+    ...(rest !== undefined && { from: rest }),
   });
   // The keys that scroll go to it, and it is read out by its title.
   useEffect(() => own.current?.focus(), []);
   useEffect(() => {
-    if (!part.busy) return;
+    if (!part.busy || away !== null) return;
     let current = true;
     const { text, from } = part;
     bridge
@@ -59,7 +73,7 @@ export function SavedReader({
     return () => {
       current = false;
     };
-  }, [bridge, stamp, messageId, part]);
+  }, [bridge, stamp, messageId, part, away]);
   const { text, from, busy, line } = part;
   const failed = line === SEARCH_WORDS.answerFailed;
   return (
@@ -81,9 +95,13 @@ export function SavedReader({
         <Markdown text={text} />
       </MessageBoundary>
       <p className="s-status" role="status">
-        {busy ? SEARCH_WORDS.answerLoading : line}
+        {away !== null && from !== undefined
+          ? SEARCH_WORDS.answerAway(away)
+          : busy
+            ? SEARCH_WORDS.answerLoading
+            : line}
       </p>
-      {!busy && (failed || from !== undefined) && (
+      {!busy && away === null && (failed || from !== undefined) && (
         <button
           type="button"
           className="button"

@@ -192,8 +192,8 @@ type Opening = {
   pageFrom?: string;
   /** Its settled chat is being reopened, or couldn't be: nothing of its history is asked yet. */
   reopening?: true;
-  /** A saved answer's: shows it here, for a chat that can't. */
-  read?: () => void;
+  /** A saved answer's: shows it here, for a chat that can't. `line` says why it didn't open. */
+  read?: (line?: string) => void;
 };
 
 type Row = {
@@ -531,9 +531,11 @@ export function SearchPalette({
   const query = choosing ? "" : text.trim();
   // The person's saved answers, listed while nothing is typed. Words search everything, as ever.
   const [savedOn, setSavedOn] = useState(false);
-  const savedOffered = !choosing && !query && savedViewer(state);
-  if (savedOn && (choosing || query)) setSavedOn(false);
-  const saved = useSavedAnswers(state, savedOn && savedOffered);
+  const savedShown = !choosing && !query;
+  if (savedOn && !savedShown) setSavedOn(false);
+  const saved = useSavedAnswers(state, savedOn && savedShown);
+  // Those listed stay, with the way out of them, while their computer is away.
+  const savedOffered = savedShown && (savedViewer(state) || saved !== null);
   const appearance = useAppearance();
   const side = appearanceStore().shownMode();
   const current = appearance[side];
@@ -1206,7 +1208,7 @@ export function SearchPalette({
           setOpening((now) => (now === open ? { ...open, pageFrom } : now));
         return;
       }
-      if (unshown && open.read) return open.read();
+      if (open.read) return open.read(unshown ? undefined : outcome.line);
       setOpening({ ...open, status: outcome.status, line: outcome.line });
     },
     [onOpen, botName, where, bridge, goneLine],
@@ -1224,12 +1226,11 @@ export function SearchPalette({
         if (gen !== generation.current || stampFor(gen) === null) return;
         await bridge.send({ type: "loadEarlier", key });
       },
-      () =>
-        setOpening((now) =>
-          now === opening
-            ? { ...opening, status: "failed", line: "Couldn't load earlier messages." }
-            : now,
-        ),
+      () => {
+        const line = "Couldn't load earlier messages.";
+        if (opening.read && gen === generation.current) return opening.read(line);
+        setOpening((now) => (now === opening ? { ...opening, status: "failed", line } : now));
+      },
     );
   }, [bridge, opening, stampFor]);
 
@@ -1249,16 +1250,12 @@ export function SearchPalette({
           setOpening((now) => (now === open ? { ...open, reread: false } : now));
         });
       };
-      const failed = (error: unknown) =>
-        setOpening((now) =>
-          now === open
-            ? {
-                ...open,
-                status: "failed",
-                line: `Couldn't load this conversation: ${reason(error)}.`,
-              }
-            : now,
-        );
+      const failed = (error: unknown) => {
+        const line = `Couldn't load this conversation: ${reason(error)}.`;
+        if (!open.read)
+          return setOpening((now) => (now === open ? { ...open, status: "failed", line } : now));
+        if (open.gen === generation.current && asked.current === open) open.read(line);
+      };
       // An open finding the history loading or loaded, as another view read it again, changes
       // nothing, so no state may follow it.
       const reopened = () => {
@@ -1298,7 +1295,7 @@ export function SearchPalette({
           },
       wasListed: boolean,
       title: string,
-      read?: () => void,
+      read?: Opening["read"],
     ) => {
       const gone = goneLine(hit.botId, hit.sessionKey, hit.sessionId);
       const said = openedSaid(title, hitSender(hit, botName), botName(hit.botId), hit.timestamp);
@@ -1315,7 +1312,7 @@ export function SearchPalette({
       };
       setOpening(open);
       asked.current = open;
-      if (gone) return;
+      if (gone) return read?.(gone);
       // The conversation behind the palette stays as it was while this task's history loads.
       if (!latest.current.state.transcripts[hit.sessionKey]) {
         if (opened.current && opened.current !== hit.sessionKey)
@@ -1328,7 +1325,13 @@ export function SearchPalette({
   );
   /** Reopens the settled chat of a result, as its row in Settled does, then goes on to `then`. */
   const reopen = useCallback(
-    (rowKey: string, chat: { botId: string; key: string }, title: string, then: () => void) => {
+    (
+      rowKey: string,
+      chat: { botId: string; key: string },
+      title: string,
+      then: () => void,
+      read?: Opening["read"],
+    ) => {
       const gen = generation.current;
       const stamped = stampFor(gen);
       if (stamped === null) return;
@@ -1349,12 +1352,12 @@ export function SearchPalette({
         () => {
           if (gen === generation.current && asked.current === open) then();
         },
-        (error: unknown) =>
-          setOpening((now) =>
-            now === open
-              ? { ...open, status: "failed", line: couldnt(TASK_FAILED.restore(title), error) }
-              : now,
-          ),
+        (error: unknown) => {
+          const line = couldnt(TASK_FAILED.restore(title), error);
+          if (!read)
+            return setOpening((now) => (now === open ? { ...open, status: "failed", line } : now));
+          if (gen === generation.current && asked.current === open) read(line);
+        },
       );
     },
     [bridge, stampFor],
@@ -2117,6 +2120,7 @@ export function SearchPalette({
       next,
       busy,
       failed,
+      away,
       more,
       mark,
     }: NonNullable<typeof saved>): Group {
@@ -2144,9 +2148,19 @@ export function SearchPalette({
         const read = (why: string) => {
           asked.current = null;
           setOpening(null);
-          setReadHere({ messageId, title: `${title} · ${botName(botId)}`, why });
+          const { start, nextOffset: from } = answer;
+          setReadHere({
+            ...{ messageId, title: `${title} · ${botName(botId)}`, why, start },
+            ...(from !== undefined && { from }),
+          });
         };
-        const go = () => openMessage(key, hit, true, title, () => read(SEARCH_WORDS.savedNotShown));
+        const unopened = (line?: string) =>
+          read(
+            line
+              ? `${line.replace(/[^.!?]$/, "$&.")} ${SEARCH_WORDS.savedReadHere}`
+              : SEARCH_WORDS.savedNotShown,
+          );
+        const go = () => openMessage(key, hit, true, title, unopened);
         const did = marks.get(messageId)?.state;
         const note = did && SAVED_NOTE[did];
         const gone = did === "removed" || did === "adding" || did === "not-added";
@@ -2182,18 +2196,20 @@ export function SearchPalette({
               </>
             ),
             second: <span className="s-clamp">{line}</span>,
-            hint: shut
-              ? SEARCH_WORDS.readSaved
-              : settled
-                ? TASK_MENU_WORDS.restore
-                : "Go to message",
+            hint:
+              shut || away
+                ? SEARCH_WORDS.readSaved
+                : settled
+                  ? TASK_MENU_WORDS.restore
+                  : "Go to message",
             ...(note && { note }),
             open: () => {
-              if (shut) read(SEARCH_WORDS.savedShut);
-              else if (settled) reopen(key, { botId, key: taskId }, title, go);
+              if (away) read(SEARCH_WORDS.savedAway(where ?? gatewayName));
+              else if (shut) read(SEARCH_WORDS.savedShut);
+              else if (settled) reopen(key, { botId, key: taskId }, title, go, unopened);
               else go();
             },
-            ...(canOperate && { aside }),
+            ...(canOperate && !away && { aside }),
           },
         ];
       });
@@ -2202,14 +2218,18 @@ export function SearchPalette({
         name: "Saved answers",
         count,
         hasRemoved: count < rows.length,
-        lines: failed ? [SEARCH_WORDS.savedFailed] : [],
-        ...(failed && { tone: "danger" as const }),
+        lines: away
+          ? [SEARCH_WORDS.savedListAway(where ?? gatewayName)]
+          : failed
+            ? [SEARCH_WORDS.savedFailed]
+            : [],
+        ...(failed && !away && { tone: "danger" as const }),
         sections: [{ line: null, rows }],
         actions:
-          !busy && (failed || next)
+          !busy && !away && (failed || next)
             ? [action("saved:more", failed ? SEARCH_WORDS.tryAgain : SEARCH_WORDS.moreSaved, more)]
             : [],
-        searching: busy !== undefined,
+        searching: busy !== undefined && !away,
       };
     }
 
@@ -2251,6 +2271,7 @@ export function SearchPalette({
     dictationOff,
     speechServices,
     where,
+    gatewayName,
     routinesAsked,
     tasks,
     linkGateway,
@@ -2763,6 +2784,7 @@ export function SearchPalette({
             key={reader.messageId}
             {...reader}
             stamp={saved.stamp}
+            away={saved.away ? (where ?? gatewayName) : null}
             wide={wide}
             onBack={leave}
           />

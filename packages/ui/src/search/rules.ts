@@ -99,8 +99,16 @@ export const SEARCH_WORDS = {
   readSaved: "Read answer",
   savedNotShown: "The chat can't show this answer in place, so you can read it here.",
   savedShut: "You can't restore this chat, so you can read its answer here.",
+  /** After why its chat didn't open. */
+  savedReadHere: "You can read its answer here.",
+  /** Its computer isn't connected: what Search had read stays, and says so. */
+  savedAway: (on: string) =>
+    `Clawtrate isn't connected to ${on}. Its chat opens once it is connected again.`,
+  savedListAway: (on: string) =>
+    `Clawtrate isn't connected to ${on}. These are the saved answers it last sent.`,
   answerLoading: "Loading the answer…",
-  answerFailed: "Couldn't load the answer.",
+  answerFailed: "Couldn't load the rest of this answer.",
+  answerAway: (on: string) => `The rest is on ${on}, which isn't connected.`,
   answerGone: "This answer isn't saved any more.",
   moreOfAnswer: "Show more of this answer",
   loadFailed: (why: string) => `Couldn't load this conversation: ${why}.`,

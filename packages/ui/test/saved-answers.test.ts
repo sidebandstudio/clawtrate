@@ -4,7 +4,15 @@ import type { SQLInputValue } from "node:sqlite";
 import type { BridgeCommand, ClawtrateState } from "@clawtrate/core";
 import { createElement, useMemo, useSyncExternalStore } from "react";
 import { beforeAll, expect, it, vi } from "vitest";
-import { bot, engine, peer, stamp, until, type Peer } from "../../engine-client/test/engine.ts";
+import {
+  bot,
+  connected,
+  engine,
+  peer,
+  stamp,
+  until,
+  type Peer,
+} from "../../engine-client/test/engine.ts";
 import { team } from "../../engine-client/test/team.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { readDraft, writeDraft } from "../src/kept-drafts.ts";
@@ -41,13 +49,14 @@ const here = (me: Peer) => ({ ...stamp(me.client), hello: me.client.state.connec
 async function search(me: Peer, shape = (state: ClawtrateState) => state) {
   const bridge = bridgeFor(me);
   const { invoke } = bridge;
-  let failing = false;
+  const failing = new Set<BridgeCommand["type"]>();
   const calls = vi.fn((command: BridgeCommand): Promise<unknown> =>
-    failing && command.type === "readSavedAnswers"
+    failing.has(command.type)
       ? Promise.reject(new Error("Timed out"))
       : (invoke as (command: BridgeCommand) => Promise<unknown>)(command),
   );
   bridge.invoke = calls as never;
+  bridge.send = (async (command: BridgeCommand) => void (await calls(command))) as never;
   const opened: SearchTarget[] = [];
   let closed = 0;
   const Palette = () => {
@@ -72,8 +81,9 @@ async function search(me: Peer, shape = (state: ClawtrateState) => state) {
   const palette = {
     opened,
     calls,
-    /** The list can't be read from now on, or can again. */
-    fail: (on: boolean) => (failing = on),
+    /** The list, or what `type` asks, fails from now on, or works again. */
+    fail: (on: boolean, type: BridgeCommand["type"] = "readSavedAnswers") =>
+      on ? failing.add(type) : failing.delete(type),
     closed: () => closed,
     labels,
     /** The saved answers listed, without the button at the end of each. */
@@ -121,8 +131,8 @@ async function search(me: Peer, shape = (state: ClawtrateState) => state) {
 }
 
 /** Chats "Bed 1" to `count`, each with its answer saved, the last one first in the list. */
-async function garden(count: number, settled = false) {
-  const { address, agent, clock } = await engine([[{ type: "say", pieces: ["Water daily."] }]]);
+async function garden(count: number, settled = false, words = "Water daily.") {
+  const { address, agent, clock } = await engine([[{ type: "say", pieces: [words] }]]);
   const me = await peer(address);
   const botId = await bot(me);
   const beds: { key: string; messageId: string }[] = [];
@@ -509,4 +519,97 @@ it("#6512: the second click of a double-click on Remove or Put back does nothing
   await at.press("Remove, Bed 1", 2);
   expect(at.labels()).toContainEqual(expect.stringMatching(/^Remove, Bed 1/));
   expect(await saves()).toEqual([beds[0]!.messageId]);
+});
+
+it("#6512: an answer whose chat doesn't load, or can't be restored, is read in Search, which says why", async () => {
+  for (const [settled, type, why] of [
+    [false, "openSession", "Couldn't load this conversation: Timed out. You can read"],
+    [true, "restoreTask", "Couldn't restore"],
+  ] as const) {
+    const { viewer } = await garden(1, settled);
+    const at = await search(viewer);
+    at.fail(true, type);
+    await at.saved();
+    await at.press("Bed 1, ");
+    await waitUntil(() => at.shown().includes("You can read its answer here."), "the answer");
+    expect(at.shown()).toContain(why);
+    expect(at.shown()).toContain("Water daily.");
+    expect(at.opened).toEqual([]);
+    // Back in the list, the chat opens once it can.
+    at.fail(false, type);
+    await at.escape();
+    await at.press("Bed 1, ");
+    await waitUntil(() => at.opened.length > 0, "the chat opens");
+  }
+});
+
+it("#6512: the answers listed stay to read while their computer is away, and the one being read goes on once it is back", async () => {
+  const { me, viewer, beds, saves } = await garden(2);
+  const at = await search(viewer);
+  await at.saved();
+  await at.has("Bed 1, ");
+  const before = reads(at.calls).length;
+  viewer.sockets.at(-1)!.socket.terminate();
+  await waitUntil(() => at.shown().includes("These are the saved answers it last sent."), "away");
+  expect(at.answers()).toHaveLength(2);
+  expect(at.labels().some((name) => name.startsWith("Remove"))).toBe(false);
+  expect(at.button()).toBeDefined();
+  await at.press("Bed 1, ");
+  expect(at.shown()).toContain("Its chat opens once it is connected again.");
+  expect(at.shown()).toContain("Water daily.");
+  expect(reads(at.calls)).toHaveLength(before);
+  // Meanwhile the other one is taken away elsewhere.
+  const [two] = (await me.apply({ type: "readSavedAnswers", stamp: here(me) })).answers;
+  const { messageId, saveId } = two!;
+  await me.apply({ type: "saveAnswer", messageId, saved: false, saveId, stamp: here(me) });
+  viewer.clock.advance(60_000);
+  await connected(viewer.client);
+  await waitUntil(() => reads(at.calls).length > before, "the list is read again");
+  expect(at.shown()).toContain("Water daily.");
+  await at.escape();
+  await waitUntil(() => at.answers().length === 1, "only what is still saved");
+  await at.has("Remove, Bed 1");
+  expect(await saves()).toEqual([beds[0]!.messageId]);
+  await at.press("Bed 1, ");
+  await waitUntil(() => at.opened.length > 0, "the chat opens");
+});
+
+it("#6512: a long answer opened while its computer is away shows its beginning, says where the rest is, and reads it once back", async () => {
+  const { me, viewer, beds } = await garden(
+    1,
+    false,
+    `Water daily. ${"x".repeat(400)} Feed weekly.`,
+  );
+  expect(beds).toHaveLength(1);
+  const at = await search(viewer);
+  await at.saved();
+  await at.has("Bed 1, ");
+  viewer.sockets.at(-1)!.socket.terminate();
+  await waitUntil(() => at.shown().includes("These are the saved answers it last sent."), "away");
+  await at.press("Bed 1, ");
+  expect(at.shown()).toContain("Water daily.");
+  expect(at.shown()).toContain("The rest is on ");
+  expect(at.shown()).not.toContain("Feed weekly.");
+  viewer.clock.advance(60_000);
+  await waitUntil(() => at.shown().includes("Feed weekly."), "the rest of it");
+  expect(at.shown()).not.toContain("The rest is on ");
+  // Its chat deleted, the answer goes too.
+  await me.apply({ type: "deleteTask", key: beds[0]!.key, stamp: stamp(me.client) });
+  await waitUntil(() => !at.shown().includes("Feed weekly."), "the deleted chat's answer goes");
+});
+
+it("#6512: saved answers go from Search when this device may no longer read, not only when it is away", async () => {
+  const { viewer } = await garden(1);
+  let status: "connected" | "error" = "connected";
+  const at = await search(viewer, (state) => ({
+    ...state,
+    connection: { ...state.connection, status },
+  }));
+  await at.saved();
+  await at.has("Bed 1, ");
+  status = "error";
+  viewer.sockets.at(-1)!.socket.terminate();
+  await waitUntil(() => at.answers().length === 0, "the answers go");
+  expect(at.button()).toBeUndefined();
+  expect(at.shown()).not.toContain("Water daily.");
 });
