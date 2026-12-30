@@ -1096,13 +1096,15 @@ it("#8197: slow newest and catch-up reads finish through bursts of changes with 
   for (let i = 0; i < 5; i++) await signal();
   await act(async () => first.resolve(page("ab")));
   expect(messages()).toEqual(["a", "b"]);
-  expect(newest).toHaveBeenCalledTimes(2);
+  expect(newest).toHaveBeenCalledOnce();
+  await settle(() => newest.mock.calls.length === 2);
   await signal();
   await signal();
   expect(newest).toHaveBeenCalledTimes(2);
   await act(async () => middle.resolve(page("bcd")));
+  expect(newest).toHaveBeenCalledTimes(2);
+  await settle(() => newest.mock.calls.length === 3);
   expect(messages()).toEqual([..."abcdefg"]);
-  expect(newest).toHaveBeenCalledTimes(3);
 });
 
 it.each(["earlier", "newest"])(
@@ -1151,7 +1153,8 @@ it("#8197: the open card keeps its action while refreshes wait and never overlap
   await signal();
   expect(read).toHaveBeenCalledTimes(2);
   await act(async () => waiting.resolve(page("ab")));
-  expect(read).toHaveBeenCalledTimes(3);
+  expect(read).toHaveBeenCalledTimes(2);
+  await settle(() => read.mock.calls.length === 3);
   expect(all(drawn, "open-exchange")).toHaveLength(0);
 });
 

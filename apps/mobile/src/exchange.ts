@@ -12,6 +12,9 @@ import {
 import { sameShown } from "../../../packages/ui/src/stamp.ts";
 import { useRuntime } from "./runtime.ts";
 
+// Steady changes, such as two bots at work, must not keep the phone reading without a break.
+const REREAD_MS = 500;
+
 const failure = (error: unknown) => (error instanceof NotAvailable ? "unsupported" : "failed");
 type Failure = ReturnType<typeof failure> | null;
 
@@ -100,6 +103,8 @@ export function useExchange(
           if (!live || !current()) return;
           setNewestFailed(failure(error));
         }
+        if (again) await new Promise<void>((done) => setTimeout(done, REREAD_MS));
+        if (!live) return;
       } while (again);
       busy = false;
     };
