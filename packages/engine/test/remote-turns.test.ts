@@ -5919,6 +5919,25 @@ describe("the home's remote adapter", () => {
     ]);
   });
 
+  it("#8339: what is said of a choice is cut when it is too long, and the question still shows", async () => {
+    const at = await opened();
+    await at.start("t1");
+    const option = { id: "east", label: "East" };
+    at.event({
+      type: "request",
+      turnId: "t1",
+      id: "q1",
+      kind: "question",
+      options: [{ ...option, description: "d".repeat(LINE_CHARS + 1) }, option],
+      status: "open",
+      prompt: "Which one?",
+    });
+    expect(at.seen.at(-1)).toMatchObject({
+      type: "request",
+      options: [{ ...option, description: `${"d".repeat(LINE_CHARS - 1)}…` }, option],
+    });
+  });
+
   it("#2531: a question that can't be shown ends its turn and closes its session, there as here", async () => {
     const many = Array.from({ length: 17 }, (_, each) => ({ id: `o${each}`, label: "Choose" }));
     for (const options of [

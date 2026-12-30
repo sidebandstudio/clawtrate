@@ -455,7 +455,7 @@ function fitsEvent(event: Members): boolean {
         listOf(
           event.options,
           (option) =>
-            isName(option.id) && isLine(option.label) && maybe(option.description, isLine),
+            isName(option.id) && isLine(option.label) && maybe(option.description, isText),
         ) &&
         (event.options as unknown[]).length <= MOST_OPTIONS &&
         ["open", "answered", "dismissed"].includes(event.status as string) &&
@@ -693,7 +693,14 @@ function namedFields(event: Members, rules: BotRules | undefined): Members {
       };
     }
     case "request":
-      return { ...named, options: each(event.options, "id", "label", "description") };
+      return {
+        ...named,
+        options: each(event.options, "id", "label", "description").map((option) =>
+          isText(option.description)
+            ? { ...option, description: shortened(option.description) }
+            : option,
+        ),
+      };
     case "turn_ended":
       if (event.outcome !== "failed") return named;
       return { ...named, failure: only(event.failure, FIELDS.failure, FLAGS.failure) };
