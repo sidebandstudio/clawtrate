@@ -8,6 +8,7 @@
 
 import {
   instructionContent,
+  randomId,
   instructionsTooLong,
   MAX_INSTRUCTION_EDIT_BYTES,
   utf8Bytes,
@@ -45,7 +46,13 @@ export function placeOf(engine: boolean, on: string | undefined) {
 }
 
 /** A file's draft: the text typed, and the read it was typed over. */
-type Draft = { text: string; base: InstructionRead; createdAt?: number; keptAt?: number };
+type Draft = {
+  text: string;
+  base: InstructionRead;
+  createdAt?: number;
+  keptAt?: number;
+  edit?: string;
+};
 type Drafts = Partial<Record<InstructionFile, Draft>>;
 /**
  * What the person typed, by gateway and bot, in memory and, where the browser allows it, in its
@@ -53,7 +60,7 @@ type Drafts = Partial<Record<InstructionFile, Draft>>;
  * bot or computer goes. Nothing writes it to the gateway but Save.
  */
 // A failed edit is ours until saved. A failed adoption belongs only to the draft we found.
-type Pending = { draft: Draft | null; adoptedFrom?: string };
+type Pending = { draft: Draft | null; adoptedFrom?: string; replaces?: Draft };
 const kept = new Map<string, Partial<Record<InstructionFile, Pending>>>();
 const STORED = "clawtrate.instructions-draft.";
 // Older apps treat everything after the newline as the id and delete drafts for unlisted ids.
@@ -147,15 +154,69 @@ function replaceDrafts(key: string, drafts: Drafts | undefined, changed: Instruc
   }
 }
 
-function keep(key: string, name: InstructionFile, draft: Draft, createdAt?: number): void {
+/** A save, cancellation or return to the original text retires only this editor's edit.
+ * A write that failed here may be hiding another window's successful one. */
+function release(
+  key: string,
+  name: InstructionFile,
+  previous: Draft | undefined,
+  createdAt?: number,
+) {
+  if (!previous || previous.text === previous.base.text) return;
+  let expected = JSON.stringify(previous);
+  const pending = kept.get(key);
+  if (pending && JSON.stringify(pending[name]?.draft) === expected) {
+    const replaces = pending[name]?.replaces;
+    if (replaces) expected = JSON.stringify(replaces);
+    delete pending[name];
+    if (!Object.keys(pending).length) {
+      kept.delete(key);
+      const [engineId, botId] = key.split("\n");
+      holdWords(`engine:${engineId}|instructions:${botId}`, false);
+    }
+  }
+  try {
+    const stored = JSON.parse(localStorage.getItem(STORED + key) ?? "{}") as Drafts;
+    if (JSON.stringify(draftsFor(key, createdAt, stored)?.[name]) === expected) {
+      delete stored[name];
+      if (Object.keys(stored).length) localStorage.setItem(STORED + key, JSON.stringify(stored));
+      else localStorage.removeItem(STORED + key);
+    }
+  } catch {
+    // Leave an unreadable copy alone.
+  }
+  told();
+}
+
+function keep(
+  key: string,
+  name: InstructionFile,
+  draft: Draft,
+  previous: Draft | undefined,
+  createdAt?: number,
+): Draft {
+  if (draft.text === draft.base.text) {
+    release(key, name, previous, createdAt);
+    return draft;
+  }
   const drafts = draftsFor(key, createdAt) ?? {};
-  const had = drafts[name] !== undefined;
-  if (draft.text !== draft.base.text)
-    drafts[name] =
-      createdAt === undefined ? { ...draft, keptAt: Date.now() } : { ...draft, createdAt };
-  else delete drafts[name];
-  replaceDrafts(key, Object.keys(drafts).length ? drafts : undefined, name);
-  if (had !== (drafts[name] !== undefined)) told();
+  const before = drafts[name];
+  const local = kept.get(key)?.[name];
+  const edit = {
+    ...draft,
+    edit: randomId(),
+    ...(createdAt === undefined ? { keptAt: Date.now() } : { createdAt }),
+  };
+  drafts[name] = edit;
+  replaceDrafts(key, drafts, name);
+  const failed = kept.get(key)?.[name];
+  // A run of failed writes may leave our last successful edit on disk.
+  if (failed && before && JSON.stringify(before) === JSON.stringify(previous)) {
+    const replaces = local?.replaces ?? before;
+    failed.replaces = replaces;
+  }
+  if (!before) told();
+  return edit;
 }
 
 /** Bind older drafts on the first list, even for bots whose Settings are never opened. */
@@ -311,39 +372,14 @@ export function useInstructionsEditor({
   const saves = useRef(0);
   // Reads and saves settle only the draft they started with.
   const revisions = useRef<Partial<Record<InstructionFile, number>>>({});
-  // Keep the exact copy written for this edit, including any storage timestamps.
-  const copies = useRef(new WeakMap<Draft, string>());
+  const setDraft = (name: InstructionFile, draft: Draft) => {
+    revisions.current[name] = (revisions.current[name] ?? 0) + 1;
+    const copy = keep(key, name, draft, drafts[name], createdAt);
+    setDrafts((current) => ({ ...current, [name]: copy }));
+  };
   const settleSaved = (now: InstructionRead) => {
     const file = now.name;
-    const clean = { text: now.text, base: now };
-    const draft = drafts[file];
-    let expected = draft && (copies.current.get(draft) ?? JSON.stringify(draft));
-    // Retire our cached edit independently. A failed local write can hide a newer stored one.
-    const local = kept.get(key);
-    if (local && expected && JSON.stringify(keptOf(key)?.[file]) === expected) {
-      // When only memory had room for the bot's creation time, the disk still has the old copy.
-      expected = local[file]?.adoptedFrom ?? expected;
-      const rest = { ...local };
-      delete rest[file];
-      if (Object.keys(rest).length) kept.set(key, rest);
-      else {
-        kept.delete(key);
-        holdWords(`engine:${opened?.gatewayId ?? ""}|instructions:${botId}`, false);
-      }
-    }
-    try {
-      const stored = JSON.parse(localStorage.getItem(STORED + key) ?? "{}") as Drafts;
-      if (expected && JSON.stringify(stored[file]) === expected) {
-        delete stored[file];
-        if (Object.keys(stored).length) localStorage.setItem(STORED + key, JSON.stringify(stored));
-        else localStorage.removeItem(STORED + key);
-      }
-    } catch {
-      // Never replace a copy we couldn't read.
-    }
-    told();
-    revisions.current[file] = (revisions.current[file] ?? 0) + 1;
-    setDrafts((current) => ({ ...current, [file]: clean }));
+    setDraft(file, { text: now.text, base: now });
     setOutcomes((current) => ({ ...current, [file]: { kind: "written" } }));
   };
   // A lost reply may leave a draft whose whole text is already on the computer.
@@ -396,18 +432,6 @@ export function useInstructionsEditor({
 
   const draftOf = (read: InstructionRead): Draft =>
     drafts[read.name] ?? { text: read.text, base: read };
-  const setDraft = (name: InstructionFile, draft: Draft) => {
-    revisions.current[name] = (revisions.current[name] ?? 0) + 1;
-    keep(key, name, draft, createdAt);
-    setDrafts((current) => ({ ...current, [name]: draft }));
-    const copy = keptOf(key)?.[name];
-    if (
-      copy &&
-      copy.text === draft.text &&
-      JSON.stringify(copy.base) === JSON.stringify(draft.base)
-    )
-      copies.current.set(draft, JSON.stringify(copy));
-  };
   const tooLongErrorOf = (base: InstructionRead, text: string): string | null => {
     if (base.tooLong) return null;
     const bytes = utf8Bytes(instructionContent(base, text)).length;

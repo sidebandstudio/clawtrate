@@ -6,7 +6,7 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest";
-import { CODEX_NO_TOOLS } from "../src/codex/launch.ts";
+import { CODEX_NO_TOOLS, codexLaunch, imageLaunch } from "../src/codex/launch.ts";
 import {
   askPrompt,
   ClaudeAdapter,
@@ -318,6 +318,19 @@ describe("a question from the Codex program", () => {
     }
     expect(call?.stdin).toBe(askPrompt("A warm theme?"));
     expect(stops).toEqual(calls.map((_call, index) => index));
+  });
+
+  it("#7956: a person's own notify program is left to their tasks: no question or name starts it", async () => {
+    const setting = (args: readonly string[]) => args.filter((arg) => arg.startsWith("notify"));
+    const question = standIn({ code: 0, stdout: ADAPTERS.codex.answer("Amber") });
+    await ADAPTERS.codex.adapter(question.start).askOnce(input);
+    expect(question.asked().map(({ args }) => setting(args))).toEqual([["notify=[]"]]);
+    const name = standIn({ code: 0, stdout: "Login failure" });
+    await ADAPTERS.codex.adapter(name.start).nameTask({ text: "login", env, cwd: input.cwd });
+    expect(name.asked().map(({ args }) => setting(args))).toEqual([["notify=[]"]]);
+    const codex = { path: "codex" };
+    expect(setting(imageLaunch(input, [], codex).args)).toEqual(["notify=[]"]);
+    expect(setting(codexLaunch({ ...input, instructions: "" }, codex).args)).toEqual([]);
   });
 
   it("F-787: sets effort on exec alone and treats a failed exec as a plain failure", async () => {

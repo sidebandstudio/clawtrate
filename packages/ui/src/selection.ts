@@ -248,10 +248,32 @@ function readJson<T extends object>(key: string): T {
   }
 }
 
-/** The bot whose chat is open on this home, as the shell keeps it: for a page over the chat. */
-export function chatBotId(home: string): string | null {
+/** Only the first desktop home has the selection kept from before homes were named. */
+const onHome = (name: string, home: string): string => {
   const first = readPreference("firstHome");
-  return readPreference(home && first && first !== home ? `bot:${home}` : "bot");
+  return home && first && first !== home ? `${name}:${home}` : name;
+};
+/** The bot whose chat is open on this home, as the shell keeps it: for a page over the chat. */
+export const chatBotId = (home: string): string | null => readPreference(onHome("bot", home));
+/** The chat each bot of this home had open last, by the bot's id, as the shell keeps them. */
+export const chatTasks = (home: string): Record<string, string> => readJson(onHome("tasks", home));
+
+/**
+ * The bot a window shows of those `listed`: the one it kept (`saved`), when it is still in view or
+ * the person keeps it open (`kept`), else the first in view.
+ */
+export function botOnScreen(
+  listed: readonly Bot[],
+  bots: readonly Bot[],
+  showGatewayBot: boolean,
+  saved: string | null,
+  kept: string | null,
+): Bot | undefined {
+  const inView = (each: Bot) => !gatewayBotHidden(each, bots, showGatewayBot);
+  const chosen = bots.find((each) => each.id === saved);
+  return chosen && (kept === chosen.id || (inView(chosen) && listed.includes(chosen)))
+    ? chosen
+    : (listed.find(inView) ?? listed[0]);
 }
 
 // A late reply updates only the selection it started on, even when two homes use the same keys.
@@ -389,11 +411,7 @@ export function useSelection(
       ? byRule
       : listedBots({ bots: state.bots, tasksByBot: state.tasksByBot, showGatewayBot }, kept);
   const heldBot = held && (state.bots.find((each) => each.id === held.bot.id) ?? held.bot);
-  const bot =
-    heldBot ??
-    (chosen && (kept === chosen.id || (shownByRule(chosen) && listed.includes(chosen)))
-      ? chosen
-      : (listed.find(shownByRule) ?? listed[0]));
+  const bot = heldBot ?? botOnScreen(listed, state.bots, showGatewayBot, botId, kept);
   // A saved bot out of view gives way, and the bot opened in its place becomes the saved one.
   if (!held && chosen && bot && bot !== chosen) {
     setBotId(bot.id);
