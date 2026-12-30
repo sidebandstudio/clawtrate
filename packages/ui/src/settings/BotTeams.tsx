@@ -61,6 +61,7 @@ import release from "../assets/team-release.webp";
 import { TEAM_ROUTE_NAME } from "../settings-meta.ts";
 import { DESCRIBE_TEAM_WORDS, DescribeTeam } from "./DescribeTeam.tsx";
 import { LeadPermission } from "./LeadPermission.tsx";
+import { READY_TEAMS, readyPair, type ReadyTeam } from "./ready-teams.ts";
 import {
   PageAction,
   SettingsCard,
@@ -149,9 +150,11 @@ type LeftTeam = {
   /** The team they were made to: a save is held to it, also once the team changed since. */
   team: BotTeam | null;
   step: Step;
-  name: string;
-  goal: string;
-  example: string;
+  ready: ReadyTeam | null;
+  // null uses the starting words. An empty string is a field the person cleared.
+  name: string | null;
+  goal: string | null;
+  example: string | null;
   roles: Record<string, string>;
   picked: string[];
   leadId: string | null;
@@ -929,9 +932,13 @@ export function BotTeamSheet({
   const start = suggested?.team ?? team;
   const [left] = useState(() => keptSheet<LeftTeam>(keptAs));
   const [step, setStep] = useState(left?.step ?? first);
-  const [name, setName] = useState(left?.name ?? start?.name ?? "");
-  const [goal, setGoal] = useState(left?.goal ?? start?.goal ?? "");
-  const [example, setExample] = useState(left?.example ?? start?.example ?? "");
+  const [ready, setReady] = useState(left?.ready ?? null);
+  const [ownName, setName] = useState(left?.name ?? start?.name ?? null);
+  const [ownGoal, setGoal] = useState(left?.goal ?? start?.goal ?? null);
+  const [ownExample, setExample] = useState(left?.example ?? start?.example ?? null);
+  const name = ownName ?? ready?.name ?? "";
+  const goal = ownGoal ?? ready?.goal ?? "";
+  const example = ownExample ?? ready?.example ?? "";
   const [roles, setRoles] = useState<Record<string, string>>(
     () =>
       left?.roles ??
@@ -969,6 +976,10 @@ export function BotTeamSheet({
   const lead =
     mayLead.find((each) => each.id === leadId) ?? (leadGone ? null : (mayLead[0] ?? null));
 
+  // Defaults follow the lead. Even an intentionally blank role stays with its bot.
+  const roleOf = (botId: string) =>
+    roles[botId] ?? (botId === lead?.id ? ready?.lead : ready?.helper) ?? "";
+
   const mayBeOpen = useClawtrateSelector((state) => state.connection.botTeamOpen === true);
   const [route, setRoute] = useState<TeamChat["route"]>(left?.route ?? team?.route ?? "lead");
   const [error, setError] = useState<{ at: "name" | "bots" | "save"; text: string } | null>(null);
@@ -985,8 +996,8 @@ export function BotTeamSheet({
     const roleIn = (of: BotTeam, botId: string) =>
       of.members.find((member) => member.botId === botId)?.role ?? "";
     setName((mine) => (mine === was.name ? team.name : mine));
-    setGoal((mine) => (mine === (was.goal ?? "") ? (team.goal ?? "") : mine));
-    setExample((mine) => (mine === (was.example ?? "") ? (team.example ?? "") : mine));
+    setGoal((mine) => ((mine ?? "") === (was.goal ?? "") ? (team.goal ?? "") : mine));
+    setExample((mine) => ((mine ?? "") === (was.example ?? "") ? (team.example ?? "") : mine));
     setLeadId((mine) => (mine === was.leadBotId ? team.leadBotId : mine));
     setRoute((mine) => (mine === was.route ? team.route : mine));
     setPicked((mine) => (mine.join() === ids(was).join() ? ids(team) : mine));
@@ -1020,7 +1031,18 @@ export function BotTeamSheet({
   const unsaved = changed && gone === null;
   // Something else may close it at any time.
   useEffect(() => {
-    const now: LeftTeam = { team, step, name, goal, example, roles, picked, leadId, route };
+    const now: LeftTeam = {
+      team,
+      step,
+      ready,
+      name: ownName,
+      goal: ownGoal,
+      example: ownExample,
+      roles,
+      picked,
+      leadId,
+      route,
+    };
     keepSheet(keptAs, unsaved ? now : null);
   });
   const [asking, setAsking] = useState(false);
@@ -1083,7 +1105,7 @@ export function BotTeamSheet({
         route,
         members: members.map((each) => ({
           botId: each.id,
-          role: (roles[each.id] ?? "").trim(),
+          role: roleOf(each.id).trim(),
         })),
       });
       keepSheet(keptAs, null);
@@ -1131,6 +1153,29 @@ export function BotTeamSheet({
         />
         {problem("name")}
       </label>
+      {start === null && bots.length >= BOT_TEAM_MIN_BOTS && (
+        <div className="sp-team-examples" role="group" aria-label="Start with a team">
+          {READY_TEAMS.map((choice) => (
+            <button
+              key={choice.name}
+              type="button"
+              className="button"
+              data-size="sm"
+              aria-pressed={ready === choice}
+              onClick={() => {
+                setReady(ready === choice ? null : choice);
+                if (ready !== choice && picked.length < BOT_TEAM_MIN_BOTS) {
+                  const pair = readyPair(bots, picked);
+                  if (pair) pick(pair);
+                }
+                setError(null);
+              }}
+            >
+              {choice.name}
+            </button>
+          ))}
+        </div>
+      )}
       <label className="b-field">
         <span>Shared goal</span>
         <textarea
@@ -1301,7 +1346,7 @@ export function BotTeamSheet({
                   <textarea
                     className="input b-job"
                     rows={2}
-                    value={roles[each.id] ?? ""}
+                    value={roleOf(each.id)}
                     maxLength={BOT_TEAM_ROLE_MAX_CHARS}
                     placeholder={`Give ${each.name} a job`}
                     onChange={(event) =>

@@ -871,6 +871,53 @@ const chat = (line = LINE) =>
   );
 
 describe("a bot team's sheet", () => {
+  it("#8112: switching ready teams after reopening keeps my words, cleared fields and roles by bot", async () => {
+    const goal = "What should the team deliver?";
+    const example = (page: Shown) =>
+      page.all(({ type, props }) => type === "textarea" && props.placeholder === undefined)[0]!;
+    const page = await settings();
+    await page.press("New team");
+    await page.type(NAME, "My weekend");
+    await page.call(example(page), "onChange", { target: { value: "Check the ferries." } });
+    await page.press("Research and write");
+    expect(page.value(NAME)).toBe("My weekend");
+    expect(page.value(goal)).toContain("draft");
+    await page.type(goal, "");
+    await page.submit();
+    expect(page.value("Give Pip a job")).toContain("draft");
+    await page.type("Give June a job", "Check the return trip.");
+    await leaveAll();
+
+    const back = await settings();
+    await back.press("New team");
+    await back.press("Back");
+    await back.press("Look after my website");
+    await back.submit();
+    expect(back.value("Give Pip a job")).toContain("visitors");
+    expect(back.value("Give June a job")).toBe("Check the return trip.");
+    await back.press("Back");
+    await back.press("Plan a trip");
+    expect(back.value(NAME)).toBe("My weekend");
+    expect(back.value(goal)).toBe("");
+    expect(example(back).props.value).toBe("Check the ferries.");
+    await back.submit();
+    expect(back.value("Give Pip a job")).toContain("itinerary");
+    expect(back.value("Give June a job")).toBe("Check the return trip.");
+    expect([...page.sent, ...back.sent]).toEqual([]);
+  });
+
+  it("#8112: a ready team keeps a chosen lead and skips helpers that cannot hear from it", async () => {
+    const moss = bot("moss", "Moss");
+    const page = await settings(stateOf({}, { bots: [{ ...PIP, closedTo: "all" }, JUNE, moss] }));
+    await page.press("New team");
+    await page.call(page.all(({ props }) => props["aria-label"] === "June")[0], "onChange");
+    await page.press("Plan a trip");
+    await page.submit();
+    expect(page.value("Give June a job")).toContain("itinerary");
+    expect(page.value("Give Moss a job")).toContain("travel times");
+    expect(page.value("Give Pip a job")).toBeUndefined();
+  });
+
   const sheets = [
     ["New team", settings, "New team", ""],
     ["Edit team", settings, "Edit team", "Homes"],

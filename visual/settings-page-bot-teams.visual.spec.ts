@@ -151,6 +151,46 @@ for (const [size, theme] of [
       }
     });
 
+    test("#8112: a ready team fills New team and its roles follow a new lead until edited", async ({
+      page,
+    }) => {
+      if (size.phone) await page.emulateMedia({ reducedMotion: "reduce" });
+      const settings = await open(page, theme, "none");
+      await settings.getByTestId("new-team").click();
+      const sheet = page.getByTestId("bot-team-sheet");
+      const choices = sheet.getByRole("group", { name: "Start with a team" });
+      await expect(choices.getByRole("button")).toHaveCount(3);
+      await choices.getByRole("button", { name: "Research and write" }).click();
+      await expect(sheet.getByLabel("Team name")).toHaveValue("Research and write");
+      await expect(sheet.getByLabel("Shared goal")).toHaveValue(/draft/);
+      await expect(sheet.getByLabel("Example task")).toHaveValue(/growing herbs/);
+      await expect(sheet.getByRole("checkbox", { checked: true })).toHaveCount(2);
+      await shot(page, "ready");
+      await sheet.getByRole("button", { name: "Set roles" }).click();
+      const roles = sheet.getByRole("textbox");
+      await expect(roles.first()).toHaveValue(/Write the draft/);
+      await expect(roles.last()).toHaveValue(/Find reliable sources/);
+      await expect
+        .poll(() =>
+          roles.evaluateAll((fields) =>
+            fields.every((field) => field.scrollHeight <= field.clientHeight + 1),
+          ),
+        )
+        .toBe(true);
+      await shot(page, "ready-roles");
+      await sheet.getByTestId("team-lead").click();
+      await page.getByRole("menuitemradio", { checked: false }).click();
+      await expect(roles.first()).toHaveValue(/Find reliable sources/);
+      await expect(roles.last()).toHaveValue(/Write the draft/);
+      await roles.first().fill("Check the dates.");
+      await sheet.getByRole("button", { name: "Back" }).click();
+      await choices.getByRole("button", { name: "Look after my website" }).click();
+      await expect(sheet.getByLabel("Team name")).toHaveValue("Look after my website");
+      await sheet.getByRole("button", { name: "Set roles" }).click();
+      await expect(roles.first()).toHaveValue("Check the dates.");
+      await expect(roles.last()).toHaveValue(/visitors/);
+    });
+
     test("#4322: New team asks for a name and two bots, then who leads and each one's role, and shows the team", async ({
       page,
     }) => {
