@@ -116,6 +116,7 @@ import { collectBytes } from "./work/content.ts";
 import {
   draftAnew,
   draftArrived,
+  drawnNoMore,
   isSecretDraft,
   keepHere,
   keptAfterAll,
@@ -127,6 +128,8 @@ import {
   finishMove,
   moveKept,
   needsRecipient,
+  keptNeedsRecipient,
+  typedHere,
   readDraft,
   readDraftApp,
   returnDraftApp,
@@ -381,7 +384,7 @@ export function recordingIn(engineId: string | null, taskKey: string): (() => vo
   if (!engineId) return null;
   const home = draftHome(`engine:${engineId}|${taskKey}`);
   const shown = () =>
-    shownDictation?.home() === home && shownDictation.session.hasRecording()
+    shownDictation?.home() === home && shownDictation.session.hasRecording(true)
       ? shownDictation.session
       : null;
   const waiting = () =>
@@ -397,7 +400,7 @@ export function recordingIn(engineId: string | null, taskKey: string): (() => vo
     if (parked) {
       keptRecording = null;
       parked.drop?.();
-      holdRecording(!!shownDictation && shownDictation.session.view().phase !== "off");
+      holdRecording(null, !!shownDictation && shownDictation.session.view().phase !== "off");
     }
   };
 }
@@ -505,6 +508,10 @@ export function followDraft(
   // Left at the stand-in when storage had no room: tried again.
   if (arrivedAt.get(now) === was) arrivedAt.delete(now);
   listedAs.set(was, now);
+  // Nothing typed here: what goes is what storage holds now, also where another window changed it.
+  const drawn = readDraft(was);
+  const chosen = readDraftHandTo(was) !== null || readDraftApp(was) !== null;
+  if (drawn ? keptDraft(was) !== drawn : !chosen) drawnNoMore(was);
   const [box, there] = [draftAt(was, from), draftAt(now, to)];
   /** What is kept there goes in too, unless storage didn't take this window's own. */
   const takesAll = secretAnswerTo(now) !== null || !unkeptDrafts().has(now);
@@ -532,7 +539,7 @@ export function followDraft(
     moveQuotes(gatewayId, from, to);
     // With nothing at either, the box stays too: a file picker may be open over it (#6789).
     const empty = !holds(box) && !holds(there) && there.names.length === 0;
-    return empty || (box.text !== "" && box.text === there.text);
+    return drawn === "" ? empty : drawn === there.text;
   }
   const answers = secretAnswerTo(was);
   const mixed = isMixed(was) ? ({ mixed: true } as const) : {};
@@ -562,7 +569,7 @@ export function followDraft(
     writeDraftChips(was, box.chips);
     writeDraftTasks(was, box.tasks);
     moveQuotes(gatewayId, from, to, true);
-    return mine.text === box.text;
+    return mine.text === drawn;
   }
   movePrivate(was, now);
   arrivedAt.set(was, now);
@@ -611,7 +618,7 @@ export function followDraft(
   keepFiles(scope, to, [...there.files, ...files]);
   moveWhy(was, now);
   moveQuotes(gatewayId, from, to);
-  return text === box.text;
+  return text === drawn;
 }
 
 /** What Edit gives back of a waiting message. */
@@ -687,6 +694,7 @@ export function keepTakenBack(
   const taken = recalled(back.text);
   bringBack(place, taken.quotes, message.quotes);
   draftAnew(home);
+  if (!typedHere(home) && !readDraft(home)) takeOver(home);
   const typed = { text: readDraft(home), handTo: readDraftHandTo(home) };
   returnDraftApp(home, back.app);
   const kept = givenBack({ text: taken.words, handTo: null }, typed);
@@ -777,12 +785,16 @@ async function recalledPicture(
   return restored;
 }
 
+/** A matching name alone can be a folder, or a file the app still has to read. */
+const replacesFile = (file: Attached) =>
+  !file.besideSecret && !file.missing && !file.error && file.info !== null;
+
 /** A chip counts once, even if its preview and its saved copy arrive separately. */
 function fileReminder(names: string[], files: Attached[], previous?: ReadonlySet<string>) {
   const missingFiles = [...names];
   const counted = new Set<string>();
   for (const file of files) {
-    if (file.besideSecret) continue;
+    if (!replacesFile(file)) continue;
     counted.add(file.key);
     if (previous?.has(file.key)) continue;
     const at = missingFiles.indexOf(file.name);
@@ -1692,12 +1704,18 @@ export function Composer({
   const { missingFiles, counted } = reminder;
   if (missingFiles.length) {
     if (!hasDraft) setReminder(fileReminder([], []));
-    else if (files.some((file) => !file.besideSecret && !counted.has(file.key)))
+    else if (files.some((file) => replacesFile(file) && !counted.has(file.key)))
       setReminder(fileReminder(missingFiles, files, counted));
   }
   useEffect(() => {
-    // The name of one added beside a secret may be part of that: nothing keeps it.
-    const lasting = files.filter((file) => !file.besideSecret);
+    // Keep the name even when a read fails and the chip cannot survive a restart.
+    // A refused folder has no file. Never keep a name from beside a secret.
+    const lasting = files.filter((file) => {
+      if (file.besideSecret || (file.error && !file.file)) return false;
+      if (file.info !== null) return !file.missing;
+      // A send that did not arrive can return just a name, with no chip kept on disk.
+      return isOnlyHere(file) && !missingFiles.includes(file.name);
+    });
     const names = [...lasting.map((file) => file.name), ...missingFiles];
     writeDraftList(namesKey, hasDraft ? names : []);
   }, [namesKey, hasDraft, files, missingFiles]);
@@ -1964,7 +1982,8 @@ export function Composer({
       const otherAnswer =
         kept.answers !== null &&
         (!here.current || !keepsOwn(home) || kept.answers !== draftAnswers(home));
-      if (kept.words.trim() && (otherAnswer || keptHandTo(home)?.botId !== to?.botId)) return true;
+      const otherBot = keptNeedsRecipient(home) || keptHandTo(home)?.botId !== to?.botId;
+      if (kept.words.trim() && (otherAnswer || otherBot)) return true;
       const words = readDraft(home).trim() !== "";
       const goes = readDraftHandTo(home);
       if (goes?.botId === to?.botId) return false;
@@ -2237,10 +2256,12 @@ export function Composer({
   // An update doesn't install by itself over one, nor over a dictation under way.
   useEffect(() => {
     const at = dictation?.view();
-    const here = !!at && (at.phase !== "off" || !!at.kept);
-    holdRecording(here || (keptRecording?.home ?? false));
-  }, [dictating, dictation, keptElsewhere]);
-  useEffect(() => () => holdRecording(keptRecording?.home ?? false), []);
+    const waiting = dictation?.hasRecording()
+      ? (listedAs.get(draftKey) ?? draftKey)
+      : keptRecording?.home;
+    holdRecording(waiting ?? null, !!at && at.phase !== "off");
+  }, [dictating, dictation, keptElsewhere, draftKey]);
+  useEffect(() => () => holdRecording(keptRecording?.home ?? null), []);
   // A window hidden or closed does the same, into the box; one only behind another keeps listening.
   useLayoutEffect(() => {
     if (!dictation) return;
@@ -2386,11 +2407,18 @@ export function Composer({
   // message has its own files, independent of what's in the box.
   const canJoin = (withFiles: boolean) =>
     live?.steerable !== false && !(withFiles && live?.filesWait);
-  const decided = !canJoin(files.length > 0 || reading !== null)
-    ? "queue"
-    : live?.steerable && !queueSends
-      ? "steer"
-      : null;
+  // What is typed now waits too when it's for something else than that turn began on (`message.send`).
+  const sendsApart = useClawtrateSelector(
+    (state) =>
+      state.tasksByBot[bot.id]?.some((task) => task.key === taskKey && task.sendsApart === true) ===
+      true,
+  );
+  const decided =
+    sendsApart || !canJoin(files.length > 0 || reading !== null)
+      ? "queue"
+      : live?.steerable && !queueSends
+        ? "steer"
+        : null;
   // The engine keeps no message for later: while it is away, Send waits as a held chat's does,
   // its reason on Send alone (`holding` is the chat's own, with its line).
   const engineAway = away !== null && holding === null;

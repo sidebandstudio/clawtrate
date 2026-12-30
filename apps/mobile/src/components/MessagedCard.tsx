@@ -217,6 +217,7 @@ export function MessagedCard({
   column,
   files,
   onDisclosureChange,
+  requests,
   onOpen,
 }: {
   view: MessagedView;
@@ -233,6 +234,7 @@ export function MessagedCard({
   files?: FileOpening | undefined;
   /** The card or its Raw opened or closed. */
   onDisclosureChange: (open: boolean) => void;
+  requests?: ReactNode;
   /** Open another task, from "Open in <bot>". */
   onOpen: ((target: OpenTarget) => void) | null;
 }) {
@@ -241,7 +243,7 @@ export function MessagedCard({
   const { redact, engine } = runtime;
   const on = useMachine();
   const { fontScale } = useWindowDimensions();
-  const [keptOpen, setOpen] = useView<boolean>(taskKey, viewKey, false);
+  const [keptOpen, setOpen] = useView<boolean>(taskKey, viewKey, view.back?.kind === "requests");
   const [clipped, setClipped] = useState<FoundCard | null>(null);
   const matches = (text: string) =>
     found?.query && text.toLowerCase().includes(found.query.toLowerCase());
@@ -490,6 +492,7 @@ export function MessagedCard({
               )}
             </Item>
           )}
+          {requests}
           {view.open && "line" in view.open && (
             <Txt testID="messaged-not-listed" size={S["text-base"]} color="text-muted">
               {view.open.line}

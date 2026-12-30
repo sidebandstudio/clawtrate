@@ -53,6 +53,9 @@ import {
   INSTALL_ENDS,
   NO_PAID_PLAN,
   SIGN_IN_ACCOUNTS,
+  installs,
+  isOff,
+  startsSignIn,
   stepLine,
   toSetUp,
 } from "./first-run-words.ts";
@@ -295,19 +298,6 @@ const messageOf = (failure: unknown) => (failure instanceof Error ? failure.mess
 type Held =
   | { way: "paste"; url: string; expiresAt: number; hello: number; opened: boolean; sent: boolean }
   | { way: "device"; url: string; code: string; expiresAt: number; hello: number };
-
-/** Whether the engine can start the sign-in of `row`'s agent, in any way. */
-const startsSignIn = (row: EngineAgent | undefined): boolean =>
-  row !== undefined && (row.canSignIn || row.signsInBy !== undefined);
-
-/**
- * An agent whose version there runs no bot, too old or not tried yet, or that doesn't start since
- * an update failed: nothing else of it counts.
- */
-const isOff = (row: EngineAgent): boolean =>
-  (row.programNeeds === "runs" || row.programUntried !== undefined || row.updateBroke === true) &&
-  row.state !== "not-found" &&
-  row.state !== "looking";
 
 /** An agent that needs nothing more here: signed in, or its free models are chosen. */
 export const isReady = (row: EngineAgent | undefined): boolean =>
@@ -1232,9 +1222,6 @@ export function foldedAgents(
 
 /** A Set up the page pressed, as `Done` keeps it. */
 type SetUpPress = Pick<Done, "installerRan" | "command"> & { install?: string | undefined };
-
-/** The engine shows an install under way: its installer running, or its own step before or after. */
-const installs = (row: EngineAgent): boolean => row.installing || row.installStep !== undefined;
 
 /**
  * A press as the engine's row has it since: a pending one, once its installer runs, keeps that it

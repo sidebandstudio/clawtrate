@@ -139,7 +139,11 @@ function archived(task: Task): ArchivedTask {
 export const TASK_LIST_COMMANDS = {
   async renameTask(command, { client }) {
     heldTo(client, command.stamp);
-    await client.command("task.rename", { taskId: command.key, title: taskLabel(command.label) });
+    await client.command("task.rename", {
+      taskId: command.key,
+      title: taskLabel(command.label),
+      ...(command.seen !== undefined && { seen: command.seen }),
+    });
   },
   // The engine sends the shell of its commit before this answer, unless an earlier one is still on
   // its way: a new name is listed by now, or by the shell after that one.

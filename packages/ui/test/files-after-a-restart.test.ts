@@ -1120,6 +1120,97 @@ it("#6134: with no room on the disk the words are there after a restart, and the
   await later.quit();
 });
 
+function unreadablePlan() {
+  const rejected = new File(["new"], "plan.txt", { type: "text/plain" });
+  rejected.arrayBuffer = async () => {
+    throw new Error("Could not read the file.");
+  };
+  return rejected;
+}
+
+it.each([false, true])(
+  "#8090: reopening still names a file that failed to read unless removed (removed: %s)",
+  async (removed) => {
+    const engine = engineId();
+    const first = await start(engine, null);
+    const at = await first.chat();
+    await at.type("Check the plan");
+    await at.addHeld(unreadablePlan());
+    await waitUntil(() => at.busy() === 0, "the read refused");
+    expect(first.files()[0]?.info).toBeNull();
+    if (removed) await at.takeOff("plan.txt");
+    await first.quit();
+
+    const later = await start(engine, null);
+    const back = await later.chat();
+    expect(back.words()).toBe("Check the plan");
+    // A saved unreadable chip can offer Choose again in place of the reminder.
+    const reminders = [back.has("plan.txt wasn't kept."), back.has("Choose again for plan.txt")];
+    expect(reminders.filter(Boolean)).toHaveLength(removed ? 0 : 1);
+    await later.quit();
+  },
+);
+
+it("#8090: a rejected replacement leaves the missing file reminder until a readable file is added", async () => {
+  const engine = engineId();
+  const first = await start(engine, null);
+  const at = await first.chat();
+  await at.type("Check the plan");
+  await at.add("plan.txt");
+  await first.quit();
+
+  const later = await start(engine, null);
+  const back = await later.chat();
+  const note = "plan.txt wasn't kept.";
+  expect(back.has(note)).toBe(true);
+  await back.addHeld(unreadablePlan());
+  await waitUntil(() => back.busy() === 0, "the read refused");
+  expect(later.files()[0]?.info).toBeNull();
+  expect(back.has(note)).toBe(true);
+  await back.takeOff("plan.txt");
+  expect(back.has(note)).toBe(true);
+  await back.close();
+
+  const again = await later.chat();
+  expect(again.has(note)).toBe(true);
+  await again.add("plan.txt");
+  expect(again.has(note)).toBe(false);
+  await later.quit();
+});
+
+it("#8090: a dropped folder leaves the missing file reminder until a readable file is added", async () => {
+  const engine = engineId();
+  const first = await start(engine, null);
+  const at = await first.chat();
+  await at.type("Check the plan");
+  await at.add("plan.txt");
+  await first.quit();
+
+  const later = await start(engine, null);
+  const back = await later.chat();
+  const note = "plan.txt wasn't kept.";
+  expect(back.has(note)).toBe(true);
+  const { droppedFiles, FOLDER } = await import("../src/file-refusals.ts");
+  const rejected = new File([], "plan.txt");
+  const [folder] = droppedFiles({
+    files: [rejected] as unknown as FileList,
+    items: [
+      { kind: "file", webkitGetAsEntry: () => ({ isDirectory: true }) },
+    ] as unknown as DataTransferItemList,
+  });
+  await back.addHeld(folder!);
+  expect(back.has(FOLDER)).toBe(true);
+  await back.takeOff("plan.txt");
+  expect(back.has(note)).toBe(true);
+  await back.close();
+
+  const again = await later.chat();
+  expect(again.has(note)).toBe(true);
+  await again.add("plan.txt");
+  expect(again.has(note)).toBe(false);
+  await later.quit();
+});
+
 it("#7127: only the file added again leaves the note, even after leaving the chat", async () => {
   const engine = engineId();
   const first = await start(engine, null);

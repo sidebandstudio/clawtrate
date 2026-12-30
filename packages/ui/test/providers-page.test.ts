@@ -472,6 +472,8 @@ describe("Settings › Providers, mounted", () => {
       // The avatars' keyframes, as if already on the page.
       getElementById: (id: string) => (id === "avatar-keyframes" ? {} : null),
       querySelector: () => null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
     };
   });
   afterAll(() => {
