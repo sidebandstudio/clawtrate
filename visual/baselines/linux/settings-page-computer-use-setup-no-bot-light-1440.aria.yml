@@ -35,7 +35,7 @@
   - group "Mac permissions":
     - heading "Mac permissions" [level=4]
     - button "How Mac permissions work"
-    - button "Screen Recording Off": Screen Recording See what’s on the screen. Off
+    - button "Screen Recording Off": Screen Recording See the main display while it’s awake and the Mac is unlocked. Off
     - button "Accessibility Off": Accessibility Move the pointer, click and type. Off
     - paragraph: Only you can approve a macOS permission. Choose one to open it in System Settings.
   - group "Bots on this Mac":
@@ -50,7 +50,8 @@
     - list:
       - listitem:
         - heading "Give two macOS permissions" [level=3]
-        - text: Screen Recording See what’s on the screen.
+        - paragraph: The Mac app runs on Apple silicon and Intel Macs with macOS 13 or later.
+        - text: Screen Recording See the main display while it’s awake and the Mac is unlocked.
         - button "Open System Settings for Screen Recording": Open System Settings
         - text: Accessibility Move the pointer, click and type.
         - button "Open System Settings for Accessibility": Open System Settings

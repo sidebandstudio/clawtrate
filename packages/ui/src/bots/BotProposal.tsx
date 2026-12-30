@@ -52,7 +52,12 @@ function ProposalCard({
   const { receipt } = line;
 
   if (receipt !== null) {
-    const made = state.bots.find((each) => each.id === receipt.botId);
+    const made = state.bots.find(
+      (each) =>
+        each.id === receipt.botId &&
+        receipt.createdAt !== undefined &&
+        each.createdAt === receipt.createdAt,
+    );
     return (
       <section className="card request team-card" data-state="saved" data-testid="bot-proposal">
         <div className="team-card-saved">

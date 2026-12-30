@@ -129,7 +129,12 @@ describe("the application's marks", () => {
           // Literal markup for the document the person receives, outside the agent's text.
           if (
             path === join(PACKAGES, "engine/src/tools/page.ts") &&
-            ["html", "head", "body", "div", "script"].includes(name)
+            ["html", "head", "body", "div", "script", "style"].includes(name)
+          )
+            continue;
+          if (
+            path === join(PACKAGES, "engine/src/tools/app-guide.ts") &&
+            ["main", "form", "section", "p", "h2", "button", "ul", "li", "span"].includes(name)
           )
             continue;
           if (path === join(PACKAGES, "engine/src/tools/page-preview.ts") && name === "body")

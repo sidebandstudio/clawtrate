@@ -240,15 +240,16 @@ describe("the Codex adapter", () => {
       kind: "question",
       prompt: "Should this fixture prefer strict schemas or UI flexibility?",
     });
-    expect(question.options.map((option) => option.id)).toEqual([
+    expect(question.options.map((option) => option.label)).toEqual([
       "Strict schemas (Recommended)",
       "UI flexibility",
-      "decline",
+      "Skip",
     ]);
-    await session.respond({
+    const given = await session.respond({
       requestId: question.id,
-      answer: { optionId: "Strict schemas (Recommended)" },
+      answer: { optionId: question.options[0]!.id },
     });
+    expect(given).toEqual([question.id]);
     expect(await play.events.until(ended)).toMatchObject({ outcome: "finished" });
     await play.events.until(closed);
     play.player.finish();

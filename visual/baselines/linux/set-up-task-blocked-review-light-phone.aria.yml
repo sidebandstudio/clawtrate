@@ -20,8 +20,8 @@
     - heading "Review access" [level=2]
     - button "Close"
     - paragraph: Otto · desk@example.com
-    - alert: Otto can't read Gmail on this model. Choose another bot.
-    - text: Read Gmail Reads messages without asking each time. Save drafts Write drafts in Gmail without sending them.
+    - alert: Otto can't use Gmail on this model. Choose another bot.
+    - text: Save drafts Write drafts in Gmail without sending them.
     - paragraph: Sending permissions won't change.
     - button "Back"
     - button "Allow access" [disabled]

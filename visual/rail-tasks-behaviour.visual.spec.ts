@@ -438,6 +438,7 @@ test("#450: a settled row read before the host's target moved acts with the stam
 type Fixture = {
   setState: (change: (state: Record<string, unknown>) => Record<string, unknown>) => void;
   invoke: (command: Record<string, unknown>) => Promise<unknown>;
+  send: (command: Record<string, unknown>) => Promise<void>;
   refuse: (type: string) => void;
   raceArchive: () => void;
   badge: number | null;
@@ -822,6 +823,103 @@ test("#5578: a held Enter or Space on New task creates nothing, and a new press 
   await expect.poll(async () => (await sent(page, "newTask")).length).toBe(1);
 });
 
+test("F-022 #6366: the open chat retries the same mark after losing its host or getting a new reply", async ({
+  page,
+}) => {
+  await openFixture(page, `scene=rail-write&${OTTO}`, "light");
+  const key = "agent:otto:backup-check";
+  const reply = (readThrough: number, unreadMarker: number) =>
+    page.evaluate(
+      ({ key, readThrough, unreadMarker }) => {
+        const bridge = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+        bridge.setState((state) => {
+          const { tasksByBot } = bridge.getState();
+          return {
+            ...state,
+            tasksByBot: {
+              ...tasksByBot,
+              otto: tasksByBot.otto!.map((task) =>
+                task.key === key ? { ...task, unread: true, unreadMarker, readThrough } : task,
+              ),
+            },
+          };
+        });
+        bridge.refuse("markTask");
+      },
+      { key, readThrough, unreadMarker },
+    );
+  const reads = async () =>
+    (await sent(page, "markTask")).filter((c) => c.type === "markTask" && c.key === key);
+  await reply(40, 10);
+  await taskRow(page, "Weekly backup check").click();
+  await expect.poll(reads).toHaveLength(1);
+  // Only the preview host connection drops. The engine hello and the task stay the same.
+  const connect = (status: "reconnecting" | "connected") =>
+    page.evaluate((status) => {
+      const bridge = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+      bridge.setState((state) => ({
+        ...state,
+        connection: { ...(state.connection as object), status },
+      }));
+      bridge.refuse("markTask");
+    }, status);
+  await connect("reconnecting");
+  await settle(page);
+  await connect("connected");
+  await expect.poll(reads).toHaveLength(2);
+  expect((await reads())[1]).toMatchObject({ readThrough: 40, unreadMarker: 10 });
+  await reply(41, 10);
+  await expect.poll(reads).toHaveLength(3);
+  expect((await reads())[2]).toMatchObject({ readThrough: 41, unreadMarker: 10 });
+  await connect("reconnecting");
+  await reply(42, 20);
+  await settle(page);
+  await connect("connected");
+  await settle(page);
+  expect(await reads()).toHaveLength(3);
+});
+
+test("F-022 #6366: a read-only viewer keeps the dot of a chat another device marked unread while it was open, until it is opened again", async ({
+  page,
+}) => {
+  await openFixture(page, `scene=rail-read&${OTTO}&access=read`, "light");
+  // The engine never hears a read-only viewer's reads. The fixture would take them.
+  await page.evaluate(() => {
+    const bridge = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+    const send = bridge.send.bind(bridge);
+    bridge.send = async (command) => (command.type === "markTask" ? undefined : send(command));
+  });
+  const row = taskRow(page, "Weekly backup check");
+  const open = async (title: string) => {
+    await taskRow(page, title).click();
+    await expect(page.locator(".title-pill-task")).toHaveText(title);
+  };
+  await open("Weekly backup check");
+  await page.evaluate(() => {
+    const bridge = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+    bridge.setState((state) => {
+      const { tasksByBot } = bridge.getState();
+      return {
+        ...state,
+        tasksByBot: {
+          ...tasksByBot,
+          otto: tasksByBot.otto!.map((task) =>
+            task.key === "agent:otto:backup-check"
+              ? { ...task, unread: true, unreadMarker: 10 }
+              : task,
+          ),
+        },
+      };
+    });
+  });
+  await settle(page);
+  await open("Disk almost full on the media box");
+  await expect(row.locator(".unread-dot")).toHaveCount(1);
+  await open("Weekly backup check");
+  await open("Disk almost full on the media box");
+  await expect(row.locator(".unread-dot")).toHaveCount(0);
+});
+
 test("F-022: leaving a task whose opening read the gateway refused keeps its dot and the badge, also with an explicit unread mark", async ({
   page,
 }) => {
@@ -1202,7 +1300,7 @@ test("F-278: Delete asks first, with Cancel focused; Delete removes the task and
   await expect(taskRow(page, "Certificate renewal")).toHaveCount(0);
   await expect(taskRow(page, "Router firmware")).toBeFocused();
   expect(await sent(page, "deleteTask")).toEqual([
-    { type: "deleteTask", key: "agent:otto:cert-renewal", stamp: expect.any(Object) },
+    { type: "deleteTask", key: "agent:otto:cert-renewal", stamp: expect.any(Object), seen: 0 },
   ]);
   // A running task says its run is stopped first.
   await taskMenu(page, "Rotate the logs");

@@ -190,8 +190,8 @@ jobs:
             --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/older-clients.json"
           node -e '
             const ran = require(process.argv[1]);
-            if (ran.numTotalTests !== 201 || ran.numPassedTests !== 201) {
-              console.error("Expected 201 connected cases to pass. %s of %s did.", ran.numPassedTests, ran.numTotalTests);
+            if (ran.numTotalTests !== 213 || ran.numPassedTests !== 213) {
+              console.error("Expected 213 connected cases to pass. %s of %s did.", ran.numPassedTests, ran.numTotalTests);
               process.exit(1);
             }
           ' "$RUNNER_TEMP/older-clients.json"
@@ -281,7 +281,7 @@ jobs:
         timeout-minutes: 5
 
   # The same job for a pull request. It starts once lint, types and unit tests are green, and pull
-  # requests hold at most three Macs at a time: the last digit of the number picks one of three
+  # requests hold at most six Macs at a time: the last digit of the number picks one of six
   # lines, and a pull request's own Mac jobs stand in different ones. The merge queue and main
   # keep the other Macs and never wait here.
   macos-pr:
@@ -292,9 +292,12 @@ jobs:
       !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     concurrency:
       group: >-
-        mac-of-three-${{ (endsWith(github.event.number, '0') || endsWith(github.event.number, '3') || endsWith(github.event.number, '6') || endsWith(github.event.number, '9')) && '1' ||
-        (endsWith(github.event.number, '1') || endsWith(github.event.number, '4') || endsWith(github.event.number, '7')) && '2' ||
-        '3' }}
+        mac-of-six-${{ (endsWith(github.event.number, '0') || endsWith(github.event.number, '6')) && '1' ||
+        (endsWith(github.event.number, '1') || endsWith(github.event.number, '7')) && '2' ||
+        (endsWith(github.event.number, '2') || endsWith(github.event.number, '8')) && '3' ||
+        (endsWith(github.event.number, '3') || endsWith(github.event.number, '9')) && '4' ||
+        endsWith(github.event.number, '4') && '5' ||
+        '6' }}
       queue: max
     runs-on: macos-15
     timeout-minutes: 45
@@ -339,9 +342,12 @@ jobs:
       !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     concurrency:
       group: >-
-        mac-of-three-${{ (endsWith(github.event.number, '0') || endsWith(github.event.number, '3') || endsWith(github.event.number, '6') || endsWith(github.event.number, '9')) && '2' ||
-        (endsWith(github.event.number, '1') || endsWith(github.event.number, '4') || endsWith(github.event.number, '7')) && '3' ||
-        '1' }}
+        mac-of-six-${{ (endsWith(github.event.number, '0') || endsWith(github.event.number, '6')) && '3' ||
+        (endsWith(github.event.number, '1') || endsWith(github.event.number, '7')) && '4' ||
+        (endsWith(github.event.number, '2') || endsWith(github.event.number, '8')) && '5' ||
+        (endsWith(github.event.number, '3') || endsWith(github.event.number, '9')) && '6' ||
+        endsWith(github.event.number, '4') && '1' ||
+        '2' }}
       queue: max
     runs-on: macos-15
     timeout-minutes: 45
@@ -491,7 +497,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.windows == 'true'
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       # The repository's line endings, as on macOS and Linux.
       - run: git config --global core.autocrlf false
@@ -562,19 +568,19 @@ jobs:
           if ($ran.numPassedTests -ne 1 -or $ran.numFailedTests -ne 0) {
             throw "Expected the case for a start that migrates an older record on Windows to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
           }
-      # Every test file named <what>.windows.test.ts, each whole. A new one needs no change here: the
-      # plan starts this job for it by its name, and test/ci-windows-gate.test.ts fails when a case
-      # that runs only on Windows is in any other file no step here runs. A skipped case passes, so
-      # the step reads the report: every such file must have run, and every case of each passed.
-      - name: Check every *.windows.test.ts file on Windows
+      # windows-engine takes the engine's files. This job takes the rest, including new files.
+      # test/ci-windows-gate.test.ts checks the two Git selections together. Vitest accepts a
+      # skipped case, so both jobs check every case passed. Allow a minute for a slow machine.
+      - name: Check every *.windows.test.ts file outside the engine on Windows
         run: |
-          $files = @(git ls-files -- ":(glob)**/*.windows.test.*")
-          pnpm exec vitest run .windows.test. --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\windows-files.json"
+          $files = @(git -c core.quotePath=false ls-files -- ":(glob)**/*.windows.test.*" ":(exclude,glob)packages/engine/**/*.windows.test.*")
+          if ($LASTEXITCODE -ne 0 -or $files.Count -eq 0) { throw "Could not list Windows tests." }
+          pnpm exec vitest run @files --maxWorkers=1 --testTimeout=60000 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\windows-files.json"
           $ran = Get-Content -Raw "$env:RUNNER_TEMP\windows-files.json" | ConvertFrom-Json
-          if ($files.Count -eq 0 -or $ran.testResults.Count -ne $files.Count -or -not $ran.success -or $ran.numPassedTests -ne $ran.numTotalTests) {
+          if ($ran.testResults.Count -ne $files.Count -or -not $ran.success -or $ran.numPassedTests -ne $ran.numTotalTests) {
             throw "Expected every case of the $($files.Count) *.windows.test files to run and pass on Windows; $($ran.numPassedTests) of $($ran.numTotalTests) cases in $($ran.testResults.Count) files passed."
           }
-        timeout-minutes: 10
+        timeout-minutes: 15
       # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
       - uses: actions/cache@v6
         with:
@@ -622,7 +628,30 @@ jobs:
       - run: pnpm test:desktop-updates
         timeout-minutes: 5
 
-  # The one check of the windows job's that takes about two minutes, on a runner of its own.
+  windows-engine:
+    needs: changes
+    if: needs.changes.outputs.windows == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      # The repository's line endings, as on macOS and Linux.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - *pnpm
+      - *node
+      - *install
+      - name: Check every *.windows.test.ts file in the engine on Windows
+        run: |
+          $files = @(git -c core.quotePath=false ls-files -- ":(glob)packages/engine/**/*.windows.test.*")
+          if ($LASTEXITCODE -ne 0 -or $files.Count -eq 0) { throw "Could not list Windows tests." }
+          pnpm exec vitest run @files --maxWorkers=1 --testTimeout=60000 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\windows-files.json"
+          $ran = Get-Content -Raw "$env:RUNNER_TEMP\windows-files.json" | ConvertFrom-Json
+          if ($ran.testResults.Count -ne $files.Count -or -not $ran.success -or $ran.numPassedTests -ne $ran.numTotalTests) {
+            throw "Expected every case of the $($files.Count) *.windows.test files to run and pass on Windows; $($ran.numPassedTests) of $($ran.numTotalTests) cases in $($ran.testResults.Count) files passed."
+          }
+        timeout-minutes: 15
+
+  # The first-window probe runs on a machine of its own.
   windows-probe:
     needs: changes
     if: needs.changes.outputs.windows == 'true'
@@ -845,6 +874,7 @@ jobs:
         visual-linux,
         engine-package,
         windows,
+        windows-engine,
         windows-probe,
         windows-package,
         keychain,

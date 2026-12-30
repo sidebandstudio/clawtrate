@@ -47,6 +47,8 @@ export const CONNECT_WORDS = {
   continueGoogle: "Continue with Google",
   waiting: "Finish signing in with Google in your browser.",
   tryAgain: "Try again",
+  reviewChoices: "Review choices",
+  noneNow: "Google can't be connected here now.",
   cancel: "Cancel",
   close: "Close",
   done: "Done",
@@ -163,6 +165,38 @@ export function groupToAdd(
     : null;
 }
 
+const named = (groups: readonly GoogleGroup[]) =>
+  groups.map((group) => GROUP_NAME[group]).join(" and ");
+
+/** What changed of what can be connected here while a card was open; null when nothing did. */
+export function offerChanged(
+  before: readonly GoogleGroup[],
+  now: readonly GoogleGroup[],
+): string | null {
+  const gone = named(before.filter((group) => !now.includes(group)));
+  const came = named(now.filter((group) => !before.includes(group)));
+  if (now.length === 0) return gone ? CONNECT_WORDS.noneNow : null;
+  const what = !gone
+    ? came && `${came} can be connected here now too.`
+    : came
+      ? `${gone} can't be connected here now, but ${came} can.`
+      : `${gone} can't be connected here now.`;
+  return what ? `${what} Check your choice.` : null;
+}
+
+/** Why a group can't be added to an account now, by the rule `groupToAdd` goes by; null while it can. */
+export function cantAdd(
+  account: GoogleAccount | undefined,
+  group: GoogleGroup,
+  offer: GoogleOffer,
+): string | null {
+  if (!offer.groups.includes(group)) return `${GROUP_NAME[group]} can't be added here now.`;
+  const gone = (account ? heldGroups(account) : []).filter((each) => !offer.groups.includes(each));
+  return gone.length === 0
+    ? null
+    : `${named(gone)} can't be connected here now, so ${GROUP_NAME[group]} can't be added.`;
+}
+
 /** What adding a group adds, by name: the whole group, or the one ability missing of it. */
 export function addingName(account: GoogleAccount, group: GoogleGroup): string {
   const missing = ABILITY_ORDER.filter(
@@ -258,6 +292,9 @@ export function signInEnded(
       return { text: "Google sign-in didn't finish. Try again in a moment.", again: true };
   }
 }
+
+/** How a sign-in ended, where trying the same again isn't the next step. */
+export const withoutAgain = (text: string): string => text.replace(/ Try again[^.]*\.$/u, "");
 
 /** An account just connected, or signed in again: what it can be used for, from what it holds. */
 export function connectedLine(account: GoogleAccount, asked: readonly GoogleGroup[]): string {

@@ -9,6 +9,7 @@
 // make_bot outside Otto's main chat offers to open it (packages/core/src/main-conversation.ts).
 import { pairedMac } from "./paired-mac.ts";
 import { test, type Locator, type Page } from "@playwright/test";
+import { commandDoes } from "../packages/core/src/command-title.ts";
 import type { ClawtrateState, StepRead, Transcript } from "../packages/core/src/index.ts";
 import type { Message, RequestAction, Turn, WorkItem } from "../packages/engine/src/wire/frames.ts";
 import { EXTRA_COMMANDS } from "../packages/engine-client/src/commands/extras.ts";
@@ -231,6 +232,39 @@ function services(): TaskRecord {
   return { ...held, items, messages: [asked!, { ...replied!, callsBefore: 5, ordinal: 6 }] };
 }
 
+const FOLDER = "/srv/clawtrate/bots/otto";
+const SHEET = "Read the sheet in Delivery.xlsx";
+/** Commands Otto ran, each with the bot's own words for it, if any. */
+const COMMANDS: readonly (readonly [command: string, description?: string])[] = [
+  [`unzip -p "${FOLDER}/Delivery.xlsx" xl/worksheets/sheet1.xml | head -c 400`, SHEET],
+  [`cat -n "${FOLDER}/north/list.md"`],
+  [`cat -n "${FOLDER}/south/list.md"`],
+  ["cat -n /srv/old/list.md", "Read the list"],
+  [`cd "${FOLDER}" && cat north/list.md && rm -f south/list.md`, "Read the list"],
+];
+
+/** Otto's turn with `COMMANDS`, as an engine that says what each does sends it, or one before it. */
+function commandRows(says: boolean): TaskRecord {
+  const held = record(true);
+  const items = COMMANDS.map(([title, said], at) => {
+    const does = says && commandDoes(title, { folder: FOLDER, ...(said && { said }) });
+    return {
+      ...held.items[0]!,
+      id: `command-${at}`,
+      title,
+      detail: "ok",
+      ordinal: at + 1,
+      ...(does && { does }),
+    };
+  });
+  const [asked, replied] = held.messages;
+  return {
+    ...held,
+    items,
+    messages: [asked!, { ...replied!, callsBefore: 5, ordinal: 6 }],
+  };
+}
+
 const transcript = (page: Page) => page.getByTestId("transcript");
 
 /** The command's card, opened in its run's block, on Readable. */
@@ -267,7 +301,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
     for (const [action, title] of [
       [{ kind: "file_change", paths: ["notes/plan.md"] }, "Otto wants to change plan.md"],
-      [{ kind: "command", command: COMMAND }, "Otto wants to run a command"],
+      [{ kind: "command", command: COMMAND }, "Run cat AGENTS.md?"],
       [undefined, "Otto asks for approval"],
     ] satisfies [RequestAction | undefined, string][]) {
       test(`F-721 the approval line above the composer for ${action?.kind ?? "an unknown action"}`, async ({
@@ -358,6 +392,46 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await card.getByRole("tab", { name: "Raw" }).click();
       await expect(card).toContainText("ListMcpResourcesTool");
     });
+
+    for (const says of [true, false]) {
+      const engine = says ? "says what a command does" : "doesn't say what a command does yet";
+      test(`#6643: commands in a row from an engine that ${engine}, each row whole in its details`, async ({
+        page,
+      }) => {
+        await onTurn(page, commandRows(says));
+        await openRunActions(page);
+        const fold = transcript(page).locator("details.card.action[data-fold]");
+        await fold.locator(":scope > summary").click();
+        const rows = fold.getByTestId("tool-call");
+        await expect(rows).toHaveCount(COMMANDS.length);
+        const names = await rows
+          .locator(":scope > summary")
+          .evaluateAll((all) => all.map((row) => row.getAttribute("aria-label")));
+        expect(names).toEqual(
+          says
+            ? [
+                "Read the sheet in Delivery.xlsx, done",
+                "Ran cat north/list.md, done",
+                "Ran cat south/list.md, done",
+                "Ran cat /srv/old/list.md, done",
+                "Ran: Delete south/list.md, done",
+              ]
+            : [
+                `Ran unzip -p "${FOLDER}/Delivery.xlsx" xl/worksheets/sheet1.xml | head -c 400, done`,
+                `Ran cat -n "${FOLDER}/north/list.md", done`,
+                `Ran cat -n "${FOLDER}/south/list.md", done`,
+                "Ran cat -n /srv/old/list.md, done",
+                "Ran cat north/list.md && rm -f south/list.md, done",
+              ],
+        );
+        const beyond = await transcript(page).evaluate((el) => el.scrollWidth - el.clientWidth);
+        expect(beyond).toBeLessThanOrEqual(0);
+        const scene = says ? "command-rows" : "command-rows-earlier-engine";
+        await picture(transcript(page), `${scene}-dark-${size.name}.png`);
+        await rows.last().locator(":scope > summary").click();
+        await expect(rows.last()).toContainText(COMMANDS.at(-1)![0]);
+      });
+    }
 
     test("#1903: a failed service tool has a readable summary and keeps its error in Readable and Raw", async ({
       page,
@@ -482,7 +556,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(card, `approval-engine-connector-dark-${size.name}.png`);
     });
 
-    test("#3705: after Always allow the card is one line that says what the bot now does, with Rules", async ({
+    test("#3705: after Always allow the card is one line that says what was allowed, with Rules", async ({
       page,
     }) => {
       const held = record(false);
@@ -494,7 +568,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await turnIs(page, held);
       const line = transcript(page).getByTestId("approval-card");
       await expect(line).toHaveText(
-        `Always allowed. Otto runs ${EXACT.command} without asking. Rules`,
+        `Otto was allowed to run ${EXACT.command} without asking. Rules`,
       );
       await expect(line.getByRole("button", { name: "Rules" })).toBeVisible();
       await picture(line, `approval-engine-always-dark-${size.name}.png`);
@@ -523,6 +597,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             macAccess: "checking",
           },
           options: [
+            { id: "allow_run", label: "Allow for this run" },
             { id: "allow_once", label: "Allow for this task" },
             { id: "always_allow", label: "Always allow" },
           ],
@@ -539,16 +614,23 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         }));
       });
       const card = transcript(page).getByTestId("approval-card");
-      const info = card.getByRole("button", { name: "About installing Clawtrate" });
+      const info = card.getByRole("button", { name: "About this access" });
       for (const mac of ["this Mac", "Studio Mac"]) {
         const where = mac === "this Mac" ? "local" : "paired";
         if (where === "paired") await pairedMac(page);
         await expect(card.getByRole("heading")).toHaveText(`Otto wants to use ${mac}`);
+        // Said with the "i" closed: what it could do, and that a yes installs the app there.
+        await expect(card.locator(".request-summary")).toHaveText([
+          `See ${mac}’s screen, click and type`,
+          `Allow installs Clawtrate on ${mac}.`,
+        ]);
         await expect(card.getByRole("note")).toHaveCount(0);
         await picture(card, `mac-${where}-install-dark-${size.name}.png`);
         await info.click();
         await expect(card.getByRole("note")).toHaveText(
-          `Allowing access also installs Clawtrate on ${mac}. It runs without opening a window.`,
+          "Clawtrate runs without opening a window. Allow for this run ends when Otto is done. " +
+            "Allow for this task and Always allow last until you turn them off in " +
+            "Settings › Computer use.",
         );
         await picture(card, `mac-${where}-install-info-dark-${size.name}.png`);
         await page.keyboard.press("Escape");
@@ -558,7 +640,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card.getByRole("button")).toHaveCount(0);
       await pairedMac(page, "manager", "A".repeat(100));
       await info.click();
-      await expect(card.getByRole("note")).toContainText("A".repeat(100));
+      await expect(card.getByRole("note")).toBeVisible();
+      await expect(card.locator(".request-summary").last()).toContainText("A".repeat(100));
       expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
       await page.keyboard.press("Escape");
       await pairedMac(page);
@@ -578,10 +661,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         });
       await expect(card).toHaveCount(0);
       const request = held.requests[0]!;
-      const success = transcript(page).getByText("Mac access allowed for this task", {
+      const success = transcript(page).getByText(
+        "Otto was allowed in Clawtrate to use Studio Mac for this task.",
+        { exact: true },
+      );
+      const closed = transcript(page).getByText("Otto's request to use Studio Mac is closed.", {
         exact: true,
       });
-      const closed = transcript(page).getByText("Mac access closed", { exact: true });
       const ready = transcript(page).getByText("Getting Studio Mac ready…", { exact: true });
       // The answer can arrive well before a download or final inspection finishes.
       for (const status of ["answered", "closed"] as const) {
@@ -625,6 +711,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         answer: null,
         action: { kind: "access", computer: "consent", macAccess: "checking" },
         options: [
+          { id: "allow_run", label: "Allow for this run" },
           { id: "allow_once", label: "Allow for this task" },
           { id: "always_allow", label: "Always allow" },
         ],
@@ -657,7 +744,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(line("Getting this Mac ready…")).toBeFocused();
       const granted = { ...answered, action: { ...request.action!, macAccess: "granted" } };
       await turnIs(page, { ...held, requests: [granted as typeof request] });
-      await expect(line("Mac access allowed for this task")).toBeFocused();
+      await expect(
+        line("Otto was allowed in Clawtrate to use this Mac for this task."),
+      ).toBeFocused();
     });
 
     test("#3348: reinstalling on a Mac preserves access and waits for confirmation", async ({
@@ -705,7 +794,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await show({});
         await expect(card.getByRole("heading")).toHaveText(`Otto wants to use ${mac}`);
         await expect(card).toContainText(
-          `Otto can already use ${mac}. Allow installs Clawtrate on it again.`,
+          `Otto can already see ${mac}’s screen, click and type. Allow installs Clawtrate on it again.`,
         );
         await expect(card.locator(".request-actions button")).toHaveText(["Allow", "Stop"]);
         await picture(card, `mac-${where}-reinstall-dark-${size.name}.png`);
@@ -714,7 +803,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await page.keyboard.press("Escape");
         const allowed = { status: "answered", answer: { optionId: "allow_once" } };
         const done = transcript(page).getByText(
-          `Clawtrate is installed on ${mac}. Otto can still use it in every task.`,
+          `Clawtrate was installed on ${mac} again. Otto could already use it in every task.`,
           { exact: true },
         );
         for (const status of ["skipped", "closed", "answered"]) {
@@ -751,6 +840,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           ),
         )
         .toMatchObject({ approvalId: "turn-1:reinstall", decision: "deny" });
+      // The fixture resolves Stop after sending it. Let it finish before reusing the request id.
+      await expect(
+        transcript(page).getByText("Computer use stopped.", { exact: true }),
+      ).toBeVisible();
       // #3617: a Manager, whose no the engine takes and whose yes it doesn't.
       await pairedMac(page);
       await show({
@@ -799,6 +892,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             action: { kind: "access", computer },
             options: consent
               ? [
+                  { id: "allow_run", label: "Allow for this run" },
                   { id: "allow_once", label: "Allow for this task" },
                   { id: "always_allow", label: "Always allow" },
                 ]
@@ -808,8 +902,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await turnIs(page, held);
         const card = transcript(page).getByTestId("approval-card");
         await expect(card.getByRole("heading")).toHaveText(prompt);
-        await expect(card.getByRole("button")).toHaveText(
-          consent ? ["Allow for this task", "Always allow"] : ["Open System Settings"],
+        await expect(card.locator(".request-actions button")).toHaveText(
+          consent
+            ? ["Allow for this run", "Allow for this task", "Always allow", "Don't allow"]
+            : ["Open System Settings"],
         );
         await expect(page.getByTestId("needs-you")).toHaveCount(0);
         await settle(page);
@@ -820,8 +916,14 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(card.getByRole("heading")).toHaveText(
           consent ? "Otto wants to use Studio Mac" : prompt,
         );
-        await expect(card.getByRole("button")).toHaveText(
-          consent ? ["Allow for this task", "Always allow"] : ["Open Settings on Studio Mac"],
+        if (consent)
+          await expect(card.locator(".request-summary")).toHaveText(
+            "See Studio Mac’s screen, click and type",
+          );
+        await expect(card.locator(".request-actions button")).toHaveText(
+          consent
+            ? ["Allow for this run", "Allow for this task", "Always allow", "Don't allow"]
+            : ["Open Settings on Studio Mac"],
         );
         if (!consent)
           await expect(
@@ -850,7 +952,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             },
           }));
         });
-        await card.getByRole("button").first().press("Enter");
+        await card.locator(".request-actions button").first().press("Enter");
         await expect
           .poll(() =>
             page.evaluate(() =>
@@ -859,10 +961,255 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
                 .at(-1),
             ),
           )
-          .toMatchObject({ approvalId: `turn-1:${computer}`, decision: "allow-once" });
+          .toMatchObject({
+            approvalId: `turn-1:${computer}`,
+            decision: consent ? "allow-run" : "allow-once",
+          });
         await expect(card).toHaveCount(0);
       }
     });
+
+    test("#6456: a Mac that isn't ready is named with what it needs, and one press checks it", async ({
+      page,
+    }) => {
+      const held = record(false);
+      held.items = [];
+      held.messages = [message({ id: "asked", role: "person", text: "Write a note in TextEdit." })];
+      const request = (macBlocked: NonNullable<RequestAction["macBlocked"]>) => ({
+        id: macBlocked,
+        taskId: TASK,
+        turnId: "turn-1",
+        kind: "approval" as const,
+        status: "open" as const,
+        createdAt: AT,
+        prompt: "Clawtrate couldn't use studio. Check again?",
+        answer: null,
+        action: { kind: "access" as const, macBlocked },
+        options: [
+          { id: "check_again", label: "Check again" },
+          { id: "decline", label: "Not now" },
+        ],
+      });
+      const connection = (more: Partial<ClawtrateState["connection"]>) =>
+        page.evaluate((more) => {
+          const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
+          fixture.setState((state) => ({
+            ...state,
+            connection: { ...state.connection, ...more },
+          }));
+        }, more);
+      await openFixture(page, OPEN);
+      await onEngine(page);
+      await connection({ scopes: ["read", "manage", "operate", "owner"] });
+      const card = transcript(page).getByTestId("approval-card");
+      const line = card.locator(".request-summary");
+      const check = card.getByRole("button", { name: "Check again", exact: true });
+
+      await turnIs(page, { ...held, requests: [request("locked")] });
+      await expect(card.getByRole("heading")).toHaveText("This Mac is locked");
+      await expect(line).toHaveText("Unlock it, then check again.");
+      await picture(card, `mac-local-locked-dark-${size.name}.png`);
+
+      // #6631: going to the request puts the keyboard on Check again, not on the "i" before it.
+      await page.keyboard.press("ControlOrMeta+j");
+      await expect(check).toBeFocused();
+      // On the Mac itself a lost connection is said too, and coming back checks nothing.
+      await connection({ status: "reconnecting" });
+      await expect(line).toHaveText(
+        "Clawtrate isn't connected, so this shows the last it found on this Mac.",
+      );
+      await expect(check).toBeDisabled();
+      await picture(card, `mac-local-locked-away-dark-${size.name}.png`);
+      await connection({ status: "connected" });
+      await expect(line).toHaveText("Unlock it, then check again.");
+
+      await pairedMac(page);
+      for (const [block, title, does] of [
+        ["locked", "Studio Mac is locked", "unlock it"],
+        ["display", "Studio Mac has no available display", "wake or connect its display"],
+        [
+          "absent",
+          "Clawtrate isn't installed on Studio Mac",
+          "put Clawtrate in Applications and open it once",
+        ],
+        ["old", "Clawtrate on Studio Mac is too old", "update Clawtrate"],
+        [
+          "copies",
+          "Studio Mac has more than one copy of Clawtrate",
+          "keep only the copy of Clawtrate in Applications",
+        ],
+        [
+          "outside",
+          "Clawtrate isn't in Applications on Studio Mac",
+          "move Clawtrate to Applications and open it",
+        ],
+        ["unopened", "Clawtrate didn't open on Studio Mac", "open Clawtrate once"],
+      ] as const) {
+        await turnIs(page, { ...held, requests: [request(block)] });
+        await expect(card.getByRole("heading")).toHaveText(title);
+        await expect(line).toHaveText(
+          `At Studio Mac or over Screen Sharing, ${does}, then check again.`,
+        );
+        await expect(card.locator(".request-actions button")).toHaveText([
+          "Check again",
+          "Not now",
+        ]);
+      }
+      await turnIs(page, { ...held, requests: [request("unknown")] });
+      await expect(card.getByRole("heading")).toHaveText("Clawtrate couldn't check Studio Mac");
+      await expect(line).toHaveText("The check gave no reason, so check again.");
+
+      const absent = request("absent");
+      await turnIs(page, { ...held, requests: [absent] });
+      await picture(card, `mac-paired-absent-dark-${size.name}.png`);
+      const info = card.getByRole("button", { name: "About checking again" });
+      await info.click();
+      // Installing the app is never said to be the last step.
+      await expect(card.getByRole("note")).toHaveText(
+        "Otto's request waits here. Check again only looks at Studio Mac and allows nothing. " +
+          "macOS may then ask there for Accessibility and Screen Recording. " +
+          "If Otto still needs your OK, it asks separately.",
+      );
+      await picture(card, `mac-paired-absent-info-dark-${size.name}.png`);
+      await page.keyboard.press("Escape");
+
+      const name = "A".repeat(100);
+      await pairedMac(page, "manager", name);
+      await expect(card.getByRole("heading")).toContainText(name);
+      expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      await pairedMac(page, "read");
+      await expect(card.locator(".request-actions")).toHaveCount(0);
+      await expect(card.locator(".request-ended")).toHaveText(
+        "Only someone who can manage bots on Studio Mac can check again.",
+      );
+
+      await pairedMac(page);
+      await connection({ status: "reconnecting" });
+      await expect(line).toHaveText("Can't reach Studio Mac, so this shows the last it said.");
+      await expect(check).toBeDisabled();
+      await picture(card, `mac-paired-away-dark-${size.name}.png`);
+      const sent = () =>
+        page.evaluate(() =>
+          (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent.filter(
+            (command) => command.type === "resolveApproval",
+          ),
+        );
+      await connection({ status: "connected" });
+      await expect(check).toBeEnabled();
+      expect(await sent()).toEqual([]);
+      await check.focus();
+      await page.keyboard.press("Enter");
+      await expect
+        .poll(sent)
+        .toMatchObject([{ approvalId: "turn-1:absent", decision: "allow-once" }]);
+      await turnIs(page, {
+        ...held,
+        requests: [{ ...absent, status: "answered", answer: { optionId: "check_again" } }],
+      });
+      const settled = transcript(page).getByText(
+        "Clawtrate wasn't installed on Studio Mac when Otto asked to use it.",
+        { exact: true },
+      );
+      await expect(settled).toBeFocused();
+      await picture(settled, `mac-paired-absent-settled-dark-${size.name}.png`);
+
+      // A no to the bot's own request is told apart from one that only closed.
+      await turnIs(page, {
+        ...held,
+        requests: [
+          {
+            ...absent,
+            id: "consent",
+            status: "skipped",
+            action: { kind: "access", computer: "consent", macAccess: "checking" },
+          },
+        ],
+      });
+      await expect(
+        transcript(page).getByText(
+          "Access to Studio Mac wasn't allowed. To change that, ask Otto again here.",
+          { exact: true },
+        ),
+      ).toBeVisible();
+    });
+
+    for (const mac of ["this Mac", "Studio Mac"]) {
+      const where = mac === "this Mac" ? "local" : "paired";
+      test(`#6456: on ${mac} a yes names its bot and how long above what macOS still needs, and a no in Rae's chat sends no one else to write there`, async ({
+        page,
+      }) => {
+        const held = record(false);
+        held.items = [];
+        held.messages = [
+          message({ id: "asked", role: "person", text: "Write a note in TextEdit." }),
+        ];
+        const request = (id: string, prompt: string, computer: "consent" | "accessibility") => ({
+          ...{ id, taskId: TASK, turnId: "turn-1", kind: "approval" as const, prompt },
+          ...{ status: "open" as const, createdAt: AT, answer: null },
+          action: { kind: "access" as const, computer },
+          options: [
+            { id: "allow_run", label: "Allow for this run" },
+            { id: "allow_once", label: "Allow for this task" },
+            { id: "always_allow", label: "Always allow" },
+          ],
+        });
+        const consent = request("consent", "Otto wants to use this Mac", "consent");
+        const setup = {
+          ...request("setup", "Allow Accessibility for Clawtrate", "accessibility"),
+          options: [{ id: "allow_once", label: "Open System Settings" }],
+        };
+        await openFixture(page, OPEN);
+        await onEngine(page);
+        await page.evaluate(() => {
+          const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
+          fixture.setState((state) => ({
+            ...state,
+            connection: { ...state.connection, scopes: ["read", "manage", "operate", "owner"] },
+          }));
+        });
+        if (where === "paired") await pairedMac(page);
+        await turnIs(page, {
+          ...held,
+          requests: [{ ...consent, status: "answered", answer: { optionId: "allow_run" } }, setup],
+        });
+        const shown = transcript(page);
+        const said = shown.getByText(`Otto was allowed in Clawtrate to use ${mac} for this run.`, {
+          exact: true,
+        });
+        await expect(said).toBeVisible();
+        const card = shown.getByTestId("approval-card");
+        await expect(card.getByRole("heading")).toHaveText("Allow Accessibility for Clawtrate");
+        await settle(page);
+        await picture(page, `mac-${where}-allowed-setup-dark-${size.name}.png`);
+
+        // Rae's chat: whoever may answer its card can't write there.
+        await page.evaluate((task) => {
+          const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
+          const theirs = { cantWrite: true as const, whose: { name: "Rae" } };
+          fixture.setState((state) => ({
+            ...state,
+            tasksByBot: {
+              ...state.tasksByBot,
+              otto: state.tasksByBot.otto!.map((each) =>
+                each.key === task ? { ...each, ...theirs } : each,
+              ),
+            },
+          }));
+        }, TASK);
+        await turnIs(page, { ...held, requests: [{ ...consent, status: "skipped" }] });
+        await expect(
+          shown.getByText(
+            `Access to ${mac} wasn't allowed. To change that, Rae can ask Otto again here, or you can start a new chat.`,
+            { exact: true },
+          ),
+        ).toBeVisible();
+        const bar = page.getByTestId("others-chat");
+        await expect(bar).toContainText("Only Rae can write here.");
+        await expect(bar.getByRole("button", { name: "New chat" })).toBeVisible();
+        await settle(page);
+        await picture(page, `mac-${where}-others-no-dark-${size.name}.png`);
+      });
+    }
 
     test("#4730: opened while the turn runs, it stays open where it is, under the reply, as the turn ends", async ({
       page,
@@ -1481,6 +1828,21 @@ for (const [size, theme] of [
       await expect(card).toContainText(`Otto couldn't finish this turn`);
       await expect(card.getByRole("button", { name: "Details" })).toBeVisible();
       await expect(card).not.toContainText("The reason is under Details.");
+    });
+
+    test("#7397: the tool and the run each say why they failed when the reasons differ", async ({
+      page,
+    }) => {
+      const held = titledTools("failed");
+      const reason = "The connection closed.";
+      await onTurn(
+        page,
+        { ...held, turns: [{ ...held.turns[0]!, failureMessage: reason }] },
+        "show",
+        theme,
+      );
+      await expect(cardsInView(page).locator(":scope > summary")).toContainText(FAILED_RENDER);
+      await expect(transcript(page).getByTestId("turn-error")).toContainText(reason);
     });
 
     test("#3339: the failed call with nothing said under it: the card says the reason", async ({

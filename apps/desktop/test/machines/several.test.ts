@@ -1896,6 +1896,37 @@ describe("#4082: remove any computer in the list", () => {
     expect(await studio.devices()).toHaveLength(1);
   });
 
+  it("#7437: a temporary pairing can be saved without another code or another device", async () => {
+    const { transport } = await twoBoxes();
+    const files = keptFiles();
+    const sealer = awayBox();
+    sealer.state.up = false;
+    const runtime = await app(
+      await thisMac(),
+      transport,
+      files,
+      sealedComputerStore(files.computers, sealer.box),
+    );
+    const studio = await codeComputer("studio", "Cy");
+    await runtime.connect(await studio.link());
+    const homeId = idOf(runtime, "studio");
+    const devices = (await studio.devices()).map((device) => device.id);
+    expect(devices).toHaveLength(1);
+    const save = () => pressCode(runtime, { type: "otherComputerSave", homeId });
+    expect(homeOf(runtime, homeId)?.unsavedPairing).toBe(true);
+    expect(await save()).toBe(false);
+    expect(homeOf(runtime, homeId)?.unsavedPairing).toBe(true);
+    expect(existsSync(files.computers)).toBe(false);
+    sealer.state.up = true;
+    expect(await save()).toBe(true);
+    expect(homeOf(runtime, homeId)?.unsavedPairing).toBeUndefined();
+    await runtime.close();
+    const again = await app(await thisMac(), transport, files);
+    await until(again.client.store, () => homeOf(again, homeId)?.connected);
+    expect(homeOf(again, homeId)?.unsavedPairing).toBeUndefined();
+    expect((await studio.devices()).map((device) => device.id)).toEqual(devices);
+  });
+
   it("#4082: a computer by setup code added while secure storage is away is removed at once, and lets this Mac go", async () => {
     const { transport } = await twoBoxes();
     const studio = await codeComputer("studio", "Cy");
@@ -1910,11 +1941,14 @@ describe("#4082: remove any computer in the list", () => {
     );
     expect(await studio.devices()).toHaveLength(1);
 
-    expect(
-      await pressCode(runtime, { type: "otherComputerForget", homeId: idOf(runtime, "studio") }),
-    ).toEqual({ state: "removed" });
+    const homeId = idOf(runtime, "studio");
+    expect(await pressCode(runtime, { type: "otherComputerForget", homeId })).toEqual({
+      state: "removed",
+    });
     expect(entries(runtime)).toEqual([]);
     expect(await studio.devices()).toEqual([]);
+    sealer.state.up = true;
+    expect(await pressCode(runtime, { type: "otherComputerSave", homeId })).toBe(false);
     expect(existsSync(files.computers)).toBe(false);
   });
 
@@ -3532,6 +3566,16 @@ describe("#4227: a removal that stops halfway, or whose answer is lost", () => {
     expect(await remove(again)).toEqual({ state: "remove-failed", at: "program" });
     fakes.box.say.down = true;
     expect(await remove(again)).toEqual(unreached);
+  });
+
+  it("#7436: an ended session cannot remove a new installation at the old name", async () => {
+    const { fakes, runtime, boxId, mini } = await endedAway();
+    fakes.box.say.engineId = mini.engine.engineId;
+    expect(await press(runtime, { type: "machineRemove", homeId: boxId })).toEqual({
+      state: "installation-unverified",
+    });
+    expect(fakes.box.calls).not.toContain("uninstall");
+    expect(listed(runtime).box?.removal).toEqual({ state: "installation-unverified" });
   });
 
   it("#4269: a Remove for a computer that is off, whose session had ended, says it couldn't be reached", async () => {

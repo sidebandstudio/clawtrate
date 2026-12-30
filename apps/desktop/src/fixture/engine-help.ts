@@ -33,6 +33,8 @@ export const ENGINE_HELP_STATES = [
   "elsewhere",
   "space",
   "well",
+  "failed",
+  "free-models",
   "unknown",
   "two",
   "older",
@@ -121,6 +123,16 @@ function botAnswer(subject: HelpSubject, state: EngineHelpState | null): HelpAns
       return { agents: [ready], bot, lowOnSpace: true };
     case "well":
       return { agents: [ready], bot, lowOnSpace: false };
+    case "failed":
+    case "free-models": {
+      const kind: "usage-limit" | "other" = state === "free-models" ? "usage-limit" : "other";
+      return {
+        agents: [ready],
+        bot,
+        lowOnSpace: false,
+        ...(turn && { turn: { ...turn.turn, failureKind: kind } }),
+      };
+    }
     case "unknown":
       return { agents: [{ ...CLAUDE, state: "unknown" }], bot, lowOnSpace: false };
     case "two":

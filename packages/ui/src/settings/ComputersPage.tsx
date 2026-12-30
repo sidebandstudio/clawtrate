@@ -117,13 +117,18 @@ export function ComputerBots({ machine }: { machine: Machine }) {
   const here = botsOf(machine, bots, botHomes, read !== null);
   if (here === null) return null;
   if (!here.length) return <p className="settings-note">{computersWords.noBots}</p>;
+  const other = machine.current ? undefined : botHomes?.find((home) => home.id === machine.homeId);
+  const lastReported = other && (!other.connected || other.connecting || !other.tasksRead);
   const bindings =
     machine.current && read && accounts.readOn && sameShown(read, accounts.readOn)
       ? accounts.bindings
       : [];
   return (
     <>
-      <h4 className="b-group">Bots</h4>
+      <h4 className="b-group mh-bots-heading">
+        Bots
+        {lastReported && <span>Last reported</span>}
+      </h4>
       <div className="facts settings-card mh-bots" role="list" aria-label="Bots">
         {here.map((bot) => {
           const binding = bindings.find((each) => each.botId === bot.id);
@@ -132,10 +137,16 @@ export function ComputerBots({ machine }: { machine: Machine }) {
             binding?.account && bot.worksOn === undefined
               ? accounts.accounts.find((each) => each.id === binding.account)
               : null;
+          // Each task inherits its bot's program, even when the task has a model of its own.
+          // Another computer's list has that reference, but no subscription labels.
+          const inherited = other?.tasksByBot[bot.id]?.find(
+            (task) => task.inheritedModel,
+          )?.inheritedModel;
+          const agent = binding?.provider ?? parseModelRef(inherited)?.provider;
           const program = account
             ? providerName(account, accounts.accounts)
-            : binding?.provider
-              ? ENGINE_AGENT_NAMES[binding.provider]
+            : agent && Object.hasOwn(ENGINE_AGENT_NAMES, agent)
+              ? ENGINE_AGENT_NAMES[agent]
               : null;
           const model =
             bot.needsModel || binding?.modelChoice === "needed"

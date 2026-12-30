@@ -63,7 +63,11 @@ vi.mock("expo", () => ({
   requireNativeModule: () => ({ isSimulator: () => false, sweep: async () => {} }),
 }));
 vi.mock("expo-application", () => ({ nativeApplicationVersion: "0.2.42" }));
-vi.mock("expo-crypto", () => ({ randomUUID, getRandomBytes: randomBytes }));
+vi.mock("expo-crypto", async (actual) => ({
+  ...(await actual<object>()),
+  randomUUID,
+  getRandomBytes: randomBytes,
+}));
 vi.mock("expo-document-picker", () => ({}));
 vi.mock("expo-file-system", () => ({ Directory: class {}, Paths: {} }));
 vi.mock("expo-image-picker", () => ({}));
@@ -344,7 +348,7 @@ describe("F-011: notifications on the engine", () => {
 
     const key = await botAndTask(runtime);
     await vi.waitFor(() =>
-      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1" }]]),
+      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1", botCode: true }]]),
     );
     expect(host.asks).toBe(1);
     expect(sender.registered).toEqual([{ apnsToken: "a1b2c3", environment: "development" }]);
@@ -390,7 +394,7 @@ describe("F-011: notifications on the engine", () => {
     host.permission = "granted";
     const runtime = await pair();
     await vi.waitFor(() =>
-      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1" }]]),
+      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1", botCode: true }]]),
     );
 
     host.permission = "denied";
@@ -400,7 +404,7 @@ describe("F-011: notifications on the engine", () => {
     await connected(runtime);
     await vi.waitFor(() =>
       expect(pushCalls()).toEqual([
-        ["device.push.set", { address: "address-1" }],
+        ["device.push.set", { address: "address-1", botCode: true }],
         ["device.push.clear", {}],
       ]),
     );
@@ -423,7 +427,7 @@ describe("F-011: notifications on the engine", () => {
     await named.send({ type: "openSession", key });
     await named.send({ type: "sendMessage", key, text: "Now?", mode: "auto", attachmentIds: [] });
     await vi.waitFor(() =>
-      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1" }]]),
+      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1", botCode: true }]]),
     );
     expect(host.asks).toBe(1);
   });
@@ -435,7 +439,7 @@ describe("#5925: the push address this phone keeps", () => {
     host.permission = "granted";
     const runtime = await pair();
     await vi.waitFor(() =>
-      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1" }]]),
+      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1", botCode: true }]]),
     );
     expect([...keychainItems.values()]).toEqual(["address-1"]);
     runtime.away!(true);
@@ -457,7 +461,7 @@ describe("#5925: the push address this phone keeps", () => {
     host.permission = "granted";
     const runtime = await pair();
     await vi.waitFor(() =>
-      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1" }]]),
+      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1", botCode: true }]]),
     );
     const phone = host.session!.id;
     await runtime.engineSession!.forget();
@@ -496,7 +500,7 @@ describe("F-206: what iOS says, read each time the app comes to the foreground",
     host.permission = "granted";
     const runtime = await pair();
     await vi.waitFor(() =>
-      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1" }]]),
+      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1", botCode: true }]]),
     );
     expect(runtime.push!.permission.get()).toBe("granted");
     const opened = host.opened.length;
@@ -509,7 +513,10 @@ describe("F-206: what iOS says, read each time the app comes to the foreground",
     host.permission = "granted";
     runtime.away!(false);
     await vi.waitFor(() =>
-      expect(pushCalls().at(-1)).toEqual(["device.push.set", { address: "address-1" }]),
+      expect(pushCalls().at(-1)).toEqual([
+        "device.push.set",
+        { address: "address-1", botCode: true },
+      ]),
     );
     expect(runtime.push!.permission.get()).toBe("granted");
 
@@ -517,9 +524,9 @@ describe("F-206: what iOS says, read each time the app comes to the foreground",
     runtime.away!(false);
     await settle();
     expect(pushCalls()).toEqual([
-      ["device.push.set", { address: "address-1" }],
+      ["device.push.set", { address: "address-1", botCode: true }],
       ["device.push.clear", {}],
-      ["device.push.set", { address: "address-1" }],
+      ["device.push.set", { address: "address-1", botCode: true }],
     ]);
     expect(host.opened).toHaveLength(opened);
     expect(host.asks).toBe(0);
@@ -548,7 +555,7 @@ describe("F-206: what iOS says, read each time the app comes to the foreground",
     host.permission = "granted";
     const runtime = await pair();
     await vi.waitFor(() =>
-      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1" }]]),
+      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1", botCode: true }]]),
     );
     runtime.away!(true);
     await vi.waitFor(() => expect(runtime.client.state.connection.status).toBe("disconnected"));
@@ -564,7 +571,7 @@ describe("F-206: what iOS says, read each time the app comes to the foreground",
     await connected(runtime);
     await vi.waitFor(() =>
       expect(pushCalls()).toEqual([
-        ["device.push.set", { address: "address-1" }],
+        ["device.push.set", { address: "address-1", botCode: true }],
         ["device.push.clear", {}],
       ]),
     );
@@ -578,7 +585,7 @@ describe("F-206: what iOS says, read each time the app comes to the foreground",
 
     runtime.push!.ask();
     await vi.waitFor(() =>
-      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1" }]]),
+      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1", botCode: true }]]),
     );
     expect(host.asks).toBe(1);
     expect(runtime.push!.permission.get()).toBe("granted");
@@ -614,7 +621,7 @@ describe("in the background", () => {
       (state) => state.transcripts[key]?.runs[0]?.state === "completed",
     );
     await vi.waitFor(() =>
-      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1" }]]),
+      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1", botCode: true }]]),
     );
     const opened = host.opened.length;
     const phone = host.session!.id;
@@ -742,7 +749,7 @@ describe("F-207: a tapped notification", () => {
       (state) => state.transcripts[key]?.runs[0]?.state === "completed",
     );
     await vi.waitFor(() =>
-      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1" }]]),
+      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1", botCode: true }]]),
     );
     runtime.away!(true);
     await vi.waitFor(() => expect(runtime.client.state.connection.status).toBe("disconnected"));
@@ -757,9 +764,10 @@ describe("F-207: a tapped notification", () => {
     );
     const taskId = made[0]!;
     await vi.waitFor(() => expect(sender.pushed).toHaveLength(1));
-    // The sender hands APNs these ids as they came (packages/push-sender).
+    // The sender hands APNs these ids as they came (packages/push-sender). With no key, the task's
+    // id stands for the bot (#6376).
     const tap = tapOf(sender.pushed[0])!;
-    expect(tap).toEqual({ engineId: engine.engineId, botId, taskId });
+    expect(tap).toEqual({ engineId: engine.engineId, botId: taskId, taskId });
 
     // Tapped before the engine says welcome: nothing opens yet.
     expect(tappedRoute(tap, runtime.client.state)).toBeNull();
@@ -772,7 +780,13 @@ describe("F-207: a tapped notification", () => {
     expect(tappedRoute(tap, state)).toEqual({ name: "task", botId, key: taskId });
     expect(tappedRoute({ ...tap, engineId: "another-engine" }, state)).toBe(HOME);
     expect(tappedRoute({ ...tap, taskId: "a-task-that-is-gone" }, state)).toBe(HOME);
-    expect(tappedRoute({ ...tap, botId: "a-bot-that-is-gone" }, state)).toBe(HOME);
+    // The task alone finds the bot, whatever stands for it: a code, the bot's id, or nothing known.
+    for (const stands of ["3_cnHevGmBIt8Uj4iOMnFV", botId!, "a-bot-that-is-gone"])
+      expect(tappedRoute({ ...tap, botId: stands }, state)).toEqual({
+        name: "task",
+        botId,
+        key: taskId,
+      });
   });
 });
 

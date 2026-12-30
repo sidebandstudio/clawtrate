@@ -32,7 +32,7 @@ const agentRow = (agent: string, state: string, more: Record<string, unknown> = 
   lastSignIn: null,
   ...more,
 });
-const subscription = (id: string, agent: string) => ({
+const subscription = (id: string, agent: Shell["subscriptions"][number]["agent"]) => ({
   id,
   agent,
   name: "Default",
@@ -402,9 +402,30 @@ describe("a bot brought in from a file, on an engine that knows an agent it does
       offers: offeredBy({ offered: ["codex", "claude", "opencode"] }),
       state: folded(),
     } as unknown as Parameters<typeof importModel>[0];
-    expect(importModel(client, null, null).agent).toBe("claude");
+    expect(importModel(client, null, null)?.agent).toBe("claude");
+    expect(importModel(client, "codex/gpt-a", null)).toBeNull();
     const none = { ...client, subscriptions: () => [subscription("copilot", "copilot")] };
-    expect(importModel(none as typeof client, null, null).agent).toBe("codex");
+    expect(importModel(none as typeof client, null, null)).toBeNull();
+  });
+
+  it("#7411: a file without a model uses a ready starting subscription or waits", () => {
+    const codex = subscription("codex", "codex");
+    const claude = subscription("claude", "claude");
+    const work = { ...subscription("work", "claude"), startsHere: true as const };
+    const choose = (subscriptions: Shell["subscriptions"]) => {
+      const shell = { ...SHELL, subscriptions };
+      const client = {
+        subscriptions: () => subscriptions,
+        offers: offeredBy(shell),
+        state: foldAccounts(folded(), shell, READ, 10),
+      } as unknown as Parameters<typeof importModel>[0];
+      return importModel(client, null, null);
+    };
+    const missing = { ...codex, state: "not-found" as const };
+    const ready = { ...claude, state: "ready" as const };
+    expect(choose([missing, ready])).toMatchObject({ agent: "claude", model: null });
+    expect(choose([missing, ready, { ...work, state: "not-signed-in" }])).toBeNull();
+    expect(choose([missing, ready, { ...work, state: "ready" }])?.agent).toBe("claude");
   });
 
   it("runs on it once the engine offers it", () => {
@@ -413,8 +434,8 @@ describe("a bot brought in from a file, on an engine that knows an agent it does
       offers: offeredBy({ offered: ["codex", "claude", "opencode"] }),
       state: folded(),
     } as unknown as Parameters<typeof importModel>[0];
-    expect(importModel(client, null, null).agent).toBe("opencode");
-    expect(importModel(client, "opencode/bravo", null).agent).toBe("opencode");
+    expect(importModel(client, null, null)?.agent).toBe("opencode");
+    expect(importModel(client, "opencode/bravo", null)?.agent).toBe("opencode");
   });
 });
 

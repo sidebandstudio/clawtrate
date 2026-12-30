@@ -3,7 +3,9 @@
 // asked about, never guessed.
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
+import { APPS_OFF } from "../apps/on.ts";
 import {
+  appsStayLine,
   botGoesLine,
   FOLDER_LINE,
   leadLine,
@@ -110,8 +112,8 @@ export const copyBot = defineTool({
  * in the question itself and all of it in what the card opens to. Everyone who sees the chat reads
  * it, so of the bot's access and links it says "any", and never which it has.
  */
-function deleteCard(
-  { record }: ToolContext,
+export function deleteCard(
+  { record }: Pick<ToolContext, "record">,
   { id, name, arriving }: BotRow,
 ): Pick<SettingWords, "card" | "whole"> {
   const bot = nameInLine(name);
@@ -119,15 +121,20 @@ function deleteCard(
   const leads = read.value.teams.filter((team) => team.leads);
   const list = (title: string, lines: string[]) =>
     [title, ...lines.map((line) => `- ${line}`)].join("\n");
+  const apps = APPS_OFF === undefined ? record.view((state) => state.appsFor(id)) : [];
+  const saved = apps.filter((app) => app.saved && app.botId === id).length;
   const goes = [
     botGoesLine(bot),
     "Any access to your accounts and any Slack or Discord link; Undo doesn't bring these back",
   ];
+  const appsStay = saved > 0 ? appsStayLine(saved) : "";
   const stays = [TASKS_STAY, FOLDER_LINE, saidElsewhereLine(bot)];
+  if (appsStay) stays.push(appsStay);
   return {
     card:
       `Delete ${bot}? ${arriving ? `${onlyCopyLine(bot)} ` : ""}` +
-      "It leaves your sidebar with its tasks and routines. Its folder stays on this computer, and you can undo this from this chat on your computer.",
+      "It leaves your sidebar with its tasks and routines. Its folder stays on this computer, and you can undo this from this chat on your computer." +
+      (appsStay ? ` ${appsStay}` : ""),
     whole: [
       ...leads.map((team) => leadLine(bot, { team: team.name, chats: team.chats })),
       list("What goes", goes),
@@ -159,8 +166,8 @@ export const deleteBot = defineTool({
     heldTo(context, "bot.delete", payload);
     const words = deleteCard(context, target);
     await ask(context, settingKey(BOT_DELETED, target.id), words);
-    // Allow does what the card showed: another name or team since isn't covered, nor is a new bot
-    // that has the name and id of one deleted for good.
+    // Allow does what the card showed: another name, team or count of apps since isn't covered, nor
+    // is a new bot that has the name and id of one deleted for good.
     const now = context.record.view((state) => state.bot(target.id));
     if (now?.createdAt !== target.createdAt || !isDeepStrictEqual(deleteCard(context, now), words))
       refuse(CHANGED);

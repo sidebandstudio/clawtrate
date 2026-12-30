@@ -280,7 +280,7 @@ export function Routines({
           ...(navBar && { paddingTop: 0 }),
         }}
       >
-        {!foldedBar && !navBar && pane !== "list" && (
+        {!foldedBar && !navBar && (pane !== "list" || listBackLabel) && (
           <BackButton label={id === null ? backToList : ROUTINES_BACK} onPress={onBack} />
         )}
         <View style={{ flex: 1 }}>
@@ -490,8 +490,7 @@ export function Routines({
           listedOn={routines.listedOn}
           now={now}
           onCancel={() => setDeleting(null)}
-          onDeleted={() => {
-            const removedRoutine = deleting;
+          onDeleted={(removedRoutine) => {
             setDeleting(null);
             AccessibilityInfo.announceForAccessibilityWithOptions(
               `Deleted ${redact(removedRoutine.name)}`,

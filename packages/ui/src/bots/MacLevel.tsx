@@ -15,6 +15,9 @@ export const MAC_LEVEL_WORDS = {
   /** Under the choice while a bot is on View only. */
   note: (mac: string) =>
     `View only covers the screen. A bot that may run commands without asking can still change things on ${mac}.`,
+  /** Why Clawtrate asks macOS for Accessibility though the bot only looks. */
+  needsAccessibility: (bot: string, mac: string) =>
+    `Clawtrate needs this from macOS before ${bot} can see ${mac}’s screen. ${bot} stays on View only and can’t click or type.`,
   /** Once the choice of more took away the yes the bot had. */
   asksAgain: (mac: string) => `Asks again before it controls ${mac}.`,
   failed: "Couldn’t change Mac access.",

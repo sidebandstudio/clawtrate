@@ -219,6 +219,22 @@ describe("references a person gives a bot", () => {
     expect(await start()).toContain("The owner has given you no files in references/.");
   });
 
+  it("#6390: of two memories that read the same, the one removed is the one listed there", () => {
+    const { folder, call, read } = setUp();
+    call("bot.memory.add", { scope: "bot", text: "The hall is open late.", from: FILE });
+    const at = join(folder, "MEMORY.md");
+    const one = readFileSync(at, "utf8");
+    writeFileSync(at, `${one}- The [hall](https://example.com/hall) is open late.\n`);
+    const listed = read("bot.references") as {
+      value: { memory: { id: string; revision?: string }[] };
+    };
+    const [first, second] = listed.value.memory;
+    expect(first?.id).toBe(second?.id);
+    const { id, revision } = second!;
+    expect(call("bot.memory.remove", { id, revision })).toHaveProperty("value");
+    expect(readFileSync(at, "utf8")).toBe(one);
+  });
+
   it("#3857: a reference's text grants no capability and authorizes no send", async () => {
     const { record, call, read, start } = setUp();
     testConnection(record, "bot-1");

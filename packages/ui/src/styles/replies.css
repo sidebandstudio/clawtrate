@@ -105,6 +105,11 @@
   background: none;
 }
 
+/* A block of tags in it stands apart from what follows, as a paragraph does. */
+.bubble .md-plain:not(:last-child) {
+  margin-bottom: 0.6em;
+}
+
 /* A bot's drawing and the app's controls have separate surfaces. */
 .md .reply-code[data-page] {
   max-width: 100%;

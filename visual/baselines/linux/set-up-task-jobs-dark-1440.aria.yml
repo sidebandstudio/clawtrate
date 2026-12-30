@@ -45,7 +45,7 @@
     - heading "Set up a task" [level=2]
     - button "Close"
     - paragraph: Pick a starting point. You'll see each change before it takes effect.
-    - button "Prepare email drafts": Prepare email drafts Read Gmail and save drafts. Sending stays as it is.
+    - button "Prepare email drafts": Prepare email drafts Save drafts in Gmail. Sending stays as it is.
     - button "Check availability": Check availability Read calendar events and times.
   - status
 - status

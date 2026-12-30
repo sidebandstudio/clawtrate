@@ -174,3 +174,12 @@ export const MENU_WORDS = {
   removed: (row: MenuRow) => `${row.name} removed`,
   remove: (row: MenuRow) => `Remove ${shown(row)}`,
 } as const;
+
+/** On the desktop a chat that a message links is called a chat (#7262); the iPhone says "task". */
+export const CHAT_COMMAND_REFUSED =
+  "This command doesn't take chats. Remove the command or the chats to send it.";
+export const DESKTOP_TAG: typeof TAG = { ...TAG, thread: "Chat" };
+export const DESKTOP_AT_WORDS = {
+  loading: "Loading bots, routines and chats…",
+  label: "Mention a bot, routine or chat",
+} as const;

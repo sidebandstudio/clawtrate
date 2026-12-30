@@ -13,13 +13,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CALLS_A_DAY,
   HELD_A_DAY,
-  HOLD_MS,
   MAX_HELD,
   MAX_OPEN_DELIVERIES,
   SAY_MS,
 } from "../src/engine-room.ts";
 import { Awake, EngineRoom, type Kept, type Parts, type RoomSocket } from "../src/handler.ts";
-import { DAY, type Delivered, type HeldRun, type InstallationPort } from "../src/room.ts";
+import { DAY, HOLD_MS, type Delivered, type HeldRun, type InstallationPort } from "../src/room.ts";
 import { engineKey } from "./stand-ins.ts";
 
 beforeEach(() => void vi.useFakeTimers());
@@ -166,6 +165,32 @@ describe("a question whose computer can't be reached", () => {
     await passes(5 * HOLD_MS);
     expect(told).toHaveLength(2);
   });
+
+  it.each(["direct", "mention"])(
+    "#6435: that Discord's listener brought late waits only for what is left of its two minutes (%s)",
+    async (unsigned) => {
+      const { connects, kept, passes, room, told } = createRoom();
+      const written = (eventId: string, seconds: number) => {
+        const sentAt = Date.now() - seconds * SECOND;
+        return question(eventId, { service: "discord", unsigned, threadId: eventId, sentAt });
+      };
+      expect(await room.deliver(written("e1", 90))).toBe("held");
+      // The ten seconds until its person reads that it waits are over as well.
+      await passes(0);
+      expect(told).toEqual([["e1", "held"]]);
+      await passes(30 * SECOND - 1);
+      expect(told).toHaveLength(1);
+      await passes(1);
+      expect(told.at(-1)).toEqual(["e1", "away"]);
+      expect(await room.deliver(written("e2", 120))).toBe("away");
+      expect(kept.has("held")).toBe(false);
+      // A clock of Discord's that is ahead gives it no more than two minutes from now.
+      expect(await room.deliver(written("e3", -60))).toBe("held");
+      await passes(HOLD_MS);
+      expect(told.at(-1)).toEqual(["e3", "away"]);
+      expect((await connects()).events).toEqual([]);
+    },
+  );
 
   it("#5721: isn't handed over after two minutes by a room whose alarm is late", async () => {
     const { connects, room, told } = createRoom();
@@ -559,6 +584,24 @@ describe("a question whose computer can't be reached", () => {
       "taken-back",
     );
     expect((await connects()).events).toEqual(["e1"]);
+  });
+
+  it("#6548: a new chat deleted while its engine says nothing tells that the question before it is over", async () => {
+    const { connects, kept, passes, room, told } = createRoom();
+    await room.deliver(question("e1"));
+    await passes(SAY_MS);
+    expect(told).toEqual([["e1", "held"]]);
+    // It has the question, and says no more.
+    const { events } = await connects(() => null);
+    const sentAt = Date.now() + 1;
+    const reset = room.deliver(question("e2", { sentAt, text: "new chat", files: [] }));
+    await room.takeBack("link-1", { sentAt });
+    await passes(CHAT_GOT_MS);
+    expect(await reset).toBe("taken-back");
+    expect(events).toEqual(["e1", "e2"]);
+    expect(kept.has("held")).toBe(false);
+    await passes(0);
+    expect(told.slice(1)).toEqual([["e1", "ended"]]);
   });
 
   it("#5896: a deletion during handoff keeps the question out of the waiting list", async () => {

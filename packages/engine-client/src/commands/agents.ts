@@ -15,7 +15,7 @@ import type { EngineClient } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
 import { NOT_CONNECTED } from "../requests.ts";
 import type { Handlers } from "../session.ts";
-import { ACCOUNT_GONE, heldToHello } from "./bots.ts";
+import { ACCOUNT_GONE, heldTo, heldToHello } from "./bots.ts";
 
 /**
  * Whose sign-in a command is of: the agent's own, or the named subscription its account names, by
@@ -115,16 +115,28 @@ export const AGENT_COMMANDS = {
     return (await client.call("agent.update", { agent })) as AgentInstallEnd;
   },
   // Then its list as it is now: one read right after an install can still have models that are gone.
-  async useFreeModels(_command, { client }) {
+  async useFreeModels({ stamp }, { client }) {
+    if (stamp) heldTo(client, stamp);
     await client.command("settings.set", { freeModels: true });
     await client.call("agents.look", { fresh: true });
   },
+  async resetFreeModels({ stamp }, { client }) {
+    heldTo(client, stamp);
+    if (client.state.freeModelChoice === "legacy")
+      throw new Error("Update Clawtrate on the bot's computer to change this choice.");
+    if (client.state.freeModelChoice === "chosen")
+      await client.command("settings.set", { resetFreeModels: true });
+  },
   // Away, for a person at another computer: what the answer holds goes to the screen alone.
-  async signInAgent({ agent, away, profileId, account, ref }, { client, signal }) {
+  async signInAgent({ agent, away, profileId, account, ref, attempt: own }, { client, signal }) {
     const target = signInOf(client, agent, profileId);
     const chosen = account === undefined ? {} : { account };
     if (!away)
-      return (await client.call("agent.sign-in", { ...target, ...chosen })) as AgentSignInStart;
+      return (await client.call("agent.sign-in", {
+        ...target,
+        ...chosen,
+        ...(own !== undefined && { attempt: own }),
+      })) as AgentSignInStart;
     const { connection } = client.state;
     if (!client.sendsNow() || signal.aborted) throw new Error(NOT_CONNECTED);
     let pages = awaySignIns.get(client);
@@ -203,9 +215,13 @@ export const AGENT_COMMANDS = {
       throw error;
     }
   },
-  async stopAgentSignIn({ agent, away, profileId, ref }, { client, signal }) {
+  async stopAgentSignIn({ agent, away, profileId, ref, attempt }, { client, signal }) {
     if (!away) {
-      await client.call("agent.sign-in.stop", signInOf(client, agent, profileId));
+      // By its mark alone: an older engine, or another computer's, then stops nothing.
+      await client.call(
+        "agent.sign-in.stop",
+        attempt === undefined ? signInOf(client, agent, profileId) : { attempt },
+      );
       return;
     }
     const page = [...(awaySignIns.get(client) ?? [])].findLast(

@@ -2,7 +2,13 @@
 // engine in this process.
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { ActiveRunError, MAX_HISTORY_ITEMS, tasksUnderBot, type Task } from "@clawtrate/core";
+import {
+  ActiveRunError,
+  MAX_HISTORY_ITEMS,
+  parseBridgeCommand,
+  tasksUnderBot,
+  type Task,
+} from "@clawtrate/core";
 import { SEARCH_SCAN_ROWS } from "@clawtrate/engine";
 import { describe, expect, it, vi } from "vitest";
 import type { EngineClient } from "../src/client.ts";
@@ -71,9 +77,139 @@ describe("the task list on the engine", () => {
     const mark = { type: "markTask", key: second, opened: false, stamp: stamp(me.client) } as const;
     await me.apply({ ...mark, unread: true });
     expect(row(me, botId, second)?.unread).toBe(true);
-    await me.apply({ type: "markTask", key: second, unread: false, opened: true });
+    await me.apply({
+      type: "markTask",
+      key: second,
+      unread: false,
+      opened: true,
+      unreadMarker: row(me, botId, second)!.unreadMarker!,
+    });
     expect(row(me, botId, second)?.unread).toBe(false);
   });
+
+  it("#6366: an automatic read only clears the unread mark seen by the viewer", async () => {
+    const { address, clock } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const key = me.client.state.tasksByBot[botId]![0]!.key;
+    const mark = { type: "markTask", key, opened: false, stamp: stamp(me.client) } as const;
+    const read = { type: "markTask", key, opened: true, unread: false } as const;
+    await me.apply({ ...mark, unread: true });
+    const first = row(me, botId, key)!.unreadMarker;
+    await me.apply({ ...mark, unread: false });
+    clock.advance(1);
+    await me.apply({ ...mark, unread: true });
+    const latest = row(me, botId, key)!.unreadMarker;
+    expect(latest).toBeGreaterThan(first!);
+
+    const writes = () =>
+      me.sockets.flatMap(({ sent }) => sent).filter((f) => f.kind === "task.mark");
+    const before = writes().length;
+    await me.apply(read);
+    await me.apply(parseBridgeCommand({ ...read, unreadMarker: first }));
+    expect(writes()).toHaveLength(before);
+    expect(row(me, botId, key)?.unreadMarker).toBe(latest);
+    await me.apply(parseBridgeCommand({ ...read, unreadMarker: latest }));
+    expect(writes()).toHaveLength(before + 1);
+    expect(writes().at(-1)).toMatchObject({ payload: { ifMarkedAt: latest } });
+    expect(row(me, botId, key)?.unread).toBe(false);
+  });
+
+  it.each([true, false])(
+    "#6366: a read delayed between window and host preserves a later reply (unread: %s)",
+    async (unread) => {
+      const { address } = await engine([
+        [{ type: "say", pieces: ["Monday."] }],
+        [{ type: "say", pieces: ["Tuesday."] }],
+      ]);
+      const other = await peer(address);
+      const botId = await bot(other);
+      const key = other.client.state.tasksByBot[botId]![0]!.key;
+      const me = await peer(address);
+      await other.apply({ type: "openSession", key, preview: true });
+      await sendAll(other, key, ["When?"]);
+      await until(
+        me.client,
+        () => row(me, botId, key)?.preview === "Monday." && row(me, botId, key)?.unread,
+      );
+      if (!unread)
+        await me.apply({
+          type: "markTask",
+          key,
+          opened: false,
+          unread: false,
+          stamp: stamp(me.client),
+        });
+      const first = row(me, botId, key)!;
+      expect(first.unread).toBe(unread);
+      const read = parseBridgeCommand({
+        type: "markTask",
+        key,
+        opened: true,
+        unread: false,
+        readThrough: first.readThrough,
+      });
+      await sendAll(other, key, ["And the next day?"]);
+      await until(
+        me.client,
+        () => row(me, botId, key)?.preview === "Tuesday." && row(me, botId, key)?.unread,
+      );
+      await me.apply(read);
+      expect(row(me, botId, key)?.unread).toBe(true);
+    },
+  );
+
+  it.each(["connected", "reconnecting"])(
+    "#6366: an automatic read in flight leaves the next reply unread while %s",
+    async (connection) => {
+      const { address } = await engine([
+        [{ type: "say", pieces: ["Monday."] }],
+        [{ type: "say", pieces: ["Tuesday."] }],
+      ]);
+      const other = await peer(address);
+      const botId = await bot(other);
+      const key = other.client.state.tasksByBot[botId]![0]!.key;
+      await other.apply({ type: "openSession", key, preview: true });
+      await sendAll(other, key, ["When?"]);
+      const held = Promise.withResolvers<Record<string, unknown>>();
+      let waiting = true;
+      const me = await peer(address, {
+        withhold(frame) {
+          if (!waiting || frame.kind !== "task.mark") return false;
+          waiting = false;
+          held.resolve(frame);
+          return true;
+        },
+      });
+      await until(me.client, () => row(me, botId, key)?.unread);
+      const read = me
+        .apply({ type: "markTask", key, opened: true, unread: false })
+        .catch((error: unknown) => error);
+      const frame = await held.promise;
+      const { socket } = me.sockets[0]!;
+      if (connection === "reconnecting") {
+        socket.terminate();
+        await until(me.client, (state) => state.connection.status === "reconnecting");
+      }
+      await sendAll(other, key, ["And the day after?"]);
+      await until(
+        other.client,
+        (state) => state.transcripts[key]?.runs.length === 2 && row(other, botId, key)?.unread,
+      );
+      if (connection === "connected") socket.send(JSON.stringify(frame));
+      else {
+        me.client.retry();
+        await connected(me.client);
+      }
+      const result = await read;
+      expect(row(me, botId, key)?.unread).toBe(true);
+      if (connection === "connected") expect(result).toBeUndefined();
+      else {
+        expect(me.sockets[1]!.sent.some((frame) => frame.kind === "task.mark")).toBe(false);
+        expect(result).toBeInstanceOf(OutcomeUnknownError);
+      }
+    },
+  );
 
   it("archives a task out of the list and into Archived, and restores it", async () => {
     const { address } = await engine([
@@ -430,4 +566,16 @@ it("#5365: with its answer lost and the engine left since, settling ends as not 
   const settling = me.apply({ type: "archiveTasks", keys: ["one"], ...on });
   await expect(settling).rejects.toThrow(OutcomeUnknownError);
   expect(asked).toHaveBeenCalledTimes(1);
+});
+
+it("#6505: Search checks Settled only on the connection it asked on", async () => {
+  const { address } = await engine([]);
+  const me = await peer(address);
+  const botId = await bot(me);
+  const current = { ...stamp(me.client), hello: me.client.state.connection.hello };
+  const request = { type: "listArchived", botId, stamp: current } as const;
+  await expect(me.apply(request)).resolves.toEqual({ tasks: [], more: false });
+  await expect(
+    me.apply({ ...request, stamp: { ...current, hello: current.hello + 1 } }),
+  ).rejects.toThrow();
 });

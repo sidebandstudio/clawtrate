@@ -109,7 +109,7 @@ async function pairDevice(port: number, me: Peer, name = "Phone") {
   const peer = await connect(port);
   peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name } });
   const welcome = await peer.next();
-  const says = { pushKinds: true, pushBotCode: true, routineRestore: true };
+  const says = { pushKinds: true, pushOffUntil: true, pushBotCode: true, routineRestore: true };
   expect(welcome).toMatchObject({ t: "welcome", ...says });
   return { peer, ...(welcome as { device: { id: string; token: string } }).device };
 }
@@ -217,6 +217,10 @@ describe("a device's push address", () => {
       { offKinds: ["finished", "finished"] },
       { offKinds: ["message"] },
       { offKinds: [null] },
+      { offUntil: { device: "later", bots: [] } },
+      { offUntil: { device: null, bots: [{ id: "bot", until: 1.5 }] } },
+      { offUntil: { device: null, bots: [{ id: "", until: 1 }] } },
+      { offUntil: { device: null, bots: [], tasks: [] } },
       { off: "bot" },
       { off: [42] },
       { off: ["two words"] },
@@ -474,6 +478,14 @@ describe("pushKindOf", () => {
     expect(routineEnd(reply, brief, "finished", open)).toBe("routine");
   });
 
+  it("#7370: a run stopped at the turn limit is told as failed, and one a person stopped isn't told", () => {
+    const state = {} as StateView;
+    const ends = (payload: object) =>
+      pushKindOf({ kind: "turn.ended", payload } as unknown as StoredEvent, state);
+    expect(ends({ turnId: "turn", status: "stopped", stopReason: "limit" })).toBe("failed");
+    expect(ends({ turnId: "turn", status: "stopped" })).toBeUndefined();
+  });
+
   it("#2532: a run its machine cut off notifies as disconnected, never as failed, and goes off with failures", () => {
     const ended = (failureKind: string) =>
       pushKindOf(
@@ -637,6 +649,18 @@ describe("briefOf", () => {
     expect(asked("Ada wants to use this Mac", "approval", mac)).toBe(
       "Wants to use the Mac it runs on",
     );
+  });
+
+  it("#7166: a notification only opens the task when an approval has extra text to review", () => {
+    const request = {
+      kind: "approval",
+      options: [{ id: "accept", label: "Allow" }],
+      action: { kind: "file_change", paths: ["notes.txt"] },
+      text: "Count the ferns by the pond.",
+    };
+    const event = { payload: { turnId: "u1", requestId: "r1" } } as unknown as StoredEvent;
+    const state = { request: () => request } as unknown as StateView;
+    expect(answerableApproval(event, state)).toBeUndefined();
   });
 
   it("#4325: a notification offers no answer to a card that lists files", () => {
@@ -812,7 +836,7 @@ describe("pushBody", () => {
       url: `http://127.0.0.1:${port}/notify`,
       clock: manualClock(),
       gone: () => {},
-      keeps: () => true,
+      kept: () => undefined,
       log: (line) => lines.push(line),
     });
     onTestFinished(() => notifier.close());
@@ -1841,6 +1865,55 @@ describe("notifications to a closed device", () => {
     ]);
   });
 
+  it("#7632: a phone and a bot stay off through restart and receive the next finish and question at the end", async () => {
+    const sender = await standInSender();
+    const first = await engineWith([[say("Done")]], { pushUrl: sender.url });
+    const { botId, taskId } = await botAndTask(first.me);
+    const end = 3_600_000;
+    await closedDevice(first.engine.port, first.me, "phone", {
+      offUntil: { device: end, bots: [] },
+    });
+    await closedDevice(first.engine.port, first.me, "bot", {
+      offUntil: { device: null, bots: [{ id: botId, until: end }] },
+    });
+    await message(first.me, taskId);
+    await settle();
+    expect(sender.bodies).toEqual([]);
+    await first.engine.close();
+
+    const { me, clock } = await engineWith(
+      [
+        [say("Done"), APPROVAL],
+        [say("Done"), QUESTION],
+      ],
+      {
+        home: first.home,
+        pushUrl: sender.url,
+      },
+    );
+    clock.jump(end - 1);
+    const before = await newTask(me, botId);
+    await message(me, before);
+    const waiting = await message(me, before, "request.changed");
+    expect(waiting.payload).toMatchObject({ kind: "approval", status: "open" });
+    await settle();
+    expect(sender.bodies).toEqual([]);
+
+    clock.jump(1);
+    const after = await newTask(me, botId);
+    await message(me, after);
+    await message(me, after, "request.changed");
+    await sender.received(4);
+    for (const address of ["phone", "bot"]) {
+      expect(
+        parsed(sender)
+          .filter((body) => body.address === address)
+          .map((body) => body.kind)
+          .sort(),
+      ).toEqual(["finished", "question"]);
+    }
+  });
+
   it("skips a device inside its quiet hours, or with the kind, the bot or the task switched off, and keeps nothing for later", async () => {
     const sender = await standInSender();
     const { engine, me, clock } = await engineWith([[say("One"), say("Two")]], {
@@ -1934,6 +2007,44 @@ describe("notifications to a closed device", () => {
     expect(lines).toEqual([PUSH_FAILED_LINE]);
   });
 
+  for (const change of ["quiet hours start", "finished is switched off", "nothing changes"]) {
+    it(`#7118: after a 503 the sender checks again when ${change}`, async () => {
+      const sender = await standInSender();
+      const { engine, me, clock, lines } = await engineWith([[say("One")]], {
+        pushUrl: sender.url,
+      });
+      const { taskId } = await botAndTask(me);
+      const quiet = { from: { hour: 0, minute: 1 }, to: { hour: 1, minute: 0 }, timeZone: "UTC" };
+      const device = await closedDevice(engine.port, me, ADDRESS, { quiet });
+      if (change === "quiet hours start") clock.jump(60_000 - PUSH_RETRY_MS);
+
+      const timers = vi.spyOn(clock, "after");
+      sender.answerNext(503);
+      await message(me, taskId);
+      await sender.received(1);
+      // The sender has answered, but the engine may not have read the 503 yet.
+      await expect.poll(() => timers.mock.calls.map(([ms]) => ms)).toContain(PUSH_RETRY_MS);
+      if (change === "finished is switched off") {
+        const peer = await connect(engine.port);
+        peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: device.token });
+        await until(peer, ({ t }) => t === "welcome");
+        expect(
+          await ask(peer, "call", "device.push.set", {
+            address: ADDRESS,
+            quiet,
+            offKinds: ["finished"],
+          }),
+        ).toEqual({ value: null });
+        await closeDevice(me, { peer, id: device.id });
+      }
+      clock.advance(PUSH_RETRY_MS);
+      if (change === "nothing changes") await sender.received(2);
+      else await settle();
+      expect(sender.bodies).toHaveLength(change === "nothing changes" ? 2 : 1);
+      expect(lines).toEqual([]);
+    });
+  }
+
   it("sends no retry to a device revoked since the first attempt", async () => {
     const sender = await standInSender();
     const { engine, me, clock, lines } = await engineWith([[say("One")]], { pushUrl: sender.url });
@@ -1951,6 +2062,31 @@ describe("notifications to a closed device", () => {
     }
     await settle();
     expect(sender.bodies).toHaveLength(1);
+    expect(lines).toEqual([]);
+  });
+
+  it("#6376: a retry carries a code for the bot when the device asked for one since the first attempt", async () => {
+    const sender = await standInSender();
+    const { engine, me, clock, lines } = await engineWith([[say("One")]], { pushUrl: sender.url });
+    const { botId, taskId } = await botAndTask(me);
+    const device = await closedDevice(engine.port, me);
+    sender.answerNext(503);
+    await message(me, taskId);
+    await sender.received(1);
+    const peer = await connect(engine.port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: device.token });
+    await until(peer, ({ t }) => t === "welcome");
+    const { key } = phoneKey();
+    expect(
+      await ask(peer, "call", "device.push.set", { address: ADDRESS, key, botCode: true }),
+    ).toEqual({ value: null });
+    while (sender.bodies.length < 2) {
+      clock.advance(PUSH_RETRY_MS);
+      await sleep(10);
+    }
+    const [first, retry] = sender.bodies.map((body) => JSON.parse(body) as Record<string, string>);
+    expect(first!.botId).toBe(botId);
+    expect(retry).toEqual({ ...first, botId: botCodeOf(key.auth, first!.engineId!, botId) });
     expect(lines).toEqual([]);
   });
 

@@ -23,15 +23,6 @@ import { heldToHello } from "./bots.ts";
 
 type Counts = Record<string, number>;
 
-/**
- * The engine's refusals of `bot.remove` for a bot it no longer has (`request` in its bots record):
- * only these count a bot as gone. A bot at work, or any other refusal, is still there.
- */
-export const BOT_GONE_REFUSALS: readonly string[] = [
-  "That bot does not exist.",
-  "That bot is removed.",
-];
-
 /** The engine's refusal of a task it no longer has: a chat Undo finds already gone. */
 const TASK_GONE = "That task does not exist.";
 
@@ -97,6 +88,7 @@ interface PreviewBot extends Omit<ImportBotPreview, "new"> {
   files: number;
   picture: string;
   new?: ImportBotPreview["new"];
+  unfinished?: true;
 }
 interface PreviewPage {
   product: ImportProduct;
@@ -108,6 +100,8 @@ interface Result {
   id: string;
   status: "running" | "done" | "failed" | "stopped";
   startedAt: number;
+  /** The first `bots.done` of `bots` are finished. */
+  progress?: { bots: { done: number } };
   /** `made` when that run made the bot, absent when it only filled one already here. */
   bots: {
     source: string;
@@ -118,6 +112,7 @@ interface Result {
     came: Counts;
     left: Counts;
     items?: ImportLeftItem[];
+    refused?: string;
   }[];
 }
 interface Listed {
@@ -184,7 +179,11 @@ export const IMPORT_COMMANDS = {
         bots.push({
           source,
           name,
+          ...(typeof bot.namesakeLabel === "string" ? { namesakeLabel: bot.namesakeLabel } : {}),
           ...(typeof bot.model === "string" ? { model: bot.model } : {}),
+          ...(!before &&
+            Array.isArray(bot.limits) &&
+            bot.limits.length > 0 && { limits: bot.limits }),
           skills,
           schedules,
           chats,
@@ -192,6 +191,7 @@ export const IMPORT_COMMANDS = {
           before,
           ...(typeof bot.botId === "string" ? { botId: bot.botId } : {}),
           ...pick(bot.new),
+          ...(bot.unfinished === true ? { unfinished: true as const } : {}),
         });
       }
       after = page.next;
@@ -199,7 +199,7 @@ export const IMPORT_COMMANDS = {
     return { product, bots: bots.slice(0, MAX_IMPORT_BOTS) };
   },
   async importStart(
-    { home, path, bots, agent, pictures, stamp, ref: requested },
+    { home, path, bots, existing, agent, pictures, stamp, ref: requested },
     { client, signal, recovery },
   ) {
     onThisConnection(client, stamp, signal);
@@ -216,6 +216,7 @@ export const IMPORT_COMMANDS = {
         home,
         ...(path === undefined ? {} : { path }),
         bots,
+        ...(existing && { existing }),
         agent,
         ...(pictures === undefined ? {} : { pictures }),
       };
@@ -280,34 +281,40 @@ export const IMPORT_COMMANDS = {
       result.status === "running" || !result.bots.some((bot) => (bot.came.schedules ?? 0) > 0)
         ? undefined
         : await pausedByBot(client);
+    const partway = result.status === "stopped" || result.status === "failed";
+    const finished = partway ? (result.progress?.bots.done ?? 0) : result.bots.length;
     return {
       id: result.id,
       status: result.status,
       // A bot the run made but that isn't ready (`left` has its `bot<Status>`) isn't here to open,
       // though the engine gives its id for Undo.
-      bots: result.bots.map(({ source, botId: given, came, left, items, added }) => {
-        const botId = notReady(left) ? null : given;
-        const chats = Object.keys(added ?? {}).length;
-        return {
-          source,
-          botId,
-          came,
-          left,
-          ...(items === undefined ? {} : { items }),
-          // Not read, it is left out rather than said as none.
-          ...(paused === undefined
-            ? {}
-            : { paused: botId === null ? 0 : (paused.get(botId) ?? 0) }),
-          ...(chats > 0 ? { added: chats } : {}),
-        };
-      }),
+      bots: result.bots.map(
+        ({ source, botId: given, came, left, items, added, refused, made }, at) => {
+          const botId = notReady(left) ? null : given;
+          const chats = Object.keys(added ?? {}).length;
+          return {
+            source,
+            botId,
+            came,
+            left,
+            ...(items === undefined ? {} : { items }),
+            // Not read, it is left out rather than said as none.
+            ...(paused === undefined
+              ? {}
+              : { paused: botId === null ? 0 : (paused.get(botId) ?? 0) }),
+            ...(chats > 0 ? { added: chats } : {}),
+            ...(refused ? { refused } : {}),
+            ...(made === true && { made: true as const }),
+            ...(at >= finished ? { unfinished: true as const } : {}),
+          };
+        },
+      ),
     };
   },
   // The bots of `sources` the run made, each removed with its chats and routines. Made by the run
   // is the engine's record (`made`), never a screen's. One an earlier run made, which this run only
   // added to, stays, and loses only the chats this run made for it (`added`), but for one written
-  // in or changed since, which it keeps. One the engine no longer has (`BOT_GONE_REFUSALS`) counts
-  // as removed.
+  // in or changed since, which it keeps. The engine counts a replaced bot as gone.
   // Each removal is sent only while still on the connection the window wrote on, and Undo stops at
   // the first bot it can't remove: not on that connection, refused (a bot at work), not sent, or
   // sent with no confirmation, which it says as `unsure`. Refused before anything is sent, it throws.
@@ -334,13 +341,13 @@ export const IMPORT_COMMANDS = {
     for (const bot of made) {
       if (!stillOnIt(client, stamp, signal)) return stoppedAt(0);
       try {
-        await client.command("bot.remove", { botId: bot.botId });
+        // An older engine must stop here. Removing by id alone could remove a replacement.
+        await client.command("import.undo.bot", { importId, botId: bot.botId });
       } catch (error) {
         // Answered, and only the shell's catching up lost: the engine took it.
         const taken = error instanceof OutcomeUnknownError && error.made !== undefined;
         if (error instanceof OutcomeUnknownError && !taken) return stoppedAt(1);
-        const gone = error instanceof EngineRefusal && BOT_GONE_REFUSALS.includes(error.reason);
-        if (!taken && !gone) return stoppedAt(0);
+        if (!taken) return stoppedAt(0);
       }
       removed += 1;
     }

@@ -129,7 +129,9 @@ export function BotRequests({
  * shows only there, and access to a Mac is allowed "for this task", which here would name another.
  */
 const answeredThere = (card: ApprovalCard): boolean =>
-  card.action?.mail !== undefined || card.action?.computer !== undefined;
+  card.action?.mail !== undefined ||
+  card.action?.computer !== undefined ||
+  card.action?.macBlocked !== undefined;
 
 /**
  * What such an approval says here: an email someone else has to send says who can, as its card does,

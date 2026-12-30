@@ -29,6 +29,7 @@ function machine(
   options: {
     status?: string;
     action?: RequestAction;
+    text?: string;
     unread?: true;
     canApprove?: boolean;
     engineId?: string;
@@ -48,7 +49,9 @@ function machine(
   });
   const sent: BridgeCommand[] = [];
   const { action = { kind: "command", command: "npm test" } } = options;
-  const record = { requests: [{ turnId: "turn-1", id: "call-1", status, action }] };
+  const record = {
+    requests: [{ turnId: "turn-1", id: "call-1", status, action, text: options.text }],
+  };
   const answering: Answering = {
     client: { store },
     work: {
@@ -109,6 +112,14 @@ describe("#3754: an approval's notification", () => {
     ]);
   });
 
+  it("#6376: finds the approval by its task, whatever stands for the bot", async () => {
+    for (const botId of ["3_cnHevGmBIt8Uj4iOMnFV", "task-1", "bot-1", "something-unknown"]) {
+      const { answering, sent } = machine();
+      expect(await answerApproval(answering, { ...NOTICE, botId })).toBeNull();
+      expect(sent()).toEqual(["openSession", "resolveApproval", "closeSession"]);
+    }
+  });
+
   it("leaves an approval alone without the scope to approve, or on another engine", async () => {
     for (const options of [{ canApprove: false }, { engineId: "another-engine" }]) {
       const { answering, sent } = machine(options);
@@ -160,6 +171,14 @@ describe("#3754: an approval's notification", () => {
     const { answering, sent } = machine({ unread: true });
     expect(await answerApproval(answering, { ...NOTICE, decision: "allow-once" }, 20)).toBe(
       NOT_ANSWERED.unreachable,
+    );
+    expect(sent()).toEqual(["openSession", "closeSession"]);
+  });
+
+  it("#7166: a delivered Allow with extra text to review directs the person to the card", async () => {
+    const { answering, sent } = machine({ text: "Count the ferns by the pond." });
+    expect(await answerApproval(answering, { ...NOTICE, decision: "allow-once" })).toBe(
+      NOT_ANSWERED.card,
     );
     expect(sent()).toEqual(["openSession", "closeSession"]);
   });

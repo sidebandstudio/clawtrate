@@ -133,6 +133,6 @@
           - button "Options for trip.txt" [expanded]
           - button "View file"
         - listitem: Prefers an aisle seat. Remembered · For Otto · From trip.txt
-        - listitem: before-a-trip Steps · For Otto · From text you pasted
+        - listitem: before-a-trip Steps · For Otto · From pasted text
   - status
 - status

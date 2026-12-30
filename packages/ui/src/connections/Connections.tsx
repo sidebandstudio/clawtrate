@@ -17,8 +17,17 @@ import {
   type GoogleRemovalQuestion,
   type HelloStamp,
 } from "@clawtrate/core";
-import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { flushSync } from "react-dom";
+import { isMembers } from "../access.ts";
 import { BACKGROUND_WORDS, backgroundShown } from "../background-engine.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Avatar } from "../Avatar.tsx";
@@ -42,11 +51,17 @@ import {
   type SendChoice,
 } from "./AccountPage.tsx";
 import { ActivityPage, ActivityFilter } from "./ActivityPage.tsx";
-import { BY_WORDS, heldAccounts } from "./bot-words.ts";
+import { botsToldApart, BY_WORDS, heldAccounts } from "./bot-words.ts";
 import { BotPage, RemoveAllConfirm } from "./BotPage.tsx";
 import { botPage, ByBot, ByChoice, type By } from "./ByBot.tsx";
 import { connectionPage, ConnectionsList, NoConnections } from "./ConnectionsList.tsx";
-import { AddAppDialog, DisconnectConfirm, SignInDialog, type SignInFor } from "./ConnectGoogle.tsx";
+import {
+  AddAppDialog,
+  DisconnectConfirm,
+  NO_OFFER,
+  SignInDialog,
+  type SignInFor,
+} from "./ConnectGoogle.tsx";
 import type { Said } from "./connect-parts.tsx";
 import { canDisconnect, canSignIn, CONNECT_WORDS, removalEnded } from "./connect-words.ts";
 import { GoogleMark } from "./parts.tsx";
@@ -85,7 +100,7 @@ type Page =
 type Over =
   | "accounts"
   | "more"
-  | { remove: { accountId: string; botId: string } }
+  | { remove: { accountId: string; botId: string; reviewed: number } }
   | { draftsOff: { accountId: string; botId: string; reviewed: number } }
   | { removeAll: { accountIds: readonly string[]; botId: string; reviewed: number } }
   | "add-app"
@@ -170,7 +185,7 @@ const firstBot = (account: GoogleAccount | undefined, bots: readonly Bot[]) =>
   (account && bots.find((bot) => holds(account, bot.id))) ?? bots[0];
 
 export function useConnectionsSection({
-  bots,
+  bots: listedBots,
   back,
   announce,
   shown,
@@ -197,6 +212,7 @@ export function useConnectionsSection({
   /** Opens a bot's chat, in place of Settings; null where there is none to open. */
   openBot: ((botId: string) => void) | null;
 }): SectionView {
+  const bots = useMemo(() => botsToldApart(listedBots), [listedBots]);
   const bridge = useBridge();
   const land = useLanding();
   const state = useClawtrateState();
@@ -216,7 +232,8 @@ export function useConnectionsSection({
   // Else the one whose chat is open behind Settings.
   const cameFrom = (by === "bot" ? byBotOwn : null) ?? chatBotId(state.botHomeId ?? "");
   const services = useServiceLinks({
-    bots,
+    // Its own list shows each bot's label under its name.
+    bots: listedBots,
     first: cameFrom,
     announce,
     shown,
@@ -560,9 +577,11 @@ export function useConnectionsSection({
       { accountId: connectionId, botId: to },
     );
   };
+  const askRemove = (accountId: string, botId: string) =>
+    setOver({ remove: { accountId, botId, reviewed } });
   const remove = () => {
     if (busy || !removeAsked) return;
-    const { accountId, botId: to } = removeAsked;
+    const { accountId, botId: to, reviewed: seen } = removeAsked;
     const address = accounts.find((each) => each.id === accountId)?.address ?? "";
     const name = bots.find((each) => each.id === to)?.name ?? ACCESS_WORDS.removedBot;
     setOver(null);
@@ -575,7 +594,7 @@ export function useConnectionsSection({
           type: "removeGoogleAccess",
           connectionId: accountId,
           botId: to,
-          reviewed,
+          reviewed: seen,
           stamp,
         }),
       BY_WORDS.removedFrom(name, [address]),
@@ -679,6 +698,7 @@ export function useConnectionsSection({
     of: GoogleAccount,
     who: Bot,
     job: Job,
+    reads: boolean,
     missing: readonly Missing[],
     seen: number,
     open: () => boolean,
@@ -689,7 +709,10 @@ export function useConnectionsSection({
     setNotRemoved((held) =>
       held.filter((each) => each.accountId !== of.id || each.botId !== who.id),
     );
-    const failed = await turnOn(bridge, { job, accountId: of.id, bot: who, missing, seen, stamp });
+    const failed = await turnOn(bridge, {
+      ...{ job, reads, accountId: of.id, bot: who },
+      ...{ missing, seen, stamp },
+    });
     setBusy(false);
     if (failed !== null) {
       const asked = missing.map(({ ability }) => ability);
@@ -760,11 +783,11 @@ export function useConnectionsSection({
     if (question.kind === "ask") setOver({ disconnect: { account, question, reviewed, stamp } });
     else removalCame(account, "failed");
   };
-  const signInCard = over !== null && typeof over === "object" && "signIn" in over && offer && (
+  const signInCard = over !== null && typeof over === "object" && "signIn" in over && (
     <SignInDialog
       key={JSON.stringify(over.signIn)}
       of={over.signIn}
-      offer={offer}
+      offer={offer ?? NO_OFFER}
       accounts={accounts}
       reviewed={reviewed}
       stamp={stamp}
@@ -887,9 +910,7 @@ export function useConnectionsSection({
             onBot={setBotId}
             onToggle={(ability, on) => account && bot && toggle(account, bot, ability, on)}
             onSwitch={() => setOver("accounts")}
-            onRemove={() =>
-              account && bot && setOver({ remove: { accountId: account.id, botId: bot.id } })
-            }
+            onRemove={() => account && bot && askRemove(account.id, bot.id)}
             onSignIn={() => account && openSignIn({ kind: "reconnect", accountId: account.id })}
             onAdd={(group) => account && openSignIn({ kind: "add", accountId: account.id, group })}
             onDisconnect={() => void askDisconnect()}
@@ -914,7 +935,7 @@ export function useConnectionsSection({
               }
               onDisconnect={disconnects ? () => void askDisconnect() : undefined}
               onChoose={(id) => go({ page: "account", provider: "google", id })}
-              onRemove={() => bot && setOver({ remove: { accountId: account.id, botId: bot.id } })}
+              onRemove={() => bot && askRemove(account.id, bot.id)}
               onClose={() => setOver(null)}
             />
           )}
@@ -957,7 +978,7 @@ export function useConnectionsSection({
             places={placesOf(pageBot.id)}
             onPlace={openService}
             onToggle={(of, ability, on) => toggle(of, pageBot, ability, on)}
-            onRemove={(of) => setOver({ remove: { accountId: of.id, botId: pageBot.id } })}
+            onRemove={(of) => askRemove(of.id, pageBot.id)}
             onSignInAgain={(of) => {
               // Back from there leads to the account's row, which the list by app has.
               setBy("app");
@@ -996,6 +1017,8 @@ export function useConnectionsSection({
     (status === "connecting" || status === "reconnecting" || status === "connected");
   // Only once the engine has said there are none, or shows none, and where one can be connected.
   const none = adds && listedAccounts?.length === 0 && services.places.length === 0 && !t3.row;
+  // A Member is shown no account, and is told who connects one.
+  const member = isMembers(state.connection);
   // Only T3 Code is here, which is one switch for every bot: there is no access to show by bot, and
   // nothing for Activity to read.
   const t3Alone = accounts.length === 0 && !adds && t3.row !== null;
@@ -1006,9 +1029,14 @@ export function useConnectionsSection({
       ? (state.connection.computer ?? "this computer")
       : undefined;
   // Its chat opens with the question begun, in a message box that holds nothing; nothing is sent.
+  // Not for a Member: the bot's main chat isn't theirs to write in.
   const askedBot = bots.find((each) => each.id === cameFrom) ?? bots[0];
   const askBot =
-    openBot !== null && gatewayId !== null && state.connection.canOperate && askedBot !== undefined
+    openBot !== null &&
+    gatewayId !== null &&
+    state.connection.canOperate &&
+    !member &&
+    askedBot !== undefined
       ? () => {
           const taskKey = botMainConversationKey(askedBot.id, state.tasksByBot[askedBot.id]);
           addLinkWords({ gatewayId, taskKey, text: TASK_WORDS.otherAsk, onlyEmpty: true });
@@ -1056,11 +1084,11 @@ export function useConnectionsSection({
     ),
     body: (
       <>
-        {none ? (
+        {none || (member && !t3.row) ? (
           <NoConnections
             told={state.connections !== undefined}
             notHere={notHere}
-            onAdd={() => setOver("add-app")}
+            onAdd={member ? null : () => setOver("add-app")}
           />
         ) : (
           <div className="cx-by">
@@ -1093,9 +1121,11 @@ export function useConnectionsSection({
                     ? ACCESS_WORDS.notHereYet(notHere)
                     : notYet
                       ? BACKGROUND_WORDS.googleNotYet
-                      : starts || t3Alone
-                        ? undefined
-                        : ACCESS_WORDS.listNote
+                      : member
+                        ? ACCESS_WORDS.askOwner()
+                        : starts || t3Alone
+                          ? undefined
+                          : ACCESS_WORDS.listNote
                 }
               >
                 {starts}

@@ -1,57 +1,35 @@
 // The rail's "Needs you": every question and approval a task waits on, across the bots listed, each
 // a row that leads with the decision and says what answering it changes. A row opens its task,
 // where the request is answered; nothing is answered from here. A request answered or closed on
-// any device leaves its row quiet, "No longer waiting", until its task is opened; one still open
-// on the record while its task waits on another, runs or is queued is never drawn as settled.
+// any device leaves the list at once: its task's chat keeps the record of it. The keyboard on it then
+// goes to the row in its place, or to a bot where none is left.
 
-import type { Bot, Task } from "@clawtrate/core";
-import { useEffect, useMemo, useRef, useState } from "react";
+import type { BotHome } from "@clawtrate/core";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ComputerRow, useComputerQuestion } from "../joining/ComputerQuestion.tsx";
 import { useJoinQuestion } from "../joining/JoinQuestion.tsx";
 import { JoinRow } from "../joining/JoinRow.tsx";
-import { foldNeedsYou, needsYouRows, settledAfter, type ListedRow } from "./fold.ts";
+import { homeLabel } from "../format.ts";
+import { foldNeedsYou } from "./fold.ts";
 import { moreLine, NEEDS_YOU, needsYouWords, type NeedsYouRow } from "./words.ts";
 import "./needs-you.css";
 
 export function NeedsYou({
-  bots,
-  tasksByBot,
-  place,
+  open,
   on,
   asked,
   onOpen,
+  onLeft,
 }: {
-  bots: readonly Bot[];
-  tasksByBot: Readonly<Record<string, readonly Task[] | undefined>>;
-  /** The engine the rows are of: another one starts the list anew. */
-  place: string | null;
+  open: readonly (NeedsYouRow & { home?: BotHome })[];
   /** On a device that isn't the owner's, the computer the bots live on (`allowedOn`). */
   on: string | undefined;
   /** A link asks for the list: all of it shows, with the keyboard on a bot's first request. */
   asked: boolean;
-  onOpen: (botId: string, key: string) => void;
+  onOpen: (botId: string, key: string, home?: BotHome) => void;
+  /** The last row went with the keyboard on it. */
+  onLeft: () => void;
 }) {
-  const open = useMemo(() => needsYouRows(bots, tasksByBot), [bots, tasksByBot]);
-  const empty = {
-    place,
-    tasksByBot,
-    open,
-    settled: [] as NeedsYouRow[],
-    aside: [] as NeedsYouRow[],
-  };
-  const [held, setHeld] = useState(empty);
-  if (held.place !== place) setHeld(empty);
-  else if (held.tasksByBot !== tasksByBot) {
-    // Read from the task list as it is now: whether each row that left it still has its task busy.
-    const statusOf = (row: NeedsYouRow) =>
-      tasksByBot[row.botId]?.find((task) => task.key === row.taskKey)?.status;
-    setHeld({
-      place,
-      tasksByBot,
-      open,
-      ...settledAfter(held.open, open, held.settled, held.aside, statusOf),
-    });
-  }
   const [unfolded, setUnfolded] = useState(false);
   if (asked && !unfolded) setUnfolded(true);
   const listRef = useRef<HTMLUListElement>(null);
@@ -60,29 +38,29 @@ export function NeedsYou({
     const list = listRef.current;
     // Not on a device that waits to be let in or a change to the computers, which stand above.
     const first =
-      list?.querySelector<HTMLElement>(".rail-need[data-kind]:not([data-settled])") ??
+      list?.querySelector<HTMLElement>(".rail-need[data-kind]") ??
       list?.querySelector<HTMLElement>(".rail-need");
     first?.focus();
   }, [asked]);
-  const rows: ListedRow[] = [
-    ...open.map((row) => ({ ...row, settled: false })),
-    ...held.settled.map((row) => ({ ...row, settled: true })),
-  ];
   // The devices that wait to be let in, and a change to the computers, come first and never fold away.
   const { requests, ask } = useJoinQuestion();
   const computer = useComputerQuestion();
   const above = requests.length + (computer.ask === null ? 0 : 1);
-  if (rows.length === 0 && above === 0) return null;
+  /** The place of a row that has just gone with the keyboard on it. */
+  const gone = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const at = gone.current;
+    gone.current = null;
+    if (at === null) return;
+    const now = document.activeElement;
+    if (now !== null && now !== document.body && now.isConnected) return;
+    const rows = listRef.current?.querySelectorAll<HTMLElement>(".rail-need") ?? [];
+    if (rows.length > 0) rows[Math.min(at, rows.length - 1)]!.focus();
+    else onLeft();
+  });
+  if (open.length === 0 && above === 0) return null;
   const waiting = above + open.length;
-  const { shown, hidden, folds } = foldNeedsYou(rows, unfolded);
-  const choose = (row: ListedRow) => {
-    if (row.settled)
-      setHeld((now) => ({
-        ...now,
-        settled: now.settled.filter((each) => each.asking.requestId !== row.asking.requestId),
-      }));
-    onOpen(row.botId, row.taskKey);
-  };
+  const { shown, hidden, folds } = foldNeedsYou(open, unfolded);
   return (
     <li className="rail-needs" data-testid="rail-needs-you">
       <div className="rail-head">
@@ -98,38 +76,15 @@ export function NeedsYou({
           <JoinRow key={request.id} request={request} onAsk={ask} />
         ))}
         {computer.ask !== null && <ComputerRow ask={computer.ask} onOpen={computer.open} />}
-        {shown.map((row) => {
-          const words = needsYouWords(row, row.settled, on);
-          return (
-            <li key={row.asking.requestId}>
-              <button
-                type="button"
-                className="rail-need"
-                data-testid="rail-need"
-                data-kind={row.asking.kind}
-                data-settled={row.settled || undefined}
-                data-whole={words.whole}
-                aria-label={words.label}
-                onClick={() => choose(row)}
-              >
-                <span className="rail-need-kind" aria-hidden="true">
-                  {words.kind}
-                </span>
-                <span className="rail-need-decision" aria-hidden="true">
-                  {words.decision}
-                </span>
-                {words.change && (
-                  <span className="rail-need-change" aria-hidden="true">
-                    {words.change}
-                  </span>
-                )}
-                <span className="rail-need-from" aria-hidden="true">
-                  <bdi>{words.from}</bdi>
-                </span>
-              </button>
-            </li>
-          );
-        })}
+        {shown.map((row, at) => (
+          <NeedRow
+            key={JSON.stringify([row.home?.id, row.taskKey, row.asking.requestId])}
+            words={needsYouWords(row, false, row.home ? homeLabel(row.home) : on, true)}
+            kind={row.asking.kind}
+            onOpen={() => onOpen(row.botId, row.taskKey, row.home)}
+            onGone={() => (gone.current = above + at)}
+          />
+        ))}
       </ul>
       {folds && (
         <button
@@ -141,6 +96,62 @@ export function NeedsYou({
           {moreLine(hidden, unfolded)}
         </button>
       )}
+    </li>
+  );
+}
+
+/** A request that waits. `onGone`: it leaves the list with the keyboard on it. */
+function NeedRow({
+  words: { place, ...usual },
+  kind,
+  onOpen,
+  onGone,
+}: {
+  words: ReturnType<typeof needsYouWords>;
+  kind: string;
+  onOpen: () => void;
+  onGone: () => void;
+}) {
+  const words = { ...usual, ...place };
+  const button = useRef<HTMLButtonElement>(null);
+  const latest = useRef(onGone);
+  useLayoutEffect(() => {
+    latest.current = onGone;
+  });
+  useLayoutEffect(() => {
+    const row = button.current;
+    // Still on the page here: layout cleanups run before it goes.
+    return () => {
+      if (row !== null && document.activeElement === row) latest.current();
+    };
+  }, []);
+  return (
+    <li>
+      <button
+        ref={button}
+        type="button"
+        className="rail-need"
+        data-testid="rail-need"
+        data-kind={kind}
+        data-whole={words.whole}
+        aria-label={words.label}
+        onClick={onOpen}
+      >
+        <span className="rail-need-kind" aria-hidden="true">
+          {words.kind}
+        </span>
+        <span className="rail-need-decision" aria-hidden="true">
+          {words.decision}
+        </span>
+        {words.change && (
+          <span className="rail-need-change" aria-hidden="true">
+            {words.change}
+          </span>
+        )}
+        <span className="rail-need-from" aria-hidden="true">
+          <bdi>{words.from}</bdi>
+        </span>
+      </button>
     </li>
   );
 }

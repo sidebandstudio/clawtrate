@@ -28,6 +28,7 @@ import {
 import { TOUCH } from "../theme/tokens.ts";
 
 export const COMPOSER_WORDS = {
+  newAppStart: "Make me an app: ",
   stopping: "Stopping…",
   /** Under words sent before iOS ended the app, not known to have gone. */
   returned: "This may already have been sent. Look before you send it again.",
@@ -37,9 +38,9 @@ export const COMPOSER_WORDS = {
   unsure: "Couldn't confirm this message.",
   /** Over a send the person took back while it waited for the connection (`takenBackSend`). */
   takenBack: "Message taken back.",
-  /** Under a send that came back while the box holds words typed for a secret (#5923). */
+  /** Under a message that came back and was set aside for an answer (`Drafts.setAside`, #5923). */
   afterAnswer: "It comes back to the box after your answer.",
-  /** In front of `afterAnswer`, under a send that came back unconfirmed (`unsureSend`). */
+  /** In front of `afterAnswer`, under one that came back unconfirmed (`unsureSend`). */
   mayHaveArrived: "It may have arrived.",
   stopNow: "Couldn't ask for Stop.",
   stopNowWhy: "The current turn isn't available to stop here.",

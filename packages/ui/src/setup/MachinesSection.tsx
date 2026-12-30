@@ -67,6 +67,7 @@ import {
   OtherPhone,
   otherState,
   OTHER_WORDS,
+  SavePairing,
   ownCheck,
   passphraseWords,
   THIS_WINDOW,
@@ -146,6 +147,10 @@ export type Machine = {
 export const titleOf = (machine: Machine) =>
   machine.kind === "here" ? atStart(machine.name) : machine.name;
 
+/** How `ssh` reaches the computer it knows by `name`. */
+const sshWay = (name: string, found: readonly FoundMachine[]) =>
+  tailscaleName(name, found) ? "tailscale" : "ssh";
+
 /**
  * The focused machine comes first.
  * `platform`: the host's, which names this computer when the connection gives no name.
@@ -172,7 +177,7 @@ export function machinesOf(
       name: each.name,
       target: each.target,
       current: each.current,
-      how: tailscaleName(each.target, found) ? "tailscale" : "ssh",
+      how: sshWay(each.target, found),
       state:
         each.current && live === "connected"
           ? "connected"
@@ -211,7 +216,7 @@ export function machinesOf(
         ...(home.called === undefined || home.called === own ? {} : { called: home.called }),
         ...(target ? { target } : {}),
         current: home.current,
-        how: kind === "code" ? "code" : (existing?.how ?? null),
+        how: kind === "code" ? "code" : target ? sshWay(target, found) : null,
         // One whose session ended reads as such by its own record, in use or not.
         state: home.connected
           ? "connected"
@@ -408,7 +413,7 @@ export const phonesLineOf = (living: Machine, here: string) =>
 
 /**
  * This computer's row's line while the bots shown are another's: beside this Mac's background
- * engine, until when its own work (#4124). Also another computer's, where the list says no way to
+ * engine, until when its own work (#4124). Also another computer's, where nothing says the way to
  * reach it: its bots don't stop with this app.
  */
 export const hereOffOf = (machine: Machine, connection: ConnectionState) =>
@@ -927,6 +932,7 @@ export function MachinePage({
     workMachines = [],
   } = useClawtrateState();
   const homeId = machine.homeId ?? (machine.current ? botHomeId : undefined);
+  const temporary = botHomes?.find((home) => home.id === homeId && home.unsavedPairing);
   const live =
     machine.current &&
     (machine.state === "connected" || (machine.kind === "here" && !machine.homeId));
@@ -1070,7 +1076,7 @@ export function MachinePage({
             <span className="settings-card-title">{`${W.keepsWorking}.`}</span>
           </span>
         )}
-        {/* One listed past what the window is told of says nothing of how it connects. */}
+        {/* One whose own name isn't known says nothing of how it connects. */}
         <State tone="ok">
           {machine.how && !machine.thisMac ? W.connected(W.how[machine.how]) : W.connectedWord}
         </State>
@@ -1101,6 +1107,7 @@ export function MachinePage({
   return (
     <div className="settings-cards mh-cards" data-testid="machine-page" onClickCapture={held}>
       {state}
+      {temporary && <SavePairing key={temporary.id} home={temporary} />}
       <ComputerBots machine={machine} />
       {live &&
         isThisMac(machine) &&
@@ -1532,15 +1539,21 @@ export function RemoveSheet({
         {failed ? (
           // Failed: Try again first, then only here, one under the other; the ✕ closes it.
           <div className="mh-failed-actions">
-            <button
-              type="button"
-              className="button"
-              data-variant="primary"
-              aria-disabled={busy || undefined}
-              onClick={again === "forget" ? forget : remove}
-            >
-              {busy ? W.removing : W.tryAgain}
-            </button>
+            {failed.state === "installation-unverified" ? (
+              <button type="button" className="button" disabled={busy} onClick={onClose}>
+                {W.cancel}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="button"
+                data-variant="primary"
+                aria-disabled={busy || undefined}
+                onClick={again === "forget" ? forget : remove}
+              >
+                {busy ? W.removing : W.tryAgain}
+              </button>
+            )}
             {onlyHere && (
               <span className="mh-only">
                 <button type="button" className="button" disabled={busy} onClick={forget}>

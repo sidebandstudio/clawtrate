@@ -1,6 +1,12 @@
 // A bot's question on its card and wherever its words stand, drawn to markup: read as the bot's
 // messages are, with only what can stand inside a line, while an approval's text stays plain.
-import { initialState, type LateQuestion, type QuestionCard } from "@clawtrate/core";
+import {
+  initialState,
+  type LateQuestion,
+  type QuestionCard,
+  type Run,
+  type Transcript,
+} from "@clawtrate/core";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -11,6 +17,8 @@ import { LateQuestionCard } from "../src/cards/LateQuestionCard.tsx";
 import { questionName } from "../src/cards/model.ts";
 import { answersOf, chooseOption, draftOf, settledName } from "../src/cards/question-draft.ts";
 import { QuestionCardView } from "../src/cards/QuestionCard.tsx";
+import { clockTime } from "../src/format.ts";
+import { withOpenQuestions } from "../src/live.ts";
 import { QuestionText } from "../src/Markdown.tsx";
 
 vi.mock("../src/bridge.tsx", async (original) => ({
@@ -101,6 +109,98 @@ describe("a question's text on its card", () => {
     const of = card({ status: "answered", answer: { optionId: "no" } });
     expect(shown(of)).toContain(">the guide</a>");
     expect(settledName(of)).toBe(`Question, answered: ${WORDS}`);
+  });
+
+  it("#6447: a private answer's card says only what became of it, with a time once the bot has it", () => {
+    const at = Date.UTC(2026, 5, 3, 15, 4);
+    const of = (
+      delivery: NonNullable<AgentRequest["delivery"]>,
+      more: Partial<AgentRequest> = {},
+    ) =>
+      card({
+        prompt: "Which word?",
+        secret: true,
+        status: "answered",
+        answeredAt: at,
+        delivery,
+        ...more,
+      });
+    const given = shown(of("given"));
+    expect(given).toContain("You answered");
+    expect(given).toContain(
+      `<time dateTime="${new Date(at).toISOString()}">${clockTime(at)}</time>`,
+    );
+    const sending = shown(of("sending"));
+    const unsure = shown(of("unsure"));
+    expect(sending).toContain("Sending your answer…");
+    expect(unsure).toContain("Your answer may not have arrived.");
+    for (const html of [sending, unsure]) {
+      expect(html).not.toContain("You answered");
+      expect(html).not.toContain("<time");
+    }
+    const sams = { answeredBy: { name: "Sam" } };
+    expect(shown(of("given", sams))).toContain("Sam answered");
+    expect(shown(of("sending", sams))).toContain("Sam is answering…");
+    expect(shown(of("unsure", sams))).toContain("Sam’s answer may not have arrived.");
+  });
+
+  it("#6447: a private question whose run is over names the bot that has to ask again and takes no answer, and one still asked does", () => {
+    const at = (state: Run["state"] | undefined, more: Partial<AgentRequest> = {}) => {
+      const asker = state && ({ id: "t1", state } as Run);
+      const value = { ...env, bot: { id: "fern", name: "Fern" }, runOf: () => asker };
+      return renderToStaticMarkup(
+        createElement(
+          CardEnvContext.Provider,
+          { value: value as unknown as CardEnv },
+          createElement(QuestionCardView, {
+            card: card({ prompt: "Which word?", secret: true, options: [], ...more }),
+            domId: "card",
+          }),
+        ),
+      );
+    };
+    const lost = { delivery: "not-given" } as const;
+    const over = "Fern has to ask again before you can answer.";
+    for (const [html, says] of [
+      [at("stopped"), `This run ended. ${over}`],
+      [at("failed", lost), `The answer didn&#x27;t reach Fern. ${over}`],
+    ] as const) {
+      expect(html).toContain(says);
+      expect(html).not.toContain("textarea");
+      expect(html).toContain("Dismiss Fern&#x27;s question");
+    }
+    const again = at("waiting", lost);
+    expect(again).toContain("The answer didn&#x27;t reach Fern. Answer again.");
+    for (const html of [again, at("waiting"), at(undefined)]) {
+      expect(html).toContain("textarea");
+      expect(html).not.toContain(over);
+    }
+    // Any other question takes its answer after the run too.
+    const plain = card({ prompt: "Which word?", options: [] });
+    const value = { ...env, runOf: () => ({ id: "t1", state: "stopped" }) as Run };
+    const view = createElement(QuestionCardView, { card: plain, domId: "card" });
+    const html = renderToStaticMarkup(
+      createElement(CardEnvContext.Provider, { value: value as unknown as CardEnv }, view),
+    );
+    expect(html).toContain("textarea");
+    expect(html).not.toContain(over);
+  });
+
+  it("#6447: on the desktop a private answer's card stays once answered, and any other leaves for its message", () => {
+    const answered = { status: "answered", secret: true } as const;
+    const questions = [
+      card({ id: "given", ...answered, delivery: "given" }),
+      card({ id: "unsure", ...answered, delivery: "unsure" }),
+      card({ id: "gone", ...answered, delivery: "not-given" }),
+      card({ id: "older", ...answered }),
+      card({ id: "plain", status: "answered", answer: { optionId: "no" } }),
+      card({ id: "open" }),
+    ];
+    const transcript = { questions } as unknown as Transcript;
+    const left = (keepsPrivate?: boolean) =>
+      withOpenQuestions(transcript, true, keepsPrivate).questions.map(({ id }) => id);
+    expect(left(true)).toEqual(["t1:given", "t1:unsure", "t1:open"]);
+    expect(left()).toEqual(["t1:open"]);
   });
 
   it("#4731: a late question reads the same, and folded to one line it has only words", () => {

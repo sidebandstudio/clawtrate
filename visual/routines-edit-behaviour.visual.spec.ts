@@ -946,7 +946,7 @@ test.describe("1440", () => {
     await expect(view(page).getByRole("region", { name: "Paused" })).toContainText(
       "Morning digest",
     );
-    await expect(page.getByTestId("b-announcer")).toHaveText("Paused “Morning digest”");
+    await expect(page.getByTestId("b-announcer")).toHaveText("Paused “Morning digest” for Marlow");
     await row(page, "Morning digest").locator(".r-row-main").click();
     await page
       .getByTestId("routine-editor")
@@ -978,7 +978,7 @@ test.describe("1440", () => {
     for (const times of [1, 2]) {
       if (times === 2) await framesAtOnce(page);
       await view(page).getByRole("button", { name: "Run now" }).click();
-      await expect.poll(() => timesSaid(page, "Queued Morning digest")).toBe(times);
+      await expect.poll(() => timesSaid(page, "Queued Morning digest for Marlow")).toBe(times);
     }
   });
 
@@ -986,7 +986,7 @@ test.describe("1440", () => {
     await openPage(page, "Morning digest");
     await view(page).getByRole("button", { name: "Run now" }).click();
     // The engine takes the request; the run is its own turn, in its task.
-    await expect(page.getByTestId("b-announcer")).toHaveText("Queued Morning digest");
+    await expect(page.getByTestId("b-announcer")).toHaveText("Queued Morning digest for Marlow");
     await expect(view(page).getByTestId("run-note")).toHaveCount(0);
     await openPage(page, "Morning digest", `${ADMIN}&run=already`);
     await view(page).getByRole("button", { name: "Run now" }).click();
@@ -1076,7 +1076,7 @@ test.describe("1440", () => {
     await page.evaluate(() => (window as unknown as { releaseDelete(): void }).releaseDelete());
     await page.waitForTimeout(300);
     await expect(view(page).getByRole("heading", { name: "Morning digest" })).toBeVisible();
-    await expect(page.getByTestId("b-announcer")).not.toHaveText("Deleted Plan the week");
+    await expect(page.getByTestId("b-announcer")).not.toHaveText("Deleted Plan the week for Pip");
     expect(await sentTypes(page, ROUTINE_WRITES)).toEqual(["removeRoutine"]);
   });
 
@@ -1094,7 +1094,7 @@ test.describe("1440", () => {
     await view(page).getByRole("button", { name: "More" }).click();
     await page.getByRole("menuitem", { name: "Delete…" }).click();
     await expect(page.getByTestId("routine-delete")).toContainText(
-      "Delete Plan the week?It won't run again, and Clawtrate can't show its runs afterwards. Its last run was Nov 13 at 10:40 PM.",
+      "Delete Plan the week for Pip?It won't run again, and Clawtrate can't show its runs afterwards. Its last run was Nov 13 at 5:40 PM.",
     );
     await page
       .getByTestId("routine-delete")
@@ -1102,7 +1102,7 @@ test.describe("1440", () => {
       .click();
     await expect(page.getByTestId("routine-delete")).toHaveCount(0);
     await expect(row(page, "Plan the week")).toHaveCount(0);
-    await expect(page.getByTestId("b-announcer")).toHaveText("Deleted Plan the week");
+    await expect(page.getByTestId("b-announcer")).toHaveText("Deleted Plan the week for Pip");
   });
 
   test("F-192 F-352: a row's menu and a delete confirmation close when another connection's list arrives", async ({

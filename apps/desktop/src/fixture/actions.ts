@@ -1255,13 +1255,20 @@ const done = (itemId: string, kind: string, title: string, at: number, more: Rec
     { turnId: TURN, itemId, kind, status: "completed", title, ...more },
     at,
   ] as EngineEvent;
-const replied = (text: string, ordinal: number, callsBefore: number, at: number): EngineEvent[] => [
+/** The reply and the end of its run, with the model its agent reported, if it reported one. */
+const replied = (
+  text: string,
+  ordinal: number,
+  callsBefore: number,
+  at: number,
+  ranModel?: string,
+): EngineEvent[] => [
   [
     "bot.message",
     { messageId: "b1", turnId: TURN, text, status: "whole", ordinal, callsBefore },
     at,
   ],
-  ["turn.ended", { turnId: TURN, status: "finished" }, at],
+  ["turn.ended", { turnId: TURN, status: "finished", ...(ranModel && { ranModel }) }, at],
 ];
 /** The engine's own `ask_question` call, as its record keeps it. */
 const ask = (itemId: string, status: string, at: number, detail?: string): EngineEvent =>
@@ -1317,7 +1324,7 @@ function engineScene(name: "actions-thought" | "actions-question"): EngineEvent[
       32,
     ],
     ask("i4", "completed", 32.5),
-    ...replied(ERRANDS.reply, 3, 4, 32.5),
+    ...replied(ERRANDS.reply, 3, 4, 32.5, "dev-1"),
   ];
 }
 

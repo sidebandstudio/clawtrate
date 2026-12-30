@@ -1,0 +1,13 @@
+- status
+- main "Everything the whole family borrowed, lent or promised to Wo":
+  - button "Back to apps"
+  - heading "Everything the whole family borrowed, lent or promised to Wo" [level=1]
+  - button "Edit with bot"
+  - button "More for Everything the whole family borrowed, lent or promised to Wo"
+  - status: New design ready
+  - button "Preview"
+  - button "Use it"
+  - button "Discard"
+  - iframe
+  - status
+- status

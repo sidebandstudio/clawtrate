@@ -56,7 +56,7 @@ export function ConnectionsList({
   );
 }
 
-/** No account yet, or none shown, where one can be connected. */
+/** No account yet, or none shown, where one can be connected, or where a Member asks the owner to. */
 export function NoConnections({
   told,
   notHere,
@@ -66,18 +66,21 @@ export function NoConnections({
   told: boolean;
   /** No account can be connected here: the computer its bots run on, for the line that says so. */
   notHere?: string | undefined;
-  onAdd: () => void;
+  /** Null for a Member, who connects none. */
+  onAdd: (() => void) | null;
 }) {
   return (
     <SettingsPage>
       <div className="cx-empty" data-testid="connections">
         <NodesIcon />
         <h4>{told ? CONNECT_WORDS.empty : CONNECT_WORDS.noneShown}</h4>
-        <p>{CONNECT_WORDS.emptyLine}</p>
+        <p>{onAdd ? CONNECT_WORDS.emptyLine : ACCESS_WORDS.askOwner()}</p>
         {notHere !== undefined && <p>{ACCESS_WORDS.notHereYet(notHere)}</p>}
-        <button type="button" className="button" aria-haspopup="dialog" onClick={onAdd}>
-          {CONNECT_WORDS.addAnApp}
-        </button>
+        {onAdd && (
+          <button type="button" className="button" aria-haspopup="dialog" onClick={onAdd}>
+            {CONNECT_WORDS.addAnApp}
+          </button>
+        )}
       </div>
     </SettingsPage>
   );

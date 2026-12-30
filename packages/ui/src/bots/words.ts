@@ -1,7 +1,7 @@
 // The words the account screens use (docs/design/bots.md, sections 4 to 11),
 // from the engine's state. Pure functions; nothing here reads the gateway.
 
-import { asksNotYetLine } from "@clawtrate/engine/ask-words";
+import { asksAboutCommands, asksNotYetLine } from "@clawtrate/engine/ask-words";
 import { PLAN_SERVICES } from "@clawtrate/engine/subscription-name";
 import {
   accountWord,
@@ -27,14 +27,54 @@ export const FIRST_BOT_NAME = "Juniper";
 
 export const ASK_FIRST_LABEL = "Ask before changes";
 
-/** New bot's choice of whether the bot asks before changes; a new bot asks unless told not to. */
+/** New bot's and first setup's choice of whether the bot asks before changes. */
 export const ASK_FIRST_CHOICES = [
   { id: "ask", name: "Ask me first" },
   { id: "full", name: "Let it work without asking" },
 ] as const;
 
-export const askFirstLine = (name: string): string =>
-  `${name} asks you before it changes anything or runs a command that changes something.`;
+/**
+ * What a new bot, and one brought over, starts on until the person chooses. New bot always sends it,
+ * never leaving it to the engine.
+ */
+export const NEW_BOT_ASKS = "full";
+
+/**
+ * Under "Let it work without asking", while it is chosen. `computer`: the one the bot runs on, as
+ * inside a sentence. Where that isn't known by name, "this computer" could be read as the one in
+ * front of the person, so none is named. `names`: the bots it is said of, beside others.
+ */
+export const worksFreeLine = (
+  computer: string | undefined,
+  names: readonly string[] = [],
+): string =>
+  `${names.length > 1 ? "The new bots" : (names[0] ?? "It")} can change or delete files and run commands on ${
+    computer && computer !== "this computer"
+      ? computer
+      : `the computer ${names.length > 1 ? "these bots run" : "this bot runs"} on`
+  } without checking with you.`;
+
+/** First setup keeps the chosen permission in sight over Create. */
+export const FIRST_PERMISSION = {
+  full: "This bot can change or delete files and run commands without asking.",
+  ask: "This bot asks before it changes files or runs commands.",
+} as const;
+
+/**
+ * What a bot on `agent` asks about while Ask before changes is on. `isNew`: it isn't made yet. With
+ * no agent given, only what every agent asks about.
+ */
+export const askFirstLine = (name: string, agent?: string | null, isNew = false): string =>
+  `${name} asks you before it changes anything or ${asksAboutCommands(agent ?? "", isNew || !agent)}.`;
+/** After it, where the bot's apps are and it changes their entries with no card. */
+export const APPS_UNASKED =
+  "It can change entries in its apps without asking. You can undo that under What changed.";
+/** The same line with the switch off. */
+export const neverAsksLine = (name: string): string =>
+  `${name} can change or delete files and run commands without checking with you.`;
+/** And for a bot that has a rule to ask. */
+export const ruleAsksLine = (name: string): string =>
+  `${neverAsksLine(name)} A rule can still make it ask.`;
 
 /** Under a skill in a bot's folder that the bot works without while it asks first. */
 export const unusedLine = (bot: string) => `Not used while ${bot} asks first.`;
@@ -186,6 +226,13 @@ export const uncheckedAgent = (account: GatewayAccount): string =>
 export const NOT_SET_UP = "Not set up";
 
 /**
+ * Whether it has to be signed in first. An added subscription's `status` is its agent's: one whose
+ * own last look found it signed in answers while its agent's own is signed out.
+ */
+const needsSignIn = ({ status, ownSignIn }: GatewayAccount): boolean =>
+  status === "missing" && ownSignIn !== "ready";
+
+/**
  * On the engine, why a new bot can't start on an account: its agent's program isn't on `computer`
  * (the one its bots run on), is too old or not tried yet there, isn't signed in, couldn't be
  * checked, or has only free models that nobody chose yet. Null for one it can.
@@ -196,10 +243,56 @@ export function engineState(account: GatewayAccount, computer: string): string |
   if (account.programNeeds === "runs") return "Needs an update";
   if (account.programUntried !== undefined)
     return `Version ${account.programUntried} doesn't work yet`;
-  if (account.status === "missing") return "Not signed in";
+  if (needsSignIn(account)) return "Not signed in";
   if (account.freeModels === "offered") return NOT_SET_UP;
   return null;
 }
+
+/**
+ * What an added subscription's own last look has against a new bot on it, whatever its agent's own
+ * sign-in is; null for nothing, and for an agent's own.
+ */
+function ownProblem({
+  ownSignIn: own,
+  ownSignedOutBecause: because,
+  neverSignedIn,
+}: GatewayAccount) {
+  if (own === "not-found") return "not-found";
+  if (own === "not-signed-in") return because === "unreachable" ? "unreachable" : "signed-out";
+  if (own === "unchecked") return neverSignedIn ? "signed-out" : "unchecked";
+  return null;
+}
+
+/**
+ * An account as its agent's program alone has it. Where the engine keeps an added subscription's own
+ * sign-in, its agent's says nothing of it: `ownProblem` has what is known.
+ */
+const programOnly = (account: GatewayAccount): GatewayAccount =>
+  account.ownSignIn === undefined ? account : { ...account, ownSignIn: "ready" };
+
+/**
+ * Why New bot can't make a bot on it now: its agent's program, then its sign-in, an added
+ * subscription's its own. One not looked at yet waits for its look: it may be signed out.
+ */
+export function newBotState(account: GatewayAccount, computer: string): string | null {
+  const why = engineState(programOnly(account), computer);
+  if (why !== null) return why;
+  const own = ownProblem(account);
+  if (own === "not-found") return `Not on ${computer}`;
+  if (own === "signed-out") return "Not signed in";
+  if (own === "unreachable") return PROVIDER_ROW_WORDS.unreachable;
+  return own === "unchecked" ? PROVIDER_ROW_WORDS.notCheckedYet : null;
+}
+
+/** Only its own look, still to come, holds New bot up: nothing is known against it. */
+export const awaitsLook = (account: GatewayAccount | undefined, computer: string): boolean =>
+  account !== undefined &&
+  ownProblem(account) === "unchecked" &&
+  engineState(programOnly(account), computer) === null;
+
+/** Whether New bot can make a bot on it, or may once its own look has ended. */
+export const mayAnswer = (account: GatewayAccount, computer: string): boolean =>
+  newBotState(account, computer) === null || awaitsLook(account, computer);
 
 /** The engine's agents, as a person reads them: the engine client's `AGENT_NAMES`. */
 export const ENGINE_AGENT_NAMES: Readonly<Record<string, string>> = {
@@ -214,12 +307,14 @@ export { PLAN_SERVICES };
 
 /**
  * On the engine, the line under Create while it is off for want of an account that can answer:
- * nothing chosen (`chosen` null), or the account chosen can't answer. Null otherwise.
+ * nothing chosen (`chosen` null), or the account chosen can't answer. Null otherwise. `named`: what
+ * that account is called, where its own sign-in is the reason; else its agent.
  */
 export function engineCreateLine(
   chosen: GatewayAccount | null,
   anyReady: boolean,
   computer: string,
+  named?: string,
 ): string | null {
   if (chosen === null)
     return anyReady ? "Choose what this bot runs on." : `No agent is ready on ${computer} yet.`;
@@ -228,15 +323,24 @@ export function engineCreateLine(
     return `${agent} on ${computer} needs an update, so it can't run this bot.`;
   if (chosen.programUntried !== undefined && chosen.status !== "not-found")
     return `${agent} ${chosen.programUntried} can't run this bot yet.`;
-  if (chosen.status === "missing")
-    return `${agent} isn't signed in on ${computer}, so it can't run this bot.`;
-  if (chosen.status === "not-found")
+  const signedOut = `${named ?? agent} isn't signed in on ${computer}, so it can't run this bot.`;
+  if (needsSignIn(programOnly(chosen))) return signedOut;
+  const own = ownProblem(chosen);
+  if (chosen.status === "not-found" || own === "not-found")
     return `${agent} isn't on ${computer}, so it can't run this bot.`;
   if (chosen.status === "unchecked") return uncheckedLine(chosen);
   if (chosen.freeModels === "offered")
     return `${agent} isn't set up on ${computer}, so it can't run this bot.`;
+  if (own === "signed-out") return signedOut;
+  if (own === "unreachable") return PROVIDER_ROW_WORDS.unreachable;
+  if (own === "unchecked")
+    return `${named ?? agent} hasn't been checked yet, so it can't run this bot.`;
   return null;
 }
+
+/** Under Create, once the subscription it showed went: no other takes its place unseen. */
+export const goneLine = (name: string): string =>
+  `${name} isn't available right now. Choose a subscription.`;
 
 /**
  * On the engine, why the bot `name` can't ask before changes on `account`: its agent doesn't do that
@@ -349,7 +453,7 @@ export function accountGroups(list: readonly GatewayAccount[], keptToo: boolean)
 }
 
 const readyPlan = (account: GatewayAccount, computer: string) =>
-  Object.hasOwn(PLAN_SERVICES, account.provider) && engineState(account, computer) === null;
+  Object.hasOwn(PLAN_SERVICES, account.provider) && mayAnswer(account, computer);
 
 /**
  * On the engine, New bot's blocks: the Claude and ChatGPT plans that can answer, then "Other": a
@@ -367,16 +471,56 @@ export function planGroups(list: readonly GatewayAccount[], computer: string): G
 }
 
 /**
- * The plan New bot starts on: the last bot's, while it can answer, else the first Claude or
- * ChatGPT plan that can; null when none can, and the person chooses.
+ * Whether an added subscription's own last look found it signed out, or its program gone. Its
+ * `status` is its agent's, and says nothing of that.
  */
-export function startingPlan(accounts: AccountsState, computer: string): string | null {
-  const last = accounts.bindings.at(-1)?.account;
-  const lastReady = accounts.accounts.some(
-    (each) => each.id === last && engineState(each, computer) === null,
+export const ownSignedOut = (account: GatewayAccount): boolean =>
+  account.ownSignIn === "not-found" ||
+  (account.ownSignIn === "not-signed-in" && account.ownSignedOutBecause !== "unreachable");
+
+/**
+ * Whether a new bot can start on it unasked: signed in where it signs in, and never moved. One
+ * whose own look is still to come is suggested too, and Create waits for that look.
+ */
+export const canAnswer = (account: GatewayAccount, computer: string): boolean =>
+  mayAnswer(account, computer) && !account.neverSignedIn && !account.homeChanged;
+
+/**
+ * The accounts with a paid plan named, then those without one (`namesNoPaidPlan`). Those can still
+ * be chosen, as Claude Code doesn't always name a plan somebody pays for, and only a run tells.
+ */
+const planNamedFirst = (list: readonly GatewayAccount[]): GatewayAccount[] => [
+  ...list.filter((each) => !each.namesNoPaidPlan),
+  ...list.filter((each) => each.namesNoPaidPlan),
+];
+
+/**
+ * The plan New bot starts on. The last bot's agent says which agent, else the first Claude or
+ * ChatGPT plan that can answer does. On that agent it is the one Providers says new bots start on,
+ * while it can answer and isn't used up, else that bot's own or that plan. Null when none can
+ * answer, and the person chooses.
+ */
+export function startingPlan(
+  accounts: AccountsState,
+  computer: string,
+  now: number,
+): string | null {
+  const answers = (each: GatewayAccount) => canAnswer(each, computer);
+  const usedUp = ({ out }: GatewayAccount) =>
+    out !== undefined && (out.until === null || out.until > now);
+  const last = accounts.accounts.find((each) => each.id === accounts.bindings.at(-1)?.account);
+  const plan = planNamedFirst(accounts.accounts).find(
+    (each) => readyPlan(each, computer) && answers(each),
   );
-  if (last && lastReady) return last;
-  return accounts.accounts.find((each) => readyPlan(each, computer))?.id ?? null;
+  for (const from of [last, plan]) {
+    if (from === undefined) continue;
+    const marked = accounts.accounts.find(
+      (each) => each.provider === from.provider && each.startsHere,
+    );
+    if (marked && answers(marked) && !usedUp(marked)) return marked.id;
+    if (answers(from)) return from.id;
+  }
+  return null;
 }
 
 /** What the person does in a sign-in, from the method's kind (section 5). */
@@ -441,6 +585,9 @@ export function defaultAccount(accounts: AccountsState): string | null {
   return at > 0 ? primary.slice(at + 1) : null;
 }
 
+/** The programs that run a bot with no model chosen (`CHOICE_REQUIRED` in the engine's frames). */
+export const PICKS_ITS_MODEL: ReadonlySet<string | null> = new Set(["claude", "codex"]);
+
 /** The models the gateway lists for a provider. */
 export function modelsOf(accounts: AccountsState, provider: string) {
   return accounts.models.filter((model) => model.provider === provider);
@@ -484,7 +631,33 @@ export function firstModel(
 /** Time before an interrupted first setup offers a retry. */
 export const FIRST_BOT_RECONNECT_WAIT_MS = 45_000;
 
-/** A shared, signed-in account and a model the gateway offers for its provider. */
+/**
+ * The model a first bot starts on in OpenCode with nobody choosing one: the one OpenCode itself
+ * names as its default, where that is known to be paid for, or a free one once the person said yes
+ * to those and it lists no other. Null leaves it to the person. Nothing is taken from the order of
+ * the list, or from a price that OpenCode didn't say.
+ */
+function openCodeStart(account: GatewayAccount, rows: CatalogModel[], pick: CatalogModel) {
+  const saidYes =
+    account.freeModels === "chosen" && rows.every((row) => row === pick || row.note !== undefined);
+  const known = pick.note === undefined || saidYes;
+  return pick.today !== undefined && known ? (pick.startingModelId ?? null) : null;
+}
+
+/**
+ * Who a first bot's messages go to on the OpenCode model `row`, and what that costs. Null for one
+ * whose `note`, shown under the menu, says so.
+ */
+export function openCodeGoesTo(row: CatalogModel): string | null {
+  if (row.note !== undefined) return null;
+  const to = row.id.slice(0, row.id.indexOf("/"));
+  return `Messages go to ${to === "opencode" ? "OpenCode" : to}. Its plan or usage rates apply.`;
+}
+
+/**
+ * A shared, signed-in account and a model the gateway offers for its provider. `model` is null
+ * where the person has to choose it: on OpenCode, whose own default isn't always theirs.
+ */
 export function firstBotModel(accounts: AccountsState, signedIn: string | null) {
   const named = signedIn ?? defaultAccount(accounts);
   const eligible = accounts.accounts.filter(
@@ -493,7 +666,9 @@ export function firstBotModel(accounts: AccountsState, signedIn: string | null) 
       account.freeModels !== "offered" &&
       account.programNeeds !== "runs" &&
       account.programUntried === undefined &&
+      ownProblem(account) === null &&
       (account.status === "ok" ||
+        (account.status === "missing" && !needsSignIn(programOnly(account))) ||
         // The engine's, its program there with nothing said of its sign-in: usable, as OpenCode is.
         account.status === "unknown" ||
         account.status === "static" ||
@@ -502,18 +677,67 @@ export function firstBotModel(accounts: AccountsState, signedIn: string | null) 
   );
   const withModel = (account: GatewayAccount | undefined) => {
     if (!account) return null;
-    const model = accounts.firstBotModels
+    const offered = withModelsOf(accounts, account.id);
+    const starts = accounts.firstBotModels
       ? (accounts.firstBotModels.find((row) => row.provider === account.provider)?.model ?? null)
-      : firstModel(withModelsOf(accounts, account.id), account.provider, true);
-    return model ? { account, model } : null;
+      : firstModel(offered, account.provider, true);
+    const rows = modelsOf(offered, account.provider);
+    const pick = rows.find((row) => row.id === DEFAULT_MODEL);
+    if (account.provider === "opencode" && pick)
+      return { account, model: openCodeStart(account, rows, pick) };
+    return starts ? { account, model: starts } : null;
   };
-  const preferred = withModel(eligible.find((account) => account.id === named));
+  const start = eligible.find((account) => account.id === named);
+  const preferred = signedIn || !start?.namesNoPaidPlan ? withModel(start) : null;
   if (preferred || signedIn) return preferred;
-  for (const account of eligible) {
+  for (const account of planNamedFirst(eligible)) {
     const choice = withModel(account);
     if (choice) return choice;
   }
   return null;
+}
+
+/**
+ * The first agent page previews the same choice as New bot. A subscription the person chose, or
+ * one shown while they typed, stays chosen even if it can no longer answer. Without one, start
+ * on a signed-in plan or the only usable account. With several others the person chooses.
+ */
+export function firstBotStart(
+  accounts: AccountsState | null,
+  computer: string,
+  clock: number,
+  {
+    engine = true,
+    signedIn = null,
+    kept = null,
+    gone = false,
+  }: {
+    engine?: boolean;
+    signedIn?: string | null;
+    kept?: string | null;
+    gone?: boolean;
+  } = {},
+) {
+  const candidates =
+    accounts?.accounts.filter((account) => firstBotModel(accounts, account.id)) ?? [];
+  const starting =
+    kept ??
+    (accounts && engine && signedIn === null && !gone
+      ? startingPlan(accounts, computer, clock)
+      : null);
+  const startsOn =
+    kept !== null ||
+    candidates.some((each) => each.id === starting) ||
+    awaitsLook(
+      accounts?.accounts.find((each) => each.id === starting),
+      computer,
+    );
+  const firstPick = signedIn ?? (startsOn ? starting : null);
+  const firstChoice =
+    accounts && !gone && (firstPick !== null || candidates.length <= 1)
+      ? firstBotModel(accounts, firstPick)
+      : null;
+  return { candidates, starting, firstPick, firstChoice };
 }
 
 /**

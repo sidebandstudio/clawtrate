@@ -13,21 +13,34 @@ import {
 
 /**
  * When this viewer last read each task, as the task's activity time at that
- * moment. Kept locally: marking a task read on the gateway needs write scope.
+ * moment. A repeated mark can advance past the message clock, so keep it separately.
  */
-export type SeenMap = Record<string, number>;
+type Seen = number | { at: number; marker: number };
+export type SeenMap = Record<string, Seen>;
 
-/** A task is unread when the gateway says so and nothing newer than this viewer's last read happened. */
+export const seenAt = (read: Seen | undefined) => (typeof read === "number" ? read : read?.at);
+
+export function unseen(task: Task, seen: SeenMap): boolean {
+  const at = seenAt(seen[task.key]);
+  return at === undefined || (task.updatedAt ?? 0) > at;
+}
+
 export function isUnread(task: Task, seen: SeenMap): boolean {
   if (!task.unread) return false;
-  const lastSeen = seen[task.key];
-  return lastSeen === undefined || (task.updatedAt ?? 0) > lastSeen;
+  const read = seen[task.key];
+  const marker = typeof read === "number" ? undefined : read?.marker;
+  return unseen(task, seen) || (task.unreadMarker ?? undefined) !== marker;
 }
 
 /** Record that the viewer has read a task as of its current activity. */
 export function markSeen(seen: SeenMap, task: Task): SeenMap {
+  if (task.replyInProgress) return seen;
   const at = task.updatedAt ?? 0;
-  return seen[task.key] === at ? seen : { ...seen, [task.key]: at };
+  const marker = task.unreadMarker;
+  const read = seen[task.key];
+  if (marker == null) return read === at ? seen : { ...seen, [task.key]: at };
+  if (typeof read === "object" && read.at === at && read.marker === marker) return seen;
+  return { ...seen, [task.key]: { at, marker } };
 }
 
 /** The person's words and the reply stay quiet. A failure or a request still needs attention. */
@@ -94,7 +107,9 @@ export function unreadSeenOf(
     // nor the gateway's notice that a task changed (#1061).
     const loaded = state.transcripts[each.key];
     const transcript = historyHoldsRow(each, loaded) ? loaded : undefined;
-    const pastSkills = seenThroughSkillNote(each, seen[each.key], transcript, scope);
+    const read = seen[each.key];
+    const at = seenAt(read);
+    const pastSkills = seenThroughSkillNote(each, at, transcript, scope);
     const pastNotes = seenThroughSessionNotice(each, pastSkills, transcript, scope);
     const pastLines = updates
       ? seenThroughUpdateNotice(each, pastNotes, transcript, scope)
@@ -105,8 +120,9 @@ export function unreadSeenOf(
       state.quietTails?.[each.key],
       scope.gatewayId,
     );
-    if (through !== undefined && through !== seen[each.key])
-      (next ??= { ...seen })[each.key] = through;
+    if (through !== undefined && through !== at)
+      (next ??= { ...seen })[each.key] =
+        typeof read === "object" ? { ...read, at: through } : through;
   }
   return next ?? seen;
 }

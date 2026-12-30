@@ -963,9 +963,10 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     expect(textOf(one(drawn, "thread-outgoing"))).toBe("Please read this file");
     expect(textOf(one(drawn, "reply-thread"))).toContain("0 replies");
     await act(() => chat.held.release());
-    await settle(() => textOf(one(drawn, "reply-thread")).includes("1 reply"));
+    // #7782: the bot's answer counts too.
+    await settle(() => textOf(one(drawn, "reply-thread")).includes("2 replies"));
     await press(one(drawn, "thread-close"));
-    expect(one(drawn, "thread-count-link").props.accessibilityLabel).toBe("1 reply");
+    expect(one(drawn, "thread-count-link").props.accessibilityLabel).toBe("2 replies");
   });
 
   it("F-067: on a connection that only reads, a reply whose parent is outside the loaded page shows the engine's excerpt of it, and closes on leaving the chat", async () => {

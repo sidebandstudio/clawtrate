@@ -121,7 +121,8 @@ const stepElement = (call: CallRef): HTMLElement | null =>
  * band, fill it for 1.6 s and move focus to its summary. False when the
  * conversation does not show the call.
  */
-export function revealStep(taskKey: string, call: CallRef): boolean {
+export function revealStep(taskKey: string, call: CallRef, stillHere = () => true): boolean {
+  if (!stillHere()) return false;
   const key = actionKey(call);
   // The fold it is in, by its first member's key: the fold's element names the same.
   const fold = readView(taskKey, viewKeys.member(key));
@@ -143,6 +144,8 @@ export function revealStep(taskKey: string, call: CallRef): boolean {
   // Once the fold and the row are drawn open.
   requestAnimationFrame(() =>
     requestAnimationFrame(() => {
+      // The drawer or fold may have closed onto a different task with the same call.
+      if (!stillHere()) return;
       const step = stepElement(call);
       if (!step) return;
       const scroller = step.closest<HTMLElement>(".transcript");

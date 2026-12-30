@@ -8,27 +8,30 @@ import {
   gatewayStamp,
   sameStamp,
   sameSchedule,
+  type BridgeCommand,
   type ConnectionState,
   type Routine,
   type RoutineRunNow,
   type RoutineSchedule,
 } from "@clawtrate/core";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useBridge, useClawtrateState } from "../bridge.tsx";
-import { Dialog } from "../bots/Dialog.tsx";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useBridge, useClawtrateSelector, useClawtrateState } from "../bridge.tsx";
+import { Dialog, DialogsWait } from "../bots/Dialog.tsx";
+import { ChatCovered } from "../settings-close.ts";
 import { Note, Select } from "../bots/parts.tsx";
+import { awayWait } from "../bots/works-on-words.ts";
 import { type MenuEntry } from "../Menu.tsx";
 import { screenStamp, type ShownStamp } from "../stamp.ts";
-import { draftOf } from "./draft.ts";
+import { draftOf, skipGuard } from "./draft.ts";
 import { WEEK_LIMIT_WORDS } from "../usage/week-limit-words.ts";
 import { WeekLimitRefusal } from "../usage/WeekLimitRefusal.tsx";
 import { notSentDelete, notSentNote, runNoteWords, switchNote, type RunNote } from "./refusals.ts";
-import { viewerZone, zoneCity } from "./schedule.ts";
-import { deleteLastRunLine } from "./words.ts";
+import { ownerOf, viewerZone, zoneCity } from "./schedule.ts";
+import { DELETE_CHANGED, deleteGuard, deleteLastRunLine } from "./words.ts";
 import { atStart, machineName } from "../format.ts";
 import { haptic } from "../haptics.ts";
 import type { RailNotice } from "../RailActions.tsx";
-import { ROUTINE_SAID, UNDO } from "./words.ts";
+import { ofBot, ROUTINE_SAID, UNDO } from "./words.ts";
 
 /**
  * Whether Delete goes at once, said with Undo: only on an engine that said, as it welcomed this
@@ -41,6 +44,9 @@ export function deletesAtOnce(connection: Pick<ConnectionState, "routineRestore"
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export type { RunNote };
+
+/** A run Run now started, as the engine answered. */
+type RunStarted = Extract<RoutineRunNow, { status: "started" }>;
 
 function assign<T>(all: Record<string, T>, id: string, value: T | null): Record<string, T> {
   const next = { ...all };
@@ -65,6 +71,7 @@ export function useRoutineActions(
 ) {
   const { gatewayId, target, connectedAt } = shown;
   const bridge = useBridge();
+  const { bots } = useClawtrateState();
   /** A switch turned and not yet confirmed: the value it shows meanwhile. */
   const [pending, setPending] = useState<Record<string, boolean>>({});
   /** A pause or resume that failed, said under its row and on its page. */
@@ -83,9 +90,10 @@ export function useRoutineActions(
       const routine = routines.find((each) => each.id === id);
       if (!routine) continue;
       queued.current.delete(id);
-      if (routine.runningAt !== null) announce(`Running ${routine.name}`);
+      if (routine.runningAt !== null)
+        announce(`Running ${routine.name} for ${ownerOf(bots, routine.botId).name}`);
     }
-  }, [routines, announce]);
+  }, [routines, announce, bots]);
   useEffect(() => {
     const all = timers.current;
     return () => all.forEach((timer) => clearTimeout(timer));
@@ -103,37 +111,64 @@ export function useRoutineActions(
       undoing = false,
       /** An Undo's: the change it undoes, so it does nothing once another has superseded it. */
       ifChange?: string | null,
+      confirmation?: string,
     ): Promise<boolean> {
       putPending(routine.id, enabled);
       if (!undoing) haptic("align");
       putNote(routine.id, null);
-      const word = enabled ? "resume" : "pause";
+      const word = confirmation !== undefined ? "confirm the team" : enabled ? "resume" : "pause";
+      const bot = ownerOf(bots, routine.botId).name;
+      const subject = undoing ? ofBot(routine.name, bot) : undefined;
       // An Undo can come from Calendar or History, where no row shows a note: it says so in the
       // notice. A switch's own failure stays under its row.
       const failed = (text: string | null) =>
         undoing && text !== null ? tell({ tone: "danger", text }) : putNote(routine.id, text);
       try {
-        const result = await bridge.invoke({
-          type: "setRoutineEnabled",
-          id: routine.id,
-          enabled,
-          // Undo of a resume puts back one that came over with its bot as it was.
-          ...(undoing && !enabled && routine.pausedReason === "imported"
-            ? { pausedReason: "imported" as const }
-            : {}),
-          ...(ifChange === undefined ? {} : { ifChange }),
-          listedOn,
-          stamp: await screenStamp(bridge, { gatewayId, target, connectedAt }),
-        });
-        if (result.status !== "saved") failed(switchNote(word, result));
+        const stamp = await screenStamp(bridge, { gatewayId, target, connectedAt });
+        const result =
+          confirmation !== undefined
+            ? await bridge.invoke({
+                type: "confirmRoutineTeam",
+                id: routine.id,
+                proof: confirmation,
+                listedOn,
+                stamp,
+              })
+            : await bridge.invoke({
+                type: "setRoutineEnabled",
+                id: routine.id,
+                enabled,
+                // Undo of a resume puts back one that came over with its bot as it was.
+                ...(undoing && !enabled && routine.pausedReason === "imported"
+                  ? { pausedReason: "imported" as const }
+                  : {}),
+                ...(ifChange === undefined ? {} : { ifChange }),
+                listedOn,
+                stamp,
+              });
+        if (result.status !== "saved") failed(switchNote(word, result, subject));
+        else if (confirmation !== undefined)
+          tell({
+            tone: "info",
+            text: result.routine.enabled
+              ? ROUTINE_SAID.resumed(routine.name, bot)
+              : "Team confirmed. The routine is still paused.",
+          });
         else if (undoing) {
           // Put back: the trackpad says so only once the engine has.
           haptic("return");
-          announce(ROUTINE_SAID.putBack(routine.name));
-        } else
+          announce(ROUTINE_SAID.putBack(routine.name, bot));
+        } else if (result.change === null)
           tell({
             tone: "info",
-            text: enabled ? ROUTINE_SAID.resumed(routine.name) : ROUTINE_SAID.paused(routine.name),
+            text: `${ofBot(routine.name, bot)} is already ${result.routine.enabled ? "on" : "paused"}.`,
+          });
+        else
+          tell({
+            tone: "info",
+            text: enabled
+              ? ROUTINE_SAID.resumed(routine.name, bot)
+              : ROUTINE_SAID.paused(routine.name, bot),
             action: {
               label: UNDO,
               undo: true,
@@ -143,18 +178,44 @@ export function useRoutineActions(
           });
         return result.status === "saved";
       } catch (error) {
-        failed(`Couldn't ${word}: ${errorText(error)}`);
+        failed(switchNote(word, { status: "refused", error: errorText(error) }, subject));
         return false;
       } finally {
         putPending(routine.id, null);
       }
     },
-    [bridge, announce, tell, listedOn, gatewayId, target, connectedAt],
+    [bridge, bots, announce, tell, listedOn, gatewayId, target, connectedAt],
   );
 
-  /** Whether the run started. */
+  const [skipping, setSkipping] = useState<Record<string, boolean>>({});
+  const setSkip = async (command: Extract<BridgeCommand, { type: "setRoutineSkip" }>) => {
+    const { id, skip } = command;
+    if (skipping[id]) return;
+    setSkipping((all) => assign(all, id, true));
+    putNote(id, null);
+    try {
+      const result = await bridge.invoke(command);
+      const reason =
+        result.status === "conflict"
+          ? CHANGED_ELSEWHERE
+          : switchNote(skip ? "skip this run" : "undo the skip", result);
+      putNote(id, reason);
+      if (result.status === "refused") void bridge.invoke({ type: "refreshRoutines" });
+    } catch (error) {
+      putNote(id, `Not confirmed. ${errorText(error)}`);
+    } finally {
+      setSkipping((all) => assign(all, id, null));
+    }
+  };
+
+  /** The run it started, or null when none did. */
   const runNow = useCallback(
-    async (routine: Routine, pastWeek = false): Promise<boolean> => {
+    async (
+      routine: Routine,
+      pastWeek = false,
+      /** The engine's guard for the routine as its review showed it: it runs only as that. */
+      runGuard?: string,
+    ): Promise<RunStarted | null> => {
       const press = (presses.current.get(routine.id) ?? 0) + 1;
       presses.current.set(routine.id, press);
       clearTimeout(timers.current.get(routine.id));
@@ -167,17 +228,18 @@ export function useRoutineActions(
           listedOn,
           stamp: await screenStamp(bridge, { gatewayId, target, connectedAt }),
           ...(pastWeek && { pastWeekLimit: true as const }),
+          ...(runGuard !== undefined && { runGuard }),
         });
       } catch (error) {
         result = { status: "unknown", error: errorText(error) };
       }
       // A press from the menu can come while an earlier one waits: that one's answer says nothing.
-      if (presses.current.get(routine.id) !== press) return false;
+      if (presses.current.get(routine.id) !== press) return null;
       if (result.status === "started") {
         putRun(routine.id, null);
         queued.current.add(routine.id);
-        announce(`Queued ${routine.name}`);
-        return true;
+        announce(`Queued ${routine.name} for ${ownerOf(bots, routine.botId).name}`);
+        return result;
       }
       putRun(
         routine.id,
@@ -188,7 +250,8 @@ export function useRoutineActions(
             : {
                 status: "failed",
                 error: result.status === "not-sent" ? notSentNote(result.reason) : result.error,
-                ...(result.status === "refused" && result.weekLimit && { week: result.weekLimit }),
+                ...(result.status === "refused" &&
+                  result.weekLimit && { week: result.weekLimit, ...(runGuard && { runGuard }) }),
               },
       );
       if (result.status === "already-running") {
@@ -198,20 +261,29 @@ export function useRoutineActions(
           setTimeout(() => putRun(routine.id, null), 4000),
         );
       }
-      return false;
+      return null;
     },
-    [bridge, announce, listedOn, gatewayId, target, connectedAt],
+    [bridge, bots, announce, listedOn, gatewayId, target, connectedAt],
   );
 
   const clearRun = useCallback((id: string) => putRun(id, null), []);
 
-  return { pending, notes, runs, setEnabled, runNow, clearRun };
+  return { pending, notes, runs, setEnabled, runNow, clearRun, skipping, setSkip };
 }
 
 export type RoutineActions = ReturnType<typeof useRoutineActions>;
 
 /** The row's switch: on runs on schedule, off pauses (section 5). */
-export function RoutineSwitch({ routine, actions }: { routine: Routine; actions: RoutineActions }) {
+export function RoutineSwitch({
+  routine,
+  bot,
+  actions,
+}: {
+  routine: Routine;
+  /** Its bot's name. */
+  bot: string;
+  actions: RoutineActions;
+}) {
   const shown = actions.pending[routine.id] ?? routine.enabled;
   return (
     <button
@@ -220,7 +292,7 @@ export function RoutineSwitch({ routine, actions }: { routine: Routine; actions:
       role="switch"
       aria-checked={shown}
       aria-busy={routine.id in actions.pending || undefined}
-      aria-label={`${routine.name} runs on schedule`}
+      aria-label={`${routine.name}, ${bot}, runs on schedule`}
       data-testid="routine-switch"
       onClick={() => {
         if (!(routine.id in actions.pending)) void actions.setEnabled(routine, !shown);
@@ -260,7 +332,7 @@ export function routineEntries(
       label: routine.enabled ? "Pause" : "Resume",
       onSelect: () => {
         close();
-        void actions.setEnabled(routine, !routine.enabled);
+        void actions.setEnabled(routine, !routine.enabled, false, routine.change);
       },
     });
   if (want("run") && !routine.cantReword)
@@ -303,14 +375,23 @@ export function RunAtLimit({ routine, actions }: { routine: Routine; actions: Ro
       at={{ refused: note.week, reason: note.error }}
       title="Couldn't start a run."
       once={WEEK_LIMIT_WORDS.runOnce}
-      onSend={() => void actions.runNow(routine, true)}
+      onSend={() => void actions.runNow(routine, true, note.runGuard)}
       onOver={() => actions.clearRun(routine.id)}
     />
   );
 }
 
 /** Under the page's header: how the last Run now went (section 10). */
-export function RunNoteLine({ note, paused }: { note: RunNote | undefined; paused: boolean }) {
+export function RunNoteLine({
+  note,
+  routine,
+  paused = !routine.enabled,
+}: {
+  note: RunNote | undefined;
+  routine: Routine;
+  paused?: boolean;
+}) {
+  const machines = useClawtrateSelector((state) => state.workMachines);
   if (!note || (note.status === "failed" && note.week)) return null;
   return (
     <p
@@ -319,69 +400,100 @@ export function RunNoteLine({ note, paused }: { note: RunNote | undefined; pause
       data-testid="run-note"
       data-tone={note.status === "failed" ? "danger" : undefined}
     >
-      {runNoteWords(note, paused)}
+      {runNoteWords(note, paused, awayWait(machines, routine))}
     </p>
   );
 }
+
+/** A skip that met another device's change: nothing failed, so it is not in red. */
+const CHANGED_ELSEWHERE = "This routine changed on another device. Check the new time first.";
+export const noteTone = (note: string | undefined) =>
+  note === CHANGED_ELSEWHERE ? "plain" : "danger";
 
 /** Under the page's header: why a pause or resume failed, as its row says it. */
 export function SwitchNoteLine({ note }: { note: string | undefined }) {
   if (note === undefined) return null;
   return (
-    <p className="r-hint r-run-note" role="alert" data-testid="switch-note" data-tone="danger">
+    <p
+      className="r-hint r-run-note"
+      role="alert"
+      data-testid="switch-note"
+      data-tone={noteTone(note)}
+    >
       {note}
     </p>
   );
 }
 
-/** The delete confirmation (F-352): it says what deleting loses, and keeps the reason if it fails. */
+/**
+ * The delete confirmation (F-352): it says what deleting loses, and keeps the reason if it fails.
+ * One held to a version changed since asks again about the routine as it is now.
+ */
 export function DeleteRoutine({
   routine,
+  changed = false,
   listedOn,
   shown,
   onCancel,
   onDeleted,
 }: {
   routine: Routine;
+  /** Opened after a delete of an earlier version was refused: it says so first. */
+  changed?: boolean;
   /** The list the routine was shown from (`RoutinesState.listedOn`). */
   listedOn: number;
   /** Where that list was drawn: the confirmation keeps the one it opened with. */
   shown: ShownStamp;
   onCancel: () => void;
   /**
-   * `restorable`: the engine keeps it for an hour, so Undo can put it back; `change`, the id of the
-   * delete, which that Undo names.
+   * The routine as it was deleted. `restorable`: the engine keeps it for an hour, so Undo can put
+   * it back; `change`, the id of the delete, which that Undo names.
    */
-  onDeleted: (restorable: boolean, change?: string) => void;
+  onDeleted: (routine: Routine, restorable: boolean, change?: string) => void;
 }) {
   const bridge = useBridge();
+  const { bots, connection } = useClawtrateState();
   // The machine the routine is on.
-  const who = atStart(machineName(useClawtrateState().connection));
+  const who = atStart(machineName(connection));
   const [opened] = useState(shown);
+  // The version the question shows, and the one a press deletes.
+  const [asked, setAsked] = useState(routine);
+  const [askedAgain, setAskedAgain] = useState(changed);
   const [status, setStatus] = useState<"idle" | "deleting" | "unknown" | "checking" | "present">(
     "idle",
   );
   const [error, setError] = useState<string | null>(null);
   const [now] = useState(() => Date.now());
   const checkButton = useRef<HTMLButtonElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
   const needsCheck = status === "unknown" || status === "checking";
   useEffect(() => {
     if (status === "unknown") checkButton.current?.focus();
   }, [status]);
-  const last = deleteLastRunLine(routine, now);
+  useEffect(() => {
+    if (askedAgain) cancelButton.current?.focus();
+  }, [askedAgain, asked]);
+  const last = deleteLastRunLine(asked, now);
   const remove = async () => {
+    const shownNow = asked;
+    const guard = deleteGuard(connection, shownNow);
     setStatus("deleting");
     setError(null);
     try {
       const result = await bridge.invoke({
         type: "removeRoutine",
-        id: routine.id,
+        id: shownNow.id,
+        ...guard,
         listedOn,
         stamp: await screenStamp(bridge, opened),
       });
-      if (result.status === "removed") return onDeleted(result.restorable === true, result.change);
+      if (result.status === "removed")
+        return onDeleted(shownNow, result.restorable === true, result.change);
       if (result.status === "unknown") return setStatus("unknown");
-      setError(result.status === "not-sent" ? notSentDelete(result.reason) : result.error);
+      if (result.status === "conflict") {
+        setAsked(result.current);
+        setAskedAgain(true);
+      } else setError(result.status === "not-sent" ? notSentDelete(result.reason) : result.error);
       setStatus("idle");
     } catch {
       setStatus("unknown");
@@ -391,28 +503,39 @@ export function DeleteRoutine({
     setStatus("checking");
     setError(null);
     try {
-      const fresh = await bridge.invoke({ type: "readRoutine", id: routine.id });
-      if (fresh === null) return onDeleted(false);
+      const fresh = await bridge.invoke({ type: "readRoutine", id: asked.id });
+      if (fresh === null) return onDeleted(asked, false);
       setStatus("present");
     } catch (failure) {
       setError(errorText(failure));
       setStatus("unknown");
     }
   };
-  return (
+  // Only a reply is pending while both buttons are disabled. If a new question comes back
+  // under Settings, keep it there until the person returns.
+  const covered = useContext(ChatCovered);
+  const pending = status === "deleting" || status === "checking";
+  const question = (
     <Dialog
       kind="confirm"
       labelledBy="r-delete-title"
       describedBy="r-delete-text"
       // An uncertain delete can be left: closing claims nothing, and the list says what the gateway has.
       onClose={() => {
-        if (status !== "checking" && status !== "deleting") onCancel();
+        if (!pending) onCancel();
       }}
       role="alertdialog"
       testId="routine-delete"
     >
       <div className="b-confirm">
-        <h2 id="r-delete-title">Delete {routine.name}?</h2>
+        {askedAgain && !needsCheck && status !== "present" && (
+          <Note tone="warn" testId="delete-changed">
+            <p role="alert">{DELETE_CHANGED}</p>
+          </Note>
+        )}
+        <h2 id="r-delete-title">
+          Delete {asked.name} for {ownerOf(bots, asked.botId).name}?
+        </h2>
         <p id="r-delete-text">
           It won&apos;t run again, and Clawtrate can&apos;t show its runs afterwards. {last}
         </p>
@@ -462,6 +585,7 @@ export function DeleteRoutine({
                 type="button"
                 className="button"
                 data-variant="quiet"
+                ref={cancelButton}
                 onClick={onCancel}
                 disabled={status === "deleting"}
                 data-b-focus=""
@@ -486,6 +610,11 @@ export function DeleteRoutine({
         </div>
       </div>
     </Dialog>
+  );
+  return (
+    <DialogsWait.Provider value={covered || pending ? covered : null}>
+      {question}
+    </DialogsWait.Provider>
   );
 }
 
@@ -597,6 +726,8 @@ function ZoneDialog({
   const tz = zone === "auto" ? viewerZone() : zone;
   const willChange = (routine: Routine) => zoned(routine) && routine.schedule.tz !== tz;
   const changes = shown.filter(willChange);
+  const skipping = changes.filter((each) => each.skipAction === "undo");
+  const undoFirst = skipping.some((each) => !skipGuard(connection, each));
   const left = shown.filter((each) => !zoned(each));
   const settle = async (previous: ZoneResult) => {
     const { pending, changed: alreadyChanged, notes: existingNotes } = previous;
@@ -670,9 +801,19 @@ function ZoneDialog({
       return;
     }
     const next = fresh.filter(willChange);
+    // One changed since it was listed is checked again too: each write is held to the one shown.
     if (
       next.length !== changes.length ||
-      next.some((job) => !changes.some((each) => each.id === job.id))
+      next.some(
+        (job) =>
+          !changes.some(
+            (each) =>
+              each.id === job.id &&
+              each.skipAt === job.skipAt &&
+              each.skipAction === job.skipAction &&
+              job.change === each.change,
+          ),
+      )
     ) {
       setShown(fresh);
       setReconfirm(true);
@@ -693,6 +834,7 @@ function ZoneDialog({
           original,
           edit: { ...original, schedule },
           expected: { ...original, updatedAt: routine.updatedAt },
+          ...skipGuard(connection, routine),
           stamp,
         });
         if (answer.status === "saved") outcome.changed.push(routine.name);
@@ -773,6 +915,13 @@ function ZoneDialog({
               onChoose={setZone}
             />
           </div>
+          {skipping.length > 0 && (
+            <p className="r-hint">
+              {undoFirst
+                ? "Undo the skips before changing the time zone of these routines."
+                : "Changing the time zone clears any skips on these routines."}
+            </p>
+          )}
           <p className="r-hint">
             {changes.length > 0
               ? `Changes ${changes.map((each) => each.name).join(", ")}.`
@@ -825,7 +974,7 @@ function ZoneDialog({
                 className="button"
                 data-variant="primary"
                 // Only on the gateway the dialog opened on, confirmed: its routines are named in the write.
-                disabled={busy || changes.length === 0 || !here}
+                disabled={busy || changes.length === 0 || undoFirst || !here}
                 onClick={() => void save()}
               >
                 {busy ? "Saving…" : "Save"}

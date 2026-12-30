@@ -19,6 +19,7 @@ import { homeId as homeIdOf } from "./home-ids.ts";
 import { readSchedules } from "./schedules.ts";
 import { sameFolder } from "./same-folder.ts";
 import { readSkills } from "./skills.ts";
+import { limitsOf } from "./tool-limits.ts";
 import type {
   GoneReason,
   LeftReason,
@@ -186,9 +187,11 @@ export function summarize(home: OpenClawHome): OpenClawSummary {
       storesFromNewer: 0,
       scheduleKinds: 0,
       linkedFiles: 0,
+      filesBeside: 0,
       messagesNotReadYet: 0,
       eventsOverLimit: 0,
       workspacesNotFound: 0,
+      filesUnreadable: 0,
     };
     const counted = [
       ...skipped.filter((entry) => owns(entry.bot)),
@@ -271,7 +274,10 @@ function readBots(
     if (id === gatewayBot && roster.size > 1 && bot.chats.length === 0 && !chatsLeft)
       hidden = { id, from: mark, to: skipped.length };
     const model = entry.model ?? config.defaultModel;
-    bots.push(model === undefined ? bot : { ...bot, model });
+    const limits = limitsOf(config.policy, entry.policy);
+    if (limits.length) bot.limits = limits;
+    if (model !== undefined) bot.model = model;
+    bots.push(bot);
   }
   reportRemovedBots(context, roster);
   return {
@@ -354,7 +360,7 @@ function readBot(
     skipped,
   );
   const owner = { home: context.homeId, agent: id };
-  const files = workspace ? readWorkspaceFiles(workspace, skipped) : [];
+  const files = workspace ? readWorkspaceFiles(workspace, skipped, picture) : [];
   // Chat keys and window ids in the database: a file chat among them is not read twice.
   const ids = { keys: new Set<string>(), windows: new Set<string>() };
   // A bot whose settings move its agent folder keeps its database there (`<agentDir>/

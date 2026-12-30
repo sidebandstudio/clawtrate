@@ -43,13 +43,19 @@ async function run(page: Page, ms: number) {
   for (let left = ms; left > 0; left -= 50) await page.clock.runFor(Math.min(50, left));
 }
 
-/** Leave the task for another of Otto's, then come back: its chat is drawn anew. */
-async function reopen(page: Page) {
+const BACKUP = "agent:otto:backup-check";
+
+async function openBackup(page: Page) {
   await page
     .getByTestId("bot-list")
     .getByRole("button", { name: /^Weekly backup check/ })
     .click();
   await expect(page.locator(".title-pill")).toContainText("Weekly backup check");
+}
+
+/** Leave the task for another of Otto's, then come back: its chat is drawn anew. */
+async function reopen(page: Page) {
+  await openBackup(page);
   await page
     .getByTestId("bot-list")
     .getByRole("button", { name: /^Disk almost full/ })
@@ -369,29 +375,50 @@ test("#3502: a reply quote's jump to a message of a call opens its row at that l
   await expect(line(page, "call-cut-2")).toBeInViewport();
 });
 
+/** Install the saved place before the target chat has a reading position in this window. */
+async function savedCall(page: Page, key: string, item: string) {
+  await page.evaluate(
+    ({ source, key, item }) => {
+      const { clawtrateFixture: host } = window as unknown as Host;
+      host.setState((state) => ({
+        ...state,
+        transcripts: {
+          ...state.transcripts,
+          [key]: { ...state.transcripts[source]!, sessionKey: key },
+        },
+        connection: {
+          ...state.connection,
+          saved: {
+            at: Date.now(),
+            tasks: [key],
+            url: state.connection.gatewayUrl,
+            place: { item, offset: 0 },
+          },
+        },
+      }));
+    },
+    { source: TASK, key, item },
+  );
+}
+
 test("#3502: a reading place kept on a message of a call opens its row at that line", async ({
   page,
 }) => {
   await open(page);
-  await page.evaluate((key) => {
-    const { clawtrateFixture: host } = window as unknown as Host;
-    host.setState((state) => ({
-      ...state,
-      connection: {
-        ...state.connection,
-        saved: {
-          at: Date.now(),
-          tasks: [key],
-          url: state.connection.gatewayUrl,
-          place: { item: "call-cut-2", offset: 0 },
-        },
-      },
-    }));
-  }, TASK);
-  // The kept place is read when the task's chat is drawn.
-  await reopen(page);
+  await savedCall(page, BACKUP, "call-cut-2");
+  await openBackup(page);
   await expect(body(page, "call-cut")).toBeVisible();
   await expect(line(page, "call-cut-2")).toBeInViewport();
+});
+
+test("#6476: leaving at the latest message supersedes an older saved place inside a call", async ({
+  page,
+}) => {
+  await open(page);
+  await savedCall(page, TASK, "call-cut-2");
+  await reopen(page);
+  await expect(row(page, "call-cut")).toBeVisible();
+  await expect(body(page, "call-cut")).toBeHidden();
 });
 
 test("#3502: an opened row stays open when an earlier page moves it into another history section", async ({
@@ -492,12 +519,12 @@ test("#3502: an opened row stays open when an earlier page moves it into another
 });
 
 /**
- * The open task as a chat that ends in a call of 60 messages, longer than a drawn batch, with the
- * reader's place kept on its 51st message when `place`. Drawn anew by leaving and coming back.
+ * A chat that ends in a call of 60 messages, longer than a drawn batch. For a saved place,
+ * open the transcript in the other task for the first time in this window.
  */
 async function endsInLongCall(page: Page, place: boolean) {
   await page.evaluate(
-    ({ key, place }) => {
+    ({ key, target, place }) => {
       const { clawtrateFixture: host } = window as unknown as Host;
       host.setState((state) => {
         const t = state.transcripts[key]!;
@@ -542,7 +569,7 @@ async function endsInLongCall(page: Page, place: boolean) {
                 ...state.connection,
                 saved: {
                   at: Date.now(),
-                  tasks: [key],
+                  tasks: [target],
                   url: state.connection.gatewayUrl,
                   place: { item: "long-50", offset: 0 },
                 },
@@ -550,14 +577,21 @@ async function endsInLongCall(page: Page, place: boolean) {
             : state.connection,
           transcripts: {
             ...state.transcripts,
-            [key]: { ...t, items: [...before, ...said], hasMore: false, calls: [call] },
+            [target]: {
+              ...t,
+              sessionKey: target,
+              items: [...before, ...said],
+              hasMore: false,
+              calls: [call],
+            },
           },
         };
       });
     },
-    { key: TASK, place },
+    { key: TASK, target: place ? BACKUP : TASK, place },
   );
-  await reopen(page);
+  if (place) await openBackup(page);
+  else await reopen(page);
 }
 
 test("#3502: a chat that ends in a call longer than a drawn batch shows the call's row on its first paint", async ({

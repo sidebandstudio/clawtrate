@@ -129,9 +129,10 @@ import {
 } from "../../../../packages/ui/src/bots/setup-ask.ts";
 import { BotFiles } from "../components/BotFiles.tsx";
 import { ApprovalCard } from "../components/ApprovalCard.tsx";
-import { Composer, type ComposerNotice } from "../components/Composer.tsx";
+import { AppTag } from "../components/AppTile.tsx";
+import { Composer, type AppEdit, type ComposerNotice } from "../components/Composer.tsx";
 import { useKeyboardHeight, useOutside } from "../components/ComposerMenu.tsx";
-import { useReduceMotion } from "../components/motion.ts";
+import { useInFront, useReduceMotion } from "../components/motion.ts";
 import { ChatHeader, TitlePill } from "../components/ChatHeader.tsx";
 import { NavBar, useNavBar } from "../components/NavBar.tsx";
 import { ChatBackdrop } from "../components/ChatBackdrop.tsx";
@@ -245,7 +246,7 @@ import {
   type SyncPhase,
 } from "../presentation/strip.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
-import { liveFlags } from "../../../../packages/ui/src/live-flags.ts";
+import { liveFlags, taskInSync } from "../../../../packages/ui/src/live-flags.ts";
 import { useQuickSteps } from "../../../../packages/ui/src/actions/quick-steps.ts";
 import { currentRun, goesUnsaid, STILL_SENDING_MS } from "../../../../packages/ui/src/live.ts";
 import { useNothingNew } from "../../../../packages/ui/src/nothing-new.ts";
@@ -724,6 +725,7 @@ function RowView({
           ) : (
             row.replyTo && <ReplyQuote reference={row.replyTo} env={actions} />
           )}
+          {row.app && <AppTag id={row.app} />}
           {row.quotes && <SentReplyQuotes messageKey={row.id} quotes={row.quotes} />}
           {row.named !== undefined && <SentBy name={row.named} />}
         </>
@@ -1071,6 +1073,7 @@ export function Chat({
   onBack,
   onRead,
   autoFocus = false,
+  edit,
   at = null,
   backLabel,
   backMenu,
@@ -1102,6 +1105,7 @@ export function Chat({
   onRead: (task: Task) => void;
   /** The composer has focus as the chat opens: a task just created. */
   autoFocus?: boolean;
+  edit?: AppEdit | undefined;
   /** A message opened from Search, and what VoiceOver hears once it is in view. */
   at?: MessageGoal | null;
   /** Where Back goes, in words, when not to the bot's tasks: Search, for a task it opened. */
@@ -1328,19 +1332,20 @@ export function Chat({
   };
   const [infoReveal, setInfoReveal] = useState<BackReveal | null>(null);
   const obscured = covered || showingInfo;
-  // Under Task info or another screen nobody reads the chat: its task is held as nobody reading
-  // it, so a reply that comes meanwhile is left unread on every device (#5925). Followed the other
-  // way first, so the engine never sees it unfollowed.
+  // Under Task info, another screen or Control Center, the engine must leave replies unread.
+  // Follow the other way first so the engine never sees the task unfollowed.
+  const foreground = useInFront(true);
+  const unseen = obscured || !foreground;
   const { work } = runtime;
   useEffect(() => {
-    if (!work || !taskOpen || !obscured) return;
+    if (!work || !taskOpen || !unseen) return;
     work.follow(task.key, true);
     work.unfollow(task.key);
     return () => {
       work.follow(task.key);
       work.unfollow(task.key, true);
     };
-  }, [work, taskOpen, obscured, task.key]);
+  }, [work, taskOpen, unseen, task.key]);
   const visible = useRef(!obscured);
   useLayoutEffect(() => {
     const fits = extent.current.content <= extent.current.view - keyboardInset;
@@ -1353,10 +1358,13 @@ export function Chat({
       setAtEnd(true);
     }
   }, [obscured, unseenAt, transcriptFits, keyboardInset]);
-  useEffect(() => {
-    if (ready && !obscured) onRead(task);
-  }, [ready, task, onRead, obscured]);
-  useGatewayRead(state.connection, task, ready && !obscured, send);
+  useGatewayRead(
+    state.connection,
+    task,
+    taskOpen && !obscured && taskInSync(state, task.key),
+    send,
+    onRead,
+  );
   const current = liveFlags(state, phase, task.key).current;
   // A step that ends at once keeps its running words for a moment, in its card and the live line.
   const quick = useQuickSteps(transcript?.runs ?? [], current);
@@ -1422,6 +1430,7 @@ export function Chat({
   const [onOpen] = useState(() => (target: OpenTarget) => openTask.current?.(target));
   // A waiting message's buttons; Edit puts it back in the field, with its reply, and the focus.
   const [focusAt, setFocusAt] = useState(0);
+  const [asideAt, setAsideAt] = useState(0);
   const { drafts, attached, questions } = runtime;
   const draftKey = drafts.place(state.connection, task.key).key;
   const waitingId = transcript?.runs.find((run) => run.state === "waiting")?.id;
@@ -1513,11 +1522,13 @@ export function Chat({
     setOwn(active ? { draftKey, id, waitingId } : null);
     const words = drafts.get(draftKey);
     // The box's message waits aside while it answers, and comes back in front of a message.
+    const question = transcript?.questions.find((card) => card.id === id);
     const parks =
       active &&
       words !== "" &&
-      drafts.questionId(draftKey) === null &&
-      drafts.separateFor(draftKey) !== id;
+      (question?.questions.some((item) => item.secret)
+        ? drafts.questionId(draftKey) !== id
+        : drafts.questionId(draftKey) === null && drafts.separateFor(draftKey) !== id);
     const aside = [drafts.aside(draftKey), parks ? words : ""].filter(Boolean).join("\n");
     drafts.set(
       draftKey,
@@ -1539,9 +1550,11 @@ export function Chat({
     replying: actions.replying,
     replies,
     onEdited: (quote) => {
+      edit?.remove();
       if (quote) actions.env?.reply(quote);
       setFocusAt((count) => count + 1);
     },
+    onAside: () => setAsideAt((count) => count + 1),
   });
 
   // The one Try again, shared with the strip; `failed` is the task as its failure is said.
@@ -1553,6 +1566,7 @@ export function Chat({
     createLast<{
       connected: boolean;
       closed: boolean;
+      engine: boolean;
       canApprove: boolean;
       current: boolean;
       quick: ReadonlySet<string>;
@@ -1572,6 +1586,7 @@ export function Chat({
     () => ({
       connected: online,
       closed: state.connection.status === "disconnected",
+      engine: state.connection.engine === true,
       canApprove: state.connection.engine === true && state.connection.canApprove,
       current,
       quick,
@@ -3285,6 +3300,7 @@ export function Chat({
           <View style={actions.inlineQuote ? { display: "none" } : undefined}>
             <NeedsSubscriptionLine bot={bot} state={state} />
             <Composer
+              edit={edit}
               bot={bot}
               taskKey={task.key}
               transcript={transcript}
@@ -3301,6 +3317,7 @@ export function Chat({
               replyToId={actions.replying?.messageId ?? null}
               quote={actions.replying}
               focusAt={focusAt}
+              asideAt={asideAt}
               outside={outside}
               replyPreview={
                 // Until the chat is read, as when it opens again, its question may still be open.

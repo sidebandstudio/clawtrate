@@ -14,6 +14,8 @@
 //   olderruns=fail     a routine's first read of older runs fails; reading it again answers
 //   botomitted=<n>     a bot's own routine read counts n more it did not list
 //   unreadruns=<n>     nobody opened Morning digest's last n runs, until it is kept
+//   routinefiles=on|lost   an engine that keeps a routine's files: every chat holds one Delivery.xlsx
+//                      and two Plan.pdf, and Morning digest keeps notes.csv, or lost it
 //   old=<n>            each routine's old runs left n chats, which can be settled at once
 //   calendar=fail|partial   the calendar's read fails, or says it is partial
 // With `access=admin` (accounts.ts) the routines can be changed, and:
@@ -29,16 +31,25 @@ import { nextBriefAt, routineBlocked } from "./briefs.ts";
 import {
   changedFields,
   gatewayStamp,
+  isRoutineRunGuard,
+  MAX_ENGINE_ROUTINE_TEXT_BYTES,
   sameStamp,
   savedAs,
+  sha256Hex,
+  utf8Bytes,
+  utf8Length,
   type GatewayStamp,
 } from "@clawtrate/core";
 import type {
   BridgeCommand,
   ClawtrateState,
   NewRoutine,
+  OutgoingAttachmentInfo,
   Routine,
+  RoutineChatFile,
   RoutineFields,
+  RoutineFile,
+  RoutineFilesNamed,
   RoutineRun,
   RoutineSchedule,
   RoutinesState,
@@ -74,6 +85,8 @@ export type RoutineParams = {
   old?: number;
   /** How many of Morning digest's last runs nobody opened, on an engine that can tell. */
   unreadRuns?: number;
+  /** An engine that keeps a routine's files; `lost`: Morning digest's is gone. */
+  files?: "on" | "lost" | null;
 };
 
 const oneOf = <T extends string>(value: string | null, options: readonly T[]): T | null =>
@@ -108,6 +121,7 @@ export function routineParams(params: URLSearchParams): RoutineParams {
     botOmitted: Number(params.get("botomitted")) || 0,
     old: Number(params.get("old")) || 0,
     unreadRuns: Number(params.get("unreadruns")) || 0,
+    files: oneOf(params.get("routinefiles"), ["on", "lost"] as const),
   };
 }
 
@@ -232,6 +246,43 @@ export function unkeptRoutines(now: number): Routine[] {
   ];
 }
 
+const digestFile = (lost: boolean): RoutineFile => ({
+  id: "file-notes",
+  name: "notes.csv",
+  type: "text/csv",
+  size: 14_200,
+  ...(lost ? { lost: true as const } : {}),
+});
+
+/** What every chat holds with `routinefiles`, as the engine names them in an instruction. */
+function chatFilesNamed(now: number, text: string): RoutineFilesNamed {
+  const file = (id: string, name: string, size: number, minutes: number): RoutineChatFile => ({
+    ...{ id, name, type: "application/octet-stream", size, at: now - minutes * MINUTE },
+    by: minutes > 60 ? "person" : "bot",
+  });
+  const plans = [
+    file("file-plan-2", "Plan.pdf", 82_000, 20),
+    file("file-plan-1", "Plan.pdf", 91_000, 180),
+  ];
+  // One from a chat that read Gmail, for a bot on a model that can't have it.
+  const held = text.includes("Invoice.pdf");
+  return {
+    uses: [
+      ...(text.includes("Delivery.xlsx")
+        ? [file("file-delivery", "Delivery.xlsx", 23_400, 90)]
+        : []),
+      ...(held ? [file("file-invoice", "Invoice.pdf", 48_000, 20)] : []),
+    ],
+    ...(held && {
+      held: {
+        why: "This bot may have seen your Gmail, so it can't run on Free One. Choose another model.",
+        files: ["file-invoice"],
+      },
+    }),
+    choose: text.includes("Plan.pdf") ? [{ name: "Plan.pdf", files: plans }] : [],
+  };
+}
+
 export function fixtureRoutineList(now: number, params: RoutineParams): Routine[] {
   const lastDigest = at(now, NY, now > at(now, NY, 0, 8) ? 0 : -1, 8);
   // A bot past the 32 the client holds: its routine is listed under its id.
@@ -256,8 +307,11 @@ export function fixtureRoutineList(now: number, params: RoutineParams): Routine[
       name: "Morning digest",
       schedule: schedule({ expr: "0 8 * * 1-5", tz: NY }),
       text: "Summarise the notes I added yesterday, and list anything I need to answer today.",
+      ...(params.files ? { files: [digestFile(params.files === "lost")] } : {}),
       nextRunAt: nextWeekday8(now),
       lastRunAt: lastDigest,
+      // As long as its run took (`run`).
+      lastEndedAt: lastDigest + 2_600,
       lastStatus: "ok",
       runningAt: params.state === "running" ? now - 2 * MINUTE : null,
     }),
@@ -525,11 +579,26 @@ export function outsideList(now: number, params: RoutineParams) {
   };
 }
 
+// As for the engine's reviewed run, bind the work, its destination and its last run that wasn't skipped.
+function runGuard(row: Routine) {
+  if (row.textCut || row.cantReword || utf8Length(row.text) > MAX_ENGINE_ROUTINE_TEXT_BYTES)
+    return undefined;
+  const work = [
+    ...[row.id, row.botId, row.name, row.text, row.schedule, row.payload],
+    ...[row.target, row.sharedSessionKey, row.delivery, row.deliveryChannel],
+    ...[row.purpose, row.reads, row.deliver, row.madeBy],
+    row.lastStatus === "skipped" ? null : row.lastRunAt,
+  ];
+  return sha256Hex(utf8Bytes(JSON.stringify(work)));
+}
+
 /** One fixture bridge's answers to the routine commands, or undefined for any other command. */
 export function routineCommands(
   now: number,
   params: RoutineParams,
   outside = outsideList(now, params),
+  /** A file the window handed over (`attach`). */
+  attached?: (id: string) => OutgoingAttachmentInfo,
 ) {
   /** Creates in doubt whose write has not landed yet, by draft key. */
   const drafts = new Map<string, Routine>();
@@ -572,8 +641,9 @@ export function routineCommands(
     set: (state: ClawtrateState) => void,
   ): Promise<unknown> | undefined => {
     const { connection } = get();
+    const reviewed = command.type === "runRoutineNow" && "runGuard" in command;
     if (
-      connection.briefs &&
+      (connection.briefs || reviewed) &&
       (command.type === "setRoutineEnabled" ||
         command.type === "runRoutineNow" ||
         command.type === "removeRoutine" ||
@@ -681,26 +751,44 @@ export function routineCommands(
             ? savedAs(routine, routine.text, { input: command.input })
             : { status: "missing" };
         });
+      case "readRoutineFiles":
+        return later(100, () => chatFilesNamed(now, command.text));
+      case "addRoutineFile":
+        return later(200, () => {
+          const { fileName, mimeType, sizeBytes } = attached!(command.attachmentId);
+          return { id: command.attachmentId, name: fileName, type: mimeType, size: sizeBytes };
+        });
       case "checkRoutineUpdate":
         return later(300, () => null).then(() => {
           if (!bound(command.stamp)) throw new Error("Another gateway is connected now.");
           const routine = kept(command.id);
           return routine ? savedAs(routine, routine.text, command) : { status: "missing" };
         });
-      case "readRoutine":
+      case "readRoutine": {
+        const detail = () =>
+          kept(command.id) ??
+          outside.pending.find((row) => row.id === command.id) ??
+          outside.samples.find((row) => row.id === command.id) ??
+          null;
+        if (command.review === true) {
+          const press = { type: "runRoutineNow", stamp: command.stamp, listedOn: connection.hello };
+          if (routineBlocked(connection, press)) return Promise.resolve(null);
+          return answer(command.id, () => {
+            if (routineBlocked(get().connection, press)) return null;
+            const row = detail();
+            const guard = row && runGuard(row);
+            return guard ? { ...row, runGuard: guard } : row;
+          });
+        }
         // As the engine does: a read-back answered on another gateway is refused.
         return answer(command.id, () => null)
           .then(() => later(300, () => null))
           .then(() => {
             if (command.stamp !== undefined && !bound(command.stamp))
               throw new Error("Another gateway is connected now.");
-            return (
-              kept(command.id) ??
-              outside.pending.find((row) => row.id === command.id) ??
-              outside.samples.find((row) => row.id === command.id) ??
-              null
-            );
+            return detail();
           });
+      }
       case "updateRoutine": {
         if (!admin()) return Promise.resolve({ status: "not-sent", reason: "admin" });
         if (!bound(command.stamp))
@@ -791,7 +879,10 @@ export function routineCommands(
       }
       case "runRoutineNow": {
         const routine = kept(command.id);
-        if ((!connection.briefs && !admin()) || !routine)
+        const guard = command.runGuard;
+        if (reviewed && !isRoutineRunGuard(guard))
+          return Promise.resolve({ status: "not-sent", reason: "changed" });
+        if ((!reviewed && !connection.briefs && !admin()) || !routine)
           return Promise.resolve({ status: "not-sent", reason: "admin" });
         if (params.run === "already") return later(300, () => ({ status: "already-running" }));
         const notFound = () => ({
@@ -804,6 +895,12 @@ export function routineCommands(
           // Deleted before the request reached it: the gateway has no such job to run.
           const current = kept(routine.id);
           if (!current || removals.get(routine.id) !== removed) return notFound();
+          if (reviewed) {
+            const blocked = routineBlocked(get().connection, command);
+            if (blocked) return blocked;
+            if (guard !== runGuard(current))
+              return { status: "refused", error: "the routine has changed since." };
+          }
           const startedAt = Date.now();
           // Counted, as the gateway does, so two runs in one millisecond (a frozen clock) differ.
           const n = (manualRuns += 1);
@@ -907,6 +1004,9 @@ export function routineCommands(
       case "keepRoutine":
         unreadRuns = 0;
         return Promise.resolve({ status: "kept" });
+      // The sample data has none held for its bot team's chat.
+      case "readRoutineTeam":
+        return Promise.resolve({ status: "not-held" });
       case "readOldRuns":
         return answer(command.id, () =>
           Array.from({ length: params.old ?? 0 }, (_, n) => `${command.id}:old-${n}`).filter(

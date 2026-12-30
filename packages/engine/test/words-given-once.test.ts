@@ -1,159 +1,31 @@
 // What a start does with words the last engine was giving a bot when it ended without writing down
 // how that went, as on a full disk: they are given once, and the person decides about the rest.
-import { randomUUID } from "node:crypto";
-import { copyFileSync, existsSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
-import { ScriptedAgent, UnansweredError, type ScriptStep } from "@clawtrate/agents";
-import { expect, it, onTestFinished, vi } from "vitest";
-import { createTurnRunner, Live, MAX_ATTEMPTS, type Command } from "../src/index.ts";
-import { recordPath, testRecord } from "./helpers.ts";
-import { manualClock } from "./socket.ts";
+import { UnansweredError, type ScriptStep } from "@clawtrate/agents";
+import { expect, it, vi } from "vitest";
+import { MAX_ATTEMPTS, type Command } from "../src/index.ts";
+import {
+  ada,
+  ask,
+  chat,
+  fill,
+  HOLD,
+  killed,
+  SAID,
+  send,
+  settled,
+  type Engine,
+} from "./full-disk.ts";
 
-const HOLD: ScriptStep = { type: "pause", ms: 1 };
-const SAID: ScriptStep[] = [{ type: "say", pieces: ["Done."] }];
-const ask = (kind: "question" | "approval"): ScriptStep => ({
-  type: "ask",
-  id: "ask-1",
-  kind,
-  prompt: "Which one?",
-  options: kind === "approval" ? [{ id: "allow_once", label: "Allow" }] : [],
-});
 const maybe = (what: string, { bot = "Ada", who = bot }: { bot?: string; who?: string } = {}) =>
   `Clawtrate restarted before it could tell whether ${bot} got ${what}. ` +
   `Check what ${who} did before you send it again.`;
 
-/** An engine on the record at `path`, whose bot plays `turns`. */
-function start(path: string, turns: ScriptStep[][]) {
-  const record = testRecord(path, { newId: randomUUID });
-  const clock = manualClock();
-  clock.advance(10_000);
-  const held: (() => void)[] = [];
-  const sleep = () => new Promise<void>((resolve) => held.push(resolve));
-  const agent = new ScriptedAgent({ turns, clock: { sleep }, capabilities: { canSteer: true } });
-  /** What the bot's program is asked to take into a running turn: the test may hold or refuse it. */
-  const program = {
-    steered: [] as string[],
-    answered: [] as unknown[],
-    steer: undefined as (() => Promise<void>) | undefined,
-  };
-  const open = agent.openSession.bind(agent);
-  agent.openSession = async (input) => {
-    const session = await open(input);
-    const steer = session.steerTurn.bind(session);
-    const respond = session.respond.bind(session);
-    session.steerTurn = async (given) => {
-      program.steered.push(given.text);
-      await program.steer?.();
-      return steer(given);
-    };
-    session.respond = (given) => (program.answered.push(given.answer), respond(given));
-    return session;
-  };
-  const runner = createTurnRunner({
-    record,
-    agents: new Map([["scripted", agent]]),
-    resolveBot: async () => ({ folder: "/bots/ada", agent: "scripted", instructions: "Be brief." }),
-    live: new Live(),
-    clock,
-  });
-  const worker = record.startWorker({
-    handlers: runner.handlers,
-    wakes: runner.wakes,
-    now: clock.now,
-    wait: () => new Promise<void>(() => {}),
-  });
-  const close = async () => {
-    await runner.close();
-    await worker.stop();
-  };
-  onTestFinished(close);
-  const person = (kind: string, payload: Record<string, unknown>) => {
-    const made = record.commit({ id: randomUUID(), kind, payload, at: clock.now() });
-    if (made.receipt.error) throw new Error(made.receipt.error);
-    return made;
-  };
-  return { path, record, clock, agent, program, held, person, close };
-}
-type Engine = ReturnType<typeof start>;
-
-const send = (engine: Engine, taskId: string, text: string) =>
-  engine.person("message.send", { taskId, text });
-
-/** The bots Ada and June, and a chat with Ada. */
-function ada(turns: ScriptStep[][]) {
-  const engine = start(recordPath(), turns);
-  const db = new DatabaseSync(engine.path);
-  db.exec(`UPDATE bots SET name = 'Ada';
-    INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
-    VALUES ('bot-2', 'June', 'null', 'codex', 'full', 0, 'ready')`);
-  db.close();
-  const made = engine.person("task.create", { botId: "bot-1", title: "Work" });
-  return { engine, taskId: String(made.events[0]!.taskId) };
-}
-
-/**
- * The disk fills up: from now on the record refuses each write `refuses` picks, as SQLite refuses
- * one, as its transaction commits. A write of the worker's own has no command.
- */
-function fill(engine: Engine, refuses: (command: Command | undefined) => boolean) {
-  const exec = DatabaseSync.prototype.exec;
-  const commit = engine.record.commit.bind(engine.record);
-  let command: Command | undefined;
-  let writes = false;
-  engine.record.commit = (next) => {
-    command = next;
-    try {
-      return commit(next);
-    } finally {
-      command = undefined;
-    }
-  };
-  const spy = vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (
-    this: DatabaseSync,
-    sql,
-  ) {
-    if (sql.startsWith("BEGIN")) writes = sql === "BEGIN IMMEDIATE";
-    if (sql === "COMMIT" && writes && refuses(command))
-      throw Object.assign(new Error("database or disk is full"), { errcode: 13 });
-    return exec.call(this, sql);
-  });
-  onTestFinished(() => void spy.mockRestore());
-  return () => void spy.mockRestore();
-}
 /** The worker takes its next work, and nothing it writes after that goes through. */
 const outcomeRefused = () => {
   let own = 0;
   return (command: Command | undefined) => command === undefined && ++own > 1;
 };
 
-/** The engine killed now and started again, with room, on what the disk holds, after `sql` on it. */
-function killed(engine: Engine, turns: ScriptStep[][] = [SAID, SAID], sql?: string) {
-  const path = recordPath();
-  for (const end of ["", "-wal"])
-    if (existsSync(engine.path + end)) copyFileSync(engine.path + end, path + end);
-  vi.restoreAllMocks();
-  if (sql !== undefined) {
-    const db = new DatabaseSync(path);
-    db.exec(sql);
-    db.close();
-  }
-  return start(path, turns);
-}
-
-/** Long enough for what the engine has to do to be done: nothing here waits for a clock. */
-const settled = () => new Promise((resolve) => setTimeout(resolve, 60));
-
-/** The chat as the record has it: each message with how the run it started ended. */
-function chat(engine: Engine, taskId: string) {
-  const { messages, turns, requests } = engine.record.snapshot(taskId);
-  return {
-    messages: messages.map((message) => {
-      const own = turns.find((turn) => turn.messageId === message.id);
-      return [message.role, message.text, own?.failureMessage ?? own?.status];
-    }),
-    requests: requests.map(({ status }) => status),
-  };
-}
 const lines = (engine: Engine, taskId: string) =>
   engine.record
     .snapshot(taskId)

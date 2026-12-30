@@ -1048,30 +1048,53 @@ test("#4249: Activity shows every bot's attempts once the bot chosen is removed"
   await expect(rows).toHaveCount(2);
 });
 
-test("#4249: sending on Ask shows as Ask, says who approves, and today's emails are in Activity", async ({
-  page,
-}) => {
-  await connections(page, "asking");
-  await expect(
-    row(page, "desk@example.com").getByRole("img", { name: "Pip has access" }),
-  ).toBeVisible();
-  const shown = await account(page, "desk@example.com");
-  await expect(tab(page, "Pip")).toHaveAttribute("aria-selected", "true");
-  await expect(shown.getByTestId("access-send")).toHaveText("Ask");
-  await expect(shown.getByText("Requires your approval every time.")).toBeVisible();
-  await expect(shown.getByText("Not available yet.")).toHaveCount(0);
-  await expect(
-    shown.getByText("Only the person who connected this account can approve an email."),
-  ).toBeVisible();
-  await tab(page, "Otto").click();
-  await expect(shown.getByTestId("access-send")).toHaveText("Off");
-  await page.getByRole("button", { name: "Back to Connections" }).click();
-  await page.getByRole("button", { name: "Activity", exact: true }).click();
-  const rows = page.getByTestId("access-today").getByRole("listitem");
-  await expect(rows).toHaveCount(3);
-  await expect(rows.first()).toContainText("Pip · Send email");
-  await expect(rows.first()).toContainText("Refused");
-});
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
+  test.describe(`Save drafts explanation at ${size.name}`, () => {
+    test.use({ ...contextFor(size, "dark"), reducedMotion: "reduce" });
+
+    test("#4249: sending on Ask shows as Ask, says who approves, and today's emails are in Activity", async ({
+      page,
+    }) => {
+      await connections(page, "asking");
+      await expect(
+        row(page, "desk@example.com").getByRole("img", { name: "Pip has access" }),
+      ).toBeVisible();
+      const shown = await account(page, "desk@example.com");
+      await expect(tab(page, "Pip")).toHaveAttribute("aria-selected", "true");
+      await expect(shown.getByTestId("access-send")).toHaveText("Ask");
+      await expect(shown.getByText("Requires your approval every time.")).toBeVisible();
+      await expect(shown.getByText("Not available yet.")).toHaveCount(0);
+      // Save drafts' explanation says the same as the row (#6672).
+      const about = shown.getByRole("button", { name: "About Save drafts" });
+      const note = shown.getByText(/^Google has one permission/);
+      await about.click();
+      await expect(note).toBeVisible();
+      await expect(note).toContainText(
+        "An email goes only when Send email is on Ask and you approve that email.",
+      );
+      await picture(shown, `connections-draft-help-ask-dark-${size.name}.png`);
+      await page.keyboard.press("Escape");
+      await expect(
+        shown.getByText("Only the person who connected this account can approve an email."),
+      ).toBeVisible();
+      await tab(page, "Otto").click();
+      await expect(shown.getByTestId("access-send")).toHaveText("Off");
+      await about.click();
+      await expect(note).toBeVisible();
+      await expect(note).toHaveText(
+        "Google has one permission for drafts and sending, so it mentions sending. Save drafts alone never sends: a draft stays in Gmail until you send it.",
+      );
+      await picture(shown, `connections-draft-help-off-dark-${size.name}.png`);
+      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "Back to Connections" }).click();
+      await page.getByRole("button", { name: "Activity", exact: true }).click();
+      const rows = page.getByTestId("access-today").getByRole("listitem");
+      await expect(rows).toHaveCount(3);
+      await expect(rows.first()).toContainText("Pip · Send email");
+      await expect(rows.first()).toContainText("Refused");
+    });
+  });
+}
 
 test("#4249: Activity lists a bot's try on an account that isn't connected, without what the bot called it", async ({
   page,

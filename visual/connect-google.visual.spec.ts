@@ -11,6 +11,7 @@ import {
   openFixture,
   OTTO_DISK,
   picture,
+  pictureOnly,
   settingsPage,
   SIZES,
 } from "./fixture.ts";
@@ -142,6 +143,58 @@ test.describe("Google on a phone in landscape", () => {
     }
   });
 });
+
+/** The engine offers just these to connect from now on. */
+const offers = (page: Page, groups: ("mail" | "calendar")[]) =>
+  page.evaluate((groups) => {
+    type Fixture = { setState: (change: (state: ClawtrateState) => ClawtrateState) => void };
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, google: { groups, disconnect: true } },
+    }));
+  }, groups);
+
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
+  test.describe(`What can be connected changes at ${size.name}`, () => {
+    test.use({ ...contextFor(size, "dark"), reducedMotion: "reduce" });
+
+    test("#6515: Gmail chosen and gone leaves Calendar to choose, says so, and a sign-in starts only on a press", async ({
+      page,
+    }) => {
+      await connections(page, "on", "dark", "&ends=timed-out");
+      await connect(page);
+      await card(page).getByRole("checkbox", { name: "Gmail" }).check();
+      await offers(page, ["calendar"]);
+      const calendar = card(page).getByRole("checkbox", { name: "Calendar" });
+      await expect(card(page).getByRole("alert")).toHaveText(
+        "Gmail can't be connected here now. Check your choice.",
+      );
+      await expect(card(page).getByRole("checkbox")).toHaveCount(1);
+      await expect(calendar).not.toBeChecked();
+      await expect(google(page)).toHaveAttribute("aria-disabled", "true");
+      await pictureOnly(page).toHaveScreenshot(`connect-google-changed-dark-${size.name}.png`);
+      await calendar.check();
+      await google(page).click();
+      await expect(page.getByTestId("sign-in-ended")).toHaveText("Sign-in timed out. Try again.");
+      await offers(page, ["mail", "calendar"]);
+      await expect(page.getByTestId("sign-in-ended")).toHaveText("Sign-in timed out.");
+      await expect(card(page).getByRole("button", { name: "Try again" })).toHaveCount(0);
+      const review = card(page).getByRole("button", { name: "Review choices" });
+      await expect(review).toBeFocused();
+      await pictureOnly(page).toHaveScreenshot(`connect-google-review-dark-${size.name}.png`);
+      await review.click();
+      await expect(calendar).toBeChecked();
+      await expect(card(page).getByRole("checkbox", { name: "Gmail" })).not.toBeChecked();
+      await offers(page, []);
+      await expect(card(page).getByRole("alert")).toHaveText("Google can't be connected here now.");
+      await expect(google(page)).toHaveCount(0);
+      await pictureOnly(page).toHaveScreenshot(`connect-google-none-dark-${size.name}.png`);
+      await card(page).locator(".cx-foot").getByRole("button", { name: "Close" }).click();
+      await expect(card(page)).toHaveCount(0);
+      await expect(title(page)).toHaveText("Connections");
+    });
+  });
 
 for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
   for (const theme of ["dark", "light"] as const) {

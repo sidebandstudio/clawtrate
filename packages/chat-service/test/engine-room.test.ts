@@ -16,7 +16,6 @@ import {
   CALLS_KEPT,
   CLOSED,
   FRAMES_A_DAY,
-  HOLD_MS,
   IDLE_FRAMES_A_DAY,
   MAX_LATE,
   SIGN_IN_MS,
@@ -28,7 +27,7 @@ import {
   type Parts,
   type RoomSocket,
 } from "../src/handler.ts";
-import { DAY, KEEP_MS, MINUTE, sweep } from "../src/room.ts";
+import { DAY, HOLD_MS, KEEP_MS, MINUTE, sweep } from "../src/room.ts";
 import { engineKey, type EngineKey } from "./stand-ins.ts";
 
 afterEach(() => void vi.useRealTimers());

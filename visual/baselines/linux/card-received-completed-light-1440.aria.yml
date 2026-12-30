@@ -1,5 +1,7 @@
 - group:
   - text: "Message from Otto · Write a two-line entry for the house log: the weekly backup finished, 41 GB across three machines. Completed"
+  - button "Open this message in Otto's task": Open in Otto
+  - button "Raw"
   - list:
     - listitem:
       - text: Otto sent
@@ -8,5 +10,3 @@
     - listitem:
       - text: Marlow
       - paragraph: This run has finished.
-  - button "Open this message in Otto's task": Open in Otto
-  - button "Raw"

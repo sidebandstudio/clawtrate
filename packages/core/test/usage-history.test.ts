@@ -125,6 +125,24 @@ describe("the Usage page's view of what runs used", () => {
     ).not.toHaveProperty("costed");
   });
 
+  it("#6504: runs that gave a cost and no tokens are counted apart in the totals, for the runs shown", () => {
+    const used = history([
+      row(6, { counted: 3, runs: 3, costOnly: 2 }),
+      row(5, { botId: "bo", costOnly: 1, tokens: { read: 0, reread: 0, written: 0 } }),
+      row(4, { botId: "cy" }),
+    ]);
+    const totals = (bot?: string) =>
+      usageView(used, {
+        measure: "total",
+        grouping: "bot",
+        accounts: null,
+        ...(bot !== undefined && { bot }),
+      }).totals;
+    expect(totals()).toMatchObject({ runs: 5, costOnly: 3, total: 222 });
+    expect(totals("bo")).toMatchObject({ runs: 1, costOnly: 1, unreported: 0, total: 0 });
+    expect(totals("cy")).not.toHaveProperty("costOnly");
+  });
+
   it("#4655: chosen accounts, by bot, in one measure, and one bot's own trend", () => {
     const byBot = usageView(history(ROWS), {
       measure: "cached",

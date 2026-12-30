@@ -10,6 +10,7 @@ import {
   MAX_TASK_FILE_BYTES,
   TOO_MUCH_WAITING,
 } from "../wire/frames.ts";
+import { NO_ROOM } from "./no-room.ts";
 import type { OutgoingFile } from "./outgoing.ts";
 /**
  * The files put and not sent with a message add up to at most this many bytes, across the engine.
@@ -33,6 +34,8 @@ export interface StoredFile extends TaskFile {
   requestId: string | null;
   /** Who put it, or was given it back since: null for nobody the engine knows. */
   person: string | null;
+  /** Put for a routine's save, and in no message or draft since: that save takes it. */
+  forRoutine?: true;
   createdAt: number;
 }
 
@@ -61,6 +64,7 @@ export const toStored = (row: Record<string, unknown>): StoredFile => ({
   type: String(row.type),
   size: Number(row.size),
   person: row.person_id == null ? null : String(row.person_id),
+  ...(row.for_routine === 1 && { forRoutine: true as const }),
   createdAt: Number(row.created_at),
 });
 
@@ -119,7 +123,6 @@ export function putView(
  * (`StateView.heldFile`): the one answer, whatever the id is, so it never says where an id is.
  */
 export const FILE_NOT_HERE = "That file is not in this task.";
-const NO_ROOM = "This task has no room for more files.";
 
 /**
  * With a team, whether a file that waits to be sent, put by `person` or given back to them, is
@@ -303,7 +306,7 @@ export function endedCardFiles(db: DatabaseSync, events: readonly StoredEvent[])
 export const PUT_DECIDERS: Record<string, Decider> = {
   /** A file the `file.put` calls have stored, in its task and sent with no message yet. */
   "file.put"(state, command, newId) {
-    const { taskId, name, type, size, hash } = command.payload;
+    const { taskId, name, type, size, hash, forRoutine } = command.payload;
     const task = typeof taskId === "string" ? state.task(taskId) : undefined;
     if (task === undefined) return { refused: "That task does not exist." };
     const refusedName = nameRefusal(name);
@@ -322,7 +325,13 @@ export const PUT_DECIDERS: Record<string, Decider> = {
       return { refused: TOO_MUCH_WAITING };
     const file = { id: newId(), name: name as string, type, size };
     return {
-      events: [{ kind: "file.put", taskId: task.id, payload: { file, hash } }],
+      events: [
+        {
+          kind: "file.put",
+          taskId: task.id,
+          payload: { file, hash, ...(forRoutine === true && { forRoutine }) },
+        },
+      ],
       effects: [],
     };
   },
@@ -368,15 +377,17 @@ export const PUT_DECIDERS: Record<string, Decider> = {
 
 export const PUT_PROJECTORS: Record<string, Projector> = {
   "file.put"(db, event) {
-    const { file, hash, requestId } = event.payload as {
+    const { file, hash, requestId, forRoutine } = event.payload as {
       file: TaskFile;
       hash: string;
       requestId?: string;
+      forRoutine?: true;
     };
     db.prepare(
       `INSERT INTO files
-         (id, task_id, message_id, name, type, size, hash, created_at, request_id, person_id)
-       VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, task_id, message_id, name, type, size, hash, created_at, request_id, person_id,
+          for_routine)
+       VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       file.id,
       event.taskId,
@@ -387,15 +398,17 @@ export const PUT_PROJECTORS: Record<string, Projector> = {
       event.occurredAt,
       requestId ?? null,
       speakerColumns(db, event.payload.speaker)[0],
+      forRoutine === true ? 1 : null,
     );
   },
   /**
    * A taken-back message's files, put and not sent again under the same ids, kept from now, and
-   * theirs who took it back.
+   * theirs who took it back: a draft has them, so no routine's save takes them.
    */
   "files.returned"(db, event) {
     db.prepare(
-      `UPDATE files SET message_id = NULL, created_at = ?1, kept_at = ?1, person_id = ?2
+      `UPDATE files SET message_id = NULL, created_at = ?1, kept_at = ?1, person_id = ?2,
+         for_routine = NULL
        WHERE message_id = ?3`,
     ).run(
       event.occurredAt,
@@ -404,7 +417,9 @@ export const PUT_PROJECTORS: Record<string, Projector> = {
     );
   },
   "files.kept"(db, event) {
-    const keep = db.prepare("UPDATE files SET kept_at = ? WHERE id = ? AND message_id IS NULL");
+    const keep = db.prepare(
+      "UPDATE files SET kept_at = ?, for_routine = NULL WHERE id = ? AND message_id IS NULL",
+    );
     for (const id of event.payload.fileIds as string[]) keep.run(event.occurredAt, id);
   },
   "file.dropped"(db, event) {
@@ -422,15 +437,21 @@ export const PUT_PROJECTORS: Record<string, Projector> = {
 export function copyFiles(db: DatabaseSync, event: StoredEvent): void {
   const copies = Array.isArray(event.payload.copies) ? (event.payload.copies as FileCopy[]) : [];
   // Only a handoff between two tasks of the same bot sets this, from its recorded binding.
+  const { copiedFromRoutine } = event.payload;
   const source =
     typeof event.payload.copiedFromTask === "string" ? event.payload.copiedFromTask : event.taskId;
+  // A routine's run is given the copies its routine keeps, which are in no task.
+  const held =
+    typeof copiedFromRoutine === "string"
+      ? { where: "check_in_files WHERE id = ? AND check_in_id = ?", of: copiedFromRoutine }
+      : { where: "files WHERE id = ? AND task_id = ?", of: source };
   for (const { id, from } of copies) {
     const made = db
       .prepare(
         `INSERT INTO files (id, task_id, message_id, name, type, size, hash, created_at)
-         SELECT ?, ?, ?, name, type, size, hash, ? FROM files WHERE id = ? AND task_id = ?`,
+         SELECT ?, ?, ?, name, type, size, hash, ? FROM ${held.where}`,
       )
-      .run(id, event.taskId, String(event.payload.messageId), event.occurredAt, from, source);
+      .run(id, event.taskId, String(event.payload.messageId), event.occurredAt, from, held.of);
     if (made.changes !== 1) throw new Error(`${event.kind} copies no file`);
   }
 }

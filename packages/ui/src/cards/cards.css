@@ -636,6 +636,41 @@
   margin-top: 2px;
 }
 
+/* Keep the shortcut outside the disclosure. If the two don't fit, give the action its own line. */
+.peer-send:has(> .button) {
+  flex-flow: row wrap;
+  justify-content: center;
+  gap: 4px 8px;
+}
+
+.peer-send > .peer-line {
+  margin-top: 0;
+}
+
+.peer-send:has(> .button) > .peer-line {
+  width: fit-content;
+  max-width: 100%;
+}
+
+.peer-send > .button {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Give the name its space before the excerpt. Only an overlong name is cut. */
+.peer-send > :is([data-state="sent"], [data-state="replied"]) > summary:has(.peer-line-first) {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, max-content) minmax(0, 1fr) auto auto;
+}
+
+.peer-send > :is([data-state="sent"], [data-state="replied"]) .peer-line-who {
+  flex-shrink: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .peer-line > summary {
   position: relative;
   display: flex;
@@ -802,10 +837,20 @@
   list-style-type: disc;
 }
 
+/* What it offers, over the exchange: in reach under the line, however long the messages are. */
 .peer-line-body > .card-actions {
   row-gap: 6px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.peer-line-body > .raw-panel {
+  margin: 0 0 10px;
+}
+
+.peer-line-body > .card-actions ~ .exchange:last-child > .exchange-item:last-child {
+  padding-bottom: 0;
 }
 
 /* A message no card accounts for: a line that opens. */
@@ -826,6 +871,15 @@
 
 .event-details .event-body .card-actions {
   margin-top: 10px;
+}
+
+/* A bot's own message, with what it offers over its words. */
+.event-details[data-received] .event-body .card-actions {
+  margin: 0 0 10px;
+}
+
+.event-details[data-received] .event-body .raw-panel {
+  margin: 0 0 10px;
 }
 
 /* A task a bot started (F-587): the Messaged frame, always open, so its title, brief and Open
@@ -1138,6 +1192,15 @@
   padding: 0 16px;
 }
 
+.card .request-actions .button[data-read] {
+  height: auto;
+  min-height: 36px;
+  max-width: 100%;
+  padding-block: var(--space-2);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .card .request-foot {
   margin: 10px 0 0;
   font-size: var(--text-sm);
@@ -1198,6 +1261,17 @@
   font-size: var(--text-md);
   line-height: 1.5;
   color: var(--text-muted);
+}
+
+.card .unsent-answer {
+  max-height: 40vh;
+  overflow-y: auto;
+  margin: var(--space-3) 0 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-pane);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .card .request-ended {
@@ -1545,7 +1619,7 @@
   color: var(--text-muted);
 }
 
-.card .own-answer .icon-button {
+.card .own-answer .icon-button:where(:not([data-variant="quiet"])) {
   background: var(--bg-inverse);
   box-shadow: none;
   color: var(--text-inverse);
@@ -1646,6 +1720,18 @@
     margin-top: 2px;
   }
 
+  /* When a queued run was due and what it waits for: a line of its own, whole. */
+  .messaged[data-due] > summary > .state {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    margin-top: 2px;
+    white-space: normal;
+  }
+
+  .messaged[data-due] .messaged-first {
+    grid-row: 3;
+  }
+
   .messaged[open] .messaged-first {
     display: none;
   }
@@ -1685,6 +1771,7 @@
 
 [data-input="touch"] .messaged > summary,
 [data-input="touch"] .peer-line > summary,
+[data-input="touch"] .peer-send > .button,
 [data-input="touch"] .card.request[data-resolved] > summary,
 [data-input="touch"] .card .request-full > summary {
   min-height: var(--tap-min);

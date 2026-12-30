@@ -13,6 +13,7 @@ import {
   type BotWeek,
   type GatewayAccount,
   type LimitWindow,
+  type Task,
   type UsageGrouping,
   type UsageHistory,
   type UsageRange,
@@ -36,8 +37,14 @@ import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { focusNextFrame } from "../chat-focus.ts";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { canChangeBots } from "../bots/line-words.ts";
-import { LOW_LEFT, providerName, providerPlan, subscriptionGroups } from "../bots/runs-on-words.ts";
-import { ENGINE_AGENT_NAMES } from "../bots/words.ts";
+import {
+  LOW_LEFT,
+  providerName,
+  providerPlan,
+  REMOVED,
+  removedName,
+  subscriptionGroups,
+} from "../bots/runs-on-words.ts";
 import { fullDate, machineName } from "../format.ts";
 import { isNotAvailable } from "../NotAvailable.tsx";
 import { railTaskTitle } from "../rail-task-title.ts";
@@ -74,6 +81,7 @@ import {
 } from "../usage/words.ts";
 import {
   bucketName,
+  costOnlyLine,
   countedFromLine,
   drawnLines,
   FIGURE_NAMES,
@@ -235,15 +243,18 @@ function ReadAgain({ at, onRead }: { at: number; onRead: () => void }) {
 
 /**
  * What a subscription is called: its agent's program, and the name a person gave it; a removed one
- * by its last name; one not recorded.
+ * by its last name, marked, as a new one can have the same; one not recorded.
  */
 function accountNamer(accounts: readonly GatewayAccount[]): Names["account"] {
   return (key, removed) => {
     const account = accounts.find((each) => each.id === key);
     if (account) return providerName(account, accounts);
     if (key === UNKNOWN_ACCOUNT) return "Provider not recorded";
-    const agent = removed && (ENGINE_AGENT_NAMES[removed.agent] ?? removed.agent);
-    return [agent || "A removed provider", removed?.name].filter(Boolean).join(" · ");
+    if (!removed?.agent) return "A removed provider";
+    const { agent, name } = removed;
+    // An agent's own can't be removed: it isn't listed while its program isn't there.
+    const own = key === agent || key === `${agent}:${agent}`;
+    return `${removedName(agent, name)}${own ? "" : REMOVED}`;
   };
 }
 
@@ -304,12 +315,14 @@ function Chart({
   );
   const shownAt = at ?? last;
   const when = (i: number) => bucketName(view.starts[i]!, view.every, zone, true);
+  // A gap in the whole range has the same reason on every line.
+  const gap = (i: number) => MISSING_WORDS[lines[0]?.missing[i] ?? "uncounted"];
   const spoken = (i: number) =>
     [
       when(i),
       ...(view.known[i]
         ? lines.map((line) => `${line.name} ${saidValue(kind, line.values[i]!, line.missing[i]!)}`)
-        : [MISSING_WORDS.uncounted.toLowerCase()]),
+        : [gap(i).toLowerCase()]),
     ].join(", ");
   const pick = (clientX: number, box: DOMRect) =>
     setAt(Math.min(last, Math.max(0, Math.round((last * (clientX - box.left)) / box.width))));
@@ -427,7 +440,7 @@ function Chart({
               </div>
             ))
           ) : (
-            <div>{MISSING_WORDS.uncounted}</div>
+            <div>{gap(at)}</div>
           )}
         </div>
       )}
@@ -517,9 +530,21 @@ function Spark({ values, tone }: { values: readonly (number | null)[]; tone: num
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 
+/** A cut is a boundary in the requested range, even when no rows fit. */
+function cutLine({ starts, cut, range }: UsageHistory) {
+  if (cut === undefined) return null;
+  const unit = range === "24h" ? "hour" : "day";
+  const count = starts.indexOf(cut);
+  if (count === starts.length - 1) return `Even the latest ${unit} has too much data to show.`;
+  return count === 1
+    ? `The first ${unit} is missing from this range.`
+    : `The first ${count} ${unit}s are missing from this range.`;
+}
+
 /** Behind the "i": what the figures count, the tokens in full, the price and what is missing. */
 function Measured({
   tokens,
+  known,
   cost,
   note,
   history,
@@ -528,6 +553,8 @@ function Measured({
   onClose,
 }: {
   tokens: UsageView;
+  /** Whether any run said its tokens, or there was no run: if not, each is a dash. */
+  known: boolean;
   /** The API equivalent in figures, or a dash where nothing has a price. */
   cost: string;
   /** What the figure says under it: how much has a price, or why there is no value. */
@@ -543,12 +570,11 @@ function Measured({
     totals.unreported > 0
       ? `${fullCount(totals.unreported)} ${plural(totals.unreported, "run", "runs")} didn't report what ${plural(totals.unreported, "it", "they")} used, so ${plural(totals.unreported, "it isn't", "they aren't")} in any figure.`
       : null,
+    totals.costOnly ? costOnlyLine(totals.costOnly) : null,
     totals.partly > 0
       ? `${fullCount(totals.partly)} ${plural(totals.partly, "run", "runs")} reported only part of what ${plural(totals.partly, "it", "they")} used.`
       : null,
-    tokens.more
-      ? "The oldest part of this range had too many runs to read at once, so it shows as unknown."
-      : null,
+    cutLine(history),
     counted !== null && counted > history.starts[0]! ? countedFromLine(counted) : null,
     `Read ${readWhen(at, now)}.`,
   ].filter((each) => each !== null);
@@ -569,7 +595,7 @@ function Measured({
           <SettingsCard testId="usage-breakdown">
             {parts.map(([name, n]) => (
               <SettingsRow key={name} title={name}>
-                {totals.runs > 0 && totals.unreported === totals.runs ? "–" : fullCount(n)}
+                {known ? fullCount(n) : "–"}
               </SettingsRow>
             ))}
           </SettingsCard>
@@ -625,14 +651,14 @@ const PRICES_READ = new Date(`${PRICE_SOURCES.claude.read}T12:00:00`).toLocaleDa
 /** Under the API equivalent: that nobody owes it, and how much of the use it covers, unless all. */
 export const costNote = (covered: number) =>
   covered < 1
-    ? `Not a bill · Prices cover ${Math.min(99, Math.max(1, Math.floor(covered * 100)))}% of tokens`
+    ? `Not a bill · Prices cover ${Math.min(99, Math.max(covered > 0 ? 1 : 0, Math.floor(covered * 100)))}% of tokens`
     : "Not a bill";
 
 /**
  * The large figures, each choosing what the chart shows; the lines; the chart; its range and View
  * data. What the figures count, and what is missing from them, is behind the "i".
  */
-function Report({
+export function Report({
   report,
   history,
   at,
@@ -689,12 +715,20 @@ function Report({
       : null,
     now - at > OLD_READING_MS ? `Read ${readWhen(at, now)}` : null,
   ].filter((each) => each !== null);
+  const cut = cutLine(history);
   const nothing = empty
-    ? history.ran === false
-      ? (["Nothing used yet", "What your bots use shows here after their first reply."] as const)
-      : (["No recorded usage", "Try a different account or date range."] as const)
+    ? cut
+      ? (["Usage unavailable", cut] as const)
+      : history.ran === false
+        ? (["Nothing used yet", "What your bots use shows here after their first reply."] as const)
+        : (["No recorded usage", "Try a different account or date range."] as const)
     : none[figure] === "unreported"
-      ? (["Not reported", "The work in this range didn't report what it used."] as const)
+      ? ([
+          "Not reported",
+          tokens.totals.costOnly
+            ? "The work in this range didn't report its tokens."
+            : "The work in this range didn't report what it used.",
+        ] as const)
       : none[figure] === "unpriced"
         ? (["No published price", "The models used in this range have none."] as const)
         : null;
@@ -727,9 +761,15 @@ function Report({
           </button>
         </span>
       </div>
+      {cut && !empty && (
+        <p className="u-hint" role="status">
+          Partial totals. {cut}
+        </p>
+      )}
       {measured && (
         <Measured
           tokens={tokens}
+          known={none.total === null}
           cost={valueText("cost", none.cost ? null : value.cost, true)}
           note={note("cost")}
           history={history}
@@ -905,7 +945,15 @@ function AccountsChoice({
         disabled={chosen === null && all.length < 2}
         onClick={() => setOpen((now) => !now)}
       >
-        <span>{caption}</span>
+        {/* A long name is cut before its mark, never the mark. */}
+        {caption.endsWith(REMOVED) ? (
+          <>
+            <span>{caption.slice(0, -REMOVED.length)}</span>
+            <span className="u-scope-mark">{REMOVED}</span>
+          </>
+        ) : (
+          <span>{caption}</span>
+        )}
         <ChevronIcon />
       </button>
       {open && (
@@ -1300,6 +1348,10 @@ function ByBot({
           const where = account === null ? bot.theme : names.account(account);
           const counted = known || (bot.createdAt ?? 0) >= since;
           const none = valueText(figure, counted ? 0 : null);
+          const missing =
+            history.cut !== undefined && (bot.createdAt ?? 0) < history.cut
+              ? "omitted"
+              : "uncounted";
           return (
             <div key={bot.id} className="u-bot-row">
               <button
@@ -1307,7 +1359,7 @@ function ByBot({
                 className="u-bot"
                 data-bot={bot.id}
                 data-testid="usage-bot"
-                aria-label={`${[bot.name, where, counted ? none : MISSING_WORDS.uncounted].filter(Boolean).join(", ")}. Open its usage.`}
+                aria-label={`${[bot.name, where, counted ? none : MISSING_WORDS[missing]].filter(Boolean).join(", ")}. Open its usage.`}
                 onClick={() => onOpen(bot.id)}
               >
                 <Face bot={bot} className="u-bot-face" />
@@ -1323,8 +1375,8 @@ function ByBot({
                 </span>
                 <b
                   className="u-bot-total"
-                  data-none={counted ? undefined : "uncounted"}
-                  title={counted ? undefined : MISSING_WORDS.uncounted}
+                  data-none={counted ? undefined : missing}
+                  title={counted ? undefined : MISSING_WORDS[missing]}
                 >
                   {none}
                 </b>
@@ -1351,6 +1403,7 @@ function WhatUsed({
   since,
   at,
   accounts,
+  on,
   names,
 }: {
   bot: Bot;
@@ -1358,6 +1411,8 @@ function WhatUsed({
   /** When the page's figures were read: these are read with them. */
   at: number;
   accounts: readonly string[] | null;
+  /** The accounts its runs were on. */
+  on: readonly Account[];
   names: Names;
 }) {
   const bridge = useBridge();
@@ -1379,7 +1434,10 @@ function WhatUsed({
   }, [bridge, key]);
   const held = answer?.key === key ? answer : null;
   const known = state.accounts.accounts;
-  const tasks = Object.values(state.tasksByBot).flat();
+  // By its key, so that naming each of the bot's tasks doesn't go through all of them again.
+  const tasks = new Map<string, Task>();
+  for (const task of Object.values(state.tasksByBot).flat())
+    if (task && !tasks.has(task.key)) tasks.set(task.key, task);
   const cards =
     held?.counts &&
     planCards(
@@ -1396,7 +1454,7 @@ function WhatUsed({
         bot: () => bot.name,
         routine: (id) => state.routines.routines.find((each) => each.id === id)?.name ?? null,
         task: (id) => {
-          const task = tasks.find((each) => each?.key === id);
+          const task = tasks.get(id);
           return task ? railTaskTitle(task) : null;
         },
         machine: (id) => state.workMachines?.find((each) => each.id === id)?.name ?? null,
@@ -1434,13 +1492,13 @@ function WhatUsed({
       ) : (
         cards.map((card) => {
           const [worksOn, id] = JSON.parse(card.key) as [string | null, string | null];
-          const account = worksOn === null ? known.find((each) => each.id === id) : undefined;
+          const account = worksOn === null ? on.find((each) => each.key === id) : undefined;
           return (
             <SettingsCard key={card.key} testId="usage-work">
               {cards.length > 1 && (
                 <SettingsRow
-                  agent={card.agent ?? undefined}
-                  title={account ? names.account(account.id) : card.name}
+                  agent={card.agent ?? account?.agent}
+                  title={account ? names.account(account.key, account) : card.name}
                 />
               )}
               {card.rows.map((row) => (
@@ -1496,6 +1554,8 @@ export function useUsagePage({
   const [figure, setFigure] = useState<UsageFigureKind>("total");
   const [grouping, setGrouping] = useState<UsageGrouping>("account");
   const [accounts, setAccounts] = useState<string[] | null>(null);
+  // The removed ones named so far: only the runs of a range say what one was called (#6921).
+  const [named, setNamed] = useState<ReadonlyMap<string, Account>>(new Map());
   const [bot, setBot] = useState<string | null>(null);
   if (!active && !away && bot !== null) setBot(null);
   const [answered, setAnswered] = useState<typeof asked>(null);
@@ -1536,8 +1596,16 @@ export function useUsagePage({
   const all = new Map<string, Account>(
     known.map((each) => [each.id, { key: each.id, agent: each.provider }]),
   );
-  for (const each of report?.tokens.accounts ?? []) if (!all.has(each.key)) all.set(each.key, each);
-  for (const key of accounts ?? []) if (!all.has(key)) all.set(key, { key, agent: "" });
+  const removed = (report?.tokens.accounts ?? []).filter((each) => !all.has(each.key));
+  for (const each of removed) all.set(each.key, each);
+  const fresh = removed.filter(({ key, name }) => {
+    const was = named.get(key);
+    return !was || (name !== undefined && name !== was.name);
+  });
+  if (fresh.length > 0)
+    setNamed(new Map([...named, ...fresh.map((each) => [each.key, each] as const)]));
+  for (const key of accounts ?? [])
+    if (!all.has(key)) all.set(key, named.get(key) ?? { key, agent: "" });
   // The only one there is, is all of them: nothing more to show.
   const some = all.size > 1 ? accounts : null;
   const byAccount = grouping === "account" || bot !== null;
@@ -1660,6 +1728,7 @@ export function useUsagePage({
               since={history.starts[0]!}
               at={read.at!}
               accounts={accounts}
+              on={on}
               names={names}
             />
           )}

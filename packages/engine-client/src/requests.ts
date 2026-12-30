@@ -13,9 +13,12 @@ import { KEY_GONE, KEY_UNREADABLE } from "@clawtrate/engine/key-words";
 import { MARK_WORDS } from "@clawtrate/engine/mark-words";
 import {
   ASK_END_KINDS,
+  FAULT_LINE,
+  FAULT_UNKNOWN,
   isConnectionRefusal,
   LINK_ARCHIVED,
   LINK_GONE,
+  type AppRecord,
   type AskEndKind,
   type ClientFrame,
   type Payload,
@@ -46,6 +49,8 @@ export class EngineRefusal extends Error {
   readonly connectionId: string | undefined;
   readonly weekLimit: WeekLimitRefused | undefined;
   readonly oldest: string | undefined;
+  /** With `app-record-changed`: the record that moved on, as it is now. */
+  readonly record: { id: string; now: AppRecord | null } | undefined;
 
   constructor(
     reason: string,
@@ -55,6 +60,7 @@ export class EngineRefusal extends Error {
     connectionId?: string,
     weekLimit?: WeekLimitRefused,
     oldest?: string,
+    record?: { id: string; now: AppRecord | null },
   ) {
     super(reason);
     this.name = "EngineRefusal";
@@ -65,18 +71,28 @@ export class EngineRefusal extends Error {
     this.connectionId = kind === "already-connected" ? connectionId : undefined;
     this.weekLimit = weekLimit;
     this.oldest = oldest;
+    this.record = record;
   }
 }
 
 /** A result frame's `kind`, only one this client knows: a newer engine's other kinds are dropped. */
 const kindOf = (kind: unknown): RefusalKind | undefined =>
   kind === "active-run" ||
+  kind === "new-messages" ||
   kind === "undo-blocked" ||
   kind === "undo-unfinished" ||
   kind === "undo-unknown" ||
-  kind === "group-unavailable"
+  kind === "group-unavailable" ||
+  kind === "app-record-changed"
     ? kind
     : undefined;
+
+/**
+ * What the engine said of a request that failed. One from before `FAULT_LINE` says "failed" alone,
+ * and may have kept a write all the same: only a read changed nothing.
+ */
+const saidOf = (reason: string, t: Request["t"]): string =>
+  reason !== "failed" ? reason : t === "read" ? FAULT_LINE : FAULT_UNKNOWN;
 
 /** What has become of a task a link is refused for, by the engine's own sentence for it. */
 export const linkStateOf = (reason: string): RefusedLinkState | undefined =>
@@ -123,10 +139,15 @@ type Support = Pick<
   | "briefs"
   | "briefRoutines"
   | "routineGuards"
+  | "routineFiles"
+  | "routineSkip"
   | "proposalReceipts"
   | "botTeamProposals"
   | "botEdits"
   | "queueSends"
+  | "sendsAsRun"
+  | "copySource"
+  | "retryTargets"
 >;
 
 /** A command may already have taken effect. Never try it again where its fields would be ignored. */
@@ -139,11 +160,18 @@ export function canRepeat(
   },
   now: Support,
 ): boolean {
+  if (payload.copySource !== undefined && now.copySource !== true) return false;
   // A message asked to wait would steer on an engine that ignores `queue`.
   if (kind === "message.send" && payload.queue === true && now.queueSends !== true) return false;
+  // One held to its failed run's plan and computer would run wherever its bot is now.
+  if (kind === "message.send" && payload.retryOn !== undefined && now.retryTargets !== true)
+    return false;
+  if (kind === "message.send" && payload.asRun !== undefined && now.sendsAsRun !== true)
+    return false;
   if (kind === "message.send" && Array.isArray(payload.quotes) && payload.quotes.length)
     return now.replyQuotes === true;
   if (kind === "bot.update" && payload.edit !== undefined) return now.botEdits === true;
+  if (kind === "checkin.skip") return now.routineSkip === true;
   if (
     (kind === "checkin.update" || kind === "checkin.remove") &&
     payload.ifChange !== undefined &&
@@ -156,6 +184,8 @@ export function canRepeat(
   if (kind !== "checkin.create" && kind !== "checkin.update") return true;
   // A press on a proposal's card goes only where its receipt is written with it.
   if (payload.proposal !== undefined && now.proposalReceipts !== true) return false;
+  // An engine that doesn't keep a routine's files would save it without them.
+  if (payload.files !== undefined && now.routineFiles !== true) return false;
   const { purpose, reads, deliver, taskId } = payload;
   if (purpose !== "brief" && reads === undefined && deliver === undefined) return true;
   if (now.briefs !== true) return false;
@@ -383,13 +413,16 @@ export function createRequests(prefix: string, support: () => Support = () => ({
           frame.t === "result" && frame.kind === "week-limit" ? refusedWeekLimit(frame) : null;
         return entry.reject(
           new EngineRefusal(
-            frame.reason,
+            saidOf(frame.reason, entry.frame.t),
             taskId,
             linkStateOf(frame.reason),
             kind,
             connectionId,
             weekLimit ?? undefined,
             oldest,
+            frame.t === "result" && frame.recordId !== undefined && frame.record !== undefined
+              ? { id: frame.recordId, now: frame.record }
+              : undefined,
           ),
         );
       }

@@ -4,6 +4,7 @@
 // names a folder, an environment, a program home, a subscription's sign-in or a token: the machine
 // runs its own program with its own sign-in (`work.ts`). The engine's tools reach this engine back
 // through `tool` frames, which this side answers with the session's token, kept here.
+import { isPlainlyShown } from "@clawtrate/agents/text";
 import { createHash, randomUUID } from "node:crypto";
 import { request } from "node:http";
 import { isDeepStrictEqual } from "node:util";
@@ -212,6 +213,7 @@ export interface MachineHub {
 export type SignInState = Exclude<AgentState, "looking">;
 const SIGN_IN_STATES: readonly string[] = [
   "ready",
+  "needs-plan",
   "not-signed-in",
   "not-found",
   "unchecked",
@@ -414,6 +416,8 @@ function fitsEvent(event: Members): boolean {
       );
     case "turn_started":
       return isText(turnId);
+    case "turn_settings":
+      return isText(turnId) && maybe(event.model, isName) && maybe(event.effort, isName);
     case "message":
       return (
         isText(turnId) && isText(id) && isText(event.text) && typeof event.streaming === "boolean"
@@ -453,7 +457,8 @@ function fitsEvent(event: Members): boolean {
         maybe(event.text, (text) => isText(text) && text.length <= CARD_TEXT_MAX_CHARS) &&
         maybe(event.textCut, (cut) => cut === true) &&
         maybe(event.ruleAsked, (asked) => asked === true) &&
-        maybe(event.secret, (secret) => secret === true)
+        maybe(event.secret, (secret) => secret === true) &&
+        maybe(event.optionsOnly, (only) => only === true)
       );
     case "turn_ended": {
       if (!isText(turnId)) return false;
@@ -559,7 +564,7 @@ const ACTION_KINDS = new Set(["command", "file_change", "tool", "access"]);
  */
 function actionOf(value: unknown): RequestAction | undefined {
   if (!isObject(value) || !ACTION_KINDS.has(value.kind as string)) return undefined;
-  const { command, paths, tool, reason, exact } = value;
+  const { command, paths, tool, reason, botReason, folder, place, exact, readScope } = value;
   const fits =
     maybe(command, (text) => isText(text) && text.length <= APPROVAL_CHARS) &&
     maybe(
@@ -568,6 +573,17 @@ function actionOf(value: unknown): RequestAction | undefined {
     ) &&
     maybe(tool, isName) &&
     maybe(reason, isText) &&
+    maybe(botReason, (flag) => flag === true) &&
+    maybe(folder, (path) => isText(path) && path.length <= APPROVAL_CHARS) &&
+    maybe(
+      place,
+      (at) =>
+        isObject(at) &&
+        isLine(at.name) &&
+        isLine(at.folder) &&
+        maybe(at.search, (flag) => flag === true) &&
+        maybe(at.asGiven, (flag) => flag === true),
+    ) &&
     maybe(exact, (flag) => flag === true);
   if (!fits) return undefined;
   return {
@@ -575,7 +591,34 @@ function actionOf(value: unknown): RequestAction | undefined {
     ...(command !== undefined && { command: command as string }),
     ...(paths !== undefined && { paths: [...(paths as string[])] }),
     ...(tool !== undefined && { tool: tool as string }),
+    ...(value.kind === "tool" && isLine(value.server) && { server: value.server }),
     ...(reason !== undefined && { reason: shortened(reason as string) }),
+    ...(reason !== undefined && botReason === true && { botReason }),
+    ...(folder !== undefined && { folder: folder as string }),
+    ...(place !== undefined && {
+      place: only(place, ["name", "folder", "search", "asGiven"]) as unknown as NonNullable<
+        RequestAction["place"]
+      >,
+    }),
+    ...(tool === "Read" &&
+      value.kind === "tool" &&
+      exact !== true &&
+      (readScope === "once"
+        ? { readScope, ...(value.externalDisk === true && { externalDisk: true as const }) }
+        : isObject(readScope) &&
+          (readScope.kind === "read_file" || readScope.kind === "read_folder") &&
+          isLine(readScope.path) &&
+          isPlainlyShown(readScope.path) &&
+          /^(?:[A-Za-z]:)?\/[^/]/u.test(readScope.path) &&
+          !/(?:^|\/)\.{1,2}(?:\/|$)/u.test(readScope.path) && {
+            readScope: { kind: readScope.kind, path: readScope.path },
+            ...(readScope.kind === "read_folder" &&
+              Array.isArray(value.readFolders) &&
+              value.readFolders.length <= 128 &&
+              value.readFolders.every(
+                (id) => typeof id === "string" && /^-?[0-9]{1,20}:[1-9][0-9]{0,19}$/u.test(id),
+              ) && { readFolders: value.readFolders }),
+          })),
     // Reading what a tool server offers is never exact: its tool's name says nothing of the server.
     ...(exact === true && !(isText(tool) && isAboutOffers(tool)) && { exact: true }),
   };
@@ -588,6 +631,7 @@ const FIELDS: Record<string, readonly string[]> = {
   message: ["id", "text", "streaming", "responseId"],
   work_item: ["id", "kind", "status", "within", "input", "startedTaskId", "engineReceipt"],
   request: ["id", "kind", "status", "itemId", "within", "text"],
+  turn_settings: ["model", "effort"],
   turn_ended: ["outcome"],
   failure: ["kind", "message", "resetsAt", "choice", "step", "toolTwice"],
   tools: ["tools", "unheld", "unheldTools"],
@@ -595,7 +639,7 @@ const FIELDS: Record<string, readonly string[]> = {
 };
 const FLAGS: Record<string, readonly string[]> = {
   session: ["conversationGone", "retired"],
-  request: ["textCut", "ownerOnly", "ruleAsked", "secret", "unanswered"],
+  request: ["textCut", "ownerOnly", "ruleAsked", "secret", "optionsOnly", "unanswered"],
   failure: [
     "requestLimit",
     "tooLong",
@@ -843,6 +887,8 @@ export interface MachineHubOptions {
   back?(machineId: string): void;
   /** The machine's newest link closed. */
   lost?(machineId: string): void;
+  /** A linked machine said its agents' sign-ins, the first time or again. */
+  saidSignIns?(machineId: string): void;
   /** Whether two computers have connected on this join: nothing new starts there then. */
   twoConnected?(machineId: string): boolean;
   /** Keeps that they have. */
@@ -1328,7 +1374,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         ended,
         answered,
       ).then(
-        () => {},
+        (value) => value,
         (error: unknown) => {
           if (unanswered(error)) {
             closeThere();
@@ -1439,7 +1485,11 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
           undefined,
           remote.calls.signal,
         ).then(() => {}),
-      respond: (answer) => ask("respond", answer),
+      respond: async (answer) => {
+        // A machine from before it says which answers its program has says nothing.
+        const { given } = ((await ask("respond", answer)) ?? {}) as { given?: unknown };
+        return Array.isArray(given) ? given.filter(isText) : undefined;
+      },
       async close() {
         if (state.status === "closed") return;
         // Its turn and tool calls end here at once, whatever the machine answers.
@@ -1555,12 +1605,15 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                 link.lookedAt = Date.now();
                 for (const settle of link.looks) settle(true);
               }
+              const saidSignIns = () => {
+                if (isObject(body.signIns)) options.saidSignIns?.(machineId);
+              };
               // What waits for it is started once a link is ready: another list only says it again.
-              if (link.ready) return;
+              if (link.ready) return saidSignIns();
               link.ready = true;
               askOlder(machineId);
               if (!twoConnected(machineId)) options.back?.(machineId);
-              return;
+              return saidSignIns();
             }
             case "answer": {
               const waiting = isText(body.id) ? link.calls.get(body.id) : undefined;

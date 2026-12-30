@@ -23,6 +23,12 @@
         - radio "Codex" [checked]
       - listitem:
         - radio "Claude Code"
+  - heading "Model" [level=4]
+  - paragraph: Codex picks
+  - heading "Ask before changes" [level=4]
+  - radiogroup "Ask before changes":
+    - radio "Ask me first"
+    - radio "Let it work without asking" [checked]
   - text: First request
   - button "Fill in an example"
   - textbox "First request":
@@ -44,6 +50,8 @@
         - checkbox "Keeper Ask it about its computer’s disks, logs and backups"
         - text: Keeper Ask it about its computer’s disks, logs and backups
   - contentinfo:
+    - status: This bot can change or delete files and run commands without asking.
+    - button "Ask me first"
     - button "Create bot"
   - status
 - status

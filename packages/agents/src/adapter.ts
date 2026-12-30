@@ -2,7 +2,7 @@
 // never asks which agent it is.
 
 import type { ProgramNeeds } from "./find.ts";
-import type { Blocked, BotRules } from "./rules.ts";
+import type { Blocked, BotRules, ReadScope } from "./rules.ts";
 import type { OwnSettings } from "./settings-files.ts";
 
 /** A permission mode the agent enforces itself. An adapter never fakes one by answering for the person. */
@@ -411,7 +411,8 @@ export type AgentLook =
    */
   | { readonly found: true; readonly couldNotLook: true }
   /**
-   * `plan` is the plan's short name, only when the program reports a known one. `models` is the
+   * `plan` is the plan's short name, only when the program reports a known one; `noPlanNamed` when it
+   * named no paid one for the account it is signed in with. `models` is the
    * program's own list, as it gave it, only when it gave one. `signedOutBecause`, only when signed
    * out: `unreachable` when this session cannot reach where the program keeps its sign-in.
    * `signedIn` is left out when nothing the program gave says whether it is signed in.
@@ -430,6 +431,7 @@ export type AgentLook =
       readonly signedOutBecause?: "unreachable";
       readonly onlyFree?: true;
       readonly plan?: string;
+      readonly noPlanNamed?: true;
       readonly models?: readonly AgentModel[];
       /** Only when `readLimits` said to ask and the program answered. */
       readonly limits?: AgentLimits;
@@ -550,6 +552,14 @@ export class UnansweredError extends Error {
   }
 }
 
+/** An answer the program was handed nothing of: its request is open there still, for another. */
+export class NotTakenError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "NotTakenError";
+  }
+}
+
 export type RequestAnswer = { readonly optionId: string } | { readonly text: string };
 
 export interface AgentSession {
@@ -570,7 +580,16 @@ export interface AgentSession {
    */
   steerTurn(input: SteerInput): Promise<void>;
   interruptTurn(): Promise<void>;
-  respond(input: { readonly requestId: string; readonly answer: RequestAnswer }): Promise<void>;
+  /**
+   * Resolves once the program has been handed the answer. A program that takes the answers to what it
+   * asked together at once says which requests' it was handed by now: none while it still waits for
+   * another. One that says nothing was handed this one. Throws `NotTakenError` only where the
+   * request is known to wait still; after any other throw the program may have the answer.
+   */
+  respond(input: {
+    readonly requestId: string;
+    readonly answer: RequestAnswer;
+  }): Promise<readonly string[] | void>;
   close(): Promise<void>;
   /**
    * Asks the running program for its plan's limits, sending nothing to a model. Undefined when it
@@ -610,6 +629,18 @@ export interface SessionEvent {
 export interface TurnStartedEvent {
   readonly type: "turn_started";
   readonly turnId: string;
+}
+
+/**
+ * Settings the program confirmed for this turn alone, after any per-turn changes: at dispatch, or
+ * later when another model answers. The last one said is the turn's.
+ */
+export interface TurnSettingsEvent {
+  readonly type: "turn_settings";
+  readonly turnId: string;
+  /** Left out when the program changed it without saying to which. */
+  readonly model?: string;
+  readonly effort?: string;
 }
 
 export interface MessageEvent {
@@ -694,20 +725,53 @@ export interface RequestOption {
 export type RequestStatus = "open" | "answered" | "dismissed";
 
 /**
+ * One place on the computer a call runs on: where it really is, links followed, when the call was
+ * asked about.
+ */
+export interface AskedPlace {
+  /** Its own name: "june.pdf". */
+  readonly name: string;
+  /** The folder it is in, whole, in short from the user's own folder: "~/Documents". */
+  readonly folder: string;
+  readonly search?: true;
+  /** The path the call gave is this place's own, whole: no link, and nothing left out of it. */
+  readonly asGiven?: true;
+}
+
+/**
  * What an approval asks to do, taken from the call itself: a command and its text, a change and
  * its files, a tool and its name, or more access. None where the call shows no such thing.
  */
 export interface RequestAction {
+  /** For Read in place of exact. "once" still honors an existing grant for every file. */
+  readonly readScope?: ReadScope | "once";
+  readonly externalDisk?: true;
+  /** Fresh folder identities, nearest first, stopping at the edge of the file's disk. */
+  readonly readFolders?: readonly string[];
   readonly kind: "command" | "file_change" | "tool" | "access";
   readonly command?: string;
   /** The files a change makes; for more access, every place it would let the program write. */
   readonly paths?: readonly string[];
   readonly tool?: string;
+  /** The server when the agent supplies it separately from the tool. */
+  readonly server?: string;
   /**
    * Why the program says it asks, in its own words: Codex gives one with a command or a change,
-   * Claude Code a command's description.
+   * Claude Code a command's description. Or the engine's words in their place (`botReason`).
    */
   readonly reason?: string;
+  /** `reason` is the program's own words, none of the engine's. */
+  readonly botReason?: true;
+  /**
+   * On a command that starts in the bot's folder: that folder, where the command names it, else "."
+   * with a `botReason`. Left out where it starts elsewhere, or where that isn't known.
+   */
+  readonly folder?: string;
+  /**
+   * On a tool that reads: the one file it reads, or with `search` the one folder or file it
+   * searches. Left out where the call doesn't come down to one place, or not for sure.
+   */
+  readonly place?: AskedPlace;
   /**
    * Its command, its one path or its tool's name tells this call apart from every other, uncut: a
    * person may allow it for good (`allowedOf`). A path is the bot's folder's.
@@ -746,6 +810,8 @@ export interface RequestEvent {
   readonly ruleAsked?: true;
   /** A question the program says is answered with a secret, such as a key. */
   readonly secret?: true;
+  /** A question the program says takes one of its options alone, never words of the person's own. */
+  readonly optionsOnly?: true;
   /**
    * An approval its turn's end closed, so what it asked for never ran. None on one the program
    * took back itself: it may have settled that another way.
@@ -1019,6 +1085,7 @@ export const STOP_TASKS_WAIT_MS = 15_000;
 export type AgentEvent =
   | SessionEvent
   | TurnStartedEvent
+  | TurnSettingsEvent
   | MessageEvent
   | WorkItemEvent
   | RequestEvent

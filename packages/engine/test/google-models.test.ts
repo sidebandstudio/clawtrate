@@ -10,6 +10,7 @@ import {
   mayUseGoogle,
   MODELS_EMPTY_KEEP_MS,
   MODELS_KEEP_MS,
+  shownList,
   shownModels,
   type KeptModel,
 } from "../src/agents/models.ts";
@@ -346,6 +347,23 @@ describe("choosing", () => {
     expect(s.row().model).toBe(PAID);
   });
 
+  it("#7831: Undo of a move to another agent leaves a chat's own model that may not with the bot's", async () => {
+    const s = await setup();
+    s.stands({ model: PAID });
+    const [free, effort] = [s.chat(), s.chat()];
+    s.ok("task.model.set", { taskId: free, model: FREE });
+    s.ok("task.model.set", { taskId: effort, effort: "high" });
+    const change = { botId: "otto", agent: "codex", model: null, by: "bot", taskId: effort };
+    s.ok("bot.update", change, `${REPORT_ID_PREFIX}tool:1`);
+    const line = s.record.snapshot(effort).messages.find((each) => each.line != null)!.line!;
+    const { changeId } = line as unknown as { changeId: string };
+    hasRead(s);
+    expect(s.refusal("bot.runs-on.undo", { botId: "otto", changeId })).toBeNull();
+    expect(s.row().model).toBe(PAID);
+    expect(s.record.view((state) => state.task(free))).toMatchObject({ model: null });
+    expect(s.record.view((state) => state.task(effort))).toMatchObject({ effort: "high" });
+  });
+
   it("#5570: a bot already on such a model still takes a new effort, a name and its other settings", async () => {
     const s = await setup();
     s.stands({ model: FREE });
@@ -668,6 +686,38 @@ describe("OpenCode's prices", () => {
     expect(await readsAfter(MODELS_EMPTY_KEEP_MS)).toBe(4);
     expect(await s.run(s.chat())).toMatchObject({ failureMessage: wontRun("Paid") });
     expect(await readsAfter(MODELS_EMPTY_KEEP_MS)).toBe(4);
+  });
+
+  it("#6452: that don't come leave no model shown as one that costs something, and a free one stays free", async () => {
+    const s = await setup();
+    const list = { now: LIST };
+    const readsAfter = looks(s, list);
+    const shown = () => {
+      const kept = s.record.view((state) => state.subscriptionState("opencode"));
+      return shownList(kept?.models, kept?.modelsAt).models;
+    };
+    const notes = () =>
+      Object.fromEntries(shown().map((each) => [each.id, [each.note, each.pickNote]]));
+    await readsAfter(0);
+    expect(notes()[PAID]).toEqual([undefined, undefined]);
+    const free = notes()[FREE];
+    list.now = unpriced;
+    // Read twice without them: what was known before is still only that.
+    for (const reads of [2, 3]) {
+      expect(await readsAfter(MODELS_KEEP_MS)).toBe(reads);
+      expect(notes()[PAID]).toEqual([
+        "OpenCode didn't say what it costs. Its maker may use your chats.",
+        "OpenCode didn't say what it costs. The model's maker may use your chats.",
+      ]);
+      expect(notes()[FREE]).toEqual(free);
+      expect(JSON.stringify(shown())).not.toContain("paidBefore");
+    }
+    // A bot that has read a Google account runs on: the next prices say whether it still can.
+    hasRead(s);
+    expect(await s.run(s.chat())).toMatchObject({ status: "finished" });
+    list.now = LIST;
+    await readsAfter(MODELS_EMPTY_KEEP_MS);
+    expect(notes()[PAID]).toEqual([undefined, undefined]);
   });
 
   it("#5570: missing from a list kept before there were any are asked for within the hour too", async () => {

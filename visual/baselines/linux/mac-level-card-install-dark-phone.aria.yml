@@ -1,0 +1,9 @@
+- region "Otto wants to see this Mac":
+  - heading "Otto wants to see this Mac" [level=2]
+  - button "About this access"
+  - paragraph: See this Mac’s screen
+  - paragraph: Allow installs Clawtrate on this Mac.
+  - button "Allow for this run"
+  - button "Allow for this task"
+  - button "Always allow"
+  - button "Don't allow"

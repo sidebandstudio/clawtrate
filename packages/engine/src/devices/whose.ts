@@ -64,6 +64,7 @@ const MESSAGE_KINDS: ReadonlySet<string> = new Set([
   "queued.cancel",
   "queued.take-back",
   "queued.send-now",
+  "queued.send-with",
   "message.delete",
   "message.unlink",
 ]);
@@ -75,9 +76,13 @@ export const WRITES: ReadonlySet<string> = new Set([
   "message.at-reset",
   "task.handTo",
   "queued.send-now",
+  "queued.send-with",
   "queued.take-back",
   "call.start",
   "file.put.begin",
+  "app.save-page",
+  "app.restore",
+  "app.purge",
 ]);
 /** What starts a chat, or a routine with words of its own: anyone's but a device's that is nobody's. */
 export const STARTS: ReadonlySet<string> = new Set([
@@ -126,7 +131,10 @@ export function notWritten(
     if (typeof payload.taskId !== "string") return undefined;
     return cantWrite(state, viewer, payload.taskId, computer);
   }
-  if (WRITES.has(kind)) {
+  if (kind === "app.purge" || kind === "app.restore") {
+    const app = state.removedApp(payload.appId);
+    if (app?.fileId && app.taskId) return cantWrite(state, viewer, app.taskId, computer);
+  } else if (WRITES.has(kind)) {
     const taskId = MESSAGE_KINDS.has(kind)
       ? state.message(String(payload.messageId))?.taskId
       : String(payload.taskId);
@@ -138,12 +146,17 @@ export function notWritten(
       : undefined;
   const given = kind === "checkin.line.undo" ? wordsPutBack(state, payload.messageId) : payload;
   // Its unread runs are its person's alone, and so is keeping it on all the same.
-  const runs = kind === "checkin.run" || kind === "checkin.keep";
+  const runs =
+    kind === "checkin.run" ||
+    kind === "checkin.run.reviewed" ||
+    kind === "checkin.confirmTeam" ||
+    kind === "checkin.keep";
   if (given === undefined || (!runs && kind !== "checkin.update" && given === payload))
     return other;
   const checkIn = state.checkIn(String(given.checkInId));
   if (checkIn === undefined) return other;
-  if (!runs && reworded(checkIn, given).length === 0) return other;
+  // What its runs are given to read is said by the routine, as its words are.
+  if (!runs && given.files === undefined && reworded(checkIn, given).length === 0) return other;
   const whose = routinePerson(state, checkIn);
   if (isTheirs(viewer, whose)) return undefined;
   return isNobodys(viewer)
@@ -354,6 +367,13 @@ export const movedLineFor = <T extends { line?: unknown }>(said: T, seesComputer
         },
       }
     : said;
+
+/** A message as anyone is sent it: what its line keeps for the engine's own Undo stays here. */
+export function sentLineFor<T extends { line?: unknown }>(said: T): T {
+  if (!isLine(said.line, "runs-on-changed") || said.line.chats === undefined) return said;
+  const { chats: _, ...line } = said.line;
+  return { ...said, line };
+}
 
 /** A turn, or the event of its end, with why it failed as they read it (`forOthers`). */
 export function failureFor<T extends object>(turn: T, seesComputers: boolean): T {

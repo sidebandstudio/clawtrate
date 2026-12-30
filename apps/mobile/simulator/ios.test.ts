@@ -214,6 +214,7 @@ import {
   ENGINE_FILED,
   ENGINE_FILER,
   PAGE_PATH,
+  engineShoppingList,
   PAGE_TITLE,
   ENGINE_LINKED,
   ENGINE_LINKER,
@@ -1652,19 +1653,19 @@ describe("the iOS app", () => {
       if (!canUnfold) return skip("The Simulator must be an iPhone Duo with a posture tool.");
       const { bot, first, second } = await routineGarden();
       const bots = { tab: "Bots" };
-      const routines = { tab: "Routines" };
+      const apps = { tab: "Apps" };
       try {
         await duoPosture("wide");
         const bar = await waitForDuoLabels(
           bot,
           { ...bots, selected: true },
-          { ...routines, selected: false },
+          { ...apps, selected: false },
         );
         await shoot("routine-bots-wide");
         expect(bar.entries[1]!.frame.y).toBeGreaterThan(bar.screen.height / 2);
         expect(bar.entries[2]!.frame.y).toBeGreaterThan(bar.entries[1]!.frame.y);
-        tapDuo(routines);
-        await waitForDuoLabels(first, second, /^All bots$/, { ...routines, selected: true });
+        tapDuo({ id: "home-routines" });
+        await waitForDuoLabels(first, second, /^All bots$/, { ...bots, selected: true });
         await shoot("routine-routines-wide");
         tapDuo(first);
         const detail = { id: "routine-active" };
@@ -1686,7 +1687,7 @@ describe("the iOS app", () => {
         await duoPosture("folded");
         await steps("routine-folded", [waitFor(detail), see({ text: "Morning notes" })]);
         await duoPosture("wide");
-        await waitForDuoLabels(first, detail, { ...routines, selected: true });
+        await waitForDuoLabels(first, detail, { ...bots, selected: true });
         tapDuo(bots);
         await waitForDuoLabels(bot, { ...bots, selected: true });
         await waitForDuoGone(first);
@@ -1704,6 +1705,51 @@ describe("the iOS app", () => {
         tapDuo(settingsClose);
         await waitForDuoGone(settingsClose);
         await waitForDuoLabels(bot, { ...bots, selected: true });
+      } finally {
+        await reset(() => duoPosture("folded"), stopDuoTouch);
+      }
+    },
+  );
+
+  it(
+    "#6634: an app keeps a half-typed item and the one saved through a fold",
+    { tags: ["engine"] },
+    async ({ skip }) => {
+      if (!canUnfold) return skip("The Simulator must be an iPhone Duo with a posture tool.");
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Fennel"]));
+      const [bot] = await engineBots(url, credential, ["Fennel"], ENGINE_FILER);
+      const id = await engineShoppingList(url, credential, bot!);
+      launch({ fresh: true, engine: true });
+      const field = { text: "Item|Add an item" };
+      await steps("apps-folded", [
+        waitFor({ id: "home-apps" }, 120_000),
+        tap({ id: "home-apps" }),
+        waitFor({ id: `app-${id}` }),
+        tap({ id: `app-${id}` }),
+        waitFor(field),
+        tap(field),
+        { inputText: "Pears" },
+        tap({ text: "Add" }),
+        waitFor({ text: "Remove Pears" }),
+        tap(field),
+        { inputText: "Blueber" },
+        see({ text: "Blueber" }),
+      ]);
+      try {
+        await duoPosture("wide");
+        const item = /^Remove Pears$/;
+        await waitForDuoLabels({ tab: "Apps", selected: true }, item);
+        await duoPosture("folded");
+        await steps("apps-refolded", [waitFor({ text: "Blueber" }), see({ text: "Remove Pears" })]);
+        await duoPosture("upright");
+        await waitForDuoLabels({ id: `app-${id}` }, item);
+        expect(duoEntries(item).entries).toHaveLength(1);
+        await shoot("apps-upright");
+        await duoPosture("folded");
+        await steps("apps-draft", [waitFor({ text: "Blueber" })]);
       } finally {
         await reset(() => duoPosture("folded"), stopDuoTouch);
       }
@@ -3307,6 +3353,86 @@ describe("the iOS app", () => {
           () => pictures && simctlOnce(["ui", env.device, "appearance", "light"]),
         );
       }
+    },
+  );
+
+  it(
+    "#1893: on the engine: after a sample bot's chat, a phone pairs with a code and sends, and opened again it is still paired with the message kept once",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const sampleSent = "Could you check the fan?";
+      const sent = "Water the beds after the sample";
+      onTestFinished(() => engineRemoveBots(engine.url, engine.credential, ["Sweetbriar"]));
+      const [bot] = await engineBots(engine.url, engine.credential, ["Sweetbriar"]);
+      // The joins check counts the devices the engine lets in: this one goes once the check ends.
+      onTestFinished(async () => void (await revokeDevices(engine.url, engine.credential)));
+      launch({ fresh: true, engine: "joined" });
+      await steps("1893-sample", [
+        waitFor({ id: "welcome" }, 120_000),
+        tap({ id: "try-sample-bots" }),
+        waitFor({ id: "home" }),
+        tap({ id: "bot-otto" }),
+        waitFor({ id: "composer-field" }),
+        typeInto("composer-field", sampleSent),
+        dismissKeyboard,
+        still,
+        tap({ id: "send" }),
+        waitGone({ id: "send" }),
+        waitFor(lit(SAMPLE_REPLY)),
+        navBack("Home"),
+        waitFor({ id: "home" }),
+        tap({ id: "leave-sample-bots" }),
+        waitFor({ id: "welcome" }),
+        tap({ id: "paste-setup-code" }),
+        waitFor({ id: "setup-code-field" }),
+      ]);
+      // Made just before it is pasted: a code lasts five minutes.
+      const link = await engineLink(engine.url, engine.credential);
+      await withSetupCode("1893-join", link, () =>
+        steps("1893-join", [
+          typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
+          { pressKey: "Enter" },
+          waitFor({ id: "setup-code-review" }),
+          scrollTo({ id: "connect-setup-code" }, "DOWN"),
+          tap({ id: "connect-setup-code" }),
+          waitFor({ id: "home" }, 120_000),
+          homeRow({ id: `bot-${bot}` }),
+          notSee({ id: "bot-otto" }),
+        ]),
+      );
+      await steps("1893-send", [
+        tap({ id: `bot-${bot}` }),
+        waitFor({ id: "composer-field" }, 60_000),
+        typeInto("composer-field", sent),
+        tap({ id: "send" }),
+        waitFor(lit(ENGINE_REPLY), 120_000),
+      ]);
+      launch({ engine: "joined" });
+      await steps("1893-relaunch", [
+        waitFor({ id: "home" }, 120_000),
+        notSee({ id: "welcome" }),
+        notSee(lit("Sample bots. Nothing here is real.")),
+        ...openSettings,
+        see({
+          id: "gateway-details-open",
+          text: `.*${lit(MACHINE_WORDS.line(ENGINE_COMPUTER, true))}`,
+        }),
+        tap({ id: "settings-close" }),
+        waitFor({ id: "home" }, 20_000),
+        homeRow({ id: `bot-${bot}` }),
+        tap({ id: `bot-${bot}` }),
+        waitFor(lit(sent), 60_000),
+        see(lit(ENGINE_REPLY)),
+        notSee(lit(sampleSent)),
+      ]);
+      const main = (await engineTasks(engine.url, engine.credential, bot!)).find(
+        (task) => task.isMain,
+      )!;
+      expect(
+        (await engineSent(engine.url, engine.credential, main.key)).map((each) => each.text),
+      ).toEqual([sent]);
     },
   );
 
@@ -6047,29 +6173,29 @@ describe("the iOS app", () => {
   );
 
   it(
-    "#3383: folding the Duo after open leaves the bar with only the folded screen's items, and opening brings Bots and Routines back",
+    "#3383: folding the Duo after open leaves the bar with only the folded screen's items, and opening brings Bots and Apps back",
     { tags: ["engine"] },
     async ({ skip }) => {
       if (!canUnfold) return skip("The Simulator must be an iPhone Duo with a posture tool.");
       const { otto } = await engineGarden();
       const bots = { tab: "Bots" };
-      const routines = { tab: "Routines" };
+      const apps = { tab: "Apps" };
       const foldedBar = [
         see(chatMore),
         notSee({ text: "Bots" }),
-        notSee({ text: "Routines" }),
+        notSee({ text: "Apps" }),
         notSee({ text: "Hide list" }),
       ];
       await openEngineDuoChat(otto);
       await steps("engine-duo-bar-folded", foldedBar);
       try {
         await duoPosture("wide");
-        await waitForDuoLabels(bots, routines, /^Hide list$/);
+        await waitForDuoLabels(bots, apps, /^Hide list$/);
         await duoPosture("folded");
         await steps("engine-duo-bar-folded-after-open", [waitFor(chatMore), ...foldedBar]);
         await shoot("engine-duo-bar-folded-after-open");
         await duoPosture("wide");
-        await waitForDuoLabels(bots, routines, /^Hide list$/);
+        await waitForDuoLabels(bots, apps, /^Hide list$/);
       } finally {
         await reset(() => duoPosture("folded"), stopDuoTouch);
       }
@@ -8417,7 +8543,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: hidden controls: a task has no Computer row, Settings no Home and chats, Usage only the limits, and the composer no skill to attach; a held message still offers Reply",
+    "on the engine: hidden controls: a task names the computer its bot works on, Settings no Home and chats, Usage only the limits, and the composer no skill to attach; a held message still offers Reply",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -8438,6 +8564,8 @@ describe("the iOS app", () => {
               tap({ id: `bot-${ada}` }),
               waitFor({ id: "composer-field" }, 60_000),
               typeInto("composer-field", "/"),
+              // The engine answers with the bot's own skills and its agent's: Ada has none yet.
+              waitFor({ id: "composer-menu-empty" }, 30_000),
               notSee({ text: ".*Your skill.*" }),
               notSee({ id: "skill-line" }),
               typeInto("composer-field", "Water the beds"),
@@ -8466,7 +8594,7 @@ describe("the iOS app", () => {
               ...composer,
               ...chatAction("Task details"),
               waitFor({ id: "task-info" }, 20_000),
-              notSee({ id: "phone-computer-row" }),
+              scrollTo({ id: "task-computer", text: lit(`${ENGINE_COMPUTER}, Connected`) }, "DOWN"),
             ],
             "dark",
           );

@@ -69,6 +69,14 @@ export const RUN_REPORT_MIGRATION = 125;
 export const TEAM_ROUTINE_MIGRATION = 126;
 /** Look up an original team chat after its chat row has gone. */
 export const TEAM_CHAT_RECEIPT_MIGRATION = 127;
+/** Each person's saved replies, separate from the task's shared history. */
+export const SAVED_ANSWERS_MIGRATION = 128;
+
+/** The apps' tables (`apps/apps.ts`). */
+export const APPS_MIGRATION = 129;
+/** The files a routine keeps (`checkins/files.ts`). Its number is given here alone. */
+export const ROUTINE_FILES_MIGRATION = 131;
+export const ROUTINE_SKIP_MIGRATION = 132;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -2590,6 +2598,132 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       WHERE kind = 'botTeam.chat' AND status = 'accepted';
     `,
   },
+  {
+    version: SAVED_ANSWERS_MIGRATION,
+    sql: `
+      CREATE TABLE saved_answers (
+        person_id TEXT NOT NULL,
+        message_id TEXT NOT NULL REFERENCES messages (id) ON DELETE CASCADE,
+        saved_at INTEGER NOT NULL,
+        save_id TEXT NOT NULL,
+        PRIMARY KEY (message_id, person_id)
+      );
+      CREATE INDEX saved_by_person ON saved_answers (person_id, saved_at, message_id);
+    `,
+  },
+  {
+    version: APPS_MIGRATION,
+    // An app, the versions of its page, its records, their changes for Undo and for a client that
+    // was away, and the other bots that may use them. All of it goes with the app's row.
+    sql: `
+      CREATE TABLE apps (
+        id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL,
+        task_id TEXT,
+        file_id TEXT,
+        name TEXT NOT NULL,
+        icon TEXT NOT NULL,
+        tint TEXT NOT NULL,
+        saved INTEGER NOT NULL,
+        collections_json TEXT NOT NULL,
+        values_json TEXT,
+        version INTEGER NOT NULL,
+        proposed INTEGER,
+        changed INTEGER NOT NULL DEFAULT 0,
+        shape_changed INTEGER NOT NULL DEFAULT 0,
+        record_count INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL,
+        pinned_at INTEGER,
+        opened_at INTEGER,
+        removed_at INTEGER
+      );
+      CREATE TABLE app_versions (
+        app_id TEXT NOT NULL REFERENCES apps (id) ON DELETE CASCADE,
+        n INTEGER NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('jsx', 'html')),
+        source TEXT NOT NULL,
+        adds_json TEXT NOT NULL,
+        note TEXT NOT NULL,
+        made_at INTEGER NOT NULL,
+        made_by TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('used', 'proposed', 'set-aside')),
+        PRIMARY KEY (app_id, n)
+      );
+      CREATE TABLE app_records (
+        app_id TEXT NOT NULL REFERENCES apps (id) ON DELETE CASCADE,
+        id TEXT NOT NULL,
+        collection TEXT NOT NULL,
+        values_json TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        created_by TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        updated_by TEXT NOT NULL,
+        mixed INTEGER NOT NULL,
+        PRIMARY KEY (app_id, id)
+      );
+      CREATE TABLE app_removed_records (
+        app_id TEXT NOT NULL REFERENCES apps (id) ON DELETE CASCADE,
+        id TEXT NOT NULL,
+        PRIMARY KEY (app_id, id)
+      );
+      CREATE TABLE app_changes (
+        app_id TEXT NOT NULL REFERENCES apps (id) ON DELETE CASCADE,
+        change INTEGER NOT NULL,
+        at INTEGER NOT NULL,
+        by_json TEXT NOT NULL,
+        op TEXT NOT NULL CHECK (op IN ('add', 'update', 'remove')),
+        record_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        before_json TEXT,
+        after_json TEXT,
+        PRIMARY KEY (app_id, change)
+      );
+      CREATE INDEX app_changes_by_record ON app_changes (app_id, record_id, change);
+      CREATE INDEX app_changes_by_time ON app_changes (at);
+      CREATE TABLE app_access (
+        app_id TEXT NOT NULL REFERENCES apps (id) ON DELETE CASCADE,
+        bot_id TEXT NOT NULL,
+        level TEXT NOT NULL CHECK (level IN ('read', 'change')),
+        PRIMARY KEY (app_id, bot_id)
+      );
+    `,
+  },
+  {
+    version: APPS_MIGRATION + 1,
+    // The app a person wrote a message from.
+    sql: "ALTER TABLE messages ADD COLUMN app_id TEXT;",
+  },
+  {
+    version: ROUTINE_FILES_MIGRATION,
+    // The files each run of a routine is given, by the hash of their bytes: they stay when the chat
+    // they came from is deleted. `lost_at`: when their bytes were found gone. `from_id`: the file
+    // each was copied from, null for one that came with its routine. No routine from before has one.
+    // `for_routine`: a file put for a routine's save alone, which no message is to carry.
+    sql: `
+      CREATE TABLE check_in_files (
+        id TEXT PRIMARY KEY,
+        check_in_id TEXT NOT NULL,
+        ordinal INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        type TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        hash TEXT NOT NULL,
+        lost_at INTEGER,
+        from_id TEXT
+      );
+      CREATE INDEX check_in_files_by_check_in ON check_in_files (check_in_id, ordinal);
+      CREATE INDEX check_in_files_by_hash ON check_in_files (hash);
+      ALTER TABLE files ADD COLUMN for_routine INTEGER;
+    `,
+  },
+  {
+    version: ROUTINE_SKIP_MIGRATION,
+    // The time a person chose to skip must survive a restart, even after the event is pruned.
+    sql: `ALTER TABLE check_ins ADD COLUMN skip_at INTEGER;
+          ALTER TABLE check_ins ADD COLUMN skip_through INTEGER;
+          ALTER TABLE check_ins ADD COLUMN moved_through INTEGER;`,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
@@ -2623,6 +2757,20 @@ export class RecordTooNewError extends Error {
     this.found = found;
   }
 }
+
+/** SQLite's own codes for a database that can't be written now: busy, locked, out of memory,
+ * read-only, a failed read or write, a full disk, a file that can't be opened. */
+const NOT_NOW: ReadonlySet<number> = new Set([5, 6, 7, 8, 10, 13, 14]);
+
+/**
+ * Whether `error` is SQLite refusing a write that may go through later, as on a full disk. An error
+ * of the write itself, or of a closed database, is none: it would only come again.
+ */
+export const isRefusedWrite = (error: unknown): boolean => {
+  const { errcode } = (error ?? {}) as { errcode?: unknown };
+  // The low byte is the code; the rest of it says more.
+  return typeof errcode === "number" && NOT_NOW.has(errcode & 0xff);
+};
 
 /** Runs `fn` in one transaction, a write one unless told; anything it throws rolls the whole of it back. */
 export function transaction<T>(

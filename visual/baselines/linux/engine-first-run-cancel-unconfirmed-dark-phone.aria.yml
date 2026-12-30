@@ -1,0 +1,30 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- dialog "Welcome to Clawtrate":
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your bots run on an agent on your computer.
+  - heading "What your bots run on" [level=3]
+  - list:
+    - listitem:
+      - paragraph: Claude Code
+      - paragraph: Step 2 of 2 · Needs a paid Claude plan
+      - list:
+        - listitem:
+          - paragraph: Installed
+        - listitem:
+          - paragraph:
+            - status: Sign-in may still be running.
+          - paragraph: Couldn't confirm that it stopped, so check again or cancel it again.
+          - button "Check again"
+          - button "Cancel"
+    - listitem:
+      - paragraph: Codex
+      - paragraph: Works with any ChatGPT plan, even the free one. Not signed in.
+      - button "Sign in"
+  - button "Skip for now"
+  - button "Set up your first bot" [disabled]
+- status

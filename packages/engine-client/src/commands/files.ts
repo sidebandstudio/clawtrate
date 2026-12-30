@@ -17,6 +17,7 @@ import {
   type OutgoingAttachment,
   type OutgoingAttachmentInfo,
   type RefusedFiles,
+  type RoutineFile,
   type SentPictureRead,
   unansweredSend,
 } from "@clawtrate/core";
@@ -63,13 +64,19 @@ export const ENGINE_ATTACHMENTS = {
  * Why one file didn't go up, in words that name it: the engine's own, except its size limit and an
  * upload that ended part way, by the engine or by a dropped connection.
  */
-function refusalOf(error: unknown, name: string): unknown {
-  if (error instanceof OutcomeUnknownError) return new Error(fileStopped(name));
+function refusalOf(error: unknown, name: string, routine: boolean): unknown {
+  if (
+    error instanceof OutcomeUnknownError ||
+    (error instanceof EngineRefusal && error.reason === "That upload is not open.")
+  ) {
+    return new Error(
+      routine ? `Couldn't finish adding ${name}. Choose the file again.` : fileStopped(name),
+    );
+  }
   if (!(error instanceof EngineRefusal)) return error;
   if (error.reason === `A file is at most ${MAX_SENT_FILE_BYTES / MB} MB.`) {
     return new Error(fileTooLarge(name));
   }
-  if (error.reason === "That upload is not open.") return new Error(fileStopped(name));
   return error;
 }
 
@@ -105,8 +112,13 @@ function dropLost(client: EngineClient, uploadId: string, engineId: string | nul
   check();
 }
 
-/** One file put in the task, in order from its first byte: the engine's id for it. */
-async function put(client: EngineClient, taskId: string, file: OutgoingAttachment) {
+/** One file put in the task, in order from its first byte: the engine's id for it. `routine`: for a routine's save. */
+async function put(
+  client: EngineClient,
+  taskId: string,
+  file: OutgoingAttachment,
+  routine = false,
+) {
   const { fileName: name, mimeType: type, content } = file;
   const engineId = client.state.connection.gatewayId;
   try {
@@ -115,6 +127,7 @@ async function put(client: EngineClient, taskId: string, file: OutgoingAttachmen
       name,
       size: sizeOf(content),
       type,
+      ...(routine && { routine }),
     });
     const { uploadId } = begun as { uploadId: string };
     for (let at = 0; at < content.length; at += PIECE_CHARS) {
@@ -127,7 +140,28 @@ async function put(client: EngineClient, taskId: string, file: OutgoingAttachmen
     });
     return (await ended).fileId;
   } catch (error) {
-    throw refusalOf(error, name);
+    throw refusalOf(error, name, routine);
+  }
+}
+
+/**
+ * A file this host holds, put in the task for a routine to be saved with: the engine's id for it. The
+ * host lets its copy go; one no save names is removed by the engine after an hour.
+ */
+export async function putForRoutine(
+  { client, policy }: Viewer,
+  taskId: string,
+  attachmentId: string,
+): Promise<RoutineFile> {
+  const store = policy.attachments;
+  if (store === undefined) throw new Error(NO_FILES);
+  if (store.missing([attachmentId]).length > 0) throw new Error(FILE_NOT_KEPT);
+  const file = store.get([attachmentId])[0]!;
+  try {
+    const id = await put(client, taskId, file, true);
+    return { id, name: file.fileName, type: file.mimeType, size: sizeOf(file.content) };
+  } finally {
+    store.release([attachmentId]);
   }
 }
 
@@ -194,6 +228,7 @@ export async function sendWithFiles(
   engineFiles?: readonly AttachmentInfo[],
   past?: true,
   sendId?: string,
+  app?: string,
 ): Promise<string> {
   const { client, put: held, policy, taken } = viewer;
   const store = policy.attachments;
@@ -236,6 +271,7 @@ export async function sendWithFiles(
     text,
     attachments,
     files: sources,
+    ...(app && { app }),
     ...(quotes?.length && { quotes }),
     ...(replyTo && { replyToId: replyTo }),
     ...(queue && { queue: true as const }),
@@ -265,6 +301,7 @@ export async function sendWithFiles(
         files: sent,
         ...links,
         ...reply,
+        ...(app && { app }),
         ...(quotes?.length && { quotes }),
         ...(queue && !outgoing.now && { queue: true as const }),
         ...(past && { pastWeekLimit: true as const }),

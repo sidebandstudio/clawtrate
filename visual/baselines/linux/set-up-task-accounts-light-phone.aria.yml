@@ -26,6 +26,8 @@
     - menu "Account":
       - menuitemradio "desk@example.com" [checked]
       - menuitemradio "club@example.com" [disabled]: club@example.com Waiting to confirm
+    - text: Read Gmail Optional, so it can answer a message.
+    - switch "Read Gmail"
     - paragraph: This only adds missing permissions. You can review and adjust them individually.
     - button "Back"
     - button "Review access"

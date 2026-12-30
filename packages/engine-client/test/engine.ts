@@ -26,7 +26,7 @@ import {
 import { onTestFinished } from "vitest";
 import { WebSocket } from "ws";
 import { saysWhere } from "../../../test/says-where.ts";
-import { tempDir } from "../../../test/temp-dir.ts";
+import { OWN_HOME, tempDir } from "../../../test/temp-dir.ts";
 import {
   createEngineClient,
   createEngineSession,
@@ -82,6 +82,7 @@ export async function engine(
   turns: (readonly ScriptStep[])[],
   options: {
     home?: string;
+    port?: number;
     agent?: Omit<ScriptedAgentOptions, "turns">;
     look?: AgentAdapter["look"];
     computer?: Computer;
@@ -100,6 +101,7 @@ export async function engine(
     /** T3 Code as a test's own stand-in; without it, an engine with no `setUp` offers none. */
     t3Code?: StartEngineOptions["t3Code"];
     remoteTurns?: boolean;
+    log?: (line: string) => void;
     workHome?: string;
     /** The people of a shared engine are managed, whatever `PEOPLE` says. */
     people?: boolean;
@@ -113,9 +115,10 @@ export async function engine(
   const clock = manualClock();
   const started = await startEngine({
     home,
+    ...(options.port !== undefined && { port: options.port }),
     ownerSecret: SECRET,
     agents: options.agents ?? new Map([["codex", agent]]),
-    env: options.env ?? {},
+    env: options.env ?? OWN_HOME,
     calls: true,
     ...(options.setUp === undefined ? {} : { setUp: options.setUp }),
     ...(options.importFrom === undefined ? {} : { importFrom: options.importFrom }),
@@ -129,6 +132,7 @@ export async function engine(
     ...(options.chat && { chat: options.chat }),
     ...(options.t3Code && { t3Code: options.t3Code }),
     ...(options.remoteTurns && { remoteTurns: true }),
+    ...(options.log && { log: options.log }),
     ...(options.workHome === undefined ? {} : { workHome: options.workHome }),
     ...(options.people === undefined ? {} : { people: options.people }),
   });
@@ -235,11 +239,13 @@ export async function peer(
     reconnect?: boolean;
     fileLimits?: SendLimits;
     showsFiles?: boolean;
+    showsNeedsPlan?: boolean;
     /** Whether its app shows the engine's cards for T3 Code whole; it does by default. */
     showsT3Code?: boolean;
     /** Whether the client asks for the mark on a bot's progress notes; it does by default. */
     readsProgress?: boolean;
     showsServiceWaits?: boolean;
+    showsWorkspaces?: boolean;
     /** Its app has the people of a shared engine, whatever `PEOPLE` says. */
     people?: boolean;
     holdsQueued?: boolean;
@@ -267,9 +273,11 @@ export async function peer(
     ...(options.reconnect === undefined ? {} : { reconnect: options.reconnect }),
     ...(options.fileLimits === undefined ? {} : { fileLimits: options.fileLimits }),
     ...(options.showsFiles === undefined ? {} : { showsFiles: options.showsFiles }),
+    showsNeedsPlan: options.showsNeedsPlan ?? false,
     showsT3Code: options.showsT3Code ?? true,
     readsProgress: options.readsProgress ?? true,
     ...(options.showsServiceWaits && { showsServiceWaits: true }),
+    ...(options.showsWorkspaces && { showsWorkspaces: true }),
     ...(options.people === undefined ? {} : { people: options.people }),
     ...(options.holdsQueued && { holdsQueued: true }),
     ...(options.liveness === undefined ? {} : { liveness: options.liveness }),
