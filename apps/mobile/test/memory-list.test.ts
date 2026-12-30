@@ -1,13 +1,14 @@
-import type { MemoryEntry, MemoryFile } from "@clawtrate/core";
+import { initialState, type MemoryEntry, type MemoryFile } from "@clawtrate/core";
 import { createElement } from "react";
 import { act, create, type ReactTestInstance } from "react-test-renderer";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { memoryEdits } from "../../../packages/ui/src/memory/memory-edits.ts";
 import { MemoryList } from "../src/components/MemoryList.tsx";
 import { folderWords } from "../../../packages/ui/src/live.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
 
 vi.mock("react-native", () => ({
-  Alert: { prompt: () => {} },
+  useWindowDimensions: () => ({ fontScale: 1 }),
   AccessibilityInfo: {
     announceForAccessibility: () => {},
     announceForAccessibilityWithOptions: () => {},
@@ -31,20 +32,19 @@ const list = (
   more: { items?: MemoryEntry[]; files?: MemoryFile[]; open?: (path: string) => void } = {},
 ) =>
   createElement(MemoryList, {
-    items,
-    bot: "Otto",
-    usesProfile: true,
+    items: more.items ?? items,
+    bot: {
+      name: "Otto",
+      usesProfile: true,
+      missingFolder,
+      files: more.files ?? [],
+      open: more.open ?? (() => {}),
+    },
     canEdit: true,
-    missingFolder,
     inRail: false,
-    clean: (text) => text,
-    botName: () => null,
-    taskName: () => null,
-    change: async () => {},
-    add: async () => {},
-    files: [],
-    open: () => {},
-    ...more,
+    state: initialState,
+    runtime: { redact: (text) => text, redactExcerpt: (text) => text },
+    edits: memoryEdits(vi.fn(), "otto", initialState.connection),
   });
 
 const buttons = (root: ReactTestInstance) =>

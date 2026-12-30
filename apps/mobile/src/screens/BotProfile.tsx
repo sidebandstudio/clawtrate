@@ -66,6 +66,8 @@ import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/re
 import { botListStamp, editStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { nestingOf } from "../../../../packages/ui/src/work/markdown-nesting.ts";
 import { Markdown } from "../components/Markdown.tsx";
+import { memoryEdits } from "../../../../packages/ui/src/memory/memory-edits.ts";
+import { useMemoryChanges } from "../../../../packages/ui/src/memory/memory-changes.ts";
 import { MemoryList } from "../components/MemoryList.tsx";
 import { MEMORY_WORDS } from "../presentation/memory.ts";
 import { folderWords } from "../../../../packages/ui/src/live.ts";
@@ -601,7 +603,7 @@ export function BotProfile({
       ? unusedSeen.read.value.names
       : [];
   // Read again after each change made here, so the page shows the engine's items and sources.
-  const [memorySaves, setMemorySaves] = useState(0);
+  const memorySaves = useMemoryChanges(runtime);
   const itemsKey = engine && scope !== null ? JSON.stringify([scope, memorySaves]) : null;
   const [memoryItems, retryMemoryItems] = useKeyedRead(itemsKey, () =>
     ask(
@@ -791,19 +793,6 @@ export function BotProfile({
   // Memory stays mounted under a note opened from it, as the profile stays under its pages, so Back
   // finds it where it was left, at the Notes group.
   const memoriesShown = memoriesPage || (inMemories && pageItems !== null);
-  // A change on the memory page is held to the bot list it was made from, then read again.
-  const memoryStamp = () => {
-    if (!roster) throw new Error("The bot profile's connection changed.");
-    return editStamp(client.store.get(), roster);
-  };
-  const changed = (work: Promise<unknown>) =>
-    work.then(
-      () => setMemorySaves((n) => n + 1),
-      (error: unknown) => {
-        setMemorySaves((n) => n + 1);
-        throw new Error(refusalWords(error, runtime.redactExcerpt));
-      },
-    );
   const rootShown =
     roots.status !== "ready" || roots.value.some(({ file, error }) => error || file?.hash);
   const content = { padding: S["space-4"], paddingBottom: S["space-8"], gap: S["space-4"] };
@@ -833,50 +822,32 @@ export function BotProfile({
     // Offered unless the model says it has no fast mode: unknown, or still being read, it is.
     (fastRefusedNow || offersFastMode(details.status === "ready" ? details.value : null));
   const memoryList = pageItems && (
-    <MemoryList
-      items={pageItems}
-      bot={name}
-      usesProfile={usesProfile}
-      canEdit={connection.canManage && roster !== null}
-      missingFolder={folderWords(bot)}
-      inRail={foldedBar || left > 0}
-      clean={clean}
-      botName={(id) => {
-        const each = state.bots.find((one) => one.id === id);
-        return each ? clean(each.name, each.cut?.includes("name")) : null;
-      }}
-      taskName={(id) => {
-        const task = Object.values(state.tasksByBot)
-          .flat()
-          .find((each) => each.key === id);
-        return task ? clean(task.title) : null;
-      }}
-      change={(id, text) =>
-        changed(
-          send({
-            type: "changeMemoryItem",
-            botId: bot.id,
-            id,
-            text,
-            stamp: memoryStamp(),
-          }),
-        )
-      }
-      add={(scope, text, taskId) =>
-        changed(
-          send({
-            type: "addMemoryItem",
-            botId: bot.id,
-            scope,
-            ...(taskId === undefined ? {} : { taskId }),
-            text,
-            stamp: memoryStamp(),
-          }),
-        )
-      }
-      files={memory.status === "ready" ? memory.value.files : []}
-      open={(path) => setDetail({ kind: "memory", path, inMemories: true })}
-    />
+    <Host style={{ flex: 1 }} colorScheme={scheme}>
+      <MemoryList
+        key={scope}
+        items={pageItems}
+        bot={{
+          name,
+          usesProfile,
+          missingFolder: folderWords(bot),
+          files: memory.status === "ready" ? memory.value.files : [],
+          open: (path) => setDetail({ kind: "memory", path, inMemories: true }),
+        }}
+        canEdit={connection.canManage && roster !== null}
+        inRail={foldedBar || left > 0}
+        state={state}
+        runtime={runtime}
+        edits={memoryEdits(
+          (command) => {
+            if (!roster) throw new Error("The bot profile's connection changed.");
+            editStamp(client.store.get(), roster);
+            return send(command);
+          },
+          bot.id,
+          connection,
+        )}
+      />
+    </Host>
   );
   return (
     <View style={{ flex: 1 }}>

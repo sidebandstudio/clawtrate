@@ -124,7 +124,7 @@ const COPIES: ReadonlyArray<readonly [copy: At, engine: At]> = [
   ],
   // Said by the app's own client and main process, and copied by the page.
   [
-    [`${UI}/memory/NotPutBack.tsx`, "FILE_CHANGED"],
+    [`${UI}/memory/memory-edits.ts`, "FILE_CHANGED"],
     [`${CLIENT}/bots.ts`, "CHANGED_SINCE_READ"],
   ],
   [

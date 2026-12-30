@@ -1,20 +1,23 @@
-// Everything a bot remembers, on a page of the bot's profile (docs/engine-v2.md, Memory): a system
-// grouped list of the engine's items in the Mac's groups (`memoryGroups`), each with its source
-// line. Tap or swipe to edit an item, swipe to forget it, with no confirmation but with Undo where it
-// was, and add one to About you or the bot's own group. Edits and additions are the person's, in a system prompt.
-// Last, the notes the bot wrote for itself, each opened to read.
+// Settings shows the personal group alone. A bot's page also lists its own memories and notes.
 
-import type { MemoryEntry, MemoryFile, MemoryScope } from "@clawtrate/core";
+import {
+  createStore,
+  type ClawtrateState,
+  type MemoryEntry,
+  type MemoryFile,
+  type MemoryScope,
+} from "@clawtrate/core";
 import {
   Button as UIButton,
   HStack,
-  Host,
   Image as UIImage,
   List,
   Section,
   Spacer,
   SwipeActions,
   Text as UIText,
+  TextField,
+  useNativeState,
   VStack,
 } from "@expo/ui/swift-ui";
 import {
@@ -30,15 +33,39 @@ import {
   ignoreSafeArea,
   listRowBackground,
   listStyle,
+  lineLimit,
+  textSelection,
   scrollContentBackground,
   shapes,
   tint,
 } from "@expo/ui/swift-ui/modifiers";
-import { useEffect, useState, type ReactNode } from "react";
-import { AccessibilityInfo, Alert } from "react-native";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
+import { AccessibilityInfo, useWindowDimensions } from "react-native";
+import { noteMemoryChanged } from "../../../../packages/ui/src/memory/memory-changes.ts";
+import {
+  type memoryEdits,
+  type MemoryDraft,
+  notPutBack,
+  sameItem,
+  whoseMemory,
+} from "../../../../packages/ui/src/memory/memory-edits.ts";
+import { refusalWords } from "../presentation/composer.ts";
+import { profileWords } from "../profile-read.ts";
+import type { Runtime } from "../runtime.ts";
 import {
   ABOUT_YOU,
   ABOUT_YOU_LINE,
+  ABOUT_YOU_CHANGED,
+  ABOUT_YOU_FOOT,
+  ADD_FACT,
+  TOO_LARGE_TO_FORGET,
   botGroupLine,
   conversationLine,
   forgotLine,
@@ -55,7 +82,8 @@ import {
 } from "../../../../packages/ui/src/memory/memory-groups.ts";
 import type { FolderWords } from "../../../../packages/ui/src/live.ts";
 import { MEMORY_WORDS as W } from "../presentation/memory.ts";
-import { useTheme } from "../theme/index.ts";
+import { mainButton } from "./ui.tsx";
+import { stacked, useTheme } from "../theme/index.ts";
 
 type Tone = "text" | "text-muted" | "danger";
 
@@ -83,152 +111,255 @@ function Words({
   );
 }
 
-/** A system prompt with one line to write in; Save hands over the trimmed text, if any. */
-function ask(title: string, value: string, save: (text: string) => void) {
-  Alert.prompt(
-    title,
-    undefined,
-    [
-      { text: W.cancel, style: "cancel" },
-      {
-        text: W.save,
-        isPreferred: true,
-        onPress: (text?: string) => {
-          if (text?.trim()) save(text.trim());
-        },
-      },
-    ],
-    "plain-text",
-    value,
+type Edits = ReturnType<typeof memoryEdits>;
+type Forgotten = Awaited<ReturnType<Edits["forget"]>> & { item: MemoryEntry };
+
+type Editing = {
+  busy: boolean;
+  draft: MemoryDraft | null;
+  failure: string | null;
+  forgotten: Forgotten | null;
+  lost: { text: string; error: string } | null;
+};
+
+export const memoryEditor = () =>
+  createStore<Editing>({ busy: false, draft: null, failure: null, forgotten: null, lost: null });
+
+function MemoryField({
+  draft,
+  busy,
+  change,
+}: {
+  draft: MemoryDraft;
+  busy: boolean;
+  change: (next: MemoryDraft) => void;
+}) {
+  const field = useNativeState(draft.text);
+  return (
+    <TextField
+      testID="memory-text"
+      text={field}
+      axis="vertical"
+      autoFocus
+      placeholder="Memory text"
+      onTextChange={(text) => change({ ...draft, text })}
+      modifiers={[
+        accessibilityLabel("Memory text"),
+        lineLimit({ min: 3, max: 12 }),
+        disabled(busy),
+      ]}
+    />
   );
 }
 
 export function MemoryList({
   items,
   bot,
-  usesProfile,
   canEdit,
-  missingFolder,
   inRail,
-  clean,
-  botName,
-  taskName,
-  change,
-  add,
-  files,
-  open,
+  state,
+  runtime,
+  edits,
+  held,
+  problem,
+  retry,
 }: {
-  items: readonly MemoryEntry[];
-  /** The bot's name, as the profile shows it. */
-  bot: string;
-  usesProfile: boolean;
+  items: readonly MemoryEntry[] | null;
+  bot?: {
+    name: string;
+    usesProfile: boolean;
+    missingFolder: FolderWords | undefined;
+    files: readonly MemoryFile[];
+    open: (path: string) => void;
+  };
   canEdit: boolean;
-  /** Its words while the bot's folder is missing: every change stays shown but unusable, as on the Mac. */
-  missingFolder: FolderWords | undefined;
-  /** The page sits clear of the vertical bar already: the list takes no inset of its own for it. */
   inRail: boolean;
-  /** A text the engine gave, as the profile shows such text. */
-  clean: (text: string) => string;
-  botName: (botId: string) => string | null;
-  taskName: (taskId: string) => string | null;
-  /** Saves an item's new text, or removes it for null. */
-  change: (id: string, text: string | null) => Promise<void>;
-  /** Adds an item to a scope, as the person's: a conversation's needs its `taskId`. */
-  add: (scope: MemoryScope, text: string, taskId?: string) => Promise<void>;
-  /** The bot's memory files, as the engine lists them. */
-  files: readonly MemoryFile[];
-  /** Opens a note to read. */
-  open: (path: string) => void;
+  state: Pick<ClawtrateState, "bots" | "tasksByBot">;
+  runtime: Pick<Runtime, "redact" | "redactExcerpt">;
+  edits: Edits;
+  held?: ReturnType<typeof memoryEditor> | undefined;
+  problem?: string | null;
+  retry?: (() => void) | undefined;
 }) {
-  const { c, scheme } = useTheme();
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-  // The engine deletes a forgotten item outright: Undo adds it back, as the person's, as on the Mac.
-  const [forgotten, setForgotten] = useState<MemoryEntry | null>(null);
+  const { c } = useTheme();
+  const { missingFolder } = bot ?? {};
+  const clean = (text: string, cut = false) => profileWords({ text, cut }, runtime);
+  const names = {
+    bot: (id: string) => {
+      const each = state.bots.find((one) => one.id === id);
+      return each ? clean(each.name, each.cut?.includes("name")) : null;
+    },
+    task: (id: string) => {
+      const task = Object.values(state.tasksByBot)
+        .flat()
+        .find((each) => each.key === id);
+      return task ? clean(task.title) : null;
+    },
+  };
+  const [store] = useState(() => held ?? memoryEditor());
+  const { busy, draft, failure, forgotten, lost } = useSyncExternalStore(
+    store.subscribe,
+    store.get,
+  );
+  const set = (patch: Partial<Editing>) => store.update((was) => ({ ...was, ...patch }));
+  const stack = stacked(useWindowDimensions().fontScale);
+  const Buttons = stack ? VStack : HStack;
+  const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
   useEffect(() => {
-    if (failure) AccessibilityInfo.announceForAccessibilityWithOptions(failure, { queue: true });
-  }, [failure]);
-  const run = (work: Promise<void>) => {
-    setBusy(true);
-    setFailure(null);
-    work
-      .catch((error: unknown) => setFailure(error instanceof Error ? error.message : String(error)))
-      .finally(() => setBusy(false));
+    const message = problem ?? failure ?? lost?.error;
+    if (message) AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
+  }, [failure, lost, problem]);
+  const locked = !canEdit || !!missingFolder || items === null || !!problem;
+  const run = async <T,>(
+    work: () => Promise<T>,
+    done: (answer: T) => void,
+    action: "edit" | "save" | "forget" | "undo",
+  ) => {
+    if (store.get().busy || !active.current || locked || (action !== "save" && store.get().draft))
+      return;
+    set({ busy: true, failure: null });
+    let refresh = action !== "edit";
+    try {
+      done(await work());
+    } catch (error) {
+      refresh = active.current || action !== "edit";
+      const reason = refusalWords(error, runtime.redactExcerpt);
+      if (action === "undo" && forgotten) {
+        set({
+          lost: {
+            text: forgotten.words,
+            error: notPutBack(reason, whoseMemory(forgotten.item.scope, bot?.name)),
+          },
+          forgotten: null,
+        });
+      } else set({ failure: reason });
+    } finally {
+      set({ busy: false });
+      if (refresh) noteMemoryChanged(runtime);
+    }
   };
   const rows = [listRowBackground(c["bg-bubble"])];
-  const off = disabled(busy || !canEdit || missingFolder !== undefined);
-  const groups = memoryGroups(items, usesProfile);
-  // As on the Mac, a missing folder has no notes to open.
-  const own = missingFolder ? [] : ownNotes(files);
-  // A conversation whose last note was forgotten keeps its section, for the Undo.
+  const off = disabled(busy || locked || !!draft);
+  const groups = memoryGroups(items ?? [], bot?.usesProfile ?? true);
+  const own = bot && !missingFolder ? ownNotes(bot.files) : [];
+  const last = forgotten?.item;
   const tasks =
-    forgotten?.taskId !== undefined && !groups.tasks.some((t) => t.taskId === forgotten.taskId)
-      ? [...groups.tasks, { taskId: forgotten.taskId, items: [] }]
+    last?.taskId !== undefined && !groups.tasks.some((t) => t.taskId === last.taskId)
+      ? [...groups.tasks, { taskId: last.taskId, items: [] }]
       : groups.tasks;
-  const forget = (item: MemoryEntry) => {
-    setForgotten(null);
-    run(
-      change(item.id, null).then(() => {
-        setForgotten(item);
-        AccessibilityInfo.announceForAccessibility(forgotLine(clean(item.text)));
-      }),
+  const forget = (item: MemoryEntry) =>
+    void run(
+      () => edits.forget(item),
+      (removed) => {
+        set({ forgotten: { item, ...removed } });
+        if (!active.current) return;
+        AccessibilityInfo.announceForAccessibilityWithOptions(forgotLine(clean(item.text)), {
+          queue: true,
+        });
+      },
+      "forget",
     );
-  };
   const undoRow = (scope: MemoryScope, taskId?: string) =>
-    forgotten?.scope === scope &&
-    forgotten.taskId === taskId && (
-      <HStack key="forgotten">
-        <Words color="text-muted">{forgotLine(clean(forgotten.text))}</Words>
-        <Spacer />
+    forgotten &&
+    forgotten.item.scope === scope &&
+    forgotten.item.taskId === taskId && (
+      <Buttons key="forgotten">
+        <Words color="text-muted">{forgotLine(clean(forgotten.item.text))}</Words>
+        {!stack && <Spacer />}
         <UIButton
           testID="memory-undo"
           label={W.undo}
-          onPress={() =>
-            run(
-              add(forgotten.scope, forgotten.text, forgotten.taskId).then(() => setForgotten(null)),
-            )
-          }
+          onPress={() => void run(forgotten.putBack, () => set({ forgotten: null }), "undo")}
           modifiers={[buttonStyle("borderless"), off]}
         />
-      </HStack>
+      </Buttons>
     );
-  const names = { bot: botName, task: taskName };
-  const edit = (item: MemoryEntry) =>
-    ask(W.edit, clean(item.text), (text) => run(change(item.id, text)));
+  const begin = (next: MemoryDraft) => set({ draft: next, failure: null });
+  const close = () => set({ draft: null, failure: null });
+  const changed =
+    draft && "item" in draft && items && !items.some((item) => sameItem(item, draft.item));
+  const typed = draft && ("scope" in draft || draft.text !== draft.source);
+  const editor = draft && (
+    <VStack key="editor" alignment="leading" spacing={8}>
+      <MemoryField draft={draft} busy={busy} change={(next) => set({ draft: next })} />
+      {changed && <Words color="text-muted">{ABOUT_YOU_CHANGED}</Words>}
+      {failure && <Words color="danger">{failure}</Words>}
+      <Buttons>
+        <UIButton
+          label={W.cancel}
+          onPress={close}
+          modifiers={[buttonStyle("bordered"), disabled(busy)]}
+        />
+        <UIButton
+          testID="memory-save"
+          label={W.save}
+          onPress={() => {
+            if (!draft.text.trim() || changed || store.get().draft !== draft || store.get().busy)
+              return;
+            if ("item" in draft && draft.text === draft.source) close();
+            else void run(() => edits.save(draft), close, "save");
+          }}
+          modifiers={[
+            ...mainButton(c),
+            disabled(locked || busy || !!changed || !draft.text.trim()),
+          ]}
+        />
+      </Buttons>
+    </VStack>
+  );
+  const edit = (item: MemoryEntry) => void run(() => edits.edit(item), begin, "edit");
   const row = (item: MemoryEntry) => {
+    const key = item.revision ?? item.id;
+    if (draft && "item" in draft && sameItem(item, draft.item)) return editor;
     const text = clean(item.text);
     const source = clean(memorySourceLine(item, names));
+    const editable = canEdit && !item.cantChange;
+    const limit = editable && item.tooLarge ? `${TOO_LARGE_TO_FORGET} ${clean(item.file)}` : null;
+    const words = (
+      <VStack
+        key={key}
+        alignment="leading"
+        spacing={2}
+        modifiers={[
+          frame({ maxWidth: Infinity, alignment: "leading" }),
+          contentShape(shapes.rectangle()),
+        ]}
+      >
+        <Words>{text}</Words>
+        <Words style="subheadline" color="text-muted">
+          {source}
+        </Words>
+        {limit && <Words color="text-muted">{limit}</Words>}
+      </VStack>
+    );
+    if (!editable) return words;
     return (
-      <SwipeActions key={item.id}>
+      <SwipeActions key={key}>
         <UIButton
           onPress={() => edit(item)}
-          modifiers={[buttonStyle("plain"), off, accessibilityLabel(`${text}, ${source}`)]}
+          modifiers={[
+            buttonStyle("plain"),
+            off,
+            accessibilityLabel([text, source, limit].filter(Boolean).join(", ")),
+          ]}
         >
-          <VStack
-            alignment="leading"
-            spacing={2}
-            modifiers={[
-              frame({ maxWidth: Infinity, alignment: "leading" }),
-              contentShape(shapes.rectangle()),
-            ]}
-          >
-            <Words>{text}</Words>
-            <Words style="subheadline" color="text-muted">
-              {source}
-            </Words>
-          </VStack>
+          {words}
         </UIButton>
-        {canEdit && (
-          <SwipeActions.Actions edge="leading">
-            <UIButton
-              label={W.edit}
-              systemImage="pencil"
-              onPress={() => edit(item)}
-              modifiers={[off, tint(c.accent)]}
-            />
-          </SwipeActions.Actions>
-        )}
-        {canEdit && (
+        <SwipeActions.Actions edge="leading">
+          <UIButton
+            label={W.edit}
+            systemImage="pencil"
+            onPress={() => edit(item)}
+            modifiers={[off, tint(c.accent)]}
+          />
+        </SwipeActions.Actions>
+        {!item.tooLarge && (
           <SwipeActions.Actions edge="trailing">
             <UIButton
               label={W.forget}
@@ -268,101 +399,139 @@ export function MemoryList({
     <Section
       key={scope}
       modifiers={rows}
-      header={header([{ text: title, strong: true }, { text: line }])}
+      header={header(bot ? [{ text: title, strong: true }, { text: line }] : [{ text: line }])}
+      {...(!bot && { footer: header([{ text: ABOUT_YOU_FOOT }]) })}
     >
-      {list.length === 0 && <Words color="text-muted">{W.nothing}</Words>}
+      {list.length === 0 && !problem && !(draft && "scope" in draft && draft.scope === scope) && (
+        <Words color="text-muted">{W.nothing}</Words>
+      )}
       {list.map(row)}
       {undoRow(scope)}
-      {canEdit && (
+      {draft && "scope" in draft && draft.scope === scope && editor}
+      {canEdit && !draft && !problem && (
         <UIButton
           testID={`memory-add-${scope}`}
-          label={W.add}
+          label={bot ? W.add : ADD_FACT}
           systemImage="plus"
-          onPress={() => ask(addTitle, "", (text) => run(add(scope, text)))}
+          onPress={() => begin({ scope, text: "" })}
           modifiers={[off, accessibilityLabel(addTitle)]}
         />
       )}
     </Section>
   );
   return (
-    <Host style={{ flex: 1 }} colorScheme={scheme}>
-      <List
-        testID="memory-list"
-        modifiers={[
-          listStyle("insetGrouped"),
-          scrollContentBackground("hidden"),
-          background(c.bg),
-          tint(c.accent),
-          ...(inRail ? [ignoreSafeArea({ regions: "container", edges: "horizontal" })] : []),
-        ]}
-      >
-        {missingFolder && (
-          <Section modifiers={rows}>
-            <Words color="danger">{clean(`${missingFolder.title} ${missingFolder.reason}`)}</Words>
-          </Section>
-        )}
-        {failure && (
-          <Section modifiers={rows}>
-            <Words color="danger">{failure}</Words>
-          </Section>
-        )}
-        {groups.personal ? (
-          group("personal", ABOUT_YOU, ABOUT_YOU_LINE, groups.personal, W.addAboutYou)
+    <List
+      testID="memory-list"
+      modifiers={[
+        listStyle("insetGrouped"),
+        scrollContentBackground("hidden"),
+        background(c.bg),
+        tint(c.accent),
+        ...(inRail ? [ignoreSafeArea({ regions: "container", edges: "horizontal" })] : []),
+      ]}
+    >
+      {missingFolder && (
+        <Section modifiers={rows}>
+          <Words color="danger">{clean(`${missingFolder.title} ${missingFolder.reason}`)}</Words>
+        </Section>
+      )}
+      {problem && (
+        <Section modifiers={rows}>
+          <Words color="danger">{problem}</Words>
+          {retry && <UIButton label="Try again" onPress={retry} />}
+        </Section>
+      )}
+      {items === null && !problem && (
+        <Section modifiers={rows}>
+          <Words color="text-muted">Loading memory…</Words>
+        </Section>
+      )}
+      {items && failure && !draft && (
+        <Section modifiers={rows}>
+          <Words color="danger">{failure}</Words>
+        </Section>
+      )}
+      {items && lost && (
+        <Section modifiers={rows}>
+          <Words color="danger">{lost.error}</Words>
+          <UIText modifiers={[textSelection(true), foregroundStyle(c.text)]}>
+            {clean(lost.text)}
+          </UIText>
+          <UIButton label="Dismiss" onPress={() => set({ lost: null })} />
+        </Section>
+      )}
+      {(changed || (items === null && typed)) && <Section modifiers={rows}>{editor}</Section>}
+      {items &&
+        (groups.personal ? (
+          group(
+            "personal",
+            ABOUT_YOU,
+            ABOUT_YOU_LINE,
+            groups.personal,
+            bot ? W.addAboutYou : ADD_FACT,
+          )
         ) : (
           <Section modifiers={rows}>
-            <Words color="text-muted">{clean(profileOffLine(bot))}</Words>
+            <Words color="text-muted">{clean(profileOffLine(bot!.name))}</Words>
           </Section>
+        ))}
+      {bot &&
+        group(
+          "bot",
+          remembersGroup(bot.name),
+          botGroupLine(bot.name),
+          groups.bot,
+          W.addRemembers(bot.name),
         )}
-        {group("bot", remembersGroup(bot), botGroupLine(bot), groups.bot, W.addRemembers(bot))}
-        {/* SwiftUI sections don't nest: the first conversation's header says who sees them all. */}
-        {tasks.map(({ taskId, items: notes }, index) => (
+      {/* SwiftUI sections don't nest: the first conversation's header says who sees them all. */}
+      {bot &&
+        tasks.map(({ taskId, items: notes }, index) => (
           <Section
             key={taskId}
             modifiers={rows}
             header={header([
               ...(index === 0
-                ? [{ text: THIS_CONVERSATION, strong: true }, { text: conversationLine(bot) }]
+                ? [{ text: THIS_CONVERSATION, strong: true }, { text: conversationLine(bot.name) }]
                 : []),
-              { text: taskName(taskId) ?? W.aConversation, strong: index > 0 },
+              { text: names.task(taskId) ?? W.aConversation, strong: index > 0 },
             ])}
           >
             {notes.map(row)}
             {undoRow("task", taskId)}
           </Section>
         ))}
-        {own.length > 0 && (
-          <Section
-            key="notes"
-            modifiers={rows}
-            header={header([{ text: NOTES, strong: true }, { text: notesLine(bot) }])}
-          >
-            {own.map(({ path, modifiedAt }) => {
-              const name = clean(noteName(path));
-              const day = modifiedAt === null ? null : noteTime(modifiedAt);
-              return (
-                <UIButton
-                  key={path}
-                  testID={`memory-note-${path}`}
-                  onPress={() => open(path)}
-                  modifiers={[accessibilityLabel(day ? `${name}, ${day}` : name)]}
-                >
-                  <HStack spacing={12}>
-                    <Words>{name}</Words>
-                    <Spacer />
-                    {day && <Words color="text-muted">{day}</Words>}
-                    <UIImage
-                      systemName="chevron.right"
-                      size={13}
-                      color={c["text-faint"]}
-                      modifiers={[accessibilityHidden()]}
-                    />
-                  </HStack>
-                </UIButton>
-              );
-            })}
-          </Section>
-        )}
-      </List>
-    </Host>
+      {bot && own.length > 0 && (
+        <Section
+          key="notes"
+          modifiers={rows}
+          header={header([{ text: NOTES, strong: true }, { text: notesLine(bot.name) }])}
+        >
+          {own.map(({ path, modifiedAt }) => {
+            const name = clean(noteName(path));
+            const day = modifiedAt === null ? null : noteTime(modifiedAt);
+            return (
+              <UIButton
+                key={path}
+                testID={`memory-note-${path}`}
+                onPress={() => bot.open(path)}
+                modifiers={[accessibilityLabel(day ? `${name}, ${day}` : name)]}
+              >
+                <HStack spacing={12}>
+                  <Words>{name}</Words>
+                  <Spacer />
+                  {day && <Words color="text-muted">{day}</Words>}
+                  <UIImage
+                    systemName="chevron.right"
+                    size={13}
+                    color={c["text-faint"]}
+                    modifiers={[accessibilityHidden()]}
+                  />
+                </HStack>
+              </UIButton>
+            );
+          })}
+        </Section>
+      )}
+    </List>
   );
 }
