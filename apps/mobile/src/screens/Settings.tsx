@@ -134,7 +134,7 @@ import {
 import { APP_VERSION, DEVICE_NAME } from "../host/index.ts";
 import type { Permission } from "../host/push.ts";
 import { machineLabel, sharedMachineLabel, useMachines } from "../machine.ts";
-import { mainRoute, type Route } from "../navigation.ts";
+import { conversationRoute, mainRoute, type Route } from "../navigation.ts";
 import { profileWords } from "../profile-read.ts";
 import { RuntimeContext, useRuntime, type Runtime } from "../runtime.ts";
 import { NotificationsRow, useDeviceNotifications } from "../components/NotificationsRow.tsx";
@@ -1088,6 +1088,10 @@ export function Settings({
     editor: ReturnType<typeof memoryEditor>;
   } | null>(null);
   const aboutYou = page === "aboutYou";
+  const profileCurrent = () => {
+    const now = runtime.client.store.get().connection;
+    return now.status === "connected" && sameShown(shownStamp(now), shownStamp(connection));
+  };
   if (aboutYou && openedProfile?.key !== profileKey) goBack();
   if (!aboutYou && openedProfile) setOpenedProfile(null);
   const changes = useMemoryChanges(runtime);
@@ -1646,6 +1650,16 @@ export function Settings({
           key={profileKey}
           held={openedProfile?.editor}
           items={facts?.items ?? null}
+          visible={visible && aboutYou}
+          current={profileCurrent}
+          onChat={({ botId, key, messageId, said }) => {
+            const route = {
+              ...conversationRoute(runtime.client.store.get(), { botId, key }),
+              at: messageId === null ? null : { key, messageId, said },
+            };
+            close();
+            onOpen(runtime, route);
+          }}
           canEdit={connection.canManage && connected}
           inRail={vertical}
           state={state}
@@ -1654,12 +1668,7 @@ export function Settings({
           retry={connected ? retryProfile : undefined}
           edits={memoryEdits(
             (command) => {
-              const now = runtime.client.store.get().connection;
-              if (
-                !now.canManage ||
-                now.status !== "connected" ||
-                !sameShown(shownStamp(now), shownStamp(connection))
-              )
+              if (!profileCurrent() || !runtime.client.store.get().connection.canManage)
                 throw new Error(CONNECTION_CHANGED);
               return send(command);
             },

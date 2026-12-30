@@ -80,6 +80,7 @@ import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.ts
 import type { Panes, WindowShape } from "../src/presentation/panes.ts";
 import type { Permission } from "../src/host/push.ts";
 import type { Push, PushChoices, PushKind } from "../src/push.ts";
+import { said as message, task, transcript } from "./fixtures/run-model.ts";
 import { modifierOf, type Modifier } from "./expo-ui-modifiers.ts";
 
 const native = vi.hoisted(() => ({
@@ -1424,7 +1425,7 @@ describe("#8257: About you on iPhone", () => {
     canManage = true,
     layout?: Panes,
   ) {
-    const { renderer, one, two, second } = pairedSettings(true, layout);
+    const { renderer, one, two, second, open: onOpen } = pairedSettings(true, layout);
     onTestFinished(() => {
       act(() => renderer.unmount());
     });
@@ -1462,6 +1463,7 @@ describe("#8257: About you on iPhone", () => {
       type,
       choose,
       field,
+      onOpen,
       open: async () => act(async () => press(renderer, "about-you-open")),
       words: () => shownText(renderer.root),
       stamp: gatewayStamp(second.get().connection),
@@ -1488,6 +1490,47 @@ describe("#8257: About you on iPhone", () => {
     expect(page.renderer.root.findAllByProps({ testID: "memory-add-personal" })).toHaveLength(0);
     expect(page.button("Edit")).toBeUndefined();
     expect(page.button("Forget")).toBeUndefined();
+  });
+
+  it("#8257: About you opens the saved exchange on the selected computer, even with read access alone", async () => {
+    const chat = task({ key: "plan", botId: "pip", title: "Tea plans" });
+    const saved = { ...fact, source: { ...fact.source, turnId: "tea" } };
+    const page = await profile(() => ({ items: [saved], unread: [] }), false);
+    page.two.work = {
+      follow: vi.fn(),
+      unfollow: vi.fn(),
+      loadEarlier: vi.fn(),
+      bot: vi.fn(),
+      record: vi.fn(),
+    };
+    const release = vi.fn();
+    page.two.handOver = vi.fn(() => release);
+    const reply = message("assistant", "answer", "Saved.", { runId: "tea" });
+    act(() =>
+      page.second.update((state) => ({
+        ...state,
+        tasksByBot: { pip: [chat] },
+        transcripts: { plan: transcript("plan", [reply]) },
+      })),
+    );
+    await page.open();
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    await page.tap("Open chat Tea plans");
+    expect(page.send).toHaveBeenCalledWith({ type: "openSession", key: "plan" });
+    expect(page.two.handOver).toHaveBeenCalledWith("plan");
+    expect(release).not.toHaveBeenCalled();
+    vi.runOnlyPendingTimers();
+    expect(release).toHaveBeenCalledOnce();
+    expect(page.onOpen).toHaveBeenCalledWith(
+      page.two,
+      expect.objectContaining({
+        name: "task",
+        botId: "pip",
+        key: "plan",
+        at: { key: "plan", messageId: "answer", said: "Showing where Pip saved this." },
+      }),
+    );
   });
 
   it("#8257: an unread profile gives no count or Add, and a large fact explains why it has no Forget", async () => {

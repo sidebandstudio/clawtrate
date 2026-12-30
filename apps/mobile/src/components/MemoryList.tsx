@@ -28,6 +28,7 @@ import {
   buttonStyle,
   contentShape,
   disabled,
+  fixedSize,
   font,
   foregroundStyle,
   frame,
@@ -71,22 +72,27 @@ import {
   conversationLine,
   forgotLine,
   memoryGroups,
-  memorySourceLine,
+  memorySourceParts,
   noteName,
   NOTES,
   notesLine,
   noteTime,
+  OPENING_CHAT,
   ownNotes,
   profileOffLine,
   remembersGroup,
+  SOURCE_CHAT_GONE,
+  SOURCE_NOT_FOUND,
+  sourceShown,
   THIS_CONVERSATION,
 } from "../../../../packages/ui/src/memory/memory-groups.ts";
+import { findSource, type SourceChat } from "../../../../packages/ui/src/memory/source-chat.ts";
 import type { FolderWords } from "../../../../packages/ui/src/live.ts";
 import { MEMORY_WORDS as W } from "../presentation/memory.ts";
 import { mainButton } from "./ui.tsx";
 import { stacked, useTheme } from "../theme/index.ts";
 
-type Tone = "text" | "text-muted" | "danger";
+type Tone = "accent" | "text" | "text-muted" | "danger";
 
 function Words({
   children,
@@ -169,6 +175,9 @@ function MemoryField({
 
 export function MemoryList({
   items,
+  visible,
+  current,
+  onChat,
   bot,
   canEdit,
   inRail,
@@ -180,6 +189,9 @@ export function MemoryList({
   retry,
 }: {
   items: readonly MemoryEntry[] | null;
+  visible: boolean;
+  current: () => boolean;
+  onChat?: ((chat: SourceChat) => void) | undefined;
   bot?: {
     name: string;
     usesProfile: boolean;
@@ -190,7 +202,7 @@ export function MemoryList({
   canEdit: boolean;
   inRail: boolean;
   state: Pick<ClawtrateState, "bots" | "tasksByBot">;
-  runtime: Pick<Runtime, "redact" | "redactExcerpt">;
+  runtime: Runtime;
   edits: Edits;
   held?: ReturnType<typeof memoryEditor> | undefined;
   problem?: string | null;
@@ -217,6 +229,95 @@ export function MemoryList({
     store.get,
   );
   const set = (patch: Partial<Editing>) => store.update((was) => ({ ...was, ...patch }));
+  const [trip, setTrip] = useState<{ item: MemoryEntry; line: string | null } | null>(null);
+  const going = useRef<AbortController | null>(null);
+  const handed = useRef<(() => void) | null>(null);
+  const cancel = () => {
+    going.current?.abort();
+    going.current = null;
+    setTrip(null);
+  };
+  const gone =
+    trip?.line === null &&
+    (!items?.some((item) => sameItem(item, trip.item)) ||
+      (trip.item.source.by === "bot" && names.task(trip.item.source.taskId) === null));
+  useLayoutEffect(() => {
+    if (!visible) setTrip((was) => (was?.line === null ? null : was));
+    else {
+      handed.current?.();
+      handed.current = null;
+    }
+    return () => {
+      going.current?.abort();
+      going.current = null;
+    };
+  }, [visible]);
+  useEffect(() => () => handed.current?.(), []);
+  useLayoutEffect(() => {
+    if (gone) going.current?.abort();
+  }, [gone]);
+  async function openSource(item: MemoryEntry) {
+    const { source } = item;
+    if (!visible || !onChat || source.by !== "bot" || store.get().busy || store.get().draft) return;
+    const { client, work, send, handOver } = runtime;
+    const { store: chats } = client;
+    const key = source.taskId;
+    going.current?.abort();
+    const mine = (going.current = new AbortController());
+    setTrip({ item, line: null });
+    let opened = false;
+    let line = null;
+    let messageId = null;
+    try {
+      if (!current() || !work) throw new Error("The connection was lost.");
+      // Keep the unseen follow until the reader takes over, so history never reloads.
+      work.follow(key, true);
+      try {
+        messageId = await findSource(
+          { getState: chats.get, subscribe: chats.subscribe, send: () => work.loadEarlier(key) },
+          key,
+          source.turnId,
+          mine.signal,
+        );
+        if (!mine.signal.aborted && current()) {
+          await send({ type: "openSession", key });
+          opened = true;
+        }
+      } finally {
+        work.unfollow(key, true);
+      }
+      if (!current()) throw new Error("The connection was lost.");
+    } catch (error) {
+      line = clean(
+        `Couldn't open this chat. ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    const [botId] =
+      Object.entries(chats.get().tasksByBot).find(([, tasks]) =>
+        tasks.some((task) => task.key === key),
+      ) ?? [];
+    if (going.current === mine) {
+      if (botId === undefined && current()) {
+        line = null;
+        AccessibilityInfo.announceForAccessibility(`${SOURCE_CHAT_GONE}.`);
+      } else if (mine.signal.aborted) {
+        line = null;
+      } else if (botId !== undefined && line === null) {
+        if (opened) {
+          const release = handOver(key);
+          // Settings unmounts before the chat takes its hold. Reclaim only an unclaimed hold.
+          if (bot) handed.current = release;
+          else setTimeout(release, 2_000);
+        }
+        opened = false;
+        onChat({ botId, key, messageId, said: sourceShown(names.bot(source.botId) ?? "") });
+        if (messageId === null) line = SOURCE_NOT_FOUND;
+      }
+      if (line) AccessibilityInfo.announceForAccessibilityWithOptions(line, { queue: true });
+      setTrip(line ? { item, line } : null);
+    }
+    if (opened) void send({ type: "closeSession", key }).catch(() => {});
+  }
   const stack = stacked(useWindowDimensions().fontScale);
   const Buttons = stack ? VStack : HStack;
   const active = useRef(false);
@@ -238,6 +339,7 @@ export function MemoryList({
   ) => {
     if (store.get().busy || !active.current || locked || (action !== "save" && store.get().draft))
       return;
+    cancel();
     set({ busy: true, failure: null });
     let refresh = action !== "edit";
     try {
@@ -345,43 +447,78 @@ export function MemoryList({
       },
       "edit",
     );
+  const area = [
+    fixedSize({ horizontal: false, vertical: true }),
+    frame({ maxWidth: Infinity, minHeight: 44, alignment: "leading" }),
+    contentShape(shapes.rectangle()),
+  ];
   const row = (item: MemoryEntry) => {
     const key = item.revision ?? item.id;
     if (draft && "item" in draft && sameItem(item, draft.item)) return editor;
     const text = clean(item.text);
-    const source = clean(memorySourceLine(item, names));
+    const { before, chat, after } = memorySourceParts(item, names);
+    const here = trip && sameItem(item, trip.item);
+    const missing = item.source.by === "bot" && chat === null;
+    const source =
+      clean(before + (chat ?? "") + after) +
+      (missing ? ` · ${SOURCE_CHAT_GONE}` : here && trip.line === null ? ` · ${OPENING_CHAT}` : "");
+    const linked = chat !== null && onChat;
     const editable = canEdit && !item.cantChange;
     const limit = editable && item.tooLarge ? `${TOO_LARGE_TO_FORGET} ${clean(item.file)}` : null;
     const words = (
-      <VStack
-        key={key}
-        alignment="leading"
-        spacing={2}
-        modifiers={[
-          frame({ maxWidth: Infinity, alignment: "leading" }),
-          contentShape(shapes.rectangle()),
-        ]}
-      >
+      <VStack alignment="leading" spacing={2} modifiers={area}>
         <Words>{text}</Words>
-        <Words style="subheadline" color="text-muted">
-          {source}
-        </Words>
+        {!linked && (
+          <Words style="subheadline" color="text-muted">
+            {source}
+          </Words>
+        )}
         {limit && <Words color="text-muted">{limit}</Words>}
       </VStack>
     );
-    if (!editable) return words;
+    const content = (
+      <VStack key={key} alignment="leading" spacing={2}>
+        {editable ? (
+          <UIButton
+            onPress={() => edit(item)}
+            modifiers={[
+              buttonStyle("plain"),
+              off,
+              accessibilityLabel([text, source, limit].filter(Boolean).join(", ")),
+            ]}
+          >
+            {words}
+          </UIButton>
+        ) : (
+          words
+        )}
+        {linked && (
+          <UIButton
+            onPress={() => void openSource(item)}
+            modifiers={[
+              buttonStyle("plain"),
+              disabled(busy || !!draft),
+              accessibilityLabel(`Open chat ${clean(chat)}`),
+            ]}
+          >
+            <VStack alignment="leading" modifiers={area}>
+              <Words style="subheadline" color="accent">
+                {source}
+              </Words>
+            </VStack>
+          </UIButton>
+        )}
+        {here && trip.line && !missing && (
+          <Words style="subheadline" color="danger">
+            {trip.line}
+          </Words>
+        )}
+      </VStack>
+    );
+    if (!editable) return content;
     return (
       <SwipeActions key={key}>
-        <UIButton
-          onPress={() => edit(item)}
-          modifiers={[
-            buttonStyle("plain"),
-            off,
-            accessibilityLabel([text, source, limit].filter(Boolean).join(", ")),
-          ]}
-        >
-          {words}
-        </UIButton>
+        {content}
         <SwipeActions.Actions edge="leading">
           <UIButton
             label={W.edit}
@@ -444,7 +581,10 @@ export function MemoryList({
           testID={`memory-add-${scope}`}
           label={bot ? W.add : ADD_FACT}
           systemImage="plus"
-          onPress={() => begin({ scope, text: "" })}
+          onPress={() => {
+            cancel();
+            begin({ scope, text: "" });
+          }}
           modifiers={[off, accessibilityLabel(addTitle)]}
         />
       )}

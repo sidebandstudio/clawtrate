@@ -69,6 +69,8 @@ import { Markdown } from "../components/Markdown.tsx";
 import { memoryEdits } from "../../../../packages/ui/src/memory/memory-edits.ts";
 import { useMemoryChanges } from "../../../../packages/ui/src/memory/memory-changes.ts";
 import { memoryEditor, MemoryList } from "../components/MemoryList.tsx";
+import type { SourceChat } from "../../../../packages/ui/src/memory/source-chat.ts";
+import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { MEMORY_WORDS } from "../presentation/memory.ts";
 import { folderWords } from "../../../../packages/ui/src/live.ts";
 import {
@@ -445,6 +447,7 @@ type Props = {
   onFiles: () => void;
   /** Opens Delete bot… for this bot, by the name the profile shows. */
   onDelete: (name: string) => void;
+  onChat?: (chat: SourceChat) => void;
   tasks?: ProfileTaskActions;
 };
 
@@ -463,6 +466,7 @@ export function BotProfile({
   onUsage,
   onFiles,
   onDelete,
+  onChat,
   tasks,
 }: Props) {
   const runtime = useRuntime();
@@ -826,12 +830,37 @@ export function BotProfile({
     settings.status === "ready" &&
     // Offered unless the model says it has no fast mode: unknown, or still being read, it is.
     (fastRefusedNow || offersFastMode(details.status === "ready" ? details.value : null));
+  const [jobEdit, setJobEdit] = useState<"saving" | "changed" | null>(null);
+  const owner = useRef({});
+  useEffect(() => () => dismissSheet(owner.current), [visible, scope, detail]);
+  const openMemories = () => {
+    if (jobEdit === "saving") return;
+    const open = () => setDetail({ kind: "memories" });
+    if (!jobEdit) return open();
+    showSheet(
+      owner.current,
+      {
+        title: "Discard changes?",
+        message: "Your changes to this bot's job haven't been saved.",
+        options: ["Discard", "Keep editing"],
+        destructiveButtonIndex: 0,
+        cancelButtonIndex: 1,
+        userInterfaceStyle: scheme,
+      },
+      (choice) => {
+        if (choice === 0) open();
+      },
+    );
+  };
   const memoryList = memoriesShown && (
     <Host style={{ flex: 1 }} colorScheme={scheme}>
       <MemoryList
         key={memoryKey}
         held={editor}
         items={pageItems}
+        visible={visible && memoriesPage}
+        current={current}
+        onChat={onChat}
         problem={
           offline
             ? notConnected(machine)
@@ -955,6 +984,7 @@ export function BotProfile({
                       bot={bot}
                       connection={state.connection}
                       scope={jobScope}
+                      onEdit={setJobEdit}
                       onPersonality={() => setDetail({ kind: "instruction", name: "SOUL.md" })}
                       onSaved={() => {
                         retryAgents();
@@ -1016,7 +1046,7 @@ export function BotProfile({
                                 id="profile-memories"
                                 name={remembersHeading(name)}
                                 detail={count ? MEMORY_WORDS.count(count) : MEMORY_WORDS.nothing}
-                                onPress={() => setDetail({ kind: "memories" })}
+                                onPress={openMemories}
                               />
                             );
                           }}

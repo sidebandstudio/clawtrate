@@ -1,10 +1,21 @@
-import { initialState, type MemoryEntry, type MemoryFile } from "@clawtrate/core";
-import { createElement } from "react";
+import {
+  initialState,
+  type BridgeCommand,
+  type MemoryEntry,
+  type MemoryFile,
+} from "@clawtrate/core";
+import { createElement, type ComponentProps } from "react";
 import { act, create, type ReactTestInstance } from "react-test-renderer";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { memoryEdits } from "../../../packages/ui/src/memory/memory-edits.ts";
+import type { Runtime } from "../src/runtime.ts";
+import { countedHolds } from "../src/holds.ts";
 import { MemoryList } from "../src/components/MemoryList.tsx";
 import { folderWords } from "../../../packages/ui/src/live.ts";
+import { connected, plainClient, plainBot } from "./fixtures/plain-state.ts";
+import { run, said, task, transcript } from "./fixtures/run-model.ts";
+import { mount } from "./fixtures/render.ts";
+import { deferred } from "./fixtures/waits.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
 
 vi.mock("react-native", () => ({
@@ -29,22 +40,32 @@ const missing = folderWords({ name: "Otto", missingFolder: "/Volumes/Work/bots/o
 
 const list = (
   missingFolder: typeof missing,
-  more: { items?: MemoryEntry[]; files?: MemoryFile[]; open?: (path: string) => void } = {},
+  {
+    files = [],
+    open = () => {},
+    ...more
+  }: Partial<ComponentProps<typeof MemoryList>> & {
+    files?: MemoryFile[];
+    open?: (path: string) => void;
+  } = {},
 ) =>
   createElement(MemoryList, {
-    items: more.items ?? items,
+    items,
     bot: {
       name: "Otto",
       usesProfile: true,
       missingFolder,
-      files: more.files ?? [],
-      open: more.open ?? (() => {}),
+      files,
+      open,
     },
     canEdit: true,
+    visible: true,
+    current: () => true,
     inRail: false,
     state: initialState,
-    runtime: { redact: (text) => text, redactExcerpt: (text) => text },
+    runtime: { redact: String, redactExcerpt: String } as unknown as Runtime,
     edits: memoryEdits(vi.fn(), "otto", initialState.connection),
+    ...more,
   });
 
 const buttons = (root: ReactTestInstance) =>
@@ -163,4 +184,281 @@ describe("#1649: a bot's notes on iPhone", () => {
     await act(async () => row.props.onPress({ nativeEvent: {} }));
     expect(open).toHaveBeenCalledWith("memory/garden.md");
   });
+});
+
+const chat = task({ key: "garden", botId: "ada", title: "Garden plans" });
+const source = { by: "bot", botId: "ada", taskId: chat.key, turnId: "saved" } as const;
+const saved = { ...item("shared", "personal"), source, revision: "one", updatedAt: NOW };
+const asked = said("user", "first", "Remember the seeds", { messageId: "question" });
+const page = transcript(chat.key, [asked], { runs: [run("saved", { anchorItemId: asked.id })] });
+
+async function memories() {
+  const client = plainClient(
+    connected({
+      bots: [plainBot("ada", "Ada"), plainBot("otto", "Otto")],
+      tasksByBot: { ada: [chat], otto: [task({ ...chat, key: "other", botId: "otto" })] },
+    }),
+  );
+  const onChat = vi.fn();
+  const send = vi.fn(async (_command: BridgeCommand) => {});
+  const work = { follow: vi.fn(), unfollow: vi.fn(), loadEarlier: vi.fn(async () => {}) };
+  const { apply, handOver } = countedHolds(async (command) => {
+    await send(command);
+    return undefined as never;
+  });
+  const runtime = {
+    client,
+    send: apply,
+    handOver,
+    work,
+    redact: String,
+    redactExcerpt: String,
+  } as unknown as Runtime;
+  const draw = (more: Partial<ComponentProps<typeof MemoryList>> = {}) =>
+    list(undefined, {
+      items: [saved],
+      onChat,
+      state: client.state,
+      runtime,
+      edits: memoryEdits(
+        vi.fn().mockResolvedValue({ text: saved.text }),
+        "otto",
+        client.state.connection,
+      ),
+      current: () =>
+        client.state.connection.status === "connected" &&
+        client.state.connection.gatewayId === "gateway-test",
+      ...more,
+    });
+  const view = await mount(draw());
+  const update = async (more?: Partial<ComponentProps<typeof MemoryList>>) =>
+    act(async () => view.update(draw(more)));
+  const link = () =>
+    buttons(view.root).find(
+      (button) => modifierOf(button.props, "accessibilityLabel") === "Open chat Garden plans",
+    );
+  const press = () =>
+    act(async () => {
+      link()!.props.onPress({ nativeEvent: {} });
+    });
+  const read = (value = page) =>
+    client.store.update((now) => ({ ...now, transcripts: { [chat.key]: value } }));
+  return {
+    client,
+    onChat,
+    send,
+    apply,
+    work,
+    update,
+    link,
+    press,
+    read,
+    root: view.root,
+    text: () => words(view.root).join(" "),
+  };
+}
+
+it("#8198: a shared memory opens its own bot's exchange after reading earlier messages, even after a reread", async () => {
+  const m = await memories();
+  await m.press();
+  expect(m.text()).toMatch(/Ada in Garden plans · .+ · Opening…/);
+  expect(m.work.follow).toHaveBeenCalledWith(chat.key, true);
+  expect(m.send).not.toHaveBeenCalled();
+  await m.update({ items: [{ ...saved, revision: "two" }, { ...saved }] });
+  expect(m.text().split("Opening…")).toHaveLength(2);
+  await act(async () =>
+    m.read(transcript(chat.key, [said("user", "later", "Later")], { hasMore: true })),
+  );
+  expect(m.work.loadEarlier).toHaveBeenCalledWith(chat.key);
+  await act(async () => m.read());
+  expect(m.onChat).toHaveBeenCalledWith({
+    key: chat.key,
+    botId: "ada",
+    messageId: "question",
+    said: "Showing where Ada saved this.",
+  });
+  expect(m.send).toHaveBeenCalledBefore(m.work.unfollow);
+  await m.apply({ type: "openSession", key: chat.key });
+  expect(m.send.mock.calls).toEqual([[{ type: "openSession", key: chat.key }]]);
+  await m.apply({ type: "closeSession", key: chat.key });
+  expect(m.text()).not.toContain("Opening…");
+});
+
+it("#8198: the source is a separate wrapping 44 point button even without edit access", async () => {
+  const m = await memories();
+  await m.update({ canEdit: false });
+  const button = m.link()!;
+  expect(off(button)).toBe(false);
+  expect(modifierOf(button.props, "buttonStyle")).toBe("plain");
+  const area = button.find((node) => modifierOf(node.props, "frame") !== undefined);
+  expect(modifierOf(area.props, "frame")).toMatchObject({ minHeight: 44, maxWidth: Infinity });
+  expect(modifierOf(area.props, "fixedSize")).toEqual({ horizontal: false, vertical: true });
+  expect(button.findAll((node) => modifierOf(node.props, "lineLimit") !== undefined)).toHaveLength(
+    0,
+  );
+  expect(
+    buttons(m.root).filter((other) => other !== button && buttons(other).includes(button)),
+  ).toHaveLength(0);
+  expect(words(button).join("")).toMatch(/Ada in Garden plans · /);
+  expect(buttons(m.root).some((node) => node.props.label === "Forget")).toBe(false);
+});
+
+it("#8198: settled and deleted chats say so once, and only the same chat returning restores the link", async () => {
+  const m = await memories();
+  const before = m.client.state;
+  m.client.store.set({ ...before, tasksByBot: { otto: before.tasksByBot.otto! } });
+  await m.update({
+    items: [saved, ...items, { ...item("old", "bot"), source: { by: "earlier" } }],
+  });
+  expect(m.text().split("Its chat is settled or deleted")).toHaveLength(2);
+  expect(m.link()).toBeUndefined();
+  m.client.store.set(before);
+  await m.update();
+  expect(m.link()).toBeDefined();
+  expect(m.send).not.toHaveBeenCalled();
+});
+
+it("#8198: a chat gone during a read stays closed and releases its hold", async () => {
+  const m = await memories();
+  await m.press();
+  m.client.store.update((now) => ({ ...now, tasksByBot: {} }));
+  await m.update();
+  expect(m.text()).toContain("Its chat is settled or deleted");
+  expect(m.text()).not.toContain("Opening…");
+  expect(m.work.unfollow).toHaveBeenCalledWith(chat.key, true);
+  expect(m.onChat).not.toHaveBeenCalled();
+});
+
+it("#8198: a refusal stays by the reread item and a retry opens the chat", async () => {
+  const m = await memories();
+  m.read();
+  m.send.mockRejectedValueOnce(new Error("Computer away."));
+  await m.press();
+  await m.update({ items: [{ ...saved }] });
+  expect(m.text()).toContain("Couldn't open this chat. Computer away.");
+  expect(m.onChat).not.toHaveBeenCalled();
+  await m.press();
+  await act(async () => m.read());
+  expect(m.text()).not.toContain("Couldn't open");
+  expect(m.onChat).toHaveBeenCalledOnce();
+});
+
+it.each(["gone", null])(
+  "#8198: an unavailable run (%s) opens at latest and explains why",
+  async (turnId) => {
+    const m = await memories();
+    m.read();
+    await m.update({ items: [{ ...saved, source: { ...source, turnId } }] });
+    await m.press();
+    expect(m.onChat).toHaveBeenCalledWith(
+      expect.objectContaining({ key: chat.key, messageId: null }),
+    );
+    expect(m.text()).toContain("Opened the chat, but couldn't find where this was saved in it.");
+  },
+);
+
+it.each(["covered", "edit", "add", "machine"])(
+  "#8198: a slow read cannot take over after %s",
+  async (choice) => {
+    const m = await memories();
+    m.read();
+    const wait = deferred<void>();
+    m.send.mockReturnValueOnce(wait.promise);
+    await m.press();
+    if (choice === "covered") await m.update({ visible: false });
+    if (choice === "machine")
+      m.client.store.update((now) => ({
+        ...now,
+        connection: { ...now.connection, gatewayId: "other" },
+      }));
+    if (choice === "edit" || choice === "add") {
+      const button = buttons(m.root).find(
+        (node) => node.props.label === (choice === "edit" ? "Edit" : "Add"),
+      )!;
+      await act(async () => button.props.onPress({ nativeEvent: {} }));
+      expect(m.root.findByProps({ testID: "memory-text" }).props.text.value).toBe(
+        choice === "edit" ? saved.text : "",
+      );
+    }
+    await act(async () => wait.resolve());
+    expect(m.onChat).not.toHaveBeenCalled();
+    expect(m.send).toHaveBeenCalledWith({ type: "closeSession", key: chat.key });
+    expect(m.work.unfollow).toHaveBeenCalledWith(chat.key, true);
+  },
+);
+
+it("#8198: a newer press takes over from a slow read and opens the chat once", async () => {
+  const m = await memories();
+  m.read();
+  const wait = deferred<void>();
+  m.send.mockReturnValueOnce(wait.promise);
+  await m.press();
+  await m.update({ items: [{ ...saved, source: { ...source, turnId: null } }] });
+  await m.press();
+  expect(m.onChat).not.toHaveBeenCalled();
+  await act(async () => wait.resolve());
+  expect(m.onChat).toHaveBeenCalledOnce();
+  expect(m.onChat).toHaveBeenCalledWith(expect.objectContaining({ messageId: null }));
+});
+
+it("#8198: a memory that names no message says why its chat can't open", async () => {
+  const m = await memories();
+  await m.update({ items: [{ ...saved, source: { ...source, turnId: null } }] });
+  m.send.mockRejectedValueOnce(new Error("Close another chat first."));
+  await m.press();
+  expect(m.text()).toContain("Couldn't open this chat. Close another chat first.");
+  expect(m.onChat).not.toHaveBeenCalled();
+  await m.press();
+  expect(m.onChat).toHaveBeenCalledOnce();
+});
+
+it("#8198: a refused reader beside Memory leaves no hold behind when the preview closes", async () => {
+  const m = await memories();
+  await m.press();
+  const open = { type: "openSession", key: chat.key } as const;
+  m.send.mockRejectedValueOnce(new Error("Busy."));
+  await expect(m.apply(open)).rejects.toThrow("Busy.");
+  expect(m.text()).toContain("Opening…");
+  await m.update({ visible: false });
+  m.send.mockClear();
+  await m.apply(open);
+  expect(m.send).toHaveBeenCalledWith(open);
+  await m.apply({ type: "closeSession", key: chat.key });
+});
+
+it("#8198: overlapping memory opens share a refusal, stop opening and can retry", async () => {
+  const m = await memories();
+  m.read();
+  const opening = deferred<void>();
+  m.send.mockReturnValueOnce(opening.promise);
+  await m.press();
+  await m.press();
+  await act(async () => opening.reject(new Error("Busy.")));
+  expect(m.text()).toContain("Couldn't open this chat. Busy.");
+  expect(m.text()).not.toContain("Opening…");
+  expect(m.onChat).not.toHaveBeenCalled();
+  expect(m.send).toHaveBeenCalledOnce();
+  await m.press();
+  expect(m.onChat).toHaveBeenCalledOnce();
+});
+
+it("#8198: the last reader closes while Memory still holds its unread preview", async () => {
+  const m = await memories();
+  await m.press();
+  await m.apply({ type: "openSession", key: chat.key });
+  const close = { type: "closeSession", key: chat.key } as const;
+  await m.apply(close);
+  expect(m.send).toHaveBeenLastCalledWith(close);
+  expect(m.work.unfollow).not.toHaveBeenCalled();
+  await m.update({ visible: false });
+  expect(m.work.unfollow).toHaveBeenCalledWith(chat.key, true);
+});
+
+it("#8198: replacing a memory with a person's revision stops the original lookup", async () => {
+  const m = await memories();
+  await m.press();
+  await m.update({ items: [{ ...saved, revision: "two", source: { by: "person" } }] });
+  await act(async () => m.read());
+  expect(m.onChat).not.toHaveBeenCalled();
+  expect(m.work.unfollow).toHaveBeenCalledWith(chat.key, true);
 });

@@ -6,6 +6,7 @@ import {
   initialAccountsState,
   type AccountsState,
   type GatewayAccount,
+  type ProviderLimits,
   type ClawtrateBridge,
   type EngineAgent,
 } from "@clawtrate/core";
@@ -13,6 +14,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { fullDate } from "../src/format.ts";
 import { firstAnswer } from "../src/setup/first-answer.ts";
 import { FirstRun, foldedAgents } from "../src/setup/FirstRun.tsx";
 import { FIRST_RUN_WORDS as W, toSetUp } from "../src/setup/first-run-words.ts";
@@ -48,6 +50,7 @@ const page = (
   first: boolean,
   others: { claude?: EngineAgent["state"]; codex?: EngineAgent["state"] } = {},
   more: Partial<EngineAgent> = {},
+  limits?: ProviderLimits,
 ) =>
   renderToStaticMarkup(
     createElement(BridgeProvider, {
@@ -59,6 +62,7 @@ const page = (
           row("claude", others.claude ?? "ready"),
         ],
         accounts: [],
+        limits,
         computer: "this Mac",
         machine: null,
         first,
@@ -73,6 +77,46 @@ const openCodeRow = (html: string) => {
   const start = html.indexOf('data-agent="opencode"');
   return start === -1 ? null : html.slice(start, html.indexOf("</li>", start));
 };
+
+it("#7906: Welcome names a reached limit and its reset, and still offers first setup", () => {
+  const now = Date.now();
+  const resetAt = now + 60 * 60 * 1000;
+  const window = { label: "5-hour", usedPercent: 100, resetAt, readAt: now };
+  function welcome(changes: Partial<typeof window> = {}, account = "codex:codex") {
+    const limits: ProviderLimits = {
+      status: "ok",
+      refreshing: false,
+      updatedAt: now,
+      providers: [
+        {
+          account,
+          provider: "codex",
+          displayName: "Codex",
+          error: null,
+          windows: [{ ...window, ...changes }],
+        },
+      ],
+    };
+    return page(null, true, { claude: "not-found" }, {}, limits).replaceAll("&#x27;", "'");
+  }
+  const shown = welcome();
+  expect(shown).toContain("Codex reports its 5-hour limit reached. It resets");
+  expect(shown).toContain(fullDate(resetAt));
+  expect(shown).not.toMatch(/fr-dot|>Ready</);
+  expect(shown).not.toContain(W.set);
+  expect(shown).toContain(`data-variant="primary">${W.start}<`);
+  for (const safe of [
+    welcome({ resetAt: now }),
+    welcome({ label: "Opus" }),
+    welcome({ readAt: now - 7 * 3600000 }),
+    welcome({ usedPercent: 99.9 }),
+    welcome({}, "codex:work"),
+  ]) {
+    expect(safe).toContain(">Ready<");
+    expect(safe).toContain(W.set);
+    expect(safe).not.toContain("limit reached");
+  }
+});
 
 it("#7464: Setup shows Needs a paid plan without a green dot, and the person can still go on", () => {
   const html = page(null, true, { claude: "needs-plan", codex: "not-signed-in" });
