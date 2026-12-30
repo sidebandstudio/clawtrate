@@ -18,3 +18,4 @@
     - link "bot team":
       - /url: "#bot-teams"
     - text: .
+  - paragraph: If your bot’s program can’t answer, open Bot settings → Runs on. Choose a subscription for another program and a model if asked. Chats with their own model or effort switch back to the bot’s settings. Your next message takes the conversation so far to the new program.
