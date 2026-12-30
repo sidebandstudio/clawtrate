@@ -306,7 +306,7 @@ export function Editor({
   const [mode, setMode] = useState(left?.mode ?? target);
   const id = mode.mode === "edit" ? mode.routine.id : null;
   const cached = store.routines.find((each) => each.id === id);
-  const removed = id !== null && store.removed?.id === id;
+  const removed = id !== null && !cached && store.removed?.id === id;
   // The global list is capped; only a gateway read or removal event can confirm deletion.
   const [read] = useKeyedRead(
     id && !cached && !removed && connection.status === "connected"
