@@ -11,10 +11,14 @@ import {
   ruleAsksLine,
 } from "./words.ts";
 
+const NEXT_RUN = "A change here applies from the next run.";
+const STOP = "To end a run, open its chat and press Stop.";
+
 export function BotAskFirst({
   name,
   agent,
   permissions,
+  running = false,
   admin,
   cant = null,
   notYet = null,
@@ -29,6 +33,7 @@ export function BotAskFirst({
   agent: string | null;
   /** As the bot's record has it; a bot whose record names none never asks. */
   permissions: "full" | "ask" | undefined;
+  running?: boolean;
   admin: boolean;
   /** Why this bot can't ask as its program is now, in place of what the switch does. */
   cant?: string | null;
@@ -50,6 +55,9 @@ export function BotAskFirst({
   );
   const on = going ?? permissions === "ask";
   const free = ruled && !on;
+  const unavailable = notYet ?? cant;
+  const meaning = on ? askFirstLine(name, agent) : free ? ruleAsksLine(name) : neverAsksLine(name);
+  const limits = on && without ? `\n${without}` : "";
   return (
     <FastSwitch
       id="bot-ask-first"
@@ -59,13 +67,9 @@ export function BotAskFirst({
       line={
         error ??
         [
-          notYet ??
-            cant ??
-            (on ? askFirstLine(name, agent) : free ? ruleAsksLine(name) : neverAsksLine(name)),
-          ...(without === null || (notYet ?? cant) !== null || going === false || free
-            ? []
-            : [without]),
-          ...(apps && on && (notYet ?? cant) === null ? [APPS_UNASKED] : []),
+          unavailable ?? `${meaning} ${NEXT_RUN}${limits}`,
+          ...(apps && on && unavailable === null ? [APPS_UNASKED] : []),
+          ...(running && unavailable === null ? [STOP] : []),
           ...(changed === null ? [] : [`${changed}.`]),
         ].join(" ")
       }

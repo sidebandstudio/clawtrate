@@ -38,6 +38,9 @@ import { ThemeContext, themeFor } from "../src/theme/index.ts";
 const copied = vi.hoisted(() => [] as string[]);
 const WINDOW = vi.hoisted(() => ({ fontScale: 1, width: 390, height: 844 }));
 
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
   View: "View",

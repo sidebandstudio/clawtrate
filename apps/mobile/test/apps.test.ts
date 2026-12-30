@@ -12,10 +12,11 @@ import {
   type ClawtrateState,
   type PageValues,
 } from "@clawtrate/core";
-import { createElement, type ReactElement } from "react";
+import type { NativeStackNavigationOptions } from "@react-navigation/native-stack";
+import { createElement, type ComponentType, type ReactElement } from "react";
 import { Alert } from "react-native";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { listDay } from "../../../packages/ui/src/format.ts";
 import type { AppActions } from "../src/app-actions.ts";
 import { APP_SYMBOLS, appLine, APPS_WORDS as W, keptApps } from "../src/presentation/apps.ts";
@@ -27,6 +28,7 @@ import { said, transcript } from "./fixtures/run-model.ts";
 import { deferred, memoryStorage, sleep, until } from "./fixtures/waits.ts";
 import { AppHistory } from "../src/screens/AppHistory.tsx";
 import { AppAccess } from "../src/screens/AppAccess.tsx";
+import { NavBarScreen } from "../src/components/NavBar.tsx";
 import { AppPages } from "../src/components/AppPages.tsx";
 import { AppPage } from "../src/screens/AppPage.tsx";
 import { Apps } from "../src/screens/Apps.tsx";
@@ -35,6 +37,12 @@ import { modifierOf } from "./expo-ui-modifiers.ts";
 
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
+  Platform: { OS: "ios" },
+  StyleSheet: {
+    ...(await import("./swipe-back-native.ts")).swipeBackNative().StyleSheet,
+    create: (styles: object) => styles,
+  },
+  codegenNativeComponent: (name: string) => name,
   View: "View",
   Text: "Text",
   ScrollView: "ScrollView",
@@ -260,6 +268,64 @@ describe("an app's page", () => {
     view.root
       .findAll(ofType("ChatMenuButton"))
       .flatMap((button) => button.props.menu.rows.map((row: { title: string }) => row.title));
+
+  it("#8301: Pin in an open app menu cannot unpin the app after it changes", async () => {
+    await page(withApps([app("Sets")]));
+    const button = () => view.root.find(ofType("ChatMenuButton"));
+    const { offer, rows } = button().props.menu;
+    const state = withApps([app("Sets", { pinnedAt: 1 })]);
+    await act(async () =>
+      view.update(createElement(ThemeContext.Provider, { value: themeFor("dark") }, screen(state))),
+    );
+    expect(menu()[0]).toBe(W.unpin);
+    button().props.onChoose({ nativeEvent: { offer, id: rows[0].id } });
+    expect(actions.pin).not.toHaveBeenCalled();
+    button().props.onChoose({ nativeEvent: { offer, id: button().props.menu.rows[0].id } });
+    expect(actions.pin).toHaveBeenCalledExactlyOnceWith(state.apps![0]);
+  });
+
+  it("#8301: the native header cannot turn a Pin press by position into Unpin", async () => {
+    const { ScreenStackHeaderConfig } = await vi.importActual<{
+      ScreenStackHeaderConfig: ComponentType<{ headerRightBarButtonItems: unknown[] }>;
+    }>("react-native-screens/src/components/ScreenStackHeaderConfig.tsx");
+    const setOptions = vi.fn<(options: NativeStackNavigationOptions) => void>();
+    const bar = { setOptions, holdBack: vi.fn() };
+    let header: ReactTestRenderer;
+    onTestFinished(async () => {
+      await act(async () => header?.unmount());
+    });
+    const show = async (pinnedAt: number | null) => {
+      latest = withApps([app("Sets", { pinnedAt })]);
+      const page = createElement(
+        ThemeContext.Provider,
+        { value: themeFor("dark") },
+        createElement(NavBarScreen.Provider, { value: bar }, screen(latest)),
+      );
+      await act(async () => {
+        if (header) view.update(page);
+        else view = create(page);
+      });
+      const items = setOptions.mock.lastCall![0].unstable_headerRightItems!({});
+      const config = createElement(ScreenStackHeaderConfig, { headerRightBarButtonItems: items });
+      await act(async () => {
+        if (header) header.update(config);
+        else header = create(config);
+      });
+      return header.root.find(ofType("RNSScreenStackHeaderConfig")).props;
+    };
+    const visible = (props: ReactTestInstance["props"]) =>
+      props.headerRightBarButtonItems[1].menu.items.filter(
+        (item: { hidden?: boolean }) => !item.hidden,
+      );
+    const pin = visible(await show(null))[0];
+    expect(pin.label).toBe(W.pin);
+    const now = await show(1);
+    expect(visible(now)[0].label).toBe(W.unpin);
+    now.onPressHeaderBarButtonMenuItem({ nativeEvent: { menuId: pin.menuId } });
+    expect(actions.pin).not.toHaveBeenCalled();
+    now.onPressHeaderBarButtonMenuItem({ nativeEvent: { menuId: visible(now)[0].menuId } });
+    expect(actions.pin).toHaveBeenCalledExactlyOnceWith(latest.apps![0]);
+  });
 
   it("#7785: a saved app without its bot still opens and offers both answers to a design", async () => {
     await page(withApps([app("Sets", { botId: "", proposed: 2 })]));
@@ -654,6 +720,32 @@ it("#6634: a chat and its app share a draft and finish an offline entry after bo
   reopened.release();
   await again.forget();
   expect(await keychain.get("engine.apps.")).toBeNull();
+});
+
+it("#8301: an app closed while it loads isn't read again, and opening it again reads it anew", async () => {
+  const state = withApps([app("sets")]);
+  const store = createStore(state);
+  const reads: ReturnType<typeof deferred<object>>[] = [];
+  const send = async ({ type }: BridgeCommand) => {
+    if (type !== "readApp") return { outcome: "taken" };
+    reads.push(deferred<object>());
+    return reads.at(-1)!.promise;
+  };
+  const open = createOpenApps(memoryStorage(), { store }, send as Runtime["send"]);
+  const closed = open.hold("sets");
+  const failed = closed.opened.catch((error: Error) => error.message);
+  await until(() => reads.length === 1);
+  closed.release();
+  store.set(withApps(state.apps!, { status: "reconnecting" }));
+  const page = open.hold("sets");
+  reads[0]!.reject(new Error("disconnected"));
+  expect(await failed).toBe("The app was closed.");
+  store.set(state);
+  await sleep(0);
+  expect(reads).toHaveLength(2);
+  reads[1]!.resolve({ values: [["name", "Squ"]] });
+  expect((await page.opened).values()).toEqual([["name", "Squ"]]);
+  page.release();
 });
 
 it("#7032: the phone sends a page edit without waiting for the Keychain", async () => {

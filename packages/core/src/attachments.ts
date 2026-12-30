@@ -5,6 +5,8 @@
 // command then names them by id. The gateway's ceilings are checked as they
 // arrive (per image, per file) and again for the whole frame when sending.
 
+import { nameRefusal } from "./file-names.ts";
+
 /** A file sent with a message, as `chat.send` takes it: base64 content. */
 export type OutgoingAttachment = {
   type: string;
@@ -80,15 +82,7 @@ export function validateAttachmentMeta(
   fileName: unknown,
   mimeType: unknown,
 ): { fileName: string; mimeType: string } {
-  if (
-    typeof fileName !== "string" ||
-    fileName.length === 0 ||
-    fileName.length > 255 ||
-    /[/\\]/.test(fileName) ||
-    [...fileName].some((char) => char.charCodeAt(0) < 0x20)
-  ) {
-    throw new Error(NAME_NOT_SENT);
-  }
+  if (typeof fileName !== "string" || nameRefusal(fileName)) throw new Error(NAME_NOT_SENT);
   if (typeof mimeType !== "string" || !MIME_PATTERN.test(mimeType))
     throw new Error("invalid file type");
   return { fileName, mimeType };

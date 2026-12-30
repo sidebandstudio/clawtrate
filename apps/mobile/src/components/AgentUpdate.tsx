@@ -65,15 +65,16 @@ export function AgentUpdate({
   state,
   row,
   subject,
+  grouped = false,
   busy = false,
 }: {
   state: Programs;
   row: EngineAgent;
   subject?: HelpSubject;
+  grouped?: boolean;
   busy?: boolean;
 }) {
   const { client, send, redact } = useRuntime();
-  const { c } = useTheme();
   const stack = stacked(useWindowDimensions().fontScale);
   const { agent } = row;
   const { name } = AGENT_FACTS[agent];
@@ -168,7 +169,7 @@ export function AgentUpdate({
   const body = (
     <View
       testID={`agent-update-${agent}`}
-      style={{ gap: S["space-2"], ...(!subject && { padding: S["space-4"] }) }}
+      style={{ gap: S["space-2"], ...(grouped && { padding: S["space-4"] }) }}
     >
       <Txt size={S["text-sm"]} color={allowed && failed ? "danger" : "text-muted"}>
         {words ?? first}
@@ -194,32 +195,7 @@ export function AgentUpdate({
             {byHand.line}
           </Txt>
           {command !== undefined && (
-            <View
-              style={{
-                // Beside Copy, a long command runs off Get help's native row instead of wrapping.
-                alignItems: stack ? "stretch" : "flex-start",
-                gap: S["space-2"],
-                padding: S["space-3"],
-                borderRadius: S["radius-sm"],
-                backgroundColor: c["bg-inset"],
-              }}
-            >
-              <Txt
-                size={S["text-sm"]}
-                accessibilityLabel={command}
-                style={{ fontFamily: FONTS.mono, alignSelf: "stretch" }}
-              >
-                {shownCommand(command)}
-              </Txt>
-              <Button
-                label={W.copy}
-                spoken={`${W.copy} ${command}`}
-                small
-                large={stack}
-                testID={`update-copy-${agent}`}
-                onPress={() => void copyAndSay(command, copiedWords("command"))}
-              />
-            </View>
+            <AgentCommand command={command} testID={`update-copy-${agent}`} />
           )}
           {!subject && byHand.check && (
             <Button
@@ -237,10 +213,45 @@ export function AgentUpdate({
   );
   return subject ? (
     <RNHostView matchContents={{ vertical: true }}>{body}</RNHostView>
-  ) : (
+  ) : grouped ? (
     <>
       <SettingsDivider />
       {body}
     </>
+  ) : (
+    body
+  );
+}
+
+export function AgentCommand({ command, testID }: { command: string; testID: string }) {
+  const { c } = useTheme();
+  const stack = stacked(useWindowDimensions().fontScale);
+  return (
+    <View
+      style={{
+        // Beside Copy, a long command runs off Get help's native row instead of wrapping.
+        alignItems: stack ? "stretch" : "flex-start",
+        gap: S["space-2"],
+        padding: S["space-3"],
+        borderRadius: S["radius-sm"],
+        backgroundColor: c["bg-inset"],
+      }}
+    >
+      <Txt
+        size={S["text-sm"]}
+        accessibilityLabel={command}
+        style={{ fontFamily: FONTS.mono, alignSelf: "stretch" }}
+      >
+        {shownCommand(command)}
+      </Txt>
+      <Button
+        label={W.copy}
+        spoken={`${W.copy} ${command}`}
+        small
+        large={stack}
+        testID={testID}
+        onPress={() => void copyAndSay(command, copiedWords("command"))}
+      />
+    </View>
   );
 }

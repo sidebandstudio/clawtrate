@@ -18,7 +18,7 @@ export type CheckFiles = (
 ) => string[] | Promise<string[] | undefined>;
 
 export interface CheckInScheduler {
-  /** Fires due check-ins and counts those sent now. A folder check may finish later. */
+  /** Fires due check-ins and counts those sent now. While running, later sends yield to other work. */
   tick(): number;
   start(): void;
   stop(): void;
@@ -65,120 +65,145 @@ export function createCheckInScheduler(options: {
   let cancel: (() => void) | undefined;
   let lastError: unknown;
   /** The last time the computer slept: two ticks came much further apart than `TICK_MS`. */
-  let slept: { from: number; to: number } | undefined;
+  let lastSleep: { from: number; to: number } | undefined;
 
   const checking = new Map<string, AbortController>();
   const retry = new Map<string, number>();
 
-  const fire = (
-    due: Due[],
-    now: number,
-    checked?: { lost: string[]; startedAt: number },
-  ): number => {
-    let sent = 0;
-    for (const { id, botId, nextRunAt: slot } of due) {
+  // Manual ticks count synchronous sends. The running engine lets the socket answer between
+  // them, including when one folder scan releases many routines together.
+  const pending: (() => void)[] = [];
+  let next: NodeJS.Immediate | undefined;
+  const drain = () => {
+    next = undefined;
+    while (pending.length) {
       try {
-        // A scan can outlive a clock change or edit. Even an empty commit spends the slot's id.
-        if (slot > now) continue;
-        const ready = record.view((state) => {
-          const current = state.checkIn(id);
-          if (!current?.enabled || current.nextRunAt !== slot) return false;
-          // A one-time routine waits rather than spending its only run on a missing folder.
-          return current.schedule.kind !== "once" || state.bot(botId)?.failure !== "missing";
-        });
-        if (!ready) continue;
-        const payload = { checkInId: id, slot };
-        const last = record.view((state) => state.lastSentRun(id)?.turnId) ?? undefined;
-        const key = fireCommandId(id, slot);
-        if (checking.has(key)) continue;
-        const scan = new AbortController();
-        const lost = checked?.lost ?? lostFiles?.(id, scan.signal) ?? [];
-        if (!Array.isArray(lost)) {
-          checking.set(key, scan);
-          void lost.then((ids) => {
-            if (scan.signal.aborted) return;
-            checking.delete(key);
-            // A computer can sleep through several runs while the file is being read.
-            if (ids)
-              fire([{ id, botId, nextRunAt: slot }], clock.now(), { lost: ids, startedAt: now });
-          });
-          continue;
-        }
-        const fired = record.commit({
-          id: key,
-          kind: "checkin.fire",
-          payload: {
-            ...payload,
-            ...(checked && { scanAt: checked.startedAt }),
-            ...away?.(botId),
-            ...(last !== undefined && mayEnd?.(last) && { ends: last }),
-            ...(slept && slot > slept.from && slot <= slept.to && { asleep: true }),
-            ...(lost.length > 0 && { lost }),
-          },
-          at: now,
-        });
-        if (!fired.committed) {
-          // That slot was decided before (the clock went back, say): move past it, so it cannot
-          // hold the check-in still.
-          const advance = `${fireCommandId(id, slot)}:advance:${now}`;
-          record.commit({ id: advance, kind: "checkin.advance", payload, at: now });
-          continue;
-        }
-        const ran = fired.events.find((event) => event.kind === "checkin.ran");
-        if ((ran?.payload.run as { status?: string } | undefined)?.status === "sent") sent += 1;
+        pending.shift()!();
       } catch (error) {
         lastError = error;
       }
+      if (cancel && pending.length) {
+        next = setImmediate(drain);
+        return;
+      }
     }
-    return sent;
+  };
+  const afterScan = (run: () => void) => {
+    pending.push(run);
+    if (cancel) next ??= setImmediate(drain);
+    else drain();
+  };
+
+  const fire = (
+    item: Due,
+    at: number,
+    slept: typeof lastSleep,
+    checked?: { changeId: string | undefined; lost: string[]; startedAt: number },
+  ): number => {
+    const { id, botId, nextRunAt: slot } = item;
+    // Waiting must neither spend the grace period nor fire a future slot after a clock rollback.
+    const now = Math.min(at, clock.now());
+    if (slot > now) return 0;
+    const ready = record.view((state) => {
+      const current = state.checkIn(id);
+      if (!current?.enabled || current.nextRunAt !== slot) return;
+      // Files can change without moving the slot, even after the scan finished.
+      if (checked && current.changeId !== checked.changeId) return;
+      // A one-time routine waits rather than spending its only run on a missing folder.
+      if (current.schedule.kind === "once" && state.bot(botId)?.failure === "missing") return;
+      return current;
+    });
+    if (!ready) return 0;
+    const payload = { checkInId: id, slot };
+    const last = record.view((state) => state.lastSentRun(id)?.turnId) ?? undefined;
+    const key = fireCommandId(id, slot);
+    if (checking.has(key)) return 0;
+    const scan = new AbortController();
+    const lost = checked?.lost ?? lostFiles?.(id, scan.signal) ?? [];
+    if (!Array.isArray(lost)) {
+      const { changeId } = ready;
+      checking.set(key, scan);
+      void lost.then((ids) => {
+        if (scan.signal.aborted) return;
+        checking.delete(key);
+        // A computer can sleep through several runs while the file is being read.
+        if (!ids) return;
+        const finishedAt = clock.now();
+        afterScan(() => fire(item, finishedAt, slept, { changeId, lost: ids, startedAt: now }));
+      });
+      return 0;
+    }
+    const fired = record.commit({
+      id: key,
+      kind: "checkin.fire",
+      payload: {
+        ...payload,
+        ...(checked && { scanAt: checked.startedAt }),
+        ...away?.(botId),
+        ...(last !== undefined && mayEnd?.(last) && { ends: last }),
+        ...(slept && slot > slept.from && slot <= slept.to && { asleep: true }),
+        ...(lost.length > 0 && { lost }),
+      },
+      at: now,
+    });
+    if (!fired.committed) {
+      // That slot was decided before (the clock went back, say): move past it, so it cannot
+      // hold the check-in still.
+      const advance = `${fireCommandId(id, slot)}:advance:${now}`;
+      record.commit({ id: advance, kind: "checkin.advance", payload, at: now });
+      return 0;
+    }
+    const ran = fired.events.find((event) => event.kind === "checkin.ran");
+    return (ran?.payload.run as { status?: string } | undefined)?.status === "sent" ? 1 : 0;
   };
 
   const tick = (): number => {
+    if (pending.length) return 0;
     const now = clock.now();
+    const slept = lastSleep;
     for (const [slot, at] of retry) if (now >= at) retry.delete(slot);
     const answer = record.readers()["checkins.due"]?.({ now });
     const due = answer !== undefined && "value" in answer ? (answer.value as Due[]) : [];
     let sent = 0;
-    for (const item of due) {
+    const check = (item: Due) => {
       const { botId } = item;
-      if (checking.has(botId)) continue;
+      if (checking.has(botId)) return;
       // A one-time routine stays due while its folder is missing. Don't start another
       // Windows scan every five seconds for the same slot. Check again can still recover it.
       const slot = fireCommandId(item.id, item.nextRunAt);
-      if (retry.has(slot) && record.view((s) => s.bot(botId)?.failure === "missing")) continue;
+      if (retry.has(slot) && record.view((s) => s.bot(botId)?.failure === "missing")) return;
       retry.delete(slot);
-      try {
-        const scan = new AbortController();
-        const checked = recheckBot?.(botId, scan.signal);
-        if (!checked) {
-          sent += fire([item], now);
-          continue;
-        }
-        // Only this bot waits. Its other routines share the scan, even across ticks.
-        checking.set(botId, scan);
-        void checked
-          .then(() => {
-            if (scan.signal.aborted) return;
-            checking.delete(botId);
-            const ready = due.filter((each) => each.botId === botId);
-            const at = clock.now();
-            fire(ready, at);
-            if (record.view((s) => s.bot(botId)?.failure === "missing")) {
-              for (const each of ready) {
-                if (record.view((s) => s.checkIn(each.id)?.schedule.kind === "once"))
-                  retry.set(fireCommandId(each.id, each.nextRunAt), at + 10 * 60_000);
-              }
-            }
-          })
-          .catch((error: unknown) => {
-            if (scan.signal.aborted) return;
-            checking.delete(botId);
-            lastError = error;
-          });
-      } catch (error) {
-        lastError = error;
+      const scan = new AbortController();
+      const checked = recheckBot?.(botId, scan.signal);
+      if (!checked) {
+        sent += fire(item, now, slept);
+        return;
       }
-    }
+      // Only this bot waits. Its other routines share the scan, even across ticks.
+      checking.set(botId, scan);
+      void checked
+        .then(() => {
+          if (scan.signal.aborted) return;
+          const ready = due.filter((each) => each.botId === botId);
+          const at = clock.now();
+          const missing = record.view((s) => s.bot(botId)?.failure === "missing");
+          for (const each of ready) {
+            afterScan(() => {
+              if (each === ready.at(-1)) checking.delete(botId);
+              fire(each, at, slept);
+              if (missing && record.view((s) => s.checkIn(each.id)?.schedule.kind === "once"))
+                retry.set(fireCommandId(each.id, each.nextRunAt), at + 10 * 60_000);
+            });
+          }
+        })
+        .catch((error: unknown) => {
+          if (scan.signal.aborted) return;
+          checking.delete(botId);
+          lastError = error;
+        });
+    };
+    for (const item of due) pending.push(() => check(item));
+    drain();
     // Routines the person deleted more than an hour ago go for good, with their runs.
     const purgeable = record.readers()["checkins.purgeable"]?.({ now });
     for (const id of purgeable !== undefined && "value" in purgeable
@@ -202,7 +227,7 @@ export function createCheckInScheduler(options: {
     const from = clock.now();
     cancel = clock.after(TICK_MS, () => {
       const to = clock.now();
-      if (to - from >= 2 * TICK_MS) slept = { from, to };
+      if (to - from >= 2 * TICK_MS) lastSleep = { from, to };
       try {
         tick();
       } catch (error) {
@@ -220,6 +245,9 @@ export function createCheckInScheduler(options: {
     stop() {
       cancel?.();
       cancel = undefined;
+      clearImmediate(next);
+      next = undefined;
+      pending.length = 0;
       for (const scan of checking.values()) scan.abort();
       checking.clear();
       retry.clear();

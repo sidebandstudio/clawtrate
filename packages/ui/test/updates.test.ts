@@ -323,7 +323,9 @@ it.each(restartFailures)("F-231: explains the installer refusal %s", (reason, li
   expect(failed.footer).toBe(true);
   if (reason === "attempt-not-saved" || reason === "installer-failed") return;
   const unavailable = render(verified, { install: { kind: "unavailable-in-this-build", reason } });
-  expect(unavailable.actions).toEqual(reason === "artifact-changed" ? ["Check for updates"] : []);
+  expect(unavailable.actions).toEqual(
+    reason === "artifact-changed" || reason === "inspection-failed" ? ["Check for updates"] : [],
+  );
   expect(unavailable.html).toContain(line);
   const spoken = unavailable.html.match(/role="status">([^<]*)</)?.[1];
   expect(spoken?.split(line)).toHaveLength(2);
@@ -609,7 +611,7 @@ it("F-231: a failed inspection says where it stopped, under the message it expla
   );
   expect(message).toBeGreaterThan(-1);
   expect(reason).toBeGreaterThan(message);
-  expect(shown.actions).toEqual(["Copy details"]);
+  expect(shown.actions).toEqual(["Copy details", "Check for updates"]);
   const failed = render(
     { kind: "handoff-failed", version: "1.1.0", reason: "inspection-failed", failure },
     { install },
@@ -622,7 +624,7 @@ it("F-231: a failed inspection says where it stopped, under the message it expla
   const bare = render(verified, {
     install: { kind: "unavailable-in-this-build", reason: "inspection-failed" },
   });
-  expect(bare.actions).toEqual([]);
+  expect(bare.actions).toEqual(["Check for updates"]);
   expect(bare.html).not.toContain("update checker");
 });
 it.each([

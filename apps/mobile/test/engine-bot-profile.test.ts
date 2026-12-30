@@ -1,6 +1,6 @@
 // A bot's profile on iPhone on the engine, rendered over the phone's own engine client
 // (`engineClient` in src/engine.ts, as the app makes it) on a real engine in this process whose
-// agent lists its models and reports its skills: no Usage row, what the bot is for under its
+// agent lists its models and reports its skills: the Usage row, what the bot is for under its
 // heading, the model by its name with no Effort it doesn't report, the bot's own skill with its
 // text, and the agent's with one line. The profile over a gateway is in bot-profile.test.ts.
 
@@ -532,7 +532,7 @@ describe("a bot's profile on the engine", () => {
         },
       }));
     });
-    expect(tree(view)).toContain("Pip asks you before it changes anything or runs a command.");
+    expect(tree(view)).toContain("Pip asks before it changes anything or runs a command.");
   });
 
   it("#6942: Ask before changes says what the bot does on, off, and off with a rule to ask", async () => {
@@ -541,7 +541,7 @@ describe("a bot's profile on the engine", () => {
     const says = (words: string) =>
       view.root.findAll((node) => node.children.some((child) => child === words)).length > 0;
     const on =
-      "Pip asks you before it changes anything or runs a command that changes something, unless that was already allowed.";
+      "Pip asks before it changes anything or runs a command that changes something, unless that was already allowed.";
     const off = "Pip can change or delete files and run commands without checking with you.";
     expect(says(on)).toBe(true);
     await act(async () =>
@@ -912,10 +912,26 @@ describe("a bot's profile on the engine", () => {
     expect(toggle().props.isOn).toBe(false);
   });
 
-  it("has no Usage row, since one bot's usage is counts the engine doesn't keep; Routines and Files stay", async () => {
-    const view = await profile(await pip());
-    await waitFor(() => ids(view).includes("profile-routines"));
+  it("#8279: a failed history read leaves Usage off the profile", async () => {
+    const chosen = await pip();
+    const { send } = runtime();
+    const read = vi.fn(async (command: BridgeCommand) => {
+      if (command.type === "readUsageHistory") throw new Error("Read failed");
+      return send(command);
+    });
+    runtime.mockReturnValue({ ...runtime(), send: read });
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes("bot-job-value"));
+    expect(read).toHaveBeenCalledWith(expect.objectContaining({ type: "readUsageHistory" }));
     expect(ids(view)).not.toContain("profile-usage");
+  });
+
+  it("#8279: an engine that grants history adds Usage to the profile beside Routines and Files", async () => {
+    const chosen = await pip();
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes("profile-usage"));
+    expect(chosen.reads("usage.buckets")).toEqual([{ range: "24h", zone: expect.any(String) }]);
+    expect(ids(view)).toContain("profile-routines");
     expect(ids(view)).toContain("profile-files");
   });
 

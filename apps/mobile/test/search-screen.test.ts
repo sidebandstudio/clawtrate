@@ -24,6 +24,7 @@ import { connected, plainBot, plainClient, type PlainClient } from "./fixtures/p
 import { said, task, transcript } from "./fixtures/run-model.ts";
 import { deferred, memoryStorage, sleep, until } from "./fixtures/waits.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
+import { findIn } from "../../../packages/ui/src/search/match.ts";
 import { PAUSE_MS, SAY_AFTER_MS } from "../../../packages/ui/src/search/rules.ts";
 import { createAttached } from "../src/attached.ts";
 import { Composer } from "../src/components/Composer.tsx";
@@ -40,6 +41,8 @@ import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat, RING_MS } from "../src/screens/Chat.tsx";
 import { Search, type SearchTarget } from "../src/screens/Search.tsx";
 import { S, ThemeContext, themeFor } from "../src/theme/index.ts";
+
+vi.mock("../../../packages/ui/src/search/match.ts", { spy: true });
 
 const native = vi.hoisted(() => ({
   window: { width: 390, height: 844, fontScale: 1, scale: 3 },
@@ -282,7 +285,7 @@ function runtimeOf(client: SearchClient) {
       remove: () => {},
     }),
   } as unknown as Runtime;
-  return { runtime, commands, bridge };
+  return { runtime, commands, bridge, secrets };
 }
 
 const scroll = { scrollTo: vi.fn(), scrollToEnd: vi.fn(), measureInWindow: () => {} };
@@ -378,6 +381,52 @@ const hit = (over: Record<string, unknown> = {}) => ({
   timestamp: AT + 60_000,
   snippet: "Clear the transcode cache.",
   ...over,
+});
+
+it("#8288: one title scan per key, scrubbing 1,500 chats only when needed", async () => {
+  const { client } = await phone();
+  const tasks = Array.from({ length: 1500 }, (_, i) =>
+    task({ key: `agent:otto:${i}`, botId: "otto", title: `Project ${i}` }),
+  );
+  client.store.update((state) => ({ ...state, tasksByBot: { otto: tasks } }));
+  const { renderer, runtime, secrets } = await searchOn(client);
+  const scrub = vi.spyOn(runtime, "redactExcerpt");
+  const scan = vi.mocked(findIn);
+  const key = async (text: string, scrubs: number) => {
+    scan.mockClear();
+    scrub.mockClear();
+    await type(renderer, text);
+    expect(scan.mock.calls.filter(([name]) => name.startsWith("Project "))).toHaveLength(1500);
+    expect(scrub.mock.calls.filter(([name]) => name.startsWith("Project "))).toHaveLength(scrubs);
+  };
+  await key("p", 1500);
+  expect(startsWith(renderer, "search-option-task:")).toHaveLength(3);
+  await key("px", 0);
+  expect(startsWith(renderer, "search-option-task:")).toHaveLength(0);
+  await key("pr", 0);
+
+  scrub.mockClear();
+  const first = tasks[0]!.key;
+  await act(async () =>
+    client.task("otto", first, (row) => ({ ...row, title: "Project private-value" })),
+  );
+  expect(scrub.mock.calls).toEqual([["Project private-value"]]);
+  const title = () => textOf(option(renderer, `task:${first}`));
+  expect(title()).toContain("private-value");
+  secrets.learn("connection", JSON.stringify({ token: "private-value" }));
+  await key("pro", 1500);
+  expect(title()).toContain(REDACTED);
+  expect(JSON.stringify(renderer.toJSON())).not.toContain("private-value");
+
+  await act(async () =>
+    client.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, target: state.connection.target + 1 },
+    })),
+  );
+  expect(one(renderer, "search-field").props.value).toBe("");
+  expect(startsWith(renderer, "search-option-task:")).toHaveLength(0);
+  await key("p", 1500);
 });
 
 const maps = parseRoutine({
@@ -639,6 +688,57 @@ describe("opening a message result", () => {
     expect(all(renderer, "search-row-note")).toEqual([]);
   });
 
+  it.each([false, true])(
+    "#5913: Search loads a hit above a short first page unless covered (covered: %s)",
+    async (covered) => {
+      const { client } = await phone([hit()]);
+      client.store.update((now) => ({
+        ...now,
+        connection: { ...now.connection, engine: true },
+        transcripts: {
+          ...now.transcripts,
+          [DISK]: transcript(
+            DISK,
+            [said("user", "u2:2", "Next", { timestamp: AT + 60_000, messageId: "u2" })],
+            { hasMore: true },
+          ),
+        },
+      }));
+      const page = Promise.withResolvers<void>();
+      let reads = 0;
+      const send = client.session;
+      client.session = async (command) => {
+        if (command.type === "loadEarlier") {
+          reads++;
+          await page.promise;
+          client.transcript(DISK, (now) => ({
+            ...now,
+            items: [
+              ...(reads === 1
+                ? [said("user", "u3:1", "Before", { timestamp: AT + 60_000, messageId: "u3" })]
+                : DISK_HISTORY),
+              ...now.items,
+            ],
+            hasMore: reads === 1,
+          }));
+        }
+        return send(command);
+      };
+      const { renderer, opened, cover } = await searchOn(client);
+      await type(renderer, "cache");
+      await act(() => sleep(PAUSE_MS + 50));
+      await settle(() => all(renderer, `search-option-message:${DISK}:b1`).length === 1);
+      await press(option(renderer, `message:${DISK}:b1`));
+      if (covered) await cover(true);
+      await act(async () => page.resolve());
+      if (covered) await cover(false);
+      expect(reads).toBe(covered ? 1 : 2);
+      expect(opened).toMatchObject(
+        covered ? [] : [{ kind: "message", key: DISK, messageId: "b1" }],
+      );
+    },
+  );
+
   it("a second result of a task whose history is still loading keeps the task held for that load, and opens", async () => {
     const asked = hit({
       messageId: "u1",
@@ -844,6 +944,19 @@ describe("Search's hold on the task it reads", () => {
     });
     await press(option(renderer, MESSAGE));
     await type(renderer, "cache full");
+    expect(bridge).toContainEqual({ type: "closeSession", key: DISK });
+    await act(async () => history.resolve(DISK_HISTORY));
+    await act(() => sleep(50));
+    expect(opened).toEqual([]);
+  });
+
+  it("#8288: goes when Bots is chosen, and the message being read never opens", async () => {
+    const history = deferred<TranscriptItem[]>();
+    const { renderer, bridge, opened } = await found("cache", [hit()], {
+      history: { [DISK]: history.promise },
+    });
+    await press(option(renderer, MESSAGE));
+    await act(async () => one(renderer, "search-scopes").props.onSelectionChange("bots"));
     expect(bridge).toContainEqual({ type: "closeSession", key: DISK });
     await act(async () => history.resolve(DISK_HISTORY));
     await act(() => sleep(50));

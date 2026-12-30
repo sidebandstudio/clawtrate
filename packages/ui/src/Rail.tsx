@@ -558,7 +558,7 @@ type TaskActions = {
   /** The tasks whose name is being made again ("Regenerate name"). */
   naming: ReadonlySet<string>;
   onRename: (task: Task) => void;
-  commitRename: (task: Task, label: string) => Promise<void>;
+  commitRename: (task: Task, label: string, seen: string) => Promise<void>;
   /** `back`: its row takes the keyboard. */
   endRename: (task: Task, back: boolean) => void;
   /** The tasks whose settle is on its way: each row fades as it leaves. */
@@ -858,7 +858,8 @@ function TaskRows({
       : wholeRuns
         ? placed(under.runs)
         : shortRuns;
-    const more = under.runs.length - shortRuns.length;
+    const later = under.runs.filter((run) => !shortRuns.includes(run));
+    const more = later.length;
     return [
       {
         key: `routine:${under.id}`,
@@ -888,7 +889,7 @@ function TaskRows({
               key: `more:${under.id}`,
               under,
               row: () =>
-                moreRow(wholeRuns, more, (byKey) => {
+                moreRow(wholeRuns, more, later.some(unreadHere), (byKey) => {
                   selection.toggleShowAll(allKey);
                   if (byKey) focusNew(placed(under.runs));
                 }),
@@ -913,7 +914,15 @@ function TaskRows({
     drawn.filter((row) => row.cut).map((row) => row.key),
     (key) => !unfolded || closed.has(key),
   );
-  const hidden = rows.length - shortRows.length + ofRoutines.length - shortRoutines.length;
+  const behind = [
+    ...rows.filter((row) => !shortRows.includes(row)),
+    ...ofRoutines.filter((row) => !shortRoutines.includes(row)),
+  ];
+  const hidden = behind.length;
+  /** A reply waits behind "Show more", where only the bot's own dot would tell of it. */
+  const hiddenUnread = behind.some((row) =>
+    "task" in row ? unreadHere(row.task) : "runs" in row && row.runs.runs.some(unreadHere),
+  );
   useTaskMoves(list, JSON.stringify(drawn.map((row) => row.key)));
   /** "Show more" moves to the end. By key, continue at the first of `rows` newly shown. */
   const focusNew = (next: readonly { key: string }[]) => {
@@ -938,15 +947,22 @@ function TaskRows({
   const gatewayRow = (routine: Routine) => (
     <RoutineRow routine={routine} now={now} onOpen={(id, at) => onOpenRoutineRun?.(id, at)} />
   );
-  const moreRow = (whole: boolean, more: number, onToggle: (byKey: boolean) => void) => (
+  const moreRow = (
+    whole: boolean,
+    more: number,
+    unread: boolean,
+    onToggle: (byKey: boolean) => void,
+  ) => (
     <button
       type="button"
       className="task task-more show-all"
       aria-expanded={whole}
+      aria-label={!whole && unread ? `Show ${more} more, unread` : undefined}
       onClick={(event) => onToggle(!whole && event.detail === 0)}
     >
       <ChevronIcon />
       <span className="task-title">{whole ? "Show less" : `Show ${more} more`}</span>
+      {!whole && unread && <span className="unread-dot" />}
     </button>
   );
   const taskRow = (task: Task, under?: RoutineGroup): ReactNode => {
@@ -972,7 +988,7 @@ function TaskRows({
       return (
         <RenameField
           task={task}
-          onCommit={(label) => local.commitRename(task, label)}
+          onCommit={(label, seen) => local.commitRename(task, label, seen)}
           onDone={(back) => local.endRename(task, back)}
         />
       );
@@ -1108,7 +1124,7 @@ function TaskRows({
       ))}
       {unfolded && hidden > 0 && (
         <li>
-          {moreRow(all, hidden, (byKey) => {
+          {moreRow(all, hidden, hiddenUnread, (byKey) => {
             selection.toggleShowAll(place);
             if (byKey) focusNew(layout(true));
           })}
@@ -1499,6 +1515,7 @@ export const Rail = memo(function Rail({
   // One whose session ended isn't offline: no retry works, and its card or page connects it again.
   const offlineHomes = botHomes?.filter((home) => !home.connected && !home.ended) ?? [];
   const {
+    pointing,
     atList,
     holdHomes,
     offlineRows,
@@ -2103,10 +2120,11 @@ export const Rail = memo(function Rail({
           setTip(null);
           setRenaming({ key: task.key, shown: listedOn() });
         },
-        commitRename: async (task, label) => {
+        commitRename: async (task, label, seen) => {
           await bridge.invoke({
             type: "renameTask",
             key: task.key,
+            seen,
             label,
             stamp: await screenStamp(bridge, renaming?.shown ?? listedOn()),
           });
@@ -2902,6 +2920,7 @@ export const Rail = memo(function Rail({
               onSelect: () => {
                 const trigger = menu?.trigger ?? null;
                 setMenu(null);
+                let seen = only.title;
                 setDialog({
                   botId: bot.id,
                   title: `Rename “${only.title}”`,
@@ -2909,9 +2928,19 @@ export const Rail = memo(function Rail({
                   confirm: { label: "Rename" },
                   field: { label: "Name", placeholder: only.title, maxLength: 512 },
                   onConfirm: async (label) => {
+                    const current = bridge
+                      .getState()
+                      .tasksByBot[bot.id]?.find((row) => row.key === only.key);
+                    if (current && current.title !== seen && label.trim() !== current.title) {
+                      seen = current.title;
+                      throw new Error(
+                        `The name changed to “${seen}”. Press Rename again to use your name.`,
+                      );
+                    }
                     await bridge.invoke({
                       type: "renameTask",
                       key: only.key,
+                      seen,
                       label,
                       stamp: await screenStamp(bridge, listedOn()),
                     });
@@ -3500,7 +3529,7 @@ export const Rail = memo(function Rail({
   const waiting = needs.length > 0 || joins.length > 0 || computerAsk !== null;
   const [needsAsked, setNeedsAsked] = useState(false);
   const openWaiting = useEffectEvent(() => {
-    if (visit || !onShowWaiting()) return;
+    if (!onShowWaiting()) return;
     setMenu(null);
     setQuery(null);
     if (allBots.open) allBots.close();
@@ -3512,10 +3541,11 @@ export const Rail = memo(function Rail({
   }, [needsAsked]);
   useEffect(() => {
     const delivery = heldLink.link;
-    if (delivery?.status !== "waiting" || (!waiting && pending)) return;
+    // Keep a summary pressed during a switch until the chosen computer is in front.
+    if (delivery?.status !== "waiting" || visit || (!waiting && pending)) return;
     heldLink.done(delivery.id);
     if (waiting) openWaiting();
-  }, [heldLink, waiting, pending]);
+  }, [heldLink, waiting, pending, visit]);
 
   // Found in Search on another computer (#7325): opened as a press on its row is.
   const openFound = useEffectEvent(({ homeId, botId, key }: FoundAway) => {
@@ -3645,17 +3675,21 @@ export const Rail = memo(function Rail({
     );
   };
 
+  const summaryOf = (bot: Bot) => {
+    const away = awayFrom(bot);
+    return away
+      ? summarize(away.tasksByBot[bot.id] ?? [], {}, null)
+      : summarize(tasksByBot[bot.id] ?? [], selection.seen, onScreenKey, selection.unreadSeen);
+  };
+  /** Folded, the hidden bots say that one of them has something to read. */
+  const hiddenUnread = !showHidden && combined.hidden.some((bot) => summaryOf(bot).unread);
+
   const renderRow = (bot: Bot, place: DragGroup | "section" | "hidden" | "search") => {
     const home = homes.get(bot);
     const away = awayFrom(bot);
     const offline = offlineWord(home);
     const tasks = (away?.tasksByBot ?? tasksByBot)[bot.id] ?? [];
-    const summary = away
-      ? summarize(tasks, {}, null)
-      : withRoutine(
-          summarize(tasks, selection.seen, onScreenKey, selection.unreadSeen),
-          runningRoutine(bot.id),
-        );
+    const summary = away ? summaryOf(bot) : withRoutine(summaryOf(bot), runningRoutine(bot.id));
     const selected = !away && bot.id === openBot?.id;
     const unfolded = selection.isOpen(bot.id, home);
     const group =
@@ -3978,9 +4012,14 @@ export const Rail = memo(function Rail({
               open={needs}
               on={allowedOn(connection)}
               asked={needsAsked}
+              pointing={pointing}
+              dragging={drag !== null}
               onOpen={(id, key, home) => {
                 if (!home) return openTask(id, key);
-                const bot = [...homes].find(([each, at]) => at === home && each.id === id)?.[0];
+                // By id: a row held in its place still has its computer as it was drawn (#7423).
+                const bot = [...homes].find(
+                  ([each, at]) => at.id === home.id && each.id === id,
+                )?.[0];
                 const task = home.tasksByBot[id]?.find((each) => each.key === key);
                 if (bot && task) request(bot, { task });
               }}
@@ -4110,7 +4149,9 @@ export const Rail = memo(function Rail({
                           className="hidden-toggle"
                           aria-expanded={showHidden}
                           aria-label={
-                            pictures ? `Hidden bots, ${combined.hidden.length}` : undefined
+                            pictures || hiddenUnread
+                              ? `Hidden bots, ${combined.hidden.length}${hiddenUnread ? ", unread" : ""}`
+                              : undefined
                           }
                           title={pictures ? "Hidden bots" : undefined}
                           onClick={() => setShowHidden((open) => !open)}
@@ -4118,6 +4159,7 @@ export const Rail = memo(function Rail({
                           <ChevronIcon />
                           Hidden bots
                           <span className="hidden-count">{combined.hidden.length}</span>
+                          {hiddenUnread && <span className="unread-dot" />}
                         </button>
                       )}
                       {inline &&
