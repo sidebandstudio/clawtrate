@@ -27,6 +27,22 @@ async function shells(peer: Peer): Promise<Frame[]> {
 const ids = (shell: Frame) => (shell.tasks as ShellTask[]).map(({ id }) => id);
 
 describe("a shell with only what changed", () => {
+  it("#7457: an older owner connection cannot take the widget version out of another owner's shell", async () => {
+    const record = testRecord();
+    const { port } = await serve(record);
+    const older = await owner(port);
+    const current = await owner(port);
+    older.send({ ...FOLLOW, changes: true });
+    current.send({ ...FOLLOW, changes: true, widgets: true });
+    await shells(older);
+    await shells(current);
+    chats(record, 1);
+    expect((await shells(older))[0]).not.toHaveProperty("widgetVersion");
+    const [change] = await shells(current);
+    expect(change).not.toHaveProperty("widgets");
+    expect(change?.widgetVersion).toBeDefined();
+  });
+
   it("#7457: removing or restoring a bot sends a new widget list only if it had widgets", async () => {
     const s = await appSetUp();
     const design = { name: "Next", sizes: { small: { type: "text", text: "Garden" } } };

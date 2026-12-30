@@ -480,6 +480,14 @@ describe("pushKindOf", () => {
     expect(routineEnd(reply, brief, "finished", open)).toBe("routine");
   });
 
+  it("#7370: a run stopped at the turn limit is told as failed, and one a person stopped isn't told", () => {
+    const state = {} as StateView;
+    const ends = (payload: object) =>
+      pushKindOf({ kind: "turn.ended", payload } as unknown as StoredEvent, state);
+    expect(ends({ turnId: "turn", status: "stopped", stopReason: "limit" })).toBe("failed");
+    expect(ends({ turnId: "turn", status: "stopped" })).toBeUndefined();
+  });
+
   it("#2532: a run its machine cut off notifies as disconnected, never as failed, and goes off with failures", () => {
     const ended = (failureKind: string) =>
       pushKindOf(
@@ -1567,6 +1575,7 @@ describe("notifications to a closed device", () => {
         engineId: record.engineId,
         sequence: record.sequence(),
         startedAt: 0,
+        asOf: clock.now(),
         revision: expect.any(Number),
         widgets: widgets(),
         working: [],

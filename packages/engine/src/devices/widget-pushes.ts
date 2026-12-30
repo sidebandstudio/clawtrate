@@ -177,10 +177,11 @@ export function widgetPushes(options: {
       const now = working(phone);
       heard.set(id, JSON.stringify(now));
       const version = options.version();
+      const asOf = clock.now();
       const sequence = record.sequence();
       const pack = () =>
         deflateRawSync(
-          JSON.stringify({ engineId, ...version, sequence, widgets: kept, working: now }),
+          JSON.stringify({ engineId, ...version, sequence, asOf, widgets: kept, working: now }),
         );
       let data = pack();
       while (data.length + 103 > 48 * 1024) {

@@ -181,6 +181,9 @@ export const IMPORT_COMMANDS = {
           name,
           ...(typeof bot.namesakeLabel === "string" ? { namesakeLabel: bot.namesakeLabel } : {}),
           ...(typeof bot.model === "string" ? { model: bot.model } : {}),
+          ...(!before &&
+            Array.isArray(bot.limits) &&
+            bot.limits.length > 0 && { limits: bot.limits }),
           skills,
           schedules,
           chats,
