@@ -1082,10 +1082,8 @@ it.each([
 it("#6863: a page's head gets the theme in the second copy at once, and no other frame does", async () => {
   const body = JSON.stringify({
     id: "a",
-    drafts: [
-      ["clawtrate.draft.engine:e1|t1", "Water the beds"],
-      ["clawtrate.theme", "light"],
-    ],
+    drafts: [["clawtrate.draft.engine:e1|t1", "Water the beds"]],
+    themes: [["clawtrate.theme", "light"]],
   });
   const sha256 = createHash("sha256").update(body).digest("hex");
   mkdirSync(join(dataDir, "unsent-words"));

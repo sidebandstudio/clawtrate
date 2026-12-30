@@ -146,7 +146,9 @@ async function start(dir: string, store: Store = storageOf()) {
 /** What the file says, by name. */
 const fileOf = (dir: string) => {
   const [, body] = readFileSync(join(dir, "words"), "utf8").split("\n");
-  return Object.fromEntries((JSON.parse(body!) as { drafts: [string, string][] }).drafts);
+  type Rows = [string, string][];
+  const { drafts, themes = [] } = JSON.parse(body!) as { drafts: Rows; themes?: Rows };
+  return Object.fromEntries([...drafts, ...themes]);
 };
 /** What the page does now is through, and told. */
 const step = () => vi.advanceTimersByTimeAsync(0);
@@ -893,6 +895,27 @@ it("#6863: a copy from a version that kept only unsent messages leaves the theme
   expect(themesOn(store).names()).toEqual(["Harbour"]);
   // From now on they are in it.
   expect(themesOn((await start(dir)).store).names()).toEqual(["Harbour"]);
+});
+
+it("#6863: a version from before themes were in the copy still finds every draft in it", async () => {
+  const dir = tempDir("unsent-words-");
+  const { store } = await start(dir);
+  themesOn(store).make("Harbour");
+  store.setItem(WORDS, "Water the beds");
+  await quiet();
+  const [, body] = readFileSync(join(dir, "words"), "utf8").split("\n");
+  const { drafts } = JSON.parse(body!) as { drafts: [string, string][] };
+  // It takes all of them or none, and only names it knows: a theme isn't one.
+  expect(drafts).toEqual([[WORDS, "Water the beds"]]);
+  expect(fileOf(dir)[SAVED]).toContain("Harbour");
+  // This version has both back, and the same storage finds the file as it should be.
+  const lost = await start(dir);
+  expect(lost.store.getItem(WORDS)).toBe("Water the beds");
+  expect(themesOn(lost.store).names()).toEqual(["Harbour"]);
+  await quiet();
+  disk.writes = 0;
+  await start(dir, storageOf(lost.store.items));
+  expect(disk.writes).toBe(0);
 });
 
 for (const stood of ["words", "themes"])

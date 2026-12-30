@@ -98,10 +98,11 @@ function parsed(text: string): DraftCopy | null {
     const { sha256 } = JSON.parse(text.slice(0, end)) as { sha256?: unknown };
     const body = text.slice(end + 1);
     if (sha256 !== digestOf(body)) return null;
-    const raw = JSON.parse(body) as { drafts: unknown[] };
+    const raw = JSON.parse(body) as { drafts: unknown[]; themes?: unknown[] };
     const isKept = (each: unknown) =>
       !(Array.isArray(each) && typeof each[0] === "string" && each[0].startsWith(RETIRED));
-    const all = allDraftsOf({ ...raw, drafts: raw.drafts.filter(isKept) });
+    const drafts = [...raw.drafts.filter(isKept), ...(raw.themes ?? [])];
+    const all = allDraftsOf({ ...raw, drafts });
     return all && all.id !== null
       ? { id: all.id, drafts: all.drafts, ...(all.only && { only: all.only }) }
       : null;
@@ -172,9 +173,18 @@ export function unsentWords(dir: string, told: (state: DraftCopyState) => void) 
     }
     putsBy = false;
   };
-  /** The file as it is to be now. */
+  /**
+   * The file as it is to be now. Themes are apart from the drafts: a version before them takes none
+   * of the drafts when one has a name it doesn't know.
+   */
   const fileText = () => {
-    const body = JSON.stringify(snapshot());
+    const themes = [...drafts].filter(([name]) => isThemeEntry(name));
+    const typed = [...drafts].filter(([name]) => !isThemeEntry(name));
+    const body = JSON.stringify({
+      ...snapshot(),
+      drafts: typed,
+      ...(themes.length && { themes }),
+    });
     if (body.length > 2 * MAX_CHARS) throw new Error("More than a page keeps");
     return `${JSON.stringify({ sha256: digestOf(body) })}\n${body}`;
   };
