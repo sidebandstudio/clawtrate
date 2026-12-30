@@ -22,6 +22,7 @@ import {
   leadLine,
   onlyCopyLine,
   saidElsewhereLine,
+  TASKS_LINE,
   TASKS_STAY,
 } from "@clawtrate/engine/delete-words";
 import { atStart } from "../format.ts";
@@ -256,6 +257,8 @@ export function deleteLines(
   on?: string,
   /** The app offers Undo after this delete (`undoable`). */
   undo = false,
+  /** Another computer it works on, by its name: its folder there is never touched. */
+  works?: string,
   /** The Mac dialog names saved apps above the lists. The sheet keeps them in the lists. */
   savedAppsAt: "list" | "lead" = "list",
 ): { goes: string[]; stays: string[]; savedApps?: string } {
@@ -280,17 +283,19 @@ export function deleteLines(
       if (savedAppsAt === "lead" && !read.apps) savedApps = reminder;
       apps.push(savedAppsAt === "list" && !saved ? `${loss} ${reminder}` : loss);
     }
+    const there = works === undefined ? [] : [`Its working files on ${works}`];
     return {
       ...(savedApps && { savedApps }),
       goes: folder
-        ? [bot, "Its tasks", "Its routines", ...apps, FOLDER_LINE]
+        ? [bot, TASKS_LINE, "Its routines", ...apps, FOLDER_LINE]
         : [bot, ...apps, ...(undo ? [endsLine(read.ends)] : [])],
       stays: folder
-        ? [...kept, said]
+        ? [...kept, ...there, said]
         : [
             ...kept,
             undo ? TASKS_STAY : `${TASKS_STAY}; the app can't bring them back`,
             shared ? `${FOLDER_LINE}. ${shared}.` : FOLDER_LINE,
+            ...there,
             said,
           ],
     };

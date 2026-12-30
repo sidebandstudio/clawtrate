@@ -1528,13 +1528,13 @@ describe("#3617: what each role may ask for", () => {
     e.ask(first, e.bo);
     for (const _ of [1, 2]) expect(await stop(sam, first.taskId)).toMatchObject({ ok: true });
     expect(await lines(first.taskId)).toEqual(["sam stopped this."]);
-    // A chat every bot of the team can read says who was stopped too.
+    // An open chat records the request before the run ends.
     const open = { ...team, name: "Weekend", route: "open" };
     const { taskId: read } = opens(OWNERS, e.commit("botTeam.create", open).receipt.made[0]!);
     expect(await stop(sam, read)).toMatchObject({ ok: true });
     expect(await lines(read)).toEqual([
       "sam stopped this.",
-      "Everyone at work in this chat was stopped.",
+      "Everyone at work in this chat was asked to stop.",
     ]);
 
     const limited = (from: From) => {
@@ -2527,6 +2527,7 @@ describe("#3617: what each role may ask for", () => {
       "bot.reference",
       "task.context",
       "bot.picture",
+      "tasks.missing",
       "tasks.archived",
       "messages.search",
       "task.waiting",

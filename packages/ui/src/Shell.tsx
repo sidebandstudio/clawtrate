@@ -251,6 +251,7 @@ import { onQuotes } from "./quotes.ts";
 import { botRestored, holdWords, listEngines } from "./unsent-here.ts";
 import { followGoneChats } from "./gone-chats.ts";
 import { DeletedChat } from "./DeletedChat.tsx";
+import { useLeftWords } from "./left-words.ts";
 import { useGoneChat } from "./gone-chat.ts";
 import { followHeldFiles } from "./kept-files.ts";
 import { endGone } from "./bots/forget-typed.ts";
@@ -1142,7 +1143,9 @@ export function Shell({
   const waitingDialogOpen = agentsPageOpen || bringOpen !== null;
   // Another device that joined as this person: its notice, and what Remove on it asks.
   const joined = useJoinedDevice(themeNotice.tell, setChatNote);
+  const unsent = useLeftWords(read, bridge, deletedChat?.task.key);
   const dialogShown =
+    unsent.open !== null ||
     joined.asking ||
     shortcuts !== false ||
     searchOpen ||
@@ -3100,13 +3103,18 @@ export function Shell({
   const aboveComposer = railHidden && !settingsShown && !paneCovered;
   const noticeSlot = railHidden && !aboveComposer;
   const told = themeNotice.notice;
+  const sayNotice =
+    told &&
+    (told.on === undefined || told.on === state.connection.gatewayId) &&
+    told.still?.() !== false;
   const studioNotice = (
     <>
-      {told &&
-        (told.on === undefined || told.on === state.connection.gatewayId) &&
-        told.still?.() !== false && (
-          <RailNoticeLine notice={told} dismiss={themeNotice.dismiss} onHold={themeNotice.hold} />
-        )}
+      {sayNotice && (
+        <RailNoticeLine notice={told} dismiss={themeNotice.dismiss} onHold={themeNotice.hold} />
+      )}
+      {!sayNotice && unsent.notice && !dialogShown && !inert && (
+        <RailNoticeLine notice={unsent.notice} dismiss={unsent.dismiss} />
+      )}
       <StudioNotice open={() => onOpenSettings("appearance")} />
       <ThemePanelNotice />
     </>
@@ -3796,6 +3804,9 @@ export function Shell({
             on={engineMachine(state.connection)}
             onClose={() => setExporting(null)}
           />
+        )}
+        {unsent.open && (
+          <DeletedChat gone={unsent.open} onBack={unsent.close} onAnnounce={setChatNote} />
         )}
         {importing && (
           <ImportBot

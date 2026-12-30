@@ -214,8 +214,8 @@ export type CreateAttempt = {
   again?: true;
   /** The shell said it can't go again (`choiceGoneAway`): it waits only for New bot to say why. */
   told?: true;
-  /** Its engine was asked to close its id (`endLost`): it never goes again, and is only asked about. */
-  ending?: true;
+  /** Why its engine was asked to close its id (`endLost`): it never goes again, and is only asked about. */
+  ending?: string;
   /** The bot its engine answered with, where nothing could finish it: no longer in doubt. */
   made?: CreatedBot;
   /** While no dialog holds it: New bot's draft, or first setup's, as it was left. */

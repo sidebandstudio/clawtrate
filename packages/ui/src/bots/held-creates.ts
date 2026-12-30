@@ -27,7 +27,7 @@ import {
   closeCreate,
   comesDue,
   connectionKey,
-  createBecame,
+  endLost,
   createGoing,
   createHeld,
   createsAway,
@@ -78,7 +78,7 @@ async function finish(bridge: Bridge): Promise<void> {
   const { attempt, first } = due;
   const { choices } = attempt;
   const computer = state.connection.computer ?? "this computer";
-  if (attempt.made === undefined && costChanged(choices, state.accounts))
+  if (attempt.made === undefined && (attempt.ending || costChanged(choices, state.accounts)))
     return askWhatBecame(bridge, state, attempt, first);
   // Never a bot that can't answer: that is said, and what was typed is kept.
   if (!canFinish(attempt, state.accounts, computer)) return void choiceGoneAway(attempt, first);
@@ -99,7 +99,7 @@ async function finish(bridge: Bridge): Promise<void> {
   answeredAway(tried, first, answer, now.connection, true, costChanged(choices, now.accounts));
 }
 
-/** One whose model costs other than its press showed never goes again: the engine only says if it made the bot. */
+/** One whose model costs other than its press showed never goes again: its engine closes its id (`endLost`). */
 async function askWhatBecame(
   bridge: Bridge,
   state: ClawtrateState,
@@ -108,15 +108,14 @@ async function askWhatBecame(
 ): Promise<void> {
   const bots = state.bots.map((bot) => bot.id);
   const asked = goAgain(attempt, bots, connectionKey(state.connection), first);
-  const became = await createBecame(bridge, asked);
+  const changed = () => costChanged(asked.choices, bridge.getState().accounts);
+  const became = await endLost(bridge, asked, first, () => (changed() ? COST_CHANGED : null));
+  const now = keptAttempt(asked.on, first);
+  if (now?.id !== asked.id) return;
   // Asked again once a bot is listed, or on the next connection.
-  if (became === "later" || became === "never") {
-    const waits = attemptAfter(asked, new HostReplyLost(), first);
-    if (became === "never" && waits) choiceGoneAway(waits, first);
-    return;
-  }
-  const answer = became === "not-made" ? { error: new Error(COST_CHANGED) } : became;
-  answeredAway(asked, first, answer, bridge.getState().connection, true, true);
+  if (became === null) return void attemptAfter(now, new HostReplyLost(), first);
+  const answer = "made" in became ? became : { error: new Error(became.refused) };
+  answeredAway(asked, first, answer, bridge.getState().connection, true, changed());
 }
 
 /** The forms an earlier start left whose Create is asked about now, by their ids. */

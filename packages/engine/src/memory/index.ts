@@ -490,9 +490,38 @@ export function remember(
       }
       // A bot's older line never stands beside the correction that replaced it.
       if (source.by === "bot") {
-        const now = currentIn(content, replacements(place, botId, file), added ?? line);
-        if (now !== undefined) {
-          throw new BotError("invalid", `that was corrected, and “${now}” is what stands now`);
+        // A bot saves to MEMORY.md, but the person may have corrected its own USER.md.
+        // Both share an archive. Follow each correction only in the file where it was made.
+        const past = archivedReplacements(place, botId, file);
+        const words = oneLine(added ?? line);
+        for (const each of scope === "bot" ? BOT_FILES : [file]) {
+          const changes = past.filter((entry) => entry.file === each.path);
+          const matches = changes.filter(
+            (entry) =>
+              oneLine(entry.undone === undefined ? entry.text : entry.replacedBy) === words,
+          );
+          if (matches.length === 0) continue;
+          const held = each.path === file.path ? content : read(place, botId, each).text;
+          const index = correctionsIn(held, changes);
+          // The words leave out a link's address. For links follow the saved sources alone,
+          // including when Undo reversed a correction without changing the words.
+          let now = index.older.get(heldKey(line));
+          if (
+            now === undefined &&
+            !linksOf(line) &&
+            matches.every(
+              ({ held, undone }) => !held || !linksOf(undone === undefined ? held.was : held.now),
+            )
+          ) {
+            now = currentAt(index, words);
+            if (now !== undefined && oneLine(now) === words) continue;
+          }
+          if (now === undefined) continue;
+          const reason =
+            oneLine(now) === words
+              ? "that was corrected, and the same words now have a different link or formatting"
+              : `that was corrected, and “${now}” is what stands now`;
+          throw new BotError("invalid", reason);
         }
       }
       // Appended inside an open comment or fence, it would be no item at all.
@@ -642,16 +671,20 @@ const sameKept = (a: KeptItem | undefined, b: KeptItem): boolean =>
   Math.floor(a.updatedAt) === Math.floor(b.updatedAt) &&
   sameSource(a.source, b.source);
 
-/** The replacements the archive of `file` records for it: each text, and what took its place. */
-function replacements(place: MemoryPlace, botId: string, file: MemoryFile): Archived[] {
+/** Each text and what took its place in the archive shared by these files. */
+function archivedReplacements(place: MemoryPlace, botId: string, file: MemoryFile): Replaced[] {
   try {
     return archived(read(place, botId, archiveOf(file)).text)
       .map(({ entry }) => entry)
-      .filter((entry) => entry.file === file.path && typeof entry.replacedBy === "string");
+      .filter((entry): entry is Replaced => typeof entry.replacedBy === "string");
   } catch {
     // An archive that cannot be read records nothing.
     return [];
   }
+}
+
+function replacements(place: MemoryPlace, botId: string, file: MemoryFile): Archived[] {
+  return archivedReplacements(place, botId, file).filter((entry) => entry.file === file.path);
 }
 
 /** An item's source without its list mark, as one line: how a correction's `held` is matched. */
@@ -661,19 +694,21 @@ const heldKey = (source: string): string => oneLine(source.replace(LIST_MARK, ""
  * A file's items and the replacements recorded for it, read once: each item's text by its one-line
  * text, the latest replacement of each text, whether a correction stands in the file (what it left,
  * or what an Undo put back, is there), and the sources, as `heldKey` reads them, of every item a
- * chain of corrections that ends in the file superseded, which the file no longer holds.
+ * chain of corrections superseded, mapped to the text that still stands in the file.
  */
 interface Corrections {
   there: Map<string, string>;
   latest: Map<string, Archived>;
   stands: boolean;
-  older: Set<string>;
+  older: Map<string, string>;
 }
 
 function correctionsIn(content: string, replaced: readonly Archived[]): Corrections {
   const items = memoryItems(content);
   const there = new Map(items.map((item) => [oneLine(item.text), item.text]));
-  const sources = new Set(items.map((item) => heldKey(memoryItemSource(content, item))));
+  const sources = new Map(
+    items.map((item) => [heldKey(memoryItemSource(content, item)), item.text]),
+  );
   const latest = new Map<string, Archived>();
   // For each source a correction left, the sources it took over from: what the item was, or, once
   // the correction was undone, what it had left, which the Undo took over from in turn.
@@ -701,15 +736,14 @@ function correctionsIn(content: string, replaced: readonly Archived[]): Correcti
   }
   // Back along those from each source the file holds: every one passed is superseded, unless the
   // file holds it too. Each source is passed once.
-  const older = new Set<string>();
-  const seen = new Set(sources);
+  const older = new Map<string, string>();
   const next = [...sources];
   for (let at = next.pop(); at !== undefined; at = next.pop()) {
-    for (const was of from.get(at) ?? []) {
-      if (seen.has(was)) continue;
-      seen.add(was);
-      older.add(was);
-      next.push(was);
+    const [source, current] = at;
+    for (const was of from.get(source) ?? []) {
+      if (sources.has(was) || older.has(was)) continue;
+      older.set(was, current);
+      next.push([was, current]);
     }
   }
   return { there, latest, stands, older };

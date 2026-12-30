@@ -716,6 +716,7 @@ export type ConnectRoute =
  *   keeps nothing, and puts it in no other field or error.
  * - `not-installed`: the box has no engine's program at all (`sh` found none: exit 127).
  * - `not-running`: the engine is installed and does not answer on the box.
+ * - `other-installation`: the expected engine id differs. No forward or code was requested.
  * - `connect-failed`: with `at`.
  * - `bad-name`: the name is not one; nothing ran.
  */
@@ -732,6 +733,7 @@ export type ConnectResult =
       /** The engine's version, or null when it is not a release's. */
       readonly version: string | null;
     } & ConnectRoute)
+  | { readonly state: "other-installation" }
   | { readonly state: "not-installed" }
   | { readonly state: "not-running" }
   | ConnectFailed

@@ -78,6 +78,7 @@ import {
   givenBack,
   HAND_TO_WORDS,
   handToOf,
+  keptHandTo,
   readDraftHandTo,
   sentHere,
   writeDraftHandTo,
@@ -116,6 +117,7 @@ import {
   keepHere,
   keptAfterAll,
   keptDraft,
+  keptEntry,
   letGoTyped,
   showsWords,
   markArrived,
@@ -251,7 +253,8 @@ import {
 } from "./team-chat/at-team.tsx";
 import { AT_MENU_WORDS, ForeignAnswerError, linkableInBatches, shownAt } from "./at-menu.ts";
 import { menuHasKeyboard } from "./window-keys.ts";
-import { Menu, menuInSight, type MenuEntry } from "./Menu.tsx";
+import { Menu, menuInSight } from "./Menu.tsx";
+import { rowsInPlace, type SendRow, type SendRows } from "./send-menu.ts";
 import {
   CHAT_COMMAND_REFUSED,
   chipTag,
@@ -407,6 +410,14 @@ export function onDraftWritten(key: string, read: DraftReader): () => void {
   return () => {
     readers.delete(read);
     if (readers.size === 0) draftReaders.delete(key);
+  };
+}
+// A refused send can outlive both the composer and the screen that took its place.
+const returns = new Set<(key: string) => void>();
+export function onDraftReturned(read: (key: string) => void): () => void {
+  returns.add(read);
+  return () => {
+    returns.delete(read);
   };
 }
 const draftWritten = (key: string, returnedAbove?: number | null): void => {
@@ -853,10 +864,9 @@ export const holdsContent = (draft: {
   draft.linked.length > 0;
 
 /**
- * What Escape in the message field does while a run can be stopped. A menu in sight as focus came
- * back to the field (⌘I) takes it first and closes, the composer's own or one left open elsewhere;
- * with the call's sheet open the sheet takes it. Then it stops the run, as ⌘. does, but only from an
- * empty field: Escape also dismisses a mistake, and a draft, files included, keeps the run. A held
+ * Escape in the message field closes a visible menu first, even after the run ends.
+ * Otherwise the call's sheet takes Escape while it is open. Like ⌘., Escape can stop the
+ * run, but only from an empty field. A draft, files included, keeps the run. A held
  * key's repeats stop nothing, nor does an Escape an input method took (229, as for Enter).
  */
 export function fieldEscape(
@@ -1294,6 +1304,7 @@ export function Composer({
       else if (appId && readDraftApp(home) === null)
         writeDraftApp(home, how.message ? "" : (restoredApp ?? besideApp ?? ""));
       draftWritten(home);
+      if (!here.current && next.trim()) for (const read of returns) read(home);
     },
     [homeToWrite, appId, besideApp, restoredApp],
   );
@@ -1513,6 +1524,8 @@ export function Composer({
     caretAt.current = null;
   });
   const [menu, setMenuState] = useState<null | "mode" | "send">(null);
+  /** The open menu's rows as they were when it opened. */
+  const [menuOpened, setMenuOpened] = useState<(SendRows & { menu: typeof menu }) | null>(null);
   const [trigger, setTrigger] = useState<HTMLElement | null>(null);
   /** Open a menu; focus returns to `from` when it closes (Send, for a long press). */
   const setMenu = (next: null | "mode" | "send", from?: HTMLElement | null) => {
@@ -1859,6 +1872,14 @@ export function Composer({
     (to: HandTo | null, queuedOn: string | null) => {
       if (boxAnswers(queuedOn)) return true;
       const home = draftHome(draftNow.current);
+      // A send empties this window's box. Another window may since have filled it for a
+      // different bot or a question. Leave the return beside that draft, also on a later retry.
+      const kept = keptEntry(home);
+      // A reopened box can still name a question that has closed. boxAnswers covers a live one.
+      const otherAnswer =
+        kept.answers !== null &&
+        (!here.current || !keepsOwn(home) || kept.answers !== draftAnswers(home));
+      if (kept.words.trim() && (otherAnswer || keptHandTo(home)?.botId !== to?.botId)) return true;
       const words = readDraft(home).trim() !== "";
       const goes = readDraftHandTo(home);
       if (goes?.botId === to?.botId) return false;
@@ -1888,7 +1909,11 @@ export function Composer({
   const restoreSent = useCallback(
     (at: number, words: string) => {
       const home = draftHome(draftNow.current);
-      const box = readDraft(home);
+      // boxTaken has checked who these words are for. Keep another window's message too,
+      // before setText replaces the shared draft.
+      const others = othersWords(home);
+      const box = joined(readDraft(home), others);
+      if (others) takeOver(home);
       const back = cameBack(home, { at, text: words }, box);
       // Words being dictated go on where they were.
       const moved = (place: number) =>
@@ -3056,7 +3081,8 @@ export function Composer({
         if (secretly) keepHere(home);
         // Only where its words were taken from in front of those: else they'd be lost with it.
         const partLeft = left !== "" && was !== null && toSame;
-        const asBefore = partLeft && readDraft(home) === left && readDraftHandTo(home) === null;
+        const asBefore =
+          partLeft && readDraft(home) === left && readDraftHandTo(home) === null && keepsOwn(home);
         const full = asBefore ? boxAnswers(queuedOn) : boxTaken(goingTo, queuedOn);
         const { title, reason } = said;
         // It waits with its files, those the engine keeps and those held here.
@@ -3816,7 +3842,7 @@ export function Composer({
     const closeShown = event.key === "Escape" ? menuInSight() : undefined;
     const escape =
       event.key === "Escape" &&
-      mayStop &&
+      (mayStop || closeShown !== undefined) &&
       fieldEscape(event.nativeEvent, {
         menu: closeShown !== undefined,
         sheet: call?.sheet === true,
@@ -4605,65 +4631,84 @@ export function Composer({
 
   const queues = view.mode === (view.asMessage ? "send" : "queue");
   // To another bot the message is only sent: this task's run is neither steered nor waited for.
-  const menuEntries: MenuEntry[] =
+  const newTaskRow: SendRow = {
+    id: "new-task",
+    entry: {
+      kind: "item",
+      label: "Start as new task",
+      hint: "⇧⌘↵",
+      onSelect: () => pick("new-task"),
+    },
+  };
+  // What a pick of the answer is for, and of a message in its place.
+  const pickedFor = [boxAsks, view.queueQuestion].join(" ");
+  const sendRows: SendRow[] =
     menu === "send" || view.menu === "idle" || handTo !== null
       ? [
-          { kind: "item", label: "Send", hint: "↵", onSelect: () => pick("send") },
-          ...(handTo !== null || !newTasks
-            ? []
-            : [
-                {
-                  kind: "item" as const,
-                  label: "Start as new task",
-                  hint: "⇧⌘↵",
-                  onSelect: () => pick("new-task"),
-                },
-              ]),
+          {
+            id: "send",
+            entry: { kind: "item", label: "Send", hint: "↵", onSelect: () => pick("send") },
+          },
+          ...(handTo !== null || !newTasks ? [] : [newTaskRow]),
         ]
       : [
           ...(view.menu === "hold"
             ? [
                 {
-                  kind: "radio" as const,
-                  label: holdLabel,
-                  hint: view.mode === "hold" ? "↵" : "",
-                  checked: view.mode === "hold",
-                  onSelect: () => pick("hold"),
+                  id: "hold" as const,
+                  about: pickedFor,
+                  entry: {
+                    kind: "radio" as const,
+                    label: holdLabel,
+                    hint: view.mode === "hold" ? "↵" : "",
+                    checked: view.mode === "hold",
+                    onSelect: () => pick("hold"),
+                  },
                 },
               ]
             : decided === "queue"
               ? []
               : [
                   {
-                    kind: "radio" as const,
-                    label: sendName("steer"),
-                    hint: "↵",
-                    checked: view.mode === "steer",
-                    onSelect: () => pick("steer"),
+                    id: "steer" as const,
+                    about: runId,
+                    entry: {
+                      kind: "radio" as const,
+                      label: sendName("steer"),
+                      hint: "↵",
+                      checked: view.mode === "steer",
+                      onSelect: () => pick("steer"),
+                    },
                   },
                 ]),
           ...(decided === "steer"
             ? []
             : [
                 {
-                  kind: "radio" as const,
-                  label: view.asMessage ? "Send as message" : sendName("queue"),
-                  hint: queues && (asking || decided === "queue") ? "↵" : "⌥↵",
-                  checked: queues,
-                  onSelect: () => pick("queue"),
+                  id: "queue" as const,
+                  about: view.menu === "hold" ? pickedFor : runId,
+                  entry: {
+                    kind: "radio" as const,
+                    label: view.asMessage ? "Send as message" : sendName("queue"),
+                    hint: queues && (asking || decided === "queue") ? "↵" : "⌥↵",
+                    checked: queues,
+                    onSelect: () => pick("queue"),
+                  },
                 },
               ]),
-          ...(newTasks
-            ? [
-                {
-                  kind: "item" as const,
-                  label: "Start as new task",
-                  hint: "⇧⌘↵",
-                  onSelect: () => pick("new-task"),
-                },
-              ]
-            : []),
+          ...(newTasks ? [newTaskRow] : []),
         ];
+  const rowsNow = {
+    menu,
+    kind: handTo === null ? view.menu : `to ${handTo.botId}`,
+    rows: sendRows,
+  };
+  // As the menu opens, its rows are kept, and go with it.
+  if ((menuOpened?.menu ?? null) !== menu) setMenuOpened(menu === null ? null : rowsNow);
+  const menuEntries = rowsInPlace(menuOpened, rowsNow, () => {
+    setMenu(null);
+    focusRef.current?.focus();
+  });
 
   function pick(how: SendMode | "new-task") {
     setMenu(null);
@@ -4682,10 +4727,15 @@ export function Composer({
 
   const closeMenu = useCallback(
     (refocus: boolean) => {
-      if (refocus) trigger?.focus();
+      if (refocus) {
+        // The menu still owns the keyboard, so the window's shortcuts are blocked.
+        // Try the opener directly. It may have disappeared with the run.
+        trigger?.focus();
+        if (document.activeElement !== trigger) focusRef.current?.focus();
+      }
       setMenuState(null);
     },
-    [trigger],
+    [trigger, focusRef],
   );
 
   const answerMask = mask(

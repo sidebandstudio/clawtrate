@@ -104,7 +104,7 @@ import {
   folderToolsOffText,
   toolsShadowedText,
 } from "../wire/frames.ts";
-import { missingFolderLine, type BotRow } from "../bots/record.ts";
+import { line, missingFolderLine, type BotRow } from "../bots/record.ts";
 import { checkedChanges, EVENT_CHANGES_MAX } from "./changes.ts";
 import {
   inputWaits,
@@ -849,6 +849,7 @@ function allowingForGood(
     request.ruleAsked === true ||
     allowed === undefined ||
     bot === undefined ||
+    ruledOut(bot.rules, allowed) ||
     !("optionId" in answer) ||
     !ALLOW_ONCE.has(answer.optionId)
   ) {
@@ -2437,6 +2438,23 @@ export const endWaitingRuns = (
     newId,
   );
 
+/** A subscription on another program which finished a run on this model, only if the
+ * current program never did. Removing a subscription keeps the program those runs used. */
+export function subscriptionLeft(
+  state: StateView,
+  taskId: string,
+  model: string,
+  agent: BotAgent,
+): string | undefined {
+  let left: string | undefined;
+  for (const id of state.finishedOn(taskId, model)) {
+    const ran = state.subscription(id)?.agent ?? state.subscriptionRemoval(id)?.agent;
+    if (ran === agent) return undefined;
+    if (ran !== undefined) left ??= id;
+  }
+  return left;
+}
+
 /** What the turn runner reports. These kinds are never in the scope table: no client sends them. */
 const RUNNER: Record<string, Decider> = {
   "turn.begin"(state, command, newId) {
@@ -3328,6 +3346,45 @@ const RUNNER: Record<string, Decider> = {
     }
     events.push(...maybeGiven(state, newId).map(placed), ...privateLeft(state));
     return recovered;
+  },
+
+  /**
+   * The runner's, as a waiting turn would start, for a task whose own `model` isn't on the list its
+   * bot's program gave. A list alone is no proof, as a program can take a model it doesn't list. So
+   * the task goes back to its bot's model only where runs of its own show that this one is another
+   * program's: it finished some on that model there, and none here. That is what a bot's change of
+   * program left before the change itself took such models back. The task says so once, and nothing
+   * is taken from one whose bot has no model to go on with.
+   */
+  "turn.model.left"(state, command, newId) {
+    const turn = state.turn(text(command, "turnId") ?? "");
+    const model = text(command, "model");
+    if (turn?.status !== "queued" || model === undefined) return NOTHING;
+    const task = state.task(turn.taskId);
+    const bot = task && state.bot(task.botId);
+    if (bot === undefined || task?.model !== model) return NOTHING;
+    // Its message was sent for another setup than its bot's and its task's now, and goes there.
+    const sent = state.sentFor(turn.id);
+    const elsewhere = movedSince(state, turn) || (turn.worksOn ?? null) !== bot.worksOn;
+    if (elsewhere || (sent !== undefined && sent.model !== model)) return NOTHING;
+    if (whyNotRunnable(state, { botId: bot.id, model: null }) !== undefined) return NOTHING;
+    const left = subscriptionLeft(state, task.id, model, bot.agent);
+    if (left === undefined) return NOTHING;
+    const listed = state.subscriptionState(left)?.models;
+    const models = JSON.parse(listed ?? "[]") as { id: string; name: string }[];
+    const name = models.find((each) => each.id === model)?.name ?? model;
+    const said =
+      `${AGENT_NAMES[bot.agent]} doesn't offer ${name}, this chat's own model. ` +
+      `The chat now uses ${bot.name}'s model.`;
+    const taskId = task.id;
+    return {
+      events: [
+        { kind: "task.model.set", taskId, payload: { model: null, effort: null } },
+        { kind: "turn.model.left", taskId, payload: { model } },
+        line(state, taskId, said, newId),
+      ],
+      effects: [],
+    };
   },
 
   /**

@@ -42,8 +42,11 @@ async function written(
   kind: string,
   payload: Payload,
   writeId: string,
+  pairingId: string | null | undefined,
 ): Promise<AppWriteOutcome> {
   keepsApps(client, stamp);
+  if (pairingId !== undefined && pairingId !== (client.state.connection.pairingId ?? null))
+    return { outcome: "unsent" };
   if (!client.sendsNow()) return { outcome: "unsent" };
   try {
     await client.commandOnce(kind, payload, writeId);
@@ -109,10 +112,10 @@ export const APP_COMMANDS = {
     keepsApps(client, stamp);
     await client.command("app.undo", { appId, change });
   },
-  writeApp: ({ appId, writeId, ops, stamp }, { client }) =>
-    written(client, stamp, "app.write", { appId, ops }, writeId),
-  setAppValues: ({ appId, writeId, values, stamp }, { client }) =>
-    written(client, stamp, "app.values.set", { appId, values }, writeId),
+  writeApp: ({ appId, writeId, ops, stamp, pairingId }, { client }) =>
+    written(client, stamp, "app.write", { appId, ops }, writeId, pairingId),
+  setAppValues: ({ appId, writeId, values, stamp, pairingId }, { client }) =>
+    written(client, stamp, "app.values.set", { appId, values }, writeId, pairingId),
   listRemovedApps: async ({ stamp }, { client }) =>
     (await read<{ apps: RemovedApp[] }>(client, stamp, "apps.removed", {})).apps,
   readApp: ({ appId, stamp }, { client }) => read<AppDetail>(client, stamp, "app.get", { appId }),

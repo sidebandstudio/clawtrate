@@ -106,6 +106,8 @@ export function SkillsSection({
   const bridge = useBridge();
   const [skills, setSkills] = useState<BotSkills | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [undoError, setUndoError] = useState<{ skill: RemovedSkill; text: string } | null>(null);
+  const retry = undoError?.skill === removed ? undoError : null;
   const [undoing, setUndoing] = useState(false);
   const [reads, setReads] = useState(0);
   useEffect(() => {
@@ -122,7 +124,7 @@ export function SkillsSection({
   const undo = async (skill: RemovedSkill) => {
     setUndoing(true);
     onUndo();
-    setError(null);
+    setUndoError(null);
     try {
       await bridge.invoke({
         type: "restoreBotSkill",
@@ -133,7 +135,7 @@ export function SkillsSection({
       announce(`${skill.name} is back`);
       onUndone();
     } catch (failure) {
-      setError(message(failure));
+      setUndoError({ skill, text: message(failure) });
     } finally {
       setUndoing(false);
     }
@@ -231,16 +233,22 @@ export function SkillsSection({
           </p>
         ))}
       {removed && (
-        <p className="b-hint b-skill-removed" role="status">
+        <p
+          className={retry ? "b-field-error" : "b-hint b-skill-removed"}
+          role={retry ? "alert" : "status"}
+        >
           {`Removed ${nameInWords(removed.name)}. It's in ${name}'s archive.`}{" "}
+          {retry && `${retry.text} `}
           <button
             type="button"
             className="button"
             data-size="sm"
-            disabled={!admin || undoing}
+            disabled={
+              !admin || undoing || removed.on !== connection.gatewayId || removed.botId !== botId
+            }
             onClick={() => void undo(removed)}
           >
-            Undo
+            {retry ? "Try again" : "Undo"}
           </button>
         </p>
       )}
@@ -360,13 +368,14 @@ export function SkillPage({
     }
   };
   /** Saves what is typed over `over`, the text the person has seen. */
-  const save = (sent: Edit, over: Read) =>
+  const save = (sent: Edit, over: Shown) =>
     run("save", async () => {
       let saved: Read;
       try {
         await bridge.invoke({
           type: "saveBotSkill",
           ...{ botId, name: skill, ...pick(sent), hash: over.revision },
+          ...(over.folder !== undefined && { made: over.folder }),
           stamp: await screenStamp(bridge, shownStamp(connection)),
         });
         saved = await load();
@@ -382,7 +391,7 @@ export function SkillPage({
       // What was typed since then stays, over what was just saved.
       changeEdit((was) =>
         was !== null && (was.text !== sent.text || was.description !== sent.description)
-          ? { ...was, base: saved }
+          ? { ...was, base: saved, stage: undefined }
           : null,
       );
       announce("Skill saved");
@@ -406,7 +415,7 @@ export function SkillPage({
       onRemoved({ name: skill, archived, botId, on: connection.gatewayId });
     });
 
-  const { edit, since: later, another } = overRead(kept, read);
+  const { edit, since: later, another, settled } = overRead(kept, read);
   const since = working === "save" ? null : later;
   const { text, description } = edit ?? read ?? { text: "", description: "" };
   const editable = admin && read?.editable === true;
@@ -419,9 +428,8 @@ export function SkillPage({
     }));
   useEffect(() => {
     // Saved after all, by a press whose answer never came.
-    if (busy || !isTyped || !edit || !read) return;
-    if (read.revision !== edit.base.revision && sameWords(read, edit)) changeEdit(() => null);
-  }, [busy, isTyped, edit, read, changeEdit]);
+    if (!busy && settled) changeEdit(() => null);
+  }, [busy, settled, changeEdit]);
   return (
     <div data-testid="skill-page" data-keeps-words="">
       <SubHead title={nameInWords(skill)} onBack={onBack} busy={busy} />

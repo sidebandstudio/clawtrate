@@ -4,6 +4,7 @@ import { boxNamed } from "./box.ts";
 import { answered, callOptions, isVersion, isWhole, noProgram, portOf } from "./checks.ts";
 import { phoneAddressOf } from "./keep.ts";
 import {
+  ENGINE_KEY_SCRIPT,
   lastJsonObject,
   PAIR_SCRIPT,
   PHONE_PAIR_SCRIPT,
@@ -28,6 +29,8 @@ export const PAIR_TIMEOUT_MS = 30_000;
  * on Tailscale and the code, each at most its control socket's wait (`CONTROL_WAIT_MS`).
  */
 export const PHONE_CODE_TIMEOUT_MS = 3 * 60_000;
+/** How long the app waits for the engine to renew its key. */
+export const ENGINE_KEY_TIMEOUT_MS = 60_000;
 
 /** An engine's id: a UUID, as its record makes one. */
 export const ENGINE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -78,7 +81,12 @@ export async function saysStopped(
 export async function connect(
   transport: Transport,
   name: string,
-  options: { signal?: StopSignal; onCheck?: (link: string | null) => void; code?: false } = {},
+  options: {
+    signal?: StopSignal;
+    onCheck?: (link: string | null) => void;
+    code?: false;
+    expectedEngineId?: string;
+  } = {},
 ): Promise<ConnectResult> {
   const { signal, onCheck } = options;
   const box = boxNamed(transport, name);
@@ -100,6 +108,8 @@ export async function connect(
   if (enginePort === null || !ENGINE_ID_PATTERN.test(engineId)) {
     return { state: "connect-failed", at: "status" };
   }
+  if (options.expectedEngineId !== undefined && engineId !== options.expectedEngineId)
+    return { state: "other-installation" };
   const version = typeof said.version === "string" && isVersion(said.version) ? said.version : null;
 
   // The forward first: a code is made only for a connection that is there to use it.
@@ -189,6 +199,30 @@ export async function connect(
   } finally {
     if (!handed) await forward.close();
   }
+}
+
+/**
+ * Has the engine on the box make a new key, where the one devices check is gone or can't be read.
+ * True once its program said it has one. False says only that nothing here heard so: when `ssh` was
+ * cut off, the key may have been made all the same. `onCheck` and an abort are as in `connect`.
+ */
+export async function makeEngineKey(
+  transport: Transport,
+  name: string,
+  engineId: string,
+  options: { signal?: StopSignal; onCheck?: (link: string | null) => void } = {},
+): Promise<boolean> {
+  const { signal, onCheck } = options;
+  const box = boxNamed(transport, name);
+  if (box === null || !ENGINE_ID_PATTERN.test(engineId)) return false;
+  stopIfAborted(signal);
+  const answer = await box.run(
+    scriptCommand(ENGINE_KEY_SCRIPT, [engineId]),
+    callOptions(ENGINE_KEY_TIMEOUT_MS, signal, onCheck),
+  );
+  answered(answer, onCheck);
+  stopIfAborted(signal);
+  return isWhole(answer) && answer.code === 0;
 }
 
 /** The engine's own HTTPS port, which a host it gives without a port is served on. */

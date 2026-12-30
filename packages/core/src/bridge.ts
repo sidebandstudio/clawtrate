@@ -465,7 +465,16 @@ export type BridgeCommand =
   | { type: "machineAdd"; name: string; by?: string; trust?: string }
   // `homeId`: the machine's own, among several; without it, the one in use.
   // `cancel`: ends the one under way for it instead, such as one that waits on Tailscale's check.
-  | { type: "machineConnectAgain"; by?: string; homeId?: string; cancel?: true; trust?: string }
+  // `newKey`: first has its engine make a new key, where the one devices check is gone or can't be
+  // read. That one answers once it is over: `done`, or `no-new-key` where there is still none.
+  | {
+      type: "machineConnectAgain";
+      by?: string;
+      homeId?: string;
+      cancel?: true;
+      trust?: string;
+      newKey?: true;
+    }
   | { type: "machineRemove"; homeId?: string }
   | { type: "machineForget"; homeId?: string }
   | { type: "machineUse"; computer: "this" | "machine"; homeId?: string }
@@ -1791,6 +1800,8 @@ export type BridgeCommand =
       description: string;
       text: string;
       hash: string;
+      /** The identity of the skill folder, when the engine supplied it. */
+      made?: string;
       stamp: GatewayStamp;
     }
   /** On the engine: one of the bot's own skills archived; `restoreBotSkill` puts it back. */
@@ -2015,6 +2026,8 @@ export type BridgeCommand =
       seen?: number;
       reviewedApps?: number;
     }
+  /** Of these drafts' chats, which no longer have a row on this engine? */
+  | { type: "missingTasks"; keys: string[]; stamp: HelloStamp }
   /** A bot's archived tasks, read now, the newest first; with `after`, those archived before it. */
   | { type: "listArchived"; botId: string; after?: ArchivedPlace; stamp?: HelloStamp }
   /**
@@ -2263,12 +2276,20 @@ export type BridgeCommand =
    * Changes its records, all of `ops` or none. `writeId` is the command's own: sent again under the
    * same one, with the same `ops`, it lands once.
    */
-  | { type: "writeApp"; appId: string; writeId: string; ops: AppOp[]; stamp: GatewayStamp }
+  | {
+      type: "writeApp";
+      appId: string;
+      writeId: string;
+      pairingId?: string | null;
+      ops: AppOp[];
+      stamp: GatewayStamp;
+    }
   /** Sets the whole of `AppDetail.values`; the last one wins. `writeId` as for `writeApp`. */
   | {
       type: "setAppValues";
       appId: string;
       writeId: string;
+      pairingId?: string | null;
       values: PageValues;
       stamp: GatewayStamp;
     }
@@ -2768,7 +2789,7 @@ export type BridgeResultByType = {
   readBotReference: { name: string; text: string };
   addBotReference: void;
   removeBotReference: void;
-  saveBotSkill: void;
+  saveBotSkill: { hash: string } | void;
   removeBotSkill: { archived: string };
   restoreBotSkill: void;
   listSharedSkills: SkillLibrary;
@@ -2813,6 +2834,7 @@ export type BridgeResultByType = {
   restoreTasks: string[];
   readTaskDelete: { seen: number };
   deleteTask: void;
+  missingTasks: string[];
   listArchived: ArchivedList;
   changeSidebar: void;
   /** False when that bot no longer had the Mac, so nothing was stopped. */
@@ -4535,6 +4557,10 @@ function deviceIdOf(value: unknown): string {
   return value;
 }
 
+function appPairing(value: unknown) {
+  return value === undefined ? {} : { pairingId: value === null ? null : deviceIdOf(value) };
+}
+
 function copyOriginOf(value: unknown): { source?: CopyOrigin } {
   if (value === undefined) return {};
   const seen = record(value, "copy source");
@@ -5522,6 +5548,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         description: skillDescription(command.description),
         text: skillFileText(command.text),
         hash: command.hash,
+        ...(command.made !== undefined && {
+          made: shortText(command.made, MAX_ID_CHARS, "skill folder"),
+        }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "removeBotSkill":
@@ -6143,6 +6172,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...byOf(command.by),
         ...trustOf(command.trust),
         ...(command.cancel === true ? { cancel: true as const } : {}),
+        ...(command.newKey === true ? { newKey: true as const } : {}),
         ...(command.homeId === undefined
           ? {}
           : { homeId: shortText(command.homeId, MAX_ID_CHARS, "home") }),
@@ -6825,6 +6855,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     }
     case "newMainTask":
       return { type: command.type, botId: botId(command.botId) };
+    case "missingTasks": {
+      const { keys } = command;
+      if (!Array.isArray(keys) || !keys.length || keys.length > 100)
+        throw new Error("invalid tasks");
+      return { type: command.type, keys: keys.map(sessionKey), stamp: phoneStampOf(command.stamp) };
+    }
     case "listArchived": {
       const list = {
         type: command.type,
@@ -7174,6 +7210,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         appId: id(command.appId, "app"),
         writeId: id(command.writeId, "write"),
+        ...appPairing(command.pairingId),
         ops,
         stamp: gatewayStampOf(command.stamp),
       };
@@ -7183,6 +7220,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         appId: id(command.appId, "app"),
         writeId: id(command.writeId, "write"),
+        ...appPairing(command.pairingId),
         values: givenValues(command.values),
         stamp: gatewayStampOf(command.stamp),
       };
