@@ -143,7 +143,7 @@ import { NotificationsRow, useDeviceNotifications } from "../components/Notifica
 import type { Push, PushKind } from "../push.ts";
 import { NOT_YET } from "../not-available.ts";
 import { Providers, PROVIDERS_TITLE, type Rename } from "./Providers.tsx";
-import { EngineUpdateSheet } from "../components/EngineUpdateSheet.tsx";
+import { EngineUpdate, EngineUpdateSheet } from "../components/EngineUpdateSheet.tsx";
 import { usePairedDevices } from "../paired-devices.ts";
 import {
   deviceActions,
@@ -160,6 +160,7 @@ import {
   type OwnMarkModel,
 } from "../own-mark.ts";
 import {
+  mayUpdateEngine,
   updateOn,
   updateAsked,
   updateEnded,
@@ -169,9 +170,10 @@ import {
 } from "../presentation/engine-update.ts";
 import { TURN_LIMIT } from "../../../../packages/ui/src/settings/turn-limit.ts";
 import { Uncovered } from "../components/FormWords.tsx";
+import { FIRST_RUN_WORDS } from "../../../../packages/ui/src/setup/first-run-words.ts";
 import { minutesText, TurnLimit } from "./Limits.tsx";
 import { Bar, Usage, USAGE_TITLE, useUsageHistory, type UsageSnapshot } from "./Usage.tsx";
-import { OWNER_UPDATES, runsComputer } from "../../../../packages/ui/src/access.ts";
+import { OWNER_UPDATES } from "../../../../packages/ui/src/access.ts";
 import { BOT_SETTINGS_SECTIONS } from "../../../../packages/ui/src/bots/settings-sections.ts";
 import { computersWords } from "../../../../packages/ui/src/settings/computers-words.ts";
 import { NOTIFICATIONS_PAGE_WORDS as N } from "../../../../packages/ui/src/settings/notifications-words.ts";
@@ -581,7 +583,10 @@ function NotificationSwitches({
 }: {
   push: Push;
   pushKinds: boolean;
-  pause: { supported: boolean; update: string; waiting: string };
+  pause: Pick<
+    ComponentProps<typeof NotificationsRow>,
+    "supported" | "update" | "updates" | "waiting"
+  >;
   results?: {
     device: boolean;
     kinds: typeof NOTIFICATION_KINDS;
@@ -1234,7 +1239,7 @@ export function Settings({
   const update = state.engineUpdate;
   const phase = update?.phase;
   // Updates are an Owner's: no Check for updates, and no check as Settings opens, for the rest.
-  const manage = engine === true && !sample && connection.canManage && runsComputer(connection);
+  const manage = mayUpdateEngine(runtime, connection);
   const asked = updateAsked(update);
   const result = updateEnded(update);
   const machine = engine
@@ -1294,6 +1299,10 @@ export function Settings({
       : null;
   const [updateFor, setUpdateFor] = useState<Runtime | null>(null);
   if (updateFor && (!visible || !updateWords || updateFor !== runtime)) setUpdateFor(null);
+  /** The computer an alerts row said is too old, whichever one Settings is about. */
+  const [updatingForAlerts, setUpdatingForAlerts] = useState<Runtime | null>(null);
+  if (updatingForAlerts && (!visible || !machines.includes(updatingForAlerts)))
+    setUpdatingForAlerts(null);
   const checked = useRef(new Set<number>());
   useEffect(() => {
     if (!visible) checked.current.clear();
@@ -1481,6 +1490,17 @@ export function Settings({
       connection.pushOffUntil === true ||
       machines.some((each) => each.client.state.connection.pushOffUntil),
     update: older.length ? `${updateOn(listNames(older.map(machineLabel)))} to pause alerts.` : "",
+    updates: older.flatMap((each) => {
+      const link = each.client.state.connection;
+      if (link.status !== "connected" || !mayUpdateEngine(each, link)) return [];
+      const spoken = updateOn(machineLabel(each));
+      return {
+        id: `alerts-update-${each.generation}`,
+        label: older.length > 1 ? spoken : FIRST_RUN_WORDS.update,
+        spoken,
+        open: () => setUpdatingForAlerts(each),
+      };
+    }),
     waiting: waiting.length
       ? `${listNames(waiting.map(machineLabel))} will pause alerts when ${waiting.length === 1 ? "it reconnects" : "they reconnect"}.`
       : "",
@@ -2211,6 +2231,9 @@ export function Settings({
               setUpdateFor(null);
             }}
           />
+        )}
+        {updatingForAlerts && (
+          <EngineUpdate runtime={updatingForAlerts} onClose={() => setUpdatingForAlerts(null)} />
         )}
       </View>
     </RuntimeContext.Provider>

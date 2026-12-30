@@ -9568,7 +9568,7 @@ describe("the iOS app", () => {
         process.env.CLAWTRATE_IOS_ENGINE = shared.url;
         process.env.CLAWTRATE_IOS_ENGINE_CREDENTIAL = shared.credential;
       }
-      const start = { id: "providers-sign-in-start-kiro", text: "Sign in" };
+      const start = { id: "providers-sign-in-start-kiro", text: "Sign in, .*" };
       const question = { text: lit("How do you sign in to Kiro?") };
       await picturedSteps("engine-kiro-sign-in", [
         waitFor({ id: "home" }, 120_000),
@@ -10696,7 +10696,7 @@ describe("the iOS app", () => {
             capture(`engine-fast-refused-${tag}`, "dark"),
             see({
               ...refused,
-              text: lit(noFastModeWords("This model", "In Clawtrate on your computer")),
+              text: lit(noFastModeWords("This model")),
             }),
           ]);
           // The line was for the model refused; Garden Small offers no fast mode, so nothing is

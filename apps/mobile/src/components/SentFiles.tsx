@@ -39,11 +39,11 @@ import {
   type SentPictureShown,
 } from "../presentation/sent-files.ts";
 import { loadSentPicture } from "../sent-pictures.ts";
-import { createViewer } from "../host/share.ts";
+import { createViewer, SHARE_WORDS } from "../host/share.ts";
 import { S, useTheme, type Theme } from "../theme/index.ts";
 import { shownStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { CloseIcon, FileIcon, ShareIcon } from "./icons.tsx";
-import { Button, SHEET_TURNS, Txt } from "./ui.tsx";
+import { Button, PhoneSettings, SHEET_TURNS, Txt } from "./ui.tsx";
 import { useMachine } from "../machine.ts";
 import { useReduceMotion } from "./motion.ts";
 
@@ -258,6 +258,7 @@ export function PictureViewer({
               {shareError}
             </Txt>
           )}
+          {shareError === SHARE_WORDS.photosOff && <PhoneSettings />}
         </ClockRow>
         {/* Below Share and Close, so a zoomed picture never covers them. */}
         <ScrollView
