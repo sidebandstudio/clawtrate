@@ -598,12 +598,17 @@ const SQL_UNKNOWN_FROM = `SELECT CASE WHEN messages.line_json IS NULL THEN (
            UNION SELECT NULL FROM handoffs
            WHERE source_task_id = ?1 AND reply_back = ${REPLY_GIVEN}
              AND person_id IS NULL AND ${UNKNOWN_REPLY}`;
-const SQL_MOVED_LINES = `SELECT id FROM messages WHERE task_id = ?
-             AND json_extract(line_json, '$.kind') = 'bot-moved'
-             AND COALESCE(json_extract(line_json, '$.from'), json_extract(line_json, '$.notYet')) IS NOT NULL`;
+const SQL_MESSAGES_BY_ROLE = `SELECT id FROM messages WHERE task_id = ?1 AND (
+             (json_extract(line_json, '$.kind') = 'bot-moved'
+              AND COALESCE(json_extract(line_json, '$.from'), json_extract(line_json, '$.notYet')) IS NOT NULL)
+             OR (source IS NOT NULL AND json_extract(line_json, '$.on') IS NOT NULL)
+             OR links_json IS NOT NULL
+             OR id IN (SELECT message_id FROM turns WHERE task_id = ?1 AND status = 'queued'))`;
+const SQL_TURNS_ASKING = "SELECT turn_id AS id FROM requests WHERE task_id = ? AND status = 'open'";
 const SQL_FAILURES = `SELECT id, failure_message AS why FROM turns WHERE task_id = ?
              AND status = 'failed' AND failure_message IS NOT NULL`;
-const SQL_ROLE_SINCE = `SELECT 1 FROM events WHERE sequence > ? AND kind = 'person.role.changed'
+const SQL_ROLE_SINCE = `SELECT 1 FROM events WHERE task_id IS NULL AND sequence > ?
+             AND kind = 'person.role.changed'
              AND json_extract(payload_json, '$.personId') = ? LIMIT 1`;
 const SQL_ENDED_BY_DEVICE = `SELECT person_id FROM messages WHERE task_id = ?
              AND json_extract(line_json, '$.kind') = 'accounts-ended'
@@ -863,7 +868,10 @@ export function stateView(
       return id == null ? undefined : String(id);
     },
     saidByRole: (taskId) => [
-      ...stmt(db, SQL_MOVED_LINES)
+      ...stmt(db, SQL_MESSAGES_BY_ROLE)
+        .all(taskId)
+        .map(({ id }) => String(id)),
+      ...stmt(db, SQL_TURNS_ASKING)
         .all(taskId)
         .map(({ id }) => String(id)),
       ...stmt(db, SQL_FAILURES)

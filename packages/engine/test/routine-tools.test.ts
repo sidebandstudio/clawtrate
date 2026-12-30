@@ -1063,6 +1063,34 @@ describe("a bot's changes to its routines, said clearly (#4168)", () => {
     expect(e.checkIn(id)).toMatchObject({ schedule: every, nextRunAt: slot + 60_000 });
   });
 
+  it("#7981: a bot’s routine needs ten minutes across midnight only on consecutive dates", async () => {
+    const e = await engine();
+    await e.call("schedule_check_in", {
+      text: "Look.",
+      every_minutes: 10,
+      new_task_each_time: true,
+    });
+    const [made] = JSON.parse((await e.call("list_routines", {})).text).routines as {
+      id: string;
+    }[];
+    const change = (expression: string) =>
+      e.commit("checkin.update", {
+        checkInId: made!.id,
+        schedule: { kind: "cron", expression, timeZone: "UTC" },
+      }).receipt;
+    expect(change("0,59 0,23 * * 1").status).toBe("accepted");
+    expect(e.checkIn(made!.id)?.nextRunAt).toBe(NOON + 11 * HOUR);
+    expect(change("0,59 0,23 1 * *").status).toBe("accepted");
+    for (const expression of [
+      "0,59 0,23 * * *",
+      "0,59 0,23 * * SAT,SUN",
+      "0,59 0,23 1,31 * *",
+      "0,59 0,1 * * 1",
+    ]) {
+      expect(change(expression).error).toContain("at least 10 minutes");
+    }
+  });
+
   it("#7427: changing a bot's routine refuses a time it would skip and keeps the saved routine", async () => {
     const e = await engine();
     await e.call("schedule_check_in", {

@@ -292,6 +292,8 @@ describe("bringing bots over through the client", () => {
         refused: "The bot that was here was removed since. Look again before you choose.",
       }),
     ]);
+    // Said to the app, which offers Finish for such a bot only then (#6444).
+    expect(again.leavesRemoved).toBe(true);
     expect(me.client.state.bots).toHaveLength(1);
     expect(result.bots[0]?.made).toBe(true);
   });

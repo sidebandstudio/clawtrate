@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { applyEvents, fromSnapshot } from "../src/fold/record.ts";
 import { transcriptOf } from "../src/fold/transcript.ts";
 import { HAND_TO_WORDS } from "../../ui/src/hand-to.ts";
+import { unreadReplies } from "../../ui/src/unread.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 const ASK = "Check the soil numbers for bed 3.";
@@ -91,6 +92,36 @@ describe("a message sent straight to another bot (#4324)", () => {
     expect(await listed("Ada")).toEqual(["Bo"]);
     expect(await listed("Fern")).toEqual(["Ada", "Bo", "Cleo", "Dot"]);
   });
+
+  it.each(["idle", "stopped", "failed"] as const)(
+    "#6366: Unread finds a reply from another bot while the original chat is %s",
+    async (status) => {
+      const script = say(REPLY);
+      const { me, ada, bo, key } = await adaAndBo(script);
+      if (status !== "idle") {
+        script.unshift(
+          status === "failed"
+            ? { type: "end", outcome: status, failure: { kind: "model_refused" } }
+            : { type: "end", outcome: status },
+        );
+        await me.apply({ type: "sendMessage", key, text: "Plan", mode: "auto", attachmentIds: [] });
+        const ended = await until(me.client, (state) =>
+          state.tasksByBot[ada]?.find((task) => task.key === key && task.status === status),
+        );
+        expect(ended.unread).toBe(false);
+        script.shift();
+      }
+      await handTo(me, key, bo);
+      const row = await until(me.client, (state) =>
+        state.tasksByBot[ada]?.find(
+          (task) => task.key === key && task.unread && task.preview === REPLY,
+        ),
+      );
+      expect(row.status).toBe(status);
+      const state = me.client.state;
+      expect(unreadReplies(state.bots, state, {}, null).map(({ task }) => task.key)).toContain(key);
+    },
+  );
 
   it("#4324: it goes to that bot, and this task shows it once, with which message answered it and no run of its own bot", async () => {
     const { me, bo, key } = await adaAndBo(REPLY);
@@ -222,7 +253,14 @@ describe("a message sent straight to another bot (#4324)", () => {
     );
     expect(me.client.record(key)!.turns.map((turn) => turn.status)).toEqual(["running"]);
     expect(agent.steered).toEqual([]);
+    const answer = await until(me.client, (state) =>
+      state.tasksByBot[ada]?.find((task) => task.key === key && task.unread),
+    );
+    const state = me.client.state;
+    const replies = unreadReplies(state.bots, state, {}, null);
     release();
+    expect(answer).toMatchObject({ status: "running", preview: REPLY });
+    expect(replies.map(({ task }) => task.key)).toContain(key);
   });
 
   it("#4324: at that bot's daily run limit it is answered, as a message written to that bot is, and each run counts", async () => {

@@ -106,6 +106,7 @@ type Hit = {
   role: string;
   checkInId?: string;
   fromBot?: string;
+  teamAnswerIn?: string | null;
   from?: PersonShown;
   via?: ChatServiceName;
   writerUnknown?: true;
@@ -407,6 +408,7 @@ export const TASK_LIST_COMMANDS = {
           role,
           ...(hit.checkInId === undefined ? {} : { routine: true as const }),
           ...(typeof hit.fromBot === "string" ? { fromBot: hit.fromBot } : {}),
+          ...(hit.teamAnswerIn !== undefined && { teamAnswerIn: hit.teamAnswerIn }),
           ...(hit.from && { from: personOf(hit.from) }),
           ...viaOf(hit),
           ...(hit.writerUnknown === true && { writerUnknown: true as const }),

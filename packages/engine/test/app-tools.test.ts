@@ -119,6 +119,10 @@ async function tools(e?: AppSetUp) {
     ({
       ...{ signal: new AbortController().signal, ...by, record, botsRoot: set.botsRoot },
       startedThisTurn: () => ({ count: 0 }),
+      awaitAnswer: async (_turn: string, _id: string, open: () => boolean) => {
+        open();
+        return undefined;
+      },
       sweepFiles: () => {},
       files: createFileStore(tempDir("app-files-")),
       commit: (kind: string, payload: Given, id = `report:tool:${randomUUID()}`) =>
@@ -643,6 +647,33 @@ describe("showing an existing app", () => {
 });
 
 describe("#6634: a bot makes an app", () => {
+  it("#5965: a key in an app or a revision waits before the team can open it", async () => {
+    const e = await tools();
+    addPerson(e.db);
+    const run = e.asked();
+    const html =
+      "<html><pre>-----BEGIN PRIVATE KEY-----\n" +
+      "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC".repeat(8) +
+      "\n-----END PRIVATE KEY-----</pre></html>";
+    const input = { name: "Report", icon: "dumbbell", tint: "green", html };
+    expect((await e.call(run, makeApp, input)).refused).toBeDefined();
+    expect(e.record.view((state) => state.appsFor("pip"))).toHaveLength(0);
+    expect((await e.call(run, makeApp, WORKOUT)).title).toBe(WORKOUT.name);
+    const [app] = e.record.view((state) => state.appsFor("pip"));
+    e.ok("app.save", { appId: app!.id });
+    expect(
+      (await e.call(run, reviseApp, { app: app!.id, note: "New view", html })).refused,
+    ).toBeDefined();
+    expect(e.record.view((state) => state.app(app!.id))).toMatchObject({
+      version: 1,
+      proposed: null,
+    });
+    expect(e.record.snapshot(run.taskId).requests).toMatchObject([
+      { ownerOnly: true, files: [{ name: "Report.html" }] },
+      { ownerOnly: true, files: [{ name: "Workout tracker.html" }] },
+    ]);
+  });
+
   it("#6634: make_app checks it, makes it and shows it once, as the app", async () => {
     const e = await tools();
     const run = e.asked();

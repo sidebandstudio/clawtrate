@@ -15,16 +15,23 @@ async function openHelp(
   page: Page,
   {
     state,
+    theme = "dark",
     access = "admin",
     owner,
     more = "",
-  }: { state?: string; access?: string; owner?: boolean; more?: string } = {},
+  }: {
+    state?: string;
+    theme?: "light" | "dark";
+    access?: string;
+    owner?: boolean;
+    more?: string;
+  } = {},
 ) {
   const asked = state === undefined ? "" : `&enginehelp=${state}`;
   await openFixture(
     page,
     `scene=not-run-sign-in&${OTTO_DISK}&panel=closed&access=${access}${asked}${more}`,
-    "dark",
+    theme,
   );
   await onEngine(page);
   // The owner's own app, or someone's on another device: only the first confirms a moved folder.
@@ -59,6 +66,52 @@ for (const size of SHOWN) {
       await expect(page).toHaveScreenshot(`get-help-engine-dark-${size.name}.png`);
     });
   });
+}
+
+for (const theme of ["dark", "light"] as const) {
+  for (const size of SHOWN) {
+    test.describe(`${theme} ${size.name}`, () => {
+      test.use(contextFor(size, theme));
+
+      test("#5792: a report can be edited before copying or opening a public GitHub issue", async ({
+        page,
+      }) => {
+        const panel = await openHelp(page, { state: "model", theme });
+        await page.evaluate(() => {
+          const events: string[] = [];
+          Object.assign(window, { events, open: (url: string) => events.push(url) });
+          navigator.clipboard.writeText = async (text) => {
+            events.push(text);
+          };
+        });
+        const events = () =>
+          page.evaluate(() => (window as unknown as { events: string[] }).events);
+        const report = panel.getByRole("button", { name: "Report a problem" });
+        await report.press("Enter");
+        const field = panel.getByRole("textbox", { name: "Problem report" });
+        await expect(field).toBeFocused();
+        await expect(field).toHaveValue(/^What happened\n\n\nRun: The agent refused the model\./);
+        await expect(panel).toContainText("GitHub reports are public. You need a GitHub account");
+        await picture(page, `get-help-report-${theme}-${size.name}.png`);
+        const edited = "I tried again & it stopped.";
+        await field.fill(edited);
+        expect(await events()).toEqual([]);
+        await panel.getByRole("button", { name: "Copy report" }).press("Space");
+        await expect(panel.getByRole("status")).toHaveText("Report copied.");
+        const github = panel.getByRole("button", { name: "Open on GitHub" });
+        await github.press("Enter");
+        const form = "https://github.com/sidebandstudio/clawtrate/issues/new?template=bug.yml";
+        expect(await events()).toEqual([edited, form + "&what=" + encodeURIComponent(edited)]);
+        const long = edited.repeat(100);
+        await field.fill(long);
+        await expect(panel).toContainText("open a blank form");
+        await github.click();
+        expect((await events()).slice(2)).toEqual([long, form]);
+        await panel.getByRole("button", { name: "Back" }).click();
+        await expect(report).toBeFocused();
+      });
+    });
+  }
 }
 
 /**

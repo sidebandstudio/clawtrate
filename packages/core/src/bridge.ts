@@ -2944,6 +2944,8 @@ export type BridgeResultFor<C extends BridgeCommand> = BridgeResultByType[C["typ
 export type HostInfo = {
   kind: "desktop" | "web";
   version: string;
+  /** The app's system, or the web host's kernel, for Get help. */
+  system?: { name: string; version: string };
   /** The name this device gives the gateway when it pairs, for example "Clawtrate Desktop". */
   deviceName?: string;
   /** Set by a host that runs on the person's own computer, for This Mac in Machines and updates. */
@@ -3051,11 +3053,11 @@ export type ClawtrateBridge = {
    */
   openPicture?(file: { name: string; data: ArrayBuffer }): Promise<OpenPictureResult>;
   /**
-   * Hear of a task this view had open that the host refused to open again after the
-   * bridge reconnected on its own: the view no longer holds it, and `error` says why.
+   * After the bridge reconnects, a task is held again only once the host accepts its open.
+   * A refusal includes the host's reason, a successful open has no error.
    * Absent where a bridge never reopens tasks itself (the desktop's IPC).
    */
-  onReopenRefused?(listener: (key: string, error: string) => void): () => void;
+  onReopen?(listener: (key: string, error: string | null) => void): () => void;
   /**
    * Each Clawtrate link the host receives from the system, as validated values or
    * as invalid, never the raw link (`chat-link.ts`). Absent where the host
