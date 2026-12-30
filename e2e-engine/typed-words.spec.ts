@@ -314,18 +314,14 @@ test("#7284: Discard and a successful answer in one window spare the other windo
   }
 });
 
-test("#7010: after a restart the box returns a lost answer once and forgets one the engine received", async ({
-  page,
-}) => {
-  await seedBot(own.url, "Laurel");
-  let presses = 0;
+async function withholdAnswerReply(page: Page, drop = () => false) {
   await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
     const server = ws.connectToServer();
     let answer: string | undefined;
     ws.onMessage((message) => {
       const request = JSON.parse(String(message)) as { id: string; command?: { type: string } };
       if (request.command?.type === "answerQuestion") {
-        if (++presses === 1) return;
+        if (drop()) return;
         answer = request.id;
       }
       server.send(message);
@@ -335,6 +331,14 @@ test("#7010: after a restart the box returns a lost answer once and forgets one 
       if (response.type !== "result" || response.id !== answer) ws.send(message);
     });
   });
+}
+
+test("#7010: after a restart the box returns a lost answer once and forgets one the engine received", async ({
+  page,
+}) => {
+  await seedBot(own.url, "Laurel");
+  let presses = 0;
+  await withholdAnswerReply(page, () => ++presses === 1);
   await page.goto(own.url);
   await asks(page, "Laurel");
   const box = page.getByTestId("composer-input");
@@ -350,6 +354,7 @@ test("#7010: after a restart the box returns a lost answer once and forgets one 
   await openBot(page, "Laurel");
   await expect(card(page)).toHaveAttribute("data-state", "pending");
   await expect(box).toHaveValue("Along the ridge");
+  await expect(page.getByText("Couldn't confirm this message.", { exact: true })).toBeVisible();
   expect(presses).toBe(1);
   await box.press("Enter");
   await answeredAs(page, QUESTION, "Along the ridge");
@@ -367,19 +372,7 @@ test("#7284: reloading before the reply to Send never offers the recorded answer
   page,
 }) => {
   await seedBot(own.url, "Vervain");
-  await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
-    const server = ws.connectToServer();
-    let answer: string | undefined;
-    ws.onMessage((message) => {
-      const request = JSON.parse(String(message)) as { id: string; command?: { type: string } };
-      if (request.command?.type === "answerQuestion") answer = request.id;
-      server.send(message);
-    });
-    server.onMessage((message) => {
-      const response = JSON.parse(String(message)) as { type: string; id?: string };
-      if (response.type !== "result" || response.id !== answer) ws.send(message);
-    });
-  });
+  await withholdAnswerReply(page);
   await page.goto(own.url);
   await asks(page, "Vervain");
   await ownAnswer(page).fill("Along the wall");

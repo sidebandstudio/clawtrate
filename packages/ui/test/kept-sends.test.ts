@@ -15,12 +15,12 @@ import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import * as theme from "../src/appearance/designer/theme-command.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { CAME_BACK, Composer, type Notice } from "../src/Composer.tsx";
+import { whyBack } from "../src/draft-why.ts";
 import { readDraftHandTo, writeDraftHandTo } from "../src/hand-to.ts";
 import {
   ENTRY,
   entryValue,
   keptDraft,
-  keptEntry,
   forgetWords,
   readDraft,
   writeDraft,
@@ -169,6 +169,7 @@ async function box(
     opened,
     change,
     value: () => field().value,
+    locked: () => !!(field() as { readOnly?: boolean }).readOnly,
     enter,
     async press() {
       await act(async () => enter()());
@@ -527,76 +528,60 @@ const asking = (secret = false) => {
   return transcriptOf("t1", record, 50);
 };
 
-it("#7010: sending keeps the original draft when storage refuses every write", async () => {
+it.each([
+  ["unsent", "North", "North"],
+  ["sending", undefined, ""],
+  ["refused", "North", "North"],
+  ["disconnected", "pending", "North"],
+  ["disconnected", "South", "North"],
+  ["disconnected", "secret", ""],
+  ["restored", "North", ""],
+  ["restored", "South", "North"],
+  ["edited", "North", "North"],
+  ["sending", "secret", ""],
+  ["returned", "reply", ""],
+  ["storage full", "reply", ""],
+] as const)("#7010: %s answer with %s in the record", async (state, recorded, left) => {
   const engine = engineId();
   const home = `engine:${engine}|t1`;
-  kept.set(ENTRY + home, entryValue("North", "u1:q1"));
-  room = () => false;
-  const reply = Promise.withResolvers<void>();
-  const at = await box(engine, () => reply.promise, asking());
-  await at.press();
-  await at.press();
-  expect(at.sent).toMatchObject([{ type: "answerQuestion", questionId: "u1:q1" }]);
-  expect(at.value()).toBe("North");
-  expect(keptEntry(home)).toEqual({ words: "North", answers: "u1:q1" });
-  await act(async () => reply.resolve());
-  expect(at.words()).toBe("");
-  await at.close();
-});
-
-it("#7010: a restored answer clears when a later read confirms the same words", async () => {
-  const engine = engineId();
-  const chat = asking();
-  const home = `engine:${engine}|t1`;
-  kept.set(ENTRY + home, entryValue(" North ", "u1:q1"));
-  const at = await box(engine, none, chat);
-  expect(at.value()).toBe(" North ");
-  chat.questions = [
-    { ...chat.questions[0]!, status: "answered", raw: { answer: { text: "North" } } },
-  ];
-  await at.online(true);
-  expect(at.value()).toBe("");
-  expect(keptEntry(home).words).toBe("");
-  expect(at.sent).toEqual([]);
-  await at.close();
-});
-
-it("#7010: an answer marked secret during a send leaves storage even when writes fail", async () => {
-  const engine = engineId();
   const chat = asking();
   const reply = Promise.withResolvers<void>();
-  const at = await box(engine, () => reply.promise, chat);
-  await at.type("North");
-  room = () => false;
-  await at.press();
-  chat.questions = asking(true).questions;
-  await at.online(true);
-  expect(JSON.stringify([...kept])).not.toContain("North");
-  await act(async () => reply.reject(new Error("Closed")));
-  expect(at.words()).toBe("");
-  await at.close();
-});
-
-it("#7010: an answer outside history may have arrived and a different recorded answer leaves a message", async () => {
-  const engine = engineId();
-  const home = `engine:${engine}|t1`;
-  kept.set(ENTRY + home, entryValue("North", "earlier:q1"));
-  const chat = asking();
-  const at = await box(engine, none, chat);
-  expect(at.said).toMatchObject([CAME_BACK.unsure]);
-  chat.questions = [
-    ...chat.questions,
-    {
-      ...chat.questions[0]!,
-      id: "earlier:q1",
-      status: "answered",
-      raw: { answer: { optionId: "north" } },
-    },
-  ];
-  await at.online(true);
-  expect(keptEntry(home)).toEqual({ words: "North", answers: null });
-  await at.press();
-  expect(at.sent).toMatchObject([{ type: "sendMessage" }]);
+  const open = () => box(engine, () => reply.promise, chat);
+  const restored = state === "restored" || state === "edited";
+  kept.set(ENTRY + home, entryValue("North", "u1:q1", restored));
+  room = () => state !== "storage full" && recorded !== "secret";
+  if (restored) chat.questions = [];
+  let at = await open();
+  if (restored) expect(whyBack(home)).toMatchObject([CAME_BACK.unsure]);
+  else if (state !== "unsent") await at.press();
+  if (state === "disconnected") await at.online(false);
+  if (state === "refused") await act(async () => reply.reject(new Error("Closed")));
+  if (state === "edited") {
+    await at.type("N");
+    await at.type("North");
+  }
+  if (recorded === "reply") {
+    expect(kept.get(ENTRY + home)).toBe(entryValue("North", "u1:q1", state === "returned"));
+    await at.close();
+    at = await open();
+    await at.press();
+    expect(at.sent).toEqual([]);
+    expect(at.locked()).toBe(true);
+    await act(async () => reply.resolve());
+  } else {
+    if (recorded === "secret" && state === "sending") chat.questions = asking(true).questions;
+    else if (recorded !== "pending") {
+      const card = asking(recorded === "secret").questions[0]!;
+      chat.questions = [{ ...card, status: "answered", raw: { answer: { text: recorded } } }];
+    }
+    await at.online(true);
+    if (recorded === undefined) await act(async () => reply.resolve());
+  }
+  expect(at.locked()).toBe(false);
+  expect(at.value()).toBe(left);
+  if (recorded === "pending") expect(whyBack(home)).toMatchObject([CAME_BACK.unsure]);
+  else expect(kept.get(ENTRY + home)).toBe(left ? entryValue(left, null) : undefined);
+  if (recorded === "secret") expect(JSON.stringify([...kept])).not.toContain("North");
   await at.close();
 });
 
