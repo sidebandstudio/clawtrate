@@ -1033,7 +1033,8 @@ function BotRequests({
     let live = true;
     setHeld(null);
     let ours = false;
-    const release = () => void send({ type: "closeSession", key }).catch(() => {});
+    // One that failed holds nothing: closing it would let go of another card's.
+    const release = () => void send({ type: "closeSession", key, preview: true }).catch(() => {});
     void send({ type: "openSession", key, preview: true }).then(
       () => {
         if (!live) return release();
