@@ -724,6 +724,8 @@ export interface WorkItemEvent {
 export interface RequestOption {
   readonly id: string;
   readonly label: string;
+  /** What the program says of a question's choice, for the person to choose by. */
+  readonly description?: string;
 }
 
 /** `dismissed`: the turn ended before the request was answered. */

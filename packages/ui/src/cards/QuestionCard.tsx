@@ -553,8 +553,8 @@ function PendingQuestion({
       // An answer can go out as it is chosen: a held key chooses none (#5578), nor does one pressed
       // as the card appeared (#7286).
       if (!event.repeat && cardStands(event.currentTarget)) choose(item, index);
-    } else if (/^[a-d]$/i.test(event.key) && !event.metaKey && !event.ctrlKey && !event.altKey) {
-      const letter = LETTERS.indexOf(event.key.toUpperCase() as (typeof LETTERS)[number]);
+    } else if (/^[a-z]$/i.test(event.key) && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      const letter = LETTERS.indexOf(event.key.toUpperCase());
       if (letter >= 0 && letter < count) {
         event.preventDefault();
         if (event.repeat || !cardStands(event.currentTarget)) return;
