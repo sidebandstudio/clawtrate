@@ -1019,3 +1019,29 @@ describe("F-026, F-038, F-039: a name or label changed elsewhere, on the engine"
     expect(nameOf(me, botId)).toBe("Bea");
   });
 });
+
+it("#8113: import needs an engine that offers it and both changes stay on the engine first read", async () => {
+  const { address } = await engine([]);
+  const me = await peer(address);
+  const botId = await bot(me, "Ada", "Plans the garden.");
+  const list = { type: "listMemoryItems", botId } as const;
+  const older = { client: { read: async () => ({ items: [] }) } } as unknown as Parameters<
+    typeof BOT_COMMANDS.listMemoryItems
+  >[1];
+  expect(await BOT_COMMANDS.listMemoryItems(list, older)).toEqual({ items: [], unread: [] });
+  expect((await me.apply(list)).importNotes).toBe(true);
+  const at = stamp(me.client);
+  const other = { ...at, gatewayId: "other" };
+  const add = {
+    type: "importMemoryNotes" as const,
+    botId,
+    notes: [{ name: "Garden.txt", text: "Plant mint." }],
+  };
+  await expect(me.apply({ ...add, stamp: other })).rejects.toThrow();
+  expect((await me.apply(list)).items).toEqual([]);
+  const { undo } = await me.apply({ ...add, stamp: at });
+  const takeBack = { type: "undoMemoryImport", botId, undo } as const;
+  await expect(me.apply({ ...takeBack, stamp: other })).rejects.toThrow();
+  expect((await me.apply(list)).items).toHaveLength(1);
+  expect(await me.apply({ ...takeBack, stamp: at })).toEqual({ removed: 1 });
+});

@@ -23,6 +23,7 @@ import { PlusIcon } from "../icons.tsx";
 import { PageAction } from "../settings/parts.tsx";
 import { MemoryHead, MemoryList, MemoryText, NOTHING_SAVED } from "./BotMemory.tsx";
 import { BotNotes, NotePage } from "./BotNotes.tsx";
+import { ImportNotes } from "./ImportNotes.tsx";
 import { ContextPreview } from "./ContextPreview.tsx";
 import { noteMemoryChanged, useMemoryChanges } from "./memory-changes.ts";
 import {
@@ -141,6 +142,7 @@ export function useMemoryItems({
   const notices = useActionRunner(announce);
   const editor = useRef<HTMLTextAreaElement>(null);
   const [items, setItems] = useState<MemoryEntry[] | null>(null);
+  const [canImport, setCanImport] = useState(false);
   // The files the engine couldn't read: each says so in its own group, the others stay usable.
   const [unread, setUnread] = useState<MemoryUnread[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -255,6 +257,7 @@ export function useMemoryItems({
       (list) => {
         if (!active) return;
         setItems(list.items);
+        setCanImport(list.importNotes === true);
         setUnread(list.unread);
         setLoadError(null);
         onList?.(list);
@@ -502,6 +505,9 @@ export function useMemoryItems({
           chat
         )}
         {after}
+        {item.source.by === "person" &&
+          item.source.from?.kind === "file" &&
+          ` · ${item.source.from.name}`}
         {item.source.by === "bot" && chat === null && ` · ${SOURCE_CHAT_GONE}`}
         {opening && ` · ${OPENING_CHAT}`}
       </>
@@ -627,6 +633,16 @@ export function useMemoryItems({
         {heading !== null && <h4 className="b-group">{heading}</h4>}
         <p className="b-hint">{line}</p>
         {couldnt(failed)}
+        {key === "bot" && botId !== null && items && canImport && canEdit && !failed.length && (
+          <ImportNotes
+            key={JSON.stringify([botId, gatewayStamp(connection)])}
+            botId={botId}
+            stamp={gatewayStamp(connection)}
+            items={items}
+            locked={locked || !!draft}
+            write={write}
+          />
+        )}
         {kept(list, (item) => item.scope === key)}
         {list.length > 0 ? (
           <MemoryList rows={list.map(rowOf)} />

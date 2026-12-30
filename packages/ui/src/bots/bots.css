@@ -4018,3 +4018,31 @@ pre.instructions-text {
 .b-deleted-bots {
   margin-top: 28px;
 }
+
+.note-import {
+  margin-block: var(--space-3);
+}
+
+.memory-item.note-choice {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+}
+
+.note-choice small {
+  grid-column: 2;
+}
+
+.note-choice input {
+  accent-color: var(--accent);
+}
+
+.note-choice details:not([open]) summary {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.note-choice summary,
+.note-choice label {
+  cursor: pointer;
+}

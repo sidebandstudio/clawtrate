@@ -54,7 +54,12 @@ export interface MemoryRows {
     file: string,
     content: string,
     fileTime: number,
-    by?: { source: MemorySource; at: number; entryId?: string | undefined },
+    by?: {
+      source: MemorySource;
+      at: number;
+      entryId?: string | undefined;
+      sources?: ReadonlyMap<string, MemorySource> | undefined;
+    },
     notesIdentity?: string,
   ): void;
   /** `file`'s item `text`, as last looked at, is `source`'s now, saved at `at`. */
@@ -242,7 +247,7 @@ export function memoryRows(db: DatabaseSync): MemoryRows {
           const json =
             here.length > 1
               ? sourceJson(source, id, apartIn(here))
-              : oneJson(source, id, text, here[0]!);
+              : oneJson(by?.sources?.get(text) ?? source, id, text, here[0]!);
           add.run(file, text, json, Math.floor(at));
         }
         db.prepare(

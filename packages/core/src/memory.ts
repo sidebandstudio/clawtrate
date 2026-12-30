@@ -135,7 +135,7 @@ export function fileReadState(
 /** On the engine: a memory file it couldn't read, and why, as a sentence. */
 export type MemoryUnread = { scope: MemoryScope; taskId?: string; file: string; reason: string };
 /** On the engine: the items of the files it read, and those it couldn't. */
-export type MemoryItems = { items: MemoryEntry[]; unread: MemoryUnread[] };
+export type MemoryItems = { items: MemoryEntry[]; unread: MemoryUnread[]; importNotes?: true };
 /** On the engine: one item as its file holds it, without its list mark, and the revision it is of. */
 export type MemoryItemSource = { text: string; revision: string };
 /**
