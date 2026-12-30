@@ -488,6 +488,7 @@ export const VISUAL_SHARED_PATHS = [
   "packages/core/test/big-picture-fixture.ts",
   "packages/core/test/guides-published.ts",
   "packages/core/test/sent-attachments-rows.ts",
+  "packages/core/test/widget-samples.ts",
   "packages/ui/test/docx-fixtures.ts",
   "packages/ui/test/pptx-fixtures.ts",
   "packages/ui/test/studio-design.ts",
@@ -699,6 +700,7 @@ const CLIENT_TESTS = [
   "packages/engine/test/chat-service-read.test.ts",
   "packages/engine/test/chat-service-work.test.ts",
   "packages/engine/test/mac-level.test.ts",
+  "packages/engine/test/tools.test.ts",
   "tools/credits/test/**/*.test.ts",
   "tools/brand/test/**/*.test.ts",
 ];

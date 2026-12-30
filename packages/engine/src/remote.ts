@@ -178,13 +178,15 @@ export interface MachineHub {
    * `MOVE_ALLOW_MAX_MS` from now. False when it isn't linked.
    */
   allowMoves(machineId: string, bots: number): boolean;
+  /** The current connection and the number allowed on it, even before the first bot lands. */
+  moveLink(machineId: string): { id: string; bots?: number } | undefined;
   /**
    * The machine brings its own engine's bots here now: a part has landed on the link it has now,
    * in an allowing that hasn't run out. It ends with the link, which a move closes once it ends or
    * stops, and with this engine.
    */
   bringing(machineId: string): boolean;
-  /** `listener` is called when `bringing` may have changed. */
+  /** `listener` is called when an allowance or `bringing` may have changed. */
   subscribe(listener: () => void): () => void;
   /**
    * The runner's: the socket `session` was opened on closed while it was open, so how its turn
@@ -820,6 +822,7 @@ interface Remote {
 }
 
 interface Link {
+  readonly moveId: string;
   readonly machineId: string;
   readonly send: (body: Payload) => void;
   readonly ping: ((value: string) => void) | undefined;
@@ -867,7 +870,7 @@ interface Link {
     bytes: number;
     /** A part has landed in it: the machine brings bots now. */
     landed?: true;
-    /** Says `bringing` changed once it runs out. */
+    /** Says the allowance ended, even when no part has landed. */
     lapse?: ReturnType<typeof setTimeout>;
   };
 }
@@ -1546,6 +1549,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
   return {
     link(machineId, send, ping) {
       const link: Link = {
+        moveId: randomUUID(),
         machineId,
         send,
         ping,
@@ -1799,6 +1803,15 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       if (waits && Date.now() - link.lookedAt >= FOLLOW_LOOK_MS)
         await (link.asking ??= looked(link).finally(() => delete link.asking));
     },
+    moveLink(machineId) {
+      const link = links.get(machineId);
+      if (!link || twoConnected(machineId)) return;
+      const allowed = link.moves;
+      return {
+        id: link.moveId,
+        ...(allowed && allowed.until >= Date.now() && { bots: allowed.bots }),
+      };
+    },
     allowMoves(machineId, bots) {
       const link = links.get(machineId);
       if (link?.ready !== true || twoConnected(machineId)) return false;
@@ -1806,7 +1819,10 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       const ends = now + MOVE_ALLOW_MAX_MS;
       endMoves(link);
       const until = now + MOVE_ALLOW_MS;
-      link.moves = { until, ends, bots, sources: new Set(), parts: new Set(), bytes: 0 };
+      const lapse = setTimeout(changed, MOVE_ALLOW_MS + 1);
+      lapse.unref?.();
+      link.moves = { until, ends, bots, sources: new Set(), parts: new Set(), bytes: 0, lapse };
+      changed();
       return true;
     },
     bringing: (machineId) => bringing(links.get(machineId)),

@@ -143,7 +143,7 @@ export function Routines({
   const folded = useFoldedVerticalBar();
   const foldedBar = useFoldedVerticalBar(!covered && !navBar);
   const verticalBar = useVerticalBar(!covered && !navBar);
-  const { client, send, redact, redactExcerpt, engine } = useRuntime();
+  const { client, send, redact, redactExcerpt, engine, drafts } = useRuntime();
   const { connection, routines } = state;
   const scoped = bot !== null && routines.omitted > 0;
   const drawn = shownStamp(connection);
@@ -512,6 +512,15 @@ export function Routines({
           now={now}
           onCancel={() => setDeleting(null)}
           onDeleted={(removedRoutine) => {
+            drafts.setRoutine(
+              {
+                gatewayId: connection.gatewayId,
+                pairingId: connection.pairingId,
+                botId: removedRoutine.botId,
+                id: removedRoutine.id,
+              },
+              null,
+            );
             setDeleting(null);
             AccessibilityInfo.announceForAccessibilityWithOptions(
               `Deleted ${redact(removedRoutine.name)}`,

@@ -889,13 +889,14 @@ test("F-022 #6366: a read-only viewer keeps the dot of a chat another device mar
     const send = bridge.send.bind(bridge);
     bridge.send = async (command) => (command.type === "markTask" ? undefined : send(command));
   });
+  const key = "agent:otto:backup-check";
   const row = taskRow(page, "Weekly backup check");
   const open = async (title: string) => {
     await taskRow(page, title).click();
     await expect(page.locator(".title-pill-task")).toHaveText(title);
   };
   await open("Weekly backup check");
-  await page.evaluate(() => {
+  await page.evaluate((key) => {
     const bridge = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
     bridge.setState((state) => {
       const { tasksByBot } = bridge.getState();
@@ -904,14 +905,12 @@ test("F-022 #6366: a read-only viewer keeps the dot of a chat another device mar
         tasksByBot: {
           ...tasksByBot,
           otto: tasksByBot.otto!.map((task) =>
-            task.key === "agent:otto:backup-check"
-              ? { ...task, unread: true, unreadMarker: 10 }
-              : task,
+            task.key === key ? { ...task, unread: true, unreadMarker: 10 } : task,
           ),
         },
       };
     });
-  });
+  }, key);
   await settle(page);
   await open("Disk almost full on the media box");
   await expect(row.locator(".unread-dot")).toHaveCount(1);
@@ -919,6 +918,15 @@ test("F-022 #6366: a read-only viewer keeps the dot of a chat another device mar
   await expect(
     page.getByText("Yes. Last night's backup finished at 3:25 AM.", { exact: true }),
   ).toBeVisible();
+  // The cached reply can show while history is still loading. Leaving then keeps the dot.
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (key) => JSON.parse(localStorage.getItem("clawtrate.seen") ?? "{}")[key]?.marker,
+        key,
+      ),
+    )
+    .toBe(10);
   await open("Disk almost full on the media box");
   await expect(row.locator(".unread-dot")).toHaveCount(0);
 });
@@ -1145,6 +1153,34 @@ test("F-056: double-click or F2 renames in place; Enter renames, Escape keeps th
   await expect(page.getByRole("textbox", { name: "Rename Router update" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(taskRow(page, "Router update")).toBeFocused();
+});
+
+test("#7422: after a rename, what is typed in the message box stays there", async ({ page }) => {
+  await openFixture(page, `scene=rail-write&${OTTO}`, "light");
+  // The answer comes once the person is typing.
+  await page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { invoke(command: BridgeCommand): Promise<unknown> };
+    };
+    const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
+    clawtrateFixture.invoke = async (command) => {
+      if (command.type === "renameTask")
+        await new Promise<void>((resolve) =>
+          document.addEventListener("input", () => resolve(), { once: true }),
+        );
+      return invoke(command);
+    };
+  });
+  await page.locator(".show-all").click();
+  await taskRow(page, "Router firmware").dblclick();
+  await page.getByRole("textbox", { name: "Rename Router firmware" }).fill("Router update");
+  const box = page.locator(".composer-input");
+  await box.click();
+  await page.keyboard.type("Is it");
+  await expect(taskRow(page, "Router update")).toBeVisible();
+  await expect(box).toBeFocused();
+  await page.keyboard.type(" done?");
+  await expect(box).toHaveValue("Is it done?");
 });
 
 test("F-056: Enter or Escape that ends a text composition keeps a rename open, in place and in the dialog", async ({

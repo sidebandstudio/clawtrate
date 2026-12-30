@@ -83,6 +83,8 @@ function personWrote(context: ToolContext, event: StoredEvent): boolean {
   if (event.taskId !== context.taskId) return false;
   if (event.kind === "message.steered") return event.payload.late !== true;
   if (event.kind !== "message.sent" || event.payload.byClient !== true) return false;
+  // The chat keeps a copy of a message handed to another bot. Only that bot gets a turn.
+  if (event.payload.handedTo !== undefined) return false;
   if (event.payload.status === "steered") return true;
   return context.record.view((state) => state.runningTurn(context.taskId)?.canSteer) === false;
 }

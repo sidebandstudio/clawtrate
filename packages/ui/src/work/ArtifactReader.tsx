@@ -960,7 +960,7 @@ export function ArtifactView({
       entries: [{ kind: "item", label: COMPARE_WORDS.action, onSelect: onCompare }],
     });
   if (content || savesByIds) headActions.push(headItems.save(name, onDownload));
-  if (content?.text != null)
+  if (content?.text)
     headActions.push({
       id: "copy",
       width: 36,

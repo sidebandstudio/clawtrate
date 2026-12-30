@@ -1012,7 +1012,12 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
     const main = command.payload.main === true ? state.mainTask(botId) : undefined;
     if (main !== undefined && state.messages(main.id).length === 0) {
       const claimed: NewEvent = { kind: "import.main", taskId: main.id, payload: { source } };
-      return { events: [claimed], effects: [], made: [main.id] };
+      // The move fills an existing main chat. Someone here may already have named it.
+      const title = command.payload.title;
+      const events = [claimed];
+      if (command.payload.moving === true && !main.title && typeof title === "string" && title)
+        events.push({ kind: "task.titled", taskId: main.id, payload: { title, source: "person" } });
+      return { events, effects: [], made: [main.id] };
     }
     const taskId = newId();
     const { title, createdAt } = command.payload;

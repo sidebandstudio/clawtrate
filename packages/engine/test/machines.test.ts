@@ -1754,6 +1754,7 @@ describe("after a machine is removed", () => {
           sendsFiles: true,
           canDuplicate: true,
           connected: true,
+          moveLink: { id: expect.any(String) },
           ...(options.looks !== false && {
             agents: [
               { agent: "claude", state: "ready" },

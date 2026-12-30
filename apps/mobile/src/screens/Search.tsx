@@ -52,9 +52,9 @@ import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
 import { unreadKey, type SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { AppTile } from "../components/AppTile.tsx";
 import { Avatar } from "../components/Avatar.tsx";
-import { LinkIcon, SearchIcon } from "../components/icons.tsx";
+import { CloseIcon, LinkIcon, SearchIcon } from "../components/icons.tsx";
 import { PriorityRow } from "../components/PriorityRow.tsx";
-import { Button, EmptyPane, Name, Txt } from "../components/ui.tsx";
+import { Button, EmptyPane, Name, RoundButton, Txt } from "../components/ui.tsx";
 import {
   drawnHere,
   placeLine,
@@ -71,7 +71,7 @@ import { createKept } from "../presentation/kept.ts";
 import { prepareChat } from "../prepare-chat.ts";
 import { useRuntime } from "../runtime.ts";
 import { asksMessages, createSearch, sameConnection, switchedGateway } from "../search.ts";
-import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
+import { accessibilitySize, FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 
 /** Where a result goes: the app pushes it over Search. */
 export type SearchTarget =
@@ -108,7 +108,9 @@ export function Search({
     arrangements.get(state.connection.gatewayId),
   );
   const { c, scheme } = useTheme();
-  const stack = stacked(useWindowDimensions().fontScale);
+  const { fontScale } = useWindowDimensions();
+  const stack = stacked(fontScale);
+  const large = accessibilitySize(fontScale);
   const [search] = useState(() =>
     createSearch({
       send,
@@ -229,7 +231,9 @@ export function Search({
       headerSearchBarOptions: {
         ref: systemField,
         placeholder: W.search,
-        placement: "stacked",
+        // A stacked field grows over the scopes when Dynamic Type changes mid-search.
+        placement: "integrated",
+        allowToolbarIntegration: false,
         hideWhenScrolling: false,
         autoCapitalize: "none",
         tintColor: c.accent,
@@ -548,7 +552,7 @@ export function Search({
               backgroundColor: c["bg-bubble"],
             }}
           >
-            <SearchIcon color={c["text-faint"]} />
+            {!large && <SearchIcon color={c["text-faint"]} />}
             <TextInput
               ref={field}
               testID="search-field"
@@ -578,7 +582,13 @@ export function Search({
               }}
             />
           </View>
-          <Button testID="search-cancel" label={W.cancel} variant="quiet" onPress={onCancel} />
+          {large ? (
+            <RoundButton testID="search-cancel" label={W.cancel} onPress={onCancel}>
+              <CloseIcon color={c.text} />
+            </RoundButton>
+          ) : (
+            <Button testID="search-cancel" label={W.cancel} variant="quiet" onPress={onCancel} />
+          )}
         </ClockRow>
       )}
       <ClockRow

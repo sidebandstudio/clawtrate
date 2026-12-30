@@ -345,6 +345,16 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/usage.ts:initialUsage.limits.providers":
     "static, an empty list copied on write",
   "packages/core/src/usage.ts:USAGE_RANGES": "static, the four spans a usage history is read for",
+  "packages/core/src/widgets.ts:fill>letters":
+    "one line while it fills, at most two characters past the display limit",
+  "packages/core/src/widgets.ts:LOCK": "static, the Lock Screen's places",
+  "packages/core/src/widgets.ts:WIDGET_ALIGNS": "static, a widget's words for its layout",
+  "packages/core/src/widgets.ts:WIDGET_FILLS": "static, a widget's words for its layout",
+  "packages/core/src/widgets.ts:WIDGET_GAPS": "static, a widget's words for its layout",
+  "packages/core/src/widgets.ts:WIDGET_SIZES": "static, the sizes a widget has",
+  "packages/core/src/widgets.ts:WIDGET_TEXT_STYLES": "static, a widget's words for its layout",
+  "packages/core/src/widgets.ts:WIDGET_TIMES": "static, the ways a widget shows a time",
+  "packages/core/src/widgets.ts:WIDGET_TONES": "static, a widget's words for its layout",
   // Values that go into the bounded state, captured only by an update that runs at once.
   "packages/core/src/runs.ts:applyQuestionRequested>card.settledBy":
     "the new question card's settling records, empty; kept only in the card, under its bound",
@@ -398,6 +408,8 @@ const ALLOWED: Record<string, string> = {
     "one upload's body while it arrives, within its declared length, dropped at the deadline",
   "apps/desktop/src/web-host/server.ts:startWebHost>unasked":
     "one per open connection nothing was asked on yet, so never more than the server's open connections; removed at its first request or upgrade, or when it closes, and the host's close destroys the rest",
+  "apps/desktop/src/engine/computer.ts:computerOnPort>counts":
+    "one per stopped typing request until the Mac replies or its 250 ms timer fires",
   "apps/desktop/src/engine/computer.ts:computerOnPort>retired":
     "weak keys disappear when the engine drops each session’s Stop callback",
   "apps/desktop/src/engine/scripted-agents.ts:openSession>turns":
