@@ -344,9 +344,10 @@ function read(path: string, scopes: readonly WidgetValues[]): WidgetValue | unde
   return undefined;
 }
 
+const numberFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
 const words = (value: WidgetValue | undefined): string =>
   typeof value === "number"
-    ? value.toLocaleString("en-US", { maximumFractionDigits: 2 })
+    ? numberFormat.format(value)
     : typeof value === "string"
       ? value
       : typeof value === "boolean"
