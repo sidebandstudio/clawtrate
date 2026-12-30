@@ -12,6 +12,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "message.send": "operate",
   // Settles a message.send whose answer never came, by its own id.
   "message.settle": "operate",
+  "task.branch": "operate",
   "task.handTo": "operate",
   "turn.stop": "operate",
   // Scheduling a retry and moving to try again are the engine's own until clients can show a
@@ -29,6 +30,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "request.answer": "operate",
   "request.skip": "operate",
   "task.rename": "operate",
+  "task.suggestions.dismiss": "operate",
   "task.pin": "operate",
   "task.mark": "operate",
   "task.archive": "operate",

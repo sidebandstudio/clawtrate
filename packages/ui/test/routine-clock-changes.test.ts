@@ -158,6 +158,62 @@ it("#6503: only an unchanged active schedule keeps the engine's exact next insta
     expect(nextRuns(draft, now, true, { ...edit, current })[0]).toBe(sunday);
 });
 
+const opened = at("2027-03-13T15:24:55Z");
+const halfHour = daily({
+  schedule: {
+    ...daily().schedule,
+    kind: "every",
+    everyMs: 1_800_000,
+    expr: null,
+    tz: null,
+    anchorMs: at("2027-03-13T15:00Z"),
+  },
+  nextRunAt: at("2027-03-13T15:30Z"),
+});
+
+it("#7212: Edit and a rename keep the next half hour the engine scheduled", async () => {
+  vi.setSystemTime(opened);
+  const shown = await page(halfHour, "list");
+  expect(await shown.preview()).toContain("10:30 AM");
+  const draft = { ...draftOf(halfHour, opened), name: "Renamed" };
+  const edit = { original: fieldsOf(halfHour), current: halfHour };
+  expect(nextRuns(draft, opened, true, edit)).toEqual([
+    at("2027-03-13T15:30Z"),
+    at("2027-03-13T16:00Z"),
+    at("2027-03-13T16:30Z"),
+  ]);
+  expect(nextRuns(draft, at("2027-03-13T15:31Z"), true, edit)[0]).toBe(at("2027-03-13T16:00Z"));
+  expect(nextRuns({ ...draft, count: "15" }, opened, true, edit)[0]).toBe(opened + 900_000);
+  const moved = { ...halfHour, nextRunAt: at("2027-03-13T16:00Z") };
+  expect(nextRuns(draft, opened, true, { ...edit, current: moved })[0]).toBe(moved.nextRunAt);
+});
+
+it("#7212: a new interval counts from the current minute while the form stays open", async () => {
+  vi.setSystemTime(opened);
+  const state = stateOf([]);
+  const sent = vi.fn();
+  const bridge = bridgeOf(state, sent);
+  const from = { ...draftOf(halfHour, opened), from: null };
+  const children = createElement(Editor, {
+    state,
+    target: { mode: "new", botId: halfHour.botId, from },
+    onClose: () => {},
+    onSaved: () => {},
+  });
+  let tree!: Renderer;
+  await act(async () => {
+    tree = create(createElement(BridgeProvider, { bridge, children }));
+  });
+  const preview = () => plain(textOf(tree.root.findAllByProps({ "data-testid": "preview" })[0]!));
+  expect(preview()).toContain("10:54 AM");
+  await act(async () => void vi.advanceTimersByTime(5_000));
+  expect(preview()).toContain("10:55 AM");
+  await act(async () => void vi.advanceTimersByTime(120_000));
+  expect(preview()).toContain("10:57 AM");
+  expect(sent).not.toHaveBeenCalled();
+  await act(async () => tree.unmount());
+});
+
 it("#6503: autumn runs once at the first 1:30 and advances past the second hour", () => {
   const first = at("2027-11-06T05:30Z");
   const saved = timed("30 1 * * *", first);

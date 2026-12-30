@@ -186,7 +186,7 @@ export function widgetPushes(options: {
       heard.set(id, JSON.stringify(now));
       const version = options.version();
       const asOf = clock.now();
-      const sequence = record.sequence();
+      const sequence = record.sequence;
       const pack = () =>
         deflateRawSync(
           JSON.stringify({ engineId, ...version, sequence, asOf, widgets: kept, working: now }),

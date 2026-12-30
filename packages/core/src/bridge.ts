@@ -3,6 +3,7 @@
 // snapshots and sends commands. Transport is IPC in Electron and a WebSocket on the web.
 
 import { CHAT_SERVICES, type ChatServiceName } from "./chat-service.ts";
+import type { PageWrite } from "./page-merge.ts";
 import type { AppExportFile } from "./app-export.ts";
 import type { HelpSubject } from "./diagnostics-bot.ts";
 import type { StatePatch } from "./state-patch.ts";
@@ -465,7 +466,16 @@ export type BridgeCommand =
   | { type: "machineAdd"; name: string; by?: string; trust?: string }
   // `homeId`: the machine's own, among several; without it, the one in use.
   // `cancel`: ends the one under way for it instead, such as one that waits on Tailscale's check.
-  | { type: "machineConnectAgain"; by?: string; homeId?: string; cancel?: true; trust?: string }
+  // `newKey`: first has its engine make a new key, where the one devices check is gone or can't be
+  // read. That one answers once it is over: `done`, or `no-new-key` where there is still none.
+  | {
+      type: "machineConnectAgain";
+      by?: string;
+      homeId?: string;
+      cancel?: true;
+      trust?: string;
+      newKey?: true;
+    }
   | { type: "machineRemove"; homeId?: string }
   | { type: "machineForget"; homeId?: string }
   | { type: "machineUse"; computer: "this" | "machine"; homeId?: string }
@@ -872,6 +882,8 @@ export type BridgeCommand =
    */
   | {
       type: "listHandedFiles";
+      /** One page after this message ordinal, null for the newest page. */
+      after?: number | null;
       key: string;
       stamp: GatewayStamp;
       named?: { title: string; before: string; until?: string };
@@ -1152,6 +1164,8 @@ export type BridgeCommand =
       routineId?: string;
       stamp: GatewayStamp;
     }
+  /** The files a person's message carried, as a new routine is given them. */
+  | { type: "readMessageFiles"; key: string; messageId: string; stamp: GatewayStamp }
   /** A file the host holds, sent up for a routine: the save that names it keeps it. */
   | { type: "addRoutineFile"; key: string; attachmentId: string; stamp: GatewayStamp }
   /** After an edit whose answer never came, as `updateRoutine` was sent it. */
@@ -1954,6 +1968,7 @@ export type BridgeCommand =
    * lists, open in this view or not, and each stays at `operator.write`.
    * `newTask` answers the new task's key; the viewer opens it as it opens any task.
    */
+  | { type: "branchTask"; key: string; messageId: string }
   | { type: "newTask"; botId: string; label: string | null }
   /** A bot's replacement first task, "Main" (F-424). */
   | { type: "newMainTask"; botId: string }
@@ -1973,6 +1988,7 @@ export type BridgeCommand =
   | { type: "renameTask"; key: string; label: string; stamp: GatewayStamp }
   /** "Regenerate name" (`task-names.ts`): what it did, as `TaskNameOutcome`. `stamp` as for archiving. */
   | { type: "regenerateTaskName"; key: string; sessionId: string; stamp: GatewayStamp }
+  | { type: "dismissSuggestions"; key: string; messageId: string; stamp: GatewayStamp }
   | { type: "pinTask"; key: string; pinned: boolean; stamp: GatewayStamp }
   /**
    * Mark unread or read; `opened` is the read of opening a task, made only while the connection
@@ -2276,15 +2292,13 @@ export type BridgeCommand =
       ops: AppOp[];
       stamp: GatewayStamp;
     }
-  /** Sets the whole of `AppDetail.values`; the last one wins. `writeId` as for `writeApp`. */
-  | {
+  | ({
       type: "setAppValues";
       appId: string;
       writeId: string;
       pairingId?: string | null;
-      values: PageValues;
       stamp: GatewayStamp;
-    }
+    } & PageWrite)
   /** Takes back one change of its records (`AppChange.change`). */
   | { type: "undoAppChange"; appId: string; change: number; stamp: GatewayStamp }
   /** Runs version `n` from now on: an earlier one, or the one proposed. Its records stay. */
@@ -2380,6 +2394,7 @@ export type BridgeCommand =
    */
   | {
       type: "duplicateBot";
+      worksOn?: string;
       botId: string;
       source?: CopyOrigin;
       /** With the connection it was read on: a press after a reconnect sends nothing. */
@@ -2635,6 +2650,7 @@ export type BridgeResultByType = {
   updateBriefRoutine: RoutineWrite;
   checkRoutineCreate: RoutineSaveCheck;
   readRoutineFiles: RoutineFilesNamed;
+  readMessageFiles: RoutineFile[];
   addRoutineFile: RoutineFile;
   checkRoutineUpdate: RoutineSaveCheck;
   readRoutine: RoutineDetail | null;
@@ -2782,7 +2798,7 @@ export type BridgeResultByType = {
   addBotReference: void;
   removeBotReference: void;
   saveBotSkill: { hash: string } | void;
-  removeBotSkill: { archived: string };
+  removeBotSkill: { archived: string; keptOther?: true };
   restoreBotSkill: void;
   listSharedSkills: SkillLibrary;
   readSharedSkill: SharedSkillRead;
@@ -2805,12 +2821,14 @@ export type BridgeResultByType = {
   releaseOpenClawUpdateHold: void;
   setBotPicture: { confirmed: boolean };
   readBotPicture: { read: string | null };
+  branchTask: { key: string };
   newTask: { key: string };
   newMainTask: { key: string };
   listTaskModels: TaskModels;
   setTaskModel: TaskModelReceipt;
   renameTask: void;
   regenerateTaskName: TaskNameOutcome;
+  dismissSuggestions: void;
   pinTask: void;
   markTask: void;
   archiveTask: ArchiveResult;
@@ -2932,6 +2950,8 @@ export type BridgeResultFor<C extends BridgeCommand> = BridgeResultByType[C["typ
 export type HostInfo = {
   kind: "desktop" | "web";
   version: string;
+  /** The app's system, or the web host's kernel, for Get help. */
+  system?: { name: string; version: string };
   /** The name this device gives the gateway when it pairs, for example "Clawtrate Desktop". */
   deviceName?: string;
   /** Set by a host that runs on the person's own computer, for This Mac in Machines and updates. */
@@ -3039,11 +3059,11 @@ export type ClawtrateBridge = {
    */
   openPicture?(file: { name: string; data: ArrayBuffer }): Promise<OpenPictureResult>;
   /**
-   * Hear of a task this view had open that the host refused to open again after the
-   * bridge reconnected on its own: the view no longer holds it, and `error` says why.
+   * After the bridge reconnects, a task is held again only once the host accepts its open.
+   * A refusal includes the host's reason, a successful open has no error.
    * Absent where a bridge never reopens tasks itself (the desktop's IPC).
    */
-  onReopenRefused?(listener: (key: string, error: string) => void): () => void;
+  onReopen?(listener: (key: string, error: string | null) => void): () => void;
   /**
    * Each Clawtrate link the host receives from the system, as validated values or
    * as invalid, never the raw link (`chat-link.ts`). Absent where the host
@@ -4889,6 +4909,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           : { routineId: id(command.routineId, "routine id") }),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "readMessageFiles":
+      return {
+        type: "readMessageFiles",
+        key: sessionKey(command.key),
+        messageId: id(command.messageId, "message id"),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "addRoutineFile":
       return {
         type: "addRoutineFile",
@@ -6165,6 +6192,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...byOf(command.by),
         ...trustOf(command.trust),
         ...(command.cancel === true ? { cancel: true as const } : {}),
+        ...(command.newKey === true ? { newKey: true as const } : {}),
         ...(command.homeId === undefined
           ? {}
           : { homeId: shortText(command.homeId, MAX_ID_CHARS, "home") }),
@@ -6651,9 +6679,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "listTaskFiles":
       return { type: "listTaskFiles", key: sessionKey(command.key) };
     case "listHandedFiles": {
+      const { after } = command;
+      if (after != null && (typeof after !== "number" || !Number.isSafeInteger(after) || after < 1))
+        throw new Error("invalid place");
       const named = command.named as Record<string, unknown> | null | undefined;
       return {
         type: "listHandedFiles",
+        ...(after !== undefined && { after }),
         key: sessionKey(command.key),
         stamp: gatewayStampOf(command.stamp),
         ...(named != null && {
@@ -6835,6 +6867,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "releaseFile":
       return { type: "releaseFile", id: id(command.id, "transfer id") };
+    case "branchTask":
+      return {
+        type: "branchTask",
+        key: sessionKey(command.key),
+        messageId: id(command.messageId, "message id"),
+      };
     case "newTask": {
       const label = command.label;
       if (
@@ -6931,6 +6969,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "regenerateTaskName",
         key: sessionKey(command.key),
         sessionId: id(command.sessionId, "session"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "dismissSuggestions":
+      return {
+        type: command.type,
+        key: sessionKey(command.key),
+        messageId: id(command.messageId, "message"),
         stamp: gatewayStampOf(command.stamp),
       };
     case "pinTask":
@@ -7219,7 +7264,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         appId: id(command.appId, "app"),
         writeId: id(command.writeId, "write"),
         ...appPairing(command.pairingId),
-        values: givenValues(command.values),
+        was: givenValues(command.was),
+        set: givenValues(command.set),
         stamp: gatewayStampOf(command.stamp),
       };
     case "undoAppChange":
@@ -7503,6 +7549,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       const copy = command.copy.map((each) => oneOf(each, COPY_ITEMS, "copy"));
       return {
         type: "duplicateBot",
+        ...(command.worksOn === undefined ? {} : { worksOn: id(command.worksOn, "machine") }),
         botId: botId(command.botId),
         ...copyOriginOf(command.source),
         stamp: readStampOf(command.stamp),

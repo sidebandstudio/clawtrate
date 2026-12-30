@@ -1105,7 +1105,12 @@ const sentAttachment = object<SentAttachment>()({
   sizeBytes: NUMBER,
   fileId: FILE_ID,
 });
-const sentLink = object<SentThreadLink>()({ key: ID, title: NAME, state: ENUM });
+// Only the engine supplies these links. Each key names a task, as it does in a brief.
+const sentLink = object<SentThreadLink>()({
+  key: id(MAX_BRIEF_ID_CHARS),
+  title: NAME,
+  state: ENUM,
+});
 // Each id with its two quotes, as bounds count JSON characters.
 const skillNoteSkill = object<SkillNoteSkill>()({
   name: id(MAX_SKILL_NAME_CHARS + 2),
@@ -1159,6 +1164,14 @@ const changesSaid = {
 };
 // The engine cuts a line's name to 100 characters and its path to 200.
 const engineLine = union<EngineLine, "kind">("kind")({
+  "branched-from": object<Extract<EngineLine, { kind: "branched-from" }>>()({
+    kind: ENUM,
+    taskId: ID,
+    messageId: ID,
+    title: NAME,
+    state: ENUM,
+    earlier: FLAG,
+  }),
   "fresh-start": object<Extract<EngineLine, { kind: "fresh-start" }>>()({
     kind: ENUM,
     product: ENUM,
@@ -1588,6 +1601,7 @@ const item = flagged<TranscriptItem>()({
   heardUpTo: NUMBER,
   progress: FLAG,
   answerToSave: FLAG,
+  branchable: FLAG,
   routineBrief,
   // Its ids are the engine's own, as a proposed brief's are.
   handedTo: object<HandedTo>()({
@@ -1751,6 +1765,7 @@ const connection = object<ConnectionState>()({
   apps: FLAG,
   appsStay: FLAG,
   widgets: FLAG,
+  pageEdits: FLAG,
   engineStartId: ID,
   botTeams: FLAG,
   botTeamProposals: FLAG,
@@ -1783,6 +1798,7 @@ const connection = object<ConnectionState>()({
   retryTargets: FLAG,
   waitsAsSent: FLAG,
   handTo: FLAG,
+  branchTask: FLAG,
   library: FLAG,
   libraryOwn: FLAG,
   canAnswer: FLAG,
@@ -2183,6 +2199,7 @@ const task = flagged<Task>()({
   ),
   unreadMarker: NUMBER,
   readThrough: NUMBER,
+  suggestionsAfter: ID,
   replyInProgress: FLAG,
   context: object<TaskContext>()({ used: NUMBER, window: NUMBER, fresh: FLAG }),
   effort: NAME,
@@ -2207,6 +2224,13 @@ const task = flagged<Task>()({
   lastRun: object<NonNullable<Task["lastRun"]>>()({ id: ID, status: ENUM, asks: FLAG }),
   waitsFor: ID,
   activityAt: NUMBER,
+  askedFromChat: ID,
+  teamPreviewBy: object<NonNullable<Task["teamPreviewBy"]>>()({
+    botId: ID,
+    messageId: ID,
+    from: person,
+    routine: FLAG,
+  }),
   teamChat: object<TeamChat>()({
     teamId: ID,
     route: ENUM,
@@ -2382,6 +2406,7 @@ const account = object<GatewayAccount>()({
   startsHere: FLAG,
   homeChanged: FLAG,
   out: object<NonNullable<GatewayAccount["out"]>>()({ until: NUMBER, skips: FLAG }),
+  fullUntil: NUMBER,
   ownSignIn: ENUM,
   ownSignedOutBecause: ENUM,
   neverSignedIn: FLAG,
@@ -2670,6 +2695,9 @@ export const HELP: Bound = object<HelpState>()({
     HELP_CHECK_IDS.length,
     object<HelpCheck>()({
       id: ENUM,
+      agent: ENUM,
+      version: NAME,
+      failureKind: ENUM,
       unexplained: FLAG,
       outcome: ENUM,
       line: text(MAX_HELP_LINE_CHARS),
@@ -2831,6 +2859,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       }),
       bringing: FLAG,
       sendsFiles: FLAG,
+      canDuplicate: FLAG,
       twoConnected: FLAG,
       models: list(MAX_MACHINE_MODELS, catalogModel, { pool: "machineModels" }),
     }),
@@ -2838,6 +2867,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   ),
   botsElsewhere: FLAG,
   cantMakeBots: FLAG,
+  runsHeld: FLAG,
   reviewsStarts: FLAG,
   connections: object<ConnectionsState>()({
     reviewed: NUMBER,

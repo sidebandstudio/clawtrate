@@ -271,10 +271,24 @@ describe("a bot's tools for its own routines", () => {
     ]);
   });
 
+  it("#7996: scheduling and listing a one-time reminder keep its seconds and fraction", async () => {
+    const e = await engine();
+    const answer = await e.call("schedule_check_in", {
+      text: "Check the tide.",
+      at: "2026-12-21T14:00:45.125+01:00",
+    });
+    const when = "2026-12-21 13:00:45.125 (UTC)";
+    expect(answer.text).toContain(`Its first run is at ${when}.`);
+    const listed = await e.call("list_routines", {});
+    expect(JSON.parse(listed.text).routines).toMatchObject([
+      { runs: { once_at: when }, next_run: when },
+    ]);
+  });
+
   it("#7339: a bot is told when a reminder is skipped, what bringing bots over copies, where the cost is, and no longer that an iPhone can't turn on a brief", () => {
     const described = (name: string) => TOOLS.find((tool) => tool.name === name)!.description;
     expect(described("schedule_check_in")).toContain(
-      "Runs need Clawtrate running and its computer awake: a cron run more than 10 minutes late is skipped, any other comes late. When the person asks for something at a set time, say so once.",
+      "Runs need Clawtrate running and its computer awake. After sleep, a one-time or repeating reminder can run late. A cron run more than 10 minutes late is skipped. When the person asks for something at a set time, say so once.",
     );
     expect(described("list_computers")).toContain(
       "copies bots of OpenClaw or Hermes and moves none of Clawtrate's",
@@ -1047,6 +1061,34 @@ describe("a bot's changes to its routines, said clearly (#4168)", () => {
       "accepted",
     );
     expect(e.checkIn(id)).toMatchObject({ schedule: every, nextRunAt: slot + 60_000 });
+  });
+
+  it("#7981: a bot’s routine needs ten minutes across midnight only on consecutive dates", async () => {
+    const e = await engine();
+    await e.call("schedule_check_in", {
+      text: "Look.",
+      every_minutes: 10,
+      new_task_each_time: true,
+    });
+    const [made] = JSON.parse((await e.call("list_routines", {})).text).routines as {
+      id: string;
+    }[];
+    const change = (expression: string) =>
+      e.commit("checkin.update", {
+        checkInId: made!.id,
+        schedule: { kind: "cron", expression, timeZone: "UTC" },
+      }).receipt;
+    expect(change("0,59 0,23 * * 1").status).toBe("accepted");
+    expect(e.checkIn(made!.id)?.nextRunAt).toBe(NOON + 11 * HOUR);
+    expect(change("0,59 0,23 1 * *").status).toBe("accepted");
+    for (const expression of [
+      "0,59 0,23 * * *",
+      "0,59 0,23 * * SAT,SUN",
+      "0,59 0,23 1,31 * *",
+      "0,59 0,1 * * 1",
+    ]) {
+      expect(change(expression).error).toContain("at least 10 minutes");
+    }
   });
 
   it("#7427: changing a bot's routine refuses a time it would skip and keeps the saved routine", async () => {

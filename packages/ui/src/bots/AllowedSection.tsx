@@ -16,7 +16,7 @@ import {
   allowedDecides,
   allowedPageLead,
   allowedRemoved,
-  readPermission,
+  mayNotAskAgain,
   hasAskRule,
   keptAlwaysLine,
   keptRuleRemoved,
@@ -182,7 +182,9 @@ export function AllowedSection({
             kept: listed.some((bot) => keptBy(bot).found !== undefined),
             removes: removable,
             ruled: listed.some(
-              (bot) => (hasRows(bot) && isRuled(bot)) || bot.allowed?.some(readPermission),
+              (bot) =>
+                (hasRows(bot) && isRuled(bot)) ||
+                bot.allowed?.some((action) => mayNotAskAgain(action, bot.rules)),
             ),
           })}
         </p>
@@ -216,6 +218,7 @@ export function AllowedSection({
                       decides,
                       hasAskRule(bot),
                       action,
+                      bot.rules,
                     ),
                   )
                 }

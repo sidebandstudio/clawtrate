@@ -14,9 +14,17 @@ import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.t
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import * as theme from "../src/appearance/designer/theme-command.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { Composer, type Notice } from "../src/Composer.tsx";
+import { CAME_BACK, Composer, type Notice } from "../src/Composer.tsx";
+import { whyBack } from "../src/draft-why.ts";
 import { readDraftHandTo, writeDraftHandTo } from "../src/hand-to.ts";
-import { keptDraft, forgetWords, readDraft, writeDraft } from "../src/kept-drafts.ts";
+import {
+  ENTRY,
+  entryValue,
+  keptDraft,
+  forgetWords,
+  readDraft,
+  writeDraft,
+} from "../src/kept-drafts.ts";
 import { attachedAs, keepFiles, keptFilesOf } from "../src/kept-files.ts";
 import { keepsSend, keepSend, useNoRoom, waitingSends, type KeptSend } from "../src/kept-sends.ts";
 import { addQuote, quotePlaces, quotesAt } from "../src/quotes.ts";
@@ -131,6 +139,7 @@ async function box(
         children: createElement(Composer, {
           ...{ bot: { id: "ada", name: "Ada" }, gateway: `engine:${engine}` },
           ...{ gatewayId: engine, taskKey: "t1", transcript, canAnswer: true },
+          recordedQuestions: online && "questions" in transcript ? transcript.questions : undefined,
           appId,
           ...{ connected: online, newTasks: true, notesHost: {}, quoteWrap: {}, notices },
           ...{ limits: null, focusRef: { current: null }, onAnnounce: none, onReview: none },
@@ -160,6 +169,7 @@ async function box(
     opened,
     change,
     value: () => field().value,
+    locked: () => !!(field() as { readOnly?: boolean }).readOnly,
     enter,
     async press() {
       await act(async () => enter()());
@@ -517,6 +527,146 @@ const asking = (secret = false) => {
   ] as never);
   return transcriptOf("t1", record, 50);
 };
+
+it.each([
+  ["unsent", "North", "North"],
+  ["sending", undefined, ""],
+  ["refused", "North", "North"],
+  ["disconnected", "pending", "North"],
+  ["disconnected", "South", "North"],
+  ["disconnected", "secret", ""],
+  ["restored", "North", ""],
+  ["restored", "South", "North"],
+  ["restored", "option", "North"],
+  ["edited", "North", "North"],
+  ["sending", "secret", ""],
+  ["returned", "reply", ""],
+  ["storage full", "reply", ""],
+] as const)("#7010: %s answer with %s in the record", async (state, recorded, left) => {
+  const engine = engineId();
+  const home = `engine:${engine}|t1`;
+  const chat = asking();
+  const reply = Promise.withResolvers<void>();
+  const open = () => box(engine, () => reply.promise, chat);
+  const restored = state === "restored" || state === "edited";
+  kept.set(ENTRY + home, entryValue("North", "u1:q1", restored));
+  room = () => state !== "storage full" && recorded !== "secret";
+  if (restored) chat.questions = [];
+  let at = await open();
+  if (restored) expect(whyBack(home)).toMatchObject([CAME_BACK.unsure]);
+  else if (state !== "unsent") await at.press();
+  if (state === "disconnected") await at.online(false);
+  if (state === "refused") await act(async () => reply.reject(new Error("Closed")));
+  if (state === "edited") {
+    await at.type("N");
+    await at.type("North");
+  }
+  if (recorded === "reply") {
+    expect(kept.get(ENTRY + home)).toBe(entryValue("North", "u1:q1", state === "returned"));
+    await at.close();
+    at = await open();
+    await at.press();
+    expect(at.sent).toEqual([]);
+    expect(at.locked()).toBe(true);
+    await act(async () => reply.resolve());
+  } else {
+    if (recorded === "secret" && state === "sending") chat.questions = asking(true).questions;
+    else if (recorded !== "pending") {
+      const card = asking(recorded === "secret").questions[0]!;
+      const answer = recorded === "option" ? { optionId: "south" } : { text: recorded };
+      chat.questions = [{ ...card, status: "answered", raw: { answer } }];
+    }
+    await at.online(true);
+    if (recorded === undefined) await act(async () => reply.resolve());
+  }
+  expect(at.locked()).toBe(false);
+  expect(at.value()).toBe(left);
+  if (recorded === "pending") expect(whyBack(home)).toMatchObject([CAME_BACK.unsure]);
+  else expect(kept.get(ENTRY + home)).toBe(left ? entryValue(left, null) : undefined);
+  if (recorded === "secret") expect(JSON.stringify([...kept])).not.toContain("North");
+  await at.close();
+});
+
+it.each([
+  ["reply after leaving", "Revised", null],
+  ["reply", "North", "u1:q2"],
+  ["record", "Revised", null],
+  ["secret record", "Revised", null],
+] as const)("#7010: a %s leaves another window's %s for %s alone", async (how, words, meant) => {
+  const engine = engineId();
+  const home = `engine:${engine}|t1`;
+  const chat = asking();
+  const reply = Promise.withResolvers<void>();
+  kept.set(ENTRY + home, entryValue("North", "u1:q1"));
+  const at = await box(engine, () => reply.promise, chat);
+  await at.press();
+  if (how === "reply after leaving") await at.close();
+  vi.resetModules();
+  const other = await import("../src/secret-draft.ts");
+  other.writeWords(home, words, { answers: null, meant });
+  writes = [];
+  if (how.endsWith("record")) {
+    const raw = { answer: { text: "North" } };
+    const card = asking(how === "secret record").questions[0]!;
+    chat.questions = [{ ...card, status: "answered", raw }];
+    await at.online(true);
+  }
+  await act(async () => reply.resolve());
+  expect(kept.get(ENTRY + home)).toBe(entryValue(words, meant));
+  expect(writes).toEqual([]);
+  if (how !== "reply after leaving") {
+    expect(at.value()).toBe(words);
+    expect(at.locked()).toBe(false);
+    await at.close();
+  }
+});
+
+it("#7010: a sent answer the storage had no room for leaves none of its earlier words", async () => {
+  const engine = engineId();
+  const reply = Promise.withResolvers<void>();
+  const at = await box(engine, () => reply.promise, asking());
+  await at.type("Nor");
+  room = () => false;
+  await at.type("North");
+  await at.press();
+  await act(async () => reply.resolve());
+  expect(at.value()).toBe("");
+  expect(kept.get(`${ENTRY}engine:${engine}|t1`)).toBeUndefined();
+  await at.close();
+});
+
+it.each(["success", "refusal", "edited"])(
+  "#7010: after 30 seconds a late reply respects the draft (%s)",
+  async (end) => {
+    const engine = engineId();
+    const home = `engine:${engine}|t1`;
+    const reply = Promise.withResolvers<void>();
+    const at = await box(engine, () => reply.promise, asking());
+    await at.type("North");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => at.enter()());
+      await act(async () => void (await vi.advanceTimersByTimeAsync(29_999)));
+      expect(at.locked()).toBe(true);
+      await act(async () => void (await vi.advanceTimersByTimeAsync(1)));
+      expect(at.locked()).toBe(false);
+      expect(whyBack(home)).toMatchObject([CAME_BACK.unsure]);
+      if (end === "edited") await act(() => at.change("Revised"));
+      await act(async () =>
+        end === "refusal" ? reply.reject(new Error("Closed")) : reply.resolve(),
+      );
+      expect(at.value()).toBe(end === "success" ? "" : end === "edited" ? "Revised" : "North");
+      expect(whyBack(home)).toEqual([]);
+      if (end === "refusal") {
+        expect(kept.get(ENTRY + home)).toBe(entryValue("North", "u1:q1"));
+        expect(at.said).toMatchObject([{ title: "Couldn't send this answer." }]);
+      }
+    } finally {
+      vi.useRealTimers();
+      await at.close();
+    }
+  },
+);
 
 it("#5864: one queued behind a question comes back as that, and not as its answer", async () => {
   const engine = engineId();
@@ -941,7 +1091,13 @@ it("#5864: one that made a new chat comes back unconfirmed, and nothing is sent 
 it("#5864: while the engine can't be asked it stays kept, and goes with its chat", async () => {
   const engine = engineId();
   left(engine);
-  const at = await box(engine, () => Promise.reject(new Error("Not connected to the engine.")));
+  const at = await box(engine, () =>
+    Promise.reject(
+      new Error(
+        "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+      ),
+    ),
+  );
   expect(at.words()).toBe("");
   expect(at.said).toEqual([]);
   expect(sendings()).toHaveLength(1);
@@ -1426,7 +1582,12 @@ it("#5864: time without a connection is none of the two minutes", async () => {
   await clocked(async (wait) => {
     const engine = engineId();
     left(engine, { emptied: true });
-    const gone = () => Promise.reject(new Error("Not connected to the engine."));
+    const gone = () =>
+      Promise.reject(
+        new Error(
+          "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+        ),
+      );
     const away = await box(engine, gone, QUIET, false);
     await wait(600_000);
     expect([away.words(), sendings().length]).toEqual(["", 1]);
@@ -1550,7 +1711,12 @@ const WHOLE = {
 };
 const EMPTY = { words: "", files: [], links: [], quotes: [] };
 const unanswered = () =>
-  Object.assign(new Error("The engine didn't confirm it."), { kind: "send-unsure" });
+  Object.assign(
+    new Error(
+      "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+    ),
+    { kind: "send-unsure" },
+  );
 
 it("#6634: editing an untagged waiting message beside an app keeps it untagged", async () => {
   const back = { text: "Another thing", attachments: [] };
@@ -1665,7 +1831,10 @@ it.each([
     let there = false;
     const take = async (command: BridgeCommand) => {
       if (command.type === "takeBackMessage") throw lost();
-      if (!there) throw new Error("Not connected to the engine.");
+      if (!there)
+        throw new Error(
+          "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+        );
       return { found: "taken-back", reason: "" };
     };
     const at = await box(engine, editing(take), WAITS);
@@ -1733,7 +1902,10 @@ it("#5884: one queued behind a question goes back to the box as that, and not as
       if (command.look) return { text: BACK.text, attachments: [] };
       throw unanswered();
     }
-    if (!there) throw new Error("Not connected to the engine.");
+    if (!there)
+      throw new Error(
+        "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+      );
     return { found: "taken-back", reason: "" };
   };
   const at = await box(engine, take, { ...chat, outbox });
@@ -2350,10 +2522,16 @@ it("#6649: a take-back asked for again while the first may still arrive never dr
   ordinary(engine);
   let tries = 0;
   const { settle } = queueOf(engine, () => {
-    throw ++tries === 1 ? lostReply() : new Error("Not connected to the engine.");
+    throw ++tries === 1
+      ? lostReply()
+      : new Error(
+          "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+        );
   }, ["north"]);
   await expect(settle()).rejects.toThrow(lostReply().message);
-  await expect(settle()).rejects.toThrow("Not connected to the engine.");
+  await expect(settle()).rejects.toThrow(
+    "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+  );
   expect(sendings()).toMatchObject([{ edit: "m2", text: "Count north" }]);
   const at = await reopened(engine);
   expect(drafted(engine)).toEqual({

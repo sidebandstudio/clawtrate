@@ -6,6 +6,16 @@ import { getRandomValues, randomUUID } from "expo-crypto";
 // The shared draft counter needs grapheme boundaries on Hermes.
 import "unicode-segmenter/intl-polyfill";
 
+// Hermes has the other copying methods of an array, but not this one. Code shared with the Mac uses it.
+if (!("toSorted" in Array.prototype))
+  Object.defineProperty(Array.prototype, "toSorted", {
+    configurable: true,
+    writable: true,
+    value(this: unknown[], compare?: (a: unknown, b: unknown) => number) {
+      return Array.from(this).sort(compare);
+    },
+  });
+
 type CryptoLike = { getRandomValues?: unknown; randomUUID?: unknown };
 const scope = globalThis as unknown as { crypto?: CryptoLike };
 

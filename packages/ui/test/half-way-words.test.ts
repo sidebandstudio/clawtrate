@@ -24,6 +24,19 @@ const ROBIN: HalfWayShown = {
 const says = (shown: Partial<HalfWayShown>) => Object.values(halfWay({ ...ROBIN, ...shown }));
 
 describe("#1458 a new bot whose making stopped half way", () => {
+  it("#6247: even if another copy can't be sent, the first can still be checked", () => {
+    const cannotRetry = "Air is offline.";
+    expect(says({ at: "lost", cannotRetry })).toEqual(says({ at: "lost" }));
+    expect(says({ at: "older", cannotRetry })).toEqual([
+      "Couldn't confirm Robin was made. Air is offline.",
+      null,
+    ]);
+    expect(says({ at: "none", cannotRetry })).toEqual([
+      "Robin isn't on this Mac. Nothing was made. Air is offline.",
+      null,
+    ]);
+  });
+
   it("#1458: nothing was made is said only when nothing was sent, or the engine was asked", () => {
     expect(says({ at: "offline", now: "offline" })).toEqual([
       "Nothing was made: Clawtrate isn't connected to this Mac.",
@@ -155,6 +168,13 @@ describe("#1458 a new bot whose making stopped half way", () => {
     expect(earlierOf("no-file", undefined)).toBeUndefined();
     // What the engine answered to that request holds, whatever went before it.
     expect(leftAt({ kind: "not-sent", message: "Another bot has it." }, "none")).toBeNull();
-    expect(leftBy(new Error("The engine didn't confirm it."), "none")).toBe("lost");
+    expect(
+      leftBy(
+        new Error(
+          "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+        ),
+        "none",
+      ),
+    ).toBe("lost");
   });
 });

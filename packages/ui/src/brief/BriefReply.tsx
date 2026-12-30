@@ -173,16 +173,16 @@ const holding = new WeakMap<ClawtrateBridge, Map<string, Hold>>();
 
 function openSource(bridge: ClawtrateBridge, key: string): Hold {
   const hold: Hold = { readers: new Set(), error: null };
-  const refused = (error: string) => {
+  const settled = (error: string | null) => {
     hold.error = error;
     for (const reader of hold.readers) reader(error);
   };
-  hold.unsubscribe = bridge.onReopenRefused?.((task, error) => {
-    if (task === key) refused(error);
+  hold.unsubscribe = bridge.onReopen?.((task, error) => {
+    if (task === key) settled(error);
   });
   void bridge
     .send({ type: "openSession", key, preview: true })
-    .catch((error: unknown) => refused(error instanceof Error ? error.message : String(error)));
+    .catch((error: unknown) => settled(error instanceof Error ? error.message : String(error)));
   return hold;
 }
 
