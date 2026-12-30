@@ -3715,8 +3715,7 @@ describe("the iOS app", () => {
           typeInto("composer-field", text),
           waitFor({ id: "send" }),
         ]);
-        // The message waits on its way to the engine until let go. The connection is live until it
-        // comes: the app lets go of one silent for 45 s, and a flow can take that long to start.
+        // Hold the message, but keep the connection live while Maestro reads the screen.
         link.holdFrom("message.send");
         const persons = async () =>
           (await engineMessages(url, credential, key))
@@ -3727,7 +3726,11 @@ describe("the iOS app", () => {
         try {
           await steps(`sending-${size}`, [
             tap({ id: "send" }),
-            waitFor({ id: "outgoing-waiting", text: `${lit(text)}, Sending` }, 30_000),
+            // After five seconds only the bubble changes. The status line must still say Sending.
+            waitFor(
+              { id: "outgoing-waiting", text: `${lit(text)}, (Sending|Still sending…)` },
+              30_000,
+            ),
             // Once, by what the app knows: "Sending", nothing of the bot.
             see({ id: "running", text: "Sending" }),
             see({ id: "running-text", text: "Sending" }),
@@ -7284,15 +7287,15 @@ describe("the iOS app", () => {
           waitFor({ id: `unhide-${id}` }, 20_000),
           capture("engine-arrange-hidden-ax5", "dark"),
           ...holdUntilShown(row!, "Profile", `Hold ${names[0]}`),
-          see(".*This device only.*"),
-          see("Unhide.*"),
           notSee("Pin"),
-          capture("engine-arrange-sheet-ax5", "dark"),
           // At this size Unhide is the menu's last row, below the screen: the menu scrolls to its
           // end. Maestro counts a row the menu clips as visible, so no wait can tell when it's there.
           ...Array.from({ length: 3 }, () => ({
             swipe: { start: "50%,55%", end: "50%,25%", duration: 600 },
           })),
+          see(lit("Unhide, This device only")),
+          notSee("Pin"),
+          capture("engine-arrange-sheet-ax5", "dark"),
           tap(lit("Unhide, This device only")),
           waitGone({ id: "hidden-toggle" }, 10_000),
           // Back in the list, above where Hidden bots was.
@@ -10969,7 +10972,15 @@ describe("the iOS app", () => {
         waitFor("Every bot except…"),
         tap("Every bot except…"),
         waitFor(value("Every bot except…"), 30_000),
-        scrollTo({ ...chicorySwitch, checked: true }, "DOWN", SETTINGS_SCROLL_MS),
+        // Maestro sees a switch behind the home indicator, where a tap won't reach it.
+        {
+          scrollUntilVisible: {
+            element: { ...chicorySwitch, checked: true },
+            direction: "DOWN",
+            timeout: SETTINGS_SCROLL_MS,
+            centerElement: true,
+          },
+        },
         still,
       ]);
       expect(await kept()).toBeUndefined();
@@ -11716,13 +11727,14 @@ describe("the iOS app", () => {
             (m) => m.text === "Noted: Note 56",
           ),
         );
+        expect(link.sent.some((frame) => JSON.parse(frame).kind === "task.history")).toBe(true);
+        link.holdHistory = null;
         page.resolve();
         await steps("engine-earlier-kept", [
           waitGone({ id: "earlier-loading" }),
           still,
           see({ text: "Note 6" }),
         ]);
-        expect(link.holdHistory).toBeNull();
         expect(Math.abs((await noteTop()) - before)).toBeLessThanOrEqual(1);
         await shoot("engine-earlier-kept", "dark");
         await picturedSteps("engine-earlier-read", [
@@ -14593,10 +14605,11 @@ describe("the iOS app", () => {
         120_000,
       );
       await engineTaskEffort(url, credential, key, "high");
-      // The agent's read of the bot's instructions, as a command, as the card's line starts.
-      const read = ".*cat AGENTS\\.md.*";
+      // The accessible name gives the whole path outside the bot's folder.
+      const command = `cat ${ENGINE_FOLDER}/AGENTS.md`;
+      const read = `.*${lit(command)}.*`;
       const readLine = async () =>
-        (await layout()).get("action-line")?.find((box) => /cat AGENTS\.md/.test(box.text));
+        (await layout()).get("action-line")?.find((box) => box.text.includes(command));
       // Arguments and Result share an id. On the folded Duo the result can be below the composer.
       const rawResult = { id: "action-raw-block-text", text: lit(ENGINE_INSTRUCTIONS) };
       const showRawResult: Step[] = [
@@ -14644,7 +14657,6 @@ describe("the iOS app", () => {
       await picturedSteps("engine-action-copied", [
         { longPressOn: { id: "action-line", text: read } },
         waitFor("Copy result", 10_000),
-        // Readable doesn't repeat the command the line shows; the sheet copies it (#2428).
         see("Copy command"),
         capture("engine-action-hold"),
         tap("Copy result"),
