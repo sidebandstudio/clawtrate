@@ -3854,11 +3854,9 @@ describe("iPhone Settings on the engine", () => {
         accounts: { ...initialState.accounts, accounts: [own("codex")] },
         usage: { ...initialState.usage!, limits },
       });
+      screen.send.mockClear();
       await screen.button("usage-open");
-      expect(screen.send.mock.calls.map(([call]) => call.type)).toEqual([
-        "listProfileItems",
-        "readUsageLimits",
-      ]);
+      expect(screen.send.mock.calls.map(([call]) => call.type)).toEqual(["readUsageLimits"]);
       expect(screen.text()).not.toContain(LIMITS_LOADING);
       expect(textOf(screen.byId("usage-plan-codex:codex"))).toMatch(/^Your ChatGPT plan42% used/);
     } finally {
