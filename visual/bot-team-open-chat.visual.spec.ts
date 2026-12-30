@@ -9,6 +9,7 @@ import type { StoredEvent, Task } from "../packages/engine/src/wire/frames.ts";
 import { applyEvents, fromSnapshot } from "../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
 import {
+  clickDecision,
   contextFor,
   expect,
   NOW,
@@ -669,7 +670,7 @@ for (const [size, theme] of [
       await expect(said(page, "Otto").getByTestId("approval-card")).toBeVisible();
       await expect(said(page, "Marlow")).toContainText("Which day suits you for the tour?");
       await shot(page, "needs");
-      await said(page, "Otto").locator('[data-decision="allow-once"]').click();
+      await clickDecision(said(page, "Otto").locator('[data-decision="allow-once"]'));
       await expect
         .poll(() => sent(page, "resolveApproval"))
         .toMatchObject([{ key: taskIdOf("otto"), decision: "allow-once" }]);
@@ -677,7 +678,9 @@ for (const [size, theme] of [
       await expect(said(page, "Otto")).toContainText("Allowed once");
       await expect(band(page)).toContainText("Marlow needs you. Otto is working");
       await shot(page, "one-settled");
-      await said(page, "Marlow").getByRole("radio", { name: "Saturday at 10:00 AM" }).click();
+      await clickDecision(
+        said(page, "Marlow").getByRole("radio", { name: "Saturday at 10:00 AM" }),
+      );
       await expect
         .poll(() => sent(page, "answerQuestion"))
         .toMatchObject([{ key: taskIdOf("marlow") }]);
@@ -1156,7 +1159,9 @@ test.describe("a team's open chat", () => {
   }) => {
     await open(page, "needs");
     const name = said(page, "Otto").getByRole("heading").first();
-    await said(page, "Otto").locator('[data-decision="allow-once"]').focus();
+    const allow = said(page, "Otto").locator('[data-decision="allow-once"]');
+    await expect(allow).toBeEnabled();
+    await allow.focus();
     await page.keyboard.press("Enter");
     await expect(said(page, "Otto").locator("[data-decision]")).toHaveCount(0);
     await expect(name).toBeFocused();
