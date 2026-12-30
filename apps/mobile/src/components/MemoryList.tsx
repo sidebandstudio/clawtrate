@@ -308,9 +308,7 @@ export function MemoryList({
   const typed = draft && ("scope" in draft || draft.text !== draft.source);
   const editor = draft && (
     <VStack key="editor" alignment="leading" spacing={8}>
-      <MemoryField draft={draft} busy={busy} change={(next) => set({ draft: next })} />
-      {changed && <Words color="text-muted">{ABOUT_YOU_CHANGED}</Words>}
-      {failure && <Words color="danger">{failure}</Words>}
+      {/* The keyboard leaves only the line being typed in view: what follows the field is under it. */}
       <Buttons>
         <UIButton
           label={W.cancel}
@@ -332,6 +330,9 @@ export function MemoryList({
           ]}
         />
       </Buttons>
+      {changed && <Words color="text-muted">{ABOUT_YOU_CHANGED}</Words>}
+      {failure && <Words color="danger">{failure}</Words>}
+      <MemoryField draft={draft} busy={busy} change={(next) => set({ draft: next })} />
     </VStack>
   );
   const edit = (item: MemoryEntry) =>
