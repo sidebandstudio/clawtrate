@@ -479,10 +479,28 @@ export interface BotSetup {
 /** The time and the timers the runner uses; tests pass one they move by hand. */
 export interface TurnClock {
   now(): number;
+  /** Time that cannot go backwards when the wall clock changes. It may pause during sleep. */
+  elapsed?(): number;
   /** Calls `fn` after `ms`; what it returns cancels that. */
   after(ms: number, fn: () => void): () => void;
   /** The time zone, by its name; the system's when unset. */
   readonly timeZone?: string;
+}
+
+/** Count sleep by the wall clock, but never lose working time to a clock set back.
+ * Read at each limit check and at both ends of a wait for a person. */
+function turnAge(clock: TurnClock, startedAt: number) {
+  let wall = clock.now();
+  let awake = clock.elapsed?.() ?? 0;
+  let age = Math.max(0, wall - startedAt);
+  return () => {
+    const now = clock.now();
+    const tick = clock.elapsed?.() ?? 0;
+    age += Math.max(now - wall, tick - awake);
+    wall = now;
+    awake = tick;
+    return age;
+  };
 }
 
 export interface TurnRunnerOptions {
@@ -1397,7 +1415,7 @@ interface Running {
   stirred: boolean;
   /** The requests its calls of the engine's tools wait on an answer to, each with the call's item. */
   readonly waits: Map<string, AskedCall>;
-  /** Since when it has waited on a person, by the runner's clock, while it does. */
+  /** Age at the start of its current wait for a person. */
   waitingSince?: number | undefined;
   /** How long it waited on a person before that: its time limit doesn't count it. */
   waited: number;
@@ -1446,8 +1464,9 @@ interface Running {
   replyBack?: true;
   /** The model it asked its agent for, once known: a refusal of it names it. */
   model?: string | undefined;
-  /** When it first began, by the runner's clock: its time limit counts from then. */
+  /** Wall time of its first start, and elapsed time since that start for the limit. */
   startedAt?: number;
+  age?: () => number;
   /**
    * Which attempt of the turn this is: 1 for its first, one more for each a restart put back. The
    * commands it reports under are its own: `prefix`, the turn's id for the first, a fresh one after.
@@ -2638,10 +2657,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const asks = turn.asking.size + turn.waits.size > 0;
     const waits = asks && !turn.stirred && others <= unknown.length;
     const since = turn.waitingSince;
-    if (waits !== (since !== undefined)) {
-      if (since === undefined) turn.waitingSince = clock.now();
+    if (turn.age && waits !== (since !== undefined)) {
+      if (since === undefined) turn.waitingSince = turn.age();
       else {
-        turn.waited += clock.now() - since;
+        turn.waited += turn.age() - since;
         turn.waitingSince = undefined;
       }
     }
@@ -2672,8 +2691,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const checkLimits = (): void => {
     const limit = record.view((state) => state.settings().turnLimitMinutes) * 60_000;
     for (const turn of [...active.values()]) {
-      if (turn.ended || turn.limitReached || turn.startedAt === undefined) continue;
-      if ((turn.waitingSince ?? clock.now()) - turn.startedAt - turn.waited < limit) continue;
+      if (turn.ended || turn.limitReached || !turn.age) continue;
+      if ((turn.waitingSince ?? turn.age()) - turn.waited < limit) continue;
       turn.limitReached = true;
       commitAs(turn.taskId, `${turn.prefix}:limit`, "turn.limit", {
         turnId: turn.id,
@@ -4212,6 +4231,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     active.set(turn.taskId, turn);
     // Its time limit counts from when it first began, whatever restarts came between.
     turn.startedAt = record.view((state) => state.firstAttempt(turn.id)?.startedAt) ?? clock.now();
+    turn.age = turnAge(clock, turn.startedAt);
     watchLimits();
     // A brief routine's run: what it may read is frozen as its turn begins, before its session
     // opens, so nothing that happens while it opens can widen it.
