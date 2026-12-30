@@ -307,6 +307,11 @@ export interface Message {
   reactedBy?: MessageReactions[];
   /** The message of its task a person's message replies to, as it was when sent; absent for none. */
   replyTo?: MessageReply;
+  /**
+   * On the bot's first words after its program took a message a person sent into the running turn
+   * as a reply: what that message replies to, so these words belong in the same thread.
+   */
+  thread?: MessageReply;
   /** On a person's message written from an app (`message.send`'s `app`): that app, by its id. */
   app?: string;
   quotes?: MessageQuote[];

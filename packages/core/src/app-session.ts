@@ -81,7 +81,14 @@ export type AppToPage =
   | { appReply: { n: number; ids: string[] } | { n: number; error: string } };
 
 export interface AppFrame {
-  receive(said: { appWrite?: unknown; kept?: unknown; editing?: boolean; edited?: boolean }): void;
+  receive(said: {
+    appWrite?: unknown;
+    /** A refusal before queuing, or acceptance even if the frame has since gone. */
+    result?: (error: string | undefined) => void;
+    kept?: unknown;
+    editing?: boolean;
+    edited?: boolean;
+  }): void;
   /** The frame is gone, or starts again: nothing more is told to it. What it wrote goes on. */
   close(): void;
 }
@@ -149,6 +156,12 @@ const WRITES_WITHIN_MS = 10_000;
 const RECORDS_A_MESSAGE = 500;
 
 const TOO_MANY = "Too many entries are waiting to be saved.";
+export const APP_ENTRY_ERRORS = {
+  long: "One field has more than 4,000 characters. Shorten it and add it again.",
+  total: "This entry is too long in total. Split it into smaller entries.",
+  invalid: "This app tried to save something it can't. Ask its bot to fix it.",
+  fast: "This app is saving too often. Wait a moment, then add it again.",
+};
 const TOO_FAST = "This app writes too often.";
 const NOT_AN_ENTRY = `An entry has only text up to ${APP_TEXT_MAX_CHARS} characters, numbers, true, false and null.`;
 const NO_RECORD = "That entry isn't there any more.";
@@ -743,7 +756,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
         });
       }
       return {
-        receive({ appWrite, kept, editing: busy, edited: dirty }) {
+        receive({ appWrite, result, kept, editing: busy, edited: dirty }) {
           if (!open || closed) return;
           if (options.values && (busy !== undefined || dirty !== undefined)) {
             editing = busy ?? editing;
@@ -791,23 +804,33 @@ export function createAppSession(options: AppSessionOptions): AppSession {
           if (appWrite === undefined) return;
           const { n, ops } = asRecord(appWrite) ?? {};
           if (!Number.isSafeInteger(n)) return;
-          const refuse = (error: string) => say({ appReply: { n: n as number, error } });
-          const given = pageOpsOf(ops);
-          if (given === null) return refuse(NOT_AN_ENTRY);
+          let problem = APP_ENTRY_ERRORS.invalid;
+          const refuse = (error: string, reason = error) => {
+            result?.(reason);
+            say({ appReply: { n: n as number, error } });
+          };
+          const given = pageOpsOf(ops, (cause) => {
+            problem = APP_ENTRY_ERRORS[cause];
+          });
+          if (given === null) return refuse(NOT_AN_ENTRY, problem);
           const now = Date.now();
           recent = recent.filter((at) => now - at < WRITES_WITHIN_MS);
-          if (recent.length >= MOST_WRITES) return refuse(TOO_FAST);
+          if (recent.length >= MOST_WRITES) return refuse(TOO_FAST, APP_ENTRY_ERRORS.fast);
           recent.push(now);
           const filled = given.map((op) =>
             op.op === "add" ? { ...op, id: randomId() } : onRecord(op),
           );
           if (filled.includes(null)) return refuse(NO_RECORD);
           const whole = appOpsOf(filled);
-          if (whole === null) return refuse(NOT_AN_ENTRY);
+          if (whole === null) return refuse(NOT_AN_ENTRY, problem);
           const ids = whole.flatMap((op) => (op.op === "add" ? [op.id] : []));
-          write({ ops: whole }, (error) =>
-            error === undefined ? say({ appReply: { n: n as number, ids } }) : refuse(error),
-          );
+          write({ ops: whole }, (error) => {
+            // A discarded or closed queue entry already has its own outcome.
+            if (error === undefined || error === TOO_MANY) result?.(error);
+            say({
+              appReply: error === undefined ? { n: n as number, ids } : { n: n as number, error },
+            });
+          });
         },
         close() {
           if (!open) return;
@@ -895,18 +918,20 @@ type PageOp =
   | { op: "update"; id: string; set: AppValues; seen?: AppValues }
   | { op: "remove"; id: string };
 
-function pageOpsOf(value: unknown): PageOp[] | null {
+function pageOpsOf(value: unknown, refuse: (cause: "long" | "total") => void): PageOp[] | null {
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_APP_OPS) return null;
   const ops = value.map((each): PageOp | null => {
     const { op, id, collection, values, set, seen } = asRecord(each) ?? {};
-    if (op === "add" && isAppKey(collection) && asRecord(values))
-      return { op, collection, values: values as AppValues };
+    if (op === "add" && isAppKey(collection)) {
+      const fields = appValuesOf(values, refuse);
+      return fields && { op, collection, values: fields };
+    }
     if (typeof id !== "string") return null;
     if (op === "update") {
-      const fields = appValuesOf(set);
+      const fields = appValuesOf(set, refuse);
       if (!fields) return null;
       if (seen === undefined) return { op, id, set: fields };
-      const prior = appValuesOf(seen);
+      const prior = appValuesOf(seen, refuse);
       const keys = Object.keys(fields);
       if (
         !prior ||
