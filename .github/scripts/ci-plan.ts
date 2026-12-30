@@ -488,6 +488,7 @@ export const VISUAL_SHARED_PATHS = [
   "packages/core/test/big-picture-fixture.ts",
   "packages/core/test/guides-published.ts",
   "packages/core/test/sent-attachments-rows.ts",
+  "packages/core/test/widget-samples.ts",
   "packages/ui/test/docx-fixtures.ts",
   "packages/ui/test/pptx-fixtures.ts",
   "packages/ui/test/studio-design.ts",

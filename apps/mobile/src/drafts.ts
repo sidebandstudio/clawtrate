@@ -230,6 +230,8 @@ export type Drafts = {
   closeNew(key: string): void;
   /** The draft for a key (`draftKey`): "" when there is none, or until `ready`. */
   get(key: string): string;
+  /** Adds a link's line to the message, once: opening the link again adds nothing. */
+  appendMessage(key: string, line: string): Promise<void>;
   append(key: string, text: string, from?: string): void;
   /** Keep a draft; an empty one is removed. With `chip`, its chip changes in the same store change. */
   set(
@@ -1204,6 +1206,18 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     },
     secret: (key) => answerOf(answers.get(key))?.secret === true,
     aside: (key) => answerOf(answers.get(key))?.aside ?? "",
+    appendMessage: async (key, line) => {
+      await ready;
+      const question = answers.get(key);
+      const answering = answerOf(question);
+      const text = answering ? (answering.aside ?? "") : get(key);
+      if (text.split(/\r?\n/).includes(line)) return;
+      const next = text ? text + "\n" + line : line;
+      if (answering) assign(key, get(key), { ...answering, aside: next });
+      else assign(key, next, question);
+      void write();
+      notify();
+    },
     setAside: (key) =>
       answerOf(answers.get(key)) !== null &&
       (get(key) !== "" || !(tasks.has(key) || files.has(key))),
