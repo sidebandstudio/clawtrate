@@ -417,12 +417,16 @@ export function taskHandoff(
       : { rows: [], next: null };
   const rows = listed.rows;
   const files = rows.map((row) => `${String(row.path)} (${String(row.change)})`);
-  const told = brought
-    ? broughtIntro(
-        brought.product,
-        entries.some((entry) => !entry.brought),
-      )
-    : HANDOFF_INTRO;
+  const branch = here.messages.findLast(isSaid);
+  const told =
+    branch?.line?.kind === "branched-from"
+      ? "The person started this task from an earlier reply of yours. The conversation up to that reply follows. Their next message starts the work here."
+      : brought
+        ? broughtIntro(
+            brought.product,
+            entries.some((entry) => !entry.brought),
+          )
+        : HANDOFF_INTRO;
   const intro = [
     told,
     ...(others ? [notGivenLine(others.count)] : []),

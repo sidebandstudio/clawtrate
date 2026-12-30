@@ -7,7 +7,7 @@ import { resetWords } from "../src/bots/runs-on-words.ts";
 import { pastDayWords } from "../src/brief/Repeat.tsx";
 import { draftOf, newDraft, nextRunLine, schedulePreview } from "../src/routines/draft.ts";
 import { ROUTINES_HOME, RoutinesView } from "../src/routines/RoutinesView.tsx";
-import { nextRunZoneWords } from "../src/routines/words.ts";
+import { nextRunZoneWords, previewTime, skippedTime, skipMenuTime } from "../src/routines/words.ts";
 import { act, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
 import { dayHeading } from "../src/routines/Schedule.tsx";
 import { resetWhen } from "../src/usage/words.ts";
@@ -39,6 +39,24 @@ describe("your own day beside a routine's", () => {
     expect(plain(schedulePreview(draft, aWeekAhead, "this Mac", true).text)).toContain(
       "Next: Tue Jan 12, 8:00 AM (Mon 6:00 PM your time), then Tue Jan 19",
     );
+  });
+
+  it("#8018: Skip and Undo keep the local weekday when it differs, including across a clock change", () => {
+    livesIn("America/New_York");
+    const skipped = tokyo.nextRunAt!;
+    expect(plain(skipMenuTime(tokyo, skipped, aWeekAhead))).toContain("(Mon 6:00 PM your time)");
+    expect(plain(skippedTime(tokyo, skipped, aWeekAhead))).toContain("(Mon 6:00 PM your time)");
+    expect(plain(previewTime(tokyo, skipped, aWeekAhead))).toContain("(Mon 6:00 PM your time)");
+
+    // Saturday at 1 PM in Tokyo is Friday night in New York. Monday is midnight there.
+    const now = at("2027-03-12T04:00:00Z");
+    const job = {
+      ...cron("Asia/Tokyo", "0 13 * * 1,6", "2027-03-15T04:00:00Z"),
+      skipAt: at("2027-03-13T04:00:00Z"),
+    };
+    expect(plain(previewTime(job, job.skipAt, now))).toContain("(Fri 11:00 PM your time)");
+    expect(plain(previewTime(job, job.nextRunAt!, now))).toContain("(12:00 AM your time)");
+    expect(previewTime(daily(), skipped, now)).not.toContain("your time");
   });
 
   it("#7240: the routine's page says a whole day, a week ahead and the day before", async () => {

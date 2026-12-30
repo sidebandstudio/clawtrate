@@ -40,6 +40,7 @@ import { MAKING, REVISING } from "./app-guide.ts";
 import { APP_NOT_CHANGED, APP_NOT_MADE, refuseApp, unchanged } from "./app-not-made.ts";
 import { NotLookedAt } from "./page-preview.ts";
 import { compileSource } from "./page.ts";
+import { keysReviewed } from "./key-review.ts";
 import { deliver } from "./send-file.ts";
 import {
   askId,
@@ -268,8 +269,10 @@ export const readAppTool = defineTool({
       const { record, taskId, turnId } = context;
       const { kind, source } = record.view((state) => state.appVersion(appId, app.version))!;
       const page = await compileSource(kind, source, true);
+      await reviewApp(context, app.name, source);
       if (context.signal.aborted || !goesOn(context)) return refuse("Cancelled.");
       const current = reach(context, appId, "own").app;
+      if (current.version !== app.version) return refuse("The app changed. Open it again.");
       const shown = record.view((state) => {
         const turns = requestTurns(state, turnId);
         return turns.some((id, i) =>
@@ -633,10 +636,19 @@ async function looked(
       `Nothing was made yet. Put these right, then call this again with only edits and what else changes; the rest of the call is kept.\n- ${problems.join("\n- ")}`,
       "look",
     );
+  const examples = Object.values(filled).some((entries) => entries.length > 0)
+    ? " The first two views use sample entries. They aren't saved. Leave them out of your reply."
+    : "";
   const told =
     unchecked ??
-    "It passed the check. The picture shows it at 360 px, at 728 px in dark, and at 360 px empty: if something looks wrong, put it right with revise_app and edits.";
+    `It passed the check. The picture shows it at 360 px, at 728 px in dark, and at 360 px empty.${examples} If something looks wrong, put it right with revise_app and edits.`;
   return { page, told, ...(png !== undefined && { png }) };
+}
+
+async function reviewApp(context: ToolContext, name: string, source: string, path?: string) {
+  await keysReviewed(context, [
+    { parts: path?.split(/[\\/]/) ?? [name + ".html"], bytes: () => Buffer.from(source) },
+  ]);
 }
 
 /** The app in the chat, once: it is drawn there as whatever version it runs. */
@@ -671,7 +683,9 @@ export const makeApp = defineTool({
     const last = drafts.get(key) as (typeof input & Source) | undefined;
     const version = sourceOf(input, last, context);
     const { name, icon, tint, collections = [], sample, check } = { ...last, ...input };
-    const draft = { name, icon, tint, collections, sample, check, ...version };
+    const path =
+      input.path ?? (input.html === undefined && input.jsx === undefined ? last?.path : undefined);
+    const draft = { name, icon, tint, collections, sample, check, ...version, path };
     holdDraft(key, draft);
     const { record, botId, taskId } = context;
     const look = { name, icon, tint, ...version };
@@ -696,6 +710,7 @@ export const makeApp = defineTool({
     if (previous) {
       if (!shown(previous)) {
         const page = await compileSource(version.kind, version.source, true);
+        await reviewApp(context, previous.name, version.source, path);
         reach(context, previous.id, "own");
         if (!shown(previous)) show(context, previous, page);
       }
@@ -710,6 +725,7 @@ export const makeApp = defineTool({
     const seen = { sample, check };
     const fields = shape.collections;
     const { page, told, png } = await looked(context, version, fields, seen, APP_NOT_MADE);
+    await reviewApp(context, name!, version.source, path);
     // Words can have joined the turn while it was looked at.
     askerOf(context);
     const other = already();
@@ -723,8 +739,9 @@ export const makeApp = defineTool({
     const appId = done(context.commit("app.make", payload, id)).made[0]!;
     drafts.delete(key);
     show(context, { id: appId, name: name! }, page);
+    const start = fields.length ? " It starts with no entries." : "";
     return {
-      text: `Made ${name}, ${appId}. It is in this chat, where the person can use it and save it to Apps. ${told}`,
+      text: `Made ${name}, ${appId}.${start} It is in this chat, where the person can use it and save it to Apps. ${told}`,
       title: name!,
       ...(png !== undefined && { png }),
     };
@@ -764,7 +781,9 @@ const revised = defineTool({
     };
     if (repeated(context, "revise_app", same)) return made();
     const version = source ?? sourceOf(input, last, context, last ?? base);
-    const draft = { note, adds, sample, check, ...version };
+    const path =
+      input.path ?? (input.html === undefined && input.jsx === undefined ? last?.path : undefined);
+    const draft = { note, adds, sample, check, ...version, path };
     try {
       // It takes the place of one that waits, and so brings what that one would add.
       const waiting = app.proposed === null ? undefined : grown(app.collections, base.adds);
@@ -780,6 +799,7 @@ const revised = defineTool({
       const seen = { sample, check };
       const fields = shape.collections;
       const { told, png } = await looked(context, version, fields, seen, APP_NOT_CHANGED);
+      await reviewApp(context, app.name, version.source, path);
       // The bot's hold on the app, or whose words these are, can have changed meanwhile.
       const current = reach(context, app.id, "own").app;
       if (repeated(context, "revise_app", same)) return made();
