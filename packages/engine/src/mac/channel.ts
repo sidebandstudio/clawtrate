@@ -54,6 +54,8 @@ const actor = z.union([
 export const KNOWS_PERSON_FROM = 1_000_000;
 /** The same for `old`. */
 export const KNOWS_OLD_FROM = 2_000_000;
+/** The same for `behind` and `elsewhere`. */
+export const KNOWS_BEHIND_FROM = 3_000_000;
 
 // Each direction has a closed vocabulary. No paths, launch arguments, raw driver commands
 // or persisted frames cross the private stream.
@@ -94,6 +96,8 @@ const result = z.union([
       "capture-failed",
       "dialog",
       "own-window",
+      "behind",
+      "elsewhere",
       "person",
       "old",
     ]),

@@ -2382,6 +2382,7 @@ button.b-open > .icon {
   color: var(--text-muted);
 }
 
+.b-delete-lead + .b-delete-lead,
 [data-testid="delete-teams"] > .b-delete-lead {
   margin-top: 8px;
   overflow-wrap: anywhere;

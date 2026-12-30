@@ -345,6 +345,7 @@ export class CodexAdapter implements AgentAdapter {
       return {
         found: true,
         signedIn: account.signedIn,
+        ...(account.version === undefined ? {} : { version: account.version }),
         ...(plan === undefined ? {} : { plan }),
         ...(account.models === null ? {} : { models: account.models }),
         ...(limits === undefined ? {} : { limits }),

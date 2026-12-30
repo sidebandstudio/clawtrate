@@ -675,7 +675,7 @@ export function BotSettings({
       onDelete={onDeleteBot}
       onDuplicate={onDuplicateBot}
       onExport={onExportBot}
-      duplicateReason={duplicateReason(bot, connection)}
+      duplicateReason={duplicateReason(bot, connection, workMachines)}
     />
   );
 
@@ -809,7 +809,14 @@ export function BotSettings({
             });
             const decides = decidesThere(state, bot);
             announce(
-              allowedRemoved(name, bot.permissions !== "full", decides, hasAskRule(bot), action),
+              allowedRemoved(
+                name,
+                bot.permissions !== "full",
+                decides,
+                hasAskRule(bot),
+                action,
+                bot.rules,
+              ),
             );
           }}
           onBack={() => go("main", "[data-bs='rules']")}

@@ -3,7 +3,15 @@
 // it, and they are for this page alone (`isSecretDraft`), until the box is empty. A message begun
 // before the question came is none of it: it is set aside, kept as it stood, until nothing asks for
 // a secret any more or the box is cleared.
-import { both, isSecretDraft, keptDraft, onDropped, readDraft, writeEntry } from "./kept-drafts.ts";
+import {
+  both,
+  isSecretDraft,
+  keptBeside,
+  keptDraft,
+  onDropped,
+  readDraft,
+  writeEntry,
+} from "./kept-drafts.ts";
 import { draftAnswers, wroteAnswers } from "./draft-answers.ts";
 import type { SendMode } from "./live.ts";
 
@@ -178,7 +186,7 @@ export function withoutSent(key: string, words: string): string {
 export const keepsOwn = (key: string): boolean =>
   keptDraft(key) === both(earlierWords(key), isSecretDraft(key) ? "" : readDraft(key));
 /** What the browser keeps for `key` that isn't this page's own: another window's words. */
-export const othersWords = (key: string): string => (keepsOwn(key) ? "" : keptDraft(key));
+export const othersWords = (key: string): string => (keepsOwn(key) ? "" : keptBeside(key));
 /** Whether the secret answer in the box of `key` stands beside something else. */
 export const isMixed = (key: string): boolean => secretAt(key)?.stood.includes(true) === true;
 /** `words` are never put in with the secret answer of `key`: they are set aside for its box. */

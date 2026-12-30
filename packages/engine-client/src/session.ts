@@ -200,8 +200,8 @@ export function createEngineSession(
         // The preview's follow becomes the viewer's own: it reads the task from now on.
         client.follow(key, away);
         client.unfollow(key, true);
-      } else if (preview && spare && !previews.has(key)) {
-        // Left, and kept only for the way back: no one reads it from now on.
+      } else if (preview && !previews.has(key)) {
+        // Covered or left for a result: change the follow without dropping the transcript.
         previews.add(key);
         client.follow(key, true);
         client.unfollow(key, away);

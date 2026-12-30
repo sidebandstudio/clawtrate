@@ -26,9 +26,11 @@ import {
 } from "@clawtrate/core";
 import {
   Fragment,
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -73,6 +75,7 @@ import { Calendar } from "./Calendar.tsx";
 import { WaitingChat } from "./WaitingChat.tsx";
 import { draftOf, MAX_NAME_CHARS, newDraft } from "./draft.ts";
 import { STARTED_BY_HAND, History } from "./History.tsx";
+import { overWords } from "./over-words.ts";
 import { RECOVERY } from "./recovery-words.ts";
 import { RunNow } from "./RunNow.tsx";
 import { useRunReview } from "./RunReview.tsx";
@@ -80,7 +83,7 @@ import { canManage, failedRunOffer } from "./runnable.ts";
 import { ScheduleList, Templates } from "./Schedule.tsx";
 import { heldNotes, TeamRecovery, useTeamCheck } from "./TeamRecovery.tsx";
 import { templateDraft, type RoutineTemplate } from "./templates.ts";
-import { runTask, runTime, useRunRefresh } from "./runHistory.ts";
+import { runRevision, runTask, runTime, useRunRefresh } from "./runHistory.ts";
 import { OldRuns } from "./OldRuns.tsx";
 import { useKeyedRead, type Read } from "./read.ts";
 import { useReadRun, type Reading } from "./readRun.ts";
@@ -102,15 +105,18 @@ import {
   CAME_OFF,
   deleteGuard,
   folderWaitWords,
+  isOver,
   nextRunWords,
   nextRunZoneWords,
   omittedWords,
   ofBot,
+  PAUSED,
   ROUTINE_SAID,
   ROUTINE_FILES,
   ROUTINES_EMPTY,
   RUN_CHATS,
   runTimeWords,
+  skipMenuTime,
   skippedTime,
   scheduleLine,
   teamHold,
@@ -143,6 +149,18 @@ const capital = (text: string) => text[0]!.toUpperCase() + text.slice(1);
 /** On the engine, a routine its own bot made says so; a person's or an import's says nothing. */
 const madeWords = (routine: Routine, bot: string) =>
   routine.madeBy === "bot" ? `Made by ${bot}` : null;
+
+// A chat can update behind Routines on every word. Keep loaded rows until their own data
+// changes, but handle presses with the current selection, permissions and editor.
+const CalendarTab = memo(Calendar);
+const HistoryTab = memo(History);
+function useRowPress<T>(press: (value: T) => void) {
+  const latest = useRef(press);
+  useLayoutEffect(() => {
+    latest.current = press;
+  }, [press]);
+  return useCallback((value: T) => latest.current(value), []);
+}
 
 /** The view's tab: Schedule, one of Calendar's spans, or History. */
 const isCalendar = (mode: RoutinesMode): mode is "day" | "3day" | "week" =>
@@ -438,6 +456,7 @@ function Page({
   const viewer = viewerZone();
   const { workMachines } = useClawtrateState();
   const lost = routine.files?.some((file) => file.lost) === true;
+  const over = isOver(routine, now);
   const nextZone = routine.schedule.kind === "at" ? null : nextRunZoneWords(routine, now, on);
   const { skipAt } = routine;
   const skipping = routine.skipAction === "undo";
@@ -461,7 +480,7 @@ function Page({
               <span className="glyph" data-state="working" aria-hidden="true" />
               Running since {when(routine.runningAt, now, viewer)}
             </>
-          ) : !routine.enabled ? (
+          ) : !routine.enabled && !over ? (
             routine.pausedReason === "imported" ? (
               routine.movedHere ? (
                 CAME_OFF
@@ -469,7 +488,7 @@ function Page({
                 BRING_WORDS.routinePaused(routine.importedFrom)
               )
             ) : (
-              "Paused. It won't run until resumed."
+              PAUSED
             )
           ) : lastCutOff(routine) ? (
             <>
@@ -481,6 +500,8 @@ function Page({
               <span className="glyph" data-state="failed" aria-hidden="true" />
               The last run failed.
             </>
+          ) : over ? (
+            overWords(routine, now, awayWait(workMachines, routine))
           ) : routine.schedule.kind === "at" ? (
             "Runs once."
           ) : (
@@ -940,14 +961,21 @@ export function RoutinesView({
   const gateway = state.connection.gatewayUrl ?? "";
   const [announcer, announce] = useAnnouncer();
   // Kept fewer routines than the gateway has: one bot's are read from the gateway when chosen.
-  const [botRead, retryBot] = useKeyedRead(
-    store.omitted > 0 && nav.bot !== null
-      ? // A host started again starts at another target (a random one, so a repeat is only very
-        // unlikely), so a list read before a host restarted is read again.
-        `${gateway}:${state.connection.target}:${nav.bot}:${store.revision}:${store.omitted}`
+  const calendar = isCalendar(nav.mode) && nav.routine === null;
+  const scope = `${JSON.stringify([state.botHomeId, gateway, shownStamp(state.connection)])}:${nav.bot ?? ""}`;
+  const visible = reading.shown && state.connection.status === "connected";
+  const [botList, retryBot] = useKeyedRead(
+    store.omitted > 0 && nav.bot !== null && (!calendar || visible)
+      ? `${scope}:${store.revision}:${store.omitted}`
       : null,
     () => bridge.invoke({ type: "readBotRoutines", botId: nav.bot! }),
   );
+  // Refreshing a bot's list mustn't unmount its calendar and lose the day in view.
+  const [previous, setPrevious] = useState<{ scope: string; read: typeof botList } | null>(null);
+  if (calendar && botList.status === "ready" && previous?.read !== botList)
+    setPrevious({ scope, read: botList });
+  const botRead =
+    calendar && botList.status === "loading" && previous?.scope === scope ? previous.read : botList;
 
   const fromBot = store.omitted > 0 && botRead.status === "ready" ? botRead.value.routines : [];
   const routine = nav.routine
@@ -1033,12 +1061,12 @@ export function RoutinesView({
     : phone
       ? "Back to bots"
       : "Back to conversation";
-  const listed =
-    store.omitted > 0 && nav.bot !== null
-      ? botRead.status === "ready"
-        ? botRead.value.routines
-        : []
-      : store.routines.filter((each) => nav.bot === null || each.botId === nav.bot);
+  const forBot = botRead.status === "ready" ? botRead.value.routines : undefined;
+  const listed = useMemo(() => {
+    if (nav.bot === null) return store.routines;
+    if (store.omitted > 0) return forBot ?? [];
+    return store.routines.filter((each) => each.botId === nav.bot);
+  }, [store.routines, store.omitted, nav.bot, forBot]);
   const count = listed.length;
   const refresh = () => void bridge.invoke({ type: "refreshRoutines" });
   const stale = store.status === "error" && store.routines.length > 0 && (
@@ -1418,6 +1446,14 @@ export function RoutinesView({
       },
     });
   };
+  const addOnDay = useRowPress(onDay);
+  const showRoutine = useRowPress(openRoutine);
+  const showPage = useRowPress((id: string) => onNav({ ...nav, routine: id, run: null }));
+  const showRun = useRowPress((run: RoutineRun) => onNav({ ...nav, routine: run.jobId, run }));
+  const showSpan = useRowPress((days: keyof typeof SPAN_MODE) =>
+    onNav({ ...nav, mode: SPAN_MODE[days] }),
+  );
+  const runOwner = useCallback((id: string) => ownerOf(bots, id), [bots]);
   const rowEntries = (routine: Routine): MenuEntry[] => {
     const choice = skipCommand(routine);
     const item = (label: string, icon: ReactNode, act: () => void, tone?: "danger"): MenuEntry => ({
@@ -1434,26 +1470,32 @@ export function RoutinesView({
       item(editorEntry(routine), <EditIcon />, () => edit({ mode: "edit", routine })),
       ...(routine.cantReword
         ? []
-        : [
-            {
-              kind: "item" as const,
-              label: routine.enabled ? "Run now" : "Run once now",
-              icon: <RunIcon />,
-              disabled: review?.status !== "ready" || newer,
-              note: newer
-                ? "This routine just changed."
-                : review?.status === "blocked"
-                  ? review.why
-                  : review?.status === "failed"
-                    ? review.error
-                    : "Sends its instruction to the bot now, for real.",
-              onSelect: () => {
-                if (review?.status !== "ready" || newer) return;
-                setMenu(null);
-                void actions.runNow(routine, false, review.runGuard);
+        : routine.unconfirmedTeam || teamHold(routine)
+          ? [
+              item("Runs and details", <ClockIcon />, () =>
+                onNav({ ...nav, routine: routine.id, run: null }),
+              ),
+            ]
+          : [
+              {
+                kind: "item" as const,
+                label: routine.enabled ? "Run now" : "Run once now",
+                icon: <RunIcon />,
+                disabled: review?.status !== "ready" || newer,
+                note: newer
+                  ? "This routine just changed."
+                  : review?.status === "blocked"
+                    ? review.why
+                    : review?.status === "failed"
+                      ? review.error
+                      : "Sends its instruction to the bot now, for real.",
+                onSelect: () => {
+                  if (review?.status !== "ready" || newer) return;
+                  setMenu(null);
+                  void actions.runNow(routine, false, review.runGuard);
+                },
               },
-            },
-          ]),
+            ]),
       ...(choice
         ? [
             {
@@ -1461,7 +1503,7 @@ export function RoutinesView({
               label: choice.skip ? "Skip next run" : "Undo skip",
               icon: <ClockIcon />,
               note: choice.skip
-                ? runTimeWords(routine, choice.slot, now)
+                ? skipMenuTime(routine, choice.slot, now)
                 : `Skipping ${skippedTime(routine, choice.slot, now)}`,
               disabled: !!actions.skipping[routine.id],
               onSelect: () => {
@@ -1481,13 +1523,6 @@ export function RoutinesView({
     ["Calendar", span],
     ["History", "history"],
   ];
-  // As routines run, History reads its first page again.
-  const ranRevision = store.routines
-    .map(
-      (each) =>
-        `${each.id}:${each.lastRunAt}:${each.lastTurn}:${each.waitsOn}:${each.runsToCome}:${each.runningAt}:${each.waitingSessionKey}`,
-    )
-    .join(",");
   const firstEver = admin && store.routines.length === 0 && store.omitted === 0 && nav.bot === null;
 
   return (
@@ -1564,6 +1599,7 @@ export function RoutinesView({
             actions={actions}
             narrow={narrow}
             held={team.owns}
+            over={isOver(live, now)}
             onEdit={() => edit({ mode: "edit", routine: live })}
             onDelete={() => remove(live)}
             removesNow={deletesAtOnce(state.connection)}
@@ -1643,7 +1679,13 @@ export function RoutinesView({
                 </p>
               )}
               {live && <SwitchNoteLine note={said?.note} />}
-              {live && <RunNoteLine note={said?.run} routine={live} />}
+              {live && (
+                <RunNoteLine
+                  note={said?.run}
+                  routine={live}
+                  paused={!live.enabled && !isOver(live, now)}
+                />
+              )}
               {live && <RunAtLimit key={live.id} routine={live} actions={actions} />}
               {team.failed !== null && (
                 <Retry
@@ -1817,28 +1859,28 @@ export function RoutinesView({
                 onRetry={retryBot}
               />
             ) : mode === "history" ? (
-              <History
+              <HistoryTab
                 gateway={gateway}
                 target={state.connection.target}
                 bot={nav.bot}
-                revision={ranRevision}
+                revision={store.routines.map(runRevision).join(",")}
                 now={now}
-                ownerOf={(id) => ownerOf(bots, id)}
-                onOpen={(run) => onNav({ ...nav, routine: run.jobId, run })}
+                ownerOf={runOwner}
+                onOpen={showRun}
               />
             ) : isCalendar(mode) ? (
-              <Calendar
-                gateway={gateway}
+              <CalendarTab
+                scope={visible ? scope : null}
                 routines={listed}
                 botId={nav.bot}
                 bots={bots}
                 days={SPAN_DAYS[mode]}
-                onDays={(days) => onNav({ ...nav, mode: SPAN_MODE[days] })}
+                onDays={showSpan}
                 now={now}
-                onOpen={openRoutine}
-                onOpenPage={(id) => onNav({ ...nav, routine: id, run: null })}
-                onOpenRun={(run) => onNav({ ...nav, routine: run.jobId, run })}
-                onAdd={admin ? onDay : null}
+                onOpen={showRoutine}
+                onOpenPage={showPage}
+                onOpenRun={showRun}
+                onAdd={admin ? addOnDay : null}
               />
             ) : (
               <>
@@ -2015,6 +2057,7 @@ function PageActions({
   actions,
   narrow,
   held,
+  over,
   onEdit,
   onDelete,
   removesNow,
@@ -2024,6 +2067,8 @@ function PageActions({
   narrow: boolean;
   /** Its page has Resume and Run once now itself, once they work (`TeamRecovery`). */
   held: boolean;
+  /** One-time, and its time has passed: there is nothing to resume (`isOver`). */
+  over: boolean;
   onEdit: () => void;
   onDelete: () => void;
   /** Delete goes at once, with Undo after (`ConnectionState.routineRestore`). */
@@ -2049,7 +2094,7 @@ function PageActions({
       )}
       {!narrow && (
         <>
-          {!held && (
+          {!held && !over && (
             <button
               type="button"
               className="button"
@@ -2089,7 +2134,7 @@ function PageActions({
             actions,
             { edit: onEdit, remove: onDelete, removesNow },
             () => setMore(null),
-            narrow ? [...(held ? [] : ["pause" as const]), "edit", "delete"] : ["delete"],
+            narrow ? [...(held || over ? [] : ["pause" as const]), "edit", "delete"] : ["delete"],
           )}
           onClose={(refocus) => {
             if (refocus) more.focus();
