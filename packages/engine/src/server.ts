@@ -4191,7 +4191,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       waitsAsSent: true,
       ...(given.includes("operate") && { handTo: {}, branchTask: true }),
       botTeams: { proposals: true, open: true },
-      ...(APPS_OFF === undefined && { apps: true as const, appsStay: true as const }),
+      ...(APPS_OFF === undefined && {
+        apps: true as const,
+        appsStay: true as const,
+        pageEdits: true as const,
+      }),
       shellChanges: true,
       // A machine's own bots may be moved here on its link (`move.ts`), while this takes them.
       // One moved here keeps its weekly limit, and arrives with all that limits it.

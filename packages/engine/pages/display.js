@@ -21,7 +21,7 @@
   const tell = (data) => parent.postMessage({ clawtratePage: true, ...data }, "*");
   // The check of a page's values (#3918): at most 1,000 keys and 32 KiB of UTF-8, keys and values
   // together, each entry exactly a key and a value of text. Anything else is null. It is written the
-  // same in worker.js, display.js and packages/core/src/apps.ts, and
+  // same in worker.js, display.js and packages/core/src/page-merge.ts, and
   // packages/ui/test/page-values.test.ts holds the three to one table of cases.
   // The worker holds no more than it allows, so what it sends passes; anything that doesn't is
   // passed on as nothing, never as an empty set.
@@ -92,6 +92,30 @@
   let logs = 0;
   // Whether the host opened the page as an app, and what it has written since the last tick.
   let asApp = false;
+  let synced = false;
+  let idle;
+  let editing = false;
+  let pointerDown = false;
+
+  // Blur can be the start of a click. Wait for the worker to handle that click and flush storage.
+  function edit(type) {
+    if (type === "pointerdown") pointerDown = true;
+    if (type === "pointerup" || type === "pointercancel") pointerDown = false;
+    if (!editing) tell({ editing: true });
+    editing = true;
+    clearTimeout(idle);
+    idle = setTimeout(() => {
+      if (
+        pointerDown ||
+        (!editedFields.size &&
+          document.activeElement?.matches(
+            "textarea,select,input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset])",
+          ))
+      )
+        return;
+      worker?.postMessage({ idle });
+    }, 100);
+  }
   let writes = 0;
   // The host gives the page a place of one size, which it fills and scrolls in.
   let fills = false;
@@ -144,7 +168,10 @@
   // Only the display sees browser edits. A worker's redraw can clear a field or remove it,
   // but cannot report an edit. Keep comparisons here and send only the flag.
   const originalFields = new WeakMap();
-  // An empty value can be the person's edit, or the page clearing a field after Save.
+  let keepsValues = false;
+  let wrote = false;
+  const choice = 'select,input[type=checkbox],input[type=radio],[role="switch"]';
+  // A page can clear an Add field itself. The person typing the same value is still an edit.
   const editedFields = new Map();
   const savingFields = new Map();
   function fieldState(field) {
@@ -161,22 +188,32 @@
   function observeField(field) {
     if (!editedFields.has(field)) originalFields.set(field, fieldState(field));
   }
+  function sameGroup(field, other) {
+    return (
+      field.type === "radio" &&
+      field.name &&
+      other?.type === "radio" &&
+      field.name === other.name &&
+      field.form === other.form
+    );
+  }
   function checkFields(saved, resetForm) {
     if (!editedFields.size) return;
-    for (const [field, cleared] of editedFields) {
+    for (const [field, typed] of editedFields) {
       // A partial number such as "-" still shows in the field, but its value is empty.
       if (field.isConnected && field.type === "number" && field.validity.badInput) continue;
       const now = fieldState(field);
       if (
         field === saved ||
+        sameGroup(field, saved) ||
         !field.isConnected ||
-        (resetForm && field.form === resetForm) ||
-        (now === "" && !cleared) ||
-        now === originalFields.get(field)
+        (!keepsValues &&
+          ((resetForm && field.form === resetForm) || (now === "" && typed !== ""))) ||
+        (now === originalFields.get(field) && (!wrote || now !== typed || field.matches(choice)))
       ) {
         editedFields.delete(field);
         observeField(field);
-      } else if (cleared && now !== "") editedFields.set(field, false);
+      } else if (typed !== now) editedFields.set(field, undefined);
     }
     if (!editedFields.size) tell({ edited: false });
   }
@@ -185,7 +222,10 @@
     const toggle = event.type === "click";
     const field = toggle ? event.target.closest?.('[role="switch"]:not(input)') : event.target;
     if (!originalFields.has(field)) return;
-    editedFields.set(field, fieldState(field) === "");
+    if (field.type === "radio" && field.name)
+      for (const other of body.querySelectorAll('input[type="radio"]'))
+        if (sameGroup(field, other)) editedFields.set(other, undefined);
+    editedFields.set(field, fieldState(field));
     // A custom switch changes on the worker's next draw. Native fields have changed already.
     if (!toggle) checkFields();
     if (editedFields.has(field)) tell({ edited: true });
@@ -699,7 +739,17 @@
         }
         const target = event.target;
         const id = identity.get(target);
-        if (!id || !worker) return;
+        if (!worker) return;
+        if (
+          asApp &&
+          /^(focusin|focusout|pointerdown|pointerup|pointercancel|keydown|click|input|change)$/.test(
+            type,
+          )
+        ) {
+          if (type !== "focusin" && type !== "focusout") synced = false;
+          edit(type);
+        }
+        if (!id) return;
         const props = {};
         for (const key of [
           "key",
@@ -732,7 +782,7 @@
           // Checking any other member in an older paint would uncheck the new selection.
           if (target.type === "radio" && target.name)
             for (const other of body.querySelectorAll('input[type="radio"]'))
-              if (other.name === target.name) edits.set(other, edit);
+              if (sameGroup(target, other)) edits.set(other, edit);
         }
         let toggle;
         if (type === "click" && event.isTrusted) {
@@ -909,6 +959,9 @@
   }
   function start(data) {
     asApp = typeof data.app === "object" && data.app !== null;
+    // A page that writes on startup must not bounce between two devices on every refresh.
+    synced = data.app?.synced === true;
+    keepsValues = data.app?.keepsValues === true;
     fills = data.fills === true;
     resting = asApp && data.resting === true;
     // The page, and what a component draws it in, reach every edge of the place, however little
@@ -1024,9 +1077,20 @@
         settled = true;
         lookAgain();
       }
+      if (editing && msg.idle === idle) {
+        editing = false;
+        tell({ editing: false });
+      }
       if (msg.kept) {
         const kept = pageValuesOf(msg.kept);
-        if (kept) tell({ kept });
+        if (kept) {
+          wrote = keepsValues;
+          if (!synced) tell({ kept });
+          const field = nodes.get(msg.field);
+          // shortcut: a page that writes something else as a choice changes loses that choice to a restart, ask the page itself once that happens to somebody
+          if (keepsValues && field?.matches(choice) && edits.get(field) === msg.edit)
+            checkFields(field);
+        }
       }
       if (asApp && Number.isSafeInteger(msg.appWrite?.n)) {
         const { n } = msg.appWrite;

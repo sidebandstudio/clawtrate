@@ -181,6 +181,21 @@ function Preview({
   edit: PreviewEdit | undefined;
   clearsSkip: boolean;
 }) {
+  // A new or changed interval starts at Save. Keep its preview current even while
+  // the person leaves the form open without typing.
+  const interval = draft.when === "every" && !draft.cron.trim();
+  const [minute, setMinute] = useState(now);
+  useEffect(() => {
+    if (!interval) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = () => {
+      const at = Date.now();
+      setMinute(at);
+      timer = setTimeout(tick, 60_000 - (at % 60_000));
+    };
+    tick();
+    return () => clearTimeout(timer);
+  }, [interval]);
   const routine = edit?.current;
   const skipAt = routine?.skipAt;
   const current = useNowUntil([skipAt]);
@@ -201,7 +216,7 @@ function Preview({
           text: `Next run · ${next === null ? nextRunWords(routine, current) : previewTime(routine, next, current)}`,
           hasNext: true,
         }
-      : nextRunLine(draft, now, on, engine, edit, saved ?? undefined);
+      : nextRunLine(draft, interval ? minute : now, on, engine, edit, saved ?? undefined);
   return (
     <p className="r-preview" aria-live={hasNext ? "polite" : undefined} data-testid="preview">
       <ClockIcon />
