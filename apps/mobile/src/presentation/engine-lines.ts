@@ -10,6 +10,7 @@
 
 import type { EngineLine } from "@clawtrate/core";
 import {
+  branchWords,
   engineLineWords,
   freshStartWords,
   type EngineLineWords,
@@ -36,7 +37,10 @@ export type BotOwnLine = Extract<
 >;
 
 /** A line's words, with the `title` above them where the line has one. */
-export type ShownEngineLine = EngineLineWords & { title?: string };
+export type ShownEngineLine = EngineLineWords & {
+  title?: string;
+  branch?: { taskId: string; messageId: string; title: string; open: boolean };
+};
 
 /**
  * The words of a line the phone draws, `bot` its task's bot's name, or null for one it doesn't.
@@ -47,6 +51,20 @@ export const shownEngineLine = (
   bot: string,
   machine?: string,
 ): ShownEngineLine | null => {
+  if (line.kind === "branched-from") {
+    const { before, title, after } = branchWords(line);
+    return {
+      before,
+      path: null,
+      after,
+      branch: {
+        taskId: line.taskId,
+        messageId: line.messageId,
+        title,
+        open: line.state === "open",
+      },
+    };
+  }
   if (line.kind === "fresh-start") {
     const { title, line: under } = freshStartWords(line, bot);
     return { title, before: under, path: null, after: "" };

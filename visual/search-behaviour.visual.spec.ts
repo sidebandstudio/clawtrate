@@ -5,12 +5,24 @@
 // the palette is checked against a real engine in e2e-engine/search.spec.ts.
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { expect, test, type Page } from "@playwright/test";
+import { savedRecord } from "../packages/ui/src/appearance/theme-file.ts";
+import { THEMES, type Theme } from "../packages/ui/src/appearance/themes.ts";
 import { contextFor, openFixture, OTTO_DISK, settingsPage, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const DRAWER = SIZES.find((size) => size.name === "1100")!;
 const PHONE = SIZES.find((size) => size.phone)!;
 const BASE = `gateway=on&scene=main&${OTTO_DISK}&search=on&routines=on`;
+
+const iris = THEMES.find((theme) => theme.id === "iris")!;
+/** A theme whose selected color is fully transparent. */
+const CLEAR: Theme = {
+  ...iris,
+  id: "custom-c0dec0dec0dec0de",
+  name: "Harbour",
+  saved: true,
+  light: { ...iris.light, tokens: { "--bg-selected": "#ffffff00" } },
+};
 
 const palette = (page: Page) => page.getByTestId("search-palette");
 const field = (page: Page) => palette(page).getByRole("combobox", { name: "Search" });
@@ -907,6 +919,29 @@ test("F-033: Enter that confirms an input method's text doesn't open the active 
 test.describe("at phone width", () => {
   test.use(contextFor(PHONE, "light"));
 
+  test("#7410: the selected result stays visible with a transparent fill", async ({ page }) => {
+    await page.addInitScript(
+      ({ record, id }) => {
+        localStorage.setItem("clawtrate.saved-themes", JSON.stringify([record]));
+        localStorage.setItem("clawtrate.themes", JSON.stringify({ dark: id, light: id }));
+      },
+      { record: savedRecord(CLEAR), id: CLEAR.id },
+    );
+    await search(page, "router");
+    const task = options(page, "tasks").first();
+    const message = options(page, "messages").first();
+    await expect(message).toBeVisible();
+    await expect(task).toHaveAttribute("aria-selected", "true");
+    await expect(task).toHaveCSS("background-color", "rgba(255, 255, 255, 0)");
+    await expect(task).toHaveCSS("outline-style", "solid");
+    await page.keyboard.press("ArrowDown");
+    await expect(field(page)).toBeFocused();
+    await expect(task).toHaveCSS("outline-style", "none");
+    await expect(message).toHaveAttribute("aria-selected", "true");
+    await expect(message).toHaveCSS("outline-style", "solid");
+    await expect(message).toHaveCSS("outline-width", "2px");
+  });
+
   test("F-033: Tab reaches Cancel, and Enter on it closes search without opening a result", async ({
     page,
   }) => {
@@ -1088,14 +1123,20 @@ test("F-033: routines load a page at a time, and a list that changed between pag
   await expect(options(page, "routines").filter({ hasText: /more routines/ })).toHaveCount(0);
 });
 
-test("F-033: files are searched per bot, names only, and only a refusal has a line, with its retry", async ({
+test("F-033: file names are searched per bot, a partial search has a line and only a refusal offers retry", async ({
   page,
 }) => {
   await search(page, "md", `${BASE}&src=filesfail,filescap`);
   const files = group(page, "files");
-  await expect(files.locator(".s-group-lines")).toHaveText(
+  const lines = files.locator(".s-group-lines .s-line");
+  const partial = "Not all of Otto's files were searched.";
+  await expect(lines).toHaveText([
+    partial,
     "Pip: the gateway refused the search: permission denied.",
-  );
+  ]);
+  await expect(options(page, "files").filter({ hasText: "Try again" })).toHaveText([
+    "Try again for Pip",
+  ]);
   for (const words of [
     "Names the gateway returned from the workspaces of",
     "Some folders may be skipped.",
@@ -1113,7 +1154,7 @@ test("F-033: files are searched per bot, names only, and only a refusal has a li
   );
   await expect(palette(page)).toBeVisible();
   await options(page, "files").filter({ hasText: "Try again for Pip" }).click();
-  await expect(files).not.toContainText("Pip: the gateway refused");
+  await expect(lines).toHaveText([partial]);
   await options(page, "files")
     .filter({ hasText: /^Show all \d+ files$/ })
     .click();

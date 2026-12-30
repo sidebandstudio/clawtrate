@@ -2382,6 +2382,7 @@ button.b-open > .icon {
   color: var(--text-muted);
 }
 
+.b-delete-lead + .b-delete-lead,
 [data-testid="delete-teams"] > .b-delete-lead {
   margin-top: 8px;
   overflow-wrap: anywhere;
@@ -3635,6 +3636,10 @@ button.b-open > .icon {
   font-size: var(--text-sm);
   line-height: 1.45;
   color: var(--text-faint);
+}
+
+#bot-ask-first-line {
+  white-space: pre-line;
 }
 
 /* What the bot may do on its Mac, under that switch (MacLevel.tsx). */

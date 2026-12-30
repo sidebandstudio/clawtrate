@@ -440,6 +440,7 @@ const WRITES_NOT = [
   // The app's own records, settings and versions leave its chat alone.
   ...["app.save", "app.rename", "app.pin", "app.opened", "app.remove", "app.write", "app.undo"],
   ...["app.values.set", "app.version.use", "app.version.setAside", "app.access.set"],
+  "widget.remove",
   // A file on from its first piece, by the person who began it.
   ...["file.put.piece", "file.put.end", "file.keep", "file.drop"],
   // A call on from its start.
@@ -490,6 +491,7 @@ const WRITES_NOT = [
   ...["person.invite.cancel", "person.device.code", "device.code.create", "device.revoke"],
   ...["device.join.answer", "device.here", "device.rename", "device.owner.set"],
   ...["device.owner.ask", "device.owner.get", "device.owner.drop", "device.owner.unmark"],
+  "device.activity.set",
   "device.push.set",
   ...["device.push.clear", "machine.code.create", "machine.remove", "machine.move.allow"],
   "machine.models",
@@ -543,6 +545,7 @@ describe("#3617: a device nobody marked, with a team", () => {
       "call.heard",
       "call.settle",
       "connection.understands",
+      "device.activity.set",
       "device.here",
       "device.owner.ask",
       "device.owner.drop",
@@ -818,6 +821,29 @@ describe("#3617: what waits in a chat, in each app's list", () => {
       e.ask(turnId, "approval", { ownerOnly: true });
       const { me, marked } = e.peers;
       expect(await waits({ me, marked }, taskId)).toEqual({ me: "approval", marked: "approval" });
+    }
+  });
+
+  it("#8155: only the writer sees a helper's unanswered question after Stop, and a secret stays closed", async () => {
+    const e = await engine();
+    e.team();
+    const members = ["ada", "bo"].map((botId) => ({ botId, role: "Plans" }));
+    const team = { name: "Trips", leadBotId: "ada", route: "open", members };
+    const teamId = e.done("botTeam.create", team).receipt.made[0]!;
+    const taskId = String(e.done("botTeam.chat", { teamId }, FROM.kit).events[0]!.taskId);
+    const lead = e.running(taskId, FROM.kit);
+    for (const secret of [false, true]) {
+      const { turnId } = e.starts(lead, "bo");
+      e.ask(turnId, "question", { secret });
+      e.done("turn.end", { turnId, status: "stopped" });
+    }
+    for (const [name, peer] of Object.entries(e.peers)) {
+      const { value } = await request(peer, "botTeam.asked", { taskId }, "read");
+      const { asked } = value as { asked: Frame[] };
+      expect(
+        asked.map((item) => item.openQuestion),
+        name,
+      ).toEqual([name === "kit", false]);
     }
   });
 
@@ -1223,7 +1249,10 @@ describe("#3617: a routine is the person's its words are from", () => {
       return request(peer, "checkin.create", { ...words, schedule, files });
     };
     const NOTHING = { ok: true, value: { uses: [], choose: [] } };
-    const NOT_HERE = { ok: false, reason: "That file is not in this task." };
+    const NOT_HERE = {
+      ok: false,
+      reason: "A file chosen for this routine isn't here any more. Remove it and add it again.",
+    };
 
     // With no team, every device that may change routines is the one person's.
     const alone = chatWith(FROM.me);
@@ -1593,4 +1622,20 @@ it("#3617: on an engine with one person nothing of whose a chat is shows and not
     expect(JSON.stringify([tasks, routines])).not.toMatch(/"(cantWrite|cantReword|whose)"/);
     e.end(turnId);
   }
+});
+
+it("#8156: only the person who can write in the source chat can branch it and write in the new one", async () => {
+  const e = await engine();
+  e.team();
+  const { taskId, turnId } = e.running(e.chat(FROM.sam), FROM.sam);
+  e.done("turn.hand", { turnId, told: [] });
+  const messageId = randomUUID();
+  e.done("turn.message", { turnId, messageId, text: "Here", whole: true });
+  e.end(turnId);
+  for (const peer of [e.peers.me, e.peers.kit])
+    expect(await request(peer, "task.branch", { taskId, messageId })).toMatchObject(chatOf("sam"));
+  const result = await request(e.peers.sam, "task.branch", { taskId, messageId });
+  expect(result).toMatchObject({ ok: true });
+  const [key] = result.made as string[];
+  expect(e.record.view((state) => chatPerson(state, key!))).toBe("sam");
 });

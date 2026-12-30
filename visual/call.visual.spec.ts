@@ -17,6 +17,7 @@ import {
   THEMES,
   type Theme,
 } from "./fixture.ts";
+import { STILL_MS } from "../packages/ui/src/cards/still.ts";
 import { TASK, type Fixture } from "./link-chips-helpers.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -1503,7 +1504,11 @@ for (const theme of THEMES)
         await expect(state(page)).toContainText("Waiting for you");
         await expect(hears(page)).toHaveText("Not listening · answer on the card");
         expect(await listener(page)).toMatchObject({ microphoneOn: false });
-        await expect(page.getByTestId("question-card")).toBeVisible();
+        const question = page.getByTestId("question-card");
+        await expect(question).toBeVisible();
+        // The call clock is paused. Show the question once its choices are available.
+        await run(page, STILL_MS);
+        await expect(question.getByRole("radio").first()).toBeEnabled();
         await shoot(page, "asking");
       });
 

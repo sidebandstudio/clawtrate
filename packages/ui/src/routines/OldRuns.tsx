@@ -2,7 +2,12 @@
 // one Undo (#5365). Nothing is settled before the person asks. The engine says which are old and at
 // rest, for the count and again for the press.
 import { useRef, useState, type RefObject } from "react";
-import type { ArchivedTogether, ConnectionState, Routine } from "@clawtrate/core";
+import {
+  openServiceWaits,
+  type ArchivedTogether,
+  type ConnectionState,
+  type Routine,
+} from "@clawtrate/core";
 import { useBridge } from "../bridge.tsx";
 import { leavesHere } from "../gone-chat.ts";
 import type { useActionRunner } from "../RailActions.tsx";
@@ -94,7 +99,23 @@ export function OldRuns({
         stays((key) => !settled.has(key));
         const count = archived.reduce((sum, each) => sum + each.keys.length, 0);
         const said = failed ? OLD_RUNS_WORDS.settledSome : OLD_RUNS_WORDS.settled;
-        if (count > 0) notices.tell({ tone: "info", text: said(count), ...undo(archived) });
+        // Only name a choice still visible to this person on the computer they asked.
+        const current = bridge.getState();
+        const remaining = new Set(keys);
+        for (const batch of archived) for (const key of batch.keys) remaining.delete(key);
+        const stayed =
+          left && current.connection.target === target && current.connection.gatewayId === gatewayId
+            ? Object.values(current.tasksByBot)
+                .flat()
+                .filter((task) => remaining.has(task.key) && openServiceWaits(task).length > 0)
+                .map((task) => `“${task.title}” stayed open.`)
+                .join(" ")
+            : "";
+        if (count > 0) {
+          const line = said(count);
+          const text = stayed ? `${line}${failed ? "" : "."} ${stayed}` : line;
+          notices.tell({ tone: "info", text, ...undo(archived) });
+        } else if (stayed) notices.tell({ tone: "info", text: stayed });
         // With none left, another device has settled them, and the offer just goes.
         else if (left) notices.tell({ tone: "info", text: OLD_RUNS_WORDS.none });
         if (document.activeElement === buttonRef.current) heading.current?.focus();

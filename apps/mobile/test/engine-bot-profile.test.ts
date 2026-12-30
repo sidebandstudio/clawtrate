@@ -39,8 +39,10 @@ import { modifierOf } from "./expo-ui-modifiers.ts";
 import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 
 vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
+const sheet = vi.hoisted(() => vi.fn());
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
+  ActionSheetIOS: { showActionSheetWithOptions: sheet, dismissActionSheet: vi.fn() },
   AppState: { addEventListener: () => ({ remove: () => {} }) },
   View: "View",
   Text: "Text",
@@ -460,6 +462,22 @@ describe("a bot's profile on the engine", () => {
     }
   });
 
+  it("#8274: returning from Personality brings back the unfinished job", async () => {
+    const view = await profile(await pip());
+    await waitFor(
+      () => ids(view).includes("bot-job-change") && ids(view).includes("profile-SOUL.md"),
+    );
+    await pressButton(view, "bot-job-change");
+    const field = () => view.root.findByProps({ testID: "bot-job-field" });
+    const draft = "Tends the orchard.";
+    await act(async () => field().props.onChangeText(draft));
+    await pressButton(view, "profile-SOUL.md");
+    await waitFor(() => ids(view).includes("profile-document"));
+    const back = view.root.findAll((node) => (node.type as unknown) === "BackButton").at(-1)!;
+    await act(async () => back.props.onPress({ nativeEvent: {} }));
+    expect(field().props.value).toBe(draft);
+  });
+
   it("#1522: saving a bot's job on its profile reads its personality again", async () => {
     const chosen = await pip();
     const view = await profile(chosen);
@@ -514,7 +532,7 @@ describe("a bot's profile on the engine", () => {
         },
       }));
     });
-    expect(tree(view)).toContain("Pip asks you before it changes anything or runs a command.");
+    expect(tree(view)).toContain("Pip asks before it changes anything or runs a command.");
   });
 
   it("#6942: Ask before changes says what the bot does on, off, and off with a rule to ask", async () => {
@@ -523,7 +541,7 @@ describe("a bot's profile on the engine", () => {
     const says = (words: string) =>
       view.root.findAll((node) => node.children.some((child) => child === words)).length > 0;
     const on =
-      "Pip asks you before it changes anything or runs a command that changes something, unless that was already allowed.";
+      "Pip asks before it changes anything or runs a command that changes something, unless that was already allowed.";
     const off = "Pip can change or delete files and run commands without checking with you.";
     expect(says(on)).toBe(true);
     await act(async () =>
@@ -570,6 +588,29 @@ describe("a bot's profile on the engine", () => {
     let stack = row.parent!;
     while (stack.type !== ("VStack" as never)) stack = stack.parent!;
     expect(stack.findAll((node) => node.children.includes("Ask before changes"))).not.toEqual([]);
+  });
+
+  it("#8198: entering Memory asks before losing a changed job and Keep editing leaves it intact", async () => {
+    const view = await profile(await pip());
+    await waitFor(
+      () => ids(view).includes("bot-job-change") && ids(view).includes("profile-memories"),
+    );
+    await pressButton(view, "bot-job-change");
+    const field = () => view.root.findByProps({ testID: "bot-job-field" });
+    const draft = "Save the seeds.";
+    await act(async () => field().props.onChangeText(draft));
+    await pressButton(view, "profile-memories");
+    expect(sheet).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Discard changes?", options: ["Discard", "Keep editing"] }),
+      expect.any(Function),
+    );
+    await act(async () => sheet.mock.lastCall![1](1));
+    expect(field().props.value).toBe(draft);
+    expect(ids(view)).not.toContain("memory-list");
+    await pressButton(view, "profile-memories");
+    await act(async () => sheet.mock.lastCall![1](0));
+    expect(ids(view)).toContain("memory-list");
+    expect(ids(view)).not.toContain("bot-job-field");
   });
 
   it("#4412: Uses your profile is the system's switch, not a hosted one, and saves both choices to the bot after a visit to its memory", async () => {

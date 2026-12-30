@@ -859,6 +859,8 @@ for (const size of [
       const wide = (await field.boundingBox())!.width;
       if (size.phone) expect(wide).toBeGreaterThan(170);
       await field.press("Tab");
+      await expect(palette.getByRole("button", { name: "Unread" })).toBeFocused();
+      await page.keyboard.press("Tab");
       if (size.phone) {
         await expect(palette.getByRole("button", { name: "Cancel" })).toBeFocused();
         await page.keyboard.press("Tab");

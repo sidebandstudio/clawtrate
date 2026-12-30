@@ -169,6 +169,32 @@ describe("F-739: unsaved instructions are kept across a closed window and a relo
     expect(button("Save")!.props.disabled).toBe(true);
   });
 
+  it.each([false, true])(
+    "#7955: Save clears only the older draft adopted in memory when storage is full (newer edit: %s)",
+    async (newer) => {
+      const key = "clawtrate.instructions-draft.engine-a\npip";
+      const old = { text: "Plans my week.", base: read("AGENTS.md", "Waters the beds.") };
+      storage.set(key, JSON.stringify({ "AGENTS.md": old }));
+      const page = await open(10);
+      const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+        throw new Error("Full");
+      });
+      try {
+        await act(async () => page.adoptInstructions("engine-a", [{ id: "pip", createdAt: 10 }]));
+        expect(full).toHaveBeenCalled();
+        if (newer)
+          storage.set(key, JSON.stringify({ "AGENTS.md": { ...old, text: "Plans my month." } }));
+        await press("Save");
+        expect(writes).toEqual(["Plans my week."]);
+        expect(page.hasUnsaved("engine-a", "pip", "AGENTS.md", 10)).toBe(newer);
+      } finally {
+        full.mockRestore();
+      }
+      await open(10);
+      expect(field().props.value).toBe(newer ? "Plans my month." : "Waters the beds.");
+    },
+  );
+
   it("F-739: a deleted bot's draft is dropped, and another machine's is its own", async () => {
     await open();
     await type("Plans my week.");
@@ -176,6 +202,74 @@ describe("F-739: unsaved instructions are kept across a closed window and a relo
     expect(page.hasUnsaved("engine-b", "pip")).toBe(false);
     page.forgetInstructions("engine-a", "pip");
     expect((await open()).hasUnsaved("engine-a", "pip")).toBe(false);
+    expect(field().props.value).toBe("Waters the beds.");
+  });
+
+  it.each(["Save", "Cancel"])(
+    "#7971: %s in one window leaves the other window's newer How it works draft after reload",
+    async (action) => {
+      await open(10);
+      await type("Plans my week.");
+      const first = tree!;
+      tree = null;
+      try {
+        await open(10);
+        expect(field().props.value).toBe("Plans my week.");
+        await type("Plans my month.");
+      } finally {
+        if (tree) await act(async () => tree!.unmount());
+        tree = first;
+      }
+      await press(action);
+      expect(writes).toEqual(action === "Save" ? ["Plans my week."] : []);
+      await open(10);
+      expect(field().props.value).toBe("Plans my month.");
+      await press("Cancel");
+      await open(10);
+      expect(field().props.value).toBe("Waters the beds.");
+    },
+  );
+
+  it.each(["Save", "Cancel"])(
+    "#7971: %s of a draft held in memory leaves newer words on disk",
+    async (action) => {
+      const key = "clawtrate.instructions-draft.engine-a\npip";
+      const page = await open(10);
+      const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+        throw new Error("Full");
+      });
+      try {
+        await type("Plans my week.");
+      } finally {
+        full.mockRestore();
+      }
+      const newer = {
+        text: "Plans my month.",
+        base: read("AGENTS.md", "Waters the beds."),
+        createdAt: 10,
+      };
+      storage.set(key, JSON.stringify({ "AGENTS.md": newer }));
+      await press(action);
+      expect(page.hasUnsaved("engine-a", "pip", "AGENTS.md", 10)).toBe(true);
+      await open(10);
+      expect(field().props.value).toBe("Plans my month.");
+    },
+  );
+
+  it("#7971: Cancel after running out of space also drops this editor's last stored edit", async () => {
+    await open(10);
+    await type("Plans my week.");
+    const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new Error("Full");
+    });
+    try {
+      await type("Plans my month.");
+      await type("Plans my year.");
+    } finally {
+      full.mockRestore();
+    }
+    await press("Cancel");
+    await open(10);
     expect(field().props.value).toBe("Waters the beds.");
   });
 

@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { sendAgainPrefix } from "@clawtrate/core";
 import { readMeta, writeMeta } from "../schema.ts";
 import { PENDING_EFFECT, RUNNING_EFFECT } from "../effects.ts";
+import { firstAnswer } from "../tasks/first-suggestions.ts";
 import { stmt } from "../statements.ts";
 import { GIVE_CONTROL } from "../bots/mac-level.ts";
 import { STOP_ASKING } from "../bots/stop-asking.ts";
@@ -82,6 +83,10 @@ const HANDOFFS = `(SELECT json_group_array(json_object('taskId', task_id, 'botId
 export const latestAttempt = (h: string) => `(SELECT latest.id FROM turns AS first
     JOIN turns AS latest ON latest.task_id = first.task_id AND latest.message_id = first.message_id
     WHERE first.id = ${h}.turn_id ORDER BY latest.rowid DESC LIMIT 1)`;
+
+/** A reply to a person's handoff `h` must have come back to the chat that asked. */
+export const HANDED_REPLY = `EXISTS (SELECT 1 FROM messages
+  WHERE messages.task_id = h.source_task_id AND messages.from_task = h.task_id)`;
 
 /** The failed turn's retry, as one JSON object; null with none. */
 const RETRY = `(SELECT json_object('at', at, 'subscriptionId', subscription_id, 'state', state,
@@ -489,6 +494,7 @@ type TurnView = Pick<
   | "givingAtStop"
   | "privateAtStop"
   | "attempt"
+  | "finishedOn"
   | "firstAttempt"
   | "recoveriesSince"
   | "turnStart"
@@ -713,7 +719,8 @@ export function turnView(db: DatabaseSync): TurnView {
       const failed = db
         .prepare(
           `SELECT turns.id, turns.ended_at, turns.subscription_id FROM tasks
-             JOIN turns ON turns.task_id = tasks.id AND turns.status = 'failed'
+             JOIN turns ON turns.task_id = tasks.id AND (turns.status = 'failed'
+               OR (turns.status = 'stopped' AND turns.stop_reason = 'limit'))
            WHERE tasks.bot_id = ? ORDER BY turns.ended_at DESC, turns.rowid DESC LIMIT 1`,
         )
         .get(botId);
@@ -854,6 +861,17 @@ export function turnView(db: DatabaseSync): TurnView {
         .get(turnId);
       return row === undefined ? undefined : toAttempt(row);
     },
+    finishedOn: (taskId, model) =>
+      db
+        .prepare(
+          `SELECT DISTINCT ran.subscription_id FROM turns
+             JOIN turn_attempts AS ran ON ran.turn_id = turns.id
+           WHERE turns.task_id = ? AND turns.status = 'finished' AND ran.model = ?
+             AND ran.generation = (SELECT MAX(generation) FROM turn_attempts WHERE turn_id = turns.id)
+             AND ran.subscription_id IS NOT NULL`,
+        )
+        .all(taskId, model)
+        .map((row) => String(row.subscription_id)),
     firstAttempt(turnId) {
       const row = db
         .prepare(
@@ -1546,6 +1564,7 @@ const projectors: Record<string, Projector> = {
       `UPDATE messages SET status = 'whole'
        WHERE task_id = ? AND turn_id = ? AND role = 'bot' AND status = 'streaming'`,
     ).run(event.taskId, turnId);
+    firstAnswer(db, event);
   },
   "turn.cancelled"(db, event) {
     const messageId = value(event, "messageId");
@@ -1648,6 +1667,22 @@ const projectors: Record<string, Projector> = {
        WHERE turn_id = ? AND generation = (SELECT MAX(generation) FROM turn_attempts WHERE turn_id = ?)`,
     ).run(event.occurredAt, turnId, turnId);
   },
+  /**
+   * The task no longer has `model` of its own, which its bot's program doesn't offer: what waits in
+   * it for its bot as it is now, and for that model, is sent for the bot's model and effort instead.
+   */
+  "turn.model.left"(db, event) {
+    const taskId = event.taskId!;
+    const now = sendsFor(db, taskId);
+    if (!now) return;
+    const waiting = db.prepare("SELECT id FROM turns WHERE task_id = ? AND status = 'queued'");
+    for (const { id } of waiting.all(taskId)) {
+      const sent = sentFor(db, String(id));
+      if (!sent || sent.model !== event.payload.model || sent.agent !== now.agent) continue;
+      if (sent.subscription !== now.subscription || sent.worksOn !== now.worksOn) continue;
+      keepSentFor(db, String(id), { ...sent, model: now.model, effort: now.effort });
+    }
+  },
   /** A waiting turn that can't run on what it was sent for: it waits for the person's answer. */
   "turn.held"(db, event) {
     const { turnId, meantFor } = event.payload;
@@ -1707,8 +1742,8 @@ const projectors: Record<string, Projector> = {
   "bot.message"(db, event) {
     db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, created_at, ordinal,
-         calls_before, call_id, brief_json)
-       VALUES (?, ?, 'bot', ?, ?, ?, ?, ?, ?, ?, ?)
+         calls_before, call_id, brief_json, reply_json)
+       VALUES (?, ?, 'bot', ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET text = excluded.text, status = excluded.status
          WHERE messages.status <> 'whole'`,
     ).run(
@@ -1722,6 +1757,7 @@ const projectors: Record<string, Projector> = {
       typeof event.payload.callsBefore === "number" ? event.payload.callsBefore : null,
       callOf(event.payload.call),
       event.payload.brief === undefined ? null : JSON.stringify(event.payload.brief),
+      event.payload.thread === undefined ? null : JSON.stringify(event.payload.thread),
     );
     attemptTo(db, value(event, "turnId"), "accepted", event.occurredAt);
   },

@@ -159,6 +159,9 @@ const ShapeElement = memo(function ShapeElement({ shape, options, closedEyes }: 
   );
 });
 
+/** How far a waiting creature's question may reach past the grid. */
+const QUESTION_ROOM = 4;
+
 /** A fitted creature from the shared avatar scene, drawn on its 40-unit grid. */
 export function Creature({
   choice,
@@ -201,14 +204,16 @@ export function Creature({
   );
 
   const unit = size / 40;
-  // A centred creature's drawing is wider by its overhang on both sides; its box and centre stay.
-  const over = scene.overhang ?? 0;
+  // An Svg clips at its edge: a centred creature's overhang and a waiting one's question get room
+  // past the square. Its box and centre stay.
+  const room = pose === "waiting" ? QUESTION_ROOM : 0;
+  const over = Math.max(scene.overhang ?? 0, room);
   const svg = (id: string, eyes?: AvatarShape) => (
     <Svg
       ref={eyes ? undefined : svgRef}
       width={size + 2 * over * unit}
-      height={size}
-      viewBox={`${-over} 0 ${40 + 2 * over} 40`}
+      height={size + 2 * room * unit}
+      viewBox={`${-over} ${-room} ${40 + 2 * over} ${40 + 2 * room}`}
     >
       <Defs>
         {Object.entries(AVATAR_EYE_CLIP).map(([name, r]) => (
@@ -230,10 +235,12 @@ export function Creature({
       </G>
     </Svg>
   );
-  // The wider drawing is centred in a box of the creature's size, so the Svg takes no style.
+  // The larger drawing is centred in a box of the creature's size, so the Svg takes no style.
   const boxed = (drawing: ReactNode) =>
     over > 0 ? (
-      <View style={{ width: size, height: size, alignItems: "center" }}>{drawing}</View>
+      <View style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}>
+        {drawing}
+      </View>
     ) : (
       drawing
     );

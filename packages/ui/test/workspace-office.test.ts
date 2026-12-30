@@ -441,3 +441,34 @@ it("#6502: an Office file handed over in the chat still opens, and one left mean
     expect(await readArtifact(bridge, request(kind), () => false)).toBeNull();
   }
 });
+
+it.each<[string, string, boolean]>([
+  ["an empty file", "", false],
+  ["a byte order mark alone", "\uFEFF", false],
+  ["one character", "a", true],
+])("#7138: Save stays and Copy needs text with %s", async (_, text, copy) => {
+  const path = "notes.txt";
+  const bytes = Buffer.from(text);
+  const mimeType = "text/plain";
+  const pane = await workspace({
+    [path]: {
+      status: "content",
+      facts: { name: path, path, size: bytes.length, updatedAt: 1, mimeType },
+      reader: "agents.workspace.get",
+      kind: "text",
+      mimeType,
+      bytes: bytes.length,
+      hash: "notes",
+      transfer: { id: null, chunks: 1, data: bytes.toString("base64") },
+    },
+  });
+  try {
+    await pane.open(path);
+    expect(pane.words()).toContain("Save notes.txt");
+    expect(pane.words().includes("Copy the text of notes.txt")).toBe(copy);
+    await pane.press(/^Save notes/);
+    expect(pane.saved).toEqual([{ name: path, data: new Uint8Array(bytes) }]);
+  } finally {
+    await pane.close();
+  }
+});
