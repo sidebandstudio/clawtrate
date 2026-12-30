@@ -2375,7 +2375,9 @@ export function Composer({
   const clearAnswer = useCallback(
     (home: string, words: string, question: string) => {
       const kept = keptEntry(home);
-      if (!kept.words || (kept.words === words && kept.answers === question)) {
+      const same = kept.words === words && kept.answers === question;
+      // Words with no room in the storage left an earlier draft of theirs there.
+      if (!kept.words || same || unkeptDrafts().has(home)) {
         endWhy(home);
         setText("", { answers: null });
         return;

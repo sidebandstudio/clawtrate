@@ -621,6 +621,20 @@ it.each([
   }
 });
 
+it("#7010: a sent answer the storage had no room for leaves none of its earlier words", async () => {
+  const engine = engineId();
+  const reply = Promise.withResolvers<void>();
+  const at = await box(engine, () => reply.promise, asking());
+  await at.type("Nor");
+  room = () => false;
+  await at.type("North");
+  await at.press();
+  await act(async () => reply.resolve());
+  expect(at.value()).toBe("");
+  expect(kept.get(`${ENTRY}engine:${engine}|t1`)).toBeUndefined();
+  await at.close();
+});
+
 it.each(["success", "refusal", "edited"])(
   "#7010: after 30 seconds a late reply respects the draft (%s)",
   async (end) => {
