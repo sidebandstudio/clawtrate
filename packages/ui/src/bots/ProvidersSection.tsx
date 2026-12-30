@@ -15,7 +15,8 @@ import type {
   FolderRemoval,
   GatewayAccount,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { sameStamp } from "@clawtrate/core";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { composing } from "../held-keys.ts";
 import { runsComputer } from "../access.ts";
@@ -27,7 +28,8 @@ import { CheckIcon, ChevronIcon, PlusIcon, TrendIcon } from "../icons.tsx";
 import { requestAgentsPage } from "../setup/agents-page.ts";
 import { SubscriptionSignIn } from "../setup/FirstRun.tsx";
 import { FIRST_RUN_WORDS, toSetUp } from "../setup/first-run-words.ts";
-import { screenStamp, shownStamp } from "../stamp.ts";
+import { keepSheet, keptSheet, sheetKey } from "../kept-sheets.ts";
+import { screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
 import type { SectionView } from "./AccountsSection.tsx";
 import { Confirm } from "./Dialog.tsx";
 import { PROVIDERS_NAME, USAGE_NAME } from "../settings-meta.ts";
@@ -118,16 +120,38 @@ export function useProvidersSection({
     setReturns(asked !== null);
     if (asked !== null) setShown(asked.account);
   }
-  // The page adding a named subscription, open, with the agent chosen on it.
-  const [adding, setAdding] = useState<{ agent: AddAgent } | null>(null);
-  const [editing, setEditing] = useState(false);
-  const [name, setName] = useState("");
-  // The name the edit box opened on: a rename is refused once it isn't the name any more.
-  const [was, setWas] = useState("");
+  // A name belongs to the computer it was typed for, even if the list changes under it.
+  const readOn = accounts.readOn ?? shownStamp(connection);
+  const here = sameStamp(readOn, connection);
+  const [form, setForm] = useState<NameForm | null>(null);
+  const adding = form && "agent" in form ? form : null;
+  const editing = form && "account" in form ? form : null;
   const [error, setError] = useState<string | null>(null);
-  const [pendingAdd, setPendingAdd] = useState<typeof adding>(null);
+  const [pending, setPending] = useState<NameForm | null>(null);
   const [saving, setBusy] = useState(false);
-  const busy = saving || pendingAdd !== null;
+  const busy = saving || pending !== null;
+  if (form && (!samePlace(form.on, connection) || (editing && editing.account !== shown))) {
+    setForm(null);
+    setError(null);
+  }
+  function change(next: NameForm) {
+    const original = "agent" in next ? "" : next.was;
+    keepSheet(next.key, next.name === original ? null : next);
+    setForm(next);
+  }
+  function openName(blank: NameDraft) {
+    if (!here || readOn.gatewayId === null) return;
+    const key = sheetKey(
+      readOn.gatewayId,
+      null,
+      "subscription-name",
+      "agent" in blank ? "" : blank.account,
+    );
+    change({ ...(keptSheet<NameDraft>(key) ?? blank), key, on: readOn });
+  }
+  function discard(draft: NameForm) {
+    if (keptSheet(draft.key) === draft) keepSheet(draft.key, null);
+  }
   const [asking, setAsking] = useState(false);
   // What became of a removed subscription's folder, said on the list whatever it was, with the
   // engine it was removed from and that machine's name then: shown only while that engine is.
@@ -148,15 +172,19 @@ export function useProvidersSection({
     );
   // The page shown now, for an answer that comes after the person moved on.
   const shownNow = useRef(shown);
-  const addingNow = useRef(adding);
+  const formNow = useRef(form);
   // Whether Providers is the section on screen now, and Settings still open: false once it isn't.
   const openNow = useRef(open);
-  useEffect(() => {
+  const stillEditing = (draft: NameForm) =>
+    openNow.current &&
+    formNow.current === draft &&
+    sameStamp(draft.on, bridge.getState().connection);
+  useLayoutEffect(() => {
     shownNow.current = shown;
-    addingNow.current = adding;
+    formNow.current = form;
     openNow.current = open;
   });
-  useEffect(
+  useLayoutEffect(
     () => () => {
       openNow.current = false;
     },
@@ -169,7 +197,7 @@ export function useProvidersSection({
     if (samePlace(placeSeen.current, connection)) return;
     placeSeen.current = connection;
     removals.current += 1;
-    setPendingAdd(null);
+    setPending(null);
     setBusy(false);
     setRemoval(null);
   }, [connection]);
@@ -181,8 +209,7 @@ export function useProvidersSection({
   // Another section shown: back to the list, with nothing being edited or asked.
   if (!open && (shown !== null || adding !== null || editing || asking || removal !== null)) {
     setShown(null);
-    setAdding(null);
-    setEditing(false);
+    setForm(null);
     setAsking(false);
     setError(null);
     setRemoval(null);
@@ -192,8 +219,7 @@ export function useProvidersSection({
   // left nowhere, goes to the page's heading.
   const [closed, setClosed] = useState(0);
   if (!runs && (adding !== null || editing || asking)) {
-    setAdding(null);
-    setEditing(false);
+    setForm(null);
     setAsking(false);
     setClosed(closed + 1);
   }
@@ -212,8 +238,8 @@ export function useProvidersSection({
     flushSync(() => {
       setShown(next);
       setReturns(false);
-      setAdding(null);
-      setEditing(false);
+      if (form) discard(form);
+      setForm(null);
       setAsking(false);
       setError(null);
     });
@@ -229,7 +255,7 @@ export function useProvidersSection({
   const leaveRemoved = () => {
     setShown(null);
     setReturns(false);
-    setEditing(false);
+    setForm(null);
     setAsking(false);
     setError(null);
     requestAnimationFrame(focusLost);
@@ -318,7 +344,7 @@ export function useProvidersSection({
       each.state !== "not-found",
   );
   const canAdd = admin && connection.engine === true && addable.length > 0;
-  if (adding !== null && admin && connection.engine === true) return addPage(adding.agent);
+  if (adding !== null && admin && connection.engine === true) return addPage(adding);
 
   const computer = connection.computer ?? "this computer";
   const missing = (agent: AddAgent) =>
@@ -417,6 +443,7 @@ export function useProvidersSection({
       type="button"
       className="button providers-add"
       data-page="add-subscription"
+      disabled={!here}
       onClick={openAdd}
     >
       <PlusIcon />
@@ -427,33 +454,37 @@ export function useProvidersSection({
 
   function openAdd() {
     setShown(null);
-    setEditing(false);
     setAsking(false);
     setError(null);
-    setName("");
     // The page's Name box takes focus as it opens (autoFocus), as a page with a box to type in
     // does; its group carries the page's title, so a screen reader still says where it is.
-    setAdding({ agent: addable[0]!.agent });
+    openName({ agent: addable[0]!.agent, name: "" });
   }
 
   /**
    * The page that adds a named subscription: the chosen program and its name. One
    * press, one write; the engine makes its folder. Added, its own page opens, where it is signed in.
    */
-  function addPage(agent: AddAgent): SectionView {
+  function addPage(draft: NameForm & { agent: AddAgent }): SectionView {
+    const { agent, name } = draft;
     // As its rename checks it: a name typed and then cleared says why Add is off.
     const max = accounts.accounts.find((each) => each.nameMax !== undefined)?.nameMax;
     const problem = name === "" ? null : nameProblem(name, max);
     // Losing a program while typing must never give the name to a different one.
     const available = addable.some((each) => each.agent === agent);
     const choices = available ? addable : [...addable, { agent }];
-    const off = !available || busy || name.trim() === "" || problem !== null;
+    const off =
+      !available ||
+      !sameStamp(draft.on, connection) ||
+      busy ||
+      name.trim() === "" ||
+      problem !== null;
     const add = async () => {
       if (off) return;
-      setPendingAdd(adding);
+      setPending(draft);
       setError(null);
       try {
-        const stamp = await screenStamp(bridge, accounts.readOn ?? shownStamp(connection));
+        const stamp = await screenStamp(bridge, draft.on);
         const { profileId } = await bridge.invoke({
           type: "addSubscription",
           agent,
@@ -461,16 +492,17 @@ export function useProvidersSection({
           stamp,
         });
         // Its page, while the person is still on this one; wherever they went since, they stay.
-        if (openNow.current && addingNow.current === adding) go(profileId);
+        discard(draft);
+        if (stillEditing(draft)) go(profileId);
       } catch (failure) {
-        if (!openNow.current || addingNow.current !== adding) return;
+        if (!stillEditing(draft)) return;
         const said = failure instanceof Error ? failure.message : String(failure);
         const listed = accounts.accounts.flatMap((each) =>
           each.provider === agent && each.label ? [each.label] : [],
         );
         failed(addRefusedWords(said, ENGINE_AGENT_NAMES[agent]!, name, listed));
       } finally {
-        setPendingAdd((pending) => (pending === adding ? null : pending));
+        setPending((current) => (current === draft ? null : current));
       }
     };
     const body = (
@@ -493,7 +525,7 @@ export function useProvidersSection({
                   data-agent={each.agent}
                   disabled={busy || (!available && each.agent === agent)}
                   onClick={() => {
-                    setAdding({ agent: each.agent });
+                    change({ ...draft, agent: each.agent });
                     setError(null);
                   }}
                 >
@@ -517,7 +549,7 @@ export function useProvidersSection({
               <input
                 className="input"
                 value={name}
-                readOnly={pendingAdd === adding}
+                readOnly={pending === draft}
                 maxLength={max}
                 placeholder={W.namePlaceholder}
                 aria-label={W.name}
@@ -526,7 +558,7 @@ export function useProvidersSection({
                 aria-describedby={problem ? "b-add-name-line b-add-line" : "b-add-line"}
                 autoFocus
                 onChange={(event) => {
-                  setName(event.target.value);
+                  change({ ...draft, name: event.target.value });
                   setError(null);
                 }}
                 onKeyDown={(event) => {
@@ -593,24 +625,31 @@ export function useProvidersSection({
     const windows = usage?.limits.providers.find((each) => each.account === account.id)?.windows;
     const read = (windows ?? []).flatMap((each) => each.readAt ?? []);
     // Why the name typed can't be kept, in our own words; Done is off while it shows.
-    const problem = editing ? nameProblem(name, account.nameMax) : null;
+    const problem = editing ? nameProblem(editing.name, account.nameMax) : null;
     const rename = async () => {
-      if (busy || problem !== null) return;
-      setBusy(true);
+      if (!editing || busy || problem !== null || !sameStamp(editing.on, connection)) return;
+      setPending(editing);
       setError(null);
       try {
-        const stamp = await screenStamp(bridge, accounts.readOn ?? shownStamp(connection));
-        const label = name.trim();
-        await bridge.invoke({ type: "setAccountLabel", profileId: account.id, label, stamp, was });
-        setEditing(false);
+        const stamp = await screenStamp(bridge, editing.on);
+        const label = editing.name.trim();
+        await bridge.invoke({
+          type: "setAccountLabel",
+          profileId: account.id,
+          label,
+          stamp,
+          was: editing.was,
+        });
+        discard(editing);
+        if (stillEditing(editing)) setForm(null);
       } catch (failure) {
-        if (!openNow.current || shownNow.current !== account.id) return;
+        if (!stillEditing(editing)) return;
         // The field stays open with what was typed; Done again renames over the name it has now.
         const now = bridge.getState().accounts.accounts.find((each) => each.id === account.id);
-        setWas(now?.label ?? was);
+        change({ ...editing, was: now?.label ?? editing.was });
         failed(failure);
       } finally {
-        setBusy(false);
+        setPending((current) => (current === editing ? null : current));
       }
     };
     // Its bots move where new bots start, named before the press, in the same write as the removal.
@@ -695,20 +734,21 @@ export function useProvidersSection({
           <dd className="b-edit">
             <input
               className="input"
-              value={name}
+              value={editing.name}
               readOnly={busy}
               maxLength={account.nameMax}
               aria-label={W.name}
               aria-invalid={problem ? true : undefined}
               aria-describedby={problem ? "b-subscription-name-line" : undefined}
               autoFocus
-              onChange={(event) => setName(event.target.value)}
+              onChange={(event) => change({ ...editing, name: event.target.value })}
               onKeyDown={(event) => {
                 if (composing(event)) return;
                 if (event.key === "Enter") void rename();
                 if (event.key === "Escape") {
                   event.preventDefault();
-                  setEditing(false);
+                  discard(editing);
+                  setForm(null);
                 }
               }}
             />
@@ -717,7 +757,7 @@ export function useProvidersSection({
               className="button"
               data-variant="primary"
               data-size="sm"
-              disabled={busy || problem !== null}
+              disabled={busy || problem !== null || !sameStamp(editing.on, connection)}
               onClick={() => void rename()}
             >
               {W.done}
@@ -740,12 +780,14 @@ export function useProvidersSection({
             type="button"
             className="b-open"
             data-bs="rename"
-            disabled={!admin || busy}
+            disabled={!admin || busy || !here}
             onClick={() => {
-              setName(account.label ?? "");
-              setWas(account.label ?? "");
               setError(null);
-              setEditing(true);
+              openName({
+                account: account.id,
+                name: account.label ?? "",
+                was: account.label ?? "",
+              });
             }}
           >
             <span>{W.name}</span>
@@ -933,6 +975,8 @@ export function useProvidersSection({
 
 /** The agents a named subscription can be added for: those whose program takes a folder of its own. */
 type AddAgent = "claude" | "codex";
+type NameDraft = { name: string } & ({ agent: AddAgent } | { account: string; was: string });
+type NameForm = NameDraft & { key: string; on: ShownStamp };
 /** The agents Providers offers to set up: both with no subscription at all, else the missing one. */
 const SET_UP_AGENTS: readonly AddAgent[] = ["claude", "codex"];
 

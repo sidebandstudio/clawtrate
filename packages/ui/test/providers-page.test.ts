@@ -176,6 +176,7 @@ beforeAll(() => {
 });
 afterAll(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 describe("Settings › Providers' subscriptions", () => {
@@ -447,7 +448,7 @@ function page(bots: Bot[], state = folded(), add?: (command: BridgeCommand) => P
   return createElement(BridgeProvider, {
     bridge,
     children: createElement(Settings, {
-      connection,
+      connection: state.connection,
       info,
       accounts: state.accounts,
       bots,
@@ -463,6 +464,8 @@ describe("Settings › Providers, mounted", () => {
   const hadDocument = "document" in globalThis;
   const was = (globalThis as { document?: unknown }).document;
   beforeAll(() => {
+    vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => run(0));
+    vi.stubGlobal("cancelAnimationFrame", () => {});
     (globalThis as { document?: unknown }).document = {
       body: {},
       activeElement: null,
@@ -478,11 +481,14 @@ describe("Settings › Providers, mounted", () => {
 
   async function addForm(reply = new Promise<unknown>(() => {})) {
     const invoke = vi.fn(() => reply);
+    let on = connection;
     const programs = (...available: string[]) =>
       page(
         BOTS,
         {
           ...folded(),
+          connection: on,
+          accounts: { ...folded().accounts, readOn: on },
           engineAgents: agents().map((row) => ({
             ...row,
             state: available.includes(row.agent) ? "ready" : "not-found",
@@ -504,7 +510,11 @@ describe("Settings › Providers, mounted", () => {
     const type = (value: string) =>
       act(() => (name().onChange as (event: unknown) => void)({ target: { value } }));
     await click("data-page", "add-subscription");
-    return { tree, programs, button, name, click, type, invoke };
+    const move = (gatewayId: string) => {
+      on = { ...on, gatewayId, target: on.target + 1 };
+      return act(() => tree.update(programs("claude", "codex")));
+    };
+    return { tree, programs, button, name, click, type, invoke, move };
   }
 
   it("#7986: Add account keeps the name on the chosen program until another is selected", async () => {
@@ -529,6 +539,7 @@ describe("Settings › Providers, mounted", () => {
     expect(invoke).toHaveBeenCalledWith(
       expect.objectContaining({ type: "addSubscription", agent: "claude", name: "Studio" }),
     );
+    await click("aria-label", "Back to Providers");
     await act(() => tree.unmount());
   });
 
@@ -557,26 +568,51 @@ describe("Settings › Providers, mounted", () => {
     await act(() => tree!.unmount());
   });
 
-  it("#8023: a late Add account reply leaves a reopened form and its new name alone", async () => {
-    for (const refused of [false, true]) {
-      const reply = Promise.withResolvers<unknown>();
-      const { tree, button, name, click, type, invoke } = await addForm(reply.promise);
-      await type("Studio");
-      await click("data-bs", "add-subscription");
-      expect(name().readOnly).toBe(true);
-      await click("aria-label", "Back to Providers");
-      await click("data-page", "add-subscription");
-      expect(name().readOnly).toBe(false);
-      await type("Home");
-      await act(async () => {
-        if (refused) reply.reject(new Error("Couldn't add Studio."));
-        else reply.resolve({ profileId: "claude:studio" });
-      });
-      expect(name().value).toBe("Home");
-      expect(name()["aria-invalid"]).toBeUndefined();
-      expect(button("data-bs", "add-subscription").disabled).toBe(false);
-      expect(invoke).toHaveBeenCalledTimes(1);
-      await act(() => tree.unmount());
-    }
+  it("#8023: a late Add account reply leaves the next form alone, even on another computer", async () => {
+    for (const switched of [false, true])
+      for (const refused of [false, true]) {
+        const reply = Promise.withResolvers<unknown>();
+        const { tree, button, name, click, type, invoke, move } = await addForm(reply.promise);
+        await click("data-agent", "codex");
+        await type("Studio");
+        await click("data-bs", "add-subscription");
+        expect(name().readOnly).toBe(true);
+        if (switched) {
+          await move("other");
+          expect(
+            tree.root.findAll((node) => node.props["data-testid"] === "add-subscription"),
+          ).toHaveLength(0);
+        } else await click("aria-label", "Back to Providers");
+        await click("data-page", "add-subscription");
+        expect(name()).toMatchObject({ value: "", readOnly: false });
+        await type("Home");
+        await act(async () => {
+          if (refused) reply.reject(new Error("Couldn't add Studio."));
+          else reply.resolve({ profileId: "codex:studio" });
+        });
+        expect(name().value).toBe("Home");
+        expect(name()["aria-invalid"]).toBeUndefined();
+        expect(button("data-bs", "add-subscription").disabled).toBe(false);
+        expect(invoke).toHaveBeenCalledTimes(1);
+        expect(invoke).toHaveBeenCalledWith(
+          expect.objectContaining({
+            agent: "codex",
+            name: "Studio",
+            stamp: { gatewayId: "gw", target: 1 },
+          }),
+        );
+        if (switched) {
+          await move("gw");
+          await click("data-page", "add-subscription");
+          expect(name().value).toBe(refused ? "Studio" : "");
+          if (refused) expect(button("data-agent", "codex")["aria-checked"]).toBe(true);
+          await click("aria-label", "Back to Providers");
+          await move("other");
+          await click("data-page", "add-subscription");
+          expect(name().value).toBe("Home");
+        }
+        await click("aria-label", "Back to Providers");
+        await act(() => tree.unmount());
+      }
   });
 });
