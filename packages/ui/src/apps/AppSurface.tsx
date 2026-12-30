@@ -150,6 +150,7 @@ function Surface({
           </button>
         </div>
       )}
+      {!running && trial === undefined && <KeptWords place={place} app={appPlace} />}
       {running ? (
         <Running
           key={`${running.key}:${shown.n}`}

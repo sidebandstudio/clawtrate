@@ -68,8 +68,8 @@
   - button "Pin" [pressed]
   - button "More for Workouts"
   - iframe
-  - group "This entry is too large or has an invalid field. You had typed:":
-    - status: "This entry is too large or has an invalid field. You had typed: Exercise: Standing calf raises"
+  - group "This app tried to save something it can't. Ask its bot to fix it. You had typed:":
+    - status: "This app tried to save something it can't. Ask its bot to fix it. You had typed: Exercise: Standing calf raises One field has more than 4,000 characters. Shorten it and add it again. You had typed: Exercise: Leg press ••••••••"
     - button "Discard"
     - button "Copy what you typed"
   - status

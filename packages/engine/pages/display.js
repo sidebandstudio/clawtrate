@@ -44,7 +44,7 @@
   // What a page opened as an app asks of its records (#6634): each change rebuilt from the
   // fields its kind has, its values plain and short. Null is anything else. The host checks it all
   // again (packages/core/src/app-session.ts), and says which app it is.
-  const appWriteOf = (write) => {
+  const appWriteOf = (write, refuse) => {
     const plain = (values) => {
       if (values === null || typeof values !== "object" || Array.isArray(values)) return null;
       const entries = Object.entries(values);
@@ -54,7 +54,10 @@
           typeof value === "boolean" ||
           Number.isFinite(value) ||
           (typeof value === "string" && value.length <= 4000));
-      return entries.length <= 40 && entries.every(fits) ? Object.fromEntries(entries) : null;
+      if (entries.length > 40) return null;
+      if (entries.every(fits)) return Object.fromEntries(entries);
+      if (entries.some(([, v]) => typeof v === "string" && v.length > 4000)) refuse("long");
+      return null;
     };
     const name = (value) => typeof value === "string" && value.length > 0 && value.length <= 64;
     if (!Array.isArray(write.ops) || write.ops.length < 1 || write.ops.length > MAX_APP_OPS)
@@ -74,7 +77,10 @@
       } else if (op === "remove" && name(id)) ops.push({ op, id });
       else return null;
     }
-    if (new TextEncoder().encode(JSON.stringify(ops)).length > MAX_APP_WRITE_BYTES) return null;
+    if (new TextEncoder().encode(JSON.stringify(ops)).length > MAX_APP_WRITE_BYTES) {
+      refuse("total");
+      return null;
+    }
     return { n: write.n, ops };
   };
   const body = document.body;
@@ -225,7 +231,93 @@
   // over, the person can still copy it.
   let toldTyped = "[]";
   const passwords = new WeakSet();
-  function tellTyped(submitting = false) {
+  function labelOf(field) {
+    const named = field.labels?.[0]?.cloneNode(true);
+    for (const control of named?.querySelectorAll("input,select,textarea") ?? []) control.remove();
+    return (
+      field.getAttribute("aria-label") ||
+      named?.textContent ||
+      field.getAttribute("placeholder") ||
+      ""
+    )
+      .trim()
+      .slice(0, 80);
+  }
+  function covered(field) {
+    const style =
+      typeof getComputedStyle === "function" && getComputedStyle(field).webkitTextSecurity;
+    if (style && style !== "none") passwords.add(field);
+    return passwords.has(field);
+  }
+  // Remember a step after its controls leave, without holding on to their DOM.
+  // If we lose track of which words were covered, cover everything.
+  let copyLimit = 0;
+  const wordsSeen = new Map();
+  const marks = new WeakMap();
+  const typedAt = new WeakMap();
+  let serialForm = 0;
+  let seenChars = 0;
+  let uncertain = false;
+  function remember(field) {
+    if (!copyLimit || !originalFields.has(field)) return;
+    const key = field.form ?? field;
+    const number = field.type === "number" && Number.isFinite(field.valueAsNumber);
+    const words = number ? String(field.valueAsNumber) : field.value?.trim();
+    if (!words) {
+      if (marks.has(field)) marks.delete(key);
+      marks.delete(field);
+      return;
+    }
+    if (!marks.has(key)) marks.set(key, ++serialForm);
+    marks.set(field, marks.get(key));
+    const prior = wordsSeen.get(words);
+    if (!prior) seenChars += words.length;
+    const hidden = covered(field) || prior?.hidden;
+    wordsSeen.set(words, {
+      label: labelOf(field),
+      number,
+      hidden,
+      picked: field.matches(choice),
+      form: marks.get(key),
+    });
+    while (wordsSeen.size > 4000 || seenChars > copyLimit) {
+      const first = wordsSeen.keys().next().value;
+      if (wordsSeen.get(first).hidden) uncertain = true;
+      seenChars -= first.length;
+      wordsSeen.delete(first);
+    }
+  }
+  // Use only the submitted values, never a search box or another unfinished form.
+  function entryOf(ops, field) {
+    if (!copyLimit || !Array.isArray(ops)) return;
+    const fields = [];
+    let chars = 0;
+    let form = field && !field.matches(choice) ? marks.get(field) : undefined;
+    let input;
+    for (const op of ops) {
+      const values = op?.op === "add" ? op.values : op?.op === "update" ? op.set : null;
+      if (!values || typeof values !== "object") continue;
+      for (const value of Object.values(values)) {
+        const words = Number.isFinite(value) ? String(value) : value;
+        if (typeof words !== "string" || !words.trim()) continue;
+        const known = wordsSeen.get(words.trim());
+        if (typeof value === "number" && !known?.number) continue;
+        if (known && !known.picked) form ??= known.form;
+        if (field?.value && editedFields.has(field) && words.includes(field.value))
+          input = typedAt.get(field);
+        if ((chars += words.length) > copyLimit || fields.length >= 4000)
+          return { fields: null, form: 0 };
+        fields.push([
+          known?.label ?? "",
+          words,
+          !!known?.picked,
+          ...(!known || known.hidden || uncertain ? [true] : []),
+        ]);
+      }
+    }
+    if (fields.length) return { fields, form: form ?? ++serialForm, input };
+  }
+  function tellTyped(limit = 200000) {
     const typed = [];
     let chars = 0;
     for (const field of editedFields.keys()) {
@@ -243,21 +335,11 @@
                 : "Off"
             : state;
       if (!field.isConnected || !words.trim()) continue;
-      const named = field.labels?.[0]?.cloneNode(true);
-      for (const control of named?.querySelectorAll("input,select,textarea") ?? [])
-        control.remove();
-      const label = (
-        field.getAttribute("aria-label") ||
-        named?.textContent ||
-        field.getAttribute("placeholder") ||
-        ""
-      )
-        .trim()
-        .slice(0, 80);
       chars += words.length;
-      typed.push([label, words, picks, ...(passwords.has(field) ? [true] : [])]);
+      typedAt.set(field, typed.length);
+      typed.push([labelOf(field), words, picks, ...(covered(field) ? [true] : [])]);
     }
-    const next = !submitting && chars > 200000 ? null : typed;
+    const next = chars > limit ? null : typed;
     const now = JSON.stringify(next);
     if (now === toldTyped) return;
     toldTyped = now;
@@ -271,6 +353,7 @@
     if (field.type === "radio" && field.name)
       for (const other of body.querySelectorAll('input[type="radio"]'))
         if (sameGroup(field, other)) editedFields.set(other, undefined);
+    remember(field);
     editedFields.set(field, fieldState(field));
     // A custom switch changes on the worker's next draw. Native fields have changed already.
     if (!toggle) checkFields();
@@ -347,6 +430,7 @@
     }
     visit(root, 0, false);
     nodes = next;
+    if (copyLimit) for (const field of nodes.values()) remember(field);
     // Redrawing a list can change both the position and the id of a field.
     const removed = new Map();
     for (const field of editedFields.keys()) {
@@ -1009,6 +1093,7 @@
     // A page that writes on startup must not bounce between two devices on every refresh.
     synced = data.app?.synced === true;
     keepsValues = data.app?.keepsValues === true;
+    copyLimit = data.app?.copyLimit ?? 0;
     fills = data.fills === true;
     resting = asApp && data.resting === true;
     // The page, and what a component draws it in, reach every edge of the place, however little
@@ -1141,37 +1226,24 @@
       }
       if (asApp && Number.isSafeInteger(msg.appWrite?.n)) {
         const { n } = msg.appWrite;
-        const appWrite = appWriteOf(msg.appWrite);
-        // A long paste is too much to report on each keystroke. Give it once before
-        // the form can clear, in case the display or the session refuses this entry.
-        if (toldTyped === "null") tellTyped(true);
+        let cause = "invalid";
+        const appWrite = appWriteOf(msg.appWrite, (reason) => {
+          cause = reason;
+        });
+        const field = nodes.get(msg.field);
+        const appEntry = entryOf(msg.appWrite.ops, field);
+        if (appEntry?.fields && toldTyped === "null") tellTyped(copyLimit);
         const error =
           ++writes > 50
             ? "This app writes too often."
             : "An entry has only text up to 4000 characters, numbers, true, false and null.";
         if (appWrite && writes <= 50) {
-          const field = nodes.get(msg.field);
           if (field && editedFields.has(field) && edits.get(field) === msg.edit)
             savingFields.set(n, { field, edit: msg.edit, key: fieldKey(field) });
-          tell({ appWrite });
+          tell({ appWrite, ...(appEntry && { appEntry }) });
         } else {
           worker.postMessage({ appReply: { n, error } });
-          // Only the display knows what the person typed, including which fields to cover.
-          // Never send the rejected write itself to the host.
-          if (editedFields.size) {
-            const long = Array.from(editedFields.keys()).some(
-              (field) => field.value?.length > 4000,
-            );
-            const why =
-              writes > 50
-                ? error
-                : msg.appWrite.ops?.length > MAX_APP_OPS
-                  ? "Too many changes at once."
-                  : long
-                    ? "A field is longer than 4,000 characters."
-                    : "This entry is too large or has an invalid field.";
-            tell({ appRefusal: why });
-          }
+          if (appEntry) tell({ appRefusal: writes > 50 ? "fast" : cause, appEntry });
         }
       }
       if (!resting && msg.focus) nodes.get(msg.focus)?.focus({ preventScroll: true });

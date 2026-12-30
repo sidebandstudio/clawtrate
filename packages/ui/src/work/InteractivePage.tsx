@@ -11,6 +11,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import {
+  APP_ENTRY_ERRORS,
   gatewayStamp,
   pageValueChanges,
   type AppSession,
@@ -74,7 +75,14 @@ import {
 } from "./page-edits.ts";
 import { OFFERS_SAVE_AS_APP } from "./save-as-app.ts";
 import { PageEditsBar, PageMarks, PageNote, type Box } from "./PageEdits.tsx";
-import { KeptPage, KeptWords, useKeptPages, usePagePlace, type TypedField } from "./KeptPages.tsx";
+import {
+  MAX_REFUSED_CHARS,
+  KeptPage,
+  KeptWords,
+  useKeptPages,
+  usePagePlace,
+  type TypedField,
+} from "./KeptPages.tsx";
 import { pageRecords } from "./page-records.ts";
 
 /**
@@ -106,6 +114,7 @@ type Pin = { key: number; id: number } & PartPlace;
 
 const isBox = (value: unknown): value is Box =>
   Array.isArray(value) && value.length === 4 && value.every(Number.isFinite);
+type Submitted = { fields: unknown; form: number; input?: number };
 const typedIn = (value: unknown): TypedField[] | null =>
   Array.isArray(value) &&
   value.every(
@@ -258,19 +267,14 @@ export function PageSurface({
   const close = useEffectEvent(onClose);
   const reportEdit = useEffectEvent((value: boolean) => onEdited?.(value));
   const keptPages = useKeptPages();
-  const entry = useEffectEvent((fields: TypedField[] | null, ops?: unknown) => {
-    if (isAway.current || !appPlace || !fields?.length || !keptPages) return;
-    const submitted = Array.isArray(ops)
-      ? new Set(
-          ops.flatMap((op) =>
-            Object.values(
-              (op?.op === "add" ? op.values : op?.op === "update" ? op.set : null) ?? {},
-            ).map(String),
-          ),
-        )
-      : undefined;
-    return keptPages.entry(appPlace, fields, submitted);
-  });
+  const entry = useEffectEvent(
+    (frame: symbol, typed: TypedField[] | null, submitted?: Submitted) => {
+      if (isAway.current || !appPlace || !submitted || !keptPages) return;
+      const { fields, form, input } = submitted;
+      const from = input === undefined ? undefined : typed?.[input];
+      return keptPages.entry(appPlace, typedIn(fields), { frame, form }, from);
+    },
+  );
   const typedNow = useEffectEvent((typed: TypedField[] | null) => onTyped?.(typed));
   // What it is to start with wins over what it was left with: it is what the person saw last.
   const [carried] = useState(() => start ?? []);
@@ -329,6 +333,7 @@ export function PageSurface({
       result === undefined ? (session.current?.values() ?? []) : pageValues(result);
     let changes: ReturnType<typeof pageValueChanges>;
     let typed: TypedField[] | null = [];
+    let frameKey = Symbol();
     function open() {
       const kept = started ? undefined : values();
       if (kept) changes = pageValueChanges(kept);
@@ -347,6 +352,7 @@ export function PageSurface({
                   app: {
                     connected: session.current.state.connected,
                     keepsValues: session.current.keepsValues,
+                    copyLimit: MAX_REFUSED_CHARS,
                     synced: begunSynced,
                   },
                   fills,
@@ -395,6 +401,7 @@ export function PageSurface({
         return;
       }
       if (data.listening) {
+        frameKey = Symbol();
         edited(false);
         typedNow((typed = []));
         started = false;
@@ -412,11 +419,13 @@ export function PageSurface({
         return;
       }
       if (started && typeof data.appRefusal === "string") {
-        entry(typed)?.(data.appRefusal);
+        const cause = data.appRefusal as keyof typeof APP_ENTRY_ERRORS;
+        if (Object.hasOwn(APP_ENTRY_ERRORS, cause))
+          entry(frameKey, typed, data.appEntry)?.(APP_ENTRY_ERRORS[cause]);
         return;
       }
       if (data.appWrite) {
-        const result = entry(typed, data.appWrite.ops);
+        const result = entry(frameKey, typed, data.appEntry);
         records.receive({ appWrite: data.appWrite, ...(result && { result }) });
         return;
       }

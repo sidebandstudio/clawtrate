@@ -30,12 +30,24 @@ const FORM = `<label>Draft<input id="draft"></label><button id="save">Save</butt
 </script>`;
 
 /** The chat Otto made an app in, with a form that keeps nothing. */
-async function openApp(page: Page, form = FORM) {
+async function openApp(page: Page, form = FORM, full = false) {
   // An app keeps the design it opened with, so the form is in place before the chat is opened.
   await openFixture(
     page,
     "scene=main&bot=otto&task=agent:otto:backup-check&access=admin&panel=closed&apps=chat",
   );
+  if (full)
+    await page.evaluate(() => {
+      const { connection } = (window as unknown as FixtureWindow).clawtrateFixture.getState();
+      for (let n = 0; n < 100; n++) {
+        const id = "waiting-" + n;
+        const ops = [{ op: "add", collection: "sets", id, values: { reps: n } }];
+        localStorage.setItem(
+          "clawtrate.app-writes." + connection.gatewayId + ".app-workouts:" + id,
+          JSON.stringify({ id, change: { ops }, refused: "Check this entry." }),
+        );
+      }
+    });
   await page.evaluate((form) => {
     const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
     const invoke = fixture.invoke.bind(fixture);
@@ -97,12 +109,251 @@ async function sendEdit(page: Page) {
   await sheet.getByRole("button", { name: "Add edit" }).click();
   await sheet.getByRole("button", { name: "Apply 1 edit" }).click();
 }
+const watchCopy = (page: Page) =>
+  page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (text: string) => {
+          document.body.dataset.copied = text;
+        },
+      },
+    });
+  });
+
 const revise = (page: Page) =>
   page.evaluate(() => (window as unknown as FixtureWindow).clawtrateBudgetEdits("revised"));
 
 for (const size of SIZES.filter(({ name }) => name === "1440"))
   test.describe(`forms in a chat, ${size.name}`, () => {
     test.use(contextFor(size));
+
+    test("#7993: a styled password stays covered even when the page uncovers it", async ({
+      page,
+    }) => {
+      const { card, inside, draft } = await openApp(
+        page,
+        `<label>Draft<input id="draft" style="-webkit-text-security:disc"></label>
+        <button id="show">Show</button><button id="save">Save</button><p id="now">Ready</p>
+        <script>
+          const draft = document.getElementById("draft");
+          document.getElementById("show").onclick = () => draft.removeAttribute("style");
+          document.getElementById("save").onclick = () => app.records("sets").add({ exercise:draft.value, other:{} }).catch(() => {});
+        </script>`,
+      );
+      await draft.fill("covered");
+      await inside.getByText("Show").click();
+      await expect(draft).toHaveCSS("-webkit-text-security", "none");
+      await inside.getByText("Save").click();
+      const copy = card.getByRole("group", { name: /You had typed/ });
+      await expect(copy).toContainText("Draft: ••••••••");
+      await expect(copy).not.toContainText("covered");
+    });
+
+    test("#7993: a refused entry can be copied offline before the new design loads", async ({
+      page,
+    }) => {
+      const { card, inside, draft } = await openApp(
+        page,
+        FORM.replace("await sets.add", "sets.add"),
+      );
+      await draft.fill("x".repeat(4001));
+      await inside.getByText("Save").click();
+      await expect(draft).toHaveValue("");
+      const copy = card.getByRole("group", { name: /You had typed/ });
+      await expect(copy).toBeVisible();
+      await toOtherTask(page);
+      await setState(page, (state) => ({
+        ...state,
+        apps: state.apps!.map((app) => ({ ...app, version: 2 })),
+        connection: { ...state.connection, status: "reconnecting" },
+      }));
+      await toOpenTask(page);
+      await expect(card.getByText("Not connected")).toBeVisible();
+      await expect(card.locator("iframe")).toHaveCount(0);
+      await expect(copy).toContainText("x".repeat(4001));
+    });
+
+    test("#7993: a copy too large to keep gives a visible warning and leaves no partial text", async ({
+      page,
+    }) => {
+      const { card, inside } = await openApp(
+        page,
+        `<button id="save">Save</button><p id="now">Ready</p>
+        <script>document.getElementById("save").onclick = () => app.records("sets").add({ exercise:"x".repeat(1100000) }).catch(() => {});</script>`,
+      );
+      await inside.getByText("Save").click();
+      await expect(
+        card.getByRole("status").filter({ hasText: "There’s no room to keep another entry." }),
+      ).toBeVisible();
+      await expect(card.getByRole("button", { name: "Copy what you typed" })).toHaveCount(0);
+    });
+
+    test("#7993: an untouched draft restored in the new design survives Add", async ({ page }) => {
+      const { card, inside, draft } = await openApp(
+        page,
+        `<label>Draft<input id="draft"></label><button id="save">Save</button><p id="now">Ready</p>
+        <script>
+          const draft = document.getElementById("draft");
+          draft.value = JSON.parse(localStorage.getItem("draft:note")) || "";
+          draft.addEventListener("input", () => localStorage.setItem("draft:note", JSON.stringify(draft.value)));
+          document.getElementById("save").addEventListener("click", () => {
+            app.records("sets").add({ exercise: draft.value }).catch(() => {});
+            draft.value = "";
+            localStorage.removeItem("draft:note");
+          });
+        </script>`,
+      );
+      const text = "a".repeat(4001);
+      await draft.fill(text);
+      await setState(page, (state) => ({
+        ...state,
+        apps: state.apps!.map((app) => ({ ...app, version: 2 })),
+      }));
+      await card.getByRole("button", { name: "Switch design" }).click();
+      await page.getByRole("alertdialog").getByRole("button", { name: "Switch design" }).click();
+      await expect(inside.getByText("New design")).toBeVisible();
+      await expect(draft).toHaveValue(text);
+      await inside.getByText("Save").click();
+      await expect(draft).toHaveValue("");
+      await expect(card.getByRole("group", { name: /You had typed/ })).toContainText(
+        "Draft: " + text,
+      );
+    });
+
+    test("#7993: a former step keeps its text, covers styled passwords and leaves unrelated typing alone", async ({
+      page,
+    }) => {
+      const { card, inside, draft } = await openApp(
+        page,
+        `<div id="step"><label>Draft<input id="draft"></label><label>Code<input style="-webkit-text-security:disc" id="code"></label></div>
+        <label>Search<input id="search"></label><button id="next">Next</button><button id="save">Save</button><p id="now">Ready</p>
+        <script>
+          const draft = document.getElementById("draft"), code = document.getElementById("code");
+          document.getElementById("next").addEventListener("click", () => document.getElementById("step").remove());
+          document.getElementById("save").addEventListener("click", () => {
+            app.records("sets").add({exercise:draft.value, date:code.value, extra:"unseen"}).catch(() => {});
+          });
+        </script>`,
+      );
+      const text = "z".repeat(4001);
+      await draft.fill(text);
+      await inside.getByLabel("Code").fill("hidden code");
+      await inside.getByText("Next").click();
+      await expect(draft).toHaveCount(0);
+      await inside.getByLabel("Search").fill("unrelated");
+      await inside.getByText("Save").click();
+      const copy = card.getByRole("group", { name: /You had typed/ });
+      await expect(copy).toContainText(text);
+      await expect(copy).toContainText("Code: ••••••••");
+      await expect(copy).not.toContainText(/unrelated|hidden code|unseen/);
+      await expect(copy.locator("p span")).toHaveCount(3);
+      await watchCopy(page);
+      await copy.getByRole("button", { name: "Copy what you typed" }).click();
+      await expect(page.locator("body")).toHaveAttribute(
+        "data-copied",
+        "Draft: " + text + "\nCode: hidden code\nunseen",
+      );
+    });
+
+    test("#7993: a field saved on each edit keeps one covered copy of the joined text", async ({
+      page,
+    }) => {
+      const { card, inside, draft } = await openApp(
+        page,
+        `<label>Draft<input id="draft"></label><p id="now">Ready</p>
+        <script>
+          const draft = document.getElementById("draft");
+          let tried = 0;
+          draft.addEventListener("input", () => {
+            app.records("sets").add({exercise: "Plan: " + draft.value})
+              .then(() => document.getElementById("now").textContent = "Saved")
+              .catch(() => document.getElementById("now").textContent = String(++tried));
+          });
+        </script>`,
+      );
+      const copy = card.getByRole("group", { name: /You had typed/ });
+      for (let i = 1; i <= 3; i++) {
+        await draft.fill("a".repeat(3994 + i));
+        await expect(inside.locator("#now")).toHaveText(String(i));
+        await expect(copy).toContainText("One field has more than 4,000 characters.");
+        await expect(copy.locator("p span")).toHaveText(["••••••••"]);
+      }
+      await draft.fill("short");
+      await expect(inside.locator("#now")).toHaveText("Saved");
+      await expect(copy).toHaveCount(0);
+    });
+
+    test("#7993: repeated refusals from one field leave one copy until a shortened save", async ({
+      page,
+    }) => {
+      const { card, inside, draft } = await openApp(
+        page,
+        `<label>Draft<input id="draft"></label><button id="save">Save</button><p id="now">Ready</p>
+        <script>
+          document.getElementById("save").addEventListener("click", () => {
+            app.records("sets").add({ exercise: document.getElementById("draft").value.trim() }).then(() => document.getElementById("now").textContent="Saved").catch(() => {});
+          });
+        </script>`,
+      );
+      const copy = card.getByRole("group", { name: /You had typed/ });
+      for (const n of [4001, 4002, 4003, 4000]) {
+        await draft.fill("d".repeat(n) + " ");
+        await inside.getByText("Save").click();
+        if (n > 4000) {
+          await expect(copy).toContainText("d".repeat(n));
+          await expect(copy.locator("p span")).toHaveCount(1);
+        }
+      }
+      await expect(inside.locator("#now")).toHaveText("Saved");
+      await expect(copy).toHaveCount(0);
+    });
+
+    test("#7993: a typed number stays with the refused entry until the form saves", async ({
+      page,
+    }) => {
+      const { card, inside, draft } = await openApp(
+        page,
+        `<label>Draft<input type="number" id="draft"></label><button id="save">Save</button><p id="now">Ready</p>
+        <script>
+          let first = true;
+          document.getElementById("save").addEventListener("click", () => {
+            const weight = Number(document.getElementById("draft").value);
+            app.records("sets").add({weight, ...(first ? { bad:{} } : {})})
+              .then(() => document.getElementById("now").textContent = "Saved").catch(() => {});
+            first = false;
+          });
+        </script>`,
+      );
+      await draft.fill("8.50");
+      await inside.getByText("Save").click();
+      const copy = card.getByRole("group", { name: /You had typed/ });
+      await expect(copy).toContainText("Draft: 8.5");
+      await inside.getByText("Save").click();
+      await expect(inside.locator("#now")).toHaveText("Saved");
+      await expect(copy).toHaveCount(0);
+    });
+
+    test("#7993: a full queue keeps an untouched entry and says why it cannot wait", async ({
+      page,
+    }) => {
+      const { card, inside } = await openApp(
+        page,
+        `<label>Draft<input id="draft" value="Garden"></label><button id="save">Save</button><p id="now">Ready</p>
+        <script>
+          document.getElementById("save").addEventListener("click", () => {
+            const draft = document.getElementById("draft");
+            app.records("sets").add({exercise:draft.value}).catch(() => {});
+            draft.value = "";
+          });
+        </script>`,
+        true,
+      );
+      await inside.getByText("Save").click();
+      const copy = card.getByRole("group", { name: /You had typed/ });
+      await expect(copy).toContainText("Too many entries are waiting to be saved.");
+      await expect(copy).toContainText("Draft: Garden");
+    });
 
     test("#7993: Add can clear the form and the refused note stays to copy through chat, Apps and a new design", async ({
       page,
@@ -112,8 +363,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440"))
         <script>
           const draft = document.getElementById("draft");
           const code = document.getElementById("code");
+          const sets = app.records("sets");
+          app.subscribe(() => document.getElementById("now").textContent = sets.items.length ? String(sets.items.length) : "Ready");
           document.getElementById("save").addEventListener("click", () => {
-            app.records("sets").add({ exercise: draft.value, date: code.value, reps: 1, weight: 1 }).catch(() => {});
+            sets.add({ exercise: draft.value, date: code.value, reps: 1, weight: 1 }).catch(() => {});
             draft.value = code.value = "";
           });
         </script>`;
@@ -126,7 +379,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440"))
       await save.click();
       await expect(draft).toHaveValue("");
       const copy = card.getByRole("group", { name: /You had typed/ });
-      await expect(copy).toContainText("A field is longer than 4,000 characters.");
+      await expect(copy).toContainText(
+        "One field has more than 4,000 characters. Shorten it and add it again.",
+      );
       await expect(copy).toContainText("Code: ••••••••");
       await expect(copy.getByRole("button", { name: "Copy what you typed" })).toBeInViewport();
       await expect(copy).not.toContainText("hidden words");
@@ -141,16 +396,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440"))
       await rail(page).getByRole("button", { name: "Apps", exact: true }).click();
       await view(page).getByRole("button", { name: "Back to conversation" }).click();
       await draft.fill("Newer words");
-      await page.evaluate(() => {
-        Object.defineProperty(navigator, "clipboard", {
-          configurable: true,
-          value: {
-            writeText: async (text: string) => {
-              document.body.dataset.copied = text;
-            },
-          },
-        });
-      });
+      await watchCopy(page);
       await copy.getByRole("button", { name: "Copy what you typed" }).click();
       await expect(page.locator("body")).toHaveAttribute(
         "data-copied",
@@ -170,7 +416,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440"))
       await copy.getByRole("button", { name: "Discard" }).click();
       await draft.fill(fits);
       await save.click();
-      await expect.poll(async () => (await sent(page, "writeApp")).length).toBe(1);
+      await expect(inside.locator("#now")).toHaveText("1");
+      await toOtherTask(page);
+      await toOpenTask(page);
+      await expect(inside.locator("#now")).toHaveText("1");
       expect(await sent(page, "writeApp")).toMatchObject([
         { ops: [{ values: { exercise: fits } }] },
       ]);
@@ -397,18 +646,18 @@ for (const size of SIZES.filter((each) => each.phone || each.name === "1440"))
   for (const theme of ["dark", "light"] as const)
     test.describe(`refused entry, ${size.name} ${theme}`, () => {
       test.use(contextFor(size, theme));
-      test("#7993: a refused entry stays in Apps through six other apps and fresh values until accepted", async ({
+      test(`#7993: two refusals show their own reasons${size.phone ? "" : theme === "dark" ? " after the session closes and while offline" : " with fresh saved values"}`, async ({
         page,
       }) => {
         await openFixture(page, "scene=main&apps=many", theme);
         if (size.phone) await page.getByRole("button", { name: "Back to bots" }).click();
-        await page.evaluate(() => {
+        await page.evaluate((saved) => {
           const fixture = (window as unknown as FixtureWindow).clawtrateFixture;
           const invoke = fixture.invoke.bind(fixture);
           let opened = 0;
           fixture.invoke = async (command) => {
             const answer = await invoke(command);
-            if (command.type === "readApp" && command.appId === "app-workouts")
+            if (saved && command.type === "readApp" && command.appId === "app-workouts")
               return {
                 ...(answer as object),
                 values: [["visit", opened > 1 ? "Welcome back" : "Welcome"]],
@@ -419,24 +668,25 @@ for (const size of SIZES.filter((each) => each.phone || each.name === "1440"))
                 ? `<style>body{padding:16px}input{margin:0 8px;max-width:44%}</style>
               <p id="visit"></p><label>Exercise<input id="exercise"></label><button id="save">Log set</button>
               <script>
-                document.getElementById("visit").textContent = localStorage.getItem("visit");
+                document.getElementById("visit").textContent = localStorage.getItem("visit") || "${saved ? "Missing" : opened ? "Welcome back" : "Welcome"}";
                 const field = document.getElementById("exercise");
                 document.getElementById("save").addEventListener("click", () => {
-                  app.records("sets").add({ exercise: field.value, reps: 8, weight: 20, date: "2026-01-01"${opened++ ? "" : ", extra: {}"} }).catch(() => {});
+                  const bad = field.value === "Leg press" ? {extra:"a".repeat(4001)} : ${opened++ ? "{}" : "{ extra: {} }"};
+                  app.records("sets").add({ exercise: field.value, ...bad }).catch(() => {});
                   field.value = "";
                 });
               </script>`
                 : "<p>Ready</p>";
             return { ...(answer as object), source };
           };
-        });
+        }, theme === "light");
         const work = () =>
           rail(page).getByRole("button", { name: "Workouts", exact: true }).click();
         await work();
         const surface = view(page).getByTestId("app-surface").filter({ visible: true });
         const frame = surface.frameLocator("iframe");
-        const submit = async () => {
-          await frame.getByLabel("Exercise").fill("Standing calf raises");
+        const submit = async (exercise = "Standing calf raises") => {
+          await frame.getByLabel("Exercise").fill(exercise);
           await frame.getByRole("button", { name: "Log set" }).click();
           await expect(frame.getByLabel("Exercise")).toHaveValue("");
         };
@@ -444,9 +694,26 @@ for (const size of SIZES.filter((each) => each.phone || each.name === "1440"))
         await submit();
         const copy = surface.getByRole("group", { name: /You had typed/ });
         await expect(copy).toContainText("Exercise: Standing calf raises");
+        await submit("Leg press");
+        await expect(copy.locator("b")).toHaveText([
+          "This app tried to save something it can't. Ask its bot to fix it. You had typed:",
+          "One field has more than 4,000 characters. Shorten it and add it again. You had typed:",
+        ]);
+        await expect(copy.locator("p span").last()).toBeInViewport();
+        await expect(copy.getByRole("button", { name: "Copy what you typed" })).toBeInViewport();
         await picture(page, `apps-refused-entry-${theme}-${size.name}.png`);
-        if (size.phone || theme === "light") return;
-        for (const name of ["Sleep", "Trips", "Films", "Recipes", "Gifts", "School runs"]) {
+        if (size.phone) return;
+        // Two frames stay drawn in Apps. Six more resting sessions push Workouts out.
+        for (const name of [
+          "Sleep",
+          "Trips",
+          "Films",
+          "Recipes",
+          "Gifts",
+          "School runs",
+          "Budget",
+          "Groceries",
+        ]) {
           await rail(page).getByRole("button", { name: "Apps", exact: true }).click();
           await view(page)
             .getByRole("button", { name: new RegExp("^" + name + ",") })
@@ -454,12 +721,32 @@ for (const size of SIZES.filter((each) => each.phone || each.name === "1440"))
           await expect(frame.getByText("Ready")).toBeVisible();
           await expect(copy).toHaveCount(0);
         }
-        await work();
+        if (theme === "dark") {
+          await setState(page, (state) => ({
+            ...state,
+            connection: { ...state.connection, status: "reconnecting" },
+          }));
+          await work();
+          await expect(surface.getByText("Not connected")).toBeVisible();
+          await expect(surface.locator("iframe")).toHaveCount(0);
+          await expect(copy).toContainText("Exercise: Standing calf raises");
+          await watchCopy(page);
+          await copy.getByRole("button", { name: "Copy what you typed" }).click();
+          await expect(page.locator("body")).toHaveAttribute(
+            "data-copied",
+            "Exercise: Standing calf raises\n\nExercise: Leg press\n" + "a".repeat(4001),
+          );
+          await setState(page, (state) => ({
+            ...state,
+            connection: { ...state.connection, status: "connected" },
+          }));
+        } else await work();
         await expect(frame.getByText("Welcome back")).toBeVisible();
         await expect(copy).toContainText("Exercise: Standing calf raises");
         expect(await sent(page, "writeApp")).toEqual([]);
         await submit();
-        await expect(copy).toHaveCount(0);
+        await expect(copy).not.toContainText("Standing calf raises");
+        await expect(copy).toContainText("Leg press");
         expect(await sent(page, "writeApp")).toHaveLength(1);
       });
     });
