@@ -81,7 +81,7 @@ import { canManage, failedRunOffer } from "./runnable.ts";
 import { ScheduleList, Templates } from "./Schedule.tsx";
 import { heldNotes, TeamRecovery, useTeamCheck } from "./TeamRecovery.tsx";
 import { templateDraft, type RoutineTemplate } from "./templates.ts";
-import { runTask, runTime, useRunRefresh } from "./runHistory.ts";
+import { runRevision, runTask, runTime, useRunRefresh } from "./runHistory.ts";
 import { OldRuns } from "./OldRuns.tsx";
 import { useKeyedRead, type Read } from "./read.ts";
 import { useReadRun, type Reading } from "./readRun.ts";
@@ -1494,13 +1494,6 @@ export function RoutinesView({
     ["Calendar", span],
     ["History", "history"],
   ];
-  // History and Calendar follow the runs of the routines they show.
-  const ranRevision = (calendar ? listed : store.routines)
-    .map(
-      (each) =>
-        `${each.id}:${each.lastRunAt}:${each.lastTurn}:${each.waitsOn}:${each.runsToCome}:${each.runningAt}:${each.waitingSessionKey}`,
-    )
-    .join(",");
   const firstEver = admin && store.routines.length === 0 && store.omitted === 0 && nav.bot === null;
 
   return (
@@ -1841,7 +1834,7 @@ export function RoutinesView({
                 gateway={gateway}
                 target={state.connection.target}
                 bot={nav.bot}
-                revision={ranRevision}
+                revision={store.routines.map(runRevision).join(",")}
                 now={now}
                 ownerOf={(id) => ownerOf(bots, id)}
                 onOpen={(run) => onNav({ ...nav, routine: run.jobId, run })}
@@ -1849,7 +1842,6 @@ export function RoutinesView({
             ) : isCalendar(mode) ? (
               <Calendar
                 scope={visible ? scope : null}
-                revision={ranRevision}
                 routines={listed}
                 botId={nav.bot}
                 bots={bots}

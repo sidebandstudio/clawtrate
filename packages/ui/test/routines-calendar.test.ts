@@ -151,7 +151,9 @@ const bridgeOf = (state: ClawtrateState) =>
     invoke: (command: BridgeCommand) => {
       reads.sent.push(command);
       if (reads.keyed && command.type === "readCalendarRuns")
-        return Promise.resolve(reads.calendar);
+        return reads.calendar instanceof Error
+          ? Promise.reject(reads.calendar)
+          : Promise.resolve(reads.calendar);
       if (reads.keyed && command.type === "readBotRoutines") return Promise.resolve(reads.bot);
       return new Promise(() => {});
     },
@@ -429,6 +431,7 @@ function openCalendar() {
       const view = page(state, nav, () => {}, shown);
       await act(async () => void (tree ? tree.update(view) : (tree = create(view))));
     },
+    error: () => tree.root.findAllByProps({ "data-testid": "calendar-error" }).length > 0,
     rows: () =>
       tree.root
         .findAllByProps({ "data-testid": "occurrence" })
@@ -575,3 +578,70 @@ it.each(["latest", "before a skip"])(
     expect(calendarReads()).toHaveLength(2);
   },
 );
+
+describe("one bot beyond the routine list's limit", () => {
+  const running = run({ sessionKey: "garden", turn: "running" });
+  const done = { ...running, turn: "done" as const };
+  const routine: Routine = {
+    ...figs,
+    lastRunAt: running.runAt,
+    lastTurn: "running",
+    runsToCome: 1,
+  };
+  const one = { ...WEEK, bot: "otto" };
+  const name = "Water the figs, Otto, Wed Dec 16 9:00 AM";
+  const state = (status: Task["status"], revision = 1) => {
+    const state = garden(routine, status);
+    state.routines = { ...state.routines, routines: [], omitted: 1, revision };
+    return state;
+  };
+  beforeEach(() => {
+    reads.bot = { routines: [routine], omitted: 0 };
+    reads.calendar = recorded(running);
+  });
+
+  it("#6386: a first read that still says Running after the task ended catches up once", async () => {
+    const calendar = openCalendar();
+    const first = Promise.withResolvers<unknown>();
+    reads.calendar = first.promise;
+    await calendar.show(state("running"), one);
+    await calendar.show(state("done"), one);
+    reads.calendar = recorded(done);
+    await act(async () => first.resolve(recorded(running)));
+    expect(calendar.rows()).toContain(`${name}, Done`);
+    expect(calendarReads()).toHaveLength(2);
+  });
+
+  it("#6386: a failed refresh keeps the row and follows the task to its end", async () => {
+    const calendar = openCalendar();
+    await calendar.show(state("running"), one);
+    reads.calendar = new Error("The engine didn't answer.");
+    await calendar.show(state("waiting"), one);
+    expect(calendar.error()).toBe(true);
+    expect(calendar.rows()).toContain(`${name}, Running`);
+    await act(() => void vi.advanceTimersByTime(60_000));
+    expect(calendarReads()).toHaveLength(2);
+    reads.calendar = recorded(done);
+    await calendar.show(state("done"), one);
+    expect(calendar.rows()).toContain(`${name}, Done`);
+    expect(calendar.error()).toBe(false);
+    expect(calendarReads()).toHaveLength(3);
+  });
+
+  it.each(["before", "after"])(
+    "#6386: a bot's list catching up %s the Calendar answer reads the end only once",
+    async (when) => {
+      const calendar = openCalendar();
+      await calendar.show(state("running"), one);
+      const result = Promise.withResolvers<unknown>();
+      reads.calendar = result.promise;
+      await calendar.show(state("done"), one);
+      if (when === "after") await act(async () => result.resolve(recorded(done)));
+      reads.bot = { routines: [{ ...figs, lastRunAt: done.runAt, lastTurn: "done" }], omitted: 0 };
+      await calendar.show(state("done", 2), one);
+      if (when === "before") await act(async () => result.resolve(recorded(done)));
+      expect(calendar.rows()).toContain(`${name}, Done`);
+      expect(calendarReads()).toHaveLength(2);
+    },
+  );
+});
