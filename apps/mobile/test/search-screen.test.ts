@@ -897,6 +897,19 @@ describe("Search's hold on the task it reads", () => {
     await act(() => sleep(50));
     expect(opened).toEqual([]);
   });
+
+  it("#8288: goes when Bots is chosen, and the message being read never opens", async () => {
+    const history = deferred<TranscriptItem[]>();
+    const { renderer, bridge, opened } = await found("cache", [hit()], {
+      history: { [DISK]: history.promise },
+    });
+    await press(option(renderer, MESSAGE));
+    await act(async () => one(renderer, "search-scopes").props.onSelectionChange("bots"));
+    expect(bridge).toContainEqual({ type: "closeSession", key: DISK });
+    await act(async () => history.resolve(DISK_HISTORY));
+    await act(() => sleep(50));
+    expect(opened).toEqual([]);
+  });
 });
 
 describe("a message still being read", () => {

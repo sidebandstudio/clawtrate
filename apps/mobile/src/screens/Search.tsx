@@ -70,7 +70,7 @@ import {
 import { createKept } from "../presentation/kept.ts";
 import { prepareChat } from "../prepare-chat.ts";
 import { useRuntime } from "../runtime.ts";
-import { createSearch, sameConnection, switchedGateway } from "../search.ts";
+import { asksMessages, createSearch, sameConnection, switchedGateway } from "../search.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 
 /** Where a result goes: the app pushes it over Search. */
@@ -596,7 +596,7 @@ export function Search({
             selection={now_.scope}
             onSelectionChange={(scope) => {
               if (scope !== now_.scope) void Haptics.selectionAsync().catch(() => {});
-              if (scope === "unread") cancelOpening();
+              if (!asksMessages(scope)) cancelOpening();
               search.choose(scope);
             }}
             modifiers={[
