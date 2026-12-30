@@ -74,12 +74,6 @@ struct WidgetInk {
   }
 }
 
-/// Where a block is drawn: it decides how large its words are.
-enum WidgetPlace: String {
-  case small, medium, large, circular, rectangular, inline
-  var locked: Bool { self == .circular || self == .rectangular || self == .inline }
-}
-
 private struct MomentKey: EnvironmentKey { static let defaultValue = Date.now }
 private struct SayKey: EnvironmentKey { static let defaultValue: (String) -> URL? = { _ in nil } }
 extension EnvironmentValues {
@@ -419,14 +413,27 @@ struct WidgetFace: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 4) {
-      if let block {
-        BlockView(block: block, ink: ink, place: place)
-          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: edge(block))
+      if stale, let symbol = place.staleSymbol {
+        HStack(spacing: 2) {
+          Image(systemName: symbol)
+            .font(.caption2)
+            .accessibilityLabel(Text("Out of date. From \(fromNow(Date(timeIntervalSince1970: widget.asOf / 1000)))"))
+          content
+        }
+      } else {
+        content
       }
       if stale, !place.locked {
         Text("From \(fromNow(Date(timeIntervalSince1970: widget.asOf / 1000)))")
           .font(.custom("Figtree-Regular", size: 11)).foregroundStyle(ink.color("quiet")).lineLimit(1)
       }
+    }
+  }
+
+  @ViewBuilder private var content: some View {
+    if let block {
+      BlockView(block: block, ink: ink, place: place)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: edge(block))
     }
   }
 

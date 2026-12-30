@@ -50,14 +50,22 @@ export function widgetApp(input: unknown): WidgetApp {
 }
 
 const EARLIEST = -8.64e15;
-const label = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
 export function midnight(now: number, offset: number) {
   const day = new Date(now);
   return day.setHours(24 * offset, 0, 0, 0);
 }
 
 type Entry = { createdAt: number; values: AppValues };
+export type SharedRecords = Map<string, { rows: Entry[]; limited: boolean }>;
 type Records = (collection: string, since: number, limit: number) => Entry[];
+
+function shownText(value: string) {
+  if (value.length <= WIDGET_TEXT_MAX_CHARS) return value;
+  const letters = Array.from(value);
+  return letters.length > WIDGET_TEXT_MAX_CHARS
+    ? letters.slice(0, WIDGET_TEXT_MAX_CHARS - 1).join("") + "…"
+    : value;
+}
 
 function answer(q: Question, collection: AppCollection, records: Records, now: number) {
   const { take, field, where = {}, days, on, each, last } = q;
@@ -82,6 +90,7 @@ function answer(q: Question, collection: AppCollection, records: Records, now: n
   const defaults = collection.fields.some((f) => f.default !== undefined);
   const matches = Object.entries(where);
   const step = each === "week" ? 7 : 1;
+  const label = each && new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
   const first = (day: number) =>
     midnight(day, -(step === 7 ? (new Date(day).getDay() + 6) % 7 : 0) - ((last ?? 1) - 1) * step);
   const since = Math.max(days ? midnight(now, 1 - days) : EARLIEST, each ? first(now) : EARLIEST);
@@ -127,12 +136,13 @@ function answer(q: Question, collection: AppCollection, records: Records, now: n
           .map((r) => filled(collection, r.values));
       if (take === "latest") {
         const value = begin < index ? rows[begin]!.values[field!] : null;
+        if (typeof value === "string") return shownText(value);
         return typeof value === "number" ? Number(value.toFixed(2)) : (value ?? null);
       }
       if (!n && take !== "sum") return null;
       return Number((take === "average" ? total / n : total).toFixed(2));
     }
-    if (!each) return takeUntil(from);
+    if (!label) return takeUntil(from);
     const points: WidgetValue[] = [];
     const oldest = first(day);
     for (let i = last! - 1; i >= 0; i--) {
@@ -150,19 +160,20 @@ export function appWidgetData(
   questions: WidgetApp["values"],
   fixed: WidgetData,
   now: number,
-  shared?: Map<string, Entry[]>,
+  shared?: SharedRecords,
 ): WidgetData {
   const values = { ...fixed.values };
   // A chart and a total often read the same entries.
   const loaded = new Map<string, { since: number; rows: Entry[] }>();
   const readRecords: Records = (key, since, limit) => {
     if (shared) {
-      let rows = shared.get(key);
-      if (!rows) {
-        rows = records(key, EARLIEST, -1);
-        shared.set(key, rows);
+      let batch = shared.get(key);
+      if (!batch || (limit < 0 && batch.limited)) {
+        const rows = records(key, EARLIEST, limit < 0 ? -1 : MAX_WIDGET_ROWS);
+        batch = { rows, limited: limit >= 0 && rows.length === MAX_WIDGET_ROWS };
+        shared.set(key, batch);
       }
-      return limit < 0 ? rows : rows.slice(0, limit);
+      return limit < 0 ? batch.rows : batch.rows.slice(0, limit);
     }
     const prior = loaded.get(key);
     if (prior && prior.since <= since) return prior.rows;
@@ -271,11 +282,7 @@ export function fitAppValues(
         for (const [row] of shown) {
           if (!row) continue;
           for (const [key, value] of Object.entries(row))
-            if (typeof value === "string" && Array.from(value).length > WIDGET_TEXT_MAX_CHARS)
-              row[key] =
-                Array.from(value)
-                  .slice(0, WIDGET_TEXT_MAX_CHARS - 1)
-                  .join("") + "…";
+            if (typeof value === "string") row[key] = shownText(value);
         }
         break;
       }

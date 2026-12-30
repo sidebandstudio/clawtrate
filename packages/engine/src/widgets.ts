@@ -9,10 +9,18 @@ import {
   type WidgetSummary,
 } from "@clawtrate/core";
 import { APPS_OFF } from "./apps/on.ts";
-import { appWidgetData, fitAppValues, midnight, widgetApp, type WidgetApp } from "./apps/widget.ts";
+import {
+  appWidgetData,
+  fitAppValues,
+  midnight,
+  widgetApp,
+  type SharedRecords,
+  type WidgetApp,
+} from "./apps/widget.ts";
 import { keptFromBot } from "./connections/google-models.ts";
 import type { EngineRecord } from "./record.ts";
 import { isObject } from "./apps/shape.ts";
+import { MAX_WAIT_MS } from "./worker.ts";
 import { stmt } from "./statements.ts";
 import type { Decider, Projector, StateView } from "./types.ts";
 
@@ -93,7 +101,7 @@ function draw(
   data: WidgetData,
   asOf: number,
   app?: WidgetApp,
-  shared?: Map<string, ReturnType<StateView["widgetRecords"]>>,
+  shared?: SharedRecords,
 ) {
   if (!app) return showWidget(design, data, asOf);
   const saved = state.app(app.id);
@@ -283,8 +291,7 @@ export function followAppWidgets(record: EngineRecord, db: DatabaseSync, clock =
         ${VISIBLE} AND json_extract(w.app_json, '$.id') = ?`,
       ).all(appId);
       const at = clock();
-      const shared =
-        rows.length > 1 ? new Map<string, ReturnType<StateView["widgetRecords"]>>() : undefined;
+      const shared: SharedRecords | undefined = rows.length > 1 ? new Map() : undefined;
       for (const row of rows) {
         const summary: WidgetSummary = JSON.parse(String(row.summary_json));
         const { id: widgetId, taskId, botId, widget } = summary;
@@ -319,7 +326,11 @@ export function followAppWidgets(record: EngineRecord, db: DatabaseSync, clock =
           if (widget.staleAt !== undefined) return;
           return JSON.stringify({
             ...summary,
-            widget: { ...widget, staleAt: widget.asOf, moments: widget.moments.slice(0, 1) },
+            widget: {
+              ...widget,
+              staleAt: widget.asOf,
+              moments: [widget.moments.findLast((moment) => moment.at <= at) ?? widget.moments[0]!],
+            },
           });
         });
         if (json)
@@ -350,10 +361,13 @@ export function followAppWidgets(record: EngineRecord, db: DatabaseSync, clock =
       schedule(String(payload.appId));
     if (kind === "bot.settled" && payload.status === "ready" && payload.entry === null) all();
   });
+  let next: number | undefined;
   function daily() {
-    all();
     const now = clock();
-    record.retryLater(daily, [midnight(now, 1) - now]);
+    const tomorrow = midnight(now, 1);
+    if (next !== tomorrow) all();
+    next = tomorrow;
+    record.retryLater(daily, [Math.min(MAX_WAIT_MS, tomorrow - now)]);
   }
   daily();
 }

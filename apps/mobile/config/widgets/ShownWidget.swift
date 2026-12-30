@@ -1,5 +1,12 @@
 import Foundation
 
+/// Where a block is drawn: it decides how large its words are.
+enum WidgetPlace: String {
+  case small, medium, large, circular, rectangular, inline
+  var staleSymbol: String? { locked ? "clock.badge.exclamationmark" : nil }
+  var locked: Bool { self == .circular || self == .rectangular || self == .inline }
+}
+
 /// A widget as `showWidget` gives it (packages/core/src/widgets.ts): every path filled in, so this
 /// only reads and draws. A block of a kind this build doesn't know draws nothing, and the rest stays.
 struct ShownWidget: Codable {

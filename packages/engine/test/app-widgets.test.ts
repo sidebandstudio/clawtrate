@@ -230,6 +230,9 @@ it("#7457: seven days of notes, lists and long charts refresh from one read of t
   });
   s.add(id, "large", { exercise: "水".repeat(3200) });
   vi.advanceTimersByTime(1000);
+  const note = s.record().view((state) => state.shellWidgets()[0]!.widget);
+  expect(note.staleAt).toBeUndefined();
+  expect(note.moments[0]!.sizes.small).toMatchObject({ text: "水".repeat(199) + "…" });
   const rows = s.record().view((state) => state.shellWidgets()[1]!.widget.moments);
   expect(rows[6]!.sizes.small).toMatchObject({ items: [{ text: expect.stringMatching(/^水/) }] });
 });
@@ -414,4 +417,85 @@ it("#7457: a saved app still updates a reader's widget after its own bot is dele
   expect(s.record().view((state) => state.shellWidgets())).toMatchObject([
     { botId: "june", appId, widget: { moments: [{ sizes: { small: { text: "2 sets" } } }] } },
   ]);
+});
+
+it("#7457: losing an app after midnight keeps the value already showing today", async () => {
+  const s = await appSetUp();
+  vi.useFakeTimers({ now });
+  s.clock.now = now;
+  const id = s.make();
+  s.ok("app.save", { appId: id });
+  s.add(id, "one");
+  s.ok("widget.make", {
+    botId: "pip",
+    taskId: s.taskId,
+    design,
+    data: { values: { unit: "sets" } },
+    app: { id, values: { n: { ...count, days: 1 } } },
+  });
+  vi.setSystemTime(now + 86400000);
+  s.ok("app.remove", { appId: id });
+  vi.advanceTimersByTime(1000);
+  const shown = s.record().view((state) => state.shellWidgets()[0]!.widget);
+  expect(shown.staleAt).toBe(shown.asOf);
+  expect(shown.moments).toMatchObject([{ sizes: { small: { text: "0 sets" } } }]);
+});
+
+it("#7457: a chart follows local midnight when the computer changes zone or wakes a day later", async () => {
+  const s = await appSetUp();
+  vi.stubEnv("TZ", "UTC");
+  try {
+    const at = Date.parse("2026-12-29T12:00:00Z");
+    vi.useFakeTimers({ now: at });
+    s.clock.now = at;
+    const id = s.make();
+    s.ok("app.save", { appId: id });
+    s.add(id, "one");
+    s.ok("widget.make", {
+      botId: "pip",
+      taskId: s.taskId,
+      design: { name: "Days", sizes: { small: { type: "chart", points: "{n}" } } },
+      data: { values: {} },
+      app: { id, values: { n: { ...count, each: "day", last: 1 } } },
+    });
+    s.reopen();
+    vi.advanceTimersByTime(1000);
+    const moments = () => s.record().view((state) => state.shellWidgets()[0]!.widget.moments);
+    vi.stubEnv("TZ", "Asia/Tokyo");
+    vi.advanceTimersByTime(32000);
+    expect(moments()[1]!.at).toBe(Date.parse("2026-12-29T15:00:00Z"));
+    expect(moments()[0]!.sizes.small).toMatchObject({ points: [{ label: "Dec 29", value: 1 }] });
+    vi.setSystemTime(at + 86400000);
+    vi.advanceTimersByTime(32000);
+    expect(moments()[0]!.sizes.small).toMatchObject({ points: [{ label: "Dec 30", value: 0 }] });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it("#7457: two recent lists leave older app records unread", async () => {
+  const s = await appSetUp();
+  vi.useFakeTimers({ now });
+  const id = s.make();
+  s.ok("app.save", { appId: id });
+  for (const last of [1, 2])
+    s.ok("widget.make", {
+      botId: "pip",
+      taskId: s.taskId,
+      design: {
+        name: String(last),
+        sizes: { small: { type: "list", each: "rows", row: { type: "text", text: "{exercise}" } } },
+      },
+      data: { values: {} },
+      app: { id, values: { rows: { ...count, take: "list", last } } },
+    });
+  for (let i = 0; i < 10; i++) s.add(id, String(i), { exercise: "log" + i });
+  const parse = vi.spyOn(JSON, "parse");
+  vi.advanceTimersByTime(1000);
+  const reads = parse.mock.calls.filter(([text]) => text.startsWith('{"exercise":"log')).length;
+  parse.mockRestore();
+  expect(reads).toBeLessThan(10);
+  expect(
+    s.record().view((state) => state.shellWidgets()[1]!.widget.moments[0]!.sizes.small),
+  ).toMatchObject({ items: [{ text: "log9" }, { text: "log8" }] });
 });
