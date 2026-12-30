@@ -264,6 +264,8 @@ export function BotFile({
       testID="bot-file"
       style={{
         maxWidth: fill ? undefined : "86%",
+        // Without a width of its own, a long name wraps past the edge at the largest text sizes.
+        width: stack && !fill ? "86%" : undefined,
         paddingVertical: 8,
         paddingHorizontal: 12,
         gap: 6,
@@ -301,6 +303,7 @@ export function BotFile({
           style={({ pressed }) => ({
             flexShrink: 1,
             flexGrow: fill ? 1 : 0,
+            alignSelf: stack ? "stretch" : undefined,
             justifyContent: "center",
             minHeight: TOUCH.taskRow,
             gap: 2,
@@ -323,7 +326,7 @@ export function BotFile({
                 <FileIcon color={c["text-muted"]} />
               </View>
             )}
-            <View style={{ flexShrink: 1 }}>
+            <View style={{ flexShrink: 1, flexGrow: stack ? 1 : 0 }}>
               <Txt size={S["text-sm"]}>{file.name}</Txt>
               {detail !== "" && (
                 <Txt size={S["text-sm"]} color="text-muted">
