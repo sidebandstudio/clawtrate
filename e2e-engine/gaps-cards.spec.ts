@@ -347,7 +347,10 @@ test.describe("questions", () => {
       const question = page.getByTestId("question-card");
       await expect(question).toHaveAttribute("data-state", "pending");
       await expect(question.locator(".request-title")).toHaveText(QUESTION);
-      await expect(question.getByRole("radio")).toHaveText([/Lake loop/, /Ridge trail/]);
+      await expect(question.getByRole("group").getByRole("button")).toHaveText([
+        /Lake loop/,
+        /Ridge trail/,
+      ]);
       const typed = question.getByPlaceholder("Type your own answer");
       await typed.fill("Coast path");
       await expect(question.getByRole("button", { name: "Send this answer" })).toBeEnabled();
@@ -701,13 +704,13 @@ test.describe("a message to another bot", () => {
     const messaged = page.getByTestId("messaged-card");
     // The card opens by itself with the question. Shrike's own task takes the answer too.
     await expect(messaged).toHaveAttribute("open", "");
-    await expect(messaged.getByRole("radio", { name: /Ridge trail/ })).toBeVisible();
+    await expect(messaged.getByRole("button", { name: /Ridge trail/ })).toBeVisible();
     await messaged.getByRole("button", { name: "Open this message in Shrike's task" }).click();
     await expect(messaged).toHaveCount(0);
     const question = page.getByTestId("question-card");
     await expect(question).toHaveAttribute("data-state", "pending");
     const asked = await question.locator(".request-title").textContent();
-    await question.getByRole("radio", { name: /Ridge trail/ }).click();
+    await question.getByRole("button", { name: /Ridge trail/ }).click();
     await answeredAs(page, asked!, "Ridge trail");
     await expect(said(page, "Mapped the trail you chose.")).toHaveCount(1);
   });
@@ -726,7 +729,7 @@ test("F-628: a bot makes a bot with the person in its main conversation: two que
   ] as const) {
     const card = page.getByTestId("question-card").filter({ hasText: prompt });
     await expect(card).toHaveAttribute("data-state", "pending");
-    await card.getByRole("radio", { name: answer }).click();
+    await card.getByRole("button", { name: answer }).click();
     await answeredAs(page, prompt, answer);
   }
   const line = page.getByTestId("engine-line").filter({ hasText: "Bittern" });

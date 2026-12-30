@@ -470,7 +470,7 @@ for (const [size, theme] of [
       await open(page, "question", theme);
       await expect(card(page, "Marlow")).toContainText(QUESTION);
       await shot(page, "question");
-      await card(page, "Marlow").getByRole("radio", { name: "Only the last 90 days" }).click();
+      await card(page, "Marlow").getByRole("button", { name: "Only the last 90 days" }).click();
       await expect.poll(() => sent(page, "answerQuestion")).toMatchObject([{ key: MARLOW_TASK }]);
     });
 
