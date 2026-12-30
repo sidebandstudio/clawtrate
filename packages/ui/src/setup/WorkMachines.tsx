@@ -8,6 +8,7 @@ import { useRef, useState } from "react";
 import { runsComputer } from "../access.ts";
 import { decidesItself } from "../bots/decides-itself.ts";
 import { Dialog } from "../bots/Dialog.tsx";
+import { hasAskRule } from "../bots/rule-words.ts";
 import { requestBotSettings } from "../bots/settings-request.ts";
 import { agentWord } from "../bots/works-on-words.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
@@ -142,7 +143,12 @@ export function WorkPage({
               </div>
             ) : (
               bots.map((bot) => {
-                const line = W.botLine(bot.permissions, bot.routinesOn, decides(bot.id));
+                const line = W.botLine(
+                  bot.permissions,
+                  bot.routinesOn,
+                  decides(bot.id),
+                  hasAskRule(bot),
+                );
                 return (
                   <div key={bot.id} className="settings-card-row mh-row">
                     <button

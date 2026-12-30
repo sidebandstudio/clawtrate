@@ -21,15 +21,25 @@
 // welcome says `pushBotCode` is asked to name the bot by a code only this phone can match (#6376),
 // so the names go under each bot's code from this key, and under its id for an older engine.
 
-import { createStore, QUIET_HOURS_DEFAULT, type QuietHours, type Store } from "@clawtrate/core";
+import {
+  createStore,
+  inQuietHours,
+  QUIET_HOURS_DEFAULT,
+  stillOff,
+  type OffForAWhile,
+  type QuietHours,
+  type Store,
+} from "@clawtrate/core";
 import { EngineRefusal, type EngineClient } from "@clawtrate/engine-client";
 import { CryptoDigestAlgorithm, CryptoEncoding, digestStringAsync } from "expo-crypto";
 import { viewerZone } from "../../../packages/ui/src/routines/schedule.ts";
-import type { Permission, PushHost } from "./host/push.ts";
+import type { Permission, PushHost, Tap } from "./host/push.ts";
 import type { ReadsStore } from "./reads.ts";
 
 const SHOW_WORDS = "clawtrate.push.words";
 const CHOICES = "clawtrate.push.choices";
+const DEVICE = "clawtrate.push.device";
+const WAITING = "clawtrate.push.waiting";
 const ADDRESS = "clawtrate.push.address";
 
 /** How long a set the engine answered no to waits before it goes again: twice as long each time. */
@@ -43,6 +53,7 @@ export type PushKind = "finished" | "question" | "approval" | "failed" | "routin
 export type PushChoices = {
   offKinds: readonly PushKind[];
   off: readonly string[];
+  bots?: OffForAWhile["bots"];
   quiet: QuietHours;
 };
 
@@ -82,7 +93,11 @@ export type Push = {
   showWords: { on: Store<boolean>; set(on: boolean): void } | null;
   choices: Store<PushChoices>;
   setKind(kind: PushKind, on: boolean): void;
-  setBot(botId: string, on: boolean): void;
+  device: Store<boolean | number>;
+  waiting: Store<boolean>;
+  setDevice(on: boolean | number): void;
+  setBot(botId: string, on: boolean | number): void;
+  allowsApprovalNote(notice: Tap): Promise<boolean>;
   setQuiet(quiet: QuietHours): void;
   /** This computer was removed without hearing it: the phone moves to a new address. */
   renew(): void;
@@ -90,8 +105,20 @@ export type Push = {
 
 const keptChoices = (json: string | null): PushChoices => {
   try {
-    const { offKinds, off, quiet = QUIET_HOURS_DEFAULT } = JSON.parse(json ?? "") as PushChoices;
-    return Array.isArray(offKinds) && Array.isArray(off) ? { offKinds, off, quiet } : NONE_OFF;
+    const {
+      offKinds,
+      off,
+      bots,
+      quiet = QUIET_HOURS_DEFAULT,
+    } = JSON.parse(json ?? "") as PushChoices;
+    if (!Array.isArray(offKinds) || !Array.isArray(off)) return NONE_OFF;
+    const active = bots?.filter(
+      (bot) =>
+        typeof bot?.id === "string" &&
+        Number.isSafeInteger(bot.until) &&
+        stillOff(bot.until, Date.now()),
+    );
+    return { offKinds, off, quiet, ...(active?.length && { bots: active }) };
   } catch {
     return NONE_OFF;
   }
@@ -109,6 +136,7 @@ const phones = new WeakMap<
   {
     address: Promise<string> | null;
     words: Store<boolean>;
+    device: Store<boolean | number>;
     forgot: Promise<void>;
     moved: Store<string | null>;
   }
@@ -122,14 +150,18 @@ export function createPush(
 ): Push {
   const { sender, system, briefs, keychain } = host;
   const choicesKey = engineId ? `${CHOICES}.${engineId}` : CHOICES;
+  const saved = kept.get(DEVICE);
   const phone = phones.get(host) ?? {
     address: null,
+    device: createStore<boolean | number>(
+      saved === "off" ? false : stillOff(Number(saved), Date.now()) ? Number(saved) : true,
+    ),
     words: createStore(briefs !== null && kept.get(SHOW_WORDS) === "on"),
     forgot: Promise.resolve(),
     moved: createStore<string | null>(null),
   };
   phones.set(host, phone);
-  const { words } = phone;
+  const { words, device } = phone;
   // Once a launch. Given the address it kept, the sender keeps it with this launch's token; one it
   // doesn't know gets a new one.
   const register = async () => {
@@ -154,32 +186,45 @@ export function createPush(
       throw error;
     }));
   const permission = createStore<Permission | null>(null);
+  const waitingKey = `${WAITING}.${engineId ?? ""}`;
+  const waiting = createStore(typeof device.get() === "number" && kept.get(waitingKey) === "on");
+  waiting.subscribe(() => kept.set(waitingKey, waiting.get() ? "on" : ""));
   const choices = createStore(keptChoices(kept.get(choicesKey)));
   // The zone quiet hours last went in, or null when none went.
   let zoneSent: string | null = null;
   const tell = async (answer: Permission) => {
+    if (answer === "denied" || device.get() === false) {
+      await engine.call("device.push.clear", {});
+      return;
+    }
     if (answer === "granted") {
       const registered = await addressNow();
       const key = briefs && words.get() ? await briefs.key() : null;
-      const { offKinds, off, quiet } = choices.get();
-      const { pushKinds: kinds, pushBotCode } = engine.store.get().connection;
+      const { offKinds, off, quiet, bots = [] } = choices.get();
+      const on = device.get();
+      const now = Date.now();
+      const end = typeof on === "number" && stillOff(on, now) ? on : null;
+      const active = bots.filter(({ until }) => stillOff(until, now));
+      const { pushKinds: kinds, pushOffUntil, pushBotCode } = engine.store.get().connection;
       // Turned off while registering: the clear that followed stands, and so does the address
       // without its key.
-      if (permission.get() === "granted") {
+      if (permission.get() === "granted" && on !== false) {
         zoneSent = quiet.on && kinds ? viewerZone() : null;
         await engine.call("device.push.set", {
           address: registered,
           ...(key && words.get() && { key }),
           ...(offKinds.length > 0 && kinds && { offKinds }),
           ...(off.length > 0 && { off }),
+          ...(pushOffUntil &&
+            (end !== null || active.length > 0) && { offUntil: { device: end, bots: active } }),
           ...(zoneSent && { quiet: { ...quiet, timeZone: zoneSent } }),
           ...(pushBotCode && { botCode: true }),
         });
+        if (pushOffUntil && on === device.get()) waiting.set(false);
         // Written once an engine took the key: a computer let go of takes nothing.
         writeNames();
       }
     }
-    if (answer === "denied") await engine.call("device.push.clear", {});
   };
   // Nothing here is shown. What never reached the engine goes with the next connection; what it
   // answered no to goes again here, unless a newer one went meanwhile.
@@ -246,6 +291,11 @@ export function createPush(
         .then(() => (permission.get() === "granted" ? told("granted") : writeNames())),
     );
   });
+  const stopDevice = device.subscribe(() => {
+    const connected = engine.store.get().connection.status === "connected";
+    waiting.set(!connected && typeof device.get() === "number");
+    if (connected && permission.get() === "granted") quietly(told("granted"));
+  });
   // A computer not connected now is given the new address with its next connection.
   phone.moved.subscribe(() => {
     if (permission.get() === "granted" && engine.store.get().connection.status === "connected")
@@ -253,10 +303,12 @@ export function createPush(
   });
   // A shell lists every bot the engine has: a bot switched off and since deleted is let go.
   engine.onShell(() => {
-    const { off } = choices.get();
+    const { off, bots: ends = [] } = choices.get();
     const bots = new Set(engine.store.get().bots.map(({ id }) => id));
     const left = off.filter((id) => bots.has(id));
-    if (left.length < off.length) keep({ ...choices.get(), off: left });
+    const active = ends.filter(({ id, until }) => bots.has(id) && stillOff(until, Date.now()));
+    if (left.length < off.length || active.length < ends.length)
+      keep({ ...choices.get(), off: left, bots: active });
   });
   const read = (answer: Permission) => (permission.set(answer), answer);
   const now = () => system.permission().then(read);
@@ -269,10 +321,55 @@ export function createPush(
     choices,
     setKind: (kind, on) =>
       choose({ ...choices.get(), offKinds: turned(choices.get().offKinds, kind, on) }),
-    setBot: (botId, on) => choose({ ...choices.get(), off: turned(choices.get().off, botId, on) }),
+    device,
+    waiting,
+    setDevice(on) {
+      kept.set(DEVICE, typeof on === "number" ? String(on) : on ? "" : "off");
+      device.set(on);
+    },
+    setBot(botId, on) {
+      const current = choices.get();
+      const bots = (current.bots ?? []).filter(
+        ({ id, until }) => id !== botId && stillOff(until, Date.now()),
+      );
+      if (typeof on === "number") bots.push({ id: botId, until: on });
+      choose({ ...current, off: turned(current.off, botId, on !== false), bots });
+    },
+    async allowsApprovalNote(notice) {
+      const now = Date.now();
+      const on = device.get();
+      const { quiet, offKinds, off, bots = [] } = choices.get();
+      if (
+        on === false ||
+        (typeof on === "number" && stillOff(on, now)) ||
+        offKinds.includes("approval") ||
+        inQuietHours(quiet, new Date(now))
+      )
+        return false;
+      // The sender can name the bot by a code, even before the task list arrives.
+      const muted = [
+        ...off,
+        ...bots.filter(({ until }) => stillOff(until, now)).map(({ id }) => id),
+      ];
+      if (!muted.length) return true;
+      const { tasksByBot } = engine.store.get();
+      if (
+        muted.some(
+          (id) => id === notice.botId || tasksByBot[id]?.some((task) => task.key === notice.taskId),
+        )
+      )
+        return false;
+      if (briefs && words.get()) {
+        const { auth } = await briefs.key();
+        for (const id of muted)
+          if ((await botCodeOf(auth, notice.engineId, id)) === notice.botId) return false;
+      }
+      return true;
+    },
     setQuiet: (quiet) => choose({ ...choices.get(), quiet }),
     forget: (engineId) => {
       forgotten = true;
+      stopDevice();
       if (briefs) quietly(briefs.forgetNames(engineId));
     },
     showWords: briefs && {

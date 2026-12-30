@@ -326,9 +326,10 @@ export interface Engine {
    * engine, an update or the end of the Windows session. A run going on goes on, one whose agent
    * program ends first is left for the next start to say so (`TurnRunner.leaveEnded`), and what
    * would start one waits in the record, as the next start finds it. The pause itself is this
-   * engine's alone. None while it holds its record closed.
+   * engine's alone. While asking for consent, `startsOnly` keeps reporting real program exits.
+   * None while it holds its record closed.
    */
-  pauseRuns?(on: boolean): void;
+  pauseRuns?(on: boolean, startsOnly?: boolean): void;
   /** Stops everything it started, the agents' sessions included. Safe to call again. */
   close(): Promise<void>;
 }
@@ -654,6 +655,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       tunnel?.close();
       const lanClosed = lan?.close();
       const workClosed = ownWork?.close();
+      // What the runs going on have shown (#5889), and what a run reported while the disk was full,
+      // is written while the record still takes it. No wait before it stops: nothing can come between.
+      runner?.save();
       if (record !== undefined) record.closing = true;
       const stopped = worker?.stop();
       // The work in hand ends with its agent's session; work that would not end is given up on.
@@ -1093,6 +1097,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     server = await startEngineServer({
       lostFiles,
       record,
+      stopUnsaved: (command) => runner?.stopUnsaved(command) === true,
       ownerSecret,
       key,
       ...(options.host === undefined ? {} : { host: options.host }),
@@ -1164,7 +1169,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         "machine.models": async ({ machineId, look }: Payload) => {
           if (!machines) return { refused: REMOTE_TURNS_OFF };
           const id = String(machineId);
-          if (look === true && !(await machines.look(id, true))) {
+          if (look === true && !(await machines.look(id, "first"))) {
             if (machines.linked(id)) return { refused: NO_ANSWER_THERE };
             return { refused: `${names.machine(id) ?? "That machine"} isn't connected.` };
           }
@@ -1219,6 +1224,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       computers,
       appSettings,
       ...(pushUrl === undefined ? {} : { push: { url: pushUrl, ...(log && { log }) } }),
+      ...(log && { log }),
       ...(options.waitForYes && { waitForYes: options.waitForYes }),
       ...(options.administratorCommand && {
         administratorCommand: options.administratorCommand,
@@ -1314,6 +1320,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         signIns: {
           isSignedIn: (id) => programs?.isSignedIn(id) ?? "unchecked",
           lookAt: async (id) => programs?.lookAt(id),
+          lookAtUnpaid: async (id) => programs?.lookAtUnpaid(id),
         },
         resolveBot,
         live,
@@ -1430,10 +1437,15 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           }),
           uploads: uploads!,
           bytes: fileBytes,
-          // What waits for a yes, or an answer that is in Clawtrate alone.
-          notify: ({ taskId, what }, personId) => {
+          // A choice, an answer kept here or one that may not have arrived.
+          notify: ({ taskId, what, brief }, personId) => {
             if (personId !== undefined)
-              server?.notifyPerson(personId, taskId, what === "here" ? "finished" : "approval");
+              server?.notifyPerson(
+                personId,
+                taskId,
+                what === "here" ? "finished" : "approval",
+                brief,
+              );
           },
           changed: () => {
             for (const changed of chatsChanged) changed();
@@ -1446,6 +1458,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     };
     if (mayRunWork(folder, version, options.programRoot)) runWork();
     else {
+      const { holdRuns } = server;
+      holdRuns(true);
       // Running as the update watching it needs, its health said, but held until it decides.
       const look = (): void => {
         stopWaiting = () => {};
@@ -1456,7 +1470,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           // Looked at again next time.
         }
         // Once: a failure here ends the process, and its service starts it again, decided.
-        if (may) return runWork();
+        if (may) {
+          holdRuns(false);
+          return runWork();
+        }
         stopWaiting = clock.after(ACTIVATION_LOOK_MS, look);
       };
       stopWaiting = clock.after(ACTIVATION_LOOK_MS, look);
@@ -1486,10 +1503,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     port: server.port,
     engineId: record.engineId,
     ...(own && { own }),
-    pauseRuns(on) {
+    pauseRuns(on, startsOnly) {
       const pause = (now: boolean) => {
         worker?.pause(now ? ["turn.start"] : []);
-        runner?.leaveEnded(now);
+        runner?.leaveEnded(now && !startsOnly);
       };
       runsGoOn();
       pause(on);

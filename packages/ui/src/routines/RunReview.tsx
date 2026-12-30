@@ -7,7 +7,7 @@ import { useBridge } from "../bridge.tsx";
 import { BriefShellContext } from "../brief/BriefReply.tsx";
 import { machineName } from "../format.ts";
 import { useKeyedRead } from "./read.ts";
-import { ROUTINE_FILES, RUN_REVIEW as W, TEAM_HOLD, teamHold } from "./words.ts";
+import { isOver, ROUTINE_FILES, RUN_REVIEW as W, TEAM_HOLD, teamHold } from "./words.ts";
 
 export type RunReview =
   | { status: "checking" }
@@ -91,6 +91,7 @@ function runsIn(routine: Routine, tasks: readonly Task[], here: string | null, b
 
 export function RunReviewCard({
   review,
+  now,
   tasks,
   taskKey,
   bot,
@@ -100,6 +101,7 @@ export function RunReviewCard({
   onAgain,
 }: {
   review: RunReview;
+  now: number;
   /**
    * What is said in place of the routine until the person asks to see it: another instruction than
    * the one they had, or a press that ran nothing. A press meant for what stood here before finds
@@ -205,7 +207,7 @@ export function RunReviewCard({
         </p>
       )}
       <p data-testid="run-review-where">{runsIn(routine, tasks, taskKey, bot)}</p>
-      <p className="run-review-said">{W.once(routine.enabled)}</p>
+      <p className="run-review-said">{W.once(routine.enabled || isOver(routine, now))}</p>
       {button}
     </div>
   );

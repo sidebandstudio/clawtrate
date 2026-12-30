@@ -37,6 +37,92 @@ const listed = (record: EngineRecord, taskId: string): ShellTask =>
   record.shell().tasks.find((task) => task.id === taskId)!;
 
 describe("open requests", () => {
+  it("#7244: only the question that needs its running bot ends with the run", () => {
+    const record = testRecord();
+    const taskId = taskIdOf(run(record, "task.create", { botId: "bot-1" }));
+    const turnId = started(record, taskId);
+    ask(record, turnId, "ordinary");
+    run(record, "turn.request", {
+      turnId,
+      requestId: "hidden",
+      kind: "question",
+      secret: true,
+      prompt: "Key?",
+      options: [],
+      status: "open",
+    });
+    const row = listed(record, taskId);
+    expect(row.liveHiddenQuestion).toBe(true);
+    expect(row.asking).not.toHaveProperty("endsWithRun");
+    expect(
+      record.view((state) => state.askingFrom(taskId, (_, id) => id === "hidden")),
+    ).toMatchObject({ requestId: "hidden", endsWithRun: true });
+    answer(record, taskId, turnId, "ordinary");
+    expect(listed(record, taskId).asking).toMatchObject({ requestId: "hidden", endsWithRun: true });
+  });
+
+  it("#7403: a live approval counts behind a question until the approval is answered", () => {
+    const record = testRecord();
+    const taskId = taskIdOf(run(record, "task.create", { botId: "bot-1" }));
+    const turnId = started(record, taskId);
+    ask(record, turnId, "q1");
+    ask(record, turnId, "a1", "approval");
+    expect(listed(record, taskId)).toMatchObject({
+      asking: { requestId: "q1" },
+      liveApproval: true,
+    });
+    expect(record.turnsRunning()).toBe(true);
+    answer(record, taskId, turnId, "a1");
+    expect(listed(record, taskId).asking?.requestId).toBe("q1");
+    expect(listed(record, taskId)).not.toHaveProperty("liveApproval");
+    expect(record.turnsRunning()).toBe(false);
+  });
+
+  it("#7081: a hidden question counts behind an ordinary one until answered or its run ends", () => {
+    const record = testRecord();
+    const taskId = taskIdOf(run(record, "task.create", { botId: "bot-1" }));
+    const turnId = started(record, taskId);
+    const hidden = (requestId: string) =>
+      run(record, "turn.request", {
+        turnId,
+        requestId,
+        kind: "question",
+        secret: true,
+        prompt: "Key?",
+        options: [],
+        status: "open",
+      });
+    ask(record, turnId, "first");
+    expect(listed(record, taskId)).not.toHaveProperty("liveHiddenQuestion");
+    hidden("second");
+    expect(listed(record, taskId)).toMatchObject({
+      asking: { requestId: "first" },
+      liveHiddenQuestion: true,
+    });
+    expect(record.turnsRunning()).toBe(true);
+    run(record, "request.answer", {
+      taskId,
+      turnId,
+      requestId: "second",
+      answer: { text: "test" },
+    });
+    expect(listed(record, taskId)).not.toHaveProperty("liveHiddenQuestion");
+    expect(record.turnsRunning()).toBe(false);
+    answer(record, taskId, turnId, "first");
+    hidden("third");
+    expect(listed(record, taskId)).toMatchObject({
+      asking: { requestId: "third" },
+      liveHiddenQuestion: true,
+    });
+    ask(record, turnId, "fourth");
+    run(record, "turn.end", { turnId, status: "stopped" });
+    expect(listed(record, taskId)).toMatchObject({
+      status: "waiting",
+      asking: { requestId: "fourth" },
+    });
+    expect(listed(record, taskId)).not.toHaveProperty("liveHiddenQuestion");
+  });
+
   it("#3923: a task at work lists every request of it still open, oldest first, and each leaves the list once answered", () => {
     const record = testRecord();
     const taskId = taskIdOf(run(record, "task.create", { botId: "bot-1" }));

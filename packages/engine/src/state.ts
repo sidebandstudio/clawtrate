@@ -36,7 +36,9 @@ import type { Role } from "./devices/roles.ts";
 import { SETTINGS_PROJECTORS, settingsView } from "./settings.ts";
 import { T3_PROJECTORS, t3View } from "./t3code/record.ts";
 import { SUBSCRIPTION_PROJECTORS, subscriptionView } from "./subscriptions/record.ts";
+import { countSend, firstSuggestions } from "./tasks/first-suggestions.ts";
 import { atRest } from "./tasks/at-rest.ts";
+import { saidAfter } from "./tasks/said-after.ts";
 import { chainOf } from "./tasks/chain.ts";
 import {
   giverOf,
@@ -49,6 +51,8 @@ import {
 import { askingFrom, noBriefSql, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools/put.ts";
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
+import { forgetAgain, keepAgain, keepInstruction, sentAgain } from "./turns/again-kept.ts";
+import { repeatsAnswer } from "./turns/repeats-answer.ts";
 import { writtenFrom } from "./tools/written.ts";
 import {
   givenLate,
@@ -80,7 +84,7 @@ import {
   titlePerson,
   type SaidThere,
 } from "./turns/speaker.ts";
-import { answerOf, PRESSED, REPLY_GIVEN, unknownSince } from "./turns/task-result.ts";
+import { answerOf, answerStart, PRESSED, REPLY_GIVEN, unknownSince } from "./turns/task-result.ts";
 import type {
   ChatNote,
   LinkState,
@@ -155,6 +159,11 @@ const linkStateOf = (link: KeptLink, states: ReadonlyMap<string, LinkState>): Li
 const PERSON_WROTE = `messages.role = 'person' AND messages.from_bot IS NULL
   AND messages.check_in_id IS NULL AND messages.source IS NULL`;
 
+/** A message row a person sent, from an app or a chat service, as SQL on the row `row`. */
+export const ownWords = (row: string): string => `${row}.role = 'person'
+  AND ${row}.from_bot IS NULL AND ${row}.check_in_id IS NULL AND ${row}.source IS NULL
+  AND (${row}.by_client = 1 OR ${row}.via IS NOT NULL)`;
+
 const EMPTY_LINKS: KeptLink[] = [];
 const EMPTY_STATES: ReadonlyMap<string, LinkState> = new Map();
 
@@ -180,7 +189,8 @@ const HANDED_ENDS_SQL = `SELECT h.task_id, latest.id AS latest_id, CASE
       THEN 'no-reply' END AS ended
   FROM handoffs h LEFT JOIN turns first ON first.id = h.turn_id
   LEFT JOIN turns latest ON latest.id = (SELECT attempt.id FROM turns attempt
-    WHERE attempt.message_id = first.message_id ORDER BY attempt.rowid DESC LIMIT 1)
+    WHERE attempt.task_id = first.task_id AND attempt.message_id = first.message_id
+    ORDER BY attempt.rowid DESC LIMIT 1)
   WHERE h.tool = 'person' AND h.task_id IN (SELECT value FROM json_each(?))`;
 
 /** `HANDED_ENDS_SQL` for the tasks `ids`, a failure on a plan's limit weighed as of now. */
@@ -224,6 +234,47 @@ function handedTos(db: DatabaseSync, rows: readonly Row[]): (HandedTo | undefine
   });
 }
 
+/**
+ * What the run that answered each of the messages `ids` said, a bot's answers to a person's message
+ * handed to it: the words `SQL_MESSAGE_BOT_REPLY` reads for that hand-off, in their order.
+ */
+const HANDED_ANSWERS_SQL = `SELECT back.id AS answer_id, said.id, said.text, said.progress
+  FROM messages back
+  JOIN handoffs h ON h.task_id = back.from_task AND h.source_task_id = back.task_id
+    AND h.bot_id = back.from_bot AND h.tool = 'person'
+  JOIN messages said ON said.task_id = h.task_id AND said.turn_id = ${latestAttempt("h")}
+  WHERE back.id IN (SELECT value FROM json_each(?)) AND said.role = 'bot' AND said.file_json IS NULL
+  ORDER BY said.ordinal`;
+
+/** The message each answer of `rows` begins at in the task it was written in (`fromMessage`). */
+function answerStarts(db: DatabaseSync, rows: readonly Row[]): Map<string, string> {
+  const starts = new Map<string, string>();
+  // An answer has no turn of its own; a line in its place is the engine's word, not the bot's.
+  const ids = rows.flatMap((row) =>
+    row.from_task != null && row.from_bot != null && row.turn_id === null && row.line_json == null
+      ? [String(row.id)]
+      : [],
+  );
+  if (ids.length === 0) return starts;
+  const said = new Map<string, { id: string; text: string; progress?: true }[]>();
+  for (const row of stmt(db, HANDED_ANSWERS_SQL).all(JSON.stringify(ids))) {
+    const words = {
+      id: String(row.id),
+      text: String(row.text),
+      ...(row.progress === 1 && { progress: true as const }),
+    };
+    const answerId = String(row.answer_id);
+    const before = said.get(answerId);
+    if (before === undefined) said.set(answerId, [words]);
+    else before.push(words);
+  }
+  for (const [answerId, words] of said) {
+    const start = answerStart(words);
+    if (start !== undefined) starts.set(answerId, start.id);
+  }
+  return starts;
+}
+
 /** The rows as messages, each link with what has become of its task, read once for them all. */
 export function toMessages(db: DatabaseSync, rows: readonly Row[]): Message[] {
   if (rows.length === 0) return [];
@@ -241,10 +292,18 @@ export function toMessages(db: DatabaseSync, rows: readonly Row[]): Message[] {
   }
   const states = linkIds !== null ? linkStates(db, linkIds) : EMPTY_STATES;
   const handed = handedTos(db, rows);
+  const starts = answerStarts(db, rows);
   return rows.map((row, i) => {
     const message = toMessage(row, states, parsedLinks?.[i] ?? EMPTY_LINKS);
+    if (message.line?.kind === "branched-from") {
+      const source = stmt(db, SQL_TASK_BY_ID).get(message.line.taskId);
+      message.line.state = !source ? "gone" : source.archived_at == null ? "open" : "archived";
+      if (source) message.line.title = String(source.title);
+    }
     const handedTo = handed?.[i];
-    return handedTo === undefined ? message : { ...message, handedTo };
+    if (handedTo !== undefined) return { ...message, handedTo };
+    const fromMessage = starts.get(message.id);
+    return fromMessage === undefined ? message : { ...message, fromMessage };
   });
 }
 
@@ -338,6 +397,7 @@ const toMessage = (
   status: String(row.status),
   turnId: row.turn_id === null ? null : String(row.turn_id),
   ...(row.status === "steered" ? { handed: row.handed_at != null } : {}),
+  ...(row.status === "steered" && row.handed_at != null && { handedAt: Number(row.handed_at) }),
   fromBot: row.from_bot == null ? null : String(row.from_bot),
   ...(row.from_task == null ? {} : { fromTask: String(row.from_task) }),
   file: handedFile(row.file_json),
@@ -389,6 +449,8 @@ const toMessage = (
 const SQL_TASK_BY_ID = "SELECT * FROM tasks WHERE id = ?";
 const SQL_TASK_CHAIN = "SELECT chain_json FROM tasks WHERE id = ?";
 const SQL_MAIN_TASK = "SELECT * FROM tasks WHERE bot_id = ? AND main = 1";
+const SQL_ON_THEIR_OWN =
+  "SELECT id FROM tasks WHERE bot_id = ? AND (model IS NOT NULL OR effort IS NOT NULL) ORDER BY rowid";
 const SQL_MESSAGES_BY_TASK = "SELECT * FROM messages WHERE task_id = ? ORDER BY ordinal";
 // Found by the lines' own sources (`import/record.ts`), so no message above them is read.
 const OWN = `task_id = :taskId AND ordinal > COALESCE((SELECT MAX(ordinal) FROM messages
@@ -408,7 +470,7 @@ const SQL_MESSAGE_BOT_REPLY = `SELECT messages.* FROM handoffs
   ORDER BY messages.ordinal`;
 const SQL_MESSAGE_BY_ID = "SELECT * FROM messages WHERE id = ?";
 const SQL_RECEIPT =
-  "SELECT kind, status, made_json, accepted_at FROM receipts WHERE command_id = ?";
+  "SELECT kind, status, made_json, accepted_at, result_sequence FROM receipts WHERE command_id = ?";
 const SQL_START_OF = `SELECT made_json FROM receipts WHERE kind = 'task.start' AND status = 'accepted'
              AND json_extract(made_json, '$[1]') = ?`;
 const SQL_PERSON_WROTE = `SELECT 1 FROM messages WHERE id = ? AND ${PERSON_WROTE}`;
@@ -441,6 +503,19 @@ const SQL_HELD_FILE = `SELECT files.* FROM files
              JOIN messages ON messages.id = files.message_id AND messages.task_id = files.task_id
            WHERE files.id = ? AND files.task_id = ? AND messages.by_client = 1 AND ${PERSON_WROTE}`;
 const SQL_SENT_BY_CLIENT = "SELECT by_client FROM messages WHERE id = ?";
+// The task's first message says what the task is, so it moves only when the next is a person's too.
+const SQL_OVERTAKEN = `SELECT 1 FROM messages AS own
+  WHERE own.id = ? AND ${ownWords("own")}
+    AND EXISTS (SELECT 1 FROM messages AS later
+      WHERE later.task_id = own.task_id AND later.ordinal > own.ordinal
+        AND later.source IS NULL
+        AND (later.turn_id IS NOT NULL OR EXISTS (SELECT 1 FROM turns
+          WHERE turns.task_id = own.task_id AND turns.message_id = later.id
+            AND turns.started_at IS NOT NULL)))
+    AND (EXISTS (SELECT 1 FROM messages AS earlier WHERE earlier.task_id = own.task_id
+        AND earlier.ordinal < own.ordinal AND earlier.role = 'person')
+      OR (SELECT ${ownWords("next")} FROM messages AS next WHERE next.task_id = own.task_id
+        AND next.ordinal > own.ordinal ORDER BY next.ordinal LIMIT 1))`;
 const SQL_BEGAN_WITH = `SELECT check_in_id FROM messages
            WHERE task_id = ? AND role = 'person' ORDER BY ordinal LIMIT 1`;
 /** `unknownSince` of a message, but for one brought over, which reads as the owner's. */
@@ -506,11 +581,14 @@ const SQL_SEVERAL = "SELECT 1 FROM people WHERE removed_at IS NULL LIMIT 1";
 const SQL_PERSON = "SELECT name, role, removed_at FROM people WHERE id = ?";
 const SQL_PEOPLE =
   "SELECT id, name, role FROM people WHERE removed_at IS NULL ORDER BY added_at, rowid";
+// A branch line keeps whose words counted even when the original messages fell outside the copy.
+const HAS_WORDS = `(role = 'person' OR from_task IS NOT NULL
+  OR (role = 'system' AND json_extract(line_json, '$.kind') = 'branched-from'))`;
 // For real work a message from a service counts as its sender's also where it only got an answer, as
 // one they sent from elsewhere does: someone else's words in it are told of by `outside`.
 const SQL_PEOPLE_IN = `SELECT CASE WHEN messages.via IS NULL OR ?2 = 1 THEN messages.person_id
              ELSE '${SEVERAL}' END AS person_id FROM messages
-           WHERE task_id = ?1 AND (role = 'person' OR from_task IS NOT NULL) AND NOT ${PRESSED}
+           WHERE task_id = ?1 AND ${HAS_WORDS} AND NOT ${PRESSED}
              AND (person_id IS NOT NULL OR ${UNKNOWN_WORDS})
            UNION SELECT person_id FROM handoffs
            WHERE source_task_id = ?1 AND reply_back = ${REPLY_GIVEN}
@@ -528,12 +606,17 @@ const SQL_UNKNOWN_FROM = `SELECT CASE WHEN messages.line_json IS NULL THEN (
            UNION SELECT NULL FROM handoffs
            WHERE source_task_id = ?1 AND reply_back = ${REPLY_GIVEN}
              AND person_id IS NULL AND ${UNKNOWN_REPLY}`;
-const SQL_MOVED_LINES = `SELECT id FROM messages WHERE task_id = ?
-             AND json_extract(line_json, '$.kind') = 'bot-moved'
-             AND COALESCE(json_extract(line_json, '$.from'), json_extract(line_json, '$.notYet')) IS NOT NULL`;
+const SQL_MESSAGES_BY_ROLE = `SELECT id FROM messages WHERE task_id = ?1 AND (
+             (json_extract(line_json, '$.kind') = 'bot-moved'
+              AND COALESCE(json_extract(line_json, '$.from'), json_extract(line_json, '$.notYet')) IS NOT NULL)
+             OR (source IS NOT NULL AND json_extract(line_json, '$.on') IS NOT NULL)
+             OR links_json IS NOT NULL
+             OR id IN (SELECT message_id FROM turns WHERE task_id = ?1 AND status = 'queued'))`;
+const SQL_TURNS_ASKING = "SELECT turn_id AS id FROM requests WHERE task_id = ? AND status = 'open'";
 const SQL_FAILURES = `SELECT id, failure_message AS why FROM turns WHERE task_id = ?
              AND status = 'failed' AND failure_message IS NOT NULL`;
-const SQL_ROLE_SINCE = `SELECT 1 FROM events WHERE sequence > ? AND kind = 'person.role.changed'
+const SQL_ROLE_SINCE = `SELECT 1 FROM events WHERE task_id IS NULL AND sequence > ?
+             AND kind = 'person.role.changed'
              AND json_extract(payload_json, '$.personId') = ? LIMIT 1`;
 const SQL_ENDED_BY_DEVICE = `SELECT person_id FROM messages WHERE task_id = ?
              AND json_extract(line_json, '$.kind') = 'accounts-ended'
@@ -543,7 +626,7 @@ const SQL_ENDED_BY_DEVICE = `SELECT person_id FROM messages WHERE task_id = ?
 // chat by any run of the task counts too, and a name someone else gave the task, which its bot is
 // told. An answer that only chose an option is among them here.
 const SQL_NOT_FROM = `SELECT 1 FROM messages
-           WHERE task_id = ?1 AND (role = 'person' OR from_task IS NOT NULL)
+           WHERE task_id = ?1 AND ${HAS_WORDS}
              AND (${WHOSE} IS NOT ?2 OR (by_client IS NOT 1 AND unproven IS NOT 0))
            UNION ALL SELECT 1 FROM handoffs
            WHERE source_task_id = ?1 AND reply_back = ${REPLY_GIVEN}
@@ -645,6 +728,7 @@ export function stateView(
     get engineId() {
       return readMeta(db, ENGINE_ID) ?? "";
     },
+    firstSuggestions: () => firstSuggestions(db),
     task(id) {
       const row = stmt(db, SQL_TASK_BY_ID).get(id);
       return row === undefined ? undefined : toTask(row);
@@ -664,10 +748,36 @@ export function stateView(
       const row = stmt(db, SQL_MAIN_TASK).get(botId);
       return row === undefined ? undefined : toTask(row);
     },
+    tasksOnTheirOwn: (botId) =>
+      stmt(db, SQL_ON_THEIR_OWN)
+        .all(botId)
+        .map((row) => String(row.id)),
     messages(taskId) {
       const rows = stmt(db, SQL_MESSAGES_BY_TASK).all(taskId);
       return toMessages(db, rows);
     },
+    branchMessages(taskId, through, reset, limit) {
+      const rows = db
+        .prepare(`SELECT *, ${allowedNow("messages")} AS effective FROM messages
+        WHERE task_id = ? AND ordinal <= ? AND source IS NULL AND from_task IS NULL
+          AND ((role = 'person' AND handed_at IS NOT NULL AND from_bot IS NULL
+                AND handed_to_json IS NULL AND check_in_id IS NULL
+                AND id NOT IN (SELECT value FROM json_each(?)))
+            OR (role = 'bot' AND ordinal > ? AND status = 'whole' AND COALESCE(progress, 0) = 0
+                AND (turn_id IS NULL OR EXISTS (SELECT 1 FROM turns
+                     WHERE turns.id = messages.turn_id AND turns.status = 'finished'))))
+        ORDER BY ordinal DESC LIMIT ?`)
+        .all(taskId, through, JSON.stringify([...turns.waitingMessages(taskId)]), reset, limit);
+      return rows.reverse().map((row) => ({
+        message: toMessage(row, EMPTY_STATES, EMPTY_LINKS),
+        speaker: speakerFrom({
+          person_id: row.person_id,
+          allowed: row.effective,
+          unproven: row.unproven,
+        }),
+      }));
+    },
+    overtaken: (messageId) => stmt(db, SQL_OVERTAKEN).get(messageId) !== undefined,
     ownMessages: (taskId) => toMessages(db, stmt(db, SQL_OWN_MESSAGES).all({ taskId })),
     ownAsked: (taskId, except, most) =>
       Number(stmt(db, SQL_OWN_ASKED).get({ taskId, except, most })?.count),
@@ -697,6 +807,7 @@ export function stateView(
             status: row.status === "refused" ? "refused" : "accepted",
             made: JSON.parse(String(row.made_json)) as string[],
             acceptedAt: Number(row.accepted_at),
+            resultSequence: Number(row.result_sequence),
           };
     },
     startOf(messageId) {
@@ -786,7 +897,10 @@ export function stateView(
       return id == null ? undefined : String(id);
     },
     saidByRole: (taskId) => [
-      ...stmt(db, SQL_MOVED_LINES)
+      ...stmt(db, SQL_MESSAGES_BY_ROLE)
+        .all(taskId)
+        .map(({ id }) => String(id)),
+      ...stmt(db, SQL_TURNS_ASKING)
         .all(taskId)
         .map(({ id }) => String(id)),
       ...stmt(db, SQL_FAILURES)
@@ -853,6 +967,7 @@ export function stateView(
            AND kind IN ('bot.message', 'message.sent', 'file.sent', 'request.changed') LIMIT 1`,
       ).get(taskId, sequence) !== undefined,
     atRest: (taskIds, now) => atRest(db, taskIds, now),
+    saidAfter: (sequence, where) => saidAfter(db, sequence, where),
     reactionsOn: (messageIds) =>
       new Map(
         stmt(db, SQL_REACTIONS)
@@ -890,6 +1005,8 @@ export function stateView(
           }),
       );
     },
+    sentAgain: (messageId) => sentAgain(db, messageId),
+    repeatsAnswer: (messageIds) => repeatsAnswer(db, messageIds),
     broughtFrom: (taskId) => broughtFrom(db, taskId),
     anewFrom: (taskId) => anewFrom(db, taskId),
     membersIn: (taskId) =>
@@ -1130,6 +1247,7 @@ export const PROJECTORS: Record<string, Projector> = {
     );
   },
   "message.sent"(db, event) {
+    countSend(db, event);
     const { missedRun, routineMade, runsUsed, change } = event.payload;
     const routine =
       routineMade == null ? missedRun : { kind: ROUTINE_MADE, ...(routineMade as Payload) };
@@ -1203,6 +1321,10 @@ export const PROJECTORS: Record<string, Projector> = {
     passGoogleRead(db, event.payload.checkInId, event.taskId);
     if (handed !== undefined) handOff(db, event, handed);
     if (typeof event.payload.via === "string") writeMeta(db, HEARD_SERVICE, 1);
+    if (typeof event.payload.again === "string")
+      keepAgain(db, text(event, "messageId"), event.payload.again);
+    if (typeof event.payload.instruction === "boolean")
+      keepInstruction(db, text(event, "messageId"), event.payload.instruction);
     copyFiles(db, event);
     linkFiles(db, text(event, "messageId"), files);
     touchTask(db, event);
@@ -1321,10 +1443,17 @@ export const PROJECTORS: Record<string, Projector> = {
   ...BOT_PROJECTORS,
   "task.deleted"(db, event, beside) {
     keepTeamOrigins(db, "?", String(event.taskId));
+    forgetAgain(db, "SELECT id FROM messages WHERE task_id = ?", String(event.taskId));
     TASK_PROJECTORS["task.deleted"]!(db, event, beside);
   },
   "bot.purged"(db, event, beside) {
-    keepTeamOrigins(db, "SELECT id FROM tasks WHERE bot_id = ?", String(event.payload.botId));
+    const its = "SELECT id FROM tasks WHERE bot_id = ?";
+    keepTeamOrigins(db, its, String(event.payload.botId));
+    forgetAgain(
+      db,
+      `SELECT id FROM messages WHERE task_id IN (${its})`,
+      String(event.payload.botId),
+    );
     BOT_PROJECTORS["bot.purged"]!(db, event, beside);
   },
   ...MAKE_PROJECTORS,

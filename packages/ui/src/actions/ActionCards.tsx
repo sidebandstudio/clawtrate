@@ -1075,6 +1075,7 @@ export function RunLineView({
   line,
   model,
   reportedEffort,
+  asked,
   children,
   fold = false,
   single,
@@ -1083,6 +1084,7 @@ export function RunLineView({
   line: RunLine;
   model: string | null;
   reportedEffort?: string | null | undefined;
+  asked?: Run["asked"] | undefined;
   /**
    * The run called a Clawtrate tool: the line is its fold, the actions and the time it worked in a
    * pill with the chevron (the count from the second action), opening to the run's actions.
@@ -1182,7 +1184,7 @@ export function RunLineView({
         </summary>
       )}
       {children && <div className="run-actions">{children}</div>}
-      <RunRecord runId={runId} model={model} reportedEffort={reportedEffort} />
+      <RunRecord runId={runId} model={model} reportedEffort={reportedEffort} asked={asked} />
     </details>
   );
 }
@@ -1194,21 +1196,29 @@ function legacyRecordOf(env: ActionEnv, runId: string, model: string | null) {
   return model && actionWords.RUN_LINE.record(model, effort);
 }
 
-/** What an opened run line ends with: the run's model and effort, and its id to copy. */
+/** What an opened run line ends with: the run's model and effort, the model it asked for, its id. */
 export function RunRecord({
   runId,
   model,
   reportedEffort,
+  asked,
 }: {
   runId: string;
   model: string | null;
   reportedEffort?: string | null | undefined;
+  asked?: Run["asked"] | undefined;
 }) {
   const env = useActionEnv();
   const record =
     reportedEffort === undefined
       ? legacyRecordOf(env, runId, model)
-      : [model, reportedEffort && `${reportedEffort} effort`].filter(Boolean).join(" · ");
+      : [
+          model,
+          reportedEffort && `${reportedEffort} effort`,
+          asked && actionWords.RUN_LINE.asked(asked),
+        ]
+          .filter(Boolean)
+          .join(" · ");
   return (
     // The id is copied whole and kept on the line for what reads it, never drawn.
     <p className="run-record" data-run-id={runId}>

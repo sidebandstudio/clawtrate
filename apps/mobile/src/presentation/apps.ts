@@ -2,6 +2,7 @@
 
 import {
   AVATAR_COLORS,
+  type AppChange,
   type AppIcon,
   type AppSummary,
   type AppTint,
@@ -9,7 +10,7 @@ import {
 } from "@clawtrate/core";
 import type { SymbolViewProps } from "expo-symbols";
 import { canOperate } from "../../../../packages/ui/src/access.ts";
-import { rowTime } from "../../../../packages/ui/src/format.ts";
+import { listDay, rowTime } from "../../../../packages/ui/src/format.ts";
 
 export const APP_SYMBOLS: Record<AppIcon, Extract<SymbolViewProps["name"], string>> = {
   dumbbell: "dumbbell.fill",
@@ -69,6 +70,10 @@ export const APPS_WORDS = {
   cancel: "Cancel",
   save: "Save",
   newDesign: "New design ready",
+  switchDesign: "Switch design",
+  switchQuestion: "Switch to the new design?",
+  switchWarning: "Switching will discard your unsaved changes.",
+  keepEditing: "Keep editing",
   tryingDesign: "This preview uses a copy. Changes won’t be saved.",
   preview: "Preview",
   endPreview: "Back to yours",
@@ -94,9 +99,29 @@ export const APPS_WORDS = {
   stopped: "This app stopped working.",
   newHint: (bot: string) =>
     `Say what you want it to do. ${bot} makes it in this chat, and you can try it there.`,
+  botDeleted: "The bot that made this app was deleted.",
   edit: "Edit with bot",
   editWith: (bot: string) => `Edit with ${bot}`,
   more: "More",
+  designs: "Designs",
+  activity: "What changed",
+  recentlyDeleted: "Recently deleted",
+  noChanges: "No recent changes",
+  earlier: "Show earlier changes",
+  earlierFailed: "Couldn’t load earlier changes.",
+  noDeleted: "No recently deleted apps",
+  expires: (day: string) => `Goes for good on ${day}`,
+  restore: "Restore",
+  purge: "Delete for good",
+  purgeTitle: (name: string) => `Delete “${name}” for good?`,
+  purgeBody: (count: number) =>
+    `The app and its ${count.toLocaleString()} ${count === 1 ? "entry" : "entries"} will be lost. This can’t be undone.`,
+  current: "Current",
+  design: (n: number) => (n === 1 ? "Original design" : `Design ${n}`),
+  noDesigns: "No other designs yet",
+  useDesign: "Use this design",
+  nowCurrent: "This design is now in use. You’re still previewing a copy.",
+  previewCopy: "Previewing a copy. Using this design keeps all your entries.",
   who: "Who can use it",
   whoWhy: "A bot set to Off can't see what you keep in this app.",
   done: "Done",
@@ -124,10 +149,10 @@ export function keptApps({ apps = [] }: Pick<ClawtrateState, "apps">): AppSummar
 
 /** What this phone may do with its apps now: `use` pins and writes, `manage` the rest. */
 export function appRights({ connection }: Pick<ClawtrateState, "connection">) {
-  const connected = connection.status === "connected";
+  const writable = connection.status === "connected" && !connection.onlyReads;
   return {
-    use: connected && canOperate(connection),
-    manage: connected && connection.canManage,
+    use: writable && canOperate(connection),
+    manage: writable && connection.canManage,
   };
 }
 
@@ -141,4 +166,15 @@ export function appLine(
   const bot = bots.find((each) => each.id === app.botId);
   const last = app.proposed !== null ? APPS_WORDS.newDesign : rowTime(app.updatedAt, now);
   return [bot && redact(bot.name), last].filter(Boolean).join(" · ");
+}
+
+export function activityDays(changes: AppChange[]) {
+  const days = new Map<string, AppChange[]>();
+  for (const change of changes) {
+    const day = listDay(change.at);
+    const group = days.get(day);
+    if (group) group.push(change);
+    else days.set(day, [change]);
+  }
+  return days;
 }

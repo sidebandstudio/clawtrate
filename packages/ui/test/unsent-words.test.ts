@@ -1,5 +1,9 @@
-// The app's second copy of unsent messages (#6853), from the page's storage to the file and back.
+// The app's second copy of unsent messages (#6853) and themes (#6863), from the page's storage to
+// the file and back.
 // Each start here is a page and a main process of its own, over the storage and folder it is given.
+import { createAppearanceStore, type AppearanceHost } from "../src/appearance/store.ts";
+import { savedRecord } from "../src/appearance/theme-file.ts";
+import { THEMES } from "../src/appearance/themes.ts";
 import {
   entryValue,
   forgetWords,
@@ -18,11 +22,18 @@ import {
 } from "../src/legacy-drafts.ts";
 import { writeWords } from "../src/secret-draft.ts";
 import { followStorageWrites } from "../src/storage-writes.ts";
-import { isCopiedDraft, type DraftCopyHost, type DraftCopyState } from "@clawtrate/core";
+import {
+  isCopiedDraft,
+  MAX_APP_WRITES,
+  type DraftCopyHost,
+  type DraftCopyState,
+} from "@clawtrate/core";
+import { pendingAppWrites } from "../src/apps/open-apps.ts";
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import type * as Files from "node:fs";
 import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
@@ -31,8 +42,11 @@ import {
   unsentWords,
 } from "../../../apps/desktop/src/main/unsent-words.ts";
 
-/** `full`: the disk takes no more bytes. `held`: how another program keeps the copy from being used. */
-const disk = vi.hoisted(() => ({ full: false, held: [] as string[] }));
+/**
+ * `full`: the disk takes no more bytes. `held`: how another program keeps the copy from being used.
+ * `writes`: how often the copy was written, or tried to be.
+ */
+const disk = vi.hoisted(() => ({ full: false, held: [] as string[], writes: 0 }));
 vi.mock("node:fs", async (importOriginal) => {
   const real = await importOriginal<typeof Files>();
   const fail = (code: string) => {
@@ -42,6 +56,7 @@ vi.mock("node:fs", async (importOriginal) => {
   return {
     ...real,
     writeFileSync: (...given: Parameters<typeof real.writeFileSync>) => {
+      if (typeof given[0] === "number") disk.writes += 1;
       if (disk.full && typeof given[0] === "number") fail("ENOSPC");
       real.writeFileSync(...given);
     },
@@ -65,7 +80,7 @@ beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", 
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  Object.assign(disk, { full: false, held: [] });
+  Object.assign(disk, { full: false, held: [], writes: 0 });
 });
 
 const sizeOf = (items: Iterable<readonly [string, string]>) =>
@@ -131,7 +146,9 @@ async function start(dir: string, store: Store = storageOf()) {
 /** What the file says, by name. */
 const fileOf = (dir: string) => {
   const [, body] = readFileSync(join(dir, "words"), "utf8").split("\n");
-  return Object.fromEntries((JSON.parse(body!) as { drafts: [string, string][] }).drafts);
+  type Rows = [string, string][];
+  const { drafts, themes = [] } = JSON.parse(body!) as { drafts: Rows; themes?: Rows };
+  return Object.fromEntries([...drafts, ...themes]);
 };
 /** What the page does now is through, and told. */
 const step = () => vi.advanceTimersByTimeAsync(0);
@@ -465,7 +482,7 @@ for (const words of KEYS)
       first.store.setItem(words, "First");
       first.store.setItem(FILES, '[{"id":"a"}]');
       await quiet();
-      const lost = storageOf([["clawtrate.theme", "dark"]]);
+      const lost = storageOf([["clawtrate.sidebarPictures", "small"]]);
       const own = [...first.store.items].filter(([name]) => name.startsWith("clawtrate.draft"));
       lost.room = sizeOf(lost.items) + sizeOf(own) - short;
       const loaded = await start(dir, lost);
@@ -597,7 +614,7 @@ it("#6853: a secret answer and a setting are never in it, and a deleted chat's w
   keepWords("engine:e1|t2|q1", "hunter3", true);
   // Words of no engine's.
   keepWords("theme-question", "Something calm");
-  store.setItem("clawtrate.theme", "dark");
+  store.setItem("clawtrate.sidebarPictures", "small");
   await quiet();
   expect(fileOf(dir)).toEqual({ "clawtrate.draft.engine:e1|t2": "Water the beds" });
   expect(readFileSync(join(dir, "words"), "utf8")).not.toMatch(/hunter/);
@@ -609,13 +626,13 @@ it("#6853: a secret answer and a setting are never in it, and a deleted chat's w
 it("#6853: a page can put nothing else in it", () => {
   const change = { name: WORDS, value: "a" };
   expect(draftChangesOf([change])).toEqual([change]);
-  for (const wrong of [{ name: "clawtrate.theme" }, { value: 1 }, { name: 1 }])
+  for (const wrong of [{ name: "clawtrate.sidebarPictures" }, { value: 1 }, { name: 1 }])
     expect(draftChangesOf([change, { ...change, ...wrong }])).toBeNull();
   expect(draftChangesOf(change)).toBeNull();
   const all = { id: "a", drafts: [[WORDS, "a"]], aside: false };
   expect(allDraftsOf(all)).toEqual(all);
   expect(allDraftsOf({ ...all, id: 1 })).toBeNull();
-  for (const drafts of [[["clawtrate.theme", "a"]], [[WORDS]], [WORDS], "a"])
+  for (const drafts of [[["clawtrate.sidebarPictures", "a"]], [[WORDS]], [WORDS], "a"])
     expect(allDraftsOf({ ...all, drafts })).toBeNull();
 });
 
@@ -629,6 +646,500 @@ it.skipIf(process.platform === "win32")(
     expect(statSync(join(dir, "words")).mode & 0o777).toBe(0o600);
   },
 );
+
+it("#6940: two windows keep separate entries and a discard leaves only the other one", async () => {
+  const dir = tempDir("app-writes-");
+  const { store, open } = await start(dir);
+  const prefix = "clawtrate.app-writes.e1.gym:";
+  const entry = (id: string) => JSON.stringify({ id, change: { values: [["units", id]] } });
+  store.setItem(prefix + "kg", entry("kg"));
+  await step();
+  expect(fileOf(dir)).toEqual({ [prefix + "kg"]: entry("kg") });
+  await open();
+  store.setItem(prefix + "lb", entry("lb"));
+  store.removeItem(prefix + "kg");
+  await step();
+  expect(fileOf(dir)).toEqual({ [prefix + "lb"]: entry("lb") });
+  const lost = await start(dir);
+  expect(lost.store.getItem(prefix + "kg")).toBeNull();
+  expect(lost.store.getItem(prefix + "lb")).toBe(entry("lb"));
+});
+
+it("#6940: a full queue of large escaped entries fits the copy beside a chat draft", async () => {
+  const dir = tempDir("app-writes-");
+  const store = storageOf();
+  store.room = 5 * 1024 * 1024;
+  const text = "\\".repeat(4_000);
+  const values = { a: text, b: text };
+  const prefix = "clawtrate.app-writes.e1.gym:";
+  for (let n = 0; n < MAX_APP_WRITES; n++) {
+    const id = String(n);
+    const ops = [1, 2, 3].map((i) => ({ op: "add", id: `${n}-${i}`, collection: "sets", values }));
+    store.setItem(prefix + id, JSON.stringify({ id, change: { ops } }));
+  }
+  store.setItem(WORDS, "Water the beds");
+  await start(dir, store);
+  const lost = storageOf();
+  lost.room = store.room;
+  await start(dir, lost);
+  expect(pendingAppWrites("e1", "gym")).toBe(MAX_APP_WRITES);
+  expect(lost.getItem(prefix + "0")).toBe(store.getItem(prefix + "0"));
+  expect(lost.getItem(WORDS)).toBe("Water the beds");
+});
+
+it("#6940: a disk too full for a refusal cannot leave a waiting copy to send", async () => {
+  const dir = tempDir("app-writes-");
+  const { store } = await start(dir);
+  const name = "clawtrate.app-writes.e1.gym:w1";
+  const entry = { id: "w1", change: { values: [["units", "kg"]] } };
+  store.setItem(name, JSON.stringify(entry));
+  await step();
+  expect(fileOf(dir)).toHaveProperty([name]);
+  disk.full = true;
+  store.setItem(name, JSON.stringify({ ...entry, refused: "Changed elsewhere." }));
+  await step();
+  expect((await start(dir)).store.getItem(name)).toBeNull();
+});
+
+const LIGHT = {
+  background: "#f4f7fb",
+  sidebar: "#e8eef5",
+  accent: "#2f6f8f",
+  messages: "#dfe9f2",
+  text: "#1b1d22",
+  secondary: "#4c5663",
+};
+const DARK = {
+  background: "#0e1a26",
+  sidebar: "#0a141d",
+  accent: "#6fb3d2",
+  messages: "#1a2a38",
+  text: "#eaf1f6",
+  secondary: "#a5b4c0",
+};
+
+/** A window's themes over the page's storage `store`, and the colors they paint. */
+function themesOn(store: Store) {
+  const painted: Record<string, string> = {};
+  const heard = new Set<(key: string | null) => void>();
+  const dataset: Record<string, string | undefined> = {};
+  const host: AppearanceHost = {
+    read: (key) => store.getItem(`clawtrate.${key}`),
+    write(key, value) {
+      if (value === null) store.removeItem(`clawtrate.${key}`);
+      else store.setItem(`clawtrate.${key}`, value);
+    },
+    onStored(listener) {
+      heard.add(listener);
+      return () => void heard.delete(listener);
+    },
+    search: () => "",
+    systemLight: () => false,
+    onSystemChange: () => () => {},
+    root: () => ({
+      dataset,
+      style: {
+        setProperty: (name, value) => void (painted[name] = value),
+        removeProperty: (name) => void delete painted[name],
+      },
+    }),
+  };
+  const themes = createAppearanceStore(host);
+  themes.start();
+  const make = (name: string) => {
+    const made = themes.keepDraft({ name, light: LIGHT, dark: DARK });
+    if (!made.ok) throw new Error(made.line);
+    return made.theme.id;
+  };
+  /** Another window's change is heard here. */
+  const hear = () => heard.forEach((listener) => listener("appearance-stamp"));
+  return {
+    themes,
+    make,
+    painted,
+    dataset,
+    hear,
+    names: () => themes.get().saved.map((t) => t.name),
+  };
+}
+const SAVED = "clawtrate.saved-themes";
+const asides = (dir: string) => readdirSync(dir).filter((name) => name.startsWith("words.aside-"));
+
+it("#6863: your themes, your changed built-in one, and the theme and mode in use are there after the browser's storage was thrown away", async () => {
+  const dir = tempDir("unsent-words-");
+  const { store } = await start(dir);
+  const { themes, make } = themesOn(store);
+  const harbour = make("Harbour");
+  const iris = THEMES.find(({ id }) => id === "iris")!;
+  const mine = { ...iris, dark: { ...iris.dark, accent: "#d08a3c" }, name: "Iris, warmer" };
+  themes.saveTheme(mine);
+  themes.chooseTheme(harbour, "light");
+  themes.chooseMode("system");
+  themes.chooseBubbles("neutral");
+  store.setItem("clawtrate.sidebarPictures", "small");
+  await quiet();
+  const was = themes.get();
+  expect(was.saved).toHaveLength(2);
+  expect(was.light).toBe(harbour);
+  expect(was.dark).not.toBe(harbour);
+  const lost = await start(dir);
+  // A small setting stays with the storage it was in.
+  expect(themesOn(lost.store).themes.get()).toEqual({ ...was, sidebarPictures: "medium" });
+  // And once more, from the storage made anew.
+  themesOn(lost.store).themes.chooseMode("light");
+  await quiet();
+  expect(themesOn((await start(dir)).store).themes.get()).toMatchObject({
+    mode: "light",
+    saved: was.saved,
+  });
+});
+
+it("#6863: an old storage that comes back has the later themes and none that was deleted since", async () => {
+  const dir = tempDir("unsent-words-");
+  const { store } = await start(dir);
+  const { make } = themesOn(store);
+  const gone = make("Deleted later");
+  make("Kept");
+  await quiet();
+  const old = await backAgain(dir, storageOf(store.items), (meanwhile) => {
+    const page = themesOn(meanwhile);
+    page.themes.deleteTheme(gone);
+    page.make("Made later");
+  });
+  expect(themesOn(old).names()).toEqual(["Made later", "Kept"]);
+});
+
+for (const [how, held, full] of [
+  ["it could be written", [], false],
+  ["the disk was full", [], true],
+  ["another program held the copy", ["rename"], false],
+] as const)
+  for (const others of [0, 1])
+    it(`#6863: a theme you deleted doesn't come back with the storage lost right after (${how}, ${others} other)`, async () => {
+      const dir = tempDir("unsent-words-");
+      const { store } = await start(dir);
+      const { themes, make } = themesOn(store);
+      const gone = make("Deleted");
+      // The one made last is in use: with another there, only the list changes.
+      if (others > 0) make("Kept");
+      await quiet();
+      expect(fileOf(dir)[SAVED]).toContain(gone);
+      Object.assign(disk, { held, full });
+      themes.deleteTheme(gone);
+      // No pause: the app may end now, and the storage with it.
+      await step();
+      Object.assign(disk, { held: [], full: false });
+      const next = themesOn((await start(dir)).store);
+      expect(next.names()).not.toContain("Deleted");
+      if (held.length === 0 && !full) expect(next.names()).toEqual(others > 0 ? ["Kept"] : []);
+      if (others === 0) expect(next.themes.get().dark).toBe("clawtrate");
+    });
+
+it("#6863: with the same storage nothing comes back, whatever the copy says", async () => {
+  const dir = tempDir("unsent-words-");
+  const { store } = await start(dir);
+  const { make, themes } = themesOn(store);
+  const gone = make("Deleted");
+  await quiet();
+  // Neither written nor removed.
+  disk.held = ["rename", "remove"];
+  themes.deleteTheme(gone);
+  await step();
+  expect(fileOf(dir)[SAVED]).toContain(gone);
+  disk.held = [];
+  const next = await start(dir, storageOf(store.items));
+  expect(themesOn(next.store).names()).toEqual([]);
+  expect(fileOf(dir)[SAVED]).toBe("[]");
+});
+
+it("#6863: two open windows don't undo each other's changes, in the copy either", async () => {
+  const dir = tempDir("unsent-words-");
+  const { store, open } = await start(dir);
+  const one = themesOn(store);
+  const gone = one.make("Deleted in the second");
+  one.make("Kept");
+  await open();
+  const two = themesOn(store);
+  // Each before it has heard of the other's.
+  two.themes.deleteTheme(gone);
+  one.make("Made in the first");
+  two.themes.chooseMode("light");
+  one.hear();
+  two.hear();
+  one.hear();
+  await quiet();
+  const names = ["Made in the first", "Kept"];
+  expect(one.names()).toEqual(names);
+  expect(two.names()).toEqual(names);
+  for (const { themes } of [one, two]) expect(themes.get().mode).toBe("light");
+  const kept = Object.entries(fileOf(dir));
+  expect(kept.length).toBeGreaterThan(0);
+  for (const [name, value] of kept) expect(store.getItem(name)).toBe(value);
+  const lost = themesOn((await start(dir)).store);
+  expect(lost.names()).toEqual(names);
+  expect(lost.themes.get().mode).toBe("light");
+});
+
+it("#6863: a copy from a version that kept only unsent messages leaves the themes that are there", async () => {
+  const dir = tempDir("unsent-words-");
+  const first = await start(dir);
+  first.store.setItem(WORDS, "Water the beds");
+  await quiet();
+  const old = storageOf([
+    ["clawtrate.draft-copy-id", "another"],
+    [WORDS, "Older"],
+  ]);
+  themesOn(old).make("Harbour");
+  const { store } = await start(dir, old);
+  expect(store.getItem(WORDS)).toBe("Water the beds");
+  expect(themesOn(store).names()).toEqual(["Harbour"]);
+  // From now on they are in it.
+  expect(themesOn((await start(dir)).store).names()).toEqual(["Harbour"]);
+});
+
+it("#6863: a version from before themes were in the copy still finds every draft in it", async () => {
+  const dir = tempDir("unsent-words-");
+  const { store } = await start(dir);
+  themesOn(store).make("Harbour");
+  store.setItem(WORDS, "Water the beds");
+  await quiet();
+  const [, body] = readFileSync(join(dir, "words"), "utf8").split("\n");
+  const { drafts } = JSON.parse(body!) as { drafts: [string, string][] };
+  // It takes all of them or none, and only names it knows: a theme isn't one.
+  expect(drafts).toEqual([[WORDS, "Water the beds"]]);
+  expect(fileOf(dir)[SAVED]).toContain("Harbour");
+  // This version has both back, and the same storage finds the file as it should be.
+  const lost = await start(dir);
+  expect(lost.store.getItem(WORDS)).toBe("Water the beds");
+  expect(themesOn(lost.store).names()).toEqual(["Harbour"]);
+  await quiet();
+  disk.writes = 0;
+  await start(dir, storageOf(lost.store.items));
+  expect(disk.writes).toBe(0);
+});
+
+for (const stood of ["words", "themes"])
+  it(`#6863: ${stood} made since the storage was lost stand, and the others come back from the copy`, async () => {
+    const dir = tempDir("unsent-words-");
+    const { store } = await start(dir);
+    store.setItem(WORDS, "Water the beds");
+    themesOn(store).make("Harbour");
+    await quiet();
+    const whole = readFileSync(join(dir, "words"), "utf8");
+    // Held for the whole session, so what is made in it has no id.
+    disk.held = ["read", "rename"];
+    const { store: since } = await start(dir);
+    if (stood === "words") since.setItem(WORDS, "Typed since");
+    else themesOn(since).themes.chooseMode("light");
+    await quiet();
+    disk.held = [];
+    const next = await start(dir, storageOf(since.items));
+    const page = themesOn(next.store);
+    expect(next.store.getItem(WORDS)).toBe(stood === "words" ? "Typed since" : "Water the beds");
+    expect(page.names()).toEqual(stood === "words" ? ["Harbour"] : []);
+    expect(page.themes.get().mode).toBe(stood === "words" ? "dark" : "light");
+    expect(readFileSync(join(dir, asides(dir)[0]!), "utf8")).toBe(whole);
+    // The copy is of this storage now.
+    expect((await start(dir)).store.getItem(WORDS)).toBe(next.store.getItem(WORDS));
+  });
+
+it("#6863: another theme chosen while the disk is full leaves the copy from before whole", async () => {
+  const dir = tempDir("unsent-words-");
+  const { store } = await start(dir);
+  store.setItem(WORDS, "Water the beds");
+  const { themes, make } = themesOn(store);
+  make("Harbour");
+  await quiet();
+  const whole = readFileSync(join(dir, "words"), "utf8");
+  disk.full = true;
+  // The standard one has no colors of its own to keep.
+  themes.chooseTheme("clawtrate");
+  await quiet();
+  expect(store.getItem("clawtrate.paint")).toBeNull();
+  expect(readFileSync(join(dir, "words"), "utf8")).toBe(whole);
+});
+
+it("#6863: a copy that can't be read is put by whole, the app starts, and no theme is written over it", async () => {
+  const dir = tempDir("unsent-words-");
+  const { store } = await start(dir);
+  themesOn(store).make("Harbour");
+  await quiet();
+  const half = readFileSync(join(dir, "words"), "utf8").slice(0, -9);
+  writeFileSync(join(dir, "words"), half);
+  const next = await start(dir);
+  const page = themesOn(next.store);
+  expect(page.themes.get()).toMatchObject({ mode: "dark", dark: "clawtrate", saved: [] });
+  expect(next.words.theme()).toBeNull();
+  page.make("Made since");
+  await quiet();
+  expect(asides(dir)).toHaveLength(1);
+  expect(readFileSync(join(dir, asides(dir)[0]!), "utf8")).toBe(half);
+  expect(themesOn((await start(dir)).store).names()).toEqual(["Made since"]);
+});
+
+it("#6863: a copy another program holds outlives a theme deleted meanwhile, and is put by whole", async () => {
+  const dir = tempDir("unsent-words-");
+  const { store } = await start(dir);
+  themesOn(store).make("Harbour");
+  await quiet();
+  const whole = readFileSync(join(dir, "words"), "utf8");
+  disk.held = ["read", "rename"];
+  const next = await start(dir);
+  const page = themesOn(next.store);
+  page.themes.deleteTheme(page.make("Made and deleted"));
+  await quiet();
+  expect(readdirSync(dir)).toEqual(["words"]);
+  disk.held = [];
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(readFileSync(join(dir, asides(dir)[0]!), "utf8")).toBe(whole);
+  expect(fileOf(dir)[SAVED]).toBe("[]");
+});
+
+/** The browser's store of pictures, as `collectPictures` uses it. */
+function picturesOf(ids: readonly string[]) {
+  const stores = Object.fromEntries(
+    ["pictures", "unused", "clips", "checks"].map((name) => [name, new Map<string, unknown>()]),
+  );
+  for (const id of ids) stores.pictures!.set(id, "a picture");
+  const later = (run: () => void) => void Promise.resolve().then(run);
+  const asked = (result: unknown) => {
+    const request: { result: unknown; onsuccess?: () => void } = { result };
+    later(() => request.onsuccess?.());
+    return request;
+  };
+  const db = {
+    close() {},
+    transaction: () => ({
+      objectStore: (name: string) => ({
+        getAllKeys: () => asked([...stores[name]!.keys()]),
+        get: (key: string) => asked(stores[name]!.get(key)),
+        put: (value: unknown, key: string) => asked(stores[name]!.set(key, value)),
+        delete: (key: string) => asked(stores[name]!.delete(key)),
+      }),
+      set oncomplete(done: () => void) {
+        setTimeout(done, 0);
+      },
+    }),
+  };
+  vi.stubGlobal("indexedDB", { open: () => asked(db) });
+  return () => [...stores.pictures!.keys()];
+}
+const PICTURE = "a".repeat(64);
+const DAY = 24 * 60 * 60 * 1000;
+/** Two starts more than a day apart: the first finds what no theme uses, the second removes it. */
+async function daysOn(
+  store: Store,
+  change: (page: ReturnType<typeof themesOn>) => void = () => {},
+) {
+  for (let day = 0; day < 3; day += 1) {
+    const page = themesOn(store);
+    if (day === 0) change(page);
+    await step();
+    await vi.advanceTimersByTimeAsync(2 * DAY);
+  }
+}
+const withPicture = JSON.stringify([
+  {
+    ...savedRecord(THEMES.find(({ id }) => id === "iris")!),
+    id: "custom-1234567890abcdef",
+    wallpaper: PICTURE,
+  },
+]);
+
+const UNKNOWN: [what: string, entries: [string, string][]][] = [
+  ["is missing", []],
+  ["can't be read", [[SAVED, withPicture.slice(0, -9)]]],
+  ["is no list", [[SAVED, "{}"]]],
+  [
+    "has settings that can't be read",
+    [
+      [SAVED, withPicture.replace(PICTURE, "")],
+      ["clawtrate.theme-settings", "[{"],
+    ],
+  ],
+];
+for (const [what, entries] of UNKNOWN)
+  it(`#6863: a theme's picture stays while the list of themes ${what}, also once the mode was changed`, async () => {
+    const pictures = picturesOf([PICTURE]);
+    const store = storageOf(entries);
+    await daysOn(store);
+    expect(pictures()).toEqual([PICTURE]);
+    if (what === "has settings that can't be read") return;
+    await daysOn(store, ({ themes }) => void themes.chooseMode("light"));
+    expect(store.getItem("clawtrate.theme")).toBe("light");
+    expect(store.getItem(SAVED)).toBe(entries[0]?.[1] ?? null);
+    expect(pictures()).toEqual([PICTURE]);
+  });
+
+it("#6863: the picture of a deleted theme still goes after a day, also when it was the last theme", async () => {
+  const pictures = picturesOf([PICTURE]);
+  const store = storageOf([[SAVED, withPicture]]);
+  await daysOn(store);
+  expect(pictures()).toEqual([PICTURE]);
+  await daysOn(store, ({ themes }) => void themes.deleteTheme("custom-1234567890abcdef"));
+  expect(store.getItem(SAVED)).toBe("[]");
+  expect(pictures()).toEqual([]);
+});
+
+/** What the script in the page's head paints, before anything else of the page is there. */
+function firstPicture(store: Store, copiedTheme: () => unknown) {
+  const page = join(import.meta.dirname, "../../../apps/desktop/src/renderer/index.html");
+  const script = /<script>([^]*?)<\/script>/.exec(readFileSync(page, "utf8"))![1]!;
+  const painted: Record<string, string> = {};
+  const root = {
+    dataset: {} as Record<string, string>,
+    style: { setProperty: (name: string, value: string) => void (painted[name] = value) },
+  };
+  runInNewContext(script, {
+    URLSearchParams,
+    location: { search: "" },
+    localStorage: store,
+    clawtrateHost: { copiedTheme },
+    matchMedia: () => ({ matches: false }),
+    document: { documentElement: root, querySelector: () => ({}) },
+  });
+  return { mode: root.dataset.theme, painted };
+}
+
+it("#6863: the first picture of the window has the theme's colors, with the storage lost, an old one back, or the same", async () => {
+  const dir = tempDir("unsent-words-");
+  const { store } = await start(dir);
+  const { themes, make } = themesOn(store);
+  themes.chooseMode("light");
+  await quiet();
+  const old = storageOf(store.items);
+  make("Harbour");
+  await quiet();
+  const lost = await start(dir);
+  await quiet();
+  for (const [there, what] of [
+    [storageOf(), "lost"],
+    [old, "an old one"],
+    [lost.store, "the same"],
+  ] as const) {
+    // The app reads the copy, then the page's head is read, then the page.
+    const before = firstPicture(there, unsentWords(dir, () => {}).theme);
+    const after = themesOn((await start(dir, storageOf(there.items))).store);
+    expect(before.painted["--bg"], what).toBe("#f4f7fb");
+    expect(before.mode, what).toBe("light");
+    expect(after.dataset.theme, what).toBe("light");
+    // Shadows come with the app.
+    expect(after.painted, what).toMatchObject(before.painted);
+  }
+});
+
+it("#6863: the first picture is the storage's own theme when that one stands", async () => {
+  const dir = tempDir("unsent-words-");
+  const { store, words } = await start(dir);
+  themesOn(store).themes.chooseMode("light");
+  await step();
+  // Chosen since the storage was lost, or a host without the copy.
+  const since = storageOf([["clawtrate.theme", "dark"]]);
+  expect(words.theme()).toMatchObject({ theme: "light" });
+  expect(firstPicture(since, words.theme).mode).toBe("dark");
+  expect(firstPicture(storageOf(), () => null).mode).toBe("dark");
+  expect(themesOn((await start(dir, since)).store).themes.get().mode).toBe("dark");
+});
 
 it("#6864: a draft and what it answers are in the copy as one entry, line for line, and back as that", async () => {
   const dir = tempDir("unsent-words-");
@@ -715,4 +1226,114 @@ it("#6864: a copy with a kind of entry this version doesn't know is put by whole
   await start(dir, storageOf([[WORDS, "Still here"]]));
   const by = readdirSync(dir).filter((name) => name.startsWith("words.aside-"));
   expect(by.map((name) => readFileSync(join(dir, name), "utf8"))).toEqual([file]);
+});
+
+/** A session that left two drafts in its storage and in the copy, with nothing owed to the disk. */
+async function twoDrafts() {
+  const dir = tempDir("unsent-words-");
+  const session = await start(dir);
+  session.store.setItem(WORDS, "Water the beds");
+  session.store.setItem(`${WORDS}b`, "Ask about rent");
+  await quiet();
+  disk.writes = 0;
+  return { dir, ...session, file: () => readFileSync(join(dir, "words"), "utf8") };
+}
+
+it("#7268: a start whose copy already holds its drafts writes nothing, and what is typed next is kept", async () => {
+  const { dir, store, file } = await twoDrafts();
+  const before = file();
+  const next = await start(dir, storageOf(store.items));
+  next.words.now();
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(disk.writes).toBe(0);
+  expect(file()).toBe(before);
+  // The page still hears which copy it is of, and that the disk has room.
+  expect(next.told).toEqual([{ id: next.store.getItem("clawtrate.draft-copy-id"), full: false }]);
+  next.store.setItem(WORDS, "Water the beds today");
+  await quiet();
+  expect(disk.writes).toBe(1);
+  expect((await start(dir)).store.getItem(WORDS)).toBe("Water the beds today");
+});
+
+it.each<[string, (store: Store) => void]>([
+  ["a draft was changed", (store) => store.setItem(WORDS, "Typed since")],
+  ["a draft was added", (store) => store.setItem(`${WORDS}c`, "New")],
+  ["a draft was sent", (store) => store.removeItem(WORDS)],
+  ["the storage was thrown away", (store) => store.items.clear()],
+])("#7268: a start writes the copy once where %s", async (_what, change) => {
+  const { dir, store } = await twoDrafts();
+  const page = storageOf(store.items);
+  change(page);
+  await start(dir, page);
+  expect(disk.writes).toBe(1);
+  // That words came back is said after the start, and is written with what is typed next.
+  const drafts = [...page.items].filter(
+    ([name]) => isCopiedDraft(name) && !name.startsWith("clawtrate.draft-why."),
+  );
+  expect(drafts.length).toBeGreaterThan(0);
+  expect(fileOf(dir)).toEqual(Object.fromEntries(drafts));
+});
+
+it("#7268: after a write that failed, a page that starts again writes what the file doesn't have", async () => {
+  const { dir, store, words, open } = await twoDrafts();
+  disk.full = true;
+  store.setItem(WORDS, "Second");
+  await step();
+  words.now();
+  expect(fileOf(dir)).toHaveProperty([WORDS], "Water the beds");
+  disk.full = false;
+  disk.writes = 0;
+  await open();
+  expect(disk.writes).toBe(1);
+  expect(fileOf(dir)).toHaveProperty([WORDS], "Second");
+});
+
+it.each<[string, (path: string) => void]>([
+  ["gone", (path) => rmSync(path)],
+  ["cut short", (path) => writeFileSync(path, readFileSync(path, "utf8").slice(0, -9))],
+  ["an older one", (path) => writeFileSync(path, "older")],
+])(
+  "#7268: a copy that is %s since it was written is written again as a page starts",
+  async (_what, change) => {
+    const { dir, open, file } = await twoDrafts();
+    const before = file();
+    change(join(dir, "words"));
+    await open();
+    expect(disk.writes).toBe(1);
+    expect(file()).toBe(before);
+  },
+);
+
+it("#7268: a copy that can't be read as a page starts is written, never taken to be right", async () => {
+  const { open, file } = await twoDrafts();
+  const before = file();
+  disk.held = ["read"];
+  await open();
+  disk.held = [];
+  expect(disk.writes).toBe(1);
+  expect(file()).toBe(before);
+});
+
+it("#7268: what a write cut short left beside the copy is gone after a start that writes nothing", async () => {
+  const { dir, store } = await twoDrafts();
+  writeFileSync(join(dir, "words.next"), "Sent since");
+  await start(dir, storageOf(store.items));
+  expect(disk.writes).toBe(0);
+  expect(readdirSync(dir)).toEqual(["words"]);
+});
+
+it("#7268: a copy with what this version keeps no more is written without it, also for the same storage", async () => {
+  const dir = tempDir("unsent-words-");
+  const old = [`clawtrate.draft-answers.${CHAT}`, "u1:q1"];
+  const body = JSON.stringify({ id: "a", drafts: [[WORDS, "Water the beds"], old] });
+  const sha256 = createHash("sha256").update(body).digest("hex");
+  writeFileSync(join(dir, "words"), `${JSON.stringify({ sha256 })}\n${body}`);
+  disk.writes = 0;
+  const page = [
+    ["clawtrate.draft-copy-id", "a"],
+    [WORDS, "Water the beds"],
+  ] as const;
+  await start(dir, storageOf(page));
+  expect(disk.writes).toBe(1);
+  expect(fileOf(dir)).toEqual({ [WORDS]: "Water the beds" });
 });

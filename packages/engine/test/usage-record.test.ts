@@ -571,6 +571,99 @@ describe("what a run used", () => {
     ).toEqual(kept);
   });
 
+  /** A stand-in of OpenCode, what gives a subscription its list, and the models its runs kept. */
+  const makers = () => {
+    const standIn = program();
+    const e = engine({ ...standIn, adapter: { ...standIn.adapter, kind: "opencode" } });
+    const lists = (subscriptionId: string, ...ids: string[]) =>
+      e.commit("subscription.models", {
+        subscriptionId,
+        models: ids.map((id) => ({ id, name: id, isDefault: false, efforts: [], fast: false })),
+      });
+    const kept = () => {
+      const { turns } = e.record().snapshot(e.taskId);
+      return turns.map(({ ranModel }) => ranModel);
+    };
+    return { e, lists, kept };
+  };
+
+  it("#6788: a reported model with a slash is kept only as its subscription's own list has it, also after a restart", async () => {
+    const { e, lists, kept } = makers();
+    const odd = ["https://maker.invalid/m", "../maker/m", "maker.invalid/m", "/maker/m", "~/m"];
+    const more = ["maker/", "maker//m", "maker/../m", "maker/a b", "maker:80/m", "maker\\m/x"];
+    lists("opencode", "maker/fern-1", "maker/deep/moss:free", "m/us.fern-v1:0", ...odd, ...more);
+    lists("codex", "maker/other");
+    e.commit("task.model.set", { taskId: e.taskId, model: "maker/fern-1" });
+    const said: [string | undefined, string | undefined][] = [
+      ["maker/fern-1", "maker/fern-1"],
+      ["maker/deep/moss:free", "maker/deep/moss:free"],
+      ["m/us.fern-v1:0", "m/us.fern-v1:0"],
+      ["plain-1.5", "plain-1.5"],
+      [undefined, undefined],
+      // Not in the list as it was said, or only in another subscription's.
+      ...["maker/fern", "Maker/fern-1", "maker/fern-1/", "folder/inner/name", "maker/other"].map(
+        (model): [string, undefined] => [model, undefined],
+      ),
+      // An address, a place on a disk or free text, even where the list has it.
+      ...[...odd, ...more].map((model): [string, undefined] => [model, undefined]),
+    ];
+    const ends = [];
+    for (const [model] of said)
+      ends.push(
+        await e.run((turn, turnId) => {
+          if (model !== undefined) turn.say({ type: "turn_settings", turnId, model });
+          turn.end("finished");
+        }),
+      );
+    const expected = said.map(([, model]) => model);
+    expect(ends.map(({ payload }) => payload.ranModel)).toEqual(expected);
+    expect(kept()).toEqual(expected);
+    // What the list says later changes no run before it.
+    lists("opencode", "folder/inner/name");
+    e.restart();
+    expect(kept()).toEqual(expected);
+  });
+
+  it("#6788: a model with a slash is looked for in the list of the subscription and the computer the run was on", () => {
+    const { e, lists, kept } = makers();
+    lists("opencode", "maker/here");
+    e.write(`INSERT INTO subscriptions (id, agent, name, home, created_at)
+      VALUES ('second', 'opencode', 'Second', '/second', 1)`);
+    e.record().modelsThere = (machineId, agent) =>
+      machineId === "laptop" && agent === "opencode"
+        ? [
+            {
+              ...{ id: "maker/there", name: "There", isDefault: true, efforts: [] },
+              ...{ defaultEffort: null, fast: false },
+            },
+          ]
+        : undefined;
+    let n = 0;
+    const ran = (subscription: string | null, worksOn: string | null, ranModel: string) => {
+      const id = `t-${(n += 1)}`;
+      const text = (value: string | null) => (value === null ? "NULL" : `'${value}'`);
+      e.write(`INSERT INTO messages (id, task_id, role, text, status, turn_id, created_at, ordinal, handed_at)
+          VALUES ('m-${n}', '${e.taskId}', 'person', 'Go', 'sent', '${id}', ${n}, ${n}, ${n});
+        INSERT INTO turns (id, task_id, message_id, status, created_at, started_at, subscription_id, works_on)
+          VALUES ('${id}', '${e.taskId}', 'm-${n}', 'running', ${n}, ${n}, ${text(subscription)}, ${text(worksOn)});`);
+      e.commit("turn.end", { turnId: id, status: "finished", ranModel });
+      return kept().at(-1);
+    };
+    expect(ran("opencode", null, "maker/here")).toBe("maker/here");
+    expect(ran("opencode", null, "maker/there")).toBeUndefined();
+    expect(ran("opencode", "laptop", "maker/there")).toBe("maker/there");
+    expect(ran("opencode", "laptop", "maker/here")).toBeUndefined();
+    // A computer that said no list, and a run whose subscription isn't known.
+    expect(ran("opencode", "other", "maker/there")).toBeUndefined();
+    expect(ran(null, null, "maker/here")).toBeUndefined();
+    // Another sign-in of the same agent goes by its own list alone, once it has one.
+    expect(ran("second", null, "maker/here")).toBeUndefined();
+    lists("second", "maker/second");
+    expect(ran("second", null, "maker/here")).toBeUndefined();
+    expect(ran("second", null, "maker/second")).toBe("maker/second");
+    expect(ran("opencode", null, "maker/second")).toBeUndefined();
+  });
+
   it("#6491: a replacement process on the same conversation loses the retired settings", async () => {
     const e = engine(program(["c-1"], "old", "high"));
     const end = await e.run((turn) => {
@@ -599,6 +692,79 @@ describe("what a run used", () => {
     expect(changed.payload).not.toHaveProperty("ranEffort");
     e.restart();
     expect(e.record().snapshot(e.taskId).turns).toMatchObject([report, report, { model: "next" }]);
+  });
+
+  it("#6629: each Claude Code run keeps the model that answered it, live and reopened", async () => {
+    const standIn = program(["c-1"]);
+    const e = engine({ ...standIn, adapter: { ...standIn.adapter, kind: "claude" } });
+    const settings = (turnId: string, model?: string): AgentEvent => ({
+      type: "turn_settings",
+      turnId,
+      ...(model !== undefined && { model }),
+    });
+    const first = await e.run((turn, turnId) => {
+      turn.say({ type: "session", status: "ready", agentSessionId: "c-1", model: "model-x" });
+      turn.say(settings(turnId, "model-x"));
+      turn.end("finished");
+    });
+    const second = await e.run((turn, turnId) => {
+      turn.say(settings(turnId, "model-y"));
+      turn.end("finished");
+    });
+    const failed = await e.run((turn, turnId) => {
+      turn.say(settings(turnId, "model-y"));
+      turn.fail({ kind: "other" });
+    });
+    const unanswered = await e.run((turn) => turn.fail({ kind: "other" }));
+    const unknown = await e.run((turn, turnId) => {
+      turn.say(settings(turnId, "model-x"));
+      turn.say(settings(turnId));
+      turn.end("finished");
+    });
+    const kept = ["model-x", "model-y", "model-y", undefined, undefined];
+    const live = [first, second, failed, unanswered, unknown];
+    expect(live.map(({ payload }) => payload.ranModel)).toEqual(kept);
+    e.restart();
+    const { turns } = e.record().snapshot(e.taskId);
+    expect(turns.map(({ ranModel }) => ranModel)).toEqual(kept);
+  });
+
+  it("#6629: a model only a Claude Code session names, as an older engine sends it, is that run's alone", async () => {
+    const standIn = program(["c-1"]);
+    const e = engine({ ...standIn, adapter: { ...standIn.adapter, kind: "claude" } });
+    const first = await e.run((turn) => {
+      turn.say({ type: "session", status: "ready", agentSessionId: "c-1", model: "model-x" });
+      turn.end("finished");
+    });
+    const second = await e.run((turn) => turn.end("finished"));
+    expect(first.payload).toMatchObject({ ranModel: "model-x" });
+    expect(second.payload).not.toHaveProperty("ranModel");
+  });
+
+  it("#6629: a rerouted run keeps its own model or none, and the next is back on the session's", async () => {
+    const e = engine(program(["c-1"], "model-x", "high"));
+    const rerouted = await e.run((turn, turnId) => {
+      turn.say({ type: "turn_settings", turnId, model: "model-y" });
+      turn.fail({ kind: "other" });
+    });
+    const unknown = await e.run((turn, turnId) => {
+      turn.say({ type: "turn_settings", turnId });
+      turn.end("finished");
+    });
+    const next = await e.run((turn) => turn.end("finished"));
+    const reports = [rerouted, unknown, next].map(({ payload }) => [
+      payload.ranModel,
+      payload.ranEffort,
+    ]);
+    const kept = [
+      ["model-y", undefined],
+      [undefined, undefined],
+      ["model-x", "high"],
+    ];
+    expect(reports).toEqual(kept);
+    e.restart();
+    const { turns } = e.record().snapshot(e.taskId);
+    expect(turns.map(({ ranModel, ranEffort }) => [ranModel, ranEffort])).toEqual(kept);
   });
 
   function upgrade(e: ReturnType<typeof engine>) {

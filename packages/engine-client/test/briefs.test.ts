@@ -7,6 +7,7 @@
 import type { ScriptStep } from "@clawtrate/agents";
 import type { ClawtrateState, NewBriefRoutine, RoutineSchedule } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
+import { freePort } from "../../engine/test/ports.ts";
 import { NotAvailable, RETRY_FIRST_MS } from "../src/index.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
@@ -501,9 +502,11 @@ describe("#3558: a brief routine that names its chat", () => {
         stamp: stamp(me.client),
       });
       await expect.poll(() => commands(me).length).toBe(before + 1);
+      // Choose the new port while the first one is still in use.
+      const port = await freePort();
       await first.close();
       await until(me.client, (s) => s.connection.status === "reconnecting");
-      const again = await engine([], { home: first.home });
+      const again = await engine([], { home: first.home, port });
       expect(again.address).not.toBe(first.address);
       moved = true;
       await me.client.connect({ url: again.address });

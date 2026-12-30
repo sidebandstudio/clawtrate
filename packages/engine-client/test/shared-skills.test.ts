@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { refusedOwnSkill, type BridgeCommand, type SkillLibrary } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
+import { BOT_COMMANDS } from "../src/commands/bots.ts";
+import { SKILL_COMMANDS } from "../src/commands/skills.ts";
+import { NotAvailable } from "../src/errors.ts";
 import { MAX_SKILL_LEFT_CHARS } from "../src/commands/shared-skills.ts";
 import { RETRY_FIRST_MS } from "../src/index.ts";
 import { bot, connected, engine, peer, stamp, until } from "./engine.ts";
@@ -23,6 +26,83 @@ async function twoBots() {
 }
 
 describe("the skills bots share, through the bridge", () => {
+  it("#7149: an older engine never gets a second removal by name", async () => {
+    const { me, ada: botId, now } = await twoBots();
+    const sent: string[] = [];
+    const older = {
+      client: {
+        state: me.client.state,
+        call: async (kind: string) => {
+          sent.push(kind);
+          throw new NotAvailable();
+        },
+      },
+    } as unknown as Parameters<typeof BOT_COMMANDS.removeBotSkill>[1];
+    const own = {
+      type: "removeBotSkill",
+      botId,
+      name: "tide",
+      hash: "a".repeat(64),
+      stamp: now(),
+    } as const;
+    const shared = {
+      type: "deleteSharedSkill",
+      skillId: "tide",
+      versionId: "one",
+      stamp: now(),
+    } as const;
+    await expect(BOT_COMMANDS.removeBotSkill(own, older)).rejects.toThrow("Update Clawtrate");
+    await expect(SKILL_COMMANDS.deleteSharedSkill(shared, older)).rejects.toThrow(
+      "Update Clawtrate",
+    );
+    expect(sent).toEqual(["bot.skill.remove-checked", "library.delete-checked"]);
+  });
+
+  it("#7149: Delete refuses a later version of a shared skill and Remove protects a changed copy", async () => {
+    const { me, ada: botId, add, now } = await twoBots();
+    const name = "tide";
+    await add(botId, name, "Ask which harbor.");
+    const { skillId, versionId } = await me.apply({
+      type: "shareSkill",
+      name,
+      from: { botId },
+      botIds: [],
+      stamp: now(),
+    });
+    const typed = { description: "Tides.", text: "Ask which day.\n" };
+    const latest = await me.apply({
+      type: "saveSharedSkill",
+      skillId,
+      versionId,
+      ...typed,
+      stamp: now(),
+    });
+    await expect(
+      me.apply({
+        type: "deleteSharedSkill",
+        skillId,
+        versionId,
+        stamp: now(),
+      }),
+    ).rejects.toThrow("changed");
+    expect(await me.apply({ type: "readSharedSkill", skillId })).toMatchObject(typed);
+    const read = () => me.apply({ type: "readBotSkill", botId, name });
+    const { hash } = await read();
+    await me.apply({ type: "saveBotSkill", botId, name, hash, ...typed, stamp: now() });
+    const remove = { type: "removeBotSkill" as const, botId, name, stamp: now() };
+    await expect(me.apply({ ...remove, hash })).rejects.toThrow("changed");
+    const current = await read();
+    expect(current).toMatchObject(typed);
+    await expect(me.apply({ ...remove, hash: current.hash, made: "0" })).rejects.toThrow("changed");
+    expect(await read()).toEqual(current);
+    await me.apply({
+      type: "deleteSharedSkill",
+      skillId,
+      versionId: latest.versionId,
+      stamp: now(),
+    });
+  });
+
   it("#4321: the welcome says whether this engine keeps them, and an older one says nothing", async () => {
     const { address } = await engine([]);
     const me = await peer(address);

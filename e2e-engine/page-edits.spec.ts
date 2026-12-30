@@ -510,10 +510,53 @@ test("#3866 another pick leaves the note being written, and what is typed next g
   await page.keyboard.type(" it");
   await expect(note).toHaveValue(`${UNSENT} it`);
   await expect(note).toHaveAccessibleName(/The figure/);
-  // Escape closes it, and marking goes on.
-  await note.press("Escape");
+  // Cancel edit closes it, and marking goes on.
+  await host.getByRole("button", { name: "Cancel edit" }).click();
   await expect(note).toHaveCount(0);
   await expect(host.getByRole("button", { name: "Done marking" })).toBeVisible();
+});
+
+test("#5912: Escape leaves a page note's words in their field, then ends marking, then closes the expanded page", async ({
+  page,
+}) => {
+  await budgetOn(page, "Bramblewood");
+  const { host, title, note } = sheet(page);
+  const [mark, done] = ["Mark an edit", "Done marking"].map((name) =>
+    host.getByRole("button", { name }),
+  ) as [Locator, Locator];
+  const expanded = host.locator("dialog:modal");
+  await writeOnTitle(page);
+  await page.keyboard.press("Escape");
+  await expect(note).toHaveValue(UNSENT);
+  await expect(done).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(mark).toBeVisible();
+  await expect(note).toHaveValue(UNSENT);
+
+  // Expanded, where a pick puts the cursor back in the note, each Escape does one thing too.
+  await host.getByRole("button", { name: "Expand page" }).click();
+  await mark.click();
+  await title.click();
+  await expect(note).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(done).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(mark).toBeFocused();
+  await expect(expanded).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(expanded).toHaveCount(0);
+  await expect(note).toHaveValue(UNSENT);
+
+  // An empty note closes, and the next Escape ends marking.
+  await host.getByRole("button", { name: "Cancel edit" }).click();
+  await mark.click();
+  await title.click();
+  await expect(note).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(note).toHaveCount(0);
+  await expect(done).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(mark).toBeVisible();
 });
 
 test("#3866 Done marking leaves a note being written in its field, and closes an empty one", async ({
