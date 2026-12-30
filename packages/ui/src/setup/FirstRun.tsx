@@ -15,6 +15,7 @@ import {
   type EngineAgentKind,
   type GatewayAccount,
   type InstallStep,
+  type ProviderLimits,
   type SignInAccount,
 } from "@clawtrate/core";
 import {
@@ -41,6 +42,7 @@ import { useUsedUpClock } from "../bots/used-up-clock.ts";
 import { firstAnswer, onFirstPlan, savedFirstPlan } from "./first-answer.ts";
 import { ChevronIcon } from "../icons.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
+import { firstLimits } from "./first-limits.ts";
 import { CommandText } from "../CommandText.tsx";
 import { CopyFace, useCopied } from "../copied.tsx";
 import {
@@ -101,11 +103,13 @@ interface Done {
 
 function Button({
   primary,
+  label,
   onClick,
   disabled,
   children,
 }: {
   primary: boolean;
+  label?: string;
   onClick: () => void;
   disabled?: boolean;
   children: ReactNode;
@@ -116,6 +120,7 @@ function Button({
       className="button"
       data-size="sm"
       data-variant={primary ? "primary" : undefined}
+      aria-label={label}
       disabled={disabled}
       onClick={onClick}
     >
@@ -1374,6 +1379,7 @@ export function FirstRun({
   agents: given,
   accounts,
   setupAccounts = null,
+  limits,
   computer,
   away = false,
   hello = 0,
@@ -1396,6 +1402,7 @@ export function FirstRun({
   accounts: readonly GatewayAccount[];
   /** The accounts and model list read on this connection, for setup and its prices. */
   setupAccounts?: AccountsState | null;
+  limits?: ProviderLimits | undefined;
   /** Where the bots run, as the app says it: "this Mac", "this PC", or the computer's name. */
   computer: string;
   /** The bots run on another computer (a paired app): sign-ins go by code. */
@@ -1716,7 +1723,19 @@ export function FirstRun({
   // One that named no paid plan holds nobody back: Claude Code doesn't always name one, and only a
   // run tells. Nothing says that all is set then.
   const ready = set || agents.some((each) => each.state === "needs-plan" && !isOff(each));
-  const now = useUsedUpClock(accounts);
+  const reached = firstLimits(limits);
+  const now = useUsedUpClock(
+    accounts,
+    reached.map((each) => each.until),
+  );
+  const warnings = reached.filter(
+    (each) => each.until > now && usable.some((row) => row.agent === each.provider),
+  );
+  const warningFor = (agent: EngineAgentKind) =>
+    warnings
+      .filter((each) => each.provider === agent)
+      .map((each) => each.words)
+      .join(" ");
   // One is ready: a look at the others later says nothing of setting one up.
   if (ready && settingUp) setSettingUp(false);
   /** The one white button before one is Ready: the open row's step, else the first row's. */
@@ -2150,6 +2169,7 @@ export function FirstRun({
       row.freeModels !== undefined;
     if (BY_HAND.includes(agent) && (!byEngine || isOff(row))) return byHandRow(row, fold);
     const facts = AGENT_FACTS[agent];
+    const setUpLabel = `${W.setUp} ${facts.name}`;
     const mine = done[agent] ?? {};
     // A row with nothing under way and nothing to say shows its Set up again.
     const idle =
@@ -2162,11 +2182,14 @@ export function FirstRun({
     const isOpen =
       open === agent && !isReady(row) && state !== "looking" && state !== "unchecked" && !idle;
     const step = row.state === "not-found" ? 1 : 2;
+    const warning = warningFor(agent);
     let line: ReactNode;
     let end: ReactNode = null;
     if (state === "looking") line = <span className="fr-shim">{W.looking(computer)}</span>;
     else if (isOpen) line = stepLine(agent, step);
-    else if (isReady(row)) {
+    else if (isReady(row) && warning) {
+      line = <span role="status">{warning}</span>;
+    } else if (isReady(row)) {
       line =
         row.freeModels === "chosen" ? (free ? W.usesFreeModels : W.usesOwnModels) : plan(agent);
       end = (
@@ -2178,14 +2201,14 @@ export function FirstRun({
     } else if (state === "not-found") {
       line = toSetUp(agent, computer);
       end = (
-        <Button primary={lead === agent} onClick={() => install(agent)}>
+        <Button primary={lead === agent} label={setUpLabel} onClick={() => install(agent)}>
           {W.setUp}
         </Button>
       );
     } else if (state === "not-signed-in" && stops.of(agent)) {
       line = stops.of(agent)?.pending ? W.stoppingSignIn : W.stopUnconfirmed;
       end = (
-        <Button primary={lead === agent} onClick={() => setOpen(agent)}>
+        <Button primary={lead === agent} label={setUpLabel} onClick={() => setOpen(agent)}>
           {W.setUp}
         </Button>
       );
@@ -2202,7 +2225,7 @@ export function FirstRun({
     } else if (row.freeModels === "offered" && canOfferOwnModels(row)) {
       line = ownLine;
       end = (
-        <Button primary={lead === agent} onClick={() => setOpen(agent)}>
+        <Button primary={lead === agent} label={setUpLabel} onClick={() => setOpen(agent)}>
           {W.setUp}
         </Button>
       );
@@ -2415,7 +2438,7 @@ export function FirstRun({
         {bring}
         <div className="fr-foot">
           {!first ? null : bringLeads ? null : set ? (
-            <p className="fr-line">{W.set}</p>
+            warnings.length === 0 && <p className="fr-line">{W.set}</p>
           ) : (
             <button type="button" className="fr-quiet" onClick={onClose}>
               {W.skip}

@@ -601,6 +601,81 @@ describe("memory edge cases", () => {
 describe("the archive of what a bot forgot", () => {
   const READER: MemorySource = { by: "bot", botId: "planner", taskId: TASK, turnId: "turn-2" };
 
+  it.each(["bot", "personal"] as const)(
+    "#8071: Forget and Undo keep a link and its lines in a %s file with a byte order mark",
+    (scope) => {
+      const { place, botsRoot, id } = setUp();
+      const by = { ...READER, botId: id };
+      mkdirSync(place.profile, { recursive: true });
+      const file =
+        scope === "bot" ? join(botsRoot, id, "MEMORY.md") : join(place.profile, "USER.md");
+      const note = "* [Hall](https://example.com/a)\r\n  upstairs.\r\n";
+      const original = `\uFEFF- First.\r\n${note}- Last.\r\n`;
+      writeFileSync(file, original);
+      const gone = forget(place, id, TASK, scope, "Hall upstairs.", by, 2000)!;
+      const left = readFileSync(file, "utf8");
+      restore(place, id, "turn-2", "Hall upstairs.");
+      expect(readFileSync(file, "utf8")).toBe(original);
+      expect(left).toBe(original.replace(note, ""));
+      expect(gone.text).toBe("Hall\nupstairs.");
+    },
+  );
+
+  it.each(["remember", "replace", "forget", "archive"])(
+    "#8072: a bot leaves unreadable bytes intact on %s",
+    (action) => {
+      const { place, botsRoot, id } = setUp();
+      const by = { ...READER, botId: id };
+      const file = join(botsRoot, id, "MEMORY.md");
+      const archive = join(botsRoot, id, "archive/memory.md");
+      mkdirSync(join(botsRoot, id, "archive"), { recursive: true });
+      const unreadable = Buffer.from("- Caf\xe9\n- Tea.\n", "latin1");
+      writeFileSync(file, action === "archive" ? "- Tea.\n" : unreadable);
+      if (action === "archive") writeFileSync(archive, unreadable);
+      const before = readFileSync(file);
+      const save = () => {
+        if (action === "remember") return remember(place, id, TASK, "bot", "Water.", by, 2000);
+        if (action === "replace")
+          return replace(place, id, TASK, "bot", "Tea.", "Water.", by, 2000);
+        return forget(place, id, TASK, "bot", "Tea.", by, 2000);
+      };
+      expect(save).toThrow(/characters that can't be read/);
+      expect(readFileSync(file)).toEqual(before);
+      if (action === "archive") expect(readFileSync(archive)).toEqual(unreadable);
+    },
+  );
+
+  it("#8072: Undo leaves a forgotten note and its entry alone when the archive cannot be rewritten", () => {
+    const { place, botsRoot, id } = setUp();
+    const file = join(botsRoot, id, "MEMORY.md");
+    const archive = join(botsRoot, id, "archive/memory.md");
+    const original = "- [Hall](https://example.com/a)\n";
+    writeFileSync(file, original);
+    forget(place, id, TASK, "bot", "Hall", { ...READER, botId: id }, 2000);
+    const kept = readFileSync(archive);
+    const damaged = Buffer.concat([kept, Buffer.from([0xe9, 0x0a])]);
+    writeFileSync(archive, damaged);
+    const undo = () => restore(place, id, "turn-2", "Hall");
+    expect(undo).toThrow(/archive.*can't be changed/);
+    expect(readFileSync(file, "utf8")).toBe("");
+    expect(readFileSync(archive)).toEqual(damaged);
+
+    writeFileSync(archive, Buffer.concat([kept, Buffer.from("\uFFFD\n")]));
+    expect(undo()).toBe("Hall");
+    expect(readFileSync(file, "utf8")).toBe(original);
+    changeItem(place, id, listMemory(place, id).items[0]!.id, null, 3000);
+    expect(undo).toThrow(/no longer in the archive/);
+    expect(readFileSync(file, "utf8")).toBe("");
+  });
+
+  it("#8072: a genuine replacement character remains readable when a bot saves a note", () => {
+    const { place, botsRoot, id } = setUp();
+    const file = join(botsRoot, id, "MEMORY.md");
+    writeFileSync(file, "- The symbol is \uFFFD.\n");
+    remember(place, id, TASK, "bot", "Tea.", { ...READER, botId: id }, 2000);
+    expect(readFileSync(file, "utf8")).toBe("- The symbol is \uFFFD.\n\n- Tea.\n");
+  });
+
   it("#6429: Undo restores the exact block in its place with its original writer and time", () => {
     const { place, botsRoot, id } = setUp();
     const file = join(botsRoot, id, "USER.md");

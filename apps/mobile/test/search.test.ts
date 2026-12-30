@@ -53,8 +53,13 @@ function searching(state = at()) {
     refuse: (error: Error) => void;
   }> = [];
   const search = createSearch({
-    ask: (query, botId) =>
-      new Promise((answer, refuse) => asked.push({ query, botId, answer, refuse })),
+    send: (command) => {
+      if (command.type === "searchMessages")
+        return new Promise<MessageSearch>((answer, refuse) =>
+          asked.push({ query: command.query, botId: command.botId, answer, refuse }),
+        ) as never;
+      throw new Error(`Unexpected ${command.type}`);
+    },
     read: () => now.state,
   });
   return { search, asked, now };
@@ -181,6 +186,32 @@ describe("the message search", () => {
 });
 
 describe("the scopes", () => {
+  it("#6366: queued searches wait for a scope that displays messages", async () => {
+    const { search, asked } = searching();
+    search.type("disk");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    search.type("disk full");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    search.choose("unread");
+    asked[0]!.answer(REPLY);
+    await flush();
+    expect(asked).toHaveLength(1);
+    search.choose("messages");
+    await flush();
+    expect(asked.map((hit) => hit.query)).toEqual(["disk", "disk full"]);
+    asked[1]!.answer(REPLY);
+    await flush();
+    search.searchEach(Array.from({ length: POOL + 1 }, (_, i) => String(i)));
+    search.choose("unread");
+    asked[2]!.answer(REPLY);
+    await flush();
+    expect(asked).toHaveLength(POOL + 2);
+    search.choose("all");
+    await flush();
+    expect(asked).toHaveLength(POOL + 3);
+    search.dispose();
+  });
+
   it("Bots asks nothing; choosing Messages then asks for the text, once", async () => {
     const { search, asked } = searching();
     search.choose("bots");

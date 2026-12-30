@@ -944,6 +944,87 @@ describe("the iOS app", () => {
     },
   );
 
+  // Search opens with the keyboard up and its field focused: text typed with no tap on the field
+  // goes into it. A fresh device's first keyboard shows its tip about sliding to type, closed
+  // once it has come.
+  const openSearch: Step[] = [
+    tap(homeBar.search),
+    waitFor(searchField(), 20_000),
+    still,
+    {
+      runFlow: {
+        when: { visible: { text: "Continue" } },
+        commands: [tap({ text: "Continue" })],
+      },
+    },
+    // The keyboard's space bar, once the tip is gone.
+    waitFor({ id: "space" }, 20_000),
+  ];
+
+  it(
+    "on the engine: #6366: Search lists unread tasks across bots and marks only the task opened",
+    { tags: ["engine"] },
+    async () => {
+      const { engine, link, launchThrough } = await cuttableEngine();
+      const { url, credential } = engine;
+      const names = ["Sorrel", "Marigold"];
+      onTestFinished(() => engineRemoveBots(url, credential, names));
+      const [garden, kitchen] = await engineBots(url, credential, names);
+      const reply = async (bot: string, title: string) => {
+        // The usual createTask follows the chat and reads its first reply.
+        const { made } = await engineCommand(url, credential, "task.create", {
+          botId: bot,
+          title,
+          text: title,
+        });
+        const key = made[0]!;
+        const place = () => engineTaskPlace(url, credential, bot, key);
+        await until(title, async () => (await place()).status === "done", 120_000);
+        return { key, place, row: { id: `search-option-task:${lit(key)}` } };
+      };
+      const beans = await reply(garden!, "Plant the beans");
+      const done = await reply(garden!, "Order more seeds");
+      const herbs = await reply(kitchen!, "Dry the herbs");
+      await engineCommand(url, credential, "task.mark", { taskId: done.key, unread: false });
+      await engineCommand(url, credential, "task.mark", { taskId: herbs.key, unread: true });
+      expect((await beans.place()).unread).toBe(true);
+      expect((await done.place()).unread).toBe(false);
+      launchThrough();
+      await steps("search-open-unread", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${kitchen}` }),
+        ...openSearch,
+      ]);
+      await shootPostures("search-start");
+      await steps("search-unread", [
+        tap(searchScope("Unread")),
+        waitFor(beans.row),
+        see(herbs.row),
+        notSee(done.row),
+        still,
+      ]);
+      await shootPostures("search-unread");
+      expect(link.sent.some((frame) => JSON.parse(frame).kind === "messages.search")).toBe(false);
+      expect((await beans.place()).unread).toBe(true);
+      expect((await herbs.place()).unread).toBe(true);
+      if (canUnfold) {
+        try {
+          await duoPosture("wide");
+          const result = { id: `search-option-task:${beans.key}` };
+          await waitForDuoLabels(result);
+          tapDuo(result);
+          await waitForDuoLabels(/^Sorrel$/, /^Plant the beans$/);
+        } finally {
+          await reset(() => duoPosture("folded"), stopDuoTouch);
+        }
+      } else {
+        await steps("search-read-one", [tap(beans.row), waitFor({ id: "transcript" }, 30_000)]);
+      }
+      await until("the selected task read", async () => (await beans.place()).unread === false);
+      expect((await herbs.place()).unread).toBe(true);
+    },
+  );
+
   const searchOnDuo = process.env.CLAWTRATE_IOS_FORM === "duo";
   const searchCheck = searchOnDuo
     ? "on the engine: F-622 F-693: Search opens on iPhone Duo"
@@ -978,22 +1059,6 @@ describe("the iOS app", () => {
         };
         return frame.t === "read" && frame.kind === "messages.search" ? [frame.payload?.text] : [];
       });
-    // Search opens with the keyboard up and its field focused: text typed with no tap on the field
-    // goes into it. A fresh device's first keyboard shows its tip about sliding to type, closed
-    // once it has come.
-    const openSearch: Step[] = [
-      tap(homeBar.search),
-      waitFor(searchField(), 20_000),
-      still,
-      {
-        runFlow: {
-          when: { visible: { text: "Continue" } },
-          commands: [tap({ text: "Continue" })],
-        },
-      },
-      // The keyboard's space bar, once the tip is gone.
-      waitFor({ id: "space" }, 20_000),
-    ];
     await steps("engine-search-home", [
       waitFor({ id: "home" }, 120_000),
       homeRow({ id: `bot-${marram}` }),
@@ -3717,8 +3782,7 @@ describe("the iOS app", () => {
           typeInto("composer-field", text),
           waitFor({ id: "send" }),
         ]);
-        // The message waits on its way to the engine until let go. The connection is live until it
-        // comes: the app lets go of one silent for 45 s, and a flow can take that long to start.
+        // Hold the message, but keep the connection live while Maestro reads the screen.
         link.holdFrom("message.send");
         const persons = async () =>
           (await engineMessages(url, credential, key))
@@ -3729,7 +3793,11 @@ describe("the iOS app", () => {
         try {
           await steps(`sending-${size}`, [
             tap({ id: "send" }),
-            waitFor({ id: "outgoing-waiting", text: `${lit(text)}, Sending` }, 30_000),
+            // After five seconds only the bubble changes. The status line must still say Sending.
+            waitFor(
+              { id: "outgoing-waiting", text: `${lit(text)}, (Sending|Still sending…)` },
+              30_000,
+            ),
             // Once, by what the app knows: "Sending", nothing of the bot.
             see({ id: "running", text: "Sending" }),
             see({ id: "running-text", text: "Sending" }),
@@ -3743,9 +3811,13 @@ describe("the iOS app", () => {
         await notYet();
         await shoot(`sending-${size}`, "dark");
         link.release();
+        // Orache stays thinking, but after two minutes the line also says how long it's been quiet.
+        const quiet = " · nothing new for (?:[2-9]|[1-9]\\d+) min";
         await picturedSteps(`sending-answered-${size}`, [
-          waitFor({ id: "running", text: "Orache, thinking\\." }, 60_000),
-          see({ id: "running-text", text: "Thinking" }),
+          waitFor({ id: "running", text: `Orache, thinking(?:: Thinking${quiet})?\\.` }, 60_000),
+          // Acceptance refocuses the composer. Put the keyboard away so the whole line fits at AX5.
+          ...(size === "large" ? [] : [tap({ id: "running" }), still]),
+          see({ id: "running-text", text: `Thinking(?:${quiet})?` }),
           notSee({ id: "outgoing-waiting" }),
           capture(`sending-thinking-${size}`, "dark"),
         ]);
@@ -7286,15 +7358,15 @@ describe("the iOS app", () => {
           waitFor({ id: `unhide-${id}` }, 20_000),
           capture("engine-arrange-hidden-ax5", "dark"),
           ...holdUntilShown(row!, "Profile", `Hold ${names[0]}`),
-          see(".*This device only.*"),
-          see("Unhide.*"),
           notSee("Pin"),
-          capture("engine-arrange-sheet-ax5", "dark"),
           // At this size Unhide is the menu's last row, below the screen: the menu scrolls to its
           // end. Maestro counts a row the menu clips as visible, so no wait can tell when it's there.
           ...Array.from({ length: 3 }, () => ({
             swipe: { start: "50%,55%", end: "50%,25%", duration: 600 },
           })),
+          see(lit("Unhide, This device only")),
+          notSee("Pin"),
+          capture("engine-arrange-sheet-ax5", "dark"),
           tap(lit("Unhide, This device only")),
           waitGone({ id: "hidden-toggle" }, 10_000),
           // Back in the list, above where Hidden bots was.
@@ -10971,7 +11043,15 @@ describe("the iOS app", () => {
         waitFor("Every bot except…"),
         tap("Every bot except…"),
         waitFor(value("Every bot except…"), 30_000),
-        scrollTo({ ...chicorySwitch, checked: true }, "DOWN", SETTINGS_SCROLL_MS),
+        // Maestro sees a switch behind the home indicator, where a tap won't reach it.
+        {
+          scrollUntilVisible: {
+            element: { ...chicorySwitch, checked: true },
+            direction: "DOWN",
+            timeout: SETTINGS_SCROLL_MS,
+            centerElement: true,
+          },
+        },
         still,
       ]);
       expect(await kept()).toBeUndefined();
@@ -11718,13 +11798,14 @@ describe("the iOS app", () => {
             (m) => m.text === "Noted: Note 56",
           ),
         );
+        expect(link.sent.some((frame) => JSON.parse(frame).kind === "task.history")).toBe(true);
+        link.holdHistory = null;
         page.resolve();
         await steps("engine-earlier-kept", [
           waitGone({ id: "earlier-loading" }),
           still,
           see({ text: "Note 6" }),
         ]);
-        expect(link.holdHistory).toBeNull();
         expect(Math.abs((await noteTop()) - before)).toBeLessThanOrEqual(1);
         await shoot("engine-earlier-kept", "dark");
         await picturedSteps("engine-earlier-read", [
@@ -14595,10 +14676,11 @@ describe("the iOS app", () => {
         120_000,
       );
       await engineTaskEffort(url, credential, key, "high");
-      // The agent's read of the bot's instructions, as a command, as the card's line starts.
-      const read = ".*cat AGENTS\\.md.*";
+      // The accessible name gives the whole path outside the bot's folder.
+      const command = `cat ${ENGINE_FOLDER}/AGENTS.md`;
+      const read = `.*${lit(command)}.*`;
       const readLine = async () =>
-        (await layout()).get("action-line")?.find((box) => /cat AGENTS\.md/.test(box.text));
+        (await layout()).get("action-line")?.find((box) => box.text.includes(command));
       // Arguments and Result share an id. On the folded Duo the result can be below the composer.
       const rawResult = { id: "action-raw-block-text", text: lit(ENGINE_INSTRUCTIONS) };
       const showRawResult: Step[] = [
@@ -14646,7 +14728,6 @@ describe("the iOS app", () => {
       await picturedSteps("engine-action-copied", [
         { longPressOn: { id: "action-line", text: read } },
         waitFor("Copy result", 10_000),
-        // Readable doesn't repeat the command the line shows; the sheet copies it (#2428).
         see("Copy command"),
         capture("engine-action-hold"),
         tap("Copy result"),

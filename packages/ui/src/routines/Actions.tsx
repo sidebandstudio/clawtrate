@@ -25,7 +25,15 @@ import { screenStamp, type ShownStamp } from "../stamp.ts";
 import { draftOf, skipGuard } from "./draft.ts";
 import { WEEK_LIMIT_WORDS } from "../usage/week-limit-words.ts";
 import { WeekLimitRefusal } from "../usage/WeekLimitRefusal.tsx";
-import { notSentDelete, notSentNote, runNoteWords, switchNote, type RunNote } from "./refusals.ts";
+import {
+  CHANGED_ELSEWHERE,
+  skipNote,
+  notSentDelete,
+  notSentNote,
+  runNoteWords,
+  switchNote,
+  type RunNote,
+} from "./refusals.ts";
 import { ownerOf, viewerZone, zoneCity } from "./schedule.ts";
 import { DELETE_CHANGED, deleteGuard, deleteLastRunLine } from "./words.ts";
 import { atStart, machineName } from "../format.ts";
@@ -195,11 +203,7 @@ export function useRoutineActions(
     putNote(id, null);
     try {
       const result = await bridge.invoke(command);
-      const reason =
-        result.status === "conflict"
-          ? CHANGED_ELSEWHERE
-          : switchNote(skip ? "skip this run" : "undo the skip", result);
-      putNote(id, reason);
+      putNote(id, skipNote(skip, result));
       if (result.status === "refused") void bridge.invoke({ type: "refreshRoutines" });
     } catch (error) {
       putNote(id, `Not confirmed. ${errorText(error)}`);
@@ -405,8 +409,6 @@ export function RunNoteLine({
   );
 }
 
-/** A skip that met another device's change: nothing failed, so it is not in red. */
-const CHANGED_ELSEWHERE = "This routine changed on another device. Check the new time first.";
 export const noteTone = (note: string | undefined) =>
   note === CHANGED_ELSEWHERE ? "plain" : "danger";
 

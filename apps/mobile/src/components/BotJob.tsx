@@ -38,6 +38,7 @@ export function BotJob({
   scope,
   load,
   onPersonality,
+  onEdit,
   onSaved,
 }: {
   active?: boolean;
@@ -46,6 +47,7 @@ export function BotJob({
   scope: string | null;
   load: () => Promise<JobRead>;
   onPersonality?: () => void;
+  onEdit?: (state: "saving" | "changed" | null) => void;
   /** The job is saved: what else shows the files it is kept in reads them again. */
   onSaved?: () => void;
 }) {
@@ -67,6 +69,10 @@ export function BotJob({
   const expected = useMemo(() => jobDigest(job), [job]);
   const masked = job !== null && redact(job) !== job;
   const initial = masked ? "" : (job ?? "");
+  const changed = draft !== null && draft.text !== initial;
+  useLayoutEffect(() => {
+    onEdit?.(busy ? "saving" : changed ? "changed" : null);
+  }, [busy, changed, onEdit]);
   const document = connection.engine === true && isJobDocument(job);
   const canEdit =
     !document && active && connection.canManage && sameStamp(loaded?.stamp, connection);

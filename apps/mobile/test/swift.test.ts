@@ -25,6 +25,12 @@ function swift(source: string, fixture: string, argument?: string, timeout = 30_
 }
 
 describe.runIf(process.platform === "darwin")("the iPhone app's Swift", () => {
+  it("#7457: widget previews find a later size and tick at meter steps, midnight and expiry", () => {
+    expect(
+      swift("../config/widgets/ShownWidget.swift", "./fixtures/widget-timeline.swift"),
+    ).toEqual(["preview true", "meter 48", "moment true", "expiry true", "midnight true"]);
+  }, 35_000);
+
   it("#4216: the phone checks the Wi-Fi key, refuses redirects, reads large tasks and delivers refusals before close", async () => {
     const home = tempDir("iphone-wifi-");
     const first = lanMaterial(home, true);
@@ -121,6 +127,12 @@ describe.runIf(process.platform === "darwin")("the iPhone app's Swift", () => {
       swift("../config/briefs/Brief.swift", "./fixtures/brief-names.swift", undefined, 120_000),
     ).toEqual(["engine-1 Otto", "engine-2 Iris", "engine-3 nil", "engine-1 Otto", "engine-2 nil"]);
   }, 125_000);
+
+  it("#7457: a widget refresh accepts lists, skips older snapshots and keeps local names", () => {
+    expect(swift("../config/widgets/ShownWidget.swift", "./fixtures/widget-working.swift")).toEqual(
+      ["Updated, kept names, ended"],
+    );
+  }, 35_000);
 
   it("F-535: ImageIO checks the actual picture format, canvas and frame budget before display", () => {
     expect(

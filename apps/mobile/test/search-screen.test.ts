@@ -8,12 +8,14 @@
 
 import {
   AttachmentStore,
+  parseRoutine,
   type BridgeCommand,
   type BridgeResultFor,
   type ConnectionState,
   type Task,
   type TranscriptItem,
 } from "@clawtrate/core";
+import { NotAvailable } from "@clawtrate/engine-client";
 import type { NativeStackNavigationOptions } from "@react-navigation/native-stack";
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
@@ -28,6 +30,7 @@ import { Composer } from "../src/components/Composer.tsx";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import { NavBarScreen, type NavBarScreenValue } from "../src/components/NavBar.tsx";
+import { createArrangements } from "../src/arrangements.ts";
 import { createDrafts } from "../src/drafts.ts";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { countedHolds } from "../src/holds.ts";
@@ -140,6 +143,7 @@ const DISK_HISTORY = [
 const PLAN_HISTORY = [said("user", "p1:0", "Plan the week", { timestamp: AT, messageId: "p1" })];
 
 beforeEach(() => {
+  native.window.fontScale = 1;
   native.announced = [];
   native.focused = [];
   native.reduceMotion = false;
@@ -228,6 +232,8 @@ async function phone(
     );
   };
   const session = async (command: BridgeCommand): Promise<unknown> => {
+    if (command.type === "searchFiles")
+      return { status: "searched", botId: command.botId, paths: [], truncated: false, returned: 0 };
     if (command.type === "searchMessages")
       return (
         answer ?? {
@@ -268,6 +274,7 @@ function runtimeOf(client: SearchClient) {
     redact: secrets.redact,
     redactExcerpt: secrets.excerpt,
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
+    arrangements: createArrangements({ get: () => null, set: () => {} }),
     drafts: createDrafts(memoryStorage(), client.store),
     questions: createQuestionDrafts(client.store),
     attached: createAttached(new AttachmentStore({ newId: () => "file" }), {
@@ -320,6 +327,8 @@ async function searchOn(client: SearchClient, bar?: NavBarScreenValue) {
     const state = useSyncExternalStore(client.store.subscribe, client.store.get);
     return createElement(Search, {
       state,
+      seen: {},
+      besideChat: !bar,
       kept: null,
       now: AT + 120_000,
       covered,
@@ -369,6 +378,207 @@ const hit = (over: Record<string, unknown> = {}) => ({
   timestamp: AT + 60_000,
   snippet: "Clear the transcode cache.",
   ...over,
+});
+
+const maps = parseRoutine({
+  id: "one",
+  agentId: "otto",
+  name: "Maps",
+  enabled: false,
+  schedule: { kind: "cron", expr: "0 8 * * *" },
+  sessionTarget: "isolated",
+  payload: { kind: "agentTurn", message: "Read the atlas." },
+})!;
+
+it("#8228: Search waits for this connection's list once, retries a failure and says what was omitted", async () => {
+  const { client } = await phone();
+  client.store.update((state) => ({
+    ...state,
+    connection: { ...state.connection, engine: true },
+    routines: { ...state.routines, status: "loaded", listedOn: 0, routines: [maps] },
+  }));
+  const session = client.session;
+  const held = deferred<void>();
+  let failed = false;
+  vi.spyOn(client, "session").mockImplementation(async (command) => {
+    if (command.type !== "refreshRoutines") return session(command);
+    await held.promise;
+    client.store.update((state) => ({
+      ...state,
+      routines: failed
+        ? { ...state.routines, status: "loaded", listedOn: state.connection.hello, omitted: 7 }
+        : { ...state.routines, status: "error", error: "busy" },
+    }));
+    failed = true;
+  });
+  const { renderer, commands } = await searchOn(client);
+  const reads = () => commands.filter((c) => c.type === "refreshRoutines");
+  expect(reads()).toHaveLength(1);
+  await type(renderer, "maps");
+  await settle(() => commands.some((c) => c.type === "searchMessages"));
+  expect(startsWith(renderer, "search-option-routine:")).toEqual([]);
+  expect(textOf(one(renderer, "search-status"))).toContain("Searching");
+  await act(async () => held.resolve());
+  expect(textOf(one(renderer, "search-group-routines"))).toContain("Couldn't refresh routines.");
+  await press(option(renderer, "routines:retry"));
+  expect(textOf(option(renderer, "routine:one"))).toContain("Maps");
+  await type(renderer, "atlas");
+  expect(startsWith(renderer, "search-option-routine:")).toEqual([]);
+  expect(textOf(one(renderer, "search-group-routines"))).toContain(
+    "7 more routines than Clawtrate keeps. Choose a bot to see all of its routines.",
+  );
+  expect(reads()).toHaveLength(2);
+  expect(commands.some((c) => c.type === "searchRoutines")).toBe(false);
+});
+
+it("#8228: an older engine says which searches are unavailable without retrying each bot", async () => {
+  const { client } = await phone();
+  client.store.update((state) => ({ ...state, connection: { ...state.connection, engine: true } }));
+  const session = client.session;
+  vi.spyOn(client, "session").mockImplementation(async (command) => {
+    if (command.type === "searchFiles" || command.type === "refreshRoutines")
+      throw new NotAvailable();
+    return session(command);
+  });
+  const { renderer, commands } = await searchOn(client);
+  await type(renderer, "disk");
+  await settle(() =>
+    all(renderer, "search-status").some((node) =>
+      textOf(node).includes("File search isn't available yet."),
+    ),
+  );
+  expect(textOf(one(renderer, "search-status"))).toContain("Routines aren't available yet.");
+  expect(commands.filter((c) => c.type === "searchFiles")).toHaveLength(1);
+  expect(startsWith(renderer, "search-option-")).toEqual([option(renderer, "task:" + DISK)]);
+});
+
+it("#8228: Back keeps file matches and only listed bots count toward Show all for routines and files", async () => {
+  const { client } = await phone();
+  client.store.update((state) => ({
+    ...state,
+    connection: { ...state.connection, engine: true },
+    routines: {
+      ...state.routines,
+      status: "loaded",
+      listedOn: state.connection.hello,
+      routines: [
+        maps,
+        { ...maps, id: "private", botId: "main" },
+        ...["two", "three", "four"].map((id) => ({ ...maps, id, name: "Maps " + id })),
+      ],
+    },
+  }));
+  const session = client.session;
+  let fail = true;
+  const calls = vi.spyOn(client, "session").mockImplementation(async (command) => {
+    if (command.type === "searchFiles") {
+      if (command.botId === "pip" && fail) throw new Error("folder busy");
+      const paths =
+        command.botId === "otto" ? ["a", "b", "c", "d"].map((name) => `maps/${name}.pdf`) : [];
+      return {
+        status: "searched",
+        botId: command.botId,
+        paths,
+        returned: paths.length,
+        truncated: paths.length > 0,
+      };
+    }
+    return session(command);
+  });
+  const { renderer, opened, cover, ahead } = await searchOn(client);
+  await type(renderer, "maps");
+  await settle(() => all(renderer, "search-option-files:retry:pip").length === 1);
+  expect(startsWith(renderer, "search-option-file:")).toHaveLength(3);
+  expect(textOf(one(renderer, "search-group-files"))).toContain(
+    "Not all of Otto's files were searched.",
+  );
+  expect(textOf(one(renderer, "search-group-files"))).toContain("folder busy");
+  expect(all(renderer, "search-option-routine:private")).toEqual([]);
+  expect(textOf(option(renderer, "routine:one"))).toContain("Otto · Off");
+  fail = false;
+  await press(option(renderer, "files:retry:pip"));
+  expect(calls.mock.calls.flatMap(([c]) => (c.type === "searchFiles" ? [c.botId] : []))).toEqual([
+    "otto",
+    "pip",
+    "pip",
+  ]);
+  expect(textOf(option(renderer, "routines:all"))).toBe("Show all 4 routines");
+  expect(textOf(option(renderer, "files:all"))).toBe("Show all 4 files");
+  expect(
+    calls.mock.calls.some(([c]) => c.type === "refreshRoutines" || c.type === "searchRoutines"),
+  ).toBe(false);
+  await press(option(renderer, "routines:all"));
+  await press(option(renderer, "files:all"));
+  await press(option(renderer, "file:otto:maps/d.pdf"));
+  await cover(true);
+  await cover(false);
+  expect(one(renderer, "search-field").props.value).toBe("maps");
+  expect(startsWith(renderer, "search-option-file:")).toHaveLength(4);
+  await press(option(renderer, "routine:two"));
+  ahead.connection = { ...client.state.connection, hello: 2 };
+  await press(option(renderer, "routine:one"));
+  await press(option(renderer, "file:otto:maps/a.pdf"));
+  expect(opened).toEqual([
+    { kind: "file", botId: "otto", path: "maps/d.pdf" },
+    { kind: "routine", botId: "otto", id: "two" },
+  ]);
+  await act(async () =>
+    client.store.update((state) => ({ ...state, bots: state.bots.filter((b) => b.id !== "otto") })),
+  );
+  expect(all(renderer, "search-group-files")).toEqual([]);
+  expect(all(renderer, "search-group-routines")).toEqual([]);
+});
+
+it("#8228: the next file batch waits for a tap and leaves out bots hidden since the first batch", async () => {
+  const { client } = await phone();
+  client.store.update((state) => ({
+    ...state,
+    showGatewayBot: true,
+    bots: [...Array.from({ length: 9 }, (_, i) => plainBot(String(i), `Bot ${i}`)), state.bots[0]!],
+  }));
+  const { renderer, commands } = await searchOn(client);
+  await type(renderer, "maps");
+  await settle(() => all(renderer, "search-option-files:next").length === 1);
+  const files = () => commands.flatMap((c) => (c.type === "searchFiles" ? [c.botId] : []));
+  expect(files()).toHaveLength(8);
+  await act(async () => client.store.update((state) => ({ ...state, showGatewayBot: false })));
+  expect(textOf(option(renderer, "files:next"))).toContain("next 1 ");
+  await press(option(renderer, "files:next"));
+  expect(files()).toEqual(client.state.bots.slice(0, 9).map((bot) => bot.id));
+});
+
+it("#8228: a scope change, new words and closing Search drop outstanding file searches", async () => {
+  const { client } = await phone();
+  const session = client.session;
+  const held = deferred<unknown>();
+  vi.spyOn(client, "session").mockImplementation((command) =>
+    command.type === "searchFiles" ? held.promise : session(command),
+  );
+  const { renderer, commands } = await searchOn(client);
+  const files = () => commands.filter((c) => c.type === "searchFiles");
+  const choose = (scope: string) =>
+    act(async () => renderer.root.findByType("Picker" as never).props.onSelectionChange(scope));
+  await type(renderer, "a");
+  await settle(() => commands.some((c) => c.type === "searchMessages"));
+  expect(files()).toHaveLength(0);
+  await type(renderer, "ab");
+  await settle(() => files().length === 1);
+  await choose("messages");
+  await choose("all");
+  expect(files()).toHaveLength(2);
+  await type(renderer, "abc");
+  await settle(() => files().length === 3);
+  await act(async () => renderer.unmount());
+  held.resolve({
+    status: "searched",
+    botId: "otto",
+    paths: ["ab.txt"],
+    returned: 1,
+    truncated: false,
+  });
+  await act(async () => {});
+  expect(files()).toHaveLength(3);
+  expect(commands.filter((c) => c.type === "endFileSearches")).toHaveLength(3);
 });
 
 it("#7785: Search opens a saved app without its bot and shows more matches in All", async () => {
@@ -752,7 +962,8 @@ describe("#3483: Search under the system navigation bar", () => {
     });
     expect(options()).toMatchObject({
       placeholder: "Search",
-      placement: "stacked",
+      placement: "integrated",
+      allowToolbarIntegration: false,
       hideWhenScrolling: false,
       autoCapitalize: "none",
     });
@@ -779,7 +990,113 @@ describe("#3483: Search under the system navigation bar", () => {
       ["All", "all"],
       ["Messages", "messages"],
       ["Bots", "bots"],
+      ["Unread", "unread"],
     ]);
+  });
+
+  it("#8180: beside a chat, larger text keeps the query and choices and turns Cancel into a close icon", async () => {
+    const { client } = await phone();
+    const { renderer, cover, cancelled } = await searchOn(client);
+    await type(renderer, "Pip");
+    const cancel = () => one(renderer, "search-cancel");
+    expect(textOf(cancel())).toBe("Cancel");
+    native.window.fontScale = 3.12;
+    await cover(false);
+    expect(cancel().findByProps({ name: "xmark" })).toBeDefined();
+    expect(cancel().props.accessibilityLabel).toBe("Cancel");
+    expect(one(renderer, "search-field").props.value).toBe("Pip");
+    expect(textOf(scopes(renderer))).toBe("AllChatsBotsUnread");
+    await press(cancel());
+    expect(cancelled).toEqual([1]);
+  });
+
+  it("#6366: Unread opens a task through Search and stays current without reading or fetching on its own", async () => {
+    const { client } = await phone();
+    client.store.update((state) => ({
+      ...state,
+      discovery: { ...state.discovery, status: "ready" },
+    }));
+    client.task("otto", DISK, (row) => ({ ...row, unread: true }));
+    const { renderer, commands, opened, cancelled, cover } = await searchOn(client);
+    expect(textOf(scopes(renderer))).toBe("AllChatsBotsUnread");
+    await choose(renderer, "messages");
+    expect(one(renderer, "search-results").props.accessibilityLabel).toBe("Chats");
+    await choose(renderer, "unread");
+    expect(one(renderer, "search-results").props.accessibilityLabel).toBe("Unread");
+    expect(all(renderer, "search-empty")).toHaveLength(0);
+    expect(option(renderer, `task:${DISK}`).props.accessibilityLabel).toContain(
+      "Disk almost full, Otto",
+    );
+    await type(renderer, "disk");
+    await act(() => sleep(PAUSE_MS + 50));
+    expect(commands).toEqual([]);
+    await type(renderer, "");
+    await press(option(renderer, `task:${DISK}`));
+    expect(opened).toEqual([{ kind: "task", botId: "otto", key: DISK }]);
+    await cover(true);
+    await act(async () => client.task("otto", DISK, (row) => ({ ...row, unread: false })));
+    await cover(false);
+    expect(textOf(one(renderer, "search-empty"))).toBe("No unread tasks.");
+    await press(one(renderer, "search-cancel"));
+    expect(cancelled).toHaveLength(1);
+    expect(commands).toEqual([]);
+  });
+
+  it.each(["choosing Unread", "changing the query"])(
+    "#6366: a late tap on a message does not open a chat after %s",
+    async (change) => {
+      const { renderer, bridge, opened } = await found("cache", [hit()]);
+      const tap = option(renderer, MESSAGE).props.onPress;
+      if (change === "choosing Unread") await choose(renderer, "unread");
+      else await type(renderer, "photos");
+      await act(async () => tap({ nativeEvent: {} }));
+      expect(bridge.filter((command) => command.type === "openSession")).toEqual([]);
+      expect(opened).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["moved to Needs you", { status: "waiting", waitingFor: "question" }],
+    ["was marked unread again", { unreadMarker: 20 }],
+    ["started another conversation", { sessionId: "s-other" }],
+    ["got a newer reply", { updatedAt: AT + 180_000 }],
+    ["finished streaming at the same time", { readThrough: 18 }],
+  ] as const)("#6366: ignores an old tap when the unread task %s", async (_, change) => {
+    const { client } = await phone();
+    client.store.update((state) => ({
+      ...state,
+      discovery: { ...state.discovery, status: "ready" },
+    }));
+    client.task("otto", DISK, (row) => ({ ...row, unread: true, unreadMarker: 10 }));
+    const { renderer, commands, opened } = await searchOn(client);
+    await choose(renderer, "unread");
+    const held = option(renderer, "task:" + DISK);
+    const tap = held.props.onPress;
+    await act(async () => {
+      client.task("otto", DISK, (row) => ({ ...row, ...change }));
+      tap({ nativeEvent: {} });
+    });
+    expect(opened).toEqual([]);
+    expect(all(renderer, "search-option-task:" + DISK)).not.toContain(held);
+    expect(commands).toEqual([]);
+  });
+
+  it("#6366: a press cannot follow a matching task to another query or scope", async () => {
+    const { client } = await phone();
+    client.store.update((state) => ({
+      ...state,
+      discovery: { ...state.discovery, status: "ready" },
+    }));
+    client.task("otto", DISK, (row) => ({ ...row, unread: true }));
+    const { renderer } = await searchOn(client);
+    await choose(renderer, "unread");
+    const held = () => option(renderer, "task:" + DISK);
+    const first = held();
+    await type(renderer, "disk");
+    expect(held()).not.toBe(first);
+    const filtered = held();
+    await choose(renderer, "all");
+    expect(held()).not.toBe(filtered);
   });
 
   it("#3820: a result covering Search before the push ends keeps the keyboard down through Back", async () => {
@@ -893,7 +1210,7 @@ describe("the chat a message result opened", () => {
   };
   const SAID = "Opened Disk almost full, at Otto's reply of Nov 16";
 
-  type At = { messageId: string; said: string } | null;
+  type At = { messageId: string; said: string; query?: string } | null;
   /**
    * The chat on Otto's task, opened at its reply, laid out 600 points tall over 3,000: the view
    * and its content first, or its rows first. `then` runs in the same moment, before the next
@@ -907,8 +1224,20 @@ describe("the chat a message result opened", () => {
       | "content a frame late"
       | "row a frame late" = "view first",
     then: (renderer: ReactTestRenderer, openAt: (at: At) => void) => void = () => {},
+    routine?: At,
   ) {
-    const { client } = await phone();
+    const { client } = await phone(
+      [],
+      routine
+        ? {
+            history: {
+              [DISK]: Promise.resolve([
+                said("user", "daily", "Check the disk", { sender: "check-in", messageId: "daily" }),
+              ]),
+            },
+          }
+        : {},
+    );
     const { runtime } = runtimeOf(client);
     function Live({ at }: { at: At }) {
       const state = useSyncExternalStore(client.store.subscribe, client.store.get);
@@ -924,16 +1253,17 @@ describe("the chat a message result opened", () => {
     }
     const renderer = await mount(
       runtime,
-      createElement(Live, { at: { messageId: "b1", said: SAID } }),
+      createElement(Live, { at: routine ?? { messageId: "b1", said: SAID } }),
     );
     const openAt = (at: At) => renderer.update(within(runtime, createElement(Live, { at })));
-    await settle(() => all(renderer, "turn-bot").length === 1);
+    const target = routine ? "messaged-card" : "turn-bot";
+    await settle(() => all(renderer, target).length === 1);
     const laidOut = (node: ReactTestInstance) => {
       let up = node.parent;
       while (up && !(isHost(up) && typeof up.props.onLayout === "function")) up = up.parent;
       return up!;
     };
-    const row = laidOut(one(renderer, "turn-bot"));
+    const row = laidOut(one(renderer, target));
     scroll.scrollTo.mockClear();
     scroll.scrollToEnd.mockClear();
     const layout = (y: number, height: number) => ({
@@ -988,6 +1318,16 @@ describe("the chat a message result opened", () => {
   }
   const moves = () => scroll.scrollTo.mock.calls.map(([to]) => to);
   const REVEAL = { y: 60 + 1_500 + 120 + S["space-2"] - 600, animated: false };
+
+  it("#8198: a memory jumps to its routine's message while Search leaves that row alone", async () => {
+    const at = { messageId: "daily", said: "Showing where Otto saved this." };
+    await openedAt("view first", undefined, { ...at, query: "disk" });
+    expect(moves()).toEqual([]);
+    const { renderer } = await openedAt("view first", undefined, at);
+    expect(moves()).toEqual([REVEAL]);
+    expect(all(renderer, "message-ring")).toHaveLength(1);
+    expect(native.announced).toEqual([at.said]);
+  });
 
   it("jumps once its row, the view and the content have each reported, whichever comes last", async () => {
     const { renderer } = await openedAt("rows first");

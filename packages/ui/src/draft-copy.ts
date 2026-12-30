@@ -96,8 +96,15 @@ export function draftCopy(host: DraftCopyHost) {
         const hasThemes = copy?.drafts.some(([name]) => isThemeEntry(name)) === true;
         const goes = (name: string) =>
           !stands.includes(isThemeEntry(name)) && (hasThemes || !isThemeEntry(name));
-        const drafts = copy?.drafts.filter(([name]) => goes(name)) ?? [];
-        const taken = isOther && stands.length < 2 && take({ id: copy.id, drafts }, goes);
+        let drafts = copy?.drafts.filter(([name]) => goes(name)) ?? [];
+        let taken = isOther && stands.length < 2 && take({ id: copy.id, drafts }, goes);
+        let leftThemes = false;
+        if (isOther && !taken && drafts.some(([name]) => isThemeEntry(name))) {
+          // A large theme must not stop smaller message drafts from coming back.
+          drafts = drafts.filter(([name]) => !isThemeEntry(name));
+          taken = drafts.length > 0 && take({ id: copy.id, drafts }, (name) => !isThemeEntry(name));
+          leftThemes = taken;
+        }
         if (taken) older = drafts.flatMap(([name]) => copiedDraftOf(name) ?? []);
         const kept = new Map(copiedHere());
         const waiting: NonNullable<DraftCopy["only"]> = [];
@@ -131,7 +138,7 @@ export function draftCopy(host: DraftCopyHost) {
           drafts: [...kept],
           ...(waiting.length && { only: waiting }),
           // Nobody has seen all of it.
-          aside: isOther && (!taken || stands.length > 0),
+          aside: isOther && (!taken || leftThemes || stands.length > 0),
         });
         followEntryCopy((entry) => send(entry, true));
       } catch {

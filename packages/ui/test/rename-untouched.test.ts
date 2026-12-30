@@ -59,7 +59,8 @@ for (const leave of ["clickAway", "enter"] as const)
     expect(open.holds()).toBe("New task");
     await open[leave]();
     expect(open.onCommit).not.toHaveBeenCalled();
-    expect(open.onDone).toHaveBeenCalledExactlyOnceWith(false);
+    // Its row takes the keyboard back, except after a click elsewhere (#7422).
+    expect(open.onDone).toHaveBeenCalledExactlyOnceWith(leave === "enter");
   });
 
 it("#7285: changed and put back as it was, or with only spaces around it, the field saves nothing", async () => {
@@ -70,7 +71,7 @@ it("#7285: changed and put back as it was, or with only spaces around it, the fi
     await open.type(typed);
     await open.enter();
     expect(open.onCommit).not.toHaveBeenCalled();
-    expect(open.onDone).toHaveBeenCalledExactlyOnceWith(false);
+    expect(open.onDone).toHaveBeenCalledExactlyOnceWith(true);
   }
 });
 
