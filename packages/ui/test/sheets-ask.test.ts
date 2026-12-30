@@ -1097,6 +1097,35 @@ describe("a message scheduled in a bot team's chat", () => {
     expect(offered).toEqual([]);
   });
 
+  it("#8077: a switch after the receipt keeps a team routine unconfirmed until checked on the original computer", async () => {
+    let switched = false;
+    let first = true;
+    const page = await button(inTeam(), undefined, async (command) => {
+      if (command.type === "readTeamRoutine") return { guard: guardOf(command.teamRevision) };
+      if (command.type === "createTeamRoutine") throw new Error("The reply was lost.");
+      if (command.type === "readRoutineCreate") {
+        switched = first;
+        first = false;
+        return "r9";
+      }
+      if (command.type === "readRoutine") {
+        // The host changed computers after answering the receipt, before the next call.
+        if (switched && command.stamp?.gatewayId === "e1") throw new Error("Computer changed.");
+        return switched ? null : { ...ROUTINE, id: command.id };
+      }
+      return new Promise(() => {});
+    });
+    await page.press(OPEN);
+    await page.type("e-text", WORDS);
+    await page.press(CREATE);
+    await page.press("Check now");
+    expect(page.text()).toContain("Not confirmed.");
+    expect(page.value("e-text")).toBe(WORDS);
+    await page.press("Check again");
+    expect(page.byId("routine-editor")).toHaveLength(0);
+    expect(madeBy(page)).toHaveLength(1);
+  });
+
   it("#6499: another chat coming on screen keeps the words for the chat they were written in, not for one with the same name", async () => {
     const at = { key: "here" };
     const page = await button(inTeam(), at);
