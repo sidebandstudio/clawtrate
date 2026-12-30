@@ -105,6 +105,7 @@ export const NOBODYS_KINDS: ReadonlySet<string> = new Set([
   "device.revoke",
   "device.here",
   "device.push.set",
+  "device.activity.set",
   "device.push.clear",
   "bots.deleted.said",
   "agents.look",
@@ -126,6 +127,7 @@ export const IMPORT_KINDS: ReadonlySet<string> = new Set([
   "import.start",
   "import.stop",
   "import.settle",
+  "import.undo.bot",
   "import.undo.task",
   "import.homes",
   "import.preview",
@@ -145,6 +147,7 @@ export const OWNERS_KINDS: ReadonlySet<string> = new Set([
   "subscription.add.undo",
   "setting.undo",
   "checkin.claim",
+  "widget.remove",
   "bot.kept-always.remove",
   "device.owner.unmark",
 ]);

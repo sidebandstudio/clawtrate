@@ -27,7 +27,12 @@ export type HandedFileEntry = {
 };
 
 /** The task's handed-over files, newest first, at most `MAX_HANDED_FILES`; `total` counts all. */
-export type HandedFileList = { files: HandedFileEntry[]; total: number };
+export type HandedFileList = {
+  files: HandedFileEntry[];
+  total: number;
+  /** When read a page at a time, the place to ask after, null on the last page. */
+  next?: number | null;
+};
 
 const KINDS = new Set(["file", "audio", "video"]);
 const ID = /^[\w.:-]{1,256}$/;

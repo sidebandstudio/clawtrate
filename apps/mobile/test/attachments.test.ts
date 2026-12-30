@@ -193,6 +193,9 @@ vi.mock("expo-file-system", () => {
     get name() {
       return this.uri.slice(this.uri.lastIndexOf("/") + 1);
     }
+    get type() {
+      return this.uri.endsWith(".jpg") ? "image/jpeg" : "";
+    }
     get size() {
       return native.sizes.get(this.uri) ?? 0;
     }
@@ -893,6 +896,35 @@ describe("the system's pickers (host/pickers.ts)", () => {
     expect(native.asked).toEqual([["available", null]]);
   });
 
+  it("#8187: a shared bot stays readable while waiting even if iOS clears its temporary Inbox", async () => {
+    const uri = "file:///app/tmp/dev.clawtrate.mobile-Inbox/rose.clawtratebot";
+    native.exists.add(uri);
+    native.sizes.set(uri, 123);
+    const file = openedFile(uri)!;
+    native.exists.delete(uri);
+    expect(file).toMatchObject({ name: "rose.clawtratebot", bytes: 123 });
+    expect(native.exists.has(file.uri)).toBe(true);
+    expect(openedFile(uri)).toBeNull();
+    const pickers = createPickers(device, paste);
+    expect(await pickers.read(file.uri)).toBe("Ynl0ZXM=");
+    pickers.remove(file.uri);
+    expect(native.exists.has(file.uri)).toBe(false);
+  });
+
+  it("#8187: an opened picture keeps its image type and removing it deletes the Inbox copy", () => {
+    const uri = "file:///app/Documents/Inbox/blue%20sky.jpg";
+    native.exists.add(uri);
+    native.sizes.set(uri, 120);
+    expect(openedFile(uri)).toEqual({
+      uri,
+      name: "blue sky.jpg",
+      mimeType: "image/jpeg",
+      bytes: 120,
+    });
+    createPickers(device, paste).remove(uri);
+    expect(native.exists.has(uri)).toBe(false);
+  });
+
   it("Files copies what is chosen into the app's cache; only the app's own copies are ever deleted, and an earlier launch's are swept", async () => {
     const pickers = createPickers(device, paste);
     native.sizes.set("file:///cache/DocumentPicker/D4.pdf", 300_000);
@@ -916,7 +948,7 @@ describe("the system's pickers (host/pickers.ts)", () => {
       "file:///cache/DocumentPicker/D4.pdf",
       "file:///elsewhere/lease.pdf",
       "file:///app/tmp/notes.json",
-      "file:///app/tmp/dev.clawtrate.mobile-Inbox/wren.clawtrate-bot.json",
+      "file:///app/Documents/Inbox/wren.clawtrate-bot.json",
       "file:///cache/ImagePicker",
       "file:///cache/DocumentPicker",
     ]);
@@ -924,12 +956,10 @@ describe("the system's pickers (host/pickers.ts)", () => {
     pickers.remove("file:///app/tmp/notes.json");
     pickers.remove("file:///cache/DocumentPicker/D4.pdf");
     // iOS's copy of a file opened in Clawtrate, where iOS put it (#6036).
-    pickers.remove(
-      openedFile("file:///app/tmp/dev.clawtrate.mobile-Inbox/wren.clawtrate-bot.json").uri,
-    );
+    pickers.remove(openedFile("file:///app/Documents/Inbox/wren.clawtrate-bot.json")!.uri);
     expect(native.asked).toEqual([
       ["delete", "file:///cache/DocumentPicker/D4.pdf"],
-      ["delete", "file:///app/tmp/dev.clawtrate.mobile-Inbox/wren.clawtrate-bot.json"],
+      ["delete", "file:///app/Documents/Inbox/wren.clawtrate-bot.json"],
     ]);
     pickers.sweep();
     expect(native.asked.slice(2)).toEqual([
@@ -1967,6 +1997,44 @@ describe("files and the end of the app, on the engine", () => {
     // The session forgotten, every copy kept for it goes.
     third.attached.forget();
     expect(third.pickers.swept.at(-1)).toEqual(["f", []]);
+  });
+
+  it("#6319: a waiting message's file the engine keeps goes ahead in the box by the engine's id, is back there after iOS ends the app, and goes again under that id with nothing read here", async () => {
+    const storage = memoryStorage();
+    const first = await launch(storage);
+    first.attached.add(A, [chosen(first.pickers, "shelf.png", "image/png", SHOT)]);
+    const plan = {
+      id: "engine-file-1",
+      fileName: "plan.png",
+      mimeType: "image/png",
+      sizeBytes: 12,
+    };
+    first.attached.putBack(A, [plan]);
+    expect(first.attached.get(A).map((chip) => chip.name)).toEqual(["plan.png", "shelf.png"]);
+    // Nothing of it is here to show.
+    const view = attachedView(first.attached.get(A), { taskKey: A, text: "", steer: false }, null);
+    expect(view.rows.map((row) => row.picture)).toEqual([false, true]);
+    await until(
+      () => (keptFiles(storage) as Record<string, unknown[]> | undefined)?.[A]?.length === 2,
+    );
+    expect(keptFiles(storage)).toEqual({
+      [A]: [
+        ["engine-file-1", "plan.png", "image/png", 12, expect.any(Number), 1],
+        ["1", "shelf.png", "image/png", SHOT.length, expect.any(Number)],
+      ],
+    });
+    const second = await launch(storage);
+    expect(second.attached.get(A).map((chip) => [chip.name, chip.engine])).toEqual([
+      ["plan.png", plan],
+      ["shelf.png", undefined],
+    ]);
+    // Only the copy on the phone is looked for in its folder.
+    expect(second.pickers.swept).toEqual([["f", ["1"]]]);
+    second.attached.remove(A, second.attached.get(A)[1]!.key);
+    const given = await second.attached.send(A, async (ids, engineFiles) => ({ ids, engineFiles }));
+    expect(given).toEqual({ ids: ["engine-file-1"], engineFiles: [plan] });
+    expect(second.pickers.reads).toEqual([]);
+    expect(second.attached.get(A)).toEqual([]);
   });
 
   it("#6052: a message held with its files when iOS ends the app is back in the box with its words and files; once the engine has them, their copies go", async () => {

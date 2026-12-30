@@ -53,7 +53,7 @@ export const SETUP_CODE_WORDS = {
       "That address can't be used safely. Clawtrate needs an encrypted address that isn't this phone's own.",
     expired: "This code has expired. Make a new one in Clawtrate on your computer.",
     "code-refused":
-      "This code couldn't be used. It may have been used already. Make a new one in Clawtrate on your computer.",
+      "This code couldn't be used. It may have expired or been used already. Make a new one in Clawtrate on your computer.",
     unreachable: "Could not reach this computer from your iPhone.",
     "join-dropped":
       "The connection dropped while joining, and a code works only once. Make a new one in Clawtrate on your computer.",
@@ -79,7 +79,7 @@ export const breakableAddress = (address: string): string =>
 export const ENGINE_CODE_WORDS = {
   expired: "This code has expired. Make a new one in Clawtrate on your computer.",
   "code-refused":
-    "This code couldn't be used. It may have been used already. Make a new one in Clawtrate on your computer.",
+    "This code couldn't be used. It may have expired or been used already. Make a new one in Clawtrate on your computer.",
   unreachable: (host: string) => `Could not reach ${host} from your iPhone.`,
   /** The session the engine ended, where the connection's state shows. */
   ended: (computer: string) => `This iPhone is no longer connected to ${computer}.`,
@@ -88,6 +88,12 @@ export const ENGINE_CODE_WORDS = {
   forget: "Forget this computer",
   forgetTitle: (computer: string) => `Forget ${computer}?`,
   forgetMessage: "This iPhone will need a new setup code to connect again.",
+  forgetEntries: (count: number | null) =>
+    count === null
+      ? " You may lose app entries waiting to be saved."
+      : count === 0
+        ? ""
+        : ` ${count} unsaved app ${count === 1 ? "entry" : "entries"} will be lost.`,
   forgetChoice: "Forget",
   forgetting: "Forgetting…",
   forgetFailed: "Could not forget this computer",

@@ -19,7 +19,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useBridge } from "../bridge.tsx";
 import { sentence } from "../format.ts";
 import { personalityExcerpt } from "./Personality.tsx";
-import { InPlaceField } from "./InPlace.tsx";
+import { keptSheet, sheetKey } from "../kept-sheets.ts";
+import { InPlaceField, type KeptText } from "./InPlace.tsx";
 import {
   canChangeJob,
   JOB_EXAMPLE,
@@ -82,6 +83,14 @@ export function JobRow({
   useEffect(() => {
     if (left) setEditing(null);
   }, [left]);
+  // What was typed and couldn't be saved stays for this engine's bot. The field opens on it, held to
+  // the job it was typed over: one changed elsewhere since is never written over unseen.
+  const engineId = (open ?? shown)?.stamp.gatewayId ?? null;
+  const keptAs = engineId === null ? null : sheetKey(engineId, bot.id, "bot-job", bot.id);
+  const edit = () => {
+    const kept = keptAs === null ? null : keptSheet<KeptText>(keptAs);
+    setEditing(shown && kept ? { ...shown, job: kept.over || null } : shown);
+  };
   const mayChange = canChangeJob(connection);
   const canEdit = mayChange && shown !== null && shown !== stale;
   const value = shown?.job ?? null;
@@ -126,6 +135,7 @@ export function JobRow({
               className="b-job-field"
               testId="bot-job-field"
               saves={mayChange}
+              keptAs={keptAs}
               onSave={async (text) => {
                 // The same engine as it is connected now: a new connection has a target of its own.
                 const stamp = { ...gatewayStamp(connection), gatewayId: open.stamp.gatewayId };
@@ -151,7 +161,11 @@ export function JobRow({
                 noteJobSaved(scope, bot.id, job);
                 announce("Saved");
               }}
-              onDone={() => setEditing(null)}
+              onDone={(_, from) => {
+                // The earlier field's Save updated its own row. Read what landed for this one.
+                if (from === "reopened") setStale(shown);
+                setEditing(null);
+              }}
             />
           ) : canEdit ? (
             <button
@@ -160,7 +174,7 @@ export function JobRow({
               data-bs-job=""
               data-empty={value === null || undefined}
               aria-label={`${JOB_ROW}: ${sentence(value ?? NOT_SET_YET)} Change`}
-              onClick={() => setEditing(shown)}
+              onClick={edit}
             >
               {value ?? NOT_SET_YET}
             </button>

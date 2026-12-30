@@ -222,6 +222,66 @@ describe("#6382: an edit of a note's source", () => {
   });
 });
 
+describe("#6556: an edit that would read the same as another note", () => {
+  const WORDS =
+    "Another note already has these words, with a different link or formatting. Change the words, or edit that note.";
+  const SAME = "Another note already says this. Change the words, or forget one of the two.";
+  const HALL = "Book at [the hall](https://example.com/hall).";
+  const TUNER = "Call the tuner\n  before noon.";
+
+  it.each(
+    FILES.flatMap((file) =>
+      (
+        [
+          ["the very note", HALL, HALL, SAME],
+          ["its words alone", HALL, "Book at the hall.", WORDS],
+          ["a link of the same name", HALL, HALL.replace("/hall)", "/annex)"), WORDS],
+          ["the very lines", TUNER, TUNER, SAME],
+          ["lines set in otherwise", TUNER, "Call the tuner\nbefore noon.", WORDS],
+        ] as const
+      ).map((each) => [file, ...each] as const),
+    ),
+  )("#6556: in %s, %s leaves both as they were", (file, _what, there, typed, refused) => {
+    const mine = "See [the plan](https://example.com/plan).";
+    const e = setUp(file, `- ${there}\n- See [a plan](https://example.com/plan).\n- Likes tea.\n`);
+    // One was there before, the other is the person's.
+    expect(e.edit(e.notes()[1]!, mine)).toEqual({ value: {} });
+    const [notes, text, archive, events] = [e.notes(), e.text(), e.archive(), e.events()];
+    expect(notes.slice(0, 2).map(({ source }) => source.by)).toEqual(["earlier", "person"]);
+
+    expect(e.edit(notes[1]!, typed)).toEqual({ refused });
+    expect(e.text()).toBe(text);
+    expect(e.archive()).toBe(archive);
+    expect(e.notes()).toEqual(notes);
+    expect(e.events()).toEqual(events);
+
+    // The same version still takes the edit once corrected, and then each takes one of its own.
+    const corrected = `${typed} Bring cake.`;
+    expect(e.edit(notes[1]!, corrected)).toEqual({ value: {} });
+    expect(e.text()).toBe(text.replace(mine, corrected));
+    const [other, , tea] = e.notes();
+    expect([other!.source, tea!.source]).toEqual([notes[0]!.source, notes[2]!.source]);
+    expect(e.source(other!)).toEqual({ value: { text: there, revision: other!.revision } });
+    expect(e.edit(other!, `${there} Soon.`)).toEqual({ value: {} });
+    expect(e.text()).toBe(text.replace(mine, corrected).replace(there, `${there} Soon.`));
+  });
+
+  it("#6556: an app from before is refused too, and lines that differ stay two notes", () => {
+    const content = `- ${TUNER}\n- Likes tea.\n- Likes milk.\n`;
+    const e = setUp("MEMORY.md", content);
+    const [, tea] = e.notes();
+    expect(e.old(tea!.id, "Likes milk.")).toEqual({ refused: SAME });
+    expect(e.text()).toBe(content);
+    expect(e.archive()).toBe("");
+    // On one line it is a note of its own, and each is still changed by itself.
+    expect(e.old(tea!.id, "Call the tuner before noon.")).toEqual({ value: {} });
+    const [lines, line] = e.notes();
+    expect(e.edit(line!, "Call the tuner at noon.")).toEqual({ value: {} });
+    expect(e.notes()[0]!.id).toBe(lines!.id);
+    expect(e.text()).toBe(content.replace("Likes tea.", "Call the tuner at noon."));
+  });
+});
+
 describe("#6382: a note that can't be edited by itself", () => {
   const TEA = Buffer.from("- Likes tea.\n");
 

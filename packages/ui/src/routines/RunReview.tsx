@@ -2,18 +2,27 @@
 // its whole instruction and where it runs. The line can be older than an edit. Each read comes with
 // the engine's guard for exactly what it gave, and a run is only ever started with that guard.
 import { isRoutineRunGuard, type ConnectionState, type Routine, type Task } from "@clawtrate/core";
-import { type FocusEvent, type ReactNode, useLayoutEffect, useRef } from "react";
+import { type FocusEvent, type ReactNode, useContext, useLayoutEffect, useRef } from "react";
 import { useBridge } from "../bridge.tsx";
+import { BriefShellContext } from "../brief/BriefReply.tsx";
 import { machineName } from "../format.ts";
 import { useKeyedRead } from "./read.ts";
-import { ROUTINE_FILES, RUN_REVIEW as W } from "./words.ts";
+import { isOver, ROUTINE_FILES, RUN_REVIEW as W, TEAM_HOLD, teamHold } from "./words.ts";
 
 export type RunReview =
   | { status: "checking" }
   | { status: "failed"; error: string }
   /** It can't be run from here, and why. Nothing of the routine is shown with it. */
-  | { status: "blocked"; why: string }
+  | { status: "blocked"; why: string; open?: Pick<Routine, "id" | "botId"> }
   | { status: "ready"; routine: Routine; runGuard: string };
+
+/** A team pause needs the checks on the routine's own page, even with a valid run guard. */
+function teamPause(routine: Routine): RunReview | null {
+  const hold = routine.unconfirmedTeam ? "team-lost" : teamHold(routine);
+  if (!hold) return null;
+  const { id, botId } = routine;
+  return { status: "blocked", why: `Paused. ${TEAM_HOLD[hold].why}`, open: { id, botId } };
+}
 
 /**
  * Reads the routine for its review, and again whenever the connection or the routine as listed is
@@ -29,8 +38,11 @@ export function useRunReview(
 ): [RunReview | null, () => void] {
   const bridge = useBridge();
   const { gatewayId, target, connectedAt, clientId, deviceId, hello } = connection;
+  // Drop an open review as soon as the list reports the hold. Clearing it requires a new read.
+  const pause = listed && teamPause(listed);
   const key =
     listed &&
+    !pause &&
     connected &&
     gatewayId !== null &&
     JSON.stringify([
@@ -49,13 +61,15 @@ export function useRunReview(
       }),
     bridge,
   );
-  if (!listed) return [null, again];
+  if (!listed || pause) return [pause, again];
   if (read.status === "loading") return [{ status: "checking" }, again];
   if (read.status === "error") return [{ status: "failed", error: read.error }, again];
   const routine = read.value;
   const blocked = (why: string): [RunReview, () => void] => [{ status: "blocked", why }, again];
   if (routine === null) return blocked(W.unread);
   if (!offered(routine)) return blocked(W.notNow);
+  const held = teamPause(routine);
+  if (held) return [held, again];
   if (routine.files?.some((file) => file.lost)) return blocked(ROUTINE_FILES.lost(routine.files));
   if (routine.textCut) return blocked(W.tooLong);
   // An engine that keeps routines' files gives guards too: both came in one release.
@@ -77,6 +91,7 @@ function runsIn(routine: Routine, tasks: readonly Task[], here: string | null, b
 
 export function RunReviewCard({
   review,
+  now,
   tasks,
   taskKey,
   bot,
@@ -86,6 +101,7 @@ export function RunReviewCard({
   onAgain,
 }: {
   review: RunReview;
+  now: number;
   /**
    * What is said in place of the routine until the person asks to see it: another instruction than
    * the one they had, or a press that ran nothing. A press meant for what stood here before finds
@@ -102,6 +118,7 @@ export function RunReviewCard({
   button: ReactNode;
   onAgain: () => void;
 }) {
+  const shell = useContext(BriefShellContext);
   const card = useRef<HTMLDivElement>(null);
   // The button someone was on, until they go elsewhere. It goes while the routine is read again, and
   // the card has the keyboard until it is back. Nothing brings the keyboard to Run now.
@@ -123,7 +140,9 @@ export function RunReviewCard({
       if (document.activeElement !== target) place.current = undefined;
     },
   };
-  if (review.status !== "ready")
+  if (review.status !== "ready") {
+    const routine = review.status === "blocked" && review.open;
+    const open = routine && shell ? () => shell.openRoutine(routine) : null;
     return (
       <div {...keeps} data-status={review.status}>
         <p className="run-review-said" role="status">
@@ -133,19 +152,20 @@ export function RunReviewCard({
               ? W.failed(review.error)
               : review.why}
         </p>
-        {review.status !== "checking" && (
+        {review.status !== "checking" && (!routine || open) && (
           <button
             type="button"
             className="button"
             data-size="sm"
-            data-place="again"
-            onClick={onAgain}
+            data-place={open ? "open" : "again"}
+            onClick={open ?? onAgain}
           >
-            Check again
+            {open ? "Open in Routines" : "Check again"}
           </button>
         )}
       </div>
     );
+  }
   if (held !== null)
     return (
       <div {...keeps} data-status="held">
@@ -187,7 +207,7 @@ export function RunReviewCard({
         </p>
       )}
       <p data-testid="run-review-where">{runsIn(routine, tasks, taskKey, bot)}</p>
-      <p className="run-review-said">{W.once(routine.enabled)}</p>
+      <p className="run-review-said">{W.once(routine.enabled || isOver(routine, now))}</p>
       {button}
     </div>
   );

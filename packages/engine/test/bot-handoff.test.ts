@@ -20,7 +20,11 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { startEngine } from "../src/index.ts";
 import { LAST_MESSAGE_TEXT, MOVED_ON_TEXT, NAMED_FILE_TEXT } from "../src/situation.ts";
-import { MAX_MESSAGE_FILES } from "../src/wire/frames.ts";
+import {
+  MAX_MESSAGE_FILE_BYTES,
+  MAX_MESSAGE_FILES,
+  MAX_SENT_FILE_BYTES,
+} from "../src/wire/frames.ts";
 import {
   briefIntro,
   briefTurnText,
@@ -245,6 +249,35 @@ describe("a request handed to a task of the same bot", () => {
     expect(ada.prompts[3]).not.toContain("A later, separate answer.");
   });
 
+  it.each(["here", "task"] as const)(
+    "#7371: the chat's row says that its run only handed the work on (%s), the task's that it finished, and the chat's next run's end is its own",
+    async (handoff) => {
+      const ada = agent([[[delegate(handoff)]], [[say("42")]], [[say("Following up.")]]]);
+      const e = await engine(ada.adapter, agent([]).adapter);
+      const taskId = await e.task(e.adaId);
+      const rows = async (...ids: string[]) => {
+        e.peer.send({ t: "follow", stream: "shell" });
+        const { tasks } = await until(e.peer, (frame) => frame.t === "shell");
+        e.peer.send({ t: "unfollow", stream: "shell" });
+        return ids.map((id) => {
+          const { status, endedAs } = (tasks as Frame[]).find((each) => each.id === id)!;
+          return [status, endedAs];
+        });
+      };
+      await command(e.peer, "message.send", { taskId, text: "Start a task for this." });
+      const source = await e.settled(taskId, 1);
+      const child = String((source.items as Frame[])[0]!.startedTaskId);
+      await e.settled(child, 1);
+      expect(await rows(taskId, child)).toEqual([
+        ["done", "handed-on"],
+        ["done", undefined],
+      ]);
+      await command(e.peer, "message.send", { taskId, text: "And now?" });
+      await e.settled(taskId, 2);
+      expect(await rows(taskId)).toEqual([["done", undefined]]);
+    },
+  );
+
   it("#4745: a task that only said notes on the way hands back what it said", async () => {
     const ada = agent([
       [[delegate("here")]],
@@ -461,6 +494,25 @@ describe("a request handed to a task of the same bot", () => {
     expect(here[0]!.id).not.toBe(there[0]!.id);
   });
 
+  it("#6999: an app shown in a task comes back to the asking task as the app", () => {
+    const type = "application/vnd.clawtrate.page";
+    const file = { id: "made", name: "Gym.html", type, size: 10, app: "gym" };
+    const state = {
+      engineId: "engine",
+      task: () => ({ id: "source", botId: "bot", archivedAt: null }),
+      turn: () => ({ taskId: "source", stopRequested: false, status: "completed" }),
+      messages: () => [{ turnId: "turn", role: "bot", text: "", file }],
+      lastOrdinal: () => 0,
+      taskFileBytes: () => 0,
+    } as unknown as StateView;
+    const handoff = {
+      ...{ replyBack: true, sourceTaskId: "source", sourceTurnId: "asked", botId: "bot" },
+    } as unknown as Handoff;
+    const turn = { id: "turn", taskId: "child", stopRequested: false } as unknown as Turn;
+    const [sent] = taskResult(state, handoff, turn, () => "copy", undefined, {});
+    expect(sent!.payload.file).toMatchObject({ id: "copy", app: "gym" });
+  });
+
   it("#4210: returns a page's versions with their page's first version, under ids of the asking task", () => {
     const type = "application/vnd.clawtrate.page";
     const file = (id: string, more: object = {}) => ({
@@ -628,23 +680,22 @@ describe("files from a steer, in a request handed to a task of the same bot", ()
       return result;
     };
     const taskId = String(commit("task.create", { botId: "ada" }).events[0]?.taskId);
-    const put = (name: string) => {
-      const payload = { taskId, name, type: "text/plain", size: 5, hash: "a".repeat(64) };
+    const put = (name: string, size: number) => {
+      const payload = { taskId, name, type: "text/plain", size, hash: "a".repeat(64) };
       return String((commit("file.put", payload).events[0]?.payload.file as Frame).id);
     };
     /** A message of the person's with a file of each name: its id. */
-    const send = (text: string, files: string[] = []) =>
-      String(
-        commit("message.send", { taskId, text, files: files.map(put) }).events[0]?.payload
-          .messageId,
-      );
+    const send = (text: string, named: string[] = [], size = 5) => {
+      const files = named.map((name) => put(name, size));
+      return String(commit("message.send", { taskId, text, files }).events[0]?.payload.messageId);
+    };
     const request = send("Get ready.");
     const turnId = String(record.snapshot(taskId).turns[0]?.id);
     commit("turn.begin", { turnId, canSteer: true });
     commit("message.hand", { messageId: request });
     /** A steer given to the agent's program, as the runner marks it before it gives it. */
-    const steer = (text: string, files: string[]) => {
-      const messageId = send(text, files);
+    const steer = (text: string, files: string[], size?: number) => {
+      const messageId = send(text, files, size);
       expect(record.view((state) => state.message(messageId)?.status)).toBe("steered");
       commit("message.hand", { messageId });
       return messageId;
@@ -702,6 +753,16 @@ describe("files from a steer, in a request handed to a task of the same bot", ()
           "second-3.txt, second-4.txt.",
       },
     ]);
+  });
+
+  it("#7025: hands on no more than 256 MB, though a chat holds more, and names the rest", () => {
+    const s = steering();
+    const all = Array.from({ length: MAX_MESSAGE_FILES }, (_, i) => `scan-${i + 1}.txt`);
+    s.steer("Here are the scans.", all, MAX_SENT_FILE_BYTES);
+    const { messages } = s.start("task");
+    const fit = MAX_MESSAGE_FILE_BYTES / MAX_SENT_FILE_BYTES;
+    expect(names(messages[0])).toEqual(all.slice(0, fit));
+    expect(messages[1]?.text).toContain(all.slice(fit).join(", "));
   });
 });
 

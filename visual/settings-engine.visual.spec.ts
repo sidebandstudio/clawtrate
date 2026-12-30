@@ -342,6 +342,32 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       ).toBeChecked();
     });
 
+    test("#7046: This Mac says that a bot asks except in the task allowed on its own", async ({
+      page,
+    }) => {
+      const settings = await inSettings(page, "dark", ["Computers"], "&platform=darwin");
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, macComputer: true, macTaskAccess: true },
+          bots: state.bots.map((bot) => ({ ...bot, canUseMac: false })),
+          tasksByBot: {
+            ...state.tasksByBot,
+            otto: state.tasksByBot.otto!.map((task, index) =>
+              index === 0 ? { ...task, mayUseMac: true as const } : task,
+            ),
+          },
+        }));
+      });
+      await settings.locator('[data-machine="here"] .mh-open').click();
+      await expect(
+        settings.getByTestId("machine-page").getByRole("button", { name: /^Computer use/ }),
+      ).toContainText("Asks, except in 1 task");
+    });
+
     test("#5505: This Mac shows computer use and checks the app for its bundled engine", async ({
       page,
     }) => {
@@ -1154,7 +1180,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         const toggle = tab.getByRole("switch", { name: "Ask before changes" });
         await expect(toggle).not.toBeChecked();
         await expect(tab.getByTestId("bot-ask-first-line")).toHaveText(
-          "Otto can change or delete files and run commands without checking with you.",
+          "Otto can change or delete files and run commands without checking with you. " +
+            "A change here applies from the next run. To end a run, open its chat and press Stop.",
         );
         await row.scrollIntoViewIfNeeded();
         await picture(page, `bot-settings-ask-off-engine-${theme}-${size.name}.png`);

@@ -355,7 +355,7 @@ test("without a ChatGPT plan Yes keeps No, offers Subscriptions and sends nothin
   await yes.click();
   await expect(no).toHaveAttribute("aria-pressed", "true");
   await expect(billing).toHaveText(
-    "GPT Image needs a ChatGPT plan. Connect one in Providers, or continue without it.",
+    "GPT Image needs a paid ChatGPT plan. Connect one in Providers, or continue without it.",
   );
   expect(await request(page)).toBeNull();
   await no.click();

@@ -1,4 +1,5 @@
 import { graphemes } from "@clawtrate/agents";
+import { unsaidApps } from "../bots/unsaid-apps.ts";
 import { BotError } from "../bots/files.ts";
 import { chatPerson, writesIn } from "../devices/writes.ts";
 import { checkFast, checkSetting } from "../bots/bot.ts";
@@ -10,6 +11,7 @@ import { REPORT_ID_PREFIX } from "../worker.ts";
 import { MAX_TASKS_AT_ONCE } from "./at-rest.ts";
 import { MAIN_TASK_STAYS } from "./main.ts";
 import { marksOf } from "./marks.ts";
+import { unseenMessages } from "./new-messages.ts";
 import type {
   Command,
   Decider,
@@ -218,6 +220,18 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     return { events: [{ kind: "task.model.set", taskId: task.id, payload: change }], effects: [] };
   },
 
+  "task.suggestions.dismiss"(state, command) {
+    const task = taskOf(state, command);
+    const answer = state.firstSuggestions();
+    if (!answer) return NOTHING;
+    if (!task || task.id !== answer.taskId || command.payload.messageId !== answer.messageId)
+      return { refused: "These suggestions belong to a different answer." };
+    return {
+      events: [{ kind: "task.suggestions.dismissed", taskId: task.id, payload: {} }],
+      effects: [],
+    };
+  },
+
   "task.pin"(state, command) {
     const task = taskOf(state, command);
     if (task === undefined) return { refused: "That task does not exist." };
@@ -269,6 +283,13 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     if (task === undefined) return { refused: "That task does not exist." };
     if (task.isMain) return { refused: MAIN_TASK_STAYS };
     if (task.archivedAt !== null) return NOTHING;
+    const choice = state.serviceChoices?.().get(task.id);
+    if (choice === "post")
+      return { refused: "Open this chat and choose Post or Don’t post for the waiting answer." };
+    if (choice === "start")
+      return {
+        refused: "Open this chat and choose Answer or Don’t answer for the waiting message.",
+      };
     const open = state.openRequests(task.id);
     if (flag(command, "stop") !== true) {
       if (state.activeTurns(task.id).length > 0)
@@ -317,7 +338,8 @@ export const TASK_DECIDERS: Record<string, Decider> = {
   "tasks.archive"(state, command) {
     const named = tasksOf(command.payload);
     if (named === undefined) return { refused: "Name the tasks." };
-    const made = state.atRest(named, command.at);
+    const choices = state.serviceChoices?.();
+    const made = state.atRest(named, command.at).filter((id) => !choices?.has(id));
     return { events: made.flatMap((id) => archivedNow(state, id)), effects: [], made };
   },
 
@@ -338,6 +360,10 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     const task = taskOf(state, command);
     if (task === undefined) return { refused: "That task does not exist." };
     if (task.isMain) return { refused: MAIN_TASK_STAYS };
+    const unseen = unseenMessages(state, command, { taskId: task.id });
+    if (unseen !== undefined) return unseen;
+    const refused = unsaidApps(state, command, "chat", state.unsavedApps(task.id));
+    if (refused !== undefined) return { refused };
     const { events, effects } = stopTurns(state, task.id);
     // Its bot, for what the engine keeps of the task outside the record: its notes.
     const deleted: NewEvent = {
@@ -346,8 +372,16 @@ export const TASK_DECIDERS: Record<string, Decider> = {
       payload: { botId: task.botId },
     };
     const gone = goneHandoffs(state, [state.handoffOf(task.id)]);
+    const moved = state.hasWidgetInTask(task.id)
+      ? [
+          {
+            kind: "widget.moved",
+            payload: { from: task.id, taskId: state.mainTask(task.botId)!.id },
+          },
+        ]
+      : [];
     return {
-      events: [...events, ...gone, deleted, ...notifySender(state, task.id, "gone")],
+      events: [...events, ...gone, ...moved, deleted, ...notifySender(state, task.id, "gone")],
       effects,
     };
   },

@@ -95,7 +95,7 @@
         - text: Run programs on this computer Commands and scripts. Bypassable Holds once Otto has Only these files.
         - 'button "Remove Ask first: Run programs on this computer"': Remove
     - heading "Allowed without asking" [level=4]
-    - paragraph: You answered Always allow for these. Remove one and Otto asks again.
+    - paragraph: Answered with Always allow. Remove one and Otto asks again.
     - list "Allowed without asking":
       - listitem:
         - text: Run a command git status

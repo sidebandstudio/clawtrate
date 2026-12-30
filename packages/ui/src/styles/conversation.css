@@ -871,6 +871,17 @@ button.status-line[data-tool]:hover > .status-meter {
   gap: 4px 8px;
 }
 
+/* It names the computer, whose name can be long: the button takes more lines, never more than the card. */
+.button.reset-try[data-size="sm"] {
+  height: auto;
+  max-width: 100%;
+  min-height: 30px;
+  padding-block: 5px;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .turn-error-reason.reset-wait {
   column-gap: 14px;
 }
@@ -1052,6 +1063,35 @@ button.status-line[data-tool]:hover > .status-meter {
 
 .composer-row[hidden] {
   display: none;
+}
+
+/* What the next message runs on, under the field's own row (NextRun.tsx). */
+.next-run {
+  padding: 2px 9px 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  animation: rise var(--dur-base) var(--ease-out) both;
+}
+
+.next-run-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-height: 30px;
+}
+
+.next-run b {
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+.next-run-on {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Dictate: the bar stands in for the row, and the pill's edge turns the colour of a microphone
@@ -1566,6 +1606,38 @@ button.status-line[data-tool]:hover > .status-meter {
   color: var(--danger);
 }
 
+/* One that couldn't be read: its name over the reason, which wraps where the box is narrow, beside
+   Choose again and Remove. */
+.chip[data-unread] {
+  height: auto;
+  padding-block: var(--space-1);
+  border-radius: var(--radius-md);
+}
+
+.chip[data-unread] > :not(.chip-unread) {
+  flex: none;
+}
+
+.chip-unread {
+  display: grid;
+  min-width: 0;
+}
+
+.chip[data-twin] .chip-unread b {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.chip-unread span {
+  white-space: normal;
+}
+
+/* Only the reason is in the danger colour. */
+.chip[data-unread] .chip-apart {
+  color: var(--text-muted);
+}
+
 .chip-remove {
   display: grid;
   place-items: center;
@@ -1594,14 +1666,14 @@ button.status-line[data-tool]:hover > .status-meter {
   flex: none;
 }
 
-/* A thread's row held over the field: the field shows it takes it. */
+/* Another chat held over the conversation: the field shows it takes it. */
 .composer-box[data-drop="thread"] {
   box-shadow:
     inset 0 0 0 2px var(--accent-line),
     0 0 0 3px var(--accent-soft);
 }
 
-/* A file held over the conversation: one target over all of it, ringed as the field is (Conversation.tsx). */
+/* A file or another chat held over the conversation: one target over all of it, ringed as the field is (Conversation.tsx). */
 .file-drop {
   position: absolute;
   inset: 8px;

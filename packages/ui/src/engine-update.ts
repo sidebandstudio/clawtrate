@@ -4,6 +4,7 @@
 import {
   longRestartLine,
   notBackLine,
+  type BotHome,
   type ClawtrateState,
   type EngineUpdateDetail,
   type EngineUpdateFailure,
@@ -13,6 +14,7 @@ import {
 import {
   ENGINE_REASONS,
   MAKE_ROOM,
+  UPDATE_BOT_WAIT_MINUTES,
   UPDATE_REASONS,
   updateBackSaid,
   updateBusy,
@@ -44,6 +46,10 @@ export const restartingSaid = (connection: ClawtrateState["connection"]): string
   const there = updatedElsewhere(connection);
   return there === null ? ENGINE_RESTARTING : restartingOn(there);
 };
+
+/** Of a computer that isn't connected: it restarts on its update, so nothing is to be pressed. */
+export const restarts = ({ engineUpdate }: Pick<BotHome, "engineUpdate">): boolean =>
+  engineUpdate?.phase === "restarting";
 
 /** An update that went through, with the name of the computer it was on (`updatedElsewhere`). */
 export type EngineResult = { to: string; there: string | null };
@@ -335,7 +341,8 @@ export function engineCard(
         return {
           title: `Updating ${it ?? `the engine on ${on}`}…`,
           line: update.waitsForBots
-            ? "Waiting for the bots to finish before restarting. Updating now stops them."
+            ? `Waiting up to ${UPDATE_BOT_WAIT_MINUTES} minutes for runs to finish. The restart stops any runs still in progress.` +
+              (state.connection.status === "connected" ? " Update now stops them immediately." : "")
             : "Downloading and checking the new version.",
           ...(update.stopsBots && {
             still: it

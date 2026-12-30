@@ -98,5 +98,6 @@
   - button "Attach files"
   - textbox "Message Pip"
   - button "Stop everyone in Real estate": Stop all
+  - text: Runs on Claude Code
   - status
 - status

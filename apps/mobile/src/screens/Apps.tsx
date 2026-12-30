@@ -62,6 +62,7 @@ export function Apps({
   covered = false,
   onBack,
   onOpen,
+  onDeleted,
   onNew,
 }: {
   state: ClawtrateState;
@@ -73,6 +74,7 @@ export function Apps({
   covered?: boolean;
   onBack: () => void;
   onOpen: (id: string) => void;
+  onDeleted: () => void;
   /** Absent where no bot here can be asked for one. */
   onNew?: (() => void) | undefined;
 }) {
@@ -98,7 +100,7 @@ export function Apps({
       onOpen={() => onOpen(app.id)}
     />
   );
-  const { deleted } = actions;
+  const deleted = rights.manage && actions.deleted;
   return (
     <ScreenFrame
       top={!navBar}
@@ -203,6 +205,26 @@ export function Apps({
               {apps.slice(pinned.length).map(row)}
             </Section>
           )}
+          <Section modifiers={[listRowBackground(c["bg-bubble"])]}>
+            <UIButton
+              testID="apps-recently-deleted"
+              onPress={onDeleted}
+              modifiers={[buttonStyle("plain"), accessibilityLabel(W.recentlyDeleted)]}
+            >
+              <HStack modifiers={[frame({ minHeight: 44 }), contentShape(shapes.rectangle())]}>
+                <UIText
+                  modifiers={[
+                    font({ textStyle: "body" }),
+                    foregroundStyle(c.text),
+                    frame({ maxWidth: Infinity, alignment: "leading" }),
+                  ]}
+                >
+                  {W.recentlyDeleted}
+                </UIText>
+                <Image systemName="chevron.right" color={c["text-muted"]} />
+              </HStack>
+            </UIButton>
+          </Section>
         </List>
       </Host>
     </ScreenFrame>

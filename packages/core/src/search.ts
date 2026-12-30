@@ -34,6 +34,8 @@ export type MessageHit = {
    * bot's message, or a reply that came back from one.
    */
   fromBot?: string;
+  /** A helper's answer in this team chat, null for its own task, absent on older engines. */
+  teamAnswerIn?: string | null;
   /** With a team, who sent a person's message (`TranscriptItem.from`). */
   from?: PersonShown;
   /** On the engine, the service a person's message came through (`TranscriptItem.via`). */
