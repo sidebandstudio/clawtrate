@@ -108,6 +108,29 @@ describe("the apps open in a window", () => {
     expect([...one.sources.keys()]).toEqual([1, 2]);
   });
 
+  it("#7959: a new pairing on return opens its own session before the old form leaves", async () => {
+    pairing = "first";
+    go(true);
+    const app = await open();
+    const leave = drawApp(app, engine, id);
+    await settled();
+    engine = "other";
+    go(true);
+    sent = [];
+    engine = "eng";
+    pairing = "";
+    go(true);
+    expect(app.session.state.connected).toBe(false);
+    pairing = "replacement";
+    go(true);
+    expect(app.session.state.status).toBe("closed");
+    expect(sent).toEqual([]);
+    const fresh = await open();
+    leave();
+    await settled();
+    expect(fresh.session.state.status).toBe("ready");
+  });
+
   it("#6634: a trial has a session of its own, which goes with its place", async () => {
     const real = await open();
     const trial = await open(1, true);

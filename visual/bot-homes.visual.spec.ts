@@ -70,6 +70,10 @@ async function homes(page: Page, more = "") {
       ...state,
       bots,
       tasksByBot,
+      // The library reads each app's maker. These homes have Pip and Otto only.
+      ...(state.apps && {
+        apps: state.apps.map((app) => (app.botId === "marlow" ? { ...app, botId: "pip" } : app)),
+      }),
       botHomeId: here.id,
       botHomes: [here, studio, away],
       connection: { ...state.connection, engine: true, computer: here.name },

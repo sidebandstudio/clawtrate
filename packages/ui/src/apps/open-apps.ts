@@ -214,18 +214,19 @@ async function readApp(
     ...(values && { values }),
     ...(trial ? { trial: source.collections } : { store }),
   });
-  // Pairing again leaves a drawn app running, including one kept by AppsView.
-  // Once its last place lets go, the next connected state stops the old session.
+  // A form on another computer still counts as drawn. On return, retire its
+  // session before the new pairing can pick it up, even before React unmounts it.
+  let away = false;
   function follow(state: ClawtrateState) {
     const { connection } = state;
-    if (
-      app.places === 0 &&
-      connection.status === "connected" &&
-      connection.gatewayId === gatewayId &&
-      (connection.pairingId ?? "") !== pairing
-    ) {
-      app.stop();
-      return;
+    if (connection.status === "connected" && connection.gatewayId !== null) {
+      const here = connection.gatewayId === gatewayId;
+      if (here && away && pairing && !connection.pairingId) return;
+      if (here && (away || app.places === 0) && (connection.pairingId ?? "") !== pairing) {
+        app.stop();
+        return;
+      }
+      away = !here;
     }
     session.follow(state);
   }
