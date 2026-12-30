@@ -1,8 +1,15 @@
 // Rules › Only these files while the bot's folder can't be read (#7070): the page says why, and
 // "Use Only these files", which with nothing chosen allows no change at all, waits for the files.
-import { initialState, type Bot, type BridgeCommand, type ClawtrateBridge } from "@clawtrate/core";
+import {
+  ENGINE_AWAY,
+  initialState,
+  type Bot,
+  type BridgeCommand,
+  type ClawtrateBridge,
+} from "@clawtrate/core";
 import { createElement } from "react";
 import { afterEach, expect, it } from "vitest";
+import { NOT_CONNECTED } from "../../engine-client/src/requests.ts";
 import { BotRules } from "../src/bots/BotRules.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { act, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
@@ -59,9 +66,9 @@ async function rules(answers: (object | Error)[], held: Partial<Bot> = {}) {
 }
 
 it("#7070: a folder that can't be read says why, and Only these files waits until something is listed", async () => {
-  const at = await rules([new Error("Not connected to the engine."), page(FILE)]);
+  const at = await rules([new Error(ENGINE_AWAY), page(FILE)]);
   expect(at.text()).toContain(
-    "Couldn't read Moss's folder, so there is nothing to choose from. Not connected to the engine.",
+    `Couldn't read Moss's folder, so there is nothing to choose from. ${ENGINE_AWAY}`,
   );
   expect(at.button("Use Only these files")!.props.disabled).toBe(true);
   await at.press("Try again");
@@ -72,6 +79,15 @@ it("#7070: a folder that can't be read says why, and Only these files waits unti
   expect(at.button("Use Only these files")!.props.disabled).toBe(false);
   await at.press("Use Only these files");
   expect(at.saved).toEqual([{ deny: [], writeOnly: [] }]);
+});
+
+it("#8384: Only these files shows the computer's connection advice without the desktop error prefix", async () => {
+  const at = await rules([
+    new Error(`Error invoking remote method 'clawtrate:command': Error: ${NOT_CONNECTED}`),
+  ]);
+  expect(at.text()).toContain(
+    `Couldn't read Moss's folder, so there is nothing to choose from. ${ENGINE_AWAY}`,
+  );
 });
 
 it("#7070: a reason that isn't a sentence of ours is left out, however it is written", async () => {
