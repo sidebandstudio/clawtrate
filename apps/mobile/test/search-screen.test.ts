@@ -141,6 +141,7 @@ const DISK_HISTORY = [
 const PLAN_HISTORY = [said("user", "p1:0", "Plan the week", { timestamp: AT, messageId: "p1" })];
 
 beforeEach(() => {
+  native.window.fontScale = 1;
   native.announced = [];
   native.focused = [];
   native.reduceMotion = false;
@@ -756,7 +757,8 @@ describe("#3483: Search under the system navigation bar", () => {
     });
     expect(options()).toMatchObject({
       placeholder: "Search",
-      placement: "stacked",
+      placement: "integrated",
+      allowToolbarIntegration: false,
       hideWhenScrolling: false,
       autoCapitalize: "none",
     });
@@ -785,6 +787,22 @@ describe("#3483: Search under the system navigation bar", () => {
       ["Bots", "bots"],
       ["Unread", "unread"],
     ]);
+  });
+
+  it("#8180: beside a chat, larger text keeps the query and choices and turns Cancel into a close icon", async () => {
+    const { client } = await phone();
+    const { renderer, cover, cancelled } = await searchOn(client);
+    await type(renderer, "Pip");
+    const cancel = () => one(renderer, "search-cancel");
+    expect(textOf(cancel())).toBe("Cancel");
+    native.window.fontScale = 3.12;
+    await cover(false);
+    expect(cancel().findByProps({ name: "xmark" })).toBeDefined();
+    expect(cancel().props.accessibilityLabel).toBe("Cancel");
+    expect(one(renderer, "search-field").props.value).toBe("Pip");
+    expect(textOf(scopes(renderer))).toBe("AllChatsBotsUnread");
+    await press(cancel());
+    expect(cancelled).toEqual([1]);
   });
 
   it("#6366: Unread opens a task through Search and stays current without reading or fetching on its own", async () => {
