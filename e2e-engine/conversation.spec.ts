@@ -218,6 +218,30 @@ test("F-323: work goes on after the page is closed, and reopening shows where it
   await expect(botRow(again, "Dittany")).not.toHaveAccessibleName(/working|waiting/);
 });
 
+test("#8411: reopening a short chat shows what Allow approves and Review leaves it uncovered", async ({
+  page,
+}) => {
+  await seedBot(SHARED, "Honeysuckle");
+  await openBot(page, "Honeysuckle");
+  await send(page, "approval");
+  const card = page.getByTestId("approval-card");
+  await expect(card).toBeVisible();
+  await page.setViewportSize({ width: 450, height: 280 });
+  await page.reload();
+  const request = card.getByText("Turn on the hose?", { exact: true });
+  await expect(request).toBeInViewport({ ratio: 1 });
+  const header = await page.locator(".conversation-header").boundingBox();
+  expect((await request.boundingBox())!.y).toBeGreaterThanOrEqual(header!.y + header!.height);
+  await transcript(page).evaluate((el) => (el.scrollTop = 0));
+  await expect(page.getByTestId("jump-latest")).toBeVisible();
+  await page.getByTestId("needs-you").getByRole("button", { name: "Review" }).click();
+  await expect(card.getByRole("button", { name: "Allow", exact: true })).toBeFocused();
+  await expect(request).toBeInViewport({ ratio: 1 });
+  await expect(page.getByTestId("jump-latest")).toBeHidden();
+  await card.getByRole("button", { name: "Deny" }).click();
+  await expect(card.locator(".tag")).toHaveText("Denied");
+});
+
 test("F-323: a page closed while a turn waits, and opened again, shows the turn where it is, then how it ended", async ({
   page,
   context,

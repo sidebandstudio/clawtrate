@@ -263,9 +263,11 @@ it("#6125: an approval the engine was killed over at its last try is closed afte
 });
 
 /** Ada hands its whole job to a new chat after it spoke; the disk refuses what `refuses` picks. */
-async function handedOver(refuses: (command: Command | undefined) => boolean) {
-  const words: ScriptStep = { type: "say", pieces: ["I pass this on,", " but look out."] };
-  const { engine, taskId } = ada([[words, HOLD], [HOLD]]);
+async function handedOver(
+  refuses: (command: Command | undefined) => boolean,
+  words: ScriptStep[] = [{ type: "say", pieces: ["I pass this on,", " but look out."] }],
+) {
+  const { engine, taskId } = ada([[...words, HOLD], [HOLD]]);
   let full = false;
   fill(engine, (command) => (full && command?.kind === "turn.end") || refuses(command));
   send(engine, taskId, "Do it all");
@@ -288,6 +290,23 @@ it("#5957: a reply whose end was never saved says so once its job was handed to 
   const said = await handedOver(whole);
   expect(said[0]?.[0]).toBe("bot");
   expect(said.slice(1)).toEqual([["system", "The end of this reply may be missing."]]);
+});
+
+it("#5957: a handoff warns of a reply cut short even when another reply finished first", async () => {
+  const end = "Check the figures.";
+  const said = await handedOver(
+    (command) => command?.kind === "turn.message" && command.payload.text === end,
+    [
+      { type: "say", id: "r", pieces: ["Check"], unfinished: true },
+      { type: "say", pieces: ["Passing this on."] },
+      { type: "say", id: "r", pieces: [end] },
+    ],
+  );
+  expect(said).toEqual([
+    ["bot", "Check"],
+    ["bot", "Passing this on."],
+    ["system", "The end of this reply may be missing."],
+  ]);
 });
 
 it("#5957: a reply saved whole stands alone once its job was handed to a new chat", async () => {

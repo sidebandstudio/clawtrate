@@ -768,10 +768,10 @@ describe("what the app says when its engine can't start", () => {
       new EngineHeldError("no-copy", { reason: "EACCES" }),
     ];
     const words = [
-      "Clawtrate's engine failed to start 3 times after this update, so it put its records back as they were and stopped trying. The last failure: Port 4790 is in use by another program; the engine keeps its port for its devices. Fix that and try again, or reinstall the version of Clawtrate you had before.",
-      "Clawtrate's engine failed to start 3 times after this update, so it put its records back as they were and stopped trying. Try again, or reinstall the version of Clawtrate you had before.",
-      `Clawtrate needs 200 MB free to keep a copy of its records before this update changes them, and ${process.platform === "darwin" ? "this Mac" : "this computer"} has 1 MB. Nothing was changed. Free some space, then try again.`,
-      "Clawtrate couldn't keep a copy of its records before this update changes them (EACCES), so nothing was changed. Try again, or reinstall the version of Clawtrate you had before.",
+      "Clawtrate's engine failed to start 3 times after this update, so it put its records back and stopped trying. The last failure: Port 4790 is in use by another program; the engine keeps its port for its devices. Fix that and try again, or reinstall the version of Clawtrate you had before.",
+      "Clawtrate's engine failed to start 3 times after this update, so it put its records back and stopped trying. Try again, or reinstall the version of Clawtrate you had before.",
+      `Clawtrate needs 200 MB free to keep a copy of its records before this update changes them, and ${process.platform === "darwin" ? "this Mac" : "this computer"} has 1 MB, so the update wasn't installed. Free some space, then try again.`,
+      "Clawtrate couldn't keep a copy of its records before this update changes them (EACCES), so the update wasn't installed. Try again, or reinstall the version of Clawtrate you had before.",
     ];
     for (const [at, held] of helds.entries()) {
       expect(heldDetail(held.held)).toBe(words[at]);
@@ -810,7 +810,7 @@ describe("what the app says when its engine can't start", () => {
       const { dialog, boxes } = fakeDialog([1]);
       tryAgainWhenHeld(dialog, held, platform);
       expect(boxes[0]).toMatchObject({
-        detail: `Clawtrate needs 200 MB free to keep a copy of its records before this update changes them, and ${here} has 1 MB. Nothing was changed. Free some space, then try again.`,
+        detail: `Clawtrate needs 200 MB free to keep a copy of its records before this update changes them, and ${here} has 1 MB, so the update wasn't installed. Free some space, then try again.`,
       });
     }
   });

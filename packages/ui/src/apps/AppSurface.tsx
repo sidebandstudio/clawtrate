@@ -1,5 +1,6 @@
 import {
   PAGE_REFRESH,
+  PAGE_REFRESH_DROPS,
   type AppCollection,
   type AppSession,
   type AppSource,
@@ -13,8 +14,10 @@ import {
   KeptPage,
   KeptWords,
   useAppPlace,
+  useDrops,
   useKeptPages,
   usePagePlace,
+  type TypedField,
 } from "../work/KeptPages.tsx";
 import { pageResult } from "../work/page-values.ts";
 import { onEntryCopy } from "./entry-copy.ts";
@@ -324,6 +327,8 @@ function Running({
       : state.why;
   const [valuesVersion, setValuesVersion] = useState(0);
   const [refresh, setRefresh] = useState<(() => void) | null>(null);
+  const [unstored, setUnstored] = useState<readonly TypedField[] | null>([]);
+  const drops = useDrops(appPlace, unstored);
   const keptPages = useKeptPages();
   useEffect(() => {
     onUnsaved?.(pending);
@@ -349,6 +354,7 @@ function Running({
     ...{ title: name, source, app: session, appPlace, resting, onEdited },
     fills: height === undefined,
     synced: valuesVersion > 0,
+    onTyped: (_typed: unknown, fields: readonly TypedField[] | null) => setUnstored(fields),
     onRefresh: (offer?: (() => void) | null) => {
       setRefresh(() => offer ?? null);
       // Restarting on frame cleanup would hide the failure and its Try again button.
@@ -361,6 +367,7 @@ function Running({
     onClose: () => {},
     onHeight: (next: number) => onHeight?.(next),
   };
+  const changed = drops ? PAGE_REFRESH_DROPS : PAGE_REFRESH;
   return (
     <>
       <div className="interactive-content app-surface-page" style={height ? { height } : undefined}>
@@ -453,8 +460,8 @@ function Running({
         <div className="app-surface-bar">
           <p role="status">
             {why && <span>{why}</span>}
-            <b>{PAGE_REFRESH.text}</b>
-            <span>{PAGE_REFRESH.more}</span>
+            <b>{changed.text}</b>
+            <span>{changed.more}</span>
           </p>
           <button type="button" className="button" onClick={refresh}>
             {PAGE_REFRESH.button}

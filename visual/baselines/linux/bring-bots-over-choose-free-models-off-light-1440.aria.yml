@@ -21,13 +21,13 @@
   - status
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots run on an agent on your computer, with your own plan or free models.
+  - paragraph: Use your own plan or use OpenCode without an account.
   - heading "What your bots run on" [level=3]
   - button "Set up Claude Code and Codex"
   - list:
     - listitem:
       - paragraph: OpenCode
-      - paragraph: Free models, no account needed.
+      - paragraph: No account needed. OpenCode doesn't say what these models cost.
       - button "Set up OpenCode": Set up
     - listitem:
       - paragraph: Claude Code

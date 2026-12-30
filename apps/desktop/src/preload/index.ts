@@ -21,6 +21,7 @@ import { draftPlace } from "./draft-place.ts";
 import { desktopCall } from "./call.ts";
 import { desktopSpeech, dictatePress } from "./dictate.ts";
 import { desktopServices } from "./speech-services.ts";
+import { CHAT_UPDATES } from "../main/chat-updates.ts";
 import type { MenuShortcut } from "../main/application-menu.ts";
 
 export type { DesktopHostApi };
@@ -135,6 +136,7 @@ const api: DesktopHostApi = {
     : {}),
   zoomFactor: () => webFrame.getZoomFactor(),
   notifications: {
+    openSystem: () => ipcRenderer.invoke("clawtrate:notifications:system"),
     get: () => ipcRenderer.invoke("clawtrate:notifications:get"),
     setEnabled: (on) => ipcRenderer.invoke("clawtrate:notifications:enabled", on),
     setBot: (botId, on) => ipcRenderer.invoke("clawtrate:notifications:set", botId, on, homeId),
@@ -168,6 +170,24 @@ const api: DesktopHostApi = {
     },
   },
   desktopUpdates: {
+    ...(CHAT_UPDATES
+      ? {
+          computers: () => ipcRenderer.invoke("clawtrate:update:computers").catch(() => null),
+          onComputersChanged(listener: () => void) {
+            const changed = () => {
+              try {
+                listener();
+              } catch {
+                /* Keep the remaining listeners. */
+              }
+            };
+            ipcRenderer.on("clawtrate:update:computers-changed", changed);
+            return () => {
+              ipcRenderer.removeListener("clawtrate:update:computers-changed", changed);
+            };
+          },
+        }
+      : {}),
     get: () => ipcRenderer.invoke("clawtrate:update:get"),
     check: (track, revision) =>
       typeof revision === "number" && Number.isSafeInteger(revision) && revision >= 0

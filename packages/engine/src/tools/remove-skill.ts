@@ -3,6 +3,7 @@
 // it. Nothing is deleted: the folder goes to the bot's archive, and the task's line has an Undo. A
 // skill a bot writes or changes is a file of its folder, which the engine finds by itself
 // (`bots/learned.ts`), so no tool is for that.
+import { settingRefusal } from "../setting-refusal.ts";
 import { nameInWords } from "@clawtrate/core";
 import { z } from "zod";
 import { ownSkillKey } from "../bots/skill-changes.ts";
@@ -17,8 +18,7 @@ export const REMOVE_SKILL_WORDS = {
   notReady: `Your skills can't be reached now. ${NOTHING}`,
   none: (name: string) => `You have no skill ${nameInWords(name)} of your own. ${NOTHING}`,
   shared: (name: string) =>
-    `${nameInWords(name)} is a shared skill. The person turns it off for you in Settings › Skills. ` +
-    NOTHING,
+    `${nameInWords(name)} is a shared skill. Only the person can turn it off for you. ` + NOTHING,
   removeCard: (bot: string, name: string) =>
     `Remove ${bot}'s skill ${nameInWords(name)}? It's kept in ${bot}'s archive.`,
   backCard: (bot: string, name: string) => `Put ${bot}'s skill ${nameInWords(name)} back?`,
@@ -57,7 +57,10 @@ export const removeOwnSkill = defineTool({
       (restore ? skills.lastRemoved(botId, name) !== undefined : skills.has(botId, name));
     // As it was given, since a name may begin or end with a space.
     const name = there(skill) ? skill : skill.trim();
-    if (skills.isShared(botId, name)) return refuse(W.shared(name));
+    if (skills.isShared(botId, name))
+      return refuse(
+        settingRefusal(W.shared(name), { part: "shared-skill", skill: name.toWellFormed() }),
+      );
     const asked = restore ? skills.lastRemoved(botId, name) : undefined;
     if (restore && asked === undefined) return refuse(NO_REMOVED_SKILL);
     if (!restore && !skills.has(botId, name)) return refuse(W.none(name));

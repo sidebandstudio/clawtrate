@@ -5,11 +5,11 @@
   - button "1 source"
   - 'region "Otto asks: Keep two copies of last night''s backup, or one?"':
     - heading "Keep two copies of last night's backup, or one?" [level=2]
-    - radiogroup "Keep two copies of last night's backup, or one?":
+    - group "Keep two copies of last night's backup, or one?":
       - listitem:
-        - radio "Two copies"
+        - button "Two copies"
       - listitem:
-        - radio "One copy"
+        - button "One copy"
     - textbox "Type your own answer"
     - button "Send this answer" [disabled]
   - paragraph: The DNS blocklist update failed twice and still shows failed.

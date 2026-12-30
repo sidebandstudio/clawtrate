@@ -17,6 +17,7 @@ export function plainPreview(text: string | null): string | null {
     .map((line) => line.replace(/^\s*\|?\s*:?-{3,}[\s|:-]*/, ""))
     .join(" ")
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1") // links and images
+    .replace(/!?\[([^\][]*)(?:\]\([^)\s]*)?…$/, "$1…") // one the engine cut in the middle
     .replace(/[*_~`]+/g, "") // emphasis and code marks
     .replace(/(^|\s)(#{1,6}|>|[-+]|\d+\.)\s+/g, "$1") // headings, quotes, list markers
     .replace(/\s*\|\s*/g, " · ") // table cells

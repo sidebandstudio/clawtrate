@@ -3,7 +3,7 @@
 // comes from the engine, which places shared skills when a bot starts a run while idle.
 
 import {
-  isSkillName,
+  MAX_SKILL_DESCRIPTION_CHARS,
   refusedOwnSkill,
   type Bot,
   type ConnectionState,
@@ -14,6 +14,7 @@ import {
   type SkillPlace,
   type WaitingSkill,
 } from "@clawtrate/core";
+import type { SettingLink } from "@clawtrate/engine/wire";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { canOperate } from "../access.ts";
@@ -22,6 +23,7 @@ import type { SectionView } from "../bots/AccountsSection.tsx";
 import { SKILL_DRAFT } from "../bots/BotSkills.tsx";
 import { Confirm, Dialog } from "../bots/Dialog.tsx";
 import { movePageDraft, NOT_KEPT, usePageDraft } from "../bots/page-drafts.ts";
+import { NextDraft } from "../bots/parts.tsx";
 import { requestBotSettings } from "../bots/settings-request.ts";
 import {
   EDIT_DRAFT,
@@ -59,7 +61,9 @@ import {
   onIds,
   ownKey,
   sameName,
-  sameSkill,
+  skillNameError,
+  skillStanding,
+  SKILL_NAME_MAX,
   sharedKey,
   skillRows,
   type SkillRow,
@@ -117,6 +121,9 @@ type Refused = Place & { text: string; own?: Bot | undefined };
 
 const message = (failure: unknown) =>
   failure instanceof Error ? failure.message : String(failure);
+
+const skillText = () =>
+  document.querySelector<HTMLTextAreaElement>('[data-testid="settings"] .b-skill-text');
 
 /** Focus on a part of the page just drawn, else on its title. */
 const focusOn = (selector: string) => {
@@ -288,7 +295,7 @@ function TextFields({ typed, onType }: { typed: Typed; onType: (next: Partial<Ty
           className="input"
           type="text"
           value={typed.description}
-          maxLength={1024}
+          maxLength={MAX_SKILL_DESCRIPTION_CHARS}
           placeholder={W.whenHint}
           onChange={(event) => onType({ description: event.target.value })}
         />
@@ -315,6 +322,7 @@ function SaveRow({ line, children }: { line: string; children: ReactNode }) {
 }
 
 export function useSkillsSection({
+  initial,
   bots,
   toNav,
   announce,
@@ -325,6 +333,7 @@ export function useSkillsSection({
   toNav: ReactNode;
   announce: (text: string) => void;
   shown: boolean;
+  initial?: SettingLink | null;
   /** Leaves Settings, for a bot's own. */
   onClose: () => void;
 }): SectionView {
@@ -350,9 +359,9 @@ export function useSkillsSection({
   const [busy, setBusy] = useState<readonly string[]>([]);
   const [refused, setRefused] = useState<Refused | null>(null);
   const [said, setSaid] = useState<Told | null>(null);
-  const [draft, changeDraft] = usePageDraft(NEW_SKILL, connection, "");
+  const [draft, changeDraft, , nextDraft] = usePageDraft(NEW_SKILL, connection, "");
   const key = at.page === "skill" ? at.row.key : null;
-  const [kept, changeEdit, isUnkept] = usePageDraft(EDIT_DRAFT, connection, editOf(at));
+  const [kept, changeEdit, isUnkept, nextEdit] = usePageDraft(EDIT_DRAFT, connection, editOf(at));
   // Another engine's skills: nothing of the one before stays.
   const [engine, setEngine] = useState(engineId);
   if (engine !== engineId) {
@@ -458,6 +467,32 @@ export function useSkillsSection({
   };
   const told = said?.of === place ? asItIs(said) : null;
   const rows = useMemo(() => (listed ? skillRows(listed, bots) : null), [listed, bots]);
+  // A link in a reply opens one shared skill once, after the library arrives.
+  const requested = useRef(initial);
+  const [linked, setLinked] = useState<string | null>(null);
+  useEffect(() => {
+    const link = requested.current;
+    if (!link) return;
+    if (!shown || engineId !== link.engine || link.part !== "shared-skill") {
+      requested.current = null;
+      return;
+    }
+    if (!rows) return;
+    const bot = bots.find((each) => each.id === link.botId);
+    const found = rows.shared.find((each) => each.skill.name === link.skill);
+    if (!bot || !found) {
+      requested.current = null;
+      return;
+    }
+    if (at.page === "list") {
+      setLinked(found.key);
+      setAt({ page: "skill", row: found });
+      return;
+    }
+    requested.current = null;
+    if (at.page === "skill" && at.row.key === found.key)
+      focusOn(`[data-testid="skill-bot-${CSS.escape(bot.id)}"]`);
+  }, [shown, rows, engineId, at, bots]);
   const all: SkillRow[] = rows ? [...rows.shared, ...rows.own] : [];
   const single = bots.length === 1 && bots[0]!.worksOn === undefined ? bots[0]! : null;
   // Once shown, a row keeps its place until the list is opened again.
@@ -1194,10 +1229,8 @@ export function useSkillsSection({
 
   if (at.page === "new") {
     const name = draft.skill.trim();
-    const bad = name !== "" && !isSkillName(name);
-    const taken = listed?.shared.some((each) => sameName(each, { name })) === true;
-    const ready = !bad && !taken && name !== "" && draft.description.trim() !== "";
-    const nameError = bad ? W.badName : taken ? W.taken(name) : null;
+    const nameError = skillNameError(name, listed?.shared ?? []);
+    const ready = !nameError && name !== "" && draft.description.trim() !== "";
     const add = () =>
       press(`${place} add`, "text", async () => {
         const words = { description: draft.description.trim(), text: draft.text };
@@ -1227,7 +1260,7 @@ export function useSkillsSection({
               className="input"
               type="text"
               value={draft.skill}
-              maxLength={255}
+              maxLength={SKILL_NAME_MAX}
               placeholder={W.nameHint}
               spellCheck={false}
               autoCapitalize="off"
@@ -1251,6 +1284,12 @@ export function useSkillsSection({
             onType={(next) => changeDraft((was) => ({ ...was, ...next }))}
           />
           <SaveRow line={single ? W.followsNext(single.name) : W.nextBots}>
+            <NextDraft
+              announce={announce}
+              field={skillText}
+              show={nextDraft}
+              busy={busy.length > 0}
+            />
             <button
               type="button"
               className="button"
@@ -1446,7 +1485,7 @@ export function useSkillsSection({
               </SettingsCard>
             </div>
           )}
-          {!single && (
+          {(!single || linked === row.key) && (
             <SettingsGroup
               heading={W.onBots}
               foot={
@@ -1546,6 +1585,12 @@ export function useSkillsSection({
                       : []),
                   ].join(" ")}
                 >
+                  <NextDraft
+                    announce={announce}
+                    field={skillText}
+                    show={nextEdit}
+                    busy={busy.length > 0}
+                  />
                   <button
                     type="button"
                     className="button"
@@ -1837,21 +1882,7 @@ function BotRow({
     row.kind === "shared" ? row.skill.bots.find((each) => each.botId === bot.id) : undefined;
   const on = standing?.on === true;
   const away = bot.worksOn !== undefined;
-  const stands = away
-    ? W.away
-    : on && standing!.changed === true
-      ? W.follows
-      : on && !standing!.current
-        ? theirs
-          ? W.hasOwn(theirs.name)
-          : (standing!.left ?? W.nextRun)
-        : standing && !on
-          ? (standing.left ?? W.offNextRun)
-          : !on && theirs
-            ? sameSkill(theirs, row.skill)
-              ? W.hasSame
-              : W.hasOwn(theirs.name)
-            : undefined;
+  const stands = skillStanding(away, standing, theirs, row.skill);
   // Beside how it stands with this skill, whether that is on, off or under a new name. With nothing
   // to report, what the bot is for.
   const said = [

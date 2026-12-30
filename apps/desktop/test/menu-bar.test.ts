@@ -1,7 +1,7 @@
 import { createStore, initialState, type Task, type TaskStatus } from "@clawtrate/core";
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import type { LostWords } from "../src/main/lost-words.ts";
+import { lostWords, type LostWords } from "../src/main/lost-words.ts";
 import {
   caughtUp,
   computerMenuTemplate,
@@ -561,6 +561,36 @@ describe("quitting while bots also run in the background on this Mac", () => {
 
   const LOST = new Map([["t1", "Ada's main task"]]);
   const MESSAGE = "Some of your words can't be kept. Quit and lose them?";
+
+  it("#7096: Quit names a waiting recording once, with words or a busy bot in the same question", () => {
+    const key = "recording engine:desk|agent:Otto:main";
+    const state = {
+      ...initialState,
+      ...engine({ Otto: ["idle"] }),
+      connection: { ...initialState.connection, gatewayId: "desk" },
+    };
+    const lost = lostWords([key], state);
+    const { ask, shown } = quits({ own: null, background: null, lost }, [0]);
+    expect(ask()).toBe("cancel");
+    expect(shown).toEqual([
+      {
+        message: "A recording is waiting in Otto's chat. Quit and lose it?",
+        buttons: ["Cancel", "Quit anyway"],
+      },
+    ]);
+    expect(ask(true)).toBeUndefined();
+    const both = new Map([...LOST, ...lost]);
+    const busy = engine({ Otto: ["running"] });
+    for (const own of [null, busy]) {
+      const detail = quitAsk(own, null, false, both)!.dialog.detail!;
+      expect(detail).toContain("They're in Ada's main task.");
+      expect(detail).toContain("A recording is waiting in Otto's chat.");
+      expect(quitAsk(own, null, true, both)).toEqual(quitAsk(own, null, true, LOST));
+    }
+    expect(quitAsk(null, null, false, lostWords([key], null))?.dialog.message).toBe(
+      "A recording is waiting. Quit and lose it?",
+    );
+  });
 
   it("#6988: words that can't be kept are asked about in one question, beside a bot at work's own", () => {
     const own = engine({ Otto: ["running"] });

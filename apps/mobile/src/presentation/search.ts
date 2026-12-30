@@ -48,6 +48,8 @@ import {
   messageSender,
   messagesGroup,
   newestFirst,
+  olderGroup,
+  wholeReply,
   openedSaid,
   SEARCH_WORDS,
   searchStatus,
@@ -161,6 +163,7 @@ export type SearchOpen =
   | { kind: "task"; botId: string; key: string }
   | { kind: "message"; hit: OpeningHit; said: string }
   | { kind: "messages"; action: MessagesAction }
+  | { kind: "older" }
   | { kind: "show-all"; group: ShownGroup }
   | { kind: "see-all"; scope: Scope }
   | { kind: "latest" }
@@ -328,7 +331,7 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
   const groups: Array<SearchGroup & { searching: boolean }> = [];
   const facts = (
     id: GroupId,
-    body: Pick<SearchGroup, "count" | "lines" | "tone" | "sections" | "actions"> & {
+    body: Pick<SearchGroup, "count" | "partial" | "lines" | "tone" | "sections" | "actions"> & {
       searching?: boolean;
     },
   ) => {
@@ -336,8 +339,8 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
     groups.push({
       id,
       name,
-      heading: body.count > 0 ? `${name} · ${body.count}` : name,
-      spoken: body.count > 0 ? `${name}, ${body.count}` : name,
+      heading: body.count > 0 ? `${name} · ${body.count}${body.partial ? "+" : ""}` : name,
+      spoken: body.count > 0 ? `${name}, ${body.partial ? "at least " : ""}${body.count}` : name,
       ...body,
       searching: body.searching ?? false,
     });
@@ -441,9 +444,15 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
   }
 
   const listedKeys = messages.status === "done" ? messages.listed : new Set<string>();
+  const older = asks ? olderGroup(messages) : null;
+  const reply =
+    asks && messages.status === "done" && !messages.each
+      ? wholeReply(messages.reply, messages.older)
+      : null;
+  const below = older?.below;
   if (shows.includes("messages")) {
     const group = messagesGroup(
-      messages,
+      messages.status === "done" && messages.older && reply ? { ...messages, reply } : messages,
       listed.map((bot) => bot.id),
       botName,
     );
@@ -452,6 +461,7 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
     else if (group.drawn === "yes")
       facts("messages", {
         count: group.count,
+        partial: group.partial || !!reply?.searchedTo,
         lines: group.lines.map(redact),
         ...(group.tone ? { tone: group.tone } : {}),
         sections: group.sections.map((section) => ({
@@ -519,10 +529,15 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
             };
           }),
         })),
-        actions: group.actions.map((each) =>
-          action(each.key, redact(each.label), { kind: "messages", action: each }),
-        ),
-        searching: group.searching,
+        actions: [
+          ...group.actions.map((each) =>
+            action(each.key, redact(each.label), { kind: "messages", action: each }),
+          ),
+          ...(below?.action.after
+            ? [action("messages:older", below.action.label, { kind: "older" })]
+            : []),
+        ],
+        searching: group.searching || !!older?.searching || !!older?.reading,
       });
   }
 
@@ -667,14 +682,16 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
     query,
     pending,
     groups,
-    firstReply:
-      asks && messages.status === "done" && messages.each === null ? messages.reply : null,
+    firstReply: reply,
+    readsOn: !!older,
+    saysHowFar: !!below,
     discoveryFailed,
     connected: state.connection.status === "connected",
     notSearched: asks && !engine ? sources : null,
     where: engine,
     gatewayName: gatewayLabel(state.connection.gatewayUrl),
   }).map(redact);
+  if (below && !older.reading) status.push(below.line || below.action.label);
   if (engine && asks && from.status !== "connected")
     status.push(redact(SEARCH_WORDS.notConnectedOn(engine, sources)));
   if (
@@ -722,9 +739,10 @@ export function placeLine(
  * A group's first rows and the action that shows the rest: in All, its first 3 and "See all",
  * which chooses its scope; in a scope, its first 5 and "Show all", in place (search.md §7, §11).
  */
-function cut(group: SearchGroup, { scope, shown }: SearchInput): SearchGroup {
+function cut(group: SearchGroup, { scope, shown, messages }: SearchInput): SearchGroup {
   const total = group.sections.reduce((sum, section) => sum + section.rows.length, 0);
-  const first = scope === "all" ? ALL_ROWS : FIRST_ROWS;
+  const added = group.id === "messages" && messages.status === "done" ? (messages.added ?? 0) : 0;
+  const first = (scope === "all" ? ALL_ROWS : FIRST_ROWS) + added;
   const key = scope === "unread" ? "unread" : group.id;
   const seeAll = scope === "all" && SCOPE_OF[group.id];
   if (total <= first || (!seeAll && shown.has(key))) return group;
@@ -736,15 +754,10 @@ function cut(group: SearchGroup, { scope, shown }: SearchInput): SearchGroup {
   });
   const [one, many] = GROUP_WORD[group.id];
   const word = total === 1 ? one : many;
+  const rest = group.partial ? "more messages" : `all ${total} ${word}`;
   const more = seeAll
-    ? action(`${group.id}:see-all`, `See all ${total} ${word}`, {
-        kind: "see-all",
-        scope: seeAll,
-      })
-    : action(`${group.id}:all`, `Show all ${total} ${word}`, {
-        kind: "show-all",
-        group: key,
-      });
+    ? action(`${group.id}:see-all`, `See ${rest}`, { kind: "see-all", scope: seeAll })
+    : action(`${group.id}:all`, `Show ${rest}`, { kind: "show-all", group: key });
   return { ...group, sections, actions: [more, ...group.actions] };
 }
 

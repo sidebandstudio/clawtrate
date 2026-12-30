@@ -38,6 +38,9 @@ const { capture, runtime, dimensions } = vi.hoisted(() => ({
   dimensions: { width: 402, height: 874, scale: 3, fontScale: 1 },
 }));
 vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native", () => ({
   AccessibilityInfo: {
     addEventListener: () => ({ remove: () => {} }),

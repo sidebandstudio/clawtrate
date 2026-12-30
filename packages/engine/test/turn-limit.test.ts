@@ -378,6 +378,24 @@ describe("the turn limit", () => {
     );
   });
 
+  it("#8393: a clock set back and corrected costs a run none of its time", async () => {
+    const e = engine([WORKS]);
+    e.clock.advance(2 * 60 * MINUTE);
+    e.command("settings.set", { turnLimitMinutes: 10 });
+    e.command("message.send", { taskId: e.taskId, text: "Hello" });
+    await atWork(e);
+    e.clock.advance(MINUTE);
+    e.clock.setBack(10 * MINUTE);
+    e.clock.advance(MINUTE);
+    e.clock.setBack(-10 * MINUTE);
+    e.clock.advance(8 * MINUTE - TURN_LIMIT_CHECK_MS);
+    expect(turns(e.record, e.taskId)[0]).toMatchObject({ status: "running", stopRequested: false });
+    e.clock.advance(TURN_LIMIT_CHECK_MS);
+    await vi.waitFor(() =>
+      expect(turns(e.record, e.taskId)[0]).toMatchObject({ stopReason: "limit" }),
+    );
+  });
+
   it("stops a turn that slept past its limit soon after it wakes, and leaves no check behind", async () => {
     const e = engine([WORKS]);
     e.command("message.send", { taskId: e.taskId, text: "Hello" });

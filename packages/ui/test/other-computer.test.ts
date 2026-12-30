@@ -600,7 +600,7 @@ describe("Settings › Machines", () => {
     act(() => drawn.unmount());
   });
 
-  it("#6053: the window gives the add steps for a locked SSH key and an open chat points to them", () => {
+  it("#6053 #7863: the window gives the add's words for a locked SSH key and an open chat points to them", () => {
     const refused = (here: string, gaveUp: WaitGaveUp) =>
       studio({
         status: "reconnecting",
@@ -611,30 +611,33 @@ describe("Settings › Machines", () => {
         },
         wait: { since: 1, failed: 1, gaveUp },
       });
-    const connection = refused("this PC", { why: "sign-in-failed", passphrase: true });
     const result = { state: "sign-in-failed", why: "passphrase" };
-    const add = stopWords(
-      { name: "studio", step: "connected", status: "stopped", results: {} },
-      { call: "reach", result },
-      "this PC",
-      false,
-    );
-    const html = cover(connection);
-    const text = html.replace(/<[^>]+>/g, "");
-    expect(text).toContain(add.title);
-    expect(text).toContain(lineText(add.line!));
-    expect(text).toContain(lineText(add.info!));
-    expect(text).toContain(add.code!);
-    expect(html).toContain('aria-label="Copy command"');
-    expect(html).toContain(">Try again<");
-    expect(html).not.toContain("Terminal");
     const strip = (connection: ConnectionState) =>
       stripFor({ ...initialState, connection }, "dropped", null, "unreached");
-    expect(strip(connection)).toMatchObject({
-      text: "Your SSH key for studio needs its passphrase",
-      more: null,
-      action: "computer",
-    });
+    for (const here of ["this Mac", "this PC"]) {
+      const connection = refused(here, { why: "sign-in-failed", passphrase: true });
+      const add = stopWords(
+        { name: "studio", step: "connected", status: "stopped", results: {} },
+        { call: "reach", result },
+        here,
+        false,
+      );
+      const [main, ways] = cover(connection).split("<details");
+      const text = main!.replace(/<[^>]+>/g, "");
+      expect(text).toContain(add.title);
+      expect(text).toContain(lineText(add.line!));
+      expect(text).toMatch(/Connect with a code\s*Check again/);
+      expect(main).not.toContain("Try again");
+      expect(main).not.toContain("Copy command");
+      // Windows alone has commands, and only there.
+      if (here === "this Mac") expect(ways).toBeUndefined();
+      else expect(ways!.replace(/<[^>]+>/g, "")).toContain(add.others!.code);
+      expect(strip(connection)).toMatchObject({
+        text: "Your SSH key for studio is locked",
+        more: null,
+        action: "computer",
+      });
+    }
     for (const here of ["this Mac", "this computer", "this PC"]) {
       const unknown = refused(here, { why: "sign-in-failed" });
       const [main, ways] = cover(unknown).split("<details");

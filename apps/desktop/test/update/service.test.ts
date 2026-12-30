@@ -1,3 +1,4 @@
+import { observeUpdates } from "../../src/main/chat-updates.ts";
 import { spawn, type SpawnOptions } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { fstatSync } from "node:fs";
@@ -2498,4 +2499,19 @@ it("F-561: reports the build's own date and commit, for support, and nothing it 
   const service = await start({ commit });
   await service.check(service.get().selectedTrack, service.get().revision);
   expect(service.get().build).toEqual({ releaseDate: null, commit });
+});
+
+it("#8164: check, download and restart still work when the chat update list fails to load", async () => {
+  const installer = installStandIn();
+  const service = await start({ installer });
+  expect(
+    await observeUpdates(true, async () => {
+      throw Error("list unavailable");
+    }),
+  ).toBeUndefined();
+  const id = await offer(service);
+  await service.download(id);
+  expect((await service.restart(id)).outcome).toBe("accepted");
+  expect(installer.launch).toHaveBeenCalledOnce();
+  service.shutdown();
 });

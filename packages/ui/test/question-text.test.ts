@@ -70,6 +70,23 @@ const text = (question: string): string =>
   renderToStaticMarkup(createElement(QuestionText, { text: question }));
 
 describe("a question's text on its card", () => {
+  it("#8339: each choice shows what the bot's program says of it, and its own letter", () => {
+    const names = ["East", "West", "North", "South", "Skip"];
+    const html = shown(
+      card({
+        options: names.map((label, at) => ({
+          id: label,
+          label,
+          ...(at === 0 && { description: "Arrives at 6 pm" }),
+        })),
+      }),
+    );
+    expect(html.match(/option-sub">[^<]*/g)).toEqual(['option-sub">Arrives at 6 pm']);
+    expect([...html.matchAll(/class="option-key"[^>]*>([^<]*)</g)].map((each) => each[1])).toEqual([
+      ...["A", "B", "C", "D", "E"],
+    ]);
+  });
+
   it("#4124: a question the engine marks secret is one on its card, and no other is", () => {
     expect(card({ secret: true }).questions[0]!.secret).toBe(true);
     expect(card().questions[0]).not.toHaveProperty("secret");
@@ -83,7 +100,7 @@ describe("a question's text on its card", () => {
     expect(html).toContain("<strong>wait</strong>");
     expect(html).toContain('<h2 class="request-title" data-prose="true">');
     expect(html).toContain(`aria-label="The bot asks: ${WORDS}"`);
-    expect(html).toContain(`role="radiogroup" aria-label="${WORDS}"`);
+    expect(html).toContain(`role="group" aria-label="${WORDS}"`);
     expect(shown(card({ prompt: "Move the pots?" }))).not.toContain("data-prose");
   });
 
