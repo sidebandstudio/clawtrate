@@ -4050,6 +4050,8 @@ export interface ShellTask extends Task {
    * before it.
    */
   activityAt?: number | null;
+  /** The first run waits for this helper to resume on its team. */
+  teamHeld?: true;
   /**
    * It is a chat of a bot team that is not removed, to a connection that follows with `botTeams`.
    * Its own bot leads in it, whoever leads the team now.

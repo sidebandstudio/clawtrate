@@ -949,7 +949,7 @@ async function engine(scripts: Record<string, ScriptStep[][]>, route = "lead", l
   const follow = (taskId: string) => peer.send({ t: "follow", stream: "task", taskId });
   peer.send({ t: "follow", stream: "shell" });
   const bots: Record<string, string> = {};
-  for (const name of ["Pip", "June"]) {
+  for (const name of ["Pip", "June", ...(scripts.otto ? ["Otto"] : [])]) {
     const botId = (bots[name] = await command("bot.create", {
       ...{ name, job: "", agent: "codex", permissions: "full" },
     }));
@@ -964,6 +964,7 @@ async function engine(scripts: Record<string, ScriptStep[][]>, route = "lead", l
     members: [
       { botId: "pip", role: leadRole },
       { botId: "june", role: "Reads the listings" },
+      ...(scripts.otto ? [{ botId: "otto", role: "Books visits" }] : []),
     ],
   });
   const chat = await command("botTeam.chat", { teamId });
@@ -1418,5 +1419,82 @@ describe("pausing a helper in one team", () => {
     expect(e.given.june).toHaveLength(1);
     expect(e.given.pip![1]?.context).toContain("The bot team changed.");
     expect(e.given.pip![1]?.context).not.toContain("June (paused");
+  });
+});
+
+describe("a paused helper's waiting work", () => {
+  function waiting() {
+    const e = homes();
+    const chat = e.chat();
+    const lead = e.says(chat);
+    const held = e.asks(lead, "june");
+    e.ends(lead, "finished");
+    e.commit("botTeam.pause", { teamId: e.teamId, botId: "june", revision: 1, paused: true });
+    return { e, chat, held };
+  }
+
+  it.each(["chat", "lead"])(
+    "#8111: deleting the %s cancels a paused request before its team is forgotten",
+    (what) => {
+      const { e, chat, held } = waiting();
+      if (what === "chat") e.commit("task.delete", { taskId: chat });
+      else {
+        e.db.prepare("UPDATE bots SET status = 'removed' WHERE id = 'pip'").run();
+        e.commit("bot.settle", { botId: "pip", work: "purge", ok: true });
+      }
+      e.restart();
+      expect(e.atWork()).toEqual([]);
+      expect(e.turns(held.taskId)).toEqual([]);
+    },
+  );
+
+  it("#8111: an update can restart with a paused request but waits for work on another task", () => {
+    const { e, held } = waiting();
+    const record = e.record();
+    expect(record.turnsRunning()).toBe(false);
+    expect(record.shell().tasks.find((task) => task.id === held.taskId)).toMatchObject({
+      teamHeld: true,
+    });
+    e.commit("message.send", { taskId: held.taskId, text: "And the garden?" });
+    expect(record.turnsRunning()).toBe(false);
+    const solo = e.commit("task.create", { botId: "june", title: "Solo" }).receipt.made[0]!;
+    e.commit("message.send", { taskId: solo, text: "Hello" });
+    expect(record.turnsRunning()).toBe(true);
+    expect(record.turnsRunning(e.turns(solo)[0]!.id)).toBe(false);
+    e.commit("botTeam.pause", { teamId: e.teamId, botId: "june", revision: 2, paused: false });
+    expect(record.turnsRunning(e.turns(solo)[0]!.id)).toBe(true);
+    expect(record.shell().tasks.find((task) => task.id === held.taskId)).not.toHaveProperty(
+      "teamHeld",
+    );
+  });
+
+  it("#8111: a paused helper asked while answering another helper's reply sends one answer back on resume", async () => {
+    const e = await engine({
+      pip: [
+        [
+          {
+            type: "tool",
+            id: "first",
+            tool: "message_bot",
+            input: { bot: "Otto", message: "When?" },
+          },
+        ],
+        [ASK_JUNE, { type: "say", pieces: ["I'll carry on."] }],
+        [],
+      ],
+      otto: [[{ type: "say", pieces: ["Tuesday."] }]],
+      june: [[{ type: "say", pieces: ["Two flats."] }]],
+    });
+    const pause = { teamId: e.teamId, botId: "june", revision: 1, paused: true };
+    await e.command("botTeam.pause", pause);
+    await e.run(e.chat, "Visit");
+    const first = await e.happened("message.sent", (each) => each.text === "Tuesday.");
+    await e.happened("turn.ended", (each) => each.turnId === first.startsTurn);
+    expect(e.given.june).toBeUndefined();
+    await e.command("botTeam.pause", { ...pause, revision: 2, paused: false });
+    const reply = await e.happened("message.sent", (each) => each.text === "Two flats.");
+    await e.happened("turn.ended", (each) => each.turnId === reply.startsTurn);
+    expect(e.given.pip).toHaveLength(3);
+    expect(e.given.june).toHaveLength(1);
   });
 });

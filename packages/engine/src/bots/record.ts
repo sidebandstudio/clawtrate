@@ -128,6 +128,7 @@ import type { FolderGone } from "./trash.ts";
 import {
   asksWithoutText,
   goneHandoffs,
+  stopTeamHolds,
   needsSubscription,
   STILL_ARRIVING,
   stopTurn,
@@ -1043,7 +1044,11 @@ function instructionsOf(state: StateView, payload: Payload): Payload {
 /** The bot `payload` names goes from the record, with everything of its tasks. */
 function purged(state: StateView, payload: BotPurged): Decision {
   const gone = goneHandoffs(state, state.pendingHandoffsTo(payload.botId));
-  return { events: [...gone, { kind: "bot.purged", payload: { ...payload } }], effects: [] };
+  const held = stopTeamHolds(state, { leadId: payload.botId });
+  return {
+    events: [...held.events, ...gone, { kind: "bot.purged", payload: { ...payload } }],
+    effects: held.effects,
+  };
 }
 
 /** What a bot's file work settles in its row. */

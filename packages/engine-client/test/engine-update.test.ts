@@ -961,3 +961,17 @@ describe("through the session", () => {
     expect(sent.map((frame) => frame.payload)).toEqual([{ now: true }, { now: true }]);
   });
 });
+
+it("#8111: an update waiting on a helper goes ahead as soon as the team holds its task", () => {
+  const s = stand();
+  s.tasks("queued");
+  s.updates.update(false);
+  expect(s.calls).toEqual([]);
+  s.store.update((state) => ({
+    ...state,
+    tasksByBot: {
+      ada: state.tasksByBot.ada!.map((task) => ({ ...task, teamHeld: true as const })),
+    },
+  }));
+  expect(s.calls.map((call) => call.kind)).toEqual(["engine.update"]);
+});

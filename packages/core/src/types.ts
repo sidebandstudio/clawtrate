@@ -942,6 +942,8 @@ export type Task = {
    * Absent while it is `updatedAt`, and from a gateway or engine that doesn't tell the two apart.
    */
   activityAt?: number | null;
+  /** The first run waits for this bot to resume on its team. */
+  teamHeld?: true;
   /** On the engine, it is a chat of a bot team, not of one since removed. */
   teamChat?: TeamChat;
   /** On the engine, the routine one of whose runs made this task (`routine-runs.ts`). */

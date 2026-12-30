@@ -41,7 +41,17 @@ function ownWork(
 /** A paused helper keeps its place in the task queue, including retries and nested requests. */
 export function heldForTeam(state: StateView, turnId: string): boolean {
   const turn = state.turn(turnId);
-  if (!turn || turn.stopRequested) return false;
+  return turn !== undefined && heldTurn(state, turn);
+}
+
+/** Starts in a task run in order. A message behind the paused start waits with it. */
+export function teamHoldsTask(state: StateView, taskId: string): boolean {
+  const first = state.activeTurns(taskId)[0];
+  return first !== undefined && heldTurn(state, first);
+}
+
+export function heldTurn(state: StateView, turn: Turn): boolean {
+  if (turn.stopRequested) return false;
   // An attempt put back before its input went out is queued even if the turn had begun.
   if (
     turn.status !== "queued" &&

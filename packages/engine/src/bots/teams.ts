@@ -62,9 +62,9 @@ export type BotTeamSettings = Omit<KeptBotTeam, "id" | "revision">;
 export interface BotTeamView {
   /** The teams not removed, in the order they were made. */
   botTeams(): KeptBotTeam[];
-  helperPaused(teamId: string, botId: string): boolean;
   /** A removed team that is still kept, with when it was removed. */
   removedBotTeam(id: string): { team: KeptBotTeam; removedAt: number } | undefined;
+  helperPaused(teamId: string, botId: string): boolean;
   /** The team's chats called `title`, settled ones too, in the order they were opened. */
   botTeamChatsCalled(teamId: string, title: string): string[];
 }
@@ -103,13 +103,13 @@ const paused = (db: DatabaseSync, teamId: string, botId: string) =>
 
 export const botTeamView = (db: DatabaseSync): BotTeamView => ({
   botTeams: () => teamsOf(db),
-  helperPaused: (teamId, botId) => paused(db, teamId, botId),
   removedBotTeam(id) {
     const row = db
       .prepare("SELECT * FROM bot_teams WHERE id = ? AND removed_at IS NOT NULL")
       .get(id);
     return row && { team: toTeam(db, row), removedAt: Number(row.removed_at) };
   },
+  helperPaused: (teamId, botId) => paused(db, teamId, botId),
   botTeamChatsCalled: (teamId, title) =>
     db
       .prepare(
@@ -238,6 +238,18 @@ export const BOT_TEAM_PROPOSE_OLD =
 export const BOT_TEAM_PROPOSE_SAME = "The bot team is already like that.";
 
 export const BOT_TEAM_DECIDERS: Record<string, Decider> = {
+  /** The new team's id is the receipt's `made`. */
+  "botTeam.create"(state, { payload }, newId) {
+    const unfit = proposalUnfit(state, payload);
+    if (unfit !== undefined) return { refused: unfit };
+    if (state.botTeams().length >= BOT_TEAMS_MAX) return { refused: BOT_TEAMS_FULL };
+    const settings = settingsOf(state, payload);
+    if ("refused" in settings) return settings;
+    const team = { id: newId(), ...settings };
+    const receipt = botTeamReceipt(state, payload, { did: "created", team });
+    return { events: [{ kind: "botTeam.created", payload: { team } }, ...receipt], effects: [] };
+  },
+
   "botTeam.pause"(state, { payload }) {
     const team = teamNamed(state, payload);
     if (!team) return { refused: BOT_TEAM_GONE };
@@ -256,18 +268,6 @@ export const BOT_TEAM_DECIDERS: Record<string, Decider> = {
       effects: [],
     };
   },
-  /** The new team's id is the receipt's `made`. */
-  "botTeam.create"(state, { payload }, newId) {
-    const unfit = proposalUnfit(state, payload);
-    if (unfit !== undefined) return { refused: unfit };
-    if (state.botTeams().length >= BOT_TEAMS_MAX) return { refused: BOT_TEAMS_FULL };
-    const settings = settingsOf(state, payload);
-    if ("refused" in settings) return settings;
-    const team = { id: newId(), ...settings };
-    const receipt = botTeamReceipt(state, payload, { did: "created", team });
-    return { events: [{ kind: "botTeam.created", payload: { team } }, ...receipt], effects: [] };
-  },
-
   /**
    * Changes only the fields given, on the team as it was read at `revision`. A new name is also
    * given to its chats that still have the old one, in the same write; a chat with any other name
@@ -372,19 +372,19 @@ function writeMembers(db: DatabaseSync, team: BotTeamSettings & { id: string }):
 const teamIn = (event: StoredEvent) => event.payload.team as BotTeamSettings & { id: string };
 
 export const BOT_TEAM_PROJECTORS: Record<string, Projector> = {
-  "botTeam.pauseChanged"(db, { payload }) {
-    const teamId = String(payload.teamId);
-    const key = pauseKey(teamId, String(payload.botId));
-    if (payload.paused) writeMeta(db, key, String(payload.botId));
-    else db.prepare("DELETE FROM meta WHERE key = ?").run(key);
-    db.prepare("UPDATE bot_teams SET revision = revision + 1 WHERE id = ?").run(teamId);
-  },
   "botTeam.created"(db, event) {
     const team = teamIn(event);
     db.prepare(
       "INSERT INTO bot_teams (id, name, goal, lead_bot_id, route, example) VALUES (?, ?, ?, ?, ?, ?)",
     ).run(team.id, team.name, team.goal, team.leadBotId, team.route, team.example);
     writeMembers(db, team);
+  },
+  "botTeam.pauseChanged"(db, { payload }) {
+    const teamId = String(payload.teamId);
+    const key = pauseKey(teamId, String(payload.botId));
+    if (payload.paused) writeMeta(db, key, String(payload.botId));
+    else db.prepare("DELETE FROM meta WHERE key = ?").run(key);
+    db.prepare("UPDATE bot_teams SET revision = revision + 1 WHERE id = ?").run(teamId);
   },
   "botTeam.changed"(db, event) {
     const team = teamIn(event);

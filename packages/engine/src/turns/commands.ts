@@ -16,6 +16,7 @@ import {
 } from "@clawtrate/agents";
 import { APP_GONE } from "../apps/apps.ts";
 import { APPS_OFF } from "../apps/on.ts";
+import { heldTurn } from "../bots/team-stop.ts";
 import { runsCommand } from "../bots/agent-commands.ts";
 import { doesByItself } from "../bots/ask-words.ts";
 import { ownerTold } from "../bots/changes.ts";
@@ -1046,6 +1047,30 @@ export function stopTurn(turn: Turn, reason?: StopReason): Decided {
     events: [stopping],
     effects: [{ kind: "turn.interrupt", payload: { taskId, turnId } }],
   };
+}
+
+/** A team pause must not release work when deletion breaks the chain back to its chat. */
+export function stopTeamHolds(
+  state: StateView,
+  removing: { chatId: string } | { leadId: string },
+): Decided {
+  const events: NewEvent[] = [];
+  const effects: NewEffect[] = [];
+  for (const taskId of state.tasksAtWork()) {
+    const chat = state.botTeamChat(taskId);
+    if (
+      !chat ||
+      ("chatId" in removing ? chat.taskId !== removing.chatId : chat.leadBotId !== removing.leadId)
+    )
+      continue;
+    for (const turn of state.activeTurns(taskId)) {
+      if (!heldTurn(state, turn)) continue;
+      const stopped = stopTurn(turn);
+      events.push(...stopped.events);
+      effects.push(...stopped.effects);
+    }
+  }
+  return { events, effects };
 }
 
 /**

@@ -36,8 +36,8 @@ import {
   type Turn,
 } from "../wire/frames.ts";
 import { whyNotReady } from "./record.ts";
-import { endedIn, stoppedIn } from "./team-stop.ts";
-import { BOT_TEAM_GONE, BOT_TEAM_LEAD_GONE } from "./teams.ts";
+import { endedIn, stoppedIn, teamHoldsTask } from "./team-stop.ts";
+import { anyHelperPaused, BOT_TEAM_GONE, BOT_TEAM_LEAD_GONE } from "./teams.ts";
 
 export const BOT_TEAM_CHAT_GONE = "That isn't a bot team's chat.";
 
@@ -338,17 +338,21 @@ export function withTeamChats(db: DatabaseSync, state: StateView, tasks: ShellTa
   );
   if (chats.size === 0) return tasks;
   const busy = new Set<string>();
+  const paused = anyHelperPaused(db);
+  const held = new Set<string>();
   // From the tasks at work, as the shell is made again after each change: never all runs there were.
   const running = db.prepare(AT_WORK).all();
   for (const row of running) {
     const taskId = String(row.task_id);
     const chatId = state.botTeamChat(taskId)?.taskId;
-    if (chatId === undefined || busy.has(chatId)) continue;
+    if (chatId === undefined) continue;
+    if (paused && chatId !== taskId && teamHoldsTask(state, taskId)) held.add(taskId);
+    if (busy.has(chatId)) continue;
     if (endedIn(state, chatId, taskId).some((turn) => !turn.stopRequested)) busy.add(chatId);
   }
   return tasks.map((task) => {
     const chat = chats.get(task.id);
-    if (chat === undefined) return task;
+    if (chat === undefined) return held.has(task.id) ? { ...task, teamHeld: true } : task;
     const began = JSON.parse(String(chat.members_json)) as BotTeamChat["members"];
     const teamChat = {
       teamId: String(chat.team_id),

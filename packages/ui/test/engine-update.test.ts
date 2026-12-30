@@ -1325,3 +1325,10 @@ describe("F-790: the title bar's button and the window while it runs", () => {
     expect(footWords(restarting.connection, "slow")).toBe("Connecting…");
   });
 });
+
+it("#8111: the update card leaves paused tasks out of its list of working bots", () => {
+  const state = at(AVAILABLE, 1, "queued");
+  state.tasksByBot.pip![0]!.teamHeld = true;
+  expect(workingBots(state)).toBeNull();
+  expect(engineCard(behind, state)).toEqual(engineCard(behind, at(AVAILABLE)));
+});

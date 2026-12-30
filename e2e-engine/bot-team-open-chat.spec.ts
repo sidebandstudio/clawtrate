@@ -353,3 +353,45 @@ test("#8111: a paused helper waits through reload while another answers, then re
   await expect(said(page, "Otto")).toContainText("It has three rooms.");
   expect(own.turns).toHaveLength(before + 2);
 });
+
+test("#8111: through the lead a paused @ card stands still and the helper's own queue explains the wait", async ({
+  page,
+}) => {
+  const { teamId } = await talk(page, "Through the lead", "lead");
+  await viewer.call({
+    type: "pauseBotTeamHelper",
+    teamId,
+    botId: bots.June!,
+    revision: 1,
+    paused: true,
+    stamp: stampOf(viewer),
+  });
+  await expect(page.getByTestId("team-receives")).toContainText("June is paused");
+  await box(page).focus();
+  await page.keyboard.type("@ju");
+  await expect(page.getByTestId("composer-menu").locator('[data-name="June"]')).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("send")).toHaveAccessibleName("Send to June");
+  await page.keyboard.type("How many rooms?");
+  await page.keyboard.press("Enter");
+  const card = page.getByTestId("handed-card");
+  await expect(card).toBeVisible();
+  await expect(card.locator("summary")).toContainText("Paused");
+  await expect(card).not.toHaveAttribute("data-live", "");
+  await card.locator("summary").click();
+  await card.getByRole("button", { name: "Open in June" }).click();
+  await expect(box(page)).toHaveAccessibleName("Message June");
+  await write(page, "Ask about the garden too.");
+  const queue = page.getByTestId("shelf-row").filter({ hasText: "Ask about the garden too." });
+  await expect(queue).toContainText("June is paused on this team. Sends after Resume.");
+  await expect(queue.getByRole("button", { name: "Tell it now" })).toHaveCount(0);
+  await viewer.call({
+    type: "pauseBotTeamHelper",
+    teamId,
+    botId: bots.June!,
+    revision: 2,
+    paused: false,
+    stamp: stampOf(viewer),
+  });
+  await expect(queue).toHaveCount(0);
+});

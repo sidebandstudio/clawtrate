@@ -27,6 +27,7 @@ import { Glyph } from "./parts.tsx";
 
 /** What the card says has become of the message. */
 type HandedKey =
+  | "paused"
   | "working"
   | "question"
   | "approval"
@@ -37,6 +38,7 @@ type HandedKey =
   | "settled";
 
 const WORDS: Record<HandedKey, [string, "accent" | "warn" | "danger" | null]> = {
+  paused: ["Paused", null],
   working: ["Working", "accent"],
   question: [WAITING_WORD, "warn"],
   approval: [WAITING_WORD, "warn"],
@@ -72,6 +74,7 @@ function keyOf(handed: HandedTo, task: Task | undefined): HandedKey {
   if (handed.state === "open" && task?.waitingFor) return task.waitingFor;
   if (handed.end) return handed.end;
   if (handed.state !== "open") return "settled";
+  if (task?.teamHeld) return "paused";
   // Its run stopped and no end came with it: at a plan's limit, it can still be tried again, or the
   // person went on in that task instead. Nothing works on the message, whatever came of that task.
   return task === undefined || WORKS.has(task.status) ? "working" : "settled";
@@ -134,6 +137,12 @@ export function HandedCard({ item, handed }: { item: TranscriptItem; handed: Han
         </div>
       </li>
     );
+  } else if (key === "paused") {
+    cameBack = (
+      <NoteItem lead={<Avatar bot={to} />} who={to.name}>
+        <p className="exchange-note">This message waits until {to.name} resumes on this team.</p>
+      </NoteItem>
+    );
   } else if (key === "working") {
     const phrase = livePhrase(env, handed.taskKey);
     cameBack = (
@@ -183,7 +192,7 @@ export function HandedCard({ item, handed }: { item: TranscriptItem; handed: Han
       data-state={key}
       data-connection={lost ? "lost" : undefined}
       data-live={live ? "" : undefined}
-      data-landed={landed.on ? "" : undefined}
+      data-landed={key !== "paused" && landed.on ? "" : undefined}
       id={domId}
       data-testid="handed-card"
     >

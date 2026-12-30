@@ -2200,6 +2200,7 @@ const task = flagged<Task>()({
   lastRun: object<NonNullable<Task["lastRun"]>>()({ id: ID, status: ENUM, asks: FLAG }),
   waitsFor: ID,
   activityAt: NUMBER,
+  teamHeld: FLAG,
   teamChat: object<TeamChat>()({
     teamId: ID,
     route: ENUM,

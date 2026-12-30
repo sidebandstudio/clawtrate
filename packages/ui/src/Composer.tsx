@@ -1805,6 +1805,10 @@ export function Composer({
   // it does as this is first drawn: a chat not open yet has no list to read. A read that failed is
   // asked again only once either changes; until then the chip stays.
   const chipsBack = useRef(tokens);
+  const teamHeld = useClawtrateSelector(
+    (state) => state.tasksByBot[bot.id]?.find((task) => task.key === taskKey)?.teamHeld,
+  );
+  const teamWait = teamHeld ? `${bot.name} is paused on this team. Sends after Resume.` : null;
   const taskListed = useClawtrateSelector(
     (state) => state.tasksByBot[bot.id]?.some((task) => task.key === taskKey) === true,
   );
@@ -3186,7 +3190,7 @@ export function Composer({
           open.onSent();
         }
         if (view.mode === "hold") onAnnounce(engine ? "Message accepted" : "Held until you answer");
-        else if (how === "queue" || view.stopping) onAnnounce("Sends when it's done");
+        else if (how === "queue" || view.stopping) onAnnounce(teamWait ?? "Sends when it's done");
       } catch (error) {
         // The engine took it, and its message is in the conversation or on its way there: it isn't
         // given back to be sent twice. A new task's says so here, since none of it shows in this one.
@@ -3296,6 +3300,7 @@ export function Composer({
       view,
       behind,
       mayStop,
+      teamWait,
       teamName,
       stop,
       runId,
@@ -4200,6 +4205,7 @@ export function Composer({
       <ShelfRow
         key={message.id}
         message={message}
+        teamWait={teamWait}
         by={namedAfter(message, shelf[index - 1])}
         machines={workMachines}
         taskKey={taskKey}
@@ -5553,6 +5559,7 @@ function SendWith({
  */
 export function ShelfRow({
   message,
+  teamWait = null,
   by = null,
   machines,
   taskKey,
@@ -5569,6 +5576,7 @@ export function ShelfRow({
   takesBack = true,
 }: {
   message: OutgoingMessage;
+  teamWait?: string | null;
   /** With a team, someone else's name, over the first of their messages in a row. */
   by?: string | null;
   machines?: readonly WorkMachine[] | undefined;
@@ -5607,7 +5615,7 @@ export function ShelfRow({
   const wait = waitingComputer(machines, message.waitsFor, canEdit);
   // Nothing can be told on a computer that isn't connected, nor while it asks where to go.
   const meantFor = message.onItsWay ? undefined : message.meantFor;
-  const waits = wait !== undefined || meantFor !== undefined;
+  const waits = wait !== undefined || meantFor !== undefined || teamWait !== null;
   const noRoom = useNoRoom(message);
   useLayoutEffect(() => {
     if (waits && steering.current) {
@@ -5739,8 +5747,8 @@ export function ShelfRow({
       ? "Held until you answer"
       : meantFor
         ? null
-        : (wait?.label ?? "Sends when it's done");
-  const explained = meantFor !== undefined || wait?.removed === true;
+        : (teamWait ?? wait?.label ?? "Sends when it's done");
+  const explained = meantFor !== undefined || wait?.removed === true || teamWait !== null;
   const edit = (
     <button
       ref={canEdit ? recovery : undefined}

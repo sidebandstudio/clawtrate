@@ -288,7 +288,8 @@ export const messageBot = defineTool({
     // A task an earlier attempt of this turn started is named by the call that started it alone.
     const naming = (text: string) => (found ? text : { text, startedTaskId: taskId });
     if (paused || ended?.kind === "botTeam.pauseChanged") {
-      if (waited || found) context.commit("handoff.late", { taskId, back: true });
+      // Even a call made while answering a reply promises to bring this one back.
+      context.commit("handoff.late", { taskId, back: true });
       return naming(
         `${target.name} is paused on this team. Task ${taskId} is queued. Continue without waiting. Its reply will come back here.`,
       );
