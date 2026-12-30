@@ -105,15 +105,15 @@ export function computerView(
     owner?: () => string | undefined,
   ) {
     // Never echo the requested turn. The tab asks without one, and may share its picture with a chat.
-    const verified = (taskId: string) => {
+    // Full pictures are shared across tasks. At capture, check the Mac's owner independently
+    // of who asked first. At delivery, only the owner's own task can receive its turn id.
+    const verified = (taskId?: string) => {
       const id = owner?.();
-      if (!id || !working(taskId)) return;
-      return record.view((state) => {
-        const turn = state.turn(id);
-        return turn?.taskId === taskId && turn.status === "running" && !turn.stopRequested
-          ? id
-          : undefined;
-      });
+      if (!id) return;
+      const turn = record.view((state) => state.turn(id));
+      if (!turn || turn.status !== "running" || turn.stopRequested) return;
+      if (taskId !== undefined && turn.taskId !== taskId) return;
+      return working(turn.taskId) ? id : undefined;
     };
     const over = ({ taskId, turnId }: Payload) =>
       turnId !== undefined && (typeof taskId !== "string" || turnId !== verified(taskId));
@@ -257,7 +257,7 @@ export function computerView(
       // joins the original read, including the time and control state it started with.
       const requested = performance.now();
       const capture = (full && current.full) || {
-        turnId: verified(taskId),
+        turnId: verified(),
         before: held,
         capturedAfter: held?.ready && !held.remote?.busy ? held.remote?.inputs : undefined,
         until: requested + FRAME_MS,

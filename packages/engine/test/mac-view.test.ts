@@ -470,3 +470,28 @@ it("#3348: leaving during a bot action cancels takeover before the viewer driver
   expect(await taking).toEqual(denied);
   expect(perform).not.toHaveBeenCalled();
 });
+
+it("#7267: watching another task cannot end the chat's control of the Mac", async () => {
+  const s = setup();
+  const { turnId } = running(s);
+  Object.assign(s.place, { turnId });
+  await s.take();
+  const other = taskIdOf(createTask(s.record, "other"));
+  const gate = Promise.withResolvers<ComputerPreview>();
+  s.preview.mockReturnValueOnce(gate.promise);
+  const watching = s.calls["computer.view"](
+    { taskId: other, view: "other", full: true },
+    new AbortController().signal,
+    caller,
+  );
+  const controlling = s.read();
+  gate.resolve({ status: "frame", jpeg: "shared" });
+  const tab = await watching;
+  expect(tab).toMatchObject({ value: { jpeg: "shared", occupied: true } });
+  expect(tab).not.toHaveProperty("value.turnId");
+  expect(tab).not.toHaveProperty("value.frameId");
+  const frame = await controlling;
+  expect(frame).toMatchObject({ turnId, jpeg: "shared", control: true });
+  expect(frame.frameId).toEqual(expect.any(String));
+  expect(await s.input(frame.frameId)).toEqual({ value: true });
+});
