@@ -2539,7 +2539,7 @@ it("#8256: memory follows the profile switch and character limit, and steps take
     type: "addMemoryItem",
     botId,
     stamp: page.stamp,
-    text: "Pack light.",
+    text: "  Pack light.  ",
     scope: "bot",
     from: { kind: "passage" },
   });

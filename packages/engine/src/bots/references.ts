@@ -349,7 +349,8 @@ export function* copiedFiles(folder: string): Generator<void, CopiedReference[]>
  * longer has as given, or one the person never gave, is replaced: the folder is theirs to give from.
  * One that can't be read is refused as a name taken: what it holds may still be the person's. With
  * `onlyNew` nothing is ever replaced: whatever has that name there, whoever put it there, stays, and
- * this one is refused with `REFERENCE_THERE`.
+ * this one is refused with `REFERENCE_THERE`, unless what is there is the very same file and isn't
+ * one the bot still has: an add or a removal cut short left it, and only its row is needed.
  */
 export function addReferenceFile(
   folder: string,
@@ -367,13 +368,14 @@ export function addReferenceFile(
   if (size > BOT_FILE_MAX_BYTES) {
     throw new BotError("too-large", asMessage(REFERENCE_TOO_LARGE));
   }
-  if (onlyNew) refuseIfThere(folderOf(folder, true)!, name);
+  const left = onlyNew && isLeft(folderOf(folder, true)!, name, text);
   const had = files.filter((file) => !file.missing);
   if (had.some((file) => foldedName(file.name) === foldedName(name))) {
-    throw new BotError("exists", asMessage(referenceTaken(name)));
+    throw new BotError("exists", asMessage(onlyNew ? REFERENCE_THERE : referenceTaken(name)));
   }
   if (had.length >= REFERENCE_FILES_MAX)
     throw new BotError("invalid", asMessage(REFERENCE_TOO_MANY));
+  if (left) return { hash: hashText(text), size };
   const folders = folderOf(folder, true)!;
   keepWhatMayBeTheirs(folders, name);
   // Looked at again just before it takes its place: the bot may be writing there too.
@@ -381,16 +383,25 @@ export function addReferenceFile(
     folders,
     name,
     text,
-    onlyNew ? { onlyNew: REFERENCE_THERE, check: () => refuseIfThere(folders, name) } : undefined,
+    onlyNew
+      ? { onlyNew: REFERENCE_THERE, check: () => void isLeft(folders, name, text) }
+      : undefined,
   );
   return { hash: hashText(text), size };
 }
 
-/** Refuses a file under `name` while anything has that name in `folders`, by how a folder compares. */
-function refuseIfThere(folders: Folder[], name: string): void {
-  const there = readdirSync(folders.at(-1)!.path);
-  if (there.some((each) => foldedName(each) === foldedName(name)))
-    throw new BotError("exists", asMessage(REFERENCE_THERE));
+/**
+ * Whether `folders` already have `text` as `name`. Refused while anything else has that name there,
+ * by how a folder compares.
+ */
+function isLeft(folders: Folder[], name: string, text: string): boolean {
+  const there = readdirSync(folders.at(-1)!.path).filter(
+    (each) => foldedName(each) === foldedName(name),
+  );
+  if (there.length === 0) return false;
+  const bytes = there.length === 1 && there[0] === name ? bytesOf(folders, name) : undefined;
+  if (bytes !== undefined && Buffer.from(text).equals(bytes)) return true;
+  throw new BotError("exists", asMessage(REFERENCE_THERE));
 }
 
 /**

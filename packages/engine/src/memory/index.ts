@@ -392,6 +392,7 @@ function look(
   const live =
     taskId !== undefined && place.record.view((state) => state.task(taskId)?.botId) === botId;
   const identity = live ? found.identity : undefined;
+  endUndos(place, botId, file, found.text);
   place.record.memoryRows().seen(keyOf(botId, file), found.text, found.time, by, identity);
   return found;
 }
@@ -445,6 +446,7 @@ function change(
   const save = () => write(place, botId, file, mark + next, before, exact ? same : undefined);
   if (place.saving === undefined) save();
   else place.saving(file.path, file.scope, save);
+  endUndos(place, botId, file, next);
   const identity = savedNotes(place, botId, file);
   const by = { source, at, entryId: entryId?.() };
   place.record.memoryRows().seen(keyOf(botId, file), next, at, by, identity);
@@ -2472,16 +2474,41 @@ interface Removed {
   made: number | null;
   file: MemoryFile;
   start: number;
+  /** The hash of the item as the list shows it: a copy saved since can have another list mark. */
+  shown: string;
   words: string;
   before: string;
   after: string;
-  /** Forgetting the same note again can leave the same file as the first removal. */
+  /**
+   * Whether it was undone, or an item that reads the same came or went since: forgetting one again
+   * can leave the same file as the first removal.
+   */
   used: boolean;
   saved: KeptItem;
 }
 const removals = new WeakMap<EngineRecord, Map<string, Removed>>();
 /** An engine holds this many at most, the oldest let go first. */
 const REMOVALS_MAX = 100;
+
+/**
+ * Ends the Undo of each earlier removal whose words came to `file` or went from it since the last
+ * look, now that it holds `content`. The bot's two files count as one: a note forgotten from
+ * `USER.md` is saved anew in `MEMORY.md`.
+ */
+function endUndos(place: MemoryPlace, botId: string, file: MemoryFile, content: string): void {
+  const open = [...(removals.get(place.record)?.values() ?? [])].filter(
+    (cut) =>
+      !cut.used &&
+      cut.file.scope === file.scope &&
+      cut.file.taskId === file.taskId &&
+      (file.scope === "personal" || cut.botId === botId),
+  );
+  if (open.length === 0) return;
+  const before = [...place.record.memoryRows().kept(keyOf(botId, file)).keys()].map(hashText);
+  const now = memoryItems(content).map((item) => hashText(item.text));
+  for (const cut of open) cut.used = before.includes(cut.shown) !== now.includes(cut.shown);
+}
+
 /** An item larger than this, as JSON, couldn't come back in one command of the app. */
 const CUT_MAX_BYTES = 48 * 1024;
 const TOO_LARGE = "This note is too large to forget here. Edit the original file to remove it.";
@@ -2540,11 +2567,12 @@ export function removeItem(
         const text = content.slice(start, start + content.length - next.length);
         save?.reserve(key);
         const saved = keptOf(place, key, content, item, at);
+        const shown = hashText(item.text);
         const [words, after] = [hashText(text), hashText(next)];
         const made = madeAt(place, botId);
         cut = {
           text,
-          removed: { botId, made, file, start, words, before, after, saved, used: false },
+          removed: { botId, made, file, start, shown, words, before, after, saved, used: false },
         };
         return next;
       },
@@ -2743,6 +2771,7 @@ export function writtenByPerson<T>(
   if (ownFile) place.record.memoryRows().replacedNotes(key);
   else {
     const identity = savedNotes(place, botId, file);
+    endUndos(place, botId, file, text);
     place.record.memoryRows().seen(key, text, at, { source: PERSON, at }, identity);
   }
   return written;

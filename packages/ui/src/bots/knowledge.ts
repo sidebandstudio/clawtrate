@@ -108,14 +108,16 @@ export const STEPS_WHEN_MAX = 1024;
 export function notText(words: string) {
   for (const char of words) {
     const code = char.codePointAt(0)!;
-    if (code === 0xfffd || (code < 0x20 && code !== 9 && code !== 10 && code !== 13)) return true;
+    if (code < 0x20 && code !== 9 && code !== 10 && code !== 13) return true;
   }
   return false;
 }
 
 export function giveProblem({ text, use }: Draft) {
   if (text.trim() === "") return NO_TEXT;
-  if (use === "memory" && [...text.trim()].length > 2000) return TOO_LONG_TO_REMEMBER;
+  // Counted as it is saved: with the first line's indent, without the blank lines before it.
+  if (use === "memory" && [...text.trimEnd().replace(/^\s*\n/, "")].length > 2000)
+    return TOO_LONG_TO_REMEMBER;
   return null;
 }
 
@@ -140,7 +142,7 @@ export function giveReference(
       type: "addMemoryItem",
       botId,
       scope: usesProfile ? scope : "bot",
-      text: text.trim(),
+      text,
       from,
       stamp,
     } satisfies BridgeCommand;
