@@ -164,7 +164,7 @@ export const OTHER_WORDS = {
     invalid: "That isn't a setup code Clawtrate can use.",
     newer: "This code needs a newer Clawtrate. Update Clawtrate, then try again.",
     expired: "This code has expired. Make a new one on that computer.",
-    used: "This code couldn't be used. It may have been used already. Make a new one on that computer.",
+    used: "This code couldn't be used. It may have expired or been used already. Make a new one on that computer.",
     phone: "Clawtrate couldn't make a code.",
   },
   /** A link another computer made for itself, which only a connection to that computer can use. */
