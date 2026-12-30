@@ -157,6 +157,7 @@ async function open(
       }),
     notice: () =>
       all((node) => node.props["data-testid"] === "rail-notice").map((node) => textOf(node))[0],
+    said: () => all((node) => node.props["role"] === "status").map((node) => textOf(node)),
     says: (node: Instance) => node.props["aria-label"] as string,
     bells: () => all((node) => /\b(bot|task)-quiet\b/.test(String(node.props["className"]))).length,
     close: () => act(async () => tree.unmount()),
@@ -440,6 +441,29 @@ it("#7234: a quiet bot on another computer has its bell too, until its end", asy
   elsewhere = [{ homeId: null, id: "otto", until: null }];
   await tell({ ...snapshot, off: ["otto"], elsewhere });
   expect(quiet()).toHaveLength(2);
+  await shown.close();
+});
+
+it("#8438: a time kept after a change of computer is said as it ends for the bot it was chosen for", async () => {
+  const host = stand();
+  const on = await host.get();
+  const save = Promise.withResolvers<NotificationsSnapshot>();
+  host.setOffFor = () => save.promise;
+  const shown = await open(host, state({ botHomeId: "here" }));
+  await shown.menu(shown.otto);
+  await shown.press("Notifications");
+  await shown.press("For an hour");
+  await shown.set(state({ botHomeId: "studio" }));
+  // The studio's Otto is off until later: the host answers for the computer on screen by then.
+  const until = NOW.getTime() + 3_600_000;
+  await act(async () =>
+    save.resolve({
+      ...on,
+      forAWhile: { device: null, bots: [{ id: "otto", until: until + 7_200_000 }], tasks: [] },
+      elsewhere: [{ homeId: "here", id: "otto", until }],
+    }),
+  );
+  expect(shown.said()).toContain("Notifications off for Otto until 6:40 PM");
   await shown.close();
 });
 
