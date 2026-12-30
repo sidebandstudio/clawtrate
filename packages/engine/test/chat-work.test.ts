@@ -17,6 +17,7 @@ import {
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
+import { zipOf } from "./key-files-made-up.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   Chat,
@@ -46,9 +47,9 @@ import {
 import { mayAllow } from "../src/devices/roles.ts";
 import { viewEvent, viewHeld } from "../src/older-view.ts";
 import { openDatabase } from "../src/schema.ts";
-import { createSituation } from "../src/situation.ts";
 import { createFileStore, sweepUnused } from "../src/tools/files.ts";
 import { createReplyFiles } from "../src/tools/reply-files.ts";
+import { createSituation, FIGURES_TEXT, NAMED_FILE_TEXT, TRASH_TEXT } from "../src/situation.ts";
 import { setMacAccess } from "../src/tools/mac-access.ts";
 import { setMacLevel } from "../src/tools/mac-level.ts";
 import { T3_CODE_TOOLS } from "../src/tools/t3code.ts";
@@ -208,7 +209,13 @@ async function open({
         clock: { sleep: () => new Promise(() => {}) },
       }).openSession(input);
       const start = session.startTurn.bind(session);
+      const subscribe = session.subscribe.bind(session);
       return Object.assign(session, {
+        // A simulated crash closes the database while the scripted call can still fail.
+        subscribe: (listener: Parameters<typeof subscribe>[0]) =>
+          subscribe((event) => {
+            if (running) listener(event);
+          }),
         startTurn: (turn: Parameters<typeof start>[0]) => {
           f.given.push([turn.context, turn.text].filter(Boolean).join("\n"));
           return start(turn);
@@ -751,6 +758,66 @@ describe("a file that looks like a key and someone else", () => {
     expect(f.told(taskId)).toBe(0);
   });
 
+  it("#5965: a copied archive is checked by its contents and an ordinary zip goes without asking", async () => {
+    const f = await withKeys({ team: true });
+    const task = f.task();
+    writeFileSync(join(f.folder, "bundle.bin"), zipOf({ "notes.txt": MADE_UP_KEY }));
+    writeFileSync(join(f.folder, "lunch.zip"), zipOf({ "menu.txt": "Soup and salad" }));
+    const turn = f.mine(
+      task,
+      [
+        tool("send_file", { path: "bundle.bin" }),
+        tool("send_file", { path: "lunch.zip" }, "lunch"),
+      ],
+      SAM,
+    );
+    expect((await f.card(turn)).files).toMatchObject([{ name: "bundle.bin" }]);
+    await f.press(turn, "decline");
+    await f.over(turn);
+    expect(f.handed).toEqual(["lunch.zip"]);
+    expect(f.requests(turn)).toHaveLength(1);
+  });
+
+  it("#5965: a picture from a sign-in folder waits before it becomes the bot's picture", async () => {
+    const f = await withKeys({ team: true });
+    mkdirSync(join(f.folder, "credentials"));
+    writeFileSync(
+      join(f.folder, "credentials", "photo.png"),
+      Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+        "base64",
+      ),
+    );
+    const turn = f.mine(
+      f.task(),
+      [tool("set_bot_picture", { file: "credentials/photo.png" })],
+      SAM,
+    );
+    expect((await f.card(turn)).files).toMatchObject([{ name: "photo.png" }]);
+    await f.press(turn, "decline");
+    await f.over(turn);
+    expect(f.events.some((event) => event.kind === "bot.set")).toBe(false);
+  });
+
+  it("#5965: a page keeps its source folder for the check and its contents stay off the card", async () => {
+    const f = await withKeys({ team: true });
+    const task = f.task();
+    mkdirSync(join(f.folder, ".ssh"));
+    writeFileSync(join(f.folder, ".ssh", "plan.html"), "<p>Private sample</p>");
+    const turn = f.mine(
+      task,
+      [tool("render_page", { path: ".ssh/plan.html", title: "Plan" })],
+      SAM,
+    );
+    const card = await f.card(turn);
+    expect(card.files).toMatchObject([{ name: "plan.html" }]);
+    expect(JSON.stringify(card)).not.toContain("Private sample");
+    await f.press(turn, "decline");
+    await f.over(turn);
+    expect(f.handed).toEqual([]);
+    expect(f.told(task)).toBe(1);
+  });
+
   it("#5965: a yes covers the bytes the owner was asked about, not what the file became", async () => {
     const f = await withKeys({ team: true });
     const taskId = f.task();
@@ -855,7 +922,7 @@ describe("a file that looks like a key and someone else", () => {
   });
 
   it.each([
-    ["send_file", sendKey],
+    ["send_file", tool("send_file", { path: "harbour.key", caption: "Here is harbour.key." })],
     ["message_bot", toCedar("harbour.key")],
   ])("#5965: only the owner is told the name of a key %s would send", async (name, call) => {
     const f = await withKeys({ team: true });
@@ -2024,6 +2091,10 @@ it("#4187: the engine's own tools that show something from outside the chat clos
     "message_bot",
     "read_task",
     "list_tasks",
+    "list_apps",
+    "read_app",
+    "read_app_records",
+    "change_app_records",
     "start_brief",
     "publish_brief",
     "list_t3_threads",
@@ -2309,6 +2380,103 @@ it("#4187: a new chat can use the accounts again", async () => {
   expect(f.calls(next.turnId)[0]!.status).toBe("completed");
 });
 
+/** A sum worked out on this computer alone. */
+const SUM = 'python3 -c "print(1250 + 3975)"';
+const sum = () => asks("sum", "command", SUM);
+
+it("#6620: a sum allowed in the chat warns first, then a calendar request there reads nothing and offers a new chat, where it can", async () => {
+  const { f, linked } = await atWork();
+  const first = f.ask(linked, [...sum(), say("1250 + 3975 = 5225")], {
+    text: "What do 1250 and 3975 come to?",
+  });
+  const up = await f.card(first.turnId);
+  expect(up.action).toMatchObject({ kind: "command", command: SUM, closesAccounts: true });
+  await f.press(first.turnId, "allow_once");
+  await f.over(first.turnId);
+  expect(f.posts.map((each) => each.text)).toEqual(["1250 + 3975 = 5225"]);
+  // Nothing wanted an account yet, so there is nothing to say of them.
+  expect(f.offers).toEqual([]);
+
+  const next = f.ask(linked, [calendar()], { text: "What is on my calendar today?" });
+  await f.over(next.turnId);
+  expect(next.taskId).toBe(first.taskId);
+  const [refused, ...more] = f.calls(next.turnId);
+  expect(more).toEqual([]);
+  expect(refused!.status).toBe("failed");
+  expect(refused!.detail).toContain(CLOSED.command);
+  expect(refused!.detail).toContain("can start a new chat for it");
+  // No card asks for an account that no yes could open.
+  expect(f.requests(next.turnId)).toEqual([]);
+  expect(f.lines(next.taskId)).toContain(CLOSED.command);
+  expect(f.offers).toEqual([[next.turnId, CLOSED.command]]);
+  expect(read(f)).toBe(0);
+
+  f.chat.newChat(linked.id, null);
+  const fresh = f.ask(linked, [calendar()], { text: "What is on my calendar today?" });
+  expect(fresh.taskId).not.toBe(first.taskId);
+  expect((await f.press(fresh.turnId, "allow_request")).id).toBe(f.asked);
+  await f.over(fresh.turnId);
+  expect(f.calls(fresh.turnId)[0]!.status).toBe("completed");
+  expect(read(f)).toBe(1);
+});
+
+it("#6620: a request for the calendar and a sum reads the calendar first, and each yes allows only what its card asks", async () => {
+  const { f, linked } = await atWork();
+  const { turnId, taskId } = f.ask(
+    linked,
+    [calendar(), ...sum(), calendar("later"), say("Lunch and dinner come to 5225.")],
+    { text: "What do today's two bookings cost together?" },
+  );
+  expect((await f.card(turnId)).id).toBe(f.asked);
+  expect(read(f)).toBe(0);
+  // The account's card takes no answer of a command's.
+  expect(f.answer(turnId, f.asked, "allow_once")).not.toBeNull();
+  await f.press(turnId, "allow_request");
+
+  // The account's yes ran no command: that has a card of its own, once the calendar was read.
+  const command = await f.card(turnId);
+  expect(command.id).not.toBe(f.asked);
+  expect(command.action).toMatchObject({ kind: "command", command: SUM, closesAccounts: true });
+  expect(command.options.map((each) => each.id)).toEqual(["allow_once", "decline"]);
+  expect(f.calls(turnId).map(({ id, status }) => [id, status])).toEqual([
+    ["calendar", "completed"],
+  ]);
+  expect(read(f)).toBe(1);
+  expect(f.answer(turnId, command.id, "allow_request")).not.toBeNull();
+  await f.press(turnId, "allow_once");
+  await f.over(turnId);
+
+  // The command's yes closed the account, also for the request that was allowed it before.
+  const later = f.calls(turnId)[1]!;
+  expect(later).toMatchObject({ id: "later", status: "failed" });
+  expect(later.detail).toContain(CLOSED.command);
+  expect(read(f)).toBe(1);
+  expect(f.requests(turnId).map((each) => each.id)).toEqual([f.asked, command.id]);
+  expect(f.lines(taskId)).toContain(
+    "This request came from Slack. You allowed 1 command and 1 connected account.",
+  );
+  expect(f.posts.map((each) => each.text)).toEqual(["Lunch and dinner come to 5225."]);
+});
+
+it("#6620: a no to the calendar or to the sum is no answer to the other", async () => {
+  const { f, linked } = await atWork();
+  const noCalendar = f.ask(linked, [calendar(), ...sum()]);
+  expect((await f.press(noCalendar.turnId, "decline")).id).toBe(f.asked);
+  expect((await f.press(noCalendar.turnId, "allow_once")).action).toMatchObject({ command: SUM });
+  await f.over(noCalendar.turnId);
+  expect(f.calls(noCalendar.turnId).map((each) => each.status)).toEqual(["failed"]);
+  expect(read(f)).toBe(0);
+
+  f.chat.newChat(linked.id, null);
+  // Declined, the command never runs, so the calendar can still be asked for.
+  const noSum = f.ask(linked, [...sum().slice(0, 2), calendar()]);
+  expect((await f.press(noSum.turnId, "decline")).action).toMatchObject({ command: SUM });
+  expect((await f.press(noSum.turnId, "allow_request")).id).toBe(f.asked);
+  await f.over(noSum.turnId);
+  expect(f.calls(noSum.turnId).map((each) => each.status)).toEqual(["completed"]);
+  expect(read(f)).toBe(1);
+});
+
 it("#4187: an ordinary run in the chat uses no account, and a request there without one says nothing of it", async () => {
   const { f, linked } = await atWork();
   const first = f.ask(linked);
@@ -2411,6 +2579,12 @@ it("#4187: it is told of no other bot, nor of the computer or the person's profi
   expect(told).not.toContain("message_bot");
   expect(told).toContain("their own private chat in Slack");
   expect(told).toContain("Today is");
+  // Its narrower limits come after what every bot is told of files and figures.
+  const limit = told.indexOf("those given to you in this chat, and nothing else.");
+  for (const words of [NAMED_FILE_TEXT, TRASH_TEXT, FIGURES_TEXT]) {
+    expect(told).toContain(words);
+    expect(limit).toBeGreaterThan(told.indexOf(words));
+  }
 });
 
 it("#4187: a session of another run in the chat can't be used by this one, nor this one's by another", async () => {

@@ -2,7 +2,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { localPerson } from "../connections/record.ts";
 import { readMeta, transaction, writeMeta } from "../schema.ts";
-import type { Scope } from "../wire/frames.ts";
+import type { AsksNotYetThere, Scope } from "../wire/frames.ts";
 import type { PushKey } from "./brief.ts";
 import type { PushChoices } from "./push.ts";
 import type { Role } from "./roles.ts";
@@ -68,6 +68,12 @@ export interface DeviceRows {
   /** Whether two computers have connected on the machine's join: kept until its session ends. */
   twoConnected(id: string): boolean;
   setTwoConnected(id: string): void;
+  /**
+   * Which agents' bots can't ask before changes on the machine yet, as it last said: kept while it is
+   * away, until its session ends. Undefined for none.
+   */
+  asksNotYet(id: string): AsksNotYetThere | undefined;
+  setAsksNotYet(id: string, said: AsksNotYetThere | undefined): void;
   /** Removes a machine's session, keeping its token's hash to tell that machine it ended. */
   endMachine(id: string, tokenHash: string): void;
   /** The ended machine session whose token has this hash, or undefined. */
@@ -99,6 +105,9 @@ const REMOVED = "person-removed";
 /** The key in `meta` that says `DeviceRows.twoConnected` of the machine `id`. */
 export const TWO_CONNECTED = "two-connected:";
 
+/** The key in `meta` with `DeviceRows.asksNotYet` of the machine `id`, as JSON. */
+export const ASKS_NOT_YET = "asks-not-yet:";
+
 /** What a record says of the devices that ever connected (`DeviceRows.joined`). */
 export type Joined = "device" | "here";
 
@@ -124,11 +133,13 @@ const toRow = (row: Record<string, unknown>): DeviceRow => ({
 });
 
 export function deviceRows(db: DatabaseSync): DeviceRows {
+  const dropMeta = (key: string) => void db.prepare("DELETE FROM meta WHERE key = ?").run(key);
   /** `machines_ended` keeps the hash of a session's token, with why it ended: a machine's own id. */
   const endKept = (id: string, tokenHash: string, as: string): void =>
     transaction(db, () => {
       db.prepare("DELETE FROM devices WHERE id = ?").run(id);
-      db.prepare("DELETE FROM meta WHERE key = ?").run(TWO_CONNECTED + id);
+      dropMeta(TWO_CONNECTED + id);
+      dropMeta(ASKS_NOT_YET + id);
       db.prepare("INSERT OR IGNORE INTO machines_ended (token_hash, id) VALUES (?, ?)").run(
         tokenHash,
         as,
@@ -179,6 +190,16 @@ export function deviceRows(db: DatabaseSync): DeviceRows {
     remove: (id) => void db.prepare("DELETE FROM devices WHERE id = ?").run(id),
     twoConnected: (id) => readMeta(db, TWO_CONNECTED + id) !== undefined,
     setTwoConnected: (id) => writeMeta(db, TWO_CONNECTED + id, 1),
+    asksNotYet(id) {
+      const kept = readMeta(db, ASKS_NOT_YET + id);
+      return kept === undefined ? undefined : (JSON.parse(kept) as AsksNotYetThere);
+    },
+    setAsksNotYet(id, said) {
+      if (said === undefined) return dropMeta(ASKS_NOT_YET + id);
+      // Nothing is kept of one that was removed meanwhile.
+      if (db.prepare("SELECT 1 FROM devices WHERE id = ?").get(id) === undefined) return;
+      writeMeta(db, ASKS_NOT_YET + id, JSON.stringify(said));
+    },
     endMachine: (id, tokenHash) => endKept(id, tokenHash, id),
     endedMachine(tokenHash) {
       const id = endedAs(tokenHash);
@@ -207,7 +228,13 @@ export function deviceRows(db: DatabaseSync): DeviceRows {
     sharing: () => readMeta(db, SHARING) === "on",
     setSharing(on) {
       transaction(db, () => {
-        if (!on) db.exec("DELETE FROM devices");
+        if (!on) {
+          db.exec("DELETE FROM devices");
+          db.prepare("DELETE FROM meta WHERE substr(key, 1, ?) = ?").run(
+            ASKS_NOT_YET.length,
+            ASKS_NOT_YET,
+          );
+        }
         writeMeta(db, SHARING, on ? "on" : "off");
       });
     },

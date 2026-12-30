@@ -13,7 +13,7 @@ function stateOf(view: MacView | null) {
   if (view.status === "locked") return "Locked";
   if (view.status === "display") return "No display";
   if (view.control) return "Paused";
-  if (view.status === "recording") return "No access";
+  if (view.status === "recording") return "Needs Screen Recording";
   if (view.status === "failed") return "Unavailable";
   return view.working ? "Working" : "Idle";
 }
@@ -31,6 +31,26 @@ export function ComputerPlace({ place }: { place: WorkPlace }) {
         </span>
         <StateDot tone={place.connected ? "ok" : "danger"} word={place.state} />
       </div>
+    </div>
+  );
+}
+
+/** In place of the picture while macOS keeps the screen from Clawtrate: what it needs, and where. */
+function NeedsRecording({ name, open }: { name: string; open: (() => void) | undefined }) {
+  return (
+    <div className="mac-needs">
+      <div role="status">
+        <h2>Clawtrate needs Screen Recording on {name}</h2>
+        <p>
+          Turn on Clawtrate in System Settings{open ? "" : " there"}. This only lets it see the
+          screen. Clicking and typing need Accessibility too.
+        </p>
+      </div>
+      {open && (
+        <button type="button" className="button" data-variant="primary" onClick={open}>
+          Open System Settings
+        </button>
+      )}
     </div>
   );
 }
@@ -203,6 +223,7 @@ export function MacComputer({
       }
     }
   };
+  const permissions = mode === "local" ? bridge.macPermissions : undefined;
   const state = mode === "watch" && view?.status === "frame" ? "Live" : stateOf(view);
   const desktop =
     view?.status === "frame" ? (
@@ -292,6 +313,11 @@ export function MacComputer({
                 frameId={view.control && !view.occupied ? view.frameId : undefined}
                 until={view.until ?? 0}
                 send={(frameId, input) => void send(frameId, input)}
+              />
+            ) : view?.status === "recording" ? (
+              <NeedsRecording
+                name={name}
+                open={permissions && (() => permissions.open("recording"))}
               />
             ) : (
               (desktop ?? <span role="status">{state}</span>)

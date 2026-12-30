@@ -39,7 +39,9 @@ import { messageBot } from "../src/tools/message-bot.ts";
 import { readOutgoing } from "../src/tools/outgoing.ts";
 import type { ToolContext } from "../src/tools/tool.ts";
 import { FILES_NOT_READY } from "../src/turns/files.ts";
-import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { keepFolderHelper, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+
+keepFolderHelper();
 
 /** Called as a file is copied to, or given its name in, a bot's `received/`, before it is. */
 const onReceived = vi.hoisted(
@@ -92,8 +94,11 @@ async function call(peer: Peer, kind: string, payload: Frame): Promise<Frame> {
   return answer.value as Frame;
 }
 
-/** An agent whose first `held` turns wait for `release`; each turn it is given, and each session. */
-function agent(held = 0) {
+/**
+ * An agent whose first `held` turns wait for `release`; each turn it is given, and each session. It
+ * says what `reply` makes of the turn's text as its program gets it.
+ */
+function agent(held = 0, reply = (_prompt: string) => "Got it.") {
   const turns: TurnInput[] = [];
   const opened: OpenSessionInput[] = [];
   let release = () => {};
@@ -105,15 +110,21 @@ function agent(held = 0) {
     async openSession(input) {
       opened.push(input);
       await opening;
-      const session = await new ScriptedAgent({
+      const scripted: ScriptedAgent = new ScriptedAgent({
         turns: [
           [
             ...(opened.length <= held ? [{ type: "pause" as const, ms: 1 }] : []),
-            { type: "say", pieces: ["Got it."] },
+            {
+              type: "say",
+              get pieces() {
+                return [reply(scripted.prompts.at(-1)!)];
+              },
+            },
           ],
         ],
         clock: { sleep: () => waiting },
-      }).openSession(input);
+      });
+      const session = await scripted.openSession(input);
       return {
         subscribe: (listener) => session.subscribe(listener),
         startTurn: (turn) => (turns.push(turn), session.startTurn(turn)),
@@ -141,14 +152,17 @@ async function engine({
   files = {},
   given = {},
   permissions = "full",
+  reply,
 }: {
   files?: Record<string, string>;
   given?: Record<string, string>;
   permissions?: "ask" | "full";
+  /** What Fern says to the text of a turn. */
+  reply?: (prompt: string) => string;
 } = {}) {
   const home = join(realpathSync.native(tempDir("engine-bot-files-")), "home");
   const nova = agent(1);
-  const fern = agent();
+  const fern = agent(0, reply);
   const start = async (ferns = fern) => {
     const started = await startEngine({
       home,
@@ -344,6 +358,49 @@ describe("#4325: a message to another bot carries files", () => {
     ]);
   });
 
+  it("#4325: a list the other bot opens has every line in order, and its answer comes back as said", async () => {
+    // Its lines end as Windows ends them.
+    const slip = [
+      "PICKING SLIP",
+      "Tag: QA-7",
+      "",
+      "SKU-A | Paper cups | 3 cases | 8 units per case",
+      "SKU-B | Tape, wide | 8 cases | 12 units per case",
+      "SKU-C | Crème jars | 2 cases | 10 units per case",
+      "SKU-D | Cloths | 9 cases | 11 units per case",
+      "",
+      "End of slip",
+      "",
+    ].join("\r\n");
+    const message =
+      "Report the following from the slip:\nTAG=<tag in the file>\n" +
+      "TOTAL=<cases times units per case, added over all lines>\nTOP=<line with the most units>";
+    let prompt = "";
+    let opened: Buffer | undefined;
+    const e = await engine({
+      given: { "slip.txt": slip },
+      reply: (text) => {
+        prompt = text;
+        // Opened by the path the turn's text names, the only way to what it says.
+        const path = /"slip\.txt" at ("(?:[^"\\]|\\.)*")/u.exec(text)![1]!;
+        opened = readFileSync(JSON.parse(path) as string);
+        const read = opened.toString("utf8");
+        const units = [...read.matchAll(/(\d+) cases \| (\d+) units/gu)].map(
+          ([, cases, each]) => Number(cases) * Number(each),
+        );
+        return `${/Tag: \S+/u.exec(read)![0]}\nTOTAL=${units.reduce((sum, each) => sum + each, 0)}`;
+      },
+    });
+    const told = e.nova.turns[0]!.files![0]!.path;
+    const result = await e.send([told], { message, wait: true });
+    expect(opened).toEqual(Buffer.from(slip));
+    expect(prompt).toContain(message);
+    expect(prompt).toContain("Open each file before answering.");
+    expect(prompt).toContain("If you cannot read a file, say which one.");
+    expect(prompt).not.toContain("SKU-");
+    expect(result).toEqual({ error: false, text: "Tag: QA-7\nTOTAL=239" });
+  });
+
   it("#4325: the other bot's reply comes back as any does, and the engine goes on", async () => {
     const e = await engine({ files: { "report.pdf": "%PDF report" } });
     await e.send(["report.pdf"]);
@@ -443,8 +500,9 @@ describe("#4325: when one file can't go, neither do the others nor the message",
       error: true,
       text: "A message carries at most 10 files. Nothing was sent.",
     });
-    for (const name of names) truncateSync(join(e.novas, name), 32 * 1024 * 1024);
-    expect(await e.send(names.slice(0, 9))).toEqual({
+    const nine = names.slice(0, 9);
+    for (const name of nine) truncateSync(join(e.novas, name), 32 * 1024 * 1024);
+    expect(await e.send(nine)).toEqual({
       error: true,
       text: "With f8.bin, these files are over 256 MB, the most one message can carry. Nothing was sent.",
     });
@@ -695,7 +753,7 @@ describe("#4325: an engine that stops half-way", () => {
     await vi.waitFor(() => expect(e.fern.turns).toHaveLength(1));
     await e.started.close();
     // A turn goes on only in the folder it began in.
-    rmSync(e.home, { recursive: true });
+    rmSync(e.home, { recursive: true, maxRetries: 8 });
     renameSync(home, e.home);
     const received = join(e.ferns, "received");
     const [taskId] = readdirSync(join(e.home, "task-files"));

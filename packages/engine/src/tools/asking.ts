@@ -16,15 +16,27 @@ import { usableTimeZone } from "../situation.ts";
 import { subscriptionName } from "../subscriptions/record.ts";
 import type { StateView } from "../types.ts";
 import { DECLINE } from "../turns/commands.ts";
-import { AGENT_NAMES, isOffered } from "../wire/frames.ts";
+import { AGENT_NAMES, type ChatGoing, isOffered, type RequestAction } from "../wire/frames.ts";
 import type { ComputerRequests } from "../computer-requests.ts";
 import { COMPUTERS_WORDS } from "./computers.ts";
 import { accountOf, calendarAsked, draftAsked, refusedAccess, usedFor } from "./google.ts";
 import { hidesPaths } from "./key-review.ts";
 import { botNamed } from "./message-bot.ts";
+import { scheduleFiles } from "./record.ts";
+import { routineTarget } from "./schedule-check-in.ts";
 import { SIGN_IN_WORDS, signInFor } from "./sign-in.ts";
-import type { OutgoingFile } from "./outgoing.ts";
-import { goesOn, refuse, runningTurn, type Tool, ToolRefusal, type ToolContext } from "./tool.ts";
+import {
+  DECLINED,
+  NOTHING_DONE,
+  NOT_ANSWERED,
+  STOPPED,
+  goesOn,
+  refuse,
+  runningTurn,
+  type Tool,
+  ToolRefusal,
+  type ToolContext,
+} from "./tool.ts";
 import { WRITE_TOOL } from "./written.ts";
 
 const ALLOW = "allow_once";
@@ -35,11 +47,14 @@ const OPTIONS: readonly RequestOption[] = [
   { id: DECLINE, label: "Decline" },
 ];
 
-/** What a call that ran nothing is told, after the reason. */
-const NOTHING_DONE = "Nothing was done.";
-export const DECLINED = `The person declined this. ${NOTHING_DONE}`;
-export const NOT_ANSWERED = `This call ended before the person answered. ${NOTHING_DONE}`;
-export const STOPPED = `This run was stopped or ended first. ${NOTHING_DONE}`;
+export { DECLINED, NOT_ANSWERED, STOPPED };
+/**
+ * What a call to save a draft is told once the bot's access ended while its card waited. The first
+ * line is the reason its row shows.
+ */
+export const ACCESS_ENDED =
+  "Access to save Gmail drafts on this account ended before this was answered.\n" +
+  "This call saved nothing. The owner can allow it again in Settings › Connections.";
 export const CHANGED =
   "What this would do changed while the person was deciding, so their yes doesn't cover it. " +
   `${NOTHING_DONE} Ask again if it should still happen.`;
@@ -75,6 +90,7 @@ function cardWords(
   computers: ComputerRequests | undefined,
   asks: boolean,
   from: string | undefined,
+  chat: ChatGoing | undefined,
 ): string {
   if (tool === "connect_computer_again") {
     // An id no list gave was refused before this.
@@ -111,6 +127,7 @@ function cardWords(
     timeZone: usableTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone),
     asks,
     ...(from !== undefined && { from }),
+    ...(chat && { chat: chat.part ? "part" : "whole" }),
     ...(bot && { botName: bot.name }),
     ...(routine?.botId === botId && { routineName: routine.name }),
     ...(subscription && {
@@ -146,7 +163,8 @@ function standsFor(
  * else is a refusal the agent reads, with nothing done. `held` throws why the call can't run for a
  * reason that isn't the tool's own. The card closes with the call, the turn or a Stop, and an answer
  * after that is refused. The request names the call's work item when the call came with its ticket.
- * Returns the files the call would send, as the card listed them: the yes is for those alone.
+ * The caller makes the final check synchronously with starting the tool, after the await. It
+ * returns the files and chat messages the call may send.
  * `ruleAsked`: the bot asks about this tool before each use, whatever its other settings.
  */
 export async function askPerson(
@@ -155,7 +173,7 @@ export async function askPerson(
   context: ToolContext,
   held: () => void,
   ruleAsked: boolean,
-): Promise<readonly OutgoingFile[] | undefined> {
+): Promise<() => Pick<ToolContext, "approved" | "approvedChat">> {
   const { record, botId, signal } = context;
   /** A call that ran nothing and had no card: a try on an account all the same. */
   const notRun = (error: unknown): never => {
@@ -168,6 +186,19 @@ export async function askPerson(
   } catch (error) {
     return notRun(error);
   }
+  const target =
+    tool.name === "schedule_check_in" ? routineTarget(input.new_task_each_time) : undefined;
+  // The same words can name a different file by the time the person answers. Even no
+  // matching file is a choice. A selection that became ambiguous no longer matches either.
+  const scheduleNow = () =>
+    target &&
+    record.view((state) => {
+      const files = scheduleFiles(state, context.taskId, target, input.text, input.files);
+      return JSON.stringify({
+        destination: target === "one-task" ? state.teamDestination(context.taskId) : undefined,
+        files: Array.isArray(files) ? files.map(({ id, hash }) => [id, hash]) : null,
+      });
+    });
   const approved = await tool.outgoing?.(input, context);
   const asked = approved === undefined ? context : { ...context, approved };
   // Named as a key, a file is named to the owner alone, who is asked about it once more after this.
@@ -175,8 +206,14 @@ export async function askPerson(
   const hidden =
     approved !== undefined &&
     record.view((state) =>
-      hidesPaths(state, [path, ...(Array.isArray(paths) ? paths : approved.map((f) => f.name))]),
+      hidesPaths(state, [
+        path,
+        ...(Array.isArray(paths) ? paths : []),
+        ...approved.map((f) => f.name),
+      ]),
     );
+  // What was said by now: what comes while the card waits doesn't go with a yes to it.
+  const chat = tool.sends?.(input, context);
   /** Checks all that must hold for the call to run, and gives its card's words and their meaning. */
   const checked = () => {
     if (signal.aborted || !goesOn(context)) return notRun(new NotAllowed(STOPPED));
@@ -188,11 +225,12 @@ export async function askPerson(
         state,
         botId,
         tool.name,
-        hidden ? { ...input, path: undefined } : input,
+        input,
         context.computers,
         // A bot it makes asks as it does itself, now or to the end of this run.
         state.bot(botId)?.permissions === "ask" || context.stillAsks?.(turnId) === true,
         context.offered?.from,
+        chat?.said,
       ),
       meant: standsFor(state, botId, tool.name, input),
     }));
@@ -201,6 +239,7 @@ export async function askPerson(
 
   const { prompt, meant } = checked();
   const account = accountNow();
+  const schedule = scheduleNow();
   /** A no to a use of an account is in the history of the one the card named, as every refusal is. */
   const refusedThere = (why: string) => {
     if (account !== undefined) refusedAccess(record, botId, tool.name, input, account);
@@ -228,12 +267,33 @@ export async function askPerson(
       ? { ownerOnly: true }
       : {}),
     ...(approved !== undefined && { files: approved.map(({ name, size }) => ({ name, size })) }),
+    ...(target && { routineTarget: target }),
+    ...(tool.sends && { toBot: { ...(chat?.said && { chat: chat.said }) } }),
   };
-  const answer = await context.awaitAnswer(
-    turnId,
-    requestId,
-    () => context.commit("turn.request", request).events.length > 0,
-  );
+  // The record closes the card of a draft as the bot's access ends (`draftsWithoutAccess`): its call
+  // is told once that is kept.
+  const closed = new AbortController();
+  const stop =
+    draft === undefined || account === undefined
+      ? undefined
+      : record.subscribe(({ kind, payload }) => {
+          if (kind !== "request.changed" || payload.requestId !== requestId) return;
+          if ((payload.action as RequestAction | undefined)?.accessEnded === true) closed.abort();
+        });
+  if (stop !== undefined)
+    record.pendingDrafts.set(requestId, { turnId, botId, connectionId: account! });
+  const answer = await context
+    .awaitAnswer(
+      turnId,
+      requestId,
+      () => context.commit("turn.request", request).events.length > 0,
+      AbortSignal.any([signal, closed.signal]),
+    )
+    .finally(() => {
+      stop?.();
+      record.pendingDrafts.delete(requestId);
+    });
+  if (closed.signal.aborted) return refusedThere(ACCESS_ENDED);
   if (answer === undefined) {
     // Nobody waits for it now: the card closes, so no yes is taken with nothing left to run.
     if (record.view((state) => state.request(turnId, requestId))?.status === "open")
@@ -242,12 +302,17 @@ export async function askPerson(
     return notAllowed(goesOn(context) ? NOT_ANSWERED : STOPPED);
   }
   if (!("optionId" in answer) || answer.optionId !== ALLOW) return refusedThere(DECLINED);
-  // First of all, as each check below goes by the address, which can be another account's by now.
-  if (accountNow() !== account) return refusedThere(CHANGED);
-  const now = checked();
-  // A task a message goes to is the one its id names, whatever its agent calls it meanwhile. The
-  // days of a calendar read are settled, and are only said with their year once another has begun.
-  const settled = tool.name === WRITE_TOOL || usedFor(tool.name) === "calendar-read";
-  if ((now.prompt !== prompt && !settled) || now.meant !== meant) return refusedThere(CHANGED);
-  return approved;
+  return () => {
+    // First of all, as each check below goes by the address, which can be another account's by now.
+    if (accountNow() !== account || scheduleNow() !== schedule) return refusedThere(CHANGED);
+    const now = checked();
+    // A task a message goes to is the one its id names, whatever its agent calls it meanwhile. The
+    // days of a calendar read are settled, and are only said with their year once another has begun.
+    const settled = tool.name === WRITE_TOOL || usedFor(tool.name) === "calendar-read";
+    if ((now.prompt !== prompt && !settled) || now.meant !== meant) return refusedThere(CHANGED);
+    return {
+      ...(approved !== undefined && { approved }),
+      ...(tool.sends && { approvedChat: chat?.approved ?? { ids: [], left: 0 } }),
+    };
+  };
 }

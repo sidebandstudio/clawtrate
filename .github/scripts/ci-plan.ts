@@ -30,6 +30,7 @@ export const SWITCHES = {
   "visual-linux": "visual",
   "engine-package": "engine",
   windows: "windows",
+  "windows-engine": "windows",
   "windows-probe": "windows",
   "windows-package": "windows-package",
   keychain: "keychain",
@@ -161,6 +162,7 @@ const DESKTOP_TEST_PATHS = [
   "vitest.config.ts",
   "playwright.updates.config.ts",
   "apps/desktop/test/update/**",
+  "test/own-folders.ts",
   "test/run-temp.ts",
   "test/temp-dir.ts",
   "e2e/ports.ts",
@@ -353,11 +355,14 @@ export const MOBILE_PATHS = ["apps/mobile/**"];
  */
 export const VISUAL_ENGINE_PATHS = [
   "packages/engine/package.json",
+  "packages/engine/src/wire/apps.ts",
   "packages/engine/src/wire/frames.ts",
   // The Mac app shows a computer's name by the engine's own rule.
   "packages/engine/src/computer-name.ts",
   // Every screen names a subscription with the engine's own function.
   "packages/engine/src/wire/subscription-name.ts",
+  // The message field says a run is fast by the rule the engine starts runs by.
+  "packages/engine/src/turns/runs-fast.ts",
   // A run's row names what a bot used of a connected service by the engine's own rule.
   "packages/engine/src/wire/service-call.ts",
   // Adding a device says the engine's own two sentences about its key.
@@ -380,6 +385,8 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/memory/items.ts",
   // The skill page splits and joins a skill's front matter with the engine's own code.
   "packages/engine/src/bots/skill-file.ts",
+  // The chat reads tags in replies as the engine does for Search and quotes.
+  "packages/engine/src/reply-tags.ts",
   // A question's card and its words elsewhere read its Markdown with the engine's own code.
   "packages/engine/src/question-words.ts",
   // The brief fixture works out a routine's next run as the engine does.
@@ -388,12 +395,20 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/checkins/schedule-words.ts",
   "packages/agents/src/schedule-words.ts",
   // The fixture builds the same page runtime as the desktop and web apps.
+  "packages/engine/src/tools/page-runtime.ts",
   "packages/engine/pages/build.ts",
+  "packages/engine/pages/app-base.css",
+  "packages/engine/pages/app-controls.jsx",
+  "packages/engine/pages/check-frame.js",
+  "packages/engine/pages/check-host.js",
+  "packages/engine/pages/check-page.js",
   "packages/engine/pages/display.js",
   "packages/engine/pages/worker.js",
   "packages/engine/pages/preview.js",
   "packages/engine/pages/react.js",
   "packages/agents/package.json",
+  // The model picker shows the same price and privacy notes as OpenCode setup.
+  "packages/agents/src/acp/opencode-free.ts",
   "packages/agents/src/text.ts",
   // The wire frames name a bot's rules with these types.
   "packages/agents/src/rules.ts",
@@ -470,6 +485,7 @@ export const VISUAL_SHARED_PATHS = [
   "e2e/pick-from.ts",
   "packages/core/test/big-picture-fixture.ts",
   "packages/core/test/guides-published.ts",
+  "packages/core/test/sent-attachments-rows.ts",
   "packages/ui/test/docx-fixtures.ts",
   "packages/ui/test/pptx-fixtures.ts",
   "packages/ui/test/studio-design.ts",
@@ -529,6 +545,9 @@ export const E2E_ENGINE_SHARED_PATHS = [
   "packages/engine/test/google-server.ts",
   "packages/engine/test/ports.ts",
   "packages/engine/test/socket.ts",
+  "packages/engine/test/stand-in-mac.ts",
+  "packages/import/test/hermes/hermes-tables.ts",
+  "packages/import/test/hermes/make-hermes-home.ts",
   "packages/import/test/make-home.ts",
   "packages/import/test/openclaw-tables.ts",
   "packages/ui/test/docx-fixtures.ts",
@@ -584,7 +603,7 @@ const jobInputs = (globs: readonly string[]) => {
 const inMacos = jobInputs(MACOS_PATHS);
 const inMacPackage = jobInputs(MACOS_PACKAGE_PATHS);
 const windowsInput = jobInputs(WINDOWS_PATHS);
-/** The windows job runs every test file with this name, whole. Adding one changes no list. */
+/** The Windows jobs run every test file with this name, whole. Adding one changes no list. */
 const inWindows = (path: string) => path.endsWith(".windows.test.ts") || windowsInput(path);
 const inWindowsPackage = jobInputs(WINDOWS_PACKAGE_PATHS);
 const inEngine = jobInputs(ENGINE_PATHS);
@@ -677,6 +696,7 @@ const CLIENT_TESTS = [
   "packages/engine/test/chat-work.test.ts",
   "packages/engine/test/chat-service-read.test.ts",
   "packages/engine/test/chat-service-work.test.ts",
+  "packages/engine/test/mac-level.test.ts",
   "tools/credits/test/**/*.test.ts",
   "tools/brand/test/**/*.test.ts",
 ];

@@ -126,6 +126,7 @@ export const IMPORT_KINDS: ReadonlySet<string> = new Set([
   "import.start",
   "import.stop",
   "import.settle",
+  "import.undo.bot",
   "import.undo.task",
   "import.homes",
   "import.preview",
@@ -169,6 +170,7 @@ export const COMPUTER_KINDS: ReadonlySet<string> = new Set([
   // Where a bot works, and the sign-in there it runs on.
   "bot.relocate",
   "computer.set",
+  "computer.task.end",
   "computer.level",
   "computer.level.undo",
   "computer.settings",
@@ -227,7 +229,7 @@ export function roleRefusal(
       ? unmarkedChanges(computer)
       : ownerDoes(kind);
   if (standing !== "member") return undefined;
-  if (kind === "checkin.run") return RUN_REFUSED;
+  if (kind === "checkin.run" || kind === "checkin.run.reviewed") return RUN_REFUSED;
   if (kind === "usage.buckets" || kind === "bot.week") return USAGE_REFUSED;
   if (kind === "task.main.new") return NEW_MAIN_REFUSED;
   return kind === "task.delete" ? DELETE_REFUSED : undefined;
@@ -245,13 +247,14 @@ export const doesOwners = (standing: Standing | undefined): boolean =>
   roleRefusal(standing, "setting.undo") === undefined;
 
 /**
- * Whether the approval is about this computer's use: a yes to it, an install it needs, or control
- * for a bot that may only look.
+ * Whether the approval is about this computer's use: a yes to it, an install it needs, control for a
+ * bot that may only look, or one more look at a Mac that couldn't be used.
  */
 const forThisMac = ({ action }: Pick<AgentRequest, "action">): boolean =>
   action?.computer !== undefined ||
   action?.installClawtrate === true ||
-  action?.macControl !== undefined;
+  action?.macControl !== undefined ||
+  action?.macBlocked !== undefined;
 
 /**
  * Whether a yes to the approval may be this person's: never a Member's or a device's that is

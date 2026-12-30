@@ -38,7 +38,7 @@
         - text: Asked a question
         - time: 30s
       - paragraph:
-        - text: scripted/dev-1
+        - text: "dev-1 · Asked for: scripted/dev-1"
         - button "Copy run id"
     - status
   - button "Attach files"

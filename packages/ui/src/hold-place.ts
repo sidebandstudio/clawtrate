@@ -13,11 +13,11 @@ const RELEASES = "pointerdown pointerup click pointercancel pointermove contextm
 /** The longest a press in a page's frame holds: only the frame says when it ends. */
 export const FRAME_PRESS_MS = 10_000;
 
-type Caret = { node: Node; offset: number };
+export type Caret = { node: Node; offset: number };
 type Timer = ReturnType<typeof setTimeout>;
 
 /** The text position under a point, from whichever caret API the engine has. */
-function caretAt(x: number, y: number): Caret | null {
+export function caretAt(x: number, y: number): Caret | null {
   const doc = document as Document & {
     caretRangeFromPoint?: (x: number, y: number) => Range | null;
   };
@@ -30,7 +30,7 @@ function caretAt(x: number, y: number): Caret | null {
 }
 
 /** Where a text position is drawn now, or null when it no longer is. */
-function caretTop(caret: Caret): number | null {
+export function caretTop(caret: Caret): number | null {
   if (!caret.node.isConnected || caret.node.nodeType !== Node.TEXT_NODE) return null;
   const length = caret.node.textContent?.length ?? 0;
   const range = document.createRange();
@@ -109,6 +109,9 @@ export function useHoldPlace(
    */
   const last = useRef<{ node: Node; shown: boolean } | null>(null);
   const scrolling = useRef(false);
+  // After a rewrap the same line can start at an earlier word. Keep the original character
+  // through corrections and their scroll events, until the reader moves on (#6476).
+  const reading = useRef<Caret | null>(null);
   /** The frame in which a press is let go, and how. Kept over the effect too, as the press is. */
   const releasing = useRef(0);
   /** A press in a page's frame: when it is over at the latest, and the frame that had all its time. */
@@ -225,13 +228,22 @@ export function useHoldPlace(
       const live = read?.closest(".status-line");
       const block = live ?? read;
       if (!block) {
+        // A chat hidden behind the one-pane list keeps its character for when it shows again.
+        if (height) reading.current = null;
         place = null;
         return;
       }
       const edge = under?.edge ?? line;
       const rect = block.getBoundingClientRect();
-      const found = kept || live ? null : caretAt(rect.left + 2, Math.max(edge + 2, rect.top + 2));
-      const caret = found && block.contains(found.node) ? found : null;
+      const atLine = !kept && !live && !under && !following.current && !press.holding();
+      const prior = atLine ? reading.current : null;
+      const priorTop = prior && block.contains(prior.node) ? caretTop(prior) : null;
+      let caret = priorTop === null ? null : prior;
+      if (!caret && !kept && !live) {
+        const found = caretAt(rect.left + 2, Math.max(edge + 2, rect.top + 2));
+        if (found && block.contains(found.node)) caret = found;
+      }
+      reading.current = atLine ? caret : null;
       const items = new Map<string, number>();
       let turn = block.closest<HTMLElement>("[data-item]");
       const remember = (each: HTMLElement) => {
@@ -261,7 +273,7 @@ export function useHoldPlace(
         items,
         underLoading: under !== null,
       };
-      const at = drawnAt(held) ?? rect.top;
+      const at = priorTop ?? drawnAt(held) ?? rect.top;
       place = {
         ...held,
         top: at - top,
@@ -288,6 +300,7 @@ export function useHoldPlace(
      */
     const letGo = () => {
       if (!place || element.scrollTop === place.scrollTop || clamped(place)) return;
+      if (element.clientHeight) reading.current = null;
       landed.current = [];
       last.current = null;
       scrolling.current = true;
@@ -333,6 +346,7 @@ export function useHoldPlace(
       const wanted = element.scrollTop + off + remainder;
       element.scrollTop = wanted;
       const missed = wanted - element.scrollTop;
+      if (Math.abs(missed) >= 1 && element.clientHeight) reading.current = null;
       remainder = Math.abs(missed) < 1 ? missed : 0;
       return true;
     };
@@ -495,14 +509,30 @@ export function useHoldPlace(
       landed(items) {
         if (items.length === 0 && landed.current.length === 0) return;
         landed.current = items;
+        // An offscreen history section can get its real height before the first scroll event.
+        // Hold this match through that first resize as well as the ones that come later.
+        if (
+          items.length &&
+          following.current &&
+          element.scrollHeight - element.scrollTop - element.clientHeight >= 1
+        )
+          leaveEnd?.();
         record();
       },
+      reading() {
+        return reading.current && place?.scrollTop === element.scrollTop
+          ? { ...reading.current, remainder }
+          : null;
+      },
       revealed() {
+        reading.current = null;
         const below = element.scrollHeight - element.scrollTop - element.clientHeight;
         if (following.current && below >= 1) leaveEnd?.();
         record();
       },
-      shown(node) {
+      shown(node, caret) {
+        reading.current = caret ?? null;
+        if (caret) remainder = caret.remainder;
         landed.current = [];
         last.current = { node, shown: true };
         record();

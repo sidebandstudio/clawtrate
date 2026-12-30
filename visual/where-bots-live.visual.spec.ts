@@ -105,7 +105,11 @@ const AGENTS: EngineAgent[] = [
 ];
 
 /** The fixture's state, changed in the page. */
-async function setState(page: Page, change: Partial<ClawtrateState["connection"]>) {
+async function setState(
+  page: Page,
+  change: Partial<ClawtrateState["connection"]>,
+  agents = AGENTS,
+) {
   await page.evaluate(
     ({ change, agents }) => {
       const { clawtrateFixture } = window as unknown as {
@@ -117,7 +121,7 @@ async function setState(page: Page, change: Partial<ClawtrateState["connection"]
         engineAgents: agents,
       }));
     },
-    { change, agents: AGENTS },
+    { change, agents },
   );
 }
 
@@ -383,6 +387,71 @@ async function onMachine(page: Page, lingerCommand: string | null, name = "homel
   return shown;
 }
 
+for (const size of SIZES) {
+  test.describe(`Choosing an agent at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("#6640: More agents lists the free option first and explains each account before setup", async ({
+      page,
+    }) => {
+      await openFixture(page, "scene=first-bot&access=admin&accounts=none", "dark");
+      await expect(page.getByTestId("new-bot")).toHaveCount(0);
+      const names = ["claude", "codex", "kiro", "copilot", "opencode"] as const;
+      await page.evaluate(() => {
+        const host = window as unknown as {
+          clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+          machineCalls: unknown[];
+        };
+        host.machineCalls = [];
+        const invoke = host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
+        host.clawtrateFixture.invoke = (command) => {
+          if (["installAgent", "signInAgent", "useFreeModels"].includes(command.type))
+            host.machineCalls.push(command);
+          return invoke(command);
+        };
+      });
+      await setState(
+        page,
+        { engine: true, computer: "this Mac", scopes: ["read", "operate", "manage", "owner"] },
+        names.map((agent) => ({ ...AGENTS[1]!, agent, canSignIn: agent !== "opencode" })),
+      );
+      const shown = page.getByTestId("first-run");
+      const agentRow = (agent: string) => shown.locator(`[data-agent="${agent}"]`);
+      const more = shown.getByRole("button", { name: "More agents" });
+      await more.click();
+      await expect(shown.locator(".fr-agent[data-agent] .fr-name")).toHaveText([
+        "Claude Code",
+        "Codex",
+        "OpenCode",
+        "Kiro",
+        "GitHub Copilot",
+      ]);
+      await expect(agentRow("opencode")).toContainText(
+        "Free models, no account needed, or your own provider. Not on this Mac.",
+      );
+      await expect(agentRow("kiro")).toContainText("Needs a Kiro account, free or paid.");
+      await expect(agentRow("copilot")).toContainText(
+        "Needs a GitHub account with Copilot, free or paid.",
+      );
+      await expect(shown.getByRole("button", { name: "Set up your first bot" })).toBeDisabled();
+      expect(await calls(page)).toEqual([]);
+      await picture(page, `engine-first-run-setup-choices-dark-${size.name}.png`);
+    });
+  });
+}
+
+for (const size of SIZES.filter(({ name }) => name === "1100" || name === "800")) {
+  test.describe(`Welcome at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("#6640: Welcome mentions free models before choosing a computer", async ({ page }) => {
+      const shown = await open(page, [], "dark");
+      await expect(shown.getByText(/your own plan or free models/)).toBeVisible();
+      await picture(page, `where-bots-live-none-dark-${size.name}.png`);
+    });
+  });
+}
+
 for (const theme of ["dark", "light"] as const) {
   for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
     const name = (scene: string) => `where-bots-live-${scene}-${theme}-${size.name}.png`;
@@ -417,8 +486,8 @@ for (const theme of ["dark", "light"] as const) {
         // Several to choose from: none is picked for the person.
         await expect(mainButtons(page)).toHaveCount(0);
         await expect(shown.getByRole("button", { name: /^Another computer/ })).toBeVisible();
-        // Each machine's own button goes on, so the page has no Start that could never turn on.
-        await expect(shown.getByRole("button", { name: "Start", exact: true })).toHaveCount(0);
+        // Each machine's own button goes on, so the page has no main button that could never turn on.
+        await expect(shown.getByRole("button", { name: "Set up your first bot" })).toHaveCount(0);
         // Rule 8: Skip for now, alone, is the page's lesser choice, centred under the card.
         const middle = async (box: Locator) => {
           const { x, width } = (await box.boundingBox())!;
@@ -933,7 +1002,7 @@ test.describe("Where your bots live, after an OpenClaw gateway", () => {
           shown.getByText("Bring your bots over with their chats. Your OpenClaw stays as it is."),
         ).toBeVisible();
         await expect(firstRow(page)).toHaveAttribute("data-machine", "here");
-        await expect(firstRow(page)).toContainText("Your OpenClaw gateway is here. Ready now.");
+        await expect(firstRow(page)).toContainText("Your OpenClaw gateway is here.");
         await expect(mainButtons(page)).toHaveText(["Use this Mac"]);
         await picture(page, `where-bots-live-gateway-here-dark-${size.name}.png`);
       });

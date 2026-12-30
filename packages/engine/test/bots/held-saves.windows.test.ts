@@ -7,7 +7,9 @@ import { tempDir } from "../../../../test/temp-dir.ts";
 import { FILE_HELD, FILE_MAY_BE_HELD, hashText } from "../../src/bots/files.ts";
 import { startEngine } from "../../src/index.ts";
 import { notesHome, ORIGINAL } from "../memory-home.ts";
-import { manualClock, owner, SECRET, type Frame } from "../socket.ts";
+import { keepFolderHelper, manualClock, owner, SECRET, type Frame } from "../socket.ts";
+
+keepFolderHelper();
 
 const before = "Keep this.\n";
 const text = "Keep that.\n";

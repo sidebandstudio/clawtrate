@@ -67,6 +67,7 @@ function viewProps(phase: ArtifactPhase, f: ChatFile = note, extra: { wide?: boo
   return {
     file: f,
     bot: "Pip",
+    sender: "Pip",
     sentAt: null,
     phase,
     view: "preview",

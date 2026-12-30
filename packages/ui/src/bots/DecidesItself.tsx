@@ -22,6 +22,7 @@ export function DecidesItselfConfirm({
   bot,
   agent,
   subscription,
+  here = null,
   busy = false,
   onChange,
   onCancel,
@@ -30,6 +31,8 @@ export function DecidesItselfConfirm({
   agent: string;
   /** What the button calls where it goes. */
   subscription: string;
+  /** What it does in the chat this is asked beside (`nextHereLine`). */
+  here?: string | null;
   busy?: boolean;
   onChange: () => void;
   onCancel: () => void;
@@ -37,7 +40,7 @@ export function DecidesItselfConfirm({
   return (
     <Confirm
       title={DECIDES_WORDS.title(bot, agentWord(agent))}
-      text={DECIDES_WORDS.text(agentWord(agent))}
+      text={[DECIDES_WORDS.text(agentWord(agent)), here].filter(Boolean).join(" ")}
       action={DECIDES_WORDS.change(subscription)}
       plain
       busy={busy}

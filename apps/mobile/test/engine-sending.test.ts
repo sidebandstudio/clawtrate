@@ -15,8 +15,8 @@ import { act, createElement, type ReactElement } from "react";
 import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
 import { stubAnimationFrames } from "./fixtures/render.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { connected, peer, stamp } from "../../../packages/engine-client/test/engine.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
-import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createAttached } from "../src/attached.ts";
 import { ProfileTasks } from "../src/components/ProfileTasks.tsx";
 import { draftKey } from "../src/drafts.ts";
@@ -36,7 +36,17 @@ import {
 import { until } from "./fixtures/waits.ts";
 
 type Sheet = { options: { options: string[] }; choose: (index: number) => void };
-const native = vi.hoisted(() => ({ sheets: [] as Sheet[] }));
+const native = vi.hoisted(() => ({
+  sheets: [] as Sheet[],
+  state: "active",
+  listeners: new Set<(state: string) => void>(),
+}));
+
+const appGoes = (state: string) =>
+  act(async () => {
+    native.state = state;
+    for (const listener of native.listeners) listener(state);
+  });
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
@@ -59,7 +69,15 @@ vi.mock("react-native", async () => {
         native.sheets.push({ options, choose }),
       dismissActionSheet: () => {},
     },
-    AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+    AppState: {
+      get currentState() {
+        return native.state;
+      },
+      addEventListener: (_: string, listener: (state: string) => void) => {
+        native.listeners.add(listener);
+        return { remove: () => native.listeners.delete(listener) };
+      },
+    },
     AccessibilityInfo: {
       ...motion.AccessibilityInfo,
       announceForAccessibilityWithOptions: () => {},
@@ -92,11 +110,6 @@ vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<typeof StripModule>()),
   StatusStrip: "StatusStrip",
 }));
-// The chat's read mark has tests of its own (engine-task-read.test.ts).
-vi.mock("../src/gateway-read.ts", async (load) => ({
-  ...(await load<typeof GatewayReadModule>()),
-  useGatewayRead: () => {},
-}));
 vi.mock("../src/host/index.ts", () => ({
   createIosHost: () => {
     throw new Error("the unit tests start no iOS host");
@@ -105,6 +118,7 @@ vi.mock("../src/host/index.ts", () => ({
 
 beforeEach(() => {
   native.sheets = [];
+  native.state = "active";
   vi.mocked(impactAsync).mockClear();
   vi.mocked(notificationAsync).mockClear();
   stubAnimationFrames();
@@ -211,6 +225,52 @@ async function reconnected(chat: EngineChat) {
 }
 
 describe("a task's chat as it opens on the engine", () => {
+  it.each([false, true])(
+    "F-022 #6366: a reply under Control Center stays unread until the chat returns (marked on another device: %s)",
+    async (marked) => {
+      const pace = paced();
+      const { chat, renderer, send } = await drawn([[PAUSE, { type: "say", pieces: ["Clear."] }]], {
+        agent: { clock: pace.clock },
+      });
+      await send(NEXT);
+      await settle(() => chat.task().status === "running");
+      await act(async () => one(renderer, "composer-field").props.onChangeText("Next draft"));
+      await appGoes("inactive");
+      // The engine has processed every frame from this phone before the reply arrives.
+      await chat.me.client.read("devices.list", {});
+      await act(() => pace.next());
+      await settle(() => chat.task().status === "done");
+      expect(chat.sent("task.mark")).toEqual([]);
+      expect(chat.task().unread).toBe(true);
+      if (marked) {
+        const other = await peer(chat.address);
+        await connected(other.client);
+        for (const unread of [false, true])
+          await other.apply({
+            type: "markTask",
+            key: chat.key,
+            unread,
+            opened: false,
+            stamp: stamp(other.client),
+          });
+        await settle(() => chat.task().unreadMarker != null);
+      }
+      await appGoes("active");
+      if (!marked) await settle(() => chat.task().unread === false);
+      expect(chat.task().unread).toBe(marked);
+      expect(chat.sent("task.mark")).toHaveLength(marked ? 0 : 1);
+      expect(chat.sent("task.unseen")).toEqual([
+        { taskId: chat.key, unseen: true },
+        { taskId: chat.key, unseen: false },
+      ]);
+      expect(chat.me.sockets).toHaveLength(1);
+      expect(chat.me.sockets[0]!.sent).not.toContainEqual(
+        expect.objectContaining({ t: "unfollow", taskId: chat.key }),
+      );
+      expect(one(renderer, "composer-field").props.value).toBe("Next draft");
+    },
+  );
+
   it("#3220: a task the engine lists with no messages opens on its empty chat, with no loading view before its record comes", async () => {
     const chat = await engineChat([[]]);
     await chat.session.apply({ type: "closeSession", key: chat.key });
@@ -340,6 +400,54 @@ describe("your message on its way to the engine", () => {
     expect(impactAsync).toHaveBeenCalledExactlyOnceWith("light");
     expect(notificationAsync).toHaveBeenCalledExactlyOnceWith("error");
     expect(all(renderer, "outgoing")).toHaveLength(0);
+  });
+
+  it("#6319: a file the engine kept from a message taken back is in the box as a file, and goes with the next message under the engine's id", async () => {
+    const pace = paced();
+    const { chat, renderer, runtime, draft, send } = await drawn([[PAUSE], [], []], {
+      agent: { clock: pace.clock },
+    });
+    const { session, key } = chat;
+    await act(() =>
+      session.apply({
+        type: "sendMessage",
+        key,
+        text: "Plan Saturday",
+        mode: "auto",
+        attachmentIds: [],
+      }),
+    );
+    await settle(() => chat.task().status === "running");
+    const file = chat.files.add(
+      { fileName: "notes.txt", mimeType: "text/plain" },
+      NOTES.length,
+      () => toBase64(NOTES),
+    ).id;
+    const { messageId } = await act(() =>
+      session.apply({
+        type: "sendMessage",
+        key,
+        text: "Read these",
+        mode: "queue",
+        attachmentIds: [file],
+      }),
+    );
+    await settle(() => !!chat.me.client.record(key)?.messages.some((m) => m.id === messageId));
+    const back = await act(() => session.apply({ type: "takeBackMessage", key, messageId }));
+    const kept = back.attachments[0]!.id;
+    await act(async () => runtime.attached.putBack(draft(), back.attachments));
+    // No copy of it is here to preview.
+    expect(textOf(one(renderer, "attached-file"))).toContain("notes.txt");
+    expect(one(renderer, "attached-file").findAll((node) => "source" in node.props)).toEqual([]);
+    await act(() => pace.next());
+    await settle(() => chat.task().status !== "running");
+    await send(NEXT);
+    await settle(() => chat.sent("message.send").length === 3);
+    expect(chat.sent("message.send").at(-1)).toMatchObject({ text: NEXT, files: [kept] });
+    await settle(() => all(renderer, "outgoing").length === 0);
+    const sent = chat.me.client.record(key)!.messages.find((m) => m.text === NEXT)!;
+    expect(sent.files.map((each) => each.name)).toEqual(["notes.txt"]);
+    expect(all(renderer, "attached-file")).toHaveLength(0);
   });
 
   it("whose answer is lost, keeps its row while it waits for the connection, and is in the chat once, with nothing given back", async () => {

@@ -11,7 +11,8 @@ import { createElement } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { ImportBot } from "../src/bots/ImportBot.tsx";
-import { act, create, setUpRailWorld } from "./rail-harness.ts";
+import { forgetSheets } from "../src/kept-sheets.ts";
+import { act, create, type Instance, setUpRailWorld, textOf } from "./rail-harness.ts";
 
 setUpRailWorld();
 beforeEach(() => void vi.stubGlobal("innerHeight", 900));
@@ -78,4 +79,88 @@ it("#4240: the review checks the file's model again when new bots start on anoth
   await act(async () => tree.update(drawn({ ...first, accounts: moved })));
   expect(asked).toHaveLength(2);
   expect(JSON.stringify(lines())).toContain("Will be written");
+});
+
+it("a bot from a file whose agent can't ask before changes yet says so, and Add Bot waits until the person gives it full access", async () => {
+  const read = { gatewayId: "gw", target: 1, connectedAt: 1 };
+  const connection = {
+    ...{ ...initialState.connection, ...read, status: "connected" as const },
+    ...{ engine: true as const, computer: "PC", canOperate: true, canManage: true },
+  };
+  const invoked: { type: string }[] = [];
+  const drawnOn = async (cant: boolean) => {
+    // Each its own dialog: what the one before was left with is no part of it.
+    forgetSheets("gw");
+    const opencode = { ...account("opencode:opencode", true), provider: "opencode" };
+    const accounts: AccountsState = {
+      ...{ ...initialAccountsState, status: "ready", modelsStatus: "ready", readOn: read },
+      accounts: [{ ...opencode, ...(cant && { asksNotYet: true as const }) }],
+    };
+    const runsOn = { agent: "opencode", model: null, effort: null };
+    const bridge = {
+      getState: () => initialState,
+      subscribe: () => () => {},
+      send: async () => {},
+      attach: async () => ({ id: "file-1" }),
+      invoke: async (command: { type: string }) => {
+        if (command.type === "importBot") {
+          invoked.push(command);
+          return { kind: "not-sent", message: "Not now.", why: "unsent" };
+        }
+        return { model: "none", effort: "none", defaultModel: null, runsOn };
+      },
+    } as unknown as ClawtrateBridge;
+    let tree!: ReturnType<typeof create>;
+    await act(async () => {
+      const drawn = createElement(ImportBot, { connection, accounts, onClose: () => {} });
+      tree = create(createElement(BridgeProvider, { bridge, children: drawn }), {
+        createNodeMock: () => null,
+      });
+    });
+    const file = writeBotFile({
+      ...{ writtenBy: null, name: "Wren", label: null, picture: null, model: null },
+      ...{ effort: null, job: "Keeps my list.", instructions: {} },
+    });
+    const input = tree.root.findAll(({ type, props }) => type === "input" && props.type === "file");
+    await act(async () => {
+      const picked = new File([new Uint8Array(file)], "wren.json");
+      const event = { target: { files: [picked], value: "" } };
+      (input[0]!.props.onChange as (event: unknown) => void)(event);
+    });
+    const button = (is: Record<string, unknown>) =>
+      tree.root.findAllByProps(is).find(({ type }) => type === "button");
+    const add = () => button({ "data-testid": "import-add" })!;
+    const choice = (name: string) => button({ role: "radio", "aria-label": name });
+    const says = () =>
+      tree.root
+        .findAll(({ type }) => type === "h4" || type === "p")
+        .map(textOf)
+        .join(" ");
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(add()?.props.disabled).toBe(cant);
+      expect(choice("Ask me first") !== undefined).toBe(cant);
+    });
+    const press = async (of: Instance) => act(async () => (of.props.onClick as () => void)());
+    return { add, choice, says, press };
+  };
+
+  const at = await drawnOn(true);
+  const fact = "Asking before changes doesn't work with OpenCode on Windows yet.";
+  expect(at.says()).toContain(`${fact} To add Wren here, give it full access.`);
+  expect(at.add().props.disabled).toBe(true);
+  expect(at.choice("Ask me first")!.props.disabled).toBe(true);
+  await at.press(at.choice("Let it work without asking")!);
+  expect(at.says()).not.toContain("To add Wren here");
+  expect(at.says()).toContain(fact);
+  expect(at.add().props.disabled).toBe(false);
+  await at.press(at.add());
+  await vi.waitFor(() => expect(invoked).toMatchObject([{ name: "Wren", permissions: "full" }]));
+
+  // Where it can ask, there is nothing to choose, and nothing is sent of it.
+  const can = await drawnOn(false);
+  expect(can.says()).not.toContain("Ask before changes");
+  await can.press(can.add());
+  await vi.waitFor(() => expect(invoked).toHaveLength(2));
+  expect(invoked[1]).not.toHaveProperty("permissions");
 });

@@ -51,7 +51,7 @@ import {
   type TrashPlace,
 } from "../../src/index.ts";
 import { checkInstructions, findBots, repairBot } from "../../src/bots/index.ts";
-import { BOT_LABEL_CHANGED, BOT_NAME_CHANGED } from "../../src/wire/frames.ts";
+import { BOT_LABEL_CHANGED, BOT_NAME_CHANGED, BOT_REPLACED } from "../../src/wire/frames.ts";
 import type * as Scopes from "../../src/wire/scopes.ts";
 import {
   BEFORE_CLOSED_TO,
@@ -349,6 +349,20 @@ describe("F-026, F-038, F-039: a name or label held to the one its field opened 
     expect(await e.settle("notes")).toMatchObject({ label: "Mine" });
     expect(await label("Mine", null)).toMatchObject({ ok: true });
     expect(await e.settle("notes")).toMatchObject({ label: null });
+  });
+
+  it("#6490: refuses a setting chosen for a bot made at another time, and writes nothing", async () => {
+    const e = await engine();
+    await e.ready();
+    const bot = () => e.record.shell().bots.find((each) => each.id === "notes")!;
+    const { createdAt, permissions } = bot();
+    const to = permissions === "ask" ? "full" : "ask";
+    const choose = (madeAt: number) =>
+      e.command("bot.update", { botId: "notes", permissions: to, madeAt });
+    expect(await choose(createdAt - 1)).toMatchObject({ ok: false, reason: BOT_REPLACED });
+    expect(bot().permissions).toBe(permissions);
+    expect(await choose(createdAt)).toMatchObject({ ok: true });
+    expect(bot().permissions).toBe(to);
   });
 
   it("holds each field to its own: a name and a label changed apart are both kept", async () => {
@@ -1227,6 +1241,37 @@ describe("bots in the record", () => {
     });
     expect(shown()?.missingFolder).toBeUndefined();
     expect(JSON.parse(readFileSync(join(botsRoot, botId, "bot.json"), "utf8")).model).toBe("m-2");
+  });
+
+  it("#6327: a missing folder inside the person's own is shown in short, in the refusals and to every app, and the real one is looked at", async () => {
+    const home = tempDir("person-");
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("USERPROFILE", home);
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const botsRoot = join(home, "bots");
+    mkdirSync(botsRoot);
+    const record = testRecord(recordPath(), { botsRoot });
+    const botId = "bot-1";
+    const folder = join(botsRoot, botId);
+    const sign = process.platform === "win32" ? "%USERPROFILE%" : "~";
+    const short = join(sign, "bots", botId);
+    const reason = `Bot's folder is missing. Put it back at ${short}, or remove Bot.`;
+    commit(record, "bot.update", { botId, model: "m-1" });
+    expect(createBotResolver({ record, botsRoot, rules: "" }).missing(botId)).toBe(reason);
+
+    const read = botReaders({ record, botsRoot })["bot.file"]!;
+    const check = () => read({ botId, name: "AGENTS.md" }, new AbortController().signal);
+    expect(await check()).toEqual({ refused: reason });
+    await record.startWorker({ handlers: botEffectHandlers(record, botsRoot) }).drain();
+    const shown = () => record.shell().bots.find((bot) => bot.id === botId);
+    // An app puts this in its own sentence, and knows the refusal by the two being alike.
+    expect(shown()).toMatchObject({ status: "failed", missingFolder: short });
+
+    // The folder itself is still found where it is, never at its short form.
+    createBot(botsRoot, { id: botId, name: "Bot", job: "", agent: "codex", at: 0 });
+    expect(existsSync(folder)).toBe(true);
+    expect(await check()).not.toHaveProperty("refused");
+    expect(shown()?.missingFolder).toBeUndefined();
   });
 
   it.each([

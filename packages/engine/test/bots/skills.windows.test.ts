@@ -511,7 +511,7 @@ describe.runIf(process.platform === "win32")("a bot's skills on Windows, links r
       if (kind === "junction") {
         expect(readlinkSync(path)).toBe(target);
         rmdirSync(path);
-      } else rmSync(path, { recursive: true });
+      } else rmSync(path, { recursive: true, maxRetries: 8 });
       renameSync(`${path}-away`, path);
     });
   }

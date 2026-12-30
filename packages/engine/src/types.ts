@@ -1,6 +1,7 @@
-import type { UsageCount } from "@clawtrate/agents";
+import type { RequestAnswer, UsageCount } from "@clawtrate/agents";
 import type { DatabaseSync } from "node:sqlite";
 import type { KeptModel } from "./agents/models.ts";
+import type { AppView } from "./apps/apps.ts";
 import type { ChangesView } from "./bots/changes.ts";
 import type { DeletedView } from "./bots/deleted.ts";
 import type { MakeView } from "./bots/make.ts";
@@ -24,6 +25,7 @@ import type { T3View } from "./t3code/record.ts";
 import type { SubscriptionView } from "./subscriptions/record.ts";
 import type { StoredFile } from "./tools/put.ts";
 import type { KeptReaction } from "./tasks/marks.ts";
+import type { SaidIn } from "./tasks/said-after.ts";
 import type { Retry } from "./turns/retry.ts";
 import type { From, SaidThere, Speaker } from "./turns/speaker.ts";
 import type {
@@ -82,6 +84,8 @@ export interface Command {
    * server. Absent for the engine's own commands.
    */
   isTheirs?: (device: string | null) => boolean;
+  /** The device is an iPhone as far as the engine can tell (`Devices.phone`), said by the server. */
+  iPhone?: boolean;
   id: string;
   kind: string;
   payload: Payload;
@@ -93,9 +97,13 @@ export interface NewEvent {
   kind: string;
   taskId?: string;
   payload: Payload;
+  /** What only its projector is given: private words, or a size, the log must not keep. */
+  beside?: Payload;
 }
 
 export interface NewEffect {
+  /** An answer for the running turn alone, handed to it once this is written: never in `payload`. */
+  privateAnswer?: RequestAnswer;
   kind: string;
   taskId?: string;
   payload: Payload;
@@ -168,6 +176,25 @@ export interface MacYes {
 /** The models `agent`'s program lists on another computer, as it last said; undefined until then. */
 export type ModelsThere = (machineId: string, agent: string) => readonly KeptModel[] | undefined;
 
+/**
+ * What a bot ran on as the engine took a person's message: its turn runs on that, whatever the bot
+ * was changed to before it starts, or waits for the person (`turn.held`). `model`, `effort` and `fast`
+ * are the task's over the bot's. What the bot may do is never part of it: that is as it is now.
+ */
+export interface SentFor {
+  agent: string;
+  subscription: string;
+  /** The name the person had given that subscription; null for an agent's own. */
+  name: string | null;
+  /** The machine it was sent for; null for this engine's computer. */
+  worksOn: string | null;
+  model: string | null;
+  effort: string | null;
+  fast: boolean;
+  /** The bot asked before changes then. */
+  asks: boolean;
+}
+
 export interface StateView
   extends
     BotView,
@@ -177,6 +204,7 @@ export interface StateView
     MakeView,
     BotTeamView,
     BotTeamChatView,
+    AppView,
     CheckInView,
     ChangesView,
     DeletedView,
@@ -190,6 +218,7 @@ export interface StateView
     AskedUpdateView {
   readonly engineId: string;
   modelsThere: ModelsThere;
+  movingBots: ReadonlySet<string>;
   task(id: string): Task | undefined;
   /**
    * The tasks above `taskId` in its chain of starts, each with its bot, nearest first, as its own
@@ -198,7 +227,16 @@ export interface StateView
   chain(taskId: string): TaskChain;
   /** The bot's main task, if it has one. */
   mainTask(botId: string): Task | undefined;
+  /** The bot's tasks with a model or an effort of their own, archived ones too. */
+  tasksOnTheirOwn(botId: string): string[];
   messages(taskId: string): Message[];
+  /**
+   * Whether the message is a person's own and something below it in its task is part of a turn
+   * already: a reply, or a message that has begun a turn or gone into one. As its own turn begins, or
+   * as it is told to the running one, it takes the task's next place. Never when another message
+   * would then stand first that says something else of what the task is, such as a routine's.
+   */
+  overtaken(messageId: string): boolean;
   /**
    * The task's messages from here on: in one holding a conversation brought over, only what came
    * after the last line saying so.
@@ -217,7 +255,9 @@ export interface StateView
   /** The lines that say an add or a removal of a computer goes on (`computer-adds.ts`), in no order. */
   computersGoingOn(): { id: string; taskId: string; text: string }[];
   /** The receipt kept for the command `commandId`, if one came. */
-  receipt(commandId: string): Pick<Receipt, "kind" | "status" | "made" | "acceptedAt"> | undefined;
+  receipt(
+    commandId: string,
+  ): Pick<Receipt, "kind" | "status" | "made" | "acceptedAt" | "resultSequence"> | undefined;
   /**
    * The ids an accepted `task.start` made, `[task, message, first turn]`, for the message it sent:
    * the one record of a started task's brief from before handoffs were kept.
@@ -230,7 +270,7 @@ export interface StateView
   sentByClient(id: string): boolean;
   /** Whether the task is its bot's main one or began with a person's words: no routine's, no other bot's. */
   begunByPerson(taskId: string): boolean;
-  /** What the bot works without while it asks first, as a chat of its said last (`turn.asks-without`). */
+  /** What the bot works without while it asks first, as its program said last (`turn.asks-without`). */
   saidWithout(botId: string): string | undefined;
   /**
    * The first message (`turns/first-message.ts`) of the newest message the person sent into the
@@ -282,6 +322,13 @@ export interface StateView
   unknownFrom(taskId: string): (string | null)[];
   /** The device a chat's `accounts-ended` line names, by its id; undefined with none. */
   endedByDevice(taskId: string): string | undefined;
+  /**
+   * What a chat says in other words to someone who can't change its bot, by the ids of its messages
+   * and turns: where a bot moved here from and what it needs, and why a run didn't start.
+   */
+  saidByRole(taskId: string): string[];
+  /** Whether the person was given another role after the event `sequence`. */
+  roleChangedSince(person: string, sequence: number): boolean;
   /** The name of a paired device; undefined for one that isn't paired now. */
   deviceName(id: string): string | undefined;
   /** The name the original owner gave themselves; undefined until they do. */
@@ -346,8 +393,12 @@ export interface StateView
    * marked it so themselves, else null.
    */
   unreadOf(person: string): ReadonlyMap<string, number | null>;
+  /** A new message or request can leave an unread chat's manual mark unchanged. */
+  newsAfter(taskId: string, sequence: number): boolean;
   /** Those of these tasks that may be archived many at once at `now` (`tasks/at-rest.ts`), in order. */
   atRest(taskIds: readonly string[], now: number): string[];
+  /** Whether a person or a bot said something there after `sequence` (`tasks/said-after.ts`). */
+  saidAfter(sequence: number, where: SaidIn): boolean;
   /** Everyone's reactions on each of these messages that has any, by its id, in the order given. */
   reactionsOn(messageIds: readonly string[]): ReadonlyMap<string, readonly KeptReaction[]>;
   /** Who started each chat, by its id, of those that keep someone (`chatFrom`). */
@@ -374,6 +425,8 @@ export interface StateView
       moved?: KeptWriter;
     }
   >;
+  /** The message that sent `messageId` again, while it is there. */
+  sentAgain(messageId: string): string | undefined;
   /**
    * The product a chat was brought over from, and whether its bot goes on from what came over: it
    * does where the person is known to have written in it, but for a line that says otherwise.
@@ -407,6 +460,8 @@ export interface StateView
    */
   untoldLines(taskId: string): string[];
   turn(id: string): Turn | undefined;
+  /** Which of these finished turns received a routine brief but posted none. */
+  noBriefTurns(ids: string[]): Set<string>;
   /** The task's running turn, if it has one. */
   runningTurn(taskId: string): Turn | undefined;
   /** The running turns of the bot's tasks. */
@@ -434,6 +489,8 @@ export interface StateView
   turnsAt(taskId: string, at: number): Turn[];
   /** The message's own turn: never a retry of it, which is kept apart from the message's actions. */
   turnOfMessage(messageId: string): Turn | undefined;
+  /** Whether a retry without a destination would move a failed message to another plan or computer. */
+  retriesAfterMove(taskId: string, commandId: string, again: string | undefined): boolean;
   /** Whether a message of the task was sent for another machine. */
   sentElsewhere(taskId: string): boolean;
   /** The task's latest turn, of any status, a retry included. */
@@ -446,6 +503,24 @@ export interface StateView
   pendingRetries(
     of: { taskId: string } | { botId: string } | { messageId: string } | { subscriptionId: string },
   ): Retry[];
+  /**
+   * The subscription a turn may run on, never another: that of the failed turn its message was sent
+   * again as (`message.send`'s `asRun`). It starts only while its bot still works on that turn's
+   * computer too. One that ended before its agent had its message keeps it. Undefined for any other.
+   */
+  heldTo(turnId: string): string | undefined;
+  /** What a person's message was sent for, on a turn that waits or runs (`SentFor`). */
+  sentFor(turnId: string): SentFor | undefined;
+  /** What a message a person sends to the task now is sent for; `botId`: to a new task of that bot. */
+  sendsFor(taskId: string, botId?: string): SentFor | undefined;
+  /** What a message sent into a run, or an answer it was given, was sent for, until that is over. */
+  steerSentFor(messageId: string): SentFor | undefined;
+  /** What a running turn began on; undefined for one begun before that was kept. */
+  beganOn(turnId: string): SentFor | undefined;
+  /** The same as it begins, by its `turn.begin`'s payload. */
+  startsOn(turnId: string, begins: Payload): SentFor | undefined;
+  /** Such an ended turn of the task, when the command `commandId` sends its message again. */
+  heldRun(taskId: string, commandId: string): string | undefined;
   /** The folder a named subscription was confirmed on when the turn began; null with none kept. */
   turnHome(turnId: string): string | null;
   /**
@@ -479,6 +554,13 @@ export interface StateView
   pendingHandoffsTo(botId: string): Handoff[];
   /** The task's own binding, if a tool started it. */
   handoffOf(taskId: string): Handoff | undefined;
+  /** The team routine behind a message_task message after its sender was deleted. */
+  detachedWrite(messageId: string): { id: string | null; taskId: string } | undefined;
+  /** The team routine behind a helper's first message after its handoff was deleted. */
+  detachedTeam(
+    taskId: string,
+    messageId: string,
+  ): { id: string | null; taskId: string } | undefined;
   /** How the run a `message_bot` call started in `taskId` ended, as the call's item says it. */
   targetEnd(taskId: string): TargetEnd | undefined;
   /** The step `itemId` of the turn, as kept. */
@@ -488,6 +570,8 @@ export interface StateView
    * not fit.
    */
   itemInput(turnId: string, itemId: string): unknown;
+  /** Those of the commands of these turns, each by its turn's id, a NUL and its own. */
+  commandInputs(turnIds: readonly string[]): ReadonlyMap<string, unknown>;
   /**
    * The turn's calls that name a task they started, and its calls of `message_bot`, as the engine
    * proved them, that name none and were never done: in the order made, one that failed last.
@@ -505,6 +589,8 @@ export interface StateView
    * The same condition the reach of its links goes by.
    */
   personWrote(id: string): boolean;
+  /** Ordinary waiting messages in send order, newest first, across all history pages. */
+  queuedForSettle(taskId: string): string[];
   /** Whether the message was given to the agent's program: it has the handover mark. */
   given(id: string): boolean;
   /**
@@ -521,7 +607,8 @@ export interface StateView
    */
   personSpokeIn(turnId: string, after?: number): boolean;
   /**
-   * The bot's run that failed last, across its tasks, and whether one that began later finished.
+   * The bot's run that failed last, or that Clawtrate stopped at its time limit, across its tasks,
+   * and whether one that began later finished.
    * `same`: one begun later on that run's own model and subscription finished or is still going.
    */
   newestFailed(botId: string): { id: string; since: boolean; same: boolean } | undefined;
@@ -537,9 +624,15 @@ export interface StateView
   answeredBy(turnId: string, id: string): string | null;
   /** The task's requests still open, oldest first. */
   openRequests(taskId: string): AgentRequest[];
-  /** Every chat's open requests, one of a running turn before others, then oldest first. */
+  /**
+   * Every chat's open requests that still take an answer (`STILL_ASKS`), one of a running turn
+   * before others, then oldest first.
+   */
   everyOpenRequest(): AgentRequest[];
-  /** The questions still open that other runs of the turn's routine asked; none for any other turn. */
+  /**
+   * The questions still open that other runs of the turn's routine asked and no longer wait on: each
+   * has ended or gave way to a planned one. None for any other turn.
+   */
   routineQuestions(turnId: string): AgentRequest[];
   /** Every request of the turn, in the order they came. */
   requestsOf(turnId: string): AgentRequest[];
@@ -549,6 +642,11 @@ export interface StateView
   sendingMail(): AgentRequest[];
   /** Every email card a live call has open on the account, still waiting for the person. */
   waitingMail(connectionId: string): AgentRequest[];
+  /**
+   * Every open card of a draft whose bot can't save one on its account any more: the access was
+   * turned off, removed or set before the bot changed, or went with the account.
+   */
+  draftsWithoutAccess(): AgentRequest[];
   /**
    * Every email card still open for the person, oldest first. At start, before any call can open
    * one, these are the cards a process that ended left waiting, which nothing can send any more.
@@ -560,6 +658,8 @@ export interface StateView
   unfinishedTurns(): Turn[];
   /** The turn's latest attempt to start its work; undefined before its first began. */
   attempt(turnId: string): TurnAttempt | undefined;
+  /** The subscriptions the task's finished turns ran on with `model`, each once. */
+  finishedOn(taskId: string, model: string): string[];
   /**
    * What the worker had taken to give a turn's agent here, a message or an answer, and has no
    * outcome of: read at a start, before the worker runs, what the last process was giving as it
@@ -570,6 +670,11 @@ export interface StateView
     messageId?: string;
     requestId?: string;
   }[];
+  /**
+   * The private answers the last process took and never wrote the end of, read at a start, before the
+   * worker runs. `maybe`: their handoff had begun, so the program may have them.
+   */
+  privateAtStop(): { taskId: string; turnId: string; requestId: string; maybe: boolean }[];
   /** The turn's first attempt that began: its time limit counts from then, on what it began on. */
   firstAttempt(turnId: string): TurnAttempt | undefined;
   /**
@@ -598,6 +703,13 @@ export interface StateView
    */
   waitingMessages(taskId: string): Set<string>;
   /**
+   * Messages waiting behind a remote turn, with no turn of their own yet for unhanded steers. `now`:
+   * sent with Send now.
+   */
+  waitingBehind(
+    turn: Turn,
+  ): { messageId: string; turnId: string | null; given: boolean; now: boolean }[];
+  /**
    * The turns waiting in the task of `message`, for the computer its run was on, in the order they
    * go, but for one being started already. `later`: that turn's message was accepted after `message`. `now`: it came back from a run
    * the person sent it into with Send now, and goes ahead of the rest.
@@ -612,12 +724,12 @@ export interface StateView
   macYes(botId: string): MacYes;
   /** The bytes of the files handed over or put in the task so far. */
   taskFileBytes(taskId: string): number;
-  /** The first file the task's bot handed over in it with these bytes, by their hash. */
-  handedFile(taskId: string, hash: string): string | undefined;
-  /** The files the task's bot handed over in the turn, in order, each with the hash of its bytes. */
-  filesHandedIn(taskId: string, turnId: string): (HandedFile & { hash: string })[];
-  /** The delivery most recently handed or linked at this path in the task. */
-  handedAtPath(taskId: string, pathHash: string): string | undefined;
+  /** The file last handed over in the task from this path with these bytes, by their hash. */
+  handedFile(taskId: string, path: string, hash: string): string | undefined;
+  /** The files the task's bot handed over in the turn, in order, each with its time and the hash of its bytes. */
+  filesHandedIn(taskId: string, turnId: string): (HandedFile & { hash: string; at: number })[];
+  /** The delivery of the file at this path most recently handed or linked in the task. */
+  handedAtPath(taskId: string, path: string): string | undefined;
   /** A file of a task by its id: handed over, put, or sent with a person's message. */
   storedFile(id: string): StoredFile | undefined;
   /** The SHA-256 of that file's bytes, by which the engine keeps them. */
@@ -679,6 +791,8 @@ export interface ChatNote {
   team: string;
   /** The task of the same bot whose request was last given what was said before. */
   before?: string;
+  /** The person was asked first, so it stops at what their card listed. */
+  asked?: true;
   said: SaidThere;
 }
 
@@ -689,6 +803,7 @@ export type KeptChatNote = ChatNote &
 /** A file a task's bot handed over; `updates`: the earlier delivery it takes the place of. */
 export interface HandedFile {
   id: string;
+  app?: string;
   name: string;
   type: string;
   updates?: string;
@@ -719,7 +834,7 @@ export type Decision =
 export type Decider = (state: StateView, command: Command, newId: () => string) => Decision;
 
 /** Changes the state rows for one event, inside the command's transaction. */
-export type Projector = (db: DatabaseSync, event: StoredEvent) => void;
+export type Projector = (db: DatabaseSync, event: StoredEvent, beside: Payload) => void;
 
 export interface CommitResult {
   /** False for an earlier decision or a conflict with an account or grant command id. */
@@ -738,6 +853,8 @@ export interface Snapshot {
   requests: AgentRequest[];
   /** True when older messages were left out: `task.history` reads them. */
   earlier: boolean;
+  /** Of those left out, the person's own that still wait for their turn, in their order. */
+  waits?: Message[];
   /** The calls of its messages, those started among them, and any call on (`pageCalls`). */
   calls: Call[];
 }
@@ -755,7 +872,7 @@ export type Reader = (
   db: DatabaseSync,
   payload: Payload,
   state: StateView,
-) => { value: unknown } | { refused: string };
+) => { value: unknown } | { refused: string; oldest?: string };
 
 export type FollowResult =
   | { mode: "events"; events: StoredEvent[] }

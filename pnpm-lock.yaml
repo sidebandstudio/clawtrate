@@ -417,6 +417,9 @@ importers:
 
   packages/ui:
     dependencies:
+      '@clawtrate/agents':
+        specifier: workspace:*
+        version: link:../agents
       '@clawtrate/core':
         specifier: workspace:*
         version: link:../core

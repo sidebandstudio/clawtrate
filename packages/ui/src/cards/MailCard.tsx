@@ -97,7 +97,7 @@ export function MailCardView({
             it is its name and size. */}
         {mail.files !== undefined && mail.files.length > 0 && (
           <div className="mail-files" role="group" aria-label="Files">
-            <MessageFiles taskKey={env.taskKey} files={mail.files} />
+            <MessageFiles taskKey={env.taskKey} files={mail.files} sender={null} />
           </div>
         )}
       </MailLetter>

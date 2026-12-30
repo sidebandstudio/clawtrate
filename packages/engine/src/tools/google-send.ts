@@ -39,7 +39,8 @@ import {
 } from "../wire/frames.ts";
 import { wordsMayUse } from "../turns/speaker.ts";
 import { shownName } from "../bots/index.ts";
-import { EMAIL, type OutgoingFile, outgoingName, readOutgoing } from "./outgoing.ts";
+import { keysReviewed } from "./key-review.ts";
+import { EMAIL, type OutgoingFile, outgoingName, outgoingParts, readOutgoing } from "./outgoing.ts";
 import {
   attempts,
   defineTool,
@@ -588,6 +589,23 @@ export function sendGmail(use: GoogleUse) {
         if (why === "model") return refuse(modelRefused(context));
         if (why !== "ask") return refuse(refusal(why, from));
         const since = record.view((state) => state.grantSince(connectionId, botId, "send"));
+        if (files.length) {
+          await keysReviewed(
+            context,
+            paths.map((path, at) => ({
+              parts: outgoingParts(context, path),
+              bytes: () => bytes[at]!,
+            })),
+            { email: [...email.to, ...email.cc, ...email.bcc].join(", ") },
+          );
+          if (
+            signal.aborted ||
+            !wordsMay(context, connectionId) ||
+            grantNow(since) !== "ask" ||
+            renamed()
+          )
+            return refuse(halted);
+        }
         turnId = runningTurn(context);
         // The copies are kept before the card opens: what the person opens is what goes.
         try {

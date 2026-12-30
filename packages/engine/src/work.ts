@@ -26,6 +26,7 @@ import { WebSocket, type RawData } from "ws";
 import {
   ASK_LABEL_MAX_CHARS,
   ASK_PROMPT_MAX_CHARS,
+  asksNotYet,
   CantAskEveryTimeError,
   FolderSettingsError,
   type SettingsRefusal,
@@ -69,6 +70,7 @@ import {
   type Receiving,
   writeFailed,
 } from "./carry.ts";
+import { asksNotYetLine, fullNotAllowedLine } from "./bots/ask-words.ts";
 import { CANT_ASK_REFUSED, updateToAskLine } from "./devices/roles.ts";
 import { HomeInUseError, prepareHome } from "./home.ts";
 import { keyedSocket, keyUrl, pinnedSocket, showsKey } from "./key-check.ts";
@@ -255,7 +257,10 @@ const HIDDEN = "[hidden]";
 export class Said extends Error {}
 /** A refusal the home says in words of its own: these are for one from before it could. */
 class SaidThere extends Said {
-  readonly why: { readonly cantAsk: true } | { readonly folderSettings: SettingsRefusal };
+  readonly why:
+    | { readonly cantAsk: true }
+    | { readonly asksNotYet: true; readonly fullNotAllowed?: true }
+    | { readonly folderSettings: SettingsRefusal };
 
   constructor(why: SaidThere["why"], message: string) {
     super(message);
@@ -1255,6 +1260,7 @@ export function startWork(options: WorkOptions): Work {
         moves: boolean;
         /** The home said there too that a bot moved to it keeps its weekly limit. */
         movesWeekLimit: boolean;
+        routineFiles: boolean;
         /** And that a bot moved to it goes on asking before each use of a tool. */
         askFirst: boolean;
         /** Which of `MOVED_LIMITS` it said a bot moved to it arrives with. */
@@ -1263,6 +1269,10 @@ export function startWork(options: WorkOptions): Work {
         names: DiskNames;
         /** The home's version, as its welcome said it. */
         version?: string;
+        /** Tells the home of this computer's programs, and of whether its limit leaves out full access. */
+        says?: () => void;
+        /** Whether it does, as the home was last told. */
+        fullNotAllowed?: boolean;
       }
     | undefined;
   let wake = (): void => {};
@@ -1565,7 +1575,8 @@ export function startWork(options: WorkOptions): Work {
       Buffer.byteLength(JSON.stringify({ t: "work", body })) <= WORK_FRAME_BYTES;
     /** Whether the event went home, whole or with less of it. */
     const sendEvent = (sid: string, event: AgentEvent): boolean => {
-      const body = { kind: "event", sid, event };
+      const whole = event.type === "message" && !event.streaming && !event.unfinished;
+      const body = { kind: "event", sid, event: whole ? { ...event, whole: true } : event };
       if (fits(body)) return (send(body), true);
       // What can't go whole goes without its call's input and detail, or its text cut.
       let less: AgentEvent = event;
@@ -1703,7 +1714,8 @@ export function startWork(options: WorkOptions): Work {
         case "respond": {
           const response = responseOf(input);
           if (!held.requests.get(response.requestId)?.()) throw new Said(REFUSED);
-          return session.respond(response);
+          const given = await session.respond(response);
+          return { given: given || [response.requestId] };
         }
         case "close":
           dropIncoming(held);
@@ -1842,7 +1854,10 @@ export function startWork(options: WorkOptions): Work {
     if (joined.leaving === true && !link.leaving) {
       link.leaving = true;
       link.socket.send(LEAVE);
+      return;
     }
+    if (link.fullNotAllowed === undefined || link.leaving) return;
+    if (pastLimit("full-access", state?.limit ?? null) !== link.fullNotAllowed) link.says?.();
   };
 
   /**
@@ -1952,6 +1967,7 @@ export function startWork(options: WorkOptions): Work {
           served: serving,
           moves: frame.moves === true,
           movesWeekLimit: frame.movesWeekLimit === true,
+          routineFiles: frame.routineFiles === true,
           askFirst: typeof frame.askFirst === "object",
           movesLimits: Array.isArray(frame.movesLimits) ? frame.movesLimits : [],
           names: {
@@ -1973,7 +1989,15 @@ export function startWork(options: WorkOptions): Work {
         // It takes the files of a message (`takeFiles`), and offers a file its bot sends (`offerIn`).
         // It closes one link before it dials the next, whichever program here does (`holdLink`).
         const does = { asksWhenTold: true, takesFiles: true, sendsFiles: true, oneLink: true };
-        out({ kind: "agents", agents: offered(), ...does });
+        /** Its programs, and whether its limit leaves out full access: said again once that changes. */
+        const says = (more: object = {}) => {
+          const fullNotAllowed = pastLimit("full-access", now()?.limit ?? null);
+          if (link?.socket === socket) link.fullNotAllowed = fullNotAllowed;
+          const limited = fullNotAllowed && { fullNotAllowed };
+          out({ kind: "agents", agents: offered(), ...does, ...limited, ...more });
+        };
+        link.says = says;
+        says();
         // Then what each one's own sign-in here is, once looked at, and again whenever the home
         // asks: it moves a bot here only onto one signed in (#2534). With them the models each
         // lists, which a bot here is held to. One look at a time.
@@ -1984,7 +2008,7 @@ export function startWork(options: WorkOptions): Work {
           void looksHere(agents, env, home, signal).then(({ signIns, models }) => {
             looking = false;
             if (link?.socket === socket && Object.keys(signIns).length > 0)
-              out({ kind: "agents", agents: offered(), ...does, signIns, models });
+              says({ signIns, models });
           });
         };
         look();
@@ -2056,7 +2080,14 @@ export function startWork(options: WorkOptions): Work {
     // Where this computer runs the home's bots, as `open` names each one's folder.
     const parent = walk(botsRoot, [joined.engineId], true)!.at(-1)!.path;
     const { movesWeekLimit, askFirst, movesLimits, names } = linked;
-    const takes = [movesWeekLimit, askFirst, movesLimits, names, signal] as const;
+    const takes = [
+      movesWeekLimit,
+      askFirst,
+      movesLimits,
+      names,
+      signal,
+      linked.routineFiles,
+    ] as const;
     return { own: options.own, linked, parent, key: joinKey(joined), takes };
   };
 
@@ -2098,8 +2129,19 @@ export function startWork(options: WorkOptions): Work {
       const cwd = walk(botsRoot, [engineId, asked.botId], true)!.at(-1)!.path;
       const whose = `${engineId}/${asked.botId}`;
       const most = stricter(asked.permissionMode, state.limit);
+      const says = adapter.capabilities();
+      if (asksNotYet(says)) {
+        const program = AGENT_NAMES[asked.agent as BotAgent];
+        // Whatever the bot is set to: only full access would do, and this computer doesn't allow it.
+        if (pastLimit("full-access", state.limit))
+          throw new SaidThere(
+            { asksNotYet: true, fullNotAllowed: true },
+            fullNotAllowedLine(program),
+          );
+        if (most === "ask") throw new SaidThere({ asksNotYet: true }, asksNotYetLine(program));
+      }
       // The most the agent offers within it: an agent is never given a mode it doesn't enforce.
-      const offered = adapter.capabilities().permissionModes;
+      const offered = says.permissionModes;
       const permissionMode =
         most && MODES.slice(0, MODES.indexOf(most) + 1).findLast((mode) => offered.includes(mode));
       if (most !== undefined && permissionMode === undefined) {

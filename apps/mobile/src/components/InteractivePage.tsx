@@ -9,14 +9,15 @@
 // desktop's rules (`packages/ui/src/work/page-edits.ts`): the latest version once it can be read,
 // and the last that worked when a later one doesn't start.
 
-import { toBase64, type ChatFile, type TranscriptItem } from "@clawtrate/core";
-import pageHost from "clawtrate-page-host";
-import { requireNativeView } from "expo";
+import { pageValuesOf, toBase64, type ChatFile, type TranscriptItem } from "@clawtrate/core";
 import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
-import { AccessibilityInfo, Modal, View, type ViewProps } from "react-native";
-import WebView, { type WebViewMessageEvent, type WebViewNavigation } from "react-native-webview";
+import { AccessibilityInfo, Modal, View } from "react-native";
+import type WebView from "react-native-webview";
+import type { WebViewMessageEvent } from "react-native-webview";
 import { readBotFile } from "../bot-files.ts";
 import { ShowPageContext } from "../file-links.ts";
+import { appRights, APPS_WORDS } from "../presentation/apps.ts";
+import { refusalWords } from "../presentation/composer.ts";
 import { samePreviewConnection } from "../presentation/document-previews.ts";
 import { useLiveFrame } from "../../../../packages/ui/src/work/live-frame.ts";
 import {
@@ -32,9 +33,12 @@ import {
   versionsOf,
   versionStarted,
 } from "../../../../packages/ui/src/work/page-edits.ts";
+import { OFFERS_SAVE_AS_APP } from "../../../../packages/ui/src/work/save-as-app.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { useClawtrateState, useRuntime } from "../runtime.ts";
 import { S, useTheme } from "../theme/index.ts";
+import { AppCard } from "./AppCard.tsx";
+import { pageColours, PageSlot, PageWebView } from "./PageWebView.tsx";
 import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
 import { Button, SHEET_TURNS, Txt } from "./ui.tsx";
 
@@ -47,17 +51,6 @@ export const PAGE_WORDS = {
   stopped: "This page stopped working.",
   tryAgain: "Try again",
 } as const;
-
-/** Where an expanded page shows: the app's native slot (`ClawtratePageSlot.swift`). */
-const Slot = requireNativeView<ViewProps & { page: string }>("ClawtratePageSlot");
-
-const source = { html: pageHost };
-// Every address reaches the handler below, which refuses all but the two documents the page
-// itself is. An address outside `originWhitelist` would be handed to the system to open instead.
-const origins = ["*"];
-/** The host document, and the frame inside it. Nothing else loads, in either. */
-export const refuseNavigation = ({ url }: WebViewNavigation) =>
-  url === "about:blank" || url === "about:srcdoc";
 
 type Read =
   | { status: "shown"; source: string }
@@ -80,16 +73,28 @@ const titleOf = (file: ChatFile) => file.name.replace(/\.html?$/i, "");
 /**
  * Loaded only when a chat has a page (`BotFiles.tsx`), as the desktop viewer is. A page that
  * revises one earlier in the chat is drawn there, in its place, and here only says so once it
- * has started.
+ * has started. A page that is an app is drawn as that app.
  */
 export default function InteractivePage(props: Props) {
+  const { app } = props.file;
+  return app === undefined ? (
+    <PageInChat {...props} />
+  ) : (
+    <AppCard taskKey={props.taskKey} file={{ ...props.file, app }} onScreen={props.onScreen} />
+  );
+}
+
+function PageInChat(props: Props) {
   const { taskKey, file } = props;
   const { redact } = useRuntime();
   useEditsTick();
   const items = useClawtrateState().transcripts[taskKey]?.items ?? NO_ITEMS;
   // Named as the chat's own rows are, with every credential this host holds scrubbed out.
   const files = useMemo(
-    () => pageFiles(items).map((each) => ({ ...each, name: redact(each.name) })),
+    () =>
+      pageFiles(items)
+        .filter((each) => each.app === undefined)
+        .map((each) => ({ ...each, name: redact(each.name) })),
     [items, redact],
   );
   const first = firstVersion(files, file.artifactId);
@@ -155,8 +160,14 @@ function PageSheet({
   /** The page's latest version, also when it didn't start. */
   latest: string;
 }) {
-  const { send, client } = useRuntime();
-  const { c, scheme } = useTheme();
+  const { send, client, redact } = useRuntime();
+  const state = useClawtrateState();
+  const [toApps, setToApps] = useState<{ busy: boolean; failed: string | null }>({
+    busy: false,
+    failed: null,
+  });
+  const theme = useTheme();
+  const { c } = theme;
   // The slot finds the WebView by this, so it is this page's alone.
   const webId = `interactive-page-web-${useId()}`;
   const [expanded, setExpanded] = useState(false);
@@ -185,7 +196,20 @@ function PageSheet({
   const [height, setHeight] = useState(240);
   const [ready, setReady] = useState(false);
   const [started, setStarted] = useState(false);
+  /** Whether a person can do something on it, so whether it is worth saving as an app. */
+  const [controls, setControls] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  // Saving replaces the page in this chat, so only its writer can do it.
+  const canSaveAsApp =
+    OFFERS_SAVE_AS_APP &&
+    controls &&
+    failure === null &&
+    state.apps &&
+    appRights(state).manage &&
+    !state.connection.onlyReads &&
+    !Object.values(state.tasksByBot).some((tasks) =>
+      tasks.some((task) => task.key === taskKey && task.cantWrite),
+    );
   const [slow, setSlow] = useState(false);
   // The version drawn when iOS ended the page's process: the next one drawn loads the page anew.
   const [lostOn, setLostOn] = useState<string | null>(null);
@@ -224,17 +248,13 @@ function PageSheet({
     setFailure(null);
     setSlow(false);
     setStarted(false);
+    setToApps({ busy: false, failed: null });
     web.current?.injectJavaScript(
       `window.page?.open(${JSON.stringify({ source: shown, title, version })}); true;`,
     );
   }, [ready, shown, title, version]);
   // After the page opens, and again whenever the theme changes, as the desktop does.
-  const colours = `${scheme === "dark"},${JSON.stringify({
-    "--background": c.bg,
-    "--foreground": c.text,
-    "--muted-foreground": c["text-muted"],
-    "--primary": c.accent,
-  })}`;
+  const colours = pageColours(theme);
   useEffect(() => {
     if (ready) web.current?.injectJavaScript(`window.page?.look(${colours}); true;`);
   }, [ready, colours]);
@@ -274,6 +294,8 @@ function PageSheet({
       height?: unknown;
       error?: unknown;
       escape?: unknown;
+      kept?: unknown;
+      controls?: unknown;
     };
     try {
       data = JSON.parse(nativeEvent.data);
@@ -292,10 +314,19 @@ function PageSheet({
     } else if (data.error === true) {
       if (unproven === null) setFailure(PAGE_WORDS.stopped);
       else failVersion(unproven);
+    } else if (data.kept !== undefined && toApps.busy && ready && !failure) {
+      const { gatewayId, target } = client.store.get().connection;
+      // Its row is that app from then on (`AppCard.tsx`).
+      send({
+        ...{ type: "savePageAsApp", key: taskKey, artifactId: version! },
+        values: pageValuesOf(data.kept) ?? [],
+        stamp: { gatewayId, target },
+      }).catch((error: unknown) => setToApps({ busy: false, failed: refusalWords(error, redact) }));
     } else if (typeof data.height === "number" && Number.isFinite(data.height)) {
       setStarted(true);
       setSlow(false);
       setHeight(Math.min(16000, Math.max(80, Math.ceil(data.height))));
+      setControls(data.controls === true);
     }
   };
   useEffect(() => {
@@ -305,6 +336,11 @@ function PageSheet({
     setSlow(false);
     web.current?.reload();
   }, [lostOn, version]);
+  // With what the person set on it, which only the page's own document has.
+  const saveToApps = () => {
+    setToApps({ busy: true, failed: null });
+    web.current?.injectJavaScript("window.page?.keep(); true;");
+  };
   const restart = () => {
     setFailure(null);
     setStarted(false);
@@ -436,12 +472,9 @@ function PageSheet({
             marginHorizontal: -12,
           }}
         >
-          <WebView
+          <PageWebView
             ref={web}
             testID={webId}
-            source={source}
-            originWhitelist={origins}
-            onShouldStartLoadWithRequest={refuseNavigation}
             onMessage={message}
             onError={() => setFailure(PAGE_WORDS.stopped)}
             onContentProcessDidTerminate={() => {
@@ -449,25 +482,25 @@ function PageSheet({
               setLostOn(version);
               setFailure(PAGE_WORDS.stopped);
             }}
-            javaScriptEnabled
-            javaScriptCanOpenWindowsAutomatically={false}
-            setSupportMultipleWindows={false}
-            allowFileAccess={false}
-            allowFileAccessFromFileURLs={false}
-            allowUniversalAccessFromFileURLs={false}
-            allowsLinkPreview={false}
-            allowsBackForwardNavigationGestures={false}
-            mediaPlaybackRequiresUserAction
-            dataDetectorTypes="none"
-            incognito
-            cacheEnabled={false}
             // Inline the page is as tall as it is, so the chat takes every vertical swipe.
             scrollEnabled={expanded}
-            bounces={false}
-            containerStyle={{ backgroundColor: "transparent" }}
-            style={{ backgroundColor: "transparent" }}
           />
         </View>
+      )}
+      {toApps.failed !== null && (
+        <Txt testID="interactive-page-app-failed" size={S["text-sm"]} color="text-muted">
+          {toApps.failed}
+        </Txt>
+      )}
+      {canSaveAsApp && (
+        <Button
+          small
+          label={APPS_WORDS.saveAsApp}
+          spoken={`Save ${title} as an app`}
+          busy={toApps.busy}
+          testID="interactive-page-save-app"
+          onPress={saveToApps}
+        />
       )}
       {expanded && (
         <Modal
@@ -486,7 +519,7 @@ function PageSheet({
             <ClockRow style={{ paddingHorizontal: S["space-4"], paddingVertical: S["space-2"] }}>
               {tools(true)}
             </ClockRow>
-            <Slot page={webId} style={{ flex: 1 }} />
+            <PageSlot page={webId} style={{ flex: 1 }} />
           </ScreenFrame>
         </Modal>
       )}

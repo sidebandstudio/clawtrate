@@ -21,6 +21,13 @@ export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 export const MAX_ATTACHMENTS_PER_MESSAGE = 20;
 /** Most files the host keeps waiting at once, counting ones still arriving. */
 export const MAX_PENDING_ATTACHMENTS = 64;
+/** Most files a page may name as its drafts' and kept messages' (`sweepAttachments`). */
+export const MAX_SWEPT_ATTACHMENTS = 1_024;
+/**
+ * Of files a host was to write to its disk, those that are `there`, and those the disk was too `full`
+ * for; the rest aren't there for another reason. Null from a host with no place for any.
+ */
+export type StoredAttachments = { there: string[]; full: string[] } | null;
 /** Bytes the host keeps waiting at once, counting ones still arriving. */
 export const MAX_PENDING_ATTACHMENT_BYTES = 32 * 1024 * 1024;
 /**
@@ -65,6 +72,9 @@ export function attachmentLimit(mimeType: string): number {
 
 const MIME_PATTERN = /^[\w.+-]{1,64}\/[\w.+-]{1,128}$/;
 
+/** Beside a file whose name can't be sent: a character it holds, or its length. */
+export const NAME_NOT_SENT = "Its name can't be sent. Rename the file, then add it again.";
+
 /** A file name and type a renderer may supply. Rejected, not rewritten, when malformed. */
 export function validateAttachmentMeta(
   fileName: unknown,
@@ -77,7 +87,7 @@ export function validateAttachmentMeta(
     /[/\\]/.test(fileName) ||
     [...fileName].some((char) => char.charCodeAt(0) < 0x20)
   ) {
-    throw new Error("invalid file name");
+    throw new Error(NAME_NOT_SENT);
   }
   if (typeof mimeType !== "string" || !MIME_PATTERN.test(mimeType))
     throw new Error("invalid file type");
@@ -217,8 +227,9 @@ export class AttachmentStore {
     base64: string,
     homeId?: string,
     page?: number,
+    id = this.options.newId(),
   ): AttachmentInfo {
-    const info: AttachmentInfo = { id: this.options.newId(), fileName, mimeType, sizeBytes };
+    const info: AttachmentInfo = { id, fileName, mimeType, sizeBytes };
     this.entries.set(info.id, {
       ...(homeId && { homeId }),
       ...(page !== undefined && { page }),
@@ -232,6 +243,20 @@ export class AttachmentStore {
       expiresAt: this.options.now() + this.options.ttlMs,
     });
     return info;
+  }
+
+  /** A file the store holds and whose it is, for a host that keeps it elsewhere too (`holdAgain`). */
+  held(id: string): { info: AttachmentInfo; content: string; homeId?: string } | undefined {
+    const entry = this.entries.get(id);
+    if (!entry) return undefined;
+    const { info, attachment, homeId } = entry;
+    return { info, content: attachment.content, ...(homeId && { homeId }) };
+  }
+
+  /** Holds such a file again under the id it had. Checked as a new one is. */
+  holdAgain(info: AttachmentInfo, content: string, homeId?: string, page?: number): void {
+    const { fileName, mimeType } = this.check(info, info.sizeBytes);
+    this.keep(fileName, mimeType, info.sizeBytes, content, homeId, page, info.id);
   }
 
   /** Engine-held files are checked by their own viewer. Only host-held files share this store. */

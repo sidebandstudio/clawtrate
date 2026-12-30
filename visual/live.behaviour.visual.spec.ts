@@ -96,6 +96,42 @@ async function setOutbox(page: Page, change: (message: OutgoingMessage) => Outgo
 }
 
 test.describe("sending", () => {
+  test("#7428: Up in a shared chat brings back only your own message", async ({ page }) => {
+    await open(page, "composer");
+    const history = (mine: boolean) =>
+      page.evaluate((mine) => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => {
+          const key = "agent:otto:disk-space";
+          const chat = state.transcripts[key]!;
+          const row = (id: string, text: string) => ({
+            id,
+            messageId: id,
+            role: "user" as const,
+            blocks: [{ kind: "text" as const, text }],
+            timestamp: Date.now(),
+            model: null,
+          });
+          const items = [
+            ...(mine ? [{ ...row("first", "Check the draft"), from: { you: true as const } }] : []),
+            { ...row("second", "Publish it"), from: { name: "Sam" } },
+            { ...row("third", "Old note"), writerUnknown: true as const },
+          ];
+          return { ...state, transcripts: { ...state.transcripts, [key]: { ...chat, items } } };
+        });
+      }, mine);
+    await history(false);
+    await expect(page.getByText("Publish it", { exact: true })).toBeVisible();
+    await field(page).press("ArrowUp");
+    await expect(field(page)).toHaveValue("");
+    await history(true);
+    await expect(page.getByText("Check the draft", { exact: true })).toBeVisible();
+    await field(page).press("ArrowUp");
+    await expect(field(page)).toHaveValue("Check the draft");
+  });
+
   test("F-068 F-072: Enter sends and clears the draft, Shift+Enter adds a line, and an empty draft sends nothing", async ({
     page,
   }) => {
@@ -643,7 +679,9 @@ test.describe("the status line", () => {
     const phrase = page.getByTestId("status-phrase");
     await expect(phrase).toHaveText("Waiting for you");
     await expect(page.locator(".status-line .presence")).toHaveAttribute("data-state", "waiting");
-    await expect(page.getByTestId("needs-you")).toContainText("Otto wants to run a command");
+    await expect(page.getByTestId("needs-you")).toContainText(
+      "Delete thumbs, and everything inside if it's a folder?",
+    );
     await setRun(page, {
       state: "running",
       pendingCards: [],
@@ -1144,7 +1182,7 @@ test.describe("Stop", () => {
     await expect.poll(() => stopsSent(page)).toBe(1);
   });
 
-  test("F-097: Escape closes the How to send menu left open as Cmd/Ctrl+I comes back to the field, and the run goes on", async ({
+  test("F-097: Escape in the field closes the How to send menu left open, and the run goes on", async ({
     page,
   }) => {
     await open(page, "run-working");
@@ -1153,6 +1191,9 @@ test.describe("Stop", () => {
     const menu = page.getByRole("menu", { name: "How to send" });
     await expect(menu).toBeVisible();
     await page.keyboard.press("ControlOrMeta+i");
+    await expect(menu.locator(":focus")).toHaveCount(1);
+    // Move focus without a pointer press. The shortcut itself stays in the menu (#7463).
+    await field(page).focus();
     await expect(field(page)).toBeFocused();
     await expect(menu).toBeVisible();
     await page.keyboard.press("Escape");
@@ -1175,7 +1216,7 @@ test.describe("Stop", () => {
     await page.getByRole("button", { name: /^Sort bots/ }).click();
     const menu = page.getByRole("menu", { name: "Sort bots" });
     await expect(menu).toBeVisible();
-    await page.keyboard.press("ControlOrMeta+i");
+    await field(page).focus();
     await expect(field(page)).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
@@ -1192,7 +1233,7 @@ test.describe("Stop", () => {
     await page.getByRole("button", { name: /^Sort bots/ }).click();
     const menu = page.getByRole("menu", { name: "Sort bots" });
     await expect(menu).toBeVisible();
-    await page.keyboard.press("ControlOrMeta+i");
+    await field(page).focus();
     await page.setViewportSize({ width: 620, height: 720 });
     await expect(page.getByRole("menu", { name: "Sort bots", includeHidden: true })).toBeHidden();
     await expect(page.getByRole("menu", { name: "Sort bots", includeHidden: true })).toHaveCount(1);
@@ -1216,7 +1257,7 @@ test.describe("Stop", () => {
       await page.getByTestId(select).click();
       const menu = page.getByRole("menu", { name });
       await expect(menu).toBeVisible();
-      await page.keyboard.press("ControlOrMeta+i");
+      await field(page).focus();
       await expect(field(page)).toBeFocused();
       await page.keyboard.press("Escape");
       await expect(menu).toHaveCount(0);
@@ -1644,6 +1685,85 @@ test.describe("steering, queueing and holding", () => {
       expect(box.x + box.width).toBeLessThan(tick.x);
     }
   });
+
+  test("#6306: a waiting message shows the files that go with it, under its words", async ({
+    page,
+  }) => {
+    await open(page, "run-queued-files");
+    const row = page.getByTestId("shelf-row");
+    const files = row.getByTestId("shelf-files");
+    await expect(files.locator(".shelf-file")).toHaveText([
+      /^garden-plan\.pdf\s+\S.*$/u,
+      /^beds\.csv\s+\S.*$/u,
+    ]);
+    const words = (await row.getByText("Then add these to the plan.").boundingBox())!;
+    const under = (await files.boundingBox())!;
+    expect(under.y).toBeGreaterThanOrEqual(words.y + words.height - 1);
+    // The buttons stay beside the words, and the files have the row's whole width.
+    const edit = (await row.getByRole("button", { name: "Edit" }).boundingBox())!;
+    expect(edit.y).toBeLessThan(words.y + words.height);
+    expect(under.y).toBeGreaterThanOrEqual(edit.y + edit.height - 1);
+    expect(under.width).toBeGreaterThan((await row.boundingBox())!.width - 40);
+  });
+
+  test("#6306: many files stay in two lines with the number of the rest, a long name keeps its ending, and Edit brings them all", async ({
+    page,
+  }) => {
+    await open(page, "run-queued-many-files");
+    const files = page.getByTestId("shelf-row").getByTestId("shelf-files");
+    const each = files.locator(".shelf-file:not([hidden])");
+    /** How many lines the files take, and how many of the eight are shown or counted. */
+    const drawn = async () => {
+      const tops = await files
+        .locator(".shelf-file:not([hidden]), .shelf-files-more:not([data-unseen])")
+        .evaluateAll((all) => all.map((one) => Math.round(one.getBoundingClientRect().top)));
+      const more = Number.parseInt(await files.locator(".shelf-files-more").innerText(), 10);
+      return { lines: new Set(tops).size, files: (await each.count()) + more };
+    };
+    await expect.poll(drawn).toEqual({ lines: 2, files: 8 });
+    // The long name's ending and its size are there, whatever its middle lost.
+    const long = each.first();
+    const box = (await files.boundingBox())!;
+    for (const part of [
+      long.locator(".shelf-file-name > :last-child"),
+      long.locator("> :last-child"),
+    ]) {
+      const at = (await part.boundingBox())!;
+      expect(at.width).toBeGreaterThan(0);
+      expect(at.x + at.width).toBeLessThanOrEqual(box.x + box.width);
+    }
+    await expect(long.locator(".shelf-file-name > :last-child")).toHaveText(/ater\.pdf$/);
+    // Narrower, it is two lines still.
+    await page.setViewportSize({ width: 620, height: 800 });
+    await expect.poll(drawn).toEqual({ lines: 2, files: 8 });
+    await page.getByTestId("shelf-row").getByRole("button", { name: "Edit" }).click();
+    await expect(page.locator(".composer .attachments .chip")).toHaveCount(8);
+  });
+
+  for (const scene of ["run-queued", "run-queued-files"])
+    test(`#6309: in a narrow window a waiting message's words are whole, above its buttons (${scene})`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await open(page, scene);
+      const row = page.getByTestId("shelf-row");
+      const text = row.locator(".shelf-text");
+      expect(await text.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      const box = async (at: Locator) => (await at.boundingBox())!;
+      const [all, words] = [await box(row), await box(text)];
+      let under = words.y + words.height;
+      if (scene === "run-queued-files") {
+        const files = await box(row.getByTestId("shelf-files"));
+        expect(files.y).toBeGreaterThanOrEqual(under - 1);
+        under = files.y + files.height;
+      }
+      const buttons = await Promise.all((await row.getByRole("button").all()).map(box));
+      expect(buttons).toHaveLength(3);
+      for (const button of buttons) expect(button.y).toBeGreaterThanOrEqual(under - 1);
+      expect(new Set(buttons.map(({ y }) => Math.round(y))).size).toBe(1);
+      const last = buttons.at(-1)!;
+      expect(all.x + all.width - (last.x + last.width)).toBeLessThan(16);
+    });
 
   test("F-061: Alt+Enter queues one message without changing the mode", async ({ page }) => {
     // The gateway's choice: on the engine a turn that takes steers offers no queue.

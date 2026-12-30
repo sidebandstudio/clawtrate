@@ -10,6 +10,8 @@
 // newer draft of the engine's own, and decided once, so a draft cleared or sent later never comes
 // back from the old entries.
 
+import { both, ENTRY, entryOf } from "./kept-drafts.ts";
+
 /** The browser storage the drafts live in, as far as moving one needs it. */
 export type DraftStorage = {
   getItem(key: string): string | null;
@@ -123,7 +125,7 @@ export function adoptLegacyDraft(
     const words = storage.getItem(`${WORDS}${from}`);
     const linked = storage.getItem(`${LINKED}${from}`);
     if (words === null && linked === null) return "none";
-    if (storage.getItem(`${WORDS}${to}`) !== null || storage.getItem(`${LINKED}${to}`) !== null) {
+    if ([WORDS, ENTRY, LINKED].some((family) => storage.getItem(`${family}${to}`) !== null)) {
       decide(storage, from, to);
       return "kept";
     }
@@ -211,7 +213,10 @@ export function discardStale(storage: DraftStorage, from: string): void {
  * Otherwise it stays listed: what the composer took lives only in this window.
  */
 export function retireStale(storage: DraftStorage, copy: StaleDraft, to: string): void {
-  const words = storage.getItem(`${WORDS}${to}`) ?? "";
+  const words = both(
+    entryOf(storage.getItem(`${ENTRY}${to}`) ?? "").words,
+    storage.getItem(`${WORDS}${to}`) ?? "",
+  );
   const linked = linkedOf(storage, to);
   if (words.includes(copy.words) && copy.linked.every((key) => linked.includes(key)))
     discardStale(storage, copy.from);

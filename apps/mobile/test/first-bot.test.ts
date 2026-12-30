@@ -129,6 +129,7 @@ async function phone(providers = ["codex"], gatewayId = "garden", bar?: NavBarSc
       return {
         botId: command.botId,
         name: bot(command.botId)?.name,
+        seen: 8,
         createdAt: 1,
         listed: true,
         sharedWith: [],
@@ -293,6 +294,27 @@ it("F-005: two ready agents need a choice and a fold keeps the picture, name, ch
   expect(p.send).toHaveBeenCalledWith(
     expect.objectContaining({ name: "Pip", account: "claude:plan" }),
   );
+});
+
+it("where the agent's bots can't ask before changes yet, the first bot waits for the person's choice and is made with it", async () => {
+  const p = await phone(["opencode"]);
+  const { accounts } = p.read();
+  const cant = accounts.accounts.map((each) => ({ ...each, asksNotYet: true as const }));
+  await p.revise({ accounts: { ...accounts, accounts: cant } });
+  const fact = "Asking before changes doesn't work with OpenCode on Windows yet.";
+  const line = `${fact} Choose another agent, or give Juniper full access.`;
+  expect(p.flow.first?.disabled).toBe(line);
+  expect(p.host("first-bot-asks-not-yet").props.children).toBe(line);
+  await p.submit();
+  expect(p.send.mock.calls.some(([cmd]) => cmd.type === "createBot")).toBe(false);
+  await p.press("first-bot-full");
+  expect(p.host("first-bot-asks-not-yet").props.children).toBe(fact);
+  await p.submit();
+  expect(p.send).toHaveBeenCalledWith(
+    expect.objectContaining({ type: "createBot", name: "Juniper", permissions: "full" }),
+  );
+  // Starter bots would ask, so none is offered.
+  expect(p.flow.starters).toBeNull();
 });
 
 it("F-005: with nothing ready, Read again keeps the text until a subscription can answer", async () => {
@@ -537,11 +559,12 @@ it.each(["failed", "unconfirmed"])(
         : new OutcomeUnknownError(),
     );
     await act(async () => p.flow.starters!.add(p.capture));
+    p.send.mockClear();
     p.failed.add("scout-2");
     await p.revise({
       bots: [...p.read().bots, plainBot("scout-2", "Scout")],
     });
-    p.send.mockClear();
+    expect(p.send).not.toHaveBeenCalled();
     expect(p.host("starter-retry-scout").props.disabled).toBe(true);
     await act(async () => p.host("starter-confirm-scout").props.onChangeText("Scout"));
     await p.press("starter-retry-scout");
@@ -554,6 +577,7 @@ it.each(["failed", "unconfirmed"])(
       botId: "scout-2",
       deleteFiles: false,
       typed: "Scout",
+      seen: 8,
     });
     expect(p.flow.starters!.rows.scout?.at).toBe("added");
   },

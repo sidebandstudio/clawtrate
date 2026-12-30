@@ -7,11 +7,26 @@
 
 import type { ConnectionState } from "@clawtrate/core";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
-import { draftKeys, dropDrafts, onDropped, readDraft, writeDraft } from "../kept-drafts.ts";
+import {
+  draftKeys,
+  dropDrafts,
+  isSecretDraft,
+  keepDraftHere,
+  letGoTyped,
+  onDropped,
+  readDraft,
+  removeStoredDraft,
+  storage,
+  unkeptDrafts,
+  writeDraft,
+} from "../kept-drafts.ts";
 import { draftScopeOf } from "../legacy-drafts.ts";
 
 const PAGES = ["knowledge", "memory", "about-you", "skill", "shared-skill", "skill-edit"] as const;
 type Page = (typeof PAGES)[number];
+/** Whether the draft `key` is of a page of Settings, or a note of a deleted bot (`forget-typed.ts`). */
+export const isPageDraft = (key: string): boolean =>
+  new RegExp(`^[^|]*\\|(?:gone|${PAGES.join("|")}):`).test(key);
 
 /** How one page's draft is kept. */
 export type DraftKind<T> = {
@@ -26,22 +41,67 @@ export type DraftKind<T> = {
   parse(value: Record<string, unknown>): T | null;
 };
 
-const kept = new Map<string, unknown>();
+/** Said beside a text that `usePageDraft` says isn't kept. */
+export const NOT_KEPT = "This text can't be kept here. If you quit Clawtrate, it's lost.";
+/**
+ * The pages whose text can be as long as a file, and how much of it is kept, in characters. The
+ * browser keeps about 5 million of everything, message drafts among them, and the desktop app's
+ * second copy has all of it or fails (`unsent-words.ts`). So these pages keep a tenth together, as
+ * typed, and nothing more once half of the whole is used: what doesn't fit stays in this window's
+ * memory.
+ */
+const LONG = /^clawtrate\.draft\.[^|]*\|(?:knowledge|skill-edit):/;
+/** How long the text in `value` is as typed: a skill's change is kept with the text it is over. */
+function typedLength(name: string, value: string): number {
+  if (!name.includes("|skill-edit:")) return value.length;
+  try {
+    const { description, text } = JSON.parse(value) as { description: string; text: string };
+    return description.length + text.length;
+  } catch {
+    return value.length;
+  }
+}
+const LONG_CHARS = 512 * 1024;
+const HALF_CHARS = 2.5 * 1024 * 1024;
+function fits(key: string, words: string): boolean {
+  const own = `clawtrate.draft.${key}`;
+  if (!LONG.test(own)) return true;
+  let long = typedLength(own, words);
+  let all = words.length;
+  try {
+    const store = storage();
+    for (let at = 0; at < store.length; at += 1) {
+      const name = store.key(at) ?? "";
+      if (name === own) continue;
+      const value = store.getItem(name) ?? "";
+      all += value.length;
+      if (LONG.test(name)) long += typedLength(name, value);
+    }
+  } catch {
+    // Storage may be unavailable: `writeDraft` finds that too.
+  }
+  return long <= LONG_CHARS && all <= HALF_CHARS;
+}
+
+// Keep the exact copy read or last written here. Parsing can reorder fields or leave some out.
+const kept = new Map<string, { draft: unknown; stored: string }>();
 const readers = new Set<() => void>();
 const keyOf = (scope: string | null, botId: string, page: Page) =>
   `${scope ?? ""}|${page}:${botId}`;
 
 function draftAt<T>(key: string, kind: DraftKind<T>): T {
-  if (kept.has(key)) return kept.get(key) as T;
+  const here = kept.get(key);
+  if (here) return here.draft as T;
+  const stored = readDraft(key);
   let draft: T | null = null;
   try {
-    const value: unknown = JSON.parse(readDraft(key) || "null");
+    const value: unknown = JSON.parse(stored || "null");
     if (typeof value === "object" && value !== null)
       draft = kind.parse(value as Record<string, unknown>);
   } catch {
     // Not a draft this page wrote.
   }
-  kept.set(key, draft ?? kind.blank);
+  kept.set(key, { draft: draft ?? kind.blank, stored: draft === null ? "" : stored });
   return draft ?? kind.blank;
 }
 
@@ -51,28 +111,47 @@ const wordsOf = <T>(kind: DraftKind<T>, draft: T) => {
   return stored !== null && kind.typed(stored) ? JSON.stringify(stored) : "";
 };
 
-function keep<T>(key: string, kind: DraftKind<T>, was: T, draft: T): void {
-  kept.set(key, draft);
+function keep<T>(key: string, kind: DraftKind<T>, draft: T): void {
+  const here = { draft, stored: kept.get(key)?.stored ?? "" };
+  kept.set(key, here);
   const words = wordsOf(kind, draft);
-  // What is kept there is let go only for a draft of this window's own: with none, it is another's.
-  if (words !== "" || wordsOf(kind, was) !== "") writeDraft(key, words);
+  if (!words || !fits(key, words)) {
+    // A save, Cancel or a change to a file held only here ends just our stored copy.
+    if (here.stored) removeStoredDraft(key, here.stored);
+    here.stored = "";
+    if (words) keepDraftHere(key, words);
+    else letGoTyped(key);
+  } else {
+    // A draft too long to keep now fits again.
+    if (isSecretDraft(key)) letGoTyped(key);
+    writeDraft(key, words);
+    if (!unkeptDrafts().has(key)) here.stored = words;
+  }
   for (const read of [...readers]) read();
 }
 
-/** The page's draft, and its change: made from the draft as it is then, also after the page closed. */
+/**
+ * The page's draft, and its change: made from the draft as it is then, also after the page closed.
+ * The third: this window's memory alone has what was typed (`NOT_KEPT`).
+ */
 export function usePageDraft<T>(
   kind: DraftKind<T>,
   connection: ConnectionState,
   botId: string,
-): [T, (next: (was: T) => T) => void] {
+): [T, (next: (was: T) => T) => void, boolean] {
   const key = keyOf(draftScopeOf(connection), botId, kind.page);
   const read = () => draftAt(key, kind);
   const draft = useSyncExternalStore(watch, read, read);
+  const isUnkept = useSyncExternalStore(
+    watch,
+    () => unkeptDrafts().has(key),
+    () => false,
+  );
   const change = useCallback(
     (next: (was: T) => T) => {
       const was = draftAt(key, kind);
       const now = next(was);
-      if (now !== was) keep(key, kind, was, now);
+      if (now !== was) keep(key, kind, now);
     },
     [key, kind],
   );
@@ -83,7 +162,7 @@ export function usePageDraft<T>(
     },
     [key, kind],
   );
-  return [draft, change];
+  return [draft, change, isUnkept];
 }
 
 /** What was typed under one name goes on under another, unless something is typed there already. */
@@ -98,8 +177,8 @@ export function movePageDraft<T>(
   ) as [string, string];
   const [was, other] = [draftAt(here, kind), draftAt(there, kind)];
   if (!kind.typed(was) || kind.typed(other)) return;
-  keep(there, kind, other, was);
-  keep(here, kind, was, kind.blank);
+  keep(there, kind, was);
+  keep(here, kind, kind.blank);
 }
 
 /** Whether a page's give is out, and how many of its gives were answered, refused ones included. */
@@ -161,12 +240,6 @@ export const anotherSkill = (
   now.made !== undefined &&
   now.made !== began.made &&
   now.revision !== began.revision;
-
-/** Drops the changes typed over skills of `engineId` that aren't there: `there` is asked of each key. */
-export function forgetSkillEdits(engineId: string, there: (of: string) => boolean): void {
-  const start = `engine:${engineId}|skill-edit:`;
-  dropDrafts((key) => key.startsWith(start) && !there(key.slice(start.length)));
-}
 
 /** The bots of `engineId` with something typed on a page of theirs and kept. */
 export function botsTypedFor(engineId: string): Set<string> {

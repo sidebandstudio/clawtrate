@@ -1,4 +1,4 @@
-// Settings' frame (bots.md section 7): five sections, Accounts first; a row that holds more opens a
+// Settings' frame (bots.md section 7): five sections, General first; a row that holds more opens a
 // page one level down, which slides in and back, while a section change cross-fades; the list's
 // foot shows the app's version. Where each way into Settings lands. Pictures: the list with
 // Accounts open (dark and light), General, Advanced, the Gateway, its Details, and a page once it is
@@ -27,6 +27,13 @@ async function open(page: Page) {
   return settings;
 }
 
+/** Settings, on Accounts. */
+async function openAccounts(page: Page) {
+  const settings = await open(page);
+  await settings.getByRole("button", { name: "Accounts", exact: true }).click();
+  return settings;
+}
+
 const heading = (page: Page) => settingsPage(page).locator("#b-section-title");
 
 /** How far the section's content runs past what the view shows. */
@@ -40,7 +47,7 @@ for (const size of [WIDE, PHONE]) {
     test.describe(`settings sections ${size.name} ${theme}`, () => {
       test.use(contextFor(size, theme));
 
-      test("the list, with Accounts open the first time", async ({ page }) => {
+      test("the list, and Accounts", async ({ page }) => {
         await openFixture(page, ADMIN, theme);
         const settings = await open(page);
         if (size.phone) {
@@ -48,8 +55,8 @@ for (const size of [WIDE, PHONE]) {
           await expect(settings.getByTestId("settings-version")).toHaveText("0.1.0");
           await settle(page);
           await expect(page).toHaveScreenshot(`settings-sections-list-${theme}-${size.name}.png`);
-          await settings.getByRole("button", { name: "Accounts", exact: true }).click();
         }
+        await settings.getByRole("button", { name: "Accounts", exact: true }).click();
         await expect(heading(page)).toHaveText("Accounts");
         await picture(page, `settings-sections-accounts-${theme}-${size.name}.png`);
       });
@@ -215,15 +222,15 @@ test.describe("settings sections, how they move and where they open", () => {
     ).resolves.toBe("none");
   });
 
-  test("Settings opens on Accounts each time, at its first level", async ({ page }) => {
+  test("#6766: Settings opens on General each time, at its first level", async ({ page }) => {
     await openFixture(page, ADMIN, "dark");
     const settings = await open(page);
-    await expect(heading(page)).toHaveText("Accounts");
+    await expect(heading(page)).toHaveText("General");
     await settings.getByRole("button", { name: "Advanced", exact: true }).click();
     await settings.getByTestId("credits-open").click();
     await page.keyboard.press("Escape");
     await open(page);
-    await expect(heading(page)).toHaveText("Accounts");
+    await expect(heading(page)).toHaveText("General");
   });
 
   test("the search palette's rows open their sections", async ({ page }) => {
@@ -367,7 +374,7 @@ test.describe("settings sections, how they move and where they open", () => {
   // it says to a screen reader is unchanged.
   test("Accounts is cards: one row an account, and one filled button", async ({ page }) => {
     await openFixture(page, ADMIN, "dark");
-    const settings = await open(page);
+    const settings = await openAccounts(page);
     const body = settings.locator(".b-section-body");
     await expect(body.locator("h4.b-group")).toHaveText([
       "Subscriptions",
@@ -404,7 +411,7 @@ test.describe("settings sections, how they move and where they open", () => {
   }) => {
     const edges = async (query: string) => {
       await openFixture(page, query, "dark");
-      const settings = await open(page);
+      const settings = await openAccounts(page);
       if (query.includes("found")) await expect(settings.getByTestId("found")).toBeVisible();
       const box = (await settings.locator('[data-account="openai:work"]').boundingBox())!;
       await page.keyboard.press("Escape");
@@ -418,7 +425,7 @@ test.describe("settings sections, how they move and where they open", () => {
     page,
   }) => {
     await openFixture(page, `${ADMIN}&accounts=none`, "dark");
-    let settings = await open(page);
+    let settings = await openAccounts(page);
     const empty = settings.locator('.work-empty [data-open="connect"]');
     await empty.focus();
     await page.keyboard.press("Enter");
@@ -426,7 +433,7 @@ test.describe("settings sections, how they move and where they open", () => {
     await page.getByTestId("settings").getByRole("button", { name: /^Back/ }).first().click();
     await expect(empty).toBeFocused();
     await openFixture(page, `${ADMIN}&found=1`, "dark");
-    settings = await open(page);
+    settings = await openAccounts(page);
     const row = settings.getByTestId("found").locator("[data-found]").first();
     const kind = await row.getAttribute("data-found");
     await row.click();
@@ -439,7 +446,7 @@ test.describe("settings sections, how they move and where they open", () => {
     page,
   }) => {
     await openFixture(page, `gateway=on&scene=main&${OTTO_DISK}&access=read`, "dark");
-    const settings = await open(page);
+    const settings = await openAccounts(page);
     const body = settings.locator(".b-section-body");
     await expect(body.getByRole("button", { name: /^OpenAI · work,/ })).toBeVisible();
     await expect(body.locator('.button[data-variant="primary"]')).toHaveCount(0);
@@ -449,8 +456,7 @@ test.describe("settings sections, how they move and where they open", () => {
   // One rule for every page one level down: Back returns focus to the row that opened it.
   test("Back from an account returns focus to its row", async ({ page }) => {
     await openFixture(page, ADMIN, "dark");
-    const settings = await open(page);
-    await settings.getByRole("button", { name: "Accounts", exact: true }).click();
+    const settings = await openAccounts(page);
     const account = settings.locator("[data-account]").first();
     await account.click();
     await settings.getByRole("button", { name: "Back to accounts" }).click();

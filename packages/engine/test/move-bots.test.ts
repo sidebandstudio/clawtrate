@@ -19,7 +19,12 @@ import { spawn, spawnSync } from "node:child_process";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { ScriptedAgent, type AgentAdapter, type OpenSessionInput } from "@clawtrate/agents";
+import {
+  ScriptedAgent,
+  type AgentAdapter,
+  type OpenSessionInput,
+  type PermissionMode,
+} from "@clawtrate/agents";
 import { MAX_MOVE_REASON_CHARS } from "@clawtrate/core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocketServer } from "ws";
@@ -41,6 +46,7 @@ import {
   MOVE_OTHER_JOIN,
   MOVE_UNKNOWN_JOIN,
   MOVE_NOT_TAKEN,
+  leavingFor,
   MOVE_NO_ASK_FIRST,
   MOVE_NO_LIMITS,
   MOVE_NO_WEEK_LIMIT,
@@ -224,11 +230,15 @@ const archivedOf = async (peer: Peer, botId: string) =>
   ).tasks;
 
 /** An agent whose every session answers `text` once; each session's input is kept. */
-function answering(text: string, opened: OpenSessionInput[] = []): AgentAdapter {
+function answering(
+  text: string,
+  opened: OpenSessionInput[] = [],
+  permissionModes: readonly PermissionMode[] = ["read-only", "ask", "auto-edit", "full-access"],
+): AgentAdapter {
   const program = () =>
     new ScriptedAgent({
       turns: [[{ type: "say", pieces: [text] }]],
-      capabilities: { permissionModes: ["read-only", "ask", "auto-edit", "full-access"] },
+      capabilities: { permissionModes },
     });
   return {
     kind: "scripted",
@@ -329,11 +339,11 @@ async function thisComputerAndHome(options: { joined: boolean }) {
     machineId = readWork(work).home!.id;
   }
   const atWork: OpenSessionInput[] = [];
-  const startLink = (own: OwnBots = current.mac.running.own!) => {
+  const startLink = (own: OwnBots = current.mac.running.own!, modes?: PermissionMode[]) => {
     const stop = new AbortController();
     const running = startWork({
       home: work,
-      agents: new Map([["codex", answering("On this Mac.", atWork)]]),
+      agents: new Map([["codex", answering("On this Mac.", atWork, modes)]]),
       env: { PATH: "/usr/bin", HOME: "/machine/own" },
       signal: stop.signal,
       own,
@@ -696,6 +706,54 @@ describe("moving this computer's bots to the engine it joined", () => {
       until: expect.any(Number),
       held: true,
     });
+  });
+
+  it("#7347: a routine file stops the check and the move before an older computer gets any part", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    await at.restartMac((db) => {
+      db.prepare(`INSERT INTO check_in_files (id, check_in_id, ordinal, name, type, size, hash)
+        SELECT 'plan', id, 0, 'plan.txt', 'text/plain', 4, ? FROM check_ins WHERE bot_id = ?`).run(
+        "a".repeat(64),
+        at.wren,
+      );
+    });
+    const own = at.mac.running.own!;
+    const parent = join(at.work, "bots", at.home.running.engineId);
+    mkdirSync(parent, { recursive: true });
+    const sent: Payload[] = [];
+    const ask = async (part: Payload) => {
+      sent.push(part);
+      throw new MoveRefused(MOVE_NOT_ALLOWED);
+    };
+    // The home takes all of each bot's limits. Only routine files are missing.
+    const takes = [true, true, MOVED_LIMITS] as const;
+    const move = (botId: string) =>
+      moveOut(own, ask, parent, "home/join", [botId], undefined, ...takes);
+    const why = "Update Clawtrate on";
+    await expect(leavingFor(own, parent, "home/join", at.wren, ...takes)).rejects.toThrow(why);
+    await expect(move(at.wren)).rejects.toThrow(why);
+    expect(sent).toEqual([]);
+    await stillHere(at);
+    await expect(move(at.otto)).rejects.toThrow(MOVE_NOT_ALLOWED);
+    expect(sent).toHaveLength(1);
+    const link = at.startLink();
+    await at.allowed();
+    expect(await link.running.check([at.wren])).toBeUndefined();
+    const [moved] = await link.running.move([at.wren]);
+    // The destination holds its record exclusively until it closes.
+    link.stop();
+    await at.home.running.close();
+    const db = new DatabaseSync(join(at.homeHome, "record.sqlite"), { readOnly: true });
+    try {
+      expect(
+        db
+          .prepare(`SELECT f.name FROM check_in_files f JOIN check_ins c
+        ON c.id = f.check_in_id WHERE c.bot_id = ? AND f.lost_at IS NOT NULL`)
+          .all(moved!.botId),
+      ).toEqual([{ name: "plan.txt" }]);
+    } finally {
+      db.close();
+    }
   });
 
   it("#4659: a bot held to a weekly limit isn't sent to an engine from before those, and the move says why; with the limit removed it goes", async () => {
@@ -1472,6 +1530,128 @@ describe("moving this computer's bots to the engine it joined", () => {
     );
   });
 
+  /** Wren leads a bot team with Otto, whose chat has a brief and a routine Wren made itself. */
+  async function teamRoutines(at: At) {
+    const made = async (kind: string, payload: Frame) => {
+      const result = await command(at.mac.me, kind, payload);
+      expect(result).toMatchObject({ ok: true });
+      return (result.made as string[])[0]!;
+    };
+    const teamId = await made("botTeam.create", {
+      name: "Launch crew",
+      route: "lead",
+      leadBotId: at.wren,
+      members: [
+        { botId: at.wren, role: "Collect" },
+        { botId: at.otto, role: "Check" },
+      ],
+    });
+    const chat = await made("botTeam.chat", { teamId });
+    const schedule = { kind: "cron", expression: "0 9 * * *", timeZone: "UTC" };
+    const standing = { botId: at.wren, text: "What's next?", target: "one-task", schedule };
+    const deliver = { chat: true, phone: false };
+    const brief = { purpose: "brief", reads: [{ kind: "tasks" }], deliver };
+    await made("checkin.create", { ...standing, ...brief, name: "Team brief", taskId: chat });
+    await made("checkin.create", { ...standing, name: "Team check" });
+    // As the bot itself schedules one in the team's chat.
+    await at.restartMac((db) =>
+      db
+        .prepare(
+          `UPDATE check_ins SET made_by = 'bot', task_id = ?1, team_target =
+             (SELECT destination FROM team_routine_chats WHERE task_id = ?1)
+           WHERE name = 'Team check'`,
+        )
+        .run(chat),
+    );
+    expect(await routinesOf(at.mac.me, at.wren)).toEqual([
+      { name: "Morning", enabled: true },
+      { name: "Team brief", enabled: true },
+      { name: "Team check", enabled: true },
+    ]);
+    return { chat, teamId };
+  }
+  const checkInsOf = async (peer: Peer, botId: string) =>
+    ((await ask(peer, "read", "checkins.list", { botId })).value as { checkIns: Frame[] }).checkIns;
+  /** As a routine lands that a person has to turn on. */
+  const CAME_OFF = { enabled: false, pausedReason: "imported", nextRunAt: null };
+
+  it.each(["at once", "after a move that was cut off"])(
+    "#7013: a routine of a bot team's chat arrives turned off, moved %s, and any other as it was",
+    async (when) => {
+      const at = await thisComputerAndHome({ joined: true });
+      await teamRoutines(at);
+      if (when !== "at once") await cutAfterDrop(at);
+      const { botId } = await movedHome(at);
+      const checkIns = await checkInsOf(at.home.me, botId);
+      expect(checkIns).toMatchObject([
+        { name: "Morning", enabled: true, pausedReason: null },
+        { name: "Team brief", ...CAME_OFF },
+        { name: "Team check", ...CAME_OFF },
+      ]);
+      expect(await messagesOf(at.home.me, (await mainOf(at, botId)).id)).toContainEqual(MOVED);
+      // It stays the person's to turn on.
+      const { id } = checkIns[1]!;
+      expect(await command(at.home.me, "checkin.enable", { checkInId: id })).toMatchObject({
+        ok: true,
+      });
+    },
+  );
+
+  it("#7013: a team's lead moved to another computer and back has the team's routines off, or as a person set them there, and never in the team's chat", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const { chat } = await teamRoutines(at);
+    const { botId, link } = await movedHome(at);
+    const there = await checkInsOf(at.home.me, botId);
+    expect(await command(at.home.me, "checkin.enable", { checkInId: there[2]!.id })).toMatchObject({
+      ok: true,
+    });
+    // It works on the other computer by itself now, which then joins this one.
+    const onlyThere = { botId, worksOn: null, subscription: "codex" };
+    expect(await command(at.home.me, "bot.relocate", onlyThere)).toMatchObject({ ok: true });
+    link.stop();
+    await link.running.done;
+    await at.mac.running.close();
+    const first = await startEngine({
+      ...{ home: at.macHome, ownerSecret: SECRET, env: {}, remoteTurns: true },
+      agents: new Map([["codex", answering("Noted.")]]),
+    });
+    onTestFinished(() => first.close());
+    const me = await owner(first.port);
+    const work = join(tempDir("move-back-"), "work");
+    setWork(work, { on: true });
+    const { code } = (await ask(me, "call", "machine.code.create")).value as { code: string };
+    const address = `ws://localhost:${first.port}`;
+    await joinHome(work, { address, engineId: first.engineId }, code, "Other Mac");
+    const stop = new AbortController();
+    const running = startWork({
+      ...{ home: work, env: { PATH: "/usr/bin", HOME: "/machine/own" }, signal: stop.signal },
+      agents: new Map([["codex", answering("On the other Mac.")]]),
+      own: at.home.running.own!,
+    });
+    onTestFinished(async () => {
+      stop.abort();
+      await running.done;
+    });
+    const machineId = readWork(work).home!.id;
+    await settle(async () =>
+      expect(await ask(me, "call", "machine.move.allow", { machineId, bots: 1 })).toEqual({
+        value: null,
+      }),
+    );
+    const [back] = await running.move([botId]);
+
+    const here = await checkInsOf(me, back!.botId);
+    expect(here).toMatchObject([
+      { name: "Morning", enabled: true },
+      { name: "Team brief", ...CAME_OFF },
+      { name: "Team check", enabled: true },
+    ]);
+    for (const { taskId } of here.slice(1)) {
+      expect(taskId).not.toBeNull();
+      expect(taskId).not.toBe(chat);
+    }
+  });
+
   it("F-713 #2535: a move stopped just after this computer moved the bot's folder is finished by moving again", async () => {
     const at = await thisComputerAndHome({ joined: true });
     let stop = (): void => {};
@@ -1521,6 +1701,18 @@ describe("moving this computer's bots to the engine it joined", () => {
     const [landing] = await wrenAtHome(at);
     return { id: landing!.id, folder };
   }
+
+  it("a bot that asks, moved from a computer whose agent can't do that yet, keeps asking and its main chat says so and why", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const link = at.startLink(undefined, ["read-only", "full-access"]);
+    await at.allowed();
+    const [moved] = await link.running.move([at.wren]);
+    expect(await wrenAtHome(at)).toMatchObject([{ permissions: "ask" }]);
+    const said = await messagesOf(at.home.me, (await mainOf(at, moved!.botId)).id);
+    const now =
+      "Wren's runs don't start yet, because asking before changes doesn't work with Codex on Windows.";
+    expect(said.at(-1)).toEqual({ ...MOVED, text: `${MOVED.text} ${now}` });
+  });
 
   it.each(["removed", "deleted"])(
     "#2531: a move that stopped starts again from the bot's own folder and brings all of it, also with what came first %s at home",
@@ -2323,10 +2515,19 @@ describe("moving this computer's bots to the engine it joined", () => {
       return thisComputerAndHome({ joined: true });
     };
 
+    /** Whether this run's disk keeps both names as two files, as a Mac's default disk doesn't. */
+    const holdsBoth = (a: string, b: string) => {
+      const folder = tempDir("move-names-");
+      writeFileSync(join(folder, a), "");
+      return !existsSync(join(folder, b));
+    };
+
     it("#6118: a bot with spaces and accents in its files' names moves whole to a home on Windows, two ways to write an accent as two files", async () => {
       const at = await windowsHome();
       const names = [
-        ...["memory/Meeting notes.md", "memory/Caf\u00e9.md", "memory/Cafe\u0301.md"],
+        ...["memory/Meeting notes.md", "memory/Caf\u00e9.md"],
+        // A bot on a disk that takes the two ways as one name can't have both.
+        ...(holdsBoth("Caf\u00e9.md", "Cafe\u0301.md") ? ["memory/Cafe\u0301.md"] : []),
         ...["memory/My trip/\u65e5\u8a18.md", "skills/Tide tables/SKILL.md"],
       ];
       for (const name of names) putFile(at, name, `This is ${name}.`);
@@ -2337,16 +2538,20 @@ describe("moving this computer's bots to the engine it joined", () => {
           expect(readFileSync(join(place, name), "utf8")).toBe(`This is ${name}.`);
     });
 
-    it("#6118: a home whose disk refuses some signs and tells capitals apart takes two names that differ only in capitals", async () => {
-      const at = await windowsHome({ tellsCaseApart: true });
-      const names = ["memory/Notes.md", "memory/notes.md"];
-      for (const name of names) putFile(at, name, `This is ${name}.`);
-      const { botId } = await movedHome(at);
-      for (const name of names)
-        expect(readFileSync(join(at.homeHome, "bots", botId, name), "utf8")).toBe(
-          `This is ${name}.`,
-        );
-    });
+    // A bot on a disk that ignores capitals can't have both, and the home here couldn't keep them.
+    it.runIf(holdsBoth("Notes.md", "notes.md"))(
+      "#6118: a home whose disk refuses some signs and tells capitals apart takes two names that differ only in capitals",
+      async () => {
+        const at = await windowsHome({ tellsCaseApart: true });
+        const names = ["memory/Notes.md", "memory/notes.md"];
+        for (const name of names) putFile(at, name, `This is ${name}.`);
+        const { botId } = await movedHome(at);
+        for (const name of names)
+          expect(readFileSync(join(at.homeHome, "bots", botId, name), "utf8")).toBe(
+            `This is ${name}.`,
+          );
+      },
+    );
 
     it("#6118: a name Windows refuses stays with its bot when the home is on Windows, and the move names the file", async () => {
       const at = await windowsHome();
@@ -2372,6 +2577,9 @@ describe("moving this computer's bots to the engine it joined", () => {
       );
       const alike = ["memory/\u00c9t\u00e9.md", "memory/\u00e9t\u00e9.md"];
       const [first] = alike.map((name) => putFile(at, name, "Kept."));
+      // A disk that ignores capitals keeps the first alone; its folder lists both, as one that holds both does.
+      listsToo = { folder: dirname(first!), name: basename(alike[1]!) };
+      onTestFinished(() => void (listsToo = undefined));
       rmSync(join(at.macHome, "bots", at.wren, "references/plan."));
       await expect(link.running.move([at.wren])).rejects.toThrow("differ only in capitals");
       await stillHere(at);

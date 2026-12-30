@@ -52,6 +52,10 @@ const SCENES = [
   },
 ];
 
+/** The foot names a shortcut, which a Mac writes its own way: one record for every system. */
+const onLinux = (page: Page) =>
+  page.addInitScript(() => Object.defineProperty(navigator, "platform", { value: "Linux x86_64" }));
+
 /**
  * The bridge's file searches answered as the engine client answers them (#2570): it reads one
  * folder at a time, so the first search goes and its answer is held; 8 s after it went, it comes
@@ -307,9 +311,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
     for (const scene of SCENES) {
       test(`F-033: the palette on the engine, ${scene.name}`, async ({ page }) => {
+        await onLinux(page);
         await openFixture(page, `scene=${scene.scene}&${OTTO_DISK}&search=on&routines=on`);
         await onEngine(page);
-        await page.keyboard.press("ControlOrMeta+K");
+        await page.keyboard.press("Control+K");
         const palette = page.getByTestId("search-palette");
         const field = palette.getByRole("combobox", { name: "Search" });
         await expect(field).toBeFocused();
@@ -346,6 +351,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       test(`#5362: a search through very many messages says that it goes on, then how far back it got, with ${found} found`, async ({
         page,
       }) => {
+        await onLinux(page);
         await openFixture(page, `scene=main&${OTTO_DISK}&search=on`);
         await onEngine(page);
         // Each part of the search stops a day earlier. The last one it reads by itself, and the one
@@ -378,7 +384,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             return parts > 11 ? reply : { ...reply, searchedTo: { at, id: `m-${at}` } };
           };
         }, NOW.getTime());
-        await page.keyboard.press("ControlOrMeta+K");
+        await page.keyboard.press("Control+K");
         const palette = page.getByTestId("search-palette");
         await page.keyboard.type(found === "some" ? "router" : "kayak");
         await expect.poll(() => page.evaluate(() => "lastPart" in window)).toBe(true);
@@ -434,6 +440,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("#5364: a settled chat is found by its name and by its messages, says so, and is reopened when chosen", async ({
       page,
     }) => {
+      await onLinux(page);
       await openFixture(page, `scene=main&${OTTO_DISK}&search=on`);
       await onEngine(page);
       await page.evaluate(
@@ -478,7 +485,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const title = await page.evaluate(
         () => (window as unknown as { settledTitle: string }).settledTitle,
       );
-      await page.keyboard.press("ControlOrMeta+K");
+      await page.keyboard.press("Control+K");
       const palette = page.getByTestId("search-palette");
       await page.keyboard.type(title.split(" ")[0]!);
       const chat = palette.getByRole("option", { name: `Task ${title}, settled, Otto` });
@@ -493,6 +500,105 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await chat.click();
       await expect(palette).toHaveCount(0);
       await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    });
+
+    test("#6599: Enter reopens no other chat while the selected message's chat is checked, then reopens its own", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&search=on`);
+      await onEngine(page);
+      // A settled chat's message, then an older one in a chat still open. What is settled is
+      // answered when the test says so.
+      const chosen = await page.evaluate(
+        async ({ at }) => {
+          type Chat = { key: string; title: string };
+          type Command = { type: string; key?: string; query?: string; botId?: string | null };
+          const { clawtrateFixture: fixture } = window as unknown as {
+            clawtrateFixture: {
+              invoke(command: Command): Promise<unknown>;
+              setState(change: (state: ClawtrateState) => ClawtrateState): void;
+            };
+          };
+          const original = fixture.invoke.bind(fixture);
+          const { tasks } = (await original({ type: "listArchived", botId: "otto" })) as {
+            tasks: Chat[];
+          };
+          const settled = tasks[0]!;
+          const open: Chat[] = [];
+          fixture.setState((state) => {
+            open.push(...state.tasksByBot.otto!);
+            return state;
+          });
+          const chosen = open.find(({ title }) => title === "Weekly backup check")!;
+          const reopened: string[] = [];
+          const hit = (chat: Chat, timestamp: number) => ({
+            sessionKey: chat.key,
+            sessionId: null,
+            messageId: `m-${chat.key}`,
+            botId: "otto",
+            role: "assistant",
+            timestamp,
+            snippet: "The kayak is on the roof.",
+            plain: true,
+            ...(chat === settled && { settled: true }),
+          });
+          fixture.invoke = async (command) => {
+            if (command.type === "restoreTask") {
+              reopened.push(command.key!);
+              return new Promise(() => {});
+            }
+            if (command.type === "listArchived")
+              return new Promise((resolve) => {
+                const task = { ...chosen, archivedAt: at, preview: null };
+                Object.assign(window, { answer: () => resolve({ tasks: [task], more: false }) });
+              });
+            if (command.type !== "searchMessages") return original(command);
+            return {
+              ...((await original(command)) as object),
+              hits: [hit(settled, at), hit(chosen, at - 86_400_000)],
+              titles: { [settled.key]: settled.title, [chosen.key]: chosen.title },
+            };
+          };
+          const settle = () =>
+            fixture.setState((state) => ({
+              ...state,
+              tasksByBot: {
+                ...state.tasksByBot,
+                otto: state.tasksByBot.otto!.filter(({ key }) => key !== chosen.key),
+              },
+            }));
+          Object.assign(window, { reopened, settleElsewhere: settle });
+          return chosen.key;
+        },
+        { at: NOW.getTime() - 9 * 86_400_000 },
+      );
+      const run = (name: "answer" | "settleElsewhere") =>
+        page.evaluate((name) => (window as unknown as Record<string, () => void>)[name]!(), name);
+      const reopened = () =>
+        page.evaluate(() => (window as unknown as { reopened: string[] }).reopened);
+      await page.keyboard.press("ControlOrMeta+K");
+      const palette = page.getByTestId("search-palette");
+      await page.keyboard.type("kayak");
+      const rows = palette.getByTestId("search-group-messages").getByRole("option");
+      const selected = palette.getByRole("option", { selected: true });
+      await expect(rows).toHaveCount(2);
+      await page.keyboard.press("ArrowDown");
+      await expect(selected).toHaveAccessibleName(/^Message in Weekly backup check, from/);
+      await run("settleElsewhere");
+      await expect(rows).toHaveCount(1);
+      await expect(selected).toHaveCount(0);
+      await page.keyboard.press("Enter");
+      expect(await reopened()).toEqual([]);
+      await expect(palette.getByRole("combobox", { name: "Search" })).toBeFocused();
+      await settle(page);
+      await pictureOnly(page).toHaveScreenshot(`search-engine-chat-checked-dark-${size.name}.png`);
+      await run("answer");
+      await expect(rows).toHaveCount(2);
+      await expect(selected).toHaveAccessibleName(/^Message in Weekly backup check, settled, from/);
+      await settle(page);
+      await pictureOnly(page).toHaveScreenshot(`search-engine-chat-kept-dark-${size.name}.png`);
+      await page.keyboard.press("Enter");
+      await expect.poll(reopened).toEqual([chosen]);
     });
 
     test("#1601: Back from search focuses the file row only if it is already in the Library", async ({
@@ -583,6 +689,91 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       expect(cut).toEqual([]);
       await settle(page);
       await expect(page).toHaveScreenshot(`search-engine-message-rows-dark-${size.name}.png`);
+    });
+
+    test("#6693: bots that share a name are told apart in task and message results", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&search=on`);
+      await onEngine(page);
+      await page.evaluate(
+        ({ at }) => {
+          type Command = { type: string };
+          const { clawtrateFixture: fixture } = window as unknown as {
+            clawtrateFixture: {
+              invoke(command: Command): Promise<unknown>;
+              setState(change: (state: ClawtrateState) => ClawtrateState): void;
+            };
+          };
+          const title = "When do I water the beans?";
+          const names = [
+            { id: "reed-1", theme: "Allotment" },
+            { id: "reed-2", theme: "Balcony" },
+            { id: "reed-3", theme: "Balcony" },
+          ];
+          const key = (id: string) => `agent:${id}:beans`;
+          fixture.setState((state) => {
+            // None is the gateway's own, which Search leaves out: an engine has no such bot.
+            const bot = { ...state.bots[0]!, name: "Reed", isDefault: false };
+            const task = state.tasksByBot.otto!.find((each) => !each.isMain);
+            return {
+              ...state,
+              bots: [...state.bots, ...names.map((each) => ({ ...bot, ...each }))],
+              tasksByBot: {
+                ...state.tasksByBot,
+                ...Object.fromEntries(
+                  names.map(({ id }) => [
+                    id,
+                    [{ ...task!, key: key(id), botId: id, title, updatedAt: at }],
+                  ]),
+                ),
+              },
+            };
+          });
+          const original = fixture.invoke.bind(fixture);
+          fixture.invoke = async (command) => {
+            if (command.type !== "searchMessages") return original(command);
+            return {
+              ...((await original(command)) as object),
+              hits: names.map(({ id }) => ({
+                ...{ sessionKey: key(id), sessionId: null, messageId: `m-${id}`, botId: id },
+                ...{ role: "user", timestamp: at, snippet: title, plain: true },
+              })),
+              titles: Object.fromEntries(names.map(({ id }) => [key(id), title])),
+            };
+          };
+        },
+        { at: NOW.getTime() - 60_000 },
+      );
+      await page.keyboard.press("ControlOrMeta+K");
+      const palette = page.getByTestId("search-palette");
+      await page.keyboard.type("beans");
+      const labels = ["Reed · Allotment", "1 of 2 · Reed · Balcony", "2 of 2 · Reed · Balcony"];
+      for (const group of ["tasks", "messages"]) {
+        const rows = palette.getByTestId(`search-group-${group}`).getByRole("option");
+        await expect(rows).toHaveCount(3);
+        for (const label of labels) {
+          const row = rows.filter({ hasText: label });
+          await expect(row).toHaveCount(1);
+          await expect(row).toHaveAccessibleName(new RegExp(label));
+          // The label is drawn whole; past the row, the time is cut before it.
+          const whole = await row.evaluate((each, label) => {
+            const walker = document.createTreeWalker(each, NodeFilter.SHOW_TEXT);
+            while (walker.nextNode()) {
+              const node = walker.currentNode;
+              if (!node.textContent?.includes(label)) continue;
+              const range = document.createRange();
+              range.selectNodeContents(node);
+              const line = node.parentElement!.getBoundingClientRect();
+              return range.getBoundingClientRect().right <= line.right + 0.01;
+            }
+            return false;
+          }, label);
+          expect(whole).toBe(true);
+        }
+      }
+      await settle(page);
+      await pictureOnly(page).toHaveScreenshot(`search-engine-same-name-dark-${size.name}.png`);
     });
   });
 }

@@ -310,6 +310,29 @@ it("#3348: a Mac check failure, view close or lost socket stops input immediatel
   expect(close).toHaveBeenCalledTimes(3);
 });
 
+it("#6835: a second device that takes over while the bot still has to stop isn't told that someone has control", async () => {
+  const { view, read, set, pause } = setup();
+  const second = new AbortController().signal;
+  const gate = Promise.withResolvers<ComputerResult>();
+  pause.mockReturnValue(gate.promise);
+  await read();
+  await read(true, second);
+  const first = set(true);
+  const taking = set(true, second);
+  expect(view.held()).toBeDefined();
+  expect(view.paused()).toBe(false);
+  expect(await read(false)).toMatchObject({ control: false });
+  gate.resolve({ status: "failed" });
+  expect(await first).toEqual(denied);
+  expect(await taking).toEqual({ value: true });
+  expect(view.paused()).toBe(true);
+  // Passed on from one who has it, it stays paused throughout.
+  await read(true);
+  const back = set(true);
+  expect(view.paused()).toBe(true);
+  expect(await back).toEqual({ value: true });
+});
+
 it("#3348: leaving during a bot action cancels takeover before the viewer driver starts", async () => {
   const { peer, view, read, set, pause, perform } = setup();
   const gate = Promise.withResolvers<ComputerResult>();

@@ -97,6 +97,7 @@ const elsewhere = ({
   sendsFiles: () => undefined,
   models: () => undefined,
   canAskEveryTimeNow: async () => {},
+  asksNotYet: () => undefined,
 });
 
 type Clock = ReturnType<typeof manualClock>;

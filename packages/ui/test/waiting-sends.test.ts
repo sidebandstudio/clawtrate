@@ -13,11 +13,14 @@ import { BACK } from "../../engine-client/src/client.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { CAME_BACK } from "../src/Composer.tsx";
 import type { KeptSend } from "../src/kept-sends.ts";
+import { OpenSettings } from "../src/settings-close.ts";
 import { useWaitingSends, WaitingSends } from "../src/WaitingSends.tsx";
 import { act, create, setUpRailWorld, textOf } from "./rail-harness.ts";
 
 setUpRailWorld();
 const kept = new Map<string, string>();
+/** Whether the storage has room for this. */
+let room = (_value: string) => true;
 beforeEach(() => {
   vi.stubGlobal("localStorage", {
     get length() {
@@ -25,13 +28,17 @@ beforeEach(() => {
     },
     key: (at: number) => [...kept.keys()][at] ?? null,
     getItem: (name: string) => kept.get(name) ?? null,
-    setItem: (name: string, value: string) => void kept.set(name, value),
+    setItem: (name: string, value: string) => {
+      if (!room(value)) throw new Error("QuotaExceededError");
+      kept.set(name, value);
+    },
     removeItem: (name: string) => void kept.delete(name),
   });
 });
 afterEach(() => {
   vi.unstubAllGlobals();
   kept.clear();
+  room = () => true;
 });
 
 const SENDING = "clawtrate.draft-sending.";
@@ -51,7 +58,15 @@ const REASON = "The connection was lost.";
 /** One that is back in the chat `t1` of `engine` and waits there. */
 const waits = (engine: string, more: Partial<KeptSend> = {}) => {
   const send = { id: "send-1", at: 1, emptied: true, text: "Water the beds", handTo: null };
-  const all = { ...send, said: WHY, chips: [], tasks: [], files: [], quotes: [], ...more };
+  const all = {
+    ...send,
+    ...(!more.unsure && { said: WHY }),
+    chips: [],
+    tasks: [],
+    files: [],
+    quotes: [],
+    ...more,
+  };
   kept.set(`${SENDING}engine:${engine}|t1|${all.id}`, JSON.stringify(all));
 };
 const file = (id: string, name: string) => {
@@ -63,7 +78,15 @@ const file = (id: string, name: string) => {
 async function rows(
   engine: string,
   take: (command: BridgeCommand) => unknown = () => ({ found: "not-sent" }),
-  { box = true, connected = true } = {},
+  {
+    box = true,
+    connected = true,
+    inChat = [] as readonly string[],
+    retryTargets = true,
+    sendsAsRun = false,
+    openSettings = null as ((section?: string) => void) | null,
+    hidden = false,
+  } = {},
 ) {
   const sent: BridgeCommand[] = [];
   const announced: string[] = [];
@@ -73,8 +96,20 @@ async function rows(
     sent.push(command);
     return take(command);
   };
-  const connection = { ...initialState.connection, gatewayId: engine, engine: true };
-  const state = { ...initialState, connection } as unknown as ClawtrateState;
+  const connection = {
+    ...initialState.connection,
+    gatewayId: engine,
+    engine: true,
+    retryTargets,
+    sendsAsRun,
+  };
+  const bindings = [{ botId: "ada", provider: "codex", account: "codex:my-plan" }];
+  const state = {
+    ...initialState,
+    connection,
+    ...(!hidden && { workMachines: [] }),
+    accounts: { ...initialState.accounts, bindings },
+  } as unknown as ClawtrateState;
   const bridge = {
     ...{ getState: () => state, subscribe: () => () => {}, info: { kind: "desktop" } },
     ...{ invoke, send: invoke },
@@ -82,14 +117,27 @@ async function rows(
   const keys = [`engine:${engine}|t1`];
   const Rows = () =>
     createElement(WaitingSends, {
-      ...{ waiting: useWaitingSends(keys), taskKey: "t1", keys, box, connected },
+      waiting: useWaitingSends(keys, (id) => inChat.includes(id)),
+      ...{
+        taskKey: "t1",
+        keys,
+        box,
+        connected,
+        bot: { id: "ada", ...(!hidden && { worksOn: "office" }) },
+      },
       onAnnounce: (words: string) => void announced.push(words),
     });
   let tree!: ReturnType<typeof create>;
   await act(
     async () =>
       void (tree = create(
-        createElement(BridgeProvider, { bridge, children: createElement(Rows) }),
+        createElement(BridgeProvider, {
+          bridge,
+          children: createElement(OpenSettings.Provider, {
+            value: openSettings,
+            children: createElement(Rows),
+          }),
+        }),
       )),
   );
   const settled = () => act(() => new Promise<void>((resolve) => setTimeout(resolve)));
@@ -104,6 +152,7 @@ async function rows(
     sent,
     announced,
     count: () => all().length,
+    fileNotes: () => tree.root.findAllByProps({ className: "sent-file-note" }).map(textOf),
     has: (words: string) =>
       JSON.stringify((tree as unknown as { toJSON(): unknown }).toJSON()).includes(words),
     offers: () => buttons().map(({ name }) => name),
@@ -118,6 +167,53 @@ async function rows(
     close: () => act(() => tree.unmount()),
   };
 }
+
+it("#7860: an unsure request has no run to retry and opens Updates on an older engine", async () => {
+  waits("one", { request: true, unsure: true });
+  const openSettings = vi.fn();
+  const old = await rows("one", undefined, { retryTargets: false, sendsAsRun: true, openSettings });
+  const update = "Update the engine to try this again.";
+  expect(old.offers()).not.toContain("Send again. It may arrive twice.");
+  expect(old.offers()).toContain(update);
+  await old.press(update);
+  expect(openSettings).toHaveBeenCalledWith("updates");
+  expect(old.sent).toEqual([]);
+  await old.close();
+  const member = await rows("one", undefined, {
+    retryTargets: false,
+    sendsAsRun: true,
+    hidden: true,
+  });
+  expect(member.has(update)).toBe(false);
+  await member.close();
+});
+
+it("#7395: Send again for an uncertain first request needs the computer and plan shown", async () => {
+  const name = "Send again. It may arrive twice.";
+  waits("one", { request: true, unsure: true });
+  const old = await rows("one", undefined, { retryTargets: false });
+  expect(old.offers()).not.toContain(name);
+  await old.close();
+  const member = await rows("one", undefined, { hidden: true });
+  expect(member.offers()).not.toContain(name);
+  await member.close();
+  const now = await rows("one", () => {
+    throw new Error("The setup changed.");
+  });
+  await now.press(name);
+  expect(now.has("The setup changed.")).toBe(true);
+  expect(now.has("The bot works on the other computer.")).toBe(true);
+  expect(now.has("Try again on")).toBe(false);
+  expect(now.offers()).toContain(name);
+  expect(now.sent).toMatchObject([
+    {
+      type: "sendSetupMessage",
+      again: true,
+      retryOn: { subscription: "my-plan", worksOn: "office" },
+    },
+  ]);
+  await now.close();
+});
 
 it("#5864: a message that waits for its box stands in its chat with its bot, its files and why, also after a restart", async () => {
   const engine = engineId();
@@ -243,6 +339,93 @@ it("#5864: with no connection one that isn't confirmed says only that", async ()
   }
 });
 
+it.each([
+  ["still in its chat isn't there a second time", ["m2"], 0],
+  ["out of its chat can be read and copied", [], 1],
+])("#5884: a message whose Edit isn't confirmed that is %s", async (_, inChat, count) => {
+  vi.useFakeTimers({ toFake: [...TIMERS], shouldAdvanceTime: true });
+  try {
+    const engine = engineId();
+    waits(engine, { said: undefined as never, edit: "m2" });
+    const gone = () => Promise.reject(new Error("Not connected to the engine."));
+    const at = await rows(engine, gone, { box: false, connected: false, inChat });
+    await act(async () => void (await vi.advanceTimersByTimeAsync(10_000)));
+    expect(at.count()).toBe(count);
+    expect(at.offers()).toEqual(count === 0 ? [] : ["Copy"]);
+    expect(sendings()).toHaveLength(1);
+    await at.close();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each([
+  ["still in its chat isn't there a second time", ["m2"], 0],
+  ["out of its chat stands there", [], 1],
+])(
+  "#6428: a message whose Edit nobody confirmed in two minutes that is %s",
+  async (_, inChat, count) => {
+    vi.useFakeTimers({ toFake: [...TIMERS], shouldAdvanceTime: true });
+    try {
+      const engine = engineId();
+      waits(engine, { said: undefined as never, edit: "m2" });
+      const at = await rows(engine, () => new Promise(() => {}), { box: false, inChat });
+      await act(async () => void (await vi.advanceTimersByTimeAsync(125_000)));
+      expect(sendings()[0]!.said).toBeDefined();
+      expect(at.count()).toBe(count);
+      await at.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+it("#5884: in a chat with no box, a message Edit took out as the app closed stands there with Copy and Delete", async () => {
+  const engine = engineId();
+  waits(engine, { said: undefined as never, edit: "m2" });
+  const at = await rows(engine, () => ({ found: "taken-back", reason: "" }), { box: false });
+  expect(at.sent).toEqual([{ type: "findSent", key: "t1", sendId: "send-1", edit: "m2" }]);
+  expect(at.has("Message taken back.")).toBe(true);
+  expect(at.offers()).toEqual(["Copy", "Delete"]);
+  await at.close();
+});
+
+it("#5884: with no room to keep why it is back, the message still stands there, and keeps it once there is room", async () => {
+  const engine = engineId();
+  waits(engine, { said: undefined as never, edit: "m2" });
+  room = (value) => !value.includes("Message taken back.");
+  const there = async () => {
+    const at = await rows(engine, () => ({ found: "taken-back", reason: "" }), { box: false });
+    expect(at.has("Water the beds")).toBe(true);
+    expect(at.has("Message taken back.")).toBe(true);
+    expect(at.offers()).toEqual(["Copy", "Delete"]);
+    return at;
+  };
+  await (await there()).close();
+  expect(sendings()[0]!.said).toBeUndefined();
+  room = () => true;
+  const at = await there();
+  expect(sendings()[0]!.said?.title).toBe("Message taken back.");
+  await at.press("Delete");
+  expect([at.count(), sendings()]).toEqual([0, []]);
+  await at.close();
+});
+
+it("#5884: with no room to keep why it is back, Delete ends it at once also in a chat opened again", async () => {
+  const engine = engineId();
+  waits(engine, { said: undefined as never, edit: "m2" });
+  room = (value) => !value.includes("Message taken back.");
+  const first = await rows(engine, () => ({ found: "taken-back", reason: "" }), { box: false });
+  await first.close();
+  // Its engine would be long in saying it a second time.
+  const at = await rows(engine, () => new Promise(() => {}), { box: false });
+  expect(at.sent).toEqual([]);
+  expect(at.has("Message taken back.")).toBe(true);
+  await at.press("Delete");
+  expect([at.count(), sendings()]).toEqual([0, []]);
+  await at.close();
+});
+
 it("#5864: Copy includes my comment on a quote that waits, also with no words beside it", async () => {
   const engine = engineId();
   const writeText = vi.fn(async (_text: string) => {});
@@ -272,6 +455,36 @@ it("#5864: Delete ends one that waits, and lets go of its files", async () => {
   await at.close();
 });
 
+it.each([
+  ["MacIntel", "This Mac is full."],
+  ["Win32", "This PC is full."],
+  ["Linux x86_64", "This computer is full."],
+])(
+  "#6449 #6134: a file that a restart would lose says so in the waiting message on %s",
+  async (platform, warning) => {
+    vi.stubGlobal("navigator", { platform });
+    const engine = engineId();
+    const { info: held, ...plan } = file("a1", "plan.pdf");
+    waits(engine, { files: [{ ...plan, info: null, held, unkept: "full" }] });
+    const at = await rows(engine);
+    expect(at.fileNotes()).toEqual([`Won't be kept if Clawtrate closes. ${warning}`]);
+    await at.close();
+  },
+);
+
+it("#6134: a file this device has isn't said to be lost there, and goes with Delete", async () => {
+  const engine = engineId();
+  const { info: held, ...plan } = file("a1", "plan.pdf");
+  waits(engine, { files: [{ ...plan, info: null, held }] });
+  const at = await rows(engine);
+  expect(at.has("plan.pdf")).toBe(true);
+  expect(at.has("Wasn't kept. Add it again.")).toBe(false);
+  expect(at.sent).toEqual([]);
+  await at.press("Delete");
+  expect(at.sent).toEqual([{ type: "releaseAttachments", attachmentIds: ["a1"] }]);
+  await at.close();
+});
+
 it("#5864: in a chat with no box, one on its way as the app ended stands there with Copy and Delete", async () => {
   const engine = engineId();
   waits(engine, { said: undefined as never });
@@ -281,4 +494,17 @@ it("#5864: in a chat with no box, one on its way as the app ended stands there w
   expect(at.has("This message wasn't sent.")).toBe(true);
   expect(at.offers()).toEqual(["Copy", "Delete"]);
   await at.close();
+});
+
+it("#6484: a returned message keeps the sizes and order of its identical names after restart", async () => {
+  const engine = engineId();
+  const files = [file("second", "plan.pdf"), file("first", "plan.pdf")];
+  waits(engine, { files });
+  for (const _start of ["first", "second"]) {
+    const at = await rows(engine);
+    expect(at.has("1 of 2 · 9 B")).toBe(true);
+    expect(at.has("2 of 2 · 9 B")).toBe(true);
+    expect(sendings()[0]!.files).toEqual(files);
+    await at.close();
+  }
 });

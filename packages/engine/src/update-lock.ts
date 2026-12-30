@@ -30,17 +30,18 @@ function alive(pid: number): boolean {
 /**
  * When the process `pid` started, to the second, as the system's `ps` says; undefined when it
  * can't say, or there is no such process. A pid the system has given to another program since
- * has another start, so a lock names its run by both.
+ * has another start, so a lock names its run by both. Write the same local mark an older engine
+ * checks on a rollback. For the actual instant, read and parse in UTC.
  */
-export function processStartedAt(pid: number): number | undefined {
+export function processStartedAt(pid: number, zone?: "UTC"): number | undefined {
   try {
     const said = execFileSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
       encoding: "utf8",
-      env: { LC_ALL: "C", PATH: "/usr/bin:/bin" },
+      env: { LC_ALL: "C", PATH: "/usr/bin:/bin", TZ: zone },
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 5_000,
     }).trim();
-    const at = Date.parse(said);
+    const at = Date.parse(zone ? `${said} UTC` : said);
     return Number.isFinite(at) ? at : undefined;
   } catch {
     return undefined;
@@ -49,9 +50,9 @@ export function processStartedAt(pid: number): number | undefined {
 
 /**
  * What the lock at `lock` is, and whether the run that made it is gone: its pid not there, not a
- * pid, a pid that is another process's now (another start than the lock says), or older than
- * `LOCK_STALE_MS`. `startedAt`: when that run's program started, as the lock says. Undefined for
- * none, or one that is not a file of ours.
+ * pid, a pid that is another process's now (it started after the lock), or older than
+ * `LOCK_STALE_MS`. `startedAt`: when the process started, from the system or the lock.
+ * Undefined for none, or one that is not a file of ours.
  */
 export function lookAtLock(
   lock: string,
@@ -73,15 +74,16 @@ export function lookAtLock(
   const named = /^(\d{1,10})(?: (\d{1,16}))?\n$/.exec(said);
   const pid = named === null ? 0 : Number(named[1]);
   const startedAt = named?.[2] === undefined ? undefined : Number(named[2]);
-  const now = startedAt === undefined || pid < 2 ? undefined : processStartedAt(pid);
-  const reused = startedAt !== undefined && now !== undefined && Math.abs(now - startedAt) > 2_000;
+  const now = startedAt === undefined || pid < 2 ? undefined : processStartedAt(pid, "UTC");
+  // The lock's time can be in another zone. A new holder of this pid started after the lock.
+  const reused = now !== undefined && now > found.mtimeMs + 2_000;
   const gone = Date.now() - found.mtimeMs > LOCK_STALE_MS || pid < 2 || !alive(pid) || reused;
-  return { found, gone, startedAt };
+  return { found, gone, startedAt: now ?? startedAt };
 }
 
 /**
- * The live run that holds the update lock of `root`, with when its program started where the lock
- * says it, to about two seconds; undefined for none. Only looked at: it is never taken or moved.
+ * The live run that holds the update lock of `root`, with when its program started if known,
+ * to about two seconds; undefined for none. Only looked at: it is never taken or moved.
  */
 export function updateRunning(root: string): { startedAt: number | undefined } | undefined {
   try {

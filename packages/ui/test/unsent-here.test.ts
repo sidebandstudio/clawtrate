@@ -110,6 +110,16 @@ describe("#4317: unsent work in the window", () => {
     expect(told).toEqual([false, true, false]);
   });
 
+  it("#6134: a file that a restart brings back holds an update back all the same", () => {
+    const told: (boolean | number)[] = [];
+    const stop = followUnsent((holds) => told.push(holds));
+    holdFiles("a", 1);
+    holdFiles("a", 1, 0);
+    holdFiles("a", 0);
+    stop();
+    expect(told).toEqual([false, true, false]);
+  });
+
   it("#4658: a recording that waits holds an update back, and Restart asks nothing about it", () => {
     const told: (boolean | number)[] = [];
     const stop = followUnsent((holds) => told.push(holds));
@@ -257,8 +267,7 @@ describe("#4124: words typed on the page", () => {
     const read = (name: string) => readFileSync(join(src, name), "utf8");
     const secret = files.filter((name) => /type="password"/.test(read(name)) && name.endsWith("x"));
     expect(secret).toContain(join("bots", "Connect.tsx"));
-    const keeps =
-      /\b(?:writeDraft|keepWords|keepTyped|usePageDraft|keptAnswers)\b|data-keeps-words/;
+    const keeps = /\b(?:writeDraft|keepWords|saveForm|usePageDraft|keptAnswers)\b|data-keeps-words/;
     expect(secret.filter((name) => keeps.test(read(name)))).toEqual([]);
     // Nor is one drawn within what says it keeps its words: a component inside such an element.
     const names = secret.flatMap((name) =>

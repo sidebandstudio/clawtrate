@@ -36,6 +36,7 @@ import { homedir, tmpdir, userInfo } from "node:os";
 import { delimiter, dirname, join, relative, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { WebSocket } from "ws";
+import type { AgentAdapter } from "@clawtrate/agents";
 import {
   createEngineClient,
   DEVICE_SESSION_ENDED,
@@ -74,7 +75,15 @@ import {
   type KnownAgent,
   type ShellAgent,
 } from "../src/wire/frames.ts";
-import { answered, installTries, type Asked, type Hop } from "./install-tries.ts";
+import { streamsRefused } from "./install-streams.ts";
+import {
+  answered,
+  installTries,
+  timeline,
+  type Asked,
+  type Hop,
+  type Step,
+} from "./install-tries.ts";
 
 /** What this proof knows of one agent whose installer the engine runs; each path is from the home. */
 interface Proven {
@@ -359,21 +368,56 @@ interface Started {
   command: string;
   args: readonly string[];
   stdio: SpawnOptions["stdio"];
+  /** As it started, why its streams aren't an installer's. */
+  refused: string | undefined;
   env: SpawnOptions["env"];
   child: ChildProcess;
 }
 
+/** Whether it only tried an installer's lock. */
+const onlyTried = (args: readonly string[]): boolean => args.slice(-2).join(" ") === "-c exit 0";
+
 /** Node's own `spawn`, with each start the engine made kept: the engine's own record of it. */
-const keeping = (started: Started[]): typeof spawn =>
+const keeping = (started: Started[], steps: Step[]): typeof spawn =>
   ((command: string, args: readonly string[], options: SpawnOptions) => {
+    const { stdio, env } = options;
+    const refused = streamsRefused(stdio);
     const child = spawn(command, [...args], options);
-    started.push({ command, args: [...args], stdio: options.stdio, env: options.env, child });
+    started.push({ command, args: [...args], stdio, refused, env, child });
+    const what = onlyTried(args) ? "a try of the lock" : "an installer or a sign-in";
+    const step: Step = { what, began: Date.now() };
+    steps.push(step);
+    child.once("exit", (code, signal) => {
+      step.ended = Date.now();
+      step.says = `ended with ${code ?? signal}`;
+    });
     return child;
   }) as unknown as typeof spawn;
 
 /** Those that started an installer: the rest only tried its lock. */
 const installersOf = (started: readonly Started[]): Started[] =>
-  started.filter(({ args }) => args.slice(-2).join(" ") !== "-c exit 0");
+  started.filter(({ args }) => !onlyTried(args));
+
+/** Keeps each look `adapter` makes in `steps`: when, and whether it found the program. */
+function keepLooks(agent: string, adapter: AgentAdapter, steps: Step[]): void {
+  const look = adapter.look?.bind(adapter);
+  if (look === undefined) return;
+  adapter.look = async (input) => {
+    const step: Step = { what: `a look at ${agent}`, began: Date.now() };
+    steps.push(step);
+    try {
+      const answer = await look(input);
+      if (!answer.found) step.says = "not found";
+      else step.says = "couldNotLook" in answer ? "there, but it could not be looked at" : "found";
+      return answer;
+    } catch (error) {
+      step.says = "failed";
+      throw error;
+    } finally {
+      step.ended = Date.now();
+    }
+  };
+}
 
 interface Owner {
   /** What the engine welcomed it with. */
@@ -485,6 +529,8 @@ interface Running {
   engine: Engine;
   owner: Owner;
   started: Started[];
+  /** Its looks and its starts, in order. */
+  steps: Step[];
   fetched: Fetched;
 }
 
@@ -512,16 +558,20 @@ async function startAsTheApp(
 ): Promise<Running> {
   const secret = randomBytes(32).toString("base64url");
   const fetched = keptFetch();
+  const steps: Step[] = [];
+  const options = realEngineOptions({ ...process.env, HOME: person });
+  for (const [agent, adapter] of options.agents) keepLooks(agent, adapter, steps);
+  const start = setUpStarter(keeping(started, steps));
   const engine = await startEngine({
     home,
     ownerSecret: secret,
-    ...realEngineOptions({ ...process.env, HOME: person }),
-    setUp: { home: person, start: setUpStarter(keeping(started)), fetch: fetch(fetched.get) },
+    ...options,
+    setUp: { home: person, start, fetch: fetch(fetched.get) },
   });
   const reached = await owner(engine.port, { credential: secret });
   // The first follow looks at each agent; the shell shows `looking` until it ends.
   await looked(reached);
-  return { engine, owner: reached, started, fetched };
+  return { engine, owner: reached, started, steps, fetched };
 }
 
 async function stop({ engine, owner: reached }: Running): Promise<void> {
@@ -818,6 +868,7 @@ async function installingTwice(): Promise<void> {
   let { person, both } = await startBoth();
   for (const agent of KINDS) {
     const what = `two engines asked at once to install ${agent}`;
+    let since = 0;
     const { asked, why } = await trying(what, async (attempt) => {
       if (attempt > 1) {
         leftNoStart(person, agent);
@@ -825,10 +876,15 @@ async function installingTwice(): Promise<void> {
         for (const each of both) await stop(each);
         ({ person, both } = await startBoth());
       }
+      since = Date.now();
       return Promise.all(both.map((each) => pressed(each, agent)));
     });
     const answers = asked.map(({ answer }) => answer);
-    hold(answers.toSorted().join(" ") === "busy installed", `${what} answered ${why}`);
+    const right = answers.toSorted().join(" ") === "busy installed";
+    if (!right)
+      for (const [n, { steps }] of both.entries())
+        said(`${agent}, engine ${n + 1} after the press: ${timeline(steps, since)}`);
+    hold(right, `${what} answered ${why}`);
     const version = await programRuns(person, agent);
     hold(version !== undefined, `${agent}, installed by one of two engines, does not run`);
     proved(
@@ -1168,10 +1224,14 @@ async function installing(home: string): Promise<void> {
       `the install of ${agent} was given other variables: ${names.filter((name) => given[name] !== wanted[name]).join(", ")}`,
     );
     const terminal = await run(BASH, ["-c", ": < /dev/tty"]);
+    hold(terminal.code !== 0, `the installer of ${agent} had a terminal`);
+    const { child, refused } = launch!;
     hold(
-      JSON.stringify(launch!.stdio) === JSON.stringify(["ignore", "ignore", "ignore"]) &&
-        terminal.code !== 0,
-      `the installer of ${agent} had a terminal, or a stream of the engine's`,
+      refused === undefined &&
+        child.stdin === null &&
+        child.stdout === null &&
+        child.stderr === null,
+      `the installer of ${agent} was given ${refused ?? "a pipe to the engine"}: ${JSON.stringify(launch!.stdio)}`,
     );
     const version = await programRuns(person, agent);
     hold(version !== undefined, `the installed ${agent} does not run`);
@@ -1182,7 +1242,7 @@ async function installing(home: string): Promise<void> {
         .map(([name, value]) => `${name}=${value}`)
         .join(
           " ",
-        )} and no terminal; the row showed installing, its look now finds the program, with no sign-in, and the program runs (${version})`,
+        )}, no input, a private file for its output and no terminal; the row showed installing, its look now finds the program, with no sign-in, and the program runs (${version})`,
     );
     const apps = applications();
     hold(apps === appsBefore, `the install of ${agent} changed Applications, now ${apps}`);

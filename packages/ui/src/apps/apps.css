@@ -1,0 +1,525 @@
+/* Apps (AppsView.tsx, AppPage.tsx): the library on Routines' page (routines.css), and an open app to
+   the pane's edges. */
+.a-place {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.a-view {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.a-view > .r-head {
+  flex: none;
+}
+
+.a-view .empty-mark {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 8px;
+  border-radius: 50%;
+  background: var(--bg-bubble);
+  color: var(--text-muted);
+}
+
+/* The strip has a line of its own here: over the page it would hide what is under it. */
+.a-view > .status-strip {
+  position: relative;
+  top: auto;
+  left: auto;
+  flex: none;
+  align-self: center;
+  margin: 0 0 var(--space-2);
+  transform: none;
+}
+
+.a-empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  /* As much under it as the bar is above it: centred in the pane. */
+  padding: var(--space-4) var(--space-4) calc(var(--space-4) + var(--header-height));
+  text-align: center;
+}
+
+.a-empty :is(h1, h2) {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-medium);
+  text-wrap: balance;
+}
+
+.a-empty h1:focus {
+  outline: none;
+}
+
+.a-empty p {
+  max-width: 38ch;
+  margin: 0;
+  font-size: var(--text-md);
+  line-height: 1.45;
+  color: var(--text-muted);
+  text-wrap: pretty;
+}
+
+.a-empty .button {
+  margin-top: var(--space-4);
+}
+
+/* The library */
+.a-find.input {
+  height: 40px;
+  margin-bottom: var(--space-3);
+}
+
+.a-view ul.a-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+  gap: 2px var(--space-3);
+  /* The names line up with the page's edge, the hover around them reaches past it. */
+  margin: 0 -10px;
+}
+
+.a-list > li {
+  position: relative;
+  min-width: 0;
+}
+
+.a-item {
+  --app-tile: 52px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 72px;
+  padding: 10px 48px 10px 10px;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.a-item-text {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.a-item-name,
+.a-item-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.a-item-name {
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+}
+
+.a-item-name > span,
+.a-item-bot {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.a-item-name .icon {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  color: var(--text-faint);
+}
+
+.a-item-line {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.a-item-line .avatar {
+  --size: 16px;
+  width: 16px;
+  height: 16px;
+}
+
+.a-more {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
+}
+
+@media (hover: hover) {
+  .a-list > li:is(:hover, [data-menu-open]) > .a-item {
+    background: var(--bg-hover);
+  }
+}
+
+[data-input="touch"] .a-more {
+  right: 0;
+  width: var(--tap-min);
+  height: var(--tap-min);
+}
+
+/* An open app */
+.a-view[data-app-open] {
+  overflow: hidden;
+}
+
+.a-view[data-app-open] > .r-head.r-head {
+  width: 100%;
+  min-height: var(--header-height);
+  padding: 0 12px;
+  gap: var(--space-2);
+}
+
+.a-view[data-app-open] > .r-head.r-head > h1 {
+  min-width: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-medium);
+  letter-spacing: normal;
+}
+
+.a-view[data-app-open] > .r-head.r-head > .r-back {
+  margin-left: 0;
+}
+
+.a-head > .r-back + .app-tile {
+  margin-left: 2px;
+}
+
+.a-head > .button {
+  flex: none;
+}
+
+.a-head > .button[aria-pressed="true"] {
+  background: var(--bg-selected);
+  box-shadow: none;
+}
+
+.a-head > .icon-button[aria-pressed="true"] .icon path {
+  fill: currentColor;
+}
+
+.a-offer {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 12px var(--space-2);
+  padding: 7px 8px 7px 16px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-bubble);
+}
+
+.a-offer > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+.a-offer > p {
+  flex: 1 1 auto;
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+  text-wrap: pretty;
+}
+
+.a-offer[data-trial] > p {
+  font-weight: var(--weight-regular);
+}
+
+.a-surface {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.a-place[hidden],
+.a-surface[hidden] {
+  display: none;
+}
+
+.a-view > .r-notice-band {
+  position: static;
+  flex: none;
+  padding: 0 12px 8px;
+}
+
+/* Below 400px for the app and 340px for the chat, the chat covers the app (layout.ts). */
+.main-pane[data-app-chat] > .conversation {
+  --panel-width-live: inherit;
+  container: main / inline-size;
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 11;
+  width: min(440px, calc(100% - 56px));
+  overflow: clip;
+  border-radius: var(--radius-lg) 0 0 var(--radius-lg);
+  box-shadow: var(--shadow-pop);
+}
+
+.main-pane[data-app-chat] > .app-chat-scrim {
+  display: block;
+}
+
+.main-pane[data-app-chat] .back-button {
+  display: none;
+}
+
+@container main (min-width: 740px) {
+  .main-pane[data-app-chat] > .conversation {
+    position: relative;
+    inset: auto;
+    flex: none;
+    width: clamp(340px, var(--panel-width-live, var(--app-chat-width, 392px)), calc(100% - 400px));
+    border-left: 1px solid var(--border);
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .app-chat-edge {
+    position: relative;
+    z-index: 12;
+  }
+}
+
+@container app (max-width: 687px) {
+  .main-pane[data-app-chat] > .conversation {
+    width: 100%;
+    border-radius: 0;
+  }
+}
+
+/* An app's name and picture. */
+.a-look-name {
+  --app-tile: 48px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.a-look-name > .input {
+  flex: 1;
+  min-width: 0;
+  height: 48px;
+}
+
+.a-look .b-colors {
+  grid-template-columns: repeat(8, auto);
+}
+
+.a-look-icons {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 40px));
+  justify-content: center;
+  gap: 4px;
+}
+
+.a-look-icons > .b-shape {
+  width: 100%;
+  height: 40px;
+}
+
+.a-look-icons svg {
+  width: 20px;
+  height: 20px;
+}
+
+.a-look .b-body {
+  container-type: inline-size;
+}
+
+[data-input="touch"] .a-look-icons {
+  grid-template-columns: repeat(8, var(--tap-min));
+  column-gap: 0;
+}
+
+@container (width < 352px) {
+  .a-look-icons,
+  [data-input="touch"] .a-look-icons {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+[data-input="touch"] .a-look-icons > .b-shape {
+  height: var(--tap-min);
+}
+
+/* A new app, and who can use one. */
+.a-new .b-select {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 10px;
+}
+
+.a-new .avatar {
+  width: 24px;
+  height: 24px;
+}
+
+.a-access .avatar {
+  width: 34px;
+  height: 34px;
+}
+
+.a-new .sp-row {
+  padding: 0 0 6px;
+}
+
+.a-new .sp-value,
+.a-access .sp-value {
+  max-width: 55%;
+}
+
+.a-new .b-field {
+  margin-top: 0;
+}
+
+.a-examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 12px;
+}
+
+.a-new .form-error {
+  margin: var(--space-3) 0 0;
+}
+
+.a-access-line {
+  margin: 0 0 var(--space-4);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  text-align: center;
+  text-wrap: balance;
+}
+
+.a-access .sp-row {
+  padding: 10px 16px;
+}
+
+[data-input="touch"] .a-head > .icon-button {
+  width: var(--tap-min);
+  height: var(--tap-min);
+}
+
+[data-input="touch"] .a-offer .button {
+  min-height: var(--tap-min);
+}
+
+.chip[data-kind="app"],
+.a-message-app {
+  --app-tile: 18px;
+}
+
+.a-message-app.button {
+  display: flex;
+  width: fit-content;
+  margin-left: auto;
+  max-width: 100%;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+
+.a-message-app > span:last-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.a-view .a-deleted {
+  margin-top: var(--space-3);
+  color: var(--text-muted);
+}
+
+.a-history .b-body {
+  overflow-wrap: anywhere;
+}
+
+.a-history h3 {
+  margin: var(--space-3) 0 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.a-event {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 12px 0;
+  font-size: var(--text-md);
+}
+
+.a-event + .a-event {
+  border-top: 1px solid var(--border);
+}
+
+.a-event strong {
+  font-weight: var(--weight-medium);
+}
+
+.a-event > div:first-of-type {
+  display: grid;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+
+.a-facts {
+  font-size: var(--text-sm);
+  white-space: pre-wrap;
+}
+
+.a-event > div > span {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.a-event > .button {
+  flex: none;
+  margin-left: auto;
+}
+
+.a-event:has(.a-recover) {
+  flex-wrap: wrap;
+}
+
+.a-recover {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  width: 100%;
+  padding-left: 40px;
+}
+
+.a-history .b-body > .button {
+  display: block;
+  margin: var(--space-3) auto 0;
+}
+
+[data-input="touch"] .a-history button,
+[data-input="touch"] .a-deleted {
+  min-height: var(--tap-min);
+  min-width: var(--tap-min);
+}

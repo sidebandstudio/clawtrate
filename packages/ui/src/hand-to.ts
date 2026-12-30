@@ -7,6 +7,7 @@ import {
   type MenuRow,
   type TranscriptItem,
 } from "@clawtrate/core";
+import { needsRecipient } from "./kept-drafts.ts";
 import type { MenuAt } from "./menu-rows.ts";
 
 /** The bot a message goes to instead of the task's own, and the mention it was chosen as. */
@@ -35,8 +36,13 @@ const draftHandTo = new Map<string, HandTo | null>();
 const keptAt = (key: string) => `clawtrate.draft-hand-to.${key}`;
 
 export function readDraftHandTo(key: string): HandTo | null {
+  if (needsRecipient(key)) return null;
   const here = draftHandTo.get(key);
-  if (here !== undefined) return here;
+  return here !== undefined ? here : keptHandTo(key);
+}
+
+/** The bot chosen with the words in storage, even after this window cleared its own choice. */
+export function keptHandTo(key: string): HandTo | null {
   try {
     const kept = JSON.parse(localStorage.getItem(keptAt(key)) ?? "null") as HandTo | null;
     const whole = [kept?.botId, kept?.name, kept?.insert].every((each) => typeof each === "string");
@@ -46,7 +52,8 @@ export function readDraftHandTo(key: string): HandTo | null {
   }
 }
 
-export function writeDraftHandTo(key: string, handTo: HandTo | null): void {
+export function writeDraftHandTo(key: string, handTo: HandTo | null, picked = false): void {
+  if (!picked && needsRecipient(key)) return;
   draftHandTo.set(key, handTo);
   try {
     if (handTo) localStorage.setItem(keptAt(key), JSON.stringify(handTo));

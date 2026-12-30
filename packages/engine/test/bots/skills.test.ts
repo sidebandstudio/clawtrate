@@ -1046,7 +1046,10 @@ describe("a skill the agent wrote where its program looks", () => {
  * one atomic call: `renamex_np` with its swap flag on macOS, `renameat2` with its exchange flag on
  * Linux. On Windows, which has no such call, or with no Python, each swap is three renames in a
  * tight loop, and `a` back where a swap stopped half way. Either swaps back after an odd count.
- * Stopped by its handle.
+ * Stopped by its handle. A run stopped mid-way never writes the stop file, so either also ends once
+ * the folder `a` is in is gone, or once the process that started it is. That is checked by tries,
+ * not swaps: a folder the engine makes at `a` mid-swap can leave every swap failing. Windows keeps
+ * a process's parent id after the parent ends, so there the folder alone ends it.
  */
 function startSwapper(a: string, b: string): { stop: () => Promise<number>; atomic: boolean } {
   const script = `
@@ -1057,10 +1060,16 @@ if sys.platform == "darwin":
     swap = lambda: libc.renamex_np(a, b, 2)
 else:
     swap = lambda: libc.renameat2(-100, a, -100, b, 2)
-n = 0
+parent = os.getppid()
+n = tries = 0
 while True:
+    tries += 1
     if swap() == 0:
         n += 1
+    elif not os.path.isdir(os.path.dirname(a)):
+        sys.exit("the folder is gone")
+    if tries % 1000 == 0 and os.getppid() != parent:
+        sys.exit("the test run is gone")
     if n % 1000 == 0 and os.path.exists(sys.argv[3]):
         break
 if n % 2 == 1:
@@ -1075,10 +1084,14 @@ print(n)
     ? spawn("python3", ["-c", script, a, b, stopFile])
     : spawn(process.execPath, [
         "-e",
-        `const fs = require("node:fs"); const [a, b, stop] = process.argv.slice(1); let n = 0;
+        `const fs = require("node:fs"); const { dirname } = require("node:path");
+         const [a, b, stop] = process.argv.slice(1); const parent = process.ppid; let n = 0;
          const again = (from, to) => { for (let tries = 1; ; tries++) { try { return fs.renameSync(from, to); } catch (error) { if (tries === 1000) throw error; } } };
          const swap = () => { fs.renameSync(a, a + ".x"); try { fs.renameSync(b, a); } catch (error) { again(a + ".x", a); throw error; } again(a + ".x", b); };
-         while (!fs.existsSync(stop)) { try { swap(); n += 1; } catch {} }
+         for (let tries = 1; !fs.existsSync(stop); tries++) {
+           try { swap(); n += 1; } catch { if (!fs.existsSync(dirname(a))) throw new Error("the folder is gone"); }
+           if (tries % 1000 === 0 && process.ppid !== parent) throw new Error("the test run is gone");
+         }
          if (n % 2 === 1) { try { swap(); } catch {} }
          console.log(n);`,
         a,

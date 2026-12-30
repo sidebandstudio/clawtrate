@@ -37,22 +37,22 @@ const message = (fields: Partial<Message> & Pick<Message, "id" | "role" | "text"
   ...fields,
 });
 
-const RECORD: TaskRecord = {
+const record = (line: TaskLine): TaskRecord => ({
   sequence: 3,
   task: { botId: "otto" } as TaskRecord["task"],
   messages: [
     message({ id: "asked", role: "person", text: "How full are the disks?" }),
     message({ id: "said", role: "bot", text: "All under 60 percent.", ordinal: 2 }),
-    message({ id: "line", role: "system", text: "", line: LINE, ordinal: 3, createdAt: AT }),
+    message({ id: "line", role: "system", text: "", line, ordinal: 3, createdAt: AT }),
   ],
   turns: [],
   items: [],
   requests: [],
   earlier: false,
   live: {},
-};
+});
 
-async function show(page: Page, theme: Theme) {
+async function show(page: Page, theme: Theme, says = LINE) {
   await openFixture(page, OPEN, theme);
   await onEngine(page);
   await page.evaluate(
@@ -71,7 +71,7 @@ async function show(page: Page, theme: Theme) {
         },
       }));
     },
-    { task: TASK, folded: transcriptOf(TASK, RECORD, AT) },
+    { task: TASK, folded: transcriptOf(TASK, record(says), AT) },
   );
   return page.getByTestId("transcript").getByTestId("engine-line");
 }
@@ -92,5 +92,18 @@ for (const theme of ["dark", "light"] as const)
         await picture(page, `bot-moved-line-${theme}-${size.name}.png`);
         await line.getByRole("button", { name: "Bot settings" }).click();
         await expect(page.getByTestId("bot-settings")).toContainText("Otto");
+      });
+
+      test("a bot whose agent can't ask before changes there says its runs don't start yet, and what to do", async ({
+        page,
+      }) => {
+        const line = await show(page, theme, { ...LINE, notYet: "OpenCode" });
+        const said = line.locator("p");
+        await expect(said).toContainText(
+          "Otto's runs don't start yet, because asking before changes doesn't work with OpenCode on Windows. Choose another agent for Otto, or give Otto full access.",
+        );
+        await line.scrollIntoViewIfNeeded();
+        await expect(said).toBeInViewport({ ratio: 1 });
+        await picture(page, `bot-moved-line-not-yet-${theme}-${size.name}.png`);
       });
     });

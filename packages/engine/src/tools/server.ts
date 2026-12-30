@@ -43,7 +43,7 @@ import {
 } from "../turns/speaker.ts";
 import type { AskedCall, EngineCall, GrantCalls, ToolGrants } from "../turns/runner.ts";
 import { TASK_FILES_FOLDER } from "../turns/files.ts";
-import type { CanAsk, FilesRefused, RequestAction } from "../wire/frames.ts";
+import type { CanAsk, FilesRefused, RequestAction, ShellTask } from "../wire/frames.ts";
 import type { MacYes, StoredEvent } from "../types.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import type { AskingBot } from "../bots/can-ask.ts";
@@ -87,7 +87,7 @@ import type { AskedUpdates } from "../asked-update.ts";
 import type { OwnSkills } from "../bots/own-skills.ts";
 import type { PairedDevices } from "../device-changes.ts";
 import { renameBot } from "./rename-bot.ts";
-import { keepChanges, lookAt } from "../bots/changes.ts";
+import { keepChanges, lookBefore } from "../bots/changes.ts";
 import { setAsking, setInstructions, setJob } from "./own-settings.ts";
 import { setMacAccess } from "./mac-access.ts";
 import { setMacLevel } from "./mac-level.ts";
@@ -95,6 +95,8 @@ import { RUN_SETTING_TOOLS } from "./run-settings.ts";
 import { ACCESS_TOOLS } from "./access-settings.ts";
 import { ASKED_BOT_TOOLS } from "./asked-bots.ts";
 import { removeSubscription, SETTING_CHANGE_TOOLS } from "./change-setting.ts";
+import { APPS_OFF } from "../apps/on.ts";
+import { APP_TOOLS } from "./apps.ts";
 import { listRoutines, ROUTINE_TOOLS } from "./routines.ts";
 import { scheduleCheckIn } from "./schedule-check-in.ts";
 import { startBrief } from "./start-brief.ts";
@@ -109,6 +111,7 @@ import type { ComputerRequests } from "../computer-requests.ts";
 import { addSubscription, setBotModel, setOwnModel, SETTINGS_TOOLS } from "./subscriptions.ts";
 import type { OfferedFile } from "../offer.ts";
 import { createTurnReads } from "./turn-reads.ts";
+import { teamRunRefusal } from "../checkins/team-target.ts";
 import { allowedAccounts, asksInWork, closedToUnnamed, heldToItsWork, workTools } from "./work.ts";
 import {
   RuledOut,
@@ -122,7 +125,13 @@ import {
 
 export const MCP_PATH = "/mcp";
 /** What may leave a stored file that nothing holds. */
-const SWEPT_AFTER = new Set(["task.deleted", "bot.purged", "turn.cancelled", "file.dropped"]);
+const SWEPT_AFTER = new Set([
+  "task.deleted",
+  "bot.purged",
+  "turn.cancelled",
+  "file.dropped",
+  "checkin.purged",
+]);
 /** A request's body is read up to this many bytes; a longer one is answered 413. */
 export const MAX_TOOL_REQUEST_BYTES = 256 * 1024;
 /**
@@ -151,6 +160,7 @@ export const TOOLS: readonly Tool[] = [
   messageTask,
   scheduleCheckIn,
   ...ROUTINE_TOOLS,
+  ...(APPS_OFF === undefined ? APP_TOOLS : []),
   makeBot,
   listBotTeams,
   proposeBotTeam,
@@ -351,6 +361,8 @@ export interface ToolEndpointOptions {
   /** The store in `home`, when the engine shares it; else the endpoint opens it. */
   files?: FileStore;
   clock?: { now(): number };
+  /** The engine's log, told why a page's temporary browser failed. */
+  log?: (line: string) => void;
 }
 
 /** A task that the engine's Mac is held for now, and each change of it. */
@@ -359,12 +371,19 @@ interface MacTask {
   subscribe(listener: () => void): () => void;
 }
 
+/** The task whose bot has the engine's Mac, and what its run was given and waits for. */
+interface MacSession extends MacTask {
+  seen(): Pick<ShellTask, "sawMac" | "macNeeds" | "macPaused" | "macWaits">;
+}
+
 export interface ToolEndpoint extends ToolGrants {
   readonly computer?: Record<string, DirectRequest | DirectCall>;
   /** The task whose bot waits while someone uses the engine's Mac, and each change of it. */
   readonly personAtMac?: MacTask;
   /** The task whose bot has the engine's Mac, where its screen can be watched. */
-  readonly macSession?: MacTask;
+  readonly macSession?: MacSession;
+  /** Why the turn can't have the engine's Mac now: another run has it. */
+  macInUse?(turnId: string): string | undefined;
   /** Set by the engine server once it listens; until then no session gets a token. */
   listening(url: string | undefined): void;
   /** Answers one request to `/mcp` that passed the server's own checks. */
@@ -410,6 +429,7 @@ interface Grant {
           existed?: true;
           refused?: true;
           refusedFiles?: FilesRefused;
+          forPerson?: string;
           placed?: (itemId: string) => void;
         }
       >
@@ -600,11 +620,19 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
 
   // A turn's end ends what waits on it, and so does a Stop of it: an answer given meanwhile is a
   // message, not one for a call being cut off. A question it asked stays open. The files of a deleted
-  // task, a purged bot, a cancelled message and a dropped file go.
+  // task, a purged bot or routine, a cancelled message and a dropped file go, and those a routine is
+  // given no more.
   const unsubscribe = record.subscribe((event) => {
-    if (SWEPT_AFTER.has(event.kind)) sweepFiles();
-    if (event.kind === "computer.changed" && event.payload.on === false)
-      computer?.revoke(event.payload.botId);
+    if (
+      SWEPT_AFTER.has(event.kind) ||
+      (event.payload.files !== undefined && event.kind === "checkin.changed")
+    )
+      sweepFiles();
+    if (event.kind === "computer.changed" && event.payload.on === false) {
+      const { botId, taskId } = event.payload;
+      if (taskId === undefined) computer?.revoke(botId);
+      else computer?.revokeTask(taskId, record);
+    }
     // An Undo that takes the bot's own yes back ends its use of the Mac, as the switch does.
     if (event.kind === "computer.restored" && (event.payload.yes as MacYes).bot === 0)
       computer?.revoke(event.payload.botId);
@@ -701,6 +729,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     ...(options.help === undefined ? {} : { help: options.help }),
     checks,
     now: () => clock.now(),
+    ...(options.log === undefined ? {} : { log: options.log }),
     ...(options.skills === undefined ? {} : { skills: options.skills() }),
     botsRoot,
     ...(grant.elsewhere && { elsewhere: true }),
@@ -954,6 +983,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         let placed: ((itemId: string) => void) | undefined;
         let refused: true | undefined;
         let refusedFiles: FilesRefused | undefined;
+        let forPerson: string | undefined;
         let isError = false;
         const settled = grant.elsewhere ? undefined : saysUnderWay(extra);
         const notHandedOff = () => {
@@ -990,7 +1020,13 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             record.view((state) =>
               heldToItsWork(state, grant.work, [turnId, state.runningTurn(grant.taskId)?.id]),
             );
+          const heldToTeam = () => {
+            if (turnId === undefined) return;
+            const why = record.view((state) => teamRunRefusal(state, turnId));
+            if (why) throw new ToolRefusal(why);
+          };
           const held = () => {
+            heldToTeam();
             heldToWork();
             notHandedOff();
             heldToRules(grant, tool.name, input);
@@ -1026,6 +1062,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
                 }),
           };
           // Before any card, and again after a yes: words can join the turn while it waits.
+          heldToTeam();
           heldToWork();
           heldToWords(tool, grant.taskId, turnId);
           // From here the call is for one account and the same days, also while a card waits.
@@ -1037,7 +1074,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
               heldToRules(grant, tool.name, input);
             });
           }
-          let approved: ToolContext["approved"];
+          let approved: Pick<ToolContext, "approved" | "approvedChat"> = {};
           let unasked = false;
           let unheld = true;
           // It only adds a question: every refusal came before it, and comes again after a yes. A
@@ -1060,15 +1097,20 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             if (!done && (asking || ruleAsked || must)) {
               unheld = false;
               unasked = !ruleAsked && !must && tool.allowed?.(input, call) === true;
-              if (!unasked) approved = await askPerson(tool, input, call, held, ruleAsked);
+              if (!unasked) {
+                // No await between confirmation and the synchronous write of a schedule.
+                const confirm = await askPerson(tool, input, call, held, ruleAsked);
+                approved = confirm();
+              }
             }
           }
+          heldToTeam();
           const before = WRITES_OWN_FILES.has(tool)
-            ? lookAt(record, botsRoot, grant.botId)
+            ? lookBefore(record, botsRoot, grant.botId)
             : undefined;
           const result: ToolResult = await tool.run(input as never, {
             ...call,
-            ...(approved !== undefined && { approved }),
+            ...approved,
             ...(unasked && { unasked }),
             ...(unheld && { unheld }),
           });
@@ -1081,6 +1123,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             text = error.message;
             title = error.title;
             placed = error.placed;
+            forPerson = error.forPerson;
             // It refuses only before it starts a task, so the message went to no bot. When that is
             // how its card ended, the card says it.
             if (tool === messageBot && !(error instanceof NotAllowed)) {
@@ -1118,6 +1161,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           ...(!isError && existed === true ? { existed } : {}),
           ...(refused === true ? { refused } : {}),
           ...(refusedFiles === undefined ? {} : { refusedFiles }),
+          ...(forPerson === undefined ? {} : { forPerson }),
         };
         if (claim !== undefined && Object.keys(titled).length > 0)
           grant.onCall?.({ ...claim, tool: tool.name, ...titled });
@@ -1220,6 +1264,14 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         ({ method, params }) =>
           method === "tools/call" && params?._meta?.progressToken !== undefined,
       );
+    if (streams && !response.shouldKeepAlive) {
+      // The transport explicitly asks for keep-alive on progress streams. Set a header so
+      // Node merges writeHead through setHeader, and keep this reply's connection policy.
+      response.setHeader("Connection", "close");
+      const setHeader = response.setHeader.bind(response);
+      response.setHeader = (name, value) =>
+        setHeader(name, name.toLowerCase() === "connection" ? "close" : value);
+    }
     const transport = new StreamableHTTPServerTransport({ enableJsonResponse: !streams });
     response.once("close", () => void server.close().catch(() => {}));
     await server.connect(transport);
@@ -1294,6 +1346,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
       options.computerHost && {
         computer: computer.callers(commit, record),
         personAtMac: computer.person,
+        macInUse: computer.inUse,
         ...(options.computerHost.preview && { macSession: computer.session }),
       }),
     readers: () => ({ "task.file": taskFileReader(record, files) }),

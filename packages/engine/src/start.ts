@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
-import { type AgentAdapter, unusedSkills } from "@clawtrate/agents";
+import { type AgentAdapter, asksNotYet, unusedSkills } from "@clawtrate/agents";
 import { googleAccounts, offeredGroups, type GoogleOptions } from "./connections/accounts.ts";
 import { grantSet } from "./connections/record.ts";
 import { retryEffectHandlers } from "./turns/retry.ts";
@@ -21,19 +21,23 @@ import {
 } from "./agents/setup.ts";
 import { diskNames, linkBotSkills, removeHalfMade, skillLinksEnded } from "./bots/index.ts";
 import { prepareFolderReads } from "./bots/hold-windows.ts";
-import { keepBefore, keepChanges, keepCutOff, lookAt, lookOutside } from "./bots/changes.ts";
+import { keepBefore, keepCutOff, keepRun, lookBefore, lookOutside } from "./bots/changes.ts";
 import { readSkills } from "./bots/learned.ts";
 import { settingChange } from "./bots/own-settings.ts";
 import { createOwnSkills } from "./bots/own-skills.ts";
+import { type CantAskYet, notYetThere } from "./bots/ask-words.ts";
 import { type AskingBot, askStatus, canAsk } from "./bots/can-ask.ts";
 import {
   botCreate,
   botUpdate,
   heldToAsking,
+  CAN_COME_TO_ASK,
+  heldWhereItAsks,
   moveFromTwoLine,
   onceChosen,
   STARTS_ON_AGENT,
 } from "./bots/record.ts";
+import { asReviewed, type ReviewedAt } from "./bots/reviewed.ts";
 import { settingChangeBot } from "./setting-changes.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import {
@@ -47,6 +51,7 @@ import {
   taskFileReaders,
 } from "./bots/work.ts";
 import { PROFILE_FOLDER, watchMemory } from "./memory/index.ts";
+import { newlyLost } from "./checkins/files.ts";
 import { createCheckInScheduler, type CheckInScheduler } from "./checkins/scheduler.ts";
 import type { WaitForYes } from "./devices/devices.ts";
 import type { TerminalWay } from "./devices/mark.ts";
@@ -140,7 +145,7 @@ import {
   type TurnRunner,
 } from "./turns/runner.ts";
 import { createLimitReads } from "./subscriptions/limit-reads.ts";
-import type { Command, CommitResult } from "./types.ts";
+import type { Command, CommitResult, Decider } from "./types.ts";
 import { DECIDERS } from "./commands.ts";
 import { IN_APP_UPDATE, updateCallers, type StartUpdate } from "./update-calls.ts";
 import { updateRuns } from "./update.ts";
@@ -284,7 +289,8 @@ export interface StartEngineOptions {
   pushUrl?: string;
   /**
    * Told a fixed line when something the engine does on its own fails, such as a notification.
-   * Without it those lines go nowhere, but `FILE_NOT_REMOVED_LINE` goes to standard error.
+   * Without it those lines go nowhere, but `FILE_NOT_REMOVED_LINE` and why a page's temporary
+   * browser failed go to standard error.
    */
   log?: (line: string) => void;
   /** `CLAWTRATE_ENGINE_PUSH_URL` was set but can't be used: `log` is told so once, at the start. */
@@ -320,9 +326,10 @@ export interface Engine {
    * engine, an update or the end of the Windows session. A run going on goes on, one whose agent
    * program ends first is left for the next start to say so (`TurnRunner.leaveEnded`), and what
    * would start one waits in the record, as the next start finds it. The pause itself is this
-   * engine's alone. None while it holds its record closed.
+   * engine's alone. While asking for consent, `startsOnly` keeps reporting real program exits.
+   * None while it holds its record closed.
    */
-  pauseRuns?(on: boolean): void;
+  pauseRuns?(on: boolean, startsOnly?: boolean): void;
   /** Stops everything it started, the agents' sessions included. Safe to call again. */
   close(): Promise<void>;
 }
@@ -648,6 +655,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       tunnel?.close();
       const lanClosed = lan?.close();
       const workClosed = ownWork?.close();
+      // What the runs going on have shown (#5889), and what a run reported while the disk was full,
+      // is written while the record still takes it. No wait before it stops: nothing can come between.
+      runner?.save();
       if (record !== undefined) record.closing = true;
       const stopped = worker?.stop();
       // The work in hand ends with its agent's session; work that would not end is given up on.
@@ -690,7 +700,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       machine == null ? undefined : (machines || undefined)?.sendsFiles(machine);
     const asking = {
       here: says,
-      there: (worksOn: string, { id, agent }: AskingBot) =>
+      there: (worksOn: string, { id, agent }: Pick<AskingBot, "id" | "agent">) =>
         (machines || undefined)
           ?.adapter(worksOn, { botId: id, agent, subscription: agent })
           ?.capabilities(),
@@ -704,30 +714,48 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     });
     const asksFirst = (agent: unknown) => canAskFirst(agents, agent);
     const keepsAsking = heldToAsking(asksFirst);
+    /** Whether a bot on `agent` can't ask before changes there yet; another computer is away or not. */
+    const cantAskYet: CantAskYet = (agent, worksOn) => {
+      if (worksOn === null) return asksNotYet(says(agent));
+      return notYetThere((machines || undefined)?.asksNotYet(worksOn), agent);
+    };
+    const whereItAsks = heldWhereItAsks(cantAskYet);
     // A bot's change of its own list is held to the same as a person's.
     const onlyFree = (agent: unknown) => programs?.foundOnlyFree(agent);
-    const updateBot = keepsAsking(onceChosen(botUpdate(canAskOf), onlyFree));
+    const reviewedAt: ReviewedAt = {
+      engine: () => record!.engineId,
+      signedOut: (subscription) => programs?.foundSignedOut(subscription) === true,
+    };
+    const updateBot = asReviewed(
+      keepsAsking(onceChosen(botUpdate(canAskOf), onlyFree)),
+      reviewedAt,
+    );
     // A subscription's home is never the engine's own folder or inside it. A bot's add is undone
     // only while its own last look hasn't found it signed in.
-    const deciders = {
+    const deciders: Record<string, Decider> = {
       ...subscriptionDeciders({
         engineHome: folder,
         signedIn: (subscription) => programs?.foundSignedIn(subscription) === true,
       }),
       ...Object.fromEntries(
-        STARTS_ON_AGENT.map((kind) => [kind, onceChosen(DECIDERS[kind]!, onlyFree)]),
+        STARTS_ON_AGENT.map((kind) => {
+          const decide = onceChosen(DECIDERS[kind]!, onlyFree);
+          const reviews = kind === "import.start" || kind === "import.bot";
+          return [kind, reviews ? asReviewed(decide, reviewedAt) : decide];
+        }),
       ),
-      "bot.create": onceChosen(botCreate(asksFirst), onlyFree),
+      "bot.create": asReviewed(onceChosen(botCreate(asksFirst), onlyFree), reviewedAt),
       "bot.update": updateBot,
       "bot.relocate": keepsAsking(onceChosen(DECIDERS["bot.relocate"]!, onlyFree)),
       "bot.runs-on.undo": keepsAsking(onceChosen(DECIDERS["bot.runs-on.undo"]!, onlyFree)),
       "setting.change.bot": settingChangeBot(updateBot),
       "bot.setting.change": settingChange(asksFirst),
-      "move.said": moveSaid(asksFirst),
+      "move.said": moveSaid(asksFirst, cantAskYet),
       // A new grant only for a group this build offers, never on an account being disconnected.
       "grant.set": grantSet(offeredGroups(options.google), (id) => accounts?.stopping(id) === true),
       ...(importFrom === undefined ? IMPORT_UNAVAILABLE.deciders : {}),
     };
+    for (const kind of CAN_COME_TO_ASK) deciders[kind] = whereItAsks(deciders[kind]!);
     const version = options.version ?? ENGINE_VERSION;
     const sentBack = sentBackFrom(folder, version, options.programRoot);
     const opened = openForStart(folder, {
@@ -858,6 +886,11 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     // one store in the home. A file a sweep can't remove is told to `log`, or with none on standard
     // error, never thrown from the record's listener or an upload's end.
     const files = createFileStore(folder, { log: log ?? fileNotRemovedToStderr });
+    const lostFiles = (checkInId: string) =>
+      newlyLost(
+        held.view((state) => state.keptFiles(checkInId)),
+        files.path,
+      );
     accounts = googleAccounts(record, options.google);
     const { setUp } = options;
     // Before the tools: a bot's Subscriptions tools reach the programs as the app's calls do.
@@ -914,6 +947,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       home: folder,
       files,
       clock,
+      log: questionLog,
       ...(accounts.use && { google: accounts.use }),
       ...(options.computerHost
         ? { computerHost: options.computerHost }
@@ -982,9 +1016,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
             // The record was closed first: the next start's `turns.recover` starts them.
           }
         },
+        saidSignIns: () => runner?.lookAtHeld(),
         lost: (machineId) => lostAt.set(machineId, clock.now()),
         twoConnected: (machineId) => joinRows.twoConnected(machineId),
         foundTwo: (machineId) => joinRows.setTwoConnected(machineId),
+        asksNotYet: (machineId) => joinRows.asksNotYet(machineId),
+        keepAsksNotYet: (machineId, said) => joinRows.setAsksNotYet(machineId, said),
         machineName: names.machine,
         free: () => freeBytes(folder),
         land: moveLander({ record, botsRoot, machineName: names.machine, now: clock.now }),
@@ -1058,7 +1095,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       !tools.computer &&
       virtualScreen(env, record, names.own);
     server = await startEngineServer({
+      lostFiles,
       record,
+      stopUnsaved: (command) => runner?.stopUnsaved(command) === true,
       ownerSecret,
       key,
       ...(options.host === undefined ? {} : { host: options.host }),
@@ -1160,6 +1199,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       tools,
       programs,
       canAskEveryTime: (agent) => knownToAskEveryTime(agents, agent),
+      cantAskYet,
       canAsk: canAskOf,
       askStatus: askStatus(asking),
       canAskEveryTimeNow: (agent, botId) =>
@@ -1184,6 +1224,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       computers,
       appSettings,
       ...(pushUrl === undefined ? {} : { push: { url: pushUrl, ...(log && { log }) } }),
+      ...(log && { log }),
       ...(options.waitForYes && { waitForYes: options.waitForYes }),
       ...(options.administratorCommand && {
         administratorCommand: options.administratorCommand,
@@ -1276,6 +1317,11 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         limitReads,
         hasOnlyFree: (agent) => programs?.foundOnlyFree(agent) === true,
         agents,
+        signIns: {
+          isSignedIn: (id) => programs?.isSignedIn(id) ?? "unchecked",
+          lookAt: async (id) => programs?.lookAt(id),
+          lookAtUnpaid: async (id) => programs?.lookAtUnpaid(id),
+        },
         resolveBot,
         live,
         loading,
@@ -1301,11 +1347,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         changes: {
           outside: (botId) => lookOutside(record, botsRoot, botId, clock.now()),
           look: (botId, turnId, seen) =>
-            keepBefore(record, turnId, seen ?? lookAt(record, botsRoot, botId)),
+            keepBefore(record, turnId, seen ?? lookBefore(record, botsRoot, botId)),
           keep: (before, turnId, beside) => {
-            if (before === undefined) return;
-            keepChanges(record, botsRoot, before, { turnId, beside, found: true });
-            record.keepLook(turnId, null);
+            keepRun(record, botsRoot, before, { turnId, beside });
           },
         },
         ...(machines && { machines, machineName: names.machine }),
@@ -1320,6 +1364,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         log?.(ANEW_LEFT_LINE);
       }
       if (!options.chat?.work) endWork(opened.db, clock.now());
+      programs?.subscribe(runner.lookAtHeld);
       worker = record.startWorker({
         wakes: runner.wakes,
         handlers: {
@@ -1353,6 +1398,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         recheckBot: (botId, signal) => recheckFolder(record, botsRoot, botId, signal),
         // A bot asks before a step on this Mac's screen: a later answer would find another screen.
         mayEnd: (turnId) => turns.onlyAsks(turnId) && tools?.usedMac(turnId) !== true,
+        lostFiles,
         ...(machines && {
           away: (botId) => {
             const machine = record.view((state) => state.bot(botId)?.worksOn ?? null);
@@ -1447,10 +1493,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     port: server.port,
     engineId: record.engineId,
     ...(own && { own }),
-    pauseRuns(on) {
+    pauseRuns(on, startsOnly) {
       const pause = (now: boolean) => {
         worker?.pause(now ? ["turn.start"] : []);
-        runner?.leaveEnded(now);
+        runner?.leaveEnded(now && !startsOnly);
       };
       runsGoOn();
       pause(on);

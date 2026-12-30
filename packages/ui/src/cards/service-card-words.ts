@@ -7,14 +7,19 @@ import { SERVICE_NAMES } from "../connections/service-words.ts";
 import { clockTime, daysAgo, listDay } from "../format.ts";
 import { pressFailed } from "./mail-words.ts";
 
-type Place = Pick<TaskServiceWait, "place" | "service">;
+type Place = Pick<TaskServiceWait, "place" | "service" | "workspace">;
 
 /** The place by its name, or the service's where it has none to say. */
 const placeOf = ({ place, service }: Place): string => place ?? SERVICE_NAMES[service];
 
-/** The place with its service: "#rota on Slack", or "Slack" for one with no name to say. */
-const whereOf = ({ place, service }: Place): string =>
-  place === null ? SERVICE_NAMES[service] : `${place} on ${SERVICE_NAMES[service]}`;
+/**
+ * The place with its service: "#rota on Slack", or "Slack" for one with no name to say. With its
+ * workspace, two channels of one name are told apart: "#rota in Harbour Press on Slack".
+ */
+const whereOf = ({ place, service, workspace }: Place): string => {
+  const name = workspace ? `${place ?? "a channel"} in ${workspace}` : place;
+  return name === null ? SERVICE_NAMES[service] : `${name} on ${SERVICE_NAMES[service]}`;
+};
 
 const postTitle = (wait: Place): string => `Post this in ${whereOf(wait)}?`;
 

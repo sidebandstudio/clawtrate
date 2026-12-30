@@ -37,6 +37,7 @@ import type {
   ModelList,
   ModelRefresh,
   ProviderLimits,
+  ReplyQuote,
   Routine,
   RoutineRemove,
   RoutineRestore,
@@ -116,7 +117,15 @@ type ChainRest<C extends BridgeCommand> = C extends { type: "sendMessage" }
         : C extends { type: "sendAgain" }
           ? { messageId: string }
           : C extends { type: "takeBackMessage" }
-            ? { text: string; attachments: AttachmentInfo[]; links?: string[] }
+            ? {
+                text: string;
+                app?: string;
+                attachments: AttachmentInfo[];
+                links?: string[];
+                quotes?: ReplyQuote[];
+                at?: number;
+                sendId?: string | null;
+              }
             : C extends { type: "createTask" }
               ? { key: string }
               : C extends { type: "readStepRaw" }
@@ -134,7 +143,7 @@ type ChainRest<C extends BridgeCommand> = C extends { type: "sendMessage" }
                             }
                           ? RoutineWrite
                           : C extends { type: "readRoutine" }
-                            ? Routine | null
+                            ? (Routine & { runGuard?: string }) | null
                             : C extends { type: "runRoutineNow" }
                               ? RoutineRunNow
                               : C extends { type: "removeRoutine" }
@@ -287,6 +296,7 @@ type TypeBefore =
   | "deleteMessage"
   | "cancelQueued"
   | "sendQueuedNow"
+  | "sendQueuedWith"
   | "takeBackMessage"
   | "unlinkThread"
   | "sendAgain"
@@ -336,7 +346,6 @@ type TypeBefore =
   | "runRoutineNow"
   | "removeRoutine"
   | "restoreRoutine"
-  | "refreshAccounts"
   | "loadModelCatalog"
   | "refreshModels"
   | "startSignIn"
@@ -418,6 +427,12 @@ describe("BridgeResultFor", () => {
     expectTypeOf<
       BridgeResultFor<Extract<BridgeCommand, { type: "disconnectAccount" }>>
     >().toEqualTypeOf<{ folder?: FolderRemoval } | void>();
+  });
+
+  it("#6507: a refresh may answer with just the named subscription, agent and state", () => {
+    expectTypeOf<
+      BridgeResultFor<Extract<BridgeCommand, { type: "refreshAccounts" }>>
+    >().toEqualTypeOf<{ subscription: string; agent: string; state: string } | void>();
   });
 
   it("has an entry for every command's type", () => {

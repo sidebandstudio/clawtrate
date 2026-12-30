@@ -69,7 +69,7 @@ export const sendFile = defineTool({
   description:
     "Hands the person a file or a picture from your own folder: it appears in this task as a " +
     `message with the file, which the person can open or save. At most ${MAX_SENT_FILE_BYTES / MB} ` +
-    `MB a file and ${MAX_TASK_FILE_BYTES / MB} MB in one task. Returns the file's name, type and ` +
+    `MB a file and ${MAX_TASK_FILE_BYTES / (1024 * MB)} GB in one task. Returns the file's name, type and ` +
     `size once it is in the task, or why it was refused. For documents, use only the returned ` +
     "link if you need to refer to the file again. Never write a file's path in a reply. When you " +
     "send one document in several formats, such as a PDF and a Word file, give each the same " +
@@ -195,6 +195,7 @@ export function deliver(
   path?: string,
   document?: string,
   revises?: string,
+  app?: string,
 ) {
   const page = type === PAGE;
   const sent = `Sent ${name} (${type}, ${bytes.byteLength} bytes).`;
@@ -219,7 +220,7 @@ export function deliver(
           each.name === name &&
           each.hash === same &&
           each.type === type &&
-          (!page || each.updates === revises),
+          (!page || (each.updates === revises && each.app === app)),
       );
   });
   // Its row names no file: the file stays shown once, where the earlier attempt sent it.
@@ -236,6 +237,7 @@ export function deliver(
       ...(caption === undefined ? {} : { caption }),
       ...(document === undefined ? {} : { document }),
       ...(revises === undefined ? {} : { revises }),
+      ...(app === undefined ? {} : { app }),
     });
     if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
     const file = result.events.find((event) => event.kind === "file.sent")?.payload.file;

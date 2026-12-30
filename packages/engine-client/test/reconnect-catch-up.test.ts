@@ -313,25 +313,98 @@ describe("a followed task after the engine connection comes back", () => {
     expect(it.inSync()).toBe(true);
   });
 
+  const makeMessage = (id: string, commandId: string | null) => ({
+    id,
+    taskId: "t1",
+    role: "person",
+    text: "Hi",
+    status: "whole",
+    turnId: null,
+    createdAt: 5,
+    ordinal: 1,
+    commandId,
+    replyToId: null,
+    file: null,
+    line: null,
+    reactions: [],
+    files: [],
+    links: [],
+  });
+
+  const latest = {
+    ...snapshot,
+    earlier: true,
+    messages: [{ ...makeMessage("m2", null), ordinal: 2 }],
+  };
+  const previous = {
+    messages: [makeMessage("m1", null)],
+    turns: [],
+    items: [],
+    requests: [],
+    earlier: false,
+  };
+
+  for (const change of ["reload", "cached reopen", "invalidation"]) {
+    it(`#6505: a delayed page cannot join the same first message after ${change}`, async () => {
+      const { client, connect, welcome, give, sent } = setUp({ cacheClosedTasks: 1 });
+      await connect();
+      welcome("engine-1");
+      give(shell);
+      client.follow("t1");
+      give(latest);
+      const pending = client.loadEarlier("t1");
+      const read = sent.find((frame) => frame.kind === "task.history")!;
+      expect(read.payload).toMatchObject({ before: "m2" });
+
+      if (change === "reload") {
+        // On reconnect the new follow goes before the old read is sent again.
+        client.pause();
+        client.reload("t1");
+        client.retry();
+        welcome("engine-1");
+        give(shell);
+        give(latest);
+      } else if (change === "cached reopen") {
+        client.unfollow("t1");
+        client.follow("t1");
+        give({ t: "task.events", taskId: "t1", events: [] });
+      } else {
+        give({ ...snapshot, task: null });
+        give(latest);
+      }
+      const fresh = client.record("t1");
+      expect(fresh?.messages[0]?.id).toBe("m2");
+      give({ t: "answer", id: read.id, ok: true, value: previous });
+      await pending;
+      expect(client.record("t1")).toBe(fresh);
+    });
+  }
+
+  it("#6505: an earlier page still joins a shared task after reconnect and catch-up", async () => {
+    const { client, connect, welcome, give, sent } = setUp();
+    await connect();
+    welcome("engine-1");
+    give(shell);
+    client.follow("t1");
+    give(latest);
+    const pending = client.loadEarlier("t1");
+    client.follow("t1");
+    client.unfollow("t1");
+    client.pause();
+    client.retry();
+    welcome("engine-1");
+    give(shell);
+    give({ ...latest, sequence: 4 });
+    const reads = sent.filter((frame) => frame.kind === "task.history");
+    expect(reads).toHaveLength(2);
+    expect(reads[1]).toEqual(reads[0]);
+    give({ t: "answer", id: reads[1]!.id, ok: true, value: previous });
+    await pending;
+    expect(client.record("t1")?.messages.map(({ id }) => id)).toEqual(["m1", "m2"]);
+  });
+
   it("#5524: ignores the task record cache on reload, disconnect, bot purge, and holds", async () => {
     const it = setUp({ cacheClosedTasks: 4 });
-    const makeMessage = (id: string, commandId: string | null) => ({
-      id,
-      taskId: "t1",
-      role: "person",
-      text: "Hi",
-      status: "whole",
-      turnId: null,
-      createdAt: 5,
-      ordinal: 1,
-      commandId,
-      replyToId: null,
-      file: null,
-      line: null,
-      reactions: [],
-      files: [],
-      links: [],
-    });
     await it.connect();
     it.welcome("engine-1");
     it.give(shell);

@@ -33,34 +33,44 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { composing } from "../held-keys.ts";
 import { appearanceStore, useAppearance } from "../appearance/store.ts";
 import { THEMES } from "../appearance/themes.ts";
 import { THEME_DOTS } from "../appearance/theme-choice.ts";
 import { Avatar } from "../Avatar.tsx";
-import { letsPhonesIn } from "../access.ts";
+import { isMembers, letsPhonesIn } from "../access.ts";
+import { notYetOf } from "../background-engine.ts";
 import { useBridge } from "../bridge.tsx";
+import { modalOver } from "../bots/on-top.ts";
 import { useSpokenReplies } from "../call-offered.ts";
+import { findHistory, searchEarlier } from "../find-history.ts";
+import { homeName, namesHomes } from "../computer-title.ts";
 import { gatewayLabel, rowTime } from "../format.ts";
 import { ClockIcon, FileIcon, LinkIcon, PaletteIcon, SearchIcon, SettingsIcon } from "../icons.tsx";
 import { offersLanguage, useLanguages } from "../speech-languages.ts";
 import { useSpeechServices } from "../speech-services.ts";
 import { withoutSaidErrors } from "../live.ts";
 import { railAge, railClock } from "../railTime.ts";
-import { railTaskTitle } from "../rail-task-title.ts";
+import { railTaskTitles } from "../rail-task-title.ts";
 import {
+  CLAWTRATE_HELP,
   sectionNameOn,
   sectionsOn,
   type SettingsSection,
   type SettingsShown,
 } from "../settings-meta.ts";
+import { ZOOM_FOUND } from "../Shortcuts.tsx";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
+import { botsToldApart } from "../connections/bot-words.ts";
 import { connectionsListed } from "../connections/Connections.tsx";
+import { offersBringOver } from "../import/door.ts";
+import { BRING_WORDS } from "../import/words.ts";
 import { t3CodeListed, useT3Code } from "../connections/T3Code.tsx";
 import { useAboutYou } from "../settings/AboutYouPage.tsx";
 import { computerUseShown } from "../settings/ComputerUsePage.tsx";
 import { NOTIFICATIONS_DEVICE_LABELS } from "../notify.ts";
 import { shownStamp } from "../stamp.ts";
-import { dragThread } from "../thread-links.ts";
+import { dragThread, LINK_CHAT_WORDS, linksHere } from "../thread-links.ts";
 import { couldnt, TASK_FAILED, TASK_MENU_WORDS } from "../task-menu.ts";
 import { runsBots } from "../whose.ts";
 import { findIn, indexLinks, nameRank, rankGroups, rankRows, textRank } from "./match.ts";
@@ -101,17 +111,29 @@ import {
   wholeReply,
   searchPlace,
 } from "./rules.ts";
+import { AppTile } from "../apps/AppTile.tsx";
+import { keptApps } from "../apps/nav.ts";
+import { useChangedChats } from "./changed-chats.ts";
 import "./search.css";
 
 /** Where an opened result goes; the shell takes it there. */
 export type SearchTarget =
+  /** The list of keyboard shortcuts, at the keys that zoom. */
+  | { kind: "zoom-shortcuts" }
   | { kind: "bot"; botId: string }
-  | { kind: "task"; botId: string; key: string }
+  | { kind: "app"; id: string }
+  | { kind: "task"; botId: string; key: string; latest?: true }
+  /** A bot of another connected computer, or with `key` a chat of it (#7325). */
+  | { kind: "away"; homeId: string; botId: string; key?: string }
   | { kind: "message"; botId: string; key: string; messageId: string; said: string }
   | { kind: "routine"; botId: string; id: string }
   | { kind: "file"; botId: string; path: string }
   | { kind: "theme"; id: string }
-  | { kind: "setting"; section: SettingsSection; row?: string };
+  | { kind: "setting"; section: SettingsSection; row?: string }
+  /** A bot's own model, in its settings. */
+  | { kind: "bot-model"; botId: string }
+  /** Bring your bots over, on the machine searched. */
+  | { kind: "bring-over" };
 
 /** Bots whose files one batch searches. */
 const FILE_BATCH = 8;
@@ -164,6 +186,8 @@ type Opening = {
    * asked for again: until then the transcript in view is the one that failed.
    */
   reread?: boolean;
+  /** The first item when we asked for more history. Only a new first item can start another read. */
+  pageFrom?: string;
   /** Its settled chat is being reopened, or couldn't be: nothing of its history is asked yet. */
   reopening?: true;
 };
@@ -172,6 +196,7 @@ type Row = {
   key: string;
   kind:
     | "bot"
+    | "app"
     | "task"
     | "message"
     | "file"
@@ -190,6 +215,8 @@ type Row = {
   note?: { text: string; tone?: "danger" };
   /** A task's: what its row carries when dragged onto a composer, as its rail row did. */
   drag?: { key: string; link: string };
+  /** The key of the chat it is, or is in: it can be settled or deleted elsewhere. */
+  chat?: string | undefined;
   /** Its name or its message has the query's words as typed, not inside longer words: ranked first. */
   exact?: true;
   /** A bot or task named by the query itself: first of all. */
@@ -263,6 +290,10 @@ const FOUND_AT: ReadonlyArray<[string, SettingsSection, string | null]> = [
   ["microphone", "voice", "dictate-switch"],
   ["your phone", "gateway", YOUR_PHONE],
   ["your iPhone", "gateway", YOUR_PHONE],
+  [CLAWTRATE_HELP.title, "advanced", CLAWTRATE_HELP.row],
+  [CLAWTRATE_HELP.link, "advanced", CLAWTRATE_HELP.row],
+  ["docs", "advanced", CLAWTRATE_HELP.row],
+  ["documentation", "advanced", CLAWTRATE_HELP.row],
 ];
 
 /**
@@ -288,6 +319,9 @@ const PAGE_AT: typeof FOUND_AT = [
   ["by bot", "usage", null],
   ["invite someone", "people", "invite-someone"],
   ["connected apps", "access", null],
+  ["Gmail", "access", null],
+  ["email", "access", null],
+  ["Google Calendar", "access", null],
   ["let bots use this Mac", "computer-use", null],
   ["bots on this Mac", "computer-use", null],
   ["Mac permissions", "computer-use", null],
@@ -339,6 +373,12 @@ export function settingRow(
     ...LANGUAGE_AT,
     ...SERVICES_AT,
   ].find(([word, at, row]) => at === section && row && findIn(word, query))?.[2];
+  // A partial match such as “Ad” or “Clawtrate” still finds the page by its own words.
+  if (
+    row === CLAWTRATE_HELP.row &&
+    (findIn(section, query) || PAGE_AT.some(([word, at]) => at === section && findIn(word, query)))
+  )
+    return null;
   return dictationOff && row === "dictate-switch" ? "voice-transcribe" : row;
 }
 
@@ -423,6 +463,7 @@ const stampOf = (connection: ClawtrateState["connection"]): HelloStamp | null =>
 export function SearchPalette({
   state,
   kept = null,
+  bot: inView = null,
   themesFirst = false,
   term = "",
   mac,
@@ -434,6 +475,8 @@ export function SearchPalette({
   term?: string;
   /** The gateway's own bot the person keeps open: listed, as in the sidebar (F-562). */
   kept?: string | null;
+  /** The bot in view: whose model "model" finds. */
+  bot?: string | null;
   themesFirst?: boolean;
   /** ⌘ on a Mac, Ctrl elsewhere. */
   mac: boolean;
@@ -445,6 +488,7 @@ export function SearchPalette({
   onClose: () => void;
 }) {
   const bridge = useBridge();
+  const modelBot = state.bots.find((each) => each.id === inView) ?? state.bots[0];
   const replies = useSpokenReplies(state.connection);
   const services = useSpeechServices(bridge.speech?.services);
   const speechServices = !!services?.offered.length;
@@ -478,13 +522,15 @@ export function SearchPalette({
     setThemeFilter(null);
     fieldRef.current?.focus();
   };
-  const [messages, setMessages] = useState<MessagesState>({ status: "idle" });
+  const [rawMessages, setMessages] = useState<MessagesState>({ status: "idle" });
   const [routines, setRoutines] = useState<RoutinesState>({ status: "idle" });
   const [files, setFiles] = useState<FilesState>({ status: "idle" });
   const [shown, setShown] = useState<ReadonlySet<string>>(new Set());
   const [activeKey, setActiveKey] = useState<string | null>(null);
   /** The person moved the active row, by key or pointer, since the text last changed. */
   const chose = useRef(false);
+  /** The active row's chat, kept for when the row goes. */
+  const activeChat = useRef<string | undefined>(undefined);
   const [opening, setOpening] = useState<Opening | null>(null);
   const [fileNote, setFileNote] = useState<string | null>(null);
   const [said, setSaid] = useState("");
@@ -498,11 +544,12 @@ export function SearchPalette({
   const taskByKey = useMemo(
     () =>
       new Map(
-        Object.values(state.tasksByBot).flatMap((list) =>
-          list.map((t) => [t.key, { ...t, title: railTaskTitle(t) }]),
-        ),
+        Object.values(state.tasksByBot).flatMap((list) => {
+          const titleOf = railTaskTitles(list, state.bots, state.botTeams);
+          return list.map((task) => [task.key, { ...task, title: titleOf(task) }] as const);
+        }),
       ),
-    [state.tasksByBot],
+    [state.tasksByBot, state.bots, state.botTeams],
   );
   // Bots and task titles only of the bots the sidebar lists (F-562); a message found in a task of
   // a bot out of view still opens it.
@@ -515,10 +562,36 @@ export function SearchPalette({
     () =>
       Object.values(listedTasks({ bots: allBots, tasksByBot, showGatewayBot }, kept))
         .flat()
-        .map((task) => ({ ...task, title: railTaskTitle(task) })),
-    [allBots, tasksByBot, showGatewayBot, kept],
+        .map((task) => taskByKey.get(task.key) ?? task),
+    [allBots, tasksByBot, showGatewayBot, kept, taskByKey],
   );
-  const botName = useCallback((id: string) => botsById.get(id)?.name ?? id, [botsById]);
+  // Bots that share a name are named here as in Settings › Connections, so no two results read alike.
+  const botNames = useMemo(
+    () => new Map(botsToldApart(state.bots).map(({ id, name }) => [id, name])),
+    [state.bots],
+  );
+  const botName = useCallback((id: string) => botNames.get(id) ?? id, [botNames]);
+  // The other computers the sidebar lists: this app knows their bots and chats by name already.
+  const { botHomes } = state;
+  const others = namesHomes(botHomes) && botHomes!.some((home) => !home.current);
+  const elsewhere = useMemo(
+    () =>
+      !others
+        ? []
+        : botHomes!
+            .filter((home) => !home.current && home.connected)
+            .map((home) => ({
+              id: home.id,
+              on: homeName(home.name).name,
+              bots: listedBots(home),
+              names: new Map(botsToldApart(home.bots).map(({ id, name }) => [id, name])),
+              tasks: Object.values(listedTasks(home)).flatMap((list) => {
+                const titleOf = railTaskTitles(list, home.bots, undefined);
+                return list.map((task) => ({ ...task, title: titleOf(task) }));
+              }),
+            })),
+    [others, botHomes],
+  );
   // A task's link, as its rail row carries it: on the gateway the task list was read from.
   const linkGateway = (state.discovery.tasksRead ?? shownStamp(state.connection)).gatewayId;
 
@@ -928,6 +1001,20 @@ export function SearchPalette({
     callLatest.current.ask(gen);
   }, [connectionKey, restart]);
 
+  const searchStamp = useMemo(
+    () => (state.connection.engine === true ? stampOf(state.connection) : null),
+    [state.connection],
+  );
+  const { messages, checks } = useChangedChats(
+    rawMessages,
+    query,
+    connectionKey,
+    taskByKey,
+    botsById,
+    bridge,
+    searchStamp,
+  );
+
   const searchEach = useCallback(
     (gen: number, q: string, asked: string[]) => {
       setMessages((now) =>
@@ -1054,13 +1141,46 @@ export function SearchPalette({
         );
         return;
       }
+      // Search covers the whole chat. The first page of the preview can be shorter than
+      // the history we can display. Timestamps can tie, so only the message ID proves a hit.
+      const current = latest.current.state;
+      const page = current.transcripts[open.key];
+      if (
+        (outcome.status === "earlier" || outcome.status === "missing") &&
+        (current.connection.engine === true || bridge.info?.engine === true) &&
+        page &&
+        findHistory(open.key, page, latest.current.connected) === "searching"
+      ) {
+        const pageFrom = page.items[0]?.id ?? "";
+        if (pageFrom !== open.pageFrom)
+          setOpening((now) => (now === open ? { ...open, pageFrom } : now));
+        return;
+      }
       setOpening({ ...open, status: outcome.status, line: outcome.line });
     },
-    [onOpen, botName, where],
+    [onOpen, botName, where, bridge],
   );
   useEffect(() => {
     if (opening?.status === "loading") finishOpening(opening, false);
   }, [opening, state.transcripts, finishOpening]);
+  useEffect(() => {
+    if (opening?.status !== "loading" || opening.pageFrom === undefined) return;
+    const { key, gen } = opening;
+    // A command can finish before the page arrives. Leave the current chat alone until
+    // finishOpening sees the result, and cancel the wait on a new choice or query.
+    return searchEarlier(
+      async () => {
+        if (gen !== generation.current || stampFor(gen) === null) return;
+        await bridge.send({ type: "loadEarlier", key });
+      },
+      () =>
+        setOpening((now) =>
+          now === opening
+            ? { ...opening, status: "failed", line: "Couldn't load earlier messages." }
+            : now,
+        ),
+    );
+  }, [bridge, opening, stampFor]);
 
   /**
    * Ask for a task's history; a refusal shows on the result that asked. A retry
@@ -1200,9 +1320,13 @@ export function SearchPalette({
 
   const computerUse = computerUseShown(state, bridge);
   const t3CodeShown = t3CodeListed(useT3Code(state), state.connection);
+  const member = isMembers(state.connection);
+  // Listed on this Mac's background bots too, to say why it has no accounts.
+  const accessNotYet = notYetOf(state.connection, state.botHomes).google;
   const phones = letsPhonesIn(state.connection);
   const aboutYou = useAboutYou(state.connection, false)[0] !== null;
   const runs = runsBots(state);
+  const bringsOver = connected && offersBringOver(state.connection);
   const groups = useMemo((): Group[] => {
     if (themeFilter !== null) {
       const filter = themeFilter.trim();
@@ -1287,6 +1411,20 @@ export function SearchPalette({
         ...nameRank(bot.name, query),
         open: () => onOpen({ kind: "bot", botId: bot.id }),
       }));
+    for (const { id: homeId, on, bots } of elsewhere)
+      for (const bot of bots)
+        if (findIn(bot.name, query))
+          botRows.push({
+            key: `bot:${homeId}:${bot.id}`,
+            kind: "bot",
+            name: `${botRowName(bot)}, on ${on}`,
+            lead: <Avatar bot={bot} />,
+            first: <Marked text={bot.name} query={query} />,
+            second: bot.theme ? `${bot.theme} · ${on}` : on,
+            hint: "Open",
+            ...nameRank(bot.name, query),
+            open: () => onOpen({ kind: "away", homeId, botId: bot.id }),
+          });
     out.push({
       id: "bots",
       name: "Bots",
@@ -1300,6 +1438,29 @@ export function SearchPalette({
       searching: false,
     });
 
+    const appRows: Row[] = keptApps(state.apps ?? [])
+      .filter((app) => findIn(app.name, query))
+      .map((app) => ({
+        key: `app:${app.id}`,
+        kind: "app",
+        name: app.botId ? `App ${app.name}, ${botName(app.botId)}` : `App ${app.name}`,
+        lead: <AppTile icon={app.icon} tint={app.tint} />,
+        first: <Marked text={app.name} query={query} />,
+        second: app.botId ? botName(app.botId) : undefined,
+        hint: "Open",
+        ...nameRank(app.name, query),
+        open: () => onOpen({ kind: "app", id: app.id }),
+      }));
+    out.push({
+      id: "apps",
+      name: "Apps",
+      count: appRows.length,
+      lines: [],
+      sections: [{ line: null, rows: rankRows(appRows) }],
+      actions: [],
+      searching: false,
+    });
+
     const taskRows: Row[] = tasks
       .filter((task) => findIn(task.title, query))
       .map((task: Task) => {
@@ -1307,6 +1468,7 @@ export function SearchPalette({
         const link = taskLinkMarkdown({ key: task.key, title: "" }, linkGateway);
         return {
           key: `task:${task.key}`,
+          chat: task.key,
           kind: "task",
           name: taskRowName(task.title, botName(task.botId), rowTime(task.updatedAt)),
           lead: avatar(task.botId),
@@ -1323,7 +1485,42 @@ export function SearchPalette({
           open: () => onOpen({ kind: "task", botId: task.botId, key: task.key }),
         };
       });
+    for (const { id: homeId, on, bots, names, tasks: theirs } of elsewhere)
+      for (const task of theirs) {
+        const bot = bots.find((each) => each.id === task.botId);
+        if (!bot || !findIn(task.title, query)) continue;
+        const name = names.get(bot.id) ?? bot.name;
+        taskRows.push({
+          key: `task:${homeId}:${task.key}`,
+          kind: "task",
+          name: taskRowName(task.title, `${name} on ${on}`, rowTime(task.updatedAt)),
+          lead: <Avatar bot={bot} />,
+          first: <Marked text={task.title} query={query} />,
+          second: (
+            <>
+              {`${name} · ${on}`}
+              <ResultAge at={task.updatedAt} />
+            </>
+          ),
+          hint: "Open",
+          ...nameRank(task.title, query),
+          open: () => onOpen({ kind: "away", homeId, botId: bot.id, key: task.key }),
+        });
+      }
     // The engine answers these after the tasks above are drawn: they stand below, so none moves.
+    const waiting = new Set(checks.keys());
+    function whileChecking(key: string, row: Row): Row {
+      const check = checks.get(key);
+      if (!check) return row;
+      waiting.delete(key);
+      return {
+        ...row,
+        name: check.hint + ". " + row.name,
+        hint: check.hint,
+        ...(!check.retry && { idle: true as const }),
+        open: check.retry ?? (() => {}),
+      };
+    }
     const settledRows: Row[] = (
       (messages.status === "done" ? messages.reply.settled : undefined) ?? []
     )
@@ -1331,8 +1528,9 @@ export function SearchPalette({
       .map((task) => {
         const { key, botId, title } = task;
         const rowKey = `task:${key}`;
-        return {
+        return whileChecking(key, {
           key: rowKey,
+          chat: key,
           kind: "task",
           name: taskRowName(
             SEARCH_WORDS.settledTitle(title),
@@ -1350,7 +1548,7 @@ export function SearchPalette({
           hint: TASK_MENU_WORDS.restore,
           ...nameRank(title, query),
           open: () => reopen(rowKey, task, title, () => onOpen({ kind: "task", botId, key })),
-        };
+        });
       });
     out.push({
       id: "tasks",
@@ -1418,12 +1616,35 @@ export function SearchPalette({
     if (routinesAsked) out.push(routinesGroup());
 
     const engineHere = state.connection.engine === true;
+    // Text size is no page of Settings: its keys are in the list of shortcuts.
+    const zoomRows: Row[] =
+      query.length >= 2 &&
+      [ZOOM_FOUND.title, ...ZOOM_FOUND.foundBy].some((word) => findIn(word, query))
+        ? [
+            {
+              key: "setting:zoom-shortcuts",
+              kind: "setting",
+              name: `Setting ${ZOOM_FOUND.title}`,
+              lead: (
+                <span className="s-icon">
+                  <SettingsIcon />
+                </span>
+              ),
+              first: <Marked text={ZOOM_FOUND.title} query={query} />,
+              second: ZOOM_FOUND.line,
+              hint: "Open",
+              open: () => onOpen({ kind: "zoom-shortcuts" }),
+            },
+          ]
+        : [];
     const settingRows: Row[] = settingEntries(
       engineHere,
       {
         people: state.people !== undefined,
         access:
           t3CodeShown ||
+          member ||
+          accessNotYet ||
           connectionsListed(
             engineHere,
             state.connection.google,
@@ -1449,36 +1670,91 @@ export function SearchPalette({
           (line !== null && findIn(line, query)) ||
           also.some((word) => findIn(word, query)),
       )
-      .map(([section, name, line]) => ({
-        key: `setting:${section}`,
+      .map(([section, name, line]) => {
+        const row = settingRow(engineHere, section, query, dictationOff);
+        const title = row === CLAWTRATE_HELP.row ? CLAWTRATE_HELP.title : name;
+        const detail = row === CLAWTRATE_HELP.row ? name : line;
+        return {
+          key: `setting:${section}`,
+          kind: "setting",
+          name: `Setting ${title}`,
+          lead: (
+            <span className="s-icon">
+              <SettingsIcon />
+            </span>
+          ),
+          first: <Marked text={title} query={query} />,
+          ...(detail === null ? {} : { second: detail }),
+          hint: "Open",
+          open: () => onOpen({ kind: "setting", section, ...(row ? { row } : {}) }),
+        };
+      });
+    // Its row is a page down in Computers: found here, it opens the sheet that row opens.
+    if (
+      engineHere &&
+      bringsOver &&
+      query.length >= 2 &&
+      BRING_WORDS.foundBy.some((word) => findIn(word, query)?.[0] === 0)
+    )
+      settingRows.push({
+        key: "setting:bring-over",
         kind: "setting",
-        name: `Setting ${name}`,
+        name: `Setting ${BRING_WORDS.title}, ${where}`,
         lead: (
           <span className="s-icon">
             <SettingsIcon />
           </span>
         ),
-        first: <Marked text={name} query={query} />,
-        ...(line === null ? {} : { second: line }),
+        first: <Marked text={BRING_WORDS.title} query={query} />,
+        second: `${MACHINES_WORDS.name} · ${where}`,
         hint: "Open",
-        open: () => {
-          const row = settingRow(engineHere, section, query, dictationOff);
-          onOpen({ kind: "setting", section, ...(row ? { row } : {}) });
-        },
-      }));
+        open: () => onOpen({ kind: "bring-over" }),
+      });
+    // A bot's model is in that bot's settings, not a page of these (#6567): of the bot in view.
+    if (engineHere && modelBot && query.length >= 2 && findIn("Models", query)?.[0] === 0)
+      settingRows.unshift({
+        key: "setting:bot-model",
+        kind: "setting",
+        name: `Setting Model, ${modelBot.name}`,
+        lead: (
+          <span className="s-icon">
+            <SettingsIcon />
+          </span>
+        ),
+        first: <Marked text="Model" query={query} />,
+        second: `${modelBot.name}’s settings`,
+        hint: "Open",
+        open: () => onOpen({ kind: "bot-model", botId: modelBot.id }),
+      });
     out.push({
       id: "settings",
       name: "Settings",
-      count: settingRows.length,
+      count: settingRows.length + zoomRows.length,
       lines: [],
-      sections: [{ line: null, rows: settingRows }],
+      sections: [{ line: null, rows: [...settingRows, ...zoomRows] }],
       actions: [],
       searching: false,
     });
     // A group holding a bot or task named by the query first, then one holding its words, each
     // group otherwise where it was (`rankGroups`). Older messages come last whatever they hold:
     // they are read on for while the person looks at the rest.
-    return [...rankGroups(out), ...olderGroup()];
+    const older = olderGroup();
+    // If a late result was never shown, do not display its stale text just to offer a retry.
+    const tasksGroup = out.find((group) => group.id === "tasks");
+    const offered = new Set<() => void>();
+    for (const key of waiting) {
+      const check = checks.get(key);
+      if (!check || !tasksGroup) continue;
+      if (!check.retry) tasksGroup.searching = true;
+      else if (!offered.has(check.retry)) {
+        offered.add(check.retry);
+        tasksGroup.actions.push({
+          ...action("check:" + key, check.hint + " in Settled", check.retry),
+          chat: key,
+        });
+      }
+    }
+    return [...rankGroups(out), ...older];
 
     // Neither is drawn: the palette's one status line says the search is offline or still going.
     function notDrawn(group: Pick<Group, "id" | "name">): Group {
@@ -1501,11 +1777,10 @@ export function SearchPalette({
         const who = messageSender(sender, botName(hit.botId));
         const snippet = hit.plain ? hit.snippet : snippetText(hit.snippet);
         const rowKey = `message:${hit.sessionKey}:${hit.messageId}`;
-        // On the engine a chat that is in no list is settled: when it was searched, or since then.
-        const settled =
-          !task && (hit.settled || (state.connection.engine === true && botsById.has(hit.botId)));
-        return {
+        const settled = !task && hit.settled === true;
+        return whileChecking(hit.sessionKey, {
           key: rowKey,
+          chat: hit.sessionKey,
           kind: "message" as const,
           name: messageRowName(
             settled ? SEARCH_WORDS.settledTitle(title) : title,
@@ -1536,7 +1811,7 @@ export function SearchPalette({
                   openMessage(rowKey, hit, true, title),
                 )
               : openMessage(rowKey, hit, wasListed.has(hit.sessionKey), title),
-        };
+        });
       });
       // A message with the query's words as typed first, then the rest, each newest first.
       return rankRows(rows);
@@ -1629,7 +1904,7 @@ export function SearchPalette({
       ];
       const settled = fileBots.every((bot) => bot.state !== "pending");
       const rows: Row[] = [];
-      // Only a failure, with its Try again, has a line.
+      // Only a failure, with its Try again, and a search that stopped early have a line.
       const lines: string[] = [];
       const retries: Row[] = [];
       for (const bot of fileBots) {
@@ -1654,6 +1929,7 @@ export function SearchPalette({
         }
         const result = bot.result!;
         if (result.status !== "searched") continue;
+        if (result.truncated) lines.push(SEARCH_WORDS.filesCut(name));
         for (const path of result.paths) {
           const slash = path.lastIndexOf("/");
           const file = path.slice(slash + 1);
@@ -1794,6 +2070,8 @@ export function SearchPalette({
     side,
     shortcut,
     listedBotsNow,
+    elsewhere,
+    state.apps,
     state.discovery,
     state.connection.engine,
     state.people,
@@ -1804,7 +2082,10 @@ export function SearchPalette({
     state.serviceLinks?.offered,
     computerUse,
     runs,
+    bringsOver,
     t3CodeShown,
+    member,
+    accessNotYet,
     phones,
     aboutYou,
     bridge.notifications,
@@ -1821,6 +2102,7 @@ export function SearchPalette({
     botsById,
     botName,
     links,
+    checks,
     messages,
     routines,
     files,
@@ -1870,6 +2152,7 @@ export function SearchPalette({
         notSearched: "Messages, files and routines",
         gatewayName,
         where,
+        others,
       });
 
   /** The rows and actions shown, in order, with the opening line and its action under its row. */
@@ -1897,6 +2180,7 @@ export function SearchPalette({
               ? [
                   {
                     key: `${row.key}:latest`,
+                    chat: row.chat,
                     kind: "action",
                     name: SEARCH_WORDS.openLatest,
                     first: SEARCH_WORDS.openLatest,
@@ -1907,7 +2191,12 @@ export function SearchPalette({
                       if (gone) setOpening({ ...opening, status: "gone", line: gone });
                       else {
                         if (opened.current === opening.key) opened.current = null;
-                        onOpen({ kind: "task", botId: opening.hit.botId, key: opening.key });
+                        onOpen({
+                          kind: "task",
+                          botId: opening.hit.botId,
+                          key: opening.key,
+                          latest: true,
+                        });
                       }
                     },
                   },
@@ -1916,12 +2205,17 @@ export function SearchPalette({
                 ? [
                     {
                       key: `${row.key}:retry`,
+                      chat: row.chat,
                       kind: "action",
                       name: SEARCH_WORDS.tryAgain,
                       first: SEARCH_WORDS.tryAgain,
                       open: () => {
                         // A refused first open left this view without the task. Ask for it again.
-                        if (opening.reopening || !latest.current.state.transcripts[opening.key])
+                        if (
+                          opening.pageFrom !== undefined ||
+                          opening.reopening ||
+                          !latest.current.state.transcripts[opening.key]
+                        )
                           return row.open();
                         const retry: Opening = {
                           ...opening,
@@ -1968,18 +2262,34 @@ export function SearchPalette({
 
   const options = view.options;
   const preferred = choosing ? `theme:${current}` : null;
-  const active = options.find((row) => row.key === (activeKey ?? preferred)) ?? options[0] ?? null;
+  const held = options.find((row) => row.key === (activeKey ?? preferred));
+  // The active row went because its chat was settled or deleted elsewhere: no other row takes its
+  // place, or Enter would act on one nobody chose. It is active again if it comes back.
+  const away =
+    !held &&
+    activeKey !== null &&
+    activeChat.current !== undefined &&
+    !taskByKey.has(activeChat.current);
+  const active = held ?? (away ? null : (options[0] ?? null));
   // The active row is held by identity, so a group filling in above it does not move it; only an
   // exact match arriving first takes its place, until the person moves it themselves.
   const first = options[0];
-  useEffect(() => {
-    if (activeKey === null && active) setActiveKey(active.key);
-    else if (!chose.current && first?.exact && first.key !== activeKey) setActiveKey(first.key);
-  }, [activeKey, active, first]);
-  const pick = useCallback((key: string) => {
-    chose.current = true;
-    setActiveKey(key);
+  const select = useCallback((row: Row) => {
+    activeChat.current = row.chat;
+    setActiveKey(row.key);
   }, []);
+  useEffect(() => {
+    if (activeKey === null && active) select(active);
+    else if (away) chose.current = true;
+    else if (!chose.current && first?.exact && first.key !== activeKey) select(first);
+  }, [activeKey, active, away, first, select]);
+  const pick = useCallback(
+    (row: Row) => {
+      chose.current = true;
+      select(row);
+    },
+    [select],
+  );
   const activeId = active ? `s-opt-${cssId(active.key)}` : undefined;
 
   // The live region says only what the screen says, once nothing in view is pending.
@@ -2017,7 +2327,7 @@ export function SearchPalette({
 
   const move = (to: number) => {
     const next = options[Math.max(0, Math.min(options.length - 1, to))];
-    if (next) pick(next.key);
+    if (next) pick(next);
   };
   const groupStarts = view.groups
     .map(
@@ -2035,11 +2345,12 @@ export function SearchPalette({
     const changeTheme = (event: globalThis.KeyboardEvent) => {
       if (
         event.defaultPrevented ||
-        event.isComposing ||
+        composing(event) ||
         event.altKey ||
         !event.shiftKey ||
         !(mac ? event.metaKey : event.ctrlKey) ||
-        event.key.toLowerCase() !== "y"
+        event.key.toLowerCase() !== "y" ||
+        modalOver() !== dialogRef.current
       )
         return;
       event.preventDefault();
@@ -2051,9 +2362,21 @@ export function SearchPalette({
     return () => host.removeEventListener("keydown", changeTheme, true);
   }, [mac]);
 
+  // What dragging a chat's row to the message box does, from the keyboard.
+  const linkable = state.connection.engine && !choosing ? active?.drag : undefined;
+  const target = linkable ? linksHere(linkable.key) : null;
+  const linkActive =
+    linkable && target
+      ? () => {
+          onClose();
+          target.link(linkable.link);
+        }
+      : null;
+
   const onKey = (event: KeyboardEvent<HTMLElement>) => {
     // The window's own shortcuts stay behind the palette while it is open.
     event.stopPropagation();
+    if (composing(event)) return;
     const command = mac ? event.metaKey : event.ctrlKey;
     if (command && event.key.toLowerCase() === "k") {
       event.preventDefault();
@@ -2061,7 +2384,7 @@ export function SearchPalette({
       return;
     }
     // An input method's keys, and Cancel's own, are left alone: only the field moves the list.
-    if (event.nativeEvent.isComposing || event.target !== fieldRef.current) return;
+    if (event.target !== fieldRef.current) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
       move(index + 1);
@@ -2079,8 +2402,9 @@ export function SearchPalette({
     } else if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       if (!active) return;
-      pick(active.key);
-      active.open();
+      pick(active);
+      if (command && linkActive) linkActive();
+      else active.open();
     } else if (event.key === "Enter") {
       // Shift+Enter hands a link to the browser only once the link confirmation exists (#71).
       event.preventDefault();
@@ -2219,7 +2543,9 @@ export function SearchPalette({
                 ? "Filter themes"
                 : routinesAsked
                   ? SEARCH_WORDS.placeholder
-                  : SEARCH_WORDS.placeholderOnEngine
+                  : state.connection.apps
+                    ? SEARCH_WORDS.placeholderWithApps
+                    : SEARCH_WORDS.placeholderOnEngine
             }
             maxLength={MAX_SEARCH_QUERY_CHARS}
             autoComplete="off"
@@ -2318,7 +2644,8 @@ export function SearchPalette({
           where !== undefined && <p className="s-status s-idle">Results appear here as you type.</p>
         )}
         <p className="s-foot">
-          ↑↓ Move · ↵ {choosing ? "Choose" : "Open"} · Esc{" "}
+          ↑↓ Move · ↵ {choosing ? "Choose" : "Open"}
+          {linkActive && ` · ${mac ? "⌘↵" : "Ctrl+↵"} ${LINK_CHAT_WORDS.here}`} · Esc{" "}
           {choosing && !themesFirst ? "Back" : "Close"}
         </p>
         <p
@@ -2355,7 +2682,7 @@ function Option({
 }: {
   row: Row;
   active: boolean;
-  onPick: (key: string) => void;
+  onPick: (row: Row) => void;
   /** A task's row that can be dragged onto a chat. */
   drag?:
     | undefined
@@ -2377,7 +2704,7 @@ function Option({
       data-kind={row.kind}
       data-testid="search-option"
       onMouseMove={() => {
-        if (!active) onPick(row.key);
+        if (!active) onPick(row);
       }}
       // The field keeps focus. A press on a row that can be dragged is let through, as a drag starts
       // only from one: focus waits on the row, inside the palette, and goes back on release.
@@ -2389,7 +2716,7 @@ function Option({
       onDragStart={drag?.start}
       onDragEnd={drag?.end}
       onClick={() => {
-        onPick(row.key);
+        onPick(row);
         row.open();
       }}
     >

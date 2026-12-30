@@ -77,6 +77,7 @@
     - button "Back to this task's files"
     - heading "water-log.tsv" [level=3]
     - button "About water-log.tsv"
+    - button "Compare water-log.tsv with another file"
     - button "Save water-log.tsv"
     - button "Copy the text of water-log.tsv"
     - button "Show in the whole window"

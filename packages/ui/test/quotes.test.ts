@@ -16,12 +16,15 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { composedText, quotesRefusal } from "../src/Composer.tsx";
+import { forgetWords } from "../src/kept-drafts.ts";
 import { leadingCommand } from "../src/menu-rows.ts";
 import {
   addQuote,
   bindQuotes,
   bringBack,
   dropQuotes,
+  keepQuoteComment,
+  quoteComment,
   recalled,
   onQuotes,
   quotesAt,
@@ -45,6 +48,47 @@ const chips = (place: QuotePlace) =>
   renderToStaticMarkup(createElement(QuoteChips, { quotes: quotesAt(place), onRemove: () => {} }));
 
 describe("Ask about this", () => {
+  it("#5912: a comment waits for its own passage and session without adding a quote", () => {
+    const place = { ...placeOf(), sessionId: "first" };
+    const first = { messageId: "reply", at: 4, text: "here", cut: false };
+    const again = { ...first, at: 14 };
+    keepQuoteComment(place, first, "Start slowly");
+    keepQuoteComment(place, again, "Now faster");
+    expect(quotesAt(place)).toEqual([]);
+    expect(quoteComment(place, first)).toBe("Start slowly");
+    expect(quoteComment(place, again)).toBe("Now faster");
+    expect(quoteComment(place, { ...first, messageId: "another" })).toBe("");
+    expect(quoteComment(place, { ...first, text: "near" })).toBe("");
+    expect(quoteComment({ ...place, taskKey: "other" }, first)).toBe("");
+    expect(quoteComment({ ...place, gatewayId: "other" }, first)).toBe("");
+    expect(quoteComment({ ...place, sessionId: "next" }, first)).toBe("");
+    keepQuoteComment(place, first, "");
+    expect(quoteComment(place, first)).toBe("");
+    expect(quoteComment(place, again)).toBe("Now faster");
+    forgetWords(place.gatewayId, place.taskKey);
+    expect(quoteComment(place, again)).toBe("");
+  });
+
+  it("#5912: a full draft keeps the comment until the quote goes in once", () => {
+    const place = placeOf();
+    const part = { messageId: "reply", at: 12, text: "the end", cut: false };
+    keepQuoteComment(place, part, "Finish here");
+    const quote = {
+      title: "Otto",
+      where: null,
+      text: part.text,
+      cut: part.cut,
+      reply: { messageId: part.messageId, at: part.at, comment: "Finish here" },
+    };
+    for (let at = 0; at < MAX_QUOTES; at += 1) addQuote(place, passage(`p${at}`));
+    expect(addQuote(place, quote)).toBe("full");
+    expect(quoteComment(place, part)).toBe("Finish here");
+    removeQuote(place, quotesAt(place)[0]!.id);
+    expect(addQuote(place, quote)).toBe("added");
+    expect(quoteComment(place, part)).toBe("");
+    expect(quotesAt(place).filter((each) => each.reply?.comment === "Finish here")).toHaveLength(1);
+  });
+
   it("makes a chip with the item, where in it and the selection's first words, which can be removed", () => {
     const place = placeOf();
     expect(addQuote(place, passage("Photos: 212 GB\nBackups: 96 GB", "lines 3–4"))).toBe("added");

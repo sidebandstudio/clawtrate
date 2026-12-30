@@ -33,6 +33,48 @@ const run = {
   turn: null,
 };
 
+describe("#6700: a run that waits to begin", () => {
+  it("#6700: a routine and its runs say what it waits for and in which chat, and nothing once it began", async () => {
+    const turn = { state: "running", waitsOn: "work", startedAt: null, endedAt: null };
+    const sent = { ...run, taskId: "shelves", turnId: "u1" };
+    let read = { ...sent, turn } as object;
+    const client = {
+      state: {
+        connection: { hello: 1 },
+        routines: { routines: [], omitted: 0 },
+        tasksByBot: { wren: [{ key: "shelves", title: "Shelf counts" }] },
+      },
+      read: async (kind: string) =>
+        kind === "checkin.get"
+          ? { ...checkIn, lastStatus: "sent" }
+          : { runs: [{ ...read, name: "Morning brief", botId: "wren" }], next: null },
+    } as unknown as EngineClient;
+    const ask = (type: string, more = {}) =>
+      ROUTINE_COMMANDS[type as "readRoutine"](
+        { type, id: "routine-1", offset: 0, botId: null, ...more } as never,
+        { client } as never,
+      ) as Promise<unknown>;
+    const waits = { waitsOn: "work", waitsIn: "Shelf counts", waitsDue: 400 };
+    read = { ...sent, slot: 400, turn };
+    expect(await ask("readRoutine")).toMatchObject({
+      ...{ lastTurn: "running", waitsTurn: "u1" },
+      ...waits,
+    });
+    for (const type of ["readRoutineRuns", "readRoutineHistory"])
+      expect(await ask(type)).toMatchObject({ runs: [{ turn: "running", ...waits }] });
+    // One a person started was due at no time of its own.
+    read = { ...sent, slot: 400, manual: true, turn };
+    expect(await ask("readRoutine")).toMatchObject({ waitsOn: "work" });
+    expect(await ask("readRoutine")).not.toHaveProperty("waitsDue");
+    // A reason from a newer engine still isn't Running.
+    read = { ...sent, turn: { ...turn, waitsOn: "moon" } };
+    expect(await ask("readRoutine")).toMatchObject({ waitsOn: "start" });
+    read = { ...sent, turn: { ...turn, waitsOn: undefined, startedAt: 500 } };
+    expect(await ask("readRoutine")).not.toHaveProperty("waitsOn");
+    expect(await ask("readRoutine")).not.toHaveProperty("waitsIn");
+  });
+});
+
 describe("#3537: why a run was skipped", () => {
   it("#3537: a routine's last run and each run name their kind of skip", () => {
     const kinds = [
@@ -90,6 +132,60 @@ describe("#3537: why a run was skipped", () => {
     expect(runOf({ ...run, turn })).toMatchObject({ cutOff: true, error: failureMessage });
     const other = { state: "failed", failureKind: "other", failureMessage: "It failed." } as never;
     expect(runOf({ ...run, turn: other })).not.toHaveProperty("cutOff");
+  });
+
+  it("#6493: a run can wait in a helper's chat and still show the lead's own conversation", () => {
+    const turn = { state: "running" as const, waitingTaskId: "fern" };
+    const waiting = runOf({ ...run, taskId: "garden", turnId: "lead-run", turn });
+    expect(waiting).toMatchObject({
+      waiting: true,
+      waitingSessionKey: "fern",
+      sessionKey: "garden",
+      turnId: "lead-run",
+    });
+    const direct = runOf({ ...run, taskId: "garden", turn: { ...turn, waiting: true } });
+    expect(direct).toMatchObject({ sessionKey: "garden", waiting: true });
+    expect(direct).not.toHaveProperty("waitingSessionKey");
+    for (const state of ["done", "stopped", "failed"] as const) {
+      const ended = runOf({ ...run, taskId: "garden", turn: { ...turn, state } });
+      expect(ended).not.toHaveProperty("waiting");
+      expect(ended).not.toHaveProperty("waitingSessionKey");
+    }
+  });
+
+  it("#6493: the schedule follows the blocking chat across a skip and clears it on the next read", async () => {
+    const check = { ...checkIn, lastStatus: "sent" };
+    const sent = { ...run, taskId: "garden", turn: { state: "running", waitingTaskId: "fern" } };
+    const reads: Record<string, unknown> = {
+      "checkin.get": check,
+      "checkin.runs": { runs: [sent] },
+      "checkins.runs": { runs: [{ ...sent, name: check.name, botId: check.botId }], next: null },
+    };
+    const client = { read: async (kind: string) => reads[kind] } as unknown as EngineClient;
+    const read = () =>
+      ROUTINE_COMMANDS.readRoutine({ type: "readRoutine", id: check.id }, { client } as never);
+    expect(await read()).toMatchObject({
+      waitingSessionKey: "fern",
+      waitingOnHelper: true,
+      botId: "wren",
+    });
+    const history = await ROUTINE_COMMANDS.readRoutineHistory(
+      { type: "readRoutineHistory", botId: null, offset: 0 },
+      { client } as never,
+    );
+    expect(history.runs[0]).toMatchObject({
+      botId: "wren",
+      sessionKey: "garden",
+      waitingSessionKey: "fern",
+      waiting: true,
+    });
+    check.lastStatus = "skipped-busy";
+    expect(await read()).toMatchObject({ waitingSessionKey: "fern", lastStatus: "skipped" });
+    reads["checkin.runs"] = { runs: [{ ...sent, turn: { state: "running", waiting: true } }] };
+    expect(await read()).toMatchObject({ waitingSessionKey: "garden" });
+    expect(await read()).not.toHaveProperty("waitingOnHelper");
+    reads["checkin.runs"] = { runs: [{ ...sent, turn: { state: "running" } }] };
+    expect(await read()).not.toHaveProperty("waitingSessionKey");
   });
 
   it("#2532: a routine's run not begun yet names the computer it waits for, until it begins", () => {

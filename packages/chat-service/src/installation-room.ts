@@ -70,6 +70,7 @@ export interface Hold {
 /** Where the sign of something that runs stands: in its thread, or at its own address alone. */
 export interface Sign {
   threadId: string;
+  eventId?: string;
   reply?: string;
 }
 interface Day {
@@ -411,7 +412,15 @@ export abstract class InstallationRoom implements InstallationPort {
         .deliver(delivery)
         // It may have got there all the same. Of a press on a card nothing is said then, as it may
         // still count, and the card stands to be pressed again.
-        .catch(() => (settles(delivery) ? ("running" as const) : ("away" as const)))
+        .catch((): Delivered | Promise<Delivered> => {
+          if (settles(delivery)) return "running";
+          if (delivery.kind !== "message" && delivery.kind !== "ask") return "away";
+          // The engine takes a question by its id, once.
+          return this.parts
+            .engine(engineId)
+            .deliver(delivery)
+            .catch(() => "away" as const);
+        })
     );
   }
 
@@ -451,7 +460,7 @@ export abstract class InstallationRoom implements InstallationPort {
   }
   /** Null once its own address is over or forgotten: then it is nowhere. */
   #signOf({ alone, eventId, linkId, reply, threadId }: HeldRun): Sign | null {
-    if (!alone) return { threadId };
+    if (!alone) return { threadId, eventId };
     if (reply !== undefined) return { threadId, reply };
     const address = this.#addresses.get(`${linkId} ${eventId}`);
     const open = address !== undefined && address.until > this.parts.now();
@@ -473,6 +482,10 @@ export abstract class InstallationRoom implements InstallationPort {
   /** Begins once everything before it in this lane is done. */
   protected turn<T>(lane: string, work: () => Promise<T>): Promise<T> {
     return this.join(lane, (this.#lanes.get(lane) ?? Promise.resolve()).then(work));
+  }
+  /** Once all that is under way in any lane is done. */
+  protected quiet(): Promise<unknown> {
+    return Promise.allSettled(this.#lanes.values());
   }
   /** Whether it ended, or its place moved to another one, while something of it waited. */
   protected over(link: Link): boolean {

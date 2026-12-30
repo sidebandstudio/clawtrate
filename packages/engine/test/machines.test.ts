@@ -1133,6 +1133,55 @@ describe("what the machine keeps for itself", () => {
     });
   });
 
+  it("a computer that doesn't allow full access starts no bot on an agent that can't ask there yet, and says so", async () => {
+    const work = await joined(await home());
+    const agent = new ScriptedAgent({
+      turns: [],
+      capabilities: { permissionModes: ["full-access"] },
+    });
+    const running = working(work, { agents: new Map([["opencode", agent]]) });
+    const open = (permissionMode: PermissionMode) =>
+      running.open({ ...asked, agent: "opencode", permissionMode });
+    const cant = "Asking before changes doesn't work with OpenCode on Windows yet.";
+    await expect(open("ask")).rejects.toThrow(
+      `${cant} Choose another agent, or give this bot full access.`,
+    );
+    await (await open("full-access")).session.close();
+    // Only full access would do there, whatever the bot is set to.
+    for (const limit of ["ask", "auto-edit"] as const) {
+      setWork(work, { limit });
+      for (const mode of ["ask", "full-access"] as const)
+        await expect(open(mode)).rejects.toThrow(
+          `${cant} This computer doesn't allow full access, so choose another agent for this bot.`,
+        );
+    }
+    expect(agent.opened).toHaveLength(1);
+    setWork(work, { limit: "full-access" });
+    await (await open("full-access")).session.close();
+    await expect(open("ask")).rejects.toThrow(`${cant} Choose another agent, or give`);
+    expect(agent.opened).toHaveLength(2);
+  });
+
+  it("a computer tells its home when its limit stops allowing full access, and when it allows it again", async () => {
+    const said: unknown[] = [];
+    const at = await fakeHome((frame, socket) => {
+      if (frame.t === "hello") return socket.send(welcomeAs(FAKE_ENGINE));
+      const body = frame.body as Frame | undefined;
+      if (body?.kind === "agents") said.push(body.fullNotAllowed);
+    });
+    const work = keptJoined(at);
+    working(work, { agents: new Map([["codex", new ScriptedAgent({ turns: [] })]]) });
+    await vi.waitFor(() => expect(said).toContain(undefined));
+    setWork(work, { limit: "auto-edit" });
+    await vi.waitFor(() => expect(said.at(-1)).toBe(true));
+    const count = said.length;
+    // Lower still says nothing new.
+    setWork(work, { limit: "ask" });
+    setWork(work, { limit: "full-access" });
+    await vi.waitFor(() => expect(said.at(-1)).toBeUndefined());
+    expect(said).toHaveLength(count + 1);
+  });
+
   it("F-156 the most a bot may do here starts at no limit, and the stricter of it and the bot's own setting wins", async () => {
     const at = await home();
     const work = await joined(at);

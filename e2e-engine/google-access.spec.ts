@@ -177,7 +177,7 @@ test("#3635: the owner allows one bot one ability, sees today's attempts and tur
     await expect(access.getByTestId("access-address")).toHaveText(DESK);
     await expect(page.locator("#b-section-title")).toBeFocused();
     const pick = (name: string) => page.getByRole("tab", { name, exact: true }).click();
-    const ability = (name: string) => access.getByRole("switch", { name, exact: true });
+    const ability = (name: string) => access.getByRole("switch", { name });
     const abilities = ["Read Gmail", "Save drafts", "Read calendar"];
 
     // Every bot starts off on both accounts: a sign-in alone gives nothing.
@@ -548,7 +548,7 @@ test("#3881 review: after Off, focus stays on its switch, also when the updated 
   try {
     const { access, made, set } = desk;
     await set(made[0]!, "read", "allow");
-    const gmail = access.getByRole("switch", { name: "Read Gmail", exact: true });
+    const gmail = access.getByRole("switch", { name: "Read Gmail" });
     await expect(gmail).toHaveAttribute("aria-checked", "true");
     // The answer reaches the page before the record it changed.
     await wire.patches();
@@ -574,7 +574,7 @@ test("#3881 review: a refused Off shows only under its own bot, also when it ans
     await set(made[0]!, "read", "allow");
     await set(made[1]!, "read", "allow");
     await pick(made[0]!);
-    const gmail = access.getByRole("switch", { name: "Read Gmail", exact: true });
+    const gmail = access.getByRole("switch", { name: "Read Gmail" });
     await expect(gmail).toHaveAttribute("aria-checked", "true");
     // The account changes elsewhere, unseen here: what this window sends is refused.
     await wire.patches();
@@ -776,7 +776,7 @@ test("#3881 review: a reconnect to an older engine draws no grant controls and s
   try {
     const { access, runtime, engineId, ownerSecret } = desk;
     await desk.set(desk.made[0]!, "read", "allow");
-    const gmail = access.getByRole("switch", { name: "Read Gmail", exact: true });
+    const gmail = access.getByRole("switch", { name: "Read Gmail" });
     await expect(gmail).toHaveAttribute("aria-checked", "true");
     await runtime.reattach({ port: proxy.port, engineId, ownerSecret });
     await expect.poll(proxy.held).toBeGreaterThan(0);
@@ -797,7 +797,7 @@ test("#3881 review: a reconnect to an older engine draws no grant controls and s
 
 /** Ledger 1's Read Gmail, and the account card's answer line. */
 const writing = (access: ReturnType<Page["getByTestId"]>) => ({
-  gmail: access.getByRole("switch", { name: "Read Gmail", exact: true }),
+  gmail: access.getByRole("switch", { name: "Read Gmail" }),
   // In the switch's place once the account's sign-in doesn't hold it.
   addGmail: access.getByRole("button", { name: "Add permission, Read Gmail", exact: true }),
   answer: access.getByTestId("access-answer"),
@@ -987,7 +987,7 @@ test("#3950: an Off with no answer lets the section go at its deadline, says so,
   };
   try {
     const { gmail, answer } = writing(desk.access);
-    const drafts = desk.access.getByRole("switch", { name: "Save drafts", exact: true });
+    const drafts = desk.access.getByRole("switch", { name: "Save drafts" });
     await desk.runtime.reattach({
       port: proxy.port,
       engineId: desk.engineId,
@@ -1413,7 +1413,7 @@ async function goThrough({ runtime, engineId, ownerSecret }: Desk, proxy: StandI
 
 /** Remove Ledger 1's access on the account's page: its button, and its question answered yes. */
 const removing = (page: Page, access: ReturnType<Page["getByTestId"]>) => {
-  const button = access.getByRole("button", { name: "Remove Ledger 1's access", exact: true });
+  const button = access.getByRole("button", { name: "Remove Ledger 1's access" });
   return {
     button,
     async confirm() {
@@ -1456,7 +1456,7 @@ test("#4026: Remove takes all of one bot's access in one command, leaves another
     const { gmail, answer } = writing(access);
     const { button, confirm } = removing(page, access);
     // The page has heard the last of them: a Remove on an older look would be refused.
-    const calendar = access.getByRole("switch", { name: "Read calendar", exact: true });
+    const calendar = access.getByRole("switch", { name: "Read calendar" });
     for (const each of [gmail, calendar])
       await expect(each).toHaveAttribute("aria-checked", "true");
     // The question gives the keyboard back to the button first; then the access goes, and the
@@ -1499,7 +1499,7 @@ test("#4026: a refused Remove says so on the account's page under its own bot, w
     await expect(button).toBeFocused();
     await wire.release();
     // The page hears what changed: the access is all there, and the answer stays.
-    const drafts = access.getByRole("switch", { name: "Save drafts", exact: true });
+    const drafts = access.getByRole("switch", { name: "Save drafts" });
     for (const each of [gmail, drafts]) await expect(each).toHaveAttribute("aria-checked", "true");
     await expect(answer).toHaveText("The bot or account has changed.");
     await expect(button).toBeFocused();
@@ -1558,7 +1558,7 @@ for (const taken of [false, true])
         "No answer came, so this may not have gone through. Check the access shown here before trying again.",
       );
       // Another change goes on this connection, and still no second Remove before it.
-      await access.getByRole("switch", { name: "Save drafts", exact: true }).click();
+      await access.getByRole("switch", { name: "Save drafts" }).click();
       await expect.poll(() => proxy.sent).toContain("grant.set");
       await expect(answer).toHaveCount(0);
       await expect(access.getByRole("switch", { name: "Save drafts" })).toHaveAttribute(

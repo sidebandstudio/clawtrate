@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { asksNotYetLine } from "../src/bots/ask-words.ts";
 import { createBot } from "../src/bots/index.ts";
 import type { ToldWay } from "../src/devices/mark.ts";
 import { MARK_WORDS } from "../src/devices/mark-words.ts";
@@ -808,6 +809,56 @@ it("#3617: another role counts at once, ends the invites they made and has their
   expect((await pair(port, code)).first).toMatchObject({ t: "refused", reason: "credential" });
   expect((await people()).people[1]).toMatchObject({ name: "Kit", role: "member" });
 });
+
+it.each(["a run that didn't start", "a bot that moved here"])(
+  "a chat with %s is sent anew to someone whose role changed while their app was away, over a restart too, and never as they only connect again",
+  async (what) => {
+    const { me, chat, send, db, joins, restart, port } = await engine();
+    const sam = await joins("Sam", "manager");
+    const taskId = chat(OWNERS);
+    const { messageId, turnId } = send(taskId, OWNERS);
+    if (what === "a bot that moved here") {
+      const line = { kind: "bot-moved", botId: "ada", from: "PC", permissions: "ask", routines: 0 };
+      db.prepare("UPDATE messages SET role = 'system', line_json = ? WHERE id = ?").run(
+        JSON.stringify(line),
+        messageId,
+      );
+    } else
+      db.prepare(
+        "UPDATE turns SET status = 'failed', failure_kind = 'other', failure_message = ? WHERE id = ?",
+      ).run(asksNotYetLine("OpenCode", "Ada"), turnId);
+    sam.peer.send({ t: "follow", stream: "task", taskId });
+    let after = (await until(sam.peer, (frame) => frame.t === "task.snapshot")).sequence;
+    sam.peer.socket.terminate();
+    /** The pages it is sent as it connects again and follows the chat from where it was. */
+    const pages = async () => {
+      const { peer } = await welcomed(port, { credential: sam.token });
+      peer.send({ t: "follow", stream: "task", taskId, after });
+      peer.send({ t: "read", id: "last", kind: "people.list", payload: {} });
+      const got: Frame[] = [];
+      await until(peer, (frame) => {
+        if (frame.t === "task.snapshot") got.push(frame);
+        return frame.id === "last";
+      });
+      peer.socket.terminate();
+      after = got.at(-1)?.sequence ?? after;
+      return got.map((page) => JSON.stringify(page));
+    };
+    const role = (to: string) =>
+      ask(me, "command", "person.role.set", { personId: sam.person, role: to });
+    for (const _ of [1, 2]) expect(await pages()).toEqual([]);
+    expect(await role("member")).toMatchObject({ ok: true });
+    const [others, ...more] = await pages();
+    expect(others).toMatch(/Ask a Manager or the owner|another computer/u);
+    expect(more).toEqual([]);
+    expect(await pages()).toEqual([]);
+    expect(await role("manager")).toMatchObject({ ok: true });
+    await restart();
+    const [theirs] = await pages();
+    expect(theirs).toMatch(/or give Ada full access|"from":"PC"/u);
+    expect(await pages()).toEqual([]);
+  },
+);
 
 it("#3617: an Owner made a Member or removed has every invite they made and every code made for them ended in the same step", async () => {
   for (const change of ["person.role.set", "person.remove"]) {

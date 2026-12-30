@@ -1,5 +1,6 @@
 - group:
   - text: "Messaged Marlow · Write a two-line entry for the house log: the weekly backup finished, 41 GB across three machines. Not sent"
+  - button "Raw"
   - list:
     - listitem:
       - text: Otto asked to send
@@ -8,4 +9,3 @@
     - listitem:
       - text: Marlow
       - paragraph: You denied the approval. Nothing was sent.
-  - button "Raw"

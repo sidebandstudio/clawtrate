@@ -19,6 +19,7 @@ import { allKeptFrom, cantBeGiven, passNamedReads } from "../connections/google-
 import type { EngineRecord } from "../record.ts";
 import type { ToolContext } from "../tools/tool.ts";
 import { turnAsks, wordsCount } from "../turns/speaker.ts";
+import { STILL_ASKS } from "../turns/still-asks.ts";
 import { memberWrote } from "../turns/task-result.ts";
 import type { Payload, Projector, Reader, StateView } from "../types.ts";
 import { BRIEF_READS, type BriefRead } from "../checkins/state.ts";
@@ -290,7 +291,7 @@ const isTheirs = (list: ":theirQuestions" | ":theirApprovals") => `(${list} IS N
 const QUESTIONS = `FROM requests JOIN tasks ON tasks.id = requests.task_id
     JOIN bots ON bots.id = tasks.bot_id
   WHERE requests.status = 'open' AND requests.kind = 'question' AND tasks.archived_at IS NULL
-    AND ${isTheirs(":theirQuestions")} AND ${OPEN_BOT}`;
+    AND ${STILL_ASKS} AND ${isTheirs(":theirQuestions")} AND ${OPEN_BOT}`;
 // Routines on, not deleted, of bots open to the brief's, the brief's own left out (`:routine`,
 // null for a brief with no routine), due today.
 const DUE = `FROM check_ins JOIN bots ON bots.id = check_ins.bot_id

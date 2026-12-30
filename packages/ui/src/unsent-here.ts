@@ -1,18 +1,28 @@
-// What a restart would lose: files added to a composer and passages chosen with "Ask about this"
-// live only in this window's memory, as do a dictation under way or a recording that waits for its
-// words, and words typed in a field that keeps them nowhere (`followTyped`), such as a key. Words
-// kept for the next start, a message's draft's among them (kept-drafts.ts), are lost by none, so
-// they aren't counted, but for those the browser's storage didn't take.
+// What a restart would lose: passages chosen with "Ask about this" and files added to a composer
+// that the disk doesn't have live only in this window's memory, as do a dictation under way or a
+// recording that waits for its words, and words typed in a field that keeps them nowhere
+// (`followTyped`), such as a key. Words kept for the next start, a message's draft's among them
+// (kept-drafts.ts), are lost by none, so they aren't counted, but for those the browser's storage
+// didn't take. Files on the disk aren't lost either, but hold back an update that installs by
+// itself, as all added files do.
 
 import { useSyncExternalStore } from "react";
+import { atRisk, onEntryCopy } from "./apps/entry-copy.ts";
+import { isPageDraft } from "./bots/page-drafts.ts";
 import { onUnkept, unkeptDrafts } from "./kept-drafts.ts";
 import { heldQuoteCount, onQuotes, quotePlaces } from "./quotes.ts";
 import { followTyped } from "./typed-words.ts";
 
 /** Files waiting in each shown composer, by its draft's key. */
 const files = new Map<string, number>();
+/** Those of them that a restart loses, as this device's disk doesn't have them. */
+const onlyHere = new Map<string, number>();
 /** The forms holding words on a step that isn't drawn, and since when. */
 const words = new Map<string, number>();
+/** Those of them that the disk has too, as a routine's. */
+const onDisk = new Set<string>();
+const HOUR_MS = 60 * 60_000;
+const pages = new Map<symbol, number>();
 /** The recording: under way or waiting on screen, or the key of the draft it waits for. */
 let recording: string | boolean = false;
 const listeners = new Set<() => void>();
@@ -20,20 +30,59 @@ const tellAll = () => {
   for (const listener of [...listeners]) listener();
 };
 
-/** A composer's files not yet sent; zero when it is cleared or leaves the screen. */
-export function holdFiles(key: string, count: number): void {
-  if ((files.get(key) ?? 0) === count) return;
-  if (count) files.set(key, count);
-  else files.delete(key);
+/**
+ * A composer's files not yet sent, and how many of them a restart loses; zero when it is cleared or
+ * leaves the screen. An update that installs by itself waits for all of them.
+ */
+export function holdFiles(key: string, count: number, lost = count): void {
+  if ((files.get(key) ?? 0) === count && (onlyHere.get(key) ?? 0) === lost) return;
+  for (const [counts, now] of [[files, count] as const, [onlyHere, lost] as const])
+    if (now) counts.set(key, now);
+    else counts.delete(key);
   tellAll();
 }
 
-/** A shown form's words that no field on screen has and nothing keeps; false once they are gone. */
-export function holdWords(key: string, holds: boolean): void {
-  if (words.has(key) === holds) return;
-  if (holds) words.set(key, Date.now());
-  else words.delete(key);
+/**
+ * A shown form's words that no field on screen has; false once they are gone. Nothing keeps them,
+ * unless the disk has them as they are now (`stored`).
+ */
+export function holdWords(key: string, holds: boolean, stored = false): void {
+  if (words.has(key) === holds && onDisk.has(key) === stored) return;
+  if (!holds) words.delete(key);
+  else if (!words.has(key)) words.set(key, Date.now());
+  if (stored) onDisk.add(key);
+  else onDisk.delete(key);
   tellAll();
+}
+
+/** The messages on their way that the browser's storage didn't take, by id, each with its draft. */
+const sends = new Map<string, string>();
+/** The message `id` of the draft `key` is lost by a restart; null once it is kept, or over. */
+export function holdSend(id: string, key: string | null): void {
+  if ((sends.get(id) ?? null) === key) return;
+  if (key === null) sends.delete(id);
+  else sends.set(id, key);
+  tellAll();
+}
+
+/** One frame, even when two show the same page. Main waits 24 hours from the reported hour.
+ * Bound that wait to 72 hours from the first uncleared edit, even for a noisy frame. */
+export function pageEditsHere() {
+  const key = Symbol();
+  let first: number | null = null;
+  return (edited: boolean) => {
+    if (edited) {
+      const now = Date.now();
+      first ??= now;
+      const at = Math.min(now, first + 48 * HOUR_MS);
+      if (pages.get(key) === at) return;
+      pages.set(key, at);
+    } else {
+      first = null;
+      if (!pages.delete(key)) return;
+    }
+    tellAll();
+  };
 }
 
 /** A dictation under way, or a recording that waits: on screen, or for a draft that isn't. */
@@ -131,38 +180,80 @@ const holdsAny = () =>
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  const stops = [onQuotes(listener), onUnkept(listener)];
+  const stops = [onQuotes(listener), onUnkept(listener), onEntryCopy(listener)];
   return () => {
     listeners.delete(listener);
     for (const stop of stops) stop();
   };
 }
 
-const read = () => `${[...files.values()].reduce((a, b) => a + b, 0)}|${heldQuoteCount()}`;
-
-/** How many files and passages a restart would discard, drawn again as they change. */
-export function useUnsentHere(): { files: number; passages: number } {
-  const [count, passages] = useSyncExternalStore(subscribe, read, read).split("|").map(Number);
-  return { files: count!, passages: passages! };
+/** A missing list or a bot that can be restored doesn't establish that a task was deleted. */
+const waiting = (): "gone" | "elsewhere" | null =>
+  typeof recording === "string" ? (gone.has(recording) ? "gone" : "elsewhere") : null;
+export function useWaitingRecording() {
+  return useSyncExternalStore(subscribe, waiting, waiting);
 }
 
-const HOUR_MS = 60 * 60_000;
+const read = () =>
+  `${[...onlyHere.values()].reduce((a, b) => a + b, 0)}|${heldQuoteCount()}|${pages.size}`;
+
+/** Which files, passages and page edits a restart would discard, drawn again as they change. */
+export function useUnsentHere(): { files: number; passages: number; page: boolean } {
+  const [count, passages, edited] = useSyncExternalStore(subscribe, read, read)
+    .split("|")
+    .map(Number);
+  return { files: count!, passages: passages!, page: Boolean(edited) };
+}
+
+/** Of `words`: a sheet's, until they are saved or discarded, and a bot's instructions with no room. */
+const hasPlace = (key: string) =>
+  /^(?:sheet |suggested-bot$|engine:)/.test(key) && !onDisk.has(key);
+
+/**
+ * The drafts this window alone holds, and since when: `Infinity` for one with no room to be kept, as
+ * is a text on a page of Settings that is too long (`NOT_KEPT`). No secret is ever typed there.
+ */
+const unkeptHere = () =>
+  [...unkeptDrafts()].map(([key, at]) => [key, isPageDraft(key) ? Infinity : at] as const);
+
+/**
+ * The keys of the words and passages a restart loses: those there was no room to keep, and those in
+ * a sheet that only this window keeps. A secret answer, never kept on purpose, isn't among them.
+ */
+const lostHere = (): string[] => {
+  const drafts = unkeptHere().flatMap(([key, at]) => (at === Infinity ? [key] : []));
+  const passages = quotePlaces().map(({ gatewayId, taskKey }) => engineKey(gatewayId, taskKey));
+  return [
+    ...new Set([...drafts, ...passages, ...sends.values(), ...[...words.keys()].filter(hasPlace)]),
+  ].filter(reachable);
+};
+
 /**
  * Tells what a restart would lose now, then each change: `true` while files, passages, a recording
  * or words the browser's storage didn't take wait to be sent; else the hour words were last typed
- * in a field of the page `doc` that keeps them nowhere, in epoch ms; else false.
+ * in a field of the page `doc` that keeps them nowhere, in epoch ms; else false. With it, the keys
+ * of the words that couldn't be kept (`lostHere`) and how many app entries: a quit asks about those
+ * (#6988, #7301).
  */
 export function followUnsent(
-  tell: (unsent: boolean | number) => void,
+  tell: (unsent: boolean | number, lost: readonly string[], entries: number) => void,
   doc: Document | undefined = globalThis.document,
 ): () => void {
   let told: boolean | number | undefined;
+  let toldLost = "";
+  let toldEntries = 0;
   const typed = doc && followTyped(doc, () => look());
   const look = () => {
-    const unkept = [...unkeptDrafts()].flatMap(([key, at]) => (reachable(key) ? [at] : []));
-    const since = Math.max(typed?.since() ?? 0, ...words.values(), ...unkept);
-    const unsent = holdsAny() || since === Infinity || (since > 0 && since - (since % HOUR_MS));
-    if (unsent !== told) tell((told = unsent));
+    const unkept = unkeptHere().flatMap(([key, at]) => (reachable(key) ? [at] : []));
+    const since = Math.max(typed?.since() ?? 0, ...words.values(), ...pages.values(), ...unkept);
+    const lost = lostHere();
+    const entries = atRisk();
+    const unsent =
+      entries > 0 || holdsAny() || since === Infinity || (since > 0 && since - (since % HOUR_MS));
+    if (unsent === told && toldLost === lost.join("\n") && toldEntries === entries) return;
+    toldLost = lost.join("\n");
+    toldEntries = entries;
+    tell((told = unsent), lost, entries);
   };
   look();
   const stop = subscribe(look);

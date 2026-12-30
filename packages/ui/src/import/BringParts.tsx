@@ -1,6 +1,6 @@
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { ChevronIcon, CloseIcon } from "../icons.tsx";
-import { requestBringOver } from "./door.ts";
+import { offersBringOver, requestBringOver } from "./door.ts";
 import {
   connectedEngine,
   foundByProduct,
@@ -196,7 +196,7 @@ function runNotice({
 export function BringOverRow({ name, onClose }: { name: string; onClose: () => void }) {
   const bridge = useBridge();
   const { connection } = useClawtrateState();
-  const brings = connection.canManage && connection.ownersAlone !== true;
+  const brings = offersBringOver(connection);
   const { found } = useFound(bridge, brings, connectedEngine(connection));
   if (!brings) return null;
   const byProduct = foundByProduct(found);

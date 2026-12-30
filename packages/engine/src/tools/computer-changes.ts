@@ -1,16 +1,22 @@
 // What an add and a removal of a computer share (#3873): the owner's own card, and the app's work,
 // which goes on once it has begun, with a line in the task for how it ended.
 import { randomUUID } from "node:crypto";
-import { ENGINE_CARD } from "../chat/tables.ts";
+import { DECLINE, ENGINE_CARD } from "../chat/tables.ts";
 import { COMPUTER_ADD_WORDS } from "../computer-adds.ts";
 import { COMPUTER_REMOVE_WORDS } from "../computer-removals.ts";
 import { COMPUTER_NAME_WORDS } from "../computer-renames.ts";
 import type { ComputerOutcome } from "../computer-requests.ts";
-import { DECLINE } from "../turns/commands.ts";
 import type { AskedFile } from "../wire/frames.ts";
-import { DECLINED, NOT_ANSWERED, STOPPED } from "./asking.ts";
 import { answerOf, COMPUTERS_WORDS, computersRefusal, whileAsked } from "./computers.ts";
-import { goesOn, refuse, runningTurn, type ToolContext } from "./tool.ts";
+import {
+  DECLINED,
+  NOT_ANSWERED,
+  STOPPED,
+  goesOn,
+  refuse,
+  runningTurn,
+  type ToolContext,
+} from "./tool.ts";
 
 const ALLOW = "allow_once";
 /** Never Always allow: a yes is for this one computer. */

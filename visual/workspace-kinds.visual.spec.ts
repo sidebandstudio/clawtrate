@@ -7,8 +7,16 @@
 // of it made up.
 import { test, type Page } from "@playwright/test";
 import { KINDS_DISK_TABLE } from "../apps/desktop/src/fixture/files-kinds.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
-import { FILES, filesPanel, listed } from "./files-helpers.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  pictureOnly,
+  settle,
+  SIZES,
+} from "./fixture.ts";
+import { FILES, filesPanel, listed, openRow } from "./files-helpers.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -161,6 +169,46 @@ test.describe("workspace kinds drawing's More", () => {
     await moreInside(page, handed);
   });
 });
+
+for (const size of [WIDE, PHONE])
+  for (const from of ["workspace", "changed"] as const)
+    test.describe(`#6743: compare from ${from} ${size.name}`, () => {
+      test.use(contextFor(size, "dark"));
+
+      test(`#6743: two files of one folder are compared from ${from}, and closing goes back to the file`, async ({
+        page,
+      }) => {
+        await openFixture(page, `${FILES}&files=loaded`, "dark");
+        await listed(page);
+        if (from === "workspace") {
+          await filesPanel(page)
+            .getByRole("button", { name: "Otto's workspace, all files, by folder" })
+            .click();
+          await filesPanel(page).locator('[data-row="folder:notes"]').click();
+          await expect(page.getByRole("heading", { name: "notes" })).toBeFocused();
+        }
+        await openRow(page, "disk-2026-11-16.md");
+        await reader(page).getByTestId("reader-compare").click();
+        const other = reader(page).locator(".compare-choice", { hasText: "media-box.md" });
+        await expect(other).toContainText("In the workspace");
+        await rest(page);
+        await pictureOnly(page).toHaveScreenshot(
+          `workspace-compare-choose-${from}-dark-${size.name}.png`,
+        );
+        await other.click();
+        const sides = reader(page).locator(".compare-sides");
+        await expect(sides).toContainText("disk-2026-11-16.md, in the workspace, changed ");
+        await expect(sides).toContainText("media-box.md, in the workspace, changed ");
+        await expect(reader(page).locator(".reader-body")).toBeHidden();
+        await rest(page);
+        await pictureOnly(page).toHaveScreenshot(`workspace-compare-${from}-dark-${size.name}.png`);
+        await reader(page).getByTestId("compare-close").click();
+        await expect(reader(page).locator(".reader-body")).toBeFocused();
+        await expect(
+          reader(page).getByRole("heading", { name: "disk-2026-11-16.md" }),
+        ).toBeVisible();
+      });
+    });
 
 test.describe("workspace kinds light 1440", () => {
   test.use(contextFor(WIDE, "light"));

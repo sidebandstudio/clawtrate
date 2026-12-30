@@ -100,6 +100,8 @@ vi.stubGlobal("localStorage", {
   removeItem: (key: string) => void storage.delete(key),
 });
 vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
+// A page with nothing focused. Markdown listens for copies on it.
+vi.stubGlobal("document", { addEventListener: () => {}, activeElement: null });
 afterAll(() => vi.unstubAllGlobals());
 
 let tree: Renderer | null = null;
@@ -241,8 +243,6 @@ describe("F-772: the Instructions tab", () => {
 
   it("Clawtrate's part reads as formatted text, without its markers or notice", async () => {
     guide = `${GUIDES_SECTION}\n`;
-    // Markdown listens for copies on the page; this test has no page.
-    vi.stubGlobal("document", { addEventListener: () => {}, activeElement: null });
     await open();
     const guidance = all((node) => node.props["data-testid"] === "instructions-guidance")[0]!;
     await act(async () =>
@@ -262,7 +262,6 @@ describe("F-772: the Instructions tab", () => {
     const heading = guidance.findAll((node) => node.type === "h2")[0]!;
     expect(words(heading)).toBe("How you talk to your person");
     expect(guidance.findAll((node) => node.type === "textarea")).toHaveLength(0);
-    vi.stubGlobal("document", undefined);
   });
 
   it("with no part of Clawtrate's in the file (as on the engine), nothing read only is shown", async () => {
@@ -313,6 +312,23 @@ describe("F-772: the Instructions tab", () => {
     await act(async () => release());
     expect(field().props.value).toBe("Plans my week and the garden.");
     expect(button("Save")!.props.disabled).toBe(true);
+  });
+
+  it("#7549: Cancel after a conflict shows the newer instructions, with no second save", async () => {
+    await open();
+    await type("Plan my week.");
+    changedTo = { ...read("AGENTS.md", "Check the forecast."), hash: "1".repeat(64) };
+    await press("Save");
+    expect(field().props.value).toBe("Plan my week.");
+    expect(button("Save")!.props.disabled).toBe(true);
+    expect(button("Save mine over it")!.props.disabled).toBe(false);
+    await press("Cancel");
+    expect(field().props.value).toBe("Check the forecast.");
+    expect(button("Save mine over it")).toBeUndefined();
+    await type("Look ahead.");
+    await press("Cancel");
+    expect(field().props.value).toBe("Check the forecast.");
+    expect(writes).toEqual([]);
   });
 
   it("#4202: Cancel after a save puts the saved text back, not the text before it", async () => {
@@ -379,11 +395,6 @@ describe("F-040: a file's preview", () => {
           .onClick as () => void
       )(),
     );
-  beforeEach(() => {
-    // Markdown listens for copies on the page; these tests have no page.
-    vi.stubGlobal("document", { addEventListener: () => {}, activeElement: null });
-  });
-  afterEach(() => vi.stubGlobal("document", undefined));
 
   it("a structured Personality on the engine opens on its preview, prepared in the background; a plain one opens on its field", async () => {
     soul = PERSONALITY;

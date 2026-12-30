@@ -43,6 +43,20 @@ export function cleanText(value: string, max: number): string {
   return [...seen].slice(0, max).join("").trim();
 }
 
+/** Keep questions in one batch distinct even when both their words and headings repeat. */
+export function questionPrompts(
+  questions: readonly { header: unknown; question: string }[],
+): string[] {
+  const words = questions.map(({ question }) => question);
+  if (new Set(words).size === words.length) return words;
+  const prompts = questions.map(({ header, question }) => {
+    const title = typeof header === "string" ? oneLine(header) : "";
+    return title ? `${title} — ${question}` : question;
+  });
+  if (new Set(prompts).size === prompts.length) return prompts;
+  return prompts.map((prompt, index) => `${index + 1} of ${prompts.length} · ${prompt}`);
+}
+
 /** The longest file path an approval names; a longer one is cut in the middle. */
 export const APPROVAL_PATH_MAX_CHARS = 1024;
 
@@ -60,8 +74,32 @@ export function shownPath(path: unknown, max = APPROVAL_PATH_MAX_CHARS): string 
   return `${chars.slice(0, head).join("")}…${chars.slice(-tail).join("")}`;
 }
 
+/**
+ * What an approval says of where its command starts (`RequestAction.folder`): the bot's `folder` when
+ * `cwd` is that folder, and only where the command names it or the bot's own words stand beside it.
+ */
+export function startsIn(
+  { command, botReason }: { readonly command?: string; readonly botReason?: true },
+  folder: string | undefined,
+  cwd: string | null | undefined,
+): { readonly folder?: string } {
+  if (command === undefined || folder === undefined || cwd !== folder) return {};
+  if (command.includes(folder)) return { folder };
+  return botReason ? { folder: "." } : {};
+}
+
 /** Text that shows as it is on one line: nothing hidden in it, and one space at a time inside it. */
 export const ONE_SPACED = /^[^\s\p{C}]+(?: [^\s\p{C}]+)*$/u;
+
+/** What shows as nothing though it is no control or format character, such as a filler letter. */
+const UNSEEN = /[\p{Default_Ignorable_Code_Point}\u2800]/u;
+/** The letters written from right to left, which can change the order of what is beside them. */
+const RIGHT_TO_LEFT =
+  /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
+
+/** Whether `path` reads on one line just as it is written, each character seen and in its order. */
+export const isPlainlyShown = (path: string): boolean =>
+  ONE_SPACED.test(path) && !UNSEEN.test(path) && !RIGHT_TO_LEFT.test(path);
 
 /**
  * A name or path a call gives, as it is where it is made of `plain` characters, else in quotes with
@@ -76,6 +114,23 @@ export const plainly = (name: unknown, plain = /^[\p{L}\p{N}_./@ -]+$/u): string
           /[\p{C}\p{Zl}\p{Zp}]/gu,
           (sign) => `\\u{${sign.codePointAt(0)!.toString(16)}}`,
         );
+
+/**
+ * `path` as a person is shown it: in short, from their own folder `home`, on Windows in either kind
+ * of slash and any case. Any other path stays whole. Only for words: what opens it needs the path.
+ */
+export function fromHome(path: string, home: string): string {
+  const windows = /^(?:[a-z]:[\\/]|\\\\)/iu.test(home);
+  const own = home.replace(windows ? /[\\/]+$/u : /\/+$/u, "");
+  // The top of a disk is nobody's own folder.
+  if (own === "" || own.endsWith(":")) return path;
+  const same = (part: string) => (windows ? part.replaceAll("/", "\\").toLowerCase() : part);
+  const rest = path.slice(own.length);
+  // A folder beside it can begin with the same letters.
+  const inside = rest === "" || same(rest).startsWith(windows ? "\\" : "/");
+  if (!inside || same(path.slice(0, own.length)) !== same(own)) return path;
+  return `${windows ? "%USERPROFILE%" : "~"}${rest}`;
+}
 
 /**
  * What an approval says is asked of the tool server `server` for what it offers: the list of it,

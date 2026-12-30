@@ -222,6 +222,19 @@ describe("a bot's week", () => {
     expect(usedAt()).toBe(last);
   });
 
+  it("#6504: a run that gave a cost and no tokens adds none to the week, and stops no work", () => {
+    const e = engine();
+    e.limit({ tokens: 1000 });
+    const usage = [{ of: "turn", count: { cost: { amount: 9, unit: "USD" } }, conversation: null }];
+    e.end(e.asked().turnId, undefined, { usage });
+    expect(e.week()).toMatchObject({ used: 0, counted: 1, unreported: 0, reached: false });
+    e.ran(999);
+    expect(e.week()).toMatchObject({ used: 999, counted: 2, reached: false });
+    e.ran(1);
+    expect(e.week()).toMatchObject({ used: 1000, counted: 3, reached: true });
+    expect(e.send("message.send", { taskId: e.main(), text: "Go" }).receipt.error).toBe(REACHED);
+  });
+
   it("#4659: a week runs from Monday's midnight to the next in its time zone, 167 hours as the clock goes forward and 169 as it goes back", () => {
     const newYork = (at: string) => weekOf(Date.parse(at), "America/New_York");
     const ordinary = { from: Date.parse("2026-06-08T04:00Z"), to: Date.parse("2026-06-15T04:00Z") };
@@ -968,6 +981,45 @@ describe("a weekly limit for this week only", () => {
     expect(e.send("message.send", { taskId: e.main(), text: "Go" }).receipt.status).toBe(
       "accepted",
     );
+  });
+});
+
+describe("#7191: a limit for one week only, put back with the end it had", () => {
+  const LIMIT = { tokens: 1000, pause: true, once: true };
+  const back = (e: Engine, more: Sent) =>
+    e.send("bot.update", { botId: "otto", weekLimit: LIMIT, ...more }).receipt;
+
+  it("#7191: it ends as it would have, and once its week is over by the engine's clock it is refused and nothing changes", () => {
+    const e = engine();
+    e.limit(LIMIT);
+    const { until } = e.shown()!;
+    e.limit(null);
+    // The last moment of that week, and the first of the next.
+    e.set(until! - 2);
+    expect(back(e, { weekLimitUntil: until }).status).toBe("accepted");
+    expect(e.shown()).toEqual({ tokens: 1000, pause: true, until, held: true });
+    e.limit(null);
+    e.set(until! - 1);
+    expect(back(e, { weekLimitUntil: until, label: "Garden" })).toMatchObject({
+      status: "refused",
+      error: "That limit was for one week only, and that week is over.",
+    });
+    expect(e.shown()).toBeNull();
+    // One set anew holds for the new week, as ever.
+    expect(back(e, {}).status).toBe("accepted");
+    expect(e.shown()?.until).toBe(weekOf(e.now()).to);
+  });
+
+  it("#7191: an end is only taken with a limit for one week", () => {
+    const e = engine();
+    for (const wrong of [
+      { weekLimitUntil: "soon" },
+      { weekLimitUntil: 1.5 },
+      { weekLimitUntil: WEEK.to, weekLimit: { ...LIMIT, once: false } },
+      { weekLimitUntil: WEEK.to, weekLimit: null },
+    ])
+      expect(back(e, wrong).status, JSON.stringify(wrong)).toBe("refused");
+    expect(e.shown()).toBeNull();
   });
 });
 

@@ -21,6 +21,7 @@
       - button "More for Otto's message"
     - group:
       - text: You messaged Marlow · How much room is left on the build server's data disk? Check before tonight's backup. Waiting for you
+      - button "Open in Marlow"
       - list:
         - listitem:
           - text: You sent
@@ -37,7 +38,6 @@
                 - radio "Both disks"
             - textbox "Type your own answer"
             - button "Send this answer" [disabled]
-      - button "Open in Marlow"
     - status
   - button "Attach files"
   - textbox "Message Otto"

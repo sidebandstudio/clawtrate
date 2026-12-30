@@ -1314,7 +1314,9 @@ describe("a file a bot moved to another computer sends", { timeout: 60_000 }, ()
     });
     await at.connected();
     await at.send("Now?");
-    await settle(async () => expect(await at.told()).toBe("This task has no room for more files."));
+    await settle(async () =>
+      expect(await at.told()).toBe("This chat can't take more files. Send it in a new task."),
+    );
     expect(at.parts()).toBe(1);
   });
 

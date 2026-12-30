@@ -2,6 +2,7 @@ import {
   App,
   appearanceStore,
   BridgeProvider,
+  draftCopy,
   followStorageWrites,
   followUnsent,
   leaveUndoKeyToMenu,
@@ -20,6 +21,7 @@ import { dispatchMenuShortcut } from "./menu-shortcut.ts";
 async function boot() {
   const root = createRoot(document.getElementById("root")!);
   const api = window.clawtrateHost;
+  let copy: ReturnType<typeof draftCopy> | undefined;
   document.documentElement.dataset.host = api ? "desktop" : "web";
   if (api) {
     document.documentElement.dataset.platform = api.platform;
@@ -35,7 +37,8 @@ async function boot() {
       if (!runUndoOnOffer()) api.undoInPage();
     });
     // What is typed here is on the disk soon after, also when the app ends without a quit.
-    followStorageWrites(api.storageWritten);
+    copy = draftCopy(api);
+    followStorageWrites(api.storageWritten, copy.changed);
     // An update that installs by itself waits while anything here is unsent.
     if (api.setUnsent) followUnsent(api.setUnsent);
     if (api.platform === "darwin")
@@ -55,7 +58,11 @@ async function boot() {
   const title = windowMenu && <StartupTitleBar />;
   if (title) root.render(<div className="app">{title}</div>);
   try {
-    const bridge = api ? await createDesktopBridge(api, window) : await createWebBridge();
+    // Asked for together. Only the interface reads a draft, and it is drawn once both are here.
+    const [bridge] = await Promise.all([
+      api ? createDesktopBridge(api, window) : createWebBridge(),
+      copy?.start(),
+    ]);
     // The host can receive the theme's background once it has answered hello.
     if (api) appearanceStore().onBackground((color) => api.setBackground(color));
     const onUnreadCount = api

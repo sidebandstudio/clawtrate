@@ -70,11 +70,10 @@ export const LINK_HOUR_MAX = 60;
 /** At most this many bytes of a link's files in any day. */
 export const LINK_DAY_BYTES = 1024 ** 3;
 
-/**
- * A message whose reply has not been handed over. Only these can still end. In the words of the
- * index `chat_events_open`, which SQLite takes for nothing worded otherwise.
- */
-const OPEN = "state <> 'settled' AND state <> 'claimed'";
+// Use the exact condition of chat_events_open even when looking for only one state.
+const UNSETTLED = "state <> 'settled'";
+/** A message whose reply has not been handed over. Only these can still end. */
+const OPEN = `${UNSETTLED} AND state <> 'claimed'`;
 
 /** The id of the command that writes a request's line, by its turn: written once. */
 const LINE = "chat:line:";
@@ -456,7 +455,9 @@ export class Chat {
     this.#on = on;
     this.#unsubscribe = record.subscribe((event) => this.#heard(event));
     const left = db
-      .prepare("SELECT seq, message_id FROM chat_events WHERE state = 'claimed' ORDER BY seq")
+      .prepare(
+        `SELECT seq, message_id FROM chat_events WHERE ${UNSETTLED} AND state = 'claimed' ORDER BY seq`,
+      )
       .all();
     for (const row of left) {
       const outcome = options.left?.(Number(row.seq)) ?? "uncertain";
@@ -464,7 +465,9 @@ export class Chat {
       if (outcome !== "posted") this.#tell("here", String(row.message_id));
     }
     // A turn that ended as the process did, before its answer was dealt with.
-    const running = db.prepare("SELECT turn_id FROM chat_events WHERE state = 'running'").all();
+    const running = db
+      .prepare(`SELECT turn_id FROM chat_events WHERE ${UNSETTLED} AND state = 'running'`)
+      .all();
     for (const row of running) this.#ended(String(row.turn_id));
     const worked = db
       .prepare(

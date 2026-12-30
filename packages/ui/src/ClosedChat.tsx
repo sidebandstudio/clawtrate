@@ -1,7 +1,16 @@
 import type { BridgeCommand, OutgoingMessage } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, type ReactNode } from "react";
 import { useBridge, useClawtrateSelector } from "./bridge.tsx";
-import { command, fieldEscape, keepTakenBack, reachable, ShelfRow } from "./Composer.tsx";
+import {
+  command,
+  draftHome,
+  fieldEscape,
+  keepEdit,
+  keepTakenBack,
+  reachable,
+  ShelfRow,
+  storeAgain,
+} from "./Composer.tsx";
 import { EyeIcon } from "./icons.tsx";
 import { menuInSight } from "./Menu.tsx";
 import type { QuotePlace } from "./quotes.ts";
@@ -37,10 +46,10 @@ export type InPlace = {
 
 /**
  * What stands in the composer's place with a bot that takes none of this person's messages
- * (`Bot.cantChat`): why, what still waits there, and Stop while something runs. A draft stays kept
+ * (`Bot.cantChat`): why (`Bot.cantChatWhy`), what still waits there, and Stop while something runs. A draft stays kept
  * for when the composer is back, and so does a message taken back.
  */
-export function ClosedChat({ onAnnounce, ...rest }: InPlace) {
+export function ClosedChat({ onAnnounce, why, ...rest }: InPlace & { why?: string | undefined }) {
   return (
     <ChatBar
       {...rest}
@@ -48,7 +57,7 @@ export function ClosedChat({ onAnnounce, ...rest }: InPlace) {
       onAnnounce={onAnnounce}
       label="Who can use this bot"
       testId="closed-chat"
-      words={CANT_ASK_WORDS}
+      words={why ?? CANT_ASK_WORDS}
     />
   );
 }
@@ -93,7 +102,7 @@ export function ChatBar({
       if (event.defaultPrevented || !stops || !reachable(bar.current)) return;
       if (event.key === "." && command(event) && !event.shiftKey) {
         event.preventDefault();
-        stopIt();
+        if (!event.repeat) stopIt();
         return;
       }
       if (event.key !== "Escape") return;
@@ -134,6 +143,15 @@ export function ChatBar({
                   const result = action();
                   if (result instanceof Promise) result.catch(() => {});
                   toBar();
+                }}
+                keep={(back) => {
+                  const kept = keepEdit(scope, place.taskKey, message, back);
+                  if (kept === null) return null;
+                  const settled = () => {
+                    kept.settled();
+                    storeAgain(draftHome(`${scope ?? ""}|${place.taskKey}`), place);
+                  };
+                  return { ...kept, settled };
                 }}
                 onTakenBack={(back) => {
                   keepTakenBack(scope, place, message, back);

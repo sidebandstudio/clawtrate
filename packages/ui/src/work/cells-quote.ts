@@ -6,7 +6,14 @@
 // formula is never worked out, and nothing in a cell is read as markup or as a command, since the
 // passage goes as a quoted block and is drawn as text.
 
-import { cellsWhere, MAX_QUOTE_CHARS, quoteOf, type Quote } from "@clawtrate/core";
+import {
+  cellsWhere,
+  cutTo,
+  MAX_QUOTE_CHARS,
+  quoteCell,
+  quoteTitle,
+  type Quote,
+} from "@clawtrate/core";
 import { createContext } from "react";
 import type { KeptCells, ShownAs } from "./read-places.ts";
 import { rectOf, type CellRange } from "./table-copy.ts";
@@ -43,14 +50,10 @@ export const KeptRange = createContext<{
   took?: () => void;
 } | null>(null);
 
-/** A cell on one line: its line breaks and tabs as spaces, so each row stays one line. */
-const flat = (cell: string) => cell.replace(/[\t\r\n]+/g, " ");
-
 /**
  * The passage the selected cells make. `rows` are the rows the table shows now, in its order;
  * `inFileOrder` says they are the file's own first rows in the file's order (no filter, no sort),
- * so their numbers are the file's. Only as much text is collected as one passage can carry: past
- * it, `quoteOf` cuts it and says so.
+ * so their numbers are the file's.
  */
 export function cellsQuote({
   title,
@@ -70,11 +73,22 @@ export function cellsQuote({
   sorted: boolean;
 }): Quote | null {
   const { top, bottom, left, right } = rectOf(range);
-  const line = (cells: readonly string[]) =>
-    Array.from({ length: right - left + 1 }, (_, at) => flat(cells[left + at] ?? "")).join("\t");
-  let text = line(head);
-  for (let row = top; row <= bottom && text.length <= MAX_QUOTE_CHARS; row += 1)
-    text += `\n${line(rows[row] ?? [])}`;
+  let text = "";
+  const line = (cells: readonly string[]) => {
+    for (let column = left; column <= right; column += 1) {
+      if (column > left) text += "\t";
+      if (text.length > MAX_QUOTE_CHARS) break;
+      text += quoteCell(cells[column] ?? "");
+    }
+  };
+  line(head);
+  for (let row = top; row <= bottom && text.length <= MAX_QUOTE_CHARS; row += 1) {
+    text += "\n";
+    line(rows[row] ?? []);
+  }
+  // A tab or line break at either edge can be a whole selected column or row.
+  const passage = cutTo(text, MAX_QUOTE_CHARS);
+  if (!passage.trim()) return null;
   // A sheet's table starts at its first used cell, so its rows are counted, not numbered.
   const inFileOrder = !filtered && !sorted && sheet === null;
   const where = cellsWhere({
@@ -84,5 +98,10 @@ export function cellsQuote({
         { first: top + 2, last: bottom + 2 }
       : { count: bottom - top + 1, filtered, sorted },
   });
-  return quoteOf(text, title, where);
+  return {
+    title: quoteTitle(title),
+    where,
+    text: passage,
+    cut: passage !== text,
+  };
 }

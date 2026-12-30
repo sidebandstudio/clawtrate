@@ -1,6 +1,9 @@
 export { INSTRUCTION_FILES, type InstructionFile } from "./bot-profile.ts";
 export * from "./types.ts";
 export * from "./bot-teams.ts";
+export * from "./apps.ts";
+export * from "./app-export.ts";
+export * from "./app-session.ts";
 export * from "./open-chat.ts";
 export * from "./store.ts";
 export * from "./gateway-names.ts";
@@ -23,8 +26,12 @@ export * from "./openclaw-update.ts";
 export * from "./runs.ts";
 export * from "./not-run.ts";
 export * from "./no-reply.ts";
+export { personRowFrom, rowAt } from "./row-places.ts";
 export { failedByRow, OVERSIZED_PLACEHOLDER } from "./quiet-end.ts";
 export * from "./approvals.ts";
+export { placeAsk, type PlaceAsk } from "./place-ask.ts";
+export { commandDoes, commandTitle, type CommandDoes } from "./command-title.ts";
+export { pastFolder } from "./past-folder.ts";
 export * from "./cards.ts";
 export * from "./who-answers.ts";
 export * from "./started-task-card.ts";
@@ -34,6 +41,7 @@ export * from "./late-questions.ts";
 export * from "./open-questions.ts";
 export * as actionWords from "./action-words.ts";
 export * from "./attachments.ts";
+export * from "./draft-copy.ts";
 export * from "./app-settings.ts";
 export * from "./files.ts";
 export * from "./pictures.ts";
@@ -96,7 +104,16 @@ export * from "./chat-service.ts";
 export { utf8Length } from "./encoding.ts";
 export * from "./thread-link.ts";
 export * from "./composer-menus.ts";
-export { fromBase64, newSendId, randomId, sha256Hex, toBase64, utf8Bytes } from "./bytes.ts";
+export {
+  fromBase64,
+  newSendId,
+  randomId,
+  sendAgainId,
+  sendAgainPrefix,
+  sha256Hex,
+  toBase64,
+  utf8Bytes,
+} from "./bytes.ts";
 export { cutText, jsonTextLength, MAX_CUT_PATHS, worstCase, type Bound } from "./bounds.ts";
 export * from "./state-bounds.ts";
 export * from "./worst-case.ts";
@@ -120,6 +137,7 @@ export {
   replacedItem,
   ROOT_MEMORY,
   type MemoryChange,
+  type RememberedEntry,
   type MemoryDocument,
   type MemoryEntry,
   type MemoryFile,
@@ -129,6 +147,8 @@ export {
   type ContextPart,
   type TurnContext,
   type MemoryItems,
+  type MemoryItemSource,
+  type MemoryCut,
   type MemoryUnread,
   type BotReferences,
   type FileReadState,

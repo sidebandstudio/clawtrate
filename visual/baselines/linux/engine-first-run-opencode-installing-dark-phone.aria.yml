@@ -30,6 +30,6 @@
             - button "Show command"
         - listitem:
           - paragraph: Use free models
-  - paragraph: You're set. Start makes your first bot.
-  - button "Start"
+  - paragraph: You're set.
+  - button "Set up your first bot"
 - status

@@ -19,6 +19,7 @@ import {
 import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
 import { mount, waitForScreen, stubAnimationFrames } from "./fixtures/render.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { clockTime } from "../../../packages/ui/src/format.ts";
 import { connected, peer } from "../../../packages/engine-client/test/engine.ts";
 import { KEY } from "../../../packages/core/test/client-harness.ts";
 import { deferred, sleep, until } from "../../../packages/core/test/helpers.ts";
@@ -569,6 +570,78 @@ describe("answering on the engine (F-113, F-303, F-302)", () => {
     expect(mine(drawn)).toEqual([PLAN]);
   });
 
+  it("#6952: a private answer on another device stays in place with who and when, also for VoiceOver and after reopening", async () => {
+    const asking = await askedOnEngine([{ ...ASKING[0], secret: true }, ASKING[1]]);
+    const { key } = asking.chat;
+    const other = await another(asking.chat);
+    const drawn = await asking.draw();
+    await until(() => other.client.state.transcripts[key]?.questions[0]?.status === "pending");
+    asking.chat.clock.step(60_000);
+    const words = "stand-in-copper-river";
+    await act(() =>
+      other.apply({
+        type: "answerQuestion",
+        key,
+        questionId: asking.transcript().questions[0]!.id,
+        answers: { answer: [words] },
+      }),
+    );
+    await settle(() => asking.transcript().questions[0]?.delivery === "given");
+    await settle(() => all(drawn, "turn-bot").length === 1);
+    const time = asking.transcript().questions[0]!.answeredAt!;
+    expect(time).toEqual(expect.any(Number));
+    const check = (screen: Drawn) => {
+      const folded = one(screen, "question-folded");
+      expect(textOf(folded)).toBe(`${ROUTE_ASKED}You answered ${clockTime(time)}`);
+      expect(folded.props.accessibilityLabel).toBe(
+        `${ROUTE_ASKED} You answered ${clockTime(time)}.`,
+      );
+      expect(
+        screen.renderer.root
+          .findAll(
+            (node) =>
+              isHost(node) &&
+              ["turn-user", "turn-bot", "question-folded"].includes(node.props.testID),
+          )
+          .map((node) => node.props.testID),
+      ).toEqual(["turn-user", "question-folded", "turn-bot"]);
+      expect(JSON.stringify(screen.renderer.toJSON())).not.toContain(words);
+    };
+    check(drawn);
+    await act(async () => drawn.renderer.unmount());
+    const reopened = await asking.draw();
+    await settle(() => all(reopened, "turn-bot").length === 1);
+    check(reopened);
+    expect(asking.sent()).toEqual([]);
+    expect(JSON.stringify([asking.chat.me.client.state, native.announced])).not.toContain(words);
+  });
+
+  it("#6952: an undelivered private answer can be given again only while its run waits", async () => {
+    const asking = await askedOnEngine([{ ...ASKING[0], secret: true }]);
+    const { key } = asking.chat;
+    const drawn = await asking.draw({
+      state: (state) => {
+        const chat = state.transcripts[key]!;
+        const questions = chat.questions.map((card) => ({
+          ...card,
+          delivery: "not-given" as const,
+        }));
+        return { ...state, transcripts: { [key]: { ...chat, questions } } };
+      },
+    });
+    expect(textOf(one(drawn, "question-note"))).toBe("The answer didn't reach Otto. Answer again.");
+    expect(one(drawn, "question-own").props.disabled).toBeFalsy();
+    expect(one(drawn, "composer-field").props.placeholder).toBe("Your answer");
+    await press(one(drawn, "stop"));
+    await settle(() => asking.transcript().runs[0]?.state === "stopped");
+    expect(textOf(one(drawn, "question-note"))).toBe(
+      "The answer didn't reach Otto. Otto has to ask again before you can answer.",
+    );
+    expect(all(drawn, "question-own")).toHaveLength(0);
+    expect(all(drawn, "answer-resume")).toHaveLength(0);
+    expect(one(drawn, "composer-field").props.placeholder).toBe("Ask Otto");
+  });
+
   it("a question answered on another device is answered here too: your message under the question", async () => {
     const asking = await askedOnEngine();
     const other = await another(asking.chat);
@@ -864,6 +937,65 @@ describe("opening a task on the engine that waits for an answer", () => {
     await at(1_500);
     expect(all(drawn, "jump-to-latest")).toHaveLength(0);
     await at(0);
+    expect(all(drawn, "jump-to-latest")).toHaveLength(1);
+  });
+
+  /**
+   * The card measured while the rows above it are still at the list's estimate, with all of
+   * them in the 600 points of the chat, so the content allows no move yet.
+   */
+  async function laidOutEarly(drawn: Drawn) {
+    const scroller = one(drawn, "transcript");
+    const row = laidOutAbove(
+      drawn.renderer.root.find((node) => isHost(node) && node.props.testID === "question-card"),
+    );
+    await act(async () => {
+      scroller.props.onLayout(layout(0, 600));
+      scroller.props.onContentSizeChange(390, 450);
+      row.props.onLayout(layout(240, 150));
+    });
+    await act(() => sleep(5));
+    expect(moves()).toEqual([{ y: 0, animated: false }]);
+    /** The rows above the card taking their real heights: the card moves a frame before the content grows. */
+    const measured = async (card: number, content: number) => {
+      await act(async () => row.props.onLayout(layout(60 + card, 300)));
+      await act(() => sleep(5));
+      await act(async () => scroller.props.onContentSizeChange(390, content));
+      await act(() => sleep(5));
+    };
+    return { scroller, measured };
+  }
+
+  it("#6298: rows above the card that take their real heights after it don't leave it out of view", async () => {
+    const drawn = await opened();
+    const { scroller, measured } = await laidOutEarly(drawn);
+    await measured(1_500, 3_000);
+    expect(moves()).toEqual([
+      { y: 0, animated: false },
+      { y: 60 + 1_500 - S["space-2"], animated: false },
+    ]);
+    // Once the reader scrolls, rows that grow after that leave the chat where the reader took it.
+    await act(async () => scroller.props.onScrollBeginDrag());
+    await measured(1_900, 3_400);
+    expect(moves()).toHaveLength(2);
+  });
+
+  it("#6298: a reader who scrolls before the real heights come stays put, and Jump to latest shows", async () => {
+    const drawn = await opened();
+    const { scroller, measured } = await laidOutEarly(drawn);
+    await act(async () => {
+      scroller.props.onScrollBeginDrag();
+      scroller.props.onScroll({
+        nativeEvent: {
+          contentOffset: { y: 0 },
+          contentSize: { height: 450 },
+          layoutMeasurement: { height: 600 },
+        },
+      });
+    });
+    expect(all(drawn, "jump-to-latest")).toHaveLength(0);
+    await measured(1_500, 3_000);
+    expect(moves()).toHaveLength(1);
     expect(all(drawn, "jump-to-latest")).toHaveLength(1);
   });
 

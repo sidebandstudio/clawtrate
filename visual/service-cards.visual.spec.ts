@@ -45,6 +45,7 @@ const decided = (page: Page) =>
 
 const CARDS = [
   "reply",
+  "workspace",
   "unnamed",
   "long",
   "first",
@@ -63,7 +64,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
     for (const theme of ["dark", "light"] as const) {
       for (const name of CARDS)
-        test(`#4187: the card ${name}, in ${theme}`, async ({ page }) => {
+        test(`${name === "workspace" ? "#6454" : "#4187"}: the card ${name}, in ${theme}`, async ({
+          page,
+        }) => {
           const card = await open(page, name, theme);
           await expect(card).toHaveCount(1);
           await picture(card, `service-card-${name}-${theme}-${size.name}.png`);
@@ -256,6 +259,16 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 test.describe("The bots' list at 1440", () => {
   test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
 
+  test("#6454: the list, the card and the bar over the message field name one destination", async ({
+    page,
+  }) => {
+    const title = "Post this in #desk in Harbour Press on Slack?";
+    const card = await open(page, "workspace");
+    await expect(card.getByRole("heading", { level: 2 })).toHaveText(title);
+    await expect(page.getByTestId("needs-you")).toContainText(title);
+    await expect(page.getByTestId("rail-need")).toContainText(title);
+  });
+
   test("#4187: the list says what waits and where, until it is answered", async ({ page }) => {
     const card = await open(page, "reply");
     const row = page.getByTestId("rail-need");
@@ -263,6 +276,6 @@ test.describe("The bots' list at 1440", () => {
       /^Approval: Post this in #desk on Slack\? Posting lets everyone in #desk see it\. From Otto · /,
     );
     await card.getByRole("button", { name: "Post", exact: true }).click();
-    await expect(row).toHaveAccessibleName(/^No longer waiting: Post this in #desk on Slack\?/);
+    await expect(row).toHaveCount(0);
   });
 });

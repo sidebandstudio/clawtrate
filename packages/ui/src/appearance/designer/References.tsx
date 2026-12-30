@@ -3,6 +3,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { haptic } from "../../haptics.ts";
 import { CloseIcon, PictureIcon } from "../../icons.tsx";
+import { pastedFrom } from "../../pasted.ts";
 import { fitReferences, UNREADABLE, type Reference } from "./picture.ts";
 import { themePanel } from "../theme-panel.ts";
 import { readMoving } from "../moving-read.ts";
@@ -160,6 +161,9 @@ export function useReferences(
       accept(event, Array.from(event.dataTransfer?.files ?? []));
     }
     function paste(event: ClipboardEvent) {
+      // Text copied with a picture of it is the field's own to take.
+      const field = event.target instanceof Element && event.target.closest("input, textarea");
+      if (field && event.clipboardData && !pastedFrom(event.clipboardData).files.length) return;
       accept(
         event,
         Array.from(event.clipboardData?.files ?? []).filter((file) =>
