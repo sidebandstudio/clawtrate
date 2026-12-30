@@ -1069,7 +1069,7 @@ export function Updates({
               <small className="sp-line" id="idle-install-line">
                 {s.asksPassword
                   ? "On this Mac an update needs an administrator's password, so it waits until you restart to update."
-                  : "Only when the screen is locked, the Mac has been idle for 10 minutes, and no bot is working or waiting for you."}
+                  : "Only when the screen is locked or the screen saver is on, this Mac has been idle for 10 minutes, and no bot on this Mac would be interrupted."}
               </small>
               {state.kind === "verified" && s.installsByItself && onOpenSending && (
                 <small className="sp-line update-waits">

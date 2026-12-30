@@ -940,6 +940,15 @@ it("#5864: an update that installs by itself says that it waits for a message, w
   expect(render(state, waits, null, () => {}).html).not.toContain(line);
 });
 
+it("#8342: the idle install switch names the screen saver as well as a locked screen", () => {
+  const { html } = render(
+    { kind: "nothing-newer" },
+    { backgroundDownload: true, idleInstall: true },
+  );
+  expect(html).toContain("the screen is locked or the screen saver is on");
+  expect(html).toContain("no bot on this Mac");
+});
+
 it("#7455: where an install asks for a password, the switch says that the update waits for the person", () => {
   const on = { backgroundDownload: true, idleInstall: true } as const;
   const waits = "an update needs an administrator's password";
