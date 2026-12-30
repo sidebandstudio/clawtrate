@@ -596,7 +596,7 @@ describe("pasted chat links on iPhone", () => {
     ]);
   });
 
-  it("#8190: a lone address waits for Link chat and stays text when already linked or full", async () => {
+  it("#8190: a lone address waits for Link chat, then becomes the chip, also when the message is full", async () => {
     const { chat, drawn, backups, trip, mine } = await onEngine();
     const gateway = chat.me.client.state.connection.gatewayId!;
     const address = threadLinkHref({ gateway, key: backups })!;
@@ -605,7 +605,7 @@ describe("pasted chat links on iPhone", () => {
     expect(field(drawn).props.value).toBe(address);
     expect(drawn.drafts.taskKeys(mine())).toEqual([]);
     await press(one(drawn, "link-chat"));
-    expect(field(drawn).props.value).toBe(address);
+    expect(field(drawn).props.value).toBe("");
     expect(drawn.drafts.taskKeys(mine())).toEqual([backups]);
     await press(one(drawn, "composer-task-remove"));
     await typeAt(drawn, "Read  later", 5);
@@ -623,7 +623,7 @@ describe("pasted chat links on iPhone", () => {
     expect(drawn.drafts.taskKeys(mine())).toEqual(full);
     expect(field(drawn).props.value).toBe(ninth);
     await press(one(drawn, "link-chat"));
-    expect(field(drawn).props.value).toBe(ninth);
+    expect(field(drawn).props.value).toBe("");
     expect(one(drawn, "send").props.disabled).toBe(true);
     expect(textOf(one(drawn, "task-command-refusal"))).toBe(
       "One message can link 8 chats. Remove 1 to send it.",
@@ -725,7 +725,10 @@ describe("pasted chat links on iPhone", () => {
     const gateway = chat.me.client.state.connection.gatewayId!;
     const address = threadLinkHref({ gateway, key: backups })!;
     await focus(drawn);
+    const most = () => field(drawn).props.style.maxHeight as number;
+    const before = most();
     for (let end = 1; end <= address.length; end++) await typeAt(drawn, address.slice(0, end));
+    expect(most()).toBeLessThan(before / 2);
     expect(field(drawn).props.value).toBe(address);
     expect(drawn.drafts.taskKeys(mine())).toEqual([]);
     expect(textOf(one(drawn, "link-offer"))).toBe("Link “Backups” for Otto to read?");

@@ -103,7 +103,7 @@ import {
   menuAt,
   tasksRefusal,
 } from "../../../../packages/ui/src/menu-rows.ts";
-import { LINK_OFFER, usePastedLinks } from "../../../../packages/ui/src/pasted-links.ts";
+import { LINK_OFFER, onlyLink, usePastedLinks } from "../../../../packages/ui/src/pasted-links.ts";
 import { tooManyLinks } from "../../../../packages/ui/src/thread-links.ts";
 import {
   backTitle,
@@ -140,7 +140,7 @@ import {
 import { useRuntime } from "../runtime.ts";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { putEditBack } from "../take-out.ts";
-import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
+import { accessibilitySize, FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
 import { Forgotten, type Chip } from "../attached.ts";
 import { CLOSED_SECRET, questionKey } from "../question-drafts.ts";
@@ -682,6 +682,8 @@ export function Composer({
   });
   const linkOffer = offer && redact(offer);
   const linkAway = elsewhere && redact(elsewhere);
+  // At the largest text sizes a link fills the field and would push its own offer off the screen.
+  const mostLines = (linkOffer || linkAway) && accessibilitySize(fontScale) ? 1 : fieldLines;
   useEffect(() => {
     if (linkOffer) say(linkOffer);
   }, [linkOffer]);
@@ -1721,7 +1723,8 @@ export function Composer({
                   small
                   testID="link-chat"
                   label={LINK_OFFER.link(offered.length)}
-                  onPress={() => addTasks(offered, text)}
+                  // A link on its own becomes the chip, as on the Mac. Kept, it would be sent twice.
+                  onPress={() => addTasks(offered, onlyLink(text) ? "" : text)}
                 />
                 <Round
                   testID="link-dismiss"
@@ -1936,8 +1939,8 @@ export function Composer({
               minHeight: TOUCH.roundButton,
               // A long draft gives way before Jump to latest leaves the chat above.
               maxHeight: yieldingFieldHeight(
-                fieldMaxHeight(fontScale, height, fieldLines) +
-                  (fieldLines === undefined ? 0 : 2 * fieldPadding),
+                fieldMaxHeight(fontScale, height, mostLines) +
+                  (mostLines === undefined ? 0 : 2 * fieldPadding),
                 oneLine,
                 fieldHeight,
                 fieldShortfall,
