@@ -37,7 +37,6 @@ import {
   type AttachmentInfo,
   type BridgeResultByType,
   type LinkedThread,
-  type ThreadLink,
   type Bot,
   type MenuRow,
   type MeantFor,
@@ -134,16 +133,7 @@ import {
 } from "./kept-drafts.ts";
 import { asPressed, cameBack, inOrder } from "./came-back.ts";
 import { pastedFrom } from "./pasted.ts";
-import {
-  awayLine,
-  dismissedLinks,
-  dismissLinks,
-  keepDismissed,
-  LINK_OFFER,
-  linksAway,
-  linksIn,
-  onlyLink,
-} from "./pasted-links.ts";
+import { LINK_OFFER, onlyLink, usePastedLinks } from "./pasted-links.ts";
 import {
   attachedAs,
   heldOf,
@@ -1232,6 +1222,7 @@ export function Composer({
 }) {
   const ceilings = limits ?? DEFAULT_LIMITS;
   const workMachines = useClawtrateSelector((state) => state.workMachines);
+  const runsHeld = useClawtrateSelector((state) => state.runsHeld === true);
   const bridge = useBridge();
   const holdingId = useId();
   const missingId = useId();
@@ -3287,7 +3278,7 @@ export function Composer({
           open.onSent();
         }
         if (view.mode === "hold") onAnnounce(engine ? "Message accepted" : "Held until you answer");
-        else if (how === "queue" || view.stopping) onAnnounce("Sends when it's done");
+        else if (how === "queue" || view.stopping) onAnnounce(queuedWords(runsHeld));
       } catch (error) {
         // The engine took it, and its message is in the conversation or on its way there: it isn't
         // given back to be sent twice. A new task's says so here, since none of it shows in this one.
@@ -3401,6 +3392,7 @@ export function Composer({
       teamName,
       stop,
       runId,
+      runsHeld,
     ],
   );
 
@@ -4155,9 +4147,18 @@ export function Composer({
     secret === null &&
     !isSecretDraft(draftKey) &&
     !(view.mode === "hold" && view.answers !== null);
-  /** Whether a link in the words is of a chat listed here, other than this one. */
-  const linkable = ({ gateway: on, key }: ThreadLink) =>
-    on === gatewayNow && key !== taskKey && listedTask(key) !== undefined;
+  const botsById = new Map(bots.map((each) => [each.id, each]));
+  const toBot = handTo === null ? undefined : botsById.get(handTo.botId);
+  const { linkable, offered, dismissOffer, offer, elsewhere } = usePastedLinks({
+    text: offersLinks ? text : "",
+    draftKey,
+    gateway: gatewayNow,
+    taskKey,
+    taskKeys,
+    listedTask,
+    turning,
+    bot: (toBot ?? bot).name,
+  });
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     const { files, text } = pastedFrom(event.clipboardData);
     if (!text) event.preventDefault();
@@ -4200,7 +4201,7 @@ export function Composer({
       turned.current.push({ words, without, key, undone: false });
       setTaskKeys((current) => [...current, key]);
     }
-    onAnnounce(`${listed[0]!.title || UNTITLED_THREAD} added`);
+    onAnnounce(LINK_OFFER.added(listed));
   };
   /** After any other edit, Redo brings back none that was undone. */
   const endRedo = () => void (turned.current = turned.current.filter(({ undone }) => !undone));
@@ -4224,8 +4225,6 @@ export function Composer({
       return undone ? others : [...others, paste.key];
     });
   };
-  const botsById = new Map(bots.map((each) => [each.id, each]));
-  const toBot = handTo === null ? undefined : botsById.get(handTo.botId);
   // A chat dropped anywhere on the conversation, or linked from its menu or from Search.
   useLayoutEffect(() =>
     showLinkBox({
@@ -4251,23 +4250,12 @@ export function Composer({
     }),
   );
 
-  const allInWords = offersLinks ? linksIn(text, linkable) : [];
-  const inWords = allInWords.filter(linkable);
-  const linkedAway = linksAway(allInWords, gatewayNow);
-  const offered = inWords
-    .map(({ key }) => key)
-    .filter(
-      (key) => key !== turning && !taskKeys.includes(key) && !dismissedLinks(draftKey).has(key),
-    );
-  const wordsLink = inWords.map(({ key }) => key).join("\n");
-  useEffect(() => keepDismissed(draftKey, wordsLink.split("\n")), [draftKey, wordsLink]);
-  const [, setDismissals] = useState(0);
   const linkOffered = async () => {
     const listed = await lookUp(offered);
     const keys = listed.map(({ link }) => link.key);
     if (keys.length === 0) return;
     setTaskKeys((current) => [...current, ...keys.filter((key) => !current.includes(key))]);
-    onAnnounce(`${listed.map(({ title }) => title || UNTITLED_THREAD).join(", ")} added`);
+    onAnnounce(LINK_OFFER.added(listed));
   };
 
   /**
@@ -4306,6 +4294,7 @@ export function Composer({
         message={message}
         by={namedAfter(message, shelf[index - 1])}
         machines={workMachines}
+        runsHeld={runsHeld}
         taskKey={taskKey}
         stopping={view.stopping}
         asking={asking}
@@ -4459,12 +4448,11 @@ export function Composer({
       </div>,
     );
   }
-  if (offered.length > 0) {
-    const titles = offered.map((key) => listedTask(key)?.title || UNTITLED_THREAD);
+  if (offer) {
     rows.push(
       <div className="shelf-row" data-wrap="" key="link-offer" data-testid="link-offer">
         <span className="shelf-text" role="status">
-          {LINK_OFFER.line((toBot ?? bot).name, titles)}
+          {offer}
         </span>
         <button type="button" className="button" data-size="sm" onClick={() => act(linkOffered)}>
           {LINK_OFFER.link(offered.length)}
@@ -4475,23 +4463,18 @@ export function Composer({
           data-variant="quiet"
           aria-label="Dismiss"
           title="Dismiss"
-          onClick={() =>
-            act(() => {
-              dismissLinks(draftKey, offered);
-              setDismissals((count) => count + 1);
-            })
-          }
+          onClick={() => act(dismissOffer)}
         >
           <CloseIcon />
         </button>
       </div>,
     );
   }
-  if (linkedAway.length > 0) {
+  if (elsewhere) {
     rows.push(
       <div className="shelf-row" data-wrap="" key="link-away" data-testid="link-away">
         <span className="shelf-text" role="status">
-          {awayLine((toBot ?? bot).name, linkedAway)}
+          {elsewhere}
         </span>
       </div>,
     );
@@ -5624,6 +5607,10 @@ function isLive(run: Run): boolean {
   return run.state === "running" || run.state === "waiting" || run.state === "stopping";
 }
 
+/** What a queued message waits for: the run before it, or the update the engine just started on. */
+const queuedWords = (runsHeld: boolean) =>
+  runsHeld ? "Sends after the update" : "Sends when it's done";
+
 /** What a waiting message asks of the bot of `taskKey` as it is now (`askedWhere`). */
 function useAskedWhere(meantFor: MeantFor, taskKey: string) {
   const { bots, accounts, workMachines, connection } = useClawtrateState();
@@ -5697,6 +5684,7 @@ export function ShelfRow({
   message,
   by = null,
   machines,
+  runsHeld = false,
   taskKey,
   stopping,
   asking,
@@ -5714,6 +5702,8 @@ export function ShelfRow({
   /** With a team, someone else's name, over the first of their messages in a row. */
   by?: string | null;
   machines?: readonly WorkMachine[] | undefined;
+  /** The engine runs nothing until its update is over (`ClawtrateState.runsHeld`). */
+  runsHeld?: boolean;
   taskKey: string;
   stopping: boolean;
   asking: boolean;
@@ -5881,7 +5871,7 @@ export function ShelfRow({
       ? "Held until you answer"
       : meantFor
         ? null
-        : (wait?.label ?? "Sends when it's done");
+        : (wait?.label ?? queuedWords(runsHeld));
   const explained = meantFor !== undefined || wait?.removed === true;
   const edit = (
     <button

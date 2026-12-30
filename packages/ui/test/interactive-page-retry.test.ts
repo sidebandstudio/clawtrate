@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { createRequire } from "node:module";
+import type { AppSummary, BridgeCommand, ClawtrateBridge } from "@clawtrate/core";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -242,6 +243,59 @@ describe("what was set on a page whose frame was removed", () => {
     await act(async () => tree!.unmount());
     tree = null;
   };
+
+  it("#8163: Refresh leaves with a failed frame and Try again starts a clean page", async () => {
+    loads.failing = 0;
+    const { AppSurface } = await import("../src/apps/AppSurface.tsx");
+    const { BridgeProvider } = await import("../src/bridge.tsx");
+    const app = { id: "budget", name: "Budget", version: 1, changed: 0 } as AppSummary;
+    const state = {
+      connection: { status: "connected", gatewayId: "home", target: 1 },
+      apps: [app],
+    };
+    let follow: () => void;
+    const bridge = {
+      getState: () => state,
+      subscribe(listener: (next: typeof state) => void) {
+        follow = () => listener(state);
+        return () => {};
+      },
+      async invoke(command: BridgeCommand) {
+        if (command.type === "readAppSource") return { source: "<p>Budget</p>", collections: [] };
+        return { values: [["count", String(app.changed)]] };
+      },
+    } as unknown as ClawtrateBridge;
+    const frame = { postMessage() {} };
+    const say = (data: object) =>
+      act(async () => {
+        for (const listener of [...hearing])
+          listener({ source: frame, data: { clawtratePage: true, ...data } });
+      });
+    await act(async () => {
+      tree = create(
+        createElement(BridgeProvider, {
+          bridge,
+          children: createElement(AppSurface, { app }),
+        }),
+        { createNodeMock: () => ({ contentWindow: frame }) },
+      );
+    });
+    await act(() => vi.dynamicImportSettled());
+    await say({ listening: true });
+    await say({ edited: true });
+    await act(async () => {
+      app.changed++;
+      follow();
+    });
+    const buttons = () => all((node) => node.type === "button");
+    expect(buttons().map(text)).toEqual(["Refresh"]);
+    await say({ error: "Stopped" });
+    expect(buttons().map(text)).toEqual(["Try again"]);
+    expect(all((node) => node.type === "iframe")).toHaveLength(0);
+    await act(async () => (buttons()[0]!.props.onClick as () => void)());
+    expect(all((node) => node.type === "iframe")).toHaveLength(1);
+    expect(buttons()).toHaveLength(0);
+  });
 
   it("#7316: the design follows only this frame's edit flag and lets go on restart", async () => {
     const changes: boolean[] = [];

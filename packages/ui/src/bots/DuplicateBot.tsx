@@ -23,11 +23,11 @@ import {
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { CloseIcon } from "../icons.tsx";
-import { cantGoHere } from "./asks-not-yet.ts";
+import { botNotYet } from "./asks-not-yet.ts";
 import {
   elsewhereLine,
   keptForLine,
-  copyOffer,
+  duplicateReason,
   copyUnavailable,
   defaultCopyName,
   NAME_LABEL,
@@ -38,6 +38,7 @@ import { Dialog } from "./Dialog.tsx";
 import { HalfWay, pressedOn, type Press } from "./HalfWay.tsx";
 import { leftAt, leftBy, madeWords, onNow, readStampOf, type HalfWayAt } from "./half-way-words.ts";
 import { Note, Wait } from "./parts.tsx";
+import { botListStamp } from "../stamp.ts";
 import { machineName } from "../format.ts";
 
 type Phase =
@@ -58,7 +59,7 @@ export function DuplicateBot({
 }: {
   bot: CopySelection;
   /** The bots the app holds: whether the engine's refusal is of the name. */
-  bots: readonly Pick<Bot, "id" | "name" | "permissions">[];
+  bots: readonly Bot[];
   connection: ConnectionState;
   /** Unused: the copy's account was the gateway's to choose. */
   accounts?: GatewayAccount[];
@@ -152,15 +153,26 @@ export function DuplicateBot({
   }, [connection.gatewayId, connection.target, connection.connectedAt, online, load]);
 
   const sourceName = "source" in phase ? phase.source.name : bot.name;
-  const offer = copyOffer(connection);
-  const on = machineName(connection);
   const busy = phase.at === "making";
-  // The copy would ask before changes as this one does, where its agent can't yet.
-  const notYet = useClawtrateSelector(({ accounts }) => {
-    const found = bots.find((each) => each.id === bot.id);
-    const agent = accounts.bindings.find((each) => each.botId === bot.id)?.provider;
-    return found ? cantGoHere(accounts, found, agent) : null;
+  const machines = useClawtrateSelector((state) => state.workMachines);
+  const machine = machines?.find((each) => each.id === bot.worksOn);
+  const here = bots.find((each) => each.id === bot.id);
+  const notYet = useClawtrateSelector((state) => {
+    if (bot.worksOn && state.connection.engine && !botListStamp(state.connection, state.discovery))
+      return "Waiting for the latest bot list…";
+    return here && (here.permissions === "ask" || machine?.asksNotYet?.limited)
+      ? botNotYet(state, here)
+      : null;
   });
+  // The list is read again after a reconnect. The engine itself refuses a bot of its own that went.
+  const changed = here
+    ? here.worksOn !== bot.worksOn ||
+      (bot.source &&
+        (bot.source.createdAt !== here.createdAt || bot.source.botSequence !== here.botSequence))
+    : bot.worksOn !== undefined;
+  const why = changed
+    ? `${bot.name} changed. Close this dialog and open Duplicate again.`
+    : duplicateReason(here ?? { name: bot.name }, connection, machines);
 
   const halfWay = (source: BotCopySource, press: Press, why: HalfWayAt) => {
     if (live.current) setPhase({ at: "half-way", source, press, why });
@@ -215,6 +227,7 @@ export function DuplicateBot({
       .invoke({
         type: "duplicateBot",
         botId: bot.id,
+        ...(bot.worksOn && { worksOn: bot.worksOn }),
         ...(bot.source && { source: bot.source }),
         stamp: press.stamp,
         name: press.name,
@@ -301,7 +314,7 @@ export function DuplicateBot({
       !making &&
       !nameRefused &&
       elsewhere === null &&
-      offer === "ready" &&
+      !why &&
       notYet === null &&
       named !== null &&
       sameStamp(gatewayStamp(connection), source.stamp) &&
@@ -340,6 +353,7 @@ export function DuplicateBot({
             }}
           />
         </label>
+        {machine && !why && <p>The copy will also work on {machine.name}.</p>}
         {nameRefused && (
           <p className="b-field-error" id="b-copy-name-error" role="alert">
             {refused}
@@ -349,14 +363,12 @@ export function DuplicateBot({
     );
     foot = (
       <>
-        {!making && offer === "offline" && (
+        {!making && elsewhere === null && why && (
           <Note tone="warn">
-            <p>
-              Not connected to {on}. Duplicating {source.name} needs the connection.
-            </p>
+            <p>{why}</p>
           </Note>
         )}
-        {!making && elsewhere === null && notYet !== null && (
+        {!making && elsewhere === null && !why && notYet !== null && (
           <Note tone="warn" testId="copy-not-yet">
             <p>{notYet}</p>
           </Note>
@@ -410,6 +422,7 @@ export function DuplicateBot({
             needs={copyUnavailable(sourceName, "needs-admin")!}
             onFound={(copy) => end(copy, madeWords(phase.press.name))}
             onRefused={(message) => refusedNow(phase.source, message)}
+            cannotRetry={why ?? notYet}
             onRetry={(earlier) => send(phase.source, { ...phase.press, earlier })}
             onClose={() => close()}
             onSay={setSaid}

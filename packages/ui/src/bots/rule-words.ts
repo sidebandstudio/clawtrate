@@ -1,7 +1,6 @@
 // The words of a bot's rules (`Bot.rules`), for any screen: the Mac's and the iPhone's Permissions
 // section, and the chat's row for a call they blocked. Plain text, no React and no DOM, so the phone
-// takes them too. What a rule is about is read from its pattern as the engine reads it
-// (`packages/agents/src/rules.ts`), which an app does not import.
+// takes them too. The same rule check decides which saved answers the engine blocks.
 import {
   fileName,
   shownExactly,
@@ -306,7 +305,9 @@ export function rulesSummary(rules: Rules | undefined): string {
 
 /** Under the rules, what the bot does without asking. */
 export const ALLOWED_LABEL = "Allowed without asking";
-export const readPermission = (action: AllowedAction) =>
+/** Removing one read permission can leave another, and a blocking rule still applies. */
+export const mayNotAskAgain = (action: AllowedAction, rules: Bot["rules"]) =>
+  ruledOut(rules, action) ||
   action.kind === "read_file" ||
   action.kind === "read_folder" ||
   (action.kind === "tool" && action.tool === "Read");
@@ -316,11 +317,11 @@ export const allowedLead = (
   asks = true,
   decides?: string,
   ruled = false,
-  reads = false,
+  uncertain = false,
 ) =>
-  reads && asks && decides === undefined
-    ? "You answered Always allow for these. Each permission can be removed separately."
-    : `You answered Always allow for these. ${decides !== undefined ? allowedDecides(decides) : asks ? `Remove one and ${name} asks again.` : neverAsks(name, ruled)}`;
+  uncertain && asks && decides === undefined
+    ? "Answered with Always allow. Each permission can be removed separately."
+    : `Answered with Always allow. ${decides !== undefined ? allowedDecides(decides) : asks ? `Remove one and ${name} asks again.` : neverAsks(name, ruled)}`;
 /** Said once one is removed. `ruled`: the bot has a rule to ask (`hasAskRule`). */
 export const allowedRemoved = (
   name: string,
@@ -328,8 +329,9 @@ export const allowedRemoved = (
   decides?: string,
   ruled = false,
   action?: AllowedAction,
+  rules?: Bot["rules"],
 ) =>
-  decides !== undefined || (action && readPermission(action))
+  decides !== undefined || (action && mayNotAskAgain(action, rules))
     ? "Removed"
     : asks
       ? `${name} asks again next time`
@@ -413,7 +415,7 @@ export function allowedFileNote(rules: Bot["rules"], action: AllowedAction): str
     : "This answer doesn’t apply while a file tool is turned off.";
 }
 
-/** Under each action of a bot allowed something on another computer: each counts only where it was. */
+/** A saved answer counts only on its original computer, even after the bot moves. */
 export const allowedOnlyOn = (computer: string | undefined): string =>
   `Only on ${computer ?? "another computer"}`;
 

@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import type { Bot, ClawtrateState, Store, Task } from "@clawtrate/core";
 import type { ComputerHost } from "@clawtrate/engine";
 import type { MenuItemConstructorOptions, MessageBoxOptions, Rectangle } from "electron";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -364,6 +365,7 @@ vi.mock("electron", () => {
           [
             "clawtrate:chat-on-screen",
             "clawtrate:computer-keys",
+            "clawtrate:copied-theme",
             "clawtrate:storage-written",
             "clawtrate:drafts-changed",
             "clawtrate:drafts-are",
@@ -1077,6 +1079,25 @@ it.each([
   },
 );
 
+it("#6863: a page's head gets the theme in the second copy at once, and no other frame does", async () => {
+  const body = JSON.stringify({
+    id: "a",
+    drafts: [["clawtrate.draft.engine:e1|t1", "Water the beds"]],
+    themes: [["clawtrate.theme", "light"]],
+  });
+  const sha256 = createHash("sha256").update(body).digest("hex");
+  mkdirSync(join(dataDir, "unsent-words"));
+  writeFileSync(join(dataDir, "unsent-words", "words"), `${JSON.stringify({ sha256 })}\n${body}`);
+  const { webContents } = await startWith("darwin", []);
+  const asked = (senderFrame: unknown) => {
+    const event = { sender: webContents, senderFrame, returnValue: undefined as unknown };
+    recorded.handlers.get("clawtrate:copied-theme")!(event);
+    return event.returnValue;
+  };
+  expect(asked(webContents.mainFrame)).toEqual({ id: "a", theme: "light", paint: null });
+  expect(asked({ ...webContents.mainFrame })).toBeNull();
+});
+
 it("#5865: the app page's word that it wrote something puts it on the disk soon, and no other page's does", async () => {
   const { webContents } = await startWith("darwin", []);
   const wrote = recorded.handlers.get("clawtrate:storage-written")!;
@@ -1536,6 +1557,10 @@ describe("Clawtrate links at startup", () => {
     await vi.waitFor(() => expect(recorded.windows).toHaveLength(1));
     const first = recorded.windows[0]!;
     expect(recorded.loads).toHaveLength(1);
+    // The page's head is answered at once, whatever the engine does (#6863).
+    const head = { sender: first.webContents, senderFrame: first.webContents.mainFrame };
+    expect(recorded.handlers.get("clawtrate:copied-theme")!(head)).toBeUndefined();
+    expect(head).toHaveProperty("returnValue", null);
     const shown = first.listeners.get("ready-to-show")!();
     const hello = vi.fn();
     const reply = recorded.handlers.get("clawtrate:hello")!({ sender: first.webContents });

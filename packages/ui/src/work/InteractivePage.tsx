@@ -199,7 +199,7 @@ export function PageSurface({
   app?: AppSession;
   appPlace?: string | null;
   synced?: boolean;
-  onRefresh?: (offer: (() => void) | null) => void;
+  onRefresh?: (offer?: (() => void) | null) => void;
   fills?: boolean;
   /** A full app kept out of view between visits. */
   resting?: boolean | undefined;
@@ -232,7 +232,7 @@ export function PageSurface({
   );
   // A page met again goes on as it began: only a new frame starts from newer values.
   const [begunSynced] = useState(synced);
-  const refresh = useEffectEvent((offer: (() => void) | null) => onRefresh?.(offer));
+  const refresh = useEffectEvent((offer?: (() => void) | null) => onRefresh?.(offer));
   const session = useRef(app);
   const isAway = useRef(putAway);
   // Before the rest: a page met again has its records before its clocks go on.
@@ -327,6 +327,11 @@ export function PageSurface({
       hold(value);
       reportEdit(value);
     };
+    function closeFrame() {
+      edited(false);
+      records.close();
+      refresh();
+    }
     const root = document.documentElement;
     const scheme = window.matchMedia("(prefers-color-scheme: dark)");
     const values = () =>
@@ -401,15 +406,14 @@ export function PageSurface({
         return;
       }
       if (data.listening) {
+        closeFrame();
         frameKey = Symbol();
-        edited(false);
         typedNow((typed = []));
         started = false;
         // What was pressed in the page before is gone.
         pressedIn(frame, false);
         // A new start of the page: where the last one drew its parts says nothing of this one.
         mark({ pinned: new Map(), lost: new Set() });
-        records.close();
         open();
         records.start();
         return;
@@ -500,8 +504,7 @@ export function PageSurface({
     scheme.addEventListener("change", update);
     window.addEventListener("message", receive);
     return () => {
-      edited(false);
-      records.close();
+      closeFrame();
       clearTimeout(timeout);
       theme.disconnect();
       scheme.removeEventListener("change", update);

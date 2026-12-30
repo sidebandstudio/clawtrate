@@ -216,6 +216,8 @@ export interface NewBot {
   copyOf?: string;
   /** Confirm the original bot again after the last yield and before publishing a copy. */
   checkSource?: () => void;
+  /** Absent on copies queued before the engine kept the source's creation time. */
+  sourceCreatedAt?: number;
   /** Who may not message it, as the record has it; everyone may by default. */
   closedTo?: BotClosedTo | null;
   /**
@@ -601,8 +603,11 @@ interface Copy {
  * (`SKILL_MAX_BYTES` a skill, `BOT_COPY_FILES_MAX` files and folders, `BOT_COPY_MAX_BYTES` in all,
  * `BOT_COPY_DEPTH_MAX` folders below a skill's own) it fails as too large.
  */
-function readCopy(root: string, id: string): Copy {
+function readCopy(root: string, id: string, sourceCreatedAt?: number): Copy {
   const { folder, folders, bot } = openBot(root, id, "read");
+  if (sourceCreatedAt !== undefined && bot.createdAt !== sourceCreatedAt) {
+    throw new BotError("changed", "the bot was replaced before it was copied");
+  }
   let total = 0;
   let count = 0;
   const counted = (bytes: Uint8Array): Uint8Array => {
@@ -747,7 +752,8 @@ function* creating(
     createdAt,
   };
   // Read whole before anything is made, so a copy that cannot be read leaves nothing.
-  const copy = input.copyOf === undefined ? undefined : readCopy(root, input.copyOf);
+  const copy =
+    input.copyOf === undefined ? undefined : readCopy(root, input.copyOf, input.sourceCreatedAt);
   const references =
     copy === undefined ? [] : yield* readGivenFiles(copy.folders, input.references ?? (() => []));
   if (copy !== undefined) fields.picture = copy.picture.picture;

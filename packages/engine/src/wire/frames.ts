@@ -1324,6 +1324,14 @@ export interface DeletedBots {
  */
 export type TaskLine =
   | {
+      kind: "branched-from";
+      taskId: string;
+      messageId: string;
+      title: string;
+      state: "open" | "archived" | "gone";
+      earlier: boolean;
+    }
+  | {
       kind: "fresh-start";
       product: "openclaw" | "hermes";
       at: number;
@@ -4701,6 +4709,8 @@ export interface ShellMachine extends DeviceSummary {
    * while it is away. Absent until it has said since this engine started, and from older engines.
    */
   sendsFiles?: boolean;
+  /** This engine can duplicate a bot where it works, including on this machine. */
+  canDuplicate?: true;
   /**
    * The mark of the models its programs last said they list, also while it is away: another once
    * they change, when a client asks for them again (`machine.models`). They are not in the shell,
@@ -4830,6 +4840,12 @@ export interface Shell {
    * ends, the restart next, or once the update ends.
    */
   updateWaits?: true;
+  /**
+   * While this start was made by an update that still watches it, and runs nothing until that ends
+   * (`activation.ts`): a message sent meanwhile waits in the record. Absent otherwise, and from an
+   * engine from before it.
+   */
+  runsHeld?: true;
   /**
    * To a device its owner marked as theirs, while it is marked: what only the owner may do, the
    * engine takes from it. Absent on their own app, which holds `owner`.
@@ -5422,6 +5438,7 @@ export type ServerFrame =
        * an app sends nothing the engine has not said it takes.
        */
       handTo?: { files?: true };
+      branchTask?: true;
       /**
        * It keeps bot teams: the `botTeam.*` commands, and a shell that carries them to a client that
        * asks (`follow`). An app lists its Bot teams page only after this. What else a team can do is

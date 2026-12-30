@@ -2169,7 +2169,7 @@ describe("#3617: what each role may ask for", () => {
       expect(e.said(id)).toEqual({ person: "sam", allowed: "operate" });
   });
 
-  it("#3617: a bot's move goes by the role its person has once the other computer has answered", async () => {
+  async function roleAfterLook(kind: "bot.relocate" | "bot.duplicate") {
     const e = engine();
     addPerson(e.db, "noor", "owner");
     const credential = deviceOf(e, "noor", DEVICES);
@@ -2184,13 +2184,31 @@ describe("#3617: what each role may ask for", () => {
     };
     const server = await serve(e.record, { machines: machines as never });
     const { peer } = await welcomed(server.port, { credential });
-    const move = { botId: e.ada, worksOn: "loft", subscription: "codex" };
-    const moved = request(peer, "command", "bot.relocate", move);
+    const move = {
+      botId: e.ada,
+      worksOn: "loft",
+      ...(kind === "bot.duplicate"
+        ? {
+            name: "Copy",
+            copySource: e.record.view((state) => {
+              const { createdAt, botSequence } = state.bot(e.ada)!;
+              return { createdAt, botSequence };
+            }),
+          }
+        : { subscription: "codex" }),
+    };
+    const moved = request(peer, "command", kind, move);
     await looking.promise;
     e.db.prepare("UPDATE people SET role = 'member' WHERE id = 'noor'").run();
     looked.resolve();
     expect(await moved).toMatchObject({ ok: false, reason: "not allowed" });
-  });
+  }
+
+  it("#3617: a bot's move goes by the role its person has once the other computer has answered", () =>
+    roleAfterLook("bot.relocate"));
+
+  it("#6247: a remote copy checks the person's role again once the computer has answered", () =>
+    roleAfterLook("bot.duplicate"));
 
   it("#3617: where this Mac isn't shared, only the owner's own app says no to its use, skipping its card too", async () => {
     const e = engine();
@@ -2550,6 +2568,7 @@ describe("#3617: what each role may ask for", () => {
       "message.send",
       "message.settle",
       "task.handTo",
+      "task.branch",
       "turn.stop",
       "turn.retry.cancel",
       "queued.cancel",
