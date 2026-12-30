@@ -514,6 +514,9 @@ function parse(value: string | null): Kept {
           if (!record(question)) return [key, text, words(question) ? question : null];
           const saved: Saved = {};
           if (question.owner === null || words(question.owner)) saved.owner = question.owner;
+          // Earlier versions kept no owner: these words may have been another question's answer.
+          else if (words(question.aside) || (text && words(question.separateFor)))
+            saved.owner = null;
           if (record(question.others))
             saved.others = Object.fromEntries(
               Object.entries(question.others).flatMap(([id, draft]) =>
@@ -817,7 +820,12 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     else edited.delete(key);
     const gateway = gatewayOf(key);
     // A closed answer bar with no words is no draft: those give way only to each other.
-    const empty = (each: string) => !drafts.has(each) && !chips.has(each) && !tasks.has(each);
+    const empty = (each: string) =>
+      !drafts.has(each) &&
+      !chips.has(each) &&
+      !tasks.has(each) &&
+      !separate(each)?.others &&
+      !answerOf(answers.get(each))?.aside;
     const scoped = [...order].filter(
       (each) => gatewayOf(each) === gateway && empty(each) === empty(key),
     );
