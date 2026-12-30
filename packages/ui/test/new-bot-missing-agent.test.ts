@@ -16,6 +16,7 @@ import { createElement, useEffect, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AccountChoices } from "../src/bots/AccountChoices.tsx";
 import { remember } from "../src/bots/memory.ts";
+import { ModelPair } from "../src/bots/ModelPair.tsx";
 import { NewBot } from "../src/bots/NewBot.tsx";
 import { engineCreateLine } from "../src/bots/words.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
@@ -126,8 +127,8 @@ async function open(start: ClawtrateState, canSetUp = true) {
         first: false,
         opened: page.open,
         onStart: () => {},
-        onClose: () => {
-          setAgent(page.open);
+        onClose: (agent) => {
+          setAgent(agent);
           setPage(null);
           setNewBot(true);
         },
@@ -154,6 +155,10 @@ async function open(start: ClawtrateState, canSetUp = true) {
   };
   const radio = (id: string) => all((props) => props["data-value"] === id)[0]!;
   return {
+    pair: () =>
+      tree.root.findAll(({ type }) => type === ModelPair)[0]!.props as unknown as Parameters<
+        typeof ModelPair
+      >[0],
     asked,
     sent,
     all,
@@ -286,6 +291,93 @@ it("#8095: a late subscription list selects the agent just set up unless the per
     expect(at.chosen()).toEqual([manual ? CODEX : OPENCODE]);
   }
 });
+
+it.each([false, true])(
+  "#8095: setup keeps Ask me first when the program decides for itself (late list %s)",
+  async (late) => {
+    typed();
+    const start = stateOf("not-found");
+    const ready = stateOf("ready");
+    for (const state of [start, ready]) {
+      const status = state === ready ? "ready" : "not-found";
+      state.engineAgents = [
+        agent("codex", "ready"),
+        { ...agent("kiro", status), canAskFirst: false },
+      ];
+      state.accounts.accounts = [
+        account(CODEX),
+        account("kiro:kiro", { status: state === ready ? "ok" : "not-found" }),
+      ];
+      state.accounts.models = ["codex", "kiro"].map(model);
+    }
+    const at = await open(start);
+    await at.press(at.all((props) => props["aria-label"] === "Set up Kiro")[0]);
+    await at.now(late ? { ...ready, accounts: start.accounts } : ready);
+    await at.press(at.button("Done"));
+    if (late) await at.now(ready);
+    expect(at.chosen()).toEqual([CODEX]);
+    await at.press(at.radio("kiro:kiro"));
+    expect(at.chosen()).toEqual(["kiro:kiro"]);
+  },
+);
+
+it("#8095: setup keeps the previous choice when the program needs an update to ask first", async () => {
+  typed();
+  const at = await open(stateOf("not-found"));
+  await at.press(at.setUp());
+  const ready = stateOf("ready");
+  ready.accounts.accounts = [account(CODEX), account(OPENCODE, { programNeeds: "asks" })];
+  await at.now(ready);
+  await at.press(at.button("Done"));
+  expect(at.chosen()).toEqual([CODEX]);
+});
+
+it("#8095: setup returns the program made ready in another row", async () => {
+  typed();
+  const start = stateOf("not-found");
+  const claude = "claude:claude";
+  start.engineAgents = [...start.engineAgents!, agent("claude", "not-signed-in")];
+  const at = await open(start);
+  await at.press(at.setUp());
+  await at.press(at.button("Sign in"));
+  await at.now({
+    ...start,
+    engineAgents: [...start.engineAgents.slice(0, 2), agent("claude", "ready")],
+    accounts: {
+      ...start.accounts,
+      accounts: [...start.accounts.accounts, account(claude)],
+      models: [...start.accounts.models, model("claude")],
+    },
+  });
+  await at.press(at.button("Done"));
+  expect(at.chosen()).toEqual([claude]);
+});
+
+it.each(["model", "effort"])(
+  "#8095: changing the %s stops a late subscription from taking over",
+  async (change) => {
+    typed();
+    const start = stateOf("not-found");
+    const ready = stateOf("ready");
+    const models = [
+      { ...model("codex"), levels: ["low", "high"] },
+      { ...model("codex"), id: "small" },
+      model("opencode"),
+    ];
+    start.accounts.models = models;
+    ready.accounts.models = models;
+    const at = await open(start);
+    await at.press(at.setUp());
+    await at.now({ ...ready, accounts: start.accounts });
+    await at.press(at.button("Done"));
+    await act(async () => {
+      if (change === "model") at.pair().onModel("small", models[1]);
+      else at.pair().onEffort("high");
+    });
+    await at.now(ready);
+    expect(at.chosen()).toEqual([CODEX]);
+  },
+);
 
 it("#6980: an agent with several subscriptions has Set up once, and a screen that gives no way there has none", async () => {
   const state = stateOf("not-found");

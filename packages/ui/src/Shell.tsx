@@ -1588,14 +1588,17 @@ export function Shell({
     if (broughtOver) gatewaySeen();
   }, [broughtOver, gatewaySeen]);
   // First run closed: back to Settings › Providers, or to New bot's draft, when opened from there.
-  const closeAgentsPage = useCallback(() => {
-    const back = backToProviders(agentsPage);
-    const toNewBot = agentsPage !== false && agentsPage?.from === "new-bot";
-    setAgentsPage(false);
-    gatewaySeen();
-    if (back) onOpenSettings("accounts");
-    else if (toNewBot) openNewBot(agentsPage.open);
-  }, [agentsPage, gatewaySeen, onOpenSettings, openNewBot]);
+  const closeAgentsPage = useCallback(
+    (setUp: AgentsPage["open"]) => {
+      const back = backToProviders(agentsPage);
+      const toNewBot = agentsPage !== false && agentsPage?.from === "new-bot";
+      setAgentsPage(false);
+      gatewaySeen();
+      if (back) onOpenSettings("accounts");
+      else if (toNewBot) openNewBot(setUp);
+    },
+    [agentsPage, gatewaySeen, onOpenSettings, openNewBot],
+  );
   // Opened from Providers, it closed by itself once the record showed its agent signed in: back
   // there, once for each such close.
   const shownBack = useRef(0);
@@ -3739,9 +3742,9 @@ export function Shell({
                       })
                   : typeFolder && openBring
               }
-              onStart={() => {
+              onStart={(setUp) => {
                 setAgentsPage(false);
-                openNewBot(agentsPage && agentsPage.from === "new-bot" ? agentsPage.open : null);
+                openNewBot(setUp);
               }}
               onClose={closeAgentsPage}
             />

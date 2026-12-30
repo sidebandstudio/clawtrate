@@ -998,6 +998,7 @@ export function NewBot({
   const chooseFirst = (model: string, effort: string | null) => {
     const account = firstChoice?.account.id;
     if (account === undefined) return;
+    setWaitingFor(null);
     showFirst(model, effort);
     setSignedIn(account);
     const shown = { note: rowFor(offered, provider, model)?.note };
@@ -1146,7 +1147,12 @@ export function NewBot({
         )
       : null;
   if (installed) {
-    if (first) chooseFirstAccount(installed.id);
+    if (
+      permitted === "ask" &&
+      (decidesItself(state.engineAgents, installed.provider) || cantAskLine(installed, computer))
+    )
+      setWaitingFor(null);
+    else if (first) chooseFirstAccount(installed.id);
     else choose(installed.id);
   } else if (preset !== null && preset !== draft.account) choose(preset, true);
 
@@ -2317,7 +2323,8 @@ export function NewBot({
               list={list}
               effort={shownEffort}
               disabled={!admin || holding}
-              onModel={(model, row) =>
+              onModel={(model, row) => {
+                setWaitingFor(null);
                 setDraft((was) => {
                   const effort = effortFor(row, was.effort);
                   return {
@@ -2326,10 +2333,11 @@ export function NewBot({
                     effort,
                     picked: { provider, model, effort, typed: row === undefined },
                   };
-                })
-              }
+                });
+              }}
               noteId={NOTE_ID}
-              onEffort={(effort) =>
+              onEffort={(effort) => {
+                setWaitingFor(null);
                 setDraft((was) => {
                   const { model, picked } = was;
                   // Under another model, as where this subscription doesn't list the one picked.
@@ -2338,8 +2346,8 @@ export function NewBot({
                     (picked.provider !== provider || picked.model !== model);
                   if (!model || other) return { ...was, effort };
                   return { ...was, effort, picked: { ...picked, provider, model, effort } };
-                })
-              }
+                });
+              }}
             />
             {modelRow?.today && (
               <p className="b-hint" data-testid="model-today">
