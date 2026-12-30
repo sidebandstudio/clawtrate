@@ -147,8 +147,10 @@ async function start(dir: string, store: Store = storageOf()) {
 const fileOf = (dir: string) => {
   const [, body] = readFileSync(join(dir, "words"), "utf8").split("\n");
   type Rows = [string, string][];
-  const { drafts, themes = [] } = JSON.parse(body!) as { drafts: Rows; themes?: Rows };
-  return Object.fromEntries([...drafts, ...themes]);
+  const { drafts, ...apart } = JSON.parse(body!) as { drafts: Rows } & Partial<
+    Record<"themes" | "unreadFiles", Rows>
+  >;
+  return Object.fromEntries([...drafts, ...(apart.themes ?? []), ...(apart.unreadFiles ?? [])]);
 };
 /** What the page does now is through, and told. */
 const step = () => vi.advanceTimersByTimeAsync(0);
@@ -917,6 +919,57 @@ it("#6863: a version from before themes were in the copy still finds every draft
   await start(dir, storageOf(lost.store.items));
   expect(disk.writes).toBe(0);
 });
+
+/** The names 0.2.256 knows in a copy, as it has them. It takes no draft at all beside another. */
+const KNOWN_TO_0_2_256 =
+  /^clawtrate\.(?:draft(?:-(?:entry|app|hand-to|chips|tasks|files|file-order|engine-files|held-files|private-files|arrived|sending|writing|why|quotes))?\.(?:(?:kept\/)?engine:[^|]+\||\["engine:)|instructions-draft\.[^\n]+\n|app-writes\.[\w-]+\.[\w-]+:[\w-]+$)/;
+const UNREAD = `clawtrate.draft-unread-files.${CHAT}`;
+const MOVED = '[{"id":"a","name":"map.txt"}]';
+const draftsIn = (dir: string) => {
+  const [, body] = readFileSync(join(dir, "words"), "utf8").split("\n");
+  return (JSON.parse(body!) as { drafts: [string, string][] }).drafts;
+};
+
+it("#8086: 0.2.256 finds every draft in the copy, also with a file that couldn't be read in one", async () => {
+  const dir = tempDir("unsent-words-");
+  const { store } = await start(dir);
+  store.setItem(UNREAD, MOVED);
+  store.setItem(WORDS, "Water the beds");
+  store.setItem(`${WORDS}b`, "Ask about rent");
+  await quiet();
+  expect(draftsIn(dir).filter(([name]) => !KNOWN_TO_0_2_256.test(name))).toEqual([]);
+  expect(Object.fromEntries(draftsIn(dir))).toEqual({
+    [WORDS]: "Water the beds",
+    [`${WORDS}b`]: "Ask about rent",
+  });
+  // This version still has the file in its place, so its message can't go without it.
+  const lost = await start(dir);
+  expect(lost.store.getItem(UNREAD)).toBe(MOVED);
+  expect(lost.store.getItem(WORDS)).toBe("Water the beds");
+});
+
+for (const lost of [false, true])
+  it(`#8086: a copy that 0.2.257 wrote is read whole, and written so that 0.2.256 can read it (storage lost: ${lost})`, async () => {
+    const dir = tempDir("unsent-words-");
+    const rows: [string, string][] = [
+      [UNREAD, MOVED],
+      [WORDS, "Water the beds"],
+    ];
+    const body = JSON.stringify({ id: "a", drafts: rows });
+    const sha256 = createHash("sha256").update(body).digest("hex");
+    writeFileSync(join(dir, "words"), `${JSON.stringify({ sha256 })}\n${body}`);
+    const page = storageOf(lost ? [] : [["clawtrate.draft-copy-id", "a"], ...rows]);
+    const { store } = await start(dir, page);
+    expect([store.getItem(UNREAD), store.getItem(WORDS)]).toEqual([MOVED, "Water the beds"]);
+    await quiet();
+    expect(draftsIn(dir).filter(([name]) => !KNOWN_TO_0_2_256.test(name))).toEqual([]);
+    expect(fileOf(dir)).toMatchObject(Object.fromEntries(rows));
+    expect(asides(dir)).toEqual([]);
+    // Once is enough.
+    disk.writes = 0;
+    await start(dir, storageOf(store.items));
+    expect(disk.writes).toBe(0);
+  });
 
 for (const stood of ["words", "themes"])
   it(`#6863: ${stood} made since the storage was lost stand, and the others come back from the copy`, async () => {
