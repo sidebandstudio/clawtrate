@@ -85,6 +85,7 @@ import {
   AppState,
   LayoutAnimation,
   Pressable,
+  ScrollView,
   TextInput,
   useWindowDimensions,
   View,
@@ -102,6 +103,8 @@ import {
   menuAt,
   tasksRefusal,
 } from "../../../../packages/ui/src/menu-rows.ts";
+import { LINK_OFFER, usePastedLinks } from "../../../../packages/ui/src/pasted-links.ts";
+import { MAX_LINKED_CHATS, tooManyLinks } from "../../../../packages/ui/src/thread-links.ts";
 import {
   backTitle,
   COMPOSER_WORDS as W,
@@ -109,6 +112,7 @@ import {
   draftExcerpt,
   draftPlace,
   fieldMaxHeight,
+  pastedChat,
   refusalWords,
   sendWait,
   tuckable,
@@ -119,7 +123,7 @@ import {
 import { engineMachine, machineName } from "../../../../packages/ui/src/format.ts";
 import { WORKS_ON_WORDS } from "../../../../packages/ui/src/bots/works-on-words.ts";
 import { ATTACH_WORDS } from "../presentation/attachments.ts";
-import { scrubbedRow, shownRows } from "../presentation/composer-menus.ts";
+import { menuMaxHeight, scrubbedRow, shownRows } from "../presentation/composer-menus.ts";
 import { NOTICE_WORDS, stopNotices, type Notice } from "../presentation/endings.ts";
 import { OUTBOX_WORDS, spokenState } from "../presentation/outbox.ts";
 import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
@@ -630,15 +634,10 @@ export function Composer({
     selection !== null && selection.start === selection.end
       ? Math.min(selection.end, text.length)
       : null;
+  const writingMessage =
+    bot && !sample && !questionId && !secret && named(draftKey) && sameStamp(opened, connection);
   const typed =
-    bot &&
-    !sample &&
-    !questionId &&
-    focused &&
-    !closed &&
-    caret !== null &&
-    named(draftKey) &&
-    sameStamp(opened, connection)
+    writingMessage && focused && !closed && caret !== null
       ? menuAt(text.slice(0, caret), visibleChip !== null)
       : null;
   const at = typed && (typed.trigger === "@" || taskKey !== null) ? typed : null;
@@ -666,6 +665,57 @@ export function Composer({
     field.current?.setSelection(caretAt.current.start, caretAt.current.end);
     caretAt.current = null;
   });
+  const offersLinks =
+    writingMessage && connection.engine && connected && links?.gatewayId === opened.gatewayId;
+  const { linkable, offered, dismissOffer, offer, elsewhere } = usePastedLinks({
+    text: offersLinks ? text : "",
+    draftKey,
+    gateway: opened.gatewayId,
+    taskKey,
+    taskKeys,
+    listedTask: (key) => links?.tasks.find((task) => task.key === key),
+    bot: name,
+  });
+  const linkOffer = offer && redact(offer);
+  const linkAway = elsewhere && redact(elsewhere);
+  useEffect(() => {
+    if (linkOffer) say(linkOffer);
+  }, [linkOffer]);
+  useEffect(() => {
+    if (linkAway) say(linkAway);
+  }, [linkAway]);
+
+  // A task may have disappeared between drawing the menu or offer and the press.
+  const addTasks = (keys: string[], words: string) => {
+    if (
+      !sameStamp(opened, client.store.get().connection) ||
+      drafts.get(draftKey) !== text ||
+      drafts.questionId(draftKey)
+    )
+      return false;
+    const listed = linkTasks(keys).filter(({ link }) => linkable(link));
+    if (!listed.length) return false;
+    const current = drafts.taskKeys(draftKey);
+    const added = listed.map(({ link }) => link.key).filter((key) => !current.includes(key));
+    drafts.set(draftKey, words, undefined, [...current, ...added]);
+    say(LINK_OFFER.added(listed));
+    return true;
+  };
+  const changeText = (next: string) => {
+    setClosed(false);
+    if (notice?.answer) setNotice(null);
+    const paste =
+      offersLinks && taskKeys.length < MAX_LINKED_CHATS && pastedChat(text, next, selection);
+    if (
+      paste &&
+      linkable(paste.link) &&
+      !taskKeys.includes(paste.link.key) &&
+      addTasks([paste.link.key], paste.text)
+    ) {
+      caretAt.current = { start: paste.start, end: paste.start };
+      setSelection(caretAt.current);
+    } else setText(next);
+  };
   const choose = (picked: MenuRow) => {
     // The host may have learned a credential since this row was drawn.
     const [row] = shownRows([picked], "", redact);
@@ -676,27 +726,13 @@ export function Composer({
     // The words and the chip in one store change.
     if (row.kind === "thread") {
       const task = parseThreadLinkMarkdown(row.insert)?.link;
-      if (
-        !task ||
-        task.gateway !== opened.gatewayId ||
-        !links?.tasks.some(({ key }) => key === task.key) ||
-        !sameStamp(opened, client.store.get().connection) ||
-        !client.linkTasks([task.key]).some(({ link }) => link.gateway === task.gateway)
-      )
-        return;
-      const keys = drafts.taskKeys(draftKey);
-      drafts.set(
-        draftKey,
-        chosen.text,
-        undefined,
-        keys.includes(task.key) ? keys : [...keys, task.key],
-      );
+      if (!task || !linkable(task) || !addTasks([task.key], chosen.text)) return;
     } else {
       drafts.set(draftKey, chosen.text, chosen.caret === null && !row.attach ? row : undefined);
+      say(MENU_WORDS.added(row));
     }
     setSelection({ start: next, end: next });
     caretAt.current = { start: next, end: next };
-    say(MENU_WORDS.added(row));
     field.current?.focus();
   };
   const removeChip = () => {
@@ -819,7 +855,9 @@ export function Composer({
     !!currentRun(transcript) &&
     isStopNow(text);
   /** Send, as it says now, or as `as` says: an idle sheet's Send is a Send. */
-  const commandRefusal = tasksRefusal(chip ? [chip] : [], taskKeys.length, text, slashRows);
+  const linkRefusal =
+    tooManyLinks(taskKeys.length) ??
+    tasksRefusal(chip ? [chip] : [], taskKeys.length, text, slashRows);
   const sendReason =
     firstMessage?.disabled ??
     (questionId && !answer
@@ -838,7 +876,7 @@ export function Composer({
             ? waitWords(wait ?? "waiting", connection)
             : bot?.needsSubscription
               ? redact(WORKS_ON_WORDS.needsSubscription(bot.name, machineName(connection)))
-              : (commandRefusal ?? attach.view.sendReason));
+              : (linkRefusal ?? attach.view.sendReason));
   const sendAnswer = async (card: QuestionCard) => {
     const entryKey = questionKey(draftKey, card.id);
     const state = client.store.get();
@@ -941,7 +979,7 @@ export function Composer({
   /** A typed command may have closed the "/" list, or the gateway only supplied partial rows. */
   const confirmTaskCommand = async (title: string) => {
     try {
-      let refusal = commandRefusal;
+      let refusal = linkRefusal;
       if (refusal === null) {
         // A new task has no metadata of its own yet. Read commands from a listed task. A list that
         // can't be read names no command, as on the desktop: the engine decides what one is.
@@ -999,7 +1037,7 @@ export function Composer({
     if (!bot) return;
     sending.current = true;
     const where = draftKey;
-    if ((commandRefusal || needsCommandRead) && !(await confirmTaskCommand(W.notSent))) {
+    if ((linkRefusal || needsCommandRead) && !(await confirmTaskCommand(W.notSent))) {
       sending.current = false;
       return;
     }
@@ -1278,7 +1316,7 @@ export function Composer({
     sending.current = true;
     setClosed(true);
     setNotice(null);
-    if ((commandRefusal || needsCommandRead) && !(await confirmTaskCommand(M.notStarted))) {
+    if ((linkRefusal || needsCommandRead) && !(await confirmTaskCommand(M.notStarted))) {
       sending.current = false;
       return;
     }
@@ -1512,6 +1550,8 @@ export function Composer({
   const showMode = view.modeWord !== null && hasContent && items.length > 0;
   // What stands above the bar keeps the screen's own ground: only the bar floats over the chat.
   const above =
+    !!linkOffer ||
+    !!linkAway ||
     !!edit ||
     (asked !== null && wait !== null) ||
     returned ||
@@ -1521,7 +1561,7 @@ export function Composer({
     at !== null ||
     attachmentsShown ||
     !!chipShown ||
-    commandRefusal !== null;
+    linkRefusal !== null;
   const stopping = view.stopping && (
     <Txt
       testID="stopping"
@@ -1670,6 +1710,47 @@ export function Composer({
             )}
           </View>
         )}
+        {(linkOffer || linkAway) && (
+          <ScrollView
+            style={{ maxHeight: menuMaxHeight(height) }}
+            contentContainerStyle={{ gap: S["space-2"] }}
+            keyboardShouldPersistTaps="handled"
+          >
+            {linkOffer && (
+              <View
+                style={{
+                  flexDirection: "row",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  gap: S["space-1"],
+                }}
+              >
+                <Txt testID="link-offer" size={S["text-sm"]} style={{ flexGrow: 1, flexShrink: 1 }}>
+                  {linkOffer}
+                </Txt>
+                <Button
+                  small
+                  testID="link-chat"
+                  label={LINK_OFFER.link(offered.length)}
+                  onPress={() => addTasks(offered, text)}
+                />
+                <Round
+                  testID="link-dismiss"
+                  label={NOTICE_WORDS.dismiss}
+                  fill="bg-bubble"
+                  onPress={dismissOffer}
+                >
+                  <CloseIcon color={c["text-muted"]} size={14} />
+                </Round>
+              </View>
+            )}
+            {linkAway && (
+              <Txt testID="link-away" size={S["text-sm"]} color="text-muted">
+                {linkAway}
+              </Txt>
+            )}
+          </ScrollView>
+        )}
         {skill.state && (
           <SkillLine
             state={skill.state}
@@ -1722,9 +1803,9 @@ export function Composer({
         />
         {edit && <AppTag id={edit} remove={removeApp} />}
         {chipShown && <TokenChip chip={chipShown} onRemove={removeChip} />}
-        {commandRefusal && (
+        {linkRefusal && (
           <Txt testID="task-command-refusal" size={S["text-sm"]} color="text-muted">
-            {commandRefusal}
+            {linkRefusal}
           </Txt>
         )}
       </View>
@@ -1824,11 +1905,7 @@ export function Composer({
             placeholder={redact(placeholder)}
             placeholderTextColor={c["text-faint"]}
             value={text}
-            onChangeText={(next) => {
-              setClosed(false);
-              if (notice?.answer) setNotice(null);
-              setText(next);
-            }}
+            onChangeText={changeText}
             onSelectionChange={({ nativeEvent }) => setSelection(nativeEvent.selection)}
             // Backspace at the start of the words takes the chip away, as on the desktop.
             onKeyPress={({ nativeEvent }) => {

@@ -25,6 +25,7 @@ import {
   type ComposerView,
   type EngineConnection,
 } from "../../../../packages/ui/src/live.ts";
+import { onlyLink } from "../../../../packages/ui/src/pasted-links.ts";
 import { TOUCH } from "../theme/tokens.ts";
 
 export const COMPOSER_WORDS = {
@@ -222,6 +223,27 @@ export function tuckable(textHeight: number, fontScale: number): boolean {
 }
 
 type Range = { start: number; end: number };
+
+// The field reports text pastes as edits. Prefer the selection to a diff when the pasted
+// link shares letters with what it replaces. A missing selection can still prove an insertion.
+export function pastedChat(before: string, next: string, selection: Range | null) {
+  const growth = next.length - before.length;
+  let { start, end } = selection ?? { start: 0, end: 0 };
+  if (growth + end - start < 2) return null;
+  if (
+    end > before.length ||
+    !next.startsWith(before.slice(0, start)) ||
+    !next.endsWith(before.slice(end))
+  ) {
+    if (growth < 2) return null;
+    start = 0;
+    while (start < before.length && before[start] === next[start]) start++;
+    end = start;
+    if (!next.endsWith(before.slice(end))) return null;
+  }
+  const link = onlyLink(next.slice(start, end + growth));
+  return link && { link, start, text: before.slice(0, start) + before.slice(end) };
+}
 
 /**
  * Where a tucked draft opens again: on the words that were selected, else on the blank ("___")

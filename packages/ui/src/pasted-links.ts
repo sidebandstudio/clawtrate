@@ -1,7 +1,14 @@
 // The chats a message's own words link. Only a link beside the words lets a bot read a chat:
 // the engine never looks for one in them. So a paste that is one chat's link becomes that, and for
 // any other link in the words the box offers it, with the words left as they are.
-import { parseThreadLink, parseThreadLinkMarkdown, type ThreadLink } from "@clawtrate/core";
+import {
+  parseThreadLink,
+  parseThreadLinkMarkdown,
+  UNTITLED_THREAD,
+  type LinkedThread,
+  type ThreadLink,
+} from "@clawtrate/core";
+import { useEffect, useState } from "react";
 
 /** A chat's link in a text: as Copy link writes it, or its address alone. */
 const LINK =
@@ -47,6 +54,8 @@ export const LINK_OFFER = {
       ? `Link “${titles[0]}” for ${bot} to read?`
       : `Link these ${titles.length} chats for ${bot} to read?`,
   link: (count: number) => (count === 1 ? "Link chat" : "Link chats"),
+  added: (listed: readonly LinkedThread[]) =>
+    `${listed.map(({ title }) => title || UNTITLED_THREAD).join(", ")} added`,
 } as const;
 
 /** The chats whose offer was dismissed, by draft, while this window is open. */
@@ -62,4 +71,48 @@ export function keepDismissed(draft: string, keys: readonly string[]): void {
   const still = [...were].filter((key) => keys.includes(key));
   if (still.length === 0) dismissed.delete(draft);
   else if (still.length < were.size) dismissed.set(draft, new Set(still));
+}
+
+export function usePastedLinks({
+  text,
+  draftKey,
+  gateway,
+  taskKey,
+  taskKeys,
+  listedTask,
+  turning,
+  bot,
+}: {
+  text: string;
+  draftKey: string;
+  gateway: string | null;
+  taskKey: string | null;
+  taskKeys: readonly string[];
+  listedTask: (key: string) => { title: string } | undefined;
+  turning?: string | null;
+  bot: string;
+}) {
+  const linkable = ({ gateway: on, key }: ThreadLink) =>
+    on === gateway && key !== taskKey && listedTask(key) !== undefined;
+  const all = linksIn(text, linkable);
+  const away = linksAway(all, gateway);
+  const keys = all.filter(linkable).map(({ key }) => key);
+  const offered = keys.filter(
+    (key) => key !== turning && !taskKeys.includes(key) && !dismissedLinks(draftKey).has(key),
+  );
+  const wordsLink = keys.join("\n");
+  useEffect(() => keepDismissed(draftKey, wordsLink.split("\n")), [draftKey, wordsLink]);
+  const [, setDismissals] = useState(0);
+  const dismissOffer = () => {
+    dismissLinks(draftKey, offered);
+    setDismissals((count) => count + 1);
+  };
+  const titles = offered.map((key) => listedTask(key)?.title || UNTITLED_THREAD);
+  return {
+    linkable,
+    offered,
+    dismissOffer,
+    offer: titles.length ? LINK_OFFER.line(bot, titles) : null,
+    elsewhere: away.length ? awayLine(bot, away) : null,
+  };
 }
