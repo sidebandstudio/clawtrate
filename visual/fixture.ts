@@ -7,6 +7,7 @@ import {
 } from "@playwright/test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
+import { STILL_MS } from "../packages/ui/src/cards/still.ts";
 import { PICTURES, SYSTEM_RECORDS } from "../playwright.visual.config.ts";
 
 /**
@@ -407,6 +408,21 @@ export async function settleRow(row: Locator, block: "center" | "end" = "center"
 export async function clickDecision(button: Locator) {
   await settleRow(button);
   await expect(button).toBeEnabled();
+  // An old button can move again before the card notices and marks it as arriving.
+  // Check its position through the same interval the card requires for a pointer press.
+  let last: { x: number; y: number } | null = null;
+  let since = 0;
+  await expect
+    .poll(async () => {
+      const box = await button.boundingBox();
+      if (!box || !last || box.x !== last.x || box.y !== last.y) {
+        last = box;
+        since = performance.now();
+        return false;
+      }
+      return performance.now() - since >= STILL_MS;
+    })
+    .toBe(true);
   await expect(button).not.toHaveAttribute("data-arriving", "");
   await button.click();
 }
