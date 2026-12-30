@@ -116,6 +116,7 @@ import {
   ROUTINES_EMPTY,
   RUN_CHATS,
   runTimeWords,
+  skipMenuTime,
   skippedTime,
   scheduleLine,
   teamHold,
@@ -1495,7 +1496,7 @@ export function RoutinesView({
               label: choice.skip ? "Skip next run" : "Undo skip",
               icon: <ClockIcon />,
               note: choice.skip
-                ? runTimeWords(routine, choice.slot, now)
+                ? skipMenuTime(routine, choice.slot, now)
                 : `Skipping ${skippedTime(routine, choice.slot, now)}`,
               disabled: !!actions.skipping[routine.id],
               onSelect: () => {

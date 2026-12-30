@@ -23,7 +23,7 @@ import { putOnAllowed } from "../bots/allowed.ts";
 import { macControlRefusal } from "../bots/mac-level.ts";
 import { answerStopAsking, stopAskingRefusal } from "../bots/stop-asking.ts";
 import { CALL_OVER, finishedCut, NO_CALL } from "../calls/record.ts";
-import { ENGINE_CARD, letInByYes } from "../chat/tables.ts";
+import { DECLINE, ENGINE_CARD, letInByYes } from "../chat/tables.ts";
 import { hasAccountsToClose, ONLY_THEIRS } from "../chat/work.ts";
 import { scheduledTeamOf, teamRunRefusal } from "../checkins/team-target.ts";
 import { cantPassOnTo, keptFromBot } from "../connections/google-models.ts";
@@ -294,8 +294,8 @@ export function asksWithoutText(bot: string, agent: string, parts: string): stri
 const fileUnsaidText = (bot: string, agent: string): string =>
   `${agent} didn't say which file ${bot} wanted to read, so it wasn't read. If ${bot} needs it, name the file or attach it.`;
 
-/** The option id the agents take as declining a request. */
-export const DECLINE = "decline";
+// Defined there, so a module that needs it while this one still loads has it.
+export { DECLINE };
 
 type Answer = { optionId: string } | { text: string };
 type Decided = { events: NewEvent[]; effects: NewEffect[] };

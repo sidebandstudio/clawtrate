@@ -283,6 +283,13 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     if (task === undefined) return { refused: "That task does not exist." };
     if (task.isMain) return { refused: MAIN_TASK_STAYS };
     if (task.archivedAt !== null) return NOTHING;
+    const choice = state.serviceChoices?.().get(task.id);
+    if (choice === "post")
+      return { refused: "Open this chat and choose Post or Don’t post for the waiting answer." };
+    if (choice === "start")
+      return {
+        refused: "Open this chat and choose Answer or Don’t answer for the waiting message.",
+      };
     const open = state.openRequests(task.id);
     if (flag(command, "stop") !== true) {
       if (state.activeTurns(task.id).length > 0)
@@ -331,7 +338,8 @@ export const TASK_DECIDERS: Record<string, Decider> = {
   "tasks.archive"(state, command) {
     const named = tasksOf(command.payload);
     if (named === undefined) return { refused: "Name the tasks." };
-    const made = state.atRest(named, command.at);
+    const choices = state.serviceChoices?.();
+    const made = state.atRest(named, command.at).filter((id) => !choices?.has(id));
     return { events: made.flatMap((id) => archivedNow(state, id)), effects: [], made };
   },
 

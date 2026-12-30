@@ -1079,11 +1079,6 @@ test.describe("apps, desktop", () => {
     await weight.fill("87,5");
     await card.getByRole("button", { name: "Save to Apps" }).click();
     await card.getByRole("button", { name: "Open in Apps" }).click();
-    // The card keeps the weight locally, but the set is still unfinished.
-    await page
-      .getByRole("alertdialog", { name: "Open in Apps?" })
-      .getByRole("button", { name: "Open in Apps" })
-      .click();
     await edit(page).click();
     await expect(card).toBeVisible();
     await expect(card).toHaveText("Workouts", { useInnerText: true });

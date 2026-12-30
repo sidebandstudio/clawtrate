@@ -51,6 +51,7 @@ import { ChevronIcon, CloseIcon } from "../icons.tsx";
 import { BackTo } from "../settings/parts.tsx";
 import { homeInside, otherInside } from "../computer-title.ts";
 import { BringOverRow } from "../import/BringParts.tsx";
+import { restarts } from "../engine-update.ts";
 import { atStart, hereOf } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { JoinButtons, JoinWaiting } from "../JoinWait.tsx";
@@ -301,9 +302,15 @@ export function stateOf(
   if (machine.state === "trying")
     return waiting === W.notConnected
       ? { tone: "danger", word: W.notConnected }
-      : { word: waiting ?? OTHER_WORDS.trying };
+      : { word: restarts(machine) ? OTHER_WORDS.restartingWord : (waiting ?? OTHER_WORDS.trying) };
   if (machine.state === "offline")
-    return { word: machine.connecting ? OTHER_WORDS.connectingWord : "Offline" };
+    return {
+      word: machine.connecting
+        ? OTHER_WORDS.connectingWord
+        : restarts(machine)
+          ? OTHER_WORDS.restartingWord
+          : "Offline",
+    };
   if (machine.state === "ended") return { tone: "danger", word: W.notConnected };
   return null;
 }
@@ -540,7 +547,8 @@ function AwayCard({
                 failed?.button === "installAgain" ? onInstall : onConnectAgain,
               ))
         : machine.state === "offline" && machine.homeId
-          ? button(
+          ? !restarts(machine) &&
+            button(
               locked ? OTHER_WORDS.tryAgain : "Retry",
               () => void bridge.send({ type: "retryBotHome", homeId: machine.homeId! }),
             )
@@ -1131,15 +1139,17 @@ export function MachinePage({
   ) : machine.state === "offline" && machine.homeId ? (
     <div className="facts settings-card">
       <div className="settings-card-row">
-        <State>Offline</State>
-        <button
-          type="button"
-          className="button"
-          data-size="sm"
-          onClick={() => void bridge.send({ type: "retryBotHome", homeId: machine.homeId! })}
-        >
-          Retry
-        </button>
+        <State>{restarts(machine) ? OTHER_WORDS.restartingWord : "Offline"}</State>
+        {!restarts(machine) && (
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            onClick={() => void bridge.send({ type: "retryBotHome", homeId: machine.homeId! })}
+          >
+            Retry
+          </button>
+        )}
       </div>
       {nameRow}
     </div>

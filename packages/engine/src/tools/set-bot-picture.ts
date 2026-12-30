@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { PICTURE_MAX_BYTES } from "../bots/index.ts";
+import { keysReviewed } from "./key-review.ts";
 import { botFile, defineTool, refuse } from "./tool.ts";
 
 /** When a bot may take a picture file as its own, as its tool and its rules both say it (#435). */
@@ -28,12 +29,10 @@ export const setBotPicture = defineTool({
     if (drawn === (file !== undefined)) {
       return refuse("Give a creature and a colour, or a file, not both.");
     }
-    const picture =
-      file === undefined
-        ? { creature, colour }
-        : {
-            bytes: Buffer.from(botFile(context, file, PICTURE_MAX_BYTES)).toString("base64"),
-          };
+    const bytes = file === undefined ? undefined : botFile(context, file, PICTURE_MAX_BYTES);
+    if (file && bytes)
+      await keysReviewed(context, [{ parts: file.split(/[\\/]/), bytes: () => bytes }]);
+    const picture = bytes ? { bytes: Buffer.from(bytes).toString("base64") } : { creature, colour };
     const { botId } = context;
     const result = context.commit("bot.picture", { botId, picture });
     if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");

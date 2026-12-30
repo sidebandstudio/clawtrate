@@ -661,6 +661,39 @@ describe("previewing a task's next turn", () => {
       expect(bot.opened().instructions).toContain("- Likes tea.");
     });
 
+    it("#8108: shortening a full memory gives the same chat newly visible notes once across a restart", async () => {
+      const home = join(tempDir("turn-context-"), "home");
+      const old = "Old itinerary. ".repeat(100).trim();
+      const first = await engineOn(home, true, [
+        say("Ready."),
+        [
+          { type: "tool", id: "remove", tool: "forget", input: { scope: "bot", item: old } },
+          ...say("Done."),
+        ],
+      ]);
+      const { botId, taskId } = await botAndTask(first.peer, "Ada");
+      const file = join(home, "bots", botId, "MEMORY.md");
+      const train = "Take the train on weekdays.";
+      const prefix = `- ${old}\n- `.padEnd(TURN_MEMORY_MAX_BYTES - 1, "x") + "\n";
+      writeFileSync(file, `${prefix}- ${train}\n- ${"z".repeat(2000)}\n`);
+      await turn(first.peer, taskId, "Hello");
+      expect(first.agent.opened[0]!.instructions).not.toContain(train);
+      await turn(first.peer, taskId, "Forget the old itinerary.");
+      expect(readFileSync(file, "utf8")).not.toContain(old);
+      await first.engine.close();
+
+      const again = await engineOn(home, true, turns);
+      const preview = (await read(again.peer, { botId, taskId })) as TurnContext;
+      expect(textOf(preview)).toContain(train);
+      expect(textOf(preview)).toContain("Left out to fit");
+      await turn(again.peer, taskId, "How do I get there?");
+      expect(again.agent.opened[0]!.resumeSessionId).toBe("conversation-1");
+      expect(again.agent.started[0]!.context).toBe(preview.note);
+      expect(preview.note).toContain(train);
+      await turn(again.peer, taskId, "Thanks.");
+      expect(again.agent.started[1]!.context).not.toContain(train);
+    });
+
     /** A session's second turn saves "Likes tea." in the bot's memory. */
     const saves: ScriptStep[][] = [
       say("Noted."),
