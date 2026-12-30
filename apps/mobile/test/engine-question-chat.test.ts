@@ -1460,6 +1460,7 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
       createNodeMock,
     });
     await focusField(again);
+    await waitForScreen(() => all(again, "answer-clear").length === 1);
     await press(one(again, "answer-clear"));
     expect(one(again, "composer-field").props.value).toBe("Follow the river");
     await press(one(again, "question-own"));
