@@ -167,26 +167,9 @@ export type KeptEdit = {
  * before, an ordinary draft that comes back once the answer is done with (#5923). Emptied, an
  * answer keeps only what it set aside.
  */
-type Answering = {
-  answer: string;
-  secret?: true;
-  aside?: string;
-  chooseBot?: true;
-  /** Saved answers to other questions, behind one typed while storage was opening. */
-  earlier?: { answer: string; text: string }[];
-};
-/** A secret never goes to storage. Keep the same draft as after clearing its answer. */
-function withoutAnswer({
-  answer,
-  aside,
-  chooseBot,
-  earlier = [],
-}: Answering): [string, DraftQuestion] {
-  const previous = earlier.at(-1);
-  const message = aside ? { aside, ...(chooseBot && { chooseBot }) } : null;
-  if (!previous) return ["", message && { answer, ...message }];
-  return [previous.text, { answer: previous.answer, ...message, earlier: earlier.slice(0, -1) }];
-}
+type Answering = { answer: string; secret?: true; aside?: string; chooseBot?: true };
+const parked = ({ answer, aside, chooseBot }: Answering): Answering | null =>
+  aside ? { answer, aside, ...(chooseBot && { chooseBot }) } : null;
 // Closing the preview is a choice about one question, even before the first word.
 type DraftQuestion = string | Answering | { separateFor: string } | null;
 const answerOf = (saved: DraftQuestion | undefined): Answering | null =>
@@ -202,30 +185,18 @@ function combine(parts: readonly Draft[], field = parts.at(-1)!): Draft {
     answerOf(field.question) ??
     answerOf(parts.findLast((part) => part.text && answerOf(part.question))?.question);
   if (answering) {
-    const earlier: NonNullable<Answering["earlier"]> = [];
+    const question: Answering = { answer: answering.answer };
+    if (answering.secret) question.secret = true;
     const replies: string[] = [];
     const aside: string[] = [];
-    let chooseBot = false;
     for (const part of parts) {
       const to = answerOf(part.question);
-      if (!to) {
-        aside.push(bodyOf(part.chip, part.text));
-        if (part.chip?.kind === "bot") chooseBot = true;
-        continue;
-      }
-      if (to.aside) aside.push(to.aside);
-      if (to.chooseBot) chooseBot = true;
-      if (to.earlier) earlier.push(...to.earlier);
-      if (to.answer === answering.answer) replies.push(part.text);
-      else if (part.text && !to.secret) earlier.push({ answer: to.answer, text: part.text });
+      if (to?.aside) aside.push(to.aside);
+      if (to?.chooseBot || part.chip?.kind === "bot") question.chooseBot = true;
+      if (to?.answer === answering.answer) replies.push(part.text);
+      else if (!to?.secret) aside.push(bodyOf(part.chip, part.text));
     }
-    const question: Answering = {
-      answer: answering.answer,
-      ...(answering.secret && { secret: true }),
-      ...(aside.length && { aside: lines(...aside) }),
-      ...(chooseBot && { chooseBot: true }),
-      ...(earlier.length && { earlier }),
-    };
+    if (aside.length) question.aside = lines(...aside);
     return { text: replies.filter(Boolean).join("\n"), chip: null, question, app: null };
   }
   const back = parts.slice(0, -1).map(({ text, chip, question, app }) => {
@@ -494,26 +465,13 @@ function parse(value: string | null): Kept {
           if (record(question) && words(question.separateFor))
             return [key, text, { separateFor: question.separateFor }];
           if (record(question) && words(question.answer)) {
-            const earlier = Array.isArray(question.earlier)
-              ? question.earlier.flatMap((each) =>
-                  record(each) && words(each.answer) && words(each.text)
-                    ? [{ answer: each.answer, text: each.text }]
-                    : [],
-                )
-              : [];
-            const aside = words(question.aside)
-              ? {
-                  aside: question.aside,
-                  ...(question.chooseBot === true && { chooseBot: true as const }),
-                }
-              : {};
+            const to: Answering = { answer: question.answer };
+            if (words(question.aside)) {
+              to.aside = question.aside;
+              if (question.chooseBot === true) to.chooseBot = true;
+            }
             // Kept by a build that kept words typed for a secret: those go, as at any launch.
-            if (question.secret === true) return [key, "", { answer: question.answer, ...aside }];
-            return [
-              key,
-              text,
-              { answer: question.answer, ...aside, ...(earlier.length && { earlier }) },
-            ];
+            return [key, question.secret === true ? "" : text, to];
           }
           return [key, text, words(question) ? question : null];
         }),
@@ -704,7 +662,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       [...order].map((key): [string, [string, DraftQuestion]] => {
         const answering = answerOf(answers.get(key));
         if (!answering?.secret) return [key, [get(key), answers.get(key) ?? null]];
-        return [key, withoutAnswer(answering)];
+        return [key, ["", parked(answering)]];
       }),
     );
     const apps = [...kept].flatMap(([key, [text]]) =>
@@ -825,8 +783,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       return;
     }
     const emptied = text ? null : answerOf(question);
-    if (emptied) [text, question] = withoutAnswer(emptied);
-    if (question) answers.set(key, question);
+    const kept = emptied ? parked(emptied) : question;
+    if (kept) answers.set(key, kept);
     else answers.delete(key);
     drafts.delete(key);
     if (text !== "") drafts.set(key, { text, app });

@@ -1299,6 +1299,35 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
   const sentText = (chat: Awaited<ReturnType<typeof asked>>) =>
     JSON.stringify([chat.chat.sent("message.send"), chat.chat.sent("request.answer")]);
 
+  it("#8155: closing a newer answer preview brings back the parked message and the older answer", async () => {
+    const drawn = await asked();
+    const { chat, renderer, transcript } = drawn;
+    const key = draftOf(drawn);
+    const id = transcript().questions[0]!.id;
+    await act(async () => renderer.unmount());
+    const storage = memoryStorage();
+    const saved = createDrafts(storage);
+    await saved.ready;
+    saved.set(key, "Old answer", undefined, undefined, { answer: "older", aside: EARLIER });
+    await saved.saveBeforePairing();
+    const drafts = createDrafts(storage);
+    drafts.set(key, "New answer", undefined, undefined, id);
+    await drafts.ready;
+    const { renderer: again } = await drawAppearing(chat, chatScreen(chat), {
+      runtime: chat.runtime({ drafts }),
+      createNodeMock,
+    });
+    await focusField(again);
+    expect(one(again, "composer-field").props.value).toBe("New answer");
+    await press(one(again, "answer-clear"));
+    expect(one(again, "composer-field").props.value).toBe(
+      [EARLIER, "Old answer", "New answer"].join("\n"),
+    );
+    expect(drafts.separateFor(key)).toBe(id);
+    expect(chat.sent("request.answer")).toEqual([]);
+    expect(chat.sent("message.send")).toHaveLength(2);
+  });
+
   it("#6952: Stop leaves a private question dismissible with no answer controls or way to send the words in the box", async () => {
     const drawn = await asked(SECRET);
     const { renderer, transcript } = drawn;
