@@ -16,7 +16,7 @@ import {
   type TaskServiceWait,
   type Transcript,
 } from "@clawtrate/core";
-import { createContext, useCallback, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
 
 /** One card. `seen`: it waited while the task was open. `gone`: the engine tells of it no more. */
 export type ShownWait = ServiceWaitCard & { seen: boolean; gone: boolean; dismissed: boolean };
@@ -89,7 +89,7 @@ const AGAIN_MS = 2_000;
 
 type Held = {
   chat: object;
-  read?: object;
+  read?: { hello: number };
   presses: number;
   waits: readonly ShownWait[];
   answered: ReadonlySet<number>;
@@ -101,7 +101,7 @@ export function useServiceWaits(
   connection: ConnectionState,
   links: ServiceLinksState | undefined,
   invoke: ClawtrateBridge["invoke"],
-): ServiceWaits & { current: boolean } {
+): ServiceWaits & { current: boolean; readHello: number | undefined } {
   const { gatewayId, hello, target } = connection;
   // Connected and read: before that the engine isn't known, and its links may not be told yet.
   const connected = connection.status === "connected" && gatewayId !== null;
@@ -119,6 +119,11 @@ export function useServiceWaits(
     () => ({ connected, gatewayId, hello, linked, told, presses: held.presses }),
     [connected, gatewayId, hello, linked, told, held.presses],
   );
+  const stillWaiting = useEffectEvent(() =>
+    held.waits.some(
+      (wait) => !wait.gone && (waitsForAnswer(wait.stands) || wait.stands === "posting"),
+    ),
+  );
   useEffect(() => {
     if (!connected || key === null) return;
     const take = (read: readonly ServiceWaitCard[]) =>
@@ -133,20 +138,16 @@ export function useServiceWaits(
     let over = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
     const listed = JSON.parse(told) as TaskServiceWait[];
-    // Something waits, by the list or by the last read.
-    let waits = listed.length > 0;
     const stamp = { ...gatewayStamp({ gatewayId, target }), hello };
     const read = () =>
       void invoke({ type: "readServiceWaits", key, stamp }).then(
         (cards) => {
           if (over) return;
           take(cards);
-          const more = unlisted(cards, listed);
-          waits = more || listed.length > 0;
-          if (more) retry = setTimeout(read, AGAIN_MS);
+          if (unlisted(cards, listed)) retry = setTimeout(read, AGAIN_MS);
         },
         () => {
-          if (!over && waits) retry = setTimeout(read, RETRY_MS);
+          if (!over && (listed.length > 0 || stillWaiting())) retry = setTimeout(read, RETRY_MS);
         },
       );
     read();
@@ -191,7 +192,11 @@ export function useServiceWaits(
   const all = held.chat === chat ? held.waits : NONE;
   const waits = useMemo(() => drawnWaits(all, runs ?? [], answered), [all, runs, answered]);
   const current = connected && linked && held.read === reading;
-  return useMemo(() => ({ waits, decide, current }), [waits, decide, current]);
+  const readHello = held.read?.hello;
+  return useMemo(
+    () => ({ waits, decide, current, readHello }),
+    [waits, decide, current, readHello],
+  );
 }
 
 /** What waits here, as "Review", ⌘J and a notification go to it. */

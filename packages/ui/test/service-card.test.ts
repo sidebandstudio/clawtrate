@@ -551,6 +551,19 @@ describe("what the chat reads", () => {
     expect(now()).toEqual(["posted"]);
   });
 
+  it("#8259: a posting card retries a failed read when the last wait leaves the task list", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const { change, engine, now } = await chat([card({ stands: "posting" })]);
+    engine.down = true;
+    await change({ task: task(undefined) });
+    expect(now()).toEqual(["posting"]);
+    engine.down = false;
+    engine.has = [card({ stands: "posted" })];
+    await act(async () => void (await vi.advanceTimersByTimeAsync(5_000)));
+    expect(now()).toEqual(["posted"]);
+  });
+
   it("#5533: a reply posted before the task list told that it waits says so by itself", async () => {
     vi.useFakeTimers();
     onTestFinished(() => void vi.useRealTimers());

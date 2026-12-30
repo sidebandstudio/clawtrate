@@ -2452,6 +2452,25 @@ describe("Slack and Discord in the open chat", () => {
     expect(all(renderer, "service-answer")).toHaveLength(0);
   });
 
+  it("#8259: a held Post cannot approve replacement words, a renamed place or a retry on release", async () => {
+    const { renderer, change, decisions } = await serviceChat();
+    const revised = { ...card, reply: { ...reply, text: "New rota.", digest: "revised" } };
+    const moved = { ...revised, place: "#next" };
+    // Pressability uses the mounted button's latest handler on release.
+    const held = one(renderer, "service-post");
+    const release = held.props.onPress;
+    await change([revised, late]);
+    const updated = one(renderer, "service-post");
+    expect(updated === held).toBe(false);
+    await act(async () => release({ nativeEvent: {} }));
+    await change([moved, late]);
+    const renamed = one(renderer, "service-post");
+    expect(renamed === updated).toBe(false);
+    await change([{ ...moved, stands: "failed", reply: { ...moved.reply, again: true } }]);
+    expect(one(renderer, "service-again") === renamed).toBe(false);
+    expect(decisions()).toEqual([]);
+  });
+
   it("#8259: a changed reply folds anew and an old press cannot approve the new words, files or place", async () => {
     const { renderer, engine, decisions, words } = await serviceChat();
     const out = deferred<void>();
@@ -2531,6 +2550,36 @@ describe("Slack and Discord in the open chat", () => {
     await change([{ ...card, stands: "uncertain" }], { status: "connected", hello: 3 });
     expect(words()).toContain("Slack didn't confirm it");
     expect(all(renderer, "service-again")).toHaveLength(0);
+  });
+
+  it("#8259: a lost Post stays locked until a read after reconnect confirms the same reply still waits", async () => {
+    const { renderer, engine, change, words } = await serviceChat();
+    engine.decide = () => Promise.reject(new Error("The engine didn't confirm it."));
+    await press(one(renderer, "service-post"));
+    const held = deferred<core.ServiceWaitCard[]>();
+    engine.read = () => held.promise;
+    await change([card], { status: "reconnecting" });
+    await change([card], { status: "connected", hello: 3 });
+    expect(all(renderer, "service-post")).toHaveLength(0);
+    expect(all(renderer, "service-dismiss")).toHaveLength(0);
+    await act(async () => held.resolve([card]));
+    expect(words()).not.toContain("This may not have gone through.");
+    expect(one(renderer, "service-post").props.disabled).toBe(false);
+    expect(one(renderer, "service-dismiss").props.disabled).toBe(false);
+  });
+
+  it("#8259: a failed read after the last wait leaves the list retries to show the final result", async () => {
+    const { engine, change, words } = await serviceChat();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldClearNativeTimers: true });
+    onTestFinished(() => void vi.useRealTimers());
+    engine.read = async () => {
+      throw new Error("away");
+    };
+    await change([{ ...card, stands: "posted" }]);
+    expect(words()).not.toContain("Posted in #rota.");
+    engine.read = async () => engine.cards;
+    await act(async () => void (await vi.advanceTimersByTimeAsync(5_000)));
+    expect(words()).toContain("Posted in #rota.");
   });
 
   it("#8259: a decision on another device replaces Post and only a confirmed failure offers Try again", async () => {

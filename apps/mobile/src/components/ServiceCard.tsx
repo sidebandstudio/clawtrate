@@ -30,6 +30,7 @@ import { Button, Txt } from "./ui.tsx";
 type Press = {
   busy?: ServiceWaitDecision;
   failed?: string;
+  hello: number | undefined;
   digest: string | undefined;
   stands: ShownWait["stands"];
 };
@@ -81,11 +82,11 @@ export function ServiceCard({
   const { seq, stands, reply } = wait;
   const { title, line, open, again, shown, cut, stays } = serviceCard(wait, opened);
   const hidden = (open || again) && hidesWords(wait, redact);
-  const { presses, actions, decide } = services;
+  const { presses, actions, decide, readHello } = services;
   const action = actions[seq];
   const changed = action && action.digest !== reply?.digest;
   const problem =
-    action?.failed && action.stands === stands && (open || again)
+    action?.failed && action.hello === readHello && action.stands === stands && (open || again)
       ? changed
         ? WORDS.changed
         : action.failed
@@ -114,7 +115,10 @@ export function ServiceCard({
       return;
     if (decision !== "dismiss" && hidesWords(wait, redact)) return;
     const update = (next: Partial<Press>) =>
-      presses.update((all) => ({ ...all, [seq]: { digest: reply?.digest, stands, ...next } }));
+      presses.update((all) => ({
+        ...all,
+        [seq]: { hello: readHello, digest: reply?.digest, stands, ...next },
+      }));
     update({ busy: decision });
     try {
       await decide(wait, decision);
@@ -129,8 +133,19 @@ export function ServiceCard({
       update({ failed: pressWords(error, false) });
     }
   };
+  // A held button takes its latest handler on release. The digest names IDs, not their labels.
   const button = (label: string, decision: ServiceWaitDecision) => (
     <Button
+      key={JSON.stringify([
+        seq,
+        decision,
+        reply?.digest,
+        wait.service,
+        wait.workspace,
+        wait.place,
+        wait.direct,
+        reply?.files,
+      ])}
       testID={`service-${decision}`}
       label={label}
       style={{ minHeight: TOUCH.taskRow }}
