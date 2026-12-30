@@ -17,6 +17,8 @@ export type Attached = {
   file: File | null;
   /** The host's id once it holds the file, or the engine's (`onEngine`). */
   info: AttachmentInfo | null;
+  /** A question refused at the weekly limit keeps the file and page it was written for. */
+  reading?: { key: string; page: number | null };
   /** The engine keeps it with this draft, under `info`'s id. */
   onEngine?: true;
   /** This device's disk has it under `info`'s id: it is there after a restart. */
@@ -25,7 +27,10 @@ export type Attached = {
   wasNamed?: true;
   /** Added while a secret was asked for: neither it nor its name is ever written to the disk. */
   besideSecret?: true;
-  /** It is not kept over a restart: the disk is `full`, or can't take it for another reason. */
+  /**
+   * It is not kept over a restart: the disk is `full`, or can't take it for another reason, or the
+   * browser has no room for what one that could not be read was.
+   */
   unkept?: "full" | "other" | undefined;
   /** Nothing is left of it to send: gone from where it was kept, or sent with another message. */
   missing?: "gone" | "sent";

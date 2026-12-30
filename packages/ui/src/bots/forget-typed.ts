@@ -3,6 +3,7 @@
 import { mainTaskKey, MAX_BOTS, type Bot, type BotHome } from "@clawtrate/core";
 import { useSyncExternalStore } from "react";
 import { extraEntries, onEntryCopy } from "../apps/entry-copy.ts";
+import { isChat } from "../draft-copy.ts";
 import {
   appWritesOf,
   draftKeys,
@@ -82,12 +83,17 @@ const read = new Set<string>();
 /**
  * An engine's bots, first read in this start: what was typed for one that isn't there any more
  * goes, also for one deleted on another device. Only then: later, Undo may still bring one back.
+ * `whole`: a bot that isn't among them is gone (`allBotsListed`).
  */
-export function endGone(engineId: string, bots: readonly Pick<Bot, "id" | "createdAt">[]): void {
+export function endGone(
+  engineId: string,
+  bots: readonly Pick<Bot, "id" | "createdAt">[],
+  whole = bots.length < MAX_BOTS,
+): void {
   if (read.has(engineId)) return;
   adoptInstructions(engineId, bots);
-  // A bounded list can identify those it includes, but says nothing about the rest.
-  if (bots.length >= MAX_BOTS) return;
+  // One that isn't whole can identify those it includes, but says nothing about the rest.
+  if (!whole) return;
   read.add(engineId);
   const there = (botId: string) => bots.some((bot) => bot.id === botId);
   const start = goneAt(engineId);
@@ -120,6 +126,30 @@ export const engineToForget = (
   return engineId && !again ? engineId : null;
 };
 
+/** What a message can hold besides its words, by the name each is kept under. */
+const HELD =
+  /^clawtrate\.draft-(?:files|engine-files|held-files|quotes|chips|tasks|sending)\.(.*)$/s;
+const heldKeys = (start: string) =>
+  storedNames("clawtrate.draft-").flatMap((name) => {
+    const key = HELD.exec(name)?.[1];
+    return key?.startsWith(start) ? [key] : [];
+  });
+
+/**
+ * Whether a message for a bot of that engine is here and not sent, with words or with only what else
+ * one can hold: what `forgetComputer` takes along of the kind a person would look for.
+ */
+export function unsentAt(engineId: string | null): boolean {
+  if (engineId === null) return false;
+  const engine = `engine:${engineId}`;
+  const chat = (key: string) => key.startsWith(`${engine}|`) && isChat(key);
+  const typed = [
+    ...draftKeys(`${engine}|`).filter(chat),
+    ...draftKeys(`[${JSON.stringify(engine)},`),
+  ];
+  return typed.some(hasWords) || heldKeys(`${engine}|`).length > 0;
+}
+
 /** The computer was removed from this app: all that was typed for its engine goes with it. */
 export function forgetComputer(engineId: string | null): void {
   if (engineId === null) return;
@@ -144,6 +174,8 @@ export function typedFor(engineId: string): TypedFor {
     ...[
       ...drafts.filter((key) => !isPageDraft(key)),
       ...words.filter((key) => !isForm(key)),
+      // Chips, linked chats and older lists of file names can be all a message holds.
+      ...heldKeys(start),
       ...keysWithFiles(start),
       ...keysWithSends(start),
     ].map((key) => key.slice(start.length).split("|")[0]!),

@@ -204,6 +204,8 @@ export type ConnectionState = {
    * False on an engine from before, which is sent the whole list.
    */
   botEdits?: boolean;
+  /** A bot imported from a file can receive its files by creation receipt. */
+  importFileTarget?: boolean;
   /**
    * What bots can be made to ask about before each use (its welcome's `askFirst`): its own `tools`,
    * by name, and on each agent program its own (`own`), connected ones (`connected`), running
@@ -214,6 +216,8 @@ export type ConnectionState = {
   apps?: boolean;
   /** Deleting a bot keeps its saved apps on this engine. */
   appsStay?: boolean;
+  /** Saved pages compare edits with the values they started from. */
+  pageEdits?: boolean;
   engineStartId?: string;
   /** The engine keeps bot teams (its welcome's `botTeams`). False on an engine from before. */
   botTeams?: boolean;
@@ -238,6 +242,8 @@ export type ConnectionState = {
    * welcome's `sendsAsRun`). False on an engine from before, which runs it wherever the bot is now.
    */
   sendsAsRun?: boolean;
+  /** Duplicate and Export can name the original bot even after its id is reused. */
+  copySource?: boolean;
   /** The engine checks the destination named by a retry before accepting it and at turn start. */
   retryTargets?: boolean;
   /**
@@ -252,6 +258,7 @@ export type ConnectionState = {
    * bot in the message.
    */
   handTo?: boolean;
+  branchTask?: boolean;
   /**
    * The engine keeps skills bots share and lets this connection read them (its welcome's
    * `library`). False on an engine from before, where Settings has no Skills page.
@@ -542,6 +549,8 @@ export type Bot = {
    * bot remade under the same id has another.
    */
   createdAt?: number;
+  /** The creation event, distinct even when two bots were made in the same clock tick. */
+  botSequence?: number;
   /** On the engine, the id of the bot's last rename while it can be undone (`bot.rename.undo`). */
   renameId?: string;
   /** On the engine, whether the bot asks before it changes anything ("ask") or never ("full"). */
@@ -796,6 +805,8 @@ export type TaskAsking = {
   setting?: string;
   /** Its run is still going, held by the answer; absent once that run has ended. */
   live?: true;
+  /** Only the running bot that asked this question can take the answer. */
+  endsWithRun?: true;
   /** The bot asks to turn its own Ask before changes off (`ApprovalCard.stopAsking`). */
   stopAsking?: true;
   /** A question's `prompt` is its words: the engine has read its Markdown. */
@@ -862,6 +873,8 @@ export type Task = {
   unreadMarker?: number | null;
   /** The last event this viewer saw for the task, before sending its read. */
   readThrough?: number;
+  /** The first answer still offering editable examples. */
+  suggestionsAfter?: string;
   /** The last reply can grow without changing the time it was first shown. */
   replyInProgress?: true;
   /**
@@ -911,6 +924,12 @@ export type Task = {
    */
   cutOff?: true;
   /**
+   * On the engine, how its last run ended, where `status` doesn't say: `time-limit`, the engine
+   * stopped it at the time limit; `handed-on`, it only started the task that does the work, whose own
+   * end is the news.
+   */
+  endedAs?: "time-limit" | "handed-on";
+  /**
    * On the engine, its last run stopped on a plan's limit and its message waits to go again at the
    * reset: `status` is `idle` meanwhile, and `failed` again when it won't go.
    */
@@ -942,6 +961,12 @@ export type Task = {
   activityAt?: number | null;
   /** On the engine, it is a chat of a bot team, not of one since removed. */
   teamChat?: TeamChat;
+  /** The team chat that asked for this task's latest run. */
+  askedFromChat?: string;
+  teamPreviewBy?:
+    | { botId: string }
+    | { messageId: string; from?: PersonShown | undefined }
+    | { routine: true };
   /** On the engine, the routine one of whose runs made this task (`routine-runs.ts`). */
   routine?: TaskRoutine;
   /**
@@ -1479,6 +1504,7 @@ export type TranscriptItem = {
   progress?: true;
   /** For a reply with a run, Save answer must still wait for the run to finish. */
   answerToSave?: true;
+  branchable?: true;
   /**
    * On the engine, a brief a brief routine's run published, kept on its bot's reply beside the
    * reply's words (a whole markdown brief, which is what an app that reads no brief shows). Absent
@@ -1860,6 +1886,8 @@ export type ImportBotPreview = {
    * tells them apart. Absent from an older engine, which gives it none.
    */
   namesakeLabel?: string;
+  /** Limits left behind by a new bot. Absent on older engines. */
+  limits?: string[];
   /** The model it ran on there, when the engine names it. */
   model?: string;
   skills: number;
@@ -1888,6 +1916,8 @@ export type ImportPreview = { product: ImportProduct; bots: ImportBotPreview[] }
 export type ImportResult = {
   id: string;
   status: "running" | "done" | "failed" | "stopped";
+  /** The engine never makes a bot again that `importStart` calls `existing`; an older one may. */
+  leavesRemoved?: true;
   bots: {
     source: string;
     botId: string | null;
@@ -2113,6 +2143,14 @@ export type DeletedBots = { bots: DeletedBot[]; wait?: boolean };
  * task's bot renamed itself, which `renameId` undoes. `undone` once the record says so.
  */
 export type EngineLine =
+  | {
+      kind: "branched-from";
+      taskId: string;
+      messageId: string;
+      title: string;
+      state: "open" | "archived" | "gone" | "unlisted";
+      earlier: boolean;
+    }
   /**
    * `fresh-start`: what is above it was brought over from `product`; `at` is when. `goesOn`: the bot
    * is given the last of it; else it can read it.
@@ -2168,6 +2206,7 @@ export type EngineLine =
   | {
       kind: "routine-changed";
       checkInId: string;
+      changeId?: string;
       messageId: string;
       name: string;
       change: "paused" | "resumed" | "schedule" | "message" | "removed";
@@ -2588,6 +2627,8 @@ export type WorkMachine = {
    * until it has said, and from an older engine.
    */
   sendsFiles?: boolean;
+  /** This engine can duplicate a bot on its work computer. */
+  canDuplicate?: true;
   /**
    * Each computer joins with a code of its own: two have connected as this one, `connected` or not,
    * so its bots' runs wait until it is removed.
@@ -2730,6 +2771,11 @@ export type ClawtrateState = {
   botsElsewhere?: true;
   /** With a team, this person makes no bot on this engine, also where it has none yet. */
   cantMakeBots?: true;
+  /**
+   * On an engine an update just started, which runs nothing until that update has seen it stay up:
+   * a message sent meanwhile waits there.
+   */
+  runsHeld?: true;
   /** The engine holds a bot to what the person saw (`ReviewedStart`); absent from one before that. */
   reviewsStarts?: true;
   /** On the engine, the import running there, while one runs. */

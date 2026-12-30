@@ -230,7 +230,13 @@ describe("Connections words", () => {
     expect(changeFailed(lost)).toBe(line);
     // The browser's host passes only the words, and the desktop app puts Electron's before them.
     for (const before of ["", "Error invoking remote method 'x': OutcomeUnknownError: "])
-      expect(changeFailed(new Error(`${before}The engine didn't confirm it.`))).toBe(line);
+      expect(
+        changeFailed(
+          new Error(
+            `${before}Your bots' computer didn't confirm this. Check whether it changed before you try again.`,
+          ),
+        ),
+      ).toBe(line);
     // The browser lost its own host first: the change may still have gone.
     expect(changeFailed(new HostReplyLost())).toBe(line);
     const refused = "The bot or account has changed.";

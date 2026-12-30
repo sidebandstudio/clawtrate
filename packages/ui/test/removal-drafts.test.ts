@@ -273,6 +273,9 @@ it.each<[string, () => void]>([
       storage.set(`clawtrate.draft.${DRAFT}`, "Water at dawn");
     },
   ],
+  ["a chip", () => storage.set(`clawtrate.draft-chips.${DRAFT}`, "[{}]")],
+  ["a linked chat", () => storage.set(`clawtrate.draft-tasks.${DRAFT}`, '["pond"]')],
+  ["an older file list", () => storage.set(`clawtrate.draft-files.${DRAFT}`, '["plan.pdf"]')],
   ["a passage", passage],
   ["words the storage has no room for", () => ((full = true), writeDraft(DRAFT, WORDS))],
   ["a passage the storage has no room for", () => ((full = true), passage())],
