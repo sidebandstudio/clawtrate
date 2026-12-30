@@ -9,10 +9,18 @@ import {
   type BotReferences,
   type Store,
 } from "@clawtrate/core";
-import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentRef } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ComponentRef,
+} from "react";
 import { Alert, AppState, Modal, ScrollView, TextInput, View } from "react-native";
 import {
   blank,
+  fileReplacement,
   firstLine,
   giveProblem,
   giveReference,
@@ -21,8 +29,6 @@ import {
   NAME_MAX,
   notRemovedWords,
   notText,
-  PASTED_NAME,
-  plainName,
   removeReference,
   rowOf,
   sameFile,
@@ -32,6 +38,7 @@ import {
   type Confirm,
   type Draft,
   type ListedFile,
+  type PickedText,
 } from "../../../../packages/ui/src/bots/knowledge.ts";
 import * as W from "../../../../packages/ui/src/bots/knowledge-words.ts";
 import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
@@ -56,6 +63,7 @@ type Props = {
   bot: Bot;
   name: string;
   canManage: boolean;
+  editingSkill: (name: string) => boolean;
   changed: (use: W.ReferenceUse) => void;
 };
 
@@ -106,6 +114,7 @@ function Knowledge({
   shown,
   active,
   canManage,
+  editingSkill,
   changed,
   edit,
 }: Props & { shown: ShownStamp; active: boolean; edit: Store<Edit> }) {
@@ -221,6 +230,7 @@ function Knowledge({
         const now = await list();
         if (!current()) return;
         if (!listedStill(now, what)) return setFailure(changedLine(now));
+        if (what.kind === "steps" && editingSkill(what.name)) return setFailure(W.STEPS_EDITED);
         await send(removeReference(what, botId, check()));
         changed(what.kind);
         setDone(what.kind === "memory" ? W.MEMORY_REMOVED : W.removedLine(clean(what.name)));
@@ -294,6 +304,7 @@ function Knowledge({
           name={name}
           usesProfile={usesProfile}
           edit={edit}
+          active={active}
           check={check}
           close={() => setGiving(false)}
           saved={(use) => {
@@ -436,6 +447,7 @@ function GiveSheet({
   name,
   usesProfile,
   edit,
+  active,
   check,
   close,
   saved,
@@ -444,6 +456,7 @@ function GiveSheet({
   name: string;
   usesProfile: boolean;
   edit: Store<Edit>;
+  active: boolean;
   check: (picking?: boolean) => ReturnType<typeof editStamp>;
   close: () => void;
   saved: (use: W.ReferenceUse) => void;
@@ -490,6 +503,31 @@ function GiveSheet({
       { text: "Discard", style: "destructive", onPress: discard },
     ]);
   };
+  const [replacement, setReplacement] = useState<ReturnType<typeof fileReplacement> | null>(null);
+  const replace = (picked: PickedText | null) => {
+    if (!live.current || edit.get().draft !== draft || edit.get().saving) return;
+    const next = fileReplacement(draft, picked);
+    if (next.question) setReplacement(next);
+    else change(next.to);
+  };
+  // Files can return its copy before iOS can present the question.
+  useEffect(() => {
+    if (!active || !replacement) return;
+    setReplacement(null);
+    const { from, to, question } = replacement;
+    if (draft !== from || !question) return;
+    Alert.alert(question.title, question.text, [
+      { text: question.cancel, style: "cancel" },
+      {
+        text: question.action,
+        style: "destructive",
+        onPress: () => {
+          if (!live.current || edit.get().draft !== from || edit.get().saving) return;
+          edit.update((was) => ({ draft: to, saving: false, answered: was.answered }));
+        },
+      },
+    ]);
+  }, [active, replacement, draft, edit]);
   const pick = async () => {
     if (!live.current || pending.current || edit.get().saving) return;
     pending.current = true;
@@ -515,9 +553,7 @@ function GiveSheet({
         const words = utf8Strict(bytes);
         if (words === null || notText(words)) return refuse(W.NOT_TEXT_FILE);
         if (!words.trim()) return refuse(W.NO_TEXT);
-        const plain = plainName(first.name, PASTED_NAME);
-        if (edit.get().draft === draft)
-          change({ text: words, file: plain, fileName: plain, stepsName: null, stepsWhen: null });
+        replace({ name: first.name, text: words });
       } finally {
         for (const each of picked.files) pickers.remove(each.uri);
       }
@@ -577,7 +613,9 @@ function GiveSheet({
           placeholder={placeholder}
           placeholderTextColor={c["text-faint"]}
           maxLength={isName ? NAME_MAX : key === "stepsWhen" ? STEPS_WHEN_MAX : undefined}
-          onChangeText={(value) => change({ [key]: value })}
+          onChangeText={(value) =>
+            change(key === "text" ? { text: value, corrected: file !== null } : { [key]: value })
+          }
           style={{
             minHeight: key === "text" ? 132 : TOUCH.taskRow,
             maxHeight: key === "text" ? 300 : undefined,
@@ -661,7 +699,7 @@ function GiveSheet({
               label={W.clearFile(file)}
               disabled={busy}
               testID="knowledge-clear"
-              onPress={() => change({ file: null, text: "", fileName: PASTED_NAME })}
+              onPress={() => replace(null)}
             />
           )}
           {field("text", W.TEXT_LABEL, text, W.TEXT_PLACEHOLDER)}

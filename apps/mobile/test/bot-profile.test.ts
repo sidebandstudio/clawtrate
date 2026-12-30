@@ -11,6 +11,7 @@ import {
   type BridgeCommand,
   type ClawtrateState,
   type Task,
+  type TurnContext,
 } from "@clawtrate/core";
 import { createElement, useSyncExternalStore } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
@@ -61,6 +62,7 @@ vi.mock("react-native", async () => ({
   TextInput: "TextInput",
   Pressable: "Pressable",
   ScrollView: "ScrollView",
+  FlatList: (await import("./legend-list-native.ts")).legendListKeyboard().KeyboardAwareLegendList,
   RefreshControl: "RefreshControl",
   useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }),
   AccessibilityInfo: {
@@ -2366,6 +2368,63 @@ it("#8256: a picked file keeps its text and name after a collision or lost answe
   expect(page.find("knowledge-text")?.props.value).toBe("");
 });
 
+it("#8256: picking a file asks before replacing words or steps and Cancel lets the same file be picked again", async () => {
+  const page = await knowledge();
+  await page.press("profile-knowledge");
+  await page.press("knowledge-give");
+  await page.type("text", "Original");
+  await page.press("knowledge-pick");
+  const [title, message, choices] = alert.mock.calls.at(-1)!;
+  expect(title).toBe("Replace this draft?");
+  expect(message).toBe("The new file will replace your unsaved changes.");
+  expect(choices.map((each) => each.text)).toEqual(["Keep editing", "Replace"]);
+  await act(async () => choices[0]!.onPress?.());
+  expect(page.find("knowledge-text")?.props.value).toBe("Original");
+  await page.press("knowledge-pick");
+  await page.confirm();
+  expect(page.find("knowledge-text")?.props.value).toBe("Pack.\n");
+  await page.press("knowledge-use-steps");
+  await page.type("stepsWhen", "Before leaving");
+  await page.press("knowledge-pick");
+  expect(page.find("knowledge-stepsWhen")?.props.value).toBe("Before leaving");
+  await page.confirm();
+  expect(page.find("knowledge-stepsWhen")?.props.value).toBe("Pack.");
+});
+
+it("#8256: Clear asks before losing a correction or name, keeps steps and ignores an older confirmation", async () => {
+  const page = await knowledge();
+  await page.press("profile-knowledge");
+  await page.press("knowledge-give");
+  await page.press("knowledge-pick");
+  await page.type("text", "Corrected");
+  await page.press("knowledge-clear");
+  const [title, message, choices] = alert.mock.calls.at(-1)!;
+  expect(title).toBe("Clear this file?");
+  expect(message).toBe("You’ll lose your changes to this file.");
+  expect(choices.map((each) => each.text)).toEqual(["Keep editing", "Clear file"]);
+  expect(page.find("knowledge-text")?.props.value).toBe("Corrected");
+  await page.type("text", "Newer");
+  await page.confirm();
+  expect(page.find("knowledge-text")?.props.value).toBe("Newer");
+  await page.press("knowledge-clear");
+  await page.confirm();
+  expect(page.find("knowledge-text")?.props.value).toBe("");
+  await page.press("knowledge-pick");
+  await page.type("fileName", "New name");
+  await page.press("knowledge-clear");
+  expect(page.find("knowledge-fileName")?.props.value).toBe("New name");
+  await page.confirm();
+  expect(page.find("knowledge-fileName")?.props.value).toBe("notes.txt");
+  await page.press("knowledge-pick");
+  await page.press("knowledge-use-steps");
+  await page.type("stepsName", "guide");
+  const count = alert.mock.calls.length;
+  await page.press("knowledge-clear");
+  expect(alert).toHaveBeenCalledTimes(count);
+  expect(page.find("knowledge-stepsName")?.props.value).toBe("guide");
+  expect(page.find("knowledge-clear")).toBeUndefined();
+});
+
 it("#8256: an oversized, empty or non-text pick cannot replace a passage", async () => {
   const page = await knowledge();
   await page.press("profile-knowledge");
@@ -2658,4 +2717,242 @@ it("#8256: an unanswered save leaves files readable and a late answer keeps newe
   await act(async () => pending.resolve());
   expect(page.find("knowledge-text")?.props.value).toBe("Newer words");
   expect(page.find("knowledge-view-notes.txt")).toBeDefined();
+});
+
+const preview: TurnContext = {
+  taskId: "main",
+  placeholder: "[task name]",
+  parts: [
+    { kind: "instructions", text: "Café\n" },
+    { kind: "job", text: "Plan", fullSize: 2048 },
+    { kind: "frame", text: "Start [task name]" },
+    { kind: "memory", scope: "personal", text: "Shared" },
+    { kind: "memory", file: "USER.md", text: "Local" },
+    { kind: "memory", file: "MEMORY.md", text: "Save", cut: true },
+    { kind: "memory", scope: "task", text: "Here" },
+    { kind: "left-out", text: "More" },
+    { kind: "situation", text: "Now" },
+  ],
+  note: "Next",
+  loads: [{ name: "AGENTS.md", size: 42 }],
+  skills: [
+    { name: "plan", source: "bot" },
+    { name: "list", source: "agent" },
+  ],
+};
+
+async function memoryPreview(read: () => Promise<TurnContext>) {
+  const { client } = fixture();
+  const secrets = createSecrets();
+  secrets.learn("connection", JSON.stringify({ token: "sample-secret" }));
+  const send = vi.fn(async (command: BridgeCommand) => {
+    if (command.type === "listMemoryItems") return { items: [] };
+    if (command.type === "listMemory") return { files: [] };
+    if (command.type === "readBotJob")
+      return { job: null, stamp: gatewayStamp(client.state.connection) };
+    if (command.type === "readTurnContext") return read();
+    return refuse(command);
+  });
+  runtime.mockReturnValue({
+    client,
+    engine: true,
+    send,
+    redact: secrets.redact,
+    redactExcerpt: secrets.excerpt,
+  });
+  client.store.update((state) => ({
+    ...state,
+    connection: { ...state.connection, engine: true, scopes: ["read"] },
+  }));
+  const reader = createProfileReader();
+  function Profile() {
+    const state = useSyncExternalStore(client.store.subscribe, client.store.get);
+    return createElement(BotProfile, {
+      bot: state.bots[0]!,
+      state,
+      stamp: gatewayStamp(state.connection),
+      reader,
+      visible: true,
+      left: 0,
+      onBack: vi.fn(),
+      onRoutines: vi.fn(),
+      onUsage: vi.fn(),
+      onFiles: vi.fn(),
+      onDelete: vi.fn(),
+    });
+  }
+  const view = await mount(
+    createElement(ThemeContext.Provider, { value: themeFor("dark") }, createElement(Profile)),
+  );
+  const press = (label: string) =>
+    act(async () => {
+      view.root
+        .find((node) => pressable(node) && (node.props.testID === label || spoken(node) === label))
+        .props.onPress({ nativeEvent: {} });
+    });
+  await press("profile-memories");
+  expect(send.mock.calls.some(([cmd]) => cmd.type === "readTurnContext")).toBe(false);
+  send.mockClear();
+  const texts = () =>
+    view.root
+      .findAll((node) => node.type === ("Text" as never))
+      .map((node) => node.children.join(""));
+  const change = (bot: Partial<Bot>, connection: Partial<ClawtrateState["connection"]> = {}) =>
+    act(async () =>
+      client.store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, ...connection },
+        bots: [{ ...state.bots[0]!, ...bot }],
+      })),
+    );
+  return { view, send, press, texts, change };
+}
+
+it("#8239: a reader can preview context in order with sizes, limits, the note, files and skills, then return to Memory", async () => {
+  const { view, press, send, texts } = await memoryPreview(async () => preview);
+  await press("Preview context");
+  expect(send.mock.calls).toEqual([[{ type: "readTurnContext", botId }]]);
+  const lines = texts();
+  const start = lines.indexOf("When its session opens, 2 KB");
+  expect(start).toBeGreaterThan(0);
+  expect(lines.slice(0, start).join(" ")).toContain(
+    "Until then, [task name] stands in for the name.",
+  );
+  expect(lines.slice(start)).toEqual([
+    "When its session opens, 2 KB",
+    "Instructions",
+    "6 bytes",
+    "Café",
+    "Personality",
+    "2 KB",
+    "Shortened here. Pip gets all of it.",
+    "Plan",
+    "Clawtrate's words",
+    "17 bytes",
+    "Start [task name]",
+    "Your profile",
+    "6 bytes",
+    "Shared",
+    "What Pip knows about you",
+    "5 bytes",
+    "Local",
+    "What Pip remembers",
+    "4 bytes",
+    "Cut to fit the size limit.",
+    "Save",
+    "Notes from this conversation",
+    "4 bytes",
+    "Here",
+    "Size limit",
+    "4 bytes",
+    "More",
+    "Where it is",
+    "3 bytes",
+    "Now",
+    "Ahead of its next message",
+    "Clawtrate's note",
+    "4 bytes",
+    "Next",
+    "Loaded by its agent program itself",
+    "AGENTS.md",
+    "42 bytes",
+    "Skills",
+    "plan",
+    "Pip's own",
+    "list",
+    "The program's",
+  ]);
+  await act(async () =>
+    view.root.findByProps({ label: "Back to memory" }).props.onPress({ nativeEvent: {} }),
+  );
+  expect(texts()).not.toContain("Ahead of its next message");
+  expect(texts()).toContain("Preview context");
+});
+
+it("#8239: the preview is absent when the bot's folder is missing", async () => {
+  const { change, texts } = await memoryPreview(async () => preview);
+  expect(texts()).toContain("Preview context");
+  await change({ missingFolder: "missing" });
+  expect(texts()).not.toContain("Preview context");
+});
+
+it("#8239: a refused preview can retry, goes away offline and reads again on reconnect or changed instructions", async () => {
+  const read = vi
+    .fn(async () => ({ ...preview, loads: [], skills: null }))
+    .mockRejectedValueOnce(new Error("Refused sample-secret"));
+  const { press, change, texts } = await memoryPreview(read);
+  await press("Preview context");
+  expect(texts().join(" ")).toContain("Couldn't read this. Refused");
+  expect(texts().join(" ")).not.toContain("sample-secret");
+  await press("Try again");
+  expect(texts()).toContain("Known after Pip's next turn.");
+  expect(texts()).not.toContain("Loaded by its agent program itself");
+  await change({}, { status: "reconnecting" });
+  expect(texts()).toContain("Connect to your computer to preview what Pip gets.");
+  expect(texts()).not.toContain("Next");
+  expect(read).toHaveBeenCalledTimes(2);
+  await change({}, { status: "connected", hello: 2 });
+  await change({ theme: "Other" });
+  expect(read).toHaveBeenCalledTimes(3);
+  await change({ instructionsRev: 1 });
+  expect(read).toHaveBeenCalledTimes(4);
+  expect(texts()).toContain("Next");
+});
+
+it.each(["bot", "computer", "pairing"])(
+  "#8239: a late context answer never appears under another %s",
+  async (which) => {
+    const old = deferred<TurnContext>();
+    const next = deferred<TurnContext>();
+    const read = vi.fn(() => next.promise).mockReturnValueOnce(old.promise);
+    const { press, change, texts } = await memoryPreview(read);
+    await press("Preview context");
+    expect(texts()).toContain("Reading…");
+    if (which === "bot") await change({ id: "second" });
+    else await change({}, which === "computer" ? { gatewayId: "second" } : { pairingId: "second" });
+    await act(async () => old.resolve({ ...preview, note: "Old answer" }));
+    expect(texts()).not.toContain("Old answer");
+    expect(texts()).toContain("Reading…");
+    await act(async () => next.resolve(preview));
+    expect(texts()).toContain("Next");
+  },
+);
+
+it.each<[string, Partial<Bot>]>([
+  ["its profile access is turned off", { usesProfile: false }],
+  ["it moves to another computer", { worksOn: "second" }],
+  ["its folder goes missing", { missingFolder: "missing" }],
+])("#8239: an answer from before %s isn't shown as what the bot gets", async (_, bot) => {
+  const old = deferred<TurnContext>();
+  const read = vi.fn(async () => preview).mockReturnValueOnce(old.promise);
+  const { press, change, texts } = await memoryPreview(read);
+  await press("Preview context");
+  await change(bot);
+  await act(async () => old.resolve({ ...preview, note: "Old answer" }));
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(texts()).not.toContain("Old answer");
+  expect(texts()).toContain("Next");
+});
+
+it("#8239: preview text stays selectable and redacts credentials in parts, the placeholder, note, files and skills", async () => {
+  const long = "paragraph\n".repeat(3000);
+  const { view, press, texts } = await memoryPreview(async () => ({
+    ...preview,
+    placeholder: "sample-secret",
+    parts: [
+      { kind: "instructions", text: long + "sample-\u202esecret" },
+      { kind: "job", text: "cut sample-se", fullSize: 48000 },
+    ],
+    note: "Note sample-secret",
+    loads: [{ name: "sample-secret", size: 8 }],
+    skills: [{ name: "sample-secret", source: "bot" }],
+  }));
+  await press("Preview context");
+  expect(texts().join(" ")).not.toContain("sample-se");
+  expect(
+    view.root
+      .findAll((node) => node.type === ("Text" as never) && node.props.selectable)
+      .map((node) => node.children.join(""))
+      .join(""),
+  ).toContain(long);
 });

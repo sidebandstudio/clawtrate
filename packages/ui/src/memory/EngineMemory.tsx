@@ -23,6 +23,7 @@ import { PlusIcon } from "../icons.tsx";
 import { PageAction } from "../settings/parts.tsx";
 import { MemoryHead, MemoryList, MemoryText, NOTHING_SAVED } from "./BotMemory.tsx";
 import { BotNotes, NotePage } from "./BotNotes.tsx";
+import { PREVIEW_CONTEXT } from "./context-preview.ts";
 import { ContextPreview } from "./ContextPreview.tsx";
 import { noteMemoryChanged, useMemoryChanges } from "./memory-changes.ts";
 import {
@@ -794,7 +795,7 @@ export function EngineMemory({
             disabled={busy}
             onClick={() => setPreviewing(true)}
           >
-            Preview context
+            {PREVIEW_CONTEXT}
           </button>
         </p>
       )}

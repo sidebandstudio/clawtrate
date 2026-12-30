@@ -53,6 +53,7 @@ const list = (
     change: async () => {},
     add: async () => {},
     files: [],
+    preview: () => {},
     open: () => {},
     ...more,
   });

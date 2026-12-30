@@ -58,6 +58,7 @@ import {
   sourceShown,
   THIS_CONVERSATION,
 } from "../../../../packages/ui/src/memory/memory-groups.ts";
+import { PREVIEW_CONTEXT } from "../../../../packages/ui/src/memory/context-preview.ts";
 import { findSource, type SourceChat } from "../../../../packages/ui/src/memory/source-chat.ts";
 import type { FolderWords } from "../../../../packages/ui/src/live.ts";
 import { MEMORY_WORDS as W } from "../presentation/memory.ts";
@@ -126,6 +127,7 @@ export function MemoryList({
   change,
   add,
   files,
+  preview,
   open,
 }: {
   items: readonly MemoryEntry[];
@@ -150,6 +152,7 @@ export function MemoryList({
   add: (scope: MemoryScope, text: string, taskId?: string) => Promise<void>;
   /** The bot's memory files, as the engine lists them. */
   files: readonly MemoryFile[];
+  preview: () => void;
   /** Opens a note to read. */
   open: (path: string) => void;
 }) {
@@ -439,6 +442,29 @@ export function MemoryList({
         {failure && (
           <Section modifiers={rows}>
             <Words color="danger">{failure}</Words>
+          </Section>
+        )}
+        {!missingFolder && (
+          <Section modifiers={rows}>
+            <UIButton
+              testID="memory-preview"
+              onPress={() => {
+                cancel();
+                preview();
+              }}
+              modifiers={[disabled(busy), accessibilityLabel(PREVIEW_CONTEXT)]}
+            >
+              <HStack spacing={12} modifiers={area}>
+                <Words>{PREVIEW_CONTEXT}</Words>
+                <Spacer />
+                <UIImage
+                  systemName="chevron.right"
+                  size={13}
+                  color={c["text-faint"]}
+                  modifiers={[accessibilityHidden()]}
+                />
+              </HStack>
+            </UIButton>
           </Section>
         )}
         {groups.personal ? (
