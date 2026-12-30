@@ -5,7 +5,7 @@ import type {
 } from "@clawtrate/core";
 import type { MessageBoxOptions } from "electron";
 import { expect, it, vi } from "vitest";
-import { menuUpdates } from "../../src/main/update/menu.ts";
+import { menuUpdates } from "../../src/main/update-menu.ts";
 
 const offer = { version: "1.2.4", offerId: "release" };
 const offered = { kind: "offered", ...offer, releaseDate: "2026-01-01" } as const;

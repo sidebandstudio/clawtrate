@@ -11,7 +11,7 @@ import {
   type DesktopUpdateSnapshot,
 } from "@clawtrate/core";
 import type { MessageBoxOptions } from "electron";
-import type { DesktopUpdateService } from "./service.ts";
+import type { DesktopUpdateService } from "./update/service.ts";
 
 type Updates = Pick<DesktopUpdateService, "get" | "check" | "download" | "askRestart">;
 
