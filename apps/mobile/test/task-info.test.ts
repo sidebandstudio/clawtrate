@@ -407,6 +407,24 @@ describe("Task details", () => {
     expect(buttons(screen)).not.toContain("Type");
   });
 
+  it("#3350: a slow picture doesn’t stretch the time this phone says it has control", async () => {
+    const { screen, take, control } = await watch();
+    await take();
+    const slow = Promise.withResolvers<unknown>();
+    screen.send
+      .mockReturnValueOnce(slow.promise)
+      .mockReturnValueOnce(Promise.withResolvers<unknown>().promise);
+    await tick();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    await wait(3000);
+    await act(async () => slow.resolve(held));
+    await wait(990);
+    expect(texts(screen)).toContain("You have control. Bot input is paused.");
+    await wait(10);
+    expect(screen.send).toHaveBeenLastCalledWith({ ...control, take: false });
+    expect(texts(screen)).not.toContain("You have control. Bot input is paused.");
+  });
+
   it("#3350: losing the Mac capability hands back control and discards the screen", async () => {
     const { screen, take, control } = await watch();
     await take();

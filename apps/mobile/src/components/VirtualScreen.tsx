@@ -74,6 +74,7 @@ function LivePicture({ taskKey, stamp, mode, needs, name }: ScreenProps & { name
     let revision = 0;
     let latest = 0;
     let claimed = false;
+    let leaseUntil = 0;
     let changing = false;
     let sending = false;
     let gone = false;
@@ -103,7 +104,7 @@ function LivePicture({ taskKey, stamp, mode, needs, name }: ScreenProps & { name
           lost();
           setView(null);
           timer = setTimeout(read, 1000);
-        }, leaseMs);
+        }, leaseUntil - requested);
       }
       const frame = await send({
         type: "viewMac",
@@ -114,6 +115,8 @@ function LivePicture({ taskKey, stamp, mode, needs, name }: ScreenProps & { name
       }).catch(() => null);
       if (gone || before !== latest) return;
       clearTimeout(timer);
+      // Only a picture that takes input renewed the lease, at the earliest as it was asked for.
+      if (frame?.frameId) leaseUntil = requested + leaseMs;
       if (!frame || !frame.control || frame.occupied || frame.taken) {
         // A positive report that this view lost control needs no release.
         if (frame) claimed = false;
@@ -141,6 +144,7 @@ function LivePicture({ taskKey, stamp, mode, needs, name }: ScreenProps & { name
           const held = await send({ type: "controlMac", take, remote, stamp });
           if (gone) return;
           claimed = held;
+          leaseUntil = Date.now() + leaseMs;
           if (held !== take) setNotice("Couldn’t change control. Check the Mac and try again.");
         } catch {
           if (gone) return;
