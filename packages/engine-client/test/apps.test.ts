@@ -3,6 +3,7 @@
 import { join } from "node:path";
 import {
   createAppSession,
+  parseBridgeCommand,
   reviewOf,
   type AppCollection,
   type AppLink,
@@ -224,6 +225,21 @@ describe("apps, against an engine", () => {
     } finally {
       wait.resolve();
     }
+  });
+
+  it("#7130: a stale Restore is refused through the bridge and the refreshed row restores", async () => {
+    const { me, appId } = await setUp();
+    await me.apply({ type: "removeApp", ...on(me, appId) });
+    const removed = () => me.apply({ type: "listRemovedApps", stamp: stamp(me.client) });
+    const [row] = await removed();
+    const restore = { type: "restoreApp", ...on(me, appId), removedAt: row!.removedAt } as const;
+    expect(parseBridgeCommand(restore)).toEqual(restore);
+    await expect(me.apply({ ...restore, removedAt: row!.removedAt - 1 })).rejects.toThrow(
+      "deleted again",
+    );
+    expect(await removed()).toEqual([row]);
+    await me.apply(restore);
+    expect(app(me, appId)?.name).toBe("Lifts");
   });
 
   it("#6634: the state lists them, and each press on one is what the engine then has", async () => {
@@ -523,6 +539,19 @@ describe("apps, against an engine", () => {
     );
     const { collections } = await me.apply({ type: "readApp", ...on(me, appId) });
     expect(collections[0]!.fields).toContainEqual({ ...SETS.fields.at(-1), label: "Weight unit" });
+  });
+
+  it("the client checks an app entry’s pairing at dispatch", async () => {
+    const { me, appId } = await setUp();
+    const before = app(me, appId)?.changed;
+    const entry = { ...on(me, appId), pairingId: "device-a", writeId: "first" };
+    expect(await me.apply({ type: "writeApp", ...entry, ops: [add("a")] })).toEqual({
+      outcome: "unsent",
+    });
+    expect(await me.apply({ type: "setAppValues", ...entry, values: [] })).toEqual({
+      outcome: "unsent",
+    });
+    expect(app(me, appId)?.changed).toBe(before);
   });
 
   it("#6634: a write says what became of it, and one sent again under its id lands once", async () => {

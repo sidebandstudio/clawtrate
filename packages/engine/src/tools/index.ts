@@ -65,7 +65,8 @@ const settingsRules = (tools: string) =>
   "click. Leave to them only what needs them: signing in to a subscription, typing a password or " +
   "key (never in the chat), approving a prompt on any of their computers, and agreeing first to " +
   "anything that costs money, sends something in their name, can't be undone or gives a bot more " +
-  "access. Each of these tools checks its change afterwards: tell the person what it found.";
+  "access. Each of these tools checks its change afterwards: tell the person what it found. You " +
+  "can't see what a run costs: Settings › Usage shows the person tokens and cost.";
 
 export const SETTINGS_RULES = settingsRules(
   "check_bot finds out why one of the person's bots may not answer and which of these tools repairs " +

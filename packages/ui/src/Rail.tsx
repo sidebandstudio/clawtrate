@@ -147,6 +147,7 @@ import {
   useTaskHighlight,
 } from "./rail-motion.ts";
 import { lastFailed } from "./routines/schedule.ts";
+import { isOver } from "./routines/words.ts";
 import {
   botRowLabel,
   listKey,
@@ -485,7 +486,7 @@ function RoutineRunsRow({
         `${count} ${count === 1 ? "run" : "runs"}`,
         ...(mark ? [SPOKEN[mark].slice(2)] : []),
         ...(unread > 0 ? [`${unread} unread`] : []),
-        ...(routine?.enabled === false ? ["paused"] : []),
+        ...(routine?.enabled === false && !isOver(routine, now) ? ["paused"] : []),
       ].join(", ")}
       onClick={onToggle}
     >

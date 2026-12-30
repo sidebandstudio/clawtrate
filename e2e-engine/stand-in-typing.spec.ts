@@ -641,6 +641,27 @@ test("#3877: words dictated in one window's stand-in go under a draft typed for 
   await expect(field(other)).toHaveValue("Pick the beans");
 });
 
+test("#5866: with one chat open in two windows, a letter typed and taken out in one leaves the words of the other", async ({
+  page,
+}) => {
+  await page.goto(URL);
+  await seedBot(URL, "Gromwell");
+  const other = await page.context().newPage();
+  await other.goto(URL);
+  for (const window of [page, other]) {
+    await botRow(window, "Gromwell").click();
+    await expect(field(window)).toBeEditable();
+  }
+  await field(page).fill("Water the beds");
+  await field(other).pressSequentially("a");
+  await field(other).press("Backspace");
+  await expect(field(other)).toHaveValue("");
+  await other.reload();
+  await botRow(other, "Gromwell").click();
+  await expect(field(other)).toHaveValue("Water the beds");
+  await expect(field(page)).toHaveValue("Water the beds");
+});
+
 test("#3877: words typed for a new bot in two windows are one draft, and clearing it brings neither back", async ({
   page,
 }) => {
@@ -649,7 +670,7 @@ test("#3877: words typed for a new bot in two windows are one draft, and clearin
   const { other, bridge: second } = await secondWindow(page, "Butterbur");
   await field(page).fill("Water the beds");
   await field(other).fill("Pick the beans");
-  await expect.poll(() => keptWordsAt(other, standIn)).toBe("Pick the beans");
+  await expect.poll(() => keptWordsAt(other, standIn)).toBe("Water the beds\nPick the beans");
   bridge.arrive();
   await arrived(bridge, standIn);
   await expect(field(page)).toHaveValue("Water the beds\n\nPick the beans");

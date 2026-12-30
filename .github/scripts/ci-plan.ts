@@ -546,6 +546,7 @@ export const E2E_ENGINE_SHARED_PATHS = [
   "packages/engine/test/google-server.ts",
   "packages/engine/test/ports.ts",
   "packages/engine/test/socket.ts",
+  "packages/engine/test/stand-in-mac.ts",
   "packages/import/test/hermes/hermes-tables.ts",
   "packages/import/test/hermes/make-hermes-home.ts",
   "packages/import/test/make-home.ts",

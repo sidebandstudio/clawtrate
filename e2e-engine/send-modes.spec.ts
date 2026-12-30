@@ -363,7 +363,8 @@ test("#6328: a message typed on in one window while another begins the answer wa
   await page.goto(URL);
   await botRow(page, "Toadflaxwort").click();
   await expect(card).toHaveAttribute("data-state", "pending");
-  await expect(field(page)).toHaveValue("Also keep the seedlings warm.");
+  // Opened again, the box has the words of both windows (#5866). Together they are a message.
+  await expect(field(page)).toHaveValue("Also keep the seedlings warm.\nThe herb bed");
   await expect(page.getByTestId("as-message")).toBeVisible();
   await field(page).press("Enter");
   await expect(field(page)).toHaveValue("");
@@ -374,7 +375,7 @@ test("#6328: a message typed on in one window while another begins the answer wa
   await field(second).press("Enter");
   await expect(said(page, "The herb bed")).toHaveCount(1);
   await expect(said(page, WATERED)).toHaveCount(1);
-  await expect(said(page, "Also keep the seedlings warm.")).toHaveCount(1);
+  await expect(said(page, "Also keep the seedlings warm. The herb bed")).toHaveCount(1);
 });
 
 test("F-468: Send works at once after Stop and the question still takes an answer", async ({

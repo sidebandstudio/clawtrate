@@ -53,6 +53,16 @@ describe("apps", () => {
     for (const each of refused) expect(() => parseBridgeCommand({ ...write, ops: each })).toThrow();
   });
 
+  it("the bridge keeps the pairing with both kinds of app entry", () => {
+    for (const pairingId of [null, "device-a"]) {
+      const entry = { appId: "app-1", writeId: "w1", pairingId, stamp };
+      const record = { type: "writeApp", ...entry, ops: [add] };
+      const page = { type: "setAppValues", ...entry, values: [] };
+      expect(parseBridgeCommand(record)).toEqual(record);
+      expect(parseBridgeCommand(page)).toEqual(page);
+    }
+  });
+
   it("#6634: a write keeps nothing beside what a change has", () => {
     expect(appOpsOf([{ ...add, appId: "another", by: "me" }])).toEqual([add]);
   });

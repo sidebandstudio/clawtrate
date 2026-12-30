@@ -155,6 +155,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   // What a bot gets when its next turn starts in a task: its memory and instructions among it.
   "task.context": "read",
   "bot.picture": "read",
+  "tasks.missing": "read",
   "tasks.archived": "read",
   "messages.search": "read",
   "task.waiting": "read",

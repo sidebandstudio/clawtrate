@@ -232,13 +232,51 @@ describe("a bot's own skills, changed from its settings", () => {
     for (const archived of ["..", "../skills", "tide-table", "x-1/../../y-2"]) {
       expect(call("bot.skill.undo", { archived })).toEqual({ refused: NO_REMOVED_SKILL });
     }
-    mkdirSync(join(folder, ".claude/skills/notes"), { recursive: true });
-    writeFileSync(join(folder, ".claude/skills/notes/SKILL.md"), "Notes.\n");
     expect(call("bot.skill.remove", { name: "notes" })).toEqual({
-      refused: "That bot has no such skill in its skills folder.",
+      refused: "That bot has no such skill.",
     });
-    expect(existsSync(join(folder, ".claude/skills/notes/SKILL.md"))).toBe(true);
   });
+
+  it.each([
+    ["one place", [join(".claude", "skills")]],
+    ["the other place", [join(".agents", "skills")]],
+    ["both places", [join(".claude", "skills"), join(".agents", "skills")]],
+  ])(
+    "#7432: a skill installed where the agents' programs look is removed from %s, whole, and Undo puts it in the bot's skills",
+    (_, places) => {
+      const { folder, call } = setUp();
+      const all = ["skills", join(".claude", "skills"), join(".agents", "skills")];
+      const has = () => all.map((place) => existsSync(join(folder, place, "notes/SKILL.md")));
+      for (const place of places) {
+        mkdirSync(join(folder, place, "notes/scripts"), { recursive: true });
+        writeFileSync(join(folder, place, "notes/SKILL.md"), `Notes in ${place}.\n`);
+        writeFileSync(join(folder, place, "notes/scripts/run.sh"), "echo hi\n");
+      }
+      // Another one beside it stays.
+      mkdirSync(join(folder, places[0]!, "plans"), { recursive: true });
+      writeFileSync(join(folder, places[0]!, "plans/SKILL.md"), "Plans.\n");
+      const { value } = call("bot.skill.remove", { name: "notes" }) as {
+        value: { archived: string };
+      };
+      expect(has()).toEqual([false, false, false]);
+      const kept = readdirSync(join(folder, "archive/skills"));
+      expect(kept).toHaveLength(places.length);
+      const texts = kept.map((name) =>
+        readFileSync(join(folder, "archive/skills", name, "SKILL.md"), "utf8"),
+      );
+      expect(texts.sort()).toEqual(places.map((place) => `Notes in ${place}.\n`).sort());
+      expect(existsSync(join(folder, places[0]!, "plans/SKILL.md"))).toBe(true);
+      expect(call("bot.skill.undo", { archived: value.archived })).toEqual({
+        value: { name: "notes" },
+      });
+      // Its links lead there where the system makes them at once.
+      if (process.platform !== "win32") expect(has()).toEqual([true, true, true]);
+      expect(readFileSync(join(folder, "skills/notes/SKILL.md"), "utf8")).toBe(
+        `Notes in ${places[0]}.\n`,
+      );
+      expect(readFileSync(join(folder, "skills/notes/scripts/run.sh"), "utf8")).toBe("echo hi\n");
+    },
+  );
 
   it("#3651: add, remove and undo are refused while the bot's folder is missing, and need manage", () => {
     const { botsRoot, folder, call } = setUp();
