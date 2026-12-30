@@ -1,8 +1,8 @@
 // What was in the message box of a chat that is no more (#7283), as its screen shows it: the message
 // with its passages, and its files. An answer meant for a question that asks for a secret is let go:
 // it is never shown nor copied, nor a file added beside it.
-import { withThreadLinks } from "@clawtrate/core";
-import { allDraftTasks, composedText, draftHome, writeDraftTasks } from "./Composer.tsx";
+import { withThreadLinks, type Task } from "@clawtrate/core";
+import { composedText, discardTasks, draftHome, unsentTasks } from "./Composer.tsx";
 import { letGoChips, readDraftChips } from "./draft-chips.ts";
 import { letGoTyped, showsWords, takeOver, unkeptDrafts, wordsNow } from "./kept-drafts.ts";
 import { changeKept, keptFilesOf, letGoFiles, type Attached } from "./kept-files.ts";
@@ -29,7 +29,7 @@ export type Unsent = {
   chips: string;
   quotes: readonly HeldQuote[];
   /** The chats it links, by key. */
-  tasks: readonly string[];
+  tasks: string[];
 };
 const quoted = ({ text, reply }: HeldQuote): string =>
   [text.replace(/^/gm, "> "), reply?.comment].filter(Boolean).join("\n\n");
@@ -42,22 +42,16 @@ export function letGoSecret(key: string): void {
   if (earlier !== "") writeWords(key, earlier, { answers: null, meant: null });
 }
 
-/**
- * What the box of `chat` holds now, also as another window left it. `titleOf` names a chat the list
- * holds: a link to any other is left out, as Send leaves it out.
- */
-export function unsentOf(
-  chat: Place,
-  titleOf: (taskKey: string) => string | undefined = () => undefined,
-): Unsent {
+/** What the box of `chat` holds now, also as another window left it. */
+export function unsentOf(chat: Place, listed: readonly Pick<Task, "key" | "title">[] = []): Unsent {
   const key = boxOf(chat);
   const words = secretAnswerTo(key) === null ? wordsNow(key) : "";
   const chips = readDraftChips(key);
   const quotes = quotesAt(placeOf(chat));
   const replies = quotes.filter((quote) => quote.reply).map(quoted);
-  const links = allDraftTasks(key).flatMap((task) => {
-    const title = titleOf(task);
-    return title === undefined ? [] : [{ link: { gateway: chat.gatewayId, key: task }, title }];
+  const links = unsentTasks(key).flatMap((other) => {
+    const task = listed.find((each) => each.key === other);
+    return task ? [{ link: { gateway: chat.gatewayId, key: other }, title: task.title }] : [];
   });
   const own = composedText(chips, quotes, withThreadLinks(words, links));
   const text = [...replies, own].filter((part) => part.trim());
@@ -82,12 +76,7 @@ export function discard(chat: Place, shown: Unsent): void {
   // Another window's newer ones are what the box holds from now on.
   else letGoTyped(key);
   if (now.chips === shown.chips) letGoChips(key);
-  const tasks = allDraftTasks(key);
-  if (tasks.some((task) => shown.tasks.includes(task)))
-    writeDraftTasks(
-      key,
-      tasks.filter((task) => !shown.tasks.includes(task)),
-    );
+  if (shown.tasks.length) discardTasks(key, shown.tasks);
   const was = new Set(shown.quotes.map((quote) => JSON.stringify(quote)));
   for (const quote of now.quotes)
     if (was.has(JSON.stringify(quote))) removeQuote(placeOf(chat), quote.id, shown.quotes);

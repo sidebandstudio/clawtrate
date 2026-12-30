@@ -3,8 +3,8 @@
 // real drafts. Every name and text is invented.
 import { createElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { Bot, ClawtrateState, Task } from "@clawtrate/core";
-import { draftHome, followDraft, writeDraftTasks } from "../src/Composer.tsx";
+import type { Bot, Task } from "@clawtrate/core";
+import { changeDraftTasks, draftHome, followDraft } from "../src/Composer.tsx";
 import { writeDraftChips } from "../src/draft-chips.ts";
 import { GONE_WORDS as W, type GoneChat } from "../src/gone-chat.ts";
 import { DeletedChat, nothingUnsent, useUnsent } from "../src/DeletedChat.tsx";
@@ -30,17 +30,10 @@ beforeEach(() => {
 });
 
 /** The chats the list holds beside the deleted one. */
-const lists = {
-  getState: () =>
-    ({
-      tasksByBot: {
-        fern: [
-          { key: "ferns", title: "Ferns" },
-          { key: "moss", title: "Moss" },
-        ],
-      },
-    }) as unknown as ClawtrateState,
-};
+const lists = [
+  { key: "ferns", title: "Ferns" },
+  { key: "moss", title: "Moss" },
+];
 /** An engine's id as one is made: a chat's link can be written only for such an id. */
 const ENGINE = "5f0c6a52-3b1d-4e7a-9c84-2d6b8e1f7a30";
 let chats = 0;
@@ -281,7 +274,7 @@ it("#7507: files that stayed at a new bot's first chat with its words are named,
 
 it("#7507: Discard leaves a chat that another window linked since, and it is shown", async () => {
   const { at, gone } = deleted({ gatewayId: ENGINE });
-  writeDraftTasks(at, ["ferns"]);
+  changeDraftTasks(at, () => ["ferns"]);
   const shown = await screen(gone);
   const link = (key: string, title: string) => `[${title}](clawtrate://thread/${ENGINE}/${key})`;
   expect(shown.words()).toBe(link("ferns", "Ferns"));

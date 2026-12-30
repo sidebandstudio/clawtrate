@@ -55,6 +55,82 @@ const arrive = (window: Window) => window.followDraft(SCOPE, ENGINE, STAND_IN, L
 /** What the arrived chat's box shows as it is drawn. */
 const shown = (window: Window) => window.readDraft(window.draftHome(TO));
 
+const link = (window: Window, task: string, home = TO) =>
+  window.changeDraftTasks(home, (current) => [...current, task]);
+const links = (home = TO): string[] =>
+  JSON.parse(kept.get(`clawtrate.draft-tasks.${home}`) ?? "[]");
+
+it("#7821: another window’s addition stays and its removal sticks through edits and a reload", async () => {
+  const [a, b] = [await openWindow(), await openWindow()];
+  link(a, "ferns");
+  link(b, "moss");
+  link(a, "reeds");
+  expect(links().sort()).toEqual(["ferns", "moss", "reeds"]);
+  b.changeDraftTasks(TO, (current) => current.filter((task) => task !== "ferns"));
+  link(a, "pond");
+  expect((await openWindow()).unsentTasks(TO).sort()).toEqual(["moss", "pond", "reeds"]);
+  // This box sends only what it shows. The link from the other window stays behind.
+  a.changeDraftTasks(TO, (current) => {
+    expect(current).toEqual(["reeds", "pond"]);
+    return [];
+  });
+  expect(links()).toEqual(["moss"]);
+});
+
+it("#7821: retrying a link that did not fit keeps another window’s later edit", async () => {
+  const [a, b] = [await openWindow(), await openWindow()];
+  link(a, "ferns");
+  room = used();
+  link(a, "reeds");
+  expect(links()).toEqual(["ferns"]);
+  room = Infinity;
+  b.changeDraftTasks(TO, () => ["moss"]);
+  a.storeAgain(TO, { gatewayId: ENGINE, taskKey: LISTED });
+  expect(links().sort()).toEqual(["moss", "reeds"]);
+});
+
+it("#7821: taking back a message sent in the other window brings its link back", async () => {
+  const [a, b] = [await openWindow(), await openWindow()];
+  link(a, "ferns");
+  b.changeDraftTasks(TO, () => []);
+  const place = { gatewayId: ENGINE, taskKey: LISTED };
+  a.keepTakenBack(SCOPE, place, { id: "one" }, { text: "Look", attachments: [], links: ["ferns"] });
+  expect(links()).toEqual(["ferns"]);
+});
+
+it("#7821: both windows’ links move with the draft even when storage first refuses the move and its rollback", async () => {
+  const [a, b] = [await openWindow(), await openWindow()];
+  link(a, "ferns", FROM);
+  link(b, "moss", FROM);
+  room = 0;
+  arrive(a);
+  expect(a.unsentTasks(FROM)).toEqual(["ferns", "moss"]);
+  room = Infinity;
+  arrive(a);
+  expect(links()).toEqual(["ferns", "moss"]);
+  expect(links(FROM)).toEqual([]);
+});
+
+it("#7821: after deletion elsewhere Copy includes the link, and Discard leaves a later addition", async () => {
+  const [a, b] = [await openWindow(), await openWindow()];
+  const gatewayId = "1".repeat(64);
+  const home = `engine:${gatewayId}|${LISTED}`;
+  const chat = { gatewayId, task: { key: LISTED } as Task };
+  const listed = [
+    { key: "ferns", title: "Ferns" },
+    { key: "beds", title: "Beds" },
+  ];
+  link(a, "ferns", home);
+  b.forgetWords(gatewayId, LISTED);
+  expect(links(home)).toEqual([]);
+  const shown = a.unsentOf(chat, listed);
+  expect(shown.text).toBe(`[Ferns](clawtrate://thread/${gatewayId}/ferns)`);
+  link(b, "beds", home);
+  a.discard(chat, shown);
+  expect(a.unsentOf(chat, listed).tasks).toEqual(["beds"]);
+  expect(links(home)).toEqual(["beds"]);
+});
+
 it("#6634: settling two messages for different apps keeps the words without either tag", async () => {
   const window = await openWindow();
   const place = { gatewayId: ENGINE, taskKey: LISTED };
