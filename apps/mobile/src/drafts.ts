@@ -1535,7 +1535,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
         const to = answerOf(answers.get(key));
         const text =
           to && get(key) && (to.secret || secretQuestion(key, to.answer) !== false)
-            ? "Unsent answer"
+            ? COMPOSER_WORDS.unsentAnswer
             : bodyOf(chips.get(key) ?? null, get(key)).trim() || without(key);
         if (text || getTaskKeys(key).length) {
           const chosen = (files.get(key) ?? []).map((file) => file.at);

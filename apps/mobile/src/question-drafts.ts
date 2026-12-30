@@ -105,6 +105,8 @@ export type CardWords = [place: string, question: string, fields: Record<string,
 
 export type QuestionDrafts = {
   kept(): CardWords[];
+  /** A card of the chat whose draft is at `place` has typed words, private ones too. */
+  holds(place: string): boolean;
   restore(cards: CardWords[]): void;
   forget(): void;
   get(key: string): QuestionEntry;
@@ -214,6 +216,11 @@ export function createQuestionDrafts(state?: QuestionDraftsState): QuestionDraft
         if (place.startsWith(UNNAMED) || discard(place, question)) return [];
         return [[place, question, Object.fromEntries(fields)]];
       }),
+    holds: (place) =>
+      [...entries].some(
+        ([key, { choices, sent }]) =>
+          !sent && parts(key)[0] === place && Object.values(choices).some(({ own }) => own.trim()),
+      ),
     restore(cards) {
       if (!cards.length) return;
       const early = new Map(entries);

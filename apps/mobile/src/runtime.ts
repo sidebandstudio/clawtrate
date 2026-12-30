@@ -6,6 +6,7 @@ import {
   createStore,
   sha256Hex,
   utf8Bytes,
+  type BotDeleteOutcome,
   type BridgeCommand,
   type BridgeResultFor,
   type BridgeSession,
@@ -17,6 +18,7 @@ import {
 import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
 import { Settings } from "react-native";
 import type { ShownStamp } from "../../../packages/ui/src/stamp.ts";
+import { leavesHere } from "../../../packages/ui/src/gone-chat.ts";
 import { createArrangements, type Arrangements } from "./arrangements.ts";
 import { createAttached, type Attached } from "./attached.ts";
 import { historyStamps } from "./bot-files.ts";
@@ -453,7 +455,22 @@ function createRuntime(
     if (command.type === "readUsage" && current)
       return (await client.readUsage(command, command.stamp, current)) as BridgeResultFor<C>;
     const engineId = engine?.state.connection.gatewayId;
-    const result = await holds.apply(command);
+    const leaves =
+      command.type === "archiveTask" || command.type === "deleteTask"
+        ? command.key
+        : command.type === "deleteBot"
+          ? command.botId
+          : null;
+    const stays = leaves !== null && engineId ? leavesHere(engineId, [leaves]) : null;
+    const result = await holds.apply(command).catch((error: unknown) => {
+      stays?.();
+      throw error;
+    });
+    if (
+      command.type === "deleteBot" &&
+      ["not-sent", "unread", "changed"].includes((result as BotDeleteOutcome).kind)
+    )
+      stays?.();
     if (command.type === "createTask" && engineId && !ended)
       drafts.started(engineId, command.botId);
     if (command.type === "sendMessage" || command.type === "createTask") push?.sent();
