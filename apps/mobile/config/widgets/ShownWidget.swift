@@ -246,6 +246,11 @@ import ClawtrateBriefs
 // App and extension run in separate processes. A writer publishes one complete item at its
 // own revision and can only remove older revisions, even if it resumes after another writer.
 struct WidgetSnapshot: Codable {
+  // A Live Activity can appear on the Lock Screen too. Only a Home Screen size is exempt.
+  static func showsWords(on place: WidgetPlace? = nil, read: (String) -> Data?) -> Bool {
+    place?.locked == false || read("widgetWords") == Data([1])
+  }
+
   let board, list: Data
   private let version: String
 

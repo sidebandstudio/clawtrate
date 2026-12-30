@@ -113,8 +113,13 @@ struct WorkingWidget: Widget {
 
 private extension ActivityViewContext where Attributes == BotActivity {
   var run: BotRun {
-    Working.read(attributes.engineId).run(attributes, state.state,
+    var run = Working.read(attributes.engineId).run(attributes, state.state,
       since: state.since, stale: isStale)
+    if !WidgetSnapshot.showsWords(read: BriefKeychain.read) {
+      run.name = "Clawtrate"
+      run.task = nil
+    }
+    return run
   }
 }
 

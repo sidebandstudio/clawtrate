@@ -266,7 +266,7 @@ struct RunLine: View {
       }
       VStack(alignment: .leading, spacing: 1) {
         Text(words(asking)).font(.custom("Figtree-SemiBold", size: 16)).widgetAccentable()
-        if !runs.isEmpty {
+        if !runs.isEmpty && WidgetSnapshot.showsWords(read: BriefKeychain.read) {
           let shown = asking.isEmpty ? runs : asking
           Text(shown.compactMap(\.lastHeard).first ?? shown.map(\.name).joined(separator: ", "))
             .font(.custom("Figtree-Medium", size: 13)).foregroundStyle(ink.color("quiet"))

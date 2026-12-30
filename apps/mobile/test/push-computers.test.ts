@@ -268,7 +268,7 @@ function widgetPhone() {
       forgetNames,
       forget: async () => {},
     },
-    widgets: { addListener, widgetPush, widgetToken: async () => "b2" },
+    widgets: { showWords: vi.fn(), addListener, widgetPush, widgetToken: async () => "b2" },
   };
   const push = createPush(
     host,
@@ -279,6 +279,18 @@ function widgetPhone() {
   const emit = addListener.mock.calls[0]![1];
   return { push, emit, registrations, store, call, host, widgetPush, remove, forgetNames };
 }
+
+it("#7457: widgets get the saved choice and each change immediately, even offline", () => {
+  const { push, host, store } = widgetPhone();
+  const show = host.widgets!.showWords;
+  expect(show).toHaveBeenCalledWith(true);
+  store.get().connection.status = "disconnected";
+  push.showWords!.set(false);
+  expect(show).toHaveBeenLastCalledWith(false);
+  push.showWords!.set(true);
+  expect(show).toHaveBeenLastCalledWith(true);
+  expect(push.showWords!.widgets).toBe(true);
+});
 
 it("#108: registers each activity token separately and gives its turn address only to a supporting engine", async () => {
   const { push, emit, registrations, store, call, host, widgetPush } = widgetPhone();

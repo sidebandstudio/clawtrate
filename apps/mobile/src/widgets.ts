@@ -21,6 +21,7 @@ type Status = Working["state"] | "done" | "failed" | "stopped";
 export type Widgets = {
   publish(engineId: string, board: string, widgets: string): Promise<void>;
   faces(engineId: string, keep: string[], changed: Record<string, string>): Promise<void>;
+  showWords(on: boolean): void;
   widgetToken(): Promise<string | null>;
   widgetPush(engineId: string, json: string | null): Promise<void>;
   reload(): Promise<void>;

@@ -107,7 +107,7 @@ export type Push = {
   /** This engine was removed: its bots' names go from the extension, and none are written again. */
   forget(engineId: string): void;
   /** "Show what bots say": null in a build without briefs. */
-  showWords: { on: Store<boolean>; set(on: boolean): void } | null;
+  showWords: { on: Store<boolean>; widgets?: boolean; set(on: boolean): void } | null;
   choices: Store<PushChoices>;
   setKind(kind: PushKind, on: boolean): void;
   device: Store<boolean | number>;
@@ -181,6 +181,7 @@ export function createPush(
     forgot: Promise.resolve(),
     moved: createStore(0),
   };
+  if (!phones.has(host)) widgets?.showWords(phone.words.get());
   phones.set(host, phone);
   const { words, device } = phone;
   // Once a launch. Given the address it kept, the sender keeps it with this launch's token; one it
@@ -465,7 +466,9 @@ export function createPush(
     },
     showWords: briefs && {
       on: words,
+      widgets: !!widgets,
       set: (on) => {
+        widgets?.showWords(on);
         kept.set(SHOW_WORDS, on ? "on" : "");
         phone.forgot = on ? Promise.resolve() : briefs.forget();
         words.set(on);

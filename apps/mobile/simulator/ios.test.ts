@@ -4731,7 +4731,13 @@ describe("the iOS app", () => {
         tap({ id: "notifications" }),
         waitFor({ id: "notifications-settings" }, 20_000),
         see({ id: "notifications-words" }),
-        see(lit("Shows replies, questions and approval requests. Only this phone can read them.")),
+        see(
+          lit(
+            process.env.EXPO_PUBLIC_CLAWTRATE_WIDGETS === "1"
+              ? "Shows messages in notifications, and names and widgets on the Lock Screen. Only this phone can read them."
+              : "Shows replies, questions and approval requests. Only this phone can read them.",
+          ),
+        ),
         still,
       ]);
       await shoot("notifications-words-off");

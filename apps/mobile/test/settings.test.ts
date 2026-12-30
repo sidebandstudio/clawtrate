@@ -3612,6 +3612,15 @@ describe("F-206: Notifications in iPhone Settings", () => {
     act(() => renderer.unmount());
   });
 
+  it("#7457: the switch names the Lock Screen and Live Activities in a widget build", () => {
+    const { renderer } = open("granted", { on: createStore(false), set: vi.fn(), widgets: true });
+    press(renderer, "notifications");
+    expect(texts(renderer)).toContain(
+      "Shows messages in notifications, and names and widgets on the Lock Screen. Only this phone can read them.",
+    );
+    act(() => renderer.unmount());
+  });
+
   it("F-724: Show what bots say comes first on the Notifications page in a build with briefs, off until turned on, with one grey line", () => {
     const words = (renderer: ReactTestRenderer) => host(renderer, "notifications-words");
     // A build without briefs offers no switch.

@@ -524,7 +524,11 @@ function ShowWordsRow({ showWords }: { showWords: NonNullable<Push["showWords"]>
         id="notifications-words"
         label="Show what bots say"
         on={on}
-        line="Shows replies, questions and approval requests. Only this phone can read them."
+        line={
+          showWords.widgets
+            ? "Shows messages in notifications, and names and widgets on the Lock Screen. Only this phone can read them."
+            : "Shows replies, questions and approval requests. Only this phone can read them."
+        }
         onSwitch={showWords.set}
       />
     </Group>

@@ -89,13 +89,16 @@ private struct Face: View {
   @Environment(\.showsWidgetContainerBackground) var background
 
   var body: some View {
-    let widget = entry.choice?.widget
+    let place = family.place
+    let show = WidgetSnapshot.showsWords(on: place, read: BriefKeychain.read)
+    let widget = show ? entry.choice?.widget : nil
     let ink = WidgetInk(tint: widget?.tint ?? "green", dark: scheme == .dark,
       plain: mode != .fullColor || !background, fill: widget?.fill ?? "plain")
-    let place = family.place
     let at = (entry.date.timeIntervalSince1970 * 1000).rounded()
     Group {
-      if let widget,
+      if !show {
+        Image(systemName: "lock.fill").accessibilityLabel("Clawtrate")
+      } else if let widget,
         let block = widget.moments.last(where: { $0.at <= at })?.sizes[place.rawValue] {
         WidgetFace(block: block, widget: widget, place: place, ink: ink,
           stale: widget.staleAt.map { at >= $0 } ?? false)

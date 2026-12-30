@@ -51,6 +51,25 @@ public final class ClawtrateWidgetsModule: Module {
       }
     }
 
+    Function("showWords") { (on: Bool) in
+      if on {
+        if WidgetSnapshot.showsWords(read: BriefKeychain.read) { return }
+        try? BriefKeychain.write("widgetWords", Data([1]))
+      } else {
+        BriefKeychain.delete("widgetWords")
+      }
+      WidgetCenter.shared.reloadAllTimelines()
+      Task {
+        for run in Run.activities {
+          let content = run.content
+          var state = content.state
+          state.showWords = on
+          await run.update(ActivityContent(state: state, staleDate: content.staleDate,
+            relevanceScore: content.relevanceScore))
+        }
+      }
+    }
+
     AsyncFunction("widgetToken") { () async -> String? in
       guard #available(iOS 26, *), let data = await WidgetCenter.shared.currentPushInfo?.token
         ?? BriefKeychain.read("widgetToken") else { return nil }
