@@ -1281,7 +1281,7 @@ test("F-278: Delete asks first, with Cancel focused; Delete removes the task and
   await page.getByRole("menuitem", { name: "Delete…" }).click();
   const dialog = page.getByRole("dialog", { name: "Delete “Certificate renewal warning”?" });
   await expect(dialog).toContainText(
-    "It can't be undone. What Otto saved to memory during it stays.",
+    "with Clawtrate's copies of the files sent in it. It can't be undone. Anything else Otto saved to its memory or folder stays.",
   );
   await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
   // Tab stays inside the dialog.

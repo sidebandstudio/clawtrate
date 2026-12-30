@@ -135,6 +135,7 @@ import {
   type ProfileRoute,
   type RoutinesRoute,
   type Route,
+  type Shortcut,
   type WorkList,
 } from "./navigation.ts";
 import { chatPane, panes, setupWindowInsets } from "./presentation/panes.ts";
@@ -168,6 +169,7 @@ import {
 import { machineLabel, useMachines } from "./machine.ts";
 import { dismissSheet, showSheet } from "./system-sheet.ts";
 import type { PickedFile } from "./host/pickers.ts";
+import { followShortcuts, receiveShortcut } from "./shortcuts.ts";
 import type { NoticeAnswer, Tap } from "./host/push.ts";
 import type { SetupCodeSource } from "./engine-join.ts";
 import { ThemeContext, themeFor, useAppearance, useTheme, type Appearance } from "./theme/index.ts";
@@ -292,8 +294,14 @@ type Destination =
   | { name: "newBot" }
   | { name: "import"; file: PickedFile }
   | { name: "duplicate"; bot: Bot }
-  | { name: "tap"; tap: Tap };
+  | { name: "tap"; tap: Tap | Shortcut };
 type VisitMachine = (machine: Runtime, destination: Destination) => void;
+
+function machineFor(machines: readonly Runtime[], engineId: string) {
+  return machines.find(
+    (each) => (each.engineSession?.engineId ?? each.client.state.connection.gatewayId) === engineId,
+  );
+}
 
 function workRoute(state: ClawtrateState, row: WorkRow, from: WorkList): Route {
   return row.task
@@ -589,17 +597,38 @@ function Screens({
     goTo(mainRoute(client.store.get(), botId));
   });
   // A tapped notification waits for the engine's welcome and its task list (`tappedRoute`).
-  const [tap, setTap] = useState(() =>
+  const [tap, setTap] = useState<Tap | Shortcut | null>(() =>
     destination?.name === "tap" ? destination.tap : (taps?.launched() ?? null),
   );
   useEffect(() => taps?.listen(setTap), [taps]);
+  const shortcuts = runtime.shortcuts;
+  useEffect(() => {
+    if (!shortcuts) return;
+    const subscription = shortcuts.addListener("onShortcut", () => {
+      const failed = () => Alert.alert("Couldn’t open this shortcut. Try again.");
+      void shortcuts.take().then(async (requests) => {
+        for (const request of requests) {
+          const machine = machineFor(runtime.machines?.get() ?? [], request.engineId);
+          try {
+            if (machine) await receiveShortcut(machine, request);
+          } catch {
+            // The phone has already let go of the others, so each still gets its turn.
+            failed();
+            continue;
+          }
+          setAdding(false);
+          setTap({
+            engineId: request.engineId,
+            botId: request.botId,
+            write: request.text !== undefined,
+          });
+        }
+      }, failed);
+    });
+    return () => subscription.remove();
+  }, [runtime, shortcuts]);
   // Delete Bot stays over a tap to say how the delete went: the tap lands once it closes.
-  const target =
-    tap &&
-    machines.find(
-      (each) =>
-        (each.engineSession?.engineId ?? each.client.state.connection.gatewayId) === tap.engineId,
-    );
+  const target = tap && machineFor(machines, tap.engineId);
   const waitingForIdentity =
     multiple &&
     !target &&
@@ -607,26 +636,48 @@ function Screens({
       (each) => !each.engineSession?.engineId && !each.client.state.connection.gatewayId,
     );
   const receiveTap = tap && stackName !== "deleteBot" && !waitingForIdentity;
+  const shortcut = receiveTap && tap && !("taskId" in tap) ? tap : null;
+  const missing =
+    shortcut && (!target || target.client.state.connection.error?.code === DEVICE_SESSION_ENDED);
   useEffect(() => {
-    if (receiveTap && tap && target && target !== runtime) {
+    if (receiveTap && tap && target && !missing && target !== runtime) {
       setTap(null);
       visitMachine(target, { name: "tap", tap });
     }
-  }, [receiveTap, tap, target, runtime, visitMachine]);
-  const tappedTo =
-    receiveTap && tap && (!target || target === runtime) && ready && nav.isReady()
+  }, [receiveTap, tap, target, missing, runtime, visitMachine]);
+  // With several computers, Home stays up instead of the connection screen.
+  const warned = useRef<Shortcut | null>(null);
+  useEffect(() => {
+    if (
+      !shortcut ||
+      missing ||
+      !multiple ||
+      target !== runtime ||
+      engineView !== "cant-reach" ||
+      warned.current === shortcut
+    )
+      return;
+    warned.current = shortcut;
+    Alert.alert(`Can’t reach ${machineLabel(target)}.`, "The chat will open when it reconnects.");
+  }, [shortcut, missing, multiple, target, runtime, engineView]);
+  const tappedTo = missing
+    ? HOME
+    : receiveTap && tap && (!target || target === runtime) && ready && nav.isReady()
       ? tappedRoute(tap, state)
       : null;
   useEffect(() => {
     if (!tappedTo) return;
+    if (tappedTo.name === "home" && shortcut)
+      Alert.alert("This bot is no longer available.", "Choose another bot in Shortcuts.");
+
     setTap(null);
     setSettingsOpen(false);
     setPaneSearching(false);
     // Each tap draws its chat afresh, even when that task was open already.
     if (tappedTo.name === "task")
       setKeptBot((before) => keptAfterOpening(client.store.get(), before, tappedTo.botId));
-    jump(nav, tappedTo, split, client.store.get());
-  }, [tappedTo, nav, client, split]);
+    if (nav.isReady()) jump(nav, tappedTo, split, client.store.get());
+  }, [tappedTo, shortcut, nav, client, split]);
   const threadLinks = useMemo(
     () => ({
       ...homeThreadList(state, keptBot),
@@ -1171,7 +1222,11 @@ function Screens({
           question={"question" in route ? route.question : undefined}
           onRead={onRead}
           covered={!focused}
-          autoFocus={route.name === "new" || ("app" in route && !!route.app)}
+          autoFocus={
+            route.name === "new" ||
+            ("write" in route && route.write) ||
+            ("app" in route && !!route.app)
+          }
           edit={
             "app" in route && route.app && removeApp
               ? { id: route.app, remove: removeApp }
@@ -2215,6 +2270,7 @@ export function App() {
   useEffect(keepSheetMotion, []);
   const base = useSyncExternalStore(shownRuntime.subscribe, shownRuntime.get);
   const machines = useMachines(base);
+  useEffect(() => base.shortcuts && followShortcuts(base.shortcuts, machines), [base, machines]);
   const [selected, setSelected] = useState<{
     base: Runtime;
     machine: Runtime;
@@ -2245,12 +2301,7 @@ export function App() {
     if (!answers) return;
     const take = (notice: NoticeAnswer) => {
       const all = base.machines?.get() ?? [base];
-      const machine =
-        all.find(
-          (each) =>
-            (each.engineSession?.engineId ?? each.client.state.connection.gatewayId) ===
-            notice.engineId,
-        ) ?? (all.length === 1 ? all[0] : undefined);
+      const machine = machineFor(all, notice.engineId) ?? (all.length === 1 ? all[0] : undefined);
       void machine
         ?.answer?.(notice)
         .then(async (words) => {
