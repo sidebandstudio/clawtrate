@@ -32,11 +32,12 @@ afterEach(async () => {
 });
 
 /** A decision laid out at `top` of the window. */
-function laidOut(top: number, card = {}) {
+function laidOut(top: number, card = {}, decision?: string) {
   const at = { top, left: 40 };
   const button = {
     getBoundingClientRect: () => ({ ...at, right: at.left + 100, bottom: at.top + 40 }),
     closest: () => card,
+    getAttribute: (name: string) => (name === "data-decision" ? decision : null),
     focus() {},
   };
   return { card, at, button };
@@ -92,8 +93,8 @@ it("#7286: on a card that has been there for a while a press counts at once", as
 });
 
 it("#7286: another device answers the request above and the next Allow takes its place", async () => {
-  const first = await drawn(laidOut(200));
-  const next = laidOut(420);
+  const first = await drawn(laidOut(200, {}, "allow-once"));
+  const next = laidOut(420, {}, "allow-once");
   const allow = await drawn(next);
   await wait(STILL_MS);
   await first.remove();
@@ -162,6 +163,19 @@ it("#7286: a choice can scroll into a sibling's old place without a swap", async
   next.at.top -= 50;
   await choice.press();
   expect(choice.pressed).toHaveBeenCalledOnce();
+});
+
+it("#7286: restoring the same decision on the same card after a permission change accepts the first press", async () => {
+  const on = laidOut(200, {}, "allow-once");
+  const run = await drawn(laidOut(150, on.card, "allow-run"));
+  const allow = await drawn(on);
+  await wait(STILL_MS);
+  await run.remove();
+  await allow.remove();
+  await drawn(laidOut(100, on.card, "allow-run"));
+  const again = await drawn(laidOut(150, on.card, "allow-once"));
+  await again.press();
+  expect(again.pressed).toHaveBeenCalledOnce();
 });
 
 it("#7286: a replacement on the same card waits only for the rest of the half second", async () => {

@@ -73,6 +73,15 @@ export function watchStill(button: Element, tell: (ready: boolean) => void): () 
     recent.push(...last);
     lastPlaces.delete(card);
   }
+  // When permission returns the same choices can remount on the same card. Their old
+  // places still belong to them, including when the whole row has moved in the meantime.
+  const decision = button.getAttribute?.("data-decision");
+  if (decision) {
+    for (const old of recent) {
+      if (old.card === card && old.button.getAttribute?.("data-decision") === decision)
+        old.button = button;
+    }
+  }
   const each = { card, place: button.getBoundingClientRect(), ready: false, tell };
   watched.set(button, each);
   each.ready =

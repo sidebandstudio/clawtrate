@@ -708,6 +708,7 @@ function ComputerActions({
       <div className="request-actions">
         {!stopOnly && run && (
           <DecideButton
+            data-decision="allow-run"
             type="button"
             className="button"
             data-variant="primary"
@@ -719,6 +720,7 @@ function ComputerActions({
         )}
         {!stopOnly && card.allowedDecisions.includes("allow-once") && (
           <DecideButton
+            data-decision="allow-once"
             type="button"
             className="button"
             data-variant={run ? undefined : "primary"}
@@ -736,6 +738,7 @@ function ComputerActions({
         )}
         {consent && !reinstall && always && (
           <DecideButton
+            data-decision="allow-always"
             type="button"
             className="button"
             {...off}
@@ -745,7 +748,13 @@ function ComputerActions({
           </DecideButton>
         )}
         {consent && card.you?.decline !== false && (
-          <DecideButton type="button" className="button" {...off} onClick={() => void send("deny")}>
+          <DecideButton
+            data-decision="deny"
+            type="button"
+            className="button"
+            {...off}
+            onClick={() => void send("deny")}
+          >
             {reinstall ? "Stop" : "Don't allow"}
           </DecideButton>
         )}
