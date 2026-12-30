@@ -252,7 +252,7 @@ describe("Task details", () => {
     );
   const press = (screen: ReactTestRenderer, label: string) =>
     act(async () => {
-      button(screen, label).props.onPress();
+      button(screen, label).props.onPress({ nativeEvent: {} });
     });
   const tick = () =>
     act(async () => {
