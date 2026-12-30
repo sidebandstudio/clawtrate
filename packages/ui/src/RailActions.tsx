@@ -34,6 +34,8 @@ export { isActive, neighbour } from "./task-menu.ts";
 export type DialogSpec = {
   /** The bot this dialog acts on: if it leaves the gateway's list, the dialog closes. */
   botId?: string;
+  /** A bot created under the same id can be a different bot. */
+  sameBot?(bot: Bot): boolean;
   title: string;
   body: ReactNode;
   /** The confirming action. */

@@ -289,6 +289,7 @@ function untilDialog(
   const shown: ShownEnd = { until: null, look: () => {} };
   return {
     botId: bot.id,
+    sameBot: (now) => now.createdAt === bot.createdAt && now.botSequence === bot.botSequence,
     title: `Turn off notifications for ${name}`,
     body: <UntilField first={untilFirst(new Date())} quiet={quiet} clock={clock} shown={shown} />,
     confirm: { label: "Turn off" },

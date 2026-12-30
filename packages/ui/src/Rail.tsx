@@ -1688,7 +1688,11 @@ export const Rail = memo(function Rail({
   useEffect(() => {
     asking.current += 1;
   }, [botHomeId]);
-  if (dialog?.botId && !bots.some((each) => each.id === dialog.botId)) setDialog(null);
+  if (
+    dialog?.botId &&
+    !bots.some((each) => each.id === dialog.botId && (dialog.sameBot?.(each) ?? true))
+  )
+    setDialog(null);
   const menuBotId =
     menu &&
     (menu.kind === "bot" || menu.kind === "move" || menu.kind === "task" || menu.kind === "quiet")
@@ -4368,7 +4372,13 @@ export const Rail = memo(function Rail({
           trigger={menu.trigger}
         />
       )}
-      {dialog && <RailDialog key={dialog.nth} spec={dialog} onClose={() => setDialog(null)} />}
+      {dialog && (
+        <RailDialog
+          key={dialog.nth}
+          spec={dialog}
+          onClose={() => putDialog((open) => (open?.nth === dialog.nth ? null : open))}
+        />
+      )}
       {/* A menu covers the row it belongs to, so its title's tooltip would only get in the way. */}
       {tip && !menu && (
         <div

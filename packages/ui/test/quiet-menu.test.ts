@@ -250,6 +250,46 @@ it("#7234: a chat's own go off and follow its bot's again, or on by themselves w
   await shown.close();
 });
 
+it("#7234: Until closes if the bot is replaced under the same id", async () => {
+  const host = stand();
+  const listed = (createdAt: number) => state({ bots: [{ ...OTTO, createdAt }] });
+  const shown = await open(host, listed(10));
+  await shown.menu(shown.otto);
+  await shown.press("Notifications");
+  await shown.press("Until…");
+  await shown.time("20:30");
+  await shown.set(listed(10));
+  expect(shown.dialog()).toBeDefined();
+  await shown.set(listed(20));
+  expect(shown.dialog()).toBeUndefined();
+  expect(shown.bells()).toBe(0);
+  await shown.close();
+});
+
+it("#7234: an old Until save leaves the replacement bot's new time alone", async () => {
+  const host = stand();
+  const save = Promise.withResolvers<NotificationsSnapshot>();
+  const write = vi.spyOn(host, "setOffFor").mockImplementationOnce(() => save.promise);
+  const listed = (createdAt: number) => state({ bots: [{ ...OTTO, createdAt }] });
+  const shown = await open(host, listed(10));
+  const ask = async (time: string) => {
+    await shown.menu(shown.otto);
+    await shown.press("Notifications");
+    await shown.press("Until…");
+    await shown.time(time);
+  };
+  await ask("20:30");
+  await shown.press("Turn off");
+  expect(write).toHaveBeenCalledOnce();
+  await shown.set(listed(20));
+  expect(shown.dialog()).toBeUndefined();
+  await ask("21:15");
+  await act(async () => save.resolve(await host.get()));
+  expect(shown.dialog()).toBeDefined();
+  expect(shown.untilHint()).toBe("Off until 9:15 PM");
+  await shown.close();
+});
+
 it("#7234: Until… asks for a time, says when that is, and turns nothing off before it is confirmed", async () => {
   const host = stand();
   const shown = await open(host);
