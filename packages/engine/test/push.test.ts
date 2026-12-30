@@ -1607,7 +1607,7 @@ describe("notifications to a closed device", () => {
       await vi.waitFor(() => expect(sender.bodies).toHaveLength(before + 2));
       expect(JSON.parse(key.open(parsed(sender).at(-1)!.sealed!, true))).toEqual({
         engineId: record.engineId,
-        sequence: record.sequence(),
+        sequence: record.sequence,
         startedAt: 0,
         asOf: clock.now(),
         revision: expect.any(Number),

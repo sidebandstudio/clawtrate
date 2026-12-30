@@ -380,10 +380,6 @@ export class EngineRecord {
     return transaction(db, read, "DEFERRED");
   }
 
-  sequence(): number {
-    return log.headSequence(this.#db);
-  }
-
   /**
    * `at`, the time now, leaves out a usage limit whose reset has passed. With several people,
    * `teamChats` takes the matching chats for each team so the server can pick each person's.
