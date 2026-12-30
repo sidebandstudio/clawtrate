@@ -1903,9 +1903,10 @@ export type ImportPreview = { product: ImportProduct; bots: ImportBotPreview[] }
  * How an import ended (`import.result`), each bot with what came and what stayed, `paused`: how
  * many of its routines are paused because they came over (`pausedReason: "imported"`), left out
  * when it wasn't read (a run still running, or one that brought no routine over), and for a bot
- * already here, `added`: how many chats the run made for it, which its Undo removes. `unfinished`:
- * the run ended before it finished the bot, which may be missing something, or, with no `botId`,
- * before it began it. An older engine may leave out a bot a restart made it lose count of.
+ * already here, `added`: how many chats the run made for it, which its Undo removes, `addedKeys`:
+ * which they are. `unfinished`: the run ended before it finished the bot, which may be missing
+ * something, or, with no `botId`, before it began it. An older engine may leave out a bot a restart
+ * made it lose count of.
  */
 export type ImportResult = {
   id: string;
@@ -1921,6 +1922,7 @@ export type ImportResult = {
     items?: ImportLeftItem[];
     paused?: number;
     added?: number;
+    addedKeys?: string[];
     /** The engine confirms this run made the bot, even if the preview said it was here. */
     made?: true;
     /** Why no bot was made for it, in the engine's words. */

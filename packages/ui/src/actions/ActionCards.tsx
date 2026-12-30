@@ -191,7 +191,11 @@ function rowLine(given: ActionCall, env: ActionEnv): RowLine {
       label = `Stopped ${running[0]!.toLowerCase()}${running.slice(1)}`;
       break;
     case "failed":
-      label = row?.failed ?? `Couldn't ${action}`;
+      // A click may have been sent even when the Mac couldn't say where it landed.
+      label =
+        call.engineTool === "computer"
+          ? "Tried to use the computer"
+          : (row?.failed ?? `Couldn't ${action}`);
       break;
     default:
       // A call with no known result must never claim to have finished. Its own words, named the
@@ -454,7 +458,14 @@ function ForgotUndo({ call, env }: { call: ActionCall; env: ActionEnv }) {
   const held = env.stepOf(call);
   const item =
     state && !env.readOnly ? forgottenItem(held?.step, held?.runId, env.taskKey, state) : null;
-  const [said, setSaid] = useState<string | null>(null);
+  // Closing the row unmounts it. Only a confirmed restore outlives that view.
+  const [restored, setRestored] = useView<boolean>(
+    env.taskKey,
+    viewKeys.restored(state?.connection.gatewayId ?? null, actionKey(call)),
+    false,
+  );
+  const [failure, setFailure] = useState<string | null>(null);
+  const said = restored ? FORGOTTEN_PUT_BACK : failure;
   const [busy, setBusy] = useState(false);
   if (!bridge || !state || !item) return null;
   const undo = () => {
@@ -462,8 +473,8 @@ function ForgotUndo({ call, env }: { call: ActionCall; env: ActionEnv }) {
     bridge
       .invoke({ type: "undoForgottenMemory", ...item, stamp: gatewayStamp(state.connection) })
       .then(
-        () => setSaid(FORGOTTEN_PUT_BACK),
-        (error: unknown) => setSaid(error instanceof Error ? error.message : String(error)),
+        () => setRestored(true),
+        (error: unknown) => setFailure(error instanceof Error ? error.message : String(error)),
       )
       .finally(() => {
         setBusy(false);
