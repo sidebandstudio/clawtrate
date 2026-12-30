@@ -1052,6 +1052,10 @@ export function stopTurn(turn: Turn, reason?: StopReason): Decided {
   };
 }
 
+/** The handoffs a person's Stop of a turn reaches: its `message_bot` calls no Stop reached before. */
+export const stopReaches = (state: StateView, turnId: string): Handoff[] =>
+  state.handoffsOf(turnId).filter(({ tool, stop }) => tool === "message_bot" && stop === null);
+
 /**
  * What a person's Stop of a running turn does to the runs its `message_bot` calls started: each
  * one's first turn, exactly as bound when its task was made, and nothing else. Queued, it is
@@ -1062,8 +1066,7 @@ export function stopTurn(turn: Turn, reason?: StopReason): Decided {
 function stopHandoffs(state: StateView, source: Turn): Decided {
   const events: NewEvent[] = [];
   const effects: NewEffect[] = [];
-  for (const handoff of state.handoffsOf(source.id)) {
-    if (handoff.tool !== "message_bot" || handoff.stop !== null) continue;
+  for (const handoff of stopReaches(state, source.id)) {
     const turn = handoff.turnId === null ? undefined : state.turn(handoff.turnId);
     let stop: HandoffStop;
     if (turn === undefined || turn.taskId !== handoff.taskId) stop = "uncertain";
@@ -2741,6 +2744,9 @@ const RUNNER: Record<string, Decider> = {
     const callsBefore = known === undefined ? state.callCount(turn.id) : known.callsBefore;
     // A reply to a call's words is the call's too, fixed by its first piece.
     const call = known === undefined ? state.turnCall(turn.id) : known.call?.id;
+    // So is the thread of the person's message it is the first to follow.
+    const after = known === undefined ? state.message(text(command, "after") ?? "") : undefined;
+    const thread = after?.turnId === turn.id ? after.replyTo : known?.thread;
     const payload = {
       messageId,
       turnId: turn.id,
@@ -2749,6 +2755,7 @@ const RUNNER: Record<string, Decider> = {
       ordinal: known?.ordinal ?? nextOrdinal(state, turn.taskId),
       ...(callsBefore === undefined ? {} : { callsBefore }),
       ...(call === undefined ? {} : { call: { id: call } }),
+      ...(thread && { thread }),
     };
     // A reply spoken on a call that ended while it was still being written is cut once it is whole.
     const cut =

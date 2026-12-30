@@ -21,6 +21,7 @@ import {
   type ShellBotTeam,
 } from "../wire/frames.ts";
 import { NOT_IN_TEAM } from "../connections/google-models.ts";
+import { keepLeadOnly } from "./lead-only.ts";
 import { isClosedTo } from "./bot.ts";
 import { sameName, whyNotReady } from "./record.ts";
 import {
@@ -363,6 +364,7 @@ export const BOT_TEAM_PROJECTORS: Record<string, Projector> = {
   },
   "botTeam.proposal.receipt": receiptProjector,
   "botTeam.restored"(db, event) {
+    keepLeadOnly(db);
     db.prepare("UPDATE bot_teams SET removed_at = NULL WHERE id = ?").run(
       String(event.payload.teamId),
     );

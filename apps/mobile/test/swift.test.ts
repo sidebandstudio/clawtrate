@@ -25,6 +25,12 @@ function swift(source: string, fixture: string, argument?: string, timeout = 30_
 }
 
 describe.runIf(process.platform === "darwin")("the iPhone app's Swift", () => {
+  it("#7457: only Home Screen widgets show words without a readable opt-in", () => {
+    expect(swift("../config/widgets/ShownWidget.swift", "./fixtures/widget-privacy.swift")).toEqual(
+      ["Home Screen only", "All", "Home Screen only", "Home Screen only"],
+    );
+  }, 35_000);
+
   it("#7457: widget previews find a later size and tick at meter steps, midnight and expiry", () => {
     expect(
       swift("../config/widgets/ShownWidget.swift", "./fixtures/widget-timeline.swift"),

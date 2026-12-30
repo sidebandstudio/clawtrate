@@ -37,6 +37,7 @@ export function firstAnswer(
   accounts: AccountsState | null,
   now: number,
   saved: string | null = null,
+  warnings: readonly { account: string }[] = [],
 ): string | null {
   const where = computer === "this computer" ? "your bot's computer" : computer;
   if (!usable.length) return null;
@@ -48,6 +49,8 @@ export function firstAnswer(
       ? usable[0]
       : undefined;
   if (!row || (row.state !== "ready" && row.freeModels !== "chosen")) return null;
+  const account = choice?.account.id ?? `${row.agent}:${row.agent}`;
+  if (warnings.some((each) => each.account === account)) return null;
   // Before the models arrive a single ready program can stand in for the choice.
   const unpaid = choice
     ? choice.account.namesNoPaidPlan

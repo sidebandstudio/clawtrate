@@ -206,9 +206,12 @@ export function untilBot(
   botId: string,
   done: (bot: ShellBot | undefined) => boolean,
   now = false,
+  ms?: number,
 ): Promise<ShellBot | undefined> {
   return new Promise((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const stop = () => {
+      clearTimeout(timer);
       unshell();
       unstate();
     };
@@ -225,6 +228,11 @@ export function untilBot(
     };
     const unshell = client.onShell(check);
     const unstate = client.store.subscribe(check);
+    if (ms !== undefined)
+      timer = setTimeout(() => {
+        stop();
+        resolve(client.bot(botId));
+      }, ms);
     check();
   });
 }
@@ -248,9 +256,7 @@ export async function made(
     throw new Error(MADE_THEN_REMOVED);
   }
   if (bot?.status !== "ready") {
-    throw new Error(
-      bot === undefined ? "The bot was not made." : botNotMadeLine(bot.failure, true),
-    );
+    throw new Error(bot === undefined ? "The bot was not made." : botNotMadeLine(bot.failure));
   }
 }
 

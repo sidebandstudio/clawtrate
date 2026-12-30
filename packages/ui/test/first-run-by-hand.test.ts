@@ -78,11 +78,9 @@ const openCodeRow = (html: string) => {
   return start === -1 ? null : html.slice(start, html.indexOf("</li>", start));
 };
 
-it("#7906: Welcome names a reached limit and its reset, and still offers first setup", () => {
-  const now = Date.now();
-  const resetAt = now + 60 * 60 * 1000;
+function welcomeAtLimit(now: number, resetAt: number) {
   const window = { label: "5-hour", usedPercent: 100, resetAt, readAt: now };
-  function welcome(changes: Partial<typeof window> = {}, account = "codex:codex") {
+  return function welcome(changes: Partial<typeof window> = {}, account = "codex:codex") {
     const limits: ProviderLimits = {
       status: "ok",
       refreshing: false,
@@ -98,7 +96,21 @@ it("#7906: Welcome names a reached limit and its reset, and still offers first s
       ],
     };
     return page(null, true, { claude: "not-found" }, {}, limits).replaceAll("&#x27;", "'");
-  }
+  };
+}
+
+it("#8081: Welcome waits for a reached limit to clear before naming the first bot’s program", () => {
+  const now = Date.now();
+  const welcome = welcomeAtLimit(now, now + 60 * 60 * 1000);
+  expect(welcome()).not.toContain("Your first bot runs on Codex");
+  expect(welcome({ resetAt: now })).toContain("Your first bot runs on Codex");
+  expect(welcome({}, "codex:work")).toContain("Your first bot runs on Codex");
+});
+
+it("#7906: Welcome names a reached limit and its reset, and still offers first setup", () => {
+  const now = Date.now();
+  const resetAt = now + 60 * 60 * 1000;
+  const welcome = welcomeAtLimit(now, resetAt);
   const shown = welcome();
   expect(shown).toContain("Codex reports its 5-hour limit reached. It resets");
   expect(shown).toContain(fullDate(resetAt));
@@ -571,6 +583,20 @@ describe("Before setup", () => {
     levels: [],
     defaultLevel: null,
   });
+  it("#8081: Welcome hides a saved plan at its limit and keeps another on the same program", () => {
+    const agents = [row("claude", "ready"), row("codex", "ready")];
+    const work = account("codex", { id: "codex:work", label: "Work" });
+    const accounts = {
+      ...initialAccountsState,
+      models: [model("codex"), model("claude")],
+      accounts: [account("claude"), account("codex"), work],
+    };
+    const warning = [{ account: "codex:codex" }];
+    expect(firstAnswer(agents, "studio", accounts, 0, "codex:codex", warning)).toBeNull();
+    expect(firstAnswer(agents, "studio", accounts, 0, work.id, warning)).toContain("Work");
+    expect(firstAnswer(agents, "studio", accounts, 0, "codex:codex", [])).toContain("Codex");
+  });
+
   it("#7464: setup never promises a first bot on an account that named no paid plan", () => {
     const agents = [row("claude", "ready")];
     const unpaid = account("claude", { namesNoPaidPlan: true });

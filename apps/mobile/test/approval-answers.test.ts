@@ -99,7 +99,7 @@ describe("#3754: an approval's notification", () => {
     const { answering, commands } = machine();
     expect(await answerApproval(answering, { ...NOTICE, decision: "allow-once" })).toBeNull();
     expect(commands).toEqual([
-      { type: "openSession", key: "task-1" },
+      { type: "openSession", key: "task-1", preview: true },
       {
         type: "resolveApproval",
         key: "task-1",
@@ -108,7 +108,7 @@ describe("#3754: an approval's notification", () => {
         expiresInDays: null,
         shownDigest: null,
       },
-      { type: "closeSession", key: "task-1" },
+      { type: "closeSession", key: "task-1", preview: true },
     ]);
   });
 

@@ -31,7 +31,13 @@ import {
   type HelpPromptFacts,
 } from "./help-prompt.ts";
 import { helpAsk, HELP_ASK_WORDS, limitNote } from "./help-ask.ts";
-import { helpReport, offersReport, reportLink, REPORT_WORDS } from "./help-report.ts";
+import {
+  helpReport,
+  offersReport,
+  reportLink,
+  REPORT_CONTACT,
+  REPORT_WORDS,
+} from "./help-report.ts";
 import { helpCause, withReason } from "./help-reason.ts";
 import { requestProvidersPage } from "./bots/providers-page.ts";
 import { requestBotSettings } from "./bots/settings-request.ts";
@@ -39,7 +45,7 @@ import { requestRunModel } from "./task-model-request.ts";
 import { OTHER_WORDS, useWait } from "./OtherComputer.tsx";
 import { requestAgentsPage } from "./setup/agents-page.ts";
 import { stampTime } from "./format.ts";
-import { ChevronIcon, CloseIcon } from "./icons.tsx";
+import { BackIcon, ChevronIcon, CloseIcon } from "./icons.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
 export { GetHelpButton, HelpProvider, useOpenHelp } from "./help-context.tsx";
 
@@ -542,19 +548,35 @@ function TextSheet({
     editor.current.setSelectionRange(start, start);
   }, [initial]);
   const { copied, copy: copyNow } = useCopied();
-  const copy = async () => {
-    if ((await copyNow(text)) === "copied") {
+  const [copyState, setCopyState] = useState<"copy" | "contact" | "manual" | null>(null);
+  const copy = async (button: "copy" | "contact" = "copy") => {
+    const result = await copyNow(text);
+    // An edit or Back while the clipboard was busy cancels this handoff.
+    if (link && editor.current?.value !== text) return false;
+    setCopyState(result === "copied" ? button : button === "contact" ? "manual" : null);
+    if (result === "copied") {
       setSaid(link ? REPORT_WORDS.copied : "Copied. Paste it into the AI assistant you use.");
       return true;
     }
     if (prompt.current) selectContents(prompt.current);
+    editor.current?.focus();
     editor.current?.select();
     setSaid(
-      link
-        ? "The report is selected. Copy it with your keyboard."
-        : "The prompt is selected. Copy it with your keyboard.",
+      button === "contact"
+        ? REPORT_WORDS.contactManual
+        : link
+          ? "The report is selected. Copy it with your keyboard."
+          : "The prompt is selected. Copy it with your keyboard.",
     );
     return false;
+  };
+  const contact = async () => {
+    // A second press after manual copy must work even if clipboard access stays blocked.
+    if (copyState === "manual") {
+      setCopyState(null);
+      setSaid("");
+    } else if (!(await copy("contact"))) return;
+    window.open(REPORT_CONTACT, "_blank", "noopener,noreferrer");
   };
   const github = async () => {
     if (!link || (link.paste && !(await copy()))) return;
@@ -563,7 +585,20 @@ function TextSheet({
   return (
     <div className="b-sheet get-help" data-testid={`help-${kind}-sheet`}>
       <header className="b-head">
-        <span />
+        {link ? (
+          <button
+            type="button"
+            className="icon-button b-back"
+            aria-label={REPORT_WORDS.back}
+            title={REPORT_WORDS.back}
+            data-testid="help-report-back"
+            onClick={() => onBack(text)}
+          >
+            <BackIcon />
+          </button>
+        ) : (
+          <span />
+        )}
         <h2 id="help-title" tabIndex={-1}>
           {link ? REPORT_WORDS.title : "AI prompt"}
         </h2>
@@ -592,6 +627,7 @@ function TextSheet({
               spellCheck={false}
               onChange={(event) => {
                 setText(event.target.value);
+                setCopyState(null);
                 setSaid("");
               }}
             />
@@ -622,41 +658,63 @@ function TextSheet({
           {said}
         </p>
       </div>
-      <footer className="b-foot b-actions">
-        {link && (
-          <p className="help-report-notice" id="help-report-notice">
-            {REPORT_WORDS.notice} {link.paste && REPORT_WORDS.paste}
-          </p>
-        )}
+      <footer className={link ? "b-foot help-report-actions" : "b-foot b-actions"}>
         <button
           type="button"
           className="button"
           data-variant="primary"
           data-b-focus
           data-testid={`help-${kind}-copy`}
+          aria-label={link ? REPORT_WORDS.copy : "Copy prompt"}
           ref={copyButton}
           onClick={() => void copy()}
         >
-          <CopyFace copied={copied}>{link ? REPORT_WORDS.copy : "Copy prompt"}</CopyFace>
+          <CopyFace copied={copied && copyState === "copy"}>
+            {link ? REPORT_WORDS.copy : "Copy prompt"}
+          </CopyFace>
         </button>
-        {link && (
+        {link ? (
+          <>
+            <div className="help-report-destination">
+              <button
+                type="button"
+                className="button"
+                aria-describedby="help-report-notice"
+                onClick={() => void github()}
+              >
+                {REPORT_WORDS.github}
+              </button>
+              <p className="help-report-notice" id="help-report-notice">
+                {REPORT_WORDS.notice} {link.paste && REPORT_WORDS.paste}
+              </p>
+            </div>
+            <div className="help-report-destination">
+              <button
+                type="button"
+                className="button"
+                aria-label={REPORT_WORDS.contact}
+                aria-describedby="help-report-private"
+                onClick={() => void contact()}
+              >
+                <CopyFace copied={copied && copyState === "contact"}>
+                  {REPORT_WORDS.contact}
+                </CopyFace>
+              </button>
+              <p className="help-report-notice" id="help-report-private">
+                {REPORT_WORDS.contactNotice}
+              </p>
+            </div>
+          </>
+        ) : (
           <button
             type="button"
             className="button"
-            aria-describedby="help-report-notice"
-            onClick={() => void github()}
+            data-testid="help-prompt-back"
+            onClick={() => onBack(text)}
           >
-            {REPORT_WORDS.github}
+            Back
           </button>
         )}
-        <button
-          type="button"
-          className="button"
-          data-testid={`help-${kind}-back`}
-          onClick={() => onBack(text)}
-        >
-          Back
-        </button>
       </footer>
     </div>
   );
