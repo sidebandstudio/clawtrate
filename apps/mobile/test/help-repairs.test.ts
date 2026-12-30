@@ -47,6 +47,9 @@ const native = vi.hoisted(() => ({
     >(),
 }));
 
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
   Platform: { OS: "ios", Version: "18.2" },

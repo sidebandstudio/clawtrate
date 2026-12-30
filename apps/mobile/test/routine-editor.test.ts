@@ -23,7 +23,11 @@ import { NATIVE_ACCENT } from "../src/components/ui.tsx";
 import { VerticalBarHost } from "../src/components/VerticalBar.tsx";
 import type { WindowShape } from "../src/presentation/panes.ts";
 
-const keyboard = vi.hoisted(() => ({ hidden: new Set<() => void>() }));
+const keyboard = vi.hoisted(() => ({
+  hidden: new Set<() => void>(),
+  changed: new Set<() => void>(),
+  frame: undefined as { screenY: number } | undefined,
+}));
 const screen = vi.hoisted(() => ({ fontScale: 1 }));
 /** The system's action sheets shown, each with what it offers and how to choose. */
 const sheets = vi.hoisted(
@@ -54,10 +58,16 @@ vi.mock("react-native", async () => ({
   Keyboard: {
     addListener: (event: string, listener: () => void) => {
       if (event === "keyboardDidHide") keyboard.hidden.add(listener);
-      return { remove: () => keyboard.hidden.delete(listener) };
+      if (event === "keyboardWillChangeFrame") keyboard.changed.add(listener);
+      return {
+        remove: () => {
+          keyboard.hidden.delete(listener);
+          keyboard.changed.delete(listener);
+        },
+      };
     },
     dismiss: vi.fn(),
-    metrics: () => undefined,
+    metrics: () => keyboard.frame,
   },
   Easing: {
     linear: (value: number) => value,
@@ -978,6 +988,49 @@ it("#6033: the form tints its pickers with an accent iOS draws in light or dark 
   expect(modifierOf(byId("routine-editor").props, "tint")).toEqual({
     dynamic: { light: themeFor("light").c.accent, dark: themeFor("dark").c.accent },
   });
+});
+
+it("#8285: the instruction fits whole lines above the keyboard and expands on blur without losing the draft", async () => {
+  await render(fixture({ routines: [] }));
+  await press("new-routine");
+  const field = () => byId("routine-instruction").props;
+  const text = "Water the garden.\n".repeat(12);
+  const measure = (y: number, height: number) => {
+    const sample = view!.root
+      .findByType(nativeType("Background.Content"))
+      .findByType(nativeType("Text"));
+    const layout = modifierOf(sample.props, "onGeometryChange") as (frame: {
+      y: number;
+      height: number;
+    }) => void;
+    layout({ y, height });
+  };
+  await act(async () => {
+    keyboard.frame = { screenY: 498 };
+    const form = modifierOf(byId("routine-editor").props, "onGeometryChange") as (frame: {
+      y: number;
+      height: number;
+    }) => void;
+    form({ y: 132, height: 400 });
+    measure(402, 262);
+    field().onFocusChange(true);
+  });
+  await typeText("routine-instruction", text);
+  expect(modifierOf(byId("routine-editor").props, "padding")).toEqual({ bottom: 34 });
+  expect(modifierOf(field(), "lineLimit")).toEqual({ min: 4, max: 4 });
+  await act(async () => {
+    keyboard.frame = { screenY: 812 };
+    keyboard.changed.forEach((update) => update());
+  });
+  expect(modifierOf(field(), "lineLimit")).toEqual({ min: 12, max: 12 });
+  await act(async () => measure(615, 745));
+  expect(modifierOf(field(), "lineLimit")).toEqual({ min: 3, max: 3 });
+  await act(async () => measure(790, 745));
+  expect(modifierOf(field(), "lineLimit")).toEqual({ min: 1, max: 1 });
+  await act(async () => field().onFocusChange(false));
+  keyboard.frame = undefined;
+  expect(modifierOf(field(), "lineLimit")).toEqual({ min: 3, max: 12 });
+  expect(fieldText("routine-instruction")).toBe(text);
 });
 
 it("#3473: New and Edit open as a system sheet with its own bar, titled for what they do, with their fields", async () => {

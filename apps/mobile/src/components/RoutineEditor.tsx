@@ -46,11 +46,12 @@ import {
   font,
   foregroundStyle,
   keyboardType,
-  lineLimit,
   listRowBackground,
   navigationBarTitleDisplayMode,
   navigationTitle,
+  onGeometryChange,
   onSubmit,
+  padding,
   pickerStyle,
   scrollContentBackground,
   scrollDismissesKeyboard,
@@ -102,6 +103,7 @@ import {
 } from "../../../../packages/ui/src/routines/schedule.ts";
 import { atStart, machineName } from "../../../../packages/ui/src/format.ts";
 import { allTimeZones, othersRoutine } from "../presentation/routines.ts";
+import { keyboardNow } from "../keyboard-now.ts";
 import type { RoutineDraft } from "../drafts.ts";
 import { useRuntime } from "../runtime.ts";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
@@ -109,7 +111,7 @@ import { useTheme } from "../theme/index.ts";
 import { RoutineTime } from "./RoutineTime.tsx";
 import { useSheetAnimation } from "./motion.ts";
 import { VerticalBarHost } from "./VerticalBar.tsx";
-import { NATIVE_ACCENT, SHEET_TURNS } from "./ui.tsx";
+import { MultilineField, NATIVE_ACCENT, SHEET_TURNS } from "./ui.tsx";
 
 /** A new routine may start from a filled form: a message's words (#5961). */
 export type RoutineEditorTarget =
@@ -188,6 +190,8 @@ function Field({
   onChange: (text: string) => void;
 }) {
   const text = useNativeState(value);
+  if (props.axis === "vertical")
+    return <MultilineField {...props} min={3} max={12} text={text} onTextChange={onChange} />;
   return <TextField {...props} text={text} onTextChange={onChange} />;
 }
 
@@ -307,6 +311,7 @@ export function RoutineEditor({
   const attempt = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const nameRef = useRef<TextFieldRef>(null);
+  const [covered, setCovered] = useState(0);
   const textRef = useRef<TextFieldRef>(null);
   const countRef = useRef<TextFieldRef>(null);
   const cronRef = useRef<TextFieldRef>(null);
@@ -1080,6 +1085,12 @@ export function RoutineEditor({
                 navigationTitle(mode.mode === "new" ? "New routine" : "Edit routine"),
                 navigationBarTitleDisplayMode("inline"),
                 scrollDismissesKeyboard("immediately"),
+                // Done floats over the form. Measure outside the padding so the inset cannot feed back.
+                padding({ bottom: covered }),
+                onGeometryChange(({ y, height }) => {
+                  const keyboard = keyboardNow();
+                  setCovered(keyboard ? Math.max(0, y + height - keyboard.screenY) : 0);
+                }),
                 ...look,
               ]}
             >
@@ -1171,11 +1182,7 @@ export function RoutineEditor({
                       axis="vertical"
                       value={draft.text}
                       onChange={(text) => set({ text })}
-                      modifiers={[
-                        lineLimit({ min: 3, max: 12 }),
-                        disabled(busy || !!theirs),
-                        ...onlyRead,
-                      ]}
+                      modifiers={[disabled(busy || !!theirs), ...onlyRead]}
                     />
                     {errors.text && (
                       <Text testID="routine-instruction-error" modifiers={danger}>

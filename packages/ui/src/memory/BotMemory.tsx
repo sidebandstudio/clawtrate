@@ -160,11 +160,13 @@ export function MemoryList({ rows, facts = false }: { rows: ReactNode[]; facts?:
 /** The page's head: Back, its name and the "i" that says when a change takes effect. */
 export function MemoryHead({
   name,
+  info = memoryInfo(name),
   title,
   busy,
   onBack,
 }: {
   name: string;
+  info?: string;
   title?: Ref<HTMLHeadingElement> | undefined;
   busy: boolean;
   onBack: () => void;
@@ -188,7 +190,7 @@ export function MemoryHead({
         </h3>
         <InfoTip id="memory-info" about={`${name}'s memory`} />
       </div>
-      <InfoCard id="memory-info">{memoryInfo(name)}</InfoCard>
+      <InfoCard id="memory-info">{info}</InfoCard>
     </>
   );
 }
