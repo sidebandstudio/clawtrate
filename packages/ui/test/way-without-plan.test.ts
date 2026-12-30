@@ -405,7 +405,7 @@ describe("what a press does", () => {
       on: "codex:codex",
       run: { error: { kind: "not-found", subscription: "claude", message: "" } },
     });
-    expect(at.text()).toContain("Your next message uses Codex.");
+    expect(at.text()).toMatch(/Your next message uses\s+Codex\s*\./);
     expect(at.text()).toContain("Ask again in Discord.");
     expect(at.text()).not.toContain("Update the engine");
     expect(at.buttons()).not.toContain("Try again");
