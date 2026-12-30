@@ -70,7 +70,7 @@ it("#8504: a reply links a known bot on this engine only, without using the supp
 it("#8504: opening a switch or Delete from a reply puts focus there without pressing it", () => {
   for (const [part, control] of [
     ["fast-mode", '[data-testid="bot-fast-mode-switch"]'],
-    ["delete", "[data-bs='delete-bot']"],
+    ["delete", '[data-bs="delete-bot"]'],
     ["mac-level", '[data-testid="bot-mac-level"] [role="radio"][aria-checked="true"]'],
     ["messages", '[data-testid="bot-messages"] button[aria-haspopup="menu"]'],
   ] as const) {
