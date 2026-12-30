@@ -666,7 +666,8 @@ export type BridgeCommand =
   /** Add, or with `remove` take back, this person's reaction on a message the task shows (F-283). */
   | { type: "setReaction"; key: string; messageId: string; emoji: string; remove: boolean }
   /** The "Turn time limit", in minutes, for every run this client starts (F-100). */
-  | { type: "setTurnLimit"; minutes: number }
+  // Direct paired sessions are already bound to one computer. A window must supply its stamp.
+  | { type: "setTurnLimit"; minutes: number; stamp?: HelloStamp }
   /** Whether the bots of an engine that was copied from another computer work there (`engineCopied`). */
   | { type: "answerCopied"; here: boolean; stamp: HelloStamp }
   /**
@@ -6437,7 +6438,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "setTurnLimit":
       if (typeof command.minutes !== "number" || !Number.isInteger(command.minutes))
         throw new Error("invalid turn limit");
-      return { type: "setTurnLimit", minutes: command.minutes };
+      return { type: "setTurnLimit", minutes: command.minutes, stamp: phoneStampOf(command.stamp) };
     case "answerCopied":
       only(command, ["type", "here", "stamp"]);
       if (typeof command.here !== "boolean") throw new Error("invalid answer");

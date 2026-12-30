@@ -5289,7 +5289,12 @@ export type ClientFrame =
   | ({ t: "hello"; protocol: number; pair: { code: string; name: string } } & PairSays)
   /** A work code, exchanged for a session with `work` alone; `name` is the machine's own. */
   | { t: "hello"; protocol: number; join: { code: string; name: string } }
-  | { t: "command"; id: string; kind: string; payload: Payload }
+  /**
+   * `since`, after a welcome that has `repeatsSince`, on a command sent again after its connection
+   * ended: the last sequence the app's shell had as the person pressed. One the engine never had is
+   * refused once what it sets was changed after that.
+   */
+  | { t: "command"; id: string; kind: string; payload: Payload; since?: number }
   /** Answered by `answer`; it never changes anything. */
   | { t: "read"; id: string; kind: string; payload: Payload }
   /** Answered by `answer`, at once; it changes something outside the record. */
@@ -5418,6 +5423,8 @@ export type ServerFrame =
       /** A person can schedule a message in a bot team's own chat (`checkin.team.create`). */
       teamRoutines?: true;
       routineSkip?: true;
+      /** A `command` sent again takes `since`. An engine without it refuses the whole frame. */
+      repeatsSince?: true;
       /** A bot here has `check_bot`, so one can be asked to fix what Get help found. */
       checksBots?: true;
       /**
@@ -5761,10 +5768,15 @@ export function decodeClientFrame(text: string): ClientFrame {
     }
     case "command":
     case "read":
-    case "call":
-      exactKeys(frame, ["t", "id", "kind", "payload"]);
+    case "call": {
+      const again = frame.t === "command" && "since" in frame;
+      exactKeys(frame, ["t", "id", "kind", "payload", ...(again ? ["since"] : [])]);
       if (!isObject(frame.payload)) return bad("A payload is an object.");
-      return { t: frame.t, id: name(frame.id), kind: name(frame.kind), payload: frame.payload };
+      return {
+        ...{ t: frame.t, id: name(frame.id), kind: name(frame.kind), payload: frame.payload },
+        ...(again && { since: count(frame.since, 0, "Bad since.") }),
+      };
+    }
     case "follow": {
       if (frame.stream === "shell") {
         const asks = {

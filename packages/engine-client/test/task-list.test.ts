@@ -727,7 +727,8 @@ it("#8366: only the commands that stop whatever runs are never repeated", () => 
   expect(repeats("botTeam.stop", { taskId: "t1" })).toBe(false);
   expect(repeats("bot.make.undo", { makeId: "m1" })).toBe(false);
   expect(repeats("task.archive", { taskId: "t1", stop: true })).toBe(false);
-  // Without `stop` the engine refuses a busy task.
-  expect(repeats("task.archive", { taskId: "t1", stop: false })).toBe(true);
+  // Without `stop` the engine refuses a busy task, and one used since (#8480).
+  const settle = { frame: { kind: "task.archive", payload: { taskId: "t1", stop: false } } };
+  expect(canRepeat(settle, { repeatsSince: true })).toBe(true);
   expect(repeats("turn.stop", { turnId: "r1" })).toBe(true);
 });
