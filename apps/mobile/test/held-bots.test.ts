@@ -534,6 +534,7 @@ describe("Computer use on Home", () => {
         await vi.advanceTimersByTimeAsync(SETTLE_MS);
       });
       expect(textOf(stop())).toBe("Try again");
+      expect(stop().props.accessibilityLabel).toMatch(/^Try again, Stop Otto, /);
       expect(native.announced).toEqual([unknown]);
       expect(stop().props.disabled).toBe(false);
       await press(stop());

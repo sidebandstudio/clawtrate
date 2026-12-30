@@ -132,7 +132,9 @@ export function MacSessionRow({
             testID="stop-mac"
             small
             label={error ? NOTICE_WORDS.tryAgain : "Stop run"}
-            spoken={redact(`${action.name}, ${mac}, ${chat}`)}
+            spoken={redact(
+              `${error ? `${NOTICE_WORDS.tryAgain}, ` : ""}${action.name}, ${mac}, ${chat}`,
+            )}
             disabled={busy}
             busy={busy}
             onPress={() => void stop()}
