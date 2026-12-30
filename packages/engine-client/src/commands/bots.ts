@@ -3,6 +3,8 @@
 import {
   cleanJob,
   CHANGE_NOT_SAVED,
+  COPY_REPLACED,
+  type CopyOrigin,
   CHANGED_WHILE_CHOOSING,
   EFFORT_CHANGED_ELSEWHERE,
   JOB_CHANGED,
@@ -244,6 +246,41 @@ export async function made(
     throw new Error(
       bot === undefined ? "The bot was not made." : botNotMadeLine(bot.failure, true),
     );
+  }
+}
+
+/** Hold every part of a copy to the original engine and bot, including reads after a wait. */
+export function copyOrigin(client: EngineClient, botId: string, source?: CopyOrigin): CopyOrigin {
+  const { gatewayId, copySource } = client.state.connection;
+  if (!copySource)
+    throw new Error("Update Clawtrate on this computer before duplicating or exporting a bot.");
+  const bot = client.bot(botId);
+  if (source && source.gatewayId !== gatewayId) throw new Error(CHANGED_WHILE_CHOOSING);
+  if (
+    bot?.botSequence === undefined ||
+    bot.status === "removed" ||
+    (source && (source.createdAt !== bot.createdAt || source.botSequence !== bot.botSequence))
+  )
+    throw new Error(COPY_REPLACED);
+  return { gatewayId, createdAt: bot.createdAt, botSequence: bot.botSequence };
+}
+
+export async function readForCopy(
+  client: EngineClient,
+  kind: string,
+  botId: string,
+  source: CopyOrigin,
+  fields: { name?: string; names?: string[] } = {},
+) {
+  const copySource = copyOrigin(client, botId, source);
+  const read = client.readNow(kind, { botId, copySource, ...fields });
+  if (read === null) throw new Error(CHANGED_WHILE_CHOOSING);
+  try {
+    return await read;
+  } catch (error) {
+    if (error instanceof EngineRefusal && error.reason === BOT_REPLACED)
+      throw new Error(COPY_REPLACED, { cause: error });
+    throw error;
   }
 }
 
@@ -663,13 +700,17 @@ export const BOT_COMMANDS = {
   },
   async checkBotReferences(command, { client }) {
     const { botId, names } = command;
-    return (await client.read("bot.references.check", { botId, names })) as {
-      files: ReferenceNow[];
-    };
+    const read = command.source
+      ? readForCopy(client, "bot.references.check", botId, command.source, { names })
+      : client.read("bot.references.check", { botId, names });
+    return (await read) as { files: ReferenceNow[] };
   },
   async readBotReference(command, { client }) {
     const { botId, name } = command;
-    return (await client.read("bot.reference", { botId, name })) as { name: string; text: string };
+    const read = command.source
+      ? readForCopy(client, "bot.reference", botId, command.source, { name })
+      : client.read("bot.reference", { botId, name });
+    return (await read) as { name: string; text: string };
   },
   async addBotReference(command, { client }) {
     heldTo(client, command.stamp);

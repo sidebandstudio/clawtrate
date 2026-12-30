@@ -630,7 +630,7 @@ describe("the archive of what a bot forgot", () => {
     const first = "- [Hall](https://example.com/a)\n";
     const last = "- [Hall](https://example.com/b)\n";
     writeFileSync(file, first + last);
-    forget(place, id, TASK, "bot", "Hall", { ...READER, botId: id }, 2000);
+    forget(place, id, TASK, "bot", "[Hall](https://example.com/a)", { ...READER, botId: id }, 2000);
     expect(readFileSync(file, "utf8")).toBe(last);
     restore(place, id, "turn-2", "Hall");
     expect(readFileSync(file, "utf8")).toBe(first + last);
@@ -709,8 +709,8 @@ describe("the archive of what a bot forgot", () => {
     const file = join(botsRoot, id, "MEMORY.md");
     const content = "- [Hall](https://example.com/a)\n- [Hall](https://example.com/b)\n";
     writeFileSync(file, content);
-    for (const turnId of ["turn-2", "turn-3"])
-      forget(place, id, TASK, "bot", "Hall", { ...READER, botId: id, turnId }, 2000);
+    forget(place, id, TASK, "bot", "[Hall](https://example.com/a)", { ...READER, botId: id }, 2000);
+    forget(place, id, TASK, "bot", "Hall", { ...READER, botId: id, turnId: "turn-3" }, 2000);
     for (const turnId of turns) restore(place, id, turnId, "Hall");
     expect(readFileSync(file, "utf8").split("\n").toSorted()).toEqual(
       content.split("\n").toSorted(),

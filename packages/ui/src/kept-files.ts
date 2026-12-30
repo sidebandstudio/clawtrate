@@ -36,6 +36,8 @@ export type Attached = {
   file: File | null;
   /** The host's id once it holds the file, or the engine's (`onEngine`). */
   info: AttachmentInfo | null;
+  /** A question refused at the weekly limit keeps the file and page it was written for. */
+  reading?: { key: string; page: number | null };
   /** The engine keeps it with this draft, under `info`'s id. */
   onEngine?: true;
   /** This device's disk has it under `info`'s id: it is there after a restart. */

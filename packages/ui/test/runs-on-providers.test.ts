@@ -1243,6 +1243,13 @@ describe("a bot whose subscription is used up", () => {
     );
   });
 
+  it("#7963: a limit on another computer never takes the local default account's reset", () => {
+    const state = recordWith({ claude: UNTIL });
+    const run = failed("usage-limit", UNTIL, "claude");
+    expect(matched(state, run)).toBe("claude:claude");
+    expect(usedUpOf({ ...run, failedOn: "air" }, state.accounts.accounts, NOW)).toBeNull();
+  });
+
   it("never takes a run that names no subscription for one that is out", () => {
     // A turn an engine from before kept: which one it ran on is unknown, so the not-run card.
     expect(matched(recordWith({ work: UNTIL }), failed("usage-limit", UNTIL, null))).toBeNull();
