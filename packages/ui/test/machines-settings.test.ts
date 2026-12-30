@@ -37,6 +37,7 @@ import {
   type Machine,
   type Refused,
 } from "../src/setup/MachinesSection.tsx";
+import { writeDraft } from "../src/kept-drafts.ts";
 import { joinedWith } from "../src/ThisMacPhone.tsx";
 
 vi.mock("react", async (importOriginal) => {
@@ -512,6 +513,16 @@ describe("an SSH machine's phone", () => {
     ],
     ["phone-code-failed", "Couldn't make a code. Press Try again.", "Try again"],
     ["failed", "Couldn't make a code. Press Try again.", "Try again"],
+    [
+      "key-gone",
+      "homelab lost the key your devices check. To add a device, make a new key. Devices that check the old key must then be connected again.",
+      "Make a new key",
+    ],
+    [
+      "key-unreadable",
+      "Clawtrate can't read the key your devices check on homelab. Restart homelab first. If that doesn't help, make a new key. Every device then has to be added again.",
+      "Try again",
+    ],
   ])(
     "%s: the row's grey line in its words, with its one button where it is",
     (state, line, button) => {
@@ -830,7 +841,10 @@ describe("#3973: several computers over SSH", () => {
     (kind, found) => {
       const way =
         kind === "code" ? "make a setup code there and paste it here" : "press Connect again";
-      const then = kind === "code" ? "paste a new setup code here" : "press Connect again";
+      const then =
+        kind === "code"
+          ? ". If that doesn't help, make a new key there, in Settings › Computers. Then paste a new setup code here."
+          : ", then press Connect again. If that doesn't help, make a new key.";
       const [word, title, line] =
         found === "other"
           ? [
@@ -841,7 +855,7 @@ describe("#3973: several computers over SSH", () => {
           : [
               "No key",
               "studio has no key to show",
-              `Clawtrate checks a computer's key before it signs in. Update and restart Clawtrate on studio first. If that doesn't help, make a new key there, in Settings › Computers or with this command in Terminal. Then ${then}.`,
+              `Clawtrate checks a computer's key before it signs in. Update and restart Clawtrate on studio first${then}`,
             ];
       const wait = { since: 1, failed: 1, gaveUp: { why: "key", found } } as const;
       const entry = {
@@ -870,7 +884,14 @@ describe("#3973: several computers over SSH", () => {
         expect(html).toContain(`${line}<`);
         expect(html).toContain(kind === "code" ? ">Paste a setup code<" : ">Connect again<");
         const command = "clawtrate-engine pair --new-key";
-        expect(html.replace(/<[^>]*>/g, "").includes(command)).toBe(found === "none");
+        // Over SSH its key is made from here; else the command stands behind Other ways alone.
+        const none = found === "none";
+        const [open, closed] = html.split("<details");
+        expect(open!.replace(/<[^>]*>/g, "")).not.toContain(command);
+        expect(closed?.replace(/<[^>]*>/g, "").includes(command) ?? false).toBe(
+          none && kind === "code",
+        );
+        expect(html.includes(">Make a new key<")).toBe(none && kind === "ssh");
         for (const button of [">Retry<", ">Try now<", ">Try again<", ">Switch<"])
           expect(html).not.toContain(button);
       }
@@ -1111,6 +1132,38 @@ describe("#4082: removing any computer", () => {
     // Another computer's bots are shown: what is known is that one's.
     expect(sheet(null, { thisMac: true, kind: "code" }, { joining })).not.toContain(back);
     expect(sheet(null, { current: true }, { joining })).not.toContain(back);
+  });
+
+  it("#7086: with a message typed there and not sent, Remove says it goes too, for each kind of computer, and never otherwise", () => {
+    const goes = "Messages you haven't sent there go too, with their files.";
+    const homes = ["e-studio", "e-other"].map((gatewayId) => ({ id: gatewayId, gatewayId }));
+    const state = { botHomes: homes as unknown as NonNullable<ClawtrateState["botHomes"]> };
+    const kinds: Partial<Machine>[] = [
+      { kind: "ssh" },
+      { kind: "code" },
+      { kind: "code", thisMac: true },
+    ];
+    const says = (home: string) =>
+      kinds.map((each) => sheet(null, { ...each, homeId: home }, state).includes(goes));
+    expect(says("e-studio")).toEqual([false, false, false]);
+    writeDraft("engine:e-studio|t1", "Water the beds");
+    try {
+      expect(says("e-studio")).toEqual([true, true, true]);
+      expect(says("e-other")).toEqual([false, false, false]);
+      // After one that failed, Only remove it from here takes them along as well.
+      const failed = sheet(
+        { state: "remove-failed", at: "reach" } as MachineResult,
+        { homeId: "e-studio" },
+        state,
+      );
+      expect(failed).toContain("Only remove it from this Mac");
+      expect(failed).toContain(goes);
+      // The same engine added twice: its other entry keeps them.
+      const twice = [...homes, { id: "again", gatewayId: "e-studio" }] as unknown as BotHome[];
+      expect(sheet(null, { homeId: "e-studio" }, { botHomes: twice })).not.toContain(goes);
+    } finally {
+      writeDraft("engine:e-studio|t1", "");
+    }
   });
 
   it("#5163: this Mac is small in the question, and has its capital where it begins a sentence", () => {

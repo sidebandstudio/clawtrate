@@ -67,6 +67,7 @@ import {
 import {
   applyEvents,
   applyLive,
+  applyTrying,
   earlierFrom,
   fromSnapshot,
   excerptWithoutOwn,
@@ -78,6 +79,7 @@ import {
   withEarlier,
   withSkipped,
   withoutOwn,
+  withoutTrying,
   type EarlierPage,
   type TaskRecord,
 } from "./fold/record.ts";
@@ -720,7 +722,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     )
       return;
     // Live pieces are ephemeral to an active follow; drop them before caching.
-    const kept = Object.keys(record.live).length > 0 ? { ...record, live: {} } : record;
+    const kept = withoutTrying(
+      Object.keys(record.live).length > 0 ? { ...record, live: {} } : record,
+    );
     cachedRecords.delete(taskId);
     cachedRecords.set(taskId, kept);
     if (cachedRecords.size > cacheClosedTasks) {
@@ -1085,6 +1089,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // And that it reads a routine's mark for its bot's daily run limit: no other app is sent it.
         // And whether its cards for T3 Code show the whole message: no other app is offered a yes.
         // And whether its card shows a draft a bot asks to save: no other app is sent its words.
+        // And that it reads that a run's model is asked again: no other app is sent it.
         // And whether it shows a code to be marked as the owner's own.
         // And that it joins the pieces of a long frame: any other app is sent it whole.
         // And that it reads `settledPrompt`: any other app gets the chat again in place of the answer.
@@ -1104,6 +1109,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             progress: readsProgress,
             mailFiles: showsMailFiles,
             dailyNotRun: true,
+            tryingAgain: true,
             briefOutcomes: true,
             t3Code: showsT3Code,
             markCode: showsMarkCode,
@@ -1345,11 +1351,19 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         const fold = () =>
           setRecord(
             frame.taskId,
-            frame.t === "task.live" ? applyLive(held, frame) : applyEvents(held, frame.events),
+            frame.t === "task.live"
+              ? applyLive(held, frame)
+              : applyEvents(catchUp ? withoutTrying(held) : held, frame.events),
             catchUp,
           );
         if (catchUp) fold();
         else asNews(fold);
+        return;
+      }
+      case "task.trying-again": {
+        const held = records.get(frame.taskId);
+        if (held !== undefined && follows.has(frame.taskId))
+          setRecord(frame.taskId, applyTrying(held, frame.turnId, frame.trying));
         return;
       }
       case "join.waiting": {

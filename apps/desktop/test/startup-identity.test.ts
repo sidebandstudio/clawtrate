@@ -689,6 +689,17 @@ describe("this Mac's background engine as the app starts", () => {
     expect(computers.mock.calls[0]![0].left).toBe(left);
   });
 
+  it.each([true, false])(
+    "#7244: notifications know if the app joined an engine that stays running at Quit (joined: %s)",
+    async (joined) => {
+      const start = vi.spyOn(await import("../src/main/notifications.ts"), "startNotifications");
+      onTestFinished(() => start.mockRestore());
+      await switchedOn(true, true, joined);
+      await vi.waitFor(() => expect(start).toHaveBeenCalled());
+      expect(start.mock.calls[0]![0].joined).toBe(joined);
+    },
+  );
+
   it("#4124: with one joined the app's own engine isn't started, the menu bar has Clawtrate, and a quit asks nothing", async () => {
     recorded.tasks = { a: [{ key: "one", botId: "a", status: "running" } as Task] };
     const { engine, stop } = await switchedOn(true, true, true);

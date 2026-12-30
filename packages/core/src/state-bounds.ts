@@ -2155,6 +2155,7 @@ const task = flagged<Task>()({
     byOwner: FLAG,
     setting: ENUM,
     live: FLAG,
+    endsWithRun: FLAG,
     stopAsking: FLAG,
     inWords: FLAG,
     title: text(MAX_ASKING_CALL_CHARS),
@@ -2191,6 +2192,7 @@ const task = flagged<Task>()({
   filesRev: NUMBER,
   noMessages: FLAG,
   cutOff: FLAG,
+  endedAs: ENUM,
   waitsForReset: FLAG,
   notTriedAgain: object<NonNullable<Task["notTriedAgain"]>>()({
     turnId: ID,

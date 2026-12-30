@@ -66,7 +66,7 @@
   - heading "Clawtrate asks this Mac to keep" [level=3]
   - list:
     - listitem: Your 2 saved apps stay in Apps (Workouts, Shopping list).
-    - listitem: Its tasks and routines stay on this computer's disk
+    - listitem: Its tasks, with the files sent in them, and its routines
     - listitem: Its folder, with its job, instructions, memory, skills and files
     - listitem: What Pip said in other bots' tasks
   - contentinfo:
