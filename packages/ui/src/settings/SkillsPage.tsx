@@ -866,6 +866,7 @@ export function useSkillsSection({
     press(`${place} delete`, "ask", async () => {
       let undoIt: () => Promise<void>;
       let gone: DeletedSkill | undefined;
+      let line = W.deletedNow(of.skill.name);
       const refused = async (failure: unknown): Promise<never> => {
         await load();
         await readText(of).catch(() => null);
@@ -887,7 +888,7 @@ export function useSkillsSection({
       } else {
         const { botId, name } = of.skill;
         const to = { botId, name, stamp: await stamp() };
-        const { archived } = await bridge
+        const { archived, keptOther } = await bridge
           .invoke({
             type: "removeBotSkill",
             ...to,
@@ -895,6 +896,7 @@ export function useSkillsSection({
             ...(seen.made !== undefined && { made: seen.made }),
           })
           .catch(refused);
+        if (keptOther) line = W.keptOther(name);
         undoIt = async () =>
           bridge.invoke({ type: "restoreBotSkill", botId, archived, stamp: await stamp() });
       }
@@ -911,7 +913,7 @@ export function useSkillsSection({
       tell({
         of: list,
         at: "list",
-        text: W.deletedNow(of.skill.name),
+        text: line,
         while: of.kind === "own" ? { botId: of.skill.botId } : { deletedId: of.skill.id },
         undo: async () => {
           await undoIt();

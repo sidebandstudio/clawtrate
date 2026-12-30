@@ -76,6 +76,10 @@ function givenAt(context: ToolContext, path: string) {
 export const outgoingName = (context: ToolContext, path: string): string =>
   givenAt(context, path)?.name ?? basename(path);
 
+/** The names on the way to the file at `path`, its own last: a given file's own alone. */
+export const outgoingParts = (context: ToolContext, path: string): readonly string[] =>
+  isAbsolute(path) ? [outgoingName(context, path)] : path.split(/[\\/]/);
+
 /** The bytes of a file the person gave: never the ones given once the bot's copy of them changed. */
 function givenBytes(
   context: ToolContext,

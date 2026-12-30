@@ -4,6 +4,7 @@
 import {
   longRestartLine,
   notBackLine,
+  type BotHome,
   type ClawtrateState,
   type EngineUpdateDetail,
   type EngineUpdateFailure,
@@ -45,6 +46,10 @@ export const restartingSaid = (connection: ClawtrateState["connection"]): string
   const there = updatedElsewhere(connection);
   return there === null ? ENGINE_RESTARTING : restartingOn(there);
 };
+
+/** Of a computer that isn't connected: it restarts on its update, so nothing is to be pressed. */
+export const restarts = ({ engineUpdate }: Pick<BotHome, "engineUpdate">): boolean =>
+  engineUpdate?.phase === "restarting";
 
 /** An update that went through, with the name of the computer it was on (`updatedElsewhere`). */
 export type EngineResult = { to: string; there: string | null };
