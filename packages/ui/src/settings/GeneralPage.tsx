@@ -7,9 +7,8 @@ import { useClawtrateState, useCommand } from "../bridge.tsx";
 import { TimerIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { machineName } from "../format.ts";
-import { ABOUT_YOU } from "../memory/memory-groups.ts";
+import { ABOUT_YOU, ABOUT_YOU_ROW_LINE, factsWord } from "../memory/memory-groups.ts";
 import { unmarkedChangeWords } from "../others-chat-words.ts";
-import { ABOUT_YOU_ROW_LINE, factsWord } from "./AboutYouPage.tsx";
 import { AboutYouIcon } from "./page-icons.tsx";
 import {
   SettingsCard,
@@ -18,6 +17,7 @@ import {
   SettingsPage,
   SettingsRow,
 } from "./parts.tsx";
+import { validMinutes, TURN_LIMIT as T } from "./turn-limit.ts";
 import "./GeneralPage.css";
 
 export function GeneralPage({
@@ -73,12 +73,12 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
   // nobody marked is shown how to mark it.
   const { onlyReads } = state.connection;
   const fixed = onlyReads === true || state.connection.cantSetTurnLimit === true;
-  const title = "Stop a reply that runs longer than";
+  const title = T.title;
   const commit = () => {
     if (draft === null) return;
     const next = Number(draft);
-    if (!Number.isInteger(next) || next < 1 || next > 1440) {
-      setError("Use a whole number of minutes from 1 to 1440.");
+    if (!validMinutes(next)) {
+      setError(T.invalid);
       return;
     }
     setError(null);
@@ -107,9 +107,9 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
           onlyReads
             ? unmarkedChangeWords(state.connection)
             : fixed
-              ? "Only the owner can change this."
+              ? T.owner
               : engine
-                ? "For every bot, whichever device started the reply."
+                ? T.all
                 : "For replies started on this device."
         }
         testId="turn-limit-row"
@@ -152,7 +152,7 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
       </SettingsRow>
       <InfoCard id="turn-limit-note">
         {engine
-          ? `At the limit Clawtrate stops the reply so it doesn't hang. The reply ends with a note naming the limit; send a message to pick up where it left off. It applies to every reply on ${machineName(state.connection)}, whichever device started it, also to one that is running now: a lower limit can stop it at once.`
+          ? T.note(machineName(state.connection))
           : "At the limit Clawtrate asks the gateway to stop the reply, so it doesn't hang. Once the gateway confirms, the reply ends with a note naming the limit. Send a message to pick up where it left off. It applies to replies this device starts."}
       </InfoCard>
       {error && (

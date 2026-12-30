@@ -1,9 +1,16 @@
 import { createRequire } from "node:module";
-import { initialState, type Bot, type Task } from "@clawtrate/core";
+import {
+  badgeCount,
+  emptyActivity,
+  initialState,
+  type Transcript,
+  type Bot,
+  type Task,
+} from "@clawtrate/core";
 import { createElement } from "react";
 import { describe, expect, it } from "vitest";
 import { useSelection } from "../src/selection.ts";
-import { badgeCount, isUnread, markSeen } from "../src/unread.ts";
+import { isUnread, markSeen, unreadReplies } from "../src/unread.ts";
 
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
@@ -21,6 +28,80 @@ const task = (updatedAt: number, unread = true): Task => ({
   updatedAt,
   status: "done",
   unread,
+});
+
+it("#6366: Unread includes my marks in shared chats and keeps decisions separate", () => {
+  const bot = {
+    id: "otto",
+    name: "Otto",
+    emoji: null,
+    avatarUrl: null,
+    theme: null,
+    model: null,
+    isDefault: false,
+  };
+  const other = { ...task(1), cantWrite: true as const };
+  const mine = { ...task(2), key: "agent:otto:mine" };
+  const post: Task = {
+    ...task(3),
+    key: "agent:otto:post",
+    serviceWaits: [{ seq: 1, stands: "post", service: "slack", place: null, at: 3 }],
+  };
+  const empty = { ...task(4), key: "agent:otto:empty", noMessages: true as const };
+  const marked = { ...empty, key: "agent:otto:marked", unreadMarker: 4 };
+  const shared = { ...other, key: "shared", whose: { name: "Robin" }, unreadMarker: 5 };
+  const asking: Task = { ...marked, key: "asking", status: "running", openRequests: ["ask"] };
+  const queued: Task = { ...asking, key: "queued", status: "queued" };
+  const unknown: Task = { ...marked, key: "unknown", status: "running" };
+  const state = {
+    ...initialState,
+    tasksByBot: { otto: [marked, empty, other, mine, post, shared, asking, queued, unknown] },
+  };
+  expect(unreadReplies([bot], state, {}, null)).toEqual([
+    { bot, task: shared },
+    { bot, task: mine },
+    { bot, task: marked },
+  ]);
+  expect(unreadReplies([bot], state, markSeen({}, shared), mine.key)).toEqual([
+    { bot, task: marked },
+  ]);
+
+  for (const status of ["running", "queued"] as const) {
+    const whole = { ...mine, status, openRequests: [] };
+    const partial = { ...whole, key: "partial", replyInProgress: true as const };
+    const working = { ...state, tasksByBot: { otto: [whole, partial] } };
+    expect(unreadReplies([bot], working, {}, null)).toEqual([{ bot, task: whole }]);
+  }
+
+  const chat: Transcript = {
+    ...emptyActivity,
+    sessionKey: unknown.key,
+    status: "ready",
+    loadedAt: 7,
+    items: [],
+    runs: [],
+    live: null,
+    linkedRuns: {},
+    interSession: [],
+    mcpTools: {},
+    hasMore: false,
+    error: null,
+  };
+  const listed = (history: Transcript) =>
+    unreadReplies(
+      [bot],
+      {
+        ...state,
+        connection: { ...state.connection, connectedAt: 7 },
+        tasksByBot: { otto: [unknown] },
+        transcripts: { [unknown.key]: history },
+      },
+      {},
+      null,
+    );
+  expect(listed({ ...chat, behind: true })).toEqual([]);
+  expect(listed({ ...chat, loadedAt: 6 })).toEqual([]);
+  expect(listed(chat)).toEqual([{ bot, task: unknown }]);
 });
 
 describe("unread dots (C7)", () => {

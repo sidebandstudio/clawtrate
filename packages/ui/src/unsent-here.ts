@@ -7,7 +7,9 @@
 // itself, as all added files do.
 
 import { useSyncExternalStore } from "react";
+import { RECORDING_DRAFT } from "@clawtrate/core";
 import { atRisk, onEntryCopy } from "./apps/entry-copy.ts";
+import { isPageDraft } from "./bots/page-drafts.ts";
 import { onUnkept, unkeptDrafts } from "./kept-drafts.ts";
 import { heldQuoteCount, onQuotes, quotePlaces } from "./quotes.ts";
 import { followTyped } from "./typed-words.ts";
@@ -22,12 +24,23 @@ const words = new Map<string, number>();
 const onDisk = new Set<string>();
 const HOUR_MS = 60 * 60_000;
 const pages = new Map<symbol, number>();
-/** The recording: under way or waiting on screen, or the key of the draft it waits for. */
-let recording: string | boolean = false;
+/** The draft a recording waits for. A live dictation can be in a different chat. */
+let recording: string | null = null;
+let dictating = false;
 const listeners = new Set<() => void>();
 const tellAll = () => {
   for (const listener of [...listeners]) listener();
 };
+
+// Entries refused before they could wait have no disk copy. Count them once per app,
+// however many places show its form.
+const refused = new Map<string, number>();
+export function holdRefused(app: string, count: number) {
+  if ((refused.get(app) ?? 0) === count) return;
+  if (count) refused.set(app, count);
+  else refused.delete(app);
+  tellAll();
+}
 
 /**
  * A composer's files not yet sent, and how many of them a restart loses; zero when it is cleared or
@@ -84,10 +97,11 @@ export function pageEditsHere() {
   };
 }
 
-/** A dictation under way, or a recording that waits: on screen, or for a draft that isn't. */
-export function holdRecording(holds: string | boolean): void {
-  if (recording === holds) return;
-  recording = holds;
+/** A recording that waits, on screen or elsewhere, and whether dictation is under way. */
+export function holdRecording(key: string | null, live = false): void {
+  if (recording === key && dictating === live) return;
+  recording = key;
+  dictating = live;
   tellAll();
 }
 
@@ -148,7 +162,7 @@ export function tasksListed(engineId: string, keys: readonly string[], whole: bo
   const waiting = [
     ...files.keys(),
     ...unkeptDrafts().keys(),
-    ...(typeof recording === "string" ? [recording] : []),
+    ...(recording !== null ? [recording] : []),
     ...quotePlaces().map(({ gatewayId, taskKey }) => engineKey(gatewayId, taskKey)),
   ];
   return [...before].filter(
@@ -172,8 +186,10 @@ export const reachable = (key: string): boolean => {
   return engineId === undefined || listed === null || listed.has(engineId);
 };
 
+const waitingKey = () => (recording !== null && reachable(recording) ? recording : null);
 const holdsAny = () =>
-  (typeof recording === "string" ? reachable(recording) : recording) ||
+  dictating ||
+  waitingKey() !== null ||
   [...files.keys()].some(reachable) ||
   quotePlaces().some(({ gatewayId, taskKey }) => reachable(engineKey(gatewayId, taskKey)));
 
@@ -188,7 +204,7 @@ function subscribe(listener: () => void) {
 
 /** A missing list or a bot that can be restored doesn't establish that a task was deleted. */
 const waiting = (): "gone" | "elsewhere" | null =>
-  typeof recording === "string" ? (gone.has(recording) ? "gone" : "elsewhere") : null;
+  recording !== null ? (gone.has(recording) ? "gone" : "elsewhere") : null;
 export function useWaitingRecording() {
   return useSyncExternalStore(subscribe, waiting, waiting);
 }
@@ -196,12 +212,13 @@ export function useWaitingRecording() {
 const read = () =>
   `${[...onlyHere.values()].reduce((a, b) => a + b, 0)}|${heldQuoteCount()}|${pages.size}`;
 
-/** Which files, passages and page edits a restart would discard, drawn again as they change. */
-export function useUnsentHere(): { files: number; passages: number; page: boolean } {
+/** What a restart would discard, drawn again as it changes. */
+export function useUnsentHere() {
   const [count, passages, edited] = useSyncExternalStore(subscribe, read, read)
     .split("|")
     .map(Number);
-  return { files: count!, passages: passages!, page: Boolean(edited) };
+  const waiting = useSyncExternalStore(subscribe, waitingKey, waitingKey);
+  return { files: count!, passages: passages!, page: Boolean(edited), recording: waiting };
 }
 
 /** Of `words`: a sheet's, until they are saved or discarded, and a bot's instructions with no room. */
@@ -209,16 +226,25 @@ const hasPlace = (key: string) =>
   /^(?:sheet |suggested-bot$|engine:)/.test(key) && !onDisk.has(key);
 
 /**
- * The keys of the words and passages a restart loses: those the browser's storage didn't take, and
- * those in a sheet that only this window keeps. A secret answer, never kept on purpose, isn't
- * among them.
+ * The drafts this window alone holds, and since when: `Infinity` for one with no room to be kept, as
+ * is a text on a page of Settings that is too long (`NOT_KEPT`). No secret is ever typed there.
+ */
+const unkeptHere = () =>
+  [...unkeptDrafts()].map(([key, at]) => [key, isPageDraft(key) ? Infinity : at] as const);
+
+/**
+ * What a quit loses: words and passages that only this window keeps, and the draft key of a
+ * waiting recording. A secret answer, never kept on purpose, isn't among them.
  */
 const lostHere = (): string[] => {
-  const drafts = [...unkeptDrafts()].flatMap(([key, at]) => (at === Infinity ? [key] : []));
+  const drafts = unkeptHere().flatMap(([key, at]) => (at === Infinity ? [key] : []));
   const passages = quotePlaces().map(({ gatewayId, taskKey }) => engineKey(gatewayId, taskKey));
-  return [
+  const lost = [
     ...new Set([...drafts, ...passages, ...sends.values(), ...[...words.keys()].filter(hasPlace)]),
   ].filter(reachable);
+  const key = waitingKey();
+  if (key !== null) lost.push(RECORDING_DRAFT + key);
+  return lost;
 };
 
 /**
@@ -237,10 +263,10 @@ export function followUnsent(
   let toldEntries = 0;
   const typed = doc && followTyped(doc, () => look());
   const look = () => {
-    const unkept = [...unkeptDrafts()].flatMap(([key, at]) => (reachable(key) ? [at] : []));
+    const unkept = unkeptHere().flatMap(([key, at]) => (reachable(key) ? [at] : []));
     const since = Math.max(typed?.since() ?? 0, ...words.values(), ...pages.values(), ...unkept);
     const lost = lostHere();
-    const entries = atRisk();
+    const entries = atRisk() + [...refused.values()].reduce((sum, count) => sum + count, 0);
     const unsent =
       entries > 0 || holdsAny() || since === Infinity || (since > 0 && since - (since % HOUR_MS));
     if (unsent === told && toldLost === lost.join("\n") && toldEntries === entries) return;

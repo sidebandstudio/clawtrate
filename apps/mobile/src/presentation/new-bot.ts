@@ -3,6 +3,8 @@ import {
   AVATAR_FAMILIES,
   AVATAR_PARTS,
   sameStamp,
+  cleanJob,
+  encodeAvatarChoice,
   type ClawtrateState,
   firstChoice,
   pictureWithChoice,
@@ -11,12 +13,14 @@ import {
   type AccountsState,
   type AvatarChoice,
   type BotCreationState,
+  type BotMade,
+  type BridgeSession,
   type BotTeamPress,
   type BridgeCommand,
   type GatewayAccount,
   type GatewayStamp,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import {
   createCommand,
   createOutcome,
@@ -42,6 +46,7 @@ import {
   sharedAccounts,
 } from "../../../../packages/ui/src/bots/words.ts";
 import { atStart, engineMachine } from "../../../../packages/ui/src/format.ts";
+import type { Drafts } from "../drafts.ts";
 import { refusalWords } from "./composer.ts";
 
 export const STARTER = firstChoice("clawling", "blue");
@@ -108,15 +113,16 @@ export type NewBotDraft = {
   name: string;
   job: string;
   submittedJob: { text: string; gatewayId: string; name: string; botId: string | null } | null;
-  /** Null until New bot opens and gives it `firstLook`. */
+  /** Null until the first edit keeps the look New bot opened with. */
   picture: AvatarChoice | null;
   account: string | null;
   /** Unset: it asks before changes. */
   permissions?: "full" | "ask";
-  /** The Create a press sent on the engine and no answer ended (`engineCreate`). */
-  tried: TriedCreate | null;
-  /** The card of a bot's suggestion it was opened from, which its Create names. */
-  suggested?: BotTeamPress | undefined;
+  /** The command id stays with the press, even if the models change while the phone is away. */
+  tried: string | null;
+  /** A refused card (null) becomes an ordinary draft ahead of the person's own. */
+  suggested?: BotTeamPress | null;
+  parked?: boolean;
 };
 
 export const freshNewBot = (): NewBotDraft => ({
@@ -167,55 +173,101 @@ export function newBotSetup(
   return ask && !automatic ? { ...ask, state: "unasked" as const } : ask;
 }
 
-export function useNewBotDraft(gatewayId: string | null) {
-  const [draft, setDraft] = useState(freshNewBot);
-  // The person's own draft, put by while New bot holds a bot's suggestion.
-  const own = useRef<NewBotDraft | null>(null);
-  // Each suggestion as it was when New bot was left, by its card, until its bot is made (#5864).
-  const suggestions = useRef(new Map<string, NewBotDraft>());
-  const cardOf = ({ messageId, proposalId }: BotTeamPress) =>
-    JSON.stringify([messageId, proposalId]);
-  const [gateway, setGateway] = useState(gatewayId);
-  if (gatewayId !== null && gatewayId !== gateway) {
-    setGateway(gatewayId);
-    // The card is on the engine it was read from: what was filled in stays, as the person's own.
-    if (gateway !== null)
-      setDraft((current) => ({
-        ...current,
-        account: null,
-        submittedJob: null,
-        suggested: undefined,
-      }));
-  }
-  const ownAgain = (current: NewBotDraft, otherwise: NewBotDraft) =>
-    current.suggested ? (own.current ?? freshNewBot()) : otherwise;
+export function useNewBotDraft(
+  connection: ClawtrateState["connection"],
+  {
+    drafts,
+    send,
+    redact,
+  }: { drafts: Drafts; send: BridgeSession["apply"]; redact: (text: string) => string },
+) {
+  const { gatewayId, target, connectedAt, status, pairingId } = connection;
+  const { key } = drafts.place(connection, JSON.stringify(["new-bot", pairingId]));
+  const forms = () => drafts.newBots(key) ?? [];
+  const read = () => forms().find((each) => !each.parked);
+  const draft = useSyncExternalStore(drafts.subscribe, read) ?? freshNewBot();
+  const save = (next: NewBotDraft | null) => {
+    const current = read();
+    const rest = forms().filter((each) => each !== current);
+    return drafts.setNewBots(key, next ? [next, ...rest] : rest, redact);
+  };
+  const reset = () => save(null);
+  const [unsaved, setUnsaved] = useState<NewBotDraft>();
+  // Don't ask for a receipt while the id is reserved here or its request is in flight.
+  const [local, setLocal] = useState<string | null>(null);
+  const commandId = draft.tried;
+  const settle = useEffectEvent((id: string, answer: BotMade) => {
+    const current = read();
+    if (current?.tried !== id || local === id) return;
+    if (answer.kind === "made" || answer.kind === "removed") void reset();
+    if (answer.kind === "refused") void save({ ...current, tried: null, submittedJob: null });
+  });
+  useEffect(() => {
+    if (!commandId || commandId === local || !gatewayId || status !== "connected") return;
+    let live = true;
+    // A receipt outlives the phone. No receipt yet still leaves the original id for Retry.
+    void send({ type: "readBotMade", commandId, stamp: { gatewayId, target } })
+      .then((answer) => {
+        if (live) settle(commandId, answer);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [key, commandId, local, status, gatewayId, target, connectedAt, send]);
+  const queued = useRef<SuggestedBot["proposal"] | null>(null);
   return {
     draft,
-    patch: (patch: Partial<NewBotDraft>) => setDraft((current) => ({ ...current, ...patch })),
-    reset: () =>
-      setDraft((current) => {
-        if (current.suggested) suggestions.current.delete(cardOf(current.suggested));
-        return ownAgain(current, freshNewBot());
-      }),
-    /** New bot filled in with a bot's suggestion, as it was left there before. */
-    suggest: ({ name, job, proposal }: Pick<SuggestedBot, "name" | "job" | "proposal">) =>
-      setDraft((current) => {
-        if (!current.suggested) own.current = current;
-        return (
-          suggestions.current.get(cardOf(proposal)) ?? {
-            ...freshNewBot(),
-            name,
-            job,
-            suggested: proposal,
-          }
-        );
-      }),
-    /** New bot was left: a suggestion's draft is put by for its card, and the person's own is back. */
-    leave: () =>
-      setDraft((current) => {
-        if (current.suggested) suggestions.current.set(cardOf(current.suggested), current);
-        return ownAgain(current, current);
-      }),
+    unsaved: draft === unsaved,
+    patch: (patch: Partial<NewBotDraft>) => {
+      const before = read() ?? freshNewBot();
+      const next = { ...before, ...patch };
+      if (
+        before.tried &&
+        patch.tried === undefined &&
+        (before.name.trim() !== next.name.trim() ||
+          cleanJob(before.job) !== cleanJob(next.job) ||
+          (before.picture &&
+            next.picture &&
+            encodeAvatarChoice(before.picture) !== encodeAvatarChoice(next.picture)) ||
+          before.permissions !== next.permissions ||
+          before.account !== next.account)
+      )
+        next.tried = null;
+      // If the Keychain fills up at Create, the last saved form already has its own id.
+      if (connection.engine && !next.tried && next.job) {
+        next.tried = randomId();
+        setLocal(next.tried);
+      }
+      if (patch.tried && patch.submittedJob) setLocal(patch.tried);
+      return save(next).then((saved) => {
+        if (!saved) setUnsaved(next);
+      });
+    },
+    ended: (id: string) => setLocal((current) => (current === id ? null : current)),
+    reset,
+    suggest: ({ name, job, proposal }: Pick<SuggestedBot, "name" | "job" | "proposal">) => {
+      queued.current = proposal;
+      void drafts.ready.then(() => {
+        if (queued.current !== proposal) return;
+        const same = ({ suggested }: NewBotDraft) =>
+          suggested?.messageId === proposal.messageId &&
+          suggested.proposalId === proposal.proposalId;
+        const left = forms().find(same);
+        const next = left
+          ? { ...left, parked: false }
+          : { ...freshNewBot(), name, job, suggested: proposal };
+        const others = forms()
+          .filter((each) => each !== left)
+          .map((each) => (each.suggested && !each.parked ? { ...each, parked: true } : each));
+        void drafts.setNewBots(key, [next, ...others], redact);
+      });
+    },
+    leave: () => {
+      queued.current = null;
+      const current = read();
+      if (current?.suggested) void save({ ...current, parked: true });
+    },
   };
 }
 
@@ -243,7 +295,11 @@ export function useRefreshAccounts(
   return { readingAccounts, refresh };
 }
 
-export function botAccounts({ connection, accounts }: ClawtrateState, stamp: GatewayStamp) {
+export function botAccounts(
+  { connection, accounts, engineAgents }: ClawtrateState,
+  stamp: GatewayStamp,
+  settingUp: boolean,
+) {
   const connected = sameStamp(stamp, connection) && connection.status === "connected";
   const { connectedAt } = connection;
   const currentRead =
@@ -251,10 +307,16 @@ export function botAccounts({ connection, accounts }: ClawtrateState, stamp: Gat
   const failed = connected && accounts.status === "error";
   const ready = currentRead && accounts.status === "ready";
   const shared = ready ? sharedAccounts(accounts) : [];
-  // On the engine, its machine's name; there, one account that can answer is chosen for you.
   const on = engineMachine(connection);
-  const answering = shared.filter((a) => on !== undefined && engineState(a, on) === null);
-  return { currentRead, failed, ready, shared, on, answering };
+  // Another agent becoming ready mustn't take the place of a sign-in still on screen.
+  const answering = settingUp
+    ? []
+    : shared.filter((a) => on !== undefined && engineState(a, on) === null);
+  const setup =
+    ready && on && !answering.length && engineAgents?.length
+      ? { rows: engineAgents, computer: on }
+      : null;
+  return { currentRead, failed, ready, shared, on, answering, setup };
 }
 
 export function accountPlan(

@@ -1,6 +1,7 @@
 import type { RequestAnswer, UsageCount } from "@clawtrate/agents";
 import type { DatabaseSync } from "node:sqlite";
 import type { KeptModel } from "./agents/models.ts";
+import type { widgetView } from "./widgets.ts";
 import type { AppView } from "./apps/apps.ts";
 import type { ChangesView } from "./bots/changes.ts";
 import type { DeletedView } from "./bots/deleted.ts";
@@ -205,6 +206,7 @@ export interface StateView
     BotTeamView,
     BotTeamChatView,
     AppView,
+    ReturnType<typeof widgetView>,
     CheckInView,
     ChangesView,
     DeletedView,
@@ -219,6 +221,7 @@ export interface StateView
   readonly engineId: string;
   modelsThere: ModelsThere;
   movingBots: ReadonlySet<string>;
+  firstSuggestions(): { taskId: string; messageId: string } | undefined;
   task(id: string): Task | undefined;
   /**
    * The tasks above `taskId` in its chain of starts, each with its bot, nearest first, as its own
@@ -230,6 +233,12 @@ export interface StateView
   /** The bot's tasks with a model or an effort of their own, archived ones too. */
   tasksOnTheirOwn(botId: string): string[];
   messages(taskId: string): Message[];
+  branchMessages(
+    taskId: string,
+    through: number,
+    reset: number,
+    limit: number,
+  ): { message: Message; speaker: Speaker }[];
   /**
    * Whether the message is a person's own and something below it in its task is part of a turn
    * already: a reply, or a message that has begun a turn or gone into one. As its own turn begins, or
@@ -322,10 +331,7 @@ export interface StateView
   unknownFrom(taskId: string): (string | null)[];
   /** The device a chat's `accounts-ended` line names, by its id; undefined with none. */
   endedByDevice(taskId: string): string | undefined;
-  /**
-   * What a chat says in other words to someone who can't change its bot, by the ids of its messages
-   * and turns: where a bot moved here from and what it needs, and why a run didn't start.
-   */
+  /** Messages and turns whose wording, link, queue or answer controls change with the person's role. */
   saidByRole(taskId: string): string[];
   /** Whether the person was given another role after the event `sequence`. */
   roleChangedSince(person: string, sequence: number): boolean;
@@ -393,8 +399,11 @@ export interface StateView
    * marked it so themselves, else null.
    */
   unreadOf(person: string): ReadonlyMap<string, number | null>;
-  /** A new message or request can leave an unread chat's manual mark unchanged. */
+  failedRoutineRun(turnId: string): boolean;
+  /** A new message, request or routine failure can leave an unread chat's manual mark unchanged. */
   newsAfter(taskId: string, sequence: number): boolean;
+  /** Oldest live Slack or Discord choice by task, when the engine offers those services. */
+  serviceChoices?: () => ReadonlyMap<string, "start" | "post">;
   /** Those of these tasks that may be archived many at once at `now` (`tasks/at-rest.ts`), in order. */
   atRest(taskIds: readonly string[], now: number): string[];
   /** Whether a person or a bot said something there after `sequence` (`tasks/said-after.ts`). */
@@ -427,6 +436,8 @@ export interface StateView
   >;
   /** The message that sent `messageId` again, while it is there. */
   sentAgain(messageId: string): string | undefined;
+  /** Those of these messages that a person sent again and that repeat an answer (`turns/repeats-answer.ts`). */
+  repeatsAnswer(messageIds: readonly string[]): ReadonlySet<string>;
   /**
    * The product a chat was brought over from, and whether its bot goes on from what came over: it
    * does where the person is known to have written in it, but for a line that says otherwise.
@@ -489,6 +500,8 @@ export interface StateView
   turnsAt(taskId: string, at: number): Turn[];
   /** The message's own turn: never a retry of it, which is kept apart from the message's actions. */
   turnOfMessage(messageId: string): Turn | undefined;
+  /** Whether a retry without a destination would move a failed message to another plan or computer. */
+  retriesAfterMove(taskId: string, commandId: string, again: string | undefined): boolean;
   /** Whether a message of the task was sent for another machine. */
   sentElsewhere(taskId: string): boolean;
   /** The task's latest turn, of any status, a retry included. */
@@ -605,7 +618,8 @@ export interface StateView
    */
   personSpokeIn(turnId: string, after?: number): boolean;
   /**
-   * The bot's run that failed last, across its tasks, and whether one that began later finished.
+   * The bot's run that failed last, or that Clawtrate stopped at its time limit, across its tasks,
+   * and whether one that began later finished.
    * `same`: one begun later on that run's own model and subscription finished or is still going.
    */
   newestFailed(botId: string): { id: string; since: boolean; same: boolean } | undefined;
@@ -655,6 +669,8 @@ export interface StateView
   unfinishedTurns(): Turn[];
   /** The turn's latest attempt to start its work; undefined before its first began. */
   attempt(turnId: string): TurnAttempt | undefined;
+  /** The subscriptions the task's finished turns ran on with `model`, each once. */
+  finishedOn(taskId: string, model: string): string[];
   /**
    * What the worker had taken to give a turn's agent here, a message or an answer, and has no
    * outcome of: read at a start, before the worker runs, what the last process was giving as it
@@ -871,4 +887,4 @@ export type Reader = (
 
 export type FollowResult =
   | { mode: "events"; events: StoredEvent[] }
-  | { mode: "snapshot"; snapshot: Snapshot };
+  | { mode: "snapshot"; snapshot: Snapshot; keepsEarlier?: true };

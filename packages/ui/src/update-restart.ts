@@ -1,5 +1,6 @@
 import {
   endsWithEngine,
+  waitingRecording,
   type ClawtrateState,
   type DesktopUpdateSnapshot,
   type DesktopUpdateState,
@@ -145,10 +146,10 @@ export function handoffLocked(state: DesktopUpdateState) {
 /** Whether the app that handed the update off finished quitting, when it recorded that. */
 function quitLine(attempt: NonNullable<DesktopUpdateSnapshot["lastAttempt"]>) {
   if (attempt.quit === "not-finished")
-    return " No finished quit was recorded for this update, and macOS installs it only after the app quits.";
+    return " No finished quit was recorded for this update. The installer waits for the app to quit.";
   if (attempt.quit !== "finished") return "";
-  if (attempt.quitMs === undefined) return " The app quit, but macOS didn't install the update.";
-  return ` The app quit for the update after ${Math.max(1, Math.round(attempt.quitMs / 1000))} s, but macOS didn't install it.`;
+  if (attempt.quitMs === undefined) return " The app finished quitting.";
+  return ` The app quit for the update after ${Math.max(1, Math.round(attempt.quitMs / 1000))} s.`;
 }
 
 export function attemptLine(
@@ -177,12 +178,15 @@ const isOver = (message: OutgoingMessage, engine: boolean) =>
 
 /**
  * What a restart does to the messages on their way, in every task's outbox, and to what lives only
- * in this window (`here`): files added to a composer, passages from Ask about this. `isKept`: this
+ * in this window (`here`): files, passages from Ask about this and a waiting recording. `isKept`: this
  * device keeps the message of that id, so the next start asks for it (`kept-sends.ts`).
  */
 export function restartWaitingMessages(
-  state: Outboxes & Partial<Pick<ClawtrateState, "connection">>,
-  here: { files: number; passages: number; page?: boolean } = { files: 0, passages: 0 },
+  state: Outboxes & Partial<Pick<ClawtrateState, "connection" | "botHomes">>,
+  here: { files: number; passages: number; page?: boolean; recording?: string | null } = {
+    files: 0,
+    passages: 0,
+  },
   isKept: (id: string) => boolean = () => false,
 ) {
   const engine = state.connection?.engine === true;
@@ -246,6 +250,8 @@ export function restartWaitingMessages(
         ? "1 passage chosen with Ask about this hasn't been sent yet. Restarting discards it."
         : `${here.passages} passages chosen with Ask about this haven't been sent yet. Restarting discards them.`,
     );
+  if (here.recording)
+    warnings.push(`${waitingRecording(here.recording, state)} Restart and lose it?`);
   if (here.page) warnings.push("Restarting may discard changes in an app or on a page.");
   return warnings.join(" ");
 }

@@ -1,7 +1,12 @@
 // One question asked of a person's own agent outside any bot or task: the engine's `agent.ask`,
 // its stop, and which subscriptions can answer one. The answer goes to the screen that asked, as
 // data: nothing of it is kept in the state.
-import { readAskCapabilities, type AgentAskEnd, type CatalogModel } from "@clawtrate/core";
+import {
+  randomId,
+  readAskCapabilities,
+  type AgentAskEnd,
+  type CatalogModel,
+} from "@clawtrate/core";
 import {
   ASK_END_KINDS,
   type AgentAskAnswer,
@@ -15,9 +20,12 @@ import type { Handlers } from "../session.ts";
 export const ASK_COMMANDS = {
   // The engine's refusal is its plain words for the screen: the one other way a question ends.
   async askAgent(
-    { subscription, model, effort, prompt, schema, wait, images, illustration },
-    { client, imageOffers },
+    { subscription, model, effort, prompt, schema, wait, images, illustration, sampleId },
+    viewer,
   ): Promise<AgentAskEnd> {
+    const { client, imageOffers } = viewer;
+    if (sampleId !== undefined && !client.state.connection.skillSamples)
+      return { kind: "unsupported", refused: "Update the engine to use this." };
     if (images || illustration) {
       const offer = imageOffers.get(subscription);
       if (
@@ -33,7 +41,15 @@ export const ASK_COMMANDS = {
             : "This subscription can’t receive image references. Choose another model or remove the images.",
         };
     }
+    const questionId = client.state.connection.skillSamples ? randomId() : undefined;
+    if (questionId && viewer.question)
+      return {
+        kind: "busy",
+        refused: "A question is already being answered here. Wait for it, or stop it.",
+      };
     const payload = {
+      ...(questionId && { questionId }),
+      ...(sampleId !== undefined && { skillSample: true }),
       ...(illustration ? { illustration: true } : {}),
       ...(images ? { images } : {}),
       subscription,
@@ -43,6 +59,13 @@ export const ASK_COMMANDS = {
       ...(wait === undefined ? {} : { wait }),
       ...(schema === undefined ? {} : { schema }),
     };
+    const question = {
+      sampleId,
+      async stop() {
+        await client.call("agent.ask.stop", { questionId });
+      },
+    };
+    if (questionId) viewer.question = question;
     try {
       const { answer } = (await client.call("agent.ask", payload)) as AgentAskAnswer;
       return { answer };
@@ -54,10 +77,14 @@ export const ASK_COMMANDS = {
         return kind === undefined ? { refused: error.reason } : { refused: error.reason, kind };
       }
       throw error;
+    } finally {
+      if (viewer.question === question) delete viewer.question;
     }
   },
-  async stopAskingAgent(_command, { client }) {
-    await client.call("agent.ask.stop", {});
+  async stopAskingAgent({ sampleId }, { client, question }) {
+    if (question && question.sampleId === sampleId) await question.stop();
+    else if (sampleId === undefined && !client.state.connection.skillSamples)
+      await client.call("agent.ask.stop", {});
   },
   async listAskableSubscriptions(_command, { client, imageOffers }) {
     const { connectedAt } = client.state.connection;

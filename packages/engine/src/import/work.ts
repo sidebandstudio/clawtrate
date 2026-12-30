@@ -471,6 +471,7 @@ export function importReaders(options: {
           name: bot.name,
           ...(namesakeLabel === undefined ? {} : { namesakeLabel }),
           ...(model === undefined ? {} : { model }),
+          ...(since === undefined && bot.limits && { limits: bot.limits }),
           picture,
           files,
           skills,
@@ -493,7 +494,13 @@ export function importReaders(options: {
         bot.botId && unfinished.has(bot.botId) ? { ...bot, unfinished: true } : bot,
       );
       return {
-        value: { product: found.product, name: basename(found.dir), bots: listedBots, next },
+        value: {
+          product: found.product,
+          name: basename(found.dir),
+          bots: listedBots,
+          next,
+          ...(home.routineWarning && { routineWarning: home.routineWarning }),
+        },
       };
     },
 
@@ -505,7 +512,22 @@ export function importReaders(options: {
           : undefined;
       if (row === undefined) return { refused: "No such import." };
       const { id, product, status, failure, startedAt, endedAt, progress, bots } = row;
-      return { value: { id, product, status, failure, startedAt, endedAt, progress, bots } };
+      // This engine never makes a bot of `existing` again: an app finishes one already here only then.
+      const leavesRemoved = true;
+      return {
+        value: {
+          id,
+          product,
+          status,
+          failure,
+          startedAt,
+          endedAt,
+          progress,
+          bots,
+          leavesRemoved,
+          ...(row.routineWarning && { routineWarning: row.routineWarning }),
+        },
+      };
     },
   };
 }
@@ -708,7 +730,13 @@ export function importEffectHandlers(options: {
           payload,
           at: now(),
         });
-      const counted = () => ({ importId, progress, bots: results });
+      let routineWarning: OpenClawHome["routineWarning"];
+      const counted = () => ({
+        importId,
+        progress,
+        bots: results,
+        ...(routineWarning && { routineWarning }),
+      });
       const report = (): void => {
         if (now() - reported < PROGRESS_EVERY_MS) return;
         reported = now();
@@ -1221,6 +1249,7 @@ export function importEffectHandlers(options: {
         return end("failed", "homeUnreadable");
       }
       homeDir = home.dir;
+      routineWarning = home.routineWarning;
       // Once for the run, so its own bots change none.
       const sources = sourcesIn(record, found, home, importFrom);
       const bots = home.bots.filter((bot) => chosen.has(sources.bots.get(bot.id) as string));

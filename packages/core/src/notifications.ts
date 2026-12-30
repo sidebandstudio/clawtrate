@@ -93,6 +93,9 @@ export type NoticeTarget = {
 };
 
 export type TaskNotice = NoticeTarget & {
+  endsWithRun?: true;
+  /** A failure can leave nothing unread. Only a read reaching this event clears the notice. */
+  unreadThrough?: number;
   event: NoticeEvent;
   title: string;
   body: string;
@@ -160,6 +163,12 @@ export type NotificationsSnapshot = {
    * Absent when nothing is.
    */
   forAWhile?: OffForAWhile;
+  /**
+   * The bots of the other computers that are off, by their `BotHome` id: until a moment, or until
+   * turned on (null). One kept before computers were told apart names none (null) and is of every
+   * computer, as its notifications are. Absent when none is.
+   */
+  elsewhere?: { homeId: string | null; id: string; until: number | null }[];
   /** How this device writes a time of day; absent, as the page's own language does. */
   clock?: ClockStyle;
 };
@@ -201,6 +210,9 @@ export const NOTICE_WORDS = {
  */
 export const CUT_OFF_NOTICE = "Disconnected. We couldn't confirm how this run ended.";
 
+/** In place of `failed`'s, for a run the engine stopped at the time limit (`Task.endedAs`). */
+export const TIME_LIMIT_NOTICE = "Stopped at the time limit.";
+
 /**
  * For a try the engine had promised and gave up (`Task.notTriedAgain`), by its time, with the day
  * where that isn't today. One given up before its time, as when its subscription's folder is found
@@ -218,8 +230,14 @@ export function notTriedNotice(at: number, now = at, clock?: ClockStyle): string
 
 export type NoticeState = Pick<
   ClawtrateState,
-  "connection" | "discovery" | "bots" | "tasksByBot" | "taskNews"
+  "connection" | "discovery" | "bots" | "tasksByBot" | "taskNews" | "engineCopied"
 >;
+
+/**
+ * An engine copied from another computer whose bots don't work there (#7319): what it has is what
+ * they did on the other one, so none of it is news here.
+ */
+const isHeldCopy = (state: NoticeState): boolean => state.engineCopied?.state !== undefined;
 
 /** The minute of the day a time is. */
 const minuteOf = (time: ClockTime) => time.hour * 60 + time.minute;
@@ -277,6 +295,8 @@ export function noticeName(text: string, max = MAX_NOTICE_LINE_CHARS): string | 
  * In another person's chat only what waits for this one is (`waitingFor`), never how a run ended.
  * A run that ends while an earlier one's request still waits is told by its id (`lastRun`), and not
  * again as that request closes: a question that closes after its own run was over ends no run.
+ * A run the time limit stopped is told as one that failed, since nobody asked for that; one that
+ * only handed its work on to another task isn't told, as that task's own end is (`Task.endedAs`).
  */
 export function noticeEvent(before: Task, after: Task): NoticeEvent | null {
   const ended = after.lastRun;
@@ -284,7 +304,7 @@ export function noticeEvent(before: Task, after: Task): NoticeEvent | null {
   if (after.status === "waiting" && !after.asking?.live && !after.cantWrite)
     if (ended && atWork && ended.id !== before.lastRun?.id) {
       if (ended.status === "failed") return "failed";
-      if (!ended.asks) return "finished";
+      if (!ended.asks && after.endedAs !== "handed-on") return "finished";
     }
   if (after.status === "waiting") {
     if (!after.waitingFor) return null;
@@ -304,7 +324,9 @@ export function noticeEvent(before: Task, after: Task): NoticeEvent | null {
     return lastRunFailed(before) || (over && before.lastRun?.status === "failed") ? null : "failed";
   const told = before.lastRun && !before.lastRun.asks;
   if (over && (told || before.asking?.kind === "question")) return null;
-  if (after.status === "done")
+  if (after.status === "stopped")
+    return after.endedAs === "time-limit" && atWork && !over ? "failed" : null;
+  if (after.status === "done" && after.endedAs !== "handed-on")
     return before.status === "running" || before.status === "waiting" ? "finished" : null;
   return null;
 }
@@ -362,6 +384,20 @@ const taskIn = (
     (each) => each.key === notice.taskKey && each.sessionId === notice.sessionId,
   );
 
+export function noticeRead(
+  notice: Pick<TaskNotice, "gatewayId" | "botId" | "taskKey" | "sessionId" | "unreadThrough">,
+  state: NoticeState,
+): boolean {
+  if (notice.unreadThrough === undefined || rowsReadOn(state) !== notice.gatewayId) return false;
+  const task = state.tasksByBot[notice.botId]?.find((each) => each.key === notice.taskKey);
+  if (!task) return !state.discovery.partial;
+  return (
+    task.sessionId === notice.sessionId &&
+    !task.unread &&
+    (task.readThrough ?? 0) >= notice.unreadThrough
+  );
+}
+
 /** On the engine's record a task waits, runs or is queued while any request of it is open. */
 const mayAsk = (task: Task | undefined): task is Task =>
   task !== undefined && ["waiting", "running", "queued"].includes(task.status);
@@ -411,8 +447,12 @@ function taskNotice(
   /** In place of the event's own sentence. */
   said?: string,
 ): TaskNotice {
-  const sentence =
-    said ?? (event === "failed" && task.cutOff ? CUT_OFF_NOTICE : NOTICE_WORDS[event]);
+  const failed = task.cutOff
+    ? CUT_OFF_NOTICE
+    : task.endedAs === "time-limit"
+      ? TIME_LIMIT_NOTICE
+      : NOTICE_WORDS.failed;
+  const sentence = said ?? (event === "failed" ? failed : NOTICE_WORDS[event]);
   const name = task.isMain
     ? null
     : noticeName(
@@ -434,7 +474,15 @@ function taskNotice(
         "Clawtrate")
       : "Clawtrate",
     body: name ? `${name}\n${sentence}` : sentence,
+    ...(task.unread &&
+      (event === "finished" || event === "failed") && {
+        unreadThrough: task.readThrough ?? 0,
+      }),
     ...(requestId === undefined ? {} : { requestId }),
+    ...(event === "question" &&
+      requestId !== undefined &&
+      task.asking?.requestId === requestId &&
+      task.asking.endsWithRun && { endsWithRun: true }),
   };
 }
 
@@ -444,11 +492,13 @@ export type WaitingNotice = { notice: TaskNotice; at: number };
 /**
  * Everything that waits for the person in `state`, the longest first, as Needs you lists it: each
  * bot's open questions and approvals, and what waits from Slack or Discord. Null while the tasks
- * aren't read on the connection open now: what waits isn't known then.
+ * aren't read on the connection open now: what waits isn't known then. None on a copied engine whose
+ * bots don't work there.
  */
 export function waitingNotices(state: NoticeState): WaitingNotice[] | null {
   const gatewayId = rowsReadOn(state);
   if (gatewayId === null) return null;
+  if (isHeldCopy(state)) return [];
   return state.bots
     .flatMap(({ id }) =>
       (state.tasksByBot[id] ?? []).flatMap((task) => {
@@ -481,7 +531,7 @@ export type RoutineEnd = { notice: TaskNotice; at: number; brief: boolean };
  */
 export function routinesEnded(state: NoticeState, quiet: readonly QuietSpan[]): RoutineEnd[] {
   const gatewayId = rowsReadOn(state);
-  if (gatewayId === null) return [];
+  if (gatewayId === null || isHeldCopy(state)) return [];
   return Object.entries(state.tasksByBot).flatMap(([botId, tasks]) =>
     tasks.flatMap((task) => {
       const { sessionId, routineRun: run, unread, cantWrite } = task;
@@ -530,7 +580,7 @@ export function noticesBetween(
   after: NoticeState,
   view: NoticeView,
 ): TaskNotice[] {
-  if (view.enabled === false) return [];
+  if (view.enabled === false || isHeldCopy(before) || isHeldCopy(after)) return [];
   const gatewayId = rowsReadOn(after);
   const read = after.discovery.tasksRead;
   const readBefore = before.discovery.tasksRead;

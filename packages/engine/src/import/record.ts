@@ -4,6 +4,7 @@
 import { isAbsolute, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { NOT_ONE_LINE } from "@clawtrate/agents/text";
+import type { RoutineWarning } from "@clawtrate/import";
 import { checkLabel, checkPicture } from "../bots/bot.ts";
 import { hashText } from "../bots/files.ts";
 import {
@@ -32,6 +33,7 @@ import { REPORT_ID_PREFIX } from "../worker.ts";
 import {
   CHAT_CHANGED,
   CHAT_WRITTEN_IN,
+  NO_SUCH_TASK,
   isKnown,
   isOffered,
   NOT_OFFERED_LINE,
@@ -299,6 +301,7 @@ export interface ImportRow {
   /** Why the whole import failed, as a code. */
   failure: string | null;
   progress: ImportProgress;
+  routineWarning?: RoutineWarning;
   bots: ImportedBot[];
 }
 
@@ -312,6 +315,8 @@ export type ChatEntry =
       at: number;
       /** Who wrote a message in the person's place, where it is told (`moved-writer.ts`). */
       by?: unknown;
+      /** On the first reply of a moved chat with no person messages, when account reads must ask. */
+      readUnproven?: true;
     }
   | { type: "call"; id: string; title: string; at: number }
   | { type: "result"; id: string; title: string; text: string; failed: boolean; at: number };
@@ -390,6 +395,7 @@ const toImport = (row: Row): ImportRow => {
     failure: row.failure === null ? null : String(row.failure),
     progress: counts.progress ?? EMPTY_PROGRESS,
     bots: counts.bots ?? [],
+    ...(counts.routineWarning && { routineWarning: counts.routineWarning }),
   };
 };
 
@@ -919,12 +925,12 @@ export const IMPORT_DECIDERS: Record<string, Decider> = {
     const row = typeof importId === "string" ? state.importRow(importId) : undefined;
     if (row === undefined) return { refused: "No such import." };
     if (row.status === "running") return { refused: "That import is still running." };
-    if (typeof taskId !== "string") return { refused: "That task does not exist." };
+    if (typeof taskId !== "string") return { refused: NO_SUCH_TASK };
     const bot = row.bots.find((each) => Object.hasOwn(each.added ?? {}, taskId));
     const was = bot?.added?.[taskId];
     if (was === undefined) return { refused: "That import added no such task." };
     const task = state.task(taskId);
-    if (task === undefined) return { refused: "That task does not exist." };
+    if (task === undefined) return { refused: NO_SUCH_TASK };
     if (task.botId !== bot?.botId) return { refused: "That import added no such task." };
     if (state.botTurnRunning(task.botId)) return { refused: WORKING };
     if (state.writtenSince(task.id, was.ordinal)) return { refused: CHAT_WRITTEN_IN };
@@ -1009,7 +1015,12 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
     const main = command.payload.main === true ? state.mainTask(botId) : undefined;
     if (main !== undefined && state.messages(main.id).length === 0) {
       const claimed: NewEvent = { kind: "import.main", taskId: main.id, payload: { source } };
-      return { events: [claimed], effects: [], made: [main.id] };
+      // The move fills an existing main chat. Someone here may already have named it.
+      const title = command.payload.title;
+      const events = [claimed];
+      if (command.payload.moving === true && !main.title && typeof title === "string" && title)
+        events.push({ kind: "task.titled", taskId: main.id, payload: { title, source: "person" } });
+      return { events, effects: [], made: [main.id] };
     }
     const taskId = newId();
     const { title, createdAt } = command.payload;
@@ -1106,7 +1117,11 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
     const open = end.open?.startsWith(NEW_TURN) ? started.get(end.open) : end.open;
     const next: Carry = { ...end, ...(open === undefined ? {} : { open }) };
     const others = from?.others === true && { others: true };
-    const payload = { turns, messages, items, results, carry: next, ...others };
+    const first = placed[0]!.entry;
+    const unproven = from &&
+      first.type === "message" &&
+      first.readUnproven === true && { readUnproven: true };
+    const payload = { turns, messages, items, results, carry: next, ...others, ...unproven };
     const events: NewEvent[] = [{ kind: "import.messages", taskId, payload }];
     // The page that ends a chat carries its line, in the same commit.
     const ends = command.payload.line as LineFor | undefined;
@@ -1167,13 +1182,22 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
   "import.check"(state) {
     const row = state.runningImport();
     if (row === undefined) return NOTHING;
-    const payload = { importId: row.id, status: "stopped", ...state.importLeftBy(row) };
+    const payload = {
+      importId: row.id,
+      status: "stopped",
+      ...(row.routineWarning && { routineWarning: row.routineWarning }),
+      ...state.importLeftBy(row),
+    };
     return { events: [{ kind: "import.ended", payload }], effects: [] };
   },
 };
 
 const countsJson = (payload: Payload): string =>
-  JSON.stringify({ progress: payload.progress, bots: payload.bots });
+  JSON.stringify({
+    progress: payload.progress,
+    bots: payload.bots,
+    routineWarning: payload.routineWarning,
+  });
 
 export const IMPORT_PROJECTORS: Record<string, Projector> = {
   "import.started"(db, event) {
@@ -1252,13 +1276,15 @@ export const IMPORT_PROJECTORS: Record<string, Projector> = {
     const { turns, messages, items, results } = event.payload as Record<string, Payload[]>;
     const taskId = event.taskId;
     const turn = db.prepare(
-      `INSERT INTO turns (id, task_id, message_id, status, created_at, started_at, ended_at)
-       VALUES (?, ?, ?, 'finished', ?, ?, ?)`,
+      `INSERT INTO turns (id, task_id, message_id, status, created_at, started_at, ended_at, read_unproven)
+       VALUES (?, ?, ?, 'finished', ?, ?, ?, ?)`,
     );
     const ended = db.prepare("UPDATE turns SET ended_at = MAX(ended_at, ?) WHERE id = ?");
+    // The completed history can require approval without restricting the next run's tools.
+    const unproven = Number(event.payload.readUnproven === true);
     for (const each of turns ?? []) {
       const at = Number(each.at);
-      turn.run(String(each.id), taskId, String(each.messageId), at, at, at);
+      turn.run(String(each.id), taskId, String(each.messageId), at, at, at, unproven);
     }
     const message = db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, created_at, ordinal, source,

@@ -1,6 +1,7 @@
 import { transform } from "sucrase";
 import { z } from "zod";
 import { PAGE_WITHOUT_BROWSER, previewInChrome } from "./page-preview.ts";
+import { keysReviewed } from "./key-review.ts";
 import { deliver } from "./send-file.ts";
 import { botFile, defineTool, refuse, type ToolContext } from "./tool.ts";
 
@@ -186,10 +187,15 @@ export const renderPage = defineTool({
     if (context.signal.aborted) return refuse("Cancelled.");
     const title = values.title.replace(/\.html?$/i, "").trim();
     if (!title || Buffer.byteLength(title) > 250) return refuse("Choose a short page title.");
+    const bytes = Buffer.from(page);
+    const name = title + ".html";
+    await keysReviewed(context, [
+      { parts: values.path?.split(/[\\/]/) ?? [name], bytes: () => bytes },
+    ]);
     return deliver(
       context,
-      title + ".html",
-      Buffer.from(page),
+      name,
+      bytes,
       "application/vnd.clawtrate.page",
       undefined,
       undefined,

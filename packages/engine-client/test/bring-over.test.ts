@@ -1,14 +1,22 @@
 // Bringing bots over through the client, from a made-up OpenClaw home in a temporary folder: the
 // homes and bots it reads, the run's progress in the state, the routines that come over paused by
 // their reason, the line where a main chat ends, and Undo.
-import { realpathSync, renameSync } from "node:fs";
+import { realpathSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { avatarFor, choiceFromPicture, defaultAvatar } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
 import { listedCreature, listedPictures } from "../../ui/src/import/run.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { makeHome, message, writeChat, writeEvents } from "../../import/test/make-home.ts";
+import {
+  DECOY,
+  makeHome,
+  message,
+  treeHash,
+  write,
+  writeChat,
+  writeEvents,
+} from "../../import/test/make-home.ts";
 import { IMPORT_COMMANDS, IMPORT_MOVED, IMPORT_STILL_RUNNING } from "../src/commands/imports.ts";
 import { createStartRecovery, RETRY_FIRST_MS } from "../src/index.ts";
 import type { Viewer } from "../src/session.ts";
@@ -90,10 +98,120 @@ async function addedLater() {
   expect(second.bots[0]!.came.chats).toBe(2);
   expect(second.bots[0]!.added).toBe(2);
   await until(me.client, () => titles().length === earlier.length + 2);
+  // The very chats that came, by the keys the list has them under: Undo in the app takes only these.
+  const listed = me.client.state.tasksByBot[pebble.botId!]!;
+  expect(
+    second.bots[0]!.addedKeys!.map((key) => listed.find((task) => task.key === key)?.title).sort(),
+  ).toEqual(["Eight", "Seven"]);
   return { me, pebble, titles, earlier, path, later, second };
 }
 
 describe("bringing bots over through the client", () => {
+  it("#7882: the preview names only the kinds of limits a new bot leaves behind and drops them once it is here", async () => {
+    const { root, dir, researchWorkspace } = makeHome();
+    write(
+      join(dir, "openclaw.json"),
+      JSON.stringify({
+        agents: {
+          entries: {
+            main: { default: true, tools: { allow: ["read"] } },
+            research: { workspace: researchWorkspace, tools: { profile: DECOY } },
+          },
+        },
+      }),
+    );
+    const before = treeHash(root);
+    const { address } = await engine([], {
+      importFrom: { home: root, env: { OPENCLAW_STATE_DIR: dir } },
+    });
+    const me = await peer(address);
+    const [found] = await me.apply({ type: "importHomes" });
+    const home = found!.id;
+    const preview = () => me.apply({ type: "importPreview", home });
+    const { bots } = await preview();
+    expect(bots.map((bot) => bot.limits)).toEqual([["read"], ["unknown"]]);
+    expect(JSON.stringify(bots)).not.toContain(DECOY);
+    // A client from before sends just the agent, even with the new engine.
+    const { importId } = await me.apply({
+      type: "importStart",
+      home,
+      bots: [bots[0]!.source],
+      agent: "codex",
+    });
+    if (importId === null) throw new Error("the start was not confirmed");
+    await until(me.client, (state) => state.engineImport === undefined);
+    expect((await me.apply({ type: "importResult", importId })).status).toBe("done");
+    const again = await preview();
+    expect(again.bots[0]!.before).toBe(true);
+    expect(again.bots[0]).not.toHaveProperty("limits");
+    expect(again.bots[1]!.limits).toEqual(["unknown"]);
+    expect(treeHash(root)).toEqual(before);
+  });
+
+  async function routineHome() {
+    const made = makeHome();
+    const { address } = await engine([], {
+      importFrom: { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } },
+    });
+    const me = await peer(address);
+    const [found] = await me.apply({ type: "importHomes" });
+    const home = found!.id;
+    const preview = () => me.apply({ type: "importPreview", home });
+    const bring = async (source: string) => {
+      const before = treeHash(made.root);
+      const { importId } = await me.apply({
+        type: "importStart",
+        home,
+        bots: [source],
+        agent: "codex",
+      });
+      if (importId === null) throw new Error("the start was not confirmed");
+      await until(me.client, (state) => state.engineImport === undefined);
+      const result = await me.apply({ type: "importResult", importId });
+      expect(result.status).toBe("done");
+      expect(treeHash(made.root)).toEqual(before);
+      return result;
+    };
+    return { path: join(made.dir, "state/openclaw.sqlite"), preview, bring };
+  }
+
+  it("#7897: a failed routine check warns once and a later import brings the routine once, paused", async () => {
+    const { path, preview, bring } = await routineHome();
+    renameSync(path, path + ".saved");
+    expect(await preview()).not.toHaveProperty("routineWarning");
+    writeFileSync(path, "damaged");
+    const list = await preview();
+    expect(list.routineWarning).toBe("unchecked");
+    const scout = list.bots[1]!.source;
+    const first = await bring(scout);
+    expect(first.routineWarning).toBe("unchecked");
+    expect(first.bots[0]!.came.schedules).toBeUndefined();
+    renameSync(path + ".saved", path);
+    expect(await preview()).not.toHaveProperty("routineWarning");
+    const retry = await bring(scout);
+    expect(retry).not.toHaveProperty("routineWarning");
+    expect(retry.bots[0]).toMatchObject({ came: { schedules: 1 }, paused: 1 });
+    expect((await bring(scout)).bots[0]!.came.schedules).toBeUndefined();
+  });
+
+  it("#7900: routines for a missing bot count once across kinds and an unchecked bot keeps its own", async () => {
+    const { path, preview, bring } = await routineHome();
+    const db = new DatabaseSync(path);
+    db.exec(
+      "UPDATE cron_jobs SET owner_agent_id = 'gone', agent_id = 'gone' WHERE job_id IN ('j-cron', 'j-system')",
+    );
+    db.close();
+    const list = await preview();
+    expect(list.routineWarning).toEqual({ withoutBot: 2 });
+    const first = await bring(list.bots[0]!.source);
+    expect(first.routineWarning).toEqual({ withoutBot: 2 });
+    expect(first.bots).toHaveLength(1);
+    expect(first.bots[0]!.left.scheduleKinds).toBe(4);
+    const later = await bring(list.bots[1]!.source);
+    expect(later.bots[0]).toMatchObject({ came: { schedules: 1 }, paused: 1 });
+    expect(later.routineWarning).toEqual({ withoutBot: 2 });
+  });
+
   it("arrives with the creature it was listed with", async () => {
     const { me, preview, result } = await broughtOver();
     const ids = result.bots.map((bot) => bot.botId);
@@ -243,6 +361,8 @@ describe("bringing bots over through the client", () => {
         refused: "The bot that was here was removed since. Look again before you choose.",
       }),
     ]);
+    // Said to the app, which offers Finish for such a bot only then (#6444).
+    expect(again.leavesRemoved).toBe(true);
     expect(me.client.state.bots).toHaveLength(1);
     expect(result.bots[0]?.made).toBe(true);
   });

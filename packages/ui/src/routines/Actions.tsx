@@ -9,7 +9,6 @@ import {
   sameStamp,
   sameSchedule,
   type BridgeCommand,
-  type ConnectionState,
   type Routine,
   type RoutineRunNow,
   type RoutineSchedule,
@@ -25,21 +24,21 @@ import { screenStamp, type ShownStamp } from "../stamp.ts";
 import { draftOf, skipGuard } from "./draft.ts";
 import { WEEK_LIMIT_WORDS } from "../usage/week-limit-words.ts";
 import { WeekLimitRefusal } from "../usage/WeekLimitRefusal.tsx";
-import { notSentDelete, notSentNote, runNoteWords, switchNote, type RunNote } from "./refusals.ts";
+import {
+  CHANGED_ELSEWHERE,
+  skipNote,
+  notSentDelete,
+  notSentNote,
+  runNoteWords,
+  switchNote,
+  type RunNote,
+} from "./refusals.ts";
 import { ownerOf, viewerZone, zoneCity } from "./schedule.ts";
 import { DELETE_CHANGED, deleteGuard, deleteLastRunLine } from "./words.ts";
 import { atStart, machineName } from "../format.ts";
 import { haptic } from "../haptics.ts";
 import type { RailNotice } from "../RailActions.tsx";
 import { ofBot, ROUTINE_SAID, UNDO } from "./words.ts";
-
-/**
- * Whether Delete goes at once, said with Undo: only on an engine that said, as it welcomed this
- * connection, that it keeps a deleted routine to put back. Anywhere else Delete asks first.
- */
-export function deletesAtOnce(connection: Pick<ConnectionState, "routineRestore">): boolean {
-  return connection.routineRestore === true;
-}
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -158,7 +157,12 @@ export function useRoutineActions(
           // Put back: the trackpad says so only once the engine has.
           haptic("return");
           announce(ROUTINE_SAID.putBack(routine.name, bot));
-        } else
+        } else if (result.change === null)
+          tell({
+            tone: "info",
+            text: `${ofBot(routine.name, bot)} is already ${result.routine.enabled ? "on" : "paused"}.`,
+          });
+        else
           tell({
             tone: "info",
             text: enabled
@@ -190,11 +194,7 @@ export function useRoutineActions(
     putNote(id, null);
     try {
       const result = await bridge.invoke(command);
-      const reason =
-        result.status === "conflict"
-          ? CHANGED_ELSEWHERE
-          : switchNote(skip ? "skip this run" : "undo the skip", result);
-      putNote(id, reason);
+      putNote(id, skipNote(skip, result));
       if (result.status === "refused") void bridge.invoke({ type: "refreshRoutines" });
     } catch (error) {
       putNote(id, `Not confirmed. ${errorText(error)}`);
@@ -377,7 +377,15 @@ export function RunAtLimit({ routine, actions }: { routine: Routine; actions: Ro
 }
 
 /** Under the page's header: how the last Run now went (section 10). */
-export function RunNoteLine({ note, routine }: { note: RunNote | undefined; routine: Routine }) {
+export function RunNoteLine({
+  note,
+  routine,
+  paused = !routine.enabled,
+}: {
+  note: RunNote | undefined;
+  routine: Routine;
+  paused?: boolean;
+}) {
   const machines = useClawtrateSelector((state) => state.workMachines);
   if (!note || (note.status === "failed" && note.week)) return null;
   return (
@@ -387,13 +395,11 @@ export function RunNoteLine({ note, routine }: { note: RunNote | undefined; rout
       data-testid="run-note"
       data-tone={note.status === "failed" ? "danger" : undefined}
     >
-      {runNoteWords(note, !routine.enabled, awayWait(machines, routine))}
+      {runNoteWords(note, paused, awayWait(machines, routine))}
     </p>
   );
 }
 
-/** A skip that met another device's change: nothing failed, so it is not in red. */
-const CHANGED_ELSEWHERE = "This routine changed on another device. Check the new time first.";
 export const noteTone = (note: string | undefined) =>
   note === CHANGED_ELSEWHERE ? "plain" : "danger";
 

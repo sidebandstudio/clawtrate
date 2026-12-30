@@ -5,6 +5,7 @@ import {
   MAX_WORK_MACHINES,
   type AccountsState,
   type Bot,
+  type ClawtrateBridge,
   type ConnectionState,
   type GatewayAccount,
   type MeantFor,
@@ -12,6 +13,7 @@ import {
   type WorkMachine,
 } from "@clawtrate/core";
 import { clockTime, computerLabel, daysAgo, machineName, stampTime } from "../format.ts";
+import { useKeyedRead } from "../routines/read.ts";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
 import { notYetLine, notYetThere } from "@clawtrate/engine/ask-words";
 import { tooOldLine } from "./rule-words.ts";
@@ -25,6 +27,29 @@ import {
 } from "./runs-on-words.ts";
 import { engineState, ENGINE_AGENT_NAMES } from "./words.ts";
 
+type Stays = { skills: boolean; files: boolean };
+
+export function useWhatStays(invoke: ClawtrateBridge["invoke"], bot: Bot, to: string | null) {
+  const { id: botId, worksOn, botSequence } = bot;
+  // Moved home, it is back with them.
+  const key = to === null || to === worksOn ? null : JSON.stringify([botId, botSequence]);
+  const [read] = useKeyedRead(
+    key,
+    async () => {
+      const [skills, references] = await Promise.all([
+        invoke({ type: "listBotSkills", botId }).catch(() => null),
+        invoke({ type: "listBotReferences", botId }).catch(() => null),
+      ]);
+      return {
+        skills: !!skills?.own.length,
+        files: !!references?.files.some((file) => !file.missing),
+      };
+    },
+    invoke,
+  );
+  return read.status === "ready" ? read.value : undefined;
+}
+
 export const WORKS_ON_WORDS = {
   group: "Where it works",
   row: "Works on",
@@ -32,8 +57,14 @@ export const WORKS_ON_WORDS = {
   connected: "Connected",
   lastSeen: (when: string) => `Last seen ${when}`,
   moveTitle: (bot: string, machine: string) => `Move ${bot} to ${machine}?`,
-  moveLead: (bot: string, machine: string, from: string) =>
-    `From your next message, also in the chats it has, ${bot} works on ${machine} on the subscription you choose, and its working files stay on ${from}.`,
+  moveLead: (bot: string, machine: string, from: string, stays?: Stays) => {
+    const lead = `From your next message, also in the chats it has, ${bot} works on ${machine} on the subscription you choose, and its working files stay on ${from}.`;
+    if (stays?.skills && stays.files)
+      return `${lead} Its skills and the files you gave it stay where they are.`;
+    if (stays?.skills) return `${lead} Its skills stay where they are.`;
+    if (stays?.files) return `${lead} The files you gave it stay where they are.`;
+    return lead;
+  },
   /** The sheet for another sign-in on the machine it works on: its Runs on. */
   runsOnLead: (bot: string, kept: boolean) =>
     kept
@@ -288,6 +319,7 @@ export function moveSheet({
   accounts,
   connection,
   picked,
+  stays,
   nameOf = subscriptionName,
 }: {
   bot: Pick<
@@ -299,6 +331,7 @@ export function moveSheet({
   accounts: Pick<AccountsState, "accounts" | "bindings">;
   connection: Pick<ConnectionState, "computer" | "canManage" | "waitsAsSent">;
   picked: string | null | undefined;
+  stays?: Stays | undefined;
   /** What a subscription here is called; as the iPhone names it where none is given. */
   nameOf?: (account: GatewayAccount, accounts: readonly GatewayAccount[]) => string;
 }) {
@@ -380,7 +413,7 @@ export function moveSheet({
     title: same ? RUNS_ON_WORDS.sheetTitle(bot.name) : WORKS_ON_WORDS.moveTitle(bot.name, name),
     lead: same
       ? WORKS_ON_WORDS.runsOnLead(bot.name, connection.waitsAsSent === true)
-      : WORKS_ON_WORDS.moveLead(bot.name, name, from),
+      : WORKS_ON_WORDS.moveLead(bot.name, name, from, stays),
     confirm: same ? RUNS_ON_WORDS.confirm : WORKS_ON_WORDS.moveTo(name),
   };
 }

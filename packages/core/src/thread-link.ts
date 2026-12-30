@@ -11,6 +11,7 @@
 // The title as a link's text is ported (MIT; THIRD_PARTY_NOTICES.md).
 
 import { utf8Bytes } from "./bytes.ts";
+import { trimTyped } from "./quotes.ts";
 import type { Task } from "./types.ts";
 
 /** What every thread link starts with. */
@@ -116,7 +117,7 @@ export type LinkedThread = { link: ThreadLink; title: string };
 export function withThreadLinks(words: string, threads: readonly LinkedThread[]): string {
   const links = threads.flatMap(({ link, title }) => threadLinkMarkdown(link, title) ?? []);
   if (links.length === 0) return words;
-  const said = words.trimEnd();
+  const said = trimTyped(words);
   return said ? `${said}\n\n${links.join(" ")}` : links.join(" ");
 }
 

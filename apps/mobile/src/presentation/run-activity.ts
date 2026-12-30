@@ -154,6 +154,7 @@ export function withRunActivity(
   readStep: ReadStep,
   excerpt: (text: string) => string = (text) => text,
   isOpen: (id: string) => boolean = () => false,
+  waitingMessages: readonly string[] = [],
 ): ConversationRow[] {
   const active = activeRun(transcript);
   const ctx = readingContextOf(transcript);
@@ -190,6 +191,8 @@ export function withRunActivity(
     }
   }
 
+  // A helper waits in the message, without making this run ask for approval.
+  for (const key of waitingMessages) pending.add(key);
   const kept: Placed<ConversationRow>[] = [];
   const blocks = new Map<string, Block>();
   const drawnCalls = new Set<string>();

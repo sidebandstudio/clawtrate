@@ -310,6 +310,26 @@ describe("F-046: on iPhone, a bot's profile", () => {
     }
   });
 
+  it("#8362: on iPhone, Move names only skills in the bot's folder and given files it still has", async () => {
+    const state = stateWith();
+    const bot = state.bots[0]!;
+    const base = W.moveLead("Pip", "Spare laptop", "Garden Mac");
+    for (const [skills, files, sentence] of [
+      [true, true, " Its skills and the files you gave it stay where they are."],
+      [true, false, " Its skills stay where they are."],
+      [false, true, " The files you gave it stay where they are."],
+      [false, false, ""],
+    ] as const) {
+      send.mockResolvedValueOnce({
+        own: skills ? [{ name: "tides" }] : [],
+        agent: [{ name: "plan" }],
+      });
+      send.mockResolvedValueOnce({ files: [{ name: "trip.txt", missing: !files }] });
+      await draw(createElement(MoveSheet, { bot, to: "m-air", state, onClose: vi.fn() }));
+      expect(textOf(byId("move-bot-lead"))).toBe(base + sentence);
+    }
+  });
+
   it("#7845: changing agents warns which chats go back to the bot's model before Move", async () => {
     const bot = { ...stateWith().bots[0]!, ownModels: { chats: 1 } };
     const state = stateWith({ bots: [bot] });
