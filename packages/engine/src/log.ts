@@ -41,32 +41,31 @@ export const prunedThrough = (db: DatabaseSync): number =>
 
 const THINNED_THROUGH = "events_thinned_through";
 
+/** The last streamed piece `thin` met of each reply, and whether it is the first it met. */
+export type ThinnedReplies = Map<string, { sequence: number; first: boolean }>;
+
 /**
  * Takes the pieces in between out of streamed replies older than the retention: each piece holds
  * the reply so far, so the ones after it hold its words too. The first stays, as it dates and
  * places the message, and the last, which after a crash is all that says the bot said something. So
  * a follower that reads the rest ends with the same chat, and no cursor has to move. One small
  * batch a call; false once there is nothing old left to look at.
+ *
+ * `replies` is what the calls before met last of each reply still under way. An engine started again
+ * begins with none, and leaves a piece or two more of a reply it was in the middle of.
  */
-export function thin(db: DatabaseSync, now: number): boolean {
+export function thin(db: DatabaseSync, now: number, replies: ThinnedReplies): boolean {
   const old = now - EVENT_RETENTION_MS;
   const after = Number(readMeta(db, THINNED_THROUGH) ?? 0);
+  // The id as JSON writes it: read as text, two ids with halves of a character could look the same.
   const rows = stmt(
     db,
-    `SELECT sequence, task_id, occurred_at, octet_length(payload_json) AS bytes,
-       CASE kind WHEN 'bot.message' THEN json_extract(payload_json, '$.messageId') END AS reply
+    `SELECT sequence, occurred_at, octet_length(payload_json) AS bytes,
+       CASE kind WHEN 'bot.message' THEN task_id || (payload_json -> '$.messageId') END AS reply,
+       CASE kind WHEN 'bot.message' THEN payload_json ->> '$.status' END AS status
      FROM events WHERE sequence > ? ORDER BY sequence LIMIT 64`,
   ).all(after);
-  const begun = stmt(db, "SELECT created_at FROM messages WHERE id = ?");
-  // From a later piece back to the one before it, which is near. Looking ahead from a last piece
-  // would read the rest of the task each time.
-  const drop = stmt(
-    db,
-    `DELETE FROM events WHERE sequence = (
-         SELECT sequence FROM events WHERE task_id = ? AND sequence < ? AND kind = 'bot.message'
-           AND json_extract(payload_json, '$.messageId') = ? ORDER BY sequence DESC LIMIT 1)
-       AND json_extract(payload_json, '$.status') = 'streaming' AND occurred_at > ?`,
-  );
+  const drop = stmt(db, "DELETE FROM events WHERE sequence = ?");
   let through = after;
   let bytes = 0;
   for (const row of rows) {
@@ -76,10 +75,15 @@ export function thin(db: DatabaseSync, now: number): boolean {
     bytes += Number(row.bytes);
     if (through > after && bytes > 128 * 1024) break;
     through = Number(row.sequence);
-    if (row.reply === null) continue;
-    const first = begun.get(row.reply)?.created_at;
-    if (first !== undefined && at > Number(first))
-      drop.run(row.task_id, row.sequence, row.reply, first);
+    if (row.reply === null || at >= old) continue;
+    const reply = String(row.reply);
+    const met = replies.get(reply);
+    // One at or past this row was met in a call that was rolled back.
+    const before = met !== undefined && met.sequence < through ? met : undefined;
+    if (before !== undefined && !before.first) drop.run(before.sequence);
+    if (row.status === "streaming")
+      replies.set(reply, { sequence: through, first: before === undefined });
+    else replies.delete(reply);
   }
   if (through === after) return false;
   writeMeta(db, THINNED_THROUGH, through);

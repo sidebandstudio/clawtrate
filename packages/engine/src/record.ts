@@ -222,6 +222,7 @@ export class EngineRecord {
   readonly #accessExpiry: ReturnType<typeof access.expireAccess>;
   readonly #retries = new Set<NodeJS.Timeout>();
   readonly #newId: () => string;
+  readonly #thinned: log.ThinnedReplies = new Map();
   readonly #listeners = new Set<EventListener>();
   readonly #wakers = new Set<() => void>();
   readonly #outbox: StoredEvent[] = [];
@@ -993,7 +994,7 @@ export class EngineRecord {
   }
 
   thin(now: number): boolean {
-    return transaction(this.#db, () => log.thin(this.#db, now));
+    return transaction(this.#db, () => log.thin(this.#db, now, this.#thinned));
   }
 
   /**

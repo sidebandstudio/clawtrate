@@ -120,7 +120,11 @@ describe("thin", () => {
     const again = openRecord(path);
     onTestFinished(() => again.close());
     all(again);
-    const kept = new Set(["x", "x".repeat(150)]);
+    // The last piece met before the restart and the first after it stay too.
+    const kept = new Set(texts(again, taskId));
+    expect(kept.size).toBe(4);
+    expect(kept).toContain("x");
+    expect(kept).toContain("x".repeat(150));
     expect(again.eventsAfter(0)).toEqual(
       before.filter((e) => e.kind !== "bot.message" || kept.has(String(e.payload.text))),
     );
@@ -176,6 +180,23 @@ describe("thin", () => {
       record.commit(piece(text, 2003 + i));
     all(record);
     expect(texts(record, taskId)).toEqual(["One", "One more time"]);
+  });
+
+  it("#8298: a piece dated years ahead stays, and so does the last piece of a reply whose id only looks like another's", () => {
+    const record = testRecord();
+    const { taskId, piece } = working(record, "a");
+    const say = (reply: string, text: string, at: number) => {
+      const said = piece(text, at);
+      record.commit({ ...said, payload: { ...said.payload, messageId: reply } });
+    };
+    say("m\ufffd\ufffd\ufffd", "a", 2002);
+    say("m\ufffd\ufffd\ufffd", "ab", 2003);
+    say("m\ud83d", "c", 2004);
+    say("m\ud83d", "cd", Date.UTC(2099, 0));
+    say("m\ud83d", "cde", 2005);
+    say("m\ud83d", "cdef", 2006);
+    all(record);
+    expect(texts(record, taskId)).toEqual(["a", "ab", "c", "cd", "cdef"]);
   });
 });
 
