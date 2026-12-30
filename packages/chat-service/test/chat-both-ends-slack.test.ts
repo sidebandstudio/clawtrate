@@ -444,12 +444,46 @@ describe("Post on a private Slack card", () => {
     slack.next("chat.postMessage", { answer: { ok: false, error: "channel_is_archived" } });
     await person.presses("Post", "channel");
     await soon(() => expect(ends.engine.links()?.links).toMatchObject([{ trouble: "place-gone" }]));
+    // The service can still be waiting for the result to cross the socket.
+    await soon(() => expect(slack.of("respond")).toHaveLength(1));
     await ends.world.host.settled();
     expect(slack.of("respond").at(-1)?.body).toMatchObject({
       response_type: "ephemeral",
       replace_original: true,
       text: "Not posted. This channel is gone in Slack.",
     });
+    expect(posts()).toHaveLength(1);
+  });
+
+  it("#8344: the private refusal reaches Slack after the engine ends its last link", async () => {
+    const { ends, person, posts, slack, thread } = await asked();
+    slack.next("chat.postMessage", { answer: { ok: false, error: "channel_is_archived" } });
+    const refuse = slack.hold(thread);
+    onTestFinished(refuse);
+    await person.presses("Post", "channel");
+    await soon(() => expect(posts()).toHaveLength(1));
+
+    // Let the refusal reach the engine, but hold its result and the close behind it.
+    const deliver = ends.sticks("out");
+    refuse();
+    await soon(() =>
+      expect(ends.engine.links()).toMatchObject({
+        reachable: false,
+        links: [{ trouble: "place-gone" }],
+      }),
+    );
+    await soon(() => expect(ends.stuck()).not.toBe(""));
+    await ends.world.host.settled();
+    expect(slack.of("respond")).toEqual([]);
+
+    deliver();
+    await soon(() => expect(ends.world.host.lines()).toBe(0));
+    await ends.world.host.settled();
+    expect(slack.of("respond")).toHaveLength(1);
+    expect(person.sees("channel")).toContain(
+      "(only you) Not posted. This channel is gone in Slack.",
+    );
+    expect(person.sees("channel").join()).not.toContain("[Post]");
     expect(posts()).toHaveLength(1);
   });
 
