@@ -162,6 +162,8 @@ export function canRepeat(
   },
   now: Support,
 ): boolean {
+  // Sent again, either would also stop a run that started since.
+  if (kind === "botTeam.stop" || (kind === "task.archive" && payload.stop === true)) return false;
   if (payload.copySource !== undefined && now.copySource !== true) return false;
   // A message asked to wait would steer on an engine that ignores `queue`.
   if (kind === "message.send" && payload.queue === true && now.queueSends !== true) return false;
