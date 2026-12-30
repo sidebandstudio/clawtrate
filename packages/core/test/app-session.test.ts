@@ -1134,6 +1134,52 @@ describe("what a page writes", () => {
     expect(engine.records.size).toBe(201);
   });
 
+  it("#7993: five short fields can be too long together, while an invalid field needs the bot", async () => {
+    const { page: here } = await opened();
+    const result = vi.fn();
+    const values = Object.fromEntries(
+      ["a", "b", "c", "d", "e"].map((key) => [key, "x".repeat(4000)]),
+    );
+    for (const op of [
+      { op: "add", collection: "sets", values },
+      { op: "update", id: "row", set: values },
+    ]) {
+      here.frame.receive({ appWrite: { n: 1, ops: [op] }, result });
+      expect(result).toHaveBeenLastCalledWith(
+        "This entry is too long in total. Split it into smaller entries.",
+      );
+    }
+    here.frame.receive({ appWrite: { n: 2, ops: [add({})] }, result });
+    expect(result).toHaveBeenLastCalledWith(
+      "This app tried to save something it can't. Ask its bot to fix it.",
+    );
+  });
+
+  it("#7993: a bad entry or a full queue reports the refusal locally and never sends it", async () => {
+    const { page: here, session, follow, engine } = await opened();
+    follow(false);
+    const result = vi.fn();
+    const submit = (n: number, value: unknown) =>
+      here.frame.receive({ appWrite: { n, ops: [add(value)] }, result });
+    submit(1, "x".repeat(4001));
+    expect(result).toHaveBeenCalledWith(expect.stringContaining("4,000"));
+    submit(2, "good");
+    for (let n = 0; n < 99; n++) here.write(add(n));
+    submit(102, "no room");
+    expect(result).toHaveBeenLastCalledWith("Too many entries are waiting to be saved.");
+    expect(session.state.pending).toBe(100);
+    here.frame.close();
+    follow();
+    await settled();
+    expect(result.mock.calls).toHaveLength(3);
+    expect(result).toHaveBeenLastCalledWith(undefined);
+    expect(engine.writes).toHaveLength(100);
+    expect([...engine.records.values()].map((record) => record.values.reps)).toEqual([
+      "good",
+      ...Array.from({ length: 99 }, (_, n) => n),
+    ]);
+  });
+
   it("#6634: at most 100 writes wait", async () => {
     const { page: here, session, follow } = await opened();
     follow(false);
