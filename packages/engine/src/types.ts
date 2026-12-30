@@ -231,6 +231,12 @@ export interface StateView
   /** The bot's tasks with a model or an effort of their own, archived ones too. */
   tasksOnTheirOwn(botId: string): string[];
   messages(taskId: string): Message[];
+  branchMessages(
+    taskId: string,
+    through: number,
+    reset: number,
+    limit: number,
+  ): { message: Message; speaker: Speaker }[];
   /**
    * Whether the message is a person's own and something below it in its task is part of a turn
    * already: a reply, or a message that has begun a turn or gone into one. As its own turn begins, or
@@ -323,10 +329,7 @@ export interface StateView
   unknownFrom(taskId: string): (string | null)[];
   /** The device a chat's `accounts-ended` line names, by its id; undefined with none. */
   endedByDevice(taskId: string): string | undefined;
-  /**
-   * What a chat says in other words to someone who can't change its bot, by the ids of its messages
-   * and turns: where a bot moved here from and what it needs, and why a run didn't start.
-   */
+  /** Messages and turns whose wording, link, queue or answer controls change with the person's role. */
   saidByRole(taskId: string): string[];
   /** Whether the person was given another role after the event `sequence`. */
   roleChangedSince(person: string, sequence: number): boolean;
@@ -881,4 +884,4 @@ export type Reader = (
 
 export type FollowResult =
   | { mode: "events"; events: StoredEvent[] }
-  | { mode: "snapshot"; snapshot: Snapshot };
+  | { mode: "snapshot"; snapshot: Snapshot; keepsEarlier?: true };

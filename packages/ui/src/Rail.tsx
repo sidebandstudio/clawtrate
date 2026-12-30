@@ -161,7 +161,8 @@ import {
 } from "./selection.ts";
 import type { SettingsSection } from "./Settings.tsx";
 import { TEAMS_NAME } from "./settings-meta.ts";
-import { backgroundFoot, backgroundUpdating } from "./background-engine.ts";
+import { backgroundFoot, backgroundRestarting, backgroundUpdating } from "./background-engine.ts";
+import { restartingOn, restartingSaid, restarts } from "./engine-update.ts";
 import { connectionDot } from "./connection-dot.ts";
 import { ordinaryUpdate, updatingPresence, type UpdatingHere } from "./bots/update-words.ts";
 import { InPlaceField, NEEDS_A_NAME } from "./bots/InPlace.tsx";
@@ -652,6 +653,7 @@ function TaskRows({
   bot,
   home,
   on,
+  offline,
   tasks,
   routines,
   routineRuns,
@@ -673,6 +675,8 @@ function TaskRows({
   home: BotHome | undefined;
   /** The name of the computer it is on, where the rows say it. */
   on: string | undefined;
+  /** What the rows say of that computer while it isn't connected; false while it is. */
+  offline: string | false;
   /** Every task of the bot's, its main conversation included. */
   tasks: Task[];
   routines: Routine[];
@@ -712,7 +716,6 @@ function TaskRows({
 }) {
   const local = actions && "renaming" in actions ? actions : null;
   const away = home && !home.current;
-  const offline = home && !home.connected;
   const workMachines = useClawtrateSelector((state) => state.workMachines);
   const currentKey = !away && selection.bot?.id === bot.id ? (selection.task?.key ?? null) : null;
   const seenHere = away ? {} : selection.seen;
@@ -983,8 +986,10 @@ function TaskRows({
           data-settling={settling || undefined}
           aria-busy={local?.naming.has(task.key) || settling || undefined}
           aria-current={current ? "true" : undefined}
-          aria-disabled={offline || undefined}
-          aria-label={on ? `${spoken}, ${on}${offline ? ", offline" : ""}` : spoken}
+          aria-disabled={offline !== false || undefined}
+          aria-label={
+            on ? `${spoken}, ${on}${offline ? `, ${offline.toLowerCase()}` : ""}` : spoken
+          }
           aria-description={
             task.updatedAt === null
               ? undefined
@@ -1545,6 +1550,14 @@ export const Rail = memo(function Rail({
   }, [recorded, all, homes, places]);
   const hasBots = botHomes ? homes.size > 0 : bots.length > 0;
   const justOffline = offlineHomes.filter((home) => !offlineRows.includes(home.id));
+  const homeRestarts = (home: BotHome) =>
+    restarts(home) || (home.current && backgroundRestarting(connection));
+  const restartLine = (home: BotHome) =>
+    home.current ? restartingSaid(connection) : restartingOn(homeInside(home));
+  const offlineWord = (home: BotHome | undefined) =>
+    home !== undefined &&
+    !home.connected &&
+    (homeRestarts(home) ? OTHER_WORDS.restartingWord : "Offline");
   const awayFrom = (bot: Bot) => {
     const home = homes.get(bot);
     return home && (!home.current || !home.connected) ? home : undefined;
@@ -2025,6 +2038,7 @@ export const Rail = memo(function Rail({
           dropQuotes(shown.gatewayId, task.key);
           forgetWords(shown.gatewayId, task.key);
           taskDeleted(shown.gatewayId, task.key);
+          if (bridge.getState().botHomeId !== botHomeId) return;
           setAnnouncement(TASK_SAID.deleted(title));
           if (listed) await afterRemoval(bot, task as Task, remaining, next, choice);
           else {
@@ -3411,7 +3425,10 @@ export const Rail = memo(function Rail({
     <p className="visually-hidden" role="status">
       {announcement}
       {justOffline.map((home) => (
-        <span key={home.id}> {homeLabel(home)} offline.</span>
+        <span key={home.id}>
+          {" "}
+          {homeRestarts(home) ? restartLine(home) : `${homeLabel(home)} offline.`}
+        </span>
       ))}
     </p>
   );
@@ -3553,6 +3570,7 @@ export const Rail = memo(function Rail({
             bot={bot}
             home={home}
             on={saysHome(bot)}
+            offline={offlineWord(home)}
             tasks={tasks}
             routines={away ? [] : routines}
             routineRuns={away ? [] : runsUnder(bot)}
@@ -3590,7 +3608,7 @@ export const Rail = memo(function Rail({
   const renderRow = (bot: Bot, place: DragGroup | "section" | "hidden" | "search") => {
     const home = homes.get(bot);
     const away = awayFrom(bot);
-    const offline = home && !home.connected;
+    const offline = offlineWord(home);
     const tasks = (away?.tasksByBot ?? tasksByBot)[bot.id] ?? [];
     const summary = away
       ? summarize(tasks, {}, null)
@@ -3604,7 +3622,7 @@ export const Rail = memo(function Rail({
       !away && draggable && (place === "list" || place === "pinned") ? place : undefined;
     const on = saysHome(bot);
     const where = on === undefined ? null : homeName(on);
-    const machine = on ? `, ${on}${offline ? ", offline" : ""}` : "";
+    const machine = on ? `, ${on}${offline ? `, ${offline.toLowerCase()}` : ""}` : "";
     const chats = `${bot.name}'s chats${machine}`;
     return (
       <li
@@ -3664,7 +3682,7 @@ export const Rail = memo(function Rail({
               data-testid="bot"
               data-bot={bot.id}
               data-row={home && rowKey(bot, home)}
-              aria-disabled={offline || undefined}
+              aria-disabled={offline !== false || undefined}
               data-state={summary.state ?? undefined}
               data-draggable={group ? "true" : undefined}
               onPointerDown={group ? (event) => onDragDown(event, bot.id, group) : undefined}
@@ -3692,7 +3710,7 @@ export const Rail = memo(function Rail({
               {where && !pictures && (
                 <span className="bot-machine">
                   <bdi>{where.name}</bdi>
-                  {offline && " · Offline"}
+                  {offline && ` · ${offline}`}
                 </span>
               )}
               {where?.until && !pictures && <span className="bot-until">{where.until}</span>}
@@ -3975,26 +3993,34 @@ export const Rail = memo(function Rail({
                         inert={gone}
                         style={gone ? { visibility: "hidden" } : undefined}
                       >
-                        {!pictures && (
-                          <span role="status">
-                            <bdi>{homeLabel(home)}</bdi> offline
+                        {homeRestarts(home) ? (
+                          <span role="status" className={pictures ? "visually-hidden" : undefined}>
+                            {restartLine(home)}
                           </span>
+                        ) : (
+                          <>
+                            {!pictures && (
+                              <span role="status">
+                                <bdi>{homeLabel(home)}</bdi> offline
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              className={pictures ? "icon-button" : "button"}
+                              data-size="sm"
+                              disabled={gone}
+                              aria-label={`Retry ${homeInside(home)}`}
+                              title={`${homeLabel(home)} offline. Retry`}
+                              onClick={() =>
+                                void runner.run(`reconnect to ${homeInside(home)}`, () =>
+                                  send({ type: "retryBotHome", homeId: home.id }),
+                                )
+                              }
+                            >
+                              {pictures ? <RefreshIcon /> : "Retry"}
+                            </button>
+                          </>
                         )}
-                        <button
-                          type="button"
-                          className={pictures ? "icon-button" : "button"}
-                          data-size="sm"
-                          disabled={gone}
-                          aria-label={`Retry ${homeInside(home)}`}
-                          title={`${homeLabel(home)} offline. Retry`}
-                          onClick={() =>
-                            void runner.run(`reconnect to ${homeInside(home)}`, () =>
-                              send({ type: "retryBotHome", homeId: home.id }),
-                            )
-                          }
-                        >
-                          {pictures ? <RefreshIcon /> : "Retry"}
-                        </button>
                       </li>
                     );
                   })}

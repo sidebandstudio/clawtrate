@@ -21,9 +21,14 @@
 // item's rows are kept while it and what they're read from stay the same (`itemRows`), so a draw
 // while a reply streams reads only what changed. Pure, so the unit tests cover it.
 
+import { OPEN_CHAT_WORDS as TEAM, stopSaid } from "../../../packages/ui/src/team-chat/words.ts";
+import { HAND_TO_WORDS } from "../../../packages/ui/src/hand-to.ts";
 import { shownLineOf } from "./presentation/memory.ts";
 import {
   activeRun,
+  type OpenChat,
+  type TeamItem,
+  type TeamPart,
   callFromBlock,
   callSteps,
   MAX_PICTURE_BYTES,
@@ -125,6 +130,7 @@ export type ChatRow =
     }
   | {
       kind: "bot";
+      speaker?: string;
       id: string;
       text: string;
       messageId?: string;
@@ -140,8 +146,9 @@ export type ChatRow =
       /** The run its history item names, for a thought whose step the run hasn't matched. */
       runId?: string;
     }
+  | { kind: "team-request"; id: string; part: Extract<TeamPart, { kind: "request" | "needs" }> }
   /** The files a bot handed over, under the message that carried them (F-115). */
-  | { kind: "files"; id: string; files: readonly BotAttachment[] }
+  | { kind: "files"; id: string; speaker?: string; files: readonly BotAttachment[] }
   | {
       kind: "action";
       id: string;
@@ -167,7 +174,7 @@ export type ChatRow =
    * A line the engine wrote in the task, its path apart for the code face, and its title above it
    * where it has one (`shownEngineLine`).
    */
-  | ({ kind: "engine-line"; id: string } & ShownEngineLine)
+  | ({ kind: "engine-line"; id: string; botId?: string } & ShownEngineLine)
   | {
       kind: "brief-proposal";
       id: string;
@@ -611,7 +618,8 @@ function rowsOf(
       return rows;
     }
     const words = shownEngineLine(line, botName, machine);
-    if (words) rows.push({ kind: "engine-line", id: item.id, ...words });
+    if (words)
+      rows.push({ kind: "engine-line", id: item.id, ...(words.branch && { botId }), ...words });
     return rows;
   }
   // Another bot's message, or a routine's, is drawn as it came, never as yours or the bot's own
@@ -733,6 +741,7 @@ const itemRows = createKept<TranscriptItem, ChatRow[]>();
  * gateway the chat was opened on), and the bots, to name the other bots' runs a stop stopped.
  */
 export type Ends = {
+  team?: OpenChat | undefined;
   showThinking?: boolean;
   writes?: boolean;
   bots?: readonly Pick<Bot, "id" | "name">[];
@@ -767,6 +776,8 @@ export function chatRows(
   ends: Ends = {},
 ): ChatRow[] {
   const rows: ChatRow[] = [];
+  const chat = ends.team;
+  const nameOf = (id: string) => ends.bots?.find((bot) => bot.id === id)?.name ?? "A removed bot";
   const changes = [...(ends.modelChanges ?? [])];
   const changesBefore = (at: number) => {
     for (const change of changesDue(changes, at)) {
@@ -779,9 +790,19 @@ export function chatRows(
   };
   const places = endPlaces(transcript);
   const ended = (runs: readonly Run[] | undefined) =>
-    (runs ?? []).flatMap((run) =>
-      endingRows(run, transcript, botName, ends.writes ?? false, ends.bots, ends.on, ends.machines),
-    );
+    (runs ?? [])
+      .filter((run) => !chat?.quiet.has(run.id))
+      .flatMap((run) =>
+        endingRows(
+          run,
+          transcript,
+          botName,
+          ends.writes ?? false,
+          ends.bots,
+          ends.on,
+          ends.machines,
+        ),
+      );
   // Earlier messages the chat can read come as the reader nears the top: the line is only for those
   // it keeps no more of, or a run whose start wasn't read.
   if (transcript.startsInRun || transcript.earlierLimit)
@@ -813,7 +834,8 @@ export function chatRows(
   const nextRow = active ? nextRunRow(active, transcript) : null;
   let liveAt: number | null = null;
   let previous: number | null = null;
-  for (const item of transcript.items) {
+  const items: readonly TeamItem[] = chat?.items ?? transcript.items;
+  for (const item of items) {
     if (item.id === nextRow && liveAt === null) liveAt = rows.length;
     // The runs whose turn this message of yours follows end first.
     rows.push(...ended(places.before.get(item.id)));
@@ -833,6 +855,61 @@ export function chatRows(
     if (stampBefore(previous, at))
       rows.push({ kind: "stamp", id: `stamp:${item.id}`, text: stampTime(at!, now) });
     if (at !== null) previous = at;
+    const part = item.team;
+    if (part && part.kind !== "lead") {
+      const id = item.id;
+      switch (part.kind) {
+        case "asked":
+          for (const ask of part.asks) {
+            const title = TEAM.asked(botName, [nameOf(ask.botId)]);
+            rows.push({
+              kind: "note",
+              id: "asked:" + ask.taskKey,
+              text: ask.text ? title + "\n" + ask.text + (ask.textCut ? "…" : "") : title,
+            });
+          }
+          continue;
+        case "to":
+          rows.push({ kind: "note", id: "to:" + id, text: HAND_TO_WORDS.sent(nameOf(part.botId)) });
+          break;
+        case "answer": {
+          const speaker = nameOf(part.ask.botId);
+          if (part.text)
+            rows.push({
+              kind: "bot",
+              id,
+              text: part.text,
+              speaker,
+              ...(part.cut && { cut: "gateway" as const }),
+            });
+          const files = handedOverFiles({ ...item, files: part.files, pictures: part.pictures });
+          if (files.length) rows.push({ kind: "files", id: "files:" + id, files, speaker });
+          continue;
+        }
+        case "needs":
+        case "request":
+          rows.push({ kind: "team-request", id, part });
+          continue;
+        case "ended": {
+          const name = nameOf(part.ask.botId);
+          const status = part.ask.stand?.state;
+          rows.push({
+            kind: "note",
+            id,
+            text:
+              status === "stopped"
+                ? TEAM.halted(name)
+                : status === "no-reply"
+                  ? TEAM.noAnswer(name)
+                  : TEAM.notAnswered(name),
+          });
+          continue;
+        }
+        case "stopped":
+          rows.push({ kind: "note", id, text: stopSaid(part.rows, nameOf) + " " + TEAM.notUndone });
+          continue;
+      }
+    }
     // A later proposal changes what an earlier item shows, so this row can't be cached by item alone.
     if (item.engineLine?.kind === "brief-proposed") {
       const line = item.engineLine;

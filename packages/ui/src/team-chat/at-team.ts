@@ -1,9 +1,7 @@
 // The message box in a bot team's open chat (#4322): whom "@" can name there, and what the box says
 // before a message goes. Nobody named, its lead answers; one bot named, only that bot does.
 import type { Bot, MenuRow } from "@clawtrate/core";
-import { Avatar } from "../Avatar.tsx";
 import type { SendMode } from "../live.ts";
-import "./open-chat.css";
 
 /** The bots of the open chat, its lead first, and whether anything was said there yet. */
 export type OpenChatBox = { botIds: readonly string[]; empty: boolean };
@@ -71,18 +69,4 @@ export function teamSendName(bot: string, mode: SendMode, answers: boolean): str
     case "hold":
       return answers ? `Send answer to ${bot}` : `Wait, then send to ${bot}`;
   }
-}
-
-/** Who answers, beside Send. Send says it in words. */
-export function AnswersNext({ bot, named }: { bot: Bot; named: boolean }) {
-  return (
-    <span
-      className="composer-answers"
-      data-named={named ? "" : undefined}
-      data-testid="composer-answers"
-      aria-hidden="true"
-    >
-      <Avatar key={bot.id} bot={bot} />
-    </span>
-  );
 }

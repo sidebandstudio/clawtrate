@@ -866,7 +866,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
 
   /** A machine's bots, under what it is called here, with its own name. */
   const homeOf = (machine: Machine, used: boolean, state: ClawtrateState): BotHome => ({
-    ...botHome(machine.id, shownName(machine), "ssh", used, state),
+    ...botHome(machine.id, shownName(machine), "ssh", used, state, machine.gaveUp !== null),
     ownName: machine.name,
     ownShown: shownComputer(machine.name, knownNames(machine.id)),
     ...(machine.kept?.called === undefined ? {} : { called: machine.kept.called }),
@@ -3404,8 +3404,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
             refresh();
           }
           // Each window shows one task. The last one opened across the windows is
-          // the one to restore. A sidebar or Search preview changes neither.
-          if (command.type === "openSession" && command.preview !== true) {
+          // the one to restore. Search can cover it without changing the selection.
+          if (command.type === "openSession" && command.preview) {
+            if (held.reading === command.key) held.reading = null;
+          } else if (command.type === "openSession") {
             held.reading = command.key;
             selected = command.key;
             keepViews(command.key);
