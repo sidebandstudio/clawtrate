@@ -115,7 +115,7 @@ export function filesGroup(
           ? SEARCH_WORDS.filesUnsent(name)
           : bot.timedOut
             ? `${name}: ${where ?? "the gateway"} didn't answer in 8 seconds.`
-            : `${name}: ${where ?? "the gateway"} refused the search: ${bot.error ?? ""}.`,
+            : `${name}: ${where ?? "the gateway"} refused the search: ${(bot.error ?? "").replace(/\.$/, "")}.`,
       );
       retries.push({
         key: `files:retry:${bot.botId}`,
