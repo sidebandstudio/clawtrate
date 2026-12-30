@@ -2114,26 +2114,16 @@ describe("the iOS app", () => {
           waitFor({ text: "Run now" }, 30_000),
         ]);
 
-        // Delete the routine with confirmation.
-        await picturedSteps("engine-routine-deleted", [
+        await steps("engine-routine-deleted", [
           tap({ text: "More" }),
           tap("Delete"),
-          waitFor({ id: "routine-delete-sheet" }, 30_000),
-          see({ id: "routine-delete-title", text: lit(`Delete ${editedName}?`) }),
-          see({
-            id: "routine-delete-body",
-            text: "It won't run again, and Clawtrate can't show its runs afterwards\\..*",
-          }),
-          still,
-          capture(`engine-routine-delete-${form}`, "dark"),
-          tap({ id: "routine-delete-confirm" }),
-          waitGone({ id: "routine-delete-sheet" }, 30_000),
           waitFor({ id: "routines-empty" }, 60_000),
+          see({ id: "task-notice-text", text: lit(`Deleted “${editedName}” for Alder`) }),
+          see({ id: "task-notice-restore" }),
+          see({ id: "task-notice-dismiss" }),
           still,
         ]);
         await shoot(`engine-routine-deleted-${form}`, "dark");
-        createdId = null;
-
         await until(
           "the engine's removal of the routine",
           async () => {
@@ -2142,6 +2132,13 @@ describe("the iOS app", () => {
           },
           30_000,
         );
+        await picturedSteps("engine-routine-restored", [
+          tap({ id: "task-notice-restore" }),
+          waitFor(row, 30_000),
+          see({ id: "task-notice-text", text: lit(`Put back “${editedName}” for Alder`) }),
+          still,
+          capture(`engine-routine-restored-${form}`, "dark"),
+        ]);
       } finally {
         await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }

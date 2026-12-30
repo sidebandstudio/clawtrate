@@ -88,7 +88,7 @@ import {
 import { Home } from "./screens/Home.tsx";
 import { NewBotSheet } from "./screens/NewBot.tsx";
 import { DuplicateSheet, ImportSheet } from "./components/BotCopy.tsx";
-import { BotDeleteNotice, type DeletedBot } from "./components/BotDeleteNotice.tsx";
+import { DeleteNotice, type Deletion } from "./components/DeleteNotice.tsx";
 import { DeleteBotSheet } from "./components/DeleteBotSheet.tsx";
 import { useFirstBot } from "./presentation/first-bot.ts";
 import { useNewBotDraft } from "./presentation/new-bot.ts";
@@ -363,7 +363,7 @@ function Screens({
   const shown =
     routeShown.name === "task" && !routeTask(state, routeShown) ? back(routeShown) : routeShown;
   const [overApps, setOverApps] = useState(false);
-  const [deleted, setDeleted] = useState<DeletedBot | null>(null);
+  const [deleted, setDeleted] = useState<Deletion | null>(null);
   const dismissDeleted = useCallback(() => setDeleted(null), []);
   if (deleted && deleted.stamp.gatewayId !== state.connection.gatewayId) setDeleted(null);
   const [stackName, setStackName] = useState<string>("home");
@@ -1424,6 +1424,7 @@ function Screens({
     />
   ) : inRoutines ? (
     <Routines
+      onDeleted={setDeleted}
       state={state}
       bot={null}
       id={null}
@@ -1917,6 +1918,7 @@ function Screens({
                     ) : (
                       routineBot !== undefined && (
                         <Routines
+                          onDeleted={setDeleted}
                           pane={sections && place.botId === null ? "detail" : undefined}
                           state={state}
                           bot={routineBot}
@@ -2142,8 +2144,8 @@ function Screens({
           </Stack.Navigator>
         </NavigationContainer>
         {deleted && workClient && (
-          <BotDeleteNotice
-            key={deleted.sheet}
+          <DeleteNotice
+            key={"change" in deleted ? deleted.change : deleted.sheet}
             deleted={deleted}
             work={workClient}
             screen={searching || paneSearching ? "search" : routeShown}

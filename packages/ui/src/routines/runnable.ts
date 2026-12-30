@@ -16,6 +16,14 @@ export function canManage(connection: ConnectionState): boolean {
   return connection.status === "connected" && connection.canManage;
 }
 
+/**
+ * Whether Delete goes at once, said with Undo: only on an engine that said, as it welcomed this
+ * connection, that it keeps a deleted routine to put back. Anywhere else Delete asks first.
+ */
+export function deletesAtOnce(connection: Pick<ConnectionState, "routineRestore">): boolean {
+  return connection.routineRestore === true;
+}
+
 export function skipCommand({ connection, routines: store }: ClawtrateState, row: Routine) {
   const skip = row.skipAction === "skip";
   const slot = skip ? row.nextRunAt : row.skipAt;

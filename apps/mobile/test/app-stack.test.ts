@@ -525,6 +525,7 @@ vi.mock("../src/screens/Routines.tsx", async () => {
       pane,
       onBack,
       onRoutine,
+      onDeleted,
       onTask,
       barActions,
     }: ComponentProps<typeof Routines>) =>
@@ -535,6 +536,7 @@ vi.mock("../src/screens/Routines.tsx", async () => {
           bot,
           pane,
           onBack,
+          onDeleted,
           onPress: () => onRoutine("tidy"),
           onTask: () => onTask?.(first),
         },
@@ -1190,6 +1192,166 @@ it("F-050: Delete bot…'s sheet outlives the profile when the engine drops the 
   await act(async () => shown(root, "DeleteBotSheet").props.onClose());
   expect(host(root, "DeleteBotSheet")).toHaveLength(0);
   expect(shown(root, "Home")).toBeDefined();
+});
+
+describe("Undo after deleting a routine", () => {
+  async function deleted() {
+    const renderer = await engineHome();
+    const { root } = renderer;
+    const stamp = gatewayStamp(client.state.connection);
+    const update = async (state: ClawtrateState) => {
+      client.store.set(state);
+      await act(async () => renderer.update(createElement(App, {})));
+    };
+    await press(shown(root, "Home"), "onRoutines");
+    const remove = (change: string) =>
+      act(async () =>
+        shown(root, "Routines").props.onDeleted({
+          stamp,
+          id: "tidy",
+          change,
+          name: "Tidy",
+          bot: bot.name,
+          until: Date.now() + 3_600_000,
+        }),
+      );
+    await remove("first");
+    const undo = () => host(root, "Button").find((each) => each.props.label === "Undo");
+    const words = () =>
+      host(root, "Txt").find((each) => each.props.testID === "task-notice-text")?.props.children;
+    expect(words()).toBe("Deleted “Tidy” for Spruce");
+    return { root, stamp, undo, words, update, remove };
+  }
+
+  it("#8240: two Undo presses send only this delete once with the current list, and a late answer leaves the chat open", async () => {
+    const { root, stamp, undo, words, update } = await deleted();
+    await back(root);
+    await update({ ...client.state, routines: { ...client.state.routines, listedOn: 12 } });
+    const answer = Promise.withResolvers<unknown>();
+    native.send.mockReturnValueOnce(answer.promise);
+    const button = undo()!;
+    expect(button.props.spoken).toContain("“Tidy” for Spruce");
+    await act(async () => {
+      button.props.onPress({ nativeEvent: {} });
+      button.props.onPress({ nativeEvent: {} });
+    });
+    expect(native.send.mock.calls).toEqual([
+      [
+        {
+          type: "restoreRoutine",
+          id: "tidy",
+          ifChange: "first",
+          listedOn: 12,
+          stamp,
+        },
+      ],
+    ]);
+    await act(async () => shown(root, "Home").props.onOpenChat(second));
+    await act(async () => answer.resolve({ status: "restored" }));
+    expect(shown(root, "Chat").props.name).toBe(second.key);
+    expect(words()).toBe("Put back “Tidy” for Spruce");
+    expect(undo()).toBeUndefined();
+  });
+
+  it.each([
+    [
+      { status: "unknown", error: "No reply." },
+      "Undo for “Tidy” for Spruce not confirmed. No reply.",
+    ],
+    [{ status: "gone" }, "Couldn't put back “Tidy” for Spruce: it's gone for good."],
+    [{ status: "conflict" }, "Couldn't put back “Tidy” for Spruce: it changed meanwhile."],
+    [{ status: "refused", error: "Full." }, "Couldn't put back “Tidy” for Spruce: Full."],
+    [{ status: "unsupported" }, "This engine can't bring back “Tidy” for Spruce."],
+    [
+      { status: "not-sent", reason: "admin" },
+      "Couldn't put back “Tidy” for Spruce: nothing was sent.",
+    ],
+  ] as const)("#8240: Undo ends after %j and says why", async (result, line) => {
+    const { undo, words } = await deleted();
+    native.send.mockResolvedValueOnce(result);
+    await press(undo()!);
+    expect(words()).toBe(line);
+    expect(undo()).toBeUndefined();
+  });
+
+  it("#8240: only an unsent Undo can be tried again, never on another computer", async () => {
+    const { undo, words, update } = await deleted();
+    native.send.mockResolvedValueOnce({ status: "not-sent", reason: "offline" });
+    await press(undo()!);
+    expect(words()).toContain("nothing was sent");
+    const retry = undo()!.props.onPress;
+    await update({
+      ...client.state,
+      connection: { ...client.state.connection, gatewayId: "other" },
+    });
+    await act(async () => retry({ nativeEvent: {} }));
+    expect(native.send).toHaveBeenCalledTimes(1);
+    expect(words()).toBeUndefined();
+  });
+
+  it("#8240: a different target sends nothing, and Dismiss clears the line", async () => {
+    const { root, undo, words, update, stamp } = await deleted();
+    await update({
+      ...client.state,
+      connection: { ...client.state.connection, target: stamp.target + 1 },
+    });
+    await press(undo()!);
+    expect(native.send).not.toHaveBeenCalled();
+    expect(words()).toContain("the connection changed");
+    expect(undo()).toBeUndefined();
+    await press(host(root, "Button").find((each) => each.props.label === "Dismiss")!);
+    expect(words()).toBeUndefined();
+  });
+
+  it("#8240: the keyboard hides Undo and a covered result waits to speak once", async () => {
+    const { root, undo, words } = await deleted();
+    await act(async () =>
+      native.keyboard.get("keyboardWillShow")!({ endCoordinates: { height: 300 } }),
+    );
+    expect(words()).toBeUndefined();
+    await act(async () => native.keyboard.get("keyboardWillHide")!({}));
+    await back(root);
+    const answer = Promise.withResolvers<unknown>();
+    native.send.mockReturnValueOnce(answer.promise);
+    await press(undo()!);
+    await press(shown(root, "Home"), "onSettings");
+    const say = vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions);
+    say.mockClear();
+    await act(async () => answer.resolve({ status: "restored" }));
+    expect(words()).toBeUndefined();
+    expect(say).not.toHaveBeenCalled();
+    await press(shown(root, "Settings"), "onClose");
+    expect(say).toHaveBeenCalledExactlyOnceWith("Put back “Tidy” for Spruce", { queue: true });
+  });
+
+  it("#8240: a later delete replaces a pending Undo and its hour includes time under the keyboard", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const { remove, undo, words } = await deleted();
+      const answer = Promise.withResolvers<unknown>();
+      native.send.mockReturnValueOnce(answer.promise);
+      await press(undo()!);
+      await remove("second");
+      await act(async () => answer.resolve({ status: "restored" }));
+      await act(async () => {
+        vi.advanceTimersByTime(3_599_999);
+      });
+      expect(words()).toBe("Deleted “Tidy” for Spruce");
+      const late = undo()!.props.onPress;
+      await act(async () =>
+        native.keyboard.get("keyboardWillShow")!({ endCoordinates: { height: 300 } }),
+      );
+      await act(async () => {
+        vi.advanceTimersByTime(1);
+      });
+      await act(async () => native.keyboard.get("keyboardWillHide")?.({}));
+      expect(words()).toBeUndefined();
+      await act(async () => late({ nativeEvent: {} }));
+      expect(native.send).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("Undo after deleting a bot", () => {

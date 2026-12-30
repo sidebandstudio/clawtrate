@@ -41,7 +41,6 @@ import { Menu, type MenuEntry } from "../Menu.tsx";
 import { Select, useAnnouncer } from "../bots/parts.tsx";
 import {
   DeleteRoutine,
-  deletesAtOnce,
   routineEntries,
   RunAtLimit,
   RunNoteLine,
@@ -78,7 +77,7 @@ import { overWords } from "./over-words.ts";
 import { RECOVERY } from "./recovery-words.ts";
 import { RunNow } from "./RunNow.tsx";
 import { useRunReview } from "./RunReview.tsx";
-import { canManage, failedRunOffer, skipCommand, skipLabel } from "./runnable.ts";
+import { canManage, deletesAtOnce, failedRunOffer, skipCommand, skipLabel } from "./runnable.ts";
 import { ScheduleList, Templates } from "./Schedule.tsx";
 import { heldNotes, TeamRecovery, useTeamCheck } from "./TeamRecovery.tsx";
 import { templateDraft, type RoutineTemplate } from "./templates.ts";

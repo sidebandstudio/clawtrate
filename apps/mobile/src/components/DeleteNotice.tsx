@@ -1,8 +1,10 @@
-import type { GatewayStamp } from "@clawtrate/core";
+import { sameStamp, type GatewayStamp } from "@clawtrate/core";
 import { RESTORE_REFUSED, type EngineClient } from "@clawtrate/engine-client";
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AccessibilityInfo } from "react-native";
 import { restoreDeletedBot, UNDO_DELETE } from "../../../../packages/ui/src/bots/delete-words.ts";
+import { restoreNote } from "../../../../packages/ui/src/routines/refusals.ts";
+import { ofBot, ROUTINE_SAID } from "../../../../packages/ui/src/routines/words.ts";
 import { couldnt, NOTICE_MS } from "../../../../packages/ui/src/task-menu.ts";
 import type { Route } from "../navigation.ts";
 import { useRuntime } from "../runtime.ts";
@@ -12,16 +14,27 @@ import { useInFront } from "./motion.ts";
 import { ScreenFrame } from "./ScreenFrame.tsx";
 import { TaskNotice } from "./TaskActions.tsx";
 
-export type DeletedBot = {
-  sheet: string;
-  botId: string;
+export type DeletedRoutine = {
+  id: string;
+  change: string;
   name: string;
+  bot: string;
   stamp: GatewayStamp;
-  open: string | null;
+  until: number;
 };
+
+export type Deletion =
+  | DeletedRoutine
+  | {
+      sheet: string;
+      botId: string;
+      name: string;
+      stamp: GatewayStamp;
+      open: string | null;
+    };
 type Line = { text: string; tone: "info" | "danger"; again: boolean };
 
-export function BotDeleteNotice({
+export function DeleteNotice({
   deleted,
   work,
   screen,
@@ -29,7 +42,7 @@ export function BotDeleteNotice({
   onOpen,
   onDismiss,
 }: {
-  deleted: DeletedBot;
+  deleted: Deletion;
   work: Pick<EngineClient, "bot" | "onShell">;
   screen: Route | "search";
   covered: boolean;
@@ -37,11 +50,14 @@ export function BotDeleteNotice({
   onDismiss: () => void;
 }) {
   const { client, send, redact } = useRuntime();
-  const { botId, name, stamp, open } = deleted;
+  const { name, stamp } = deleted;
+  const routine = "change" in deleted ? deleted : null;
   // A purge changes the engine's shell without changing the list of visible bots.
-  const status = useSyncExternalStore(work.onShell, () => work.bot(botId)?.status);
+  const status = useSyncExternalStore(work.onShell, () =>
+    "botId" in deleted ? work.bot(deleted.botId)?.status : undefined,
+  );
   const [line, setLine] = useState<Line | null>({
-    text: UNDO_DELETE.deleted(name),
+    text: routine ? ROUTINE_SAID.deleted(name, routine.bot) : UNDO_DELETE.deleted(name),
     tone: "info",
     again: true,
   });
@@ -56,7 +72,7 @@ export function BotDeleteNotice({
     [screen, covered],
   );
 
-  if (line?.again && status !== "removed")
+  if (!routine && line?.again && status !== "removed")
     setLine(
       status === "ready"
         ? { text: UNDO_DELETE.back(name), tone: "info", again: false }
@@ -71,33 +87,63 @@ export function BotDeleteNotice({
     );
 
   const front = useInFront(!covered);
+  const until = line?.again ? routine?.until : undefined;
   const announced = useRef<Line | null>(null);
   const remaining = useRef(NOTICE_MS);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!front || !line) return;
+    // Only a result counts visible time. A routine's hour runs even while iOS suspends the app.
+    const start = Date.now();
+    if (until !== undefined && start >= until) return onDismiss();
     if (announced.current !== line) {
       announced.current = line;
       AccessibilityInfo.announceForAccessibilityWithOptions(redact(line.text), { queue: true });
     }
-    if (line.again) return;
-    const start = Date.now();
-    const timer = setTimeout(onDismiss, remaining.current);
+    if (line.again && until === undefined) return;
+    const timer = setTimeout(onDismiss, until === undefined ? remaining.current : until - start);
     return () => {
       clearTimeout(timer);
-      remaining.current -= Date.now() - start;
+      if (until === undefined) remaining.current -= Date.now() - start;
     };
-  }, [front, line, onDismiss, redact]);
+  }, [front, line, onDismiss, redact, until]);
   if (covered || !line) return null;
 
   const restore = async () => {
-    if (
-      restoring.current ||
-      work.bot(botId)?.status !== "removed" ||
-      client.state.connection.gatewayId !== stamp.gatewayId
-    )
-      return;
+    if (restoring.current || client.state.connection.gatewayId !== stamp.gatewayId) return;
+    if ("botId" in deleted && work.bot(deleted.botId)?.status !== "removed") return;
+    if (routine && Date.now() >= routine.until) return;
     restoring.current = true;
     setLine(null);
+    if ("change" in deleted) {
+      const { connection, routines } = client.state;
+      const { id, change, bot } = deleted;
+      const here = sameStamp(stamp, connection);
+      const result = here
+        ? await send({
+            type: "restoreRoutine",
+            id,
+            ifChange: change,
+            listedOn: routines.listedOn,
+            stamp,
+          }).catch((error: unknown) => ({
+            status: "unknown" as const,
+            error: error instanceof Error ? error.message : String(error),
+          }))
+        : { status: "not-sent" as const, reason: "gateway" as const };
+      const note = restoreNote(name, bot, result);
+      restoring.current = false;
+      setLine(
+        note === null
+          ? { text: ROUTINE_SAID.putBack(name, bot), tone: "info", again: false }
+          : {
+              text: note,
+              tone: "danger",
+              again: here && result.status === "not-sent" && result.reason !== "admin",
+            },
+      );
+      return;
+    }
+    const { botId, open } = deleted;
     const result = await restoreDeletedBot(send, deleted, () => {
       if (
         open !== null &&
@@ -120,7 +166,10 @@ export function BotDeleteNotice({
         notice={{ text: redact(line.text), tone: line.tone }}
         undo={
           line.again
-            ? { spoken: `Undo: ${UNDO_DELETE.failed(name)}`, onPress: () => void restore() }
+            ? {
+                spoken: `Undo: ${routine ? ofBot(name, routine.bot) : UNDO_DELETE.failed(name)}`,
+                onPress: () => void restore(),
+              }
             : undefined
         }
         onDismiss={onDismiss}
