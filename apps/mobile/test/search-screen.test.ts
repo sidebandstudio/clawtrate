@@ -28,6 +28,7 @@ import { Composer } from "../src/components/Composer.tsx";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import { NavBarScreen, type NavBarScreenValue } from "../src/components/NavBar.tsx";
+import { createArrangements } from "../src/arrangements.ts";
 import { createDrafts } from "../src/drafts.ts";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { countedHolds } from "../src/holds.ts";
@@ -268,6 +269,7 @@ function runtimeOf(client: SearchClient) {
     redact: secrets.redact,
     redactExcerpt: secrets.excerpt,
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
+    arrangements: createArrangements({ get: () => null, set: () => {} }),
     drafts: createDrafts(memoryStorage(), client.store),
     questions: createQuestionDrafts(client.store),
     attached: createAttached(new AttachmentStore({ newId: () => "file" }), {
@@ -320,6 +322,8 @@ async function searchOn(client: SearchClient, bar?: NavBarScreenValue) {
     const state = useSyncExternalStore(client.store.subscribe, client.store.get);
     return createElement(Search, {
       state,
+      seen: {},
+      besideChat: !bar,
       kept: null,
       now: AT + 120_000,
       covered,
@@ -779,7 +783,97 @@ describe("#3483: Search under the system navigation bar", () => {
       ["All", "all"],
       ["Messages", "messages"],
       ["Bots", "bots"],
+      ["Unread", "unread"],
     ]);
+  });
+
+  it("#6366: Unread opens a task through Search and stays current without reading or fetching on its own", async () => {
+    const { client } = await phone();
+    client.store.update((state) => ({
+      ...state,
+      discovery: { ...state.discovery, status: "ready" },
+    }));
+    client.task("otto", DISK, (row) => ({ ...row, unread: true }));
+    const { renderer, commands, opened, cancelled, cover } = await searchOn(client);
+    expect(textOf(scopes(renderer))).toBe("AllChatsBotsUnread");
+    await choose(renderer, "messages");
+    expect(one(renderer, "search-results").props.accessibilityLabel).toBe("Chats");
+    await choose(renderer, "unread");
+    expect(one(renderer, "search-results").props.accessibilityLabel).toBe("Unread");
+    expect(all(renderer, "search-empty")).toHaveLength(0);
+    expect(option(renderer, `task:${DISK}`).props.accessibilityLabel).toContain(
+      "Disk almost full, Otto",
+    );
+    await type(renderer, "disk");
+    await act(() => sleep(PAUSE_MS + 50));
+    expect(commands).toEqual([]);
+    await type(renderer, "");
+    await press(option(renderer, `task:${DISK}`));
+    expect(opened).toEqual([{ kind: "task", botId: "otto", key: DISK }]);
+    await cover(true);
+    await act(async () => client.task("otto", DISK, (row) => ({ ...row, unread: false })));
+    await cover(false);
+    expect(textOf(one(renderer, "search-empty"))).toBe("No unread tasks.");
+    await press(one(renderer, "search-cancel"));
+    expect(cancelled).toHaveLength(1);
+    expect(commands).toEqual([]);
+  });
+
+  it.each(["choosing Unread", "changing the query"])(
+    "#6366: a late tap on a message does not open a chat after %s",
+    async (change) => {
+      const { renderer, bridge, opened } = await found("cache", [hit()]);
+      const tap = option(renderer, MESSAGE).props.onPress;
+      if (change === "choosing Unread") await choose(renderer, "unread");
+      else await type(renderer, "photos");
+      await act(async () => tap({ nativeEvent: {} }));
+      expect(bridge.filter((command) => command.type === "openSession")).toEqual([]);
+      expect(opened).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["moved to Needs you", { status: "waiting", waitingFor: "question" }],
+    ["was marked unread again", { unreadMarker: 20 }],
+    ["started another conversation", { sessionId: "s-other" }],
+    ["got a newer reply", { updatedAt: AT + 180_000 }],
+    ["finished streaming at the same time", { readThrough: 18 }],
+  ] as const)("#6366: ignores an old tap when the unread task %s", async (_, change) => {
+    const { client } = await phone();
+    client.store.update((state) => ({
+      ...state,
+      discovery: { ...state.discovery, status: "ready" },
+    }));
+    client.task("otto", DISK, (row) => ({ ...row, unread: true, unreadMarker: 10 }));
+    const { renderer, commands, opened } = await searchOn(client);
+    await choose(renderer, "unread");
+    const held = option(renderer, "task:" + DISK);
+    const tap = held.props.onPress;
+    await act(async () => {
+      client.task("otto", DISK, (row) => ({ ...row, ...change }));
+      tap({ nativeEvent: {} });
+    });
+    expect(opened).toEqual([]);
+    expect(all(renderer, "search-option-task:" + DISK)).not.toContain(held);
+    expect(commands).toEqual([]);
+  });
+
+  it("#6366: a press cannot follow a matching task to another query or scope", async () => {
+    const { client } = await phone();
+    client.store.update((state) => ({
+      ...state,
+      discovery: { ...state.discovery, status: "ready" },
+    }));
+    client.task("otto", DISK, (row) => ({ ...row, unread: true }));
+    const { renderer } = await searchOn(client);
+    await choose(renderer, "unread");
+    const held = () => option(renderer, "task:" + DISK);
+    const first = held();
+    await type(renderer, "disk");
+    expect(held()).not.toBe(first);
+    const filtered = held();
+    await choose(renderer, "all");
+    expect(held()).not.toBe(filtered);
   });
 
   it("#3820: a result covering Search before the push ends keeps the keyboard down through Back", async () => {

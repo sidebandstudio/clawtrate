@@ -49,8 +49,12 @@ export function windowlessComputer(
       if (action.action === "check") return host.perform(action, signal);
       const current = active;
       if (!current) return failed;
-      const result = await host.perform(action, AbortSignal.any([signal, current.end.signal]));
-      return active === current ? result : failed;
+      const { typed, ...result } = await host.perform(
+        action,
+        AbortSignal.any([signal, current.end.signal]),
+      );
+      // How much of a text went in is true whatever ended it.
+      return { ...(active === current ? result : failed), ...(typed && { typed }) };
     },
     close: () => host.close(),
     ...(host.prepareCapture && {
