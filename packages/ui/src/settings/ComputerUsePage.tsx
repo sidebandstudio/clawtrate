@@ -59,10 +59,10 @@ import { addLinkWords } from "../link-words.ts";
 import { railTaskTitle } from "../rail-task-title.ts";
 import { CoveredBot } from "../settings-close.ts";
 import { botListStamp, screenStamp, shownStamp } from "../stamp.ts";
-import { liveRead } from "../task-model.ts";
 import mark from "../assets/logo-mark.png";
 import type { OpenTask } from "./BotTeams.tsx";
 import { InfoSheet } from "./InfoSheet.tsx";
+import { macSession, macSessionWords, sessionTitle } from "./mac-session.ts";
 import { useMacWaited } from "./mac-waited.ts";
 import {
   RowState,
@@ -177,29 +177,15 @@ export const computerUseWords = {
   permissions: (mac: string) =>
     `The first time a bot needs Screen Recording or Accessibility, its task offers to open System Settings on ${mac}. Only you can approve a macOS permission.`,
   macPermissions: "Mac permissions",
-  recording: "Screen Recording",
+  ...macSessionWords,
   recordingLine: "See the main display while it’s awake and the Mac is unlocked.",
-  accessibility: "Accessibility",
   accessibilityLine: "Move the pointer, click and type.",
   // After it while a bot is on View only: what Clawtrate needs isn't what that bot may do.
   accessibilityViewOnly:
     "Clawtrate needs it for View only bots too. They still can’t click or type.",
   approve: "Only you can approve a macOS permission. Choose one to open it in System Settings.",
   session: "During a session",
-  // The session that is running, above the rest: whose it is, in which chat, and what to do.
-  using: (bot: string, looks: boolean, mac: string) =>
-    `${bot} is ${looks ? "viewing" : "using"} ${mac}`,
-  // Before its first picture: what is known then is only what it may do.
-  mayUse: (bot: string, looks: boolean, mac: string) =>
-    `${bot} may ${looks ? "see" : "use"} ${mac}`,
-  needs: (bot: string, permission: string, mac: string) =>
-    `${bot} is waiting for ${permission} on ${mac}`,
-  waits: (mac: string) =>
-    mac === "this Mac" ? "Waiting while you use the Mac" : `Waiting while someone uses ${mac}`,
   watchIt: "Watch",
-  stopIt: "Stop",
-  stopped: "Computer use stopped.",
-  stopFailed: "Couldn’t stop computer use.",
   watch: "Watch, take over or stop",
   watchLine: (mac: string) =>
     `Open Computer beside a bot’s chat to watch. Use Take control to pause a bot immediately. Stop computer use, in the menu bar${mac === "this Mac" ? "" : ` on ${mac}`}, ends its session.`,
@@ -752,21 +738,6 @@ function SetUpMac({
   );
 }
 
-/** The chat whose bot has this Mac now, as the engine says it to who may watch; none otherwise. */
-export function macSession(
-  state: Pick<ClawtrateState, "connection" | "discovery" | "bots" | "tasksByBot">,
-): { bot: Bot; task: Task } | null {
-  const { connection, discovery, bots, tasksByBot } = state;
-  // What is running is known only once the engine has given its chats on this very connection: after
-  // a reconnect those from before stay in the list. An added Mac's is never shown here.
-  if (!liveRead(discovery.tasksRead, connection) || connection.otherComputer?.current) return null;
-  for (const bot of bots) {
-    const task = tasksByBot[bot.id]?.find((each) => each.usesMac);
-    if (task) return { bot, task };
-  }
-  return null;
-}
-
 type AllowedTask = {
   bot: Bot;
   task: Pick<Task, "key" | "title" | "isMain" | "createdAt">;
@@ -909,25 +880,18 @@ function TaskAccessRow({
   );
 }
 
-/**
- * What the running session is called: the permission it waits for, and that the bot is at the Mac only
- * once the engine says a picture reached it.
- */
-const sessionTitle = (bot: Bot, task: Task, mac: string): string =>
-  task.macNeeds
-    ? W.needs(bot.name, W[task.macNeeds], mac)
-    : (task.sawMac ? W.using : W.mayUse)(bot.name, bot.macLevel === "view", mac);
-
 /** The session that is running: whose, in which chat, and Watch and Stop. */
 function RunningRow({
   bot,
   task,
+  canStop,
   announce,
   onWatch,
   heading,
 }: {
   bot: Bot;
   task: Task;
+  canStop: boolean;
   announce: (text: string) => void;
   /** Null where this window has no chat to show. */
   onWatch: ((botId: string, key: string) => void) | null;
@@ -984,7 +948,7 @@ function RunningRow({
             {W.watchIt}
           </button>
         )}
-        {connection.scopes.includes("owner") && (
+        {canStop && (
           <button
             type="button"
             className="button"

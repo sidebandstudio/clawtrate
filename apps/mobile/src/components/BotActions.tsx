@@ -529,6 +529,7 @@ export function useBotActions({
     held,
     swipe,
     unhide,
+    tell,
     notice: notice && (
       <TaskNotice notice={notice} onRestore={() => {}} onDismiss={() => setNotice(null)} />
     ),
