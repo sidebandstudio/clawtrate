@@ -3336,10 +3336,13 @@ const RUNNER: Record<string, Decider> = {
       if (finished) {
         events.push(...finished);
         // Its program handed the job on, but the end of what it said was never written.
-        const last = state
+        const cut = state
           .messages(taskId)
-          .findLast((message) => message.turnId === turnId && message.role === "bot");
-        if (last?.status === "streaming") events.push(placed(cutReply(state, taskId, newId())));
+          .some(
+            (message) =>
+              message.turnId === turnId && message.role === "bot" && message.status === "streaming",
+          );
+        if (cut) events.push(placed(cutReply(state, taskId, newId())));
         restoreSteers(state, turn, newId, recovered);
         continue;
       }
