@@ -340,6 +340,40 @@ it("#8230: opening New routine while the Keychain is locked restores the draft o
   expect(fieldText("routine-name")).toBe("Evening check");
 });
 
+it("#8230: repeated draft read failures keep the form closed to edits and saves until Try again succeeds", async () => {
+  await render(fixture());
+  await press("new-routine");
+  await typeText("routine-name", "Evening check");
+  await typeText("routine-instruction", "Check the garden notes.");
+  await pickTime(19, 45);
+  const get = storage.get;
+  let locked = true;
+  storage.get = (key) => (locked ? Promise.reject(new Error("locked")) : get(key));
+  await restart();
+  const write = vi.spyOn(drafts, "setRoutine");
+  await render(fixture());
+  await press("new-routine");
+  for (let i = 0; i < 2; i++) {
+    expect(textOf(byId("routine-editor"))).toContain("Couldn't read saved drafts");
+    expect(allById("routine-name")).toHaveLength(0);
+    expect(allById("routine-editor-save")).toHaveLength(0);
+    expect(byId("routine-editor-retry").props.label).toBe("Try again");
+    await press("routine-editor-retry");
+  }
+  expect(write).not.toHaveBeenCalled();
+  locked = false;
+  await press("routine-editor-retry");
+  expect(fieldText("routine-name")).toBe("Evening check");
+  expect(pickerTime()).toBe("19:45");
+  await typeText("routine-name", "Garden");
+  expect(off("routine-editor-save")).toBe(false);
+  await restart();
+  await render(fixture());
+  await press("new-routine");
+  expect(fieldText("routine-name")).toBe("Garden");
+  expect(fieldText("routine-instruction")).toBe("Check the garden notes.");
+});
+
 it("#8230: an interrupted edit that still reads unchanged can be saved again with the original guard", async () => {
   const routine = { ...initialRoutine, change: "first" };
   const state = fixture({ routines: [routine] });

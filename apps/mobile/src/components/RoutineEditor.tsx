@@ -383,7 +383,7 @@ export function RoutineEditor({
   }
   const kept = useRef(false);
   useLayoutEffect(() => {
-    if (replaced) return;
+    if (!loaded || replaced) return;
     if (!keep) {
       if (deleted || kept.current) drafts.setRoutine(place, null);
       kept.current = false;
@@ -409,7 +409,20 @@ export function RoutineEditor({
         pending: { sent: save.sent, asked: save.asked },
       }),
     });
-  }, [drafts, place, draft, opened, original, mine, accepted, save, keep, deleted, replaced]);
+  }, [
+    drafts,
+    place,
+    draft,
+    opened,
+    original,
+    mine,
+    accepted,
+    save,
+    keep,
+    deleted,
+    replaced,
+    loaded,
+  ]);
 
   const saved = (routine: Routine, created: boolean) => {
     // A recreation was submitted from Edit, but its pending save belongs to New.
@@ -1070,104 +1083,117 @@ export function RoutineEditor({
                 ...look,
               ]}
             >
-              {banners}
-              <Section
-                modifiers={rows}
-                {...(mode.mode === "edit" && {
-                  footer: (
-                    <Text modifiers={muted}>To run it on another bot, make a new routine.</Text>
-                  ),
-                })}
-              >
-                {mode.mode === "new" ? (
-                  <Picker
-                    testID="routine-bot-picker"
-                    label="Bot"
-                    selection={draft.botId}
-                    onSelectionChange={(botId) => {
-                      if (botId === draft.botId) return;
-                      const next = drafts.routine({ ...place, botId });
-                      if (next) {
-                        restore(next);
-                      } else {
-                        if (keep) drafts.setRoutine(place, null);
-                        setDraft(forBot(draft, botId, store.routines, complete));
-                      }
-                    }}
-                    modifiers={off}
+              {!loaded ? (
+                <Banner tone="warn" testID="routine-editor-unread">
+                  <Text>Couldn't read saved drafts on this iPhone.</Text>
+                  <Button
+                    testID="routine-editor-retry"
+                    label="Try again"
+                    onPress={() => drafts.reload().catch(() => {})}
+                  />
+                </Banner>
+              ) : (
+                <>
+                  {banners}
+                  <Section
+                    modifiers={rows}
+                    {...(mode.mode === "edit" && {
+                      footer: (
+                        <Text modifiers={muted}>To run it on another bot, make a new routine.</Text>
+                      ),
+                    })}
                   >
-                    {offered.map((each) => (
-                      <Text
-                        key={each.id}
-                        testID={`routine-bot-${redact(each.id)}`}
-                        modifiers={[tag(each.id)]}
+                    {mode.mode === "new" ? (
+                      <Picker
+                        testID="routine-bot-picker"
+                        label="Bot"
+                        selection={draft.botId}
+                        onSelectionChange={(botId) => {
+                          if (botId === draft.botId) return;
+                          const next = drafts.routine({ ...place, botId });
+                          if (next) {
+                            restore(next);
+                          } else {
+                            if (keep) drafts.setRoutine(place, null);
+                            setDraft(forBot(draft, botId, store.routines, complete));
+                          }
+                        }}
+                        modifiers={off}
                       >
-                        {redact(each.name)}
-                      </Text>
-                    ))}
-                  </Picker>
-                ) : (
-                  <LabeledContent label="Bot">
-                    <Text>{botName}</Text>
-                  </LabeledContent>
-                )}
-              </Section>
-              <Section modifiers={rows} title="Name">
-                <Field
-                  key={`name-${written}`}
-                  ref={nameRef}
-                  testID="routine-name"
-                  placeholder="Morning check-in"
-                  maxLength={MAX_NAME_CHARS}
-                  value={draft.name}
-                  onChange={(name) => set({ name })}
-                  modifiers={[
-                    submitLabel(mode.mode === "edit" ? "done" : "next"),
-                    onSubmit(() => {
-                      if (mode.mode === "new") void textRef.current?.focus();
-                    }),
-                    disabled(busy || !!theirs),
-                    ...onlyRead,
-                  ]}
-                />
-                {/* A row, not a footer: a footer coming and going rebuilds the section, and the
+                        {offered.map((each) => (
+                          <Text
+                            key={each.id}
+                            testID={`routine-bot-${redact(each.id)}`}
+                            modifiers={[tag(each.id)]}
+                          >
+                            {redact(each.name)}
+                          </Text>
+                        ))}
+                      </Picker>
+                    ) : (
+                      <LabeledContent label="Bot">
+                        <Text>{botName}</Text>
+                      </LabeledContent>
+                    )}
+                  </Section>
+                  <Section modifiers={rows} title="Name">
+                    <Field
+                      key={`name-${written}`}
+                      ref={nameRef}
+                      testID="routine-name"
+                      placeholder="Morning check-in"
+                      maxLength={MAX_NAME_CHARS}
+                      value={draft.name}
+                      onChange={(name) => set({ name })}
+                      modifiers={[
+                        submitLabel(mode.mode === "edit" ? "done" : "next"),
+                        onSubmit(() => {
+                          if (mode.mode === "new") void textRef.current?.focus();
+                        }),
+                        disabled(busy || !!theirs),
+                        ...onlyRead,
+                      ]}
+                    />
+                    {/* A row, not a footer: a footer coming and going rebuilds the section, and the
                 field being typed in loses the keyboard. */}
-                {errors.name && (
-                  <Text testID="routine-name-error" modifiers={danger}>
-                    {errors.name}
-                  </Text>
-                )}
-              </Section>
-              <Section modifiers={rows} title="Instruction">
-                <Field
-                  key={`text-${written}`}
-                  ref={textRef}
-                  testID="routine-instruction"
-                  placeholder={`What should ${botName} do each time?`}
-                  axis="vertical"
-                  value={draft.text}
-                  onChange={(text) => set({ text })}
-                  modifiers={[
-                    lineLimit({ min: 3, max: 12 }),
-                    disabled(busy || !!theirs),
-                    ...onlyRead,
-                  ]}
-                />
-                {errors.text && (
-                  <Text testID="routine-instruction-error" modifiers={danger}>
-                    {errors.text}
-                  </Text>
-                )}
-                {theirs && (
-                  <Text testID="routine-theirs" modifiers={muted}>
-                    {redact(theirs.why)}
-                  </Text>
-                )}
-              </Section>
-              {when}
-              {zone}
-              {more}
-              {yours}
+                    {errors.name && (
+                      <Text testID="routine-name-error" modifiers={danger}>
+                        {errors.name}
+                      </Text>
+                    )}
+                  </Section>
+                  <Section modifiers={rows} title="Instruction">
+                    <Field
+                      key={`text-${written}`}
+                      ref={textRef}
+                      testID="routine-instruction"
+                      placeholder={`What should ${botName} do each time?`}
+                      axis="vertical"
+                      value={draft.text}
+                      onChange={(text) => set({ text })}
+                      modifiers={[
+                        lineLimit({ min: 3, max: 12 }),
+                        disabled(busy || !!theirs),
+                        ...onlyRead,
+                      ]}
+                    />
+                    {errors.text && (
+                      <Text testID="routine-instruction-error" modifiers={danger}>
+                        {errors.text}
+                      </Text>
+                    )}
+                    {theirs && (
+                      <Text testID="routine-theirs" modifiers={muted}>
+                        {redact(theirs.why)}
+                      </Text>
+                    )}
+                  </Section>
+                  {when}
+                  {zone}
+                  {more}
+                  {yours}
+                </>
+              )}
             </Form>
             <Toolbar.Content>
               {/* The instruction and the number pad have no key that puts the keyboard away. */}
@@ -1192,7 +1218,7 @@ export function RoutineEditor({
                   modifiers={[disabled(saving)]}
                 />
               </ToolbarItem>
-              {admin && save.status !== "unknown" && !deleted && !changed && (
+              {loaded && admin && save.status !== "unknown" && !deleted && !changed && (
                 <ToolbarItem placement="confirmationAction">
                   <Button
                     testID="routine-editor-save"
