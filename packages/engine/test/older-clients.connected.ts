@@ -1042,50 +1042,49 @@ describe.each(DESIGNERS)(
   },
 );
 
-it.each(ROWS.flatMap((row) => [0, 50].map((extra) => ({ ...row, extra }))))(
-  "#5913: $tag reads every heavy run with $extra short runs after it",
-  async ({ tag, commit, extra }) => {
-    const e = engine();
-    const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
-    const ids: string[] = [];
-    for (let n = 0; n < 6 + extra; n++) {
-      e.ok("message.send", { taskId, text: `Check ${n}` });
-      const { id: turnId, messageId } = e.turns(taskId).at(-1)!;
-      e.ok("turn.begin", { turnId, subscriptionId: "codex" });
-      if (n < 6)
-        e.ok("turn.item", {
-          turnId,
-          itemId: "check",
-          kind: "command",
-          status: "completed",
-          title: "check",
-          detail: "x".repeat(900 * 1024),
-        });
-      const reply = randomUUID();
-      e.ok("turn.message", { turnId, messageId: reply, text: "Done.", whole: true });
-      e.ok("turn.end", { turnId, status: "finished" });
-      ids.push(messageId, reply);
-    }
-    const { port } = await serve(e.record());
-    const older = await app(release(tag, commit), port, taskId);
-    let seen = await older.look((page) => page.status === "ready");
-    expect(seen.history).toEqual(ids.slice(extra ? -100 : -2));
-    while (seen.history.length < ids.length) {
-      const before = seen.history.length;
-      const page = await older.ask("earlier");
-      expect(page).not.toHaveProperty("error");
-      seen = page.look as Look;
-      expect(seen.history.length).toBeGreaterThan(before);
-      expect(seen.history).toEqual(ids.slice(-seen.history.length));
-    }
-    expect(seen.runs).toHaveLength(6 + extra);
-  },
-);
-
 describe.each(ROWS)(
   "$tag, through what a restart did to a turn",
   { timeout: 120_000 },
   ({ tag, commit }) => {
+    const readsHeavyRuns = async (extra: number) => {
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const ids: string[] = [];
+      for (let n = 0; n < 6 + extra; n++) {
+        e.ok("message.send", { taskId, text: `Check ${n}` });
+        const { id: turnId, messageId } = e.turns(taskId).at(-1)!;
+        e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+        if (n < 6)
+          e.ok("turn.item", {
+            turnId,
+            itemId: "check",
+            kind: "command",
+            status: "completed",
+            title: "check",
+            detail: "x".repeat(900 * 1024),
+          });
+        const reply = randomUUID();
+        e.ok("turn.message", { turnId, messageId: reply, text: "Done.", whole: true });
+        e.ok("turn.end", { turnId, status: "finished" });
+        ids.push(messageId, reply);
+      }
+      const { port } = await serve(e.record());
+      const older = await app(release(tag, commit), port, taskId);
+      let seen = await older.look((page) => page.status === "ready");
+      expect(seen.history).toEqual(ids.slice(extra ? -100 : -2));
+      while (seen.history.length < ids.length) {
+        const before = seen.history.length;
+        const page = await older.ask("earlier");
+        expect(page).not.toHaveProperty("error");
+        seen = page.look as Look;
+        expect(seen.history.length).toBeGreaterThan(before);
+        expect(seen.history).toEqual(ids.slice(-seen.history.length));
+      }
+      expect(seen.runs).toHaveLength(6 + extra);
+    };
+    it("#5913: reads every heavy run", () => readsHeavyRuns(0));
+    it("#5913: reads every heavy run with 50 short runs after it", () => readsHeavyRuns(50));
+
     it("work a restart left unknown is an ordinary stop, never the restart's Try again; one whose message never went keeps it", async () => {
       const dir = release(tag, commit);
       const e = engine();
