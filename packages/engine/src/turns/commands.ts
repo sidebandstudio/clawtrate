@@ -3350,6 +3350,10 @@ const RUNNER: Record<string, Decider> = {
   "turns.orphaned": (state, command, newId) =>
     endWaiting(state, command, (turn) => orphaned(state, turn), newId),
 
+  /** At the start of a copied record (`copied.ts`): all that waits in it ends, and says `why`. */
+  "turns.copied": (state, command, newId) =>
+    endWaiting(state, command, () => text(command, "why"), newId),
+
   /**
    * The engine's own, once its runs are recovered and before any goes: each of `messages` is a
    * private answer that now says "Answered". What of them still waits has nothing to give a bot, so it
@@ -3430,10 +3434,13 @@ const RUNNER: Record<string, Decider> = {
       if (finished) {
         events.push(...finished);
         // Its program handed the job on, but the end of what it said was never written.
-        const last = state
+        const cut = state
           .messages(taskId)
-          .findLast((message) => message.turnId === turnId && message.role === "bot");
-        if (last?.status === "streaming") events.push(placed(cutReply(state, taskId, newId())));
+          .some(
+            (message) =>
+              message.turnId === turnId && message.role === "bot" && message.status === "streaming",
+          );
+        if (cut) events.push(placed(cutReply(state, taskId, newId())));
         restoreSteers(state, turn, newId, recovered);
         continue;
       }

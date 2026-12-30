@@ -33,6 +33,7 @@ import {
   MAX_REQUESTS_KEPT,
   NO_SYSTEM_NOTIFICATIONS,
   notificationFileAt,
+  notificationsOfCopy,
   notificationFileText,
   parseNotifyId,
   readNotificationFile,
@@ -45,6 +46,8 @@ import {
   systemNotifierFor,
   type SystemNotifier,
 } from "../src/main/notifications.ts";
+import { localHomeOf } from "../../../packages/ui/src/local-home.ts";
+import { pairingId } from "../src/host/saved-view.ts";
 import { notificationCenter } from "./notification-center.ts";
 
 const GATEWAY = "c".repeat(64);
@@ -4025,4 +4028,77 @@ describe("#6466: a notification has one choice", () => {
     events.chosen();
     expect(chosen).toHaveBeenCalledTimes(1);
   });
+});
+
+it("#7319: after a move to another Mac a bot and a chat that were off stay off, and the first Mac's own are never taken for them", async () => {
+  const home = (engine: string) => pairingId({ kind: "local", device: engine });
+  // The page finds what it kept for this computer's bots by the same id.
+  expect(localHomeOf("first")).toBe(home("first"));
+  const settings = (engine: string) =>
+    JSON.stringify({
+      off: [`${home(engine)}:wren`],
+      tasks: [{ gateway: engine, key: "t1", session: "s1", on: false }],
+    });
+  let text: string | null = settings("first-engine");
+  let isOnce = false;
+  const once = { added: () => isOnce, mark: () => (isOnce = true) };
+  const ids = [
+    ["first-engine", "copied-engine"],
+    [home("first-engine"), home("copied-engine")],
+  ] as const;
+  const file = notificationsOfCopy(
+    { read: async () => text, write: async (next) => void (text = next) },
+    once,
+    ids,
+  );
+  expect(await file.read()).toBe(settings("copied-engine"));
+  expect(text).toBe(settings("copied-engine"));
+  text = settings("first-engine");
+  expect(await file.read()).toBe(settings("first-engine"));
+  // Not written, as on a full disk: they count for this start all the same, and are moved again.
+  isOnce = false;
+  const full = notificationsOfCopy(
+    { read: async () => text, write: () => Promise.reject(new Error("ENOSPC")) },
+    once,
+    ids,
+  );
+  expect([await full.read(), isOnce]).toEqual([settings("copied-engine"), false]);
+});
+
+it("#7319 #7391: after a move to another Mac a new bot isn't silenced by an old switch for one of its name", async () => {
+  const [first, home] = ["a".repeat(32), "b".repeat(32)];
+  const day = 24 * 60 * 60_000;
+  let text = fileOf([first + ":marlow", first + ":pip"]);
+  let savedAt = CLOCK;
+  let isOnce = false;
+  const file = notificationsOfCopy(
+    {
+      read: async (modified) => {
+        modified?.(savedAt);
+        return text;
+      },
+      write: async (next) => {
+        text = next;
+        savedAt = CLOCK + 10 * day;
+      },
+    },
+    { added: () => isOnce, mark: () => (isOnce = true) },
+    [[first, home]],
+  );
+  const read = state([]);
+  // Marlow was deleted after the switches were saved, and made again before the move.
+  const made: Record<string, number> = { marlow: CLOCK + 2 * day, pip: CLOCK - day };
+  const listed = {
+    ...read,
+    botHomeId: home,
+    bots: read.bots.map((bot) => ({ ...bot, createdAt: made[bot.id]! })),
+  };
+  const client = { state: listed, handlingEvent: () => false };
+  const homes = { homeClients: () => new Map([[home, client]]), useBotHome: () => true };
+  // The second start reads what the move wrote, as when the first ended before the bots came.
+  for (const start of ["first", "second"]) {
+    const app = await host({ homes, read: file.read });
+    app.notifications.update(listed, false);
+    expect(app.notifications.offIn(home), start).toEqual([{ id: "pip", until: null }]);
+  }
 });

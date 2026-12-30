@@ -1913,8 +1913,15 @@ export type ImportBotPreview = {
   unfinished?: true;
 };
 
+/** Once per home, absent on older engines and when there is nothing to report. */
+export type ImportRoutineWarning = "unchecked" | { withoutBot: number };
+
 /** A home's bots, every page of its preview. */
-export type ImportPreview = { product: ImportProduct; bots: ImportBotPreview[] };
+export type ImportPreview = {
+  product: ImportProduct;
+  bots: ImportBotPreview[];
+  routineWarning?: ImportRoutineWarning;
+};
 
 /**
  * How an import ended (`import.result`), each bot with what came and what stayed, `paused`: how
@@ -1926,6 +1933,7 @@ export type ImportPreview = { product: ImportProduct; bots: ImportBotPreview[] }
  * made it lose count of.
  */
 export type ImportResult = {
+  routineWarning?: ImportRoutineWarning;
   id: string;
   status: "running" | "done" | "failed" | "stopped";
   /** The engine never makes a bot again that `importStart` calls `existing`; an older one may. */
@@ -2808,6 +2816,13 @@ export type ClawtrateState = {
   engineImport?: EngineImport;
   /** On an engine that moves this computer's bots to another it joined: whether it has, and the move. */
   engineWork?: EngineWork;
+  /**
+   * On an engine that was copied from another computer (#7319). `state` while its bots don't work
+   * there: `asking` until the person has said whether they do, or `not-here` after a no; it is read
+   * only then. `from`, to this computer's own app: the id of the engine it was copied from, and
+   * whether `phones` were connected to that one.
+   */
+  engineCopied?: { state?: "asking" | "not-here"; from?: string; phones?: true };
   /** To a connection that may change settings, on an engine where a device waits: those waiting. */
   joining?: Joining;
   /**

@@ -330,6 +330,9 @@ export const TASK_LIST_COMMANDS = {
     return {
       answers: answers.map((answer) => ({
         ...answer,
+        ...(answer.title !== undefined && {
+          title: titleOf(client.hideOwnExcerpt(answer.title)),
+        }),
         ...(answer.archivedTitle !== undefined && {
           archivedTitle: titleOf(client.hideOwnExcerpt(answer.archivedTitle)),
         }),

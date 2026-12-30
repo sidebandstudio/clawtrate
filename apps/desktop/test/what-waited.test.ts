@@ -117,8 +117,8 @@ async function host({
     await settled();
   };
   const connections = new Map(computers.map((id) => [id, 1]));
-  const has = (tasks: Task[], home = HOME) => {
-    homes.get(home)!.state = state(home, tasks, true, connections.get(home));
+  const has = (tasks: Task[], home = HOME, more: Partial<NoticeState> = {}) => {
+    homes.get(home)!.state = { ...state(home, tasks, true, connections.get(home)), ...more };
     notifications.update(homes.get(app.home)!.state, true);
   };
   /** It is reached again, on a new connection, and `tasks` are what its first list has. */
@@ -635,6 +635,41 @@ describe("what still waits when notifications come on again by the clock", () =>
     // One of them was answered on another device meanwhile.
     run.has([task(OTTO), asks(PIP)]);
     expect(run.said()).toEqual(["Pip: Disk almost full\nNeeds your approval."]);
+  });
+
+  it("#7319: of a copied engine whose bots don't work here nothing is said, after quiet hours, at a start or live", async () => {
+    const ended = task("agent:otto:backup", {
+      ...{ status: "failed", unread: true },
+      routineRun: { id: "backup", endedAt: at(3, 30, 24), failed: true },
+    });
+    for (const copied of ["asking", "not-here"] as const) {
+      const held = { engineCopied: { state: copied } };
+      const night = await host({ now: at(21) });
+      await night.notifications.setQuiet(NIGHT);
+      await night.until(at(23));
+      night.has([asks(OTTO), ended], HOME, held);
+      await night.until(at(12, 0, 24));
+      // Nor once its bots work here: it is what they did on the other Mac.
+      night.has([asks(OTTO), ended]);
+      await night.until(at(20, 0, 24));
+      expect(night.said(), copied).toEqual([]);
+
+      const start = await host({ file: night.app.file, startedAway: true, now: at(9, 0, 25) });
+      start.has([asks(OTTO), ended], HOME, held);
+      await start.until(at(12, 0, 25));
+      start.has([task(OTTO, { status: "running" })], HOME, held);
+      start.has([asks(OTTO)], HOME, held);
+      expect(start.said(), copied).toEqual([]);
+
+      // Another computer's are said, without waiting for this one.
+      const both = await host({ now: at(21), computers: [HOME, OTHER] });
+      await both.notifications.setQuiet(NIGHT);
+      await both.until(at(23));
+      both.has([asks(OTTO), ended], HOME, held);
+      both.has([asks(PIP)], OTHER);
+      await both.until(at(8, 0, 24) + LATER);
+      expect(both.said(), copied).toEqual(["Pip: Disk almost full\nNeeds your approval."]);
+    }
   });
 
   it("#5081: what ended while the app was closed is said once at a start with no window, and not with one", async () => {

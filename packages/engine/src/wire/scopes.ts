@@ -434,6 +434,8 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "lan.off": "owner",
   // It makes a new key for the engine, which no device paired before knows: as for the network.
   "key.renew": "owner",
+  // Whether the bots of a copied engine work here (`copied.ts`).
+  "copied.answer": "manage",
   // The engine's own update from its signed feed, which names nothing else: a paired app, a phone
   // among them, may ask for it, as it may install an agent's program. Only the update itself runs
   // anything, and it stops the bots' running turns only when asked to (`now`). Only while the

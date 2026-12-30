@@ -126,6 +126,7 @@ import { clockTime } from "./format.ts";
 import { SentFiles } from "./SentFiles.tsx";
 import { arrivesWhole, seenWriting } from "./whole-reply.ts";
 import { isElses, takesChats } from "./whose.ts";
+import { useStoppedWord } from "./work/live-computer.ts";
 import { transcriptInSync } from "./live-flags.ts";
 
 const NOT_SENT_AGAIN = "Couldn't send it again.";
@@ -791,7 +792,9 @@ function RunEndingCard({
     setDismissed(next);
   };
   const ending = endingOf(run, transcript);
-  if (!ending) return null;
+  // Its row on the Mac says "Stopped" for a moment, in this line's place.
+  const saysStopped = useStoppedWord(run.id);
+  if (!ending || saysStopped) return null;
   // With a team, a message is sent again only by the one who sent it, in a chat of theirs, to a bot
   // that takes theirs.
   const elses = othersChat || isElses(transcript, run.anchorItemId) || !takesChats(bot);

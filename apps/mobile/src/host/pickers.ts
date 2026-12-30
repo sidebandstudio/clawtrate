@@ -53,7 +53,7 @@ export type Pickers = {
   /** One photo taken now. */
   camera(): Promise<Picked>;
   /** Any files from Files. */
-  files(): Promise<Picked>;
+  files(multiple?: boolean): Promise<Picked>;
   /**
    * Images pasted into the focused field, Paste or Command+V, while this listens: the
    * pasteboard's images then go here and nothing goes into the text. With no listener, and for a
@@ -187,9 +187,9 @@ export function createPickers(device: CameraCheck, paste: NativePaste): Pickers 
         files: result.assets.map((each) => picked(each.uri, each.fileName, each.mimeType)),
       };
     },
-    files: async () => {
+    files: async (multiple = true) => {
       const result = await DocumentPicker.getDocumentAsync({
-        multiple: true,
+        multiple,
         copyToCacheDirectory: true,
       });
       if (result.canceled) return { status: "cancelled" };

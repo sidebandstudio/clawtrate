@@ -19,6 +19,7 @@ import {
   type ClawtrateState,
   type ConnectionState,
   type EngineUpdateState,
+  type MemoryEntry,
   type AccountsState,
   type Bot,
   type BotBinding,
@@ -42,6 +43,10 @@ import {
   LIMITS_LOADING,
   readWhen,
 } from "../../../packages/ui/src/usage/words.ts";
+import {
+  noteMemoryChanged,
+  useMemoryChanges,
+} from "../../../packages/ui/src/memory/memory-changes.ts";
 import { NavigationStack } from "@expo/ui/swift-ui";
 import {
   Children,
@@ -85,6 +90,7 @@ import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.ts
 import type { Panes, WindowShape } from "../src/presentation/panes.ts";
 import type { Permission } from "../src/host/push.ts";
 import type { Push, PushChoices, PushKind } from "../src/push.ts";
+import { said as message, task, transcript } from "./fixtures/run-model.ts";
 import { modifierOf, type Modifier } from "./expo-ui-modifiers.ts";
 
 type AlertChoice = { text: string; style?: string; onPress?: (name?: string) => Promise<void> };
@@ -711,6 +717,7 @@ function pairedSettings(
       },
       send: vi.fn(async () => {}),
       redact: (s: string) => s,
+      redactExcerpt: (s: string) => s,
     } as unknown as Runtime;
     return { runtime, store };
   };
@@ -1683,6 +1690,439 @@ it.each(["horizontal", "vertical"] as const)(
     }
   },
 );
+
+describe("#8257: About you on iPhone", () => {
+  const fact: MemoryEntry = {
+    scope: "personal",
+    id: "tea",
+    entryId: "first",
+    revision: "listed",
+    file: "USER.md",
+    text: "Likes tea.",
+    source: { by: "bot", botId: "pip", taskId: "plan", turnId: null },
+    updatedAt: 1,
+  };
+  const source = "Likes **tea**.";
+  const cut = { undo: "as-it-was", text: "- Likes **tea**.\n" };
+
+  async function profile(
+    answer: (command: BridgeCommand) => unknown,
+    canManage = true,
+    layout?: Panes,
+  ) {
+    const { renderer, one, two, second, open: onOpen } = pairedSettings(true, layout);
+    onTestFinished(() => {
+      act(() => renderer.unmount());
+    });
+    const send = vi.fn(async (command: BridgeCommand) => answer(command));
+    two.send = send as Runtime["send"];
+    second.update((state) => ({
+      ...state,
+      connection: { ...state.connection, engine: true, canManage, connectedAt: 2 },
+    }));
+    const choose = (id: number) =>
+      renderer.root.findByProps({ testID: "settings-computer" }).props.onSelectionChange(id);
+    await act(async () => choose(2));
+    const button = (name: string) => byRole(renderer, "button", name)[0]!;
+    const tap = async (name: string, twice = false) => {
+      const node = button(name);
+      await act(async () => {
+        node.props.onPress({ nativeEvent: {} });
+        if (twice) node.props.onPress({ nativeEvent: {} });
+      });
+    };
+    const field = () => renderer.root.findByProps({ testID: "memory-text" });
+    const type = (text: string) =>
+      act(() => {
+        field().props.text.set(text);
+        field().props.onTextChange(text);
+      });
+    return {
+      renderer,
+      one,
+      two,
+      second,
+      send,
+      button,
+      tap,
+      type,
+      choose,
+      field,
+      onOpen,
+      open: async () => act(async () => press(renderer, "about-you-open")),
+      words: () => shownText(renderer.root),
+      stamp: gatewayStamp(second.get().connection),
+    };
+  }
+
+  it("#8257: search finds only a profile the engine will list and a reader sees who saved each fact without edit controls", async () => {
+    for (const error of [new NotAvailable(), new Error("This profile isn't yours.")]) {
+      const page = await profile(() => {
+        throw error;
+      }, false);
+      searchSettings(page.renderer, "About you");
+      expect(page.send).toHaveBeenCalledWith({ type: "listProfileItems" });
+      expect(page.words()).toContain("No matching settings");
+    }
+    const page = await profile(() => ({ items: [fact], unread: [] }), false);
+    searchSettings(page.renderer, "profile memory");
+    expect(page.button("About you, What your bots remember across chats., 1 fact")).toBeDefined();
+    await page.open();
+    expect(titles(page.renderer)).toEqual(["About you"]);
+    expect(page.words()).toContain("Shared with every bot that uses your profile.");
+    expect(page.words()).toContain("Likes tea.Pip · ");
+    expect(page.words()).not.toContain("Pip remembers");
+    expect(page.renderer.root.findAllByProps({ testID: "memory-add-personal" })).toHaveLength(0);
+    expect(page.button("Edit")).toBeUndefined();
+    expect(page.button("Forget")).toBeUndefined();
+  });
+
+  it("#8257: About you opens the saved exchange on the selected computer, even with read access alone", async () => {
+    const chat = task({ key: "plan", botId: "pip", title: "Tea plans" });
+    const saved = { ...fact, source: { ...fact.source, turnId: "tea" } };
+    const page = await profile(() => ({ items: [saved], unread: [] }), false);
+    page.two.work = {
+      follow: vi.fn(),
+      unfollow: vi.fn(),
+      loadEarlier: vi.fn(),
+      bot: vi.fn(),
+      record: vi.fn(),
+      onShell: vi.fn(() => () => {}),
+    };
+    const release = vi.fn();
+    page.two.handOver = vi.fn(() => release);
+    const reply = message("assistant", "answer", "Saved.", { runId: "tea" });
+    act(() =>
+      page.second.update((state) => ({
+        ...state,
+        tasksByBot: { pip: [chat] },
+        transcripts: { plan: transcript("plan", [reply]) },
+      })),
+    );
+    await page.open();
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    await page.tap("Open chat Tea plans");
+    expect(page.send).toHaveBeenCalledWith({ type: "openSession", key: "plan" });
+    expect(page.two.handOver).toHaveBeenCalledWith("plan");
+    expect(release).not.toHaveBeenCalled();
+    vi.runOnlyPendingTimers();
+    expect(release).toHaveBeenCalledOnce();
+    expect(page.onOpen).toHaveBeenCalledWith(
+      page.two,
+      expect.objectContaining({
+        name: "task",
+        botId: "pip",
+        key: "plan",
+        at: { key: "plan", messageId: "answer", said: "Showing where Pip saved this." },
+      }),
+    );
+  });
+
+  it("#8257: an unread profile gives no count or Add, and a large fact explains why it has no Forget", async () => {
+    const page = await profile(() => ({
+      items: [],
+      unread: [{ scope: "personal", file: "USER.md", reason: "The file is unavailable." }],
+    }));
+    expect(page.button("About you, What your bots remember across chats.")).toBeDefined();
+    await page.open();
+    expect(page.words()).toContain("Couldn't read this. The file is unavailable.");
+    expect(page.words()).not.toContain("Nothing saved yet.");
+    expect(page.button("Add fact")).toBeUndefined();
+    page.send.mockResolvedValueOnce({ items: [{ ...fact, tooLarge: true }], unread: [] });
+    await page.tap("Try again");
+    expect(page.words()).toContain("This note is too large to forget here.");
+    expect(page.button("Edit")).toBeDefined();
+    expect(page.button("Forget")).toBeUndefined();
+  });
+
+  it("#8257: the empty profile takes one verbatim addition for two presses and keeps the field after a refusal or missing answer", async () => {
+    const text = "  Tea\nwith milk. ";
+    const save = Promise.withResolvers<void>();
+    let added = false;
+    const page = await profile((command) => {
+      if (command.type === "listProfileItems") return { items: added ? [fact] : [], unread: [] };
+      if (command.type === "addProfileItem") return save.promise;
+    });
+    await page.open();
+    expect(page.words()).toContain("Nothing saved yet.");
+    await page.tap("Add fact");
+    expect(nameOf(page.field())).toBe("Memory text");
+    page.type(text);
+    await page.tap("Save memory", true);
+    expect(page.send.mock.calls.filter(([c]) => c.type === "addProfileItem")).toEqual([
+      [{ type: "addProfileItem", text, typed: true, stamp: page.stamp }],
+    ]);
+    await act(async () => save.reject(new OutcomeUnknownError()));
+    expect(page.field().props.text.value).toBe(text);
+    expect(page.words()).toContain(new OutcomeUnknownError().message);
+    page.send.mockRejectedValueOnce(new Error("Couldn't save."));
+    await page.tap("Save memory");
+    expect(page.words()).toContain("Couldn't save.");
+    expect(page.field().props.text.value).toBe(text);
+    added = true;
+    page.send.mockResolvedValueOnce(undefined);
+    await page.tap("Save memory");
+    expect(page.words()).toContain(fact.text);
+    expect(page.renderer.root.findAllByProps({ testID: "memory-text" })).toHaveLength(0);
+  });
+
+  it("#8257: edits start from the source and keep the draft beside the current list if the fact changed or went away", async () => {
+    for (const next of [[{ ...fact, text: "Likes coffee.", revision: "later" }], []]) {
+      let items = [fact];
+      const page = await profile((command) => {
+        if (command.type === "listProfileItems") return { items, unread: [] };
+        if (command.type === "readMemoryItemSource")
+          return { text: source, revision: fact.revision };
+        if (command.type === "editMemoryItemSource") {
+          items = next;
+          throw new Error("This file changed since it was read.");
+        }
+      });
+      await page.open();
+      await page.tap("Edit", true);
+      const listed = {
+        botId: null,
+        id: fact.id,
+        entryId: fact.entryId,
+        revision: fact.revision,
+        stamp: page.stamp,
+      };
+      expect(page.send.mock.calls.filter(([c]) => c.type === "readMemoryItemSource")).toEqual([
+        [{ type: "readMemoryItemSource", ...listed }],
+      ]);
+      expect(page.field().props.text.value).toBe(source);
+      page.type("Prefers mint.");
+      await page.tap("Save memory");
+      expect(page.send).toHaveBeenCalledWith({
+        type: "editMemoryItemSource",
+        ...listed,
+        text: "Prefers mint.",
+      });
+      expect(page.words()).toContain(next.length ? "Likes coffee." : "Nothing saved yet.");
+      expect(page.words()).toContain(
+        "This changed while you were editing. Your text is kept here.",
+      );
+      expect(page.field().props.text.value).toBe("Prefers mint.");
+      expect(modifierOf(page.button("Save memory").props, "disabled")).toBe(true);
+    }
+  });
+
+  it("#8257: Forget and Undo use the listed revision and the engine's exact removal receipt on the open Duo", async () => {
+    let items = [fact];
+    const page = await profile(
+      (command) => {
+        if (command.type === "listProfileItems") return { items, unread: [] };
+        if (command.type === "removeMemoryItem") {
+          items = [];
+          return cut;
+        }
+        if (command.type === "putMemoryItemBack") items = [fact];
+      },
+      true,
+      openDuo("horizontal").layout,
+    );
+    await page.open();
+    expect(titles(page.renderer)).toEqual(["Settings", "About you"]);
+    expect(said("About you")).toBe(true);
+    await page.tap("Forget", true);
+    expect(page.send.mock.calls.filter(([c]) => c.type === "removeMemoryItem")).toEqual([
+      [
+        {
+          type: "removeMemoryItem",
+          botId: null,
+          id: fact.id,
+          revision: fact.revision,
+          entryId: fact.entryId,
+          stamp: page.stamp,
+        },
+      ],
+    ]);
+    expect(page.words()).toContain("Forgot “Likes tea.”");
+    await page.tap("Undo", true);
+    expect(page.send.mock.calls.filter(([c]) => c.type === "putMemoryItemBack")).toEqual([
+      [{ type: "putMemoryItemBack", botId: null, ...cut, stamp: page.stamp }],
+    ]);
+    expect(page.words()).toContain("Likes tea.Pip · ");
+  });
+
+  it("#8257: a save in About you refreshes other memory readers and a change there refreshes the open profile", async () => {
+    let items = [fact];
+    const page = await profile((command) => {
+      if (command.type === "listProfileItems") return { items, unread: [] };
+      if (command.type === "readMemoryItemSource") return { text: source, revision: fact.revision };
+      if (command.type === "editMemoryItemSource")
+        items = [{ ...fact, revision: "saved", text: command.text }];
+    });
+    function Reader() {
+      return String(useMemoryChanges(page.two));
+    }
+    let other!: ReactTestRenderer;
+    await act(async () => {
+      other = create(createElement(Reader));
+    });
+    onTestFinished(() => {
+      act(() => other.unmount());
+    });
+    await page.open();
+    await page.tap("Edit");
+    page.type("Likes mint.");
+    await page.tap("Save memory");
+    expect(other.toJSON()).toBe("1");
+    expect(page.words()).toContain("Likes mint.");
+    items = [fact];
+    await act(async () => noteMemoryChanged(page.two));
+    expect(page.words()).toContain(fact.text);
+    expect(page.words()).not.toContain("Likes mint.");
+  });
+
+  it("#8257: folding the Duo keeps a pending save and the words when it fails, with room for large text", async () => {
+    const save = Promise.withResolvers<void>();
+    const screen = await usageSettings(
+      async (command) => {
+        if (command.type === "listProfileItems") return { items: [], unread: [] };
+        if (command.type === "addProfileItem") return save.promise;
+      },
+      undefined,
+      undefined,
+      true,
+    );
+    onTestFinished(() => {
+      native.window.fontScale = 1;
+      screen.dispose();
+    });
+    native.window.fontScale = 2;
+    await screen.render({ ...openDuo("vertical"), connection: { engine: true, canManage: true } });
+    await screen.button("about-you-open");
+    const list = screen.byId("memory-list");
+    expect(modifierOf(list.props, "background")).toBe(themeFor("dark").c.bg);
+    expect(modifierOf(list.props, "ignoreSafeArea")).toMatchObject({ edges: "horizontal" });
+    await screen.button("memory-add-personal");
+    act(() => screen.byId("memory-text").props.onTextChange("Keep these words."));
+    expect(String(screen.byId("memory-save").parent?.type)).toBe("VStack");
+    await screen.button("memory-save");
+    await screen.render({
+      layout: { kind: "stack" },
+      shape: { ...openDuo("vertical").shape, width: 390, sizeClass: "compact" },
+    });
+    expect(modifierOf(screen.byId("memory-save").props, "disabled")).toBe(true);
+    await act(async () => save.reject(new Error("Couldn't save.")));
+    expect(screen.byId("memory-text").props.text.value).toBe("Keep these words.");
+    expect(screen.text()).toContain("Couldn't save.");
+  });
+
+  it("#8257: a fact with hidden words in its source never opens the unredacted text for editing", async () => {
+    const secrets = createSecrets();
+    const token = "private-fixture-token";
+    secrets.learn("connection", JSON.stringify({ token }));
+    const page = await profile((command) =>
+      command.type === "readMemoryItemSource"
+        ? { text: `Plan with ${token}`, revision: fact.revision }
+        : { items: [{ ...fact, text: `Plan with ${token}` }], unread: [] },
+    );
+    page.two.redact = secrets.redact;
+    await page.open();
+    expect(page.words()).toContain(REDACTED);
+    await page.tap("Edit");
+    expect(page.renderer.root.findAllByProps({ testID: "memory-text" })).toHaveLength(0);
+    expect(page.words()).toContain("This note contains hidden text");
+    expect(page.words()).not.toContain(token);
+  });
+
+  it("#8257: Undo after the same computer reconnects sends the original receipt", async () => {
+    let items = [fact];
+    const page = await profile((command) => {
+      if (command.type === "listProfileItems") return { items, unread: [] };
+      if (command.type === "removeMemoryItem") {
+        items = [];
+        return cut;
+      }
+    });
+    await page.open();
+    await page.tap("Forget");
+    await act(async () =>
+      page.second.update((state) => ({
+        ...state,
+        connection: { ...state.connection, connectedAt: 3 },
+      })),
+    );
+    await page.tap("Undo");
+    expect(page.send).toHaveBeenCalledWith({
+      type: "putMemoryItemBack",
+      botId: null,
+      ...cut,
+      stamp: page.stamp,
+    });
+  });
+
+  it("#8257: losing the connection and getting it back leaves the field, and its cursor, where they are", async () => {
+    const page = await profile((command) =>
+      command.type === "readMemoryItemSource"
+        ? { text: source, revision: fact.revision }
+        : { items: [fact], unread: [] },
+    );
+    await page.open();
+    for (const open of ["Edit", "Add fact"]) {
+      await page.tap(open);
+      page.type("Keep these words.");
+      const field = page.field().props.text;
+      for (const connection of [
+        { status: "connecting" as const },
+        { status: "connected" as const, connectedAt: open === "Edit" ? 3 : 4 },
+      ]) {
+        await act(async () =>
+          page.second.update((state) => ({
+            ...state,
+            connection: { ...state.connection, ...connection },
+          })),
+        );
+        expect(page.field().props.text).toBe(field);
+      }
+      expect(field.value).toBe("Keep these words.");
+      await page.tap("Cancel");
+    }
+  });
+
+  it("#8257: a save refused after Back keeps the draft on that computer until Cancel", async () => {
+    const save = Promise.withResolvers<void>();
+    const page = await profile((command) =>
+      command.type === "addProfileItem" ? save.promise : { items: [], unread: [] },
+    );
+    await page.open();
+    await page.tap("Add fact");
+    page.type("Keep these words.");
+    await page.tap("Save memory");
+    back(page.renderer);
+    await act(async () => save.reject(new Error("Couldn't save.")));
+    await page.open();
+    expect(page.field().props.text.value).toBe("Keep these words.");
+    expect(page.words()).toContain("Couldn't save.");
+    await page.tap("Cancel");
+    await act(async () => back(page.renderer));
+    await page.open();
+    expect(page.button("Add fact")).toBeDefined();
+  });
+
+  it("#8257: a late source cannot open an editor after Back or a switch to another computer", async () => {
+    for (const split of [false, true]) {
+      const read = Promise.withResolvers<unknown>();
+      const page = await profile(
+        (command) =>
+          command.type === "readMemoryItemSource" ? read.promise : { items: [fact], unread: [] },
+        true,
+        split ? openDuo("horizontal").layout : undefined,
+      );
+      await page.open();
+      await page.tap("Edit");
+      if (split) await act(async () => page.choose(1));
+      else back(page.renderer);
+      await act(async () => read.resolve({ text: source, revision: fact.revision }));
+      expect(titles(page.renderer)).toEqual(["Settings"]);
+      expect(page.renderer.root.findAllByProps({ testID: "memory-text" })).toHaveLength(0);
+      expect(page.one.send).toHaveBeenCalledExactlyOnceWith({ type: "checkEngineUpdate" });
+    }
+  });
+});
 
 it("#4632: folding the open iPhone Duo mid-way moves the chosen page and the one under it onto Settings' stack, VoiceOver reaching only the front one, and opening it again puts them back beside the list", async () => {
   const screen = await usageSettings(undefined, undefined, () => {}, true);
@@ -2829,7 +3269,9 @@ describe("Limits on iPhone", () => {
     expect(screen.text()).toContain("Only an Owner or a Manager");
     expect(screen.text()).not.toContain("Usage is no longer available.");
     expect(() => screen.byId("week-limit-open")).toThrow();
-    expect(screen.send.mock.calls.map(([c]) => c.type)).toEqual(["readUsageLimits"]);
+    // Settings also reads what bots know about the person, which the engine keeps to them.
+    const asked = screen.send.mock.calls.map(([c]) => c.type);
+    expect(asked.filter((type) => type !== "listProfileItems")).toEqual(["readUsageLimits"]);
   });
 
   it("#8203: older engines and disconnected computers explain why neither limit can be edited", async () => {
@@ -3717,6 +4159,7 @@ describe("iPhone Settings on the engine", () => {
         accounts: { ...initialState.accounts, accounts: [own("codex")] },
         usage: { ...initialState.usage!, limits },
       });
+      screen.send.mockClear();
       await screen.button("usage-open");
       expect(screen.send.mock.calls.map(([call]) => call.type).sort()).toEqual([
         "readUsageHistory",

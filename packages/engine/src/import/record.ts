@@ -4,6 +4,7 @@
 import { isAbsolute, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { NOT_ONE_LINE } from "@clawtrate/agents/text";
+import type { RoutineWarning } from "@clawtrate/import";
 import { checkLabel, checkPicture } from "../bots/bot.ts";
 import { hashText } from "../bots/files.ts";
 import {
@@ -300,6 +301,7 @@ export interface ImportRow {
   /** Why the whole import failed, as a code. */
   failure: string | null;
   progress: ImportProgress;
+  routineWarning?: RoutineWarning;
   bots: ImportedBot[];
 }
 
@@ -393,6 +395,7 @@ const toImport = (row: Row): ImportRow => {
     failure: row.failure === null ? null : String(row.failure),
     progress: counts.progress ?? EMPTY_PROGRESS,
     bots: counts.bots ?? [],
+    ...(counts.routineWarning && { routineWarning: counts.routineWarning }),
   };
 };
 
@@ -1179,13 +1182,22 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
   "import.check"(state) {
     const row = state.runningImport();
     if (row === undefined) return NOTHING;
-    const payload = { importId: row.id, status: "stopped", ...state.importLeftBy(row) };
+    const payload = {
+      importId: row.id,
+      status: "stopped",
+      ...(row.routineWarning && { routineWarning: row.routineWarning }),
+      ...state.importLeftBy(row),
+    };
     return { events: [{ kind: "import.ended", payload }], effects: [] };
   },
 };
 
 const countsJson = (payload: Payload): string =>
-  JSON.stringify({ progress: payload.progress, bots: payload.bots });
+  JSON.stringify({
+    progress: payload.progress,
+    bots: payload.bots,
+    routineWarning: payload.routineWarning,
+  });
 
 export const IMPORT_PROJECTORS: Record<string, Projector> = {
   "import.started"(db, event) {

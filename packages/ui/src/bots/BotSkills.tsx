@@ -3,12 +3,18 @@
 // words. One of its own opens on a page of Settings to read, edit and save, or remove; Remove
 // archives it on the engine, and Undo puts it back. The agent program's skills are only listed:
 // nothing here reads or writes the agent program's own home.
-import { nameInWords, type BotSkills, type ConnectionState } from "@clawtrate/core";
+import {
+  MAX_SKILL_DESCRIPTION_CHARS,
+  nameInWords,
+  type BotSkills,
+  type ConnectionState,
+} from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useBridge } from "../bridge.tsx";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { OWN_MARK } from "../menu-rows.ts";
 import { SaysNow } from "../settings/SkillSays.tsx";
+import { SKILL_NAME_MAX } from "../settings/skills-list.ts";
 import { SKILLS_WORDS, waitingLine } from "../settings/skills-words.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { NOT_KEPT, usePageDraft, type DraftKind } from "./page-drafts.ts";
@@ -248,7 +254,7 @@ export function SkillsSection({
         >
           {removed.keptOther
             ? SKILLS_WORDS.keptOther(nameInWords(removed.name))
-            : `Removed ${nameInWords(removed.name)}. It's in ${name}'s archive.`}{" "}
+            : SKILLS_WORDS.removed(nameInWords(removed.name), name)}{" "}
           {retry && `${retry.text} `}
           <button
             type="button"
@@ -278,7 +284,7 @@ export function SkillsSection({
       )}
       <div className="b-actions">
         <button type="button" className="button" data-size="sm" disabled={!admin} onClick={onAdd}>
-          Add skill
+          {SKILLS_WORDS.add}
         </button>
       </div>
     </div>
@@ -508,27 +514,23 @@ function SkillEditor({
       {read && (
         <>
           {unused && <p className="b-hint">{unusedLine(name)}</p>}
-          {!read.editable && (
-            <p className="b-hint">
-              {`${name} wrote this skill where ${agent} keeps skills, so only ${name} changes it.`}
-            </p>
-          )}
+          {!read.editable && <p className="b-hint">{SKILLS_WORDS.botOnly(name, agent)}</p>}
           {since && <SaysNow read={since} another={another} />}
           <label className="b-field">
-            <span>Description</span>
+            <span>{SKILLS_WORDS.description}</span>
             <input
               className="input"
               type="text"
               value={description}
-              maxLength={1024}
-              placeholder="What it does and when to use it"
+              maxLength={MAX_SKILL_DESCRIPTION_CHARS}
+              placeholder={SKILLS_WORDS.whenHint}
               readOnly={!editable}
               disabled={working === "remove"}
               onChange={(event) => type({ description: event.target.value })}
             />
           </label>
           <label className="b-field">
-            <span>Instructions</span>
+            <span>{SKILLS_WORDS.instructions}</span>
             <textarea
               ref={textField}
               className="input b-skill-text"
@@ -571,7 +573,7 @@ function SkillEditor({
                 disabled={!editable || busy || !changed}
                 onClick={() => void save(edit!, read)}
               >
-                Save
+                {SKILLS_WORDS.save}
               </button>
             )}
             <button
@@ -581,7 +583,7 @@ function SkillEditor({
               disabled={!admin || busy}
               onClick={() => void remove(read)}
             >
-              Remove
+              {SKILLS_WORDS.remove}
             </button>
           </div>
           {visible && admin && connection.skillSamples && (
@@ -672,16 +674,16 @@ export function AddSkillPage({
   const ready = admin && !busy && skill.trim() !== "" && description.trim() !== "";
   return (
     <div data-testid="skill-add" data-keeps-words="">
-      <SubHead title="New skill" onBack={onBack} busy={busy} />
+      <SubHead title={SKILLS_WORDS.fresh} onBack={onBack} busy={busy} />
       <label className="b-field">
-        <span>Name</span>
+        <span>{SKILLS_WORDS.name}</span>
         <input
           className="input"
           type="text"
           autoFocus
           value={skill}
-          maxLength={255}
-          placeholder="tide-table"
+          maxLength={SKILL_NAME_MAX}
+          placeholder={SKILLS_WORDS.nameHint}
           disabled={busy}
           spellCheck={false}
           autoCapitalize="off"
@@ -693,13 +695,13 @@ export function AddSkillPage({
         />
       </label>
       <label className="b-field">
-        <span>Description</span>
+        <span>{SKILLS_WORDS.description}</span>
         <input
           className="input"
           type="text"
           value={description}
-          maxLength={1024}
-          placeholder="What it does and when to use it"
+          maxLength={MAX_SKILL_DESCRIPTION_CHARS}
+          placeholder={SKILLS_WORDS.whenHint}
           disabled={busy}
           onChange={(event) => {
             const { value } = event.target;
@@ -708,7 +710,7 @@ export function AddSkillPage({
         />
       </label>
       <label className="b-field">
-        <span>Instructions</span>
+        <span>{SKILLS_WORDS.instructions}</span>
         <textarea
           className="input b-skill-text"
           value={text}
@@ -728,7 +730,7 @@ export function AddSkillPage({
           disabled={!ready}
           onClick={() => void add()}
         >
-          Add skill
+          {SKILLS_WORDS.add}
         </button>
       </div>
       {error && (

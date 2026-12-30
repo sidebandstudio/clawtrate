@@ -2020,3 +2020,40 @@ export function notificationFileAt(path: string): NotificationFile {
     },
   };
 }
+
+/**
+ * The file of an app that was copied to another Mac with its engine (#7319). What it has of this
+ * computer's bots and chats is by the ids of the first Mac's engine: each of `ids` is taken for its
+ * new one, `once`, as that Mac can be another computer in the list from then on.
+ */
+export function notificationsOfCopy(
+  file: NotificationFile,
+  once: { added(): boolean; mark(): boolean },
+  ids: readonly (readonly [from: string, to: string])[],
+): NotificationFile {
+  return {
+    write: (text) => file.write(text),
+    async read(modified) {
+      let savedAt: number | undefined;
+      const text = await file.read((time) => {
+        savedAt = time;
+        modified?.(time);
+      });
+      if (text === null || once.added()) return text;
+      const moved = ids.reduce((so, [from, to]) => so.replaceAll(from, to), text);
+      // This write gives the file a new time: the one it had is kept in it, for a bot's switch
+      // that has no time of its own yet.
+      const kept =
+        savedAt === undefined
+          ? moved
+          : notificationFileText({ offSavedAt: savedAt, ...readNotificationFile(moved) });
+      try {
+        if (moved !== text) await file.write(kept);
+        once.mark();
+      } catch {
+        // Not written: they count for this start, and the next one moves them again.
+      }
+      return moved;
+    },
+  };
+}

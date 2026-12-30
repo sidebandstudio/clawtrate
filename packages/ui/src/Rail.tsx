@@ -1227,6 +1227,8 @@ export const Rail = memo(function Rail({
   onFold,
   foldKeys = "⌘B",
   top,
+  aboveList,
+  botsPaused = false,
   notice,
   unseen = false,
   onOpenSettings,
@@ -1292,6 +1294,10 @@ export const Rail = memo(function Rail({
   foldKeys?: string;
   /** The one-pane layout's brand and update button, at the start of the top band (titlebar.md). */
   top?: ReactNode;
+  /** A question that stays above the scrolling list in one pane. */
+  aboveList?: ReactNode;
+  /** The engine is connected but its copied bots are waiting for permission to run. */
+  botsPaused?: boolean;
   /** A quiet line above the gateway row: the devices asking to use this gateway (setup-effortless.md §5). */
   notice?: ReactNode;
   /** The bots are there but this app can't see them (another computer out of reach): no empty line. */
@@ -1484,7 +1490,9 @@ export const Rail = memo(function Rail({
         state:
           loading ??
           (connection.status === "connected"
-            ? "Running"
+            ? botsPaused
+              ? "Paused"
+              : "Running"
             : // Another computer that let this one go, could not restart, or that the host
               // stopped trying: not connected.
               connection.otherComputer?.current &&
@@ -1500,9 +1508,11 @@ export const Rail = memo(function Rail({
   // The name given on this device, or else the address (titlebar.md, section 4).
   const gateway = engineAt?.computer ?? connection.gatewayName ?? address;
   const dot =
-    saved && connection.status === "connected"
-      ? "busy"
-      : presenceDot(connection, wait.stage, catchingUp, updating);
+    engineAt?.state === "Paused"
+      ? "idle"
+      : saved && connection.status === "connected"
+        ? "busy"
+        : presenceDot(connection, wait.stage, catchingUp, updating);
   // Under Settings' list the computer shows only while its state says something: its gear leads
   // where the person already is.
   const news = useNews(
@@ -4050,6 +4060,7 @@ export const Rail = memo(function Rail({
           )}
         </div>
       </div>
+      {aboveList}
       <OnscreenContext.Provider value={observeOnscreen}>
         <ul
           className="bot-list"

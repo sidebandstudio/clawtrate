@@ -30,6 +30,7 @@
 //   &services=linked, &services=confirm …           Slack and Discord in Connections (service-links.ts)
 //   &waits=reply, &waits=late …                     what waits from them in the open chat (service-waits.ts)
 //   &t3code=on, &t3code=missing …                  T3 Code in Connections (t3code.ts)
+//   &mac=run, &mac=turn, &mac=waiting …             Otto using the Mac in the open chat (mac-view.ts)
 //   &paired=none, &paired=mac                      the engine lists no paired device, or another Mac
 //   &teams=one, &teams=lead-gone …                  Settings' Bot teams on the engine (bot-teams.ts)
 //   &apps=filled, &apps=chat …                     apps and their records (apps.ts)
@@ -74,6 +75,7 @@ import { connectionsScene, isConnectionsScene } from "./connections.ts";
 import { isServicesScene, servicesSay, servicesScene, servicesStep } from "./service-links.ts";
 import { isWaitsScene, waitsScene, waitsStep } from "./service-waits.ts";
 import { isT3CodeScene, t3CodeScene } from "./t3code.ts";
+import { isMacScene, macScene } from "./mac-view.ts";
 import { keepCaptionColor } from "../renderer/caption-color.ts";
 import { followComputerKeys } from "../renderer/computer-keys.ts";
 import { dispatchMenuShortcut } from "../renderer/menu-shortcut.ts";
@@ -351,6 +353,9 @@ if (params.has("calls"))
   bridge.setState((state) =>
     callScene(params.get("calls"), state, params.get("task") ?? OPEN_TASK, Date.now()),
   );
+// Otto on the Mac, in the open chat (`mac=`).
+const macName = params.get("mac");
+if (isMacScene(macName)) macScene(bridge, macName, params.get("macon") === "paired");
 // Otto's Usage page in the Work pane's Settings tab, with the budget form open for `budget=invalid`.
 if (params.get("uview") === "usage")
   requestUsagePage(params.get("bot") ?? OPEN_BOT, params.get("budget") === "invalid");

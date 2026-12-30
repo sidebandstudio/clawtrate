@@ -4852,6 +4852,18 @@ export interface Shell {
   /** The devices waiting for a yes, to a connection with `manage`; absent while none would wait. */
   joining?: ShellJoining;
   /**
+   * While this engine is a copy of one from another computer whose bots don't work here
+   * (`copied.answer`): it is open to read, runs nothing and refuses what would change it.
+   */
+  copied?: CopiedState;
+  /**
+   * To the app that started this engine alone, once it is such a copy, whatever the answer: the id of
+   * the engine it was copied from. That app was copied with it and kept what was typed under that id.
+   */
+  copiedFrom?: string;
+  /** With it: a phone was connected to the first engine, and still is. */
+  copiedPhones?: true;
+  /**
    * While an update an app asked for waits for turns to end before it restarts the engine
    * (`engine.update`); absent otherwise, and from an engine from before it. It goes once the wait
    * ends, the restart next, or once the update ends.
@@ -4889,6 +4901,12 @@ export interface Shell {
    */
   ownersAlone?: true;
 }
+
+/**
+ * A copied engine whose bots don't work on its computer: `asking` until the person has said whether
+ * they do, and `not-here` once they said no, which `copied.answer` can still change.
+ */
+export type CopiedState = "asking" | "not-here";
 
 /** The devices waiting for a yes, as connected devices are shown them. Any of them may say no. */
 export interface ShellJoining {

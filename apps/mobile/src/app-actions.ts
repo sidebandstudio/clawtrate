@@ -55,8 +55,7 @@ export function useAppActions(onDeleted: () => void): AppActions {
             onPress: (text?: string) => {
               const name = text?.trim().slice(0, APP_NAME_MAX_CHARS);
               if (!name || name === app.name) return;
-              const { id: appId, icon, tint } = app;
-              void send({ type: "renameApp", appId, name, icon, tint, stamp: at }).catch(
+              void send({ type: "renameApp", appId: app.id, name, stamp: at }).catch(
                 say("rename", app),
               );
             },

@@ -67,6 +67,7 @@ import {
 } from "./Composer.tsx";
 import { endWhy, sayWhy, type Why } from "./draft-why.ts";
 import { readDraft, writeDraft } from "./kept-drafts.ts";
+import { savedViewer } from "./saved-answers.ts";
 import { keepSend, recoverSends, type Became, type KeptSend } from "./kept-sends.ts";
 import { currentRun, questionPending, shelfMessages } from "./live.ts";
 import { OutgoingBubble } from "./LiveTurn.tsx";
@@ -576,6 +577,10 @@ function nearestFree(
   return best;
 }
 
+/** Said, and shown under the reply for a moment. */
+const ANSWER_SAVED = "Answer saved. It's in Search, under Saved.";
+const SAVED_NOTE_MS = 4000;
+
 /**
  * React, reply and more, shown beside a message while it is hovered, while focus is in
  * them, or after a touch and hold. One tab stop: Left and Right move between them. A message with
@@ -601,6 +606,12 @@ export function MessageActions({
   const reads = useWholeReadsContext();
   const bridge = useBridge();
   const [menu, setMenu] = useState<null | "react" | "more">(null);
+  const [saveNote, setSaveNote] = useState<null | "saved" | "failed">(null);
+  useEffect(() => {
+    if (saveNote !== "saved") return;
+    const timer = setTimeout(() => setSaveNote(null), SAVED_NOTE_MS);
+    return () => clearTimeout(timer);
+  }, [saveNote]);
   const [place, setPlace] = useState<Placement | null>(null);
   const [held, setHeld] = useState(false);
   const [hovered, setHovered] = useState(false);
@@ -1117,6 +1128,43 @@ export function MessageActions({
   const { makeRoutine } = env;
   const filesOf = message?.routineFiles ? messageId : undefined;
   const forRoutine = filesOf === undefined || env.keepsFiles ? message?.routine : undefined;
+  const saved: MenuEntry[] = [];
+  if (menu === "more" && message?.role === "assistant" && message.text.trim()) {
+    const state = bridge.getState();
+    const { connection } = state;
+    const chat = state.transcripts[env.taskKey];
+    const item = chat?.items.find((each) => each.messageId === messageId);
+    if (
+      savedViewer(state) &&
+      connection.canOperate &&
+      chat?.status === "ready" &&
+      !chat.behind &&
+      item?.answerToSave &&
+      (item.runId === undefined ||
+        chat.runs.some((run) => run.id === item.runId && run.state === "completed"))
+    ) {
+      const { gatewayId, target, hello } = connection;
+      saved.push(
+        more("Save answer", () => {
+          setSaveNote(null);
+          void bridge
+            .invoke({
+              type: "saveAnswer",
+              stamp: { gatewayId, target, hello },
+              messageId,
+              saved: true,
+            })
+            .then(
+              () => {
+                setSaveNote("saved");
+                env.announce(ANSWER_SAVED);
+              },
+              () => setSaveNote("failed"),
+            );
+        }),
+      );
+    }
+  }
   const moreEntries: MenuEntry[] = [
     ...givers.map((each) => ({ kind: "line" as const, text: reactionName(each, false) })),
     ...(givers.length > 0 ? [{ kind: "rule" as const }] : []),
@@ -1126,6 +1174,7 @@ export function MessageActions({
             ? [more(BRANCH_TASK, () => void env.branch?.(messageId))]
             : []),
           more("Copy text", () => void copyWhole(message)),
+          ...saved,
           ...(forRoutine !== undefined && makeRoutine
             ? [more(MAKE_ROUTINE, () => makeRoutine(forRoutine, filesOf))]
             : []),
@@ -1135,7 +1184,7 @@ export function MessageActions({
     ...(files ? [more(saveFilesWord(files.count), files.save)] : []),
   ];
 
-  return (
+  const actions = (
     <div
       ref={bar}
       className="msg-actions"
@@ -1208,6 +1257,21 @@ export function MessageActions({
         />
       )}
     </div>
+  );
+  return (
+    <>
+      {actions}
+      {saveNote === "saved" && (
+        <p className="load-note" data-tone="quiet" aria-hidden="true">
+          {ANSWER_SAVED}
+        </p>
+      )}
+      {saveNote === "failed" && (
+        <p className="load-note" role="alert">
+          Couldn't save this answer.
+        </p>
+      )}
+    </>
   );
 }
 

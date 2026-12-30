@@ -7,14 +7,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { usePageDraft } from "../bots/page-drafts.ts";
 import { useBridge } from "../bridge.tsx";
 import { ABOUT_YOU_DRAFT, useMemoryItems } from "../memory/EngineMemory.tsx";
-import { ABOUT_YOU_LINE } from "../memory/memory-groups.ts";
+import {
+  ABOUT_YOU_LINE,
+  ABOUT_YOU_CHANGED,
+  ABOUT_YOU_FOOT,
+  ADD_FACT,
+} from "../memory/memory-groups.ts";
 import { SettingsPage } from "./parts.tsx";
 import "./AboutYouPage.css";
-
-/** General's row: its line, and how much is kept. */
-export const ABOUT_YOU_ROW_LINE = "What your bots remember across chats.";
-export const factsWord = (count: number) =>
-  count === 0 ? "None yet" : count === 1 ? "1 fact" : `${count} facts`;
 
 /**
  * What is kept about the person, for General's row; null while the engine hasn't said, and where it
@@ -73,7 +73,7 @@ export function AboutYouPage({
     visible: true,
     draft,
     slotOf: () => changeDraft,
-    changedLine: "This changed while you were editing. Your text is kept here.",
+    changedLine: ABOUT_YOU_CHANGED,
     onList,
   });
   useEffect(() => {
@@ -87,14 +87,10 @@ export function AboutYouPage({
         {items &&
           group("personal", null, ABOUT_YOU_LINE, items, {
             scope: "personal",
-            label: "Add fact",
+            label: ADD_FACT,
             atTitle: true,
           })}
-        {items && (
-          <p className="sp-group-foot">
-            A detail meant for just one bot belongs in its own memory.
-          </p>
-        )}
+        {items && <p className="sp-group-foot">{ABOUT_YOU_FOOT}</p>}
         {foot}
       </div>
     </SettingsPage>

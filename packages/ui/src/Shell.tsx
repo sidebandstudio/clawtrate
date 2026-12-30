@@ -20,6 +20,7 @@ import {
   type GatewayStamp,
 } from "@clawtrate/core";
 import { useStartHere } from "./BackgroundEngine.tsx";
+import { copiedHold, CopiedCard, useCopied } from "./CopiedCard.tsx";
 import { sayInAppearance } from "./appearance/AppearanceSection.tsx";
 import { ThemePanel, ThemePanelNotice } from "./appearance/ThemePanel.tsx";
 import { themePanel } from "./appearance/theme-panel.ts";
@@ -59,6 +60,8 @@ import {
   writeReadingWidth,
 } from "./panel-width.ts";
 import { ReadingContext } from "./work/reading.ts";
+import { macTarget } from "./work/mac-watch.ts";
+import { MacViewing } from "./work/MacViewing.tsx";
 import { EDGE_WIDTHS, PanelEdge, RailEdge } from "./RailEdge.tsx";
 import {
   RAIL_PICTURES,
@@ -1445,7 +1448,9 @@ export function Shell({
 
   // A selected chat may be behind Settings or a dialog. Reading, the Dock and notifications
   // all go by the conversation the person can actually see.
-  const chatCovered = useChatCovered() || dialogShown || drawerOpen || wideShown;
+  const modalCover = useChatCovered() || dialogShown;
+  const chatCovered = modalCover || drawerOpen || wideShown;
+  const paneSeen = windowShown && !settingsShown && !(onePane && view === "list");
   const paneVisible = windowShown && !inert && !settingsShown && !chatCovered;
   const showingBot = botOnScreen({
     botId: bot?.id ?? null,
@@ -3254,8 +3259,14 @@ export function Shell({
     else behind.current = now;
   }, [settingsShown, behindGateway, behindChat, routinesOpen, botsListed, openedHere]);
 
+  // One of them at a time: the strip says nothing while the card asks above the same chats.
+  const copied = useCopied(state);
+  const copiedCard = copied && !cover && (
+    <CopiedCard key={copied} shown={copied} connection={state.connection} />
+  );
   const statusStrip = (strip: Strip | null) =>
-    strip && (
+    strip &&
+    !copiedCard && (
       <StatusStrip
         strip={strip}
         retryAt={state.connection.retryAt}
@@ -3326,6 +3337,8 @@ export function Shell({
           onFold={() => foldKeys.current.fold()}
           foldKeys={mac ? "⌘B" : "Ctrl+B"}
           top={railTop}
+          aboveList={onePane && !settingsShown && copiedCard}
+          botsPaused={state.engineCopied?.state !== undefined}
           // The engine lets a device in by its one-time code: no device waits for approval.
           unseen={!!cover}
           notice={
@@ -3551,6 +3564,8 @@ export function Shell({
                                 onNewChat={newChat}
                                 onLateFiles={themeNotice.tell}
                                 strip={statusStrip(strip)}
+                                asks={copiedCard || null}
+                                holds={copiedHold(state)}
                                 refreshNote={refreshNoteShown(state, phase, transcript)}
                                 interactive={interactive}
                                 connection={state.connection}
@@ -3722,6 +3737,12 @@ export function Shell({
               </ReadingContext.Provider>
             </PanelBoundary>
           )}
+          {/* After what shows the small picture: its full view opens over the whole window. */}
+          <MacViewing
+            target={macTarget(state.connection, bot, task)}
+            chatSeen={paneSeen && !chatCovered}
+            tabSeen={paneSeen && !modalCover}
+          />
         </div>
         {shortcuts && (
           <ShortcutList

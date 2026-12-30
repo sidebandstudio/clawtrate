@@ -2785,10 +2785,14 @@ function dropNotesFile(
 
 /**
  * Takes in, at each turn's end, what the turn's bot changed in its memory files by editing them:
- * that turn's. A deleted task's notes and records go, and a purged bot's records. Returns what
- * stops it.
+ * that turn's. A deleted task's notes and records go, and a purged bot's records; `later` does what
+ * a start still has to remove of them. Returns what stops it.
  */
-export function watchMemory(place: MemoryPlace, now: () => number): () => void {
+export function watchMemory(
+  place: MemoryPlace,
+  now: () => number,
+  later: (work: () => void) => void = (work) => work(),
+): () => void {
   const { record } = place;
   const rows = record.memoryRows();
   const dropNotes = (botId: string, taskId: string, notes: MemoryFile, step?: NotesRemoval) => {
@@ -2813,14 +2817,18 @@ export function watchMemory(place: MemoryPlace, now: () => number): () => void {
     }
     rows.forget(key);
   };
-  for (const key of rows.files()) {
-    const [, botId, taskId = ""] = /^bot\/([^/]+)\/memory\/tasks\/(.+)\.md$/.exec(key) ?? [];
-    const notes = notesOf(taskId);
-    if (botId === undefined || notes === undefined || record.view((state) => state.task(taskId)))
-      continue;
-    const step = rows.removal(key, botId, taskId);
-    if (step !== undefined) dropNotes(botId, taskId, notes, step);
-  }
+  const removeLeft = () => {
+    if (!record.isOpen) return;
+    for (const key of rows.files()) {
+      const [, botId, taskId = ""] = /^bot\/([^/]+)\/memory\/tasks\/(.+)\.md$/.exec(key) ?? [];
+      const notes = notesOf(taskId);
+      if (botId === undefined || notes === undefined || record.view((state) => state.task(taskId)))
+        continue;
+      const step = rows.removal(key, botId, taskId);
+      if (step !== undefined) dropNotes(botId, taskId, notes, step);
+    }
+  };
+  later(removeLeft);
   return record.subscribe((event) => {
     if (event.kind === "bot.purged") {
       rows.forget(`bot/${String(event.payload.botId)}/`);

@@ -228,8 +228,14 @@ export function notTriedNotice(at: number, now = at, clock?: ClockStyle): string
 
 export type NoticeState = Pick<
   ClawtrateState,
-  "connection" | "discovery" | "bots" | "tasksByBot" | "taskNews"
+  "connection" | "discovery" | "bots" | "tasksByBot" | "taskNews" | "engineCopied"
 >;
+
+/**
+ * An engine copied from another computer whose bots don't work there (#7319): what it has is what
+ * they did on the other one, so none of it is news here.
+ */
+const isHeldCopy = (state: NoticeState): boolean => state.engineCopied?.state !== undefined;
 
 /** The minute of the day a time is. */
 const minuteOf = (time: ClockTime) => time.hour * 60 + time.minute;
@@ -466,11 +472,13 @@ export type WaitingNotice = { notice: TaskNotice; at: number };
 /**
  * Everything that waits for the person in `state`, the longest first, as Needs you lists it: each
  * bot's open questions and approvals, and what waits from Slack or Discord. Null while the tasks
- * aren't read on the connection open now: what waits isn't known then.
+ * aren't read on the connection open now: what waits isn't known then. None on a copied engine whose
+ * bots don't work there.
  */
 export function waitingNotices(state: NoticeState): WaitingNotice[] | null {
   const gatewayId = rowsReadOn(state);
   if (gatewayId === null) return null;
+  if (isHeldCopy(state)) return [];
   return state.bots
     .flatMap(({ id }) =>
       (state.tasksByBot[id] ?? []).flatMap((task) => {
@@ -503,7 +511,7 @@ export type RoutineEnd = { notice: TaskNotice; at: number; brief: boolean };
  */
 export function routinesEnded(state: NoticeState, quiet: readonly QuietSpan[]): RoutineEnd[] {
   const gatewayId = rowsReadOn(state);
-  if (gatewayId === null) return [];
+  if (gatewayId === null || isHeldCopy(state)) return [];
   return Object.entries(state.tasksByBot).flatMap(([botId, tasks]) =>
     tasks.flatMap((task) => {
       const { sessionId, routineRun: run, unread, cantWrite } = task;
@@ -552,7 +560,7 @@ export function noticesBetween(
   after: NoticeState,
   view: NoticeView,
 ): TaskNotice[] {
-  if (view.enabled === false) return [];
+  if (view.enabled === false || isHeldCopy(before) || isHeldCopy(after)) return [];
   const gatewayId = rowsReadOn(after);
   const read = after.discovery.tasksRead;
   const readBefore = before.discovery.tasksRead;

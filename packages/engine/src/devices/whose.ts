@@ -411,6 +411,20 @@ export function hitsFor<T extends { messageId: string; taskId: string; archived?
   });
 }
 
+/** Saved answers as the viewer is told them: with a team, which settled chats they can't restore. */
+export const answersFor = <T extends { taskId: string; archivedTitle?: string }>(
+  state: StateView,
+  answers: readonly T[],
+  viewer: Viewer,
+): (T & { cantChange?: true })[] =>
+  answers.map((answer) =>
+    answer.archivedTitle !== undefined &&
+    state.team() &&
+    changesNot(viewer, chatPerson(state, answer.taskId))
+      ? { ...answer, cantChange: true as const }
+      : answer,
+  );
+
 /**
  * A chat as `viewer` is told of it, with a team: whose it is when they can't write there, and what a
  * Member, or a device that is nobody's, can't do with it. `from` is who started each chat
