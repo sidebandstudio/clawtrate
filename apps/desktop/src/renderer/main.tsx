@@ -58,7 +58,7 @@ async function boot() {
   const title = windowMenu && <StartupTitleBar />;
   if (title) root.render(<div className="app">{title}</div>);
   try {
-    // Asked for together. Only the interface reads a draft, and it is drawn once both are here.
+    // Asked for together. Only what follows reads a draft or a theme, once both are here.
     const [bridge] = await Promise.all([
       api ? createDesktopBridge(api, window) : createWebBridge(),
       copy?.start(),

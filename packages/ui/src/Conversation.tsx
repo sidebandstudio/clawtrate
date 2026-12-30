@@ -829,6 +829,7 @@ const TranscriptView = memo(function TranscriptView({
     () => ({
       taskKey: task.key,
       transcript,
+      branchBot: connection.branchTask && !task.teamChat && !task.cantWrite ? bot.id : undefined,
       botName: bot.name,
       canOperate: liveOptions.interactive,
       canReact: liveOptions.mayReact,
@@ -842,6 +843,10 @@ const TranscriptView = memo(function TranscriptView({
     [
       task,
       transcript,
+      connection.branchTask,
+      task.teamChat,
+      task.cantWrite,
+      bot.id,
       bot.name,
       liveOptions.interactive,
       liveOptions.mayReact,

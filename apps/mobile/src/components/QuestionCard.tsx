@@ -526,9 +526,10 @@ function Pending({
         if (
           place &&
           live &&
-          attempt.kind === "answer" &&
           box.questionId(place) === live.id &&
-          attempt.answers[items[0]!.id]?.[0] === box.get(place).trim()
+          (attempt.kind === "answer"
+            ? attempt.answers[items[0]!.id]?.[0] === box.get(place).trim()
+            : !onOwn)
         )
           box.set(place, "");
         questions.update(key, (now) => ({ ...now, sending: false, sent: live !== null }));
@@ -620,6 +621,7 @@ function Pending({
     questions.update(key, (was) => ({
       ...was,
       choices: place ? {} : { ...was.choices, [item.id]: typedDraft(own) },
+      keepOwn: !place && !!connection.engine && !!live && !items.some((each) => each.secret),
       attempt: null,
       refused: null,
       waiting: false,
