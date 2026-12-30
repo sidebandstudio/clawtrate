@@ -756,9 +756,7 @@ Commands take the form `{ id, kind, payload, at }`. The caller gives the id and 
 
    While a reply or a thought is under way, it is written at most every two seconds (`STREAM_WRITE_MS`), though the chat shows each piece of a reply as it comes. An ordinary close writes what came since, in the same step in which the record stops taking commands (`TurnRunner.save` in `shutDown`, [`start.ts`](../packages/engine/src/start.ts)), and ends no turn. So a quit or a restart keeps every word shown; a crash can still lose the last two seconds.
 
-Once the socket is open, the engine removes superseded pieces of streamed replies older than a day. It keeps the message, whole replies, all other events and receipts. A crash can leave a partial reply as the last thing the bot said. A piece that still matches the message stays, so a late read or delete can tell that the bot said something.
-
-The engine scans oldest first and yields between batches of up to 64 events or 128 KiB of payload. A larger event goes alone. Each batch records its progress and any gap in replay in the same transaction. A device behind that gap gets a snapshot. Routine lists and delete checks still have their history. SQLite reuses the freed pages without shrinking the file.
+Each written piece of a reply holds the whole reply so far. Once a piece is a day old, the engine takes it out of the events, but never the first of a message, which dates and places it, nor the last, which after a crash is all that says the bot said something (`thin` in [`log.ts`](../packages/engine/src/log.ts)). A device that catches up over the gap ends with the same chat. The message and every other event and receipt stay. This runs while the engine works, a small batch at a time. SQLite uses the freed room again, and the file doesn't shrink.
 
 The tables, from `schema.ts`: `meta`, `receipts`, `events`, `effects`, `tasks`, `messages`, `turns`, `turn_attempts`, `items`, `requests`, `bots`, `check_ins`, `check_in_runs`, `removed_check_in_sources`, `imports`, `imported_files`, `files`, `subscriptions`, `subscription_state`, `devices`, `task_changes` and `calls`.
 

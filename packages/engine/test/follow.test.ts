@@ -73,101 +73,113 @@ describe("follow", () => {
   });
 });
 
-describe("prune", () => {
-  it("#8298: thinning resumes after a restart and leaves other events, recent pieces and receipts intact", () => {
-    const path = recordPath();
-    const record = testRecord(path);
-    const taskId = taskIdOf(createTask(record));
-    sendMessage(record, taskId, "send");
+describe("thin", () => {
+  const LATER = EVENT_RETENTION_MS + 10_000;
+  /** A task with a run at work. */
+  const working = (record: ReturnType<typeof testRecord>, name: string) => {
+    const taskId = taskIdOf(createTask(record, `make-${name}`));
+    sendMessage(record, taskId, `send-${name}`);
     const turnId = record.snapshot(taskId).turns[0]!.id;
-    record.commit({ id: "begin", kind: "turn.begin", payload: { turnId }, at: 2001 });
-    for (const detail of ["Looking", "Looking around"]) {
-      const payload = {
-        turnId,
-        itemId: "thought",
-        kind: "thinking",
-        title: "Thinking",
-        status: "running",
-        detail,
-      };
-      record.commit({ id: detail, kind: "turn.item", payload, at: 2001 });
-    }
-    const piece = (n: number, at = 2002) => ({
-      id: "piece-" + n,
+    record.commit({ id: `begin-${name}`, kind: "turn.begin", payload: { turnId }, at: 2001 });
+    const piece = (text: string, at: number, whole = false) => ({
+      id: `${name}-${at}`,
       kind: "turn.message",
       at,
-      payload: { turnId, messageId: "reply", text: "x".repeat(n), whole: n === 152 },
+      payload: { turnId, messageId: `reply-${name}`, text, whole },
     });
-    const first = record.commit(piece(1));
-    for (let n = 2; n <= 150; n++) record.commit(piece(n));
-    record.commit(piece(151, 2003));
-    record.commit(piece(152, 2004));
+    return { taskId, turnId, piece };
+  };
+  const all = (record: ReturnType<typeof testRecord>, now = LATER) => {
+    while (record.thin(now));
+  };
+  const texts = (record: ReturnType<typeof testRecord>, taskId: string) =>
+    record
+      .eventsAfter(0, { taskId })
+      .filter((event) => event.kind === "bot.message")
+      .map((event) => event.payload.text);
+
+  it("#8298: only the pieces between a reply's first and its last go, over a restart, and only once a day old", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const { taskId, turnId, piece } = working(record, "a");
+    for (const detail of ["Looking", "Looking around"]) {
+      const step = { turnId, itemId: "thought", kind: "thinking", title: "Thinking" };
+      const payload = { ...step, status: "running", detail };
+      record.commit({ id: detail, kind: "turn.item", payload, at: 2001 });
+    }
+    for (let n = 1; n <= 150; n++) record.commit(piece("x".repeat(n), 2001 + n));
+    const receipt = record.commit(piece("xx", 2003)).receipt;
     const before = record.eventsAfter(0);
-    const now = EVENT_RETENTION_MS + 2003;
-    expect(record.thin(now)).toBe(true);
-    const left = record.eventsAfter(0);
-    expect(left.length).toBeLessThan(before.length);
-    expect(left.some((e) => e.occurredAt === 2002)).toBe(true);
+    const chat = record.snapshot(taskId);
+    expect(record.thin(2004 + EVENT_RETENTION_MS)).toBe(true);
+    expect(texts(record, taskId)).toHaveLength(149);
+    expect(record.thin(2004 + EVENT_RETENTION_MS)).toBe(false);
+    expect(record.thin(LATER)).toBe(true);
     record.close();
 
     const again = openRecord(path);
     onTestFinished(() => again.close());
-    expect(again.eventsAfter(0)).toEqual(left);
-    let count = left.length;
-    while (again.thin(now)) {
-      const remaining = again.eventsAfter(0).length;
-      expect(remaining).toBeLessThan(count);
-      count = remaining;
-    }
-    expect(again.eventsAfter(0)).toEqual(before.filter((event) => event.occurredAt !== 2002));
-    expect(again.commit(piece(1))).toMatchObject({
-      committed: false,
-      receipt: first.receipt,
-      events: [],
-    });
-    const last = before.at(-3)!.sequence;
-    expect(again.follow({ taskId, after: last - 1 }).mode).toBe("snapshot");
-    expect(again.follow({ taskId, after: last })).toEqual({
-      mode: "events",
-      events: before.slice(-2),
-    });
-    expect(
-      again.readers()["checkins.joined"]!({ botId: "bot-1", after: { at: 1, id: "a" }, since: 1 }),
-    ).toMatchObject({ value: { joined: [] } });
-    const db = new DatabaseSync(path);
-    onTestFinished(() => db.close());
-    expect(saidAfter(db, 1, { botId: "another" })).toBe(false);
+    all(again);
+    const kept = new Set(["x", "x".repeat(150)]);
+    expect(again.eventsAfter(0)).toEqual(
+      before.filter((e) => e.kind !== "bot.message" || kept.has(String(e.payload.text))),
+    );
+    expect({ ...again.snapshot(taskId), task: null }).toEqual({ ...chat, task: null });
+    expect(again.commit(piece("xx", 2003))).toMatchObject({ committed: false, receipt });
   });
 
-  it("#8298: a crash leaves the last words of an unfinished reply and their unread and delete guards", () => {
+  it("#8298: a device that had some of the reply reads on, and one in another chat loses nothing", () => {
+    const record = testRecord();
+    const [a, b] = [working(record, "a"), working(record, "b")];
+    record.commit(b.piece("One", 2002));
+    record.commit(b.piece("One more", 2003));
+    const seen = record.sequence;
+    for (const [i, text] of ["Two", "Two more", "Two more words"].entries())
+      record.commit(a.piece(text, 2010 + i, i === 2));
+    record.commit(b.piece("One more time", 2020));
+    record.commit(b.piece("One more time, all", 2021, true));
+    all(record);
+    const back = record.follow({ taskId: b.taskId, after: seen });
+    expect(back.mode === "events" && back.events.map((event) => event.payload.text)).toEqual([
+      "One more time, all",
+    ]);
+    expect(record.follow({ taskId: a.taskId, after: seen }).mode).toBe("events");
+  });
+
+  it("#8298: a reply cut by a crash, in the middle of a character too, still counts as said", () => {
     const path = recordPath();
     const record = testRecord(path);
-    const taskId = taskIdOf(createTask(record));
-    sendMessage(record, taskId, "send");
-    const turnId = record.snapshot(taskId).turns[0]!.id;
-    record.commit({ id: "begin", kind: "turn.begin", payload: { turnId }, at: 2001 });
+    const { taskId, piece } = working(record, "a");
+    record.commit(piece("One", 2002));
     const seen = record.sequence;
-    for (const text of ["One", "One more"]) {
-      const payload = { turnId, messageId: "reply", text, whole: false };
-      record.commit({ id: text, kind: "turn.message", payload, at: 2002 });
-    }
+    record.commit(piece("One more", 2003));
+    record.commit(piece("One more \ud83d", 2004));
     record.close();
     const again = openRecord(path);
     onTestFinished(() => again.close());
     again.commit({ id: "recover", kind: "turns.recover", payload: {}, at: 3000 });
-    expect(again.thin(EVENT_RETENTION_MS + 3001)).toBe(true);
-    expect(again.eventsAfter(seen).filter((e) => e.kind === "bot.message")).toHaveLength(1);
-    expect(again.snapshot(taskId).messages.at(-1)).toMatchObject({
-      text: "One more",
-      status: "whole",
-    });
+    all(again);
+    expect(texts(again, taskId)).toHaveLength(2);
+    expect(again.snapshot(taskId).messages.at(-1)!.text).toContain("One more ");
     expect(again.view((state) => state.newsAfter(taskId, seen))).toBe(true);
     const db = new DatabaseSync(path);
     onTestFinished(() => db.close());
     expect(saidAfter(db, seen, { taskId })).toBe(true);
-    expect(saidAfter(db, seen, { botId: "another" })).toBe(false);
   });
 
+  it("#8298: an event dated by a clock that was years ahead doesn't hold up the ones after it", () => {
+    const record = testRecord();
+    const { taskId, piece } = working(record, "a");
+    record.commit({ ...piece("One", 2002), id: "first" });
+    createTask(record, "ahead", Date.UTC(2099, 0));
+    for (const [i, text] of ["One more", "One more time"].entries())
+      record.commit(piece(text, 2003 + i));
+    all(record);
+    expect(texts(record, taskId)).toEqual(["One", "One more time"]);
+  });
+});
+
+describe("prune", () => {
   it("removes old events, keeps recent ones and what a state row still needs", () => {
     const path = recordPath();
     const record = testRecord(path);

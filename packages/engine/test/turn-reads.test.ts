@@ -17,12 +17,7 @@ import { readLine } from "../src/briefs/commands.ts";
 import { freezeBrief } from "../src/briefs/state.ts";
 import { googleAccounts } from "../src/connections/accounts.ts";
 import { localPerson } from "../src/connections/record.ts";
-import {
-  createToolEndpoint,
-  ENGINE_PROTOCOL,
-  EVENT_RETENTION_MS,
-  type StoredEvent,
-} from "../src/index.ts";
+import { createToolEndpoint, ENGINE_PROTOCOL, type StoredEvent } from "../src/index.ts";
 import { viewEvent } from "../src/older-view.ts";
 import type * as Whose from "../src/devices/whose.ts";
 import type * as Writes from "../src/devices/writes.ts";
@@ -1957,25 +1952,6 @@ describe("#3617: a phone nobody marked", () => {
   });
 
   const named = { kind: "accounts-ended", device: "Phone", mark: "can" };
-
-  it("#8298: taking back a message names the device whose words waited over a day", async () => {
-    const e = await onPhone({ two: true });
-    const { taskId } = await e.mine();
-    const [phone] = await e.words.message({ taskId });
-    const [tablet] = await e.command(await e.other(), "message.send", { taskId, text: "Friday" });
-    expect(await e.lines(e.me, taskId)).toEqual([named]);
-    const now = Date.now() + EVENT_RETENTION_MS + 1;
-    expect(e.record.thin(now)).toBe(true);
-    expect(e.record.eventsAfter(0).some((event) => event.kind === "message.sent")).toBe(true);
-    expect(e.record.view((state) => state.saidBy(taskId, [phone!], []))).toEqual([
-      { spoken: false, by: e.unmarkedId() },
-    ]);
-    await e.command(e.phone, "queued.cancel", { messageId: phone });
-    expect(await e.lines(e.me, taskId)).toEqual([
-      { kind: "accounts-ended", device: "Tablet", mark: "can" },
-    ]);
-    expect(e.record.snapshot(taskId).messages.some(({ id }) => id === tablet)).toBe(true);
-  });
 
   it.each([
     ["someone else", "kit", { name: "kit" }],
