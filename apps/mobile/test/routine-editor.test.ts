@@ -198,7 +198,7 @@ async function render(
   state: ClawtrateState,
   id: string | null = null,
   shape?: WindowShape,
-  bot = alder,
+  bot: Bot | null = alder,
 ) {
   latest = state;
   const content = createElement(
@@ -619,6 +619,32 @@ it("F-189 F-195: creates a routine on iPhone with plain-language schedule and en
   });
   expect(allById("routine-editor")).toHaveLength(0);
   expect(onRoutine).toHaveBeenCalledWith(created.id, pip.id);
+});
+
+it("#8312: Routines for all bots makes one for the default bot, or for the bot chosen in the form", async () => {
+  const created = makeRoutine({ id: "r-new", agentId: pip.id });
+  send.mockImplementation(async ({ type }) =>
+    type === "createRoutine" ? { status: "saved", routine: created } : EMPTY_RUNS,
+  );
+  await render({ ...fixture({ routines: [] }), bots: [] }, null, undefined, null);
+  expect([...allById("new-routine"), ...allById("new-routine-empty")]).toHaveLength(0);
+  const state = { ...fixture({ routines: [] }), bots: [pip, alder], showGatewayBot: true };
+  await render(state, null, undefined, null);
+  expect(allById("new-routine-empty")).toHaveLength(1);
+  await press("new-routine");
+  expect(byId("routine-bot-picker").props.selection).toBe(alder.id);
+  await pick("routine-bot-picker", pip.id);
+  await typeText("routine-name", "Evening check");
+  await typeText("routine-instruction", "Check the garden notes.");
+  await press("routine-editor-save");
+  expect(send).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "createRoutine",
+      input: expect.objectContaining({ botId: pip.id }),
+    }),
+  );
+  // It opens in the list it was made from, not in that bot's own.
+  expect(onRoutine).toHaveBeenCalledWith(created.id);
 });
 
 it("#5956: a weekly routine chooses its day, named in full, with the system's picker, and saves that day", async () => {
