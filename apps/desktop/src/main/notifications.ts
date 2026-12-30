@@ -729,7 +729,9 @@ export function startNotifications(options: {
     ].flatMap(({ key, until }) => {
       const colon = key.indexOf(":");
       const home = colon < 0 ? null : key.slice(0, colon);
-      return home === (homeId ?? null) ? [] : [{ homeId: home, id: key.slice(colon + 1), until }];
+      if (home === (homeId ?? null)) return [];
+      const ids = home === null ? [key] : inHome(key, home, botsOf(home));
+      return ids.map((id) => ({ homeId: home, id, until }));
     });
   /** The bots and tasks with a setting of their own now, those of the home `homeId`. */
   const settingsNow = (homeId: string | undefined) => {
@@ -1424,25 +1426,31 @@ export function startNotifications(options: {
     const bound = bindSwitches();
     if (bound) keep();
     const { botHomeId: focused, bots } = options.current();
-    const before = notifiers.get(focused ?? "")?.state.bots;
-    const changed = (key: string) =>
-      inHome(key, focused, before ?? []).length !== inHome(key, focused, bots).length;
+    // A replacement on a background computer changes its bell in the sidebar too.
+    const homes = options.homes?.homeClients();
+    const changed = (home: string | undefined, now: NoticeState["bots"]) => {
+      const before = notifiers.get(home ?? "")?.state.bots;
+      if (before === now) return false;
+      const differs = (key: string) =>
+        inHome(key, home, before ?? []).length !== inHome(key, home, now).length;
+      return off.some(differs) || forAWhile.bots.some(({ id }) => differs(id));
+    };
     if (
       bound ||
       focused !== showingHome ||
-      (before !== bots && (off.some(changed) || forAWhile.bots.some(({ id }) => changed(id))))
+      changed(focused, bots) ||
+      (homes && [...homes].some(([id, client]) => id !== focused && changed(id, client.state.bots)))
     ) {
       showingHome = focused;
       options.changed(snapshot());
     }
-    if (!options.homes) {
+    if (!homes) {
       update("", state, live);
       openWaitingChoice();
       sayWaiting();
       endSeveral();
       return;
     }
-    const homes = options.homes.homeClients();
     for (const [id, { notifier }] of notifiers) {
       if (homes.has(id)) continue;
       notifier.stop();
