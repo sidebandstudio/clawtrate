@@ -50,6 +50,7 @@ import {
 } from "./Actions.tsx";
 import { Editor, type EditorTarget } from "./Editor.tsx";
 import { useNowUntil } from "../bots/UsedUp.tsx";
+import { useMinuteClock } from "../cards/context.tsx";
 import { Avatar } from "../Avatar.tsx";
 import { awayWait } from "../bots/works-on-words.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
@@ -953,9 +954,10 @@ export function RoutinesView({
   const routine = nav.routine
     ? [...store.routines, ...fromBot].find((each) => each.id === nav.routine)
     : undefined;
+  const clock = useMinuteClock();
   const now = useNowUntil([
     // Tick on the minute so Calendar drops today's plus as soon as 23:59 starts.
-    Math.floor(Date.now() / 60_000) * 60_000 + 60_000,
+    Math.floor(clock / 60_000) * 60_000 + 60_000,
     routine?.nextRunAt,
     ...store.routines.map((each) => each.skipAt),
     ...fromBot.map((each) => each.skipAt),
