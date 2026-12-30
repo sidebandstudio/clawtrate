@@ -53,6 +53,7 @@ import {
   parseThreadLinkMarkdown,
   sameStamp,
   takenBackSend,
+  trimTyped,
   THREAD_LINK_WORDS,
   TICK_MS,
   unansweredSend,
@@ -964,7 +965,7 @@ export function Composer({
         key: taskKey,
         stamp: opened,
         questionId: card.id,
-        answers: { [card.questions[0]!.id]: [words.trim()] },
+        answers: { [card.questions[0]!.id]: [trimTyped(words)] },
       });
       questions.update(entryKey, (now) => ({ ...now, sent: true }));
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
@@ -1079,7 +1080,7 @@ export function Composer({
     }
   };
   const linkedBody = (token: MenuRow | null, words: string, hasFiles: boolean) => {
-    const plain = token?.kind === "bot" ? words.trim() : bodyOf(token, words);
+    const plain = bodyOf(token, words);
     if (taskKeys.length === 0) return { body: plain, keys: [] };
     // Offline, no list can make the links: the words wait with their tasks, never go without them.
     if (client.store.get().connection.status !== "connected") throw new Error(TASK_LINKS_OFFLINE);
@@ -1435,7 +1436,7 @@ export function Composer({
           (each) =>
             each.status === "failed" &&
             each.botId === bot.id &&
-            each.text === body.trim() &&
+            each.text === body &&
             each.label === null,
         );
       if (refused) void send({ type: "dismissCreation", creationId: refused.id }).catch(() => {});
@@ -1465,7 +1466,7 @@ export function Composer({
         const pending = client.store
           .get()
           .creations.find(
-            (each) => each.botId === bot.id && each.text === body.trim() && each.label === null,
+            (each) => each.botId === bot.id && each.text === body && each.label === null,
           );
         if (pending) {
           setNotice({ title: M.notSure, reason: M.checking });

@@ -44,6 +44,7 @@ import {
   replyRow,
   segmentFromStep,
   textBlockCut,
+  trimTyped,
   type Thought,
   type ActionCall,
   type CallSteps,
@@ -687,10 +688,9 @@ function rowsOf(
     return rows;
   }
   if (item.role === "user") {
-    const text = item.blocks
-      .map((block) => (block.kind === "text" ? block.text : ""))
-      .join("\n\n")
-      .trim();
+    const text = trimTyped(
+      item.blocks.map((block) => (block.kind === "text" ? block.text : "")).join("\n\n"),
+    );
     const files = item.attachments ?? [];
     if (text || files.length > 0 || item.quotes?.length)
       rows.push({

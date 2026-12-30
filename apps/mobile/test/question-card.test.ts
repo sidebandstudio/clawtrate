@@ -537,6 +537,18 @@ describe("answering on the engine (F-113, F-303, F-302)", () => {
     expect(mine(drawn)).toEqual([PLAN, answered("Ridge trail")]);
   });
 
+  it("#8470: the message box sends an indented answer and clears it once it arrives", async () => {
+    const asking = await askedOnEngine();
+    const drawn = await asking.draw();
+    const code = "    if ready:\n        run()";
+    await act(async () => one(drawn, "composer-field").props.onChangeText(`\n${code} \n`));
+    await press(one(drawn, "send"));
+    await settle(() => mine(drawn).length === 2);
+    expect(asking.sent()).toMatchObject([{ answer: { text: code } }]);
+    expect(mine(drawn)).toEqual([PLAN, answered(code)]);
+    expect(one(drawn, "composer-field").props.value).toBe("");
+  });
+
   it("F-303: the composer sends a typed answer, which shows as your message under the question", async () => {
     const asking = await askedOnEngine();
     const drawn = await asking.draw();

@@ -63,8 +63,12 @@ export const MAX_DRAFTS = 50;
 const NO_TASKS: readonly string[] = [];
 const CHOOSE_BOT: MenuRow = { kind: "bot", name: "Choose a bot", insert: "@", description: null };
 
-/** The words a message sends: its chip's text in front (`sentText`), or the words as typed. */
+/** The words a message sends: its chip's text in front (`sentText`). */
 export const bodyOf = (chip: MenuRow | null, words: string) =>
+  sentText(chip && chip.kind !== "bot" ? [chip] : [], words);
+
+/** The words as typed, for the field, with a chip that it can't hold in front. */
+const withChip = (chip: MenuRow | null, words: string) =>
   chip && !(chip.kind === "bot" && !chip.botId) ? sentText([chip], words) : words;
 
 /**
@@ -86,7 +90,7 @@ export function returnedDraft(
   ) {
     return {
       text: all
-        .map((each) => bodyOf(each.chip, each.words))
+        .map((each) => withChip(each.chip, each.words))
         .filter(Boolean)
         .join("\n"),
       chip: CHOOSE_BOT,
@@ -94,7 +98,7 @@ export function returnedDraft(
   }
   const app = first!.app;
   const after = later.map((each) =>
-    each.chip?.kind === "bot" ? each.words : bodyOf(each.chip, each.words),
+    each.chip?.kind === "bot" ? each.words : withChip(each.chip, each.words),
   );
   return {
     text: [first!.words, ...after].filter((part) => part.trim() !== "").join("\n"),
@@ -220,7 +224,7 @@ function combine(parts: readonly Draft[], field = parts.at(-1)!): Draft {
       if (to?.answer === answering.answer) replies.push(part.text);
       else if (!to?.secret && (part.text.trim() || part.chip)) {
         question.owner = aside.length ? null : (to?.answer ?? owner);
-        aside.push(bodyOf(part.chip, part.text));
+        aside.push(withChip(part.chip, part.text));
         apps.add(part.app);
       }
     }
@@ -1309,9 +1313,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       if (sameGateway && each.id === null && each.bot !== null) {
         // A new task's first message: the creation core made of it, by core's own match.
         each.id =
-          creations.find(
-            (c) => c.botId === each.bot && c.text === each.body.trim() && c.label === null,
-          )?.id ?? null;
+          creations.find((c) => c.botId === each.bot && c.text === each.body && c.label === null)
+            ?.id ?? null;
       }
       if (each.id === null) return true;
       const creation = creations.find((c) => c.id === each.id);
@@ -1407,7 +1410,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
         const text =
           to && get(key) && (to.secret || secretQuestion(key, to.answer) !== false)
             ? "Unsent answer"
-            : bodyOf(chips.get(key) ?? null, get(key)).trim();
+            : withChip(chips.get(key) ?? null, get(key)).trim();
         if (text || getTaskKeys(key).length)
           rows.set(taskOf(key), { text, at: edited.get(key) ?? 0 });
       }

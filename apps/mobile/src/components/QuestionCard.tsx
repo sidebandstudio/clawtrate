@@ -23,6 +23,7 @@ import {
   lateQuestionAsked,
   lateQuestionLine,
   questionKind,
+  trimTyped,
   type BridgeCommand,
   type ConnectionState,
   type GatewayStamp,
@@ -452,7 +453,7 @@ function Pending({
   const changed = (attempt: QuestionAttempt) => {
     if (!place || attempt.kind !== "answer") return false;
     const words = attempt.answers[items[0]!.id]?.[0];
-    return typeof words === "string" && words !== typedHere()?.trim();
+    return typeof words === "string" && words !== trimTyped(typedHere() ?? "");
   };
   const files = useSyncExternalStore(
     place ? attached.subscribe : box.subscribe,
@@ -528,7 +529,7 @@ function Pending({
           live &&
           box.questionId(place) === live.id &&
           (attempt.kind === "answer"
-            ? attempt.answers[items[0]!.id]?.[0] === box.get(place).trim()
+            ? attempt.answers[items[0]!.id]?.[0] === trimTyped(box.get(place))
             : !onOwn)
         )
           box.set(place, "");
