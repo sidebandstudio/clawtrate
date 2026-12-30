@@ -146,6 +146,27 @@ it("#8397: leaving dictation beside another window's words for a different bot a
   expect(other.draftRecipient(key)).toBe(JSON.stringify(desk));
 });
 
+it.each([
+  ["message", "answer"],
+  ["answer", "message"],
+])(
+  "#8397: dictation leaves a message when another window changes the same words from %s to %s",
+  async (before, after) => {
+    const at = await world([heard("Speak")]);
+    const key = at.home("roses");
+    vi.resetModules();
+    const other = await import("../src/kept-drafts.ts");
+    other.writeEntry(key, "First", false, "", before === "answer" ? "q1" : null);
+    await at.go("roses");
+    expect(at.text()).toBe("First");
+    await at.press("dictate");
+    other.writeEntry(key, "First", false, "", after === "answer" ? "q1" : null);
+    await at.go("beds");
+    await at.close();
+    expect(other.keptEntry(key)).toEqual({ words: "First Speak", answers: null });
+  },
+);
+
 it("#6738: words left before they were settled say to check them on return, and the original comes back", async () => {
   const at = await world([heard("thirty")]);
   await at.dictateOver("seven");

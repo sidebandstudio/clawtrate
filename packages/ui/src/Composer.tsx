@@ -115,7 +115,6 @@ import {
   draftChoices,
   drawnNoMore,
   isSecretDraft,
-  joinedFrom,
   keepHere,
   keptAfterAll,
   keptDraft,
@@ -494,7 +493,6 @@ export function followDraft(
 ): boolean {
   if (from === to) return false;
   const [was, now] = [`${scope ?? ""}|${from}`, `${scope ?? ""}|${to}`];
-  if (!typedHere(was) && joinedFrom(now) === was) return false;
   const draftAt = (key: string, task: string) => ({
     text: readDraft(key),
     app: readDraftApp(key),
@@ -562,7 +560,9 @@ export function followDraft(
   }
   if (holds(there)) theirs.push(draftAnswers(now));
   const meant = together(own, ...theirs);
-  if (!moved) {
+  if (moved === "join") {
+    markArrived(was);
+  } else if (!moved) {
     arrivedAt.delete(was);
     arrivedAt.set(now, was);
     takeOver(was);
@@ -583,7 +583,11 @@ export function followDraft(
   letGoTyped(was);
   if (holds(there)) {
     if (box.text) returnDraftApp(now, box.app ?? undefined);
+    writeDraftApp(was, null);
   } else if (box.app !== readDraftApp(now)) writeDraftApp(now, box.app);
+  takeOver(was);
+  writeEntry(was, "", false, "", null);
+  writeDraftHandTo(was, null);
   writeDraftChips(was, []);
   writeDraftTasks(was, []);
   writeDraftList(`clawtrate.draft-files.${was}`, []);
@@ -604,7 +608,6 @@ export function followDraft(
     putAside(now, both.typed);
     text = there.text;
   }
-  if (moved === "join") markArrived(was, now);
   writeWords(now, text, { answers, ...mixed, at, meant });
   setDraftAnswers(was, null);
   writeDraftHandTo(now, alone ? mine.handTo : both.handTo);
@@ -2172,10 +2175,8 @@ export function Composer({
         : joined(draft, words);
       draftAnew(home);
       const { answers, begun, passing } = at.current;
-      const there = draftAnswers(home);
-      // Beside words that aren't this box's, they are an answer only where both are, to one question.
-      const beside = placed ? there : together(there, begun);
-      const meant = draft.trim() === "" ? begun : beside;
+      // Another window can change what the same words answer.
+      const meant = draft.trim() === "" ? begun : together(draftAnswers(home), begun);
       writeWords(home, text, { answers, passing, ...(answers === null && { mixed: true }), meant });
       draftWritten(home);
       if (unsure) sayWhy(home, checkDictated(replacedIn(home, draft, at.current)));

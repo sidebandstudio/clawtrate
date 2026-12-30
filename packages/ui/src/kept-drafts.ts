@@ -257,10 +257,6 @@ export function writeEntry(
       // What this window's words are for says nothing of all of them.
       ours.delete(key);
     }
-    if (joining.has(key)) {
-      if (keptDraft(key) !== all) throw new Error("Joined draft was not saved");
-      finishJoin(key);
-    }
     if (!words && here?.to === "null") here.to = null;
     mine.set(key, own);
   });
@@ -407,22 +403,7 @@ export function draftArrived(key: string): boolean {
     return false;
   }
 }
-// A refused join can next be saved by an edit. Only retire the copy that went into it.
-const joining = new Map<string, { from: string; words: string }>();
-export function joinedFrom(key: string): string | undefined {
-  const joined = joining.get(key);
-  if (joined && keptDraft(joined.from) === joined.words) return joined.from;
-}
-function finishJoin(key: string): void {
-  const from = joinedFrom(key);
-  joining.delete(key);
-  if (from) {
-    removeEntry(from);
-    changeChoices(from, { to: null, app: null });
-  }
-}
-export function markArrived(key: string, to: string): void {
-  joining.set(to, { from: key, words: keptDraft(key) });
+export function markArrived(key: string): void {
   if (draftArrived(key)) return;
   try {
     storage().setItem(arrivedMark(key), "1");
@@ -463,12 +444,10 @@ export function wordsNow(key: string): string {
 /** The words of `key` that the browser refused are kept there after all, as another window wrote them. */
 export function keptAfterAll(key: string): void {
   takeOver(key);
-  finishJoin(key);
   if (unkept.delete(key)) for (const tell of unkeptReaders) tell();
 }
 /** This window holds no words of its own for `key` any more; what the browser keeps stays. */
 export function letGoTyped(key: string): void {
-  joining.delete(key);
   drafts.delete(key);
   ours.delete(key);
   mine.delete(key);
@@ -538,7 +517,7 @@ export function onDropped(listener: Dropped): void {
 }
 /** Drops the drafts whose key `which` picks, a message's files and the like with its words. */
 export function dropDrafts(which: (key: string) => boolean): void {
-  for (const held of [drafts, ours, mine, choices, failedParts, joining])
+  for (const held of [drafts, ours, mine, choices, failedParts])
     for (const key of [...held.keys()]) if (which(key)) held.delete(key);
   for (const key of [...unkept.keys()]) if (which(key)) unkept.delete(key);
   for (const tell of unkeptReaders) tell();
