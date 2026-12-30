@@ -138,9 +138,10 @@ export interface MachineHub {
   /**
    * The models `agent`'s program there lists, as the machine last said, also while it is away, held
    * to the limits of a program's list here (`shellModels`). Undefined for one that hasn't said since
-   * this engine started, as an older build.
+   * this engine started, as an older build. With `thisLink`, only a list given on the current
+   * link counts: the previous link's list must never clear a chat's choice.
    */
-  models(machineId: string, agent: string): readonly KeptModel[] | undefined;
+  models(machineId: string, agent: string, thisLink?: boolean): readonly KeptModel[] | undefined;
   /**
    * All it said of them, as an app shows them, with a mark that is another whenever they are.
    * Undefined while there is none.
@@ -828,6 +829,8 @@ interface Link {
   agents: Record<string, AgentCapabilities>;
   /** Each of those agents' own sign-in there, once the machine has looked; an older one never says. */
   signIns: Record<string, SignInState> | undefined;
+  /** Which programs gave a model list in this link's last look. */
+  readonly listed: Set<string>;
   /** Each look asked of it, waiting for the next sign-ins it says: told whether it said them. */
   readonly looks: Set<(said: boolean) => void>;
   /** When it last said them. */
@@ -1511,6 +1514,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         agents: {},
         signIns: undefined,
         looks: new Set(),
+        listed: new Set(),
         lookedAt: Number.NEGATIVE_INFINITY,
         ready: false,
         takesFiles: false,
@@ -1572,13 +1576,17 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
               if (links.get(machineId) === link) {
                 keepAsksNotYet(machineId, link.agents, body.fullNotAllowed === true);
                 const lists = listed.get(machineId) ?? new Map<string, readonly KeptModel[]>();
+                if (isObject(body.signIns) || isObject(body.models)) link.listed.clear();
                 const given = isObject(body.models) ? body.models : {};
                 const looked = isObject(body.signIns) ? body.signIns : {};
                 for (const agent of Object.keys(link.agents).filter(isOffered)) {
                   const list = Object.hasOwn(given, agent) ? given[agent] : undefined;
                   const models = shellModels(list as readonly AgentModel[] | undefined);
                   // Prices that didn't come with it are as they last were, as here.
-                  if (models !== null) lists.set(agent, withKnownPrices(models, lists.get(agent)));
+                  if (models !== null) {
+                    lists.set(agent, withKnownPrices(models, lists.get(agent)));
+                    link.listed.add(agent);
+                  }
                   // A look that finished without a list clears the last one, as here. The first
                   // word of a link has no sign-ins yet, and clears nothing.
                   else if (Object.hasOwn(looked, agent) && looked[agent] !== "unchecked")
@@ -1713,7 +1721,10 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       const link = links.get(machineId);
       return link?.ready === true ? link.signIns : undefined;
     },
-    models: (machineId, agent) => listed.get(machineId)?.get(agent),
+    models: (machineId, agent, thisLink) =>
+      thisLink && !links.get(machineId)?.listed.has(agent)
+        ? undefined
+        : listed.get(machineId)?.get(agent),
     allModels: (machineId) => shownLists.get(machineId),
     asksNotYet: (machineId) => options.asksNotYet?.(machineId),
     look(machineId, first = false) {

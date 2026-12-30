@@ -317,7 +317,7 @@ function createRuntime(
   const forgetKept = (engineId: string | null) => {
     if (engineId === null) return push?.stop();
     push?.forget(engineId);
-    void ios.widgets?.forget(engineId).catch(() => {});
+    void clearWidgets(engineId).catch(() => {});
     try {
       phoneReads.forget(engineId);
     } catch {
@@ -418,7 +418,9 @@ function createRuntime(
   const reads = historyStamps({ getState: client.store.get, subscribe: client.store.subscribe });
   const push =
     engine && ios.push ? createPush(ios.push, engine, READS_STORE, joined?.engineId) : null;
-  if (engine && ios.widgets)
+  const widgetWrites =
+    engine &&
+    ios.widgets &&
     followWidgets(
       engine,
       ios.widgets,
@@ -427,6 +429,10 @@ function createRuntime(
         !push || canStartActivity(push.device.get(), push.choices.get(), botId, Date.now()),
       ios.widgetSample,
     );
+  async function clearWidgets(engineId: string) {
+    await widgetWrites?.();
+    await ios.widgets?.forget(engineId);
+  }
   if (push) {
     let connectedAt = client.state.connection.connectedAt;
     client.store.subscribe(() => {
@@ -557,7 +563,9 @@ function createRuntime(
               });
               // A late answer on the old connection must not overwrite the new session's work.
               await Promise.all([drafts.handOver(), openApps.handOver()]);
-              push?.stop();
+              // A fresh pairing code can belong to another person on the same engine.
+              push?.forget(engineId);
+              await clearWidgets(engineId);
               return addMachine(ios, next, shown);
             }
             await letGo(() => ios.engineSessions.forget(joined));

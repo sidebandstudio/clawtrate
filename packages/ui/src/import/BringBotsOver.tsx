@@ -22,8 +22,7 @@ import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { AGENT_FACTS, FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
 import { decidesItself } from "../bots/decides-itself.ts";
-import { NEW_BOT_ASKS } from "../bots/words.ts";
-import { BringAsks, askingOf, asksOf, type Asks } from "./AskFirst.tsx";
+import { BringAsks, askingOf, asksOf, choiceOf, hasLimits, type AskChoice } from "./AskFirst.tsx";
 import { FolderNote } from "./BringParts.tsx";
 export { BringNotice, BringOverRow, FolderNote, type StartNotices } from "./BringParts.tsx";
 import {
@@ -54,7 +53,14 @@ import {
   shownHome,
   type ChosenNote,
 } from "./run.ts";
-import { BRING_WORDS as W, countsWords, homeName, leftGroups, notReadOf } from "./words.ts";
+import {
+  BRING_WORDS as W,
+  countsWords,
+  homeName,
+  leftGroups,
+  limitsLine,
+  notReadOf,
+} from "./words.ts";
 import "../setup/first-run.css";
 import "./bring.css";
 
@@ -443,10 +449,10 @@ function Choose({
   /** The one bot to tick, where the person chooses again for it alone. */
   only: string | undefined;
   /** Whether the run's new bots ask before changes, as chosen so far. */
-  asks: Asks;
-  onAsks: (asks: Asks) => void;
+  asks: AskChoice | undefined;
+  onAsks: (asks: AskChoice) => void;
   onSetUp: ((agent: EngineAgentKind | null, toggled: string[]) => void) | undefined;
-  onBring: (bots: BringRun["bots"]) => void;
+  onBring: (bots: BringRun["bots"], choice: AskChoice) => void;
 }) {
   // The shell draws the sheet again on each state, as `found` comes from it.
   const state = useBridgeIfAny()?.getState() ?? null;
@@ -523,7 +529,7 @@ function Choose({
   const asking = askingOf(
     chosen.flatMap((bot) => {
       const agent = bot.before || standing(bot) === null ? undefined : held[bot.source]?.agent;
-      return agent === undefined ? [] : { name: bot.name, agent, schedules: bot.schedules };
+      return agent === undefined ? [] : { bot, agent };
     }),
     state,
     asks,
@@ -546,6 +552,14 @@ function Choose({
       <ul className="fr-card">
         {home.bots.map((bot) => {
           const on = ticked.has(bot.source);
+          const limits = hasLimits(bot) ? bot.limits : undefined;
+          const describedBy = [
+            bot.namesakeLabel && `${bot.source}-separate`,
+            limits && `${bot.source}-limits`,
+            limits && "bring-limits-stay",
+          ]
+            .filter(Boolean)
+            .join(" ");
           const mine = held[bot.source];
           const stands = standing(bot);
           const keeps = keepsOn(bot, state);
@@ -581,7 +595,7 @@ function Choose({
                   className="bring-tick"
                   checked={on}
                   aria-label={bot.name}
-                  aria-describedby={bot.namesakeLabel && `${bot.source}-separate`}
+                  aria-describedby={describedBy || undefined}
                   onChange={() => toggle(bot.source)}
                 />
                 <Face listed={bot} bot={bots.find((each) => each.id === bot.botId)} />
@@ -634,12 +648,22 @@ function Choose({
                     {W.willBeSeparate(bot.name, bot.namesakeLabel)}
                   </span>
                 )}
+                {limits && (
+                  <span id={`${bot.source}-limits`} className="fr-line bring-separate">
+                    {limitsLine(bot.name, limits)}
+                  </span>
+                )}
               </label>
             </li>
           );
         })}
       </ul>
-      <BringAsks asking={asking} asks={asks} onAsks={onAsks} />
+      {home.bots.some(hasLimits) && (
+        <p className="other-fine bring-fine" id="bring-limits-stay">
+          {W.limitsStay}
+        </p>
+      )}
+      <BringAsks asking={asking} onAsks={(value) => onAsks(choiceOf(value, chosen))} />
       {anyBefore ? (
         <p className="other-fine bring-fine">{W.keptHere}</p>
       ) : (
@@ -723,12 +747,13 @@ function Choose({
                 if (keeps !== undefined) return { ...bot, agent: keeps };
                 const { agent } = held[bot.source]!;
                 const choice = choices.find((each) => each.agent === agent)!;
-                const permissions = decidesItself(agents, agent) ? "full" : asks;
+                const permissions = decidesItself(agents, agent) ? "full" : asking.asks;
                 return {
                   ...{ ...bot, ...choice },
                   ...(choice.starts && { starts: { ...choice.starts, permissions } }),
                 };
               }),
+              choiceOf(asking.asks, chosen),
             )
           }
         >
@@ -1260,7 +1285,7 @@ export function BringBotsOver({
   const { run } = over;
   const bridge = useBridgeIfAny();
   // The run's own choice, kept for the same bots chosen again; a home chosen anew starts afresh.
-  const [asks, setAsks] = useState<Asks>(() => asksOf(run));
+  const [asks, setAsks] = useState<AskChoice | undefined>(() => asksOf(run));
   const recovery = view.at === "again" ? view.recovery : undefined;
   const sameEngine = () =>
     recovery?.engine == null || recovery.engine === bridge?.getState().connection.gatewayId;
@@ -1275,7 +1300,7 @@ export function BringBotsOver({
   const showHome = (home: string) => {
     if (waits && home === from?.home && sameEngine()) onAgain();
     else {
-      setAsks(NEW_BOT_ASKS);
+      setAsks(undefined);
       setView({ at: "choose", home });
     }
   };
@@ -1400,7 +1425,7 @@ export function BringBotsOver({
         asks={asks}
         onAsks={setAsks}
         onSetUp={onSetUp && ((agent, bots) => onSetUp(agent, { home: choosing.id, bots }))}
-        onBring={(chosen) => {
+        onBring={(chosen, choice) => {
           if (recovery && bridge) {
             const state = bridge.getState();
             const now = state.connection;
@@ -1416,7 +1441,10 @@ export function BringBotsOver({
             )
               return;
           }
-          if (sameEngine()) over.start(choosing.id, choosing.product, chosen, choosing.path);
+          if (sameEngine()) {
+            setAsks(choice);
+            over.start(choosing.id, choosing.product, chosen, choosing.path);
+          }
         }}
       />
     );

@@ -212,6 +212,7 @@ describe("the engine through the push sender", () => {
         engineId: record.engineId,
         sequence: record.sequence(),
         startedAt: 0,
+        asOf: clock.now(),
         revision: expect.any(Number),
         widgets: kept,
         working: [],
