@@ -5,10 +5,66 @@ import type {
   HelloStamp,
   MessageSearch,
   Task,
+  Transcript,
 } from "@clawtrate/core";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { findIn } from "./match.ts";
-import { withDeadline, SEARCH_PARTS, type MessagesState } from "./rules.ts";
+import { PAUSE_MS, withDeadline, SEARCH_PARTS, type MessagesState } from "./rules.ts";
+
+// Live pieces belong to runs. Only a whole message lands in the transcript's items.
+const latest = (chat: Transcript) =>
+  chat.items.findLast((item) => item.role === "user" || item.role === "assistant");
+
+export function useNewMessages(
+  transcripts: Record<string, Transcript>,
+  query: string,
+  connection: string | number,
+  refresh: () => Promise<void> | undefined,
+) {
+  const previous = useRef(transcripts);
+  const since = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const current = useEffectEvent(() => transcripts);
+  useEffect(() => {
+    previous.current = current();
+    since.current = Date.now();
+    return () => {
+      clearTimeout(timer.current);
+      timer.current = undefined;
+    };
+  }, [query, connection]);
+  // Compare the latest snapshots once per batch, even if live text changes every frame.
+  const check = useEffectEvent(() => {
+    const before = previous.current;
+    previous.current = transcripts;
+    for (const [key, chat] of Object.entries(transcripts)) {
+      const old = before[key];
+      if (chat.status !== "ready" || chat.items === old?.items) continue;
+      const item = latest(chat);
+      if (!item) continue;
+      if (
+        old?.status === "ready"
+          ? item.id === latest(old)?.id
+          : (item.timestamp ?? 0) <= since.current
+      )
+        continue;
+      return refresh();
+    }
+  });
+  useEffect(() => {
+    function schedule() {
+      if (!query || timer.current !== undefined || previous.current === current()) return;
+      const id = setTimeout(async () => {
+        await check();
+        if (timer.current !== id) return;
+        timer.current = undefined;
+        schedule();
+      }, PAUSE_MS);
+      timer.current = id;
+    }
+    schedule();
+  }, [transcripts, query]);
+}
 
 type Check = { hint: string; retry?: () => void; previous?: ArchivedTask };
 type Findings = Map<string, ArchivedTask | null | Check>;

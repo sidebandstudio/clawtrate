@@ -677,7 +677,7 @@ for (const [size, theme] of [
       await expect(said(page, "Otto")).toContainText("Allowed once");
       await expect(band(page)).toContainText("Marlow needs you. Otto is working");
       await shot(page, "one-settled");
-      await said(page, "Marlow").getByRole("radio", { name: "Saturday at 10:00 AM" }).click();
+      await said(page, "Marlow").getByRole("button", { name: "Saturday at 10:00 AM" }).click();
       await expect
         .poll(() => sent(page, "answerQuestion"))
         .toMatchObject([{ key: taskIdOf("marlow") }]);

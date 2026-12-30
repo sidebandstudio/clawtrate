@@ -48,6 +48,7 @@ import {
   machineNote,
   machineRunsOnLine,
   moveSheet,
+  useWhatStays,
   WORKS_ON_WORDS as W,
 } from "../../../../packages/ui/src/bots/works-on-words.ts";
 import { firstModel } from "../../../../packages/ui/src/bots/words.ts";
@@ -267,6 +268,7 @@ export function MoveSheet({
     accounts: state.accounts,
     connection: state.connection,
     picked,
+    stays: useWhatStays(send, shown, to),
   });
   const { chosen } = sheet;
   const choice = sheet.choices.find((each) => each.account === chosen);

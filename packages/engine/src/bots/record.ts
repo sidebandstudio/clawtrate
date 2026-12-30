@@ -2026,14 +2026,21 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if ("refused" in decided) return decided;
       const events = [...decided.events];
       if (Object.keys(change).length > 0 || subscription !== undefined) {
-        const set = { ...change, ...(subscription === undefined ? {} : { subscription }) };
+        const set: Payload = { ...change, ...(subscription === undefined ? {} : { subscription }) };
+        // A menu sends what stands beside what was chosen: that is no change of it (`changed-since.ts`).
+        const now: Payload = { ...row, uses_profile: row.usesProfile };
+        const same = Object.keys(set).filter((name) => isDeepStrictEqual(set[name], now[name]));
         if (subscription !== undefined)
           events.push(...cancelRetriesForMove(state, row.id, subscription));
         // Only a subscription the person named is chosen, and never one on another machine.
         const chosen = "subscription" in payload && !there ? true : undefined;
         events.push({
           kind: "bot.set",
-          payload: { botId: row.id, set, ...(chosen !== undefined && { chosen }) },
+          payload: {
+            ...{ botId: row.id, set },
+            ...(same.length > 0 && { same }),
+            ...(chosen !== undefined && { chosen }),
+          },
         });
       }
       // Another agent has none of the models its chats chose for themselves: they go by the bot again.

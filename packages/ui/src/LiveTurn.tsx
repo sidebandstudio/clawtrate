@@ -497,6 +497,7 @@ export function ResumedNote({ run, bot }: { run: Run; bot: Pick<Bot, "name"> }) 
  * started recorded, those runs once beside it: its reply or its card stay as they are.
  */
 export const RunEnding = memo(function RunEnding(props: {
+  history?: boolean;
   run: Run;
   bot: Bot;
   transcript: Transcript;
@@ -615,6 +616,7 @@ function WeekOutlasts({
  * note, a finish that beat Stop, a time limit, or a failed turn's card.
  */
 function RunEndingCard({
+  history,
   run,
   bot,
   transcript,
@@ -622,6 +624,7 @@ function RunEndingCard({
   runNow,
   weekHolds = false,
 }: {
+  history?: boolean;
   run: Run;
   bot: Bot;
   transcript: Transcript;
@@ -1672,7 +1675,7 @@ function RunEndingCard({
   return (
     <div
       className="card turn-error"
-      role="alert"
+      role={history ? "group" : "alert"}
       data-testid="turn-error"
       data-run={run.id}
       {...(notRun

@@ -1015,6 +1015,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       canAsk: canAskOf,
       ...(t3Code && { t3Code }),
       offered: (word) => (machines || undefined)?.offered(word),
+      takesBotFiles: (machine) => machines && machines.takesBotFiles(machine),
     });
     const held = record;
     /** The bytes of a file in a task. */

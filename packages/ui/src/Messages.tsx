@@ -68,12 +68,14 @@ import {
 import { endWhy, sayWhy, type Why } from "./draft-why.ts";
 import { readDraft, writeDraft } from "./kept-drafts.ts";
 import { savedViewer } from "./saved-answers.ts";
+import { withoutSent } from "./secret-draft.ts";
 import { keepSend, recoverSends, type Became, type KeptSend } from "./kept-sends.ts";
 import { currentRun, questionPending, shelfMessages } from "./live.ts";
 import { OutgoingBubble } from "./LiveTurn.tsx";
 import { SentLinkActionsContext } from "./ThreadLink.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
 import { MessageWords } from "./MessageBoundary.tsx";
+import { sentText } from "./menu-rows.ts";
 import { NewerNote } from "./search/found.tsx";
 import { OpenTaskContext } from "./cards/context.tsx";
 import { useMessageFiles } from "./MessageFiles.tsx";
@@ -1610,13 +1612,12 @@ export function ThreadView({
     const ask = ({ id }: KeptSend) => bridge.invoke({ type: "findSent", key: taskKey, sendId: id });
     const settle = (send: KeptSend, became: Became) => {
       // Ended before the box was emptied: its words are there still.
-      const box = readDraft(draftKey).trimStart();
-      const there = !send.emptied && box.startsWith(send.text);
+      const there = !send.emptied && readDraft(draftKey).startsWith(send.text);
       if (became.found !== "sent") {
         if (there) sayWhy(draftKey, whyCameBack(became));
         else putBack(send.at, send.text, whyCameBack(became));
       } else if (there) {
-        writeDraft(draftKey, box.slice(send.text.length).trimStart());
+        writeDraft(draftKey, withoutSent(draftKey, send.text));
         threadListeners.forEach((listener) => listener());
       }
       return null;
@@ -1716,13 +1717,11 @@ export function ThreadView({
   const stopping = run?.state === "stopping";
   const asking = questionPending(transcript, run);
   const send = async (pastWeek = false) => {
-    const body = text.trim();
+    const body = sentText([], text);
     if (!body) return;
     const [sendId, pressed] = [newSendId(), Date.now()];
     const none = { handTo: null, chips: [], tasks: [], files: [], quotes: [] };
-    const kept = engine
-      ? keepSend(draftKey, { id: sendId, at: pressed, text: body, ...none })
-      : null;
+    const kept = engine ? keepSend(draftKey, { id: sendId, at: pressed, text, ...none }) : null;
     endWhy(draftKey);
     setText("");
     kept?.emptied();

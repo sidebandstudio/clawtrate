@@ -28,7 +28,7 @@ import { focusNextFrame } from "../chat-focus.ts";
 import { Markdown } from "../Markdown.tsx";
 import { unmarkedChangeWords } from "../others-chat-words.ts";
 import { FILE_TITLE, useInstructionsEditor } from "../bots/Instructions.tsx";
-import { Note } from "../bots/parts.tsx";
+import { NextDraft, Note } from "../bots/parts.tsx";
 import { useMarkdownPreview } from "../bots/Personality.tsx";
 import { PartArt } from "./art/PartArt.tsx";
 
@@ -79,7 +79,7 @@ export function InstructionsTab({
   /** Opened by "View personality": the sheet starts on its preview. */
   preview?: boolean;
 }) {
-  const editor = useInstructionsEditor({ botId, connection, visible, announce });
+  const editor = useInstructionsEditor({ botId, file, connection, visible, announce });
   const { reads, readError, online } = editor;
   const read = reads?.find((each) => each.name === file);
   return (
@@ -222,7 +222,7 @@ function Sheet({
   onWide: (wide: boolean) => void;
   startOnPreview?: boolean;
 }) {
-  const { canEdit, saving, outcomes, needsAdmin } = editor;
+  const { canEdit, saving, outcomes, needsAdmin, nextDraft } = editor;
   // A file too long to edit is read only in part, and has no preview.
   const [preview, setPreview] = useState(startOnPreview && !read.tooLong);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -295,6 +295,19 @@ function Sheet({
           <strong id={`${id}-name`}>{read.name}</strong>
           <span>{FILE_ABOUT[read.name]}</span>
         </div>
+        <NextDraft
+          show={
+            nextDraft &&
+            (() => {
+              if (!nextDraft()) return false;
+              if (editable) setPreview(false);
+              return true;
+            })
+          }
+          announce={editor.announce}
+          field={() => area.current ?? reading.current}
+          busy={saving}
+        />
         {editable ? (
           preview ? (
             <button

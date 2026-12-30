@@ -15,6 +15,7 @@ import {
   MAX_NOTIFY_TASK_ID_CHARS,
   MAX_REQUESTS_TOLD,
   MAX_TASK_NOTIFY_CHOICES,
+  NOTICE_SETTLE_MS,
   QUIET_HOURS_DEFAULT,
   type NoticeState,
   type NotificationsSnapshot,
@@ -3035,6 +3036,120 @@ describe("notifications across launches on macOS", () => {
     const base = state([]);
     return { ...base, connection: { ...base.connection, status: "connecting" } } as NoticeState;
   };
+
+  const finished = task(A, { status: "done", unread: true, readThrough: 10 });
+  const read = { ...finished, unread: false };
+  const finish = (app: Awaited<ReturnType<typeof host>>, reply = finished) => {
+    app.notifications.update(state([task(A)]), false);
+    app.notifications.update(state([reply]), true);
+    app
+      .armed()
+      .findLast((timer) => timer.ms === NOTICE_SETTLE_MS)!
+      .run();
+  };
+
+  it("#8399: returning to the exact chat clears only the finish that left nothing unread", async () => {
+    const center = notificationCenter();
+    const app = await launch(center);
+    finish(app, read);
+    finish(app, { ...finished, readThrough: 20 });
+    const ids = center.ids();
+    expect(ids).toHaveLength(2);
+    const next = await launch(center);
+    next.notifications.update(unread(), false);
+    next.notifications.atChat(A);
+    next.notifications.update(state([{ ...finished, readThrough: 20 }]), false);
+    next.notifications.atChat("agent:marlow:other");
+    expect(center.ids()).toEqual(ids);
+    next.notifications.atChat(A);
+    expect(center.ids()).toEqual([ids[1]]);
+  });
+
+  it("#8399: a live event or refreshed list clears only the finished reply the read reached", async () => {
+    for (const live of [true, false]) {
+      const center = notificationCenter();
+      const app = await launch(center);
+      finish(app);
+      expect(center.bodies()).toEqual(["Tidy the notes\nFinished."]);
+      app.notifications.update(state([read]), live);
+      expect(center.bodies()).toEqual([]);
+      finish(app, { ...finished, readThrough: 20 });
+      app.notifications.update(state([read]), live);
+      app
+        .armed()
+        .find((timer) => timer.ms === LATE_LOOK_MS)!
+        .run();
+      expect(center.bodies()).toEqual(["Tidy the notes\nFinished."]);
+      app.notifications.update(state([{ ...read, readThrough: 21 }]), live);
+      expect(center.bodies()).toEqual([]);
+    }
+  });
+
+  it("#8399: after a forced quit only a fresh read of the same chat on its own computer clears Finished", async () => {
+    const center = notificationCenter();
+    finish(await launch(center));
+    const app = await launch(center);
+    const old = state([read]);
+    app.notifications.update(unread(), false);
+    app.notifications.update({ ...old, connection: { ...old.connection, connectedAt: 2 } }, false);
+    app.notifications.update(state([read], "other"), false);
+    app.notifications.update(state([{ ...read, sessionId: "replacement" }]), false);
+    app.notifications.update(state([finished]), false);
+    expect(center.ids()).toHaveLength(1);
+    app.notifications.update(state([read]), false);
+    expect(center.ids()).toEqual([]);
+  });
+
+  it("#8399: a read while Finished waits for a possible failure leaves nothing to show", async () => {
+    const app = await host();
+    app.notifications.update(state([task(A)]), false);
+    app.notifications.update(state([finished]), true);
+    app.notifications.update(state([read]), false);
+    for (const timer of app.armed()) timer.run();
+    expect(app.shown).toEqual([]);
+  });
+
+  it("#8399: a read before macOS delivers Finished clears it even after macOS accepted it", async () => {
+    const center = notificationCenter();
+    const app = await launch(center);
+    center.hold();
+    finish(app);
+    center.take();
+    app.notifications.update(state([read]), false);
+    center.deliver();
+    for (const timer of app.armed().filter((each) => each.ms === LATE_LOOK_MS)) timer.run();
+    expect(center.ids()).toEqual([]);
+  });
+
+  it("#8399: an unread finish displaced by the limit cannot return with a late delivery", async () => {
+    const center = notificationCenter();
+    const app = await launch(center);
+    const tasks = Array.from({ length: MAX_NOTICES_SHOWN + 1 }, (_, i) =>
+      task(`agent:marlow:${i}`),
+    );
+    const replies = tasks.map((row) => ({ ...row, status: "done" as const, unread: true }));
+    center.hold();
+    app.notifications.update(state(tasks), false);
+    app.notifications.update(state(replies), true);
+    for (const timer of app.armed()) if (timer.ms === NOTICE_SETTLE_MS) timer.run();
+    center.take();
+    app.notifications.update(state(replies.map((row) => ({ ...row, unread: false }))), false);
+    center.deliver();
+    expect(center.ids()).toHaveLength(tasks.length);
+    for (const timer of app.armed()) if (timer.ms === LATE_LOOK_MS) timer.run();
+    expect(center.ids()).toEqual([]);
+  });
+
+  it("#8399: reading clears a failure only when it had something unread", async () => {
+    const app = await host({ answer: "shown" });
+    const failed = task(A, { status: "failed", unread: true });
+    const other = task(B, { status: "failed" });
+    app.notifications.update(state([task(A), task(B)]), false);
+    app.notifications.update(state([failed, other]), true);
+    expect(app.shown.map((one) => one.closed)).toEqual([false, false]);
+    app.notifications.update(state([{ ...failed, unread: false }, other]), false);
+    expect(app.shown.map((one) => one.closed)).toEqual([true, false]);
+  });
 
   it("#7244: Quit removes only the question that needed the stopped bot, in either order in one chat", async () => {
     for (const first of ["hidden", "ordinary"]) {

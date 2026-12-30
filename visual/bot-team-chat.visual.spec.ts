@@ -470,7 +470,7 @@ for (const [size, theme] of [
       await open(page, "question", theme);
       await expect(card(page, "Marlow")).toContainText(QUESTION);
       await shot(page, "question");
-      await card(page, "Marlow").getByRole("radio", { name: "Only the last 90 days" }).click();
+      await card(page, "Marlow").getByRole("button", { name: "Only the last 90 days" }).click();
       await expect.poll(() => sent(page, "answerQuestion")).toMatchObject([{ key: MARLOW_TASK }]);
     });
 
@@ -596,7 +596,10 @@ test.describe("a bot team's chat", () => {
     page,
   }) => {
     await open(page, "approval");
-    await page.locator('[data-decision="allow-once"]').focus();
+    const allow = page.locator('[data-decision="allow-once"]');
+    // A new card takes no press at all for its first half second (STILL_MS).
+    await expect(allow).toBeEnabled();
+    await allow.focus();
     for (const key of ["Enter", " "] as const) await repeatsAlone(page, key);
     await settle(page);
     expect(await sent(page, "resolveApproval")).toEqual([]);

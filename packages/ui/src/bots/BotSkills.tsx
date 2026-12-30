@@ -18,6 +18,7 @@ import { SKILL_NAME_MAX } from "../settings/skills-list.ts";
 import { SKILLS_WORDS, waitingLine } from "../settings/skills-words.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { NOT_KEPT, usePageDraft, type DraftKind } from "./page-drafts.ts";
+import { NextDraft } from "./parts.tsx";
 import { Confirm } from "./Dialog.tsx";
 import { DISCARD_WORDS } from "../kept-sheets.ts";
 import { SkillSample } from "./SkillSample.tsx";
@@ -391,8 +392,12 @@ function SkillEditor({
 }: SkillPageProps & { sample: string; setSample: (value: string) => void }) {
   const bridge = useBridge();
   const [read, setRead] = useState<Shown | null>(null);
-  // Kept where Settings › Skills keeps it: one change over a skill, whichever page it is typed on.
-  const [kept, changeEdit, isUnkept] = usePageDraft(EDIT_DRAFT, connection, `${botId}/${skill}`);
+  // The same draft follows the person between this page and Settings › Skills.
+  const [kept, changeEdit, isUnkept, nextDraft] = usePageDraft(
+    EDIT_DRAFT,
+    connection,
+    `${botId}/${skill}`,
+  );
   const [working, setWorking] = useState<"save" | "remove" | null>(null);
   const busy = working !== null;
   const [error, setError] = useState<string | null>(null);
@@ -548,6 +553,12 @@ function SkillEditor({
           )}
           {since && editable && <p className="b-hint">{SKILLS_WORDS.overIt}</p>}
           <div className="b-actions" style={{ marginTop: 8 }}>
+            <NextDraft
+              announce={announce}
+              field={() => textField.current}
+              show={nextDraft}
+              busy={busy}
+            />
             {isTyped && (
               <button
                 type="button"
@@ -647,7 +658,8 @@ export function AddSkillPage({
   onAdded: (skill: string) => void;
 }) {
   const bridge = useBridge();
-  const [draft, change] = usePageDraft(SKILL_DRAFT, connection, botId);
+  const textField = useRef<HTMLTextAreaElement>(null);
+  const [draft, change, , nextDraft] = usePageDraft(SKILL_DRAFT, connection, botId);
   const { skill, description, text } = draft;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -712,6 +724,7 @@ export function AddSkillPage({
       <label className="b-field">
         <span>{SKILLS_WORDS.instructions}</span>
         <textarea
+          ref={textField}
           className="input b-skill-text"
           value={text}
           disabled={busy}
@@ -722,6 +735,12 @@ export function AddSkillPage({
         />
       </label>
       <div className="b-actions" style={{ marginTop: 8 }}>
+        <NextDraft
+          announce={announce}
+          field={() => textField.current}
+          show={nextDraft}
+          busy={busy}
+        />
         <button
           type="button"
           className="button"

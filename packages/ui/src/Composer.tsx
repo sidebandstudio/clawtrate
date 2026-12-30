@@ -32,6 +32,7 @@ import {
   refusedTaskId,
   refusedWeekLimit,
   takenBackSend,
+  trimTyped,
   unansweredSend,
   unsureSend,
   type AttachmentInfo,
@@ -112,6 +113,7 @@ import { sameShown, shownStamp } from "./stamp.ts";
 import {
   draftAnew,
   draftArrived,
+  draftChoices,
   drawnNoMore,
   isSecretDraft,
   keepHere,
@@ -307,8 +309,8 @@ import { ARTIFACT_WORDS } from "./work/artifact.ts";
 import { TEAM_CHAT_WORDS } from "./TeamChat.tsx";
 import { ThreadChipFace, ThreadLinksContext, ThreadStateFace } from "./ThreadLink.tsx";
 import { canFocus } from "./chat-focus.ts";
-import { goneLinksNote, useGoneLinks } from "./gone-links.ts";
-import { linkReach, showLinkBox, toldApart, tooManyLinks } from "./thread-links.ts";
+import { useGoneLinks } from "./gone-links.ts";
+import { goneLinksNote, linkReach, showLinkBox, toldApart, tooManyLinks } from "./thread-links.ts";
 import type { PageRequest } from "./work/InteractivePage.tsx";
 import { WeekLimitRefusal } from "./usage/WeekLimitRefusal.tsx";
 import { namedAfter, sentBy, takesChats } from "./whose.ts";
@@ -1010,7 +1012,7 @@ export function quotesRefusal(
 ): string | null {
   if (quotes.length > MAX_QUOTES) return QUOTE_WORDS.over(quotes.length - MAX_QUOTES);
   // As it would go: past the text's own bounds the engine refuses it, so Send is held here.
-  const body = composedText(chips, quotes, words).trim();
+  const body = composedText(chips, quotes, words);
   if (
     quotes.length > 0 &&
     (body.length > MAX_MESSAGE_CHARS || jsonTextLength(body) > MAX_MESSAGE_JSON_CHARS)
@@ -1109,9 +1111,11 @@ function NoticeShelf({ notesHost, children }: { notesHost: HTMLElement; children
       const rows = [...root.querySelectorAll(".c-composer-note, .saved-wait, .shelf-row")];
       for (const row of live) if (!root.contains(row)) live.delete(row);
       for (const row of rows) if (!row.matches("[data-standing], .old-drafts")) live.add(row);
+      const before = newest;
       newest?.removeAttribute("data-newest");
       newest = [...live].at(-1) ?? rows.at(-1);
       newest?.setAttribute("data-newest", "");
+      if (newest !== before) newest?.scrollIntoView?.({ block: "nearest" });
       const others = short.matches ? Math.max(0, rows.length - 1) : 0;
       setMore(others);
       if (!others) setExpanded(false);
@@ -1603,6 +1607,7 @@ export function Composer({
   // Where the words of Dictate go, and what they are said for (`SaidFor`).
   const dictatedAt = useRef({
     ...{ start: 0, end: 0, answers: null as string | null, begun: null as string | null },
+    choices: undefined as ReturnType<typeof draftChoices> | undefined,
     passing: undefined as true | undefined,
     field: null as HTMLTextAreaElement | null,
   });
@@ -2162,6 +2167,8 @@ export function Composer({
         };
       if (!words) return;
       const home = draftHome(now.current);
+      // boxLeft released the choices shown with a draft this window hadn't written yet.
+      if (!typedHere(home)) takeOver(home, at.current.choices);
       // The box's own words may stand under others there now (`followDraft`): so do these.
       const [draft, own] = [readDraft(home), boxNow.current];
       const under = own !== "" && draft.endsWith(own) ? draft.length - own.length : 0;
@@ -2171,10 +2178,8 @@ export function Composer({
         : joined(draft, words);
       draftAnew(home);
       const { answers, begun, passing } = at.current;
-      const there = draftAnswers(home);
-      // Beside words that aren't this box's, they are an answer only where both are, to one question.
-      const beside = placed ? there : together(there, begun);
-      const meant = draft.trim() === "" ? begun : beside;
+      // Another window can change what the same words answer.
+      const meant = draft.trim() === "" ? begun : together(draftAnswers(home), begun);
       writeWords(home, text, { answers, passing, ...(answers === null && { mixed: true }), meant });
       draftWritten(home);
       if (unsure) sayWhy(home, checkDictated(replacedIn(home, draft, at.current)));
@@ -2311,6 +2316,11 @@ export function Composer({
     dictatedAt.current = {
       start: field?.selectionStart ?? text.length,
       end: field?.selectionEnd ?? text.length,
+      // With no words yet the box can show an app that nothing has written down (`setText`).
+      choices: {
+        ...draftChoices(draftKey),
+        app: readDraftApp(draftKey) ?? restoredApp ?? besideApp ?? null,
+      },
       ...said,
       field,
     };
@@ -2462,7 +2472,7 @@ export function Composer({
       sent !== undefined &&
       card?.status === "answered" &&
       typeof given?.optionId !== "string" &&
-      (typeof given?.text !== "string" || given.text === text.trim());
+      (typeof given?.text !== "string" || given.text === trimTyped(text));
     if (secret || confirmed) return clearAnswer(draftKey, text, meantFor);
     if (sent === null) endWhy(draftKey);
     setDraftAnswers(draftKey, null);
@@ -2697,7 +2707,7 @@ export function Composer({
       onAnnounce(TEAM_CHAT_WORDS.stoppingSaid(teamName));
       void bridge.send({ type: "stopBotTeam", key: taskKey }).catch((error: unknown) =>
         onNotice({
-          title: TEAM_CHAT_WORDS.notStopped(teamName),
+          title: TEAM_CHAT_WORDS.notStopped(teamName, error),
           reason: error instanceof Error ? error.message : String(error),
         }),
       );
@@ -4012,7 +4022,7 @@ export function Composer({
         event.preventDefault();
         // Trailing whitespace can belong to a quoted table's last row.
         const back = recalled(last);
-        const words = back.words.trim();
+        const words = trimTyped(back.words);
         setText(words, { answers: null });
         setHandTo(wentTo === undefined ? null : goesBackTo(wentTo));
         bringBack(place, back.quotes, replies);
@@ -5097,6 +5107,7 @@ export function Composer({
                         <button
                           type="button"
                           className="thread-link-open"
+                          data-apart={!!apart || undefined}
                           aria-label={`Open ${title}${apart && `, ${apart}`}`}
                           title={`Open ${title}. Your draft stays.`}
                           onClick={() => threadLinks!.open(task.botId, key, focusRef.current)}

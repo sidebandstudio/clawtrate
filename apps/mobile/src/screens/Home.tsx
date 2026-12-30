@@ -85,7 +85,7 @@ import { NavBar, useNavBar } from "../components/NavBar.tsx";
 import { GATEWAY_APPEARANCE, gatewayState, phoneMachine } from "../presentation/gateway-state.ts";
 import { StateMark } from "../components/StateMark.tsx";
 import { PriorityRow } from "../components/PriorityRow.tsx";
-import { BotTaskHost, HostedList, type TaskActions } from "./ConversationList.tsx";
+import { BotTaskHosts, HostedList, type TaskActions } from "./ConversationList.tsx";
 import {
   homeModel,
   unreadSeenOnPhone,
@@ -1381,18 +1381,17 @@ function HomeInner({
       )}
     </View>
   );
-  const taskHosts = state.bots.map((bot) => (
-    <BotTaskHost
-      key={bot.id}
+  const taskHosts = (
+    <BotTaskHosts
+      bots={state.bots}
       hosts={hosts}
       state={state}
-      bot={bot}
       now={now}
       openKey={selectedKey}
       onTaskGone={onTaskGone}
       onOpenBeside={onOpenBeside}
     />
-  ));
+  );
   if (actions.orderEditor) return actions.orderEditor;
   if (embedded)
     return (
@@ -1642,7 +1641,14 @@ function HomeInner({
           </>
         }
         ref={listRef}
-        renderRow={({ item, index }, taskActions) => {
+        botId={(item) =>
+          item.kind === "work"
+            ? item.row.bot.id
+            : item.kind === "chat"
+              ? item.chat.bot.id
+              : undefined
+        }
+        renderRow={({ item, index }, host) => {
           const animate = active && visible.has(item.id);
           switch (item.kind) {
             case "mac":
@@ -1781,7 +1787,6 @@ function HomeInner({
               );
             case "work": {
               const row = item.row;
-              const host = taskActions.get(row.bot.id);
               const task = host && row.task;
               const swipe = task ? host.swipe(task, () => setSwipedTask(null)) : [];
               const drawn = (
@@ -1936,7 +1941,6 @@ function HomeInner({
               );
             }
             case "chat": {
-              const host = taskActions.get(item.chat.bot.id);
               const task = state.tasksByBot[item.chat.bot.id]?.find(
                 (each) => each.key === item.chat.key,
               );

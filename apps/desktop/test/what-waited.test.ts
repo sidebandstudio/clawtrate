@@ -343,6 +343,44 @@ describe("what still waits when notifications come on again by the clock", () =>
     const failed = ran(BACKUP, "failed", at(3, 30, 24));
     const finished = ran("agent:pip:post", "done", at(6, 0, 24));
 
+    it("#8399: a routine summary waits for both computers to report their own chats read", async () => {
+      const run = await host({ now: at(21), computers: [HOME, OTHER] });
+      await run.notifications.setQuiet(NIGHT);
+      await run.until(at(23));
+      run.has([finished]);
+      run.has([finished], OTHER);
+      await run.until(at(12, 0, 24));
+      expect(run.said()).toEqual(["Clawtrate: 2 routines finished."]);
+      run.away(OTHER);
+      run.has([{ ...finished, unread: false }]);
+      expect(run.shown[0]!.up).toBe(true);
+      run.back([finished], OTHER);
+      expect(run.shown[0]!.up).toBe(true);
+      // A later reply here isn't part of last night's summary.
+      run.has([{ ...finished, updatedAt: at(13, 0, 24) }]);
+      run.has([{ ...finished, unread: false }], OTHER);
+      expect(run.shown[0]!.up).toBe(false);
+    });
+
+    it("#8399: a routine gone from a fresh list no longer holds its summary open", async () => {
+      const run = await morning([finished, failed]);
+      run.has([failed]);
+      expect(run.shown[0]!.up).toBe(true);
+      run.has([{ ...failed, unread: false }]);
+      expect(run.shown[0]!.up).toBe(false);
+    });
+
+    it("#8399: a mixed summary stays until its request is answered and its routine is read, in either order", async () => {
+      for (const readFirst of [true, false]) {
+        const run = await morning([asks(OTTO), failed]);
+        const read = { ...failed, unread: false };
+        run.has(readFirst ? [asks(OTTO), read] : [failed]);
+        expect(run.shown[0]!.up).toBe(true);
+        run.has([read]);
+        expect(run.shown[0]!.up).toBe(false);
+      }
+    });
+
     it("#5276: one that couldn't finish is said when they end, and a press opens its chat", async () => {
       const run = await morning([failed]);
       expect(run.said()).toEqual(["Clawtrate: 1 routine couldn't finish."]);

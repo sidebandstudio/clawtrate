@@ -818,6 +818,19 @@ describe("a routine's sheet", () => {
     expect(back.text()).not.toContain("Choose the files again");
   });
 
+  it("#8413: restarting before the file lookup keeps a new routine's words without a missing file warning", async () => {
+    const main = { botId: "pip", key: "main", isMain: true } as Task;
+    const state = stateOf({ routineFiles: true }, { tasksByBot: { pip: [main] } });
+    const page = await editor(NEW, state);
+    await page.type("e-name", "Beds");
+    await page.type("e-text", "Water the beds.");
+    await restart();
+    const back = await editor(NEW, state);
+    expect(back.value("e-name")).toBe("Beds");
+    expect(back.value("e-text")).toBe("Water the beds.");
+    expect(back.text()).not.toContain("Choose the files again");
+  });
+
   it("#7036: after a restart the form says when a file needs choosing again", async () => {
     const page = await withFiles();
     await page.type("e-text", "Read Beds.txt");
@@ -1241,6 +1254,41 @@ const chat = (line = LINE) =>
   );
 
 describe("a bot team's sheet", () => {
+  it("#8428: a new team is announced when listed and unavailable only after it goes away", async () => {
+    const team = { ...TEAM, id: "new", name: "Orchard" };
+    const page = await settings(stateOf(), async () => ({ teamId: team.id }));
+    const status = () => page.all(({ props }) => props.role === "status").map(textOf);
+    await page.press("New team");
+    await page.type(NAME, team.name);
+    await page.press("Select all");
+    await page.submit();
+    await page.submit();
+    expect(status()).toEqual([]);
+    await page.now(stateOf({}, { botTeams: [TEAM, team] }));
+    expect(status()).toEqual(["Created Orchard"]);
+    await page.now(stateOf());
+    expect(status().join(" ")).toContain("That team is unavailable.");
+  });
+
+  it("#8428: a team gone before its first listing leaves a way back while waiting and after the read", async () => {
+    const before = stateOf();
+    const page = await settings(before, async () => ({ teamId: "new" }));
+    await page.press("New team");
+    await page.type(NAME, "Orchard");
+    await page.press("Select all");
+    await page.submit();
+    await page.submit();
+    await page.now({ ...before });
+    expect(page.all(({ type }) => type === "h4").map(textOf)).toContain("Waiting for the team…");
+    expect(page.button("Show other teams")).toBeDefined();
+    await page.now(stateOf());
+    expect(page.all(({ props }) => props.role === "status").map(textOf)).toEqual([
+      "That team is unavailable.Show other teams",
+    ]);
+    await page.press("Show other teams");
+    expect(page.byId("team-roles")).toHaveLength(1);
+  });
+
   it("#8112: ready teams return only when both name and goal are empty and undo the suggested picks", async () => {
     const page = await settings();
     const goal = "What should the team deliver?";

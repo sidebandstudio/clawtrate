@@ -13,12 +13,15 @@ import { requestCameraPermissionsAsync } from "expo-image-picker";
 import {
   addNotificationResponseReceivedListener,
   clearLastNotificationResponse,
+  dismissNotificationAsync,
   getDevicePushTokenAsync,
   getLastNotificationResponse,
   getPermissionsAsync,
+  getPresentedNotificationsAsync,
   requestPermissionsAsync,
   scheduleNotificationAsync,
   setNotificationCategoryAsync,
+  type NotificationRequest,
   type NotificationResponse,
 } from "expo-notifications";
 import * as SecureStore from "expo-secure-store";
@@ -166,20 +169,24 @@ const iosPushSystem = (device: SimulatorCheck): PushSystem => ({
     const apnsToken = token ?? String((await getDevicePushTokenAsync()).data);
     return { apnsToken, environment: apnsEnvironment(entitlement, device) };
   },
+  delivered: async () =>
+    (await getPresentedNotificationsAsync()).map(({ date, request }) => ({
+      date,
+      payload: payloadIn(request),
+      dismiss: () => dismissNotificationAsync(request.identifier),
+    })),
 });
 
 // A remote notification's own keys are in its trigger's payload, where `data` holds only a `body`
 // key; those of a note the app posted itself are its `data`.
-const payloadIn = (response: NotificationResponse | null) => {
-  const trigger = response?.notification.request.trigger;
-  return trigger && "payload" in trigger
-    ? trigger.payload
-    : response?.notification.request.content.data;
+const payloadIn = (request: NotificationRequest | undefined) => {
+  const trigger = request?.trigger;
+  return trigger && "payload" in trigger ? trigger.payload : request?.content.data;
 };
 const answerIn = (response: NotificationResponse | null) =>
-  response && noticeAnswerOf(response.actionIdentifier, payloadIn(response));
+  response && noticeAnswerOf(response.actionIdentifier, payloadIn(response.notification.request));
 const tapIn = (response: NotificationResponse | null) =>
-  answerIn(response) ? null : tapOf(payloadIn(response));
+  answerIn(response) ? null : tapOf(payloadIn(response?.notification.request));
 
 const widgetsEnabled =
   process.env.EXPO_PUBLIC_CLAWTRATE_BRIEFS === "1" &&

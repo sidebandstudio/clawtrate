@@ -423,6 +423,14 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/engine/login-path.ts:NAMES": "static, the four names read from a login shell",
   "apps/desktop/src/engine/login-path.ts:DEBUG_TRAP_SHELLS": "static, five shell names",
   "apps/desktop/src/engine/mode.ts:REAL_KINDS": "static, the two agent kinds a run may name",
+  "apps/desktop/src/main/update/computer-versions.ts:computerVersions>saved":
+    "last known version for offline homes, one per current home plus homes awaiting discovery from the 256 KiB file, removed when a known home goes away",
+  "apps/desktop/src/main/update/computer-versions.ts:computerVersions>previous":
+    "to tell a removed home from one still loading, only the home ids from the last observation",
+  "apps/desktop/src/main/update/computers.ts:startUpdateList>checks":
+    "to avoid repeat calls on reconnect, one entry per engine start asked since the last desktop feed read, cleared on the next read or close",
+  "apps/desktop/src/main/update/computers.ts:startUpdateList>seen":
+    "to join dropped routes and date disconnects, the last live start and version per current home, pruned at every observation",
   "apps/desktop/src/main/update/feed.ts:FILE_KEYS": "static, the three artifacts a feed names",
   "apps/desktop/src/main/update/windows-feed.ts:ROOT_FIELDS":
     "static, the fields a Windows feed has",

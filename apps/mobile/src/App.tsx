@@ -91,7 +91,7 @@ import {
 import { Home } from "./screens/Home.tsx";
 import { NewBotSheet } from "./screens/NewBot.tsx";
 import { DuplicateSheet, ImportSheet } from "./components/BotCopy.tsx";
-import { BotDeleteNotice, type DeletedBot } from "./components/BotDeleteNotice.tsx";
+import { DeleteNotice, useDeleteNotices } from "./components/DeleteNotice.tsx";
 import { FileBotSheet } from "./components/Attach.tsx";
 import { DeleteBotSheet } from "./components/DeleteBotSheet.tsx";
 import { useFirstBot } from "./presentation/first-bot.ts";
@@ -378,9 +378,7 @@ function Screens({
   const shown =
     routeShown.name === "task" && !routeTask(state, routeShown) ? back(routeShown) : routeShown;
   const [overApps, setOverApps] = useState(false);
-  const [deleted, setDeleted] = useState<DeletedBot | null>(null);
-  const dismissDeleted = useCallback(() => setDeleted(null), []);
-  if (deleted && deleted.stamp.gatewayId !== state.connection.gatewayId) setDeleted(null);
+  const deletions = useDeleteNotices(state.connection.gatewayId);
   const [stackName, setStackName] = useState<string>("home");
   const [ready, becameReady] = useReducer((count: number) => count + 1, 0);
   const workFirst = !!engine;
@@ -417,7 +415,7 @@ function Screens({
     setupAsks.reconcile();
     return client.store.subscribe(setupAsks.reconcile);
   }, [client, setupAsks]);
-  const botDraft = useNewBotDraft(state.connection.gatewayId);
+  const botDraft = useNewBotDraft(state.connection, runtime);
   const verticalBar = useVerticalBar();
   // On iPhone Duo, Settings covers the whole window and keeps the Duo's own layout.
   const settingsOnStack = shape?.hasHinge !== true;
@@ -1574,6 +1572,8 @@ function Screens({
     />
   ) : inRoutines ? (
     <Routines
+      onDeleted={deletions.show}
+      onDeleteFailed={deletions.failed}
       state={state}
       bot={null}
       id={null}
@@ -2066,6 +2066,8 @@ function Screens({
                     ) : (
                       routineBot !== undefined && (
                         <Routines
+                          onDeleted={deletions.show}
+                          onDeleteFailed={deletions.failed}
                           pane={sections && place.botId === null ? "detail" : undefined}
                           state={state}
                           // Search uses the all-bots list, even when a bot's own list would read more.
@@ -2282,7 +2284,7 @@ function Screens({
                         deleted: (stamp) => {
                           const { bot, name, open } = route.params;
                           navigation.goBack();
-                          setDeleted({ sheet: route.key, botId: bot.id, name, open, stamp });
+                          deletions.show({ sheet: route.key, botId: bot.id, name, open, stamp });
                         },
                         short: () =>
                           navigation.setOptions({ sheetAllowedDetents: "fitToContents" }),
@@ -2295,17 +2297,25 @@ function Screens({
             </Stack.Screen>
           </Stack.Navigator>
         </NavigationContainer>
-        {deleted && workClient && (
-          <BotDeleteNotice
-            key={deleted.sheet}
-            deleted={deleted}
-            work={workClient}
-            screen={searching || paneSearching ? "search" : routeShown}
-            covered={SHEETS.includes(stackName) || settingsOpen || !!duplicating}
-            onOpen={selectTask}
-            onDismiss={dismissDeleted}
-          />
-        )}
+        {workClient &&
+          deletions.notices.map((notice, index) => (
+            <DeleteNotice
+              key={
+                "change" in notice.deleted
+                  ? notice.deleted.change
+                  : "sheet" in notice.deleted
+                    ? notice.deleted.sheet
+                    : notice.deleted.failureId
+              }
+              {...notice}
+              onResult={deletions.result}
+              work={workClient}
+              screen={searching || paneSearching ? "search" : routeShown}
+              covered={index > 0 || SHEETS.includes(stackName) || settingsOpen || !!duplicating}
+              onOpen={selectTask}
+              onDismiss={() => deletions.dismiss(notice.deleted)}
+            />
+          ))}
       </View>
       {/* Home's gear opens it, and a chat's Mark as yours wherever the chat is. */}
       {!settingsOnStack && (show.list === "home" || settingsOpen) && (

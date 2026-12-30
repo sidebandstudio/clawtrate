@@ -41,7 +41,6 @@ import { Menu, type MenuEntry } from "../Menu.tsx";
 import { Select, useAnnouncer } from "../bots/parts.tsx";
 import {
   DeleteRoutine,
-  deletesAtOnce,
   routineEntries,
   RunAtLimit,
   RunNoteLine,
@@ -52,6 +51,7 @@ import {
 import { Editor, type EditorTarget } from "./Editor.tsx";
 import { useNowUntil } from "../bots/UsedUp.tsx";
 import { useMinuteClock } from "../cards/context.tsx";
+import { focusUnmoved } from "../chat-focus.ts";
 import { Avatar } from "../Avatar.tsx";
 import { awayWait } from "../bots/works-on-words.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
@@ -80,7 +80,7 @@ import { overWords } from "./over-words.ts";
 import { RECOVERY } from "./recovery-words.ts";
 import { RunNow } from "./RunNow.tsx";
 import { useRunReview } from "./RunReview.tsx";
-import { canManage, failedRunOffer, skipCommand, skipLabel } from "./runnable.ts";
+import { canManage, deletesAtOnce, failedRunOffer, skipCommand, skipLabel } from "./runnable.ts";
 import { ScheduleList, Templates } from "./Schedule.tsx";
 import { heldNotes, TeamRecovery, useTeamCheck } from "./TeamRecovery.tsx";
 import { templateDraft, type RoutineTemplate } from "./templates.ts";
@@ -1052,9 +1052,12 @@ export function RoutinesView({
   if (isCalendar(mode) && mode !== span) setSpan(mode);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const place = `${nav.routine ?? ""}:${nav.run === null ? "" : "run"}`;
+  const waiting = useRef<{ place: string; unmoved: () => boolean } | null>(null);
+  const loading = nav.routine !== null && !shown;
   useEffect(() => {
-    headingRef.current?.focus();
-  }, [place]);
+    if (waiting.current?.place !== place || waiting.current.unmoved()) headingRef.current?.focus();
+    waiting.current = loading ? { place, unmoved: focusUnmoved() } : null;
+  }, [place, loading]);
   const back = shown
     ? () => onNav(nav.run ? { ...nav, run: null } : { ...nav, routine: null, run: null })
     : onClose;
@@ -2059,8 +2062,10 @@ function PageActions({
           type="button"
           className="button"
           data-size="sm"
-          disabled={starting}
-          onClick={() => void actions.runNow(routine)}
+          aria-disabled={starting || undefined}
+          onClick={() => {
+            if (!starting) void actions.runNow(routine);
+          }}
         >
           {starting ? "Starting…" : routine.enabled ? "Run now" : "Run once now"}
         </button>
@@ -2072,8 +2077,10 @@ function PageActions({
               type="button"
               className="button"
               data-size="sm"
-              disabled={pending}
-              onClick={() => void actions.setEnabled(routine, !routine.enabled)}
+              aria-disabled={pending || undefined}
+              onClick={() => {
+                if (!pending) void actions.setEnabled(routine, !routine.enabled);
+              }}
             >
               {routine.enabled ? "Pause" : "Resume"}
             </button>

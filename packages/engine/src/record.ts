@@ -54,6 +54,7 @@ import { SETTLED_LINE } from "./import/started.ts";
 import { HIDDEN_QUESTION } from "./turns/still-asks.ts";
 import { MESSAGE_SETTLED } from "./turns/settle.ts";
 import { keepWriters } from "./import/writers.ts";
+import { heldToSince } from "./changed-since.ts";
 import { helperChanges } from "./checkins/helper.ts";
 import { teamCreateHash } from "./checkins/team-create.ts";
 import { withCheckIns } from "./checkins/state.ts";
@@ -65,6 +66,7 @@ import {
   afterValues,
   paging,
   shellTasks,
+  type ShellTaskList,
   withArchivedTasks,
   withOwnModels,
 } from "./tasks/state.ts";
@@ -239,6 +241,8 @@ export class EngineRecord {
   readonly #listeners = new Set<EventListener>();
   readonly #wakers = new Set<() => void>();
   readonly #outbox: StoredEvent[] = [];
+  /** The rows the server last read for its list. A write here without an event drops them. */
+  readonly taskList: ShellTaskList = {};
   #delivering = false;
   #worker: Worker | undefined;
   #engineId: string;
@@ -439,13 +443,14 @@ export class EngineRecord {
     apps = false,
     widgets = false,
     teamChats?: Map<string, string[]>,
+    taskList?: ShellTaskList,
   ): Shell {
     const state = this.#state(this.#db);
     return transaction(
       this.#db,
       () => ({
         sequence: this.sequence,
-        tasks: withTeamChats(this.#db, state, shellTasks(this.#db, computer)),
+        tasks: withTeamChats(this.#db, state, shellTasks(this.#db, computer, taskList)),
         bots: withLastUse(
           this.#db,
           withArchivedTasks(
@@ -1088,6 +1093,7 @@ export class EngineRecord {
    * their bots go on from.
    */
   keepWriters(): number {
+    delete this.taskList.previous;
     const failed = keepWriters(this.#db);
     markLines(this.#db);
     return failed;
@@ -1095,6 +1101,7 @@ export class EngineRecord {
 
   /** Has the chats of an older home that `import/anew.ts` names begin a new conversation. */
   beginAnew(): void {
+    delete this.taskList.previous;
     beginAnew(this.#db);
   }
 
@@ -1283,11 +1290,12 @@ export class EngineRecord {
     // The ids the decider made are kept on the receipt, so a repeat can answer with them after pruning.
     const made: string[] = [];
     const state = this.#state(db);
-    const decision = decide(state, command, () => {
+    const decided = decide(state, command, () => {
       const id = this.#newId();
       made.push(id);
       return id;
     });
+    const decision = heldToSince(db, state, command, decided);
     const settle = db.prepare(
       `UPDATE receipts SET status = ?, error = ?, result_sequence = ?, made_json = ?,
          refused_for = ?, refused_kind = ?, refused_detail_json = ? WHERE command_id = ?`,

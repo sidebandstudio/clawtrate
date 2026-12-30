@@ -177,6 +177,22 @@ it.each<[string, string[][], TypedField[], boolean]>([
   expect(store.left(placeOf("t1"))).toEqual(listed ? typed : undefined);
 });
 
+it("#8196: a page tells its place whether a new start drops what was typed, also as it comes back", () => {
+  const onTyped = vi.fn();
+  const page = open(placeOf("t1"), "1", { onTyped });
+  const rain: TypedField[] = [["Rain", "On", true]];
+  store.typed(page, rain, rain);
+  expect(onTyped).toHaveBeenLastCalledWith(rain, rain);
+  store.edited(page, true);
+  store.detach(page);
+  const back = vi.fn();
+  expect(open(placeOf("t1"), "1", { onTyped: back })).toBe(page);
+  expect(back).toHaveBeenLastCalledWith(rain, rain);
+  store.typed(page, []);
+  expect(back).toHaveBeenLastCalledWith([], []);
+  expect(onTyped).toHaveBeenCalledTimes(1);
+});
+
 it("#7990: saved out of sight, or given up, a page leaves nothing", () => {
   const page = type(placeOf("t1"), "beans");
   store.detach(page);

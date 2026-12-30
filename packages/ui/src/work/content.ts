@@ -8,10 +8,11 @@ import {
   type FileRead,
   type FileTransferStart,
 } from "@clawtrate/core";
+import { kindOf, textOf } from "./artifact.ts";
 
 export type Shown = Extract<FileRead, { status: "content" }> & {
   data: Uint8Array;
-  /** The text, strictly decoded, for a text file; null otherwise. */
+  encoding?: string;
   text: string | null;
 };
 
@@ -54,25 +55,28 @@ export async function collectBytes(
 export type Unshown = Extract<FileRead, { status: "cannot-show" }> & { data?: Uint8Array };
 
 /** Read every chunk of a file's content; the transfer ends with its last chunk. */
-export async function collect(bridge: ClawtrateBridge, read: FileRead): Promise<Shown | FileRead> {
+export async function collect(
+  bridge: ClawtrateBridge,
+  read: FileRead,
+): Promise<Shown | Unshown | FileRead> {
   if (read.status === "cannot-show" && read.file) {
     const data = await collectBytes(bridge, read.file.transfer, read.file.bytes);
     if (!(data instanceof Uint8Array)) return data;
-    const unshown: Unshown = { ...read, data };
-    return unshown;
+    return { ...read, data };
   }
   if (read.status !== "content") return read;
   const data = await collectBytes(bridge, read.transfer, read.bytes);
   if (!(data instanceof Uint8Array)) return data;
-  let text: string | null = null;
-  if (read.kind === "text") {
-    try {
-      text = new TextDecoder("utf-8", { fatal: true }).decode(data);
-    } catch {
-      return { status: "failed", message: "The file's text is not UTF-8." };
-    }
-  }
-  return { ...read, data, text };
+  if (read.kind !== "text") return { ...read, data, text: null };
+  const decoded = textOf(data, kindOf(read.facts.name, read.mimeType));
+  if (!decoded)
+    return {
+      status: "cannot-show",
+      facts: read.facts,
+      limit: { code: "not-text-or-media", mimeType: null },
+      data,
+    };
+  return { ...read, data, ...decoded };
 }
 
 export function isShown(value: Shown | FileRead | null): value is Shown {

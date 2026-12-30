@@ -7,6 +7,7 @@
 import {
   isTerminal,
   questionKind,
+  trimTyped,
   type QuestionCard as Question,
   type QuestionItem,
 } from "@clawtrate/core";
@@ -172,7 +173,7 @@ function UnsentAnswer({ draftKey, card }: { draftKey: string; card: Question }) 
       const given = (card.raw as { answer?: { text?: string } | null } | null)?.answer?.text;
       const own = card.questions
         .map(({ id }) => draftOf(drafts, id).own)
-        .filter((text) => text.trim() !== "" && text.trim() !== given)
+        .filter((text) => text.trim() !== "" && trimTyped(text) !== given)
         .join("\n\n");
       setWords(own);
       if (!own) keptDrafts.delete(draftKey);
@@ -565,8 +566,8 @@ function PendingQuestion({
   };
 
   // ⌘↵ anywhere in the card sends when the answers are complete, including from a typed field.
-  // Escape clears a typed draft first, and dismisses on the next press; answered only, it is left
-  // to what holds the card.
+  // Escape goes back to a typed answer, clears it from there, and only then dismisses; answered
+  // only, it is left to what holds the card.
   const onCardKey = (event: KeyboardEvent) => {
     // A key an input method takes (ending or cancelling a composition) is its own, not the card's
     // nor what holds it: a brief's answer would close on its Escape.
@@ -601,6 +602,14 @@ function PendingQuestion({
           items.find((item) => item.id === id)!,
           "",
         );
+        return;
+      }
+      const typed = over ? undefined : items.find((item) => draftFor(item.id).own !== "");
+      if (typed) {
+        event.stopPropagation();
+        event.currentTarget
+          .querySelector<HTMLElement>(`[data-question="${CSS.escape(typed.id)}"] textarea`)
+          ?.focus();
         return;
       }
       if (answerOnly) return;
@@ -685,7 +694,7 @@ function PendingQuestion({
             {item.multiSelect && <p className="request-hint">{QUESTION_WORDS.chooseAll}</p>}
             <ul
               className="options"
-              role={item.multiSelect ? "group" : "radiogroup"}
+              role={instant || item.multiSelect ? "group" : "radiogroup"}
               aria-label={title}
             >
               {item.options.map((option, index) => (
@@ -696,8 +705,9 @@ function PendingQuestion({
                     }}
                     type="button"
                     className="option"
-                    role={item.multiSelect ? "checkbox" : "radio"}
-                    aria-checked={draft.picked.includes(index)}
+                    role={instant ? undefined : item.multiSelect ? "checkbox" : "radio"}
+                    aria-checked={instant ? undefined : draft.picked.includes(index)}
+                    aria-pressed={instant && draft.picked.includes(index) ? true : undefined}
                     aria-disabled={busy || readOnly || undefined}
                     tabIndex={index === focused ? 0 : -1}
                     onClick={() => choose(item, index)}
