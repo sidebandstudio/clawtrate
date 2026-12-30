@@ -461,6 +461,8 @@ export const MAX_BRIEF_ROW_ANSWERS = 2;
 export const MAX_HISTORY_BRIEF_ROWS = 2 * 3 * MAX_BRIEF_SECTION_ROWS;
 /** The rows of the Stops a bot team's chat shows, shared by the page's lines: four at their most. */
 export const MAX_HISTORY_STOP_ROWS = 4 * MAX_TEAM_STOPPED;
+/** Keep the newest plan in full. Only that plan can be started. Older receipts stay intact. */
+const MAX_HISTORY_PLAN_STEPS = 5;
 /**
  * The ids of a brief's sources that the engine makes, its task's and bot's (at most 128, as the
  * engine caps a started task's id and a bot's), its messages', files', turns' and routines': one
@@ -1277,6 +1279,7 @@ const engineLine = union<EngineLine, "kind">("kind")({
         // A quote, backslash, tab or line break takes at most two JSON characters.
         brief: text(MAX_PLUGIN_DETAIL_CHARS * 2 + 2),
       }),
+      { pool: "planSteps" },
     ),
     receipt: object<StartedPlan>()({
       steps: list(
@@ -1481,20 +1484,36 @@ const teamStopped = list(
   object<TeamStopped>()({ botId: BRIEF_ID, taskKey: BRIEF_ID, runId: BRIEF_ID, was: ENUM }),
   { pool: "stopRows" },
 );
-const briefFields = flagged<Pick<TranscriptItem, "routineBrief" | "teamStopped" | "cut">>()({
+const briefFields = flagged<
+  Pick<TranscriptItem, "routineBrief" | "teamStopped" | "engineLine" | "cut">
+>()({
   routineBrief,
   teamStopped,
+  engineLine,
 });
+const historyPools = {
+  briefRows: MAX_HISTORY_BRIEF_ROWS,
+  stopRows: MAX_HISTORY_STOP_ROWS,
+  planSteps: MAX_HISTORY_PLAN_STEPS,
+};
 
-/** The engine client builds its own history. Share the page's row limits across its briefs and
+/** The engine client builds its own history. Share the page's row limits across briefs, plans and
  * Stops without changing the reply text or writing cuts back into the cached message items. */
 export function boundHistoryBriefs(items: TranscriptItem[]): TranscriptItem[] {
-  if (!items.some((item) => item.routineBrief || item.teamStopped)) return items;
-  const fields = items.map(({ routineBrief, teamStopped, cut }) => ({
-    ...{ routineBrief, teamStopped, cut },
+  if (
+    !items.some(
+      (item) => item.routineBrief || item.teamStopped || item.engineLine?.kind === "team-plan",
+    )
+  )
+    return items;
+  const fields = items.map(({ routineBrief, teamStopped, engineLine, cut }) => ({
+    ...(engineLine?.kind === "team-plan" && { engineLine }),
+    routineBrief,
+    teamStopped,
+    cut,
   }));
   const page = list(items.length, briefFields, {
-    pools: { briefRows: MAX_HISTORY_BRIEF_ROWS, stopRows: MAX_HISTORY_STOP_ROWS },
+    pools: historyPools,
   });
   const kept = enforce(page, fields);
   if (kept === fields) return items;
@@ -1707,8 +1726,7 @@ export const TRANSCRIPT: Bound = flagged<Transcript>()({
       files: MAX_HISTORY_FILES,
       attachments: MAX_HISTORY_ATTACHMENTS,
       quotes: MAX_HISTORY_QUOTES,
-      briefRows: MAX_HISTORY_BRIEF_ROWS,
-      stopRows: MAX_HISTORY_STOP_ROWS,
+      ...historyPools,
     },
   }),
   error: text(MAX_MESSAGE_LINE_CHARS),

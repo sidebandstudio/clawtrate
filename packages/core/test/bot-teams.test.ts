@@ -6,6 +6,8 @@ import {
   BOT_TEAM_NAME_MAX_CHARS,
   BOT_TEAM_ROLE_MAX_CHARS,
   BOT_TEAM_WORDS,
+  boundHistoryBriefs,
+  type TranscriptItem,
   botTeamCountProblem,
   botTeamNameProblem,
   botTeamRows,
@@ -119,4 +121,44 @@ it("#8116: Start carries only the chosen step and helper ids, never replacement 
     Array(6).fill(press.steps[0]),
   ])
     expect(() => parseBridgeCommand({ ...press, steps })).toThrow();
+});
+
+it("#8116: a full history keeps the latest plan whole and leaves the engine's cached steps intact", () => {
+  const items = Array.from({ length: 200 }, (_, i): TranscriptItem => ({
+    role: "system",
+    id: String(i),
+    timestamp: i,
+    model: null,
+    blocks: [],
+    engineLine: {
+      kind: "team-plan",
+      botId: "pip",
+      teamId: "homes",
+      planId: String(i),
+      turnId: String(i),
+      open: false,
+      receipt: {
+        steps: Array.from({ length: 5 }, (_, j) => ({
+          id: String(j),
+          botId: "june",
+          name: "June",
+          taskId: "listings",
+        })),
+        leftOut: [],
+      },
+      steps: Array.from({ length: 5 }, (_, j) => ({
+        id: String(j),
+        botId: "june",
+        name: "June",
+        brief: '"'.repeat(3998),
+      })),
+    },
+  }));
+  const kept = boundHistoryBriefs(items);
+  expect(kept.at(-1)).toEqual(items.at(-1));
+  expect(kept[0]?.engineLine).toMatchObject({
+    steps: [],
+    receipt: { steps: Array(5).fill(expect.anything()) },
+  });
+  expect(items[0]?.engineLine).toMatchObject({ steps: Array(5).fill(expect.anything()) });
 });

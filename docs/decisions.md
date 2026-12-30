@@ -322,7 +322,7 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - Outbox: 16 outgoing messages
   - Questions: (4 pending + 4 settled) question cards
   - Approvals: (16 pending + 8 settled) approval cards
-  - History page: 200 items, plus 300 blocks, 16 pictures, 40 files a bot handed over, 40 sent files, 40 reply quotes and 48 rows of briefs shared by the page
+  - History page: 200 items, plus 300 blocks, 16 pictures, 40 files a bot handed over, 40 sent files, 40 reply quotes, 48 rows of briefs and 5 bot team plan steps shared by the page
   - Inter-session messages: 64 messages
   - Linked runs: 32 × (key 1,024 + a linked run)
   - Steer aliases: 16 × (key 1,024 + an id)
@@ -375,7 +375,8 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - Outgoing message: 150,000, today's figure plus headroom: 134,822 on 2026-12-15
   - Question card: 120,000, today's figure plus headroom: 81,509 on 2026-11-29
   - Approval card: 130,000, today's figure plus headroom: 88,109 on 2026-11-29
-  - Per task: 37,000,000, today's figure plus headroom: 36,204,500 on 2026-12-24
+  - Per task: 37,500,000, today's figure plus headroom: 37,192,481 on 2026-12-29
+    It was 37,000,000. The latest team plan must show every word a person can send with Start. Five steps share the page. Each could carry the plan's whole 20,000 characters, twice that after escaping. This adds at most 202,295 characters per task and 1,618,360 across eight tasks. Older plans keep their receipts. The overall state and snapshot budgets stay the same.
   - State: 410,000,000, today's figure plus headroom: 404,425,752 on 2026-12-28
     It was 405,000,000. A routine keeps its files now, which adds 1,364,221 characters at 200 routines with ten files each, mostly room for the longest file names. The 500,000,000-character limit still protects each viewer's snapshot.
   - One viewer's snapshot: 500,000,000, a real limit: under the longest string the host's JavaScript can hold, 536,870,888 characters (`buffer.constants.MAX_STRING_LENGTH`): a snapshot is written to its socket as one string, and this leaves room for the message around it
