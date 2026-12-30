@@ -1919,6 +1919,7 @@ export const Rail = memo(function Rail({
               if (unsure(failure)) {
                 runner.tell({ text: couldnt(TASK_FAILED.archive(title), failure), tone: "danger" });
                 if (trigger?.isConnected) trigger.focus();
+                else setFocusTask({ key: next, bot: bot.id });
                 return;
               }
               // A row started or went elsewhere, or a new one arrived before the archive.

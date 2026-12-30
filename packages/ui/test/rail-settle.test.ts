@@ -522,7 +522,10 @@ describe("F-769: Settle in the rail's task block", () => {
     await until(me.client, (state) =>
       state.tasksByBot[ottoId]?.some((t) => t.key === key && t.status === "waiting"),
     );
-    const tree = await drawRail(me);
+    const focus = vi.fn();
+    const createNodeMock = ({ props }: Instance) =>
+      props["data-testid"] === "bot-list" ? { querySelector: () => ({ focus }) } : null;
+    const tree = await drawRail(me, {}, { createNodeMock });
     await pressBot(tree, ottoId);
     const at = {
       currentTarget: { ...ROW, closest: () => null },
@@ -545,11 +548,13 @@ describe("F-769: Settle in the rail's task block", () => {
       if (command.type === "archiveTask") throw new OutcomeUnknownError();
       return answer;
     }) as typeof me.apply;
+    focus.mockClear();
     await press(button("Stop and settle"), at);
     await waitUntil(() => notice(tree) !== undefined, "the notice");
     expect(question()).toHaveLength(0);
     expect(textOf(notice(tree)!)).toContain("didn't confirm this");
     expect(textOf(notice(tree)!)).not.toContain("Couldn't settle");
+    expect(focus).toHaveBeenCalled();
     await act(async () => tree.unmount());
   });
   it("F-770: a task that starts working as the circle's settle goes out is refused by its kind: the ordinary notice, nothing stopped", async () => {
