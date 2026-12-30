@@ -40,7 +40,12 @@ import type {
   KeyValueStore,
   MenuRow,
   ReplyQuote,
+  Routine,
+  RoutineFields,
 } from "@clawtrate/core";
+import { sha256Hex, utf8Bytes } from "@clawtrate/core";
+import { knownZone, type Draft as Form } from "../../../packages/ui/src/routines/draft.ts";
+import { createQuestionDrafts, type CardWords, type QuestionDrafts } from "./question-drafts.ts";
 import { COMPOSER_WORDS } from "./presentation/composer.ts";
 import type { ReplyTarget } from "./presentation/message-actions.ts";
 import { sentText } from "../../../packages/ui/src/menu-rows.ts";
@@ -189,15 +194,23 @@ function combine(parts: readonly Draft[], field = parts.at(-1)!): Draft {
     if (answering.secret) question.secret = true;
     const replies: string[] = [];
     const aside: string[] = [];
+    const apps = new Set<string | null>();
     for (const part of parts) {
       const to = answerOf(part.question);
-      if (to?.aside) aside.push(to.aside);
+      if (to?.aside) {
+        aside.push(to.aside);
+        apps.add(part.app);
+      }
       if (to?.chooseBot || part.chip?.kind === "bot") question.chooseBot = true;
       if (to?.answer === answering.answer) replies.push(part.text);
-      else if (!to?.secret) aside.push(bodyOf(part.chip, part.text));
+      else if (!to?.secret && (part.text.trim() || part.chip)) {
+        aside.push(bodyOf(part.chip, part.text));
+        apps.add(part.app);
+      }
     }
     if (aside.length) question.aside = lines(...aside);
-    return { text: replies.filter(Boolean).join("\n"), chip: null, question, app: null };
+    const app = apps.size === 1 ? [...apps][0]! : null;
+    return { text: replies.filter(Boolean).join("\n"), chip: null, question, app };
   }
   const back = parts.slice(0, -1).map(({ text, chip, question, app }) => {
     const to = answerOf(question);
@@ -210,7 +223,53 @@ function combine(parts: readonly Draft[], field = parts.at(-1)!): Draft {
 
 export type DraftPreview = { text: string; at: number };
 
+type RoutinePlace = {
+  gatewayId: string | null;
+  pairingId: string | undefined;
+  from?: string | undefined;
+  botId: string;
+  id: string | null;
+};
+
+export type RoutineDraft = {
+  draft: Form;
+  opened: Form;
+  original: RoutineFields | null;
+  accepted?: RoutineFields & Pick<Routine, "payload" | "textCut" | "updatedAt" | "change">;
+  mine: { draft: Form; base: RoutineFields } | null;
+  conflict?: true;
+  pending?: {
+    sent: RoutineFields;
+    asked: { key: string } | { id: string; original: RoutineFields; expected: RoutineFields };
+  };
+};
+
+type KeptRoutine = RoutinePlace & { form: RoutineDraft; v1: string };
+const routineKey = ({ gatewayId, pairingId, botId, id, from }: RoutinePlace) =>
+  JSON.stringify([gatewayId, pairingId, botId, id, id === null ? from || null : null]);
+
+// As on the Mac, only read whole forms from this version, in zones this device knows.
+function routineDigest(row: Omit<KeptRoutine, "v1">) {
+  const body = JSON.stringify(row);
+  return body.length <= 1024 * 1024 ? sha256Hex(utf8Bytes(body)) : null;
+}
+
+function keptRoutine(value: unknown): value is KeptRoutine {
+  if (!record(value) || !words(value.v1)) return false;
+  const { v1, ...row } = value as KeptRoutine;
+  return (
+    v1 === routineDigest(row) &&
+    row.botId === row.form.draft.botId &&
+    [row.form.draft, row.form.opened, row.form.mine?.draft].every(
+      (form) => !form || form.tz === "auto" || knownZone(form.tz),
+    )
+  );
+}
+
 export type Drafts = {
+  routine(place: RoutinePlace): RoutineDraft | undefined;
+  setRoutine(place: RoutinePlace, form: RoutineDraft | null): void;
+  questions: QuestionDrafts;
   revision(): number;
   list(engineId: string | null): Map<string, DraftPreview>;
   lastBot(engineId: string | null): string | null;
@@ -326,6 +385,7 @@ export type Drafts = {
   subscribe(listener: () => void): () => void;
   /** Settles once the drafts kept from an earlier launch have been read. */
   ready: Promise<void>;
+  loaded(): boolean;
   /**
    * Try the Keychain again: read the drafts kept from an earlier launch, if that failed, or write
    * the drafts again, if the last write failed.
@@ -335,7 +395,8 @@ export type Drafts = {
 
 /** What the drafts follow of core's state: who the gateway is, and what became of a send. */
 export type DraftsState = {
-  get(): Pick<ClawtrateState, "connection" | "transcripts" | "creations">;
+  get(): Pick<ClawtrateState, "connection" | "transcripts" | "creations"> &
+    Partial<Pick<ClawtrateState, "routines">>;
   subscribe(listener: () => void): () => void;
 };
 
@@ -366,6 +427,8 @@ const record = (value: unknown): value is Record<string, unknown> =>
 const words = (value: unknown): value is string => typeof value === "string" && value !== "";
 
 type Kept = {
+  routines: KeptRoutine[];
+  cards: CardWords[];
   edited?: Record<string, unknown>;
   apps?: Record<string, unknown>;
   last?: { engineId: string; botId: string };
@@ -451,6 +514,18 @@ function parse(value: string | null): Kept {
     if (!record(kept)) throw new Error("not drafts");
     const answers = record(kept.answers) ? kept.answers : {};
     return {
+      routines: Array.isArray(kept.routines)
+        ? kept.routines.slice(-MAX_DRAFTS).filter(keptRoutine)
+        : [],
+      cards: (Array.isArray(kept.cards) ? kept.cards : []).filter(
+        (row): row is CardWords =>
+          Array.isArray(row) &&
+          words(row[0]) &&
+          named(row[0]) &&
+          words(row[1]) &&
+          record(row[2]) &&
+          Object.values(row[2]).every(words),
+      ),
       ...(record(kept.apps) && { apps: kept.apps }),
       ...(record(kept.edited) && { edited: kept.edited }),
       ...(record(kept.last) &&
@@ -524,6 +599,8 @@ function parse(value: string | null): Kept {
     };
   } catch {
     return {
+      routines: [],
+      cards: [],
       drafts: [],
       held: [],
       edits: [],
@@ -574,6 +651,33 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
   const item = session ? `engine.drafts.${session}` : DRAFTS_KEY;
   let revision = 0;
   let last: Kept["last"];
+  const routines = new Map<string, KeptRoutine>();
+  const earlyRoutines = new Set<string>();
+  const keepRoutine = (row: KeptRoutine) => {
+    routines.set(routineKey(row), row);
+    if (routines.size > MAX_DRAFTS) routines.delete(routines.keys().next().value!);
+  };
+  const pruneRoutines = () => {
+    if (!state || !routines.size) return false;
+    const { connection, routines: list } = state.get();
+    if (!list || list.status !== "loaded" || list.listedOn !== connection.hello) return false;
+    let changed = false;
+    for (const [key, row] of routines) {
+      if (
+        row.id === null ||
+        row.gatewayId !== connection.gatewayId ||
+        row.pairingId !== connection.pairingId
+      )
+        continue;
+      if (list.omitted && list.removed?.id !== row.id) continue;
+      if (!list.routines.some((item) => item.id === row.id)) {
+        routines.delete(key);
+        changed = true;
+      }
+    }
+    return changed;
+  };
+  const questions = createQuestionDrafts(state);
   const edited = new Map<string, number>();
   const drafts = new Map<string, { text: string; app: string | null }>();
   const appOf = (key: string) => drafts.get(key)?.app ?? null;
@@ -666,9 +770,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
         return [key, ["", parked(answering)]];
       }),
     );
-    const apps = [...kept].flatMap(([key, [text]]) =>
-      text && appOf(key) ? [[key, appOf(key)]] : [],
-    );
+    const apps = [...kept].flatMap(([key]) => (appOf(key) ? [[key, appOf(key)]] : []));
     const keptAnswers = [...kept].flatMap(([key, [, question]]) =>
       question === null ? [] : [[key, question] as const],
     );
@@ -677,8 +779,11 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       const kept = answerOf(answers.get(key))?.secret ? list.filter((file) => file.engine) : list;
       return kept.length > 0 ? [[key, kept]] : [];
     });
+    const cards = questions.kept();
     const done =
+      cards.length ||
       last ||
+      routines.size > 0 ||
       order.size > 0 ||
       holding.length > 0 ||
       edits.size > 0 ||
@@ -689,6 +794,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
             JSON.stringify({
               ...(session && edited.size && { edited: Object.fromEntries(edited) }),
               ...(last && { last }),
+              ...(routines.size && { routines: [...routines.values()] }),
+              ...(cards.length && { cards }),
               // Every draft, oldest change first, as it gives way here: a chip alone, no words.
               drafts: Object.fromEntries([...kept].map(([key, [text]]) => [key, text])),
               ...(apps.length && { apps: Object.fromEntries(apps) }),
@@ -788,7 +895,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     if (kept) answers.set(key, kept);
     else answers.delete(key);
     drafts.delete(key);
-    if (text !== "") drafts.set(key, { text, app });
+    if (text !== "" || (app && emptied?.aside)) drafts.set(key, { text, app });
     touch(key);
   };
 
@@ -964,9 +1071,19 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
         const keys = earlyTasks.get(key);
         if (keys) putTasks(key, keys);
       }
+      const newest = [...routines.values()];
+      routines.clear();
+      for (const row of kept.routines) {
+        const key = routineKey(row);
+        if (!earlyRoutines.has(key)) routines.set(key, row);
+      }
+      for (const row of newest) keepRoutine(row);
+      earlyRoutines.clear();
+      if (pruneRoutines()) again = true;
       earlyOrder.clear();
       earlyChips.clear();
       earlyTasks.clear();
+      questions.restore(kept.cards.filter(([place]) => !dropped.has(place)));
       dropped.clear();
       read = true;
       // Sent before iOS ended the app and not known to have gone: back ahead of the draft, in
@@ -1003,6 +1120,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     }));
   };
   const ready = reload().catch(() => {});
+  questions.subscribe(() => void write());
 
   const bringBack = (
     each: Pick<Holding, "text" | "chip" | "taskKeys" | "drafted"> & { app?: string | null },
@@ -1033,6 +1151,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
         gatewayUrl: connection.gatewayUrl,
       };
     let changed = protectAnswers();
+    if (pruneRoutines()) changed = true;
     // Drafts of a connection that has since named its gateway go to that gateway; those of a
     // connection since replaced go with it.
     const mine = `${LOCAL}${connection.target}|`;
@@ -1113,6 +1232,32 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
   }
 
   return {
+    routine(place) {
+      const exact = routines.get(routineKey(place));
+      if (exact || place.id !== null || place.from) return exact?.form;
+      // Make Routine starts from a particular message. New routine can also resume it.
+      return [...routines.values()].findLast(
+        (row) =>
+          row.id === null &&
+          row.gatewayId === place.gatewayId &&
+          row.pairingId === place.pairingId &&
+          row.botId === place.botId,
+      )?.form;
+    },
+    setRoutine(place, form) {
+      if (forgotten || handedOver || !place.gatewayId) return;
+      const key = routineKey(place);
+      if (!read) earlyRoutines.add(key);
+      const removed = routines.delete(key);
+      if (form) {
+        const { gatewayId, pairingId, botId, id, from } = place;
+        const row = { gatewayId, pairingId, botId, id, from, form };
+        const v1 = routineDigest(row);
+        if (v1) keepRoutine({ ...row, v1 });
+      } else if (!removed && read) return;
+      void write();
+    },
+    questions,
     get,
     append: (key, text, from) => {
       if (forgotten || handedOver) return;
@@ -1123,7 +1268,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       void write();
       notify();
     },
-    app: appOf,
+    // The app and links belong to the message waiting behind the answer.
+    app: (key) => (answerOf(answers.get(key)) ? null : appOf(key)),
     revision: () => revision,
     list: (engineId) => {
       const rows = new Map<string, DraftPreview>();
@@ -1211,7 +1357,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       notify();
     },
     chip: (key) => chips.get(key) ?? null,
-    taskKeys: getTaskKeys,
+    taskKeys: (key) => (get(key) && answerOf(answers.get(key)) ? NO_TASKS : getTaskKeys(key)),
     removeTask: (key, task) => {
       if (!getTaskKeys(key).includes(task)) return;
       assignTasks(
@@ -1381,6 +1527,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     },
     drop: (key) => {
       if (!read) dropped.add(key);
+      questions.drop(key);
       assign(key, "");
       assignChip(key, null);
       assignTasks(key, NO_TASKS);
@@ -1396,6 +1543,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     },
     forgetGateway: async (gatewayId) => {
       await reload();
+      for (const [key, row] of routines) if (row.gatewayId === gatewayId) routines.delete(key);
+      questions.forgetGateway(gatewayId);
       if (last?.engineId === gatewayId) last = undefined;
       if (confirmed?.gatewayId === gatewayId) confirmed = null;
       for (const keys of [drafts, answers, chips, tasks, returned, lost, order, edited, files]) {
@@ -1420,7 +1569,9 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     },
     forget: () => {
       forgotten = true;
+      routines.clear();
       confirmed = null;
+      questions.forget();
       drafts.clear();
       answers.clear();
       local.clear();
@@ -1449,6 +1600,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       return () => listeners.delete(listener);
     },
     ready,
+    loaded: () => read,
     reload,
   };
 }

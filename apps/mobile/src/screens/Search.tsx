@@ -1,7 +1,7 @@
 // Search on iPhone (docs/design/search.md, section 11): a full screen pushed over Home from its
 // round search button. At the top the system search field in the navigation bar, with the keyboard
 // up, and Cancel; beside the list on the open Duo, which has no bar, its own field as a pill. Under
-// it the scopes (All, Messages, Bots) as a segmented control; then only what matched, in groups.
+// it the scopes (All, Messages, Bots, Unread) as a segmented control; then only what matched, in groups.
 // Bots, task titles and links are filtered at once from what the phone holds, and messages are
 // asked of the gateway when typing pauses (`search.ts`). A result pushes its place over Search,
 // which stays in the stack with its query, scope, results and scroll; Cancel clears it all and
@@ -40,8 +40,8 @@ import {
   reason,
   SAY_AFTER_MS,
   SEARCH_WORDS,
-  type GroupId,
 } from "../../../../packages/ui/src/search/rules.ts";
+import { unreadKey, type SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { AppTile } from "../components/AppTile.tsx";
 import { Avatar } from "../components/Avatar.tsx";
 import { LinkIcon, SearchIcon } from "../components/icons.tsx";
@@ -53,6 +53,8 @@ import {
   SCOPES,
   SEARCH_SCREEN_WORDS as W,
   searchView,
+  unreadTasks,
+  type SearchInput,
   type Opening,
   type SearchRow,
 } from "../presentation/search.ts";
@@ -70,6 +72,7 @@ export type SearchTarget =
 
 export function Search({
   state,
+  seen,
   kept,
   now,
   covered,
@@ -78,6 +81,7 @@ export function Search({
   onOpen,
 }: {
   state: ClawtrateState;
+  seen: SeenMap;
   /** The bot kept on Home (F-562). */
   kept: string | null;
   now: number;
@@ -88,7 +92,10 @@ export function Search({
   onOpen: (target: SearchTarget) => void;
 }) {
   const indicators = useSidePaneIndicators(besideChat, true);
-  const { send, redact, redactExcerpt, handOver, client, drafts } = useRuntime();
+  const { send, redact, redactExcerpt, handOver, client, drafts, arrangements } = useRuntime();
+  const local = useSyncExternalStore(arrangements.subscribe, () =>
+    arrangements.get(state.connection.gatewayId),
+  );
   const { c, scheme } = useTheme();
   const stack = stacked(useWindowDimensions().fontScale);
   const [search] = useState(() =>
@@ -109,7 +116,7 @@ export function Search({
   const [closing, setClosing] = useState(false);
   const closed = useRef(false);
   // "Show all" and the result being opened belong to one generation.
-  const [shown, setShown] = useState<ReadonlySet<GroupId>>(() => new Set());
+  const [shown, setShown] = useState<SearchInput["shown"]>(() => new Set());
   const [opening, setOpening] = useState<Opening | null>(null);
   const [generation, setGeneration] = useState(now_.generation);
   if (generation !== now_.generation) {
@@ -239,6 +246,8 @@ export function Search({
     ...(state.connection.engine && { drafts: drafts.list(state.connection.gatewayId) }),
     query,
     scope: now_.scope,
+    local,
+    seen,
     state,
     kept,
     messages: now_.messages,
@@ -256,13 +265,13 @@ export function Search({
   const said = useRef("");
   useEffect(() => {
     const words = `${now_.generation}\n${now_.scope}\n${view.said}`;
-    if (!query || view.pending || covered || !view.said || said.current === words) return;
+    if (view.pending || covered || !view.said || said.current === words) return;
     const timer = setTimeout(() => {
       said.current = words;
       AccessibilityInfo.announceForAccessibilityWithOptions(view.said, { queue: true });
     }, SAY_AFTER_MS);
     return () => clearTimeout(timer);
-  }, [query, now_.generation, now_.scope, view.pending, view.said, covered]);
+  }, [now_.generation, now_.scope, view.pending, view.said, covered]);
 
   const botName = (id: string) =>
     redact(client.store.get().bots.find((bot) => bot.id === id)?.name ?? id);
@@ -325,12 +334,15 @@ export function Search({
   };
 
   const press = (row: SearchRow) => {
+    const { scope, generation } = search.get();
+    if (now_.scope !== scope || now_.generation !== generation) return;
     const { open } = row;
     const current = client.store.get();
     // A row does what it says only on the connection it was drawn for: pressed after core's
     // changed and before the screen did, it does nothing. What reads the gateway needs the same
     // connection; the rest, the same gateway.
     const reads =
+      now_.scope === "unread" ||
       open.kind === "message" ||
       open.kind === "messages" ||
       open.kind === "latest" ||
@@ -350,10 +362,16 @@ export function Search({
         if (!current.bots.some((bot) => bot.id === open.botId)) return;
         cancelOpening();
         return onOpen(open);
-      case "task":
-        if (!(current.tasksByBot[open.botId] ?? []).some((task) => task.key === open.key)) return;
+      case "task": {
+        const tasks = row.unreadKey
+          ? unreadTasks(current, kept, seen, arrangements.get(current.connection.gatewayId))
+          : current.tasksByBot[open.botId];
+        const task = tasks?.find((task) => task.botId === open.botId && task.key === open.key);
+        if (!task || (row.unreadKey && row.unreadKey !== unreadKey(task, current.botHomeId)))
+          return;
         cancelOpening();
         return onOpen(open);
+      }
       case "message": {
         const gone = placeLine(current, botName, open.hit);
         const next: Opening = {
@@ -422,7 +440,18 @@ export function Search({
     }
   };
 
-  const scopeLabel = SCOPES.find((scope) => scope.id === now_.scope)!.label;
+  // In the Duo's upright list, four equal segments cut "Messages" short.
+  const label = (scope: (typeof SCOPES)[number]) =>
+    besideChat && scope.id === "messages" ? "Chats" : scope.label;
+  const scopeLabel = label(SCOPES.find((scope) => scope.id === now_.scope)!);
+  const empty =
+    now_.scope === "unread"
+      ? view.status[0]
+      : !query
+        ? state.apps?.some((app) => app.saved)
+          ? "Search bots, apps, tasks, links and messages."
+          : "Search bots, tasks, links and messages."
+        : null;
   const statusLines = view.status.length > 0 && (
     <View testID="search-status" style={{ gap: S["space-1"], padding: S["space-3"] }}>
       {view.status.map((line) => (
@@ -511,6 +540,7 @@ export function Search({
             selection={now_.scope}
             onSelectionChange={(scope) => {
               if (scope !== now_.scope) void Haptics.selectionAsync().catch(() => {});
+              if (scope === "unread") cancelOpening();
               search.choose(scope);
             }}
             modifiers={[
@@ -523,7 +553,7 @@ export function Search({
           >
             {SCOPES.map((scope) => (
               <UIText key={scope.id} modifiers={[tag(scope.id)]}>
-                {scope.label}
+                {label(scope)}
               </UIText>
             ))}
           </Picker>
@@ -537,26 +567,17 @@ export function Search({
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           contentContainerStyle={
-            query
-              ? { paddingHorizontal: S["space-2"], paddingBottom: S["space-8"] }
-              : { flexGrow: 1 }
+            empty
+              ? { flexGrow: 1 }
+              : { paddingHorizontal: S["space-2"], paddingBottom: S["space-8"] }
           }
         >
-          {!query && (
-            <EmptyPane
-              testID="search-empty"
-              body={
-                state.apps?.some((app) => app.saved)
-                  ? "Search bots, apps, tasks, links and messages."
-                  : "Search bots, tasks, links and messages."
-              }
-            />
-          )}
+          {empty && <EmptyPane testID="search-empty" body={empty} />}
           {/* With nothing found the lines come first, above an action that searches further. */}
-          {view.found === 0 && statusLines}
+          {!empty && view.found === 0 && statusLines}
           {view.groups.map((group) => (
             <View
-              key={group.id}
+              key={`${now_.scope}:${now_.generation}:${group.id}`}
               testID={`search-group-${group.id}`}
               style={{ marginTop: S["space-3"] }}
             >
@@ -595,7 +616,7 @@ export function Search({
                   )}
                   {section.rows.map((row) => (
                     <Row
-                      key={row.key}
+                      key={row.unreadKey ?? row.key}
                       row={row}
                       state={state}
                       stack={stack}
@@ -771,7 +792,12 @@ function Row({
             {row.address}
           </Txt>
         )}
-        {!stack && row.kind === "task" && second && row.second !== null ? (
+        {!stack && row.unreadKey && time ? (
+          <View style={{ flexDirection: "row", alignItems: "baseline" }}>
+            <View style={{ flexShrink: 1 }}>{second}</View>
+            {time}
+          </View>
+        ) : !stack && row.kind === "task" && second && row.second !== null ? (
           <PriorityRow name={second} nameKey={row.second} time={time} gap={0} />
         ) : (
           second

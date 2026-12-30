@@ -11,7 +11,6 @@ import type { RoutinesMode, RoutinesNav } from "./nav.ts";
 export { ROUTINES_HOME, type RoutinesMode, type RoutinesNav } from "./nav.ts";
 import {
   botMainConversationKey,
-  gatewayStamp,
   listedBots,
   type Bot,
   type ClawtrateState,
@@ -79,7 +78,7 @@ import { overWords } from "./over-words.ts";
 import { RECOVERY } from "./recovery-words.ts";
 import { RunNow } from "./RunNow.tsx";
 import { useRunReview } from "./RunReview.tsx";
-import { canManage, failedRunOffer } from "./runnable.ts";
+import { canManage, failedRunOffer, skipCommand, skipLabel } from "./runnable.ts";
 import { ScheduleList, Templates } from "./Schedule.tsx";
 import { heldNotes, TeamRecovery, useTeamCheck } from "./TeamRecovery.tsx";
 import { templateDraft, type RoutineTemplate } from "./templates.ts";
@@ -1311,32 +1310,6 @@ export function RoutinesView({
   useEffect(() => {
     if (recheck !== null) void bridge.invoke({ type: "refreshRoutines" });
   }, [bridge, recheck, live?.id]);
-  const skipCommand = (row: Routine) => {
-    const skip = row.skipAction === "skip";
-    const slot = skip ? row.nextRunAt : row.skipAt;
-    if (
-      !fromOwner ||
-      !admin ||
-      !connection.routineSkip ||
-      store.status !== "loaded" ||
-      store.listedOn !== connection.hello ||
-      !row.skipAction ||
-      (skip && !row.enabled) ||
-      slot == null ||
-      row.purpose === "brief" ||
-      (row.schedule.kind !== "every" && row.schedule.kind !== "cron")
-    )
-      return null;
-    return {
-      type: "setRoutineSkip" as const,
-      id: row.id,
-      slot,
-      skip,
-      ifChange: row.change ?? null,
-      listedOn: store.listedOn,
-      stamp: gatewayStamp(connection),
-    };
-  };
   // An edit elsewhere changes the routine. A tick can move the next time or end Undo without one.
   // Close before paint, while we can still tell whether focus belongs to the menu.
   useLayoutEffect(() => {
@@ -1358,7 +1331,7 @@ export function RoutinesView({
     setMenu(null);
   }, [menu, menuRow, admin]);
   // The retained page can outlive the bot read that supplied it.
-  const choice = routine && !deleted ? skipCommand(routine) : null;
+  const choice = fromOwner && routine && !deleted ? skipCommand(state, routine) : null;
   const pendingSkip = !!(choice && actions.skipping[choice.id]);
   // The same button keeps focus when Skip becomes Undo. A Space held across that change, or
   // across another device replacing the skip at the very same time, belongs to the old command.
@@ -1372,7 +1345,7 @@ export function RoutinesView({
       type="button"
       className="button"
       data-size="sm"
-      aria-label={choice.skip ? undefined : "Undo skip"}
+      aria-label={choice.skip ? undefined : skipLabel(choice.skip)}
       aria-disabled={pendingSkip}
       onKeyDown={(event) => {
         if (event.key === "Enter" && event.repeat) event.preventDefault();
@@ -1388,7 +1361,7 @@ export function RoutinesView({
       }}
       onClick={() => void actions.setSkip(choice)}
     >
-      {choice.skip ? "Skip next run" : UNDO}
+      {choice.skip ? skipLabel(choice.skip) : UNDO}
     </button>
   );
   const openMain = (botId: string) =>
@@ -1455,7 +1428,7 @@ export function RoutinesView({
   );
   const runOwner = useCallback((id: string) => ownerOf(bots, id), [bots]);
   const rowEntries = (routine: Routine): MenuEntry[] => {
-    const choice = skipCommand(routine);
+    const choice = fromOwner ? skipCommand(state, routine) : null;
     const item = (label: string, icon: ReactNode, act: () => void, tone?: "danger"): MenuEntry => ({
       kind: "item",
       label,
@@ -1500,7 +1473,7 @@ export function RoutinesView({
         ? [
             {
               kind: "item" as const,
-              label: choice.skip ? "Skip next run" : "Undo skip",
+              label: skipLabel(choice.skip),
               icon: <ClockIcon />,
               note: choice.skip
                 ? skipMenuTime(routine, choice.slot, now)

@@ -305,9 +305,10 @@ function Running({
     ...{ title: name, source, app: session, resting, onEdited },
     fills: height === undefined,
     synced: valuesVersion > 0,
-    onRefresh: (offer: (() => void) | null) => {
-      setRefresh(() => offer);
-      if (offer) return;
+    onRefresh: (offer?: (() => void) | null) => {
+      setRefresh(() => offer ?? null);
+      // Restarting on frame cleanup would hide the failure and its Try again button.
+      if (offer !== null) return;
       // The page starts over with the saved values: what was unfinished in it was given up.
       keptPages?.forget(place ?? null);
       setValuesVersion((n) => n + 1);

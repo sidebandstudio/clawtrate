@@ -1,7 +1,8 @@
 // What the desktop app keeps a second time of what is typed in its page and not sent or saved (#6853):
 // the entries of the page's storage that hold it, as they are there. That is a message's draft, a
 // message on its way, a form, an answer, a note, words on a page of Settings and an app entry waiting to save.
-// An app entry can be kept here alone when storage is full. A secret answer is never copied.
+// An app entry can be kept here alone when storage is full. A secret answer is never copied. The
+// themes a person made and the one in use are in the same copy (#6863), by a fixed list of their own.
 
 /** The receipt for one write, and the fingerprint of any browser value it replaces. */
 type Receipt = { token: string; prior?: string };
@@ -28,6 +29,8 @@ export type DraftCopyHost = {
   /** Hears the state once the page said what it has, and as it changes. */
   onDraftCopyState(listener: (state: DraftCopyState) => void): () => void;
 };
+/** The mode and the colours in the copy, as a page's first picture is painted from them. */
+export type CopiedTheme = { id: string; theme: string | null; paint: string | null };
 
 const COPIED =
   /^clawtrate\.draft(?:-(?:entry|app|hand-to|chips|tasks|files|file-order|engine-files|held-files|unread-files|private-files|arrived|sending|writing|why|quotes))?\.(.*)$/s;
@@ -52,3 +55,35 @@ export function copiedDraftOf(name: string): string | null {
  * version kept under an address says nothing of whose it is, and isn't copied.
  */
 export const isCopiedDraft = (name: string): boolean => copiedDraftOf(name) !== null;
+
+/** What the choice of a theme writes (packages/ui/src/appearance/store.ts), but the pictures' size. */
+const THEMES = new Set(
+  [
+    "saved-themes",
+    "theme-settings",
+    "themes",
+    "theme",
+    "extended",
+    "bubbles",
+    "paint",
+    "appearance-stamp",
+  ].map((key) => `clawtrate.${key}`),
+);
+export const isThemeEntry = (name: string): boolean => THEMES.has(name);
+/** Whether the entry `name` is in the copy. */
+export const isCopied = (name: string): boolean => isCopiedDraft(name) || isThemeEntry(name);
+
+const themeIds = (list: string | null): unknown[] => {
+  try {
+    const all: unknown = JSON.parse(list ?? "[]");
+    return Array.isArray(all) ? all.map((each) => (each as { id?: unknown } | null)?.id) : [];
+  } catch {
+    return [];
+  }
+};
+/** Whether a theme that was in the entry `name` isn't now. */
+export function losesTheme(name: string, was: string, value: string | null): boolean {
+  if (name !== "clawtrate.saved-themes") return false;
+  const left = new Set(themeIds(value));
+  return themeIds(was).some((id) => !left.has(id));
+}
