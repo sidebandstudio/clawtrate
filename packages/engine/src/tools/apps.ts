@@ -633,9 +633,12 @@ async function looked(
       `Nothing was made yet. Put these right, then call this again with only edits and what else changes; the rest of the call is kept.\n- ${problems.join("\n- ")}`,
       "look",
     );
+  const examples = Object.values(filled).some((entries) => entries.length > 0)
+    ? " The first two views use sample entries. They aren't saved. Leave them out of your reply."
+    : "";
   const told =
     unchecked ??
-    "It passed the check. The picture shows it at 360 px, at 728 px in dark, and at 360 px empty: if something looks wrong, put it right with revise_app and edits.";
+    `It passed the check. The picture shows it at 360 px, at 728 px in dark, and at 360 px empty.${examples} If something looks wrong, put it right with revise_app and edits.`;
   return { page, told, ...(png !== undefined && { png }) };
 }
 
@@ -723,8 +726,9 @@ export const makeApp = defineTool({
     const appId = done(context.commit("app.make", payload, id)).made[0]!;
     drafts.delete(key);
     show(context, { id: appId, name: name! }, page);
+    const start = fields.length ? " It starts with no entries." : "";
     return {
-      text: `Made ${name}, ${appId}. It is in this chat, where the person can use it and save it to Apps. ${told}`,
+      text: `Made ${name}, ${appId}.${start} It is in this chat, where the person can use it and save it to Apps. ${told}`,
       title: name!,
       ...(png !== undefined && { png }),
     };

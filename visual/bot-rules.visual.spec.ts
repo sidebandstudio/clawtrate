@@ -511,7 +511,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const tab = await openRules(page);
       const allowed = tab.getByTestId("bot-allowed");
       await expect(
-        tab.getByText("Answered with Always allow. Remove one and Otto asks again."),
+        tab.getByText("Answered with Always allow. Each permission can be removed separately."),
       ).toBeVisible();
       await expect(allowed.locator("li > .b-row-main > span")).toHaveText([
         "Run a command",

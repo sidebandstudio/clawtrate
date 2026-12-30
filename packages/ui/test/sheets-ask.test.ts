@@ -758,6 +758,17 @@ describe("a routine's sheet", () => {
     expect((await make("beds")).value("e-name")).toBe("");
   });
 
+  it("#5961: after a restart a form from a message still has the files the message carried", async () => {
+    const from = { ...newDraft("pip", [], 0), text: "Read it.", files: [PLAN] };
+    const target: EditorTarget = { mode: "new", botId: "pip", from, source: { chat: "beds" } };
+    await (await editor(target)).type("e-name", "Beds");
+    await restart();
+    const back = await editor(target);
+    expect(back.value("e-name")).toBe("Beds");
+    expect(back.byId("files").map(textOf).join(" ")).toContain("Uses Beds.txt");
+    expect(back.text()).not.toContain("Choose the files again");
+  });
+
   it("#7036: after a restart the form says when a file needs choosing again", async () => {
     const page = await withFiles();
     await page.type("e-text", "Read Beds.txt");

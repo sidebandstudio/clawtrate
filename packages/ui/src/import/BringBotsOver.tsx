@@ -12,7 +12,7 @@ import {
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { Avatar, Creature } from "../Avatar.tsx";
-import { Dialog } from "../bots/Dialog.tsx";
+import { Confirm, Dialog } from "../bots/Dialog.tsx";
 import { Select } from "../bots/parts.tsx";
 import { EnableFreeModels } from "../bots/FreeModels.tsx";
 import { NOT_SET_UP } from "../bots/words.ts";
@@ -22,8 +22,7 @@ import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { AGENT_FACTS, FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
 import { decidesItself } from "../bots/decides-itself.ts";
-import { NEW_BOT_ASKS } from "../bots/words.ts";
-import { BringAsks, askingOf, asksOf, type Asks } from "./AskFirst.tsx";
+import { BringAsks, askingOf, asksOf, choiceOf, hasLimits, type AskChoice } from "./AskFirst.tsx";
 import { FolderNote } from "./BringParts.tsx";
 export { BringNotice, BringOverRow, FolderNote, type StartNotices } from "./BringParts.tsx";
 import {
@@ -54,7 +53,14 @@ import {
   shownHome,
   type ChosenNote,
 } from "./run.ts";
-import { BRING_WORDS as W, countsWords, homeName, leftGroups, notReadOf } from "./words.ts";
+import {
+  BRING_WORDS as W,
+  countsWords,
+  homeName,
+  leftGroups,
+  limitsLine,
+  notReadOf,
+} from "./words.ts";
 import "../setup/first-run.css";
 import "./bring.css";
 
@@ -443,10 +449,10 @@ function Choose({
   /** The one bot to tick, where the person chooses again for it alone. */
   only: string | undefined;
   /** Whether the run's new bots ask before changes, as chosen so far. */
-  asks: Asks;
-  onAsks: (asks: Asks) => void;
+  asks: AskChoice | undefined;
+  onAsks: (asks: AskChoice) => void;
   onSetUp: ((agent: EngineAgentKind | null, toggled: string[]) => void) | undefined;
-  onBring: (bots: BringRun["bots"]) => void;
+  onBring: (bots: BringRun["bots"], choice: AskChoice) => void;
 }) {
   // The shell draws the sheet again on each state, as `found` comes from it.
   const state = useBridgeIfAny()?.getState() ?? null;
@@ -523,7 +529,7 @@ function Choose({
   const asking = askingOf(
     chosen.flatMap((bot) => {
       const agent = bot.before || standing(bot) === null ? undefined : held[bot.source]?.agent;
-      return agent === undefined ? [] : { name: bot.name, agent, schedules: bot.schedules };
+      return agent === undefined ? [] : { bot, agent };
     }),
     state,
     asks,
@@ -546,6 +552,14 @@ function Choose({
       <ul className="fr-card">
         {home.bots.map((bot) => {
           const on = ticked.has(bot.source);
+          const limits = hasLimits(bot) ? bot.limits : undefined;
+          const describedBy = [
+            bot.namesakeLabel && `${bot.source}-separate`,
+            limits && `${bot.source}-limits`,
+            limits && "bring-limits-stay",
+          ]
+            .filter(Boolean)
+            .join(" ");
           const mine = held[bot.source];
           const stands = standing(bot);
           const keeps = keepsOn(bot, state);
@@ -581,7 +595,7 @@ function Choose({
                   className="bring-tick"
                   checked={on}
                   aria-label={bot.name}
-                  aria-describedby={bot.namesakeLabel && `${bot.source}-separate`}
+                  aria-describedby={describedBy || undefined}
                   onChange={() => toggle(bot.source)}
                 />
                 <Face listed={bot} bot={bots.find((each) => each.id === bot.botId)} />
@@ -634,12 +648,22 @@ function Choose({
                     {W.willBeSeparate(bot.name, bot.namesakeLabel)}
                   </span>
                 )}
+                {limits && (
+                  <span id={`${bot.source}-limits`} className="fr-line bring-separate">
+                    {limitsLine(bot.name, limits)}
+                  </span>
+                )}
               </label>
             </li>
           );
         })}
       </ul>
-      <BringAsks asking={asking} asks={asks} onAsks={onAsks} />
+      {home.bots.some(hasLimits) && (
+        <p className="other-fine bring-fine" id="bring-limits-stay">
+          {W.limitsStay}
+        </p>
+      )}
+      <BringAsks asking={asking} onAsks={(value) => onAsks(choiceOf(value, chosen))} />
       {anyBefore ? (
         <p className="other-fine bring-fine">{W.keptHere}</p>
       ) : (
@@ -723,12 +747,13 @@ function Choose({
                 if (keeps !== undefined) return { ...bot, agent: keeps };
                 const { agent } = held[bot.source]!;
                 const choice = choices.find((each) => each.agent === agent)!;
-                const permissions = decidesItself(agents, agent) ? "full" : asks;
+                const permissions = decidesItself(agents, agent) ? "full" : asking.asks;
                 return {
                   ...{ ...bot, ...choice },
                   ...(choice.starts && { starts: { ...choice.starts, permissions } }),
                 };
               }),
+              choiceOf(asking.asks, chosen),
             )
           }
         >
@@ -1257,10 +1282,11 @@ export function BringBotsOver({
   const [view, setView] = useState<View>(initial);
   // What Undo removed, said under the sources' title until the sheet closes.
   const [removed, setRemoved] = useState(initial.at === "sources" ? initial.removed : undefined);
+  const [asking, setAsking] = useState<BringRun | null>(null);
   const { run } = over;
   const bridge = useBridgeIfAny();
   // The run's own choice, kept for the same bots chosen again; a home chosen anew starts afresh.
-  const [asks, setAsks] = useState<Asks>(() => asksOf(run));
+  const [asks, setAsks] = useState<AskChoice | undefined>(() => asksOf(run));
   const recovery = view.at === "again" ? view.recovery : undefined;
   const sameEngine = () =>
     recovery?.engine == null || recovery.engine === bridge?.getState().connection.gatewayId;
@@ -1275,7 +1301,7 @@ export function BringBotsOver({
   const showHome = (home: string) => {
     if (waits && home === from?.home && sameEngine()) onAgain();
     else {
-      setAsks(NEW_BOT_ASKS);
+      setAsks(undefined);
       setView({ at: "choose", home });
     }
   };
@@ -1284,6 +1310,7 @@ export function BringBotsOver({
   const landed = run === null ? 0 : botIds(run).size;
   let title: string;
   let body: ReactNode;
+  let confirmation: ReactNode;
   let back: (() => void) | undefined;
   if (run !== null && run.unconfirmed === true) {
     // Whether its start went through isn't known: said at once, with nothing to press but Close.
@@ -1336,6 +1363,59 @@ export function BringBotsOver({
         : endedPartway(run) && !none
           ? W.stoppedPartway
           : W.areHere(landed);
+    const ids = botIds(run);
+    // Another window may have brought a bot over after this window's preview.
+    const created = new Set(run.result?.bots.flatMap((bot) => (bot.made ? [bot.source] : [])));
+    const made = run.bots.filter((bot) => created.has(bot.source) && ids.has(bot.source));
+    // A retry never sends a removal again if it went or its answer was lost. Only name
+    // the bots this press can still remove, even if the bot list hasn't caught up yet.
+    const sent = new Set([...(run.went ?? []), ...(run.unsure ?? [])]);
+    const pending = made.filter((bot) => !sent.has(bot.source));
+    const chats = addedChats(run);
+    const undo = () => {
+      // Back to the sources only when every removal is settled.
+      void over.undo(run).then((done) => {
+        if (done === false) return;
+        over.clear();
+        const { kept, changed } = done;
+        setRemoved(W.removed(made.length, chats - kept - changed, kept, changed, run.product));
+        setView({ at: "sources" });
+        onAgain();
+      });
+    };
+    if (asking === run && pending.length > 0) {
+      const names = pending.map(({ source, name, namesakeLabel }) => {
+        const own = bots.find((bot) => bot.id === ids.get(source));
+        const label = own ? hasNamesake(own, own.name, bots) && own.theme : namesakeLabel;
+        const shown = own?.name ?? name;
+        return label ? `${shown} · ${label}` : shown;
+      });
+      const alsoChats = run.result?.bots.some((bot) => bot.added && !sent.has(bot.source));
+      // Bringing a bot over again needs the original. A later look may no longer list it.
+      const home = found.homes.find((each) => each.id === run.home);
+      const originals = new Set(home?.bots?.map((bot) => bot.source));
+      const again = !found.failed && pending.every((bot) => originals.has(bot.source));
+      const warning = W.undoWarning(names.length, run.product, again, alsoChats === true);
+      confirmation = (
+        <Confirm
+          title={W.undoTitle(names)}
+          text={
+            <span className="bring-undo-line">
+              {names.length === 1 ? warning : names.join(", ")}
+            </span>
+          }
+          {...(names.length > 1 && { details: warning })}
+          cancel={W.keep}
+          action={W.remove}
+          onCancel={() => setAsking(null)}
+          onAction={(event) => {
+            if (event.detail > 1) return;
+            setAsking(null);
+            undo();
+          }}
+        />
+      );
+    }
     body = (
       <Landed
         run={run}
@@ -1353,20 +1433,7 @@ export function BringBotsOver({
           onAgain();
         }}
         onLeft={() => setView({ at: "left" })}
-        // Back to the sources, saying what went; the line goes when the sheet closes.
-        onUndo={() => {
-          const made = run.bots.filter((bot) => !bot.before && botIds(run).has(bot.source));
-          const chats = addedChats(run);
-          // Said only once every bot went: an Undo that stopped says so on this panel instead.
-          void over.undo().then((done) => {
-            if (done === false) return;
-            over.clear();
-            const { kept, changed } = done;
-            setRemoved(W.removed(made.length, chats - kept - changed, kept, changed, run.product));
-            setView({ at: "sources" });
-            onAgain();
-          });
-        }}
+        onUndo={() => (pending.length > 0 ? setAsking(run) : undo())}
         onFinish={() => {
           const { home } = run;
           over.clear();
@@ -1400,7 +1467,7 @@ export function BringBotsOver({
         asks={asks}
         onAsks={setAsks}
         onSetUp={onSetUp && ((agent, bots) => onSetUp(agent, { home: choosing.id, bots }))}
-        onBring={(chosen) => {
+        onBring={(chosen, choice) => {
           if (recovery && bridge) {
             const state = bridge.getState();
             const now = state.connection;
@@ -1416,7 +1483,10 @@ export function BringBotsOver({
             )
               return;
           }
-          if (sameEngine()) over.start(choosing.id, choosing.product, chosen, choosing.path);
+          if (sameEngine()) {
+            setAsks(choice);
+            over.start(choosing.id, choosing.product, chosen, choosing.path);
+          }
         }}
       />
     );
@@ -1452,11 +1522,14 @@ export function BringBotsOver({
     onClose();
   };
   return (
-    <Dialog kind="confirm" labelledBy="bring-title" onClose={close} testId="bring-bots-over">
-      <div className="b-confirm other-sheet bring-sheet">
-        <Head title={title} onBack={back} onClose={close} />
-        {body}
-      </div>
-    </Dialog>
+    <>
+      <Dialog kind="confirm" labelledBy="bring-title" onClose={close} testId="bring-bots-over">
+        <div className="b-confirm other-sheet bring-sheet">
+          <Head title={title} onBack={back} onClose={close} />
+          {body}
+        </div>
+      </Dialog>
+      {confirmation}
+    </>
   );
 }

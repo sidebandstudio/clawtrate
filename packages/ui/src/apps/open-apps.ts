@@ -4,6 +4,7 @@
 import {
   countStoredAppWrites,
   createAppSession,
+  hasQueuedAppWrites,
   MAX_APP_WRITES,
   type AppLink,
   type AppSession,
@@ -22,8 +23,6 @@ export interface OpenApp {
   readonly key: string;
   readonly pairing: string;
   readonly session: AppSession;
-  /** The page it was made from keeps what is set on it in the engine (`AppDetail.values`). */
-  readonly keepsValues: boolean;
   readonly sources: Map<number, AppSource>;
   places: number;
   atRisk(): number;
@@ -48,24 +47,28 @@ function storeOf(id: string, pairing?: string) {
     return local?.saved === raw ? local.value : raw;
   }
   return {
-    current(writeId: string) {
+    current(writeId: string, peek = false) {
       try {
         const key = prefix + writeId;
         const raw = stored(key);
         const old = seen.get(key);
         if (!raw || !old) return false;
         if (raw === old) return true;
+        // Checking whether two edits can combine doesn't accept the other window's write.
+        if (peek) return false;
         const entry = JSON.parse(raw);
+        const before = JSON.parse(old);
+        const retry = typeof entry?.attempt === "string" && entry.attempt !== before.attempt;
         if (
           entry?.id !== writeId ||
-          typeof entry.refused !== "string" ||
-          entry.pairing !== JSON.parse(old).pairing
+          entry.pairing !== before.pairing ||
+          (!retry && typeof entry.refused !== "string")
         ) {
           seen.delete(key);
           return false;
         }
         seen.set(key, raw);
-        return { refused: entry.refused as string };
+        return retry ? { replaced: raw } : { refused: entry.refused as string };
       } catch (error) {
         return !(error instanceof SyntaxError);
       }
@@ -147,6 +150,7 @@ function linkOf(
     stamp: { gatewayId, target: bridge.getState().connection.target },
   });
   return {
+    values: async () => (await bridge.invoke({ type: "readApp", ...on() })).values!,
     records: (after) =>
       bridge.invoke({ type: "readAppRecords", ...on(), ...(after !== undefined && { after }) }),
     changes: (after) => bridge.invoke({ type: "readAppChanges", ...on(), after }),
@@ -184,7 +188,7 @@ export function openAlready(
   // One that keeps values starts with the newest, which another device may have set.
   if (!app || app.pairing !== pairing) return null;
   if (app.session.state.status === "closed" || !app.sources.has(n)) return null;
-  return app.keepsValues && app.places === 0 ? null : app;
+  return app.session.keepsValues && app.places === 0 ? null : app;
 }
 
 const opening = new Map<string, Promise<OpenApp>>();
@@ -260,7 +264,10 @@ async function readApp(
   }
   let unfollow: (() => void) | undefined;
   const app: OpenApp = {
-    ...{ key: String(++made), pairing, session, keepsValues: values !== undefined, places: 0 },
+    key: String(++made),
+    pairing,
+    session,
+    places: 0,
     sources: new Map([[n, source]]),
     atRisk: () => (trial ? 0 : atRisk(`clawtrate.app-writes.${id}:`)),
     stop() {
@@ -279,20 +286,20 @@ async function readApp(
 function leftToSend(name: string, pairing: string): boolean {
   const already = open.get(name);
   if (already && already.session.state.status !== "closed") return false;
-  const kept = JSON.parse(storeOf(name, pairing).read() ?? "[]") as {
+  const kept = storeOf(name, pairing).read();
+  if (!kept || !hasQueuedAppWrites(kept)) return false;
+  // A saved page has no records. Leave a mixed queue for the person to open.
+  const entries = JSON.parse(kept) as {
     change?: { ops?: unknown };
     refused?: unknown;
     pairing?: unknown;
   }[];
-  return (
-    // A refusal stays for review and holds later edits to its record. An unmarked
-    // entry still waiting to go, or a page's settings, waits for the app to open.
-    kept.every(
-      (entry) =>
-        Array.isArray(entry.change?.ops) &&
-        (entry.pairing === pairing ||
-          (entry.pairing === undefined && typeof entry.refused === "string")),
-    ) && kept.some(({ refused }) => typeof refused !== "string")
+  const records = Array.isArray(entries[0]?.change?.ops);
+  return entries.every(
+    (entry) =>
+      Array.isArray(entry.change?.ops) === records &&
+      (entry.pairing === pairing ||
+        (entry.pairing === undefined && typeof entry.refused === "string")),
   );
 }
 

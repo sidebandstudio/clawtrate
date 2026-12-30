@@ -115,7 +115,9 @@ function open(
   permissions: Bot["permissions"] = "ask",
   /** On an agent that decides by itself when it asks. */
   decides = false,
+  more: Partial<Bot> = {},
 ) {
+  const said: string[] = [];
   // The keyboard is on the Remove pressed while its row is there, and then nowhere until it is put.
   let keyboard: { isConnected: boolean } | "heading" | null = null;
   vi.stubGlobal("document", {
@@ -127,7 +129,7 @@ function open(
   });
   const on = (gatewayId: string, target: number): ClawtrateState => ({
     ...initialState,
-    bots: [bot("scout", "Scout", { permissions, keptAlways: ["claude"] })],
+    bots: [bot("scout", "Scout", { permissions, keptAlways: ["claude"], ...more })],
     ...(decides && onKiro("scout")),
     connection: {
       ...initialState.connection,
@@ -154,6 +156,7 @@ function open(
   const text = (node: Instance | string): string =>
     typeof node === "string" ? node : node.children.map(text).join(" ");
   return {
+    said,
     async draw() {
       await act(async () => {
         tree = create(
@@ -161,7 +164,7 @@ function open(
             bridge,
             children: createElement(AllowedSection, {
               bots: state.bots,
-              announce: () => {},
+              announce: (line) => said.push(line),
               onClose: () => {},
             }),
           }),
@@ -243,6 +246,29 @@ describe("#4315: Settings › Allowed without asking", () => {
       ["Pip: Search the web: Every search.", true],
       ["Otto: Run a command: git status", true],
     ]);
+  });
+
+  it("#8079: only removing the unblocked permission says Scout will ask again", async () => {
+    const page = open(async () => ({ rules: [], hash: "a" }), undefined, "ask", false, {
+      allowed: [COMMAND, SEARCH],
+      rules: { deny: ["shell"], status: { deny: { shell: "enforced" } } },
+    });
+    await page.draw();
+    expect(page.text()).toContain("Remove one to take back that answer.");
+    await page.press("Remove from Scout: Run a command: git status");
+    await page.press("Remove from Scout: Search the web: Every search.");
+    expect(page.said).toEqual(["Removed", "Scout asks again next time"]);
+  });
+
+  it("#8079: a blocked read offers Remove without promising another prompt", () => {
+    const pip = bot("pip", "Pip", {
+      allowed: [{ kind: "tool", tool: "Read" }],
+      rules: { deny: ["Read"], status: { deny: { Read: "enforced" } } },
+    });
+    const { text, removes } = draw([pip]);
+    expect(text).toContain("Read any file Every file. Blocked by a rule Remove");
+    expect(text).not.toMatch(/asks? again/i);
+    expect(removes).toEqual([["Pip: Read any file: Every file.", true]]);
   });
 
   it("#7290: a rule replaces only the blocked permission’s date and leaves Remove available", () => {

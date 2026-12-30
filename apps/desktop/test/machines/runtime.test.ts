@@ -11,7 +11,7 @@ import {
   type MachineRun,
 } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
@@ -1909,6 +1909,73 @@ describe("a machine reached over SSH", () => {
       });
       fake.say.phone = { code: 1, stdout: '{"refused":"key-gone"}\n' };
       expect(await ask(runtime)).toEqual({ kind: "no-key", why: "gone" });
+    });
+
+    it("#7445: a lost renewal answer lets the phone code continue without replacing the live connection", async () => {
+      const box = await engineBox();
+      await box.restart(() => rmSync(join(box.home, "lan"), { recursive: true, force: true }));
+      await until(box.owner.store, (state) => state.connection.status === "connected");
+      const fake = boxTransport(box, { newKey: "cut" });
+      const store = sealedMachineStore(join(tempDir("kept-"), "machine"), fakeBox());
+      const none = undefined;
+      const runtime = await app(
+        await thisMac(),
+        fake.transport,
+        store,
+        20,
+        none,
+        none,
+        none,
+        none,
+        none,
+        true,
+      );
+      runtime.add("box");
+      expect((await ended(runtime)).status).toBe("done");
+      await onMachine(runtime);
+      // A frame on the live connection can advance both activity times.
+      const pairings = async () =>
+        (await box.devices()).map(({ activeAt: _active, lastSeenAt: _seen, ...device }) => device);
+      const devices = await pairings();
+      const { client, self } = runtime.devicesOn()!;
+      const { hello } = client.state.connection;
+      expect(devices).toMatchObject([{ id: self, connected: true }]);
+      const before = fake.calls.length;
+      expect(await runtime.makeKey()).toEqual({ state: "done" });
+      expect(fake.say.key).toBeDefined();
+      expect(fake.calls.slice(before)).toEqual(["new-key", "status", "forward", "pair", "close"]);
+      expect(runtime.client.state.connection.status).toBe("connected");
+      const live = runtime.devicesOn()!;
+      expect(live.client).toBe(client);
+      expect(live.client.state.connection.hello).toBe(hello);
+      expect(live.self).toBe(self);
+      expect(await pairings()).toEqual(devices);
+    });
+
+    it("#7445: a new key made for a phone's code leaves the connection there as it is", async () => {
+      const { box, fake, runtime } = await inUse();
+      const before = fake.calls.length;
+      const make = () =>
+        answerMachineCommand(
+          { type: "machineConnectAgain", newKey: true, by: "window-one" },
+          runtime,
+          () => true,
+          noOpen,
+        );
+      expect(await make()).toEqual({ state: "done" });
+      fake.say.newKey = "refused";
+      delete fake.say.key;
+      expect(await make()).toEqual({ state: "no-new-key" });
+      expect(fake.calls.slice(before)).toEqual([
+        "new-key",
+        "new-key",
+        "status",
+        "forward",
+        "pair",
+        "close",
+      ]);
+      expect(runtime.client.state.connection.status).toBe("connected");
+      expect(await box.devices()).toHaveLength(1);
     });
 
     it("#3617: says that the phone will wait to be marked, and why there is no code where none can be", async () => {

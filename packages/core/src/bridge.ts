@@ -3,6 +3,7 @@
 // snapshots and sends commands. Transport is IPC in Electron and a WebSocket on the web.
 
 import { CHAT_SERVICES, type ChatServiceName } from "./chat-service.ts";
+import type { PageWrite } from "./page-merge.ts";
 import type { AppExportFile } from "./app-export.ts";
 import type { HelpSubject } from "./diagnostics-bot.ts";
 import type { StatePatch } from "./state-patch.ts";
@@ -465,7 +466,16 @@ export type BridgeCommand =
   | { type: "machineAdd"; name: string; by?: string; trust?: string }
   // `homeId`: the machine's own, among several; without it, the one in use.
   // `cancel`: ends the one under way for it instead, such as one that waits on Tailscale's check.
-  | { type: "machineConnectAgain"; by?: string; homeId?: string; cancel?: true; trust?: string }
+  // `newKey`: first has its engine make a new key, where the one devices check is gone or can't be
+  // read. That one answers once it is over: `done`, or `no-new-key` where there is still none.
+  | {
+      type: "machineConnectAgain";
+      by?: string;
+      homeId?: string;
+      cancel?: true;
+      trust?: string;
+      newKey?: true;
+    }
   | { type: "machineRemove"; homeId?: string }
   | { type: "machineForget"; homeId?: string }
   | { type: "machineUse"; computer: "this" | "machine"; homeId?: string }
@@ -1152,6 +1162,8 @@ export type BridgeCommand =
       routineId?: string;
       stamp: GatewayStamp;
     }
+  /** The files a person's message carried, as a new routine is given them. */
+  | { type: "readMessageFiles"; key: string; messageId: string; stamp: GatewayStamp }
   /** A file the host holds, sent up for a routine: the save that names it keeps it. */
   | { type: "addRoutineFile"; key: string; attachmentId: string; stamp: GatewayStamp }
   /** After an edit whose answer never came, as `updateRoutine` was sent it. */
@@ -1791,6 +1803,8 @@ export type BridgeCommand =
       description: string;
       text: string;
       hash: string;
+      /** The identity of the skill folder, when the engine supplied it. */
+      made?: string;
       stamp: GatewayStamp;
     }
   /** On the engine: one of the bot's own skills archived; `restoreBotSkill` puts it back. */
@@ -1971,6 +1985,7 @@ export type BridgeCommand =
   | { type: "renameTask"; key: string; label: string; stamp: GatewayStamp }
   /** "Regenerate name" (`task-names.ts`): what it did, as `TaskNameOutcome`. `stamp` as for archiving. */
   | { type: "regenerateTaskName"; key: string; sessionId: string; stamp: GatewayStamp }
+  | { type: "dismissSuggestions"; key: string; messageId: string; stamp: GatewayStamp }
   | { type: "pinTask"; key: string; pinned: boolean; stamp: GatewayStamp }
   /**
    * Mark unread or read; `opened` is the read of opening a task, made only while the connection
@@ -2273,15 +2288,13 @@ export type BridgeCommand =
       ops: AppOp[];
       stamp: GatewayStamp;
     }
-  /** Sets the whole of `AppDetail.values`; the last one wins. `writeId` as for `writeApp`. */
-  | {
+  | ({
       type: "setAppValues";
       appId: string;
       writeId: string;
       pairingId?: string | null;
-      values: PageValues;
       stamp: GatewayStamp;
-    }
+    } & PageWrite)
   /** Takes back one change of its records (`AppChange.change`). */
   | { type: "undoAppChange"; appId: string; change: number; stamp: GatewayStamp }
   /** Runs version `n` from now on: an earlier one, or the one proposed. Its records stay. */
@@ -2632,6 +2645,7 @@ export type BridgeResultByType = {
   updateBriefRoutine: RoutineWrite;
   checkRoutineCreate: RoutineSaveCheck;
   readRoutineFiles: RoutineFilesNamed;
+  readMessageFiles: RoutineFile[];
   addRoutineFile: RoutineFile;
   checkRoutineUpdate: RoutineSaveCheck;
   readRoutine: RoutineDetail | null;
@@ -2778,7 +2792,7 @@ export type BridgeResultByType = {
   readBotReference: { name: string; text: string };
   addBotReference: void;
   removeBotReference: void;
-  saveBotSkill: void;
+  saveBotSkill: { hash: string } | void;
   removeBotSkill: { archived: string };
   restoreBotSkill: void;
   listSharedSkills: SkillLibrary;
@@ -2808,6 +2822,7 @@ export type BridgeResultByType = {
   setTaskModel: TaskModelReceipt;
   renameTask: void;
   regenerateTaskName: TaskNameOutcome;
+  dismissSuggestions: void;
   pinTask: void;
   markTask: void;
   archiveTask: ArchiveResult;
@@ -4885,6 +4900,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           : { routineId: id(command.routineId, "routine id") }),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "readMessageFiles":
+      return {
+        type: "readMessageFiles",
+        key: sessionKey(command.key),
+        messageId: id(command.messageId, "message id"),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "addRoutineFile":
       return {
         type: "addRoutineFile",
@@ -5537,6 +5559,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         description: skillDescription(command.description),
         text: skillFileText(command.text),
         hash: command.hash,
+        ...(command.made !== undefined && {
+          made: shortText(command.made, MAX_ID_CHARS, "skill folder"),
+        }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "removeBotSkill":
@@ -6158,6 +6183,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...byOf(command.by),
         ...trustOf(command.trust),
         ...(command.cancel === true ? { cancel: true as const } : {}),
+        ...(command.newKey === true ? { newKey: true as const } : {}),
         ...(command.homeId === undefined
           ? {}
           : { homeId: shortText(command.homeId, MAX_ID_CHARS, "home") }),
@@ -6926,6 +6952,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         sessionId: id(command.sessionId, "session"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "dismissSuggestions":
+      return {
+        type: command.type,
+        key: sessionKey(command.key),
+        messageId: id(command.messageId, "message"),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "pinTask":
       return {
         type: "pinTask",
@@ -7206,7 +7239,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         appId: id(command.appId, "app"),
         writeId: id(command.writeId, "write"),
         ...appPairing(command.pairingId),
-        values: givenValues(command.values),
+        was: givenValues(command.was),
+        set: givenValues(command.set),
         stamp: gatewayStampOf(command.stamp),
       };
     case "undoAppChange":

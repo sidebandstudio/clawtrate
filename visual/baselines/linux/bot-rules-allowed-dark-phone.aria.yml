@@ -101,7 +101,7 @@
         - text: Only these files habits.md Enforced
         - button "Remove Only these files": Remove
     - heading "Allowed without asking" [level=4]
-    - paragraph: Answered with Always allow. Remove one and Otto asks again.
+    - paragraph: Answered with Always allow. Each permission can be removed separately.
     - list "Allowed without asking":
       - listitem:
         - text: Run a command git status Blocked by a rule

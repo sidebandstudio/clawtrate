@@ -8,7 +8,7 @@
 import type { Bot, Routine, RoutineRun } from "@clawtrate/core";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Avatar } from "../Avatar.tsx";
-import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { Note } from "../bots/parts.tsx";
 import { awayWait } from "../bots/works-on-words.ts";
 import { focusUnmoved } from "../chat-focus.ts";
@@ -196,8 +196,8 @@ export function Calendar({
     )
     .join(",");
   const bridge = useBridge();
-  const { connection, workMachines } = useClawtrateState();
-  const engine = connection.engine === true;
+  const engine = useClawtrateSelector((state) => state.connection.engine === true);
+  const workMachines = useClawtrateSelector((state) => state.workMachines);
   // Read again for other dates, another engine's routines or bot, or as routines run and
   // their runs end or wait for an answer.
   const readKey = `${gateway}:${botId ?? ""}:${from}:${to}:${revision}`;

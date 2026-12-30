@@ -1542,13 +1542,21 @@ export function botCallers(options: {
       }
       const name = payloadText(payload, "name");
       const text = payloadText(payload, "text");
+      const skill = /^skills\/([^/]+)\/SKILL\.md$/u.exec(name)?.[1];
       const place = placeFor(options, caller);
       const written = writtenByPerson(place, botId, name, text, Date.now(), () =>
-        writeBotFile(botsRoot, botId, name, text, hash),
+        writeBotFile(botsRoot, botId, name, text, hash, () => {
+          // Even an identical SKILL.md may belong to a replacement folder.
+          if (
+            skill !== undefined &&
+            payload.skillMade !== undefined &&
+            skillMade(botsRoot, botId, name) !== payload.skillMade
+          )
+            throw new BotError("changed", "the file changed since it was read");
+        }),
       );
       // A bot a bot made can no longer be undone once a client has written to it.
       const id = `bot-file-written:${randomUUID()}`;
-      const skill = /^skills\/([^/]+)\/SKILL\.md$/u.exec(name)?.[1];
       const about = { botId, ...(skill !== undefined && { skill }) };
       record.commit({ id, kind: "bot.file.written", payload: about, at: Date.now() });
       return { hash: written };

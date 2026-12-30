@@ -207,6 +207,8 @@ export class EngineRecord {
   >();
   /** The models an agent's program lists on another computer (`MachineHub.models`). */
   modelsThere: ModelsThere = () => undefined;
+  /** The chat service checks current links, rights and expiry inside the archive decision. */
+  serviceChoices?: StateView["serviceChoices"];
   /** Available only on a record opened with its own bots folder. */
   readonly inventory?: (
     payload: Payload,
@@ -1118,7 +1120,7 @@ export class EngineRecord {
 
   /** The rows of `db` to read, with what only a running engine knows. */
   #state(db: DatabaseSync): StateView {
-    return stateView(
+    const state = stateView(
       db,
       this.#botsRoot,
       this.pendingMail,
@@ -1126,6 +1128,8 @@ export class EngineRecord {
       this.pendingDrafts,
       this.movingBots,
     );
+    if (this.serviceChoices) state.serviceChoices = this.serviceChoices;
+    return state;
   }
 
   #commit(command: Command, alsoInside: (result: CommitResult) => void): CommitResult {

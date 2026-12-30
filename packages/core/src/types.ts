@@ -216,6 +216,8 @@ export type ConnectionState = {
   apps?: boolean;
   /** Deleting a bot keeps its saved apps on this engine. */
   appsStay?: boolean;
+  /** Saved pages compare edits with the values they started from. */
+  pageEdits?: boolean;
   engineStartId?: string;
   /** The engine keeps bot teams (its welcome's `botTeams`). False on an engine from before. */
   botTeams?: boolean;
@@ -802,6 +804,8 @@ export type TaskAsking = {
   setting?: string;
   /** Its run is still going, held by the answer; absent once that run has ended. */
   live?: true;
+  /** Only the running bot that asked this question can take the answer. */
+  endsWithRun?: true;
   /** The bot asks to turn its own Ask before changes off (`ApprovalCard.stopAsking`). */
   stopAsking?: true;
   /** A question's `prompt` is its words: the engine has read its Markdown. */
@@ -868,6 +872,8 @@ export type Task = {
   unreadMarker?: number | null;
   /** The last event this viewer saw for the task, before sending its read. */
   readThrough?: number;
+  /** The first answer still offering editable examples. */
+  suggestionsAfter?: string;
   /** The last reply can grow without changing the time it was first shown. */
   replyInProgress?: true;
   /**
@@ -916,6 +922,12 @@ export type Task = {
    * (`machine-away`): present and true only while it, or its `lastRun`, is `failed` so.
    */
   cutOff?: true;
+  /**
+   * On the engine, how its last run ended, where `status` doesn't say: `time-limit`, the engine
+   * stopped it at the time limit; `handed-on`, it only started the task that does the work, whose own
+   * end is the news.
+   */
+  endedAs?: "time-limit" | "handed-on";
   /**
    * On the engine, its last run stopped on a plan's limit and its message waits to go again at the
    * reset: `status` is `idle` meanwhile, and `failed` again when it won't go.
@@ -1860,6 +1872,8 @@ export type ImportBotPreview = {
    * tells them apart. Absent from an older engine, which gives it none.
    */
   namesakeLabel?: string;
+  /** Limits left behind by a new bot. Absent on older engines. */
+  limits?: string[];
   /** The model it ran on there, when the engine names it. */
   model?: string;
   skills: number;

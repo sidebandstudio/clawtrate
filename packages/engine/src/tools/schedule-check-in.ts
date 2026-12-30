@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { clockTime, lineZone } from "../checkins/commands.ts";
 import type { CheckIn } from "../checkins/state.ts";
 import {
   BOT_MIN_EVERY_MS,
@@ -11,6 +10,7 @@ import {
 import type { Payload, StateView } from "../types.ts";
 import { MAX_MESSAGE_FILES } from "../wire/frames.ts";
 import { MAX_BOT_CHECKINS, ownCheckInName } from "./record.ts";
+import { scheduledTime } from "./routines.ts";
 import {
   askedIn,
   defineTool,
@@ -131,9 +131,9 @@ function toldAgain(checkIn: CheckIn | undefined, id: string): ToolResult {
   return { text: scheduled(id, nextRun(schedule, createdAt), schedule), existed: true };
 }
 
-/** The first run as the chat's line and the routine tools say one. */
+/** The first run as the routine tools give it. */
 const scheduled = (id: string, first: number | null, schedule: Schedule): string =>
-  `Scheduled the check-in ${id}. Its first run is at ${clockTime(Number(first), lineZone(schedule))}.`;
+  `Scheduled the check-in ${id}. Its first run is at ${scheduledTime(Number(first), schedule)}.`;
 
 /** The check-ins the turn `earlier` made with this tool for exactly `ask`, oldest first. */
 const madeFor =
@@ -155,8 +155,9 @@ export const scheduleCheckIn = defineTool({
     `more often than every ${BOT_MIN_EVERY_MS / 60_000} minutes; one you schedule in a ` +
     "routine's run, or in work that run led to, first runs at least " +
     `${BOT_MIN_EVERY_MS / 60_000} minutes after that run. ` +
-    "Runs need Clawtrate running and its computer awake: a cron run more than " +
-    `${MISSED_GRACE_MS / 60_000} minutes late is skipped, any other comes late. When the person asks ` +
+    "Runs need Clawtrate running and its computer awake. After sleep, a one-time or repeating " +
+    "reminder can run late. A cron run more than " +
+    `${MISSED_GRACE_MS / 60_000} minutes late is skipped. When the person asks ` +
     "for something at a set time, say so once. The person sees your check-ins " +
     "as routines, on the Routines page; list_routines lists them, and the routine tools change " +
     "or remove one.",
