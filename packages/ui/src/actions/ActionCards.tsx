@@ -454,7 +454,14 @@ function ForgotUndo({ call, env }: { call: ActionCall; env: ActionEnv }) {
   const held = env.stepOf(call);
   const item =
     state && !env.readOnly ? forgottenItem(held?.step, held?.runId, env.taskKey, state) : null;
-  const [said, setSaid] = useState<string | null>(null);
+  // Closing the row unmounts it. Only a confirmed restore outlives that view.
+  const [restored, setRestored] = useView<boolean>(
+    env.taskKey,
+    viewKeys.restored(state?.connection.gatewayId ?? null, actionKey(call)),
+    false,
+  );
+  const [failure, setFailure] = useState<string | null>(null);
+  const said = restored ? FORGOTTEN_PUT_BACK : failure;
   const [busy, setBusy] = useState(false);
   if (!bridge || !state || !item) return null;
   const undo = () => {
@@ -462,8 +469,8 @@ function ForgotUndo({ call, env }: { call: ActionCall; env: ActionEnv }) {
     bridge
       .invoke({ type: "undoForgottenMemory", ...item, stamp: gatewayStamp(state.connection) })
       .then(
-        () => setSaid(FORGOTTEN_PUT_BACK),
-        (error: unknown) => setSaid(error instanceof Error ? error.message : String(error)),
+        () => setRestored(true),
+        (error: unknown) => setFailure(error instanceof Error ? error.message : String(error)),
       )
       .finally(() => {
         setBusy(false);
