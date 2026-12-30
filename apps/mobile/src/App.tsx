@@ -192,6 +192,7 @@ type TaskRoute = Extract<Route, { name: "task" }>;
 type NewRoute = Extract<Route, { name: "new" }>;
 /** What one visit to a task's chat opens at: a Search result, or a Messaged card's run. */
 type Visit = {
+  compose?: true;
   at?: Extract<SearchTarget, { kind: "message" }> | null;
   arrive?: { key: string; runId: string } | null;
 };
@@ -318,8 +319,8 @@ function botJson(text: string) {
 function workRoute(state: ClawtrateState, row: WorkRow, from: WorkList): Route {
   return row.task
     ? {
-        ...conversationRoute(state, row.task, from),
-        ...("question" in row ? { question: row.question } : {}),
+        ...conversationRoute(state, row.chat ?? row.task, from),
+        ...(row.chat ? { question: null } : "question" in row ? { question: row.question } : {}),
       }
     : { name: "new", botId: row.bot.id, key: null, from };
 }
@@ -1334,6 +1335,7 @@ function Screens({
           covered={!focused}
           autoFocus={
             route.name === "new" ||
+            route.compose === true ||
             ("write" in route && route.write && !openedFile) ||
             ("app" in route && !!route.app)
           }
@@ -1346,6 +1348,23 @@ function Screens({
           arrive={arrive?.key === task.key ? arrive : null}
           onOpenTask={(target: OpenTarget) => {
             if (target.key === task.key) return;
+            if (target.messageId || target.compose) {
+              const { botId, key, messageId } = target;
+              return push({
+                ...conversationRoute(client.store.get(), target, "message"),
+                ...(target.compose && { compose: true }),
+                at: messageId
+                  ? {
+                      kind: "message",
+                      botId,
+                      key,
+                      messageId,
+                      said: "Showing the answer",
+                      query: "",
+                    }
+                  : null,
+              });
+            }
             if (
               (under?.name === "task" || under?.name === "new") &&
               (under.params as TaskRoute | NewRoute).key === target.key

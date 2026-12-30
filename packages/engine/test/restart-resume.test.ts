@@ -920,6 +920,26 @@ describe("only the engine an update ends on runs work", () => {
     await expect.poll(() => agent.counts.started).toBe(2);
   }, 30_000);
 
+  it("#6441: the shell says that a message waits for the update that still watches this start, until it decides", async () => {
+    const clock = manualClock();
+    clock.jump(1_000_000);
+    const { home, taskId, root, pending } = await switchedWithoutMigrating(clock);
+    updateLock(root);
+    const agent = scripted([say("First done"), say("Second done")]);
+    const engine = await start(home, agent.agents, { clock, version: "2.0.0", programRoot: root });
+    const peer = await owner(engine.port);
+    peer.send({ t: "follow", stream: "shell" });
+    await until(peer, (frame) => frame.t === "shell" && frame.runsHeld === true);
+    await command(peer, "message.send", { taskId, text: "Second" });
+    await onFor(clock, 15_000);
+    expect(agent.counts).toEqual({ opened: 0, started: 0 });
+    retireSwitch(home, pending);
+    await onFor(clock, ACTIVATION_LOOK_MS);
+    await until(peer, (frame) => frame.t === "shell" && !("runsHeld" in frame));
+    await allEnded(engine, taskId, 2);
+    expect(agent.agent.started.map((turn) => turn.text)).toEqual(["First", "Second"]);
+  }, 30_000);
+
   it("takes the switch an update that died left, under its lock, and runs its work once", async () => {
     const clock = manualClock();
     clock.jump(1_000_000);

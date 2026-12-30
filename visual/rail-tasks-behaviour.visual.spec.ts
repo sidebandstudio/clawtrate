@@ -916,6 +916,9 @@ test("F-022 #6366: a read-only viewer keeps the dot of a chat another device mar
   await open("Disk almost full on the media box");
   await expect(row.locator(".unread-dot")).toHaveCount(1);
   await open("Weekly backup check");
+  await expect(
+    page.getByText("Yes. Last night's backup finished at 3:25 AM.", { exact: true }),
+  ).toBeVisible();
   await open("Disk almost full on the media box");
   await expect(row.locator(".unread-dot")).toHaveCount(0);
 });

@@ -36,7 +36,15 @@ import type { ChatFiles } from "./service-files.ts";
 import { withoutMissing } from "./commands.ts";
 import type { FromChannel, NotRead } from "./reading.ts";
 import { broughtIn, forgetRemovedPeople } from "./tables.ts";
-import { ACCOUNT_CARD, ALLOW_REQUEST, ANSWER_FIRST, canAskFor, workLine } from "./work.ts";
+import {
+  ACCOUNT_CARD,
+  ALLOW_REQUEST,
+  ANSWER_FIRST,
+  canAskFor,
+  FILE_NOT_SENT,
+  fileHeldBack,
+  workLine,
+} from "./work.ts";
 
 /** An event leaves the record this long after it came, and a message this old is never taken. */
 export const EVENTS_KEPT_MS = 30 * 24 * 60 * 60_000;
@@ -1675,6 +1683,7 @@ export class Chat {
       .filter((each) => each.role === "bot" && each.turnId === turn.id && each.progress !== true);
     const files = said.flatMap(({ file }) => file ?? []);
     const words = said.map((each) => each.text.trim()).filter((text) => text !== "");
+    if (fileHeldBack(this.#state, turn.id)) words.push(FILE_NOT_SENT);
     const text = words.join("\n\n") || files.map(({ name }) => name).join(", ");
     return text === "" ? undefined : { text, files };
   }

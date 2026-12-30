@@ -23,7 +23,7 @@ import {
   ALLOWED_LABEL,
   allowedAskedLine,
   allowedLead,
-  readPermission,
+  mayNotAskAgain,
   ASK_FIRST_GROUP,
   askFirstAround,
   askFirstLead,
@@ -378,7 +378,7 @@ export function BotRules({
               bot.permissions !== "full",
               decides,
               hasAskRule(bot),
-              bot.allowed.some(readPermission),
+              bot.allowed.some((action) => mayNotAskAgain(action, bot.rules)),
             )}
           </p>
           <AllowedList

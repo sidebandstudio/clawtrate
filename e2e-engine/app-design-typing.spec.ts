@@ -108,7 +108,7 @@ test("#7316: words typed in an app stay when another device chooses its new desi
   }
 });
 
-test("#7855: Open in Apps protects the form in the chat and leaves a different unfinished entry in Apps alone", async ({
+test("#7855: Open in Apps keeps the form in the chat for the way back and leaves a different unfinished entry in Apps alone", async ({
   page,
 }) => {
   // This check needs the card make_app hands over in the chat. Allow for its design check.
@@ -137,25 +137,17 @@ test("#7855: Open in Apps protects the form in the chat and leaves a different u
     const chat = card.frameLocator("iframe").getByLabel("Job");
     const view = page.getByTestId("apps-view");
     const apps = view.frameLocator("iframe").getByLabel("Job");
-    const ask = page.getByRole("alertdialog", { name: "Open in Apps?" });
     await chat.fill("Water the beans");
     await open.click();
-    await expect(ask.getByRole("button", { name: "Keep editing" })).toBeFocused();
-    await page.keyboard.press("Escape");
-    await expect(chat).toHaveValue("Water the beans");
-    await chat.fill("");
-    await open.click();
+    await expect(apps).toHaveValue("");
     await apps.fill("Prune roses");
     await view.getByRole("button", { name: "Back to apps" }).click();
     await view.getByRole("button", { name: "Back to conversation" }).click();
+    await expect(chat).toHaveValue("Water the beans");
 
     await page.setViewportSize({ width: 390, height: 844 });
     await chat.fill("Buy seeds");
     await open.click();
-    await ask.getByRole("button", { name: "Keep editing" }).click();
-    await expect(chat).toHaveValue("Buy seeds");
-    await open.click();
-    await ask.getByRole("button", { name: "Open in Apps" }).click();
     await expect(apps).toHaveValue("Prune roses");
     const { records } = await seedCommand<AppRecordsPage>(url, (stamp, state) => ({
       type: "readAppRecords",

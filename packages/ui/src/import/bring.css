@@ -68,7 +68,7 @@ p.fr-line.bring-folder-note {
   }
 }
 
-.bring-sheet p.bring-fine {
+.bring-sheet p:is(.bring-fine, .b-hint) {
   margin: 12px 4px 0;
 }
 
