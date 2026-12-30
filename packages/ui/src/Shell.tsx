@@ -4,7 +4,6 @@ import {
   callSteps,
   gatewayStamp,
   mapSessionRow,
-  MAX_BOTS,
   NO_SUCH_TASK,
   NOT_OPEN_IN_VIEW,
   waitsForMark,
@@ -258,6 +257,7 @@ import { availableScreen, engineMachine, hereOf } from "./format.ts";
 import { haptic } from "./haptics.ts";
 import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
 import { forgetRemovedSheets } from "./kept-sheets.ts";
+import { allBotsListed } from "./whole-lists.ts";
 import { addedInUse, onSavedMachine, useHeldChatLink, useWait } from "./OtherComputer.tsx";
 import { WaitFigure } from "./WaitScene.tsx";
 import { openFoldsAround } from "./folds.ts";
@@ -931,23 +931,24 @@ export function Shell({
   // on this engine. One for a bot removed, or made again under its id, is never offered.
   const heldAsk = bot ? heldAskFor(setupAsks, state, bot.id) : null;
   const setupAsk = heldAsk?.ask ?? null;
-  // An offer stands only for a bot the gateway still lists, as it made it. A list cut at its bound
-  // doesn't say a bot past it is gone.
+  // An offer stands only for a bot the gateway still lists, as it made it. Under a cover `state` has
+  // none of them.
   const botsRead = state.discovery.botsRead;
+  const allBots = allBotsListed(read);
   useEffect(() => {
     const scope = offerScope(botsRead);
-    if (scope && state.bots.length < MAX_BOTS) keepSetupOffers(scope, state.bots);
-  }, [botsRead, state.bots]);
+    if (scope && allBots && !covered) keepSetupOffers(scope, state.bots);
+  }, [botsRead, state.bots, allBots, covered]);
   // What nothing ended goes once its time is over, wherever it was typed.
   useEffect(() => void wordKeys(), []);
   // What was typed for a bot deleted since goes at the first read of its engine's bots.
   const allRead = read.discovery.botsRead?.gatewayId;
   useEffect(() => {
     if (allRead && allRead === gatewayId) {
-      endGone(allRead, read.bots);
+      endGone(allRead, read.bots, allBots);
       endRequests(allRead, read.bots);
     }
-  }, [allRead, gatewayId, read.bots]);
+  }, [allRead, gatewayId, read.bots, allBots]);
   useEffect(() => {
     if (connectedNow && allRead && allRead === gatewayId) void sendKeptEntries(bridge);
   }, [connectedNow, allRead, gatewayId, read.apps, bridge]);
@@ -960,7 +961,7 @@ export function Shell({
       read.connection.status,
       read.connection.saved,
       read.connection.hello,
-      allRead,
+      allBots,
       read.bots,
       teamsRead,
       routinesRead,

@@ -30,6 +30,12 @@ static void look(const char *program, double x, double y) {
     fclose(file);
 }
 
+static int closed(const char *program) {
+    char path[PATH_MAX];
+    snprintf(path, sizeof(path), "%.*s/closed", (int)(strrchr(program, '/') - program), program);
+    return access(path, F_OK) == 0;
+}
+
 int main(int argc, char *argv[]) {
     if (argc == 1) return puts("ready") < 0;
     int command;
@@ -37,14 +43,17 @@ int main(int argc, char *argv[]) {
         double x = -1, y = -1;
         if (command == 'p' && scanf("%lf %lf%*c", &x, &y) != 2) return 1;
         if (command == 'u') puts("0 0 0 0 0 60.000");
-        // Always the same windows here: the tests of a change have a Mac in memory.
+        // The same windows until the driver's stand-in closes the one in front: the file `closed`.
         else if (command == 'w') {
             int points;
             if (scanf("%d", &points) != 1) return 1;
             for (int i = 0; i < points; i++)
                 if (scanf("%lf %lf", &x, &y) != 2) return 1;
             getchar();
-            printf("501 1 1 0;1 0 0 9999 9999 1|%s|0 0 0 0 0 0 60.000 0\n", points == 2 ? "1 1" : points ? "1" : "");
+            int id = closed(argv[0]) ? 2 : 1;
+            printf("501 1 1 0;%s2 0 0 9999 9999 1|", id == 1 ? "1 0 0 9999 9999 1;" : "");
+            for (int i = 0; i < points; i++) printf(i ? " %d" : "%d", id);
+            puts("|0 0 0 0 0 0 60.000 0");
         }
         else if (command != 'p' && command != 'k') puts("ready");
         else {

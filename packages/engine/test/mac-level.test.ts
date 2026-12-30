@@ -389,6 +389,36 @@ describe("#4657: the engine's rules for View only", () => {
     expect(await e.cards(taskId)).toEqual([]);
   });
 
+  it("#7296: the bot is told in plain words that an app isn't in front, and that nobody can say where a press went", async () => {
+    const stand = standInMac("iVBORw0KGgoB");
+    stand.mac.focus = "TextEdit";
+    const e = await engineOn(stand.host);
+    await e.set(true);
+    const { use } = await e.working();
+    expect(await use(LOOK)).toMatchObject({ error: false });
+    // Clawtrate's own window, where the pointer only moves to.
+    expect(await use({ action: "move", x: 40, y: 40 })).toEqual({
+      said:
+        "The app there isn't the one in front on studio, so this wasn't sent. Bring it to the " +
+        "front with cmd+tab or cmd+space, then take a fresh screenshot.",
+      error: true,
+    });
+    expect(stand.landed).toEqual([]);
+    stand.mac.over = { id: 9, x: 100 };
+    expect(await use(LOOK)).toMatchObject({ error: false });
+    stand.mac.pressing = () => delete stand.mac.over;
+    expect(await use(CLICK)).toEqual({
+      said:
+        "This was sent, but Clawtrate couldn't tell where it landed on studio. The window may have " +
+        "moved, closed or been covered. Take a fresh screenshot, and don't repeat the action " +
+        "before you have looked.",
+      error: true,
+    });
+    const typing = await use({ action: "type", text: "hello" });
+    expect(typing.said).toContain("so this wasn't sent");
+    expect(stand.landed).toHaveLength(1);
+  });
+
   it("#4657: to View and control clears the standing yes and every Allow for this task, so the next use asks once", async () => {
     const e = await engineOn(mac());
     const one = await e.working();

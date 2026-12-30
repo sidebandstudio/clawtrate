@@ -57,6 +57,14 @@ const SENTENCES: Record<keyof ReturnType<typeof computerWords>, [string, string]
     "Screen capture needs confirmation on studio.",
     "Screen capture needs confirmation on the bot's computer.",
   ],
+  elsewhere: [
+    "This was sent, but Clawtrate couldn't tell where it landed on studio. The window may have moved, closed or been covered. Take a fresh screenshot, and don't repeat the action before you have looked.",
+    "This was sent, but Clawtrate couldn't tell where it landed on the bot's computer. The window may have moved, closed or been covered. Take a fresh screenshot, and don't repeat the action before you have looked.",
+  ],
+  behind: [
+    "The app there isn't the one in front on studio, so this wasn't sent. Bring it to the front with cmd+tab or cmd+space, then take a fresh screenshot.",
+    "The app there isn't the one in front on the bot's computer, so this wasn't sent. Bring it to the front with cmd+tab or cmd+space, then take a fresh screenshot.",
+  ],
   dialog: [
     "A person needs to answer the dialog on studio.",
     "A person needs to answer the dialog on the bot's computer.",
