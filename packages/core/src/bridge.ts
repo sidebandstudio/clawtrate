@@ -3656,8 +3656,8 @@ const MAX_CALL_VOICE_CHARS = 100;
 /** The longest file path a command may name. */
 const MAX_FILE_PATH_CHARS = 4096;
 /** The engine's own bounds on a skill: its name, description and file (`skill-edits.ts`). */
-const MAX_SKILL_DESCRIPTION_CHARS = 1024;
-const MAX_SKILL_FILE_BYTES = 1024 * 1024;
+export const MAX_SKILL_DESCRIPTION_CHARS = 1024;
+export const MAX_SKILL_FILE_BYTES = 1024 * 1024;
 /** Bots one share may name at once. */
 const MAX_BOTS_SHARED_WITH = 200;
 
@@ -3777,8 +3777,10 @@ function count(value: unknown, max: number, what: string): number {
  * last reported them, or null before it has reported any.
  */
 export type BotSkills = {
-  own: { name: string; editable: boolean; shared?: true }[];
+  own: { name: string; editable: boolean; shared?: true; description?: string }[];
   agent: { name: string; description: string | null }[] | null;
+  /** How shared skills stand with this bot after its last run, when available. */
+  standings?: (SkillStanding & { skillId: string })[];
   /** The shared skills the bot's last run didn't bring it, each with why. */
   left?: { name: string; why: string }[];
   /** Its own skills that wait in its archive, missing when none does. */
