@@ -4001,9 +4001,9 @@ export interface ShellTask extends Task {
   cutOff?: true;
   /**
    * How its last run ended, where its `status` doesn't say: `time-limit`, the engine stopped it at
-   * the turn limit, while it is `stopped`; `handed-on`, it only started the task that does the work
-   * (`start_task`), while it is `done`, or its `lastRun` is `finished`. An app from before it
-   * ignores it.
+   * the turn limit, while it is `stopped`, or its `lastRun` is `failed`; `handed-on`, it only
+   * started the task that does the work (`start_task`), while it is `done`, or its `lastRun` is
+   * `finished`. An app from before it ignores it.
    */
   endedAs?: "time-limit" | "handed-on";
   /**
@@ -4021,8 +4021,9 @@ export interface ShellTask extends Task {
   notTriedAgain?: { turnId: string; at: number; moved?: true };
   /**
    * With `openRequests` in it: how its last run ended, which its `status` can't say while an earlier
-   * run's request keeps it waiting. Absent for a stopped run. `asks`: a request of its own is open.
-   * An app from before it ignores it.
+   * run's request keeps it waiting. Absent for a run a person stopped; one the turn limit stopped is
+   * `failed`, with `endedAs`. `asks`: a request of its own is open. An app from before it ignores
+   * it.
    */
   lastRun?: { turnId: string; status: "finished" | "failed"; asks?: true };
   /**

@@ -329,7 +329,10 @@ function openRequests(db: DatabaseSync): {
 const HANDED_ON = `handoffs.tool = 'start_task' AND handoffs.reply_back IN (1, ${TASK_ONLY})
   AND handoffs.turn_id IS NOT NULL`;
 
-/** How the last run of a task with these open requests ended (`ShellTask.lastRun`). */
+/**
+ * How the last run of a task with these open requests ended (`ShellTask.lastRun`). One the time limit
+ * stopped is `failed` there, as nobody asked for that; one a person stopped leaves none.
+ */
 function lastRunOf(
   db: DatabaseSync,
   taskId: string,
@@ -338,19 +341,22 @@ function lastRunOf(
   if (open.length === 0) return undefined;
   const last = stmt(
     db,
-    `SELECT turns.id, turns.status, turns.failure_kind, EXISTS (SELECT 1 FROM handoffs
+    `SELECT turns.id, turns.status, turns.stop_reason, turns.failure_kind,
+       EXISTS (SELECT 1 FROM handoffs
          WHERE handoffs.source_turn_id = turns.id AND ${HANDED_ON}) AS handed_on FROM turns
        JOIN messages ON messages.id = turns.message_id AND messages.source IS NULL
      WHERE turns.task_id = ? AND turns.status IN ('finished', 'failed', 'stopped')
      ORDER BY turns.rowid DESC LIMIT 1`,
   ).get(taskId);
-  if (last === undefined || last.status === "stopped") return undefined;
+  const limited = last?.status === "stopped" && last.stop_reason === "limit";
+  if (last === undefined || (last.status === "stopped" && !limited)) return undefined;
   const turnId = String(last.id);
-  const status = last.status === "failed" ? "failed" : "finished";
+  const status = last.status === "failed" || limited ? "failed" : "finished";
   const asks = open.some((each) => each.turnId === turnId);
   return {
     lastRun: { turnId, status, ...(asks && { asks }) },
     ...(last.failure_kind === "machine-away" && { cutOff: true }),
+    ...(limited && { endedAs: "time-limit" }),
     ...(status === "finished" && last.handed_on === 1 && { endedAs: "handed-on" }),
   };
 }
