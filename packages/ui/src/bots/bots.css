@@ -4018,3 +4018,23 @@ pre.instructions-text {
 .b-deleted-bots {
   margin-top: 28px;
 }
+
+.b-project {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  overflow-wrap: anywhere;
+}
+.b-project .b-field,
+.b-project .b-hint {
+  margin: 0;
+  min-width: 0;
+}
+.b-sheet .b-project .b-field textarea.input {
+  height: auto;
+  min-height: 5lh;
+  max-height: 30vh;
+  overflow-y: auto;
+  field-sizing: content;
+}

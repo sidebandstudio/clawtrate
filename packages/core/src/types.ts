@@ -2732,6 +2732,8 @@ export type ClawtrateState = {
   cantMakeBots?: true;
   /** The engine holds a bot to what the person saw (`ReviewedStart`); absent from one before that. */
   reviewsStarts?: true;
+  /** This connection may preview a project on this engine for New bot. */
+  projectFolders?: true;
   /** On the engine, the import running there, while one runs. */
   engineImport?: EngineImport;
   /** On an engine that moves this computer's bots to another it joined: whether it has, and the move. */

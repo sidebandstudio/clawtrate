@@ -129,6 +129,7 @@ export const IMPORT_KINDS: ReadonlySet<string> = new Set([
   "import.undo.bot",
   "import.undo.task",
   "import.homes",
+  "bot.folder.preview",
   "import.preview",
   "import.result",
   "import.started",

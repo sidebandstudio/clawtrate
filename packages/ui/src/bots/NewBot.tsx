@@ -14,6 +14,7 @@ import type {
   GatewayAccount,
   HostInfo,
   ReadStamp,
+  ProjectFolder,
 } from "@clawtrate/core";
 import {
   DEFAULT_MODEL,
@@ -133,6 +134,7 @@ import {
   type UnsentDraft,
 } from "./first-request-window.ts";
 import { AgentUpdate } from "../setup/FirstRun.tsx";
+import { FromFolder } from "./FromFolder.tsx";
 import { FirstRequestField } from "./FirstRequestField.tsx";
 import { asksNotYetFact } from "@clawtrate/engine/ask-words";
 import { AskFirstChoice } from "./AskFirstChoice.tsx";
@@ -524,6 +526,19 @@ export function NewBot({
   const shown = draft.picture ?? STARTER;
   const previewRef = useRef<HTMLSpanElement>(null);
   const admin = connection.canManage && (!homeId || connection.canOperate);
+  // Folder suggestions stay separate from the form saved on every keystroke. Removing
+  // the folder, closing or changing computers leaves the person's original form intact.
+  const [project, setProject] = useState<ProjectFolder | null>(null);
+  const [readingFolder, setReadingFolder] = useState(false);
+  const editedName = useRef(false);
+  const editedJob = useRef(false);
+  const mayPreview = state.projectFolders === true && canSubmitHere && admin && !draft.suggested;
+  if (project && !mayPreview) {
+    setProject(null);
+    if (!first) setStepState("look");
+  }
+  const formName = project?.name ?? draft.name;
+  const formJob = project?.job ?? draft.job;
   // The computer the bots run on.
   const computer = connection.computer ?? "this computer";
   // The one chosen for this bot, which the window may not be on yet; undefined while unknown.
@@ -605,6 +620,10 @@ export function NewBot({
     });
   const chooseHome = async (id: string) => {
     if (pending.current || (id === homeId && canSubmitHere)) return;
+    if (project) {
+      setProject(null);
+      setStepState("look");
+    }
     // Back on the same machine, what was chosen or sent there stays as shown.
     setDraft((was) => ({ ...was, homeId: id, ...(id === homeId ? {} : unchosen) }));
     setCreateRefused(null);
@@ -687,8 +706,8 @@ export function NewBot({
   // Past the look only with a job: the bot is never made without one by this path.
   const toAccount = () => {
     // Not on with a name the engine refused, until it is edited.
-    if (pictureBusy || nameRefused !== null) return;
-    if (!jobGiven(draft.job)) {
+    if (readingFolder || pictureBusy || nameRefused !== null) return;
+    if (!jobGiven(formJob)) {
       setJobMissing(true);
       jobRef.current?.focus();
       return;
@@ -969,7 +988,7 @@ export function NewBot({
 
   const idea = draft.jobs?.selected;
   const suggestedName = !first && idea && !nameTaken(bots, "", idea) ? idea : "";
-  const name = draft.name.trim() || suggestedName || (first ? FIRST_BOT_NAME : "New bot");
+  const name = formName.trim() || suggestedName || (first ? FIRST_BOT_NAME : "New bot");
   const providerOf = (value: string | null) =>
     accounts.accounts.find((a) => a.id === value)?.provider ?? null;
   const provider = first
@@ -1156,7 +1175,7 @@ export function NewBot({
             ? (firstChoice?.account ?? null)
             : (accounts.accounts.find((each) => each.id === draft.account) ?? null),
           computer,
-          first && ticked.length > 0 ? "these bots" : draft.name.trim() || undefined,
+          first && ticked.length > 0 ? "these bots" : formName.trim() || undefined,
         )
       : null;
   const firstNoted =
@@ -1297,9 +1316,16 @@ export function NewBot({
    * `request`: what a Create that goes by itself sends: what its press sent, and nothing since.
    */
   const create = async (ask = false, request = ask ? (draft.request ?? "") : "") => {
+    if (readingFolder) return;
     const sent = first
-      ? { ...firstSent(), request }
-      : { ...draft, name: draft.name.trim() || suggestedName, effort: shownEffort, request };
+      ? { ...firstSent(), job: formJob, request }
+      : {
+          ...draft,
+          job: formJob,
+          name: formName.trim() || suggestedName,
+          effort: shownEffort,
+          request,
+        };
     // What this press chooses to make. A held Create goes with its own press's choices, and only
     // while they can still be sent: never a bot that differs from the one pressed for.
     const permissions = canAskFirst ? permitted : "full";
@@ -1321,6 +1347,7 @@ export function NewBot({
             reviewed,
             effort: sent.effort,
             ...(jobGiven(sent.job) ? { job: cleanJob(sent.job) } : {}),
+            ...(project ? { instructions: project.instructions } : {}),
             permissions,
             ...(first && startersShown && ticked.length > 0 ? { starters: ticked } : {}),
             // On another computer it is a bot like any other: the card isn't there.
@@ -1712,20 +1739,57 @@ export function NewBot({
       <CloseIcon />
     </button>
   );
+  const folder = mayPreview && (
+    <FromFolder
+      key={openedOn}
+      state={state}
+      busy={readingFolder}
+      onBusy={setReadingFolder}
+      disabled={preparing || held}
+      project={project}
+      change={(next) => {
+        if (!next || project) {
+          if (!next) setNameRefused(null);
+          return setProject(next);
+        }
+        const current = latest.current;
+        setNameRefused(null);
+        setProject({
+          ...next,
+          name:
+            editedName.current ||
+            (current.name.trim() && !(first && current.name === FIRST_BOT_NAME))
+              ? current.name
+              : next.name,
+          job: editedJob.current || jobGiven(current.job) ? current.job : next.job,
+        });
+      }}
+    />
+  );
+  const editName = (value: string) => {
+    if (project) setProject({ ...project, name: value });
+    else {
+      editedName.current = true;
+      setDraft((was) => ({ ...was, name: value }));
+    }
+    setNameRefused(null);
+  };
   const jobLabel = (
     <div className="b-job-label">
       <label htmlFor="b-job">{JOB_PROMPT}</label>
-      <Select
-        label="Choose a job"
-        labelShown={false}
-        value={idea ?? ""}
-        choices={[
-          { value: "", label: "Write my own" },
-          ...JOB_IDEAS.map(({ title }) => ({ value: title, label: title })),
-        ]}
-        disabled={preparing || held}
-        onChoose={(title) => setDraft((was) => ({ ...was, ...chooseJob(was, title) }))}
-      />
+      {!project && (
+        <Select
+          label="Choose a job"
+          labelShown={false}
+          value={idea ?? ""}
+          choices={[
+            { value: "", label: "Write my own" },
+            ...JOB_IDEAS.map(({ title }) => ({ value: title, label: title })),
+          ]}
+          disabled={preparing || held}
+          onChoose={(title) => setDraft((was) => ({ ...was, ...chooseJob(was, title) }))}
+        />
+      )}
     </div>
   );
   // Runs on owns the choice. Back shows what this draft would do, including a blocked choice.
@@ -1735,7 +1799,7 @@ export function NewBot({
       : permitted === "full"
         ? worksFreeLine(runsOn)
         : (cantAsk ?? askFirstLine(name, provider, true));
-  const missingJob = jobMissing && !jobGiven(draft.job);
+  const missingJob = jobMissing && !jobGiven(formJob);
   // New bot's job field. First setup offers the same one, which may be left empty there.
   const jobField = (optional: boolean) => (
     <textarea
@@ -1746,7 +1810,7 @@ export function NewBot({
       rows={optional ? 1 : 2}
       maxLength={MAX_BOT_JOB_CHARS}
       placeholder={JOB_EXAMPLE}
-      value={draft.job}
+      value={formJob}
       disabled={preparing || held}
       aria-invalid={missingJob || undefined}
       aria-describedby={
@@ -1758,7 +1822,14 @@ export function NewBot({
           .filter(Boolean)
           .join(" ") || undefined
       }
-      onChange={(event) => setDraft((was) => ({ ...was, job: event.target.value }))}
+      onChange={(event) => {
+        const job = event.target.value;
+        if (project) setProject({ ...project, job });
+        else {
+          editedJob.current = true;
+          setDraft((was) => ({ ...was, job }));
+        }
+      }}
       onKeyDown={(event) => {
         if (event.key === "Enter" && !event.shiftKey && !composing(event)) {
           event.preventDefault();
@@ -1890,6 +1961,7 @@ export function NewBot({
     const making = startersShown ? ticked.length + 1 : 1;
     const asking = requestGiven(draft.request ?? "");
     const createOff =
+      readingFolder ||
       preparing ||
       !canSubmitHere ||
       !admin ||
@@ -1922,9 +1994,9 @@ export function NewBot({
                   autoComplete="off"
                   maxLength={40}
                   placeholder={FIRST_BOT_NAME}
-                  value={draft.name}
+                  value={formName}
                   disabled={preparing || held}
-                  onChange={(event) => setDraft((was) => ({ ...was, name: event.target.value }))}
+                  onChange={(event) => editName(event.target.value)}
                 />
               </label>
               <div className="b-field">
@@ -1936,6 +2008,7 @@ export function NewBot({
                   </p>
                 )}
               </div>
+              {folder}
               <AccountChoices
                 label="Subscription"
                 list={accounts.accounts}
@@ -1964,7 +2037,7 @@ export function NewBot({
               {accounts.accounts.length > 0 && (
                 <FirstRequestField
                   bot={name}
-                  job={draft.job}
+                  job={formJob}
                   request={draft.request ?? ""}
                   plain={plainCreate}
                   count={making}
@@ -2093,20 +2166,17 @@ export function NewBot({
           autoComplete="off"
           maxLength={40}
           placeholder={suggestedName || "Name"}
-          value={draft.name}
+          value={formName}
           aria-invalid={nameRefused ? true : undefined}
           data-refused={nameRefused ? "" : undefined}
           aria-describedby={nameRefused ? "b-name-error" : undefined}
-          onChange={(event) => {
-            setDraft((was) => ({ ...was, name: event.target.value }));
-            setNameRefused(null);
-          }}
+          onChange={(event) => editName(event.target.value)}
           onKeyDown={(event) => {
             if (composing(event)) return;
             if (event.key === "Enter") {
               event.preventDefault();
               // On to the job while it's empty; else on, but not while a picture is being read.
-              if (!jobGiven(draft.job)) jobRef.current?.focus();
+              if (!jobGiven(formJob)) jobRef.current?.focus();
               else toAccount();
             }
           }}
@@ -2128,6 +2198,7 @@ export function NewBot({
             {jobPermission}
           </p>
         )}
+        {folder}
         <AvatarPicker
           draft={shown}
           onChange={(picture) => setDraft((was) => ({ ...was, picture }))}
@@ -2141,7 +2212,7 @@ export function NewBot({
         className="button"
         data-variant="primary"
         data-size="lg"
-        disabled={pictureBusy || nameRefused !== null}
+        disabled={readingFolder || pictureBusy || nameRefused !== null}
         onClick={toAccount}
       >
         {pictureBusy ? "Reading the picture…" : "Next"}
@@ -2351,7 +2422,7 @@ export function NewBot({
         {admin && !loading && accounts.accounts.length > 0 && (
           <FirstRequestField
             bot={name}
-            job={draft.job}
+            job={formJob}
             request={draft.request ?? ""}
             disabled={preparing}
             onChange={(request) => setDraft((was) => ({ ...was, request }))}
@@ -2443,7 +2514,7 @@ export function NewBot({
         : !draft.account ||
           !listedChoice ||
           !draft.model ||
-          !jobGiven(draft.job) ||
+          !jobGiven(formJob) ||
           cantAsk !== null);
     foot = !showAccounts ? (
       waitingForHome()

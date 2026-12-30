@@ -23,6 +23,7 @@ import { diskNames, linkBotSkills, removeHalfMade, skillLinksEnded } from "./bot
 import { prepareFolderReads } from "./bots/hold-windows.ts";
 import { keepBefore, keepCutOff, keepRun, lookBefore, lookOutside } from "./bots/changes.ts";
 import { readSkills } from "./bots/learned.ts";
+import { readProjectFolder } from "./bots/from-folder.ts";
 import { settingChange } from "./bots/own-settings.ts";
 import { createOwnSkills } from "./bots/own-skills.ts";
 import { type CantAskYet, notYetThere } from "./bots/ask-words.ts";
@@ -1130,7 +1131,21 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...t3CodeReaders(t3Code),
         ...(importFrom === undefined
           ? IMPORT_UNAVAILABLE.readers
-          : importReaders({ record, importFrom, engineHome: folder, botsRoot })),
+          : {
+              ...importReaders({ record, importFrom, engineHome: folder, botsRoot }),
+              "bot.folder.preview": async ({ path }: Payload) => {
+                const homes = held.view((state) =>
+                  state.subscriptions().flatMap(({ home }) => (home ? [home] : [])),
+                );
+                const value = await readProjectFolder(path, {
+                  ...importFrom,
+                  excluded: [folder, botsRoot, ...homes],
+                });
+                return value
+                  ? { value }
+                  : { refused: "Choose a project folder you can open on this computer." };
+              },
+            }),
       },
       callers: {
         ...accounts.callers,

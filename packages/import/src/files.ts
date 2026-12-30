@@ -9,6 +9,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  readSync,
   statSync,
   type BigIntStats,
   type Dirent,
@@ -201,9 +202,11 @@ export function readText(
   rel: string,
   maxBytes: number,
   folders: readonly SeenFolder[] = [],
+  strict = false,
 ): string | undefined {
   const found = findInside(root, rel);
-  if (!isFile(found) || found.stat.size > maxBytes) return undefined;
+  if (!isFile(found) || found.stat.size > maxBytes || (strict && found.stat.nlink !== 1))
+    return undefined;
   let fd: number;
   try {
     fd = openSync(found.path, OPEN_PLAIN);
@@ -217,7 +220,18 @@ export function readText(
     const opened = fstatSync(fd, { bigint: true });
     if (!unchanged(folders)) return undefined;
     const why = whyNotThatFile(found.path, opened);
-    return why === undefined || why === WHY.hardLink ? readFileSync(fd, "utf8") : undefined;
+    if (!strict)
+      return why === undefined || why === WHY.hardLink ? readFileSync(fd, "utf8") : undefined;
+    // A project preview only takes plain UTF-8, even if the file grew after the first look.
+    if (why !== undefined || opened.size > maxBytes) return undefined;
+    const bytes = Buffer.alloc(maxBytes + 1);
+    let size = 0;
+    while (size <= maxBytes) {
+      const count = readSync(fd, bytes, size, bytes.length - size, null);
+      if (!count) return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, size));
+      size += count;
+    }
+    return undefined;
   } finally {
     closeSync(fd);
   }

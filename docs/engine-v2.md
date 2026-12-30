@@ -2341,6 +2341,12 @@ Calls, scope `manage` as `bot.skill.add`. Who did each is the connection's (`Cal
 
 ### A new bot's files
 
+**From a folder.** Where the engine offers imports, the shell gives `projectFolders` to connections that can read `import.homes`. The same permission applies to `bot.folder.preview` with `{ path }`. It needs `manage`, and with a team it belongs to the original owner alone. A paired device outside a team can use it with `manage`.
+
+The [project reader](../packages/engine/src/bots/from-folder.ts) resolves the chosen folder once and returns its path, suggested name, job and instructions, the files used and what it left out. It refuses engine and bot folders, agent homes and hidden folders directly inside the person's home. It reads up to 64 KiB per file and checks the first 32 entries in `skills`. A link inside the project is left out. It quotes file references in the suggested instructions so the agent won't load them on a later run.
+
+The preview makes no record. Create sends the reviewed words through `bot.create`. The suggested path and skill descriptions are editable parts of the instructions. The engine never goes back to the project to create the bot.
+
 `bot.create` starts the bot's `SOUL.md` with `soul`, exactly as given, or else with its `job`. A bot's job is its `SOUL.md`, one text: with a `soul` no job is needed, and a job that is not empty beside it is refused. `soul` is checked as `instructions` is, at most `SOUL_MAX_BYTES` (1 MiB), counts in `BOT_CREATE_CONTENT_MAX_BYTES` with the picture, the job and the instructions, and like them is in no event, receipt or log line.
 
 The client's short job field only edits a personality it can save without flattening or truncating the text. It checks the original job again before writing. A longer or structured personality opens through View personality. Desktop saves edits from Instructions against the original file hash. On iPhone the reader offers Markdown and selectable source. A partial or deeply nested read stays in plain text.

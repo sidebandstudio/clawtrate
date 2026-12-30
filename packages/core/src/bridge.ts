@@ -1477,6 +1477,7 @@ export type BridgeCommand =
    * folder the engine makes for it. `stamp` is where the page was read.
    */
   | { type: "addSubscription"; agent: "claude" | "codex"; name: string; stamp: GatewayStamp }
+  | { type: "previewBotFolder"; path: string; stamp: HelloStamp }
   /** New bot: its name and picture, and the account it runs on (null: the gateway chooses). */
   | {
       type: "createBot";
@@ -1489,6 +1490,7 @@ export type BridgeCommand =
       verifyAccountModel?: boolean;
       /** What the person said the bot is for: kept in its instructions (`bot-job.ts`). */
       job?: string;
+      instructions?: string;
       /** Whether it asks before changes; none is the engine's default, which asks. */
       permissions?: "full" | "ask";
       /** Where New bot was read (`GatewayStamp`); nothing is created anywhere else. */
@@ -2711,6 +2713,7 @@ export type BridgeResultByType = {
   confirmAccountHome: void;
   /** The account the new subscription is. */
   addSubscription: { profileId: string };
+  previewBotFolder: ProjectFolder;
   createBot: CreatedBot;
   dismissBotCreation: void;
   sendSetupMessage: { messageId: string; sent?: false };
@@ -4019,6 +4022,16 @@ function importPath(value: unknown): { path?: string } {
 
 /** The most bots one import may name, as the engine takes them. */
 export const MAX_IMPORT_BOTS = 500;
+
+/** Editable suggestions from one project. Only the words accepted at Create become the bot's. */
+export interface ProjectFolder {
+  path: string;
+  name: string;
+  job: string;
+  instructions: string;
+  sources: string[];
+  left: string[];
+}
 
 /** An agent kind the engine knows. Whether a bot can start on it is the engine's to say. */
 const isEngineAgent = (value: unknown): value is EngineAgentKind =>
@@ -5739,6 +5752,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         name: shortText(command.name, 128, "name"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "previewBotFolder":
+      return {
+        type: "previewBotFolder",
+        path: shortText(command.path, 4096, "folder"),
+        stamp: phoneStampOf(command.stamp),
+      };
     case "createBot":
       return {
         type: "createBot",
@@ -5761,6 +5780,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.job === undefined
           ? {}
           : { job: shortText(command.job, MAX_BOT_JOB_CHARS * 4, "job") }),
+        ...(command.instructions === undefined
+          ? {}
+          : { instructions: shortText(command.instructions, 1024 * 1024, "instructions") }),
         ...(command.permissions === undefined
           ? {}
           : { permissions: oneOf(command.permissions, ["full", "ask"], "permissions") }),

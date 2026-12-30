@@ -631,6 +631,7 @@ export function foldShell(
   const savedAnswers = typeof shell.savedAnswers === "number" ? shell.savedAnswers : undefined;
   const makesNone = shell.cantMakeBots === true;
   const reviews = shell.reviewsStarts === true;
+  const projects = shell.projectFolders === true;
   const cantSetTurnLimit = shell.cantSetTurnLimit === true;
   const cantRunComputer = shell.cantRunComputer === true;
   const ownersAlone = shell.ownersAlone === true;
@@ -679,6 +680,7 @@ export function foldShell(
     elsewhere === (state.botsElsewhere === true) &&
     makesNone === (state.cantMakeBots === true) &&
     reviews === (state.reviewsStarts === true) &&
+    projects === (state.projectFolders === true) &&
     sameWork &&
     sameJoining
   )
@@ -691,6 +693,7 @@ export function foldShell(
     botsElsewhere: _elsewhere,
     cantMakeBots: _none,
     reviewsStarts: _reviews,
+    projectFolders: _projects,
     ...known
   } = others;
   const {
@@ -722,6 +725,7 @@ export function foldShell(
     ...(elsewhere && { botsElsewhere: true as const }),
     ...(makesNone && { cantMakeBots: true as const }),
     ...(reviews && { reviewsStarts: true as const }),
+    ...(projects && { projectFolders: true as const }),
     bots,
     tasksByBot: sameTasks ? state.tasksByBot : tasksByBot,
     ...(taskNews && { taskNews }),

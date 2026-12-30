@@ -119,7 +119,7 @@ function text(value: unknown, max: number, oneLine: boolean): string | undefined
 }
 
 /** What a screen doesn't show, but for the two marks that shape the emoji before them. */
-const UNSEEN =
+export const UNSEEN =
   /(?<!\p{Emoji})\ufe0f|(?<!\p{Emoji}\ufe0f?)\u200d|(?![\ufe0f\u200d])[\p{Default_Ignorable_Code_Point}\p{Bidi_Control}]/gu;
 
 /**

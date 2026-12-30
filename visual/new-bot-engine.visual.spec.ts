@@ -1532,3 +1532,59 @@ test("#3931: a lost Create waits while the window is on another machine: New bot
   expect(again).toEqual({ ...pressed!, stamp: again!.stamp });
   expect(again!.stamp.gatewayId).toBe("studio-engine");
 });
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  for (const theme of ["dark", "light"] as const) {
+    test.describe(`A project in New bot at ${size.name} in ${theme}`, () => {
+      test.use(contextFor(size, theme));
+      test("#8115: the Mac folder picker leaves a typed job and shows editable instructions and omitted files", async ({
+        page,
+      }) => {
+        await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`, theme);
+        await onEngine(page);
+        await page.keyboard.press("ControlOrMeta+n");
+        const dialog = newBot(page);
+        const choose = dialog.getByRole("button", { name: "From a folder" });
+        await expect(dialog).toBeVisible();
+        await expect(choose).toHaveCount(0);
+        await page.evaluate(() => {
+          const bridge = (window as unknown as HomesFixture).clawtrateFixture;
+          const invoke = bridge.invoke.bind(bridge);
+          bridge.chooseFolder = async () => "/Projects/Garden";
+          bridge.invoke = ((command: BridgeCommand) =>
+            command.type === "previewBotFolder"
+              ? Promise.resolve({
+                  path: command.path,
+                  name: "Garden",
+                  job: "Grow herbs.",
+                  instructions:
+                    "Check the forecast before watering.\n\nThe project is in /Projects/Garden.\nIts skills: Sowing, Plan when to plant.",
+                  sources: ["AGENTS.md", "README.md", "skills/sowing/SKILL.md"],
+                  left: ["CLAUDE.md is a link, so it was left out."],
+                })
+              : invoke(command)) as ClawtrateBridge["invoke"];
+          bridge.setState((state) => ({
+            ...state,
+            projectFolders: true,
+            connection: { ...state.connection, scopes: [...state.connection.scopes, "owner"] },
+          }));
+        });
+        const job = dialog.getByRole("textbox", { name: "What is it for?" });
+        await job.fill("Plan my vegetable garden.");
+        await choose.focus();
+        await page.keyboard.press("Enter");
+        const text = dialog.getByRole("textbox", { name: "Instructions" });
+        await expect(text).toBeFocused();
+        await expect(job).toHaveValue("Plan my vegetable garden.");
+        await expect(dialog.getByRole("textbox", { name: "Name", exact: true })).toHaveValue(
+          "Garden",
+        );
+        await picture(page, `new-bot-project-${theme}-${size.name}.png`);
+        await dialog.getByRole("button", { name: "Undo folder choice" }).click();
+        await expect(choose).toBeFocused();
+        await expect(job).toHaveValue("Plan my vegetable garden.");
+        await expect(text).toHaveCount(0);
+      });
+    });
+  }
+}

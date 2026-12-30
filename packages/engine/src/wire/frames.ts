@@ -4754,6 +4754,8 @@ export interface Shell {
   cantMakeBots?: true;
   /** It holds a bot to what the person saw (`ReviewedStart`); absent from an engine before that. */
   reviewsStarts?: true;
+  /** This connection may preview a project on this engine for New bot. */
+  projectFolders?: true;
   /**
    * With a team, to a device that is nobody's until it is marked: it reads and stops runs, and is
    * refused every other change. Its app offers none.

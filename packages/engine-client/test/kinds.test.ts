@@ -59,7 +59,7 @@ const EVERY: Record<Kind, 0> = {
   importStarted: 0, importSettle: 0, importRelease: 0,
   loadModelCatalog: 0, refreshModels: 0,
   startSignIn: 0, answerSignIn: 0, cancelSignIn: 0, dismissSignIn: 0, recheckSignIn: 0,
-  chooseSignInAccount: 0, saveApiKey: 0, setAccountLabel: 0, disconnectAccount: 0, setNewBotsStart: 0, confirmAccountHome: 0, addSubscription: 0, createBot: 0,
+  chooseSignInAccount: 0, saveApiKey: 0, setAccountLabel: 0, disconnectAccount: 0, setNewBotsStart: 0, confirmAccountHome: 0, addSubscription: 0, previewBotFolder: 0, createBot: 0,
   dismissBotCreation: 0, sendSetupMessage: 0, undoNewBot: 0, dismissNewBot: 0, readBotJob: 0,
   setBotJob: 0, finishBot: 0, changeBotAccount: 0, setBotModel: 0, moveBot: 0, putBackModel: 0,
   setBotEffort: 0, setBotFastMode: 0, setBotPermissions: 0, setBotClosedTo: 0, setBotRunLimit: 0, readBotRuns: 0, setBotWeekLimit: 0, readBotWeek: 0, setBotComputer: 0, endTaskMac: 0, setBotMacLevel: 0, setBotUsesProfile: 0, setBotRules: 0, setBotAskFirst: 0, removeAllowedAction: 0, listKeptRules: 0, removeKeptRule: 0, allowBotModel: 0, undoModelAllowed: 0,

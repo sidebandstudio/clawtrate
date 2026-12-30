@@ -146,6 +146,7 @@ export type CreateChoices = {
   reviewed?: ReviewedStart | undefined;
   effort: string | null;
   job?: string;
+  instructions?: string;
   /** Ask before changes. */
   permissions: "full" | "ask";
   /** The picture, as it was drawn for its first try; none for the one its id gives. */
@@ -178,6 +179,7 @@ export const createCommand = (choices: CreateChoices, stamp: GatewayStamp, id?: 
   model: choices.model,
   effort: choices.effort,
   ...(choices.job === undefined ? {} : { job: choices.job }),
+  ...(choices.instructions === undefined ? {} : { instructions: choices.instructions }),
   permissions: choices.permissions,
   ...(choices.reviewed && { reviewed: choices.reviewed }),
   ...(choices.proposal === undefined ? {} : { proposal: choices.proposal }),
