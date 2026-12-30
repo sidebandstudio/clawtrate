@@ -66,6 +66,7 @@ import {
   shownStamp,
   type ShownStamp,
 } from "./stamp.ts";
+import { ChatOrigin } from "./chat-origin.ts";
 import { focusNextFrame, focusUnmoved } from "./chat-focus.ts";
 import { copyText } from "./clipboard.ts";
 import {
@@ -1315,6 +1316,7 @@ export const Rail = memo(function Rail({
 }) {
   const send = useCommand();
   const bridge = useBridge();
+  const captureChat = useContext(ChatOrigin);
   const cantMakeBots = useClawtrateSelector((state) => state.cantMakeBots);
   const now = useSyncExternalStore(railClock.minutes, railClock.minute, railClock.minute);
   /**
@@ -1761,6 +1763,7 @@ export const Rail = memo(function Rail({
     const row = rowKey(bot, homes.get(bot));
     if (creating.has(row)) return;
     creating.add(row);
+    const stillHere = captureChat();
     void runner.run(`start a task for ${bot.name}`, async () => {
       let key: string;
       try {
@@ -1769,10 +1772,11 @@ export const Rail = memo(function Rail({
         creating.delete(row);
       }
       if (bridge.getState().botHomeId !== botHomeId) return;
+      setAnnouncement(`Started a new task for ${bot.name}.`);
+      if (!stillHere()) return;
       selection.selectTask(bot.id, key);
       setFocusTask({ key, bot: bot.id, composer: true });
       onOpen({ composer: true });
-      setAnnouncement(`Started a new task for ${bot.name}.`);
     });
   };
 
@@ -2085,12 +2089,14 @@ export const Rail = memo(function Rail({
     open = false,
   ) => {
     notSettling(task.key);
+    const stillHere = captureChat();
     void runner.run(TASK_FAILED.restore(task.title), async () => {
       await bridge.invoke({ type: "restoreTask", key: task.key });
       haptic("return");
       goneFromArchive(task);
-      if (open) openTask(task.botId, task.key);
       setAnnouncement(TASK_SAID.restored(task.title));
+      if (!stillHere()) return;
+      if (open) openTask(task.botId, task.key);
       setFocusTask({ key: task.key, bot: task.botId });
     });
   };

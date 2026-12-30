@@ -74,6 +74,7 @@ import { SentLinkActionsContext } from "./ThreadLink.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
 import { MessageWords } from "./MessageBoundary.tsx";
 import { NewerNote } from "./search/found.tsx";
+import { ChatOrigin } from "./chat-origin.ts";
 import { OpenTaskContext } from "./cards/context.tsx";
 import { useMessageFiles } from "./MessageFiles.tsx";
 import { WeekLimitRefusal, type AtWeekLimit } from "./usage/WeekLimitRefusal.tsx";
@@ -216,6 +217,7 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
     [routineBot, bridge, taskKey, announce, notice],
   );
   const open = useContext(OpenTaskContext);
+  const captureChat = useContext(ChatOrigin);
   const { branchBot, connected } = env;
   const branching = useRef(false);
   const branch = useMemo(() => {
@@ -223,17 +225,17 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
     return async (messageId: string) => {
       if (branching.current) return;
       branching.current = true;
-      const home = bridge.getState().botHomeId;
+      const stillHere = captureChat();
       try {
         const { key } = await bridge.invoke({ type: "branchTask", key: taskKey, messageId });
-        if (home === bridge.getState().botHomeId) open(branchBot, key, "compose");
+        if (stillHere()) open(branchBot, key, "compose");
       } catch (error) {
         announce(error instanceof Error ? error.message : String(error));
       } finally {
         branching.current = false;
       }
     };
-  }, [branchBot, connected, canOperate, open, bridge, taskKey, announce]);
+  }, [branchBot, connected, canOperate, open, bridge, taskKey, announce, captureChat]);
   const replies = useMemo(
     () => branch && branchReplies(env.transcript),
     [branch, env.transcript.items],
