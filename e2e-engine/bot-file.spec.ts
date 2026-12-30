@@ -571,7 +571,8 @@ async function loseFirstAdd(page: Page, how: "made" | "kept") {
         type: "result",
         id,
         ok: false,
-        error: "The engine didn't confirm it.",
+        error:
+          "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
       } satisfies BridgeServerMessage);
     ws.onMessage((message) => {
       const asked = JSON.parse(String(message)) as BridgeClientMessage;

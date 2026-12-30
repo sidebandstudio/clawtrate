@@ -15,7 +15,15 @@ import {
 } from "@clawtrate/core";
 import { useCallback, useSyncExternalStore } from "react";
 import { inOrder } from "./came-back.ts";
-import { keepWords, keptWords, onDropped, storage } from "./kept-drafts.ts";
+import {
+  keepWords,
+  keptWords,
+  letGoTyped,
+  onDropped,
+  readDraft,
+  removeStoredDraft,
+  storage,
+} from "./kept-drafts.ts";
 
 /**
  * Where a passage belongs: the gateway, by its identity, the task, and the gateway's id of the
@@ -166,16 +174,25 @@ function entryAt(key: string | null): Held | undefined {
   return held.get(key);
 }
 
+const isSame = (one: HeldQuote, other: HeldQuote) => JSON.stringify(one) === JSON.stringify(other);
 /**
  * What waits at `key` before it is changed, moved or sent: a passage the browser's storage no longer
- * holds was sent or removed in another window, and goes from this one too.
+ * holds was sent or removed in another window, and goes from this one too. One whose comment was
+ * changed there is here as it is there.
  */
 function stillAt(key: string | null): Held | undefined {
   const entry = entryAt(key);
   if (key === null || !entry || unkept.has(key)) return entry;
-  const kept = new Set(storedAt(key).quotes.map(({ id }) => id));
-  const quotes = entry.quotes.filter(({ id }) => kept.has(id));
-  if (quotes.length === entry.quotes.length) return entry;
+  const kept = new Map(storedAt(key).quotes.map((each) => [each.id, each]));
+  const quotes = entry.quotes.flatMap((each) => {
+    const there = kept.get(each.id);
+    return there === undefined ? [] : [isSame(there, each) ? each : there];
+  });
+  if (
+    quotes.length === entry.quotes.length &&
+    quotes.every((each, at) => each === entry.quotes[at])
+  )
+    return entry;
   if (quotes.length > 0) held.set(key, { ...entry, quotes });
   else held.delete(key);
   tell(null);
@@ -223,7 +240,7 @@ function keptForAnother(place: QuotePlace): boolean {
  * shows or sends them.
  */
 export function bindQuotes(place: QuotePlace): void {
-  const entry = entryAt(keyOf(place));
+  const entry = stillAt(keyOf(place));
   if (!entry || entry.session || !place.sessionId) return;
   entry.session = place.sessionId;
   keep(keyOf(place)!, entry.quotes);
@@ -312,7 +329,13 @@ export function addQuote(place: QuotePlace, quote: DraftQuote): "added" | "full"
   store(place, [...now, { ...quote, id: `quote-${born}-${made}` }], true);
   if (quote.reply?.comment) {
     const part = { ...quote.reply, text: quote.text, cut: quote.cut };
-    if (quoteComment(place, part) === part.comment) keepQuoteComment(place, part, "");
+    const key = commentKey(place, part);
+    if (key && quoteComment(place, part) === part.comment) {
+      // The comment just added can be this window's copy while a newer one waits on disk.
+      const at = `kept/${key}`;
+      removeStoredDraft(at, readDraft(at));
+      letGoTyped(at);
+    }
   }
   return "added";
 }
@@ -327,9 +350,10 @@ export function editQuote(place: QuotePlace, id: string, comment: string) {
   );
 }
 
-export function removeQuote(place: QuotePlace, id: string): void {
+/** Removes the passage `id` as it was `shown`: with a newer comment from another window it stays. */
+export function removeQuote(place: QuotePlace, id: string, shown = quotesAt(place)): void {
   const now = quotesStillAt(place);
-  if (now.some((each) => each.id === id))
+  if (now.some((each) => each.id === id && shown.some((was) => isSame(was, each))))
     store(
       place,
       now.filter((each) => each.id !== id),
@@ -343,22 +367,32 @@ export type QuoteSend = { quotes: readonly HeldQuote[]; settle: (went: boolean) 
 const NOTHING_TAKEN: QuoteSend = { quotes: NONE, settle: () => {} };
 
 /**
- * Take every passage in `place` to send it: none are left there. Null, and nothing taken, while a
+ * Take every passage in `place` to send it, as it is shown: none are left there, but one with a
+ * newer comment from another window, which is shown next. Null, and nothing taken, while a
  * send of this place's passages is still on its way, unless this one goes `behind` it, only after
  * it and only if it goes, and so comes back before it. A send with no passages takes nothing and
  * holds nothing, so settling it ends no other send's hold. `at`: when it was pressed.
  */
 export function takeQuotes(place: QuotePlace, behind = false, at?: number): QuoteSend | null {
   const key = keyOf(place);
+  const shown = quotesAt(place);
   // Bound to the session they go to before they go.
   bindQuotes(place);
-  const now = quotesStillAt(place);
+  const newer: HeldQuote[] = [];
+  const now = quotesStillAt(place).map((each) => {
+    const was = shown.find(({ id }) => id === each.id);
+    if (!was || isSame(was, each)) return each;
+    newer.push(each);
+    made += 1;
+    // Another passage from now on, should it come back.
+    return { ...was, id: `quote-${born}-${made}` };
+  });
   if (!key || now.length === 0) return NOTHING_TAKEN;
   const owners = sending.get(key) ?? new Set<object>();
   if (owners.size > 0 && !behind) return null;
   const owner = {};
   sending.set(key, owners.add(owner));
-  store(place, NONE, false);
+  store(place, newer, false);
   return {
     quotes: now,
     // Once: after it, the place is no longer this send's.

@@ -12,6 +12,7 @@
   - status
   - contentinfo:
     - button "Check again"
+    - button "Report a problem"
 - main:
   - heading "Clawtrate" [level=1]
   - paragraph: Your agents, orchestrated.

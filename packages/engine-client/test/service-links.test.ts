@@ -196,6 +196,16 @@ describe("#4187: linking a bot to Slack or Discord", () => {
     expect(links().links.map(({ offers }) => offers)).toEqual([undefined, undefined]);
   });
 
+  it("#7817: with more than 32 bots that can't be linked, every one of them is said", async () => {
+    const cannotLink = Array.from({ length: 33 }, (_, at) => ({ botId: `bot-${at}`, why: "kiro" }));
+    const { links } = await linking({
+      reshape: ({ serviceLinks }) => {
+        if (serviceLinks) Object.assign(serviceLinks, { cannotLink });
+      },
+    });
+    expect(links().cannotLink).toEqual(cannotLink);
+  });
+
   it("#4187: a page says whether its linking still waits for the browser, went on, or is over", async () => {
     const { at, links, me, start } = await linking();
     const first = await start();

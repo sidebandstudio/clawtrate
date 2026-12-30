@@ -8,7 +8,7 @@ import type {
   ComputerSession,
 } from "../computer.ts";
 import {
-  KNOWS_OLD_FROM,
+  KNOWS_BEHIND_FROM,
   lane,
   readChannel,
   response,
@@ -40,7 +40,7 @@ function session(first: ComputerActivity, open: (signal: AbortSignal) => Duplex,
   let actor = first;
   let ready = false;
   let heard = false;
-  let last = KNOWS_OLD_FROM - 1;
+  let last = KNOWS_BEHIND_FROM - 1;
   const lifetime = new AbortController();
   const socket = open(lifetime.signal);
   const pending = new Map<Lane, Pending>();
@@ -63,7 +63,7 @@ function session(first: ComputerActivity, open: (signal: AbortSignal) => Duplex,
       for (const { id, command } of pending.values()) send(socket, { id, ...command });
       return;
     }
-    if (!ready || message.id < KNOWS_OLD_FROM || message.id > last) return lost();
+    if (!ready || message.id < KNOWS_BEHIND_FROM || message.id > last) return lost();
     for (const work of pending.values()) {
       if (work.id !== message.id) continue;
       work.finish(message.result);
