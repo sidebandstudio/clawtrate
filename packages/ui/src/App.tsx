@@ -165,7 +165,11 @@ export function App({
 }) {
   const state = useClawtrateState();
   const bridge = useBridge();
-  const { desktopUpdates } = bridge;
+  const returning = useContext(DraftReturn);
+  const desktopUpdates = useMemo(
+    () => returning?.withRestart(bridge.desktopUpdates) ?? bridge.desktopUpdates,
+    [bridge.desktopUpdates, returning],
+  );
   // Only the window going away can interrupt Studio. Remember that fact once at next launch,
   // never the question, its pictures or any subscription details.
   useEffect(() => {
@@ -218,7 +222,6 @@ export function App({
   // time it is asked for it opens afresh, on the section asked for.
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsOpened, setSettingsOpened] = useState(0);
-  const returning = useContext(DraftReturn);
   const settingsOpener = useRef<HTMLElement | null>(null);
   const openSettings = useCallback(
     (section?: SettingsSection, openClaw = false, row: string | null = null) => {

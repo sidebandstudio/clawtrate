@@ -89,3 +89,20 @@ it("#8165: on, off and on leaves the note and the draft alone while off", async 
   expect(await draftPlaceFile(root).take()).toEqual(place);
   expect(await readFile(original, "utf8")).toBe("untouched");
 });
+
+it("#8165: the next start discards interrupted writes and claims without replaying them", async () => {
+  const root = await folder();
+  const file = draftPlaceFile(root);
+  await file.save(place);
+  const data = await readFile(join(root, "draft-place"));
+  await rm(join(root, "draft-place"));
+  for (const name of [
+    "draft-place.next",
+    "draft-place.claimed",
+    "draft-place.08db298f-e2d4-4031-a422-29891d8a98ea",
+  ])
+    await writeFile(join(root, name), data);
+  await writeFile(join(root, "draft-place.other"), "unrelated");
+  expect(await draftPlaceFile(root).take()).toBeNull();
+  expect(await readdir(root)).toEqual(["draft-place.other"]);
+});

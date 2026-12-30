@@ -93,7 +93,7 @@ export function noticeUnready(
 /** A press the page itself never sees, such as on a system notification, that took the person somewhere. */
 const CHOSE = "clawtrate-chose";
 /** What a person does in the window, typing by voice or an input method and assistive presses too. */
-const ACTS = ["pointerdown", "keydown", "click", "input", "drop", CHOSE] as const;
+export const ACTS = ["pointerdown", "keydown", "click", "input", "drop", CHOSE] as const;
 /** Held to come to the window, these do nothing in it (as for a link to what waits). */
 const MODIFIERS = new Set(["Alt", "Control", "Meta", "Shift"]);
 

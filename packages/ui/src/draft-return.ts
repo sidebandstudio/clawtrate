@@ -1,13 +1,21 @@
 // The desktop host offers this only when updating from chat is enabled. The normal draft
 // reader has already started. This code never supplies words to it or to the message box.
-import type { ClawtrateState, DraftPlace, DraftPlaceHost, Task } from "@clawtrate/core";
+import type {
+  ClawtrateState,
+  DesktopUpdates,
+  DraftPlace,
+  DraftPlaceHost,
+  Task,
+} from "@clawtrate/core";
 import { createContext } from "react";
 import { fingerprint } from "./apps/entry-copy.ts";
 import { canFocus } from "./chat-focus.ts";
+import { ACTS } from "./chat-link-ready.ts";
 import { draftAnswers } from "./draft-answers.ts";
 import { resumeDraft } from "./draft-caret.ts";
 import { entryOf, entryValue, readDraft, storedDraftParts, unkeptDrafts } from "./kept-drafts.ts";
 import { transcriptInSync } from "./live-flags.ts";
+import { IDENTITY_WAIT_MS } from "./stamp.ts";
 import { listsRead } from "./whole-lists.ts";
 
 type Box = { field: HTMLTextAreaElement; key: string; secret: boolean };
@@ -68,22 +76,26 @@ export function draftReturn(host: DraftPlaceHost) {
   let opening = false;
   let restoring = false;
   let returningHere = false;
+  let focusUntil = Date.now() + IDENTITY_WAIT_MS;
+  let idle: ReturnType<typeof setTimeout> | undefined;
+  let dirty = false;
 
   function cancel() {
     waiting = null;
     reading = false;
-    document.removeEventListener("keydown", cancel, true);
-    document.removeEventListener("pointerdown", cancel, true);
+    for (const type of ACTS) window.removeEventListener(type, cancel, true);
   }
 
   function restore() {
     if (!view?.shown || !waiting || !listsRead(view.state)) return;
     const note = waiting;
+    const late = Date.now() >= focusUntil;
     const { state, task, open } = view;
     const entry = saved(state, note.bot, note.task, note.chat);
     if (!entry || entry.revision !== note.revision || note.end > entry.words.length)
       return cancel();
     if (view.list || task?.key !== note.task || task.botId !== note.bot) {
+      if (late) return cancel();
       if (opening) return;
       opening = true;
       open(note.bot, note.task);
@@ -102,7 +114,9 @@ export function draftReturn(host: DraftPlaceHost) {
     )
       return;
     // A selection set by the browser fires select again. Don't write it back as a new note.
-    latest = note;
+    clearTimeout(idle);
+    dirty = false;
+    latest = late ? { ...note, typing: false } : note;
     restoring = true;
     try {
       resumeDraft(
@@ -112,7 +126,7 @@ export function draftReturn(host: DraftPlaceHost) {
           selectionStart: note.start,
           selectionEnd: note.end,
           selectionDirection: note.direction,
-          typing: note.typing,
+          typing: latest.typing,
         },
         null,
       );
@@ -122,8 +136,7 @@ export function draftReturn(host: DraftPlaceHost) {
   }
 
   function yieldToPresses() {
-    document.addEventListener("pointerdown", cancel, true);
-    document.addEventListener("keydown", cancel, true);
+    for (const type of ACTS) window.addEventListener(type, cancel, true);
   }
   yieldToPresses();
   async function take() {
@@ -144,64 +157,98 @@ export function draftReturn(host: DraftPlaceHost) {
     }
   }
 
-  function write(place: DraftPlace | null, force = false) {
-    if (!force && JSON.stringify(place) === JSON.stringify(latest)) return;
+  function keep(place: DraftPlace | null) {
+    if (JSON.stringify(place) === JSON.stringify(latest)) return;
     latest = place;
-    void save(place);
+    dirty = true;
   }
 
-  function remember(typing: boolean, force = false) {
+  function remember(typing: boolean) {
     if (restoring || !box || !view?.shown || view.list || !listsRead(view.state)) return;
     const { task, state } = view;
-    if (!task || !ordinary(box)) return write(null);
+    if (!task || !ordinary(box)) return keep(null);
     const transcript = state.transcripts[task.key];
     if (!transcriptInSync(state.connection, transcript)) return;
     const { field, key } = box;
     const entry = saved(state, task.botId, task.key);
-    if (!entry || key !== entry.key || field.value !== entry.words) return write(null);
+    if (!entry || key !== entry.key || field.value !== entry.words) return keep(null);
     const { selectionStart: start, selectionEnd: end, selectionDirection: direction } = field;
-    write(
-      {
-        bot: task.botId,
-        task: task.key,
-        chat: entry.chat,
-        revision: entry.revision,
-        start,
-        end,
-        direction,
-        typing,
-      },
-      force,
-    );
+    keep({
+      bot: task.botId,
+      task: task.key,
+      chat: entry.chat,
+      revision: entry.revision,
+      start,
+      end,
+      direction,
+      typing,
+    });
+  }
+
+  function flush(restart = false) {
+    clearTimeout(idle);
+    if (!dirty && !(restart && latest)) return;
+    dirty = false;
+    void save(latest);
+  }
+
+  // Read the finished entry only after typing stops. On blur, capture before the field goes away.
+  function afterPause(readField: boolean) {
+    clearTimeout(idle);
+    idle = setTimeout(() => {
+      if (readField) remember(true);
+      flush();
+    }, 2500);
+  }
+
+  function capture() {
+    if (box) remember(document.activeElement === box.field || latest?.typing === true);
   }
 
   return {
+    /** Observe only a restart that reached the host. Its reply never waits for the note. */
+    withRestart(updates: DesktopUpdates): DesktopUpdates {
+      return {
+        ...updates,
+        restart(id, revision) {
+          const reply = updates.restart(id, revision);
+          try {
+            capture();
+            flush(true);
+          } catch {
+            // The update still owns its reply if the chat has gone away.
+          }
+          return reply;
+        },
+      };
+    },
     /** Only the actual composer registers. Password inputs and question forms never participate. */
     bind(field: HTMLTextAreaElement, key: string, secret: boolean) {
       const here = { field, key, secret };
       box = here;
       const changed = () => {
-        if (box === here && document.activeElement === field) remember(true);
+        if (!restoring && box === here && document.activeElement === field) afterPause(true);
       };
-      // Let React commit the entry and its privacy flag before reading a new selection.
-      const edited = () => queueMicrotask(changed);
       const left = (event: FocusEvent) => {
         const to = event.relatedTarget;
         // A press on the update button already moved focus by the time its click arrives.
         remember(
           !to || (to instanceof HTMLElement && !!to.closest(".update-button, .settings-gear")),
         );
+        afterPause(false);
       };
       const elsewhere = (event: FocusEvent) => {
         if (
           event.target instanceof HTMLElement &&
           event.target !== field &&
           event.target.closest(".conversation")
-        )
+        ) {
           remember(false);
+          afterPause(false);
+        }
       };
       field.addEventListener("focus", changed);
-      field.addEventListener("input", edited);
+      field.addEventListener("input", changed);
       field.addEventListener("select", changed);
       field.addEventListener("selectionchange", changed);
       field.addEventListener("blur", left);
@@ -210,7 +257,7 @@ export function draftReturn(host: DraftPlaceHost) {
       return () => {
         if (box === here) box = undefined;
         field.removeEventListener("focus", changed);
-        field.removeEventListener("input", edited);
+        field.removeEventListener("input", changed);
         field.removeEventListener("select", changed);
         field.removeEventListener("selectionchange", changed);
         field.removeEventListener("blur", left);
@@ -220,17 +267,27 @@ export function draftReturn(host: DraftPlaceHost) {
     /** Before the update page takes the keyboard. Its caller never waits for a disk write. */
     leaving() {
       if (!view?.shown || !box) return;
-      const typing = document.activeElement === box.field || latest?.typing === true;
-      remember(typing, true);
+      capture();
+      if (dirty) afterPause(false);
+      focusUntil = Date.now() + IDENTITY_WAIT_MS;
       returningHere = latest !== null;
     },
     show(state: ClawtrateState, task: Task | null, shown: boolean, open: Open, list = false) {
       const was = view;
       view = { state, task, shown, open, list };
+      // A link can change the selected task without a press, even before take() answers.
+      const moved = was && (was.task?.key !== task?.key || was.task?.botId !== task?.botId);
+      if (moved) clearTimeout(idle);
+      if (
+        was?.task &&
+        moved &&
+        (!opening || !waiting || task?.key !== waiting.task || task.botId !== waiting.bot)
+      )
+        cancel();
       if (
         latest &&
         was &&
-        (was.task?.key !== task?.key ||
+        (moved ||
           was.state.botHomeId !== state.botHomeId ||
           (listsRead(state) &&
             (was.state.connection.pairingId !== state.connection.pairingId ||
@@ -239,7 +296,8 @@ export function draftReturn(host: DraftPlaceHost) {
       ) {
         returningHere = false;
         cancel();
-        write(null);
+        keep(null);
+        flush();
       }
       if (returningHere && shown && was && !was.shown) {
         // A refused quit or failed restart left this window alive. Don't select another chat,
@@ -248,6 +306,8 @@ export function draftReturn(host: DraftPlaceHost) {
         waiting = latest;
         opening = true;
         yieldToPresses();
+        clearTimeout(idle);
+        dirty = false;
         void save(null);
       }
       restore();
