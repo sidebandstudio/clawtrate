@@ -50,9 +50,17 @@ async function archived(client: EngineClient, botId: string | undefined, key: st
   const bots = [...new Set([botId ?? [], client.state.bots.map((bot) => bot.id)].flat())];
   try {
     for (const id of bots) {
-      const read = { botId: id, limit: MAX_ARCHIVED_LISTED };
-      const { tasks } = (await client.read("tasks.archived", read)) as { tasks: Task[] };
-      if (tasks.some((task) => task.id === key)) return true;
+      // tasks.missing also finds a row on a removed bot. Its links are gone.
+      let after: { at: number; id: string } | null = null;
+      do {
+        const read = { botId: id, limit: MAX_ARCHIVED_LISTED, ...(after && { after }) };
+        const page = (await client.read("tasks.archived", read)) as {
+          tasks: Task[];
+          next: { at: number; id: string } | null;
+        };
+        if (page.tasks.some((task) => task.id === key)) return true;
+        after = page.next;
+      } while (after);
     }
   } catch (error) {
     // The engine's own no: it is not there to link.

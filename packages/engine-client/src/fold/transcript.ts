@@ -97,10 +97,7 @@ const attachmentsOf = (message: Message) =>
     ...(isShownPictureType(file.type) && isReducedPictureSize(file.size) && { fileId: file.id }),
   }));
 
-/**
- * The threads a person linked in a message, each as the engine served it: a message folded from
- * a live event keeps the state it was sent with until the task is opened again.
- */
+/** The names stay as sent, even after a rename. */
 const linksOf = (message: Message): SentThreadLink[] =>
   message.links.map(({ taskId, name, state }) => ({
     key: taskId,
@@ -1032,6 +1029,15 @@ function listedIndexOf(tasks: Listed): ListedIndex {
   return index;
 }
 
+export function needsLinkSnapshot(record: TaskRecord, tasks: Listed): boolean {
+  const listed = listedIndexOf(tasks).ownerByTask;
+  return record.messages.some(
+    ({ links, line }) =>
+      links.some((link) => link.state !== "unlinked" && !listed.has(link.taskId)) ||
+      (line?.kind === "branched-from" && line.state !== "gone" && !listed.has(line.taskId)),
+  );
+}
+
 /**
  * The bot a `message_bot` call names, as the engine finds it (`botNamed`): the one with that id,
  * else the one with that name in any case; undefined for none or several.
@@ -1683,6 +1689,14 @@ function staticFoldOf(
         const source = tasks[record.task.botId]?.find((each) => each.key === line.taskId);
         const state = source ? "open" : line.state === "open" ? "unlisted" : line.state;
         shown.push({ ...item, engineLine: { ...line, state, title: source?.title ?? line.title } });
+      } else if (item.links?.some((link) => link.state === "archived" || link.state === "gone")) {
+        const links = item.links.map((link) =>
+          (link.state === "archived" || link.state === "gone") &&
+          listedIndex.ownerByTask.has(link.key)
+            ? { ...link, state: "open" as const }
+            : link,
+        );
+        shown.push({ ...item, links });
       } else shown.push(item);
       drawn.add(item.id);
     }
