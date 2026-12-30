@@ -145,7 +145,9 @@ function Preview({
         {refused ??
           (placed
             ? "On your iPhone"
-            : "Touch and hold your Home Screen, tap Edit, then Add Widget, and pick Clawtrate")}
+            : shown.every((size) => sizes[size][0] === "Lock Screen")
+              ? "Touch and hold your Lock Screen, tap Customize, then Lock Screen, and pick Clawtrate"
+              : "Touch and hold your Home Screen, tap Edit, then Add Widget, and pick Clawtrate")}
       </Txt>
       <ScrollView
         horizontal
