@@ -1297,6 +1297,40 @@ describe("#8154: iPhone shortcuts", () => {
     expect(two.drafts.get(key)).toBe("");
     stop();
   });
+
+  it("#8154: words for a bot deleted while its computer was away go once the engine lists its bots", async () => {
+    const { two, shortcuts } = paired();
+    const online = two.client.state;
+    await two.drafts.ready;
+    two.client.store.set(initialState);
+    await receiveShortcut(two, { ...request, text: "Private note" });
+    const waits = () => [...two.drafts.list("engine-2").values()].map(({ text }) => text);
+    const stop = followShortcuts(shortcuts, [two]);
+    two.client.store.set({
+      ...online,
+      bots: [],
+      tasksByBot: {},
+      discovery: { ...online.discovery, botsRead: null },
+    });
+    expect(waits()).toEqual(["Private note"]);
+    two.client.store.set({ ...online, bots: [], tasksByBot: {} });
+    expect(waits()).toEqual([]);
+    stop();
+  });
+
+  it("#8154: one shortcut that fails leaves the next one its turn", async () => {
+    const { one, two, shortcuts, run } = paired();
+    const { root } = await draw();
+    vi.spyOn(one.drafts, "reload").mockRejectedValueOnce(new Error("locked"));
+    vi.mocked(shortcuts.take).mockResolvedValueOnce([
+      { ...request, engineId: "engine-1", text: "First" },
+      { ...request, text: "Second" },
+    ]);
+    await run();
+    expect(Alert.alert).toHaveBeenCalledWith("Couldn’t open this shortcut. Try again.");
+    expect(two.drafts.get(key)).toBe("Second");
+    expect(shown(root, "Chat").props.engineId).toBe("engine-2");
+  });
 });
 
 describe("F-207: a tapped notification", () => {

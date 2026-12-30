@@ -1,3 +1,4 @@
+import type { ClawtrateState } from "@clawtrate/core";
 import { DEVICE_SESSION_ENDED } from "@clawtrate/engine-client";
 import { draftKey } from "./drafts.ts";
 import { machineLabel } from "./machine.ts";
@@ -13,21 +14,26 @@ export type Shortcuts = {
   addListener(event: "onShortcut", listener: () => void): { remove(): void };
 };
 
-const pending = (botId: string) => `shortcut:${botId}`;
+const PENDING = "shortcut:";
+
+/** Whether the engine has listed its bots on this connection, so one that isn't there is gone. */
+function listsBots({ connection, discovery: { botsRead } }: ClawtrateState, engineId: string) {
+  return (
+    connection.status === "connected" &&
+    connection.gatewayId === engineId &&
+    botsRead?.gatewayId === engineId &&
+    botsRead.target === connection.target &&
+    botsRead.connectedAt === connection.connectedAt
+  );
+}
 
 export function shortcutChoices(machines: readonly Runtime[], saved: Choice[]) {
   const choices = machines.flatMap((machine) => {
-    const { connection, discovery, bots } = machine.client.store.get();
+    const state = machine.client.store.get();
+    const { connection, bots } = state;
     const engineId = machine.engineSession?.engineId ?? connection.gatewayId;
     if (!engineId || connection.error?.code === DEVICE_SESSION_ENDED) return [];
-    const read = discovery.botsRead;
-    const current =
-      connection.status === "connected" &&
-      connection.gatewayId === engineId &&
-      read?.gatewayId === engineId &&
-      read.target === connection.target &&
-      read.connectedAt === connection.connectedAt;
-    const listed = current
+    const listed = listsBots(state, engineId)
       ? bots.map((bot) => ({ botId: shortcutId(bot), name: bot.name }))
       : saved.filter((each) => each.engineId === engineId);
     return listed.map(({ botId, name }) => ({ machine, engineId, botId, name }));
@@ -60,13 +66,16 @@ export function followShortcuts(native: Shortcuts, machines: readonly Runtime[])
       const state = client.store.get();
       const engineId = state.connection.gatewayId;
       if (!engineId) return;
-      for (const bot of state.bots) {
-        const botId = shortcutId(bot);
-        const key = draftKey(state.connection, pending(botId));
-        if (!drafts.get(key)) continue;
+      const waiting = [...drafts.list(engineId).keys()].filter((key) => key.startsWith(PENDING));
+      if (!waiting.length) return;
+      const listed = listsBots(state, engineId) && new Set(state.bots.map(shortcutId));
+      for (const task of waiting) {
+        const botId = task.slice(PENDING.length);
+        const key = draftKey(state.connection, task);
         const route = tappedRoute({ engineId, botId, write: true }, state);
         if (route?.name === "task")
           drafts.append(draftKey(state.connection, route.key), drafts.get(key), key);
+        else if (listed && !listed.has(botId)) drafts.set(key, "");
       }
     };
     void drafts.ready.then(restore);
@@ -98,7 +107,7 @@ export async function receiveShortcut(machine: Runtime, shortcut: Request) {
   drafts.append(
     draftKey(
       { gatewayId: engineId, target: state.connection.target },
-      route?.key ?? pending(botId),
+      route?.key ?? PENDING + botId,
     ),
     text,
   );

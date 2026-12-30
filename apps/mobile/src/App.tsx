@@ -605,21 +605,25 @@ function Screens({
   useEffect(() => {
     if (!shortcuts) return;
     const subscription = shortcuts.addListener("onShortcut", () => {
-      void shortcuts
-        .take()
-        .then(async (requests) => {
-          for (const request of requests) {
-            const machine = machineFor(runtime.machines?.get() ?? [], request.engineId);
+      const failed = () => Alert.alert("Couldn’t open this shortcut. Try again.");
+      void shortcuts.take().then(async (requests) => {
+        for (const request of requests) {
+          const machine = machineFor(runtime.machines?.get() ?? [], request.engineId);
+          try {
             if (machine) await receiveShortcut(machine, request);
-            setAdding(false);
-            setTap({
-              engineId: request.engineId,
-              botId: request.botId,
-              write: request.text !== undefined,
-            });
+          } catch {
+            // The phone has already let go of the others, so each still gets its turn.
+            failed();
+            continue;
           }
-        })
-        .catch(() => Alert.alert("Couldn’t open this shortcut. Try again."));
+          setAdding(false);
+          setTap({
+            engineId: request.engineId,
+            botId: request.botId,
+            write: request.text !== undefined,
+          });
+        }
+      }, failed);
     });
     return () => subscription.remove();
   }, [runtime, shortcuts]);
