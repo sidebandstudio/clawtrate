@@ -68,7 +68,7 @@ import { nestingOf } from "../../../../packages/ui/src/work/markdown-nesting.ts"
 import { Markdown } from "../components/Markdown.tsx";
 import { memoryEdits } from "../../../../packages/ui/src/memory/memory-edits.ts";
 import { useMemoryChanges } from "../../../../packages/ui/src/memory/memory-changes.ts";
-import { MemoryList } from "../components/MemoryList.tsx";
+import { memoryEditor, MemoryList } from "../components/MemoryList.tsx";
 import { MEMORY_WORDS } from "../presentation/memory.ts";
 import { folderWords } from "../../../../packages/ui/src/live.ts";
 import {
@@ -789,10 +789,15 @@ export function BotProfile({
               ? MODEL
               : detail && INSTRUCTION_NAMES[detail.name];
   const usesProfile = bot.usesProfile !== false;
-  const memoriesPage = detail?.kind === "memories" && at !== null && pageItems !== null;
+  const memoryKey = JSON.stringify([stamp.target, stamp.gatewayId, bot.id]);
+  const memoriesPage = detail?.kind === "memories";
   // Memory stays mounted under a note opened from it, as the profile stays under its pages, so Back
   // finds it where it was left, at the Notes group.
-  const memoriesShown = memoriesPage || (inMemories && pageItems !== null);
+  const memoriesShown = memoriesPage || inMemories;
+  const editor = useMemo(
+    () => (memoriesShown ? memoryEditor(client, memoryKey) : undefined),
+    [client, memoryKey, memoriesShown],
+  );
   const rootShown =
     roots.status !== "ready" || roots.value.some(({ file, error }) => error || file?.hash);
   const content = { padding: S["space-4"], paddingBottom: S["space-8"], gap: S["space-4"] };
@@ -821,11 +826,20 @@ export function BotProfile({
     settings.status === "ready" &&
     // Offered unless the model says it has no fast mode: unknown, or still being read, it is.
     (fastRefusedNow || offersFastMode(details.status === "ready" ? details.value : null));
-  const memoryList = pageItems && (
+  const memoryList = memoriesShown && (
     <Host style={{ flex: 1 }} colorScheme={scheme}>
       <MemoryList
-        key={scope}
+        key={memoryKey}
+        held={editor}
         items={pageItems}
+        problem={
+          offline
+            ? notConnected(machine)
+            : memoryItems.status === "error"
+              ? profileIssue(memoryItems.error, "memories")
+              : null
+        }
+        retry={offline ? undefined : retryMemoryItems}
         bot={{
           name,
           usesProfile,
@@ -1513,11 +1527,6 @@ export function BotProfile({
                               </Section>
                             )}
                           </>
-                        )}
-                        {detail.kind === "memories" && (
-                          <Result result={memoryItems} subject="memories" retry={retryMemoryItems}>
-                            {() => null}
-                          </Result>
                         )}
                       </>
                     )}

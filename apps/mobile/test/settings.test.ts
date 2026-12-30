@@ -1455,6 +1455,7 @@ describe("#8257: About you on iPhone", () => {
       renderer,
       one,
       two,
+      second,
       send,
       button,
       tap,
@@ -1679,6 +1680,70 @@ describe("#8257: About you on iPhone", () => {
     await act(async () => save.reject(new Error("Couldn't save.")));
     expect(screen.byId("memory-text").props.text.value).toBe("Keep these words.");
     expect(screen.text()).toContain("Couldn't save.");
+  });
+
+  it("#8257: a fact with hidden words in its source never opens the unredacted text for editing", async () => {
+    const secrets = createSecrets();
+    const token = "private-fixture-token";
+    secrets.learn("connection", JSON.stringify({ token }));
+    const page = await profile((command) =>
+      command.type === "readMemoryItemSource"
+        ? { text: `Plan with ${token}`, revision: fact.revision }
+        : { items: [{ ...fact, text: `Plan with ${token}` }], unread: [] },
+    );
+    page.two.redact = secrets.redact;
+    await page.open();
+    expect(page.words()).toContain(REDACTED);
+    await page.tap("Edit");
+    expect(page.renderer.root.findAllByProps({ testID: "memory-text" })).toHaveLength(0);
+    expect(page.words()).toContain("This note contains hidden text");
+    expect(page.words()).not.toContain(token);
+  });
+
+  it("#8257: Undo after the same computer reconnects sends the original receipt", async () => {
+    let items = [fact];
+    const page = await profile((command) => {
+      if (command.type === "listProfileItems") return { items, unread: [] };
+      if (command.type === "removeMemoryItem") {
+        items = [];
+        return cut;
+      }
+    });
+    await page.open();
+    await page.tap("Forget");
+    await act(async () =>
+      page.second.update((state) => ({
+        ...state,
+        connection: { ...state.connection, connectedAt: 3 },
+      })),
+    );
+    await page.tap("Undo");
+    expect(page.send).toHaveBeenCalledWith({
+      type: "putMemoryItemBack",
+      botId: null,
+      ...cut,
+      stamp: page.stamp,
+    });
+  });
+
+  it("#8257: a save refused after Back keeps the draft on that computer until Cancel", async () => {
+    const save = Promise.withResolvers<void>();
+    const page = await profile((command) =>
+      command.type === "addProfileItem" ? save.promise : { items: [], unread: [] },
+    );
+    await page.open();
+    await page.tap("Add fact");
+    page.type("Keep these words.");
+    await page.tap("Save memory");
+    back(page.renderer);
+    await act(async () => save.reject(new Error("Couldn't save.")));
+    await page.open();
+    expect(page.field().props.text.value).toBe("Keep these words.");
+    expect(page.words()).toContain("Couldn't save.");
+    await page.tap("Cancel");
+    await act(async () => back(page.renderer));
+    await page.open();
+    expect(page.button("Add fact")).toBeDefined();
   });
 
   it("#8257: a late source cannot open an editor after Back or a switch to another computer", async () => {

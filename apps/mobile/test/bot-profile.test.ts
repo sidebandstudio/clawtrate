@@ -1593,6 +1593,73 @@ it("#1707: an effort pressed after the connection changed sends nothing", async 
   }
 });
 
+it("#8257: a bot's Memory keeps the editor through a dropped connection, a failed reload and a retry", async () => {
+  const { client, open } = fixture(true);
+  const stamp = await open();
+  const reader = createProfileReader();
+  let failed = false;
+  const send = async (command: BridgeCommand) => {
+    if (command.type === "listMemoryItems" && !failed) return { items: [], unread: [] };
+    return refuse(command);
+  };
+  runtime.mockReturnValue({ client, send, redact: String, redactExcerpt: String, engine: true });
+  function Live() {
+    const state = useSyncExternalStore(client.store.subscribe, client.store.get);
+    return createElement(BotProfile, {
+      bot: state.bots[0]!,
+      state,
+      stamp,
+      reader,
+      visible: true,
+      left: 0,
+      onBack: vi.fn(),
+      onRoutines: vi.fn(),
+      onUsage: vi.fn(),
+      onFiles: vi.fn(),
+      onDelete: vi.fn(),
+    });
+  }
+  const view = await mount(createElement(Live));
+  const press = (id: string) =>
+    act(async () =>
+      view.root
+        .find((node) => pressable(node) && node.props.testID === id)
+        .props.onPress({ nativeEvent: {} }),
+    );
+  const field = () => view.root.findAllByProps({ testID: "memory-text" })[0];
+  await press("profile-memories");
+  await press("memory-add-personal");
+  act(() => {
+    field()!.props.text.set("Keep this fact.");
+    field()!.props.onTextChange("Keep this fact.");
+  });
+  const connect = (connectedAt: number | null) =>
+    act(async () =>
+      client.store.update((state) => ({
+        ...state,
+        connection: {
+          ...state.connection,
+          status: connectedAt ? "connected" : "reconnecting",
+          connectedAt,
+        },
+        discovery: { ...state.discovery, botsRead: { ...stamp, connectedAt } },
+      })),
+    );
+  await connect(null);
+  expect.soft(field()?.props.text.value).toBe("Keep this fact.");
+  failed = true;
+  await connect(2000);
+  expect.soft(field()?.props.text.value).toBe("Keep this fact.");
+  failed = false;
+  await act(async () =>
+    view.root
+      .findByProps({ testID: "profile-detail" })
+      .find((node) => pressable(node) && spoken(node) === "Try again")
+      .props.onPress({ nativeEvent: {} }),
+  );
+  expect(field()?.props.text.value).toBe("Keep this fact.");
+});
+
 it("F-040 F-211 #2433: an empty job is one grey line, no job heading stands alone, and Memory says one thing", async () => {
   const { client, open } = fixture();
   let view: ReactTestRenderer | undefined;

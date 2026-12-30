@@ -6,6 +6,7 @@ import {
   type MemoryEntry,
   type MemoryFile,
   type MemoryScope,
+  type Store,
 } from "@clawtrate/core";
 import {
   Button as UIButton,
@@ -112,7 +113,7 @@ function Words({
 }
 
 type Edits = ReturnType<typeof memoryEdits>;
-type Forgotten = Awaited<ReturnType<Edits["forget"]>> & { item: MemoryEntry };
+type Forgotten = Awaited<ReturnType<Edits["forget"]>>;
 
 type Editing = {
   busy: boolean;
@@ -122,8 +123,22 @@ type Editing = {
   lost: { text: string; error: string } | null;
 };
 
-export const memoryEditor = () =>
-  createStore<Editing>({ busy: false, draft: null, failure: null, forgotten: null, lost: null });
+const blank: Editing = { busy: false, draft: null, failure: null, forgotten: null, lost: null };
+const drafts = new WeakMap<Runtime["client"], Map<string, Store<Editing>>>();
+
+/** Keep the person's words across visits, never an untouched source or a read still out. */
+export function memoryEditor(client: Runtime["client"], key: string) {
+  const kept = drafts.get(client) ?? new Map<string, Store<Editing>>();
+  const existing = kept.get(key);
+  if (existing) return existing;
+  drafts.set(client, kept);
+  const store = createStore(blank);
+  store.subscribe(({ draft }) => {
+    if (draft && draft.text !== ("item" in draft ? draft.source : "")) kept.set(key, store);
+    else if (kept.get(key) === store) kept.delete(key);
+  });
+  return store;
+}
 
 function MemoryField({
   draft,
@@ -196,7 +211,7 @@ export function MemoryList({
       return task ? clean(task.title) : null;
     },
   };
-  const [store] = useState(() => held ?? memoryEditor());
+  const [store] = useState(() => held ?? createStore(blank));
   const { busy, draft, failure, forgotten, lost } = useSyncExternalStore(
     store.subscribe,
     store.get,
@@ -257,7 +272,7 @@ export function MemoryList({
     void run(
       () => edits.forget(item),
       (removed) => {
-        set({ forgotten: { item, ...removed } });
+        set({ forgotten: removed });
         if (!active.current) return;
         AccessibilityInfo.announceForAccessibilityWithOptions(forgotLine(clean(item.text)), {
           queue: true,
@@ -275,7 +290,13 @@ export function MemoryList({
         <UIButton
           testID="memory-undo"
           label={W.undo}
-          onPress={() => void run(forgotten.putBack, () => set({ forgotten: null }), "undo")}
+          onPress={() =>
+            void run(
+              () => edits.putBack(forgotten),
+              () => set({ forgotten: null }),
+              "undo",
+            )
+          }
           modifiers={[buttonStyle("borderless"), off]}
         />
       </Buttons>
@@ -313,7 +334,16 @@ export function MemoryList({
       </Buttons>
     </VStack>
   );
-  const edit = (item: MemoryEntry) => void run(() => edits.edit(item), begin, "edit");
+  const edit = (item: MemoryEntry) =>
+    void run(
+      () => edits.edit(item),
+      (next) => {
+        if (clean(next.source) !== next.source)
+          set({ failure: "This note contains hidden text, so it can't be edited here." });
+        else begin(next);
+      },
+      "edit",
+    );
   const row = (item: MemoryEntry) => {
     const key = item.revision ?? item.id;
     if (draft && "item" in draft && sameItem(item, draft.item)) return editor;
@@ -475,7 +505,8 @@ export function MemoryList({
             <Words color="text-muted">{clean(profileOffLine(bot!.name))}</Words>
           </Section>
         ))}
-      {bot &&
+      {items &&
+        bot &&
         group(
           "bot",
           remembersGroup(bot.name),
@@ -484,7 +515,8 @@ export function MemoryList({
           W.addRemembers(bot.name),
         )}
       {/* SwiftUI sections don't nest: the first conversation's header says who sees them all. */}
-      {bot &&
+      {items &&
+        bot &&
         tasks.map(({ taskId, items: notes }, index) => (
           <Section
             key={taskId}
@@ -500,7 +532,7 @@ export function MemoryList({
             {undoRow("task", taskId)}
           </Section>
         ))}
-      {bot && own.length > 0 && (
+      {items && bot && own.length > 0 && (
         <Section
           key="notes"
           modifiers={rows}

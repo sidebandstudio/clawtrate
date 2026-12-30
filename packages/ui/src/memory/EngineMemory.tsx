@@ -334,7 +334,7 @@ export function useMemoryItems({
       removed = await edits.forget(item);
     }, "Memory forgotten");
     if (!removed) return;
-    const { words, putBack } = removed;
+    const receipt = removed;
     const whose = whoseMemory(item.scope, botId === null ? null : names.bot(botId));
     notices.tell({
       tone: "info",
@@ -344,8 +344,10 @@ export function useMemoryItems({
         undo: true,
         // The very text goes back where it was, with who saved it and when (#6390).
         onSelect: () =>
-          void write(putBack, "Memory saved", (error) =>
-            setLost({ text: words, error: notPutBack(error, whose) }),
+          void write(
+            () => edits.putBack(receipt),
+            "Memory saved",
+            (error) => setLost({ text: receipt.words, error: notPutBack(error, whose) }),
           ),
       },
     });

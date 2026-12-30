@@ -56,17 +56,19 @@ export function memoryEdits(
     async forget(item: MemoryEntry) {
       if (item.revision !== undefined) {
         const cut = await invoke({ type: "removeMemoryItem", ...listed(item) });
-        return {
-          words: wordsOf(cut),
-          putBack: () => invoke({ type: "putMemoryItemBack", botId, ...cut, stamp }),
-        };
+        return { item, cut, words: wordsOf(cut) };
       }
       // An older engine goes by the id alone, and Undo there adds the words again.
       const removal = { id: item.id, text: null, stamp };
       await (botId === null
         ? invoke({ type: "changeProfileItem", ...removal })
         : invoke({ type: "changeMemoryItem", botId, ...removal }));
-      return { words: item.text, putBack: () => add(item.scope, item.text, item.taskId) };
+      return { item, cut: null, words: item.text };
+    },
+    putBack({ item, cut }: { item: MemoryEntry; cut: MemoryCut | null }) {
+      return cut
+        ? invoke({ type: "putMemoryItemBack", botId, ...cut, stamp })
+        : add(item.scope, item.text, item.taskId);
     },
   };
 }
