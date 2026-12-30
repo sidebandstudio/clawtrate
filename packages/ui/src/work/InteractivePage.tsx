@@ -54,6 +54,7 @@ import {
   heldEdits,
   meetVersions,
   offeredVersions,
+  pageOf,
   PAGE_EDIT_WORDS,
   pageFiles,
   pickPart,
@@ -112,7 +113,8 @@ const typedIn = (value: unknown): TypedField[] | null =>
       Array.isArray(each) &&
       typeof each[0] === "string" &&
       typeof each[1] === "string" &&
-      typeof each[2] === "boolean",
+      typeof each[2] === "boolean" &&
+      (each[3] === undefined || each[3] === true),
   )
     ? (value as TypedField[])
     : null;
@@ -657,7 +659,8 @@ function PageSheet({
   const [appNote, savingApp, saveApp] = useSaving();
   const openApp = useContext(OpenAppContext);
   const onEdited = useChatFormEdit();
-  const place = usePagePlace(taskKey, first);
+  // Named by its first version, also while that one isn't loaded.
+  const place = usePagePlace(taskKey, first && pageOf(first));
   const keptPages = useKeptPages();
   const [revision, restart] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);

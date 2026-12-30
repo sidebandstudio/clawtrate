@@ -134,6 +134,9 @@
       if (attrs.has(name) || /^(aria|data|stroke|fill|font|stop)-[\w-]+$/.test(name))
         keep.set(name, value);
     }
+    // It stays one if the page shows its words later.
+    if (tag === "input" && values.some(([key, kind]) => key === "type" && /^password$/i.test(kind)))
+      passwords.add(node);
     if (tag === "button") keep.set("type", "button");
     if (tag === "input" || tag === "form") keep.set("autocomplete", "off");
     for (const attr of Array.from(node.attributes))
@@ -184,6 +187,7 @@
   // What stands in those fields goes to the host too, never to the page. If the page has to start
   // over, the person can still copy it.
   let toldTyped = "[]";
+  const passwords = new WeakSet();
   function tellTyped() {
     const typed = [];
     let chars = 0;
@@ -214,7 +218,7 @@
         .trim()
         .slice(0, 80);
       chars += words.length;
-      typed.push([label, words, picks]);
+      typed.push([label, words, picks, ...(passwords.has(field) ? [true] : [])]);
     }
     const next = chars > 200000 ? null : typed;
     const now = JSON.stringify(next);

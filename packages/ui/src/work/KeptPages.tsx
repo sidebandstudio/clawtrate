@@ -22,14 +22,19 @@ import { shallowEqual, useClawtrateSelector } from "../bridge.tsx";
 import { CopyButton } from "../cards/parts.tsx";
 import { holdWords, pageEditsHere } from "../unsent-here.ts";
 import { PageSurface } from "./InteractivePage.tsx";
-import { pageValues } from "./page-values.ts";
+import { pageValues, type PageValues } from "./page-values.ts";
 import "../apps/surface.css";
 
 /** The most pages put away at once. */
 export const MAX_PAGES_PUT_AWAY = 8;
 
-/** An unfinished field: its label, what stands in it, and whether that was picked, not typed. */
-export type TypedField = readonly [label: string, words: string, picked: boolean];
+/** An unfinished field: its label, what stands in it, and whether that was picked, or a password. */
+export type TypedField = readonly [
+  label: string,
+  words: string,
+  picked: boolean,
+  password?: boolean,
+];
 
 type PageProps = ComponentProps<typeof PageSurface>;
 
@@ -45,6 +50,8 @@ interface Page {
   edited: boolean;
   /** Null: more than can be told. */
   typed: readonly TypedField[] | null;
+  /** What the page had stored when nothing in it was unfinished. */
+  stored: PageValues;
   listeners: Set<() => void>;
 }
 
@@ -96,14 +103,30 @@ function move(host: HTMLElement, to: HTMLElement | null): boolean {
   return host.parentNode === to;
 }
 
-/** The fields whose words the page's own storage doesn't have: its next start fills in the rest. */
-function onlyTyped({ typed, view: { props } }: Page): readonly TypedField[] {
-  const kept = props.result === undefined ? (props.app?.values() ?? []) : pageValues(props.result);
-  const has = (words: string) =>
-    kept.some(([, value]) =>
-      [words, JSON.stringify(words).slice(1, -1)].some((w) => value.includes(w)),
+const storedBy = ({ view: { props } }: Page): PageValues =>
+  props.result === undefined ? (props.app?.values() ?? []) : pageValues(props.result);
+const SWITCHED: Record<string, readonly string[]> = {
+  On: ["on", "true", "1"],
+  Off: ["off", "false", "0"],
+};
+
+/** Every field, unless the page surely stored them all since: its next start fills those in. */
+function onlyTyped(page: Page): readonly TypedField[] {
+  const since = storedBy(page).filter(
+    ([key, value]) => !page.stored.some((was) => was[0] === key && was[1] === value),
+  );
+  // Whole values only: "20" is no part of "1200". A stored choice answers for one field.
+  const has = ([, words, picked]: TypedField) => {
+    const at = since.findIndex(([, value]) =>
+      picked
+        ? value === words || SWITCHED[words]?.includes(value)
+        : value === words || value.includes(JSON.stringify(words)),
     );
-  return (typed ?? []).filter(([, words, picked]) => (picked ? kept.length === 0 : !has(words)));
+    if (at >= 0 && picked) since.splice(at, 1);
+    return at >= 0;
+  };
+  const all = page.typed ?? [];
+  return all.every(has) ? [] : all;
 }
 
 export function createKeptPages(lot: () => HTMLElement | null) {
@@ -187,7 +210,13 @@ export function createKeptPages(lot: () => HTMLElement | null) {
       slot.append(host);
       const page: Page = {
         ...{ id: ++made, host, place, version, about },
-        ...{ view: { props, drawn: true }, edited: false, typed: [], listeners: new Set() },
+        ...{
+          view: { props, drawn: true },
+          edited: false,
+          typed: [],
+          stored: [],
+          listeners: new Set(),
+        },
       };
       pages = [...pages, page];
       tell();
@@ -223,6 +252,7 @@ export function createKeptPages(lot: () => HTMLElement | null) {
     },
     typed(page: Page, typed: Page["typed"]) {
       page.typed = typed;
+      if (typed?.length === 0) page.stored = storedBy(page);
       count(page.place);
     },
     /** The person gave up what is unfinished in the page at `place`. */
@@ -349,7 +379,9 @@ export function KeptWords({ place }: { place: string | null }) {
   const read = () => store?.left(place);
   const fields = useSyncExternalStore(store?.subscribe ?? NEVER, read, read);
   if (!store || !fields || place === null) return null;
-  const lines = fields.map(([label, words]) => (label ? `${label}: ${words}` : words));
+  const linesOf = (say: (field: TypedField) => string) =>
+    fields.map((field) => (field[0] ? `${field[0]}: ${say(field)}` : say(field)));
+  const lines = linesOf(([, words, , password]) => (password ? "••••••••" : words));
   return (
     <div className="app-surface-bar" data-review="" role="group" aria-label={STARTED_OVER}>
       <p role="status">
@@ -367,7 +399,7 @@ export function KeptWords({ place }: { place: string | null }) {
       >
         Discard
       </button>
-      <CopyButton words what="what you typed" text={lines.join("\n")} />
+      <CopyButton words what="what you typed" text={linesOf(([, words]) => words).join("\n")} />
     </div>
   );
 }

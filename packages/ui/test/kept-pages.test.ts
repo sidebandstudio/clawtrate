@@ -152,6 +152,31 @@ it.each<[string, TypedField[]]>([
   expect(store.left(placeOf("t1"))).toEqual(typed);
 });
 
+it.each<[string, string[][], TypedField[], boolean]>([
+  ["a switch the page stored since", [["deposit", "on"]], [["Deposit", "On", true]], false],
+  [
+    "a second switch it didn't store",
+    [["deposit", "on"]],
+    [
+      ["Deposit", "On", true],
+      ["Rain", "On", true],
+    ],
+    true,
+  ],
+  ["a switch like one stored before", [["music", "on"]], [["Rain", "On", true]], true],
+  ["words like some stored before", [["music", "on"]], [["Note", "on", false]], true],
+])("#7990: the list and %s", (_, stored, typed, listed) => {
+  let values = [["music", "on"]];
+  const page = open(placeOf("t1"), "1", { app: { values: () => values } });
+  store.typed(page, []);
+  values = [["music", "on"], ...stored];
+  store.typed(page, typed);
+  store.edited(page, true);
+  store.detach(page);
+  open(placeOf("t1"), "2");
+  expect(store.left(placeOf("t1"))).toEqual(listed ? typed : undefined);
+});
+
 it("#7990: saved out of sight, or given up, a page leaves nothing", () => {
   const page = type(placeOf("t1"), "beans");
   store.detach(page);

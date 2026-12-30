@@ -39,7 +39,7 @@ import type { FileSender } from "./work/file-sender.ts";
 import { formatSize } from "./work/files-format.ts";
 import { FormatMark, formatWord, SentIcon } from "./work/format-mark.tsx";
 import { InteractivePage, interactivePage } from "./work/InteractivePage.tsx";
-import { useKeptPages, usePagePlace } from "./work/KeptPages.tsx";
+import { KeptWords, useKeptPages, usePagePlace } from "./work/KeptPages.tsx";
 import { WorkLinksContext } from "./work/links.tsx";
 import { noteRow } from "./work/reader-steps.ts";
 import {
@@ -302,7 +302,10 @@ function BotFile({
       </div>
       {artifactId !== null &&
         (isPageFile(file) ? (
-          <HandedPage taskKey={taskKey} file={file} onRun={() => setRunning(true)} />
+          <>
+            <HandedPage taskKey={taskKey} file={file} onRun={() => setRunning(true)} />
+            <KeptWords place={place} />
+          </>
         ) : isCodeFile(file) ? (
           <HandedCode taskKey={openTask} file={file} sender={sender} sentAt={sentAt} />
         ) : null)}
