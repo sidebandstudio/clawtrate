@@ -258,6 +258,39 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
       await expect(panel).not.toBeVisible();
       expect(await changes(page)).toEqual([true, false, true]);
     });
+    test("#7267: reopening before the last close event still lets the person take control", async ({
+      page,
+    }) => {
+      await computer(page, "&motion=reduce");
+      await pairedMac(page);
+      const open = page.getByRole("button", { name: "Open Studio Mac, Working" });
+      const panel = page.getByRole("dialog", { name: "Studio Mac", exact: true });
+      const take = panel.getByRole("button", { name: "Take control" });
+      const back = panel.getByRole("button", { name: "Back" });
+      await open.click();
+      const first = await delayReply(page, "controlMac");
+      await take.click();
+      await first.ready();
+      // The row can be pressed again before the browser delivers the previous close event.
+      await back.evaluate(async (button) => {
+        const dialog = button.closest("dialog")!;
+        const closed = new Promise<void>((done) =>
+          dialog.addEventListener("close", () => done(), { once: true }),
+        );
+        if (!(button instanceof HTMLButtonElement)) throw new Error("No Back button");
+        button.click();
+        document.querySelector<HTMLButtonElement>(".mac-row")!.click();
+        await closed;
+      });
+      await expect.poll(() => changes(page)).toEqual([true, false]);
+      await expect(take).toBeEnabled();
+      await take.click();
+      await first.send();
+      await expect(panel.getByRole("img")).toBeFocused();
+      await back.click();
+      await expect(panel).not.toBeVisible();
+      await expect.poll(() => changes(page)).toEqual([true, false, true, false]);
+    });
     test("#3348: hiding the paired view or leaving its task releases control", async ({ page }) => {
       await computer(page);
       await pairedMac(page);
@@ -292,7 +325,19 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
       await expect(panel.getByRole("img")).toBeFocused();
       await pairedMac(page, "older");
       await expect.poll(() => changes(page)).toEqual([true, false, true, false, true, false]);
+      // After control, only the person closes the empty view. Keep typing out of the chat.
+      await expect(panel.getByRole("status")).toHaveText("Unavailable");
+      await expect(panel.getByRole("img")).toHaveCount(0);
+      await expect(take).toBeDisabled();
+      await expect(panel.getByRole("button", { name: "Watching" })).toBeDisabled();
+      await expect(panel.locator(".mac-display")).toBeFocused();
+      for (const key of ["b", "Space", "c", "Enter"]) await page.keyboard.press(key);
+      await expect(panel).toBeVisible();
+      expect(await inputs(page)).toEqual([]);
+      expect(await changes(page)).toEqual([true, false, true, false, true, false]);
+      await page.keyboard.press("Escape");
       await expect(panel).not.toBeVisible();
+      await expect(page.getByTestId("composer-input")).toHaveValue("");
     });
     test("#312: Windows sends F10 only to a controlled Mac picture with focus and keeps Alt for Menu", async ({
       page,

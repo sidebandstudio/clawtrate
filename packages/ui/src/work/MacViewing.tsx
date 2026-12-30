@@ -454,21 +454,23 @@ function MacViewer({
       if (!modal.current || modal.current.open) return;
       const run = place === "chat" ? macViewer.now().run : null;
       if (place === "chat" && !run) return;
+      leaving.current = false;
       from.current = row;
+      setOver(null);
       setOfRun(run);
       opened.current = true;
       modal.current.showModal();
       setOnScreen(true);
-      macViewer.put({ open: true });
+      macViewer.put({ open: true, kept: false });
       look();
     });
     return () => macViewer.onPress(null);
   }, []);
   useLayoutEffect(() => {
-    if (!onScreen || !opened.current) return;
+    if (!onScreen || !windowId || !opened.current) return;
     opened.current = false;
     takeOff("row");
-  }, [onScreen]);
+  }, [onScreen, windowId]);
   const mine = last?.control === true && !last.occupied;
   useEffect(() => {
     if (paired && onScreen && mine) macViewer.put({ kept: true });
@@ -510,6 +512,8 @@ function MacViewer({
       ref={modal}
       onKeyDown={(event) => event.stopPropagation()}
       onClose={() => {
+        // The browser can deliver the previous close after the row has opened a new view.
+        if (modal.current?.open) return;
         leaving.current = false;
         flight.current = null;
         setWindowId(null);
