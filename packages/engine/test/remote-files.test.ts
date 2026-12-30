@@ -1011,6 +1011,28 @@ describe("a bot at home sends files to another computer", { timeout: 60_000 }, (
     expect(at.agent.started).toEqual([]);
   });
 
+  it("#8364: a yes to a message for a bot at home sends nothing once the bot works on another computer", async () => {
+    const { at, send, cards } = await homeSender("ask");
+    const { me, botId } = at;
+    const relocate = (worksOn: string | null) =>
+      done(me, "command", "bot.relocate", { botId, worksOn, subscription: "codex" });
+    await relocate(null);
+    const sending = send();
+    const card = await settle(async () => {
+      const shown = await cards();
+      expect(shown).toMatchObject([{ status: "open" }]);
+      return shown[0]!;
+    });
+    await relocate(at.machineId);
+    await done(at.me, "command", "request.answer", {
+      turnId: card.turnId,
+      requestId: card.id,
+      answer: { optionId: "allow_once" },
+    });
+    expect((await sending).taskId).toBeUndefined();
+    expect(at.relay.calls).not.toContain("files");
+  });
+
   it("#8364: a dropped link leaves no partial file and the same bot message runs once after reconnecting", async () => {
     const { at, folder, send, snapshot } = await homeSender();
     const bytes = large();
