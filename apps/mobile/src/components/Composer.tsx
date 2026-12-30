@@ -671,7 +671,8 @@ export function Composer({
     links?.read &&
     links.gatewayId === opened.gatewayId;
   const { linkable, offered, dismissOffer, offer, elsewhere } = usePastedLinks({
-    text: offersLinks ? text : null,
+    text,
+    available: !!offersLinks,
     draftKey,
     gateway: opened.gatewayId,
     taskKey,

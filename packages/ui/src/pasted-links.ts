@@ -75,6 +75,7 @@ export function keepDismissed(draft: string, keys: readonly string[]): void {
 
 export function usePastedLinks({
   text,
+  available = true,
   draftKey,
   gateway,
   taskKey,
@@ -83,8 +84,9 @@ export function usePastedLinks({
   turning,
   bot,
 }: {
-  /** Null while offers are unavailable so a reconnect keeps the draft's dismissals. */
-  text: string | null;
+  text: string;
+  /** Whether chats can be offered now. The words are followed either way. */
+  available?: boolean;
   draftKey: string;
   gateway: string | null;
   taskKey: string | null;
@@ -95,16 +97,17 @@ export function usePastedLinks({
 }) {
   const linkable = ({ gateway: on, key }: ThreadLink) =>
     on === gateway && key !== taskKey && listedTask(key) !== undefined;
-  const all = text === null ? [] : linksIn(text, linkable);
+  const all = available ? linksIn(text, linkable) : [];
   const away = linksAway(all, gateway);
   const keys = all.filter(linkable).map(({ key }) => key);
   const offered = keys.filter(
     (key) => key !== turning && !taskKeys.includes(key) && !dismissedLinks(draftKey).has(key),
   );
-  const wordsLink = text === null ? null : keys.join("\n");
-  useEffect(() => {
-    if (wordsLink !== null) keepDismissed(draftKey, wordsLink.split("\n"));
-  }, [draftKey, wordsLink]);
+  // By the words alone: a chat can be missing from the list for a while, as in a reconnect.
+  const wordsLink = linksIn(text, ({ key }) => dismissedLinks(draftKey).has(key))
+    .map(({ key }) => key)
+    .join("\n");
+  useEffect(() => keepDismissed(draftKey, wordsLink.split("\n")), [draftKey, wordsLink]);
   const [, setDismissals] = useState(0);
   const dismissOffer = () => {
     dismissLinks(draftKey, offered);

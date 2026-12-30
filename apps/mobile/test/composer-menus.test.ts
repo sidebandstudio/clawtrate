@@ -698,6 +698,27 @@ describe("pasted chat links on iPhone", () => {
     expect(textOf(one(drawn, "link-offer"))).toBe("Link “Backups” for Otto to read?");
   });
 
+  it("#8190: an address taken out of the draft while offline is offered again once it is back", async () => {
+    const { chat, drawn, backups } = await onEngine();
+    const address = threadLinkHref({
+      gateway: chat.me.client.state.connection.gatewayId!,
+      key: backups,
+    })!;
+    const words = `See ${address}`;
+    const screen = { live: chat.key, bot: chat.bot() as typeof BOT, engine: true };
+    await focus(drawn);
+    await typeAt(drawn, words);
+    await press(one(drawn, "link-dismiss"));
+    await drawn.update({
+      ...screen,
+      state: (state) => ({ ...state, connection: { ...state.connection, status: "reconnecting" } }),
+    });
+    await typeAt(drawn, "See ");
+    await typeAt(drawn, words);
+    await drawn.update(screen);
+    expect(textOf(one(drawn, "link-offer"))).toBe("Link “Backups” for Otto to read?");
+  });
+
   it("#8190: typing offers a chat without taking the words, and dismissal lasts until the link leaves the draft", async () => {
     native.window = { ...native.window, fontScale: 3.1 };
     const { chat, drawn, backups, trip, mine } = await onEngine();
