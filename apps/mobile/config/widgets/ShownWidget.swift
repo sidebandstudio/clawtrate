@@ -1,3 +1,4 @@
+import Compression
 import Foundation
 
 /// A widget as `showWidget` gives it (packages/core/src/widgets.ts): every path filled in, so this
@@ -98,9 +99,9 @@ indirect enum ShownBlock: Codable {
         row: word(.type) == "row", items: items, gap: word(.gap, "small"),
         align: word(.align, "start"), card: yes(.card), list: yes(.list), leads: yes(.leads))
     case "grid":
-      self = .grid(
-        columns: (try? box.decode(Int.self, forKey: .columns)) ?? 2, items: items,
-        gap: word(.gap, "small"))
+      guard let columns = try? box.decode(Int.self, forKey: .columns), (1...4).contains(columns)
+      else { self = .unknown; return }
+      self = .grid(columns: columns, items: items, gap: word(.gap, "small"))
     case "space": self = .space
     case "line": self = .line
     case "text":
@@ -113,7 +114,8 @@ indirect enum ShownBlock: Codable {
       self = .meter(
         part: (try? box.decode(Double.self, forKey: .part)) ?? 0,
         span: try? box.decode(MeterSpan.self, forKey: .span), ring: word(.shape) == "ring",
-        steps: (try? box.decode(Int.self, forKey: .steps)) ?? 1, text: try? box.decode(String.self, forKey: .text), tone: word(.tone, "tint"))
+        steps: min(12, max(1, (try? box.decode(Int.self, forKey: .steps)) ?? 1)),
+        text: try? box.decode(String.self, forKey: .text), tone: word(.tone, "tint"))
     case "chart":
       self = .chart(
         kind: word(.kind, "line"),
@@ -155,7 +157,16 @@ private extension ShownBlock {
 
 struct Kept: Decodable {
   static func inflate(_ data: Data) throws -> Data {
-    try (data as NSData).decompressed(using: .zlib) as Data
+    // Four MiB of widgets plus room for the working list and envelope.
+    var result = Data()
+    let filter = try OutputFilter(.decompress, using: .zlib) { chunk in
+      guard let chunk else { return }
+      guard result.count + chunk.count <= 5 * 1024 * 1024 else { throw CocoaError(.fileReadTooLarge) }
+      result.append(chunk)
+    }
+    try filter.write(data)
+    try filter.finalize()
+    return result
   }
 
   static func envelopes(_ body: Data) -> [String] {
@@ -171,6 +182,7 @@ struct Kept: Decodable {
     let engineId: String?
     let startedAt: Int?
     let revision: Int?
+    let asOf: Double?
     let sequence: Int?
     let widgets: [Kept]
     let working: [Working.Item]?
@@ -186,7 +198,7 @@ struct Kept: Decodable {
       board.startedAt = startedAt
       board.sequence = sequence
       board.items = working
-      board.asOf = date.timeIntervalSince1970 * 1000
+      board.asOf = asOf.map { min($0, date.timeIntervalSince1970 * 1000) }
       return try? JSONEncoder().encode(board)
     }
   }
@@ -250,6 +262,23 @@ struct WidgetSnapshot: Codable {
       if let id = engine(account) { result[id] = max(account, result[id] ?? "") }
     }
     return result
+  }
+
+  static func forget(_ engineId: String?, accounts: () -> [String], delete: (String) -> Void) {
+    // Invalidate refreshes before listing snapshots. A later publication checks again.
+    if let engineId { delete("widgetPush.\(engineId)") }
+    else {
+      for key in accounts() where key.hasPrefix("widgetPush.") { delete(key) }
+    }
+    for account in accounts() {
+      if let id = engine(account) {
+        if engineId == nil || engineId == id { delete(account) }
+      } else if ["widgets", "working", "widgetSeen"].contains(where: { key in
+        engineId.map { account == "\(key).\($0)" } ?? account.hasPrefix("\(key).")
+      }) || account.hasPrefix(engineId.map { "face.\($0)." } ?? "face.") {
+        delete(account)
+      }
+    }
   }
 
   #if os(iOS)

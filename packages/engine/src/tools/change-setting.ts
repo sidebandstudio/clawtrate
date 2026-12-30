@@ -112,7 +112,8 @@ export function heldToOwner(context: ToolContext, setting: string): void {
 }
 
 /**
- * Puts the card up and returns once the person allowed it; else refuses, with nothing done. `who`:
+ * Puts the card up and returns once the person allowed it, with the record's sequence as the card
+ * came: what they had seen. Else it refuses, with nothing done. `who`:
  * whose Allow it takes, when that isn't only with a team the owner's alone.
  */
 export async function ask(
@@ -120,7 +121,7 @@ export async function ask(
   key: string,
   words: Pick<SettingWords, "card" | "whole">,
   who?: { ownerOnly: true } | { byOwner: true },
-): Promise<void> {
+): Promise<number> {
   const { record } = context;
   const turnId = runningTurn(context);
   const request = {
@@ -136,11 +137,12 @@ export async function ask(
     // As every tool's card: tied to its call's item when the call is known by one.
     ...(context.itemId !== undefined && { itemId: context.itemId }),
   };
-  const answer = await context.awaitAnswer(
-    turnId,
-    request.requestId,
-    () => context.commit("turn.request", request).events.length > 0,
-  );
+  let seen = 0;
+  const answer = await context.awaitAnswer(turnId, request.requestId, () => {
+    const [shown] = context.commit("turn.request", request).events;
+    seen = shown?.sequence ?? seen;
+    return shown !== undefined;
+  });
   if (answer === undefined) {
     if (record.view((state) => state.request(turnId, request.requestId))?.status === "open")
       context.commit("turn.request", { ...request, status: "dismissed", unanswered: true });
@@ -148,6 +150,7 @@ export async function ask(
   }
   if (!("optionId" in answer) || answer.optionId !== ALLOW) return refuse(DECLINED);
   heldToRun(context);
+  return seen;
 }
 
 /**

@@ -10,7 +10,7 @@ func snapshot(_ field: String, sequence: Int = 11) throws -> Kept.List {
   return try decoder.decode(Kept.List.self, from: Data(json.utf8))
 }
 
-let waiting = try snapshot(#","working":[{"botId":"fern","taskId":"garden","turnId":"next","state":"needsYou","since":42}]"#)
+let waiting = try snapshot(#","asOf":12345000,"working":[{"botId":"fern","taskId":"garden","turnId":"next","state":"needsYou","since":42}]"#)
 let changed = try decoder.decode(Working.self, from: waiting.updatedBoard(saved, at: date)!)
 let old = try decoder.decode(Working.self, from: saved)
 precondition(changed.names == old.names && changed.tasks == old.tasks && changed.owners == old.owners && changed.idle == old.idle)
@@ -72,3 +72,31 @@ let newest = WidgetSnapshot.latest(Array(records.keys))["one"]!
 let final = try PropertyListDecoder().decode(WidgetSnapshot.self, from: records[newest]!)
 precondition(final.board == app && final.list == foreground.list)
 precondition((try? PropertyListDecoder().decode(WidgetSnapshot.self, from: records[newest]!.dropLast())) == nil)
+
+var failures = [String]()
+var accounts = Set(["widgetPush.one", earlier.account("one"), "widgetPush.two", earlier.account("two")])
+WidgetSnapshot.forget("one", accounts: {
+  let listed = Array(accounts)
+  // The extension finishes its publication just after the app lists the old revision.
+  if accounts.contains("widgetPush.one") { accounts.insert(foreground.account("one")) }
+  return listed
+}, delete: { accounts.remove($0) })
+if accounts != Set(["widgetPush.two", earlier.account("two")]) { failures.append("forget") }
+
+let aged = try snapshot(#","working":[],"asOf":1200"#)
+let agedBoard = try decoder.decode(Working.self, from: aged.updatedBoard(saved, at: date)!)
+if agedBoard.asOf != 1200 || agedBoard.expires! > date { failures.append("age") }
+let ahead = try snapshot(#","working":[],"asOf":12346000"#)
+let clamped = try decoder.decode(Working.self, from: ahead.updatedBoard(saved, at: date)!)
+precondition(clamped.confirmed == date && quiet.confirmed == nil)
+WidgetSnapshot.forget(nil, accounts: { Array(accounts) }, delete: { accounts.remove($0) })
+precondition(accounts.isEmpty)
+let meter = try decoder.decode(ShownBlock.self, from: Data(#"{"type":"meter","steps":9000000}"#.utf8))
+if case .meter(_, _, _, 12, _, _) = meter {} else { failures.append("steps") }
+for columns in [-1, 0, 5, Int.max] {
+  let grid = try decoder.decode(ShownBlock.self, from: Data(#"{"type":"grid","columns":\#(columns)}"#.utf8))
+  if case .unknown = grid {} else { failures.append("columns") }
+}
+let large = try (Data(repeating: 1, count: 6 * 1024 * 1024) as NSData).compressed(using: .zlib)
+if (try? Kept.inflate(large as Data)) != nil { failures.append("inflate") }
+precondition(failures.isEmpty, failures.joined(separator: ", "))

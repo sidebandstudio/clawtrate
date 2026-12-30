@@ -1857,6 +1857,24 @@ it("#7457: only the newest finished run shows the widget, small first, with the 
   await act(async () => drawn.renderer.unmount());
 });
 
+it("#7457: a Lock Screen widget gives the steps for that screen", async () => {
+  const { client, drawn } = await widgetChat();
+  await act(async () =>
+    client.set((state) => {
+      const entry = state.widgets![0]!;
+      const moments = entry.widget.moments.map(({ at, sizes }) => ({
+        at,
+        sizes: { rectangular: sizes.rectangular! },
+      }));
+      return { ...state, widgets: [{ ...entry, widget: { ...entry.widget, moments } }] };
+    }),
+  );
+  const words = textOf(one(drawn, "widget-card"));
+  expect(words).toContain("Touch and hold your Lock Screen");
+  expect(words).not.toContain("Home Screen");
+  await act(async () => drawn.renderer.unmount());
+});
+
 it("#7457: the card offers a size even when it first appears in a later moment", async () => {
   const { client, drawn } = await widgetChat();
   await act(async () =>

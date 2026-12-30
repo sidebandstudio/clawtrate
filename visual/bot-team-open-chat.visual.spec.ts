@@ -700,7 +700,7 @@ for (const [size, theme] of [
       await shot(page, "late");
     });
 
-    test("#4322: Stop all stops everyone, and the card says what it found of each bot", async ({
+    test("#4322: Stop all names the bots it asked and reports their confirmed stops", async ({
       page,
     }) => {
       await open(page, "beforeStop", { theme });
@@ -721,7 +721,7 @@ for (const [size, theme] of [
       ]);
       await expect(page.getByTestId("approval-card")).toHaveCount(0);
       await expect(stop).toHaveCount(0);
-      await expect(heard(page)).toContainText("Stopped. Nobody on the team is working.");
+      await expect(heard(page)).toContainText("Pip stopped. Otto stopped.");
       // Its own line says it: the lead's run has none beside it.
       await expect(chat(page).getByText("Completed actions are not undone.")).toHaveCount(1);
       await shot(page, "stopped");
