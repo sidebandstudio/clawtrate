@@ -1644,6 +1644,8 @@ export function Composer({
   );
   const stopButton = mayStop && (
     <Round
+      // A press held while the next run starts must not stop that one.
+      key={view.stoppable?.id}
       testID="stop"
       label={redact(team ? TEAM_CHAT_WORDS.stop(team.info.name) : `Stop ${name}`)}
       fill="bg-bubble"

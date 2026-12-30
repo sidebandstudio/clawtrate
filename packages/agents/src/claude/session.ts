@@ -765,7 +765,7 @@ export class ClaudeSession implements AgentSession {
     if (turn.stopping) throw new Error("the turn is being stopped");
     this.#input.beforeActing?.();
     const message = { ...this.#message(input), priority: "next" as const };
-    const taken = turn.untaken.wait(message.uuid!);
+    const taken = turn.untaken.wait(message.uuid!, input.taken);
     this.#push(turn, message);
     input.written?.();
     return taken;

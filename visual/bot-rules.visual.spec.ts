@@ -456,6 +456,40 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`A bot's rules at ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
+    test("#5080: what a bot works without while it asks first stands under Ask before changes, until that is off", async ({
+      page,
+    }) => {
+      const asksWithout =
+        "While this is on, helper agents and your own agents, tools and plugins stay off.";
+      await withRules(page, "dark", "opencode", undefined, undefined, [], { asksWithout });
+      const show = (asks: boolean) =>
+        page.evaluate((asks) => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          clawtrateFixture.setState((state: ClawtrateState) => ({
+            ...state,
+            bots: state.bots.map((each) => {
+              if (each.id !== "otto") return each;
+              const { asksWithout: _, ...rest } = each;
+              return asks
+                ? { ...each, permissions: "ask" as const }
+                : { ...rest, permissions: "full" as const };
+            }),
+          }));
+        }, asks);
+      const line = page.getByTestId("bot-ask-first-line");
+      const does =
+        "Otto asks before it changes anything or runs a command. A change here applies from the next run.";
+      await show(true);
+      const stop = "To end a run, open its chat and press Stop.";
+      await expect(line).toHaveText(`${does} ${asksWithout} ${stop}`);
+      await line.scrollIntoViewIfNeeded();
+      await picture(page, `bot-asking-next-run-dark-${size.name}.png`);
+      await show(false);
+      await expect(line).toHaveText(
+        `Otto can change or delete files and run commands without checking with you. A change here applies from the next run. ${stop}`,
+      );
+    });
+
     test("#3548: on Codex a rule it can't hold says so, and a bypassable one's \"i\" says how to make it hold", async ({
       page,
     }) => {
@@ -664,37 +698,6 @@ test.describe("Changing a bot's rules", () => {
       await tab.getByRole("button", { name: "Allow any file" }).click();
       await expect(files).toHaveCount(0);
     });
-
-  test("#5080: what a bot works without while it asks first stands under Ask before changes, until that is off", async ({
-    page,
-  }) => {
-    const asksWithout =
-      "While Otto asks before changes, it can't hand parts of its work to helper agents on OpenCode. " +
-      "It also works without the agent, the tools and the plugins you added to OpenCode.";
-    await withRules(page, "dark", "opencode", undefined, undefined, [], { asksWithout });
-    const show = (asks: boolean) =>
-      page.evaluate((asks) => {
-        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
-        clawtrateFixture.setState((state: ClawtrateState) => ({
-          ...state,
-          bots: state.bots.map((each) => {
-            if (each.id !== "otto") return each;
-            const { asksWithout: _, ...rest } = each;
-            return asks
-              ? { ...each, permissions: "ask" as const }
-              : { ...rest, permissions: "full" as const };
-          }),
-        }));
-      }, asks);
-    const line = page.getByTestId("bot-ask-first-line");
-    const does = "Otto asks you before it changes anything or runs a command.";
-    await show(true);
-    await expect(line).toHaveText(`${does} ${asksWithout}`);
-    await show(false);
-    await expect(line).toHaveText(
-      "Otto can change or delete files and run commands without checking with you.",
-    );
-  });
 
   test("#3548: adding, removing and choosing files sends the bot's rules whole", async ({
     page,

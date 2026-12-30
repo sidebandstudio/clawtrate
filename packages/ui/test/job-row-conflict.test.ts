@@ -255,6 +255,75 @@ describe("#1718: the job's field open as the person's access goes", () => {
 
   const KEPT = sheetKey("engine-a", "pip", "bot-job", "pip");
   const change = () => act(async () => (changeButton()[0]!.props.onClick as () => void)());
+
+  async function pendingJob() {
+    let finish!: () => void;
+    let saves = 0;
+    let job = "Waters the beds.";
+    bridge = {
+      invoke: async (command: { type: string; job: string }) => {
+        if (command.type === "readBotJob") return { job, stamp: STAMP };
+        if (command.type !== "setBotJob") throw new Error(command.type);
+        saves++;
+        await new Promise<void>((resolve) => (finish = resolve));
+        job = command.job;
+        return { job };
+      },
+    } as unknown as ClawtrateBridge;
+    const open = async () => {
+      await act(async () => tree?.unmount());
+      await act(async () => {
+        tree = create(row(ON), { createNodeMock: () => ({ focus() {}, select() {} }) });
+      });
+      await change();
+    };
+    const type = (value: string) =>
+      act(async () => (input()!.props.onChange as (event: unknown) => void)({ target: { value } }));
+    await open();
+    await type("Plans my week.");
+    await enter();
+    await open();
+    return {
+      open,
+      type,
+      finish: () => act(async () => finish()),
+      saves: () => saves,
+      readNext: (next: string) => {
+        job = next;
+      },
+    };
+  }
+
+  it("#8076: reopening a job during Save settles the unchanged copy without another save", async () => {
+    const pending = await pendingJob();
+    expect(input()!.props.value).toBe("Plans my week.");
+    await pending.finish();
+    expect(keptSheet(KEPT)).toBeNull();
+    expect(changeButton().map(text)).toEqual(["Plans my week."]);
+    await change();
+    await enter();
+    expect(pending.saves()).toBe(1);
+  });
+
+  it("#8076: a slow save leaves a newer job draft in the reopened panel", async () => {
+    const { open, type, finish } = await pendingJob();
+    await type("Plans my week and my trips.");
+    await finish();
+    await open();
+    expect(input()!.props.value).toBe("Plans my week and my trips.");
+  });
+
+  it("#8076: the same words typed over a different job survive the first save's reply", async () => {
+    const pending = await pendingJob();
+    await act(async () => (input()!.props.onKeyDown as (event: unknown) => void)(key("Escape")));
+    pending.readNext("Schedules meetings.");
+    await pending.open();
+    await pending.type("Plans my week.");
+    await pending.finish();
+    expect(keptSheet(KEPT)).toMatchObject({ text: "Plans my week.", over: "Schedules meetings." });
+    expect(input()!.props.value).toBe("Plans my week.");
+  });
+
   /** The draft's save refused by `refusal`, then the app on another computer and back. */
   async function refused(refusal: string, job = "Waters the beds.") {
     await drafted();

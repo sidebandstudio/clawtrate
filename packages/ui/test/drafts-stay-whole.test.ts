@@ -93,6 +93,34 @@ describe("#3877: a new bot's draft with two windows open", () => {
     }
   });
 
+  it("#6928: the words of both windows are there once each, wherever the app ends in the move", async () => {
+    const [a, b] = [await openWindow(), await openWindow()];
+    for (const window of [a, b]) window.drawnWith(FROM, "");
+    a.writeDraft(FROM, "Water the beds");
+    b.writeDraft(FROM, "Pick the beans");
+    const ends = [new Map(kept)];
+    const { setItem, removeItem } = globalThis.localStorage;
+    globalThis.localStorage.setItem = (key, value) => {
+      setItem(key, value);
+      ends.push(new Map(kept));
+    };
+    globalThis.localStorage.removeItem = (key) => {
+      removeItem(key);
+      ends.push(new Map(kept));
+    };
+    arrive(a);
+    Object.assign(globalThis.localStorage, { setItem, removeItem });
+    expect(ends.length).toBeGreaterThan(2);
+    for (const [at, end] of ends.entries()) {
+      kept.clear();
+      for (const [key, value] of end) kept.set(key, value);
+      const again = await openWindow();
+      arrive(again);
+      const lines = shown(again).split("\n").filter(Boolean);
+      expect(lines, `change ${at}`).toEqual(["Water the beds", "Pick the beans"]);
+    }
+  });
+
   it("#3877: typing goes on in the window it was typed in when another window moved the draft first", async () => {
     const [a, b] = [await openWindow(), await openWindow()];
     b.writeDraft(FROM, "Water the beds");
@@ -216,14 +244,15 @@ describe("#3877: a new bot's draft with storage full", () => {
     }
   });
 
-  it("#3877: words storage neither moves nor takes back stay in their window, and count as not kept", async () => {
+  it("#3877: words stay saved at the stand-in when storage refuses every new write", async () => {
     const window = await openWindow();
     window.writeDraft(FROM, "Water the beds");
-    // Every write is refused from here on, one that puts back what stood there too.
+    // There is no room even to put the original back if the move deletes it.
     room = 0;
     expect(arrive(window)).toBe(true);
     expect(shown(window)).toBe("Water the beds");
-    expect(window.unkeptDrafts().get(FROM)).toBe(Infinity);
+    expect(window.unkeptDrafts().has(FROM)).toBe(false);
+    expect((await openWindow()).keptDraft(FROM)).toBe("Water the beds");
   });
 
   it("#3877: a draft kept in the arrived chat after storage refused a move has the other joined to it", async () => {

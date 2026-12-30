@@ -1307,8 +1307,10 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
             changed?: number;
           }
         | undefined;
-      // Its chats leave by this press, and so does the bot where this brought it.
-      const chats = bridge.getState().tasksByBot[bot.botId]?.map(({ key }) => key) ?? [];
+      // The bot leaves by this press with its chats; of one already here, only the chats brought to it.
+      const chats = before
+        ? (bot.addedKeys ?? [])
+        : (bridge.getState().tasksByBot[bot.botId]?.map(({ key }) => key) ?? []);
       const stays = leavesHere(at.gatewayId, before ? chats : [bot.botId, ...chats]);
       try {
         out = await bridge.invoke({
@@ -1384,7 +1386,9 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     [bridge, start, clear],
   );
   // Try again brings only what's missing: the same bots, the engine adding only what isn't here;
-  // the ones already here are no longer this run's to undo. Only on the engine the run was on.
+  // the ones already here are no longer this run's to undo. Only on the engine the run was on. An
+  // older engine would make one again that was deleted since: there the sheet opens on the run, which
+  // offers what is safe.
   const retry = useCallback(() => {
     const was = held.current;
     const on = engineOf(bridge.getState().connection);
@@ -1393,10 +1397,10 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     const here = new Set(
       was.result?.bots.filter((bot) => bot.botId !== null).map((bot) => bot.source),
     );
-    startAgain({
-      ...was,
-      bots: was.bots.map((bot) => (here.has(bot.source) ? { ...bot, before: true } : bot)),
-    });
+    const bots = was.bots.map((bot) => (here.has(bot.source) ? { ...bot, before: true } : bot));
+    if (was.result && !was.result.leavesRemoved && bots.some((bot) => bot.before))
+      requestBringOver();
+    else startAgain({ ...was, bots });
   }, [bridge, startAgain]);
   /**
    * Brings the bots a stopped run left unfinished, as a new run. False, with nothing started, when

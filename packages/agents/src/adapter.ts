@@ -510,6 +510,11 @@ export interface SteerInput {
   readonly links?: readonly TurnLink[];
   /** Called once the program has the words, which it may take only later. */
   readonly written?: () => void;
+  /**
+   * Called as the program says it took the words, before any it says after that. Never by a program
+   * that doesn't say so, nor from another computer.
+   */
+  readonly taken?: () => void;
 }
 
 export interface TurnInput {

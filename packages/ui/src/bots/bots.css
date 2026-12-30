@@ -3638,6 +3638,10 @@ button.b-open > .icon {
   color: var(--text-faint);
 }
 
+#bot-ask-first-line {
+  white-space: pre-line;
+}
+
 /* What the bot may do on its Mac, under that switch (MacLevel.tsx). */
 .b-mac-level {
   margin-top: 8px;
