@@ -9,7 +9,12 @@
 // otherwise its row says why, in the desktop's words. Once nothing in view is pending, VoiceOver
 // hears how many results there are and of which kinds.
 
-import { listedBots, MAX_SEARCH_QUERY_CHARS, type ClawtrateState } from "@clawtrate/core";
+import {
+  listedBots,
+  MAX_SEARCH_QUERY_CHARS,
+  type ClawtrateState,
+  type Task,
+} from "@clawtrate/core";
 import { Host, Picker, Text as UIText } from "@expo/ui/swift-ui";
 import { ignoreSafeArea, pickerStyle, tag, tint } from "@expo/ui/swift-ui/modifiers";
 import * as Haptics from "expo-haptics";
@@ -18,6 +23,7 @@ import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -41,6 +47,7 @@ import {
   SAY_AFTER_MS,
   SEARCH_WORDS,
 } from "../../../../packages/ui/src/search/rules.ts";
+import { findHistory } from "../../../../packages/ui/src/history-page.ts";
 import { stampOf } from "../../../../packages/ui/src/search/files.ts";
 import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
 import { unreadKey, type SeenMap } from "../../../../packages/ui/src/unread.ts";
@@ -61,9 +68,10 @@ import {
   type Opening,
   type SearchRow,
 } from "../presentation/search.ts";
+import { createKept } from "../presentation/kept.ts";
 import { prepareChat } from "../prepare-chat.ts";
 import { useRuntime } from "../runtime.ts";
-import { createSearch, sameConnection, switchedGateway } from "../search.ts";
+import { asksMessages, createSearch, sameConnection, switchedGateway } from "../search.ts";
 import { accessibilitySize, FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 
 /** Where a result goes: the app pushes it over Search. */
@@ -134,14 +142,19 @@ export function Search({
   const [closing, setClosing] = useState(false);
   const closed = useRef(false);
   // "Show all" and the result being opened belong to one generation.
-  const [shown, setShown] = useState<SearchInput["shown"]>(() => new Set());
-  const [opening, setOpening] = useState<Opening | null>(null);
-  const [generation, setGeneration] = useState(now_.generation);
-  if (generation !== now_.generation) {
-    setGeneration(now_.generation);
-    setShown(new Set());
-    setOpening(null);
-  }
+  const [expanded, setExpanded] = useState<{
+    generation: number;
+    groups: SearchInput["shown"];
+  } | null>(null);
+  const shown: SearchInput["shown"] =
+    expanded?.generation === now_.generation ? expanded.groups : new Set();
+  const [pending, setPending] = useState<Opening | null>(null);
+  const opening =
+    pending?.generation === now_.generation && sameConnection(pending.from, connection)
+      ? pending
+      : null;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- release all prepared titles with their connection
+  const titles = useMemo(() => createKept<Task, string>(), [connection]);
 
   /**
    * Search's own hold on the task it reads for a message result, one at a time. It goes as soon
@@ -176,7 +189,7 @@ export function Search({
   const asked = useRef<Opening | null>(null);
   const showOpening = (open: Opening | null) => {
     asked.current = open;
-    setOpening(open);
+    setPending(open);
   };
   /** Another result takes the screen, or the search moved on: a pending open never lands. */
   const cancelOpening = () => {
@@ -184,7 +197,9 @@ export function Search({
     letGo();
   };
 
+  const cancelCovered = useEffectEvent(cancelOpening);
   useLayoutEffect(() => {
+    if (covered && asked.current?.status === "loading") cancelCovered();
     search.cover(covered);
     search.roster(kept);
     search.connection(state.connection);
@@ -263,24 +278,27 @@ export function Search({
     return stop;
   }, [bar]);
 
-  const view = searchView({
-    ...(state.connection.engine && { drafts: drafts.list(state.connection.gatewayId) }),
-    query,
-    scope: now_.scope,
-    local,
-    seen,
-    state,
-    kept,
-    messages: now_.messages,
-    files: now_.files,
-    ...(stamp && { routineRead }),
-    on: now_.on,
-    shown,
-    opening,
-    now,
-    redact,
-    redactExcerpt,
-  });
+  const view = searchView(
+    {
+      ...(state.connection.engine && { drafts: drafts.list(state.connection.gatewayId) }),
+      query,
+      scope: now_.scope,
+      local,
+      seen,
+      state,
+      kept,
+      messages: now_.messages,
+      files: now_.files,
+      ...(stamp && { routineRead }),
+      on: now_.on,
+      shown,
+      opening,
+      now,
+      redact,
+      redactExcerpt,
+    },
+    titles,
+  );
 
   // The live region speaks once nothing in view is pending, for the chosen scope only; one
   // waiting is dropped when the text, the scope or what it would say changes. Coming Back to
@@ -317,6 +335,30 @@ export function Search({
     }
     const outcome = openingOutcome(current, botName, open.hit, drawnHere);
     if (outcome === null) return;
+    // A heavy run can leave even a recent hit above the first page. Times can tie.
+    const { key } = open.hit;
+    const page = current.transcripts[key];
+    if (
+      (outcome.status === "earlier" || outcome.status === "missing") &&
+      current.connection.engine &&
+      page &&
+      findHistory(key, page, current.connection.status === "connected") === "searching"
+    ) {
+      const reading = { ...open, reread: true };
+      showOpening(reading);
+      void send({ type: "loadEarlier", key }).then(
+        () => {
+          if (asked.current !== reading) return;
+          const next = client.store.get().transcripts[key];
+          if (next?.hasMore && next.items[0]?.id === page.items[0]?.id)
+            return failedOpen(reading, new Error("Couldn't load earlier messages."));
+          showOpening(open);
+          finishOpening(open);
+        },
+        (error: unknown) => failedOpen(reading, error),
+      );
+      return;
+    }
     if (outcome.status !== "open") {
       letGo();
       return showOpening({ ...open, status: outcome.status, line: outcome.line });
@@ -451,7 +493,7 @@ export function Search({
         return search.searchEach(action.bots);
       }
       case "show-all":
-        return setShown((was) => new Set([...was, open.group]));
+        return setExpanded({ generation, groups: new Set([...shown, open.group]) });
       case "see-all":
         return search.choose(open.scope);
       case "latest": {
@@ -591,7 +633,7 @@ export function Search({
             selection={now_.scope}
             onSelectionChange={(scope) => {
               if (scope !== now_.scope) void Haptics.selectionAsync().catch(() => {});
-              if (scope === "unread") cancelOpening();
+              if (!asksMessages(scope)) cancelOpening();
               search.choose(scope);
             }}
             modifiers={[

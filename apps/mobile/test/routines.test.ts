@@ -1267,7 +1267,6 @@ it("#3369: All bots names each owner, sorts by next run and lets a row pause its
     expect.stringMatching(/^Notes, Check notes,/),
     expect.stringMatching(/^Notes, Read agenda, Paused,/),
   ]);
-  expect(tree()).not.toContain("New routine");
   await press(row("routine-water"));
   expect(onRoutine).toHaveBeenCalledWith("water");
   send.mockResolvedValue({ status: "saved" });

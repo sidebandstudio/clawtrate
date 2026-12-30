@@ -43,15 +43,18 @@ import {
   placeAsk,
   shownExactly,
   startedTaskOf,
+  takesAnswer,
   waitsForAnother,
   WEB_ASK_CHARS,
   webAsk,
 } from "@clawtrate/core";
 import { BOT_MESSAGES_LABEL } from "../bots/bot-messages.ts";
 import { askedByRule } from "../bots/rule-words.ts";
+import { allowedOn, engineMachine, machineName } from "../format.ts";
 import { THREAD_STATE_WORDS } from "../thread-links.ts";
 import { firstWords } from "./first-words.ts";
 import { macControlOutcome, macControlWords } from "./mac-control-words.ts";
+import { mailShown, mailWords, mayDecline, maySend } from "./mail-words.ts";
 import { titleWords } from "./question-draft.ts";
 import { stopAskingOutcome, stopAskingWords } from "./stop-asking-words.ts";
 import type { RawContent } from "./raw.ts";
@@ -1393,6 +1396,36 @@ export function waitsHere(
     .flatMap((run) => run.steps)
     .findLast((step) => step.messaged?.turnId === runId);
   return last === undefined || last.id === card.stepId;
+}
+
+export const needsApproval = (bot: string) => `${bot} needs your approval.`;
+
+/**
+ * An approval answered only in its own task: what became of an email, also one Gmail didn't confirm,
+ * shows only there, and access to a Mac is allowed "for this task", which here would name another.
+ */
+export const answeredThere = (card: ApprovalCard): boolean =>
+  card.action?.mail !== undefined ||
+  card.action?.computer !== undefined ||
+  card.action?.macBlocked !== undefined;
+
+/**
+ * What such an approval says here: an email someone else has to send says who can, as its card does,
+ * and that this person can still decline it there when they may.
+ */
+export function thereLine(card: ApprovalCard, bot: Bot, connection: ConnectionState): string {
+  const mail = card.action?.mail;
+  const machine = engineMachine(connection);
+  if (!mail)
+    return takesAnswer(card)
+      ? needsApproval(bot.name)
+      : whoAllows(card, allowedOn(connection) ?? machineName(connection));
+  if (maySend(connection.scopes, card)) return needsApproval(bot.name);
+  const shown = mailShown(card, mail);
+  const { line } = mailWords(shown, mail, bot.name, false, machine, card);
+  return shown === "waiting" && mayDecline(card, false, connection.canApprove)
+    ? `${line} You can still choose Don't send in ${bot.name}.`
+    : line;
 }
 
 /** What a card says of a task the list here doesn't hold, which it can't open. */

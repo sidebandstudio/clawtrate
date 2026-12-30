@@ -270,7 +270,7 @@ describe("#5925: notifications on an iPhone paired with two computers", () => {
   });
 });
 
-function widgetPhone() {
+function widgetPhone(showWords = vi.fn((_on: boolean) => true)) {
   const items = new Map<string, string>();
   const remove = vi.fn();
   const forgetNames = vi.fn(async () => {});
@@ -307,7 +307,12 @@ function widgetPhone() {
       forgetNames,
       forget: async () => {},
     },
-    widgets: { addListener, widgetPush, widgetToken: async () => "b2" },
+    widgets: {
+      showWords,
+      addListener,
+      widgetPush,
+      widgetToken: async () => "b2",
+    },
   };
   const push = createPush(
     host,
@@ -318,6 +323,47 @@ function widgetPhone() {
   const emit = addListener.mock.calls[0]![1];
   return { push, emit, registrations, store, call, host, widgetPush, remove, forgetNames };
 }
+
+it("#7457: unreadable widget settings retry on another computer and foreground until saved", () => {
+  const show = vi
+    .fn((_on: boolean) => true)
+    .mockReturnValueOnce(false)
+    .mockReturnValueOnce(false);
+  const { push, host, store, call } = widgetPhone(show);
+  const other = createPush(
+    host,
+    { call, store, onShell: () => () => {} },
+    { get: () => null, set: () => {} },
+    "office",
+  );
+  expect(show.mock.calls).toEqual([[true], [true]]);
+  push.foreground(false);
+  expect(show).toHaveBeenCalledTimes(2);
+  other.foreground(true);
+  push.foreground(true);
+  expect(show.mock.calls).toEqual([[true], [true], [true]]);
+});
+
+it("#7457: an unconfirmed widget change leaves the saved choice and brief key alone", () => {
+  const { push, host } = widgetPhone();
+  const forget = vi.spyOn(host.briefs!, "forget");
+  vi.mocked(host.widgets!.showWords).mockReturnValueOnce(false);
+  expect(() => push.showWords!.set(false)).toThrow();
+  expect(push.showWords!.on.get()).toBe(true);
+  expect(forget).not.toHaveBeenCalled();
+});
+
+it("#7457: widgets get the saved choice and each change immediately, even offline", () => {
+  const { push, host, store } = widgetPhone();
+  const show = host.widgets!.showWords;
+  expect(show).toHaveBeenCalledWith(true);
+  store.get().connection.status = "disconnected";
+  push.showWords!.set(false);
+  expect(show).toHaveBeenLastCalledWith(false);
+  push.showWords!.set(true);
+  expect(show).toHaveBeenLastCalledWith(true);
+  expect(push.showWords!.widgets).toBe(true);
+});
 
 it("#108: registers each activity token separately and gives its turn address only to a supporting engine", async () => {
   const { push, emit, registrations, store, call, host, widgetPush } = widgetPhone();

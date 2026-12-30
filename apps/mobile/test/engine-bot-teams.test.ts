@@ -13,7 +13,7 @@ import {
   type DeviceCode,
   type PairedDevice,
 } from "@clawtrate/engine-client";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import {
   bot,
@@ -244,6 +244,23 @@ it("#8155: a direct message keeps its recipient and its words across another cha
     task: { key },
     preview: "Draft @June Make it blue",
   });
+});
+
+it("#8302: a bot named with @ that only sends a file reads as finished, one the lead asked as without an answer", async () => {
+  const file: ScriptStep = {
+    ...{ type: "tool", id: "file", tool: "send_file", input: { path: "colors.csv" } },
+  };
+  for (const [direct, words] of [
+    [true, "June finished."],
+    [false, "June finished without an answer."],
+  ] as const) {
+    const { client, helper, send, rows } = await paired("open", direct ? [file] : []);
+    await send(direct);
+    await until(client, (s) => s.tasksByBot[helper]?.some((t) => t.status === "done"));
+    await vi.waitFor(async () =>
+      expect(await rows()).toContainEqual(expect.objectContaining({ kind: "note", text: words })),
+    );
+  }
 });
 
 it("#8155: a member opens their own chat with the team and cannot send into the owner’s", async () => {

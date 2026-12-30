@@ -931,6 +931,8 @@ export function chatRows(
         case "ended": {
           const name = nameOf(part.ask.botId);
           const status = part.ask.stand?.state;
+          // It can finish with a file that stayed in the bot's own chat.
+          const direct = part.ask.messageId !== null;
           rows.push({
             kind: "note",
             id,
@@ -938,7 +940,7 @@ export function chatRows(
               status === "stopped"
                 ? TEAM.halted(name)
                 : status === "no-reply"
-                  ? TEAM.noAnswer(name)
+                  ? (direct ? TEAM.finished : TEAM.noAnswer)(name)
                   : TEAM.notAnswered(name),
           });
           continue;

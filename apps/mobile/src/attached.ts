@@ -168,13 +168,16 @@ export function createAttached(
    * Files kept with `drafts` across launches, their copies in the session's own `folder` on this
    * `device`.
    */
-  keeping?: {
-    drafts: Pick<Drafts, "files" | "setFiles" | "subscribe" | "whenStored">;
-    pickers: Pick<Pickers, "keep" | "kept">;
-    folder: string;
-    device: Device;
-  },
+  options?:
+    | { drafts: Pick<Drafts, "bindFiles"> }
+    | {
+        drafts: Pick<Drafts, "files" | "setFiles" | "subscribe" | "bindFiles" | "whenStored">;
+        pickers: Pick<Pickers, "keep" | "kept">;
+        folder: string;
+        device: Device;
+      },
 ): Attached {
+  const keeping = options && "folder" in options ? options : undefined;
   const drafts = new Map<string, readonly Chip[]>();
   /** Each send's files, by draft, until the engine has them or they are back in the box. */
   const going = new Set<{ draft: string; chips: readonly Chip[] }>();
@@ -199,10 +202,10 @@ export function createAttached(
   };
   const order = (chip: Chip) => Number(chip.key.slice("file-".length));
   const copyOf = (chip: Chip) => chip.uri.slice(chip.uri.lastIndexOf("/") + 1);
-  const save = (draft: string) => {
-    if (!keeping || !restored) return;
+  const save = (draft: string, keep = keeping?.drafts.setFiles) => {
+    if (!keep || !restored) return;
     const sending = [...going].flatMap((each) => (each.draft === draft ? each.chips : []));
-    keeping.drafts.setFiles(
+    keep(
       draft,
       [...sending, ...get(draft)]
         .sort((a, b) => order(a) - order(b))
@@ -265,6 +268,25 @@ export function createAttached(
       return { ...file, unkept: error instanceof DeviceFull && keeping ? keeping.device : true };
     }
   };
+
+  options?.drafts.bindFiles({
+    boxes: drafts,
+    get restored() {
+      return restored;
+    },
+    move(from, to, keep) {
+      const moving = get(from);
+      if (!moving.length) return;
+      drafts.delete(from);
+      drafts.set(
+        to,
+        [...get(to), ...moving].sort((a, b) => order(a) - order(b)),
+      );
+      save(from, keep);
+      save(to, keep);
+      notify();
+    },
+  });
 
   if (keeping) {
     const restore = () => {

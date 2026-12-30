@@ -46,11 +46,11 @@ import { PLAN_SKIPPED, routineRunReason, WEEK_SKIPPED } from "@clawtrate/engine/
 import { scheduleOf, type Schedule } from "../schedule.ts";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
-import { shownRecord } from "../fold/record.ts";
+import { earlierFrom, shownRecord } from "../fold/record.ts";
 import { transcriptOf } from "../fold/transcript.ts";
 import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
 import type { Handlers } from "../session.ts";
-import { heldTo } from "./bots.ts";
+import { heldTo, heldToHello } from "./bots.ts";
 import { putForRoutine } from "./files.ts";
 
 /** Where a routine's runs go here: a new task each run, or the same task every time. */
@@ -424,7 +424,11 @@ async function readOne(client: EngineClient, id: string): Promise<CheckIn | null
  * Every check-in, or one bot's, as the list gives it: each text cut to a preview. One whose bot was
  * removed is not a routine anyone can have.
  */
-export async function listAll(client: EngineClient, botId?: string, forDelete = false) {
+export async function listAll(
+  client: Pick<EngineClient, "read">,
+  botId?: string,
+  forDelete = false,
+) {
   const listed: CheckIn[] = [];
   let after: Cursor | null = null;
   do {
@@ -457,7 +461,7 @@ const readAll = async (client: EngineClient, botId?: string) =>
 
 /** A run's page, newest first; with `due`, of those due then, which an older engine doesn't heed. */
 const runsPage = (
-  client: EngineClient,
+  client: Pick<EngineClient, "read">,
   id: string,
   after: Cursor | null,
   limit: number,
@@ -769,11 +773,21 @@ type TaskRecord = NonNullable<ReturnType<EngineClient["record"]>>;
  * A task's record, read while it is followed. The wait ends with this connection, with the viewer
  * or after `RECORD_WAIT_MS`, and the follow always goes with it.
  */
-function recordOf(client: EngineClient, taskId: string, signal: AbortSignal): Promise<TaskRecord> {
+function recordOf(
+  client: EngineClient,
+  taskId: string,
+  signal: AbortSignal,
+  matches: (message: TaskRecord["messages"][number]) => boolean,
+): Promise<TaskRecord> {
   const on = client.state.connection.hello;
   client.follow(taskId);
   return new Promise((resolve, reject) => {
+    let done = false;
+    let reading = false;
+    let before: string | undefined;
     const end = (settle: () => void) => {
+      if (done) return;
+      done = true;
       stop();
       cancel();
       signal.removeEventListener("abort", check);
@@ -781,12 +795,26 @@ function recordOf(client: EngineClient, taskId: string, signal: AbortSignal): Pr
       client.unfollow(taskId);
     };
     const check = () => {
-      const found = client.record(taskId);
+      if (done) return;
       const { connection } = client.state;
-      if (found !== undefined) end(() => resolve(found));
-      else if (signal.aborted) end(() => reject(new Error(VIEWER_GONE)));
-      else if (connection.status !== "connected" || connection.hello !== on)
-        end(() => reject(new Error(NOT_CONNECTED)));
+      if (signal.aborted) return end(() => reject(new Error(VIEWER_GONE)));
+      if (connection.status !== "connected" || connection.hello !== on)
+        return end(() => reject(new Error(NOT_CONNECTED)));
+      const found = client.record(taskId);
+      if (!found || reading) return;
+      // loadEarlier stops at the transcript limit. Never repeat a read that made no progress.
+      const cursor = earlierFrom(found);
+      if (!found.earlier || !cursor || cursor === before || found.messages.some(matches))
+        return end(() => resolve(found));
+      before = cursor;
+      reading = true;
+      void client.loadEarlier(taskId).then(
+        () => {
+          reading = false;
+          check();
+        },
+        (error: unknown) => end(() => reject(error)),
+      );
     };
     const timer = setTimeout(() => end(() => reject(new Error(NO_ANSWER))), RECORD_WAIT_MS);
     const cancel = () => clearTimeout(timer);
@@ -911,42 +939,62 @@ export const ROUTINE_COMMANDS = {
   // The engine reads runs a check-in at a time: each routine's due then, newest fired first. One from
   // before `due` (#7256) gives all of them, so they are read back to `from`. A run is placed when it
   // was due. One decided late fired after `to`, maybe days later, and slots needn't keep the order
-  // runs fired in, so only a run fired before `from` ends the walk.
+  // runs fired in, so only a run fired before the earliest time still wanted ends the walk.
   async readCalendarRuns(command, { client }) {
     const { botId } = command;
+    const { connection } = client.state;
+    const here: Pick<EngineClient, "read"> = {
+      async read(kind, payload) {
+        heldToHello(client, connection);
+        const once = client.readNow(kind, payload);
+        if (once === null) throw new Error(NOT_CONNECTED);
+        return once;
+      },
+    };
     const listed: readonly { id: string }[] =
-      botId === undefined ? client.state.routines.routines : await listAll(client, botId);
+      botId === undefined ? client.state.routines.routines : await listAll(here, botId);
     const ids = listed.slice(0, MAX_ROUTINES).map((each) => each.id);
-    const partial =
+    let partial =
       botId === undefined ? client.state.routines.omitted > 0 : listed.length > ids.length;
-    const runs: RoutineRun[] = [];
+    const runs: { at: number; run: CheckInRun }[] = [];
     const due = { from: command.from, to: command.to };
-    for (const id of ids) {
-      let after: Cursor | null = null;
-      do {
-        const page = await runsPage(client, id, after, 200, due);
+    const pending: { id: string; after: Cursor | null }[] = ids.map((id) => ({ id, after: null }));
+    // Leave room on a slow link for other reads. No later batch starts if one page fails.
+    while (pending.length) {
+      const batch = pending.splice(0, 12);
+      const pages = await Promise.all(
+        batch.map(({ id, after }) => runsPage(here, id, after, 200, due)),
+      );
+      for (const page of pages) {
         for (const run of page.runs) {
-          const shown = shownRun(client, run);
-          const at = shown.dueAt ?? shown.runAt;
-          if (at >= command.from && at < command.to) runs.push(shown);
-          if (runs.length >= MAX_CALENDAR_RUNS) return { runs, partial: true, ids };
+          const at = dueOf(run) ?? run.firedAt;
+          if (at >= due.from && at < due.to) runs.push({ at, run });
         }
+      }
+      if (runs.length > MAX_CALENDAR_RUNS) {
+        runs.sort((a, b) => b.at - a.at || a.run.id.localeCompare(b.run.id));
+        runs.length = MAX_CALENDAR_RUNS;
+        partial = true;
+        due.from = runs.at(-1)!.at;
+      }
+      for (const page of pages) {
         const oldest = page.runs.at(-1);
-        after = oldest !== undefined && oldest.firedAt >= command.from ? page.next : null;
-      } while (after !== null);
+        if (page.next && oldest && oldest.firedAt >= due.from)
+          pending.push({ id: oldest.checkInId, after: page.next });
+      }
     }
-    return { runs, partial, ids };
+    heldToHello(client, connection);
+    return { runs: runs.map(({ run }) => shownRun(client, run)), partial, ids };
   },
   async readRunConversation(command, { client, signal }) {
     const taskId = command.sessionKey;
     if (taskId === null) return { status: "none", reason: "no-session", error: null };
-    const record = shownRecord(await recordOf(client, taskId, signal), client.hideOwn);
     // The check-in and its message share the command's time. A later run in this task
     // must never stand in for one whose message has fallen out of the record.
-    const asked = record.messages.find(
-      (each) =>
-        each.checkInId === command.id && each.role === "person" && each.createdAt === command.runAt,
-    );
+    const matches = (each: TaskRecord["messages"][number]) =>
+      each.checkInId === command.id && each.role === "person" && each.createdAt === command.runAt;
+    const record = shownRecord(await recordOf(client, taskId, signal, matches), client.hideOwn);
+    const asked = record.messages.find(matches);
     if (asked === undefined)
       return { status: "none", reason: record.earlier ? "too-long" : "not-kept", error: null };
     const transcript = transcriptOf(taskId, record, null);

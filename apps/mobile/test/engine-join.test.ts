@@ -1604,7 +1604,7 @@ describe("joining an engine by its link", () => {
     const again = await redeem(codes().setup, link);
     expect(again).toBe("code-refused");
     expect(codeProblemWords(again as "code-refused", at)).toBe(
-      "This code couldn't be used. It may have been used already. Make a new one in Clawtrate on your computer.",
+      "This code couldn't be used. It may have expired or been used already. Make a new one in Clawtrate on your computer.",
     );
 
     const selection = setupCodeSelection();
