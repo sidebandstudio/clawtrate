@@ -60,6 +60,7 @@ struct WidgetRefresh: Decodable {
         try? item.publish(engineId)
         if BriefKeychain.read("widgetPush.\(engineId)") != data || BriefKeychain.read("key") != stored {
           BriefKeychain.delete(item.account(engineId))
+          WidgetCenter.shared.reloadAllTimelines()
         }
       }
     }

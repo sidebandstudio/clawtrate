@@ -53,13 +53,7 @@ public final class ClawtrateWidgetsModule: Module {
     }
 
     AsyncFunction("forget") { (engineId: String?) async in
-      for account in BriefKeychain.accounts() {
-        if WidgetSnapshot.engine(account).map({ engineId == nil || $0 == engineId }) == true || ["widgets", "working", "widgetPush", "widgetSeen"].contains(where: { key in
-          engineId.map { account == "\(key).\($0)" } ?? account.hasPrefix("\(key).")
-        }) || account.hasPrefix(engineId.map { "face.\($0)." } ?? "face.") {
-          BriefKeychain.delete(account)
-        }
-      }
+      WidgetSnapshot.forget(engineId, accounts: BriefKeychain.accounts, delete: BriefKeychain.delete)
       WidgetCenter.shared.reloadAllTimelines()
       for run in Run.activities where engineId == nil || run.attributes.engineId == engineId {
         await run.end(nil, dismissalPolicy: .immediate)
