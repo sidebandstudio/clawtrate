@@ -56,6 +56,7 @@ import {
   givenLate,
   heldRun,
   heldTo,
+  keepBranchReads,
   beganOn,
   sendsFor,
   sentFor,
@@ -579,11 +580,14 @@ const SQL_SEVERAL = "SELECT 1 FROM people WHERE removed_at IS NULL LIMIT 1";
 const SQL_PERSON = "SELECT name, role, removed_at FROM people WHERE id = ?";
 const SQL_PEOPLE =
   "SELECT id, name, role FROM people WHERE removed_at IS NULL ORDER BY added_at, rowid";
+// A branch line keeps whose words counted even when the original messages fell outside the copy.
+const HAS_WORDS = `(role = 'person' OR from_task IS NOT NULL
+  OR (role = 'system' AND json_extract(line_json, '$.kind') = 'branched-from'))`;
 // For real work a message from a service counts as its sender's also where it only got an answer, as
 // one they sent from elsewhere does: someone else's words in it are told of by `outside`.
 const SQL_PEOPLE_IN = `SELECT CASE WHEN messages.via IS NULL OR ?2 = 1 THEN messages.person_id
              ELSE '${SEVERAL}' END AS person_id FROM messages
-           WHERE task_id = ?1 AND (role = 'person' OR from_task IS NOT NULL) AND NOT ${PRESSED}
+           WHERE task_id = ?1 AND ${HAS_WORDS} AND NOT ${PRESSED}
              AND (person_id IS NOT NULL OR ${UNKNOWN_WORDS})
            UNION SELECT person_id FROM handoffs
            WHERE source_task_id = ?1 AND reply_back = ${REPLY_GIVEN}
@@ -616,7 +620,7 @@ const SQL_ENDED_BY_DEVICE = `SELECT person_id FROM messages WHERE task_id = ?
 // chat by any run of the task counts too, and a name someone else gave the task, which its bot is
 // told. An answer that only chose an option is among them here.
 const SQL_NOT_FROM = `SELECT 1 FROM messages
-           WHERE task_id = ?1 AND (role = 'person' OR from_task IS NOT NULL)
+           WHERE task_id = ?1 AND ${HAS_WORDS}
              AND (${WHOSE} IS NOT ?2 OR (by_client IS NOT 1 AND unproven IS NOT 0))
            UNION ALL SELECT 1 FROM handoffs
            WHERE source_task_id = ?1 AND reply_back = ${REPLY_GIVEN}
@@ -745,16 +749,26 @@ export function stateView(
       const rows = stmt(db, SQL_MESSAGES_BY_TASK).all(taskId);
       return toMessages(db, rows);
     },
-    branchMessages(taskId, through, limit) {
+    branchMessages(taskId, through, reset, limit) {
       const rows = db
-        .prepare(`SELECT * FROM messages
+        .prepare(`SELECT *, ${allowedNow("messages")} AS effective FROM messages
         WHERE task_id = ? AND ordinal <= ? AND source IS NULL AND from_task IS NULL
           AND ((role = 'person' AND handed_at IS NOT NULL AND from_bot IS NULL
-                AND handed_to_json IS NULL AND check_in_id IS NULL)
-            OR (role = 'bot' AND status = 'whole' AND COALESCE(progress, 0) = 0))
+                AND handed_to_json IS NULL AND check_in_id IS NULL
+                AND id NOT IN (SELECT value FROM json_each(?)))
+            OR (role = 'bot' AND ordinal > ? AND status = 'whole' AND COALESCE(progress, 0) = 0
+                AND (turn_id IS NULL OR EXISTS (SELECT 1 FROM turns
+                     WHERE turns.id = messages.turn_id AND turns.status = 'finished'))))
         ORDER BY ordinal DESC LIMIT ?`)
-        .all(taskId, through, limit);
-      return toMessages(db, rows.reverse());
+        .all(taskId, through, JSON.stringify([...turns.waitingMessages(taskId)]), reset, limit);
+      return rows.reverse().map((row) => ({
+        message: toMessage(row, EMPTY_STATES, EMPTY_LINKS),
+        speaker: speakerFrom({
+          person_id: row.person_id,
+          allowed: row.effective,
+          unproven: row.unproven,
+        }),
+      }));
     },
     overtaken: (messageId) => stmt(db, SQL_OVERTAKEN).get(messageId) !== undefined,
     ownMessages: (taskId) => toMessages(db, stmt(db, SQL_OWN_MESSAGES).all({ taskId })),
@@ -1292,6 +1306,8 @@ export const PROJECTORS: Record<string, Projector> = {
     // open chat names the chats itself; a routine has a mark of its own.
     if (elsewhere && chatNote == null) passGoogleRead(db, event.payload.fromTask, event.taskId);
     passNamedReads(db, event);
+    const origin = event.payload.line as TaskLine | undefined;
+    if (origin?.kind === "branched-from") keepBranchReads(db, origin.taskId, String(event.taskId));
     passGoogleRead(db, event.payload.checkInId, event.taskId);
     if (handed !== undefined) handOff(db, event, handed);
     if (typeof event.payload.via === "string") writeMeta(db, HEARD_SERVICE, 1);

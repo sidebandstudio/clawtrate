@@ -3,7 +3,7 @@ import type { Decider, NewEvent, TaskLine } from "../types.ts";
 import { ARCHIVED } from "./commands.ts";
 import { HANDOFF_READ_MESSAGES } from "./handoff.ts";
 import { withQuotes } from "./quotes.ts";
-import { keptSpeaker } from "./speaker.ts";
+import { keptSpeaker, SEVERAL } from "./speaker.ts";
 
 export const branchTask: Decider = (state, { payload }, newId) => {
   const { taskId, messageId } = payload;
@@ -31,16 +31,20 @@ export const branchTask: Decider = (state, { payload }, newId) => {
   )
     return { refused: "Choose a finished reply from this task." };
 
+  const reset = state.anewFrom(source.id);
+  if (reset !== undefined && reply.ordinal <= reset)
+    return { refused: "Choose a reply after this conversation started over." };
+
   // Leave room for the source line and the first request in the handoff's history page.
   const limit = HANDOFF_READ_MESSAGES - 2;
-  const history = state.branchMessages(source.id, reply.ordinal, limit + 1);
+  const history = state.branchMessages(source.id, reply.ordinal, reset ?? -1, limit + 1);
   const id = newId();
   const events: NewEvent[] = [
     { kind: "task.created", taskId: id, payload: { botId: source.botId, title: "" } },
   ];
   const copied = new Map<string, string>();
   let ordinal = 0;
-  for (const message of history.slice(-limit)) {
+  for (const { message, speaker } of history.slice(-limit)) {
     const { role, text, file, files, quotes, replyTo } = message;
     const parent = replyTo && copied.get(replyTo.messageId);
     // A quote whose original fell outside the page still carries the person's comment.
@@ -49,7 +53,7 @@ export const branchTask: Decider = (state, { payload }, newId) => {
       messageId: newId(),
       ordinal: ++ordinal,
       text: flatten ? withQuotes(text, quotes) : text,
-      speaker: keptSpeaker(state, state.speakerOf(message.id)),
+      speaker: keptSpeaker(state, speaker),
       copiedFromTask: source.id,
     };
     copied.set(message.id, sent.messageId);
@@ -94,13 +98,24 @@ export const branchTask: Decider = (state, { payload }, newId) => {
         events.push({ kind: "message.handed", taskId: id, payload: { messageId: sent.messageId } });
     }
   }
+  // Provenance includes the title, other writers and returned results, even outside the page.
+  const writers = state.peopleIn(source.id);
+  const person = writers.length === 1 ? (writers[0] ?? SEVERAL) : SEVERAL;
+  const speaker = keptSpeaker(state, {
+    person,
+    allowed: person === SEVERAL || state.membersIn(source.id).length ? "operate" : "manage",
+    unproven:
+      person === SEVERAL ||
+      !state.allFrom(source.id, person) ||
+      !state.namedFrom(source.id, person),
+  });
   const line: TaskLine = {
     kind: "branched-from",
     taskId: source.id,
     messageId: reply.id,
     title: source.title,
     state: "open",
-    earlier: history.length > limit,
+    earlier: reset !== undefined || history.length > limit,
   };
   events.push({
     kind: "message.sent",
@@ -111,6 +126,7 @@ export const branchTask: Decider = (state, { payload }, newId) => {
       ordinal: ++ordinal,
       line,
       text: `Started from “${source.title}”`,
+      speaker,
       googleFrom: [source.id],
     },
   });

@@ -1176,6 +1176,35 @@ export const heldRun = (
     .find((row) => commandId.startsWith(sendAgainPrefix(String(row.message_id))));
   return ended && String(ended.id);
 };
+
+const BRANCH_READS = "branch-reads:";
+
+function branchReads(db: DatabaseSync, taskId: string) {
+  const kept = readMeta(db, BRANCH_READS + taskId);
+  return kept === undefined
+    ? { service: 0, unproven: 0, used: 0 }
+    : (JSON.parse(kept) as { service: number; unproven: number; used: number });
+}
+
+/**
+ * A source run's reads have no message ordinal. Count the whole task, including any restrictions
+ * inherited before its first run. The copies must outlive deletion of the source.
+ */
+export function keepBranchReads(db: DatabaseSync, source: string, taskId: string): void {
+  const prior = branchReads(db, source);
+  const read = db
+    .prepare(
+      `SELECT MAX(read_service) AS service, MAX(read_unproven) AS unproven,
+            MAX(used_account) AS used FROM turns WHERE task_id = ?`,
+    )
+    .get(source)!;
+  const service = Math.max(prior.service, Number(read.service));
+  const unproven = Math.max(prior.unproven, Number(read.unproven));
+  const used = Math.max(prior.used, Number(read.used));
+  if (service || unproven || used)
+    writeMeta(db, BRANCH_READS + taskId, JSON.stringify({ service, unproven, used }));
+}
+
 /** Where a turn's `sentFor` is kept until it ends, and, while it asks the person, what it says. */
 const SENT_TURN = "sent-turn:";
 const ASKS_TURN = "asks-turn:";
@@ -1268,6 +1297,7 @@ export const keepSentFor = (db: DatabaseSync, turnId: string, sent: SentFor | un
 
 /** The same for every turn of a task that goes. */
 export const dropHeldIn = (db: DatabaseSync, taskId: string): void => {
+  db.prepare("DELETE FROM meta WHERE key = ?").run(BRANCH_READS + taskId);
   const drop = db.prepare(
     "DELETE FROM meta WHERE key IN (SELECT ? || id FROM turns WHERE task_id = ?)",
   );
@@ -1297,9 +1327,11 @@ export function queueTurn(
   const steered = steerSentFor(db, messageId);
   const worksOn = steered === undefined ? (bot?.works_on ?? null) : steered.worksOn;
   const subscription = steered?.subscription ?? bot?.subscription ?? null;
+  const reads = branchReads(db, event.taskId!);
   db.prepare(
-    `INSERT INTO turns (id, task_id, message_id, status, created_at, works_on, subscription_id)
-     VALUES (?, ?, ?, 'queued', ?, ?, ?)`,
+    `INSERT INTO turns (id, task_id, message_id, status, created_at, works_on, subscription_id,
+       read_service, read_unproven, used_account)
+     VALUES (?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)`,
   ).run(
     turnId,
     event.taskId,
@@ -1307,6 +1339,9 @@ export function queueTurn(
     event.occurredAt,
     worksOn,
     worksOn === null ? null : subscription,
+    reads.service,
+    reads.unproven,
+    reads.used,
   );
   if (event.payload.held === true) writeMeta(db, HELD_TURN + turnId, String(bot?.subscription));
   const { byClient, waitedAs } = event.payload;

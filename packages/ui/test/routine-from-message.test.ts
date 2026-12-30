@@ -108,6 +108,7 @@ async function mount(
   task = TASK,
   items = ITEMS,
   open: React.ContextType<typeof OpenTaskContext> = null,
+  pending?: Promise<{ key: string }>,
 ) {
   asked = [];
   const transcript = {
@@ -123,7 +124,7 @@ async function mount(
     send: async () => {},
     invoke: (command: BridgeCommand) => {
       asked.push(command);
-      if (command.type === "branchTask") return Promise.resolve({ key: "new" });
+      if (command.type === "branchTask") return pending ?? Promise.resolve({ key: "new" });
       if (command.type === "readRoutineFiles") {
         const file = { name: "beds.txt", type: "text/plain", size: 4, at: T0, by: "person" };
         const id = command.key === KEY ? "garden-file" : "main-file";
@@ -380,4 +381,26 @@ it("#8156: More offers New task from here on a finished reply only with engine s
   await choose(await more("theirs"), label);
   expect(asked).toContainEqual({ type: "branchTask", key: KEY, messageId: "theirs" });
   expect(open).toHaveBeenCalledWith("otto", "new", "compose");
+});
+
+it("#8156: pressing New task from here twice while waiting sends a single Mac command", async () => {
+  const state = stateFor(true);
+  const items = ITEMS.map((item) =>
+    item.role === "assistant" ? { ...item, branchable: true as const } : item,
+  );
+  const pending = Promise.withResolvers<{ key: string }>();
+  const open = vi.fn();
+  await mount(
+    { ...state, connection: { ...state.connection, branchTask: true } },
+    TASK,
+    items,
+    open,
+    pending.promise,
+  );
+  const entries = await more("theirs");
+  await choose(entries, "New task from here");
+  await choose(entries, "New task from here");
+  expect(asked.filter((c) => c.type === "branchTask")).toHaveLength(1);
+  await act(async () => pending.resolve({ key: "made" }));
+  expect(open).toHaveBeenCalledTimes(1);
 });

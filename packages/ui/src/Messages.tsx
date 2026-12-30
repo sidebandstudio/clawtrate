@@ -133,7 +133,7 @@ const MessageContext = createContext<MessageEnv | null>(null);
 // Only quotes and the open thread need the whole transcript.
 type MessageControls = Omit<MessageEnv, "transcript" | "connected" | "routineBot"> & {
   reactions: Transcript["reactions"];
-  branch?: ((messageId: string) => void) | undefined;
+  branch?: ((messageId: string) => Promise<void>) | undefined;
   replies: ReadonlySet<string> | undefined;
   /** Opens the routine editor with these words (#5961); absent where no routine can be made. */
   makeRoutine?: ((words: string) => void) | undefined;
@@ -177,16 +177,21 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
   );
   const open = useContext(OpenTaskContext);
   const { branchBot, connected } = env;
+  const branching = useRef(false);
   const branch = useMemo(() => {
     if (!branchBot || !connected || !canOperate || !open) return;
-    return (messageId: string) => {
+    return async (messageId: string) => {
+      if (branching.current) return;
+      branching.current = true;
       const home = bridge.getState().botHomeId;
-      void bridge.invoke({ type: "branchTask", key: taskKey, messageId }).then(
-        ({ key }) => {
-          if (home === bridge.getState().botHomeId) open(branchBot, key, "compose");
-        },
-        (error: unknown) => announce(error instanceof Error ? error.message : String(error)),
-      );
+      try {
+        const { key } = await bridge.invoke({ type: "branchTask", key: taskKey, messageId });
+        if (home === bridge.getState().botHomeId) open(branchBot, key, "compose");
+      } catch (error) {
+        announce(error instanceof Error ? error.message : String(error));
+      } finally {
+        branching.current = false;
+      }
     };
   }, [branchBot, connected, canOperate, open, bridge, taskKey, announce]);
   const replies = useMemo(
@@ -1064,7 +1069,7 @@ export function MessageActions({
     ...(message
       ? [
           ...(env.replies?.has(messageId)
-            ? [more(BRANCH_TASK, () => env.branch?.(messageId))]
+            ? [more(BRANCH_TASK, () => void env.branch?.(messageId))]
             : []),
           more("Copy text", () => void copyWhole(message)),
           ...(forRoutine !== undefined && makeRoutine

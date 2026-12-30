@@ -1726,3 +1726,20 @@ it("#8156: Message actions starts a task at the selected reply and leaves word s
     expect.objectContaining({ botId: chat.botId, key: chat.key, messageId }),
   );
 });
+
+it("#8156: repeated Message actions while waiting start just one task on iPhone", async () => {
+  const chat = await onEngine();
+  const open = vi.fn();
+  const pending = deferred<{ key: string }>();
+  const drawn = await drawEngine(chat, {
+    onOpenTask: open,
+    answer: (command) => (command.type === "branchTask" ? pending.promise : null),
+  });
+  await hold(drawn, theirs(drawn));
+  await choose("New task from here");
+  await hold(drawn, theirs(drawn));
+  await choose("New task from here");
+  expect(drawn.commands.filter((c) => c.type === "branchTask")).toHaveLength(1);
+  await act(async () => pending.resolve({ key: "made" }));
+  expect(open).toHaveBeenCalledTimes(1);
+});

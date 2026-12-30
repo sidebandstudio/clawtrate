@@ -150,7 +150,7 @@ export type MessageEnv = {
   ) => void;
   select: (messageId: string, text: string, bubbleKey?: string) => void;
   selectIncoming: (itemId: string, text: string) => void;
-  branched?: ((key: string) => void) | undefined;
+  branch?: ((messageId: string) => Promise<void>) | undefined;
   repliesToBranch?: ReadonlySet<string> | undefined;
   makeRoutine?: ((words: string) => void) | undefined;
   /** Show the system's sheet, titled when `title` isn't empty; a choice acts only where opened. */
@@ -629,6 +629,7 @@ export function useMessageActions({
   const inlineOps = openQuote ? makeQuoteOps(openQuote.draft, openQuote.messageId) : null;
   const [last] = useState(() => createLast<object>());
   const canReadWhole = sameGateway && connection.status === "connected";
+  const branching = useRef(false);
   const [lastReplies] = useState(() => createLast<Set<string>>());
   const repliesToBranch =
     branched && transcript && lastReplies([transcript.items], () => branchReplies(transcript));
@@ -672,7 +673,19 @@ export function useMessageActions({
           select,
           selectIncoming: (id, text) => select(id, text, undefined, true),
           makeRoutine,
-          branched,
+          branch:
+            branched &&
+            (async (messageId) => {
+              const at = { taskKey, stamp: opened };
+              if (branching.current || !still(at, true)) return;
+              branching.current = true;
+              try {
+                const { key } = await send({ type: "branchTask", key: taskKey, messageId });
+                if (still(at, false) && latest.current.visit === visit) branched(key);
+              } finally {
+                branching.current = false;
+              }
+            }),
           repliesToBranch,
           sheet,
           writable: () => still({ taskKey, stamp: opened }, true),
@@ -915,17 +928,11 @@ function HeldBubble(props: Held) {
     } else if (action === "react") chooseReaction();
     else if (action === "copy") env.copy(messageId, bubbleText, bubbleKey);
     else if (action === "branch") {
-      if (!env.writable()) return;
-      void send({ type: "branchTask", key: env.taskKey, messageId }).then(
-        ({ key }) => {
-          if (env.shown()) env.branched?.(key);
-        },
-        (error: unknown) => {
-          const words = redact(error instanceof Error ? error.message : String(error));
-          setRefused({ words, label: words });
-          say(words);
-        },
-      );
+      void env.branch?.(messageId).catch((error: unknown) => {
+        const words = redact(error instanceof Error ? error.message : String(error));
+        setRefused({ words, label: words });
+        say(words);
+      });
     } else if (action === "routine") {
       if (routine) env.makeRoutine?.(routine);
     } else env.select(messageId, bubbleText, bubbleKey);

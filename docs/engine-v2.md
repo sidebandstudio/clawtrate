@@ -1368,6 +1368,8 @@ A person who can write in a task can choose **New task from here** on a finished
 
 The copies have their own file ids. No runs, questions or approvals come with them. The engine marks the person's copied messages as already given so the first new request gets both sides of the conversation through `taskHandoff`. The source line and that first request fill the two remaining places in its 200-message page.
 
+A branch leaves out messages still waiting for a run, replies from runs that didn't finish and replies the bot must forget when an imported chat starts over. The engine keeps the restrictions on connected accounts and on reading other chats, even through another branch or after the source goes away. A run's record of what it read has no place among the messages, so a branch counts reads from the whole task, even after the chosen reply.
+
 ### A conversation that can't go on
 
 A task's agent conversation sometimes can't go on: the bot moved to another agent or subscription, the program says the conversation it was asked to resume is gone, or a session opened anew (after a setting or skill change, a closed idle session or a restart) on an agent that can't resume one. The new conversation is then handed the task's conversation so far (`taskHandoff` in `turns/handoff.ts`), whatever agent runs the bot, ahead of the turn's note and message, so the person's newest message comes last:
