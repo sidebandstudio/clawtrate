@@ -27,6 +27,7 @@ import {
   requestGiven,
   createOutcome,
   type CreateChoices,
+  COST_CHANGED,
   costChanged,
   type CreateAttempt,
   DRAFT,
@@ -283,6 +284,9 @@ export async function endLost(
   first: boolean,
   why: () => string | null,
 ): Promise<{ made: CreatedBot } | { refused: string } | null> {
+  // Keep the request unsent even if the price returns while the engine looks up the bot.
+  if (!attempt.ending && why() === COST_CHANGED)
+    attempt = keep({ ...attempt, ending: COST_CHANGED }, first);
   const became = await createBecame(bridge, attempt);
   if (typeof became === "object") return became;
   const { gatewayId, target } = bridge.getState().connection;
@@ -330,7 +334,8 @@ export const madeAlready = (
   accounts: AccountsState,
   computer: string,
 ): CreatedBot | null =>
-  attempt?.made !== undefined && !choicesUsable(attempt.choices, accounts, computer)
+  attempt?.made !== undefined &&
+  (attempt.ending === COST_CHANGED || !choicesUsable(attempt.choices, accounts, computer))
     ? attempt.made
     : null;
 
@@ -459,7 +464,7 @@ export function answeredAway(
   if (createHeld(kept)) return void attemptHeld(kept, first, made);
   if ("made" in answer) {
     const { botId, createdAt } = answer.made;
-    const request = changed ? "" : kept.request;
+    const request = changed || kept.ending === COST_CHANGED ? "" : kept.request;
     const stamp = { gatewayId: kept.on, target: now.target };
     const forBot = {
       bot: { on: kept.on, botId, made: createdAt },

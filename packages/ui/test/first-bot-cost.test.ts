@@ -111,13 +111,14 @@ async function window(first: boolean, became: Became, yes = false) {
   // How the Create's answers end: each waits until it is settled.
   const answers: { resolve: (made: object) => void; reject: (error: Error) => void }[] = [];
   let says = became;
+  let lookup: Promise<Became> | undefined;
   let closes = true;
   const bridge = {
     info: { kind: "desktop", version: "1.0.0", readOnly: false },
     ...{ getState: () => state, subscribe, send: () => Promise.resolve() },
     invoke: (command: Sent) => {
       sent.push(command);
-      if (command.type === "readBotMade") return Promise.resolve(says);
+      if (command.type === "readBotMade") return lookup ?? Promise.resolve(says);
       if (closing(command)) {
         if (!closes) return Promise.reject(new Error("The engine didn't confirm it."));
         if (says.kind === "none") says = { kind: "refused" };
@@ -190,6 +191,7 @@ async function window(first: boolean, became: Became, yes = false) {
     /** The ids it was asked to close; `loses`: the answers to that are lost from now on. */
     closed: () => sent.filter(closing).map((each) => each.commandId),
     loses: (lost: boolean) => void (closes = !lost),
+    waitFor: (answer: Promise<Became>) => void (lookup = answer),
     asked: () => sent.filter((each) => each.type === "readBotMade"),
   };
 }
@@ -314,6 +316,24 @@ it("#6452: an engine that can't say what became of it has its id closed, and the
 describe.each([true, false])(
   "#7020: a lost Create whose model's cost changed (closed: %s)",
   (away) => {
+    it("#7020: the price returns during recovery and the first request waits in the message field", async () => {
+      const at = await window(false, NONE);
+      const lookup = Promise.withResolvers<Became>();
+      at.waitFor(lookup.promise);
+      await at.press();
+      await at.lose();
+      if (away) await at.close();
+      await at.change({ ...at.look(10, true), bots });
+      expect(at.asked()).toHaveLength(1);
+      await at.change(at.look(10, false));
+      await act(async () => lookup.resolve(WAS_MADE));
+      expect(at.creates()).toHaveLength(1);
+      if (away) expect(at.away).toMatchObject([{ ask: undefined, draft: UNSENT }]);
+      else expect(at.opened[0]?.slice(2, 4)).toEqual([undefined, UNSENT]);
+      expect(keptAttempt("gw", false)).toBeNull();
+      at.end();
+    });
+
     it("#7020: its id is closed before New bot is free, so it makes no bot when the cost is back", async () => {
       const at = await window(false, NONE);
       await at.press();

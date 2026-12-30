@@ -1419,7 +1419,8 @@ export function NewBot({
       announce(`Created ${name}`);
       // The request was written for the model as its press showed it. At another cost it isn't
       // sent: it waits in the message field, for the person to send.
-      const changed = costChanged(choices, bridge.getState().accounts);
+      const changed =
+        own?.ending === COST_CHANGED || costChanged(choices, bridge.getState().accounts);
       const request = changed ? "" : (sent.request ?? "");
       // The first message goes on the connection this dialog was read on, or not at all: the
       // person's own request, if Create and ask sent one. Nothing else is sent, in first setup
