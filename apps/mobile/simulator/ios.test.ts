@@ -2698,12 +2698,14 @@ describe("the iOS app", () => {
         waitFor(pdf, 30_000),
         ...chatAction("Task details"),
         waitFor({ id: "task-handed-over-files" }),
+        see("Sent in chat"),
         scrollTo(pdf, "DOWN"),
         tap(pdf),
         waitFor(close),
         see("PDF.*"),
         tap(close),
         waitFor({ id: "task-handed-over-files" }),
+        see("Sent in chat"),
         waitFor(pdf, 30_000),
       ]);
       await until(

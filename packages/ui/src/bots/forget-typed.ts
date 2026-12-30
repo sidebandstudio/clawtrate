@@ -1,11 +1,14 @@
 // What was typed for a bot or a computer and not sent or saved goes with it: the message drafts of its
 // tasks, its answers and notes, what was typed on the pages of its Settings, and a computer's app entries.
 import { mainTaskKey, MAX_BOTS, type Bot, type BotHome } from "@clawtrate/core";
+import { useSyncExternalStore } from "react";
+import { isChat } from "../draft-copy.ts";
 import {
   draftKeys,
   forgetAppWrites,
   forgetWords,
   readDraft,
+  storage,
   unkeptDrafts,
   writeDraft,
 } from "../kept-drafts.ts";
@@ -63,12 +66,17 @@ const read = new Set<string>();
 /**
  * An engine's bots, first read in this start: what was typed for one that isn't there any more
  * goes, also for one deleted on another device. Only then: later, Undo may still bring one back.
+ * `whole`: a bot that isn't among them is gone (`allBotsListed`).
  */
-export function endGone(engineId: string, bots: readonly Pick<Bot, "id" | "createdAt">[]): void {
+export function endGone(
+  engineId: string,
+  bots: readonly Pick<Bot, "id" | "createdAt">[],
+  whole = bots.length < MAX_BOTS,
+): void {
   if (read.has(engineId)) return;
   adoptInstructions(engineId, bots);
-  // A bounded list can identify those it includes, but says nothing about the rest.
-  if (bots.length >= MAX_BOTS) return;
+  // One that isn't whole can identify those it includes, but says nothing about the rest.
+  if (!whole) return;
   read.add(engineId);
   const there = (botId: string) => bots.some((bot) => bot.id === botId);
   const start = goneAt(engineId);
@@ -99,6 +107,42 @@ export const engineToForget = (
   // The same engine added twice stays, and so does what was typed for it.
   const again = homes?.some((each) => each.id !== homeId && engineOf(each) === engineId);
   return engineId && !again ? engineId : null;
+};
+
+/** What a message can hold besides its words, by the name each is kept under. */
+const HELD =
+  /^clawtrate\.draft-(?:files|engine-files|held-files|quotes|chips|tasks|sending)\.(.*)$/s;
+/**
+ * Whether a message for a bot of that engine is here and not sent, with words or with only what else
+ * one can hold: what `forgetComputer` takes along of the kind a person would look for.
+ */
+export function unsentAt(engineId: string | null): boolean {
+  if (engineId === null) return false;
+  const engine = `engine:${engineId}`;
+  const chat = (key: string) => key.startsWith(`${engine}|`) && isChat(key);
+  const typed = [
+    ...draftKeys(`${engine}|`).filter(chat),
+    ...draftKeys(`[${JSON.stringify(engine)},`),
+  ];
+  if (typed.some((key) => readDraft(key).trim() !== "")) return true;
+  try {
+    const kept = storage();
+    return Array.from({ length: kept.length }, (_, at) => kept.key(at) ?? "").some((name) => {
+      return HELD.exec(name)?.[1]?.startsWith(`${engine}|`) === true;
+    });
+  } catch {
+    return false;
+  }
+}
+
+/** The same for a page, read again as it is drawn and as another window changes what is kept. */
+export function useUnsentAt(engineId: string | null): boolean {
+  const read = () => unsentAt(engineId);
+  return useSyncExternalStore(watchStorage, read, read);
+}
+const watchStorage = (tell: () => void) => {
+  globalThis.addEventListener?.("storage", tell);
+  return () => globalThis.removeEventListener?.("storage", tell);
 };
 
 /** The computer was removed from this app: all that was typed for its engine goes with it. */

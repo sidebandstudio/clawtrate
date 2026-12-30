@@ -20,7 +20,7 @@ import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CheckIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { refusalWords } from "../refusal-words.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
-import { useNow } from "../usage/parts.tsx";
+import { usePlanReadings } from "../usage/limit-clock.ts";
 import { cantGoHere } from "./asks-not-yet.ts";
 import { needsYes } from "./decides-itself.ts";
 import { DecidesItselfConfirm } from "./DecidesItself.tsx";
@@ -67,8 +67,7 @@ export function useSubscriptionLine(): (
   resetClock?: number,
 ) => { text: string; warn: boolean } | null {
   const { usage, connection } = useClawtrateState();
-  const limits = usage?.limits.providers;
-  const now = useNow();
+  const { limits, now } = usePlanReadings(usage?.limits);
   return (account, bots, resetClock = now) => {
     if (account.status === "not-found")
       return {
@@ -76,7 +75,7 @@ export function useSubscriptionLine(): (
         warn: true,
       };
     if (signedOut(account)) return { text: signedOutLine(bots), warn: true };
-    const limit = limitLine(account, limits, Math.max(now, resetClock));
+    const limit = limitLine(account, limits?.providers, Math.max(now, resetClock));
     return limit === null ? null : { text: limit.text, warn: limit.low };
   };
 }
