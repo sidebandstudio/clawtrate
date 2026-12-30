@@ -1578,7 +1578,11 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       links.set(machineId, link);
       sockets.set(machineId, (sockets.get(machineId) ?? new Set()).add(link));
       previous?.replaced.abort();
-      if (previous) for (const remote of previous.sessions.values()) remote.retire();
+      if (previous) {
+        for (const remote of previous.sessions.values()) remote.retire();
+        // What this one says can't confirm a check asked of the other: two computers may share a join.
+        finishLook(previous, false);
+      }
       return {
         answered(value) {
           // A pong follows every report already sent. At most one look is still running:

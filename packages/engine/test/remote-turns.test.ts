@@ -4949,6 +4949,18 @@ describe("the home's remote adapter", () => {
     expect(sent).toEqual([{ kind: "look" }, { kind: "look" }]);
   });
 
+  it("#6247: a check on a connection another one replaced confirms nothing", async () => {
+    const { hub, link } = linked();
+    const report = (codex: string) =>
+      ({ kind: "agents", agents: { codex: CODEX_THERE }, signIns: { codex } }) as const;
+    link.receive(report("ready"));
+    const copy = hub.look("machine-1", "fresh");
+    hub.link("machine-1", () => {}).receive(report("ready"));
+    link.receive(report("not-signed-in"));
+    link.receive(report("not-signed-in"));
+    expect(await copy).toBe(false);
+  });
+
   it("#6247: after a timeout a new check is sent and a late ready can't answer it", async () => {
     const hub = createMachineHub({ names: () => [] });
     const sent: Payload[] = [];
