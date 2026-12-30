@@ -1146,9 +1146,8 @@ export const TASK_READERS: Record<string, Reader> = {
     // Older apps can't retry a refused page. Keep the exact window whenever it fits,
     // otherwise halve it as the newer apps do, before materializing any large steps.
     const accountsClosed = payload.accountsClosed === true;
-    const oldest = rows.at(-1)?.id;
     while (isPageTooLarge(db, state, taskId, rows, { steps, accountsClosed })) {
-      if (rows.length === 1) return { refused: ANSWER_TOO_LARGE, oldest: String(oldest) };
+      if (rows.length === 1) return { refused: ANSWER_TOO_LARGE, oldest: String(rows[0]!.id) };
       place.limit = Math.floor(rows.length / 2);
       rows.length = place.limit;
     }

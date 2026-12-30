@@ -15,7 +15,7 @@ const answers = (kib = 0): readonly ScriptStep[] => [
   { type: "say", pieces: [`Done.${"x".repeat(kib * KIB)}`] },
 ];
 /** A run that takes ten steps, `kib` KiB of output in all, then answers. */
-const works = (kib: number): readonly ScriptStep[] => [
+const works = (kib: number, said = 0): readonly ScriptStep[] => [
   ...Array.from({ length: 10 }, (_, i): ScriptStep => {
     const detail = "y".repeat((kib * KIB) / 10);
     return {
@@ -27,7 +27,7 @@ const works = (kib: number): readonly ScriptStep[] => [
       status: "completed",
     };
   }),
-  ...answers(),
+  ...answers(said),
 ];
 const times = (count: number, turn: readonly ScriptStep[]) =>
   Array.from({ length: count }, () => turn);
@@ -96,14 +96,21 @@ async function readAll(me: Peer, key: string) {
 }
 
 describe("an earlier page too large to send", () => {
-  it("#5913: opening a chat keeps every step of an older run too large for history", async () => {
-    const { key, address, ids } = await chat([works(5000), answers()]);
-    const me = await reader(address, key);
-    await readAll(me, key);
-    expect(shown(me, key)).toEqual(ids);
-    expect(steplessRuns(me, key)).toEqual([]);
-    expect(me.client.record(key)!.items).toHaveLength(10);
-  });
+  it.each([
+    ["steps", works(5000), 10],
+    ["steps and reply together", works(4050, 100), 10],
+    ["reply", answers(4200), 0],
+  ])(
+    "#5913: opening a chat keeps an older run whose %s are too large for history",
+    async (_, run, steps) => {
+      const { key, address, ids } = await chat([run, answers()]);
+      const me = await reader(address, key);
+      await readAll(me, key);
+      expect(shown(me, key)).toEqual(ids);
+      expect(steplessRuns(me, key)).toEqual([]);
+      expect(me.client.record(key)!.items).toHaveLength(steps);
+    },
+  );
 
   it("#5905: long replies come in smaller pages, each message once and in order", async () => {
     const { key, address, ids } = await chat([...times(50, answers(84)), ...times(50, answers())]);

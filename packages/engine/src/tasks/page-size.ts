@@ -21,6 +21,9 @@ const BYTES = "octet_length(title) + octet_length(detail_json)";
 // independent of the hard limit on a read's answer.
 const PAGE_BYTES = 448 * 1024;
 
+// Over this, one message with its run's steps may not fit an answer once it is written as JSON.
+const ALONE_BYTES = MAX_ANSWER_BYTES * 0.75;
+
 /** A newest-first page, cut only between runs. Never leave just a system line as the cursor:
  * some people aren't sent it. A single run can use the whole page. */
 export function fittingMessages(db: DatabaseSync, taskId: string, rows: readonly Row[]): number {
@@ -37,7 +40,8 @@ export function fittingMessages(db: DatabaseSync, taskId: string, rows: readonly
   const index = new Map(ids.map((id, i) => [id, i]));
   const starts = new Map<unknown, number>();
   const sizes = rows.map((row) => Number(row.bytes) + 512);
-  let minimum = 1;
+  // Only the opening snapshot can carry a message that history can't answer by itself.
+  let minimum = Math.max(1, rows.findLastIndex((row) => Number(row.bytes) > ALONE_BYTES) + 1);
   for (const run of runs.all(taskId, JSON.stringify(ids), JSON.stringify(turnIds))) {
     // A run brought over starting with a tool call has no prompt anywhere in the chat.
     const start = run.has_prompt ? index.get(run.message_id) : turnIds.lastIndexOf(run.id);
@@ -46,8 +50,8 @@ export function fittingMessages(db: DatabaseSync, taskId: string, rows: readonly
     const at = start ?? turnIds.indexOf(run.id);
     const steps = Number(run.bytes ?? 0);
     sizes[at] = sizes[at]! + steps;
-    // Only the opening snapshot can carry a run whose steps exceed a history answer.
-    if (steps > MAX_ANSWER_BYTES) minimum = Math.max(minimum, at + 1);
+    const said = rows.map((row, i) => (i === at || row.turn_id === run.id ? Number(row.bytes) : 0));
+    if (steps > 0 && steps + Math.max(...said) > ALONE_BYTES) minimum = Math.max(minimum, at + 1);
   }
 
   // Replies can have queued messages between them and their prompt. Include the prompt

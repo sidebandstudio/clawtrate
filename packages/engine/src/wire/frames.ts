@@ -5598,7 +5598,7 @@ export type ServerFrame =
   /**
    * `connectionId`: with `already-connected`, the id of the account row already kept. `botIds`: with
    * `own-skill`, the bots that have one. `oldest`: with `ANSWER_TOO_LARGE` for a page of
-   * `task.history`, the id of its oldest message, which the page before it is read from.
+   * `task.history`, the id of its newest message, too large alone: the page before is read from it.
    */
   | {
       t: "answer";

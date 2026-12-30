@@ -1662,7 +1662,7 @@ describe("reads", () => {
     },
   );
 
-  it("#5905: a page too large names its oldest message, and leaves its runs' steps out when asked", async () => {
+  it("#5905: a page too large names the message to read on from, and leaves its runs' steps out when asked", async () => {
     const record = testRecord();
     const taskId = newTask(record);
     const does = (kind: string, payload: Record<string, unknown>) =>
@@ -1682,7 +1682,7 @@ describe("reads", () => {
     const from = { taskId, before: ids[4] };
 
     const refused = await ask(peer, "task.history", { ...from, limit: 3 });
-    expect(refused).toMatchObject({ ok: false, reason: "too large", oldest: ids[1] });
+    expect(refused).toMatchObject({ ok: false, reason: "too large", oldest: ids[3] });
 
     type Read = { messages: { id: string }[]; turns: Record<string, unknown>[]; items: unknown[] };
     const bare = await ask(peer, "task.history", { ...from, limit: 3, steps: false });
@@ -1725,7 +1725,7 @@ describe("reads", () => {
     const from = { taskId, before: ids[4] };
 
     const refused = await ask(peer, "task.history", { ...from, limit: 3 });
-    expect(refused).toMatchObject({ ok: false, reason: "too large", oldest: ids[1] });
+    expect(refused).toMatchObject({ ok: false, reason: "too large", oldest: ids[3] });
     // Then in smaller parts, as an app asks: on the same connection.
     const bare = await ask(peer, "task.history", { ...from, limit: 3, steps: false });
     expect(bare).toMatchObject({ ok: true, value: { items: [] } });
