@@ -39,7 +39,7 @@ async function settings() {
   const read = { gatewayId: "engine-1", target: 1, connectedAt: 1 };
   const models = [
     model("big", ["low", "high", "max"], "low"),
-    model("small", ["low", "medium"], "medium"),
+    { ...model("small", ["low", "medium"], "medium"), fast: true },
     model("wide", ["low", "medium", "high"], "low"),
   ];
   const stateNow = (): ClawtrateState => {
@@ -124,6 +124,7 @@ async function settings() {
   return {
     saves,
     rows,
+    fast: () => select("bot-fast-mode-switch")?.props.disabled,
     show: (bot: string) => act(async () => tree.update(at(bot))),
     /** What the two menus show, and whether the effort can be chosen. */
     shows: () => [
@@ -153,6 +154,20 @@ async function settings() {
     end: () => act(async () => tree.unmount()),
   };
 }
+
+it("#8082: Fast mode waits for the model to save and stays with the previous model on failure", async () => {
+  const page = await settings();
+  expect(page.fast()).toBeUndefined();
+  await page.choose("model", "SMALL");
+  expect(page.fast()).toBeUndefined();
+  await page.saves[0]!.answer();
+  expect(page.fast()).toBe(false);
+  await page.choose("model", "BIG");
+  expect(page.fast()).toBe(true);
+  await page.saves[1]!.answer(new Error("Not connected to the engine."));
+  expect(page.fast()).toBe(false);
+  await page.end();
+});
 
 it("#7304: a chosen model shows at once with the effort it keeps, and the effort waits until it is saved", async () => {
   const page = await settings();

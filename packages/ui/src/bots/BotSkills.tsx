@@ -441,6 +441,8 @@ export function SkillPage({
     changeEdit((was) => ({
       ...(was && EDIT_DRAFT.typed(was) ? was : { base: read!, ...pick(read!) }),
       ...next,
+      // Even the original words are a new edit while Save is replacing them.
+      ...(working === "save" && { stage: "compare" as const }),
     }));
   useEffect(() => {
     // Saved after all, by a press whose answer never came.

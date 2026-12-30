@@ -1,8 +1,8 @@
 import {
+  appBadge,
   botMainConversation,
   callSteps,
   gatewayStamp,
-  listedTasks as listedTasksOf,
   mapSessionRow,
   NO_SUCH_TASK,
   NOT_OPEN_IN_VIEW,
@@ -46,7 +46,6 @@ import { flushSync } from "react-dom";
 import { ThemeEditor, chooseTheme, type ThemeEditorHandle } from "./appearance/theme-choice.ts";
 import { appearanceStore, SESSION_LINE } from "./appearance/store.ts";
 import { RailNoticeLine, useActionRunner } from "./RailActions.tsx";
-import { couldnt } from "./task-menu.ts";
 import { makesBots, makesBotsSomewhere } from "./whose.ts";
 import { StudioNotice } from "./appearance/designer/StudioNotice.tsx";
 import { useBridge, useCommand } from "./bridge.tsx";
@@ -90,7 +89,7 @@ import {
   type Swipe,
 } from "./history.ts";
 import { useShowCommands } from "./preferences.ts";
-import { badgeCount, quietOnCall, type HiddenTask } from "./unread.ts";
+import { quietOnCall, type HiddenTask } from "./unread.ts";
 import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
 import { useChatCovered } from "./open-over-window.ts";
 import { leavingLoses } from "./typed-words.ts";
@@ -118,6 +117,7 @@ import { requestBotSettings, setBotSettingsOpener } from "./bots/settings-reques
 import { setChatOpener, type ChatOpener } from "./memory/source-chat.ts";
 import { leaveTaskModelRequest, setTaskModelOpener } from "./task-model-request.ts";
 import { waitingLine, waitingMachine, workPlace } from "./bots/works-on-words.ts";
+import { StarterOfferDialog, useStarterOffer } from "./bots/StarterOffer.tsx";
 import { NewBot } from "./bots/NewBot.tsx";
 import { MACHINES_WORDS } from "./setup/machine-words.ts";
 import { MARKED_DEVICES, OWN_MARK_WORDS } from "./setup/own-mark-words.ts";
@@ -174,7 +174,7 @@ import {
   offerScope,
 } from "./bots/setup-offers.ts";
 import { firstBotModel } from "./bots/words.ts";
-import { backWords, UNDO_DELETE } from "./bots/delete-words.ts";
+import { restoreDeletedBot, UNDO_DELETE } from "./bots/delete-words.ts";
 import { DeleteBot } from "./bots/DeleteBot.tsx";
 import { UNDO } from "./bots/line-words.ts";
 import { useDeletedNotice } from "./bots/DeletedBots.tsx";
@@ -973,6 +973,8 @@ export function Shell({
       read.connection.hello,
       allBots,
       read.bots,
+      read.accounts.accounts,
+      read.accounts.readOn,
       teamsRead,
       routinesRead,
     ],
@@ -1114,29 +1116,24 @@ export function Shell({
     const action = { label: UNDO, undo: true, onSelect: () => void restore() };
     const on = stamp.gatewayId === null ? {} : { on: stamp.gatewayId };
     const restore = async () => {
-      const outcome = await bridge
-        .invoke({ type: "restoreBot", botId: gone.id, stamp })
-        .catch((failure: unknown) => ({
-          kind: "refused" as const,
-          message: failure instanceof Error ? failure.message : String(failure),
-          again: true,
-        }));
+      const outcome = await restoreDeletedBot(
+        bridge.invoke,
+        { botId: gone.id, name, stamp },
+        () => {
+          botRestored(stamp.gatewayId, gone.id);
+          haptic("return");
+          if (gone.open !== null) latestSelection.current.selectTask(gone.id, gone.open);
+        },
+      );
       if (outcome.kind === "refused")
         return themeNotice.tell({
-          text: couldnt(UNDO_DELETE.failed(name), outcome.message),
+          text: outcome.text,
           tone: "danger",
           ...(outcome.again && { action }),
           ...on,
           still,
         });
-      botRestored(stamp.gatewayId, gone.id);
-      haptic("return");
-      // The conversation that was open opens again.
-      if (gone.open !== null) latestSelection.current.selectTask(gone.id, gone.open);
-      // When its routines run next is the engine's to say, now that it has planned them again.
-      const now = await bridge.invoke({ type: "readBotDelete", botId: gone.id }).catch(() => null);
-      const next = now?.routines && backWords(name, now.routines, Date.now());
-      if (next) themeNotice.tell({ text: next, tone: "info", ...on });
+      if (outcome.next) themeNotice.tell({ text: outcome.next, tone: "info", ...on });
       else setChatNote(UNDO_DELETE.back(name));
     };
     themeNotice.tell({ text: UNDO_DELETE.deleted(name), tone: "info", action, ...on, still });
@@ -1151,7 +1148,7 @@ export function Shell({
   // Another device that joined as this person: its notice, and what Remove on it asks.
   const joined = useJoinedDevice(themeNotice.tell, setChatNote);
   const unsent = useLeftWords(read, bridge, deletedChat?.task.key);
-  const dialogShown =
+  const otherDialog =
     unsent.open !== null ||
     joined.asking ||
     shortcuts !== false ||
@@ -1163,6 +1160,11 @@ export function Shell({
     importing ||
     (waitingDialogOpen && !settingsShown);
   // Every dialog the shell opens itself: none opens over another, by a shortcut or by itself.
+  const starters = useStarterOffer(
+    state,
+    otherDialog || waitingDialogOpen || inert || settingsShown,
+  );
+  const dialogShown = otherDialog || starters !== null;
   const shellDialogOpen = dialogShown || waitingDialogOpen;
   useEffect(() => {
     if (firstBotSetup && firstGateway !== null)
@@ -1453,22 +1455,14 @@ export function Shell({
     (!atHide?.onCall || hiddenTask.updatedAt !== atHide.updatedAt)
   )
     setAtHide({ key: hiddenTask.key, updatedAt: hiddenTask.updatedAt, onCall: true });
-  // Only tasks of the bots the sidebar lists (F-562): a count always has something to open.
   // This window's own call: its replies are heard, so they count for nothing, hidden or not.
-  const countHere = () =>
-    badgeCount(
-      listedTasksOf(state, selection.kept),
-      selection.unreadSeen,
-      conversationVisible ? (task?.key ?? null) : null,
-      atHide,
-      calling,
-    );
-  // Bot and chat keys can be the same on two computers. Only this one has the window's read marks.
-  let badge = botHomes ? 0 : countHere();
-  for (const home of botHomes ?? []) {
-    if (!home.connected) continue;
-    badge += home.current ? countHere() : badgeCount(listedTasksOf(home), {}, null);
-  }
+  const badge = appBadge(state, {
+    kept: selection.kept,
+    seen: selection.unreadSeen,
+    onScreenKey: conversationVisible ? (task?.key ?? null) : null,
+    atHide,
+    calling,
+  });
   useEffect(() => {
     onUnreadCount?.(badge);
   }, [badge, onUnreadCount]);
@@ -3732,6 +3726,7 @@ export function Shell({
             }}
           />
         )}
+        {starters && <StarterOfferDialog {...starters} />}
         {newBot && (
           <NewBot
             state={state}

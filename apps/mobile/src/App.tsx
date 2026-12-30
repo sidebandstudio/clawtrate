@@ -89,6 +89,7 @@ import {
 import { Home } from "./screens/Home.tsx";
 import { NewBotSheet } from "./screens/NewBot.tsx";
 import { DuplicateSheet, ImportSheet } from "./components/BotCopy.tsx";
+import { BotDeleteNotice, type DeletedBot } from "./components/BotDeleteNotice.tsx";
 import { FileBotSheet } from "./components/Attach.tsx";
 import { DeleteBotSheet } from "./components/DeleteBotSheet.tsx";
 import { useFirstBot } from "./presentation/first-bot.ts";
@@ -142,7 +143,7 @@ import {
 } from "./navigation.ts";
 import { chatPane, panes, setupWindowInsets } from "./presentation/panes.ts";
 import { connectingMachine, phoneMachine } from "./presentation/gateway-state.ts";
-import { SEARCH_SCREEN_WORDS } from "./presentation/search.ts";
+import { SEARCH_SCREEN_WORDS, type SearchPlace } from "./presentation/search.ts";
 import type { ReadingPlace } from "./presentation/reading-place.ts";
 import type { MenuActions } from "./presentation/chat-menu.ts";
 import {
@@ -213,7 +214,7 @@ type StackParams = {
   settings: undefined;
   newBot: undefined;
   import: { file?: PickedFile } | undefined;
-  deleteBot: { bot: Bot; name: string };
+  deleteBot: { bot: Bot; name: string; open: string | null };
 };
 type StackRoute = { name: keyof StackParams; key?: string; params?: object | undefined };
 /** The open Duo's list pane: its root shows Home or the list beside the chat, its pages go over it. */
@@ -374,6 +375,9 @@ function Screens({
   const shown =
     routeShown.name === "task" && !routeTask(state, routeShown) ? back(routeShown) : routeShown;
   const [overApps, setOverApps] = useState(false);
+  const [deleted, setDeleted] = useState<DeletedBot | null>(null);
+  const dismissDeleted = useCallback(() => setDeleted(null), []);
+  if (deleted && deleted.stamp.gatewayId !== state.connection.gatewayId) setDeleted(null);
   const [stackName, setStackName] = useState<string>("home");
   const [ready, becameReady] = useReducer((count: number) => count + 1, 0);
   const workFirst = !!engine;
@@ -591,7 +595,10 @@ function Screens({
     setMismatch(null);
     setCodeSource(null);
   }, []);
-  const selectTask = (target: SearchTarget | { botId: string; key?: string }, from?: WorkList) => {
+  const selectTask = (
+    target: Exclude<SearchTarget, SearchPlace> | { botId: string; key?: string },
+    from?: WorkList,
+  ) => {
     const latest = client.store.get();
     setPaneSearching(false);
     if ("kind" in target && target.kind === "app") return openApp(target.id);
@@ -959,6 +966,39 @@ function Screens({
 
   const keepsApps = connection.apps === true;
   const here = { target: connection.target, gatewayId: connection.gatewayId };
+  const openResult = (target: SearchTarget) => {
+    // Search beside an open file or routine: the next one takes its place, so Back is still Search.
+    const found =
+      (shown.name === "profile" && shown.searchFile) ||
+      (shown.name === "routines" && shown.fromSearch);
+    const show = (route: ProfileRoute | RoutinesRoute) =>
+      found ? nav.dispatch(StackActions.replace(route.name, route)) : push(route);
+    if (target.kind === "file")
+      return show({
+        name: "profile",
+        botId: target.botId,
+        page: "files",
+        searchFile: target.path,
+        ...here,
+      });
+    if (target.kind === "routine")
+      return show({
+        name: "routines",
+        botId: target.botId,
+        id: target.id,
+        fromSearch: true,
+        ...here,
+      });
+    if (duo || target.kind === "app") return selectTask(target);
+    if (target.kind === "bot") {
+      setKeptBot(keptAfterOpening(state, keptBot, target.botId));
+      return push(mainRoute(state, target.botId, "search"));
+    }
+    push({
+      ...conversationRoute(state, target, "search"),
+      at: target.kind === "message" ? target : null,
+    });
+  };
   const allApps: AppsRoute = { name: "apps", id: null, ...here };
   const openApp = (id: string) => open({ ...allApps, id });
   /** Over the chat, or back to the app when the chat is over it. */
@@ -1579,7 +1619,7 @@ function Screens({
           now={now}
           covered={false}
           onCancel={() => setPaneSearching(false)}
-          onOpen={(target: SearchTarget) => selectTask(target)}
+          onOpen={openResult}
         />
       )}
     </VerticalBarScope>
@@ -1778,17 +1818,7 @@ function Screens({
                       besideChat={split}
                       covered={!focused}
                       onCancel={() => navigation.goBack()}
-                      onOpen={(target: SearchTarget) => {
-                        if (duo || target.kind === "app") return selectTask(target);
-                        if (target.kind === "bot") {
-                          setKeptBot(keptAfterOpening(state, keptBot, target.botId));
-                          return push(mainRoute(state, target.botId, "search"));
-                        }
-                        push({
-                          ...conversationRoute(state, target, "search"),
-                          at: target.kind === "message" ? target : null,
-                        });
-                      }}
+                      onOpen={openResult}
                     />
                   ),
                   navigation,
@@ -1947,6 +1977,7 @@ function Screens({
                         bot={profileBot}
                         state={state}
                         opened={profile}
+                        searchFile={profile.searchFile}
                         transcript={undefined}
                         left={chatLeft}
                         ownScreen
@@ -1991,7 +2022,13 @@ function Screens({
                         onUsage={() => push({ ...profile, page: "usage" })}
                         onFiles={() => push({ ...profile, page: "files" })}
                         onDelete={(name) =>
-                          nav.dispatch(StackActions.push("deleteBot", { bot: profileBot, name }))
+                          nav.dispatch(
+                            StackActions.push("deleteBot", {
+                              bot: profileBot,
+                              name,
+                              open: profile.fromChat?.key ?? null,
+                            }),
+                          )
                         }
                         tasks={{
                           seen,
@@ -2026,11 +2063,16 @@ function Screens({
                         <Routines
                           pane={sections && place.botId === null ? "detail" : undefined}
                           state={state}
-                          bot={routineBot}
+                          // Search uses the all-bots list, even when a bot's own list would read more.
+                          bot={place.fromSearch ? null : routineBot}
                           id={place.id}
                           now={now}
                           onBack={() => navigation.goBack()}
-                          {...(place.profile ? { listBackLabel: "Back to profile" } : {})}
+                          {...(place.fromSearch
+                            ? { listBackLabel: SEARCH_SCREEN_WORDS.back }
+                            : place.profile && place.id === null
+                              ? { listBackLabel: "Back to profile" }
+                              : {})}
                           covered={!focused}
                           {...(inRoutines && place.botId === null
                             ? { barActions: [barListToggle({ hidden, toggle: toggleList })] }
@@ -2232,6 +2274,11 @@ function Screens({
                       state={state}
                       onClose={() => navigation.goBack()}
                       onStack={{
+                        deleted: (stamp) => {
+                          const { bot, name, open } = route.params;
+                          navigation.goBack();
+                          setDeleted({ sheet: route.key, botId: bot.id, name, open, stamp });
+                        },
                         short: () =>
                           navigation.setOptions({ sheetAllowedDetents: "fitToContents" }),
                       }}
@@ -2243,6 +2290,17 @@ function Screens({
             </Stack.Screen>
           </Stack.Navigator>
         </NavigationContainer>
+        {deleted && workClient && (
+          <BotDeleteNotice
+            key={deleted.sheet}
+            deleted={deleted}
+            work={workClient}
+            screen={searching || paneSearching ? "search" : routeShown}
+            covered={SHEETS.includes(stackName) || settingsOpen || !!duplicating}
+            onOpen={selectTask}
+            onDismiss={dismissDeleted}
+          />
+        )}
       </View>
       {/* Home's gear opens it, and a chat's Mark as yours wherever the chat is. */}
       {!settingsOnStack && (show.list === "home" || settingsOpen) && (

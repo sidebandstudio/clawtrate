@@ -133,6 +133,45 @@ it("#7632: a computer offline at the choice waits for its own successful set", a
   expect(computer("two").push.waiting.get()).toBe(false);
 });
 
+it("#8282: a computer that refused a pause waits for it, also once disconnected, until it takes one", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { computer } = phone();
+  const one = computer("one");
+  one.push.connected();
+  await vi.waitFor(() => expect(one.taken).toHaveLength(1));
+  one.refuse(1);
+  one.push.setDevice(Date.now() + 3_600_000);
+  await vi.waitFor(() => expect(one.push.waiting.get()).toBe(true));
+  const status = (status: "connected" | "disconnected") =>
+    one.store.update((state) => ({ ...state, connection: { ...state.connection, status } }));
+  status("disconnected");
+  expect(one.push.waiting.get()).toBe(true);
+  await vi.advanceTimersByTimeAsync(PUSH_RETRY_MS);
+  await vi.waitFor(() => expect(one.push.waiting.get()).toBe(false));
+
+  // The app closed before the computer said whether it took the pause.
+  status("connected");
+  one.refuse(1);
+  one.push.setDevice(Date.now() + 7_200_000);
+  expect(one.push.waiting.get()).toBe(false);
+  expect(computer("one").push.waiting.get()).toBe(true);
+  await vi.waitFor(() => expect(one.asked).toHaveLength(4));
+  await vi.advanceTimersByTimeAsync(PUSH_RETRY_MS);
+  await vi.waitFor(() => expect(one.push.waiting.get()).toBe(false));
+
+  // One that took the pause still holds it when a later change is refused, also after a relaunch.
+  one.refuse(1);
+  one.push.setKind("failed", false);
+  await vi.waitFor(() => expect(one.asked).toHaveLength(6));
+  expect(one.push.waiting.get()).toBe(false);
+  const again = computer("one");
+  again.refuse(1);
+  again.push.connected();
+  await vi.waitFor(() => expect(again.asked).toHaveLength(1));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(again.push.waiting.get()).toBe(false);
+});
+
 describe("#5925: notifications on an iPhone paired with two computers", () => {
   it("#5925: every computer is given the one address the sender keeps for this phone", async () => {
     const { sender, computer } = phone();

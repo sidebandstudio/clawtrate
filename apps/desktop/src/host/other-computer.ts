@@ -829,6 +829,7 @@ export function botHome(
     connected,
     gatewayId: connection.gatewayId,
     ...(connected && read && { tasksRead: true as const }),
+    ...(connected && { canOperate: connection.canOperate }),
     ...(connected && connection.serverVersion && { engineVersion: connection.serverVersion }),
     ...(engineUpdate && !unawaited && { engineUpdate }),
     ...(sidebar && { sidebar }),

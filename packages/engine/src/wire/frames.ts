@@ -307,6 +307,11 @@ export interface Message {
   reactedBy?: MessageReactions[];
   /** The message of its task a person's message replies to, as it was when sent; absent for none. */
   replyTo?: MessageReply;
+  /**
+   * On the bot's first words after its program took a message a person sent into the running turn
+   * as a reply: what that message replies to, so these words belong in the same thread.
+   */
+  thread?: MessageReply;
   /** On a person's message written from an app (`message.send`'s `app`): that app, by its id. */
   app?: string;
   quotes?: MessageQuote[];
@@ -3003,15 +3008,11 @@ export const ROOM_THEN_AGAIN = "Make some room there, then try again.";
 export const FAULT_LINE = "Clawtrate couldn't do this. Try again.";
 /** The same where the engine can't tell whether it was done. */
 export const FAULT_UNKNOWN = "It isn't known whether this was done. Check before you try again.";
-/**
- * Why a bot was not made: its folder could not be. A new bot stays listed then and has its name
- * (`listed`), so it is deleted first; a copy leaves none.
- */
-export const botNotMadeLine = (failure: unknown, listed: boolean): string =>
+/** Why a bot was not made: its folder could not be. Its name is free for the next try. */
+export const botNotMadeLine = (failure: unknown): string =>
   [
     failure === "disk-full" ? `${fullDiskLine(false)} Make some room there.` : "",
-    "Its folder couldn't be made.",
-    listed ? "Delete the bot, then make it again." : "Try again.",
+    "Its folder couldn't be made. Try again.",
   ]
     .filter(Boolean)
     .join(" ");
@@ -4705,6 +4706,8 @@ export interface ShellMachine extends DeviceSummary {
   }[];
   /** As it last said, also while it is away; absent for none, and from older engines. */
   asksNotYet?: AsksNotYetThere;
+  /** This connection and the most bots it may bring now. Older engines omit this. */
+  moveLink?: { id: string; bots?: number };
   /** It brings its own engine's bots here now (`MachineHub.bringing`); absent from older engines. */
   bringing?: true;
   /**
@@ -5319,6 +5322,8 @@ export type RefusalKind =
   | "active-run"
   // A delete whose `seen` is older than a message there: nothing was deleted, and its app asks again.
   | "new-messages"
+  // A removed bot whose purge would take apps its question didn't tell of: it goes back on the list.
+  | "bot-kept"
   | "undo-blocked"
   | "undo-unfinished"
   | "undo-unknown"

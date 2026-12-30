@@ -1662,13 +1662,13 @@ function staticFoldOf(
         answerOf(turnIndexes.requestByKey, message),
         handed.get(message.id),
         wentTo(message, startedAt.get(message.id), shown.at(-1)),
-        message.role === "bot" &&
-          !message.progress &&
-          message.turnId !== null &&
-          message.text.trim() !== "" &&
-          ended.has(message.turnId)
-          ? threadByTurn.get(message.turnId)
-          : undefined,
+        message.role !== "bot" || message.turnId === null || message.text.trim() === ""
+          ? undefined
+          : // Said right after the question, it stays there, whatever the run does next.
+            (message.thread?.messageId ??
+              (!message.progress && ended.has(message.turnId)
+                ? threadByTurn.get(message.turnId)
+                : undefined)),
         message.role === "bot" &&
           message.status === "whole" &&
           !message.file &&

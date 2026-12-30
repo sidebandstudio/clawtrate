@@ -750,6 +750,32 @@ describe("what a page writes", () => {
     },
   );
 
+  it("#7132: a missing entry can be retried after Undo and does not block other retries", async () => {
+    const { page: here, session, engine, follow } = await opened({ b: { reps: 3 } });
+    const n = here.write({ op: "update", id: "a", seen: { reps: 1 }, set: { reps: 2 } });
+    expect(session.state).toMatchObject({ needsRestore: true, canRetry: false });
+    engine.take({ op: "update", id: "b", was: { reps: 3 }, set: { reps: 4 } });
+    here.write({ op: "update", id: "b", set: { reps: 5 } });
+    await settled();
+    expect(session.state).toMatchObject({ needsRestore: true, canRetry: true });
+    session.retry();
+    await settled();
+    expect(engine.records.get("b")?.values.reps).toBe(5);
+    expect(session.state).toMatchObject({ needsRestore: true, canRetry: false });
+    engine.take({ op: "add", id: "a", collection: "sets", values: { reps: 1 } });
+    follow();
+    await settled();
+    expect(session.state).toMatchObject({
+      needsRestore: false,
+      canRetry: true,
+      why: "The entry is back. Check it before trying again.",
+    });
+    session.retry();
+    await settled();
+    expect(here.seen.replies.get(n)).toEqual([]);
+    expect(engine.records.get("a")?.values.reps).toBe(2);
+  });
+
   it("#6634: a refused change is held, the page has the record as it is now, and Try again is on that one", async () => {
     const { page: here, engine, session } = await opened({ a: { reps: 1, kg: 50 } });
     // Another device was first, and this one hasn't heard.
@@ -1106,6 +1132,52 @@ describe("what a page writes", () => {
     here.write(add(1));
     await settled();
     expect(engine.records.size).toBe(201);
+  });
+
+  it("#7993: five short fields can be too long together, while an invalid field needs the bot", async () => {
+    const { page: here } = await opened();
+    const result = vi.fn();
+    const values = Object.fromEntries(
+      ["a", "b", "c", "d", "e"].map((key) => [key, "x".repeat(4000)]),
+    );
+    for (const op of [
+      { op: "add", collection: "sets", values },
+      { op: "update", id: "row", set: values },
+    ]) {
+      here.frame.receive({ appWrite: { n: 1, ops: [op] }, result });
+      expect(result).toHaveBeenLastCalledWith(
+        "This entry is too long in total. Split it into smaller entries.",
+      );
+    }
+    here.frame.receive({ appWrite: { n: 2, ops: [add({})] }, result });
+    expect(result).toHaveBeenLastCalledWith(
+      "This app tried to save something it can't. Ask its bot to fix it.",
+    );
+  });
+
+  it("#7993: a bad entry or a full queue reports the refusal locally and never sends it", async () => {
+    const { page: here, session, follow, engine } = await opened();
+    follow(false);
+    const result = vi.fn();
+    const submit = (n: number, value: unknown) =>
+      here.frame.receive({ appWrite: { n, ops: [add(value)] }, result });
+    submit(1, "x".repeat(4001));
+    expect(result).toHaveBeenCalledWith(expect.stringContaining("4,000"));
+    submit(2, "good");
+    for (let n = 0; n < 99; n++) here.write(add(n));
+    submit(102, "no room");
+    expect(result).toHaveBeenLastCalledWith("Too many entries are waiting to be saved.");
+    expect(session.state.pending).toBe(100);
+    here.frame.close();
+    follow();
+    await settled();
+    expect(result.mock.calls).toHaveLength(3);
+    expect(result).toHaveBeenLastCalledWith(undefined);
+    expect(engine.writes).toHaveLength(100);
+    expect([...engine.records.values()].map((record) => record.values.reps)).toEqual([
+      "good",
+      ...Array.from({ length: 99 }, (_, n) => n),
+    ]);
   });
 
   it("#6634: at most 100 writes wait", async () => {
