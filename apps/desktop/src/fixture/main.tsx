@@ -48,6 +48,7 @@ import {
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AvatarSheet } from "./avatars.tsx";
+import { widgetsScene } from "./widgets.ts";
 import { appsScene, connected, isAppsScene } from "./apps.ts";
 import { answerBudgetEdits, type BudgetAnswer } from "./bot-pages.ts";
 import { createFixtureBridge, GATEWAY_ID, GATEWAY_URL, isScene } from "./bridge-fixture.ts";
@@ -340,6 +341,8 @@ if (isT3CodeScene(t3CodeName)) bridge.setState((state) => t3CodeScene(t3CodeName
 // The engine's bot teams in Settings (`teams=`).
 const teamsName = params.get("teams");
 if (isBotTeamsScene(teamsName)) bridge.setState((state) => botTeamsScene(teamsName, state));
+const widgetsName = params.get("widgets");
+if (widgetsName) bridge.setState((state) => widgetsScene(widgetsName, state, Date.now()));
 // The engine's apps (`apps=`).
 const appsName = params.get("apps");
 if (isAppsScene(appsName)) bridge.setState((state) => appsScene(appsName, state, Date.now()));
