@@ -2,6 +2,7 @@
 // the team's page (#6490). It is the bot's own setting, the one in its settings (`AskFirstSwitch.tsx`),
 // so a question says that before anything changes. Saving a team never touches it.
 import { CHANGED_WHILE_CHOOSING, CONNECTION_CHANGED, type Bot } from "@clawtrate/core";
+import { asksAboutCommands } from "@clawtrate/engine/ask-words";
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { isMembers } from "../access.ts";
@@ -48,8 +49,9 @@ export const LEAD_WORDS = {
     },
     ask: {
       title: (lead: string) => `Have ${lead} ask you first?`,
-      text: (lead: string) =>
-        `${permissionScope(lead)} ${lead} asks before it messages a bot, edits a file or runs a command that changes something.`,
+      /** `agent`: the one it runs on, once that is known; else only what every agent asks about. */
+      text: (lead: string, agent?: string | null) =>
+        `${permissionScope(lead)} ${lead} asks before it messages a bot, edits a file or ${asksAboutCommands(agent ?? "", !agent)}.`,
     },
   },
 } as const;
@@ -219,7 +221,7 @@ function LeadRow({
         createPortal(
           <Confirm
             title={chosen.title(name)}
-            text={chosen.text(name)}
+            text={chosen.text(name, binding?.provider)}
             action={W[asked.to]}
             plain
             busy={busy}

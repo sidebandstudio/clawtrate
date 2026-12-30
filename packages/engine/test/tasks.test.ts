@@ -1068,6 +1068,85 @@ describe("text cut short", () => {
     return hit;
   };
 
+  it("#7024: Search finds a phrase across emphasis, code, links and line breaks", () => {
+    const message =
+      "The **final** *invoice* for [June](https://example.org/june)\n  is `due` ~~Monday~~ _or_ Tuesday.";
+    expect(found(message, "FINAL invoice for June is due Monday or Tuesday")).toMatchObject({
+      excerpt: "The final invoice for June is due Monday or Tuesday.",
+      excerptPlain: true,
+    });
+    expect(found(message, "https://example.org/june")).toBeDefined();
+    expect(found("请看**账单** 👩‍💻 今天", "请看账单 👩‍💻")).toBeDefined();
+    expect(found("请看**账单** 👩‍💻 今天", "请看账单 👨‍💻")).toBeUndefined();
+    expect(found("ΟΣ **κόσμος**", "οσ κόσμος")).toBeDefined();
+  });
+
+  it("#7024: Search accepts formatted phrases and keeps literal marks and file names searchable", () => {
+    const long = `${"Earlier. ".repeat(30)}The final invoice is due.`;
+    expect(found(long, "**final**  invoice")?.excerpt).toContain("final invoice");
+    const message = "Open **these** files: my_file and *.ts";
+    for (const term of ["**", "my_file", "*.ts"]) {
+      expect(found(message, term)).toBeDefined();
+      expect(found("Open these files: myfile and notes.ts", term)).toBeUndefined();
+    }
+  });
+
+  it("#7024: Search keeps inline code literal", () => {
+    expect(found("Use `2*3*4` today", "234")).toBeUndefined();
+    expect(found("Use `2*3*4` today", "Use 2*3*4 today")).toBeDefined();
+  });
+
+  it("#7024: Search keeps fenced code literal", () => {
+    for (const fence of ["```", "~~~"]) {
+      const message = `First **line** here.\n\n${fence}js\n2*3*4\n${fence}\n\n**Last** line.`;
+      expect(found(message, "234")).toBeUndefined();
+      expect(found(message, "2*3*4")).toBeDefined();
+      expect(found(message, "last line")).toBeDefined();
+    }
+  });
+
+  it("#7024: Search never removes punctuation from an attachment name", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    say(record, newTask(record), "See this.");
+    const db = new DatabaseSync(path);
+    try {
+      db.prepare("UPDATE messages SET files_json = ?").run(
+        JSON.stringify([{ name: "_draft_.pdf" }]),
+      );
+    } finally {
+      db.close();
+    }
+    const search = record.readers()["messages.search"]!;
+    expect(search({ text: "draft.pdf" })).toMatchObject({ value: { hits: [] } });
+    expect(search({ text: "_draft_.pdf" })).toMatchObject({
+      value: { hits: [{ excerpt: "See this. _draft_.pdf" }] },
+    });
+  });
+
+  it("#7024: Search crosses one line break but never joins paragraphs", () => {
+    expect(found("final\n \t\ninvoice", "final invoice")).toBeUndefined();
+    expect(found("final\r\ninvoice", "final invoice")).toBeDefined();
+  });
+
+  it("#7024: a late phrase in a long message appears in its excerpt", () => {
+    const message = "Earlier words. ".repeat(2500) + "The **final** invoice is due.";
+    expect(found(message, "final invoice")?.excerpt).toContain("invoice is due");
+  });
+
+  it("#7024: over 64 KiB only the original search runs", () => {
+    const message = "x".repeat(64 * 1024) + "The **final** invoice is due.";
+    expect(found(message, "final invoice")).toBeUndefined();
+    expect(found(message, "**final** invoice")?.excerpt).toContain("invoice is due");
+  });
+
+  it("#7024: a search with no plain words only finds literal marks", () => {
+    for (const term of ["[]()", "**"]) {
+      expect(found("See the invoice", term)).toBeUndefined();
+      expect(found(`See ${term} here`, term)).toBeDefined();
+    }
+  });
+
   it("#3972: a search excerpt keeps code as it is written, and drops its fences and language", () => {
     const fence = "```";
     expect(
@@ -1099,6 +1178,30 @@ describe("text cut short", () => {
     );
   });
 
+  it("#6971: a search excerpt of a bot's reply keeps the tags its chat shows as text", () => {
+    const words = (reply: string) => drawnWords(reply)?.replace(/\s+/g, " ").trim();
+    expect(words('Put <Button kind="x"> beside **Save**<br>now')).toBe(
+      'Put <Button kind="x"> beside Save now',
+    );
+    expect(words("Press <kbd>Enter</kbd> or name a <kbd> there")).toBe(
+      "Press Enter or name a <kbd> there",
+    );
+    expect(words("One\n\n<!-- later -->\n\nTwo")).toBe("One Two");
+    expect(words("One\n\n  <!-- later -->\n\nTwo")).toBe("One Two");
+
+    const record = testRecord();
+    const taskId = newTask(record, 1000, "bot-1", "Search");
+    const { events } = say(record, taskId, "Which one?");
+    const turnId = events[0]?.payload.startsTurn;
+    const step = (kind: string, payload: object) =>
+      record.commit({ id: kind, kind, payload: { turnId, ...payload }, at: 2000 });
+    step("turn.begin", {});
+    step("turn.message", { messageId: "answer", text: "The <Heron> one", whole: true });
+    expect(record.readers()["messages.search"]?.({ text: "heron" })).toMatchObject({
+      value: { hits: [{ role: "bot", excerpt: "The <Heron> one", excerptPlain: true }] },
+    });
+  });
+
   it("#5887: a search excerpt keeps the tags a person typed, as their message shows them", () => {
     expect(found('Put <Button kind="x"> beside **Save**<br>now', "beside")).toMatchObject({
       excerpt: 'Put <Button kind="x"> beside Save<br>now',
@@ -1110,8 +1213,8 @@ describe("text cut short", () => {
     expect(found("<div>\n  <p>heron</p>\n</div>", "heron")?.excerpt).toBe(
       "<div> <p>heron</p> </div>",
     );
-    // A bot's reply is drawn without them, so its words are read as before.
-    expect(drawnWords("One<br>two <Button>")?.replace(/\s+/g, " ").trim()).toBe("One two");
+    // A bot's own line break and pair of tags do what they say (#6971).
+    expect(drawnWords("One<br>two <Button>")?.replace(/\s+/g, " ").trim()).toBe("One two <Button>");
     expect(drawnWords("One<br>two <Button>", true)?.trim()).toBe("One<br>two <Button>");
   });
 
@@ -1443,6 +1546,71 @@ describe("reads", () => {
     const bad = await ask(peer, "task.history", { ...from, steps: "no" });
     expect(bad).toMatchObject({ ok: false, reason: "Bad read." });
     expect(bad).not.toHaveProperty("oldest");
+  });
+
+  it("#5980: a page too large to put together is refused by its sizes, and the connection stays", async () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const taskId = newTask(record);
+    const does = (kind: string, payload: Record<string, unknown>) =>
+      expect(run(record, kind, payload).receipt.status).toBe("accepted");
+    for (const n of [1, 2, 3]) {
+      say(record, taskId, `Message ${n}`);
+      const turnId = record.snapshot(taskId).turns.at(-1)!.id;
+      does("turn.begin", { turnId });
+      const step = { turnId, kind: "command", title: "ls", status: "completed" };
+      for (let i = 0; n === 2 && i < 5; i += 1)
+        does("turn.item", { ...step, itemId: `step-${i}`, detail: "y" });
+      does("turn.message", { turnId, messageId: `reply-${n}`, text: `Reply ${n}`, whole: true });
+      does("turn.end", { turnId, status: "finished" });
+    }
+    const ids = record.snapshot(taskId).messages.map((message) => message.id);
+    // Steps no answer can be made of, as hundreds of megabytes of them are: reading one fails.
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    db.prepare("UPDATE items SET detail_json = ?").run("y".repeat(1024 * 1024));
+    const peer = await owner((await serve(record)).port);
+    const from = { taskId, before: ids[4] };
+
+    const refused = await ask(peer, "task.history", { ...from, limit: 3 });
+    expect(refused).toMatchObject({ ok: false, reason: "too large", oldest: ids[1] });
+    // Then in smaller parts, as an app asks: on the same connection.
+    const bare = await ask(peer, "task.history", { ...from, limit: 3, steps: false });
+    expect(bare).toMatchObject({ ok: true, value: { items: [] } });
+    const above = await ask(peer, "task.history", { taskId, before: ids[2] });
+    expect(above).toMatchObject({
+      ok: true,
+      value: { messages: [{ id: ids[0] }, { id: ids[1] }] },
+    });
+
+    // Messages too large together are refused the same way, without their steps too.
+    const words = db.prepare("UPDATE messages SET text = ? WHERE id IN (?, ?)");
+    words.run("ü".repeat(1024 * 1024 + 1), ids[0]!, ids[1]!);
+    const long = await ask(peer, "task.history", { taskId, before: ids[2], steps: false });
+    expect(long).toMatchObject({ ok: false, reason: "too large", oldest: ids[0] });
+    const one = await ask(peer, "task.history", { taskId, before: ids[2], limit: 1 });
+    expect(one).toMatchObject({ ok: true, value: { messages: [{ id: ids[1] }] } });
+  });
+
+  it("#5980: a page that just fits is sent whole", async () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const taskId = newTask(record);
+    for (const n of [1, 2]) say(record, taskId, `Message ${n}`);
+    const [first, second] = record.snapshot(taskId).messages.map((message) => message.id);
+    const peer = await owner((await serve(record)).port);
+    const read = () => ask(peer, "task.history", { taskId, before: second });
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    const words = (length: number) =>
+      db.prepare("UPDATE messages SET text = ? WHERE id = ?").run("x".repeat(length), first!);
+    words(0);
+    const room = 4 * 1024 * 1024 - Buffer.byteLength(JSON.stringify(await read()));
+    // The frame's own id grows by a digit at most between the two reads.
+    words(room - 2);
+    expect(await read()).toMatchObject({ ok: true, value: { messages: [{ id: first }] } });
+    words(room + 2);
+    expect(await read()).toMatchObject({ ok: false, reason: "too large", oldest: first });
   });
 
   it("#6643: a page read without its runs' steps has nothing of a command in them", async () => {

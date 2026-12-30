@@ -24,6 +24,7 @@ import {
   attemptAfter,
   canFinish,
   choiceGoneAway,
+  closeCreate,
   comesDue,
   connectionKey,
   createBecame,
@@ -40,9 +41,6 @@ import {
 import { requestFound, requestIdOf } from "./request-kept.ts";
 import { askedAlone, endForm, freeForm, pressedForms } from "./bot-forms.ts";
 import { awaitsLook } from "./words.ts";
-
-/** The engine refuses a name with nothing in it. */
-const NO_NAME = " ";
 
 type PressedForm = ReturnType<typeof pressedForms>[number];
 type Bridge = Pick<ClawtrateBridge, "getState" | "invoke" | "send">;
@@ -124,19 +122,16 @@ async function askWhatBecame(
 /** The forms an earlier start left whose Create is asked about now, by their ids. */
 const asking = new Set<string>();
 /**
- * Asks the engine which bot the Create of `form` made (#6638), by its id: with a name no bot can have,
- * so an engine that never had it makes none, now or when it still comes.
+ * Asks the engine which bot the Create of `form` made (#6638), by its id (`closeCreate`).
  */
 async function findMade(bridge: Bridge, on: string, form: PressedForm): Promise<void> {
   const { id, create } = form;
   if (asking.has(id)) return;
   asking.add(id);
   try {
-    const { botId, createdAt: made } = await bridge.invoke({
-      ...{ type: "createBot", name: NO_NAME, avatar: null, account: null },
-      ...{ provider: create.provider, model: "default", effort: null, permissions: "ask" },
-      ...{ stamp: gatewayStamp(bridge.getState().connection), commandId: create.id },
-    });
+    const { botId, createdAt: made } = await bridge.invoke(
+      closeCreate(create.id, create.provider, gatewayStamp(bridge.getState().connection)),
+    );
     // As it was last written, also since its press.
     const words = [form.request, create.request].map(requestText).find(requestGiven);
     // With no room to keep it for its bot, the form stands, and is asked about at the next start.

@@ -91,6 +91,7 @@ import {
 } from "./version.ts";
 import { UPDATE_BEGUN } from "./update-calls.ts";
 import { lookAtLock, processStartedAt, UPDATE_LOCK } from "./update-lock.ts";
+import { UPDATE_BOT_WAIT_MINUTES } from "./update-words.ts";
 
 export { LOCK_STALE_MS, processStartedAt, UPDATE_LOCK, updateRunning } from "./update-lock.ts";
 
@@ -132,7 +133,7 @@ export const UPDATE_WAITS = {
    * stops the ones still at work, and the engine that starts records what it did to each
    * (`Turn.recovery`).
    */
-  turns: 10 * 60_000,
+  turns: UPDATE_BOT_WAIT_MINUTES * 60_000,
   /** The service's engine answering on the new version after its restart, its start finished. */
   up: 60_000,
   /**

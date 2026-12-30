@@ -301,6 +301,10 @@ describe("what came over", () => {
     expect(text(sheet({ run: kept, every: true }))).toContain("\n45 more aren't listed.\n");
   });
 
+  it("#5873: never says of a bot deleted while it was brought over that it couldn't be read", () => {
+    expect(leftGroups({ botRemoved: 1 }, "openclaw")).toEqual({ groups: [], total: 0 });
+  });
+
   it("counts what stayed behind in plain groups, a person's own changes left out", () => {
     expect(text(sheet({ run: run(3, 3) }))).toContain("\n45 things stayed behind\n");
     expect(
@@ -327,7 +331,7 @@ describe("what came over", () => {
     expect(leftGroups({ skillNameTaken: 1 }, "openclaw").groups).toEqual([
       expect.objectContaining({
         title: "Skills with a name already used",
-        line: "Your bot has a skill whose name differs only in capitals.",
+        line: "Your bot already has a different skill with this name.",
         count: 1,
       }),
     ]);

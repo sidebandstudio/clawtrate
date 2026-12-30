@@ -26,9 +26,11 @@ import {
 import { scrollToMessage } from "../reading-line.ts";
 import { Avatar, type FaceState } from "../Avatar.tsx";
 import { useClawtrateSelector } from "../bridge.tsx";
+import { dueAndWait, RUN_WAIT_WORDS, WORKS_ON_WORDS } from "../bots/works-on-words.ts";
+import { currentRun } from "../live.ts";
 import { Markdown } from "../Markdown.tsx";
 import { BotRequests, useOpenWhile, WAITING_WORD } from "./BotRequests.tsx";
-import { CardThoughtContext, useCardEnv, useStepHandover } from "./context.tsx";
+import { CardThoughtContext, useCardEnv, useStepHandover, type CardEnv } from "./context.tsx";
 import {
   botFor,
   botMessageIds,
@@ -687,6 +689,26 @@ function useSentFrom(message: InterSessionMessage, senderId: string | null): str
   return listed || !engine ? key : null;
 }
 
+/** What a routine's run that hasn't begun waits for: its machine, or this chat's running turn. */
+function queuedWait({ awayMachine, transcript }: CardEnv): string {
+  if (awayMachine) return WORKS_ON_WORDS.waitingFor(awayMachine);
+  const ahead = currentRun(transcript);
+  if (!ahead) return RUN_WAIT_WORDS.start;
+  const asked = receivedPending(
+    receivedState(ahead),
+    ahead,
+    transcript.approvals,
+    transcript.questions,
+  );
+  return RUN_WAIT_WORDS[
+    asked === null || runWaits(ahead, transcript) !== undefined
+      ? "work"
+      : asked.kind === "approval"
+        ? "approval"
+        : "answer"
+  ];
+}
+
 /**
  * The receiving side: the message that started a run here, with that run's state. A `routine`'s
  * says "Routine" in the place of its sender, and shows its words with no avatar.
@@ -709,7 +731,9 @@ export function ReceivedCardView({
   const me = env.bot?.name ?? "This bot";
   const state = receivedState(run);
   const [mark, stateWord, tone] = RECEIVED_STATES[state];
-  const waits = state === "waiting" && run ? runWaits(run, env.transcript) : undefined;
+  const due = run && env.dues?.get(run.id);
+  const queued = routine && state === "queued" ? dueAndWait(due, queuedWait(env)) : undefined;
+  const waits = state === "waiting" && run ? runWaits(run, env.transcript) : queued;
   const noBrief = routine && state === "completed" && run?.noBrief === true;
   const word = noBrief ? "No brief posted" : (waits ?? stateWord);
   const first = firstLineOf(message.text);
@@ -802,6 +826,7 @@ export function ReceivedCardView({
         data-run-id={run?.id}
         data-target="routine"
         data-state={noBrief ? "no-brief" : state}
+        data-due={(queued !== undefined && due !== undefined) || undefined}
         data-connection={lost ? "lost" : undefined}
         data-testid="received-card"
         id={id}

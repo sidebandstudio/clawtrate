@@ -467,6 +467,29 @@ test("F-468 F-097: a message queued behind a turn that is stopped runs once the 
   await expect(page.getByRole("button", { name: "Stop Bergamot" })).toHaveCount(0);
 });
 
+test("#7429: holding Stop leaves the next run alone when the queued message starts", async ({
+  page,
+}) => {
+  await newBot(page, "Salvia");
+  await send(page, "Please wait");
+  await expect(said(page, "Working on it.")).toBeVisible();
+  await send(page, "Ask for approval", "Alt+Enter");
+  await expect(shelf(page)).toContainText("Ask for approval");
+
+  await page.keyboard.down("ControlOrMeta");
+  await page.keyboard.down(".");
+  const card = page.getByTestId("approval-card");
+  await expect(card).toContainText("Turn on the hose?");
+  await expect(page.getByTestId("stop")).toBeVisible();
+  // The key is still down when the second run asks.
+  await page.keyboard.down(".");
+  await page.keyboard.up(".");
+  await page.keyboard.up("ControlOrMeta");
+  await allow(card);
+  await expect(said(page, HOSE)).toHaveCount(1);
+  await expect(transcript(page).getByText(/^Stopped after/)).toHaveCount(1);
+});
+
 test("F-468: a queued message cancelled never runs", async ({ page }) => {
   await newBot(page, "Calendula");
   const card = await approvalTurn(page);

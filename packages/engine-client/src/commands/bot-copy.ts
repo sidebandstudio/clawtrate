@@ -44,6 +44,7 @@ import {
 } from "@clawtrate/core";
 import {
   BOT_LABEL_MAX_CHARS,
+  botNotMadeLine,
   REFERENCE_THERE,
   type BotAgent,
   type BotCreated,
@@ -135,17 +136,35 @@ function todayOf(client: EngineClient, agent: BotAgent): { today?: string } {
   return today === undefined ? {} : { today };
 }
 
-/**
- * Which agent an imported bot runs on, and its model and effort as `modelsAtStart` lists them:
- * the file's provider when it is an agent here, else the first subscription's agent.
- */
+/** Only the subscription that bot.create would use can answer for its agent. */
+function readyForImport(client: EngineClient, agent: string) {
+  const rows = client.subscriptions()?.filter((each) => each.agent === agent);
+  const start = rows?.find((each) => each.startsHere) ?? rows?.find((each) => each.isDefault);
+  if (!start || start.homeChanged || start.out || start.neverSignedIn) return false;
+  const account = client.state.accounts.accounts.find((each) => each.subscription === start.id);
+  if (
+    !account ||
+    account.programNeeds === "runs" ||
+    account.programUntried !== undefined ||
+    account.freeModels === "offered"
+  )
+    return false;
+  // Older engines only give the program's status. An added subscription needs its own sign-in.
+  if (start.state === undefined) return start.isDefault && account.status === "ok";
+  return start.state === "ready" || (start.state === "unknown" && account.freeModels === "chosen");
+}
+
+/** Keep a named agent. Where the file leaves the choice here, show a ready one or wait. */
 export function importModel(client: EngineClient, model: string | null, effort: string | null) {
   const [provider, id] =
     model === null ? [] : [model.slice(0, model.indexOf("/")), model.slice(model.indexOf("/") + 1)];
   const named = client.offers(provider) ? provider : undefined;
-  // The first subscription of an agent the engine offers; one of another never.
-  const first = client.subscriptions()?.find((each) => client.offers(each.agent))?.agent;
-  const agent: BotAgent = named ?? (client.offers(first) ? first : "codex");
+  const agent =
+    named ??
+    client
+      .subscriptions()
+      ?.find((each) => client.offers(each.agent) && readyForImport(client, each.agent))?.agent;
+  if (!client.offers(agent) || (named && !readyForImport(client, named))) return null;
   const models = modelsAtStart(client, named);
   const row = models.find((each) => each.id === id);
   // Until the agent's program has given its list, only its default is there: nothing to check by.
@@ -203,7 +222,7 @@ function copyFailed({ failure, file }: NonNullable<BotPurged["copy"]>, source: s
     return `${named} changed while ${bot} was being copied. Try again.`;
   if (named !== "" && failure === "unavailable")
     return `${named} can't be read, so ${bot} wasn't copied. Remove it from ${bot}'s Knowledge, or try again.`;
-  return `The bot was not made (${failure}).`;
+  return botNotMadeLine(failure, false);
 }
 
 const nameOf = (client: EngineClient, botId: string) => client.bot(botId)?.name ?? botId;
@@ -513,7 +532,14 @@ export const BOT_COPY_COMMANDS = {
     return result;
   },
   async checkBotImport(command, { client }) {
-    const { check, ...runsOn } = importModel(client, command.model, command.effort);
+    const choice = importModel(client, command.model, command.effort);
+    if (!choice)
+      return {
+        model: command.model === null ? "none" : "unknown",
+        effort: command.effort === null ? "none" : "unknown",
+        defaultModel: null,
+      };
+    const { check, ...runsOn } = choice;
     return { ...check, runsOn };
   },
   async importBot(command, { client, policy }) {
@@ -551,7 +577,10 @@ export const BOT_COPY_COMMANDS = {
         `Clawtrate can't read this file. ${IMPORT_REFUSED.together} Nothing in it was used.`,
       );
     // As the review showed it: a list read again since changes nothing of what was pressed.
-    const { agent, model, effort } = command.runsOn ?? importModel(client, file.model, file.effort);
+    const choice = command.runsOn ?? importModel(client, file.model, file.effort);
+    if (!choice || (!command.again && !readyForImport(client, choice.agent)))
+      return notSent("Check the agent in Subscriptions and try again. Nothing was made.");
+    const { agent, model, effort } = choice;
     const outcome = await sent(
       client,
       "bot.create",

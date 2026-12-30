@@ -70,6 +70,9 @@ export function weekOf(at: number, timeZone = ownZone()): { from: number; to: nu
   return { from, to };
 }
 
+/** Why a one-week limit isn't put back once its week is over: it would hold for a new one. */
+export const WEEK_OVER = { refused: "That limit was for one week only, and that week is over." };
+
 /** What `bot.update` asks for, as the row keeps it: a one-week limit ends with the week of `at`. */
 export const weekLimitKept = (asked: WeekLimitAsked | null, at: number): KeptWeekLimit | null =>
   asked === null

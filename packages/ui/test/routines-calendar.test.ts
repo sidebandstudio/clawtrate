@@ -188,6 +188,50 @@ beforeEach(() => {
 });
 
 describe("#6385: Calendar's past runs", () => {
+  it("#6513: after Undo a fast viewer sees the engine's next run but no past projections", () => {
+    const restored = { ...figs, nextRunAt: at(16, 11, 57), skipAction: "skip" as const };
+    const read = { runs: [], partial: false, ids: [figs.id] };
+    const html = week(read, [restored]);
+    expect(html).toContain("Water the figs, Otto, Wed Dec 16 11:57 AM");
+    expect(html).not.toContain("Water the figs, Otto, Wed Dec 16 11:57 PM");
+    expect(html).not.toContain("Water the figs, Otto, Thu Dec 17 11:57 AM");
+    expect(html).toContain("Water the figs, Otto, Thu Dec 17 11:57 PM");
+    const hourly = { ...restored, schedule: { ...figs.schedule, everyMs: HOUR } };
+    expect(week(read, [hourly])).toContain("Wednesday, December 16, 2026, 1 routine");
+    const skipped = week(read, [{ ...hourly, skipAt: hourly.nextRunAt }]);
+    expect(skipped).toContain("Wednesday, December 16, 2026, 1 routine");
+    expect(skipped).toContain('aria-label="Water the figs, Otto, Wed Dec 16 11:57 AM, Skipped"');
+  });
+
+  it("#6513: a skipped run stays on its day as Skipped, and only a day with nothing says so", () => {
+    const weekly = { ...figs, schedule: { ...figs.schedule, everyMs: 7 * 24 * HOUR } };
+    const read = { runs: [], partial: false, ids: [figs.id] };
+    const skip = { ...weekly, skipAt: at(17, 18), nextRunAt: at(24, 18) };
+    for (const skipAction of ["undo", "skip"] as const) {
+      const html = week(read, [{ ...skip, skipAction }]);
+      expect(html).toContain(`aria-label="${COMING_NAME}, Skipped"`);
+      expect(html).toContain("<strong>Water the figs</strong><small>Skipped</small>");
+      expect(html).toContain("Thursday, December 17, 2026, 1 routine");
+      expect(html.match(/data-testid="occurrence"/gu)).toHaveLength(1);
+      expect(html.match(/Nothing scheduled\./gu)).toHaveLength(6);
+    }
+  });
+
+  it("#6513: a manager who presses a skipped run gets the routine's page, where Undo is", async () => {
+    reads.calendar = { runs: [], partial: false, ids: [figs.id] };
+    const skip = { ...figs, skipAt: at(17, 18), nextRunAt: at(18, 6), skipAction: "undo" as const };
+    const onNav = vi.fn();
+    let tree!: Renderer;
+    await act(() => void (tree = create(page(stateOf([skip]), WEEK, onNav))));
+    const skipped = tree.root.findAll(
+      ({ type, props }) => type === "button" && String(props["aria-label"]).endsWith(", Skipped"),
+    );
+    expect(skipped).toHaveLength(1);
+    await act(() => (skipped[0]!.props.onClick as () => void)());
+    expect(onNav).toHaveBeenCalledWith({ ...WEEK, routine: figs.id, run: null });
+    await act(() => tree.unmount());
+  });
+
   it("#6705: Calendar names the manual attempt and keeps its scheduled neighbor at the same time", () => {
     const runs = [
       run({ turn: "done" }),

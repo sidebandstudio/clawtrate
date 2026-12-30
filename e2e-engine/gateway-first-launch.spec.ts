@@ -77,7 +77,7 @@ test("an install that used a gateway on this Mac brings its bot over at its firs
       where.getByText("Bring your bots over with their chats. Your OpenClaw stays as it is."),
     ).toBeVisible();
     const here = where.locator('[data-machine="here"]');
-    await expect(here).toContainText("Your OpenClaw gateway is here. Ready now.");
+    await expect(here).toContainText("Your OpenClaw gateway is here.");
     await expect(where.locator("li[data-machine]").first()).toHaveAttribute("data-machine", "here");
     await here.getByRole("button", { name: /^Use this (Mac|computer)$/ }).click();
 

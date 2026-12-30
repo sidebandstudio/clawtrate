@@ -130,6 +130,50 @@ function signedOut(on: "work" | "codex" | "there" = "work") {
   };
 }
 
+it("#7395: a retry that names another plan or computer than its bot's is refused, also past a limit", () => {
+  const e = signedOut();
+  const retryOn = { subscription: "codex", worksOn: null };
+  e.ok("bot.update", { botId: "ada", subscription: "codex" });
+  e.relocate();
+  expect(e.resend({ retryOn, pastWeekLimit: true }).receipt.status).toBe("refused");
+  e.back();
+  e.ok("bot.update", { botId: "ada", subscription: e.work });
+  expect(e.resend({ retryOn }, 1).receipt.status).toBe("refused");
+  for (const target of [null, {}, { subscription: e.work }, { worksOn: null }])
+    expect(
+      e.commit("message.send", { taskId: e.taskId, text: "Read the note", retryOn: target }).receipt
+        .status,
+    ).toBe("refused");
+  expect(e.counts()).toEqual([1, 1]);
+});
+
+it("#7395: an accepted retry runs only on the plan and computer it names, also after a restart", async () => {
+  const e = signedOut();
+  e.ok("bot.update", { botId: "ada", subscription: "codex" });
+  expect(e.resend({ retryOn: { subscription: "codex", worksOn: null } }).receipt.status).toBe(
+    "accepted",
+  );
+  e.relocate();
+  e.restart();
+  expect(await e.run()).toEqual([]);
+  expect(e.last()).toMatchObject({ status: "failed", failureMessage: CHANGED });
+  const { receipt, events } = e.resend({
+    retryOn: { subscription: "codex", worksOn: "machine-1" },
+  });
+  expect([receipt.status, receipt.error, events]).toEqual(["refused", CHANGED, []]);
+  expect(e.counts()).toEqual([2, 2]);
+});
+
+it("#7395: a retry runs once on the plan it names", async () => {
+  const e = signedOut();
+  e.ok("bot.update", { botId: "ada", subscription: "codex" });
+  expect(e.resend({ retryOn: { subscription: "codex", worksOn: null } }).receipt.status).toBe(
+    "accepted",
+  );
+  expect(await e.run()).toEqual(["Read the note"]);
+  expect(e.last()).toMatchObject({ status: "finished", subscriptionId: "codex" });
+});
+
 it("#6507: a run tried again as it ran makes one message and one turn, which runs once on its plan", async () => {
   const e = signedOut();
   expect(e.again().receipt.status).toBe("accepted");

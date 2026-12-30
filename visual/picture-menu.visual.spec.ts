@@ -325,7 +325,7 @@ test.describe("a picture's menu", () => {
     expect(await pixelsOf(page, "clipboard")).toEqual(await pixelsOf(page, bots));
   });
 
-  test("F-306: Save image… hands the host the picture's own bytes under its own name; a bot's picture is named picture, with the extension of its type", async ({
+  test("F-306: Save image… hands the host the picture's own bytes under its own name, a bot's picture too, with the extension of its type", async ({
     page,
   }) => {
     await open(page, "pictures-sent");
@@ -344,8 +344,52 @@ test.describe("a picture's menu", () => {
     await item(page, BOTS, "Save image…").click();
     await expect.poll(async () => (await host(page)).saved.length).toBe(1);
     expect((await host(page)).saved).toEqual([
-      { name: "picture.png", data: await drawnBytes(page, BOTS) },
+      { name: "image-1.png", data: await drawnBytes(page, BOTS) },
     ]);
+  });
+
+  test("#7131: a picture over 5 MB, drawn from a smaller copy, is saved by its file's id under its own name; offline the menu offers the smaller preview", async ({
+    page,
+  }) => {
+    await openFixture(
+      page,
+      `scene=pictures-big&${OTTO_DISK}&panel=closed&pictures=desktop&handed=desktop`,
+    );
+    const HIKE = "Your picture: hike.png";
+    for (const name of [HIKE, BOTS]) {
+      await drawn(page, name);
+      await picture(page, name).click({ button: "right" });
+      await expect(items(page, name)).toHaveText(ALL);
+      await item(page, name, "Save image…").click();
+      await expect(menu(page, name)).toHaveCount(0);
+    }
+    // By an id alone: no bytes went through the page.
+    await expect
+      .poll(async () => (await host(page)).saved)
+      .toMatchObject([
+        { name: "hike.png", data: "", fileId: expect.any(String) },
+        { name: "banner.png", data: "", fileId: expect.any(String) },
+      ]);
+    await page.evaluate(() => {
+      type State = { connection: { status: string } };
+      (
+        window as unknown as {
+          clawtrateFixture: { setState(change: (state: State) => State): void };
+        }
+      ).clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, status: "reconnecting" },
+      }));
+    });
+    await picture(page, HIKE).click({ button: "right" });
+    const offline = ALL.map((each) => (each === "Save image…" ? "Save smaller preview…" : each));
+    await expect(items(page, HIKE)).toHaveText(offline);
+    await item(page, HIKE, "Save smaller preview…").click();
+    await expect.poll(async () => (await host(page)).saved.length).toBe(3);
+    expect((await host(page)).saved[2]).toEqual({
+      name: "hike.webp",
+      data: await drawnBytes(page, HIKE),
+    });
   });
 
   test("#1385: Open in default app hands the host a PNG the page drew of the picture on screen, never the file as it came; the web host has no such item and saves as a download", async ({

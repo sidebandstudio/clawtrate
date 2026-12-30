@@ -18,8 +18,8 @@ export const REMOVE_SKILL_WORDS = {
   none: (name: string) =>
     `There is no skill ${nameInWords(name)} in your skills folder. ${NOTHING}`,
   shared: (name: string) =>
-    `${nameInWords(name)} is a shared skill. The person turns it off for you in your settings, under ` +
-    `Knowledge. ${NOTHING}`,
+    `${nameInWords(name)} is a shared skill. The person turns it off for you in Settings › Skills. ` +
+    NOTHING,
   removeCard: (bot: string, name: string) =>
     `Remove ${bot}'s skill ${nameInWords(name)}? It's kept in ${bot}'s archive.`,
   backCard: (bot: string, name: string) => `Put ${bot}'s skill ${nameInWords(name)} back?`,

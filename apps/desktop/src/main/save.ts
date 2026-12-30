@@ -450,6 +450,43 @@ export async function* untilStopped(
   }
 }
 
+const NO_ROOM = "There isn't enough room on the disk. Free some space, then save it again.";
+const NO_QUOTA = "You've used up your space on that disk. Free some of it, then save it again.";
+const NOT_ALLOWED = "Clawtrate isn't allowed to write there. Choose where to save it again.";
+const FOLDER_GONE = "The folder isn't there anymore. Choose where to save it again.";
+const SAID: Readonly<Record<string, string>> = {
+  ENOSPC: NO_ROOM,
+  EDQUOT: NO_QUOTA,
+  EACCES: NOT_ALLOWED,
+  EPERM: NOT_ALLOWED,
+  EROFS: "That disk can only be read. Choose a folder on another one.",
+  ENOENT: FOLDER_GONE,
+  ENOTDIR: FOLDER_GONE,
+  ENAMETOOLONG: "Its name is too long to save there. Save it under a shorter one.",
+  EBUSY: HELD,
+};
+
+/** Words with a path or a system's error code in them: no sentence of the app's or the engine's. */
+const NOT_OURS = /[\\/]|\bE[A-Z]{3,}\b/;
+
+/**
+ * Why a save failed, and what to do about it. The system's own words name the call and the folder,
+ * so they are never shown, also where they come without their code, as from the read of the file.
+ * Windows refuses a file another program holds open with `EPERM` too.
+ */
+export function saveFailure(
+  failure: unknown,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const code = (failure as { code?: unknown } | null)?.code;
+  if (typeof code !== "string" || !/^E[A-Z0-9]+$/.test(code)) {
+    const said = failure instanceof Error ? failure.message : String(failure);
+    return NOT_OURS.test(said) ? NOT_THE_FILE : said;
+  }
+  if (platform === "win32" && held(failure)) return HELD;
+  return SAID[code] ?? "Something went wrong as it was saved. Choose where to save it again.";
+}
+
 /** How a write ended, said from what is at `target` now. */
 async function outcome(
   fs: SaveFs,
@@ -460,15 +497,9 @@ async function outcome(
 ): Promise<SaveResult> {
   const after = await look(fs, target, failure === null);
   if (failure === null && after === wanted) return { status: "saved", name: basename(target) };
-  const message =
-    failure instanceof Error
-      ? failure.message
-      : failure === null
-        ? NOT_SAME_BYTES
-        : String(failure);
   return {
     status: "failed",
-    message,
+    message: failure === null ? NOT_SAME_BYTES : saveFailure(failure),
     target:
       after === wanted
         ? "saved-anyway"

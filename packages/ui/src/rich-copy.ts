@@ -19,7 +19,6 @@ import type { Nodes, Parent, Root } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
-import { typedMarkup } from "./reply-markup.ts";
 import { nestingOf } from "./work/artifact.ts";
 import { shownText } from "./work/chart.ts";
 
@@ -115,8 +114,11 @@ function fromNode(node: Nodes, tight = false): string {
       return tag(`h${node.depth}`, childrenOf(node));
     case "text":
       return textOf(node.value);
-    case "emphasis":
-      return tag("em", childrenOf(node));
+    // One written as a pair of tags in a reply keeps its kind, where the clean form has that kind.
+    case "emphasis": {
+      const kind = KINDS[(node.data?.hName ?? "em").toUpperCase()];
+      return kind ? tag(kind, childrenOf(node)) : childrenOf(node);
+    }
     case "strong":
       return tag("strong", childrenOf(node));
     case "delete":
@@ -163,7 +165,7 @@ function fromNode(node: Nodes, tight = false): string {
       return textOf(`[${node.label ?? node.identifier}]`);
     case "footnoteDefinition":
       return tag("p", textOf(`[${node.label ?? node.identifier}]`)) + childrenOf(node);
-    // Raw HTML is never drawn by the reader, so it is not copied; nor are definitions.
+    // Raw HTML that `readTags` left is never drawn, so it is not copied; nor are definitions.
     case "html":
     case "definition":
       return "";
@@ -175,10 +177,14 @@ function fromNode(node: Nodes, tight = false): string {
 /**
  * A Markdown text's clean form, or null past `MAX_RICH_COPY_CHARS`, or nested deeper than the
  * preview draws (`MAX_MARKDOWN_NESTING`, counted before anything is parsed: parsing such a text
- * can take seconds, then fail), or when building it fails. `typed`: a person's own message, whose
- * tags are words of it.
+ * can take seconds, then fail), or when building it fails. `readTags`: how the chat shows the tags
+ * in it (`readReplyTags` for a bot's reply,
+ * `typedMarkup` for a person's own words); without it they are left out.
  */
-export function htmlOfMarkdown(markdown: string, typed = false): string | null {
+export function htmlOfMarkdown(
+  markdown: string,
+  readTags?: (tree: Root, source: string) => void,
+): string | null {
   if (markdown.length > MAX_RICH_COPY_CHARS) return null;
   if (nestingOf(markdown) > MAX_MARKDOWN_NESTING) return null;
   return built(() => {
@@ -186,7 +192,7 @@ export function htmlOfMarkdown(markdown: string, typed = false): string | null {
       extensions: [gfm()],
       mdastExtensions: [gfmFromMarkdown()],
     });
-    if (typed) typedMarkup()(tree);
+    readTags?.(tree, markdown);
     addresses = definitionsOf(tree);
     try {
       return fromNode(tree);

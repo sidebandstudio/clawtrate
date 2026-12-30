@@ -1,9 +1,11 @@
-// The files a bot wrote for itself, last on its Memory page: listed by name and day, and each opened
-// in the reader its other files open in (`work/Reader.tsx`). Nothing here changes one.
+// A bot's notes, those it wrote for itself and those brought over, last on its Memory page: listed
+// by name and day, and each opened in the reader its other files open in (`work/Reader.tsx`).
+// Nothing here changes one.
 
 import type { ConnectionState, MemoryFile } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
 import { useBridge } from "../bridge.tsx";
+import { stampTime } from "../format.ts";
 import { ChevronIcon } from "../icons.tsx";
 import { Reader } from "../work/Reader.tsx";
 import { ReadingContext } from "../work/reading.ts";
@@ -11,6 +13,7 @@ import { MemoryList } from "./BotMemory.tsx";
 import {
   BACK_TO_MEMORY,
   noteName,
+  noteOrigin,
   NOTES,
   notesLine,
   noteTime,
@@ -63,7 +66,7 @@ export function BotNotes({
   return (
     <section data-group="notes">
       <h4 className="b-group">{NOTES}</h4>
-      <p className="b-hint">{notesLine(name)}</p>
+      <p className="b-hint">{notesLine(name, notes)}</p>
       {error !== null && (
         <p role="alert">
           Couldn't read this. {error}{" "}
@@ -74,28 +77,32 @@ export function BotNotes({
       )}
       <MemoryList
         facts
-        rows={notes.map((note) => (
-          <div key={note.path}>
-            <button
-              type="button"
-              className="b-open"
-              disabled={!online}
-              onClick={(event) => onOpen(note, event.currentTarget)}
-            >
-              <span className="b-open-body">
-                <span className="b-row-main">
-                  <span>{noteName(note.path)}</span>
-                </span>
-                {note.modifiedAt !== null && (
-                  <span className="b-open-value">
-                    <span>{noteTime(note.modifiedAt)}</span>
+        rows={notes.map((note) => {
+          const origin = noteOrigin(note, noteTime);
+          return (
+            <div key={note.path}>
+              <button
+                type="button"
+                className="b-open"
+                disabled={!online}
+                onClick={(event) => onOpen(note, event.currentTarget)}
+              >
+                <span className="b-open-body">
+                  <span className="b-row-main">
+                    <span>{noteName(note.path)}</span>
+                    {origin !== null && <small>{origin}</small>}
                   </span>
-                )}
-              </span>
-              <ChevronIcon />
-            </button>
-          </div>
-        ))}
+                  {origin === null && note.modifiedAt !== null && (
+                    <span className="b-open-value">
+                      <span>{noteTime(note.modifiedAt)}</span>
+                    </span>
+                  )}
+                </span>
+                <ChevronIcon />
+              </button>
+            </div>
+          );
+        })}
       />
     </section>
   );
@@ -153,6 +160,12 @@ export function NotePage({
           announce={announce}
           headingRef={title}
           heading={file}
+          dated={(at) => {
+            // Written since it was listed, it is no longer as it came.
+            const { broughtAt: _came, ...changed } = { ...note, modifiedAt: at };
+            const shown = Math.trunc(at) === note.modifiedAt ? note : changed;
+            return noteOrigin(shown, (each) => stampTime(each, now)) ?? stampTime(at, now);
+          }}
         />
       </ReadingContext.Provider>
     </div>

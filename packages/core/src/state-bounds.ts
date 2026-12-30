@@ -763,6 +763,7 @@ export const RUN: Bound = flagged<Run>()({
   stopErrorAt: NUMBER,
   stopUnconfirmed: FLAG,
   sentAgain: FLAG,
+  failedOn: ID,
   lastSeq: NUMBER,
   ending: runEnding,
   outcomeKnown: FLAG,
@@ -787,6 +788,7 @@ export const RUN: Bound = flagged<Run>()({
   atReset: object<NonNullable<Run["atReset"]>>()({
     at: NUMBER,
     state: ENUM,
+    triedAt: NUMBER,
     week: object<NonNullable<NonNullable<Run["atReset"]>["week"]>>()({
       tokens: NUMBER,
       resetsAt: NUMBER,
@@ -798,6 +800,7 @@ export const RUN: Bound = flagged<Run>()({
   preambles: list(MAX_PREAMBLES_PER_RUN, preamble),
   steers: list(MAX_STEERS_PER_RUN, ID),
   steerable: FLAG,
+  filesWait: FLAG,
   endReadWhole: FLAG,
   reasoningAnchor: ID,
   nextReasoning: NUMBER,
@@ -831,10 +834,13 @@ export const RUN: Bound = flagged<Run>()({
   turnLimit: NUMBER,
   retry: object<NonNullable<Run["retry"]>>()({ attempt: NUMBER, of: NUMBER, reason: NAME }),
 });
+/** The engine's id of a file, a UUID with its two quotes. */
+const FILE_ID = id(38);
 const attachmentInfo = object<OutgoingAttachmentInfo>()({
   fileName: text(MAX_FILE_NAME_CHARS),
   mimeType: text(MAX_FILE_NAME_CHARS),
   sizeBytes: NUMBER,
+  fileId: FILE_ID,
 });
 const replyQuote = object<ReplyQuote>()({
   messageId: ID,
@@ -843,6 +849,7 @@ const replyQuote = object<ReplyQuote>()({
   comment: text(MAX_QUOTE_CHARS * 6 + 2),
   cut: FLAG,
   from: NAME,
+  tags: FLAG,
 });
 const person = object<PersonShown>()({ name: NAME, owner: FLAG, you: FLAG, unknown: FLAG });
 /**
@@ -1095,6 +1102,7 @@ const sentAttachment = object<SentAttachment>()({
   fileName: text(MAX_FILE_NAME_CHARS),
   mimeType: NAME,
   sizeBytes: NUMBER,
+  fileId: FILE_ID,
 });
 const sentLink = object<SentThreadLink>()({ key: ID, title: NAME, state: ENUM });
 // Each id with its two quotes, as bounds count JSON characters.
@@ -1285,6 +1293,7 @@ const engineLine = union<EngineLine, "kind">("kind")({
     receipt: object<NonNullable<Extract<EngineLine, { kind: "bot-proposed" }>["receipt"]>>()({
       botId: BRIEF_ID,
       name: LINE_NAME,
+      createdAt: NUMBER,
     }),
   }),
   "runs-on-changed": object<Extract<EngineLine, { kind: "runs-on-changed" }>>()({
@@ -1515,6 +1524,7 @@ const item = flagged<TranscriptItem>()({
   id: ID,
   role: ENUM,
   timestamp: NUMBER,
+  wentAt: NUMBER,
   blocks: list(MAX_BLOCKS_PER_ITEM, block, { pool: "blocks" }),
   model: NAME,
   pictures: list(MAX_PICTURES_PER_ITEM, picture, { pool: "pictures" }),
@@ -1586,6 +1596,7 @@ const item = flagged<TranscriptItem>()({
     answer: object<NonNullable<HandedTo["answer"]>>()({
       messageId: BRIEF_ID,
       at: NUMBER,
+      theirId: BRIEF_ID,
     }),
   }),
 });
@@ -1727,11 +1738,14 @@ const connection = object<ConnectionState>()({
   gatewayRequestedScopes: list(MAX_SCOPES, NAME),
   canOperate: FLAG,
   replyQuotes: FLAG,
+  quoteTags: FLAG,
   savedAnswers: NUMBER,
   signInAttempts: FLAG,
   pushKinds: FLAG,
+  pushOffUntil: FLAG,
   pushBotCode: FLAG,
   apps: FLAG,
+  appsStay: FLAG,
   engineStartId: ID,
   botTeams: FLAG,
   botTeamProposals: FLAG,
@@ -1740,6 +1754,7 @@ const connection = object<ConnectionState>()({
   sendsAtReset: FLAG,
   routineGuards: FLAG,
   routineFiles: FLAG,
+  routineSkip: FLAG,
   checksBots: FLAG,
   macComputer: FLAG,
   macAccessOnly: FLAG,
@@ -1758,6 +1773,7 @@ const connection = object<ConnectionState>()({
   askFirst: json(2_048),
   queueSends: FLAG,
   sendsAsRun: FLAG,
+  retryTargets: FLAG,
   waitsAsSent: FLAG,
   handTo: FLAG,
   library: FLAG,
@@ -1766,6 +1782,7 @@ const connection = object<ConnectionState>()({
   canApprove: FLAG,
   canManage: FLAG,
   deviceId: ID,
+  pairingId: ID,
   pairing,
   error: connectionError,
   retryAt: NUMBER,
@@ -1946,6 +1963,7 @@ const bot = flagged<Bot>()({
     }),
     { pool: "jobsOn" },
   ),
+  ownModels: object<NonNullable<Bot["ownModels"]>>()({ chats: NUMBER, effort: FLAG }),
   archivedTasks: NUMBER,
   settledMac: list(
     MAX_ARCHIVED_LISTED,
@@ -2081,17 +2099,18 @@ const askedOf = {
  * client), so a task has room for the longest of them and not for all.
  */
 const askedAction = union<TaskAskingAction, "kind">("kind")({
-  command: object<Omit<TaskAskingAction, "paths" | "tool" | "place">>()({
+  command: object<Omit<TaskAskingAction, "paths" | "tool" | "server" | "place">>()({
     ...askedOf,
     command: askedCall,
   }),
-  file_change: object<Omit<TaskAskingAction, "command" | "tool" | "place">>()({
+  file_change: object<Omit<TaskAskingAction, "command" | "tool" | "server" | "place">>()({
     ...askedOf,
     paths: list(4, askedCall),
   }),
   tool: object<Omit<TaskAskingAction, "command" | "paths">>()({
     ...askedOf,
-    tool: askedCall,
+    tool: text(MAX_BOT_TOOL_CHARS),
+    server: text(MAX_BOT_TOOL_CHARS),
     place: object<NonNullable<TaskAskingAction["place"]>>()({
       name: askedCall,
       folder: askedCall,
@@ -2099,7 +2118,7 @@ const askedAction = union<TaskAskingAction, "kind">("kind")({
     }),
   }),
   // Access to places: Codex names those it would write in.
-  access: object<Omit<TaskAskingAction, "command" | "tool" | "place">>()({
+  access: object<Omit<TaskAskingAction, "command" | "tool" | "server" | "place">>()({
     ...askedOf,
     paths: list(4, askedCall),
   }),
@@ -2140,6 +2159,7 @@ const task = flagged<Task>()({
   // digest as `asking.requestId`.
   openRequests: list(MAX_OPEN_REQUEST_IDS, id(MAX_ASKING_ID_CHARS)),
   liveHiddenQuestion: FLAG,
+  liveApproval: FLAG,
   serviceWaits: list(
     MAX_SERVICE_WAITS,
     object<TaskServiceWait>()({
@@ -2168,6 +2188,11 @@ const task = flagged<Task>()({
   noMessages: FLAG,
   cutOff: FLAG,
   waitsForReset: FLAG,
+  notTriedAgain: object<NonNullable<Task["notTriedAgain"]>>()({
+    turnId: ID,
+    at: NUMBER,
+    moved: FLAG,
+  }),
   lastRun: object<NonNullable<Task["lastRun"]>>()({ id: ID, status: ENUM, asks: FLAG }),
   waitsFor: ID,
   activityAt: NUMBER,
@@ -2341,6 +2366,7 @@ const account = object<GatewayAccount>()({
   title: NAME,
   detail: NAME,
   plan: ID,
+  namesNoPaidPlan: FLAG,
   nameMax: NUMBER,
   startsHere: FLAG,
   homeChanged: FLAG,
@@ -2563,6 +2589,8 @@ const routine = object<Routine>()({
   delivery: ENUM,
   deliveryChannel: NAME,
   nextRunAt: NUMBER,
+  skipAt: NUMBER,
+  skipAction: ENUM,
   lastRunAt: NUMBER,
   lastEndedAt: NUMBER,
   lastStatus: ENUM,
@@ -2573,12 +2601,18 @@ const routine = object<Routine>()({
   lastError: text(MAX_ROUTINE_RUN_TEXT_CHARS),
   lastTurn: ENUM,
   waitsFor: ID,
+  waitsOn: ENUM,
+  waitsIn: NAME,
+  waitsDue: NUMBER,
+  waitsTurn: ID,
+  runsToCome: NUMBER,
   waitingSessionKey: ID,
   waitingOnHelper: FLAG,
   madeBy: ENUM,
   pausedReason: ENUM,
   unconfirmedTeam: FLAG,
   importedFrom: ENUM,
+  movedHere: FLAG,
   purpose: ENUM,
   reads: list(BRIEF_READS.length, object<BriefRead>()({ kind: ENUM })),
   deliver: object<BriefDelivery>()({ chat: FLAG, phone: FLAG }),
@@ -2913,6 +2947,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       ),
     }),
   ),
+  removedAppsWithoutBot: FLAG,
   apps: list(
     MAX_APPS,
     object<AppSummary>()({

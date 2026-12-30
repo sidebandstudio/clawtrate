@@ -177,12 +177,10 @@ export function createFileStore(
   };
 }
 
-/** Removes each stored file no task holds any more. */
+/** Removes each stored file no task holds any more. Those held are read once for all (#7257). */
 export function sweepUnused(record: EngineRecord, store: FileStore): void {
-  store.sweep((hash) => {
-    const used = record.readers()["file.used"]?.({ hash });
-    return used === undefined || !("value" in used) || used.value === true;
-  });
+  let used: Set<string> | undefined;
+  store.sweep((hash) => (used ??= record.usedFiles()).has(hash));
 }
 
 /** What `task.file` says of a file the task doesn't have, or that isn't shown to the one who asks. */

@@ -90,6 +90,51 @@ it("#6724: one removed while Usage is open is marked before its name is read, an
   );
 });
 
+it("#6921: a removed subscription keeps its name and mark in a period without work, alone and among others", async () => {
+  const page = await openUsage({
+    accounts: ACCOUNTS,
+    bots: { Wren: "codex:codex", Robin: "codex:shop-2" },
+    rows: [onRemoved("Wren"), used("Robin", "codex:shop-2")],
+    rowsIn: { "24h": [], "7d": [used("Robin", "codex:shop-2")] },
+  });
+  await page.press(`Filter to ${REMOVED}`);
+  for (const period of ["24h", "7d", "90d", "24h", "30d", "7d"]) {
+    await page.press(period);
+    expect(page.says("usage-accounts"), period).toBe(REMOVED);
+  }
+  // Its own name in the list too, beside the new one's.
+  await page.press(REMOVED);
+  const choices = () => page.all(({ type }) => type === "label").map(textOf);
+  expect(choices()).toEqual(expect.arrayContaining(["Codex", NOW, REMOVED]));
+  expect(choices()).not.toContain("A removed provider");
+});
+
+it("#6921: one that Usage showed by its agent alone keeps that, with its mark", async () => {
+  const page = await openUsage({
+    accounts: ACCOUNTS,
+    bots: { Wren: "codex:codex" },
+    rows: [used("Wren", "codex:shop-1")],
+    rowsIn: { "24h": [] },
+  });
+  await page.press("Filter to Codex (removed)");
+  await page.press("24h");
+  expect(page.says("usage-accounts")).toBe("Codex (removed)");
+});
+
+it("#6921: a removed subscription Usage never had the name of is still a removed provider", async () => {
+  const page = await openUsage({
+    accounts: ACCOUNTS,
+    bots: { Wren: "codex:codex" },
+    rows: [onRemoved("Wren")],
+    rowsIn: { "24h": [] },
+    asks: "codex:gone-1",
+  });
+  for (const period of ["30d", "24h", "7d"]) {
+    await page.press(period);
+    expect(page.says("usage-accounts"), period).toBe("A removed provider");
+  }
+});
+
 // The screen test measures it and presses each period: settings-page-usage.visual.spec.ts.
 it("#6724: a long name puts the periods on a row of their own inside the page, at any width", () => {
   const css = readFileSync(new URL("../src/settings/usage-page.css", import.meta.url), "utf8");

@@ -23,6 +23,7 @@ import {
   ALLOWED_LABEL,
   allowedAskedLine,
   allowedLead,
+  readPermission,
   ASK_FIRST_GROUP,
   askFirstAround,
   askFirstLead,
@@ -31,6 +32,8 @@ import {
   type AskOffer,
   askRows,
   cantAskNote,
+  folderEmpty,
+  folderUnread,
   ONLY_FILES_LABEL,
   ONLY_FILES_LINE,
   pageSummary,
@@ -163,17 +166,28 @@ export function BotRules({
   const [picking, setKind] = useState<RuleChoiceKind>("deny");
   // shortcut: the folder's first page at its top level only; a deeper path waits for a tree picker.
   const [entries, setEntries] = useState<readonly WorkspaceEntry[] | null>(null);
+  /** Why the folder couldn't be read. Try again, there for an empty one too, reads it once more. */
+  const [unread, setUnread] = useState<string | null>(null);
+  const [tries, setTries] = useState(0);
   const [picked, setPicked] = useState<readonly string[] | null>(null);
   useEffect(() => {
     let live = true;
     readFolderStart(bridge, bot.id, "").then(
-      (page: WorkspacePage) => live && setEntries(page.entries),
-      () => live && setEntries([]),
+      (page: WorkspacePage) => {
+        if (!live) return;
+        setUnread(null);
+        setEntries(page.entries);
+      },
+      (error: unknown) => {
+        if (!live) return;
+        setUnread(error instanceof Error ? error.message : String(error));
+        setEntries([]);
+      },
     );
     return () => {
       live = false;
     };
-  }, [bridge, bot.id]);
+  }, [bridge, bot.id, tries]);
 
   // Its program may have been updated since the engine last looked: the bot's row then says so.
   const [look] = useState(() =>
@@ -347,9 +361,16 @@ export function BotRules({
         <>
           <h4 className="b-group">{ALLOWED_LABEL}</h4>
           <p className="b-hint">
-            {allowedLead(name, bot.permissions !== "full", decides, hasAskRule(bot))}
+            {allowedLead(
+              name,
+              bot.permissions !== "full",
+              decides,
+              hasAskRule(bot),
+              bot.allowed.some(readPermission),
+            )}
           </p>
           <AllowedList
+            asks={bot.permissions !== "full" && decides === undefined}
             bot={bot}
             label={ALLOWED_LABEL}
             className="facts b-rules"
@@ -439,13 +460,32 @@ export function BotRules({
               ))}
             </ul>
           )}
+          {(unread !== null || entries?.length === 0) && (
+            <div className="b-actions">
+              <p className="b-hint" role="status">
+                {unread === null ? folderEmpty(name) : folderUnread(name, unread)}
+              </p>
+              <button
+                type="button"
+                className="button"
+                data-variant="quiet"
+                data-size="sm"
+                onClick={() => setTries((count) => count + 1)}
+              >
+                Try again
+              </button>
+            </div>
+          )}
           <div className="b-actions" style={{ marginTop: 8 }}>
             <button
               type="button"
               className="button"
               data-variant="primary"
               data-size="sm"
-              disabled={off || (picked === null && bot.rules?.writeOnly !== undefined)}
+              // Nothing chosen allows no change at all: not before there is something to choose from.
+              disabled={
+                off || !entries?.length || (picked === null && bot.rules?.writeOnly !== undefined)
+              }
               onClick={() => write(withOnlyFiles(bot.rules, files), "Files saved")}
             >
               {bot.rules?.writeOnly === undefined ? `Use ${ONLY_FILES_LABEL}` : "Save files"}

@@ -187,6 +187,64 @@ test.describe("Apps, what isn't in", () => {
     await other.close();
   });
 
+  async function twoRefusals(page: Page, sets = 1) {
+    await openFixture(page, ALONE("refused"));
+    await page.evaluate((count) => {
+      const key = Object.keys(localStorage).find((name) => name.endsWith(":write-waiting"))!;
+      const first = JSON.parse(localStorage.getItem(key)!);
+      const op = first.change.ops[0];
+      for (const [order, id] of ["write-waiting", "write-second"].entries()) {
+        const ops = Array.from({ length: count }, (_, i) => ({
+          ...op,
+          id: `sets-${order}-${i}`,
+          values: { ...op.values, reps: order ? 7 : 3 },
+        }));
+        localStorage.setItem(
+          key.replace("write-waiting", id),
+          JSON.stringify({ ...first, id, order, change: { ops } }),
+        );
+      }
+    }, sets);
+    await page.goto(`/?${ALONE("filled")}&theme=dark`);
+    const first = page.getByRole("group", { name: "2 entries not saved" });
+    await expect(first).toContainText("Reps 3");
+    return first;
+  }
+
+  for (const action of ["Try again", "Discard"]) {
+    test(`#7302: a double-click on ${action} leaves the next change for review`, async ({
+      page,
+    }) => {
+      const first = await twoRefusals(page);
+      await expect(first.getByRole("button", { name: "Try again" })).toBeEnabled();
+      await first.getByRole("button", { name: action }).dblclick();
+      const second = page.getByRole("group", { name: "1 entry not saved" });
+      await expect(second).toContainText("Reps 7");
+      expect(await sent(page)).toHaveLength(action === "Discard" ? 0 : 1);
+      await second.getByRole("button", { name: action }).click();
+      await expect(second).toHaveCount(0);
+      expect(await sent(page)).toHaveLength(action === "Discard" ? 0 : 2);
+    });
+  }
+
+  test("#7302: the buttons follow the whole comparison and the next one starts at the top", async ({
+    page,
+  }) => {
+    const first = await twoRefusals(page, 20);
+    const retry = first.getByRole("button", { name: "Try again" });
+    const discard = first.getByRole("button", { name: "Discard" });
+    await expect(retry).toBeEnabled();
+    await expect(retry).not.toBeInViewport();
+    await expect(discard).not.toBeInViewport();
+    await retry.scrollIntoViewIfNeeded();
+    await expect(retry).toBeInViewport();
+    await discard.click();
+    const second = page.getByRole("group", { name: "1 entry not saved" });
+    await expect(second).toContainText("Reps 7");
+    expect(await second.evaluate((bar) => bar.scrollTop)).toBe(0);
+    await expect(second.getByRole("button", { name: "Try again" })).not.toBeInViewport();
+  });
+
   test("#6634: a refused entry says why and Try again sends the set it kept", async ({ page }) => {
     await openFixture(page, ALONE("refused"));
     const bar = page.getByRole("group", { name: "1 entry not saved" });

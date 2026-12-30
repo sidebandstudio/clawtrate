@@ -23,6 +23,24 @@ describe("a missed run on its row", () => {
     );
   });
 
+  it("#6700: a report that still waits when a later time is missed says both, also in the row's name", () => {
+    const due = at("2026-11-15T13:15:00Z");
+    const both: Routine = {
+      ...missed,
+      lastTurn: "running",
+      waitsOn: "answer",
+      waitsIn: "Shelf counts",
+      waitsDue: due,
+    };
+    const wait = "Waiting for your answer in “Shelf counts”";
+    const row = list([both]);
+    expect(row.text).toContain(wait);
+    expect(row.text).toContain("run today at 8:15 AM.");
+    const named = row.labels.find((label) => label.startsWith("Daily report, Otto,"))!;
+    expect(named).toContain("didn't run today at 8:15 AM, due ");
+    expect(named).toContain(wait.toLowerCase());
+  });
+
   it("#6706: returning half an hour late distinguishes a miss from paused and completed reports", () => {
     const paused = daily({ id: "pause", name: "Paused report", enabled: false, nextRunAt: null });
     const done = daily({

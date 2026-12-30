@@ -25,7 +25,7 @@ import { CHANGE_DEADLINE_MS } from "../../src/claude/session.ts";
 import { claudeModels, readClaudeModels } from "../../src/claude/models.ts";
 import { AsyncQueue } from "../../src/claude/queue.ts";
 import { ASKS_EVERY_TIME_FROM } from "../../src/claude/version.ts";
-import { claude, saysVersion, writeInto } from "./harness.ts";
+import { claude, OWN, saysVersion, writeInto } from "./harness.ts";
 
 // No test may start Claude Code: the SDK's own `query` throws if anything reaches it.
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
@@ -148,8 +148,7 @@ function standIn(
     startProgram: saysVersion(() => ASKS_EVERY_TIME_FROM),
     ...(options.clock ? { clock: options.clock } : {}),
   });
-  const open = (more = {}) =>
-    adapter.openSession({ cwd: "/tmp", instructions: "", env: { PATH: claude.dir }, ...more });
+  const open = (more = {}) => adapter.openSession({ ...OWN, instructions: "", ...more });
   return { adapter, run, opened, calls, closed, open };
 }
 

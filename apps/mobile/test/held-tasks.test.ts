@@ -423,14 +423,18 @@ const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ 
 /** Touch and hold a row: the system's context menu it opens, if any. */
 const hold = async (drawn: Drawn, key: string) => heldMenu(row(drawn, key));
 /** Choose a sheet's option, or a menu's row, by its words. */
-const choose = (shown: HeldMenuShown | Sheet, words: string) =>
-  "titles" in shown
-    ? shown.choose(words)
-    : act(async () => {
-        const index = shown.options.options.indexOf(words);
-        expect(index, words).toBeGreaterThanOrEqual(0);
-        shown.choose(index);
-      });
+async function choose(shown: HeldMenuShown | Sheet, words: string) {
+  if ("titles" in shown) {
+    const before = native.alerts.length;
+    await shown.choose(words);
+    if (words === "Delete…") await settle(() => native.alerts.length > before);
+  } else
+    await act(async () => {
+      const index = shown.options.options.indexOf(words);
+      expect(index, words).toBeGreaterThanOrEqual(0);
+      shown.choose(index);
+    });
+}
 /** Answer the last alert with the button of these words. */
 const answer = (words: string) =>
   act(async () => {
@@ -562,6 +566,7 @@ describe("swiping a task, and holding one beside a chat (F-696)", () => {
     const drawn = await draw(made);
     await swipeRow(drawn.renderer, `${drawn.prefix}${made.disk}`, 120);
     await press(one(drawn, `swipe-settle-${made.disk}`));
+    await settle(() => native.alerts.length === 1);
     expect(native.alerts.map((asked) => asked.title)).toEqual(["Stop and settle “Disk space”?"]);
     await answer("Cancel");
     await act(() => sleep(50));
@@ -602,6 +607,7 @@ describe("swiping a task, and holding one beside a chat (F-696)", () => {
     const drawn = await draw(made, { list: true, openKey: made.disk, closesToTasks: true });
     await swipeRow(drawn.renderer, `${drawn.prefix}${made.disk}`, 120);
     await press(one(drawn, `swipe-settle-${made.disk}`));
+    await settle(() => native.alerts.length === 1);
     await answer("Stop and settle");
     // The list beside the chat went with the chat: Otto's own list is drawn now.
     await settle(() => all(drawn, `task-${made.backups}`).length === 1);
@@ -738,6 +744,132 @@ describe("the line after a settle, floating over the bot's list (#4820)", () => 
 });
 
 describe("Delete (F-278)", () => {
+  it.each(["failed read", "older read", "no apps"])(
+    "#7853: Delete warns only when apps are possible and their count is unknown (%s)",
+    async (why) => {
+      const made = await phone();
+      if (why === "no apps")
+        made.chat.me.client.store.update((state) => ({
+          ...state,
+          connection: { ...state.connection, apps: false, appsStay: false },
+        }));
+      const drawn = await draw(made, {
+        answer: (command, result) => {
+          if (command.type !== "waitingToSettle") return result;
+          if (why === "older read") return { count: 0, last: null, older: true };
+          throw new Error("Read failed.");
+        },
+      });
+      await choose((await hold(drawn, made.disk))!, "Delete…");
+      const message = native.alerts[0]!.message;
+      if (why === "no apps") expect(message).not.toContain("app");
+      else
+        expect(message).toContain(
+          "Apps made here that you haven't saved may go too. Saved apps stay in Apps.",
+        );
+      await answer("Delete");
+      await settle(() => made.chat.sent("task.delete").length === 1);
+      expect(made.chat.sent("task.delete")[0]).not.toHaveProperty("reviewedApps");
+    },
+  );
+
+  it.each(["starts", "ends"])(
+    "#7853: Delete describes the run as it is when the count arrives (run %s)",
+    async (change) => {
+      const made = await phone({ running: change === "ends" ? ["disk"] : [], reply: "Done." });
+      const drawn = await draw(made);
+      const { chat, disk } = made;
+      chat.held.hold((frame) => frame.t === "answer");
+      await (await hold(drawn, disk))!.choose("Delete…");
+      await settle(() => chat.held.waiting().length > 0);
+      if (change === "ends") await act(() => made.pace.next());
+      else await act(() => working(made, disk));
+      await settle(() => chat.task().status === (change === "ends" ? "done" : "running"));
+      await act(() => chat.held.release());
+      expect(native.alerts).toHaveLength(1);
+      expect(native.alerts[0]!.message.includes("Its run is stopped first.")).toBe(
+        change === "starts",
+      );
+      expect(chat.sent("task.delete")).toEqual([]);
+    },
+  );
+
+  it.each(["task", "connection"])(
+    "#7853: Delete explains a changed %s while counting apps",
+    async (change) => {
+      const made = await phone();
+      const drawn = await draw(made);
+      const { chat, disk } = made;
+      chat.held.hold((frame) => frame.t === "answer");
+      await (await hold(drawn, disk))!.choose("Delete…");
+      await settle(() => chat.held.waiting().length > 0);
+      if (change === "task") {
+        const other = await another(made);
+        await act(() => other.apply({ type: "deleteTask", key: disk, stamp: stamp(other.client) }));
+        await settle(() => all(drawn, `task-${disk}`).length === 0);
+      } else {
+        await act(async () =>
+          chat.me.client.store.update((state) => ({
+            ...state,
+            connection: { ...state.connection, gatewayId: "another-computer" },
+          })),
+        );
+      }
+      await act(() => chat.held.release());
+      expect(native.alerts).toEqual([]);
+      expect(notice(drawn)).toBe(change === "task" ? CHANGED : CONNECTION);
+      expect(chat.sent("task.delete")).toEqual([]);
+    },
+  );
+
+  it("#7853: a late Stop and settle read leaves a newer Delete question in charge", async () => {
+    const made = await phone({ running: ["disk"] });
+    const drawn = await draw(made);
+    const { chat, disk, backups } = made;
+    chat.held.hold((frame) => frame.t === "answer" && chat.held.waiting().length === 0);
+    await choose((await hold(drawn, disk))!, "Stop and settle…");
+    await settle(() => chat.held.waiting().length === 1);
+    await choose((await hold(drawn, backups))!, "Delete…");
+    await act(() => chat.held.release());
+    expect(native.alerts.map((question) => question.title)).toEqual(["Delete “Backups”?"]);
+    await answer("Delete");
+    await settle(() => chat.sent("task.delete").length === 1);
+    expect(chat.sent("task.delete")[0]).toMatchObject({ taskId: backups });
+    expect(chat.sent("task.archive")).toEqual([]);
+  });
+
+  it("#7842: a message from another device keeps the chat until a second Delete", async () => {
+    const made = await phone({ reply: "Done." });
+    const other = await another(made);
+    const drawn = await draw(made);
+    const { chat, disk } = made;
+    const seen = chat.me.client.seen();
+    await choose((await hold(drawn, disk))!, "Delete…");
+    await act(async () => {
+      await working(made, disk, other);
+      await made.pace.next();
+      await other.apply({
+        type: "renameTask",
+        key: disk,
+        label: "Storage",
+        stamp: stamp(other.client),
+      });
+    });
+    await settle(() => chat.task().status === "done" && chat.task().title === "Storage");
+    const now = chat.me.client.seen();
+    await answer("Delete");
+    await settle(() => native.alerts.length === 2);
+    expect(native.alerts[1]).toMatchObject({
+      title: "Delete “Storage”?",
+      message: expect.stringContaining("This chat has new messages."),
+    });
+    expect(chat.sent("task.delete")).toEqual([{ taskId: disk, seen }]);
+    expect(chat.task().preview).toBe("Done.");
+    await answer("Delete");
+    await settle(() => all(drawn, `task-${disk}`).length === 0);
+    expect(chat.sent("task.delete")[1]).toEqual({ taskId: disk, seen: now });
+  });
+
   it("F-278: asks first in the desktop's words; Cancel sends nothing; Delete deletes, and takes the task's draft and held words with it", async () => {
     const made = await phone();
     const drawn = await draw(made);
@@ -766,10 +898,11 @@ describe("Delete (F-278)", () => {
     await act(() => sleep(50));
     expect(writes(made)).toEqual([]);
     expect(drawn.drafts.get(disk)).toBe("Unsent words about the disk");
+    const seen = made.chat.me.client.seen();
     await choose((await hold(drawn, made.disk))!, "Delete…");
     await answer("Delete");
     await settle(() => all(drawn, `task-${made.disk}`).length === 0 && native.announced.length > 0);
-    expect(writes(made)).toEqual([{ kind: "task.delete", payload: { taskId: made.disk } }]);
+    expect(writes(made)).toEqual([{ kind: "task.delete", payload: { taskId: made.disk, seen } }]);
     expect(native.announced).toContain("Deleted Disk space.");
     expect(drawn.drafts.get(disk)).toBe("");
     expect(drawn.drafts.get(backups)).toBe("A draft for the backups");
@@ -883,8 +1016,11 @@ describe("what a removal leaves, and what it says (#1282)", () => {
     await working(made, made.disk, other);
     await choose((await hold(drawn, made.disk))!, "Settle");
     await settle(() => made.chat.sent("task.archive").length === 1);
+    const seen = made.chat.me.client.seen();
     await choose((await hold(drawn, made.backups))!, "Delete…");
-    expect(native.alerts).toHaveLength(1);
+    expect(native.alerts[0]!.message).toContain(
+      "Apps made here that you haven't saved may go too. Saved apps stay in Apps.",
+    );
     await act(() => made.chat.held.release());
     await settle(() => native.announced.some((said) => said.includes(ACTIVE_RUN_MESSAGE)));
     expect(native.alerts).toHaveLength(1);
@@ -892,7 +1028,7 @@ describe("what a removal leaves, and what it says (#1282)", () => {
     // The newer question still acts.
     await answer("Delete");
     await settle(() => made.chat.sent("task.delete").length === 1);
-    expect(made.chat.sent("task.delete")).toEqual([{ taskId: made.backups }]);
+    expect(made.chat.sent("task.delete")).toEqual([{ taskId: made.backups, seen }]);
   });
 
   it("F-278: a Delete the engine refuses says Couldn't delete with why, and the task stays listed", async () => {
@@ -1294,6 +1430,7 @@ describe("every word handed to the system is scrubbed", () => {
     expect(JSON.stringify(row(drawn, made.disk).props.accessibilityActions)).not.toContain(SECRET);
     await choose(sheet, "Delete…");
     await choose((await hold(drawn, made.backups))!, "Stop and settle…");
+    await settle(() => native.alerts.length === 2);
     expect(native.alerts.map((each) => each.title)).toEqual([
       `Delete “Disk ${REDACTED}”?`,
       `Stop and settle “Backups ${REDACTED}”?`,

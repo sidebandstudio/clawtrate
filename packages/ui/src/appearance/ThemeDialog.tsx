@@ -26,7 +26,7 @@ import { VSCODE_THEME_LINES } from "./vscode-theme.ts";
 import { BUNDLE_LIMIT, unpackTheme, RENDER_ERROR } from "./wallpaper.ts";
 
 /** What the dialog reports as it closes; `session` when storage didn't keep it. */
-export type DialogNotice = { text: string; session?: true; refused?: true };
+export type DialogNotice = { text: string; session?: true };
 
 const SESSION_NOTICE: DialogNotice = { text: SESSION_LINE, session: true };
 
@@ -111,6 +111,7 @@ export function ThemeDialog({
     // A file that names no side starts at the one its background suggests, said and changeable.
     const sides = ok.map((each) => sideOf(each).side);
     if (ok.length === 1 && sideOf(ok[0]!).stated) return preview(ok, sides);
+    setJson("");
     setPairing({ files: ok, sides });
   };
 
@@ -122,14 +123,12 @@ export function ThemeDialog({
     const bundle = await unpackTheme(json);
     if (job.signal.aborted) return;
     const done = store.importTheme(bundle.text, bundle.picture);
-    if (!done.ok)
-      return done.full ? onClose({ text: done.line, refused: true }) : setError(done.line);
+    if (!done.ok) return setError(done.line);
     onClose(done.kept ? { text: done.line } : SESSION_NOTICE);
     haptic("confirm");
   };
 
   const readFiles = async (list: File[], job: AbortController) => {
-    setPairing(null);
     setError("");
     if (list.length === 0) return;
     if (list.length > 2) return setError(IMPORT_LINES.oneOrTwo);
@@ -146,12 +145,13 @@ export function ThemeDialog({
     if (job.signal.aborted) return;
     const kinds = files.map((file) => fileKind(file.text));
     if (files.length === 1 && kinds[0] === "clawtrate") {
+      setPairing(null);
       setJson(files[0]!.text);
       return;
     }
     // A Clawtrate theme file has both sides already: it never pairs with another file.
     if (kinds.includes("clawtrate")) return setError(IMPORT_LINES.oneOrTwo);
-    setJson("");
+    // A rejected replacement must leave the current text or file choices in place.
     take(files);
   };
 

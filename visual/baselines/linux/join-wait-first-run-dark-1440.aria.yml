@@ -49,7 +49,7 @@
       - button "Use studio"
     - listitem:
       - paragraph: This Mac
-      - paragraph: Ready now. Bots work while Clawtrate is open and this Mac is awake.
+      - paragraph: Bots work while Clawtrate is open and this Mac is awake.
       - button "Use this Mac"
     - listitem:
       - button "Another computer A server or another computer, over SSH or with a setup code"

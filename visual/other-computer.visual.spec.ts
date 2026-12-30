@@ -22,7 +22,10 @@ import {
 
 const LINK = "clawtrate://pair?host=studio.example.net&code=PICTURESONLYABCDEFGH";
 
-/** The fixture on this Mac's engine; `other` puts the app on the other computer's bots. */
+/**
+ * The fixture on this Mac's engine; `other` puts the app on the other computer's bots. Without
+ * `bots` it is an engine of its own: the chat open on this one would stay (#7283).
+ */
 async function open(page: Page, other?: Partial<ClawtrateState["connection"]>, bots = true) {
   await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed&other=connected`);
   await page.evaluate(
@@ -37,6 +40,7 @@ async function open(page: Page, other?: Partial<ClawtrateState["connection"]>, b
         connection: {
           ...state.connection,
           engine: true,
+          ...(bots ? {} : { gatewayId: "studio-engine" }),
           computer: other ? "studio" : "this Mac",
           ...(other
             ? {

@@ -1077,10 +1077,10 @@ for (const theme of ["dark", "light"] as const) {
           await again.click();
           await expect(opened.getByRole("heading", { name: "From OpenClaw" })).toBeVisible();
           await expect(opened.getByTestId("bring-bot").nth(0)).toContainText(
-            "Already here · nothing new",
+            "Already here · Check for new messages",
           );
           await expect(opened.getByTestId("bring-bot").nth(1)).toContainText(
-            "Already here · 1 file can't be read",
+            "Already here · Check for new messages · 1 file can't be read",
           );
           await expect(opened.getByRole("checkbox", { checked: true })).toHaveCount(1);
           await expect(opened.getByRole("checkbox", { name: "Juniper" })).toBeChecked();

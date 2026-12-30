@@ -459,6 +459,25 @@ test.describe("app history reads", () => {
     await expect(history(page).getByRole("alert")).toHaveCount(0);
   });
 
+  test("#7785: with no bots or apps left, the sidebar still leads to Recently deleted", async ({
+    page,
+  }) => {
+    await openFixture(page, "apps=some");
+    await library(page);
+    await open(page, "Delete…");
+    await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+    await setState(page, (state) => ({
+      ...state,
+      bots: [],
+      apps: [],
+      removedAppsWithoutBot: true,
+    }));
+    await library(page);
+    await deleted(page);
+    await history(page).getByRole("button", { name: "Restore" }).click();
+    await expect(history(page).getByText("Restored Workouts")).toBeVisible();
+  });
+
   test("#6634: Recently deleted stays reachable after a failed lookup", async ({ page }) => {
     await openFixture(page, "apps=some");
     await page.evaluate(() => {

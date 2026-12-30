@@ -54,6 +54,7 @@ type Node = {
     dataAfter?: unknown;
     dataFootnoteRef?: unknown;
     dataFootnoteBackref?: unknown;
+    dataReplyTag?: unknown;
   };
   data?: { meta?: string };
   children?: Node[];
@@ -264,7 +265,10 @@ const componentsFor = (reply: boolean): Components => ({
     const page = reply
       ? replyPageOf(language, text.endsWith("\n") ? text.slice(0, -1) : text, code.data?.meta)
       : undefined;
-    return <ReplyCodeBlock text={text} language={language} preview={previewOf} page={page} />;
+    const tags = code.properties?.dataReplyTag !== undefined;
+    return (
+      <ReplyCodeBlock text={text} language={language} preview={previewOf} page={page} tags={tags} />
+    );
   },
   // Transcripts are untrusted; never load remote images from them.
   img: ({ alt }) => <span data-counted="">{alt ? `[image: ${alt}]` : "[image]"}</span>,
