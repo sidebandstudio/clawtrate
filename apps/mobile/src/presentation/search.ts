@@ -64,13 +64,10 @@ import { unreadKey, unreadReplies, type SeenMap } from "../../../../packages/ui/
 import { TASKS_FAILED, unreadSeenOnPhone } from "../lists.ts";
 import { arrangementPlace } from "./bot-actions.ts";
 import { TASK_WORDS } from "./summary.ts";
-import {
-  filesGroup,
-  routinesGroup,
-  type SearchPlace,
-  type SearchMore,
-} from "../../../../packages/ui/src/search/files-routines.ts";
-import { notAvailableWords } from "../not-available.ts";
+import { filesGroup } from "../../../../packages/ui/src/search/files.ts";
+import type { Read } from "../../../../packages/ui/src/routines/read.ts";
+import { routineList } from "./routines.ts";
+import { isNotAvailable, notAvailableWords } from "../not-available.ts";
 import {
   asksMessages,
   sameConnection,
@@ -148,10 +145,15 @@ export type Opening = {
 
 type ShownGroup = GroupId | "unread";
 
+export type SearchPlace =
+  | { kind: "file"; botId: string; path: string }
+  | { kind: "routine"; botId: string; id: string };
+
 /** What touching a row does. */
 export type SearchOpen =
   | SearchPlace
-  | SearchMore
+  | { kind: "files"; bots: string[] }
+  | { kind: "routines" }
   | { kind: "app"; id: string }
   | { kind: "bot"; botId: string }
   | { kind: "task"; botId: string; key: string }
@@ -218,7 +220,7 @@ export type SearchInput = {
   kept: string | null;
   messages: MessagesState;
   files?: SearchState["files"];
-  routines?: SearchState["routines"];
+  routineRead?: Read<void>;
   /** The connection `messages` belongs to (`SearchState.on`). */
   on: ConnectionState;
   /** Groups whose "Show all" was chosen. */
@@ -522,35 +524,28 @@ export function searchView(input: SearchInput): SearchView {
   const all = scope === "all" && sameConnection(on, from);
   const names = new Map((all ? botsToldApart(listed) : []).map((bot) => [bot.id, bot.name]));
   const owner = (id: string) => redact(names.get(id) ?? id);
-  function results(id: "files" | "routines", group: ReturnType<typeof filesGroup>) {
-    const rows = group.rows
-      .filter((row) => names.has(row.open.botId))
-      .map(({ key, first, second, spoken, open }): SearchRow => {
-        const title = redact(first);
-        return {
-          key,
-          kind: open.kind,
-          botId: open.botId,
-          first: title,
-          mark: open.kind === "routine" ? findIn(title, query) : null,
-          second: redact(second),
-          spoken: redact(spoken),
-          note: null,
-          address: null,
-          open,
-        };
-      });
-    facts(id, {
+  if (all && input.files && input.files !== "unavailable") {
+    const group = filesGroup(input.files, [...names.keys()], owner, engine);
+    const rows = group.rows.map(({ key, first, second, spoken, open }): SearchRow => ({
+      key,
+      kind: open.kind,
+      botId: open.botId,
+      first: redact(first),
+      mark: null,
+      second: redact(second),
+      spoken: redact(spoken),
+      note: null,
+      address: null,
+      open,
+    }));
+    facts("files", {
       count: rows.length,
       lines: group.lines.map(redact),
-      ...(group.tone ? { tone: group.tone } : {}),
       sections: [{ line: null, rows }],
       actions: group.actions.map((each) => action(each.key, redact(each.label), each.open)),
       searching: group.searching,
     });
   }
-  if (all && input.files && input.files !== "unavailable")
-    results("files", filesGroup(input.files, [...names.keys()], owner, engine));
 
   if (shows.includes("links")) {
     const ordinals = new Map<string, number>();
@@ -602,8 +597,63 @@ export function searchView(input: SearchInput): SearchView {
     });
   }
 
-  if (all && input.routines && input.routines !== "unavailable")
-    results("routines", routinesGroup(input.routines, query, owner));
+  let routinesUnavailable = false;
+  if (
+    all &&
+    from.status === "connected" &&
+    (input.routineRead || state.routines.status !== "idle")
+  ) {
+    const { routines } = state;
+    const ready = routines.status === "loaded" && routines.listedOn === from.hello;
+    const read = input.routineRead;
+    const list = routineList(
+      {
+        ...routines,
+        routines: routines.routines.filter((routine) => names.has(routine.botId)),
+        ...(!ready && read?.status === "error" && { status: "error", error: read.error }),
+      },
+      null,
+      { status: "loading" },
+      undefined,
+      engine,
+    );
+    const error = read?.status === "loading" ? null : list.error;
+    routinesUnavailable = isNotAvailable(error?.reason);
+    const rows = ready
+      ? list.rows.flatMap(({ id, botId, name, enabled }): SearchRow[] => {
+          const first = redactExcerpt(name);
+          const mark = findIn(first, query);
+          if (!mark) return [];
+          const bot = owner(botId);
+          const status = enabled ? "On" : "Off";
+          return [
+            {
+              key: `routine:${id}`,
+              kind: "routine",
+              botId,
+              first,
+              mark,
+              second: `${bot} · ${status}`,
+              spoken: `Routine ${first}, ${bot}, ${status.toLowerCase()}. Opens routine.`,
+              note: null,
+              address: null,
+              open: { kind: "routine", botId, id },
+            },
+          ];
+        })
+      : [];
+    if (!routinesUnavailable)
+      facts("routines", {
+        count: rows.length,
+        lines: error ? [error.text] : [],
+        ...(error && { tone: "danger" }),
+        sections: [{ line: ready && list.omitted ? redact(list.omitted) : null, rows }],
+        actions: error
+          ? [action("routines:retry", SEARCH_WORDS.tryAgain, { kind: "routines" })]
+          : [],
+        searching: !ready && !error,
+      });
+  }
 
   const pending = groups.some((group) => group.searching);
   const sources = scope === "all" ? "Messages, files and routines" : "Messages";
@@ -632,7 +682,7 @@ export function searchView(input: SearchInput): SearchView {
   )
     status.push("This device can't search files.");
   if (all && input.files === "unavailable") status.push(notAvailableWords("File search"));
-  if (all && input.routines === "unavailable") status.push(notAvailableWords("Routine search"));
+  if (routinesUnavailable) status.push(notAvailableWords("Routines", true));
   const drawn = groups.filter(isDrawn).map((group) => withOpening(cut(group, input), input));
   if (scope === "unread" && !query && !drawn.length) status.push("No unread tasks.");
   return {

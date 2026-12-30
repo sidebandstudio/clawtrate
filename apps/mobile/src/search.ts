@@ -1,4 +1,4 @@
-// Messages, files and routines wait for a pause in typing. Answers belong to the query and
+// Messages and files wait for a pause in typing. Answers belong to the query and
 // connection that asked for them, even before the screen hears of a connection change.
 
 import {
@@ -12,13 +12,10 @@ import {
   FILE_BATCH,
   fileResult,
   pendingFiles,
-  routineResults,
   settledFiles,
   stampOf,
   type FilesState,
-  type RoutinesState,
-  type SearchMore,
-} from "../../../packages/ui/src/search/files-routines.ts";
+} from "../../../packages/ui/src/search/files.ts";
 import {
   PAUSE_MS,
   POOL,
@@ -43,7 +40,6 @@ export type SearchState = {
   generation: number;
   messages: MessagesState;
   files: FilesState | "unavailable" | null;
-  routines: RoutinesState | "unavailable" | null;
   on: ConnectionState;
 };
 
@@ -88,7 +84,6 @@ export function createSearch({ send, read }: SearchDeps) {
     scope: "all",
     generation: 0,
     files: null,
-    routines: null,
     messages: { status: "idle" },
     on: read().connection,
   };
@@ -124,12 +119,11 @@ export function createSearch({ send, read }: SearchDeps) {
 
   let kept: string | null = null;
   let round = 0;
-  let routineLane = Promise.resolve();
   const roster = () => listedBots(read(), kept).map((bot) => bot.id);
   const current = (id: number) => id === round && sameConnection(state.on, read().connection);
 
   // Leaving All stops these reads without losing a message search shared with Messages.
-  function endAll() {
+  function endFiles() {
     round++;
     if (state.files && state.files !== "unavailable" && state.files.status === "run")
       void send({ type: "endFileSearches" }).catch(() => {});
@@ -168,45 +162,8 @@ export function createSearch({ send, read }: SearchDeps) {
     else set({ files: { status: "unloaded" } });
   }
 
-  async function routinePage(offset: number) {
-    const id = round;
-    const now = state.routines;
-    if (!current(id) || now === "unavailable") return;
-    if (offset && now?.status === "done" && now.more === "loading") return;
-    set({
-      routines:
-        offset && now?.status === "done" ? { ...now, more: "loading" } : { status: "searching" },
-    });
-    await routineLane;
-    while (covered && current(id)) await untilVisible();
-    if (!current(id)) return;
-    const asked = withDeadline(
-      send({ type: "searchRoutines", query: query(), offset }),
-      engineMachine(state.on),
-    );
-    routineLane = asked.then(
-      () => {},
-      () => {},
-    );
-    try {
-      const page = await asked;
-      if (current(id)) set({ routines: routineResults(now ?? { status: "idle" }, page, offset) });
-    } catch (error) {
-      if (!current(id)) return;
-      const message = reason(error);
-      set({
-        routines: isNotAvailable(error)
-          ? "unavailable"
-          : offset && now?.status === "done"
-            ? { ...now, more: { error: message } }
-            : { status: "failed", error: message },
-      });
-    }
-  }
-
-  function askAll() {
+  function askFiles() {
     if (state.scope !== "all" || !connected() || !query() || !current(round)) return;
-    void routinePage(0);
     if (query().length >= 2 && state.on.canOperate) startFiles();
   }
 
@@ -245,12 +202,12 @@ export function createSearch({ send, read }: SearchDeps) {
       return setMessages(gen, (now) => (now.status === "searching" ? { status: "idle" } : now));
     if (!connected()) return setMessages(gen, () => ({ status: "offline" }), read().connection);
     void searchMessages(gen, q);
-    askAll();
+    askFiles();
   }
 
   /** A new generation: the gateway's answer to the previous query goes at once. */
   function restart(): number {
-    endAll();
+    endFiles();
     if (timer !== null) clearTimeout(timer);
     timer = null;
     const q = query();
@@ -258,7 +215,6 @@ export function createSearch({ send, read }: SearchDeps) {
     set({
       generation: state.generation + 1,
       files: null,
-      routines: null,
       messages: { status: !asks ? "idle" : connected() ? "searching" : "offline" },
       on: read().connection,
     });
@@ -322,11 +278,11 @@ export function createSearch({ send, read }: SearchDeps) {
     /** Another scope: the sources it shows are asked for the current text if they were not. */
     choose(scope: Scope) {
       if (scope === state.scope) return;
-      if (state.scope === "all") endAll();
-      set({ scope, files: null, routines: null });
+      if (state.scope === "all") endFiles();
+      set({ scope, files: null });
       if (!hidden()) wake();
       if (state.messages.status === "idle") askNow(state.generation);
-      else if (timer === null) askAll();
+      else if (timer === null) askFiles();
     },
 
     roster(keep: string | null) {
@@ -341,10 +297,9 @@ export function createSearch({ send, read }: SearchDeps) {
       }
     },
 
-    more(action: SearchMore) {
+    moreFiles(bots: string[]) {
       if (state.scope !== "all" || !query() || covered) return;
-      if (action.kind === "files") void searchFiles(action.bots);
-      else void routinePage(action.offset);
+      void searchFiles(bots);
     },
 
     /** Try again, after the message search failed. */
@@ -407,7 +362,7 @@ export function createSearch({ send, read }: SearchDeps) {
 
     /** Search left the navigation stack: nothing still out changes it. */
     dispose() {
-      endAll();
+      endFiles();
       if (timer !== null) clearTimeout(timer);
       timer = null;
       set({ generation: state.generation + 1 });

@@ -58,7 +58,7 @@ function searching(state = at()) {
         return new Promise<MessageSearch>((answer, refuse) =>
           asked.push({ query: command.query, botId: command.botId, answer, refuse }),
         ) as never;
-      return Promise.resolve({ routines: [], hasMore: false }) as never;
+      throw new Error(`Unexpected ${command.type}`);
     },
     read: () => now.state,
   });

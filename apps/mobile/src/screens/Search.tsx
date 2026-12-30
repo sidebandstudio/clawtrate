@@ -2,7 +2,7 @@
 // round search button. At the top the system search field in the navigation bar, with the keyboard
 // up, and Cancel; beside the list on the open Duo, which has no bar, its own field as a pill. Under
 // it the scopes (All, Messages, Bots, Unread) as a segmented control; then only what matched, in groups.
-// The phone filters local results at once and asks for messages, files and routines after typing
+// The phone filters local results at once and asks for messages and files after typing
 // pauses (`search.ts`). A result pushes its place over Search,
 // which stays in the stack with its query, scope, results and scroll; Cancel clears it all and
 // returns Home. A message opens its chat at that message once its task's history holds it;
@@ -41,7 +41,8 @@ import {
   SAY_AFTER_MS,
   SEARCH_WORDS,
 } from "../../../../packages/ui/src/search/rules.ts";
-import type { SearchPlace } from "../../../../packages/ui/src/search/files-routines.ts";
+import { stampOf } from "../../../../packages/ui/src/search/files.ts";
+import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
 import { unreadKey, type SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { AppTile } from "../components/AppTile.tsx";
 import { Avatar } from "../components/Avatar.tsx";
@@ -56,6 +57,7 @@ import {
   searchView,
   unreadTasks,
   type SearchInput,
+  type SearchPlace,
   type Opening,
   type SearchRow,
 } from "../presentation/search.ts";
@@ -110,6 +112,18 @@ export function Search({
   );
   const now_ = useSyncExternalStore(search.subscribe, search.get);
   const query = now_.text.trim();
+  const { connection, routines } = state;
+  const stamp = connection.engine && stampOf(connection);
+  const [routineRead, retryRoutines] = useKeyedRead(
+    stamp ? JSON.stringify(stamp) : null,
+    async () => {
+      if (
+        routines.status !== "loading" &&
+        (routines.status !== "loaded" || routines.listedOn !== connection.hello)
+      )
+        await send({ type: "refreshRoutines" });
+    },
+  );
   const field = useRef<ComponentRef<typeof TextInput>>(null);
   const bar = useContext(NavBarScreen);
   const systemField = useRef<SearchBarCommands>(null);
@@ -259,7 +273,7 @@ export function Search({
     kept,
     messages: now_.messages,
     files: now_.files,
-    routines: now_.routines,
+    ...(stamp && { routineRead }),
     on: now_.on,
     shown,
     opening,
@@ -368,11 +382,21 @@ export function Search({
       return;
     switch (open.kind) {
       case "files":
+        return search.moreFiles(open.bots);
       case "routines":
-        return search.more(open);
+        return retryRoutines();
       case "file":
       case "routine":
         if (!listedBots(current, kept).some((bot) => bot.id === open.botId)) return;
+        if (
+          open.kind === "routine" &&
+          (current.routines.status !== "loaded" ||
+            current.routines.listedOn !== current.connection.hello ||
+            !current.routines.routines.some(
+              (routine) => routine.id === open.id && routine.botId === open.botId,
+            ))
+        )
+          return;
         cancelOpening();
         return onOpen(open);
       case "app":

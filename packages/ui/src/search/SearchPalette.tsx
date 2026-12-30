@@ -17,6 +17,8 @@ import {
   type MessageHit,
   type MessageSearch,
   type SearchedTo,
+  type RoutineHit,
+  type RoutineSearch,
   type Task,
 } from "@clawtrate/core";
 import {
@@ -112,16 +114,12 @@ import {
 import {
   FILE_BATCH,
   fileResult,
-  filesGroup,
+  filesGroup as fileResults,
   pendingFiles,
-  routineResults,
-  routinesGroup,
   settledFiles,
   stampOf,
   type FilesState,
-  type RoutinesState,
-  type SearchPlace,
-} from "./files-routines.ts";
+} from "./files.ts";
 import { AppTile } from "../apps/AppTile.tsx";
 import { keptApps } from "../apps/nav.ts";
 import { useChangedChats } from "./changed-chats.ts";
@@ -137,7 +135,8 @@ export type SearchTarget =
   /** A bot of another connected computer, or with `key` a chat of it (#7325). */
   | { kind: "away"; homeId: string; botId: string; key?: string }
   | { kind: "message"; botId: string; key: string; messageId: string; said: string }
-  | SearchPlace
+  | { kind: "routine"; botId: string; id: string }
+  | { kind: "file"; botId: string; path: string }
   | { kind: "theme"; id: string }
   | { kind: "setting"; section: SettingsSection; row?: string }
   /** A bot's own model, in its settings. */
@@ -145,6 +144,17 @@ export type SearchTarget =
   /** Bring your bots over, on the machine searched. */
   | { kind: "bring-over" };
 
+type Idle = { status: "idle" } | { status: "searching" } | { status: "offline" };
+type RoutinesState =
+  | Idle
+  | { status: "failed"; error: string }
+  | {
+      status: "done";
+      routines: RoutineHit[];
+      last: RoutineSearch;
+      revision: string | null;
+      more: null | "loading" | "changed" | { error: string };
+    };
 type Opening = {
   rowKey: string;
   key: string;
@@ -824,7 +834,20 @@ export function SearchPalette({
       try {
         const page = await asked;
         if (gen !== generation.current) return;
-        setRoutines((now) => routineResults(now, page, offset));
+        setRoutines((now) => {
+          if (offset === 0 || now.status !== "done")
+            return {
+              status: "done",
+              routines: page.routines,
+              last: page,
+              revision: page.revision,
+              more: null,
+            };
+          // Every page must come from the list the first page was cut from (search.md §7).
+          if (page.revision !== now.revision || page.offset !== now.last.nextOffset)
+            return { ...now, more: "changed" };
+          return { ...now, routines: [...now.routines, ...page.routines], last: page, more: null };
+        });
       } catch (error) {
         if (gen !== generation.current) return;
         if (offset === 0) setRoutines({ status: "failed", error: reason(error) });
@@ -1592,18 +1615,7 @@ export function SearchPalette({
     });
 
     out.push(messagesGroup());
-    out.push(
-      results(
-        "files",
-        "Files",
-        filesGroup(
-          files,
-          listedBotsNow.map((bot) => bot.id),
-          botName,
-          where,
-        ),
-      ),
-    );
+    out.push(filesGroup());
 
     const linkRows: Row[] = links
       .filter((link) => link.address.toLowerCase().includes(query.toLowerCase()))
@@ -1652,8 +1664,7 @@ export function SearchPalette({
       searching: false,
     });
 
-    if (routinesAsked)
-      out.push(results("routines", "Routines", routinesGroup(routines, query, botName)));
+    if (routinesAsked) out.push(routinesGroup());
 
     const engineHere = state.connection.engine === true;
     // Text size is no page of Settings: its keys are in the list of shortcuts.
@@ -1928,19 +1939,25 @@ export function SearchPalette({
       ];
     }
 
-    function results(
-      id: "files" | "routines",
-      name: string,
-      group: ReturnType<typeof filesGroup>,
-    ): Group {
+    function filesGroup(): Group {
+      const group = fileResults(
+        files,
+        listedBotsNow.map((bot) => bot.id),
+        botName,
+        where,
+      );
       const rows = group.rows.map(({ key, first, second, spoken, open }): Row => ({
         key,
         kind: open.kind,
         name: spoken,
         second,
-        lead: <span className="s-icon">{open.kind === "file" ? <FileIcon /> : <ClockIcon />}</span>,
-        first: open.kind === "file" ? middleCut(first) : <Marked text={first} query={query} />,
-        hint: open.kind === "routine" ? "Open routine" : where ? "Open" : "Names only",
+        lead: (
+          <span className="s-icon">
+            <FileIcon />
+          </span>
+        ),
+        first: middleCut(first),
+        hint: where ? "Open" : "Names only",
         ...(fileNote === key
           ? {
               note: {
@@ -1948,23 +1965,93 @@ export function SearchPalette({
               },
             }
           : {}),
-        open: () => (open.kind === "file" && !where ? setFileNote(key) : onOpen(open)),
+        open: () => (where ? onOpen(open) : setFileNote(key)),
       }));
       return {
-        id,
-        name,
+        id: "files",
+        name: "Files",
         count: rows.length,
         lines: group.lines,
-        ...(group.tone ? { tone: group.tone } : {}),
         searching: group.searching,
         sections: [{ line: null, rows }],
         actions: group.actions.map(({ key, label, open }) =>
-          action(key, label, () =>
-            open.kind === "files"
-              ? searchFileBots(gen, query, open.bots)
-              : void routinePage(gen, query, open.offset),
-          ),
+          action(key, label, () => searchFileBots(gen, query, open.bots)),
         ),
+      };
+    }
+
+    function routinesGroup(): Group {
+      const base = { id: "routines" as const, name: "Routines" };
+      if (routines.status === "offline") return notDrawn(base);
+      if (routines.status === "idle" || routines.status === "searching") return searching(base);
+      if (routines.status === "failed")
+        return {
+          ...base,
+          count: 0,
+          lines: [`Couldn't search routines: ${routines.error}.`],
+          tone: "danger",
+          sections: [],
+          actions: [action("routines:retry", "Try again", () => void routinePage(gen, query, 0))],
+          searching: false,
+        };
+      const { last, more } = routines;
+      const total = last.total ?? routines.routines.length;
+      const rows: Row[] = routines.routines.map((routine) => {
+        const owner = botName(routine.botId);
+        const onlyId =
+          findIn(routine.id, query) !== null &&
+          !findIn(routine.name, query) &&
+          !findIn(routine.description, query) &&
+          !findIn(routine.botId, query) &&
+          !findIn(owner, query);
+        const state = routine.enabled ? "On" : "Off";
+        return {
+          key: `routine:${routine.id}`,
+          kind: "routine",
+          name: `Routine ${routine.name}, ${owner}, ${state.toLowerCase()}. Opens routine.`,
+          lead: (
+            <span className="s-icon">
+              <ClockIcon />
+            </span>
+          ),
+          first: <Marked text={routine.name} query={query} />,
+          second: `${owner} · ${state}${onlyId ? ` · Matched its id, ${routine.id}` : ""}`,
+          hint: "Open routine",
+          open: () => onOpen({ kind: "routine", botId: routine.botId, id: routine.id }),
+        };
+      });
+      // Only what a person acts on, or a paging that stopped, has a line.
+      const lines: string[] = [];
+      const actions: Row[] = [];
+      if (more === "changed")
+        lines.push(
+          "The list of routines changed while more were loading. Search again to see it from the start.",
+        );
+      else if (typeof more === "object" && more !== null) {
+        lines.push(`Couldn't load more routines: ${more.error}.`);
+        actions.push(
+          action(
+            "routines:more-retry",
+            "Try again",
+            () => void routinePage(gen, query, last.nextOffset ?? 0),
+          ),
+        );
+      } else if (last.hasMore && last.nextOffset !== null && more !== "loading") {
+        actions.push(
+          action(
+            "routines:more",
+            `Show ${Math.min(total - routines.routines.length, last.routines.length || 50)} more routines`,
+            () => void routinePage(gen, query, last.nextOffset!),
+          ),
+        );
+      }
+      return {
+        ...base,
+        count: rows.length,
+        lines,
+        sections: [{ line: null, rows }],
+        actions,
+        searching: more === "loading",
       };
     }
 

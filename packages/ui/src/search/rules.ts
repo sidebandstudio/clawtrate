@@ -68,7 +68,7 @@ export const SEARCH_WORDS = {
   /** With several computers, whose bots and chats are found by name everywhere (#7325). */
   onlyOn: (on: string) => `Only messages and files on ${on} were searched.`,
   placeholder: "Search bots, tasks, messages, files, links, routines and settings",
-  /** The desktop palette on the engine (`asksRoutines`). */
+  /** On the engine, which can't search routines yet (`asksRoutines`). */
   placeholderOnEngine: "Search bots, tasks, messages, files, links and settings",
   /** On an engine that keeps apps. */
   placeholderWithApps: "Search bots, apps, tasks, messages, files, links and settings",
@@ -89,7 +89,7 @@ export const SEARCH_WORDS = {
 } as const;
 
 /**
- * Whether the desktop palette asks for routines: on the engine it leaves them out, so there
+ * Whether a search asks for routines: not on the engine, which can't search them yet, so there
  * it has no request, group, retry or words of its own (#2523). Told by the connection alone,
  * never by a refusal. A routine's messages in a task are still found among the messages.
  */

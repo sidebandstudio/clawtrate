@@ -1,27 +1,9 @@
-import type {
-  ClawtrateState,
-  FileSearch,
-  HelloStamp,
-  RoutineHit,
-  RoutineSearch,
-} from "@clawtrate/core";
-import { findIn } from "./match.ts";
+import type { ClawtrateState, FileSearch, HelloStamp } from "@clawtrate/core";
 import { Deadline, reason, SEARCH_WORDS } from "./rules.ts";
 
 /** Bots whose files one batch searches. */
 export const FILE_BATCH = 8;
 
-type Idle = { status: "idle" } | { status: "searching" } | { status: "offline" };
-export type RoutinesState =
-  | Idle
-  | { status: "failed"; error: string }
-  | {
-      status: "done";
-      routines: RoutineHit[];
-      last: RoutineSearch;
-      revision: string | null;
-      more: null | "loading" | "changed" | { error: string };
-    };
 type FileBot = {
   botId: string;
   state: "pending" | "done" | "failed";
@@ -49,25 +31,6 @@ export const stampOf = (connection: ClawtrateState["connection"]): HelloStamp | 
   connection.status === "connected" && connection.gatewayId !== null
     ? { gatewayId: connection.gatewayId, target: connection.target, hello: connection.hello }
     : null;
-
-export function routineResults(
-  now: RoutinesState,
-  page: RoutineSearch,
-  offset: number,
-): RoutinesState {
-  if (offset === 0 || now.status !== "done")
-    return {
-      status: "done",
-      routines: page.routines,
-      last: page,
-      revision: page.revision,
-      more: null,
-    };
-  // Every page must come from the list the first page was cut from (search.md §7).
-  if (page.revision !== now.revision || page.offset !== now.last.nextOffset)
-    return { ...now, more: "changed" };
-  return { ...now, routines: [...now.routines, ...page.routines], last: page, more: null };
-}
 
 export function pendingFiles(now: FilesState, botIds: string[], listed: string[]): FilesState {
   const bots = now.status === "run" ? [...now.bots] : [];
@@ -106,20 +69,19 @@ export function settledFiles(now: FilesState, settled: FileBot): FilesState {
     : now;
 }
 
-export type SearchPlace =
-  | { kind: "file"; botId: string; path: string }
-  | { kind: "routine"; botId: string; id: string };
-
-export type SearchMore = { kind: "files"; bots: string[] } | { kind: "routines"; offset: number };
-
-type Result = { key: string; first: string; second: string; spoken: string; open: SearchPlace };
-type Action = { key: string; label: string; open: SearchMore };
+type Result = {
+  key: string;
+  first: string;
+  second: string;
+  spoken: string;
+  open: { kind: "file"; botId: string; path: string };
+};
+type Action = { key: string; label: string; open: { kind: "files"; bots: string[] } };
 type Results = {
   rows: Result[];
   lines: string[];
   actions: Action[];
   searching: boolean;
-  tone?: "danger";
 };
 
 export function filesGroup(
@@ -188,68 +150,4 @@ export function filesGroup(
       open: { kind: "files", bots: next },
     });
   return { rows, lines, actions: settled ? retries : [], searching: !settled };
-}
-
-export function routinesGroup(
-  routines: RoutinesState,
-  query: string,
-  botName: (id: string) => string,
-): Results {
-  if (routines.status === "failed")
-    return {
-      rows: [],
-      lines: [`Couldn't search routines: ${routines.error}.`],
-      tone: "danger",
-      actions: [
-        {
-          key: "routines:retry",
-          label: SEARCH_WORDS.tryAgain,
-          open: { kind: "routines", offset: 0 },
-        },
-      ],
-      searching: false,
-    };
-  if (routines.status !== "done")
-    return { rows: [], lines: [], actions: [], searching: routines.status !== "offline" };
-  const { last, more } = routines;
-  const total = last.total ?? routines.routines.length;
-  const rows: Result[] = routines.routines.map((routine) => {
-    const owner = botName(routine.botId);
-    const onlyId =
-      findIn(routine.id, query) !== null &&
-      !findIn(routine.name, query) &&
-      !findIn(routine.description, query) &&
-      !findIn(routine.botId, query) &&
-      !findIn(owner, query);
-    const state = routine.enabled ? "On" : "Off";
-    return {
-      key: `routine:${routine.id}`,
-      first: routine.name,
-      spoken: `Routine ${routine.name}, ${owner}, ${state.toLowerCase()}. Opens routine.`,
-      second: `${owner} · ${state}${onlyId ? ` · Matched its id, ${routine.id}` : ""}`,
-      open: { kind: "routine", botId: routine.botId, id: routine.id },
-    };
-  });
-  // Only what a person acts on, or a paging that stopped, has a line.
-  const lines: string[] = [];
-  const actions: Action[] = [];
-  if (more === "changed")
-    lines.push(
-      "The list of routines changed while more were loading. Search again to see it from the start.",
-    );
-  else if (typeof more === "object" && more !== null) {
-    lines.push(`Couldn't load more routines: ${more.error}.`);
-    actions.push({
-      key: "routines:more-retry",
-      label: SEARCH_WORDS.tryAgain,
-      open: { kind: "routines", offset: last.nextOffset ?? 0 },
-    });
-  } else if (last.hasMore && last.nextOffset !== null && more !== "loading") {
-    actions.push({
-      key: "routines:more",
-      label: `Show ${Math.min(total - routines.routines.length, last.routines.length || 50)} more routines`,
-      open: { kind: "routines", offset: last.nextOffset },
-    });
-  }
-  return { rows, lines, actions, searching: more === "loading" };
 }

@@ -188,15 +188,6 @@ export function createSampleBots(now = Date.now, rowProof = false) {
       case "readStepRaw":
       case "readRunRaw":
         return null;
-      case "searchRoutines":
-        return {
-          routines: [],
-          offset: command.offset,
-          total: 0,
-          hasMore: false,
-          nextOffset: null,
-          revision: null,
-        } satisfies BridgeResultFor<typeof command>;
       case "searchFiles":
         return {
           status: "searched",

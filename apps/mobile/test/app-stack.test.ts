@@ -732,7 +732,7 @@ describe("#3272: screens on the system's stack", () => {
       await press(file, "onClose");
       expect(search().props.results).toBe(results);
       await press(search(), "onRoutine");
-      expect(shown(root, "Routines").props).toMatchObject({ id: "tidy", bot: { id: first.botId } });
+      expect(shown(root, "Routines").props).toMatchObject({ id: "tidy", bot: null });
       await back(root);
       expect(search().props.results).toBe(results);
       expect(search().props.covered).toBe(false);

@@ -93,7 +93,6 @@ import { useFirstBot } from "./presentation/first-bot.ts";
 import { useNewBotDraft } from "./presentation/new-bot.ts";
 import { updateEnded } from "./presentation/engine-update.ts";
 import { NewTask } from "./screens/NewTask.tsx";
-import type { SearchPlace } from "../../../packages/ui/src/search/files-routines.ts";
 import { Search, type SearchTarget } from "./screens/Search.tsx";
 import { createStatusAnnouncement, StatusAnnouncement, useTaskSync } from "./components/Strip.tsx";
 import { EmptyPane } from "./components/ui.tsx";
@@ -141,7 +140,7 @@ import {
 } from "./navigation.ts";
 import { chatPane, panes, setupWindowInsets } from "./presentation/panes.ts";
 import { connectingMachine, phoneMachine } from "./presentation/gateway-state.ts";
-import { SEARCH_SCREEN_WORDS } from "./presentation/search.ts";
+import { SEARCH_SCREEN_WORDS, type SearchPlace } from "./presentation/search.ts";
 import type { ReadingPlace } from "./presentation/reading-place.ts";
 import type { MenuActions } from "./presentation/chat-menu.ts";
 import {
@@ -1912,7 +1911,8 @@ function Screens({
                         <Routines
                           pane={sections && place.botId === null ? "detail" : undefined}
                           state={state}
-                          bot={routineBot}
+                          // Search uses the all-bots list, even when a bot's own list would read more.
+                          bot={place.fromSearch ? null : routineBot}
                           id={place.id}
                           now={now}
                           onBack={() => navigation.goBack()}
