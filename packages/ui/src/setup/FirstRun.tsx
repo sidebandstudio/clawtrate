@@ -102,11 +102,13 @@ interface Done {
 
 function Button({
   primary,
+  label,
   onClick,
   disabled,
   children,
 }: {
   primary: boolean;
+  label?: string;
   onClick: () => void;
   disabled?: boolean;
   children: ReactNode;
@@ -117,6 +119,7 @@ function Button({
       className="button"
       data-size="sm"
       data-variant={primary ? "primary" : undefined}
+      aria-label={label}
       disabled={disabled}
       onClick={onClick}
     >
@@ -2157,6 +2160,7 @@ export function FirstRun({
       row.freeModels !== undefined;
     if (BY_HAND.includes(agent) && (!byEngine || isOff(row))) return byHandRow(row, fold);
     const facts = AGENT_FACTS[agent];
+    const setUpLabel = `${W.setUp} ${facts.name}`;
     const mine = done[agent] ?? {};
     // A row with nothing under way and nothing to say shows its Set up again.
     const idle =
@@ -2187,14 +2191,14 @@ export function FirstRun({
     } else if (state === "not-found") {
       line = toSetUp(agent, computer);
       end = (
-        <Button primary={lead === agent} onClick={() => install(agent)}>
+        <Button primary={lead === agent} label={setUpLabel} onClick={() => install(agent)}>
           {W.setUp}
         </Button>
       );
     } else if (state === "not-signed-in" && stops.of(agent)) {
       line = stops.of(agent)?.pending ? W.stoppingSignIn : W.stopUnconfirmed;
       end = (
-        <Button primary={lead === agent} onClick={() => setOpen(agent)}>
+        <Button primary={lead === agent} label={setUpLabel} onClick={() => setOpen(agent)}>
           {W.setUp}
         </Button>
       );
@@ -2211,7 +2215,7 @@ export function FirstRun({
     } else if (row.freeModels === "offered" && canOfferFree(row)) {
       line = W.freeNoAccount;
       end = (
-        <Button primary={lead === agent} onClick={() => setOpen(agent)}>
+        <Button primary={lead === agent} label={setUpLabel} onClick={() => setOpen(agent)}>
           {W.setUp}
         </Button>
       );

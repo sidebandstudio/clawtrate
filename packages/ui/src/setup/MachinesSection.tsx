@@ -64,6 +64,7 @@ import {
   EndedCard,
   MakeNewKeyThere,
   OtherWays,
+  SshChoices,
   endedLineOf,
   OtherPhone,
   otherState,
@@ -490,7 +491,8 @@ function AwayCard({
   const enterLink = useEnterLink();
   const ended = machine.state === "ended";
   const stopped = ended || machine.keyFound !== undefined;
-  const failed = stopped && onConnectAgain ? again.failed : null;
+  const changedKey = machine.keyFound === "other" && again.failed?.checkSsh;
+  const failed = stopped && onConnectAgain && !changedKey ? again.failed : null;
   const own = useCheckLine(connection, check);
   // Its check that ended is what failed: said once, with Connect again's own button.
   // One that is connected keeps Switch: only an Add of it asked, and the prompt has its Try again.
@@ -622,6 +624,7 @@ function AwayCard({
             !again.connecting &&
             !checked &&
             button(KEY_WORDS.make, onNewKey)}
+          {failed?.checkSsh && <SshChoices target={failed.checkSsh} />}
           {main}
         </div>
       )}

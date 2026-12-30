@@ -2,14 +2,14 @@
 // round search button. At the top the system search field in the navigation bar, with the keyboard
 // up, and Cancel; beside the list on the open Duo, which has no bar, its own field as a pill. Under
 // it the scopes (All, Messages, Bots, Unread) as a segmented control; then only what matched, in groups.
-// Bots, task titles and links are filtered at once from what the phone holds, and messages are
-// asked of the gateway when typing pauses (`search.ts`). A result pushes its place over Search,
+// The phone filters local results at once and asks for messages and files after typing
+// pauses (`search.ts`). A result pushes its place over Search,
 // which stays in the stack with its query, scope, results and scroll; Cancel clears it all and
 // returns Home. A message opens its chat at that message once its task's history holds it;
 // otherwise its row says why, in the desktop's words. Once nothing in view is pending, VoiceOver
 // hears how many results there are and of which kinds.
 
-import { MAX_SEARCH_QUERY_CHARS, type ClawtrateState } from "@clawtrate/core";
+import { listedBots, MAX_SEARCH_QUERY_CHARS, type ClawtrateState } from "@clawtrate/core";
 import { Host, Picker, Text as UIText } from "@expo/ui/swift-ui";
 import { ignoreSafeArea, pickerStyle, tag, tint } from "@expo/ui/swift-ui/modifiers";
 import * as Haptics from "expo-haptics";
@@ -42,6 +42,8 @@ import {
   SEARCH_WORDS,
 } from "../../../../packages/ui/src/search/rules.ts";
 import { findHistory } from "../../../../packages/ui/src/history-page.ts";
+import { stampOf } from "../../../../packages/ui/src/search/files.ts";
+import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
 import { unreadKey, type SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { AppTile } from "../components/AppTile.tsx";
 import { Avatar } from "../components/Avatar.tsx";
@@ -56,6 +58,7 @@ import {
   searchView,
   unreadTasks,
   type SearchInput,
+  type SearchPlace,
   type Opening,
   type SearchRow,
 } from "../presentation/search.ts";
@@ -66,6 +69,7 @@ import { accessibilitySize, FONTS, S, stacked, TOUCH, useTheme } from "../theme/
 
 /** Where a result goes: the app pushes it over Search. */
 export type SearchTarget =
+  | SearchPlace
   | { kind: "app"; id: string }
   | { kind: "bot"; botId: string }
   | { kind: "task"; botId: string; key: string }
@@ -103,12 +107,24 @@ export function Search({
   const large = accessibilitySize(fontScale);
   const [search] = useState(() =>
     createSearch({
-      ask: (query, botId) => send({ type: "searchMessages", query, botId }),
+      send,
       read: client.store.get,
     }),
   );
   const now_ = useSyncExternalStore(search.subscribe, search.get);
   const query = now_.text.trim();
+  const { connection, routines } = state;
+  const stamp = connection.engine && stampOf(connection);
+  const [routineRead, retryRoutines] = useKeyedRead(
+    stamp ? JSON.stringify(stamp) : null,
+    async () => {
+      if (
+        routines.status !== "loading" &&
+        (routines.status !== "loaded" || routines.listedOn !== connection.hello)
+      )
+        await send({ type: "refreshRoutines" });
+    },
+  );
   const field = useRef<ComponentRef<typeof TextInput>>(null);
   const bar = useContext(NavBarScreen);
   const systemField = useRef<SearchBarCommands>(null);
@@ -171,8 +187,9 @@ export function Search({
 
   useLayoutEffect(() => {
     search.cover(covered);
+    search.roster(kept);
     search.connection(state.connection);
-  }, [search, state.connection, covered]);
+  }, [search, state.connection, covered, kept, state.bots, state.tasksByBot, state.showGatewayBot]);
   // A new query or connection: the result being read for the one before goes, and its task.
   useEffect(() => {
     asked.current = null;
@@ -256,6 +273,8 @@ export function Search({
     state,
     kept,
     messages: now_.messages,
+    files: now_.files,
+    ...(stamp && { routineRead }),
     on: now_.on,
     shown,
     opening,
@@ -372,6 +391,10 @@ export function Search({
     // connection; the rest, the same gateway.
     const reads =
       now_.scope === "unread" ||
+      open.kind === "file" ||
+      open.kind === "routine" ||
+      open.kind === "files" ||
+      open.kind === "routines" ||
       open.kind === "message" ||
       open.kind === "messages" ||
       open.kind === "latest" ||
@@ -383,6 +406,24 @@ export function Search({
     )
       return;
     switch (open.kind) {
+      case "files":
+        return search.moreFiles(open.bots);
+      case "routines":
+        return retryRoutines();
+      case "file":
+      case "routine":
+        if (!listedBots(current, kept).some((bot) => bot.id === open.botId)) return;
+        if (
+          open.kind === "routine" &&
+          (current.routines.status !== "loaded" ||
+            current.routines.listedOn !== current.connection.hello ||
+            !current.routines.routines.some(
+              (routine) => routine.id === open.id && routine.botId === open.botId,
+            ))
+        )
+          return;
+        cancelOpening();
+        return onOpen(open);
       case "app":
         if (!current.apps?.some((app) => app.id === open.id && app.saved)) return;
         cancelOpening();
@@ -478,8 +519,8 @@ export function Search({
       ? view.status[0]
       : !query
         ? state.apps?.some((app) => app.saved)
-          ? "Search bots, apps, tasks, links and messages."
-          : "Search bots, tasks, links and messages."
+          ? "Search bots, apps, tasks, messages, files, links and routines."
+          : "Search bots, tasks, messages, files, links and routines."
         : null;
   const statusLines = view.status.length > 0 && (
     <View testID="search-status" style={{ gap: S["space-1"], padding: S["space-3"] }}>
@@ -744,6 +785,7 @@ function Row({
             : "regular"
       }
       numberOfLines={stack ? undefined : 1}
+      ellipsizeMode={row.kind === "file" ? "middle" : "tail"}
       style={!stack && row.kind === "message" ? { flexShrink: 1 } : undefined}
     >
       {row.first}
@@ -757,6 +799,7 @@ function Row({
         size={S["text-md"]}
         color="text-muted"
         numberOfLines={stack ? undefined : row.kind === "message" ? 2 : 1}
+        ellipsizeMode={row.kind === "file" ? "head" : "tail"}
       >
         {row.second}
         {stack && row.kind === "task" && time}

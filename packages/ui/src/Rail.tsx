@@ -63,7 +63,7 @@ import {
   shownStamp,
   type ShownStamp,
 } from "./stamp.ts";
-import { focusNextFrame } from "./chat-focus.ts";
+import { focusNextFrame, focusUnmoved } from "./chat-focus.ts";
 import { copyText } from "./clipboard.ts";
 import {
   allowedOn,
@@ -553,7 +553,8 @@ type TaskActions = {
   naming: ReadonlySet<string>;
   onRename: (task: Task) => void;
   commitRename: (task: Task, label: string) => Promise<void>;
-  endRename: (task: Task, renamed: boolean) => void;
+  /** `back`: its row takes the keyboard. */
+  endRename: (task: Task, back: boolean) => void;
   /** The tasks whose settle is on its way: each row fades as it leaves. */
   settling: ReadonlySet<string>;
   /** Settle a task from the circle at its row's left: never one with something running. */
@@ -966,7 +967,7 @@ function TaskRows({
         <RenameField
           task={task}
           onCommit={(label) => local.commitRename(task, label)}
-          onDone={(renamed) => local.endRename(task, renamed)}
+          onDone={(back) => local.endRename(task, back)}
         />
       );
     }
@@ -2086,9 +2087,9 @@ export const Rail = memo(function Rail({
           });
           setAnnouncement(TASK_SAID.renamed(label));
         },
-        endRename: (task) => {
+        endRename: (task, back) => {
           setRenaming(null);
-          setFocusTask({ key: task.key, bot: task.botId });
+          if (back) setFocusTask({ key: task.key, bot: task.botId });
         },
         settling,
         onSettle: (task, trigger) => {
@@ -3124,6 +3125,7 @@ export const Rail = memo(function Rail({
               label: pinWords(task.pinned === true),
               icon: <PinIcon />,
               onSelect: () => {
+                const unmoved = focusUnmoved();
                 close();
                 const pinned = !task.pinned;
                 void runner.run(TASK_FAILED.pin(pinned), async () => {
@@ -3135,7 +3137,7 @@ export const Rail = memo(function Rail({
                   });
                   const title = titleIn(bot.id, task);
                   setAnnouncement(pinned ? TASK_SAID.pinned(title) : TASK_SAID.unpinned(title));
-                  setFocusTask({ key: task.key, bot: bot.id });
+                  if (unmoved()) setFocusTask({ key: task.key, bot: bot.id });
                 });
               },
             },

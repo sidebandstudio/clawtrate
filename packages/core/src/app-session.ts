@@ -93,6 +93,8 @@ export interface AppSessionState {
   /** All unconfirmed writes, including those still on their way. */
   pending: number;
   unsaved: number;
+  needsRestore: boolean;
+  canRetry: boolean;
   why: string | null;
   /** One write, all or none of its operations. A page's filter can't hide it here. */
   review?: {
@@ -253,16 +255,23 @@ export function createAppSession(options: AppSessionOptions): AppSession {
     if (page && !next) why = APP_VALUES_BAD;
     if (one?.id === failedDiscard)
       why = "This change couldn’t be discarded. It’s still waiting to be saved.";
+    const needsRestore =
+      loaded && !failed && stalled.some((each) => held(each) && missingEntry(each.change));
+    if (loaded && !needsRestore && why === NO_RECORD)
+      why = "The entry is back. Check it before trying again.";
+    const canRetry =
+      !!one && !update && !reading && !asked && retryable(one) && (!page || (!active && !!next));
     return {
       status: closed ? "closed" : failed ? "failed" : loaded ? "ready" : "loading",
       connected,
       pending: entries.length - (active?.taken ? 1 : 0),
       unsaved: stalled.length,
+      needsRestore,
+      canRetry: failed || canRetry,
       ...(one && {
         review: {
           id: one.id,
-          canRetry:
-            !update && !reading && !asked && retryable(one) && (!page || (!active && !!next)),
+          canRetry,
           ...(next && { page: { before: savedValues, values: next } }),
           items:
             "ops" in one.change
@@ -546,7 +555,10 @@ export function createAppSession(options: AppSessionOptions): AppSession {
         // The person sees what it is now before they press Try again.
         if (said.outcome === "refused" && said.record) {
           const { id, now } = said.record;
-          if (now === null) records.delete(id);
+          if (now === null) {
+            records.delete(id);
+            if (missingEntry(write.change)) write.refused = NO_RECORD;
+          }
           const changed = now === null ? [] : [keep(now)];
           send({ appRecords: { changed, removed: now === null ? [id] : [] } });
         }
