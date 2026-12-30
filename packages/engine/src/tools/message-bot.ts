@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { denyingRule, engineToolPrompt, TOOL_SERVER_NAME } from "@clawtrate/agents";
 import { botCanReceive } from "../bots/index.ts";
-import { sameName, whyNotReady } from "../bots/record.ts";
+import { neverMade, sameName, whyNotReady } from "../bots/record.ts";
 import { cantPassOn, keptFromCall } from "../connections/google-models.ts";
 import { cutAtWord } from "../tasks/commands.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
@@ -41,17 +41,23 @@ const MAX_FILE_PATH_CHARS = 4096;
 
 /**
  * The bot `bot` names, as `message_bot` sends to it: the bot with that id, else the one bot with
- * that name in any case; undefined for none or several. A removed bot is named only when no other
- * is. A card names the bot from this too.
+ * that name in any case; undefined for none or several. A bot that was never made is named only when
+ * no other is, and a removed one only then too. A card names the bot from this too.
  */
 export function botNamed<
-  Bot extends { readonly id: string; readonly name: string; readonly status?: string },
+  Bot extends {
+    readonly id: string;
+    readonly name: string;
+    readonly status?: string;
+    readonly failure?: string | null;
+  },
 >(bots: readonly Bot[], bot: string): Bot | undefined {
   const among = (each: readonly Bot[]) => {
     const named = each.filter(({ name }) => sameName(name, bot));
     return each.find(({ id }) => id === bot) ?? (named.length === 1 ? named[0] : undefined);
   };
-  return among(bots.filter(({ status }) => status !== "removed")) ?? among(bots);
+  const listed = bots.filter(({ status }) => status !== "removed");
+  return among(listed.filter((each) => !neverMade(each))) ?? among(listed) ?? among(bots);
 }
 
 /**
