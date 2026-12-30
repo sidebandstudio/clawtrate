@@ -320,6 +320,34 @@ it("#5912: what is typed while a skill is saved stays, over what was saved", asy
   expect(readFileSync(s.file, "utf8")).toContain("Then high.");
 });
 
+it("#8107: leaving the bot’s skill during Save keeps an edit back to the original instructions", async () => {
+  const s = await ada();
+  await s.add("High water first.");
+  const reply = Promise.withResolvers<void>();
+  const page = await s.open("skill", ({ type }) =>
+    type === "saveBotSkill" ? reply.promise : undefined,
+  );
+  await page.until(() => page.typed() === "High water first.\n");
+  await page.type("Low water first.");
+  await page.press("Save");
+  await page.type("High water first.\n");
+  await page.close();
+  reply.resolve();
+  const at = `clawtrate.draft.engine:${s.engineId}|skill-edit:${s.botId}/tides`;
+  await vi.waitFor(() => {
+    expect(readFileSync(s.file, "utf8")).toContain("Low water first.");
+    expect(JSON.parse(items.get(at) ?? "null")).toMatchObject({
+      base: { text: "Low water first.\n" },
+      text: "High water first.\n",
+    });
+  });
+  s.restart();
+  const again = await s.open("skill");
+  await again.until(() => again.typed() !== undefined);
+  expect(again.typed()).toBe("High water first.\n");
+  expect(again.button("Save")?.props.disabled).toBe(false);
+});
+
 it("#5912: a skill changed on the machine meanwhile is shown beside what was typed, and Save goes over it", async () => {
   const s = await ada();
   await s.add("High water first.");

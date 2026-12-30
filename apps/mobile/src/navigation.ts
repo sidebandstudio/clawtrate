@@ -23,6 +23,7 @@ export type ProfileRoute = GatewayStamp & {
   name: "profile";
   botId: string;
   page: "overview" | "usage" | "files";
+  searchFile?: string;
   /** Opened on its Rules page, from the chat's line after "Always allow". */
   rules?: true;
   fromHome?: true;
@@ -36,6 +37,7 @@ export type RoutinesRoute = {
   gatewayId: string | null;
   id: string | null;
   profile?: ProfileRoute;
+  fromSearch?: true;
 };
 
 /** The list of apps, or one of them (`id`), on an engine that keeps them. */
