@@ -90,7 +90,8 @@ private struct RunList: View {
   var body: some View {
     let dark = scheme == .dark
     let plain = mode != .fullColor
-    let show = WidgetSnapshot.showsWords(on: family.place, background: background, read: BriefKeychain.read)
+    let show = WidgetSnapshot.showsWords(on: family.place, background: background,
+      accented: mode == .accented, read: BriefKeychain.read)
     Group {
       if family == .accessoryRectangular || !show {
         RunLine(runs: runs.rows, showWords: show)

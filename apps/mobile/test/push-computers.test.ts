@@ -231,7 +231,7 @@ describe("#5925: notifications on an iPhone paired with two computers", () => {
   });
 });
 
-function widgetPhone() {
+function widgetPhone(showWords = vi.fn((_on: boolean) => true)) {
   const items = new Map<string, string>();
   const remove = vi.fn();
   const forgetNames = vi.fn(async () => {});
@@ -269,7 +269,7 @@ function widgetPhone() {
       forget: async () => {},
     },
     widgets: {
-      showWords: vi.fn(() => true),
+      showWords,
       addListener,
       widgetPush,
       widgetToken: async () => "b2",
@@ -284,6 +284,26 @@ function widgetPhone() {
   const emit = addListener.mock.calls[0]![1];
   return { push, emit, registrations, store, call, host, widgetPush, remove, forgetNames };
 }
+
+it("#7457: unreadable widget settings retry on another computer and foreground until saved", () => {
+  const show = vi
+    .fn((_on: boolean) => true)
+    .mockReturnValueOnce(false)
+    .mockReturnValueOnce(false);
+  const { push, host, store, call } = widgetPhone(show);
+  const other = createPush(
+    host,
+    { call, store, onShell: () => () => {} },
+    { get: () => null, set: () => {} },
+    "office",
+  );
+  expect(show.mock.calls).toEqual([[true], [true]]);
+  push.foreground(false);
+  expect(show).toHaveBeenCalledTimes(2);
+  other.foreground(true);
+  push.foreground(true);
+  expect(show.mock.calls).toEqual([[true], [true], [true]]);
+});
 
 it("#7457: an unconfirmed widget change leaves the saved choice and brief key alone", () => {
   const { push, host } = widgetPhone();

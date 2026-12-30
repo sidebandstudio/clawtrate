@@ -52,7 +52,8 @@ public final class ClawtrateWidgetsModule: Module {
     }
 
     Function("showWords") { (on: Bool) -> Bool in
-      guard WidgetSnapshot.saveWords(on, write: BriefKeychain.write, read: BriefKeychain.read)
+      guard WidgetSnapshot.saveWords(on, write: BriefKeychain.write, read: BriefKeychain.read,
+        delete: BriefKeychain.delete)
       else { return false }
       WidgetCenter.shared.reloadAllTimelines()
       Task {
