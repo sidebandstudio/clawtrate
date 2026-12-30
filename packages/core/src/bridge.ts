@@ -347,6 +347,9 @@ export type MacInput =
   | { action: "type"; text: string };
 type MacTarget = { key: string; view: string };
 
+/** A retry the connected engine cannot hold to the plan and computer shown. */
+export const UPDATE_TO_TRY_AGAIN = "Update the engine to try this again.";
+
 /** Where a retry may run. Null means the engine's own computer. */
 export type RetryTarget = { subscription: string; worksOn: string | null };
 

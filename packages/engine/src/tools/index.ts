@@ -65,7 +65,8 @@ const settingsRules = (tools: string) =>
   "click. Leave to them only what needs them: signing in to a subscription, typing a password or " +
   "key (never in the chat), approving a prompt on any of their computers, and agreeing first to " +
   "anything that costs money, sends something in their name, can't be undone or gives a bot more " +
-  "access. Each of these tools checks its change afterwards: tell the person what it found.";
+  "access. Each of these tools checks its change afterwards: tell the person what it found. You " +
+  "can't see what a run costs: Settings › Usage shows the person tokens and cost.";
 
 export const SETTINGS_RULES = settingsRules(
   "check_bot finds out why one of the person's bots may not answer and which of these tools repairs " +
@@ -206,9 +207,8 @@ const toolsRules = (elsewhere: boolean, sends = !elsewhere) =>
   "design notes in preview_page. Use the person's real content, readable contrast and keyboard controls. " +
   "Never claim a check you could not run." +
   (APPS_OFF === undefined
-    ? " When it is for them to come back to and keep things in, such as " +
-      "a tracker, a list or a budget, it is an app: look in list_apps for one that does it, else make one with " +
-      "make_app. What they tell you to put in an app goes in with change_app_records."
+    ? " For a tracker, list, budget or other app that keeps data, start with list_apps with making:true " +
+      "for the guide. Reuse a matching app or pass source directly to make_app. Add entries with change_app_records."
     : "") +
   (!sends ? "" : " Ordinary HTML files sent with send_file have scripts off.") +
   "\n" +

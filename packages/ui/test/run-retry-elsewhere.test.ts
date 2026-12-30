@@ -58,11 +58,18 @@ const scripted = (turns: ScriptStep[][]) =>
   });
 
 /** An app with the chat `key` open, and the card of one of its runs. */
-async function appOf(address: string, botId: string, credential?: string, older = false) {
+async function appOf(
+  address: string,
+  botId: string,
+  credential?: string,
+  older = false,
+  targets = true,
+) {
   const me = await peer(address, {
     ...(credential !== undefined && { credential }),
     reshape(frame) {
       if (older && frame.t === "welcome") delete frame.sendsAsRun;
+      if (!targets && frame.t === "welcome") delete frame.retryTargets;
     },
   });
   await connected(me.client);
@@ -133,7 +140,7 @@ async function appOf(address: string, botId: string, credential?: string, older 
 async function failed(
   why: Why,
   place: Place,
-  { older = false, member = false, then = [ANSWER] as ScriptStep[][] } = {},
+  { older = false, targets = true, member = false, then = [ANSWER] as ScriptStep[][] } = {},
 ) {
   const sam = member ? await withMember() : undefined;
   const fails: ScriptStep[][] = [
@@ -162,7 +169,7 @@ async function failed(
   const mill = await otherComputer(e, owner, place === "there" ? fails : [ANSWER]);
   const barn = await otherComputer(e, owner, [ANSWER], "Barn");
   if (place === "there") await mill.move(botId);
-  const app = await appOf(e.address, botId, sam?.credential, older);
+  const app = await appOf(e.address, botId, sam?.credential, older, targets);
   const { me, session } = app;
   const { key } = await session.apply({ type: "newTask", botId, label: "Beds" });
   await session.apply({ type: "openSession", key });
@@ -235,6 +242,53 @@ const THERE: Move[] = [...HERE, "the engine's computer, on its default"];
 
 const NOTHING = { mill: [], here: [], barn: [] };
 const NOTES = [["beds.txt", NOTE]];
+it.each(["here", "there"] as const)(
+  "#7860: an older engine retries a failed message and file only as the run ran %s",
+  async (place) => {
+    const { app, given } = await failed("other", place, { targets: false });
+    const run = app.turns()[0]!.id;
+    expect(app.offered()).toBe(true);
+    expect(app.text()).not.toContain(UPDATE);
+    await app.press();
+    expect(app.sends()).toHaveLength(2);
+    expect(app.sends()[1]!.payload).toMatchObject({ asRun: run });
+    expect(app.sends()[1]!.payload).not.toHaveProperty("retryOn");
+    expect(given()).toEqual({ ...NOTHING, [place === "there" ? "mill" : "here"]: [NOTES] });
+  },
+);
+
+it.each([
+  ["here", "another plan on the engine's computer"],
+  ["here", "another computer"],
+  ["there", "the engine's computer, on its default"],
+] as const)(
+  "#7860: an older engine needs an update to retry a failure %s after a move to %s",
+  async (place, to) => {
+    const { app, move, given } = await failed("other", place, { targets: false });
+    await move(to);
+    expect(app.offered()).toBe(false);
+    expect(app.text()).toContain(UPDATE);
+    expect(app.sends()).toHaveLength(1);
+    expect(given()).toEqual(NOTHING);
+  },
+);
+
+it("#7860: a move the app hasn't heard of stops an older engine's retry", async () => {
+  const { app, move, given } = await failed("other", "here", { targets: false });
+  await move("another computer", true);
+  expect(app.offered()).toBe(true);
+  await app.press();
+  expect(app.text()).toContain(CHANGED);
+  expect(given()).toEqual(NOTHING);
+});
+
+it("#7860: a failed run asks for an update when the engine supports neither retry check", async () => {
+  const { app } = await failed("other", "here", { older: true, targets: false });
+  expect(app.offered()).toBe(false);
+  expect(app.text()).toContain(UPDATE);
+  expect(app.sends()).toHaveLength(1);
+});
+
 it.each([
   ["the same", false],
   ["another", true],

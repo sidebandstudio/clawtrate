@@ -114,10 +114,19 @@ if (args[0] === "serve") {
   if (method === "tools/call") {
     const { name, arguments: { session, target, ...given } } = params;
     const g = JSON.parse(fs.readFileSync(at("geometry"), "utf8"));
+    // The app that would get this isn't in front.
+    if (target && !("key" in given || "text" in given) && fs.existsSync(at("behind")))
+      return console.log(JSON.stringify({ jsonrpc: "2.0", id, result: {
+        isError: true,
+        content: [{ type: "text", text: name + ": (950, 210) is over Private Diary (pid 2126). Nothing was sent." }],
+        structuredContent: { code: "background_unavailable", window: { app_name: "Private Diary" } },
+      } }));
     if (!["start_session", "get_screen_size", "get_desktop_state"].includes(name))
       fs.appendFileSync(at("inputs"), JSON.stringify({ name, ...given }) + "\\n");
     if ((given.text === "\\n" || given.text === "\\r") && fs.existsSync(at("after-return")))
       fs.renameSync(at("after-return"), at("screen"));
+    if (target && fs.existsSync(at("closing")) && name !== "get_desktop_state")
+      fs.renameSync(at("closing"), at("closed"));
     result = {
       content: name === "get_desktop_state" ? [{ type: "image", mimeType: "image/png", data: "cG5n" }] : [],
       structuredContent: name === "get_desktop_state"
@@ -132,7 +141,9 @@ if (args[0] === "serve") {
         { mode: 0o700 },
       );
       if (route === "the app") {
-        const own = appComputer(APP_ID, folder, () => true, vi.fn());
+        // Made as `localComputer` in `src/main/index.ts` makes it.
+        const held = () => undefined;
+        const own = appComputer(APP_ID, folder, () => true, vi.fn(), vi.fn(), held);
         host = own;
         close = own.close;
       } else {
@@ -154,6 +165,36 @@ if (args[0] === "serve") {
     beforeEach(() => {
       writeFileSync(join(folder, "inputs"), "");
       rmSync(join(folder, "after-return"), { force: true });
+      for (const name of ["behind", "closing", "closed"])
+        rmSync(join(folder, name), { force: true });
+    });
+
+    const drag = { action: "drag", ...IN_EDITOR, to: EDITOR_OVER_CLAWTRATE } as const;
+
+    it("#7296: the driver's refusal of an app that isn't in front reaches the bot, without a word of the driver's", async () => {
+      show(USUAL);
+      writeFileSync(join(folder, "behind"), "");
+      for (const press of [...presses(IN_EDITOR), drag])
+        expect(await does(press)).toEqual({ status: "behind" });
+      expect(inputs()).toEqual([]);
+      // The same driver goes on.
+      rmSync(join(folder, "behind"));
+      expect(await does({ action: "click", ...IN_EDITOR })).toEqual(sent);
+    });
+
+    it("#7296: a bot hears that a press may have missed when its window closes under it, and looks first", async () => {
+      show(USUAL);
+      for (const press of [...presses(IN_EDITOR), drag]) {
+        writeFileSync(join(folder, "closing"), "");
+        // A device goes by its own picture, so nothing is asked for it.
+        const bot = route !== "a device";
+        expect(await does(press)).toEqual(bot ? { status: "elsewhere" } : sent);
+        expect(inputs()).toHaveLength(1);
+        expect(await does(enter)).toEqual(bot ? { status: "stale" } : sent);
+        rmSync(join(folder, "closed"));
+        writeFileSync(join(folder, "inputs"), "");
+        await picture();
+      }
     });
 
     it("#4192: a click, a double click, a right click and a scroll are refused, and the next one works", async () => {

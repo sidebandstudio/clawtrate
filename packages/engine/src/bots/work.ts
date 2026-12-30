@@ -977,6 +977,7 @@ export function folderFile(
       type: typeOf(piece.head, name),
       size: piece.size,
       changedAt: piece.changedAt,
+      version: piece.version,
       offset: from,
       bytes: piece.bytes === undefined ? null : Buffer.from(piece.bytes).toString("base64"),
       done: piece.bytes === undefined || from + piece.bytes.byteLength >= piece.size,

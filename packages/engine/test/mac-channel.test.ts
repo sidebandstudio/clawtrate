@@ -362,6 +362,31 @@ it.each([
   expect(app.destroyed).toBe(true);
 });
 
+it("#7296: the linked Mac says that an app isn't in front or a press may have gone astray, and an engine from before that hears what it knows", async () => {
+  const perform = vi.fn<ComputerHost["perform"]>(async () => ({ status: "behind" }));
+  const engine = viaMacSession({ perform, close: vi.fn() });
+  const active = actor();
+  engine.activity!(active);
+  expect(await engine.perform(key, signal)).toEqual({ status: "behind" });
+  expect(active.stop).not.toHaveBeenCalled();
+  engine.activity!(null);
+  for (const [id, answer, status] of [
+    [2_000_000, "behind", "failed"],
+    [2_000_000, "elsewhere", "sent"],
+    [3_000_000, "behind", "behind"],
+    [3_000_000, "elsewhere", "elsewhere"],
+  ] as const) {
+    perform.mockResolvedValue({ status: answer });
+    const [app, peer] = duplexPair();
+    acceptComputer(app, () => ({ perform, close: vi.fn() }), vi.fn(), vi.fn());
+    peer.write(`${JSON.stringify(show)}\n${JSON.stringify({ op: "bot", id, action: key })}\n`);
+    let said = "";
+    peer.on("data", (part: Buffer) => (said += part.toString()));
+    await vi.waitFor(() => expect(said).toContain(`{"id":${id},"result":{"status":"${status}"}}`));
+    peer.destroy();
+  }
+});
+
 it("#4192: the linked Mac says when input would land in Clawtrate, and the session stays open", async () => {
   const perform = vi.fn<ComputerHost["perform"]>(async (input) =>
     input.action === "screenshot" ? picture : { status: "own-window" },
