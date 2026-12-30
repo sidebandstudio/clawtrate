@@ -1709,12 +1709,34 @@ test.describe("steering, queueing and holding", () => {
     await page.getByRole("button", { name: "How to send: Now" }).click();
     const menu = page.getByRole("menu", { name: "How to send" });
     await page.keyboard.press("ControlOrMeta+i");
+    await expect(menu.locator(":focus")).toHaveCount(1);
+    // A focused menu keeps window shortcuts (#7463). Move focus without a pointer press.
+    await field(page).focus();
     await expect(field(page)).toBeFocused();
     await setRun(page, { state: "completed", textComplete: true, endedAt: Date.now() });
     await expect(menu.locator(".menu-item").first()).toHaveAttribute("aria-disabled", "true");
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
     await expect(field(page)).toBeFocused();
+    await expect(field(page)).toHaveValue("Then send me a");
+  });
+
+  test("#7273: Escape returns to How to send when another run takes over with the menu open", async ({
+    page,
+  }) => {
+    await open(page, "run-working", "&gateway=on");
+    await field(page).fill("Then send me a");
+    const word = page.getByRole("button", { name: "How to send: Now" });
+    await word.press("Enter");
+    const menu = page.getByRole("menu", { name: "How to send" });
+    const now = menu.getByRole("menuitemradio", { name: "Tell it now" });
+    await expect(now).toBeFocused();
+    // The next snapshot has a different run, with the same button and different choices.
+    await setRun(page, { id: "run-next" });
+    await expect(now).toHaveAttribute("aria-disabled", "true");
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(word).toBeFocused();
     await expect(field(page)).toHaveValue("Then send me a");
   });
 

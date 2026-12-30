@@ -853,10 +853,9 @@ export const holdsContent = (draft: {
   draft.linked.length > 0;
 
 /**
- * What Escape in the message field does. A menu in sight as focus came back to the field (⌘I) takes
- * it first and closes, the composer's own or one left open elsewhere, also once no run can be
- * stopped; with the call's sheet open the sheet takes it. Then it stops the run, as ⌘. does, but only from an
- * empty field: Escape also dismisses a mistake, and a draft, files included, keeps the run. A held
+ * Escape in the message field closes a visible menu first, even after the run ends.
+ * Otherwise the call's sheet takes Escape while it is open. Like ⌘., Escape can stop the
+ * run, but only from an empty field. A draft, files included, keeps the run. A held
  * key's repeats stop nothing, nor does an Escape an input method took (229, as for Enter).
  */
 export function fieldEscape(
@@ -4702,8 +4701,12 @@ export function Composer({
 
   const closeMenu = useCallback(
     (refocus: boolean) => {
-      // What opened it may have gone with the run: the words are in the box.
-      if (refocus) (reachable(trigger) ? trigger : focusRef.current)?.focus();
+      if (refocus) {
+        // The menu still owns the keyboard, so the window's shortcuts are blocked.
+        // Try the opener directly. It may have disappeared with the run.
+        trigger?.focus();
+        if (document.activeElement !== trigger) focusRef.current?.focus();
+      }
       setMenuState(null);
     },
     [trigger, focusRef],
