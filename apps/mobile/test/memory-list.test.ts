@@ -103,6 +103,22 @@ it("F-762: memory on iPhone says the folder is missing and offers no change, Und
   expect(buttons(root).some(off)).toBe(false);
 });
 
+it("#8263: adding what a bot remembers happens at the top, where no keyboard covers it", async () => {
+  let renderer!: ReturnType<typeof create>;
+  await act(async () => {
+    renderer = create(list(undefined));
+  });
+  const { root } = renderer;
+  const order = () =>
+    root
+      .findAll((node) => ["memory-text", "memory-preview"].includes(node.props.testID as string))
+      .map((node) => node.props.testID as string);
+  const add = buttons(root).find((node) => node.props.testID === "memory-add-bot")!;
+  await act(async () => add.props.onPress({ nativeEvent: {} }));
+  expect(order()[0]).toBe("memory-text");
+  expect(words(root)[0]).toBe("Otto remembers");
+});
+
 const NOW = new Date(2026, 11, 24, 12).getTime();
 const file = (path: string, modifiedAt: number | null): MemoryFile => ({
   path,

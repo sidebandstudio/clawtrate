@@ -404,10 +404,8 @@ export function MemoryList({
   const close = () => set({ draft: null, failure: null });
   const changed =
     draft && "item" in draft && items && !items.some((item) => sameItem(item, draft.item));
-  const typed = draft && ("scope" in draft || draft.text !== draft.source);
-  // Personal edits stand at the top in a place of their own: a List only reveals the first line of
-  // a focused row, and a field that moves as the connection drops loses its cursor.
-  const personal = draft && ("scope" in draft ? draft.scope : draft.item.scope) === "personal";
+  // Stands at the top in a place of its own: a List only reveals the first line of a focused row,
+  // not again for a taller keyboard, and a field that moves as the connection drops loses its cursor.
   const editor = draft && (
     <VStack key="editor" alignment="leading" spacing={8}>
       <MemoryField draft={draft} busy={busy} change={(next) => set({ draft: next })} />
@@ -453,7 +451,7 @@ export function MemoryList({
   ];
   const row = (item: MemoryEntry) => {
     const key = item.revision ?? item.id;
-    if (draft && "item" in draft && sameItem(item, draft.item)) return personal ? null : editor;
+    if (draft && "item" in draft && sameItem(item, draft.item)) return null;
     const text = clean(item.text);
     const { before, chat, after } = memorySourceParts(item, names);
     const here = trip && sameItem(item, trip.item);
@@ -569,12 +567,9 @@ export function MemoryList({
       header={header(bot ? [{ text: title, strong: true }, { text: line }] : [{ text: line }])}
       {...(!bot && { footer: header([{ text: ABOUT_YOU_FOOT }]) })}
     >
-      {list.length === 0 && !problem && !(scope === "bot" && draft && "scope" in draft) && (
-        <Words color="text-muted">{W.nothing}</Words>
-      )}
+      {list.length === 0 && !problem && <Words color="text-muted">{W.nothing}</Words>}
       {list.map(row)}
       {undoRow(scope)}
-      {scope === "bot" && draft && "scope" in draft && !personal && editor}
       {canEdit && !draft && !problem && (
         <UIButton
           testID={`memory-add-${scope}`}
@@ -591,7 +586,7 @@ export function MemoryList({
   );
   return (
     <List
-      key={personal ? "personal" : "list"}
+      key={draft ? "editor" : "list"}
       testID="memory-list"
       modifiers={[
         listStyle("insetGrouped"),
@@ -631,8 +626,21 @@ export function MemoryList({
           <UIButton label="Dismiss" onPress={() => set({ lost: null })} />
         </Section>
       )}
-      {(personal || changed || (items === null && typed)) && (
-        <Section modifiers={rows}>{editor}</Section>
+      {draft && (
+        <Section
+          modifiers={rows}
+          {...(bot &&
+            "scope" in draft && {
+              header: header([
+                {
+                  text: draft.scope === "personal" ? ABOUT_YOU : remembersGroup(bot.name),
+                  strong: true,
+                },
+              ]),
+            })}
+        >
+          {editor}
+        </Section>
       )}
       {items && bot && !missingFolder && (
         <Section modifiers={rows}>
