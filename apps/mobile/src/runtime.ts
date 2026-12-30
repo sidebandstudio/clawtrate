@@ -27,6 +27,8 @@ import { engineCodes, forgetEngine, type EngineJoin, type SetupCodes } from "./e
 import {
   DEVICE_SESSION_ENDED,
   ENGINE_ATTACHMENTS,
+  pairedDevicesHost,
+  type PairedDevicesHost,
   type EngineClient,
 } from "@clawtrate/engine-client";
 import { shownComputer } from "../../../packages/engine/src/computer-name.ts";
@@ -73,7 +75,7 @@ export type Runtime = {
   generation: number;
   /** The app runs on an engine (`engine.ts`); without one, only the welcome screens show. */
   engine?: true;
-  work?: Pick<EngineClient, "follow" | "unfollow" | "loadEarlier" | "record" | "bot">;
+  work?: Pick<EngineClient, "follow" | "unfollow" | "loadEarlier" | "record" | "bot" | "onShell">;
   /**
    * The session this phone joined the engine by, with a code (`engine-join.ts`), and what the
    * computer is called until the engine says its name: its host.
@@ -144,6 +146,7 @@ export type Runtime = {
   push?: Push;
   /** This iPhone marked as the owner's own there, on an engine it joined (`own-mark.ts`). */
   ownMark?: MarkEngine;
+  pairedDevices?: Pick<PairedDevicesHost, "list" | "rename" | "remove">;
 };
 
 /**
@@ -306,7 +309,7 @@ function createRuntime(
           folder: keptFolder(joined),
           device: ios.deviceModel()?.startsWith("iPad") ? "iPad" : "iPhone",
         }
-      : undefined,
+      : { drafts },
   );
   // Once the session ended, or is being let go of here, nothing more of it is dialled or kept.
   let ended = false;
@@ -533,6 +536,9 @@ function createRuntime(
     ...(engine &&
       joined && {
         ownMark: engine,
+        pairedDevices: pairedDevicesHost(() =>
+          ended ? null : { client: engine, self: joined.id },
+        ),
         machines,
         engineSession: {
           ...(joined.engineId && { engineId: joined.engineId }),
@@ -658,6 +664,7 @@ export function sampleRuntime(base: Runtime, close: () => void): Runtime {
     setupCodes: _setupCodes,
     engineSession: _engineSession,
     ownMark: _ownMark,
+    pairedDevices: _pairedDevices,
     ...shell
   } = base;
   return {

@@ -383,6 +383,13 @@ export function scheduleOf(draft: Draft): RoutineSchedule {
   return schedule({ expr: `${minute ?? 0} ${hour ?? 0} * * ${days}`, tz });
 }
 
+/** A day on Calendar can end in a repeated hour. Keep the suggested instant until edited. */
+export function onceAt(base: Draft, at: Date): Draft {
+  const draft: Draft = { ...base, when: "once", ...wall(at.getTime(), viewerZone()) };
+  const once = schedule({ kind: "at", at: at.toISOString() });
+  return { ...draft, from: { key: scheduleKey(draft), schedule: once } };
+}
+
 export function fieldsOfDraft(draft: Draft): RoutineFields {
   return {
     name: draft.name.trim(),

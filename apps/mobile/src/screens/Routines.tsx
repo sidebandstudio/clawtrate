@@ -1,5 +1,6 @@
 import {
   botMainConversationKey,
+  listedBots,
   MAX_SHOWN_RUNS,
   withOlderRuns,
   type Bot,
@@ -143,7 +144,7 @@ export function Routines({
   const folded = useFoldedVerticalBar();
   const foldedBar = useFoldedVerticalBar(!covered && !navBar);
   const verticalBar = useVerticalBar(!covered && !navBar);
-  const { client, send, redact, redactExcerpt, engine } = useRuntime();
+  const { client, send, redact, redactExcerpt, engine, drafts } = useRuntime();
   const { connection, routines } = state;
   const scoped = bot !== null && routines.omitted > 0;
   const drawn = shownStamp(connection);
@@ -210,8 +211,10 @@ export function Routines({
       (routines.status === "loaded" && !list.loading && !list.error && !list.omitted));
   const title = detail ? redactExcerpt(detail.name) : "Routines";
   const admin = connection.status === "connected" && connection.canManage;
+  const listed = listedBots(state);
+  const startingBot = bot ?? listed.find((each) => each.isDefault) ?? listed[0];
   const canCreate =
-    bot !== null &&
+    startingBot !== undefined &&
     admin &&
     connection.gatewayId !== null &&
     !stale &&
@@ -227,7 +230,7 @@ export function Routines({
   }
   if (!admin && deleting) setDeleting(null);
   const openNew = () => {
-    if (canCreate) setEditor({ mode: "new", botId: bot.id });
+    if (canCreate) setEditor({ mode: "new", botId: startingBot.id });
   };
   const openEdit = (item: Routine) => {
     if (admin) setEditor({ mode: "edit", routine: item });
@@ -251,8 +254,9 @@ export function Routines({
   }, [send, recheck, id]);
   const openChat = (botId: string) =>
     onTask?.({ botId, key: botMainConversationKey(botId, state.tasksByBot[botId]) });
-  const backToList =
-    listBackLabel ?? (bot ? redact(`Back to ${bot.name}'s tasks`) : "Back to Home");
+  const backLabel =
+    listBackLabel ??
+    (id !== null ? ROUTINES_BACK : bot ? redact(`Back to ${bot.name}'s tasks`) : "Back to Home");
   const barShown = foldedBar || (pane === "detail" && verticalBar);
   const page = (
     id: string | null,
@@ -282,7 +286,7 @@ export function Routines({
       {!preview && barShown && (
         <VerticalBar
           actions={[
-            ...(foldedBar ? [barBack(id === null ? backToList : ROUTINES_BACK, onBack)] : []),
+            ...(foldedBar ? [barBack(backLabel, onBack)] : []),
             ...(!foldedBar && barActions ? barActions : []),
             ...(foldedBar && id === null && canCreate
               ? [barAction("new-routine", "plus", "New routine", "pinned", openNew)]
@@ -301,7 +305,7 @@ export function Routines({
         }}
       >
         {!foldedBar && !navBar && (pane !== "list" || listBackLabel) && (
-          <BackButton label={id === null ? backToList : ROUTINES_BACK} onPress={onBack} />
+          <BackButton label={backLabel} onPress={onBack} />
         )}
         <View style={{ flex: 1 }}>
           {navBar ? null : id === null ? (
@@ -497,7 +501,7 @@ export function Routines({
             );
             if (scoped) retryBot();
             if (created) {
-              if (saved.botId === bot?.id) onRoutine(saved.id);
+              if (!bot || saved.botId === bot.id) onRoutine(saved.id);
               else onRoutine(saved.id, saved.botId);
             }
           }}
@@ -511,6 +515,15 @@ export function Routines({
           now={now}
           onCancel={() => setDeleting(null)}
           onDeleted={(removedRoutine) => {
+            drafts.setRoutine(
+              {
+                gatewayId: connection.gatewayId,
+                pairingId: connection.pairingId,
+                botId: removedRoutine.botId,
+                id: removedRoutine.id,
+              },
+              null,
+            );
             setDeleting(null);
             AccessibilityInfo.announceForAccessibilityWithOptions(
               `Deleted ${redact(removedRoutine.name)}`,

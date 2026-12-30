@@ -1,24 +1,45 @@
 // One report at a time for the open Usage screen. The screen owns only its current answer.
 import {
+  type Bot,
   type BridgeCommand,
   type BridgeResultFor,
   type GatewayStamp,
   type ProviderLimits,
   type UsagePeriod,
   type UsageReport,
+  type UsageRange,
 } from "@clawtrate/core";
+import { unread } from "../../../packages/ui/src/settings/usage-chart.ts";
 import { isNotAvailable } from "./not-available.ts";
 
 type Send = <C extends BridgeCommand>(
   command: C,
   current?: () => boolean,
 ) => Promise<BridgeResultFor<C>>;
+
+export const usageBotKey = ({ id, createdAt, botSequence }: Bot) =>
+  JSON.stringify([id, createdAt, botSequence]);
+
+export async function readHistory(
+  send: Send,
+  stamp: GatewayStamp,
+  range: UsageRange,
+  timeZone: string,
+) {
+  try {
+    return await send({ type: "readUsageHistory", stamp, range, timeZone });
+  } catch (error) {
+    if (unread(error) === "failed") throw error;
+    return null;
+  }
+}
+
 type Request = {
   stamp: GatewayStamp;
   botId: string | null;
   period: UsagePeriod;
   timeZone: string;
-  /** False on an engine, which keeps no counts: only the limits are read. */
+  /** False on an engine, whose history is read separately. */
   counts?: boolean;
 };
 export type UsageResult<T> =

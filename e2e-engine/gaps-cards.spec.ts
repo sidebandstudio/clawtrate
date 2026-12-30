@@ -350,6 +350,7 @@ test.describe("questions", () => {
       await expect(question.getByRole("radio")).toHaveText([/Lake loop/, /Ridge trail/]);
       const typed = question.getByPlaceholder("Type your own answer");
       await typed.fill("Coast path");
+      await expect(question.getByRole("button", { name: "Send this answer" })).toBeEnabled();
       await typed.press("Enter");
       const reply = said(page, "Mapped the trail you chose.");
       await expect(reply).toHaveCount(1);

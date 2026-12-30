@@ -307,6 +307,11 @@ export interface Message {
   reactedBy?: MessageReactions[];
   /** The message of its task a person's message replies to, as it was when sent; absent for none. */
   replyTo?: MessageReply;
+  /**
+   * On the bot's first words after its program took a message a person sent into the running turn
+   * as a reply: what that message replies to, so these words belong in the same thread.
+   */
+  thread?: MessageReply;
   /** On a person's message written from an app (`message.send`'s `app`): that app, by its id. */
   app?: string;
   quotes?: MessageQuote[];
@@ -3003,15 +3008,11 @@ export const ROOM_THEN_AGAIN = "Make some room there, then try again.";
 export const FAULT_LINE = "Clawtrate couldn't do this. Try again.";
 /** The same where the engine can't tell whether it was done. */
 export const FAULT_UNKNOWN = "It isn't known whether this was done. Check before you try again.";
-/**
- * Why a bot was not made: its folder could not be. A new bot stays listed then and has its name
- * (`listed`), so it is deleted first; a copy leaves none.
- */
-export const botNotMadeLine = (failure: unknown, listed: boolean): string =>
+/** Why a bot was not made: its folder could not be. Its name is free for the next try. */
+export const botNotMadeLine = (failure: unknown): string =>
   [
     failure === "disk-full" ? `${fullDiskLine(false)} Make some room there.` : "",
-    "Its folder couldn't be made.",
-    listed ? "Delete the bot, then make it again." : "Try again.",
+    "Its folder couldn't be made. Try again.",
   ]
     .filter(Boolean)
     .join(" ");
@@ -4082,6 +4083,13 @@ export interface ShellTask extends Task {
   /** The turn of it that runs, also while it waits on someone. Absent from an engine before it. */
   running?: { turnId: string; startedAt: number };
   /**
+   * While a turn of it runs: a message this connection sends now waits for a run of its own
+   * (`message.send`). Its bot's or its own computer, subscription, model, effort or speed was changed
+   * since that turn began, or the turn holds words that aren't this person's alone, which is said
+   * only to who may write in the task. Absent while one can join, and from an engine before it.
+   */
+  sendsApart?: true;
+  /**
    * While it waits, runs or is queued: every request of it still open, oldest first, empty when
    * none is. Absent at any other time, from an engine before it, and when it has more open than
    * `OPEN_REQUESTS_MAX`: a request it doesn't list may still be open.
@@ -4705,6 +4713,8 @@ export interface ShellMachine extends DeviceSummary {
   }[];
   /** As it last said, also while it is away; absent for none, and from older engines. */
   asksNotYet?: AsksNotYetThere;
+  /** This connection and the most bots it may bring now. Older engines omit this. */
+  moveLink?: { id: string; bots?: number };
   /** It brings its own engine's bots here now (`MachineHub.bringing`); absent from older engines. */
   bringing?: true;
   /**
@@ -5267,7 +5277,7 @@ export type ClientFrame =
   | { t: "call"; id: string; kind: string; payload: Payload }
   /**
    * `after` is a sequence the client already holds, of a task stream; the shell is sent whole. A
-   * task's snapshot has its newest `limit` messages, `FOLLOW_PAGE` at most and when none is asked,
+   * task's snapshot has up to `limit` newest messages (`FOLLOW_PAGE` by default and at most),
    * and always its turns at work and its open requests.
    */
   /**
@@ -5319,6 +5329,8 @@ export type RefusalKind =
   | "active-run"
   // A delete whose `seen` is older than a message there: nothing was deleted, and its app asks again.
   | "new-messages"
+  // A removed bot whose purge would take apps its question didn't tell of: it goes back on the list.
+  | "bot-kept"
   | "undo-blocked"
   | "undo-unfinished"
   | "undo-unknown"
@@ -5596,7 +5608,7 @@ export type ServerFrame =
   /**
    * `connectionId`: with `already-connected`, the id of the account row already kept. `botIds`: with
    * `own-skill`, the bots that have one. `oldest`: with `ANSWER_TOO_LARGE` for a page of
-   * `task.history`, the id of its oldest message, which the page before it is read from.
+   * `task.history`, the id of its newest message, too large alone: the page before is read from it.
    */
   | {
       t: "answer";

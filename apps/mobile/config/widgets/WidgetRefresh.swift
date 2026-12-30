@@ -16,6 +16,8 @@ struct WidgetRefresh: Decodable {
   @MainActor private static var pending: Task<Void, Never>?
 
   @MainActor static func fetch() async {
+    // A reload that hides words must not wait for a refresh already in flight.
+    guard WidgetSnapshot.showsWords(read: BriefKeychain.read) else { return }
     if let pending { return await pending.value }
     let task = Task { await refresh() }
     pending = task

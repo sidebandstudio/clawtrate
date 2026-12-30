@@ -315,8 +315,9 @@ export interface Transport {
    */
   run(name: string, command: string, options: RunOptions): Promise<Answer>;
   /**
-   * On Windows only: `run` with `SSH_KEYS_OPTIONS` before the rest, once a sign-in was refused. Its
-   * `stderr` names the person's key files and account: the package reads one yes or no from it.
+   * On a Mac and on Windows: `run` with `SSH_KEYS_OPTIONS` before the rest, once a sign-in was
+   * refused. Its `stderr` names the person's key files and account: the package reads one yes or no
+   * from it.
    */
   triedKeys?(name: string, command: string, options: RunOptions): Promise<Answer>;
   /**
@@ -456,9 +457,9 @@ export interface Reached {
  *   `/dev/null` or `none`, or the host is `localhost` or a loopback address, reached directly (no
  *   `ProxyJump` or `ProxyCommand`), with no host key alias, and the person's settings say
  *   `NoHostAuthenticationForLocalhost yes`. No command.
- * - `sign-in-failed`: the box refused the sign-in. `passphrase`, on Windows only: it takes a key of
- *   the person's that `ssh` couldn't open, as the key has a passphrase and no agent holds it. Without
- *   it, that isn't ruled out.
+ * - `sign-in-failed`: the box refused the sign-in. `passphrase`, on a Mac and on Windows: it takes a
+ *   key of the person's that `ssh` couldn't open, as the key has a passphrase and no agent holds it.
+ *   Without it, that isn't ruled out.
  * - `unreachable`: the box could not be reached (its name included: one that does not resolve), or
  *   did not answer in time.
  * - `ssh-failed`: any other failure, including an answer that could not be read. `hostKey`: `ssh`
@@ -715,7 +716,8 @@ export type ConnectRoute =
  *   engine. **The code is in this field, or in what `pair` answers, and nowhere else**: the package
  *   keeps nothing, and puts it in no other field or error.
  * - `not-installed`: the box has no engine's program at all (`sh` found none: exit 127).
- * - `not-running`: the engine is installed and does not answer on the box.
+ * - `not-running`: the engine is installed and does not answer. On removal, includes its checked id.
+ * - `installation-unverified`: the installation could not be matched to the saved one for removal.
  * - `other-installation`: the expected engine id differs. No forward or code was requested.
  * - `connect-failed`: with `at`.
  * - `bad-name`: the name is not one; nothing ran.
@@ -735,7 +737,8 @@ export type ConnectResult =
     } & ConnectRoute)
   | { readonly state: "other-installation" }
   | { readonly state: "not-installed" }
-  | { readonly state: "not-running" }
+  | { readonly state: "installation-unverified"; readonly at?: "unsettled" }
+  | { readonly state: "not-running"; readonly engineId?: string }
   | ConnectFailed
   | { readonly state: "bad-name" };
 
@@ -811,7 +814,8 @@ export type RemoveStep =
  * `remove`: `removed` once the service is uninstalled and `~/.clawtrate-engine/program` and the
  * `~/.local/bin` link into it are gone. `remove-failed` at `running` when an engine still answers
  * after the service is uninstalled (one a person started by hand): then nothing is removed. Everything else under `~/.clawtrate-engine`, the bots
- * included, is left. `remove-failed` with `at`; `bad-name` when the name is not one.
+ * included, is left. `installation-unverified` when a command cannot confirm the saved id.
+ * `remove-failed` with `at`; `bad-name` when the name is not one.
  *
  * `removed` says whether lingering is still on for the user, as `loginctl show-user` says after the
  * removal: `lingering` is `"on"`, `"off"` or `"unknown"` on Linux, null on a Mac. With `"on"`,
@@ -832,4 +836,5 @@ export type RemoveResult =
       readonly tailscaleOffCommands?: readonly string[];
     }
   | { readonly state: "remove-failed"; readonly at: RemoveStep }
+  | { readonly state: "installation-unverified" }
   | { readonly state: "bad-name" };

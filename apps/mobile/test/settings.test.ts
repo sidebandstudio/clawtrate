@@ -5,12 +5,14 @@
 
 import {
   createStore,
+  ENGINE_UNCONFIRMED,
   figureOf,
   gatewayStamp,
   initialState,
   longRestartLine,
   MAX_LIMIT_TEXT_CHARS,
   notBackLine,
+  DELETED_BOTS,
   parseLimits,
   QUIET_HOURS_DEFAULT,
   type BridgeCommand,
@@ -24,8 +26,16 @@ import {
   type GatewayAccount,
   type ProviderLimits,
   type UsageReport,
+  type UsageHistory,
 } from "@clawtrate/core";
-import { NotAvailable } from "@clawtrate/engine-client";
+import { USAGE_REFUSED } from "../../../packages/ui/src/settings/usage-chart.ts";
+import {
+  EngineRefusal,
+  NotAvailable,
+  OutcomeUnknownError,
+  pairedDevicesHost,
+  type EngineClient,
+} from "@clawtrate/engine-client";
 import {
   asOf,
   LIMITS_ERROR,
@@ -77,7 +87,19 @@ import type { Permission } from "../src/host/push.ts";
 import type { Push, PushChoices, PushKind } from "../src/push.ts";
 import { modifierOf, type Modifier } from "./expo-ui-modifiers.ts";
 
+type AlertChoice = { text: string; style?: string; onPress?: (name?: string) => Promise<void> };
 const native = vi.hoisted(() => ({
+  alert: vi.fn<(title: string, message: string, choices: AlertChoice[]) => void>(),
+  prompt:
+    vi.fn<
+      (
+        title: string,
+        message: undefined,
+        choices: AlertChoice[],
+        type: string,
+        name: string,
+      ) => void
+    >(),
   focus: vi.fn(),
   announce: vi.fn((_words: string, _options?: object) => {}),
   copy: vi.fn(),
@@ -97,6 +119,7 @@ const native = vi.hoisted(() => ({
 vi.mock("react-native", async () => {
   const { createElement } = await import("react");
   return {
+    Alert: { alert: native.alert, prompt: native.prompt },
     ActionSheetIOS: { showActionSheetWithOptions: native.sheet, dismissActionSheet: () => {} },
     ActivityIndicator: "ActivityIndicator",
     TextInput: "TextInput",
@@ -215,6 +238,7 @@ function settings(
     ? (more as Runtime)
     : ({
         ...(engine && { engine: true }),
+        client: { store: { get: () => ({ connection }) } },
         ...more,
         send,
         redact,
@@ -710,6 +734,261 @@ function pairedSettings(
   return { renderer, machines, one, two, second, open, add };
 }
 
+describe("Paired devices", () => {
+  const phone = { id: "phone", name: "Phone", createdAt: 1, lastSeenAt: 2, connected: true };
+  const laptop = { ...phone, id: "laptop", name: "Laptop", connected: false };
+
+  async function openDevices(rows: unknown = [phone, laptop], manage = true) {
+    const { renderer, one, two, second } = pairedSettings(true);
+    native.announce.mockClear();
+    native.alert.mockClear();
+    native.prompt.mockClear();
+    onTestFinished(() => {
+      act(() => renderer.unmount());
+      native.window.fontScale = 1;
+    });
+    const read = vi.fn(async (): Promise<unknown> => rows);
+    const call = vi.fn(async (): Promise<unknown> => null);
+    const connect = (change: Partial<ConnectionState>) =>
+      act(() =>
+        second.update((state) => ({ ...state, connection: { ...state.connection, ...change } })),
+      );
+    connect({ canManage: manage });
+    for (const runtime of [one, two]) {
+      const client = Object.assign(runtime.client, { read, call }) as unknown as EngineClient;
+      runtime.pairedDevices = pairedDevicesHost(() => ({ client, self: phone.id }));
+    }
+    const tap = (label: string) =>
+      byRole(renderer, "button", label)[0]!.props.onPress({ nativeEvent: {} });
+    const confirm = () =>
+      native.alert.mock.calls.at(-1)![2].find((button) => button.style === "destructive")!
+        .onPress!();
+    const save = (name: string) =>
+      native.prompt.mock.calls.at(-1)![2].find((button) => button.text === "Save")!.onPress!(name);
+    press(renderer, "gateway-details-open");
+    expect(read).not.toHaveBeenCalled();
+    press(renderer, "machine-open-2");
+    await act(async () => {});
+    expect(sectionTitles(renderer)).toContain("Paired devices");
+    return {
+      renderer,
+      read,
+      call,
+      connect,
+      tap,
+      confirm,
+      save,
+      text: () => shownText(renderer.root),
+    };
+  }
+
+  it("#8238: the phone identifies itself, names the team member and tells equal names apart even at the same second", async () => {
+    native.window.fontScale = 3.1;
+    const { renderer, text, tap, call } = await openDevices([
+      {
+        ...phone,
+        id: "other",
+        connected: false,
+        person: { name: "Member" },
+        by: { name: "Inviter" },
+      },
+      phone,
+    ]);
+    expect(text()).toContain("This device");
+    expect(text()).toContain("Member");
+    expect(text()).not.toContain("Inviter");
+    expect(text()).toContain("Last seen");
+    expect(text()).toContain("ID ending ther");
+    expect(text()).toContain("ID ending hone");
+    const remove = renderer.root.findAll(
+      (node) => String(node.type) === "Button" && nameOf(node).startsWith("Remove Phone"),
+    );
+    expect(remove).toHaveLength(1);
+    expect(nameOf(remove[0]!)).toContain("ID ending ther");
+    const label = remove[0]!.find((node) => String(node.type) === "Text");
+    expect(modifierOf(label.props, "frame")).toMatchObject({ minHeight: 44, maxWidth: Infinity });
+    expect(String(remove[0]!.parent!.type)).toBe("VStack");
+    tap(nameOf(remove[0]!));
+    expect(native.alert.mock.calls[0]![1]).toContain("ID ending ther");
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("#8238: a protected device explains the restriction and only mayRemove allows removal", async () => {
+    const { renderer, text, tap, confirm, call } = await openDevices([
+      { ...phone, cantChange: true, mayRemove: true },
+      { ...laptop, cantChange: true },
+      { ...laptop, id: "other", name: "Tablet", cantChange: true, mayRemove: true },
+    ]);
+    for (const label of [
+      "Rename Phone",
+      "Remove Phone",
+      "Rename Laptop",
+      "Remove Laptop",
+      "Rename Tablet",
+    ])
+      expect(byRole(renderer, "button", label)).toEqual([]);
+    expect(text()).toContain("permission to rename or remove this device");
+    expect(text()).toContain("permission to rename this device");
+    tap("Remove Tablet");
+    await act(confirm);
+    expect(call).toHaveBeenCalledExactlyOnceWith("device.revoke", { deviceId: "other" });
+  });
+
+  it("#8238: Rename checks the name, sends a trimmed change and reads back the engine's list", async () => {
+    const { renderer, tap, save, call, read, text } = await openDevices();
+    tap("Rename Phone");
+    expect(native.prompt.mock.calls[0]![4]).toBe("Phone");
+    await act(() => save(" Phone "));
+    tap("Rename Phone");
+    await act(() => save("a".repeat(61)));
+    expect(text()).toContain("That name can't be used.");
+    expect(call).not.toHaveBeenCalled();
+    read.mockResolvedValueOnce([{ ...phone, name: "New phone" }, laptop]);
+    tap("Rename Phone");
+    await act(() => save(" New phone "));
+    expect(call).toHaveBeenCalledExactlyOnceWith("device.rename", {
+      deviceId: "phone",
+      name: "New phone",
+    });
+    expect(text()).toContain("Renamed to New phone");
+    expect(byRole(renderer, "button", "Rename New phone")).toHaveLength(1);
+    expect(textOf(renderer.root.findByProps({ testID: "gateway-device" }))).toBe("New phone");
+  });
+
+  it("#8238: this iPhone keeps its confirmed new name when the list can't be read after it", async () => {
+    const { renderer, tap, save, read, text } = await openDevices();
+    read.mockRejectedValueOnce(new Error("lost"));
+    tap("Rename Phone");
+    await act(() => save("New phone"));
+    expect(text()).toContain("couldn't read the paired devices");
+    expect(textOf(renderer.root.findByProps({ testID: "gateway-device" }))).toBe("New phone");
+  });
+
+  it("#8238: Remove asks first, waits for confirmation from the engine, then refreshes and announces", async () => {
+    const { renderer, tap, confirm, call, read, text } = await openDevices();
+    const answer = Promise.withResolvers<void>();
+    call.mockReturnValueOnce(answer.promise);
+    tap("Remove Laptop");
+    expect(native.alert.mock.calls[0]).toMatchObject([
+      "Remove Laptop?",
+      `Laptop will no longer open the bots on ${titles(renderer)[0]}. To use it again, pair it with a new code.`,
+      [{ style: "cancel" }, { text: "Remove", style: "destructive" }],
+    ]);
+    expect(call).not.toHaveBeenCalled();
+    act(() => {
+      void confirm();
+    });
+    expect(call).toHaveBeenCalledExactlyOnceWith("device.revoke", { deviceId: "laptop" });
+    expect(said("Removed Laptop")).toBe(false);
+    read.mockResolvedValueOnce([phone]);
+    await act(async () => answer.resolve());
+    expect(said("Removed Laptop")).toBe(true);
+    expect(text()).not.toContain("Last seen");
+  });
+
+  it("#8238: no manage grant reads nothing, and a refused list has no retry", async () => {
+    const { renderer, read, connect, text } = await openDevices([], false);
+    expect(read).not.toHaveBeenCalled();
+    expect(text()).toContain("doesn't have permission to view");
+    read.mockRejectedValueOnce(new EngineRefusal("not allowed"));
+    connect({ canManage: true });
+    await act(async () => {});
+    expect(text()).toContain("doesn't have permission to view");
+    expect(byRole(renderer, "button", "Try again")).toEqual([]);
+    connect({ canManage: false, onlyReads: true });
+    await act(async () => {});
+    expect(text()).toContain("isn't marked as yours");
+  });
+
+  it("#8238: an unreadable list can be retried and a refused change never says Removed", async () => {
+    const { renderer, tap, confirm, read, call, text } = await openDevices(null);
+    expect(text()).toContain("couldn't read the paired devices");
+    read.mockResolvedValue([phone, laptop]);
+    await act(() => tap("Try again"));
+    read.mockResolvedValueOnce([phone, { ...laptop, cantChange: true }]);
+    call.mockRejectedValueOnce(new EngineRefusal("not allowed"));
+    tap("Remove Laptop");
+    await act(confirm);
+    expect(text()).toContain("Nothing changed.");
+    expect(byRole(renderer, "button", "Remove Laptop")).toEqual([]);
+    expect(said("Removed Laptop")).toBe(false);
+  });
+
+  it("#8238: an old confirmation sends nothing after a new list, a reconnect or loss of permission", async () => {
+    const { tap, confirm, save, call, connect, text } = await openDevices();
+    tap("Remove Laptop");
+    tap("Rename Phone");
+    await act(() => save("New phone"));
+    await act(confirm);
+    expect(text()).toContain("Nothing was sent.");
+    tap("Remove Laptop");
+    connect({ hello: 2 });
+    await act(confirm);
+    expect(text()).toContain("Nothing was sent.");
+    tap("Remove Laptop");
+    connect({ canManage: false });
+    await act(confirm);
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it("#8238: switching computers discards an open confirmation and a late answer, even with identical device ids", async () => {
+    const { renderer, tap, confirm, call, read, text } = await openDevices();
+    const answer = Promise.withResolvers<void>();
+    call.mockReturnValueOnce(answer.promise);
+    tap("Rename Phone");
+    const save = native.prompt.mock.calls[0]![2][1]!.onPress!;
+    tap("Remove Laptop");
+    act(() => {
+      void confirm();
+    });
+    back(renderer);
+    press(renderer, "machine-open-1");
+    await act(async () => {});
+    await act(() => save("Other phone"));
+    await act(async () => answer.resolve());
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(text()).not.toContain("Removed Laptop");
+    expect(said("Removed Laptop")).toBe(false);
+  });
+
+  it("#8238: a late list cannot replace another computer's devices or make its buttons stale", async () => {
+    const { renderer, read, tap, confirm, call, text } = await openDevices(null);
+    const late = Promise.withResolvers<unknown>();
+    read.mockReturnValueOnce(late.promise).mockResolvedValue([phone, laptop]);
+    act(() => {
+      void tap("Try again");
+    });
+    back(renderer);
+    press(renderer, "machine-open-1");
+    await act(async () => late.resolve([{ ...phone, name: "Old phone" }]));
+    expect(text()).not.toContain("Old phone");
+    tap("Remove Laptop");
+    await act(confirm);
+    expect(call).toHaveBeenCalledExactlyOnceWith("device.revoke", { deviceId: "laptop" });
+  });
+
+  it("#8238: losing the connection after sending leaves the removal unknown across reconnect", async () => {
+    const { tap, confirm, call, connect, read, text } = await openDevices();
+    const answer = Promise.withResolvers<void>();
+    call.mockReturnValueOnce(answer.promise);
+    tap("Remove Laptop");
+    act(() => {
+      void confirm();
+    });
+    connect({ status: "disconnected" });
+    await act(async () => answer.reject(new OutcomeUnknownError()));
+    expect(text()).toContain("couldn't confirm whether Laptop was removed");
+    read.mockResolvedValueOnce([phone]);
+    connect({ status: "connected", hello: 2 });
+    await act(async () => {});
+    expect(text()).toContain("couldn't confirm whether Laptop was removed");
+    expect(text()).not.toContain("Nothing changed.");
+    expect(said("Removed Laptop")).toBe(false);
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+});
+
 it("#3617: opened from a chat's Mark as yours, Settings shows this computer's page, and Back goes to Computers", () => {
   const { renderer } = pairedSettings(true, undefined, { atOwnMark: true });
   expect(titles(renderer)).toEqual(["Garden Mac 1"]);
@@ -1096,6 +1375,7 @@ describe("Settings' access on iPhone", () => {
 
 /** The figures the usage list and Pip's detail get on a read-only connection. */
 function readUsage(command: BridgeCommand): unknown {
+  if (command.type === "readUsageHistory") return null;
   if (command.type === "readUsageLimits")
     return parseLimits({
       updatedAt: 1000,
@@ -1243,6 +1523,7 @@ async function usageSettings(
       now?: number;
       turnLimitMinutes?: number;
       bots?: ClawtrateState["bots"];
+      tasksByBot?: ClawtrateState["tasksByBot"];
       connection?: Partial<ClawtrateState["connection"]>;
       engineAgents?: EngineAgent[];
       accounts?: ClawtrateState["accounts"];
@@ -1256,6 +1537,7 @@ async function usageSettings(
         ...state,
         ...(next.turnLimitMinutes && { turnLimitMinutes: next.turnLimitMinutes }),
         bots: next.bots ?? state.bots,
+        tasksByBot: next.tasksByBot ?? state.tasksByBot,
         connection: { ...state.connection, ...next.connection },
         ...(next.engineAgents && { engineAgents: next.engineAgents }),
         ...(next.accounts && { accounts: next.accounts }),
@@ -1488,6 +1770,57 @@ it("#4632: folding or opening the iPhone Duo mid-rename keeps the subscription's
     expect(renderer.root.findAll((node) => node.props.testID === "provider-rename-field")).toEqual(
       [],
     );
+  } finally {
+    screen.dispose();
+  }
+});
+
+it("#8274: folding keeps a subscription rename busy and a late save leaves the next rename alone", async () => {
+  let save = Promise.withResolvers<void>();
+  const screen = await usageSettings(
+    async (command) => (command.type === "setAccountLabel" ? save.promise : undefined),
+    undefined,
+    () => {},
+    true,
+  );
+  const { renderer } = screen;
+  const field = () => renderer.root.findByProps({ testID: "provider-rename-field" });
+  const duo = openDuo("vertical");
+  try {
+    await screen.render({
+      ...duo,
+      connection: { canManage: true },
+      accounts: {
+        ...twoPlans,
+        accounts: [
+          twoPlans.accounts[1]!,
+          { ...twoPlans.accounts[1]!, id: "claude:work", label: "Work" },
+        ],
+      },
+    });
+    await screen.button("providers-open");
+    press(renderer, "provider-rename-claude:work");
+    act(() => field().props.onChangeText("Studio"));
+    await screen.button("provider-rename-done");
+    await screen.render({
+      layout: { kind: "stack" },
+      shape: { ...duo.shape, width: 390, sizeClass: "compact" },
+    });
+    expect(field().props.editable).toBe(false);
+    await act(async () => save.reject(new Error(UNCONFIRMED)));
+    expect(field().props.editable).toBe(true);
+    expect(field().props.value).toBe("Studio");
+    expect(screen.text()).toContain(UNCONFIRMED);
+
+    save = Promise.withResolvers<void>();
+    await screen.button("provider-rename-done");
+    await screen.render({ visible: false });
+    await screen.render({ visible: true });
+    await screen.button("providers-open");
+    press(renderer, "provider-rename-claude:work");
+    act(() => field().props.onChangeText("Garden"));
+    await act(async () => save.resolve());
+    expect(field().props.value).toBe("Garden");
   } finally {
     screen.dispose();
   }
@@ -2430,6 +2763,8 @@ describe("Limits on iPhone", () => {
     await screen.button("week-save");
     expect(screen.writes()[0]).toMatchObject({ createdAt: 42 });
     await screen.render({ bots: [{ ...fern(saved), createdAt: 43, botSequence: 2 }] });
+    expect(() => screen.byId("week-tokens")).toThrow();
+    await screen.button("usage-bot-fern");
     await screen.button("week-limit-open");
     native.announce.mockClear();
     await act(async () => pending.resolve());
@@ -2477,7 +2812,12 @@ describe("Limits on iPhone", () => {
     const screen = await open({
       bot: fern(saved),
       minutes: 23,
-      connection: { canManage: false, cantSetTurnLimit: true, cantRunComputer: true },
+      connection: {
+        canOperate: true,
+        canManage: false,
+        cantSetTurnLimit: true,
+        cantRunComputer: true,
+      },
     });
     await screen.button("turn-limit-open");
     expect(screen.text()).toContain("Only the owner can change this.");
@@ -2487,6 +2827,7 @@ describe("Limits on iPhone", () => {
     await screen.weekly();
     expect(screen.text()).toContain("2,000 tokens");
     expect(screen.text()).toContain("Only an Owner or a Manager");
+    expect(screen.text()).not.toContain("Usage is no longer available.");
     expect(() => screen.byId("week-limit-open")).toThrow();
     expect(screen.send.mock.calls.map(([c]) => c.type)).toEqual(["readUsageLimits"]);
   });
@@ -2779,7 +3120,296 @@ describe("iPhone Settings on the engine", () => {
     expect(accessLine(engineReads, "admin").toJSON()).toBeNull();
   });
 
-  it("Usage reads only the limits, with no period or counts; a gateway still reads and shows its counts", async () => {
+  const bots = [
+    { id: "pip", name: "Pip", createdAt: 10, botSequence: 1 },
+    { id: "otto", name: "Otto" },
+  ] as Bot[];
+  const usage = (range: UsageHistory["range"], count = 42): UsageHistory => {
+    const starts = Array.from({ length: 5 }, (_, i) => USAGE_NOW + (i - 4) * 86_400_000);
+    const row = {
+      bucket: 3,
+      botId: "pip",
+      account: "codex:codex",
+      agent: "codex",
+      model: null,
+      runs: 1,
+      counted: 1,
+      partly: 0,
+      unreported: 0,
+      tokens: { read: count, written: 0, reread: 0 },
+    };
+    const zero = { ...row, tokens: { read: 0, written: 0, reread: 0 } };
+    return {
+      range,
+      starts,
+      countedFrom: starts[1]!,
+      rows: [
+        row,
+        { ...zero, bucket: 1, counted: 0, unreported: 1 },
+        { ...zero, bucket: 2 },
+        { ...row, botId: "otto", tokens: { read: 5, written: 0, reread: 0 } },
+      ],
+    };
+  };
+  async function trends(read: (range: UsageHistory["range"]) => Promise<UsageHistory | null>) {
+    const screen = await usageSettings(
+      async (command) =>
+        command.type === "readUsageHistory" ? read(command.range) : readUsage(command),
+      undefined,
+      undefined,
+      true,
+    );
+    onTestFinished(() => {
+      screen.dispose();
+    });
+    await screen.render({
+      connection: { engine: true, computer: "Garden Mac", scopes: ["read", "operate", "manage"] },
+      bots,
+      accounts: { ...initialState.accounts, accounts: [own("codex")] },
+    });
+    await screen.button("usage-open");
+    return screen;
+  }
+
+  it("#8279: one By bot list opens each bot's trend and weekly limit, with idle bots last", async () => {
+    const screen = await trends(async (range) => usage(range));
+    await screen.render({
+      bots: [
+        { ...bots[0]!, id: "early", name: "Early", weekLimit: null },
+        { ...bots[0]!, id: "late", name: "Late", weekLimit: null, createdAt: USAGE_NOW },
+        { ...bots[0]!, weekLimit: { tokens: 2000, pause: true, held: true } },
+        bots[1]!,
+      ],
+    });
+    const row = (id: string) => screen.byId(`usage-bot-${id}`);
+    expect(row("pip").props.accessibilityLabel).toMatch(/^Pip, Up to 2K tokens .*42$/);
+    expect(textOf(row("pip"))).toContain("Up to 2K tokens");
+    expect(row("early").props.accessibilityLabel).toBe("Early, No weekly limit, Not counted yet");
+    expect(row("late").props.accessibilityLabel).toBe("Late, No weekly limit, 0");
+    expect(screen.text()).toMatch(
+      /Limits.*By bot · Total tokens.*Pip.*Otto.*Early.*Late.*Recorded runs/,
+    );
+    await screen.button("usage-bot-pip");
+    expect(textOf(screen.byId("usage-history-total"))).toBe("42");
+    expect(screen.text()).toContain("2,000 tokens");
+    expect(() => row("pip")).toThrow();
+    await screen.back();
+    await screen.back();
+    for (const words of ["usage over time", "weekly limit", "history"]) {
+      searchSettings(screen.renderer, words);
+      expect(screen.byId("usage-open")).toBeDefined();
+    }
+  });
+
+  it("#8279: deleted bots open their history without weekly controls or a missing bot warning", async () => {
+    const screen = await trends(async (range) => {
+      if (range === "7d") throw new Error(USAGE_REFUSED);
+      const data = usage(range);
+      return { ...data, rows: data.rows.map((row) => ({ ...row, botId: null })) };
+    });
+    await screen.button(`usage-bot-${DELETED_BOTS}`);
+    expect(textOf(screen.byId("usage-history-total"))).toBe("47");
+    expect(screen.text()).not.toMatch(/no longer available|weekly limit/i);
+    expect(() => screen.byId("week-limit-open")).toThrow();
+    await act(async () => screen.byId("usage-range").props.onSelectionChange("7d"));
+    expect(screen.text().match(/no longer available/g)).toHaveLength(1);
+  });
+
+  it("#8279: the chart and VoiceOver distinguish missing hours or days from zero, by provider and by bot", async () => {
+    const screen = await trends(async (range) => usage(range));
+    const chart = () => screen.byId("usage-chart").props;
+    expect(screen.send).toHaveBeenCalledWith({
+      type: "readUsageHistory",
+      range: "30d",
+      timeZone: expect.any(String),
+      stamp: { gatewayId: "fixture", target: 1 },
+    });
+    expect(chart().accessibilityRole).toBe("adjustable");
+    expect(chart().accessibilityValue.text).toContain("Codex 47");
+    await act(async () => screen.byId("usage-grouping").props.onSelectionChange("bot"));
+    expect(chart().accessibilityValue.text).toContain("Pip 42, Otto 5");
+    for (const expected of ["Pip 0", "Pip not reported", "not counted yet"]) {
+      await act(async () =>
+        chart().onAccessibilityAction({ nativeEvent: { actionName: "decrement" } }),
+      );
+      expect(chart().accessibilityValue.text).toContain(expected);
+    }
+    await act(async () => chart().onLayout({ nativeEvent: { layout: { width: 230 } } }));
+    await act(async () => chart().onPress({ nativeEvent: { locationX: 230 } }));
+    expect(chart().accessibilityValue.text).toContain("Pip 42, Otto 5");
+    expect(screen.byId("usage-bot-pip").props.accessibilityLabel).toBe("Pip, 42");
+    await screen.button("usage-bot-pip");
+    expect(chart().accessibilityValue.text).toContain("Codex 42");
+    expect(() => screen.byId("usage-grouping")).toThrow();
+    onTestFinished(() => void (native.window.fontScale = 1));
+    native.window.fontScale = 3.1;
+    await screen.render(openDuo("vertical"));
+    expect(modifierOf(screen.byId("usage-range").props, "pickerStyle")).toBe("menu");
+    expect(chart().accessibilityValue.text).toContain("Codex 42");
+    await screen.back();
+    expect(chart().accessibilityValue.text).toContain("Pip 42, Otto 5");
+  });
+
+  it("#8279: an older engine and a refused role leave the plans and recorded runs alone", async () => {
+    for (const read of [
+      async () => null,
+      async () => {
+        throw new Error(USAGE_REFUSED);
+      },
+    ]) {
+      const screen = await trends(read);
+      expect(screen.byId("usage-runs-toggle")).toBeDefined();
+      expect(screen.byId("usage-plan-codex:codex")).toBeDefined();
+      expect(() => screen.byId("usage-range")).toThrow();
+      expect(screen.text()).not.toMatch(/Try again|Only a Manager|Reading what/);
+    }
+  });
+
+  it("#8279: the last range stays while a read is out, a failure offers Try again, and the current bot alone gets its figures", async () => {
+    const wait = Promise.withResolvers<UsageHistory>();
+    let calls = 0;
+    const screen = await trends(async (range) => {
+      if (range === "30d") return usage(range);
+      return ++calls === 1 ? wait.promise : usage(range, 88);
+    });
+    const total = () => textOf(screen.byId("usage-history-total"));
+    await act(async () => screen.byId("usage-range").props.onSelectionChange("7d"));
+    expect(total()).toBe("47");
+    expect(screen.text()).toContain("Showing 30d");
+    await screen.button("usage-bot-pip");
+    expect(total()).toBe("42");
+    await screen.back();
+    await screen.button("usage-bot-otto");
+    await act(async () => wait.reject(new Error("read failed")));
+    expect(screen.text()).toContain("Couldn't read what your bots used from Garden Mac.");
+    expect(total).toThrow();
+    expect(() => screen.byId("usage-chart")).toThrow();
+    await screen.button("usage-history-retry");
+    expect(total()).toBe("5");
+    await screen.back();
+    expect(total()).toBe("93");
+    await screen.button("usage-bot-pip");
+    expect(total()).toBe("88");
+  });
+
+  it("#8279: a replacement bot with the same id gets a new reading and leaves the old detail", async () => {
+    const wait = Promise.withResolvers<UsageHistory>();
+    let calls = 0;
+    const screen = await trends(async (range) => (++calls === 1 ? usage(range) : wait.promise));
+    await screen.button("usage-bot-pip");
+    expect(textOf(screen.byId("usage-history-total"))).toBe("42");
+    const replacement = { ...bots[0]!, name: "Cedar", botSequence: 2 };
+    await screen.render({ bots: [replacement, bots[1]!] });
+    expect(() => screen.byId("usage-history-total")).toThrow();
+    expect(shownText(screen.byId("usage-screen"))).not.toContain("Pip");
+    await act(async () => wait.resolve(usage("30d", 8)));
+    expect(screen.byId("usage-bot-pip").props.accessibilityLabel).toBe("Cedar, 8");
+    await screen.button("usage-bot-pip");
+    await screen.render({ bots: [{ ...replacement, name: "Oak" }, bots[1]!] });
+    expect(shownText(screen.byId("usage-screen"))).toContain("Oak");
+    expect(calls).toBe(2);
+    await screen.render({ bots: [{ ...replacement, createdAt: 11 }, bots[1]!] });
+    expect(calls).toBe(3);
+    expect(screen.byId("usage-grouping")).toBeDefined();
+  });
+
+  it("#8279: finished runs refresh the open trend at most once a minute", async () => {
+    vi.useFakeTimers({ now: USAGE_NOW });
+    onTestFinished(() => void vi.useRealTimers());
+    let calls = 0;
+    const screen = await trends(async (range) => {
+      if (++calls === 3) throw new Error("Read failed");
+      return usage(range, calls);
+    });
+    await screen.button("usage-bot-pip");
+    const task = {
+      key: "garden",
+      botId: "pip",
+      sessionId: null,
+      title: "Garden",
+      preview: null,
+      updatedAt: null,
+      unread: false,
+    };
+    const finish = async () => {
+      await screen.render({ tasksByBot: { pip: [{ ...task, status: "running" }] } });
+      await screen.render({ tasksByBot: { pip: [{ ...task, status: "idle" }] } });
+    };
+    await finish();
+    await finish();
+    await act(async () => void vi.advanceTimersByTime(59_999));
+    expect(calls).toBe(1);
+    await act(async () => void vi.advanceTimersByTime(1));
+    expect(textOf(screen.byId("usage-history-total"))).toBe("2");
+    await act(async () => void vi.advanceTimersByTime(120_000));
+    expect(calls).toBe(2);
+    await finish();
+    await act(async () => void vi.advanceTimersByTime(0));
+    expect(calls).toBe(3);
+    expect(textOf(screen.byId("usage-history-total"))).toBe("2");
+    expect(screen.byId("usage-history-retry")).toBeDefined();
+    await finish();
+    await act(async () => void vi.advanceTimersByTime(59_999));
+    expect(calls).toBe(3);
+    await act(async () => void vi.advanceTimersByTime(1));
+    expect(textOf(screen.byId("usage-history-total"))).toBe("4");
+  });
+
+  it("#8279: Usage opened before identification reads history on the first computer to answer that target only", async () => {
+    const screen = await usageSettings(
+      async (command) =>
+        command.type === "readUsageHistory" ? usage(command.range) : readUsage(command),
+      undefined,
+      undefined,
+      true,
+    );
+    onTestFinished(() => {
+      screen.dispose();
+    });
+    await screen.render({
+      connection: { engine: true, gatewayId: null, status: "connecting" },
+      bots,
+    });
+    await screen.button("usage-open");
+    expect(screen.send).not.toHaveBeenCalled();
+    await screen.render({ connection: { gatewayId: "first", status: "connected" } });
+    expect(textOf(screen.byId("usage-history-total"))).toBe("47");
+    await screen.render({ connection: { gatewayId: "second" } });
+    expect(screen.send.mock.calls.filter(([c]) => c.type === "readUsageHistory")).toHaveLength(1);
+    expect(() => screen.byId("usage-history-total")).toThrow();
+  });
+
+  it("#8279: a refusal after opening a bot's trend explains why the figures went away", async () => {
+    const screen = await trends(async (range) => {
+      if (range === "7d") throw new Error(USAGE_REFUSED);
+      return usage(range);
+    });
+    await screen.button("usage-bot-pip");
+    await act(async () => screen.byId("usage-range").props.onSelectionChange("7d"));
+    expect(screen.text()).toContain("Usage is no longer available.");
+    expect(() => screen.byId("usage-history-total")).toThrow();
+    expect(screen.text()).not.toContain("Try again");
+  });
+
+  it("#8279: reconnecting reads again and a late answer from another computer is discarded", async () => {
+    const wait = Promise.withResolvers<UsageHistory>();
+    let calls = 0;
+    const screen = await trends(async (range) => (++calls === 2 ? wait.promise : usage(range)));
+    expect(textOf(screen.byId("usage-history-total"))).toBe("47");
+    await screen.render({ connection: { connectedAt: 2 } });
+    expect(calls).toBe(2);
+    expect(() => screen.byId("usage-history-total")).toThrow();
+    await screen.render({ connection: { gatewayId: "second", target: 2, connectedAt: 3 } });
+    await act(async () => wait.resolve(usage("30d", 97)));
+    expect(screen.text()).not.toContain("102");
+    expect(() => screen.byId("usage-history-total")).toThrow();
+    await screen.render({ visible: false });
+    await screen.render({ visible: true });
+    await screen.button("usage-open");
+    expect(textOf(screen.byId("usage-history-total"))).toBe("47");
+  });
+
+  it("Usage keeps the gateway's period and counts off the engine", async () => {
     const engine = await usageSettings(undefined, undefined, undefined, true);
     try {
       await engine.button("usage-open");
@@ -3088,7 +3718,10 @@ describe("iPhone Settings on the engine", () => {
         usage: { ...initialState.usage!, limits },
       });
       await screen.button("usage-open");
-      expect(screen.send.mock.calls.map(([call]) => call.type)).toEqual(["readUsageLimits"]);
+      expect(screen.send.mock.calls.map(([call]) => call.type).sort()).toEqual([
+        "readUsageHistory",
+        "readUsageLimits",
+      ]);
       expect(screen.text()).not.toContain(LIMITS_LOADING);
       expect(textOf(screen.byId("usage-plan-codex:codex"))).toMatch(/^Your ChatGPT plan42% used/);
     } finally {
@@ -3206,6 +3839,7 @@ describe("iPhone Settings on the engine", () => {
 describe("Providers in iPhone Settings on the engine", () => {
   const connected = {
     ...initialState.connection,
+    gatewayId: "garden",
     status: "connected" as const,
     computer: "Garden Mac",
     canManage: true,
@@ -3260,6 +3894,141 @@ describe("Providers in iPhone Settings on the engine", () => {
     renderer.root.find(
       (node) => typeof node.type === "string" && node.props.testID === `provider-${id}`,
     ).props.accessibilityLabel as string;
+
+  const updatingOn = { ...connected, gatewayId: "fixture", target: 1 };
+  const old = {
+    agent: "claude",
+    state: "ready",
+    canUpdate: true,
+    programNeeds: "runs",
+    updateCommand: "update claude-code",
+  } as EngineAgent;
+
+  it("#8258: Subscriptions keeps one update across two plans, leaving the page and reopening on Duo, with a copyable command after failure", async () => {
+    const end = Promise.withResolvers<unknown>();
+    const screen = await usageSettings(
+      async (command) => (command.type === "updateAgent" ? end.promise : undefined),
+      undefined,
+      undefined,
+      true,
+    );
+    onTestFinished(() => {
+      native.window.fontScale = 1;
+      native.app.currentState = "active";
+      screen.dispose();
+    });
+    await screen.render({ accounts, connection: updatingOn, engineAgents: [old] });
+    await screen.button("providers-open");
+    const update = screen.byId("update-claude").props.onPress;
+    native.app.currentState = "background";
+    await screen.button("update-claude");
+    expect(screen.send.mock.calls.flat().some((each) => each.type === "updateAgent")).toBe(false);
+    native.app.currentState = "active";
+    await screen.button("update-claude");
+    await screen.back();
+    await act(async () => update({ nativeEvent: {} }));
+    native.window.fontScale = 3.12;
+    await screen.render(openDuo("horizontal"));
+    await screen.button("providers-open");
+    expect(screen.text()).toContain("Updating Claude Code…");
+    expect(
+      screen.send.mock.calls.flat().filter((each) => each.type === "updateAgent"),
+    ).toHaveLength(1);
+    await act(async () => end.resolve({ result: "failed", reason: "installer-failed" }));
+    expect(screen.text()).toContain("Claude Code didn't update.");
+    expect(textOf(screen.byId("update-claude"))).toBe("Try again");
+    const copy = screen.byId("update-copy-claude");
+    expect(copy.props.style({ pressed: false })).toContainEqual(
+      expect.objectContaining({ alignSelf: "stretch" }),
+    );
+    await screen.button("update-copy-claude");
+    expect(native.copy).toHaveBeenCalledWith(old.updateCommand, "Copied command");
+    await screen.button("update-check-claude");
+    expect(screen.send).toHaveBeenCalledWith({ type: "refreshAccounts", fresh: true });
+  });
+
+  it("#8258: switching computers during an update keeps its answer and its presses on the computer chosen in Settings", async () => {
+    const { renderer, one, two, second } = pairedSettings(true, openDuo("horizontal").layout);
+    onTestFinished(() => void act(() => renderer.unmount()));
+    const choose = (id: number) =>
+      act(() =>
+        renderer.root.findByProps({ testID: "settings-computer" }).props.onSelectionChange(id),
+      );
+    const end = Promise.withResolvers<{ result: "failed"; reason: "installer-failed" }>();
+    act(() => second.update((state) => ({ ...state, accounts, engineAgents: [old] })));
+    choose(2);
+    press(renderer, "providers-open");
+    vi.mocked(two.send).mockImplementationOnce(() => end.promise);
+    press(renderer, "update-claude");
+    choose(1);
+    native.announce.mockClear();
+    await act(async () => end.resolve({ result: "failed", reason: "installer-failed" }));
+    expect(one.send).not.toHaveBeenCalledWith({ type: "updateAgent", agent: "claude" });
+    expect(two.send).toHaveBeenCalledWith({ type: "updateAgent", agent: "claude" });
+    expect(said("Claude Code didn't update.")).toBe(false);
+    expect(shownText(renderer.root)).not.toContain("Claude Code didn't update.");
+    choose(2);
+    expect(shownText(renderer.root)).toContain("Claude Code didn't update.");
+  });
+
+  it("#8258: an unconfirmed update follows the computer through reconnect and a refusal leaves Try again and the command", async () => {
+    const end = Promise.withResolvers<unknown>();
+    let first = true;
+    const screen = await usageSettings(
+      async (command) => {
+        if (command.type !== "updateAgent") return;
+        if (!first) throw new Error("Refused.");
+        first = false;
+        return end.promise;
+      },
+      undefined,
+      undefined,
+      true,
+    );
+    onTestFinished(() => void screen.dispose());
+    await screen.render({ accounts, connection: updatingOn, engineAgents: [old] });
+    await screen.button("providers-open");
+    await screen.button("update-claude");
+    await screen.render({ connection: { status: "disconnected" } });
+    await act(async () => end.reject(Object.assign(new Error(), { name: "OutcomeUnknownError" })));
+    await screen.render({
+      connection: { status: "connected", connectedAt: 2 },
+      engineAgents: [{ ...old, updating: true }],
+    });
+    expect(screen.text()).toContain("Updating Claude Code…");
+    expect(screen.text()).not.toContain(ENGINE_UNCONFIRMED);
+    await screen.render({ engineAgents: [old] });
+    expect(screen.text()).toContain(ENGINE_UNCONFIRMED);
+    expect(screen.byId("update-copy-claude").props.accessibilityLabel).toContain(old.updateCommand);
+    await screen.button("update-claude");
+    expect(screen.text()).toContain("Claude Code didn't update.");
+    expect(textOf(screen.byId("update-claude"))).toBe("Try again");
+    expect(screen.byId("update-copy-claude").props.accessibilityLabel).toContain(old.updateCommand);
+  });
+
+  it("#8258: Subscriptions follows another device's update and shows only the engine's manual routes where it can't update", async () => {
+    const screen = await usageSettings(undefined, undefined, undefined, true);
+    onTestFinished(() => void screen.dispose());
+    await screen.render({
+      accounts,
+      connection: updatingOn,
+      engineAgents: [{ ...old, updateWaits: true }],
+    });
+    await screen.button("providers-open");
+    expect(screen.text()).toContain("Claude Code updates once the bots finish.");
+    await screen.render({ engineAgents: [{ ...old, updating: true }] });
+    expect(screen.text()).toContain("Updating Claude Code…");
+    expect(() => screen.byId("update-claude")).toThrow();
+    const { canUpdate: _canUpdate, ...manual } = old;
+    await screen.render({ engineAgents: [manual] });
+    expect(() => screen.byId("update-claude")).toThrow();
+    expect(screen.byId("update-copy-claude").props.accessibilityLabel).toContain(old.updateCommand);
+    await screen.render({ engineAgents: [{ ...manual, updateTo: "3.1" }] });
+    expect(screen.text()).toContain("Update it to version 3.1");
+    expect(() => screen.byId("update-copy-claude")).toThrow();
+    await screen.render({ engineAgents: [{ ...old, updateBroke: true }] });
+    expect(screen.text()).toContain("Claude Code didn't update, and now it doesn't start.");
+  });
 
   it("F-476 F-477: lists each agent's subscriptions with their state and the bots on each, and a bot opens", () => {
     const gateway = settings(vi.fn(), connected, null, () => {}, undefined, false, {}, extra);
@@ -3370,6 +4139,38 @@ describe("Providers in iPhone Settings on the engine", () => {
       expect(textOf(free("opencode:opencode")[0]!)).toBe("Not set up. Only the owner can do this.");
       expect(byRole(renderer, "button", "Use free models")).toEqual([]);
     });
+  });
+
+  it("#8262: Subscriptions tells a manager who can sign in to Kiro and offers no Sign in button", () => {
+    const { renderer } = settings(
+      vi.fn(async () => {}),
+      { ...connected, cantRunComputer: true },
+      null,
+      () => {},
+      undefined,
+      true,
+      {},
+      {
+        accounts: {
+          ...accounts,
+          accounts: [account("kiro:kiro", { status: "missing" })],
+          bindings: [],
+        },
+        engineAgents: [
+          {
+            agent: "kiro",
+            state: "not-signed-in",
+            signsInBy: "code",
+            signInCommand: "kiro-cli login",
+          } as EngineAgent,
+        ],
+      },
+    );
+    press(renderer, "providers-open");
+    expect(textOf(renderer.root.findByProps({ testID: "providers-sign-in-kiro" }))).toBe(
+      "Only the owner can do this.",
+    );
+    expect(byRole(renderer, "button", FIRST_RUN_WORDS.signIn)).toEqual([]);
   });
 
   it("#5615: a signed-out agent the engine signs in by a code has Sign in in place of its command, which asks how, sends the account chosen and shows the code; an engine from before keeps the command", async () => {
@@ -3693,6 +4494,27 @@ describe("Providers in iPhone Settings on the engine", () => {
     expect(
       renderer.root.findAll((node) => node.props.testID === "providers-sign-in-claude"),
     ).toEqual([]);
+  });
+
+  it("#8274: Done sends the last subscription name typed before redraw and keeps it on refusal", async () => {
+    const { renderer, send } = open(
+      vi.fn(async (command: BridgeCommand) => {
+        if (command.type === "setAccountLabel") throw new Error("That name is taken.");
+      }),
+    );
+    press(renderer, "providers-open");
+    press(renderer, "provider-rename-claude:work");
+    const field = () => renderer.root.findByProps({ testID: "provider-rename-field" }).props;
+    act(() => field().onChangeText("Studio"));
+    const draft = "Studio work ";
+    await act(async () => {
+      field().onChangeText(draft);
+      field().onSubmitEditing({ nativeEvent: { text: draft } });
+    });
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "setAccountLabel", label: "Studio work" }),
+    );
+    expect(field().value).toBe(draft);
   });
 
   it("F-476: renames an added subscription over the name it showed, and keeps a refusal's words", async () => {
@@ -4168,6 +4990,32 @@ describe("F-206: Notifications in iPhone Settings", () => {
     press(renderer, "notifications-open-settings");
     expect(native.openURL).toHaveBeenCalledExactlyOnceWith("app-settings:notifications");
     expect(byRole(renderer, "button", "Turn on notifications")).toEqual([]);
+    act(() => renderer.unmount());
+  });
+
+  it("#7457: the switch names the Lock Screen and Live Activities in a widget build", () => {
+    const { renderer } = open("granted", { on: createStore(false), set: vi.fn(), widgets: true });
+    press(renderer, "notifications");
+    expect(texts(renderer)).toContain(
+      "Turn on for notification previews, Lock Screen widgets, names in Live Activities and widget updates while the app is closed.",
+    );
+    act(() => renderer.unmount());
+  });
+
+  it("#7457: if the phone cannot hide widget words, the switch stays on and says so", async () => {
+    const on = createStore(true);
+    const set = vi.fn(on.set).mockImplementationOnce(() => {
+      throw new Error("unavailable");
+    });
+    const { renderer } = open("granted", { on, set, widgets: true });
+    press(renderer, "notifications");
+    await flip(renderer, "Show what bots say", false);
+    expect(theSwitch(renderer, "Show what bots say").props.isOn).toBe(true);
+    expect(texts(renderer)).toContain("This iPhone couldn't save this choice.");
+    expect(said("This iPhone couldn't save this choice.")).toBe(true);
+    await flip(renderer, "Show what bots say", false);
+    expect(theSwitch(renderer, "Show what bots say").props.isOn).toBe(false);
+    expect(texts(renderer)).not.toContain("This iPhone couldn't save this choice.");
     act(() => renderer.unmount());
   });
 

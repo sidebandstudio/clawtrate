@@ -133,6 +133,45 @@ it("#7632: a computer offline at the choice waits for its own successful set", a
   expect(computer("two").push.waiting.get()).toBe(false);
 });
 
+it("#8282: a computer that refused a pause waits for it, also once disconnected, until it takes one", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { computer } = phone();
+  const one = computer("one");
+  one.push.connected();
+  await vi.waitFor(() => expect(one.taken).toHaveLength(1));
+  one.refuse(1);
+  one.push.setDevice(Date.now() + 3_600_000);
+  await vi.waitFor(() => expect(one.push.waiting.get()).toBe(true));
+  const status = (status: "connected" | "disconnected") =>
+    one.store.update((state) => ({ ...state, connection: { ...state.connection, status } }));
+  status("disconnected");
+  expect(one.push.waiting.get()).toBe(true);
+  await vi.advanceTimersByTimeAsync(PUSH_RETRY_MS);
+  await vi.waitFor(() => expect(one.push.waiting.get()).toBe(false));
+
+  // The app closed before the computer said whether it took the pause.
+  status("connected");
+  one.refuse(1);
+  one.push.setDevice(Date.now() + 7_200_000);
+  expect(one.push.waiting.get()).toBe(false);
+  expect(computer("one").push.waiting.get()).toBe(true);
+  await vi.waitFor(() => expect(one.asked).toHaveLength(4));
+  await vi.advanceTimersByTimeAsync(PUSH_RETRY_MS);
+  await vi.waitFor(() => expect(one.push.waiting.get()).toBe(false));
+
+  // One that took the pause still holds it when a later change is refused, also after a relaunch.
+  one.refuse(1);
+  one.push.setKind("failed", false);
+  await vi.waitFor(() => expect(one.asked).toHaveLength(6));
+  expect(one.push.waiting.get()).toBe(false);
+  const again = computer("one");
+  again.refuse(1);
+  again.push.connected();
+  await vi.waitFor(() => expect(again.asked).toHaveLength(1));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(again.push.waiting.get()).toBe(false);
+});
+
 describe("#5925: notifications on an iPhone paired with two computers", () => {
   it("#5925: every computer is given the one address the sender keeps for this phone", async () => {
     const { sender, computer } = phone();
@@ -231,7 +270,7 @@ describe("#5925: notifications on an iPhone paired with two computers", () => {
   });
 });
 
-function widgetPhone() {
+function widgetPhone(showWords = vi.fn((_on: boolean) => true)) {
   const items = new Map<string, string>();
   const remove = vi.fn();
   const forgetNames = vi.fn(async () => {});
@@ -268,7 +307,12 @@ function widgetPhone() {
       forgetNames,
       forget: async () => {},
     },
-    widgets: { addListener, widgetPush, widgetToken: async () => "b2" },
+    widgets: {
+      showWords,
+      addListener,
+      widgetPush,
+      widgetToken: async () => "b2",
+    },
   };
   const push = createPush(
     host,
@@ -279,6 +323,47 @@ function widgetPhone() {
   const emit = addListener.mock.calls[0]![1];
   return { push, emit, registrations, store, call, host, widgetPush, remove, forgetNames };
 }
+
+it("#7457: unreadable widget settings retry on another computer and foreground until saved", () => {
+  const show = vi
+    .fn((_on: boolean) => true)
+    .mockReturnValueOnce(false)
+    .mockReturnValueOnce(false);
+  const { push, host, store, call } = widgetPhone(show);
+  const other = createPush(
+    host,
+    { call, store, onShell: () => () => {} },
+    { get: () => null, set: () => {} },
+    "office",
+  );
+  expect(show.mock.calls).toEqual([[true], [true]]);
+  push.foreground(false);
+  expect(show).toHaveBeenCalledTimes(2);
+  other.foreground(true);
+  push.foreground(true);
+  expect(show.mock.calls).toEqual([[true], [true], [true]]);
+});
+
+it("#7457: an unconfirmed widget change leaves the saved choice and brief key alone", () => {
+  const { push, host } = widgetPhone();
+  const forget = vi.spyOn(host.briefs!, "forget");
+  vi.mocked(host.widgets!.showWords).mockReturnValueOnce(false);
+  expect(() => push.showWords!.set(false)).toThrow();
+  expect(push.showWords!.on.get()).toBe(true);
+  expect(forget).not.toHaveBeenCalled();
+});
+
+it("#7457: widgets get the saved choice and each change immediately, even offline", () => {
+  const { push, host, store } = widgetPhone();
+  const show = host.widgets!.showWords;
+  expect(show).toHaveBeenCalledWith(true);
+  store.get().connection.status = "disconnected";
+  push.showWords!.set(false);
+  expect(show).toHaveBeenLastCalledWith(false);
+  push.showWords!.set(true);
+  expect(show).toHaveBeenLastCalledWith(true);
+  expect(push.showWords!.widgets).toBe(true);
+});
 
 it("#108: registers each activity token separately and gives its turn address only to a supporting engine", async () => {
   const { push, emit, registrations, store, call, host, widgetPush } = widgetPhone();

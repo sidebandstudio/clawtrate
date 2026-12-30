@@ -34,6 +34,8 @@ import {
   onSavedMachine,
   OTHER_WORDS,
   OtherComputerCover,
+  OtherComputerSheetProvider,
+  SshChoices,
   SavedWait,
   unreachedWords,
   WaitCard,
@@ -293,7 +295,7 @@ describe("Connect to another computer", () => {
       "This code has expired. Make a new one on that computer.",
     );
     expect(connectProblem({ kind: "used" }, "this Mac").line).toBe(
-      "This code couldn't be used. It may have been used already. Make a new one on that computer.",
+      "This code couldn't be used. It may have expired or been used already. Make a new one on that computer.",
     );
     expect(connectProblem({ kind: "unreachable", name: "studio" }, "this PC").line).toBe(
       "Can't reach studio from this PC.",
@@ -543,8 +545,13 @@ describe("Settings › Machines", () => {
       expect(card.split("It shows a different key than the one this Mac knows")).toHaveLength(2);
       expect(card).toContain("<details");
       expect(card).toContain(">-R</span>");
+      expect(card).not.toMatch(/Check name and user|Connect with a code/);
       expect(card).toContain(">Try again<");
     }
+    // An inconclusive retry leaves the changed-key warning in force.
+    const unclear = drawn({ state: "ssh-failed" });
+    expect(unclear).toContain("It shows a different key than the one this Mac knows");
+    expect(unclear).not.toMatch(/Check name and user|Connect with a code/);
     // Try again found it off: said under the card's own title.
     const off = drawn({ state: "unreachable" });
     expect(off).toContain("This may not be studio.");
@@ -556,14 +563,44 @@ describe("Settings › Machines", () => {
       renderToStaticMarkup(
         createElement(BridgeProvider, {
           bridge: bridgeOf({ ...initialState, connection }),
-          children: createElement(OtherComputerCover, {
-            state: { connection, discovery: initialState.discovery },
+          children: createElement(OtherComputerSheetProvider, {
+            here: "this Mac",
+            onSsh: () => {},
+            children: createElement(OtherComputerCover, {
+              state: { connection, discovery: initialState.discovery },
+            }),
           }),
         }),
       ),
     );
 
-  it("#6053: the window gives the add steps for a locked SSH key and an open chat points to them", () => {
+  it("#7174: checking the saved SSH name opens it with the user and sends nothing", () => {
+    const onSsh = vi.fn();
+    const bridge = { ...bridgeOf(initialState), invoke: vi.fn(), send: vi.fn() };
+    let drawn!: ReturnType<typeof create>;
+    act(() => {
+      drawn = create(
+        createElement(BridgeProvider, {
+          bridge,
+          children: createElement(OtherComputerSheetProvider, {
+            here: "this Mac",
+            onSsh,
+            children: createElement(SshChoices, { target: "sam@homelab" }),
+          }),
+        }),
+      );
+    });
+    const check = drawn.root
+      .findAllByType("button")
+      .find((each) => each.children[0] === "Check name and user");
+    act(() => check!.props.onClick());
+    expect(onSsh).toHaveBeenCalledExactlyOnceWith("sam@homelab");
+    expect(bridge.invoke).not.toHaveBeenCalled();
+    expect(bridge.send).not.toHaveBeenCalled();
+    act(() => drawn.unmount());
+  });
+
+  it("#6053 #7863: the window gives the add's words for a locked SSH key and an open chat points to them", () => {
     const refused = (here: string, gaveUp: WaitGaveUp) =>
       studio({
         status: "reconnecting",
@@ -574,35 +611,42 @@ describe("Settings › Machines", () => {
         },
         wait: { since: 1, failed: 1, gaveUp },
       });
-    const connection = refused("this PC", { why: "sign-in-failed", passphrase: true });
     const result = { state: "sign-in-failed", why: "passphrase" };
-    const add = stopWords(
-      { name: "studio", step: "connected", status: "stopped", results: {} },
-      { call: "reach", result },
-      "this PC",
-      false,
-    );
-    const html = cover(connection);
-    const text = html.replace(/<[^>]+>/g, "");
-    expect(text).toContain(add.title);
-    expect(text).toContain(lineText(add.line!));
-    expect(text).toContain(lineText(add.info!));
-    expect(text).toContain(add.code!);
-    expect(html).toContain('aria-label="Copy command"');
-    expect(html).toContain(">Try again<");
-    expect(html).not.toContain("Terminal");
     const strip = (connection: ConnectionState) =>
       stripFor({ ...initialState, connection }, "dropped", null, "unreached");
-    expect(strip(connection)).toMatchObject({
-      text: "Your SSH key for studio needs its passphrase",
-      more: null,
-      action: "computer",
-    });
+    for (const here of ["this Mac", "this PC"]) {
+      const connection = refused(here, { why: "sign-in-failed", passphrase: true });
+      const add = stopWords(
+        { name: "studio", step: "connected", status: "stopped", results: {} },
+        { call: "reach", result },
+        here,
+        false,
+      );
+      const [main, ways] = cover(connection).split("<details");
+      const text = main!.replace(/<[^>]+>/g, "");
+      expect(text).toContain(add.title);
+      expect(text).toContain(lineText(add.line!));
+      expect(text).toMatch(/Connect with a code\s*Check again/);
+      expect(main).not.toContain("Try again");
+      expect(main).not.toContain("Copy command");
+      // Windows alone has commands, and only there.
+      if (here === "this Mac") expect(ways).toBeUndefined();
+      else expect(ways!.replace(/<[^>]+>/g, "")).toContain(add.others!.code);
+      expect(strip(connection)).toMatchObject({
+        text: "Your SSH key for studio is locked",
+        more: null,
+        action: "computer",
+      });
+    }
     for (const here of ["this Mac", "this computer", "this PC"]) {
       const unknown = refused(here, { why: "sign-in-failed" });
-      const line = "Check that ssh box works in Terminal, then press Try again.";
-      expect(cover(unknown).replace(/<[^>]+>/g, "")).toContain(line);
-      expect(strip(unknown)).toMatchObject({ more: line, action: "tryAgain" });
+      const [main, ways] = cover(unknown).split("<details");
+      expect(main).toContain("studio refused the sign-in.");
+      expect(main).toContain("Check name and user");
+      expect(main).toContain("Connect with a code");
+      expect(main).not.toContain("Terminal");
+      expect(ways?.replace(/<[^>]+>/g, "")).toContain("ssh box");
+      expect(strip(unknown)).toMatchObject({ more: null, action: "computer" });
     }
   });
 
@@ -832,7 +876,7 @@ describe("Settings › Machines", () => {
       });
       expect(words({ why: "key-not-kept" })?.title).toBe("Can't check studio's key");
       expect(lineText(words({ why: "sign-in-failed" })!.line)).toBe(
-        "Check that ssh studio works in Terminal, then press Try again.",
+        "Clawtrate tried studio over SSH.",
       );
       const key = { why: "key", found: "none" } as const;
       expect(words(key)).toMatchObject({
@@ -905,8 +949,12 @@ describe("Settings › Machines", () => {
       expect(words({ why: "unreachable" }).title).toBe("Can't reach Den.");
       expect(words({ why: "sign-in-failed" }).title).toContain("Den");
       expect(lineText(words({ why: "sign-in-failed" }).line)).toBe(
-        "Check that ssh homelab works in Terminal, then press Try again.",
+        "Clawtrate tried homelab over SSH.",
       );
+      expect(words({ why: "sign-in-failed" })).toMatchObject({
+        checkSsh: "homelab",
+        others: { code: "ssh homelab" },
+      });
       expect(words({ why: "host-unknown" }).title).toBe("Den is waiting for your OK.");
       const kept = words({ why: "key-not-kept" });
       expect(kept.title).toBe("Can't check Den's key");

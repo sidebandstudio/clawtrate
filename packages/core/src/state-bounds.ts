@@ -2223,6 +2223,7 @@ const task = flagged<Task>()({
   }),
   lastRun: object<NonNullable<Task["lastRun"]>>()({ id: ID, status: ENUM, asks: FLAG }),
   waitsFor: ID,
+  sendsApart: FLAG,
   activityAt: NUMBER,
   askedFromChat: ID,
   teamPreviewBy: object<NonNullable<Task["teamPreviewBy"]>>()({
@@ -2857,6 +2858,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
         agents: list(8, ENUM),
         limited: FLAG,
       }),
+      moveLink: object<NonNullable<WorkMachine["moveLink"]>>()({ id: ID, bots: NUMBER }),
       bringing: FLAG,
       sendsFiles: FLAG,
       canDuplicate: FLAG,

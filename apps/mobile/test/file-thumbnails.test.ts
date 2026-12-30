@@ -11,6 +11,9 @@ import { documentThumbnails } from "../src/presentation/document-previews.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native", async () => {
   const motion = (await import("./animated-native.ts")).animatedNative();
   return {
