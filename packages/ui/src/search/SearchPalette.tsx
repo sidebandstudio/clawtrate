@@ -217,6 +217,8 @@ type Row = {
   drag?: { key: string; link: string };
   /** The key of the chat it is, or is in: it can be settled or deleted elsewhere. */
   chat?: string | undefined;
+  /** A bot or chat on another computer, which can drop out of the list while selected. */
+  remote?: true;
   /** Its name or its message has the query's words as typed, not inside longer words: ranked first. */
   exact?: true;
   /** A bot or task named by the query itself: first of all. */
@@ -529,8 +531,8 @@ export function SearchPalette({
   const [activeKey, setActiveKey] = useState<string | null>(null);
   /** The person moved the active row, by key or pointer, since the text last changed. */
   const chose = useRef(false);
-  /** The active row's chat, kept for when the row goes. */
-  const activeChat = useRef<string | undefined>(undefined);
+  /** The selected result can disappear while its chat is checked or its computer is away. */
+  const selected = useRef<Pick<Row, "chat" | "remote">>({});
   const [opening, setOpening] = useState<Opening | null>(null);
   const [fileNote, setFileNote] = useState<string | null>(null);
   const [said, setSaid] = useState("");
@@ -1416,6 +1418,7 @@ export function SearchPalette({
         if (findIn(bot.name, query))
           botRows.push({
             key: `bot:${homeId}:${bot.id}`,
+            remote: true,
             kind: "bot",
             name: `${botRowName(bot)}, on ${on}`,
             lead: <Avatar bot={bot} />,
@@ -1492,6 +1495,7 @@ export function SearchPalette({
         const name = names.get(bot.id) ?? bot.name;
         taskRows.push({
           key: `task:${homeId}:${task.key}`,
+          remote: true,
           kind: "task",
           name: taskRowName(task.title, `${name} on ${on}`, rowTime(task.updatedAt)),
           lead: <Avatar bot={bot} />,
@@ -2263,19 +2267,19 @@ export function SearchPalette({
   const options = view.options;
   const preferred = choosing ? `theme:${current}` : null;
   const held = options.find((row) => row.key === (activeKey ?? preferred));
-  // The active row went because its chat was settled or deleted elsewhere: no other row takes its
-  // place, or Enter would act on one nobody chose. It is active again if it comes back.
+  // If a chat or computer goes away, Enter waits for the same row or a new choice.
+  // Another computer can have the same chat key as this one.
   const away =
     !held &&
     activeKey !== null &&
-    activeChat.current !== undefined &&
-    !taskByKey.has(activeChat.current);
+    (selected.current.remote ||
+      (selected.current.chat !== undefined && !taskByKey.has(selected.current.chat)));
   const active = held ?? (away ? null : (options[0] ?? null));
   // The active row is held by identity, so a group filling in above it does not move it; only an
   // exact match arriving first takes its place, until the person moves it themselves.
   const first = options[0];
   const select = useCallback((row: Row) => {
-    activeChat.current = row.chat;
+    selected.current = row.remote ? { remote: true } : { chat: row.chat };
     setActiveKey(row.key);
   }, []);
   useEffect(() => {
