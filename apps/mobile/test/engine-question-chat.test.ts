@@ -1424,6 +1424,84 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
     expect(all(renderer, "send-as-answer")).toHaveLength(0);
   });
 
+  it("#8271: closing two previews never hands the first answer to the second question", async () => {
+    const { renderer, chat } = await askAgain();
+    const own = (index: number) => press(all(renderer, "question-own")[index]!);
+    await focusField(renderer);
+    await own(0);
+    await press(one(renderer, "answer-clear"));
+    await own(1);
+    await press(one(renderer, "answer-clear"));
+    expect(one(renderer, "composer-field").props.value).toBe("Follow the river");
+    await own(1);
+    expect(one(renderer, "composer-field").props.value).toBe("");
+    expect(all(renderer, "send")).toHaveLength(0);
+    await own(0);
+    await press(one(renderer, "send"));
+    await settle(() => chat.sent("request.answer").length === 1);
+    expect(chat.sent("request.answer")).toMatchObject([
+      { requestId: "route", answer: { text: "Follow the river" } },
+    ]);
+  });
+
+  it("#8271: choosing an option keeps the unused words through another question and a restart", async () => {
+    const { renderer, chat, runtime, storage } = await askAgain();
+    await press(all(renderer, "question-own")[0]!);
+    await press(one(renderer, "question-option-A"));
+    await waitForScreen(() => all(renderer, "question-own").length === 1);
+    await press(one(renderer, "question-own"));
+    expect(one(renderer, "composer-field").props.value).toBe("");
+    await act(async () => renderer.unmount());
+    await runtime.drafts.saveBeforePairing();
+    const drafts = createDrafts(storage, chat.me.client.store);
+    await drafts.ready;
+    const { renderer: again } = await drawAppearing(chat, chatScreen(chat), {
+      runtime: chat.runtime({ drafts }),
+      createNodeMock,
+    });
+    await focusField(again);
+    await press(one(again, "answer-clear"));
+    expect(one(again, "composer-field").props.value).toBe("Follow the river");
+    await press(one(again, "question-own"));
+    expect(one(again, "composer-field").props.value).toBe("");
+  });
+
+  it("#8271: switching, closing and settling questions keeps each unsent answer or sends it to its own question", async () => {
+    for (const end of ["option", "dismiss", "send"]) {
+      const { renderer, chat } = await askAgain();
+      await focusField(renderer);
+      const own = (index: number) => press(all(renderer, "question-own")[index]!);
+      const field = () => one(renderer, "composer-field").props;
+      await act(async () => field().onChangeText("Sandwiches"));
+      await own(0);
+      await press(one(renderer, "answer-clear"));
+      await own(1);
+      expect(field().value).toBe("Sandwiches");
+      await own(0);
+      expect(field().value).toBe("Follow the river");
+      if (end === "send") await press(one(renderer, "send"));
+      else {
+        await own(1);
+        await press(all(renderer, end === "option" ? "question-option-A" : "question-dismiss")[0]!);
+      }
+      await waitForScreen(() => all(renderer, "question-own").length === 1);
+      expect(field().value).toBe("Sandwiches");
+      await press(one(renderer, "send"));
+      await waitForScreen(() => all(renderer, "question-own").length === 0);
+      expect(chat.sent("request.answer").at(-1)).toMatchObject({
+        requestId: "meal",
+        answer: { text: "Sandwiches" },
+      });
+      if (end === "send") {
+        expect(chat.sent("request.answer")[0]).toMatchObject({
+          requestId: "route",
+          answer: { text: "Follow the river" },
+        });
+        expect(field().value).toBe("");
+      } else expect(field().value).toBe("Follow the river");
+    }
+  });
+
   it("#8271: a late Send as the answer press cannot take another question's draft", async () => {
     const drawn = await askAgain();
     const { renderer, chat } = drawn;

@@ -279,7 +279,6 @@ import {
   type ShownRow,
 } from "../presentation/outbox.ts";
 import { oldestPending } from "../../../../packages/ui/src/cards/placement.ts";
-import { draftOf, typedDraft } from "../../../../packages/ui/src/cards/question-draft.ts";
 import { answerTarget, CLOSED_SECRET, questionKey } from "../question-drafts.ts";
 import { answersHere, withQuestions } from "../presentation/questions.ts";
 import { QuoteJumpContext, SentReplyQuotes, useQuoteMark } from "../components/ReplyQuotes.tsx";
@@ -1624,16 +1623,16 @@ export function Chat({
       ? answerMode.card
       : null;
   const secret = useSyncExternalStore(drafts.subscribe, () => drafts.secret(draftKey));
-  // Words set aside for an answer come back once the box answers nothing and is empty: the
-  // question was answered or closed, Clear was pressed, or the box turned to a message. Not
-  // before the chat is read, as after a relaunch: its question may still be open.
-  const aside = useSyncExternalStore(drafts.subscribe, () =>
-    drafts.get(draftKey) ? "" : drafts.aside(draftKey),
+  // An empty box can return to the waiting question without a press, also on reopening.
+  // Wait for the chat before deciding which questions have ended.
+  const parked = useSyncExternalStore(
+    drafts.subscribe,
+    () => !drafts.get(draftKey) && (!!drafts.aside(draftKey) || drafts.hasOtherAnswers(draftKey)),
   );
-  const backNow = answering || !ready ? "" : aside;
-  useEffect(() => {
-    if (backNow) drafts.set(draftKey, backNow, undefined, undefined, null);
-  }, [backNow, drafts, draftKey]);
+  useLayoutEffect(() => {
+    if (parked && ready && transcript)
+      drafts.switchAnswer(draftKey, transcript.questions, answering?.id ?? null);
+  }, [parked, ready, transcript, drafts, draftKey, answering?.id]);
   const tightAnswer = previewId && keyboardHeight > 0 && accessibilitySize(fontScale);
   // The answer bar or Answer takes the reply bar's place: a reply would go unseen, or as the answer.
   const replies = !previewId && !(answerMode && !extras && !filesAttached);
@@ -1663,24 +1662,10 @@ export function Chat({
       : undefined,
   });
   const targetId = previewId ?? answerMode?.card.id;
-  const answerEntry = useSyncExternalStore(targetId ? questions.subscribe : drafts.subscribe, () =>
-    targetId ? questions.get(questionKey(draftKey, targetId)) : null,
+  const sendingAnswer = useSyncExternalStore(
+    targetId ? questions.subscribe : drafts.subscribe,
+    () => !!targetId && questions.get(questionKey(draftKey, targetId)).sending,
   );
-  const sendingAnswer = !!answerEntry?.sending;
-  // The waiting run can regain the box without a press when a late answer goes through.
-  useLayoutEffect(() => {
-    if (
-      !answering ||
-      !answerEntry ||
-      drafts.get(draftKey) ||
-      answering.questions.some((item) => item.secret)
-    )
-      return;
-    const words = draftOf(answerEntry.choices, answering.questions[0]!.id).own;
-    if (!words) return;
-    drafts.set(draftKey, words, undefined, undefined, answering.id);
-    questions.update(questionKey(draftKey, answering.id), (now) => ({ ...now, choices: {} }));
-  }, [answering, answerEntry, drafts, draftKey, questions]);
   // The card Answer or Own answer was pressed on: it comes into view once the keyboard leaves it
   // room (`revealAnswered`), unless the reader drags first or the box no longer answers it.
   const answerAsked = useRef<string | null>(null);
@@ -1691,31 +1676,11 @@ export function Chat({
     if (drafts.secret(draftKey) && !(active && from === id)) return;
     // Focusing the field while a turn waits must not keep an empty answer open after Stop.
     setOwn(active ? { draftKey, id, waitingId } : null);
-    let words = drafts.get(draftKey);
-    if (active && from && from !== id) {
-      const previous = transcript?.questions.find((card) => card.id === from);
-      if (previous?.status === "pending" && !previous.questions.some((item) => item.secret))
-        questions.update(questionKey(draftKey, from), (now) => ({
-          ...now,
-          choices: { [previous.questions[0]!.id]: typedDraft(words) },
-          keepOwn: true,
-        }));
-      words = "";
-    }
-    // The box's message waits aside while it answers, and comes back in front of a message.
-    const question = transcript?.questions.find((card) => card.id === id);
-    const parks =
-      active &&
-      words !== "" &&
-      from === null &&
-      (question?.questions.some((item) => item.secret) || drafts.separateFor(draftKey) !== id);
-    const aside = [drafts.aside(draftKey), parks ? words : ""].filter(Boolean).join("\n");
-    drafts.set(
+    drafts.switchAnswer(
       draftKey,
-      parks ? "" : active ? words : [aside, words].filter(Boolean).join("\n"),
-      undefined,
-      undefined,
-      active ? (aside ? { answer: id, aside } : id) : { separateFor: id },
+      transcript?.questions ?? [],
+      active ? id : null,
+      active ? undefined : id,
     );
     answerAsked.current = active ? id : null;
     if (!active) return;

@@ -39,11 +39,17 @@ import type {
   ConnectionState,
   KeyValueStore,
   MenuRow,
+  QuestionCard,
   ReplyQuote,
 } from "@clawtrate/core";
 import { createQuestionDrafts, type CardWords, type QuestionDrafts } from "./question-drafts.ts";
 import { COMPOSER_WORDS } from "./presentation/composer.ts";
 import type { ReplyTarget } from "./presentation/message-actions.ts";
+import {
+  draftOf,
+  typedDraft,
+  type Drafts as Choices,
+} from "../../../packages/ui/src/cards/question-draft.ts";
 import { sentText } from "../../../packages/ui/src/menu-rows.ts";
 
 /** The stored item that holds every draft, oldest first. */
@@ -162,17 +168,19 @@ export type KeptEdit = {
   at?: number;
 };
 
-/**
- * The words answer this question. Typed for a secret (`secret`), they never go as a message
- * while there are any, and live only while the app runs; `aside` holds the words the box held
- * before, an ordinary draft that comes back once the answer is done with (#5923). Emptied, an
- * answer keeps only what it set aside.
- */
-type Answering = { answer: string; secret?: true; aside?: string; chooseBot?: true };
-const parked = ({ answer, aside, chooseBot }: Answering): Answering | null =>
-  aside ? { answer, aside, ...(chooseBot && { chooseBot }) } : null;
-// Closing the preview is a choice about one question, even before the first word.
-type DraftQuestion = string | Answering | { separateFor: string } | null;
+// A message, visible or set aside, can resume only its original question. Mixed words
+// (owner: null) stay a message. The other answers survive their cards until returned.
+type Saved = { owner?: string | null | undefined; others?: Choices | undefined };
+/** A secret lives only while the app runs. Emptying the field keeps what it set aside. */
+type Answering = Saved & { answer: string; secret?: true; aside?: string; chooseBot?: true };
+type Separate = Saved & { separateFor: string | null };
+type DraftQuestion = string | Answering | Separate | null;
+const parked = ({ answer, aside, chooseBot, owner, others }: Answering): DraftQuestion =>
+  aside
+    ? { answer, aside, ...(chooseBot && { chooseBot }), owner, others }
+    : others
+      ? { separateFor: null, others }
+      : null;
 const answerOf = (saved: DraftQuestion | undefined): Answering | null =>
   typeof saved === "string" ? { answer: saved } : saved && "answer" in saved ? saved : null;
 /** Words set aside together, each on lines of its own. */
@@ -182,24 +190,31 @@ type Draft = { text: string; chip: MenuRow | null; question: DraftQuestion; app:
 
 /** Merge by destination before combining any words. Only answers to the same question go together. */
 function combine(parts: readonly Draft[], field = parts.at(-1)!): Draft {
+  const saved: Saved = {};
+  for (const { question } of parts)
+    if (typeof question === "object" && question?.others)
+      saved.others = { ...saved.others, ...question.others };
   const answering =
     answerOf(field.question) ??
     answerOf(parts.findLast((part) => part.text && answerOf(part.question))?.question);
   if (answering) {
-    const question: Answering = { answer: answering.answer };
+    const question: Answering = { ...saved, answer: answering.answer };
     if (answering.secret) question.secret = true;
     const replies: string[] = [];
     const aside: string[] = [];
     const apps = new Set<string | null>();
     for (const part of parts) {
       const to = answerOf(part.question);
+      const owner = typeof part.question === "object" ? part.question?.owner : undefined;
       if (to?.aside) {
+        question.owner = aside.length ? null : owner;
         aside.push(to.aside);
         apps.add(part.app);
       }
       if (to?.chooseBot || part.chip?.kind === "bot") question.chooseBot = true;
       if (to?.answer === answering.answer) replies.push(part.text);
       else if (!to?.secret && (part.text.trim() || part.chip)) {
+        question.owner = aside.length ? null : (to?.answer ?? owner);
         aside.push(bodyOf(part.chip, part.text));
         apps.add(part.app);
       }
@@ -213,8 +228,14 @@ function combine(parts: readonly Draft[], field = parts.at(-1)!): Draft {
     return { words: to?.aside ?? text, chip: to?.chooseBot ? CHOOSE_BOT : chip, app };
   });
   const message = returnedDraft(parts.at(-1)!, back);
-  const closed = parts.findLast(({ question }) => question && !answerOf(question));
-  return { ...message, question: closed?.question ?? null, app: message.app ?? null };
+  const closed = parts
+    .map(({ question }) => question)
+    .findLast((q): q is Separate => !!q && typeof q === "object" && "separateFor" in q);
+  const question =
+    closed || saved.others
+      ? { ...saved, separateFor: closed?.separateFor ?? null, owner: null }
+      : null;
+  return { ...message, question, app: message.app ?? null };
 }
 
 export type DraftPreview = { text: string; at: number };
@@ -242,6 +263,13 @@ export type Drafts = {
   ): void;
   app(key: string): string | null;
   questionId(key: string): string | null;
+  switchAnswer(
+    key: string,
+    cards: readonly QuestionCard[],
+    target: string | null,
+    close?: string,
+  ): void;
+  hasOtherAnswers(key: string): boolean;
   separateFor(key: string): string | null;
   /** The draft's words were typed for a secret (`Answering`). */
   secret(key: string): boolean;
@@ -483,10 +511,19 @@ function parse(value: string | null): Kept {
         .filter((entry): entry is [string, string] => words(entry[1]) || entry[1] === "")
         .map(([key, text]) => {
           const question = answers[key];
-          if (record(question) && words(question.separateFor))
-            return [key, text, { separateFor: question.separateFor }];
-          if (record(question) && words(question.answer)) {
-            const to: Answering = { answer: question.answer };
+          if (!record(question)) return [key, text, words(question) ? question : null];
+          const saved: Saved = {};
+          if (question.owner === null || words(question.owner)) saved.owner = question.owner;
+          if (record(question.others))
+            saved.others = Object.fromEntries(
+              Object.entries(question.others).flatMap(([id, draft]) =>
+                record(draft) && words(draft.own) ? [[id, typedDraft(draft.own)]] : [],
+              ),
+            );
+          if (words(question.separateFor) || question.separateFor === null)
+            return [key, text, { ...saved, separateFor: question.separateFor }];
+          if (words(question.answer)) {
+            const to: Answering = { ...saved, answer: question.answer };
             if (words(question.aside)) {
               to.aside = question.aside;
               if (question.chooseBot === true) to.chooseBot = true;
@@ -494,7 +531,7 @@ function parse(value: string | null): Kept {
             // Kept by a build that kept words typed for a secret: those go, as at any launch.
             return [key, question.secret === true ? "" : text, to];
           }
-          return [key, text, words(question) ? question : null];
+          return [key, text, null];
         }),
       held: (Array.isArray(kept.held) ? kept.held : []).flatMap((each): Kept["held"] => {
         if (!Array.isArray(each) || !words(each[0])) return [];
@@ -807,7 +844,11 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       return;
     }
     const emptied = text ? null : answerOf(question);
-    const kept = emptied ? parked(emptied) : question;
+    const kept = emptied
+      ? parked(emptied)
+      : !text && typeof question === "object" && question?.owner !== undefined
+        ? { ...question, owner: undefined }
+        : question;
     if (kept) answers.set(key, kept);
     else answers.delete(key);
     drafts.delete(key);
@@ -940,7 +981,12 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
         const prefill =
           taskOf(key).startsWith("app:") && typed?.text === COMPOSER_WORDS.newAppStart;
         const chip = keptChips.get(key) ?? null;
-        if (text || chip || answerOf(question)?.aside) {
+        if (
+          text ||
+          chip ||
+          (typeof question === "object" && question?.others) ||
+          answerOf(question)?.aside
+        ) {
           const both = combine([
             { text, chip, question, app: words(app) ? app : null },
             {
@@ -1197,6 +1243,62 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       void write();
       notify();
     },
+    hasOtherAnswers: (key) => !!separate(key)?.others,
+    switchAnswer(key, cards, target, close) {
+      const saved = separate(key);
+      const current = answerOf(answers.get(key));
+      const text = get(key);
+      if (current?.secret || (target && current?.answer === target && text)) return;
+      const others = { ...saved?.others };
+      let aside = current ? (current.aside ?? "") : text;
+      let owner = saved?.owner;
+      if (target && target === owner && aside) {
+        others[target] = typedDraft(aside);
+        aside = "";
+        owner = undefined;
+      }
+      const putAside = (words: string, from: string | null | undefined) => {
+        owner = aside && owner !== from ? null : from;
+        aside = [aside, words].filter(Boolean).join("\n");
+      };
+      if (current && text) {
+        if (target) others[current.answer] = typedDraft(text);
+        else putAside(text, current.answer);
+      }
+      let ended: string | undefined;
+      for (const [id, draft] of Object.entries(others)) {
+        const card = cards.find((card) => card.id === id);
+        const secret = card?.questions.some((item) => item.secret);
+        if (!secret && card?.status === "pending") continue;
+        if (!secret) putAside(draft.own, id);
+        ended = id;
+        delete others[id];
+      }
+      const kept = target ? draftOf(others, target).own : "";
+      if (!close && !text && !ended && !kept && (!aside || target === current?.answer)) return;
+      if (target) delete others[target];
+      const next: Saved = Object.keys(others).length ? { others } : {};
+      if (target) {
+        assign(key, kept, {
+          ...next,
+          answer: target,
+          ...(aside && { aside, owner }),
+          ...(current?.chooseBot && { chooseBot: true }),
+        });
+      } else {
+        const separateFor = close ?? ended ?? owner ?? (owner === null ? current?.answer : null);
+        assign(
+          key,
+          aside,
+          separateFor || next.others
+            ? { ...next, separateFor: separateFor ?? null, owner: aside ? owner : undefined }
+            : null,
+        );
+        if (current?.chooseBot && aside) assignChip(key, CHOOSE_BOT);
+      }
+      void write();
+      notify();
+    },
     questionId: (key) => (get(key) ? (answerOf(answers.get(key))?.answer ?? null) : null),
     separateFor: (key) => {
       const saved = separate(key);
@@ -1216,6 +1318,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       if (was && now?.answer === was.answer && typeof answers.get(key) === "object")
         question = { ...was, ...now };
       if (was?.chooseBot && text && !now) chip = CHOOSE_BOT;
+      const saved = separate(key);
+      if (now && saved?.others && !was) question = { ...now, others: saved.others };
       if (
         get(key) === text &&
         appOf(key) === app &&
