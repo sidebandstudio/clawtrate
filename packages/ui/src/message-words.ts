@@ -45,6 +45,8 @@ export type MessageRef = {
   cut?: CutRef | undefined;
   /** The words Make routine starts a routine from (`routineWords`). */
   routine?: string | undefined;
+  /** It carried files, which such a routine is given too. */
+  routineFiles?: boolean | undefined;
 };
 
 /** A message drawn in part: the history item it is in, and its bubble's row, if it has one. */
@@ -102,14 +104,16 @@ const QUOTED = /^ {0,3}>/m;
 
 /**
  * The words a new routine can start from (#5961): a message the engine says this person sent
- * (`directInstruction`), of plain words alone. One that leans on what came with it, its files,
- * links, quotes, a reply, an answer or a handoff, or that is drawn only in part, has none.
+ * (`directInstruction`), of plain words alone. One that leans on what came with it, its links,
+ * quotes, app, a reply, an answer or a handoff, or that is drawn only in part, has none. With
+ * `files`, one with files has its words: the routine is given those too.
  */
-export function routineWords(item: TranscriptItem): string | null {
+export function routineWords(item: TranscriptItem, files = false): string | null {
   if (
     item.role !== "user" ||
     item.directInstruction !== true ||
-    item.attachments?.length ||
+    (item.attachments?.length && !files) ||
+    item.app ||
     item.pictures?.length ||
     item.files?.length ||
     item.links?.length ||

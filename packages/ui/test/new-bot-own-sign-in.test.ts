@@ -143,12 +143,14 @@ async function open(
   {
     first = false,
     draft = {},
+    setUp = null,
     kept = false,
     app = { BridgeProvider, NewBot },
     answer = () => new Promise(() => {}),
   }: {
     first?: boolean;
     draft?: object;
+    setUp?: EngineAgent["agent"] | null;
     kept?: boolean;
     app?: { BridgeProvider: typeof BridgeProvider; NewBot: typeof NewBot };
     /** What the engine answers a command with; without it, nothing yet. */
@@ -180,7 +182,7 @@ async function open(
     createElement(app.BridgeProvider, {
       bridge,
       children: createElement(app.NewBot, {
-        ...{ state, first, canSetUp: true, onClose, onCreated },
+        ...{ state, first, setUp, canSetUp: true, onClose, onCreated },
       }),
     });
   let tree!: Renderer;
@@ -248,6 +250,18 @@ async function open(
 describe("New bot goes by each subscription's own sign-in", () => {
   for (const first of [false, true]) {
     const where = first ? "first setup" : "New bot";
+
+    it(`#8095: ${where} keeps Ask me first when the previous bot runs on the program just set up`, async () => {
+      const kiro = "kiro:kiro";
+      const state = stateOf([row(kiro), row(DEFAULT)], { bindings: [kiro] });
+      state.engineAgents!.push({ ...state.engineAgents![0]!, agent: "kiro", canAskFirst: false });
+      state.accounts.models.push(model("kiro"));
+      const draft = { permissions: "ask", job: "Plans trips.", name: "Ada", account: null };
+      if (first) remember(firstDraft("gw"), { ...draft, gatewayId: "gw" });
+      const dialog = await open(state, { first, draft, setUp: "kiro" });
+      await dialog.press(dialog.create());
+      expect(dialog.creates()).toMatchObject([{ account: DEFAULT, permissions: "ask" }]);
+    });
 
     it(`#6485: ${where} offers and starts on Work signed in while Codex's own is signed out`, async () => {
       const dialog = await open(stateOf(both("missing", "ready")), { first });

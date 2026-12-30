@@ -155,11 +155,12 @@ const keptAs = (engineId: string, target: EditorTarget, pairing: string): string
   // A copy's goes with the routine it is of.
   if (source && "routine" in source)
     return sheetKey(engineId, target.botId, "routine", source.routine, pairing, "copy");
-  const { name = "", text = "", when, date = "" } = target.from ?? {};
+  const { name = "", text = "", when, date = "", files = [] } = target.from ?? {};
   const day = when === "once" ? date : "";
-  // The same words from another chat are another routine.
+  // The same words from another chat, or with other files, are another routine.
   const chat = source ? [source.chat] : [];
-  const start = sha256Hex(utf8Bytes(JSON.stringify([name, text, day, ...chat])));
+  const own = files.map((file) => file.id);
+  const start = sha256Hex(utf8Bytes(JSON.stringify([name, text, day, ...chat, ...own])));
   return sheetKey(engineId, target.botId, "new-routine", start, pairing);
 };
 
@@ -422,10 +423,11 @@ export function Editor({
   const source = target.mode === "new" ? target.source : undefined;
   const fromMessage = source && "chat" in source ? source.chat : null;
   const main = fromMessage === null ? tasks?.find((each) => each.isMain === true) : undefined;
-  const candidate =
-    fromMessage === null
-      ? openChat
-      : tasks?.find((each) => each.key === fromMessage && !each.teamChat);
+  // Opened through a link it can be in no list: the engine answers for it, also when it is gone.
+  const written =
+    tasks?.find((each) => each.key === fromMessage) ??
+    (openChat?.key === fromMessage ? openChat : undefined);
+  const candidate = fromMessage === null ? openChat : written?.teamChat ? undefined : written;
   const chat =
     candidate?.botId === draft.botId && !candidate.channel && !candidate.cantWrite
       ? candidate

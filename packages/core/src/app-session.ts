@@ -115,6 +115,8 @@ export interface AppSession {
     onRefresh?: (offer: (() => void) | null) => void,
     // A retry after a failed start deliberately opens empty, without erasing the saved keys.
     initial?: PageValues | null,
+    // A frame met again with an unfinished edit in it, which last had `initial`.
+    unfinished?: boolean,
   ): AppFrame;
   values(): PageValues;
   retry(shown?: AppSessionState): void;
@@ -685,7 +687,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       }
       if (asked) void drain();
     },
-    open(tellFrame, onRefresh, initial = values) {
+    open(tellFrame, onRefresh, initial = values, unfinished = false) {
       let open = true;
       const say = (message: AppToPage) => {
         if (open) tellFrame(message);
@@ -694,7 +696,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       let displayed = initial ?? values;
       let current = initial ?? [];
       let editing = false;
-      let edited = false;
+      let edited = unfinished;
       let offered = false;
       function refresh() {
         if (!open || closed || !offered) return;

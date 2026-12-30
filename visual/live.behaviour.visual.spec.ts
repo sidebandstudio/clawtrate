@@ -1860,6 +1860,42 @@ test.describe("steering, queueing and holding", () => {
     await expect(page.getByRole("button", { name: "How to send: Now" })).toBeVisible();
   });
 
+  test("#6418: a queued service question offers Edit and Cancel and a failed one says where to ask again", async ({
+    page,
+  }) => {
+    await open(page, "run-queued");
+    await setOutbox(page, (message) => ({ ...message, via: "slack" }));
+    const row = page.getByTestId("shelf-row");
+    await expect(row.getByRole("button", { name: "Edit" })).toBeVisible();
+    await expect(row.getByRole("button", { name: "Cancel" })).toBeVisible();
+    await expect(row.getByRole("button", { name: "Tell it now" })).toHaveCount(0);
+
+    await open(page, "run-failed");
+    for (const service of ["slack", "discord"] as const) {
+      await page.evaluate((via: "slack" | "discord") => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState: (f: (s: ClawtrateState) => ClawtrateState) => void };
+        };
+        clawtrateFixture.setState((state) => {
+          const key = "agent:otto:disk-space";
+          const transcript = state.transcripts[key]!;
+          const items = transcript.items.map((item) =>
+            item.id === transcript.runs.at(-1)?.anchorItemId ? { ...item, via } : item,
+          );
+          return {
+            ...state,
+            transcripts: { ...state.transcripts, [key]: { ...transcript, items } },
+          };
+        });
+      }, service);
+      const card = page.getByTestId("turn-error");
+      await expect(card).toContainText(
+        service === "slack" ? "Ask again in Slack." : "Ask again in Discord.",
+      );
+      await expect(card.getByRole("button", { name: "Try again" })).toHaveCount(0);
+    }
+  });
+
   test("F-280 F-281: Tell it now steers a queued message into the run; Cancel removes another, which never runs", async ({
     page,
   }) => {

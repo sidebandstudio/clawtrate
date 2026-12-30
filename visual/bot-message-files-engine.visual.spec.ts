@@ -25,7 +25,7 @@ const LONG =
   `${WORDS} Compare every region with the same months of last year, and tell me which ones moved ` +
   "by more than a tenth.\n\nLeave the board notes as they are. I only want your view on them.";
 
-type Scene = "asks" | "goes" | "sent" | "refused";
+type Scene = "key" | "asks" | "goes" | "sent" | "refused";
 
 function folded(scene: Scene): Transcript {
   let sequence = 0;
@@ -86,6 +86,24 @@ function folded(scene: Scene): Transcript {
   });
   const named = FILES.map(({ name }) => ({ name }));
   const after: Record<Scene, () => StoredEvent[]> = {
+    key: () => [
+      call("running", { askedBot: "Marlow" }),
+      event("request.changed", {
+        turnId: "u1",
+        requestId: "r1",
+        kind: "approval",
+        ownerOnly: true,
+        prompt:
+          "Send this file to Marlow?\nEveryone on the team can open it there.\nIt looks like a key or sign-in.",
+        options: [
+          { id: "allow_once", label: "Allow" },
+          { id: "decline", label: "Decline" },
+        ],
+        status: "open",
+        itemId: "i1",
+        files: [{ name: "harbour.key", size: 1740 }],
+      }),
+    ],
     asks: () => [
       call("running", { askedBot: "Marlow", askedFiles: named }),
       event("request.changed", {
@@ -187,6 +205,15 @@ async function show(page: Page, scene: Scene) {
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`The files of a message to another bot at ${size.name}`, () => {
     test.use(contextFor(size));
+
+    test("#5965: the owner sees the name of the key file and who can open it", async ({ page }) => {
+      await show(page, "key");
+      const card = page.getByTestId("approval-card");
+      await expect(card).toContainText("Send this file to Marlow?");
+      await expect(card.getByRole("listitem")).toContainText("harbour.key");
+      await settle(page);
+      await expect(page).toHaveScreenshot(`engine-key-review-dark-${size.name}.png`);
+    });
 
     test("#4325: the card that asks lists the three files by name and size", async ({ page }) => {
       await show(page, "asks");

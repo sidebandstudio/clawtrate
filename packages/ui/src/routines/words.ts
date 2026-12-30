@@ -1,6 +1,5 @@
 import type { Bot, ConnectionState, Routine, RoutineChatFile, RoutineFile } from "@clawtrate/core";
 import {
-  clock,
   fullWhen,
   offsetAt,
   otherZone,
@@ -157,8 +156,11 @@ const RUNS_APART_MS = 23 * 60 * 60_000;
  * could have been due in between, both times are said, and no other time is made up.
  */
 export function missedWords(routine: Routine, now: number): string | null {
-  if (routine.lastSkip !== "missed" || !(routine.enabled || routine.schedule.kind === "at"))
-    return null;
+  if (!routine.enabled && routine.schedule.kind !== "at") return null;
+  // The engine distinguishes a disconnected computer from two using the same connection.
+  if (routine.lastSkip === "away")
+    return routine.lastError ? `Last run skipped. ${routine.lastError}` : "Last run skipped.";
+  if (routine.lastSkip !== "missed") return null;
   // An engine from before it kept the time names none.
   const { lastDueAt: due, lastRunAt: found, schedule } = routine;
   if (due === undefined) return "Missed its last run.";
@@ -273,22 +275,32 @@ export function runTimeWords(
 const fullAt = (ms: number, now: number, tz: string) =>
   fullWhen(ms, now, tz).replace(/, (?=[^,]+$)/u, " at ");
 
+/** Skip and Undo show each time on the viewer's own day, just as the editor does. */
+function withLocalTime(routine: Routine, at: number, time: string): string {
+  const zone = zoneOf(routine);
+  return zone === viewerZone() ? time : `${time} (${yourTime(at, zone)})`;
+}
+
+export const skipMenuTime = (routine: Routine, at: number, now: number) =>
+  withLocalTime(routine, at, runTimeWords(routine, at, now));
+
 /** "Tomorrow at 9:00 AM", "Fri Jan 1 at 9:00 AM": how the editor says a next and a skipped run. */
 export function previewTime(routine: Routine, at: number, now: number): string {
-  const viewer = viewerZone();
   const time = runTimeWords(routine, at, now, (...when) =>
     fullAt(...when).replace(/^(Today|Tomorrow|Yesterday), .*(?= at )/u, "$1"),
   );
-  return zoneOf(routine) === viewer ? time : `${time} (${clock(at, viewer)} your time)`;
+  return withLocalTime(routine, at, time);
 }
 
 /** "today at 9:00 AM", "Wed Dec 30 at 9:00 AM": the skipped run in a list row and its menu. */
-export const skippedTime = (routine: Routine, at: number, now: number) =>
-  runTimeWords(routine, at, now, (...when) =>
+export function skippedTime(routine: Routine, at: number, now: number): string {
+  const time = runTimeWords(routine, at, now, (...when) =>
     fullAt(...when)
       .replace(/^Today, .*(?= at )/u, "today")
       .replace(/^(?:Tomorrow|Yesterday), /u, ""),
   );
+  return withLocalTime(routine, at, time);
+}
 
 /** The next time the gateway reported, in the routine's zone. */
 export function nextRunWords(routine: Routine, now: number): string {
