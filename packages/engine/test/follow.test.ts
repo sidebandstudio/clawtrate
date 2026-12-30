@@ -111,9 +111,9 @@ describe("thin", () => {
     const receipt = record.commit(piece("xx", 2003)).receipt;
     const before = record.eventsAfter(0);
     const chat = record.snapshot(taskId);
-    expect(record.thin(2004 + EVENT_RETENTION_MS)).toBe(true);
+    expect(record.thin(2005 + EVENT_RETENTION_MS)).toBe(true);
     expect(texts(record, taskId)).toHaveLength(149);
-    expect(record.thin(2004 + EVENT_RETENTION_MS)).toBe(false);
+    expect(record.thin(2005 + EVENT_RETENTION_MS)).toBe(false);
     expect(record.thin(LATER)).toBe(true);
     record.close();
 

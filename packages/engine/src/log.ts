@@ -53,9 +53,20 @@ export function thin(db: DatabaseSync, now: number): boolean {
   const after = Number(readMeta(db, THINNED_THROUGH) ?? 0);
   const rows = stmt(
     db,
-    `SELECT sequence, occurred_at, octet_length(payload_json) AS bytes
+    `SELECT sequence, task_id, occurred_at, octet_length(payload_json) AS bytes,
+       CASE kind WHEN 'bot.message' THEN json_extract(payload_json, '$.messageId') END AS reply
      FROM events WHERE sequence > ? ORDER BY sequence LIMIT 64`,
   ).all(after);
+  const begun = stmt(db, "SELECT created_at FROM messages WHERE id = ?");
+  // From a later piece back to the one before it, which is near. Looking ahead from a last piece
+  // would read the rest of the task each time.
+  const drop = stmt(
+    db,
+    `DELETE FROM events WHERE sequence = (
+         SELECT sequence FROM events WHERE task_id = ? AND sequence < ? AND kind = 'bot.message'
+           AND json_extract(payload_json, '$.messageId') = ? ORDER BY sequence DESC LIMIT 1)
+       AND json_extract(payload_json, '$.status') = 'streaming' AND occurred_at > ?`,
+  );
   let through = after;
   let bytes = 0;
   for (const row of rows) {
@@ -65,20 +76,12 @@ export function thin(db: DatabaseSync, now: number): boolean {
     bytes += Number(row.bytes);
     if (through > after && bytes > 128 * 1024) break;
     through = Number(row.sequence);
+    if (row.reply === null) continue;
+    const first = begun.get(row.reply)?.created_at;
+    if (first !== undefined && at > Number(first))
+      drop.run(row.task_id, row.sequence, row.reply, first);
   }
   if (through === after) return false;
-  stmt(
-    db,
-    `DELETE FROM events WHERE sequence > ? AND sequence <= ? AND occurred_at < ?
-       AND kind = 'bot.message' AND json_extract(payload_json, '$.status') = 'streaming'
-       AND EXISTS (SELECT 1 FROM messages
-         WHERE id = json_extract(events.payload_json, '$.messageId')
-           AND created_at < events.occurred_at)
-       AND EXISTS (SELECT 1 FROM events AS later
-         WHERE later.task_id = events.task_id AND later.sequence > events.sequence
-           AND later.kind = 'bot.message' AND json_extract(later.payload_json, '$.messageId')
-             = json_extract(events.payload_json, '$.messageId'))`,
-  ).run(after, through, old);
   writeMeta(db, THINNED_THROUGH, through);
   return true;
 }
