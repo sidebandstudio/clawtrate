@@ -1004,13 +1004,14 @@ function BotRequests({
     if (!pending) return;
     let live = true;
     setHeld(null);
-    void send({ type: "openSession", key, preview: true }).then(
+    const opening = send({ type: "openSession", key, preview: true });
+    void opening.then(
       () => live && setHeld(true),
       () => live && setHeld(false),
     );
     return () => {
       live = false;
-      void send({ type: "closeSession", key }).catch(() => {});
+      void opening.then(() => send({ type: "closeSession", key })).catch(() => {});
     };
   }, [send, key, pending]);
   const transcript = state.transcripts[key];
@@ -1076,7 +1077,7 @@ function BotRequests({
               />
             );
           const { card } = entry;
-          return pending && answeredThere(card) ? (
+          return part.kind === "requests" && answeredThere(card) ? (
             <Txt key={card.id} size={S["text-sm"]} color="text-muted">
               {redact(thereLine(card, bot, connection))}
             </Txt>

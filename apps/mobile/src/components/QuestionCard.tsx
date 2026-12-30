@@ -441,7 +441,7 @@ function Pending({
   const instant = answersAtOnce(items);
   const entry = useSyncExternalStore(questions.subscribe, () => questions.get(key));
   // The helper's own chat types its answer in the composer. Both fields edit that one draft.
-  const place = source.kind === "live" && connection.engine && !onOwn ? source.place : null;
+  const place = source.kind === "live" && connection.engine ? source.place : null;
   const typedHere = () => {
     if (!place) return "";
     const id = box.questionId(place);
@@ -449,13 +449,18 @@ function Pending({
     return id ? box.get(place) : "";
   };
   const ownText = useSyncExternalStore(box.subscribe, typedHere);
+  const changed = (attempt: QuestionAttempt) => {
+    if (!place || attempt.kind !== "answer") return false;
+    const words = attempt.answers[items[0]!.id]?.[0];
+    return typeof words === "string" && words !== typedHere()?.trim();
+  };
   const files = useSyncExternalStore(
     place ? attached.subscribe : box.subscribe,
     () => !!place && attached.get(place).length > 0,
   );
   const typeInChat = ownText === null || files;
   const choicesFor = (text: string | null) =>
-    text ? { [items[0]!.id]: typedDraft(text) } : questions.get(key).choices;
+    !onOwn && text ? { [items[0]!.id]: typedDraft(text) } : questions.get(key).choices;
   const drafts = choicesFor(ownText);
   const defaulted = late?.state === "went-default";
   const readOnly =
@@ -555,6 +560,10 @@ function Pending({
   // and the press no longer waits.
   useEffect(() => {
     const now = questions.get(key);
+    if (now.attempt && !now.sending && changed(now.attempt)) {
+      questions.update(key, (was) => ({ ...was, attempt: null, refused: null, waiting: false }));
+      return;
+    }
     if (!now.waiting) return;
     if (readOnly) questions.update(key, (was) => ({ ...was, waiting: false }));
     else if (now.attempt && wait === null && !submitting) dispatch(now.attempt);
@@ -869,7 +878,7 @@ function Pending({
               label={CONVERSATION_WORDS.tryAgain}
               onPress={() => {
                 const attempt = questions.get(key).attempt;
-                if (attempt) go(attempt);
+                if (attempt && !changed(attempt)) go(attempt);
               }}
               testID="question-try-again"
             />

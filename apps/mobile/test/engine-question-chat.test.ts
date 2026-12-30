@@ -20,12 +20,13 @@ import { createAttached } from "../src/attached.ts";
 import { RETRY_FIRST_MS } from "@clawtrate/engine-client";
 import { SENDS_ITSELF_MS } from "../../../packages/engine-client/src/client.ts";
 import { createDrafts, DRAFTS_KEY } from "../src/drafts.ts";
+import { questionKey } from "../src/question-drafts.ts";
 import { linkedOn } from "../src/engine.ts";
 import { homeWork } from "../src/lists.ts";
 import type { Pasted, Picked, Pickers } from "../src/host/pickers.ts";
 import type { Runtime } from "../src/runtime.ts";
 import { chatScreen, drawAppearing, engineChat, type ScriptStep } from "./fixtures/engine-chat.ts";
-import { memoryStorage, sleep, until } from "./fixtures/waits.ts";
+import { deferred, memoryStorage, sleep, until } from "./fixtures/waits.ts";
 
 type Sheet = {
   options: { title?: string; options: string[]; cancelButtonIndex?: number };
@@ -774,6 +775,70 @@ describe("a bot's question card in a chat on the engine", () => {
     expect([...storage.data.values()].join("")).not.toContain("Hidden bridge");
   });
 
+  for (const secret of [false, true]) {
+    it(`#8202: ${secret ? "clearing a secret" : "editing an answer"} in June's chat discards the refused inline retry`, async () => {
+      const { chat, renderer, runtime, target } = await helperChat([
+        { ...ASKING[0]!, secret } as ScriptStep,
+      ]);
+      await waitForScreen(() => all(renderer, "question-own").length === 1);
+      await act(async () => one(renderer, "question-own").props.onChangeText("Old bridge"));
+      vi.spyOn(chat.session, "apply").mockRejectedValueOnce(new Error("Try later"));
+      await press(one(renderer, "question-send-own"));
+      expect(all(renderer, "question-try-again")).toHaveLength(1);
+      await act(async () => renderer.unmount());
+      const helper = chatScreen(
+        { ...chat, botId: target.botId, key: target.key },
+        { bot: chat.me.client.state.bots.find((bot) => bot.id === target.botId)! },
+      );
+      const { renderer: own } = await drawAppearing(chat, helper, { runtime, createNodeMock });
+      await waitForScreen(() => all(own, "question-try-again").length === 1);
+      const retry = one(own, "question-try-again").props;
+      await act(async () => {
+        one(own, "composer-field").props.onChangeText(secret ? "" : "Footpath");
+        if (secret) retry.onPress({ nativeEvent: {} });
+      });
+      expect(chat.commands.filter((command) => command.type === "answerQuestion")).toHaveLength(1);
+      expect(all(own, "question-error")).toHaveLength(0);
+      const place = runtime.drafts.place(chat.me.client.state.connection, target.key).key;
+      expect(runtime.questions.get(questionKey(place, target.asking!.requestId))).toMatchObject({
+        attempt: null,
+        refused: null,
+      });
+    });
+  }
+
+  it("#8202: a refused preview never releases another screen's hold", async () => {
+    const { chat, renderer, target } = await helperChat();
+    await waitForScreen(() => all(renderer, "question-own").length === 1);
+    await press(one(renderer, "messaged-toggle"));
+    chat.commands.length = 0;
+    vi.spyOn(chat.session, "apply").mockRejectedValueOnce(new Error("Four chats open"));
+    await press(one(renderer, "messaged-toggle"));
+    expect(textOf(one(renderer, "messaged-body"))).toContain("June needs your approval.");
+    await press(one(renderer, "messaged-toggle"));
+    expect(chat.commands).toEqual([{ type: "openSession", key: target.key, preview: true }]);
+  });
+
+  it("#8202: a preview acquired after folding releases its hold exactly once on success", async () => {
+    const { chat, renderer, target } = await helperChat();
+    await waitForScreen(() => all(renderer, "question-own").length === 1);
+    await press(one(renderer, "messaged-toggle"));
+    chat.commands.length = 0;
+    const opening = deferred<void>();
+    const apply = chat.session.apply.bind(chat.session);
+    vi.spyOn(chat.session, "apply").mockImplementationOnce(async (command) => {
+      await opening.promise;
+      return apply(command);
+    });
+    await press(one(renderer, "messaged-toggle"));
+    await press(one(renderer, "messaged-toggle"));
+    const closes = () => chat.commands.filter((command) => command.type === "closeSession");
+    expect(closes()).toHaveLength(0);
+    await act(async () => opening.resolve());
+    await waitForScreen(() => closes().length > 0);
+    expect(closes()).toEqual([{ type: "closeSession", key: target.key }]);
+  });
+
   it("#8202: only the messaged run's ordinary open questions appear, and a read-only helper has no controls", async () => {
     const { chat, renderer, target } = await helperChat();
     await waitForScreen(() => all(renderer, "question-card").length === 1);
@@ -1110,7 +1175,7 @@ describe("a bot's question card in a chat on the engine", () => {
     );
   });
 
-  it("#8155: a waiting helper has a named approval in the team and Stop reaches it without a lead run", async () => {
+  async function teamApproval() {
     const { chat, renderer, key, helper } = await teamChat(approval("accept"));
     await act(async () => {
       await chat.session.apply({
@@ -1123,6 +1188,11 @@ describe("a bot's question card in a chat on the engine", () => {
       });
     });
     await waitForScreen(() => all(renderer, "approval-deny").length === 1);
+    return { chat, renderer, key, helper };
+  }
+
+  it("#8155: a waiting helper has a named approval in the team and Stop reaches it without a lead run", async () => {
+    const { chat, renderer, key, helper } = await teamApproval();
     expect(textOf(one(renderer, "team-request"))).toContain("June");
     expect(homeWork(chat.me.client.state, {}, new Map()).needs).toMatchObject([
       { bot: { id: helper }, chat: { key }, badge: "Approval" },
@@ -1134,19 +1204,48 @@ describe("a bot's question card in a chat on the engine", () => {
     );
   });
 
-  it("#8155: a decision in Studio goes to the helper’s request once and stays under her name", async () => {
-    const { chat, renderer, key, helper } = await teamChat(approval("accept"));
-    await act(async () => {
-      await chat.session.apply({
-        type: "sendMessage",
-        key,
-        handTo: helper,
-        text: "Clear it",
-        mode: "auto",
-        attachmentIds: [],
-      });
+  it("#8202: Studio keeps the helper's Mac controls and the waiting email with Don't send", async () => {
+    const { chat, renderer } = await teamApproval();
+    const { store } = chat.me.client;
+    const request = homeWork(store.get(), {}, new Map()).needs[0]!;
+    const change = (action: core.ApprovalAction) =>
+      act(async () =>
+        store.update((state) => {
+          const transcript = state.transcripts[request.key]!;
+          return {
+            ...state,
+            transcripts: {
+              ...state.transcripts,
+              [request.key]: {
+                ...transcript,
+                approvals: transcript.approvals.map((card) => ({ ...card, action })),
+              },
+            },
+          };
+        }),
+      );
+    await change({ kind: "access", computer: "consent" });
+    expect(all(renderer, "approval-approve")).toHaveLength(1);
+    expect(all(renderer, "approval-deny")).toHaveLength(1);
+    await change({
+      kind: "access",
+      mail: {
+        from: "desk@example.com",
+        to: ["ferry@example.com"],
+        cc: [],
+        bcc: [],
+        subject: "Ferry times",
+        body: "The ferry leaves at six.",
+        digest: "5f".repeat(32),
+        state: "waiting",
+      },
     });
-    await waitForScreen(() => all(renderer, "approval-deny").length === 1);
+    expect(textOf(one(renderer, "team-request"))).toContain("The ferry leaves at six.");
+    expect(all(renderer, "mail-decline")).toHaveLength(1);
+  });
+
+  it("#8155: a decision in Studio goes to the helper’s request once and stays under her name", async () => {
+    const { chat, renderer } = await teamApproval();
     const request = homeWork(chat.me.client.state, {}, new Map()).needs[0]!;
     await press(one(renderer, "approval-deny"));
     await waitForScreen(() => all(renderer, "approval-folded").length === 1);
