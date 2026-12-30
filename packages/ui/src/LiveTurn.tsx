@@ -1276,7 +1276,7 @@ function RunEndingCard({
         accounts={accounts}
         connection={connection}
         way={way}
-        retryUpdate={retryUpdate}
+        retryUpdate={askThere ?? retryUpdate}
         runNow={runNow}
         help={askHelp}
         retry={retryOf()}
@@ -1309,6 +1309,7 @@ function RunEndingCard({
             Your next message uses {providerName(current, accounts.accounts)}.
           </p>
         )}
+        {askThere && <p className="fr-line">{askThere}</p>}
         {retryUpdate && <p className="fr-line">{retryUpdate}</p>}
       </div>
     );

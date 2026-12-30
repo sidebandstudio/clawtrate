@@ -79,6 +79,7 @@ interface Facts {
   retryTargets?: boolean;
   sendsAsRun?: boolean;
   removedApp?: string;
+  via?: "slack" | "discord";
 }
 
 const trees: Renderer[] = [];
@@ -136,7 +137,14 @@ async function card(first: Facts = {}) {
   const transcript = {
     ...{ ...emptyActivity, sessionKey: "t1", status: "ready", outbox: [], error: null },
     items: [
-      { id: "m1", role: "user", messageId: "m1", blocks: [], app: first.removedApp },
+      {
+        id: "m1",
+        role: "user",
+        messageId: "m1",
+        blocks: [],
+        app: first.removedApp,
+        via: first.via,
+      },
       ...(first.replied ? [reply] : []),
     ],
     ...{ runs: [run], hasMore: false, live: null, loadedAt: 9 },
@@ -381,6 +389,26 @@ describe("what a press does", () => {
     expect(at.sent[0]).not.toHaveProperty("asRun");
     expect(at.sent[0]).toMatchObject({ retryOn: { subscription: "codex", worksOn: null } });
     expect(at.disabled("Try again")).toBe(true);
+  });
+
+  it("#6418: a missing plan sends the person back to Slack even on an older engine", async () => {
+    const at = await card({ via: "slack", retryTargets: false, sendsAsRun: false });
+    expect(at.offered()).toBe(true);
+    expect(at.text()).toContain("Ask again in Slack.");
+    expect(at.text()).not.toContain("Update the engine");
+    expect(at.buttons()).not.toContain("Try again");
+  });
+
+  it("#6418: after a move a missing program still sends the person back to Discord", async () => {
+    const at = await card({
+      via: "discord",
+      on: "codex:codex",
+      run: { error: { kind: "not-found", subscription: "claude", message: "" } },
+    });
+    expect(at.text()).toContain("Your next message uses Codex.");
+    expect(at.text()).toContain("Ask again in Discord.");
+    expect(at.text()).not.toContain("Update the engine");
+    expect(at.buttons()).not.toContain("Try again");
   });
 
   it("#7860: the missing plan card asks for an update when the engine cannot retry the run", async () => {
