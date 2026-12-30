@@ -54,6 +54,8 @@ export type Unsent = {
   files: readonly string[];
   /** There is an answer too, which may be private: it is only said to be there. */
   answer: boolean;
+  /** Anything at all, also what can't be shown: a link whose own chat is gone. */
+  held: boolean;
 };
 
 /** `titleOf` names a chat the list holds: a link to any other is left out, as Send leaves it out. */
@@ -82,6 +84,7 @@ export function unsentAt(
       .join("\n\n"),
     files: attached.get(key).flatMap((file) => (file.gone ? [] : [file.name])),
     answer: answers || drafts.hasOtherAnswers(key),
+    held: holdsUnsent({ drafts, attached }, place),
   };
 }
 

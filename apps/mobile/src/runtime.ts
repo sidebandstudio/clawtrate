@@ -466,11 +466,11 @@ function createRuntime(
       stays?.();
       throw error;
     });
-    if (
-      command.type === "deleteBot" &&
-      ["not-sent", "unread", "changed"].includes((result as BotDeleteOutcome).kind)
-    )
-      stays?.();
+    if (command.type === "deleteBot") {
+      const outcome = result as BotDeleteOutcome;
+      const listed = outcome.kind === "unconfirmed" && outcome.listed === true;
+      if (listed || ["not-sent", "unread", "changed"].includes(outcome.kind)) stays?.();
+    }
     if (command.type === "createTask" && engineId && !ended)
       drafts.started(engineId, command.botId);
     if (command.type === "sendMessage" || command.type === "createTask") push?.sent();
