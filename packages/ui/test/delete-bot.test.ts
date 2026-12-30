@@ -170,10 +170,21 @@ describe("Delete bot…: what goes and what stays", () => {
     expect(deleteLines("Pip", read(), false).goes).toContain("Its routines and channel routes");
   });
 
+  it("#8093: the delete sheet keeps saved apps in its lists by default", () => {
+    const apps = { count: 1, names: ["Workouts"], stay: true };
+    const sheet = deleteLines("Pip", read({ apps, unsavedApps: 1 }), false, "this Mac");
+    expect(sheet.stays[0]).toBe("Your saved app stays in Apps (Workouts).");
+    expect(sheet.savedApps).toBeUndefined();
+    expect(sheet.goes).toContain("1 unsaved app and its entries will be hidden.");
+    expect(deleteLines("Pip", read({ unsavedApps: 1 }), true, "this Mac").goes).toContain(
+      "1 unsaved app and all entries in it will be deleted. Saved apps stay in Apps.",
+    );
+  });
+
   it("#7785: saved apps stay whether the folder is kept or removed", () => {
     const apps = { count: 2, names: ["Workouts", "Shopping list"], stay: true };
     for (const ticked of [false, true]) {
-      const lines = deleteLines("Pip", read({ apps }), ticked, "this Mac");
+      const lines = deleteLines("Pip", read({ apps }), ticked, "this Mac", false, "lead");
       expect(lines.savedApps).toBe("Your 2 saved apps stay in Apps (Workouts, Shopping list).");
       expect(lines.stays).not.toContain(lines.savedApps);
       expect(lines.goes.join(" ")).not.toMatch(/apps?\b/);
@@ -183,13 +194,13 @@ describe("Delete bot…: what goes and what stays", () => {
   it("#7342: the question counts only unsaved apps and says which saved ones stay", () => {
     const apps = { count: 1, names: ["Workouts"], stay: true };
     const mixed = read({ apps, unsavedApps: 2 });
-    const permanent = deleteLines("Pip", mixed, true, "this Mac");
+    const permanent = deleteLines("Pip", mixed, true, "this Mac", false, "lead");
     expect(permanent.goes).toContain("2 unsaved apps and all entries in them will be deleted.");
     expect(permanent.savedApps).toBe("Your saved app stays in Apps (Workouts).");
     expect(deleteLines("Pip", mixed, false, "this Mac", true).goes).toContain(
       "2 unsaved apps and their entries will be hidden.",
     );
-    const unsaved = deleteLines("Pip", read({ unsavedApps: 1 }), true, "this Mac");
+    const unsaved = deleteLines("Pip", read({ unsavedApps: 1 }), true, "this Mac", false, "lead");
     expect(unsaved.goes).toContain("1 unsaved app and all entries in it will be deleted.");
     expect(unsaved.savedApps).toBe("Saved apps stay in Apps.");
   });
@@ -202,7 +213,9 @@ describe("Delete bot…: what goes and what stays", () => {
     const goes = (removeFolder: boolean, undo = false) =>
       deleteLines("Pip", withApps, removeFolder, "this Mac", undo).goes;
     expect(goes(false)).toEqual([pip, line]);
-    expect(deleteLines("Pip", withApps, false, "this Mac").savedApps).toBeUndefined();
+    expect(
+      deleteLines("Pip", withApps, false, "this Mac", false, "lead").savedApps,
+    ).toBeUndefined();
     // Undo brings the apps back: they stand apart from the line of what it doesn't.
     expect(goes(false, true)).toEqual([
       pip,

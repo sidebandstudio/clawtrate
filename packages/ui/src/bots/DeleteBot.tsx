@@ -497,7 +497,7 @@ export function DeleteBot({
     const option = folderOption(name, facts, on);
     const ticked = removeFolder && option.enabled;
     const undo = undoable(facts, ticked, on);
-    const lines = deleteLines(name, facts, ticked, on, undo);
+    const lines = deleteLines(name, facts, ticked, on, undo, "lead");
     const blocked = facts.main || !facts.listed;
     // Typed exactly, case and all.
     const target = facts.confirm;
