@@ -99,6 +99,8 @@ export const MAX_QUESTION_DRAFTS = 50;
 /** An entry's key: where the chat's draft is kept (`Drafts.place`), and the question. */
 export const questionKey = (place: string, question: string) => JSON.stringify([place, question]);
 
+const parts = (key: string) => JSON.parse(key) as [string, string];
+
 export type CardWords = [place: string, question: string, fields: Record<string, string>];
 
 export type QuestionDrafts = {
@@ -126,6 +128,21 @@ export type QuestionDraftsState = {
 /** A draft's place before its gateway named itself (`draftKey`'s): `#<target>|<task>`. */
 const UNNAMED = "#";
 
+function fieldsOf(entry: QuestionEntry | undefined): [string, string][] {
+  if (!entry?.keepOwn || entry.sent) return [];
+  return Object.entries(entry.choices).flatMap(([id, { own }]) => (own ? [[id, own]] : []));
+}
+
+function withEarlier(now: Choices | undefined, fields: [string, string][]) {
+  const choices = { ...now };
+  for (const [id, own] of fields) {
+    // A choice or a field emptied during the read supersedes its earlier words.
+    const typed = Object.hasOwn(choices, id) ? choices[id] : undefined;
+    if (!typed || typed.own) choices[id] = typedDraft(typed ? own + "\n" + typed.own : own);
+  }
+  return choices;
+}
+
 export function createQuestionDrafts(state?: QuestionDraftsState): QuestionDrafts {
   const entries = new Map<string, QuestionEntry>();
   // Entries of deleted tasks: an outcome that lands after the delete puts nothing back. A new
@@ -135,26 +152,35 @@ export function createQuestionDrafts(state?: QuestionDraftsState): QuestionDraft
   const notify = () => {
     for (const listener of listeners) listener();
   };
+  const discard = (place: string, question: string) => {
+    const current = state?.get();
+    if (!current?.connection.gatewayId) return false;
+    const gateway = `${current.connection.gatewayId}|`;
+    if (!place.startsWith(gateway)) return false;
+    const transcript = current.transcripts[place.slice(gateway.length)];
+    const card = transcript?.questions.find((card) => card.id === question);
+    // A stale transcript can identify a secret, but can't tell us a question has gone.
+    return (
+      card?.questions.some((item) => item.secret) ||
+      (transcriptInSync(current.connection, transcript) && card?.status !== "pending")
+    );
+  };
   const put = (key: string, entry: QuestionEntry) => {
     entries.delete(key);
+    if (entry.keepOwn && discard(...parts(key))) return;
     entries.set(key, entry);
     while (entries.size > MAX_QUESTION_DRAFTS) entries.delete(entries.keys().next().value!);
   };
 
   const follow = () => {
-    const { connection, transcripts } = state!.get();
+    const { connection } = state!.get();
     const mine = `${UNNAMED}${connection.target}|`;
     const gateway = `${connection.gatewayId}|`;
     let changed = false;
     for (const [key, entry] of [...entries]) {
-      const [place, question] = JSON.parse(key) as [string, string];
+      const [place, question] = parts(key);
       if (!place.startsWith(UNNAMED)) {
-        if (!entry.keepOwn || !connection.gatewayId || !place.startsWith(gateway)) continue;
-        // A helper's card can leave the team chat before its own task finishes loading.
-        const transcript = transcripts[place.slice(gateway.length)];
-        if (!transcript || !transcriptInSync(connection, transcript)) continue;
-        const card = transcript.questions.find((card) => card.id === question);
-        if (card?.status === "pending" && !card.questions.some((item) => item.secret)) continue;
+        if (!entry.keepOwn || !discard(place, question)) continue;
         entries.delete(key);
         changed = true;
         continue;
@@ -163,10 +189,12 @@ export function createQuestionDrafts(state?: QuestionDraftsState): QuestionDraft
       entries.delete(key);
       changed = true;
       if (!place.startsWith(mine)) continue;
-      const named = gateway + place.slice(mine.length);
-      put(questionKey(named, question), {
+      const named = questionKey(gateway + place.slice(mine.length), question);
+      put(named, {
         ...EMPTY,
-        choices: entry.choices,
+        choices: entry.keepOwn
+          ? withEarlier(entry.choices, fieldsOf(entries.get(named)))
+          : entry.choices,
         ...(entry.keepOwn && { keepOwn: true }),
       });
     }
@@ -180,13 +208,11 @@ export function createQuestionDrafts(state?: QuestionDraftsState): QuestionDraft
   return {
     kept: () =>
       [...entries].flatMap(([key, entry]): CardWords[] => {
-        if (!entry.keepOwn || entry.sent) return [];
-        const [place, question] = JSON.parse(key) as [string, string];
-        if (place.startsWith(UNNAMED)) return [];
-        const fields = Object.entries(entry.choices).flatMap(([id, { own }]) =>
-          own ? [[id, own]] : [],
-        );
-        return fields.length ? [[place, question, Object.fromEntries(fields)]] : [];
+        const fields = fieldsOf(entry);
+        if (!fields.length) return [];
+        const [place, question] = parts(key);
+        if (place.startsWith(UNNAMED) || discard(place, question)) return [];
+        return [[place, question, Object.fromEntries(fields)]];
       }),
     restore(cards) {
       if (!cards.length) return;
@@ -196,12 +222,7 @@ export function createQuestionDrafts(state?: QuestionDraftsState): QuestionDraft
         const key = questionKey(place, question);
         const now = early.get(key);
         if (now && !now.keepOwn) continue;
-        const choices = { ...now?.choices };
-        for (const [id, own] of Object.entries(fields)) {
-          // A choice or a field emptied during the read supersedes its earlier words.
-          const typed = Object.hasOwn(choices, id) ? choices[id] : undefined;
-          if (!typed || typed.own) choices[id] = typedDraft(typed ? own + "\n" + typed.own : own);
-        }
+        const choices = withEarlier(now?.choices, Object.entries(fields));
         if (now) early.set(key, { ...now, choices });
         else put(key, { ...EMPTY, choices, keepOwn: true });
       }
@@ -230,7 +251,7 @@ export function createQuestionDrafts(state?: QuestionDraftsState): QuestionDraft
   function forget(matches: (place: string) => boolean) {
     let changed = false;
     for (const key of [...entries.keys()]) {
-      if (!matches((JSON.parse(key) as [string, string])[0])) continue;
+      if (!matches(parts(key)[0])) continue;
       entries.delete(key);
       dropped.delete(key);
       dropped.add(key);
