@@ -25,6 +25,7 @@ import {
   CHAT_TEXT_MAX_BYTES,
   chatFileIsTheirs,
   chatLength,
+  chatPostWords,
   wantsNewChat,
 } from "@clawtrate/core/chat-service";
 import { createHash, randomUUID } from "node:crypto";
@@ -333,6 +334,8 @@ export class ChatServices {
       token: (seq) => this.#tokens.get(seq),
       alone: (seq) => this.#alone(seq),
       failed: (linkId, why) => {
+        // A refusal can close the last connection before the reply as a whole settles.
+        if (isChatEnded(why) && this.#socket.reachable) this.#takeCards();
         if (why === "permission-missing" || isChatEnded(why)) this.#over(linkId, why);
       },
       went: (linkId) => {
@@ -974,31 +977,49 @@ export class ChatServices {
     const [db, now] = [this.#db, clock.now()];
     const over = db
       .prepare(
-        `SELECT c.seq, e.link_id, e.thread_id, e.answer_digest, e.state, e.outcome
+        `SELECT c.seq, e.link_id, e.thread_id, e.answer_digest, e.state, l.service
          FROM chat_cards c JOIN chat_events e ON e.seq = c.seq
+         LEFT JOIN chat_service_links l ON l.id = e.link_id
          WHERE c.gone = 0 AND (e.state <> 'asking' OR c.until <= ?)`,
       )
       .all(now);
     for (const row of over) {
       const seq = Number(row.seq);
-      db.prepare("UPDATE chat_cards SET gone = 1 WHERE seq = ?").run(seq);
-      const no = row.state === "asking" || row.outcome === "ended" || row.outcome === "expired";
-      const gone = { as: "card-gone", card: String(row.answer_digest), posted: !no } as const;
       const eventId = this.chat.pressed(seq);
+      const missed = eventId === undefined ? undefined : this.#out.missed(seq);
+      // A refusal ends the post at the first gap, even while the claim is still open.
+      const outcome = this.chat.outcome(seq) ?? (missed?.why ? "failed" : undefined);
+      if (eventId !== undefined && outcome === undefined) continue;
+      db.prepare("UPDATE chat_cards SET gone = 1 WHERE seq = ?").run(seq);
+      const no = row.state === "asking" || outcome === "ended" || outcome === "expired";
+      const gone = { as: "card-gone", card: String(row.answer_digest), posted: !no } as const;
+      let privateCard: ChatSend["what"] = gone;
+      if (eventId !== undefined && !no && outcome !== undefined) {
+        const { title, line } = chatPostWords(
+          outcome,
+          SERVICE_NAMES[row.service as ChatService],
+          "this channel",
+          missed,
+        );
+        privateCard = { ...gone, text: line === null ? title : `${title}. ${line}` };
+      }
       const to = {
         linkId: String(row.link_id),
         threadId: String(row.thread_id ?? ""),
         ...(eventId !== undefined && { eventId }),
       };
       const reply = this.#tokens.get(seq)?.token;
-      void this.#send({ ...to, ...(reply !== undefined && { reply }) }, gone).then((sent) => {
+      const card = row.service === "slack" || reply !== undefined ? privateCard : gone;
+      void this.#send({ ...to, ...(reply !== undefined && { reply }) }, card).then((sent) => {
         if (this.#closed || sent === "unsent" || sent.outcome !== "posted") return;
         if (this.chat.outcome(seq) !== undefined) this.#forget(seq);
       });
       for (const { token, until } of this.#copies.get(seq) ?? [])
-        if (now < until) void this.#send({ ...to, reply: token }, gone);
+        if (now < until) void this.#send({ ...to, reply: token }, privateCard);
     }
-    const next = db.prepare("SELECT min(until) AS at FROM chat_cards WHERE gone = 0").get()!.at;
+    const next = db
+      .prepare("SELECT min(until) AS at FROM chat_cards WHERE gone = 0 AND until > ?")
+      .get(now)!.at;
     this.#copyOver();
     this.#copyOver =
       next === null ? () => {} : clock.after(Number(next) - now, () => this.#settle());
