@@ -25,19 +25,27 @@ export const ENTRY = "clawtrate.draft-entry.";
 /** The name of every other draft, and of a message box's from an older build: its words alone. */
 const WORDS_ALONE = "clawtrate.draft.";
 /** The words of a draft, and the question they answer, by id; null for a message. */
-export type DraftEntry = { words: string; answers: string | null; sent?: true };
+export type DraftEntry = { words: string; answers: string | null; sent?: true; joins?: string };
 /** After what an answer is for, once it was sent. An older build reads past a space. */
 const SENT = " ";
 /** A draft as it is kept. Its first line says what it answers, so its words can say nothing of that. */
-export const entryValue = (words: string, answers: string | null, sent = false): string =>
-  `${JSON.stringify(answers)}${sent ? SENT : ""}\n${words}`;
+export const entryValue = (
+  words: string,
+  answers: string | null,
+  sent = false,
+  joins = "",
+): string => `${joins}${JSON.stringify(answers)}${sent ? SENT : ""}\n${words}`;
 export function entryOf(value: string): DraftEntry {
   const end = value.indexOf("\n");
   try {
     const answers: unknown = JSON.parse(value.slice(0, end));
+    // Older builds ignore leading JSON whitespace. Each tab marks a newline between drafts,
+    // each space one within a draft. Without a mark, even a matching line may be part of a message.
+    const joins = /^[ \t]*\t/.exec(value)?.[0];
     if (end > 0 && (answers === null || typeof answers === "string"))
       return {
         ...{ words: value.slice(end + 1), answers },
+        ...(joins && { joins }),
         ...(answers !== null && value.startsWith(SENT, end - 1) && { sent: true }),
       };
   } catch {
@@ -93,14 +101,24 @@ export function takeOver(key: string): void {
   mine.set(key, kept);
 }
 /** What stands above and below this window's words in `kept`. With no box drawn, all is as it read it. */
-function around(key: string, kept: string): [above: string, below: string] {
-  const words = mine.get(key) ?? kept;
-  const at = words === "" ? -1 : `\n${kept}\n`.indexOf(`\n${words}\n`);
-  if (at < 0) return [kept, ""];
-  return [kept.slice(0, Math.max(0, at - 1)), kept.slice(at + words.length + 1)];
+function around(key: string, kept: DraftEntry): [above: string[], below: string[]] {
+  const words = mine.get(key) ?? kept.words;
+  if (!kept.words || words === kept.words) return [[], []];
+  if (!kept.joins) return [[kept.words], []];
+  const lines = kept.words.split("\n");
+  const parts: string[] = [];
+  let start = 0;
+  for (let at = 0; at < kept.joins.length; at += 1) {
+    if (kept.joins[at] !== "\t") continue;
+    parts.push(lines.slice(start, at + 1).join("\n"));
+    start = at + 1;
+  }
+  parts.push(lines.slice(start).join("\n"));
+  const at = parts.indexOf(words);
+  return at < 0 ? [parts, []] : [parts.slice(0, at), parts.slice(at + 1)];
 }
 /** The words another window keeps beside this one's for `key`; "" for none. */
-export const keptBeside = (key: string): string => both(...around(key, keptDraft(key)));
+export const keptBeside = (key: string): string => around(key, keptEntry(key)).flat().join("\n");
 /** Whether `words` were put together with `others`, before or after them. */
 const goesOn = (words: string, others: string): boolean =>
   (words.startsWith(others) && /^\s/.test(words.slice(others.length))) ||
@@ -112,18 +130,18 @@ export function drawnFor(key: string, words: string): DraftEntry {
     ours.delete(key);
     return { words, answers: null };
   }
-  ours.set(key, entryValue(words, kept.answers, kept.sent));
+  ours.set(key, entryValue(words, kept.answers, kept.sent, kept.joins));
   return kept;
 }
 /** What this window's words at `key` are for has changed. Does nothing where others are kept there. */
 export function keepAnswers(key: string, answers: string | null, sent = false): void {
   const kept = keptEntry(key);
   if (kept.words === "" || (kept.answers === answers && !!kept.sent === sent)) return;
-  if (entryValue(kept.words, kept.answers, kept.sent) !== ours.get(key)) return;
+  if (entryValue(kept.words, kept.answers, kept.sent, kept.joins) !== ours.get(key)) return;
   try {
-    if (!sent) return putEntry(key, kept.words, answers);
+    if (!sent) return putEntry(key, kept.words, answers, false, kept.joins);
     // If the mark won't fit, leave the original answer intact.
-    const value = entryValue(kept.words, answers, true);
+    const value = entryValue(kept.words, answers, true, kept.joins);
     storage().setItem(ENTRY + key, value);
     ours.set(key, value);
   } catch {
@@ -145,7 +163,13 @@ function takeIn(key: string): void {
  * With no room for what they answer too, the words are a message. Throws where they are refused.
  * `secret`: they were set aside for one.
  */
-function putEntry(key: string, words: string, answers: string | null, secret = false): void {
+function putEntry(
+  key: string,
+  words: string,
+  answers: string | null,
+  secret = false,
+  joins = "",
+): void {
   try {
     takeIn(key);
   } catch (error) {
@@ -157,13 +181,14 @@ function putEntry(key: string, words: string, answers: string | null, secret = f
   }
   ours.delete(key);
   try {
-    storage().setItem(ENTRY + key, entryValue(words, answers));
-    ours.set(key, entryValue(words, answers));
+    const value = entryValue(words, answers, false, joins);
+    storage().setItem(ENTRY + key, value);
+    ours.set(key, value);
   } catch (error) {
     // What was kept there stays, all of it. Kept as a message, these are one until they change: the
     // same words may be another window's message by the time there is room.
     if (answers === null) throw error;
-    storage().setItem(ENTRY + key, entryValue(words, null));
+    storage().setItem(ENTRY + key, entryValue(words, null, false, joins));
   }
 }
 function removeEntry(key: string): void {
@@ -237,14 +262,16 @@ export function writeEntry(
     const kept = keptEntry(key);
     // With no box drawn, what is read now is what goes in, also where storage refuses the write.
     if (!mine.has(key)) mine.set(key, kept.words);
-    let [above, below] = around(key, kept.words);
+    const [above, below] = around(key, kept);
     // Written from what was read here: another window's words are in them already.
-    if (read && goesOn(words, both(above, below))) above = below = "";
-    const others = both(above, below);
+    const parts = [...above, ...below];
+    if (read && goesOn(words, parts.join("\n"))) parts.length = 0;
+    const others = parts.join("\n");
     // The same words as another window's stay when this one's go.
     const theirs = `\n${others}\n`.includes(`\n${words}\n`);
-    const all = theirs || !words ? others : both(both(above, words), below);
     const own = theirs ? "" : words;
+    if (own) parts.splice(above.length, 0, own);
+    const all = parts.join("\n");
     const here = choices.get(key);
     try {
       if (here && words) saveChoices(key, here, others);
@@ -254,7 +281,11 @@ export function writeEntry(
     if (!all) removeEntry(key);
     else if (words && (!others || others === words)) putEntry(key, all, answers, beside);
     else if (all !== kept.words || (words && kept.answers !== answers)) {
-      putEntry(key, all, words && kept.answers !== answers ? null : kept.answers, beside);
+      const joins = parts
+        .slice(0, -1)
+        .map((part) => " ".repeat(part.split("\n").length - 1) + "\t")
+        .join("");
+      putEntry(key, all, words && kept.answers !== answers ? null : kept.answers, beside, joins);
       // What this window's words are for says nothing of all of them.
       ours.delete(key);
     }

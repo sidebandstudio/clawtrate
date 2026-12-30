@@ -58,6 +58,60 @@ async function opened() {
 
 const bo = { botId: "b", name: "Bo", insert: "@Bo" };
 
+it("#8351: clearing an older copy leaves the line another window added and the one it started with", async () => {
+  const a = await openWindow();
+  a.set("Do not send.");
+  const b = await openWindow();
+  b.type("\nDraft a reply.");
+  a.set("");
+  expect(await opened()).toEqual(["Do not send.\nDraft a reply.", null]);
+});
+
+it("#8351: clearing an older copy leaves a message another window added a line above", async () => {
+  const a = await openWindow();
+  a.set("Do not send.");
+  const b = await openWindow();
+  b.set(`Draft a reply.\n${b.drawn}`);
+  a.set("");
+  expect(await opened()).toEqual(["Draft a reply.\nDo not send.", null]);
+});
+
+it("#8351: each window clears its own draft even when the other now includes the same line", async () => {
+  const [a, b] = [await openWindow(), await openWindow()];
+  a.set("Draft a reply.");
+  b.set("Do not send.");
+  a.set("Do not send.\nDraft a reply.");
+  b.set("");
+  expect(await opened()).toEqual(["Do not send.\nDraft a reply.", null]);
+  a.set("");
+  expect(await opened()).toEqual(["", null]);
+});
+
+it("#8351: sending the older copy leaves the longer message whole", async () => {
+  const a = await openWindow();
+  a.set("Do not send.");
+  const b = await openWindow();
+  b.type("\nDraft a reply.");
+  a.set("", { sent: "Do not send.", at: { from: 0, to: 0 } });
+  expect(await opened()).toEqual(["Do not send.\nDraft a reply.", null]);
+});
+
+it("#8351: replacing an older copy with storage full keeps the whole message through a retry", async () => {
+  const a = await openWindow();
+  a.set("Do not send.");
+  const b = await openWindow();
+  b.type("\nDraft a reply.");
+  room = 0;
+  a.set("Ask first.");
+  expect(a.unkeptDrafts().get(HOME)).toBe(Infinity);
+  expect(await opened()).toEqual(["Do not send.\nDraft a reply.", null]);
+  room = Infinity;
+  a.storeAgain(HOME, { gatewayId: "e1", taskKey: "t1" });
+  expect(await opened()).toEqual(["Do not send.\nDraft a reply.\nAsk first.", null]);
+  a.set("");
+  expect(await opened()).toEqual(["Do not send.\nDraft a reply.", null]);
+});
+
 it("#8350: the same first letter keeps the choice here and asks on reopening", async () => {
   const [a, b] = [await openWindow(), await openWindow()];
   a.writeDraftHandTo(HOME, bo);

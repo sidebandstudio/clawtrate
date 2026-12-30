@@ -818,7 +818,8 @@ it("#6328: an answer that can't move for want of room is no answer with the mess
   await a.type(NORTH);
   await b.type(BEGUN);
   await a.end();
-  room = 0;
+  // The extra newline takes the place of a join mark, so even a same-size write must fail.
+  room = -1;
   here.followDraft(gateway, "e1", STAND_IN, "t1");
   const still = await box(asked, { gateway, task: STAND_IN, on: here });
   expect(showsNow(still)).toEqual(shown(`${NORTH}\n\n${BEGUN}`, false));
