@@ -5,6 +5,9 @@ import {
   type AppLink,
   type AppToPage,
   type ClawtrateState,
+  mergePageValues,
+  type PageValues,
+  type PageWrite,
 } from "@clawtrate/core";
 import { expect, it } from "vitest";
 import { pageRecords } from "../src/work/page-records.ts";
@@ -102,4 +105,56 @@ it("#7990: a write on its way as the page is put away is answered there, once", 
   await settled();
   expect(heard.filter((message) => "appReply" in message)).toHaveLength(1);
   expect(writes).toHaveLength(2);
+});
+
+it("#7990: a page that keeps values comes back with its draft, offers Refresh and takes back nothing another device set", async () => {
+  let saved: PageValues = [
+    ["note", "milk"],
+    ["packed", "no"],
+  ];
+  const writes: PageWrite[] = [];
+  const link = {
+    values: async () => saved,
+    async write(_id: string, change: PageWrite) {
+      writes.push(change);
+      saved = mergePageValues(saved, change.was, change.set) as PageValues;
+      return { outcome: "taken" };
+    },
+  } as unknown as AppLink;
+  const session = createAppSession({ appId: "garden", gatewayId: "e1", link, values: saved });
+  const follow = (updatedAt: number) => {
+    session.follow({
+      connection: { status: "connected", gatewayId: "e1" },
+      apps: [{ id: "garden", changed: 0, updatedAt }],
+    } as unknown as ClawtrateState);
+    return settled();
+  };
+  await follow(1);
+  const offers: ((() => void) | null)[] = [];
+  const refresh = (offer: (() => void) | null) => void offers.push(offer);
+  const page = pageRecords(() => {});
+  page.follow(session, refresh);
+  page.start();
+  page.receive({ edited: true });
+  page.follow(null);
+  saved = [
+    ["note", "milk"],
+    ["packed", "yes"],
+  ];
+  await follow(2);
+  expect(offers).toEqual([]);
+  page.follow(session, refresh);
+  expect(offers).toEqual([expect.any(Function)]);
+  // The page still has the other key as it was.
+  page.receive({
+    kept: [
+      ["note", "tea"],
+      ["packed", "no"],
+    ],
+  });
+  await settled();
+  expect(writes).toEqual([{ was: [["note", "milk"]], set: [["note", "tea"]] }]);
+  expect(Object.fromEntries(saved)).toEqual({ note: "tea", packed: "yes" });
+  offers[0]!();
+  expect(offers.at(-1)).toBeNull();
 });

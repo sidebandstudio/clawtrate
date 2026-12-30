@@ -71,6 +71,13 @@ export function usePagePlace(
   });
 }
 
+/** The place a page had before it was saved as the app of `place`. */
+function asPage(place: string | null): string | null {
+  if (place === null) return null;
+  const where = JSON.parse(place) as Where;
+  return where[5] === null ? null : JSON.stringify([...where.slice(0, 5), null]);
+}
+
 type Now = Pick<ClawtrateState, "botHomeId" | "botHomes" | "connection" | "apps">;
 
 /** Whether a page can't be met again: its computer, pairing or app is gone. */
@@ -143,7 +150,12 @@ export function createKeptPages(lot: () => HTMLElement | null) {
   function count(place: string | null) {
     if (place === null) return;
     const [, engine, , task, file] = JSON.parse(place) as Where;
-    const words = ({ typed }: Page) => typed === null || typed.some(([, , picked]) => !picked);
+    const words = (page: Page) => {
+      if (page.typed === null) return true;
+      // The engine has what a page kept as an app stored.
+      const fields = page.view.props.app?.keepsValues ? onlyTyped(page) : page.typed;
+      return fields.some(([, , picked]) => !picked);
+    };
     const holds = left.has(place) || pages.some((page) => page.place === place && words(page));
     holdWords(`engine:${engine}|${task}|form:${file}`, holds);
   }
@@ -196,6 +208,18 @@ export function createKeptPages(lot: () => HTMLElement | null) {
       about: unknown,
       props: PageProps,
     ) {
+      // Saved as an app, a page starts over in its card. What was typed in it is listed there.
+      const was = asPage(place);
+      const listed = was === null ? undefined : left.get(was);
+      if (was !== null && listed) {
+        left.delete(was);
+        left.set(place!, listed);
+      }
+      const saved = waiting(was);
+      if (saved) {
+        saved.place = place;
+        leave(saved);
+      }
       const back = waiting(place);
       if (back) {
         if (back.version === version && move(back.host, slot)) {

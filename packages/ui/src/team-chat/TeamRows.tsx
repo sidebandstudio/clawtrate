@@ -4,7 +4,6 @@
 // too is the one row in a box, and names them.
 import {
   type Bot,
-  type Run,
   type TeamAsk,
   type TeamClosing,
   type TeamItem,
@@ -30,7 +29,7 @@ import { Markdown } from "../Markdown.tsx";
 import { Pictures } from "../Pictures.tsx";
 import { fileSender } from "../work/file-sender.ts";
 import { useBotOf, useTeamChat } from "./context.ts";
-import { actionsWord, OPEN_CHAT_WORDS as W, TEAM_FACES } from "./words.ts";
+import { actionsWord, OPEN_CHAT_WORDS as W, stopResult, TEAM_FACES } from "./words.ts";
 import "./open-chat.css";
 
 /** Another bot's answer taller than this shows its first lines until the rest is asked for. */
@@ -508,21 +507,18 @@ function StoppedRow({
   const env = useCardEnv();
   const botOf = useBotOf();
   const id = useId();
-  const standOf = new Map(
-    chat.items.flatMap(({ team }) =>
-      team?.kind === "asked" ? team.asks.map((ask) => [ask.taskKey, ask.stand] as const) : [],
-    ),
-  );
-  const words = ({ taskKey, runId, was, row }: (typeof rows)[number]): string => {
-    const stand = standOf.get(taskKey);
-    const run: Run | null | undefined =
-      taskKey === env.taskKey ? env.runOf(runId) : stand?.run?.id === runId ? stand.run : null;
-    if (was === "answered") {
+  const words = (each: (typeof rows)[number]): string => {
+    const { taskKey, was, row, run, actions } = each;
+    const result = stopResult(each);
+    if (result === "answered") {
       const answer = entries.find((each) => each.kind === "answer" && each.taskKey === taskKey);
       const at = answer?.at ?? chat.items.find((each) => teamRowOf(each) === row)?.timestamp;
       return at == null ? "Had answered" : `Had answered at ${clockTime(at)}`;
     }
-    if (was === "queued") return "Stopped before it began";
+    if (result === "queued") return "Cancelled before it started";
+    if (result === "asked") return "Asked to stop";
+    if (result === "finished") return "Finished";
+    if (result === "failed") return "Couldn't finish";
     if (was === "waiting") {
       // What is read of the team holds nothing the lead itself asked.
       if (taskKey === env.taskKey) return "Stopped while it waited for you";
@@ -531,8 +527,7 @@ function StoppedRow({
       return `Stopped while it waited for you. Its ${what} is closed`;
     }
     const after = run && runDuration(run);
-    const count = taskKey === env.taskKey ? 0 : (stand?.actions ?? 0);
-    return `Stopped${after ? ` after ${after}` : ""}${count ? ` · ${actionsWord(count)}` : ""}`;
+    return `Stopped${after ? ` after ${after}` : ""}${actions ? ` · ${actionsWord(actions)}` : ""}`;
   };
   const shown = rows.toSorted((a, b) => Number(b.botId === lead.id) - Number(a.botId === lead.id));
   return (

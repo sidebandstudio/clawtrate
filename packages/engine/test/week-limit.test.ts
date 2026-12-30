@@ -399,6 +399,7 @@ describe("a bot's weekly limit", () => {
     e.limit({ tokens: 1_000_000 });
     const spent = { status: "failed", failureKind: "usage-limit", failureMessage: "No." };
     e.end(e.asked().turnId, undefined, spent);
+    e.end(e.asked().turnId, undefined, { ...spent, failureKind: "busy" });
     expect(e.told()).toEqual([]);
     const early = e.begun(e.commit("message.send", { taskId: e.main(), text: "Go" }).events);
     e.commit("turn.begin", { turnId: early });

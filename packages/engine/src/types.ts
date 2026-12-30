@@ -219,6 +219,7 @@ export interface StateView
   readonly engineId: string;
   modelsThere: ModelsThere;
   movingBots: ReadonlySet<string>;
+  firstSuggestions(): { taskId: string; messageId: string } | undefined;
   task(id: string): Task | undefined;
   /**
    * The tasks above `taskId` in its chain of starts, each with its bot, nearest first, as its own
@@ -427,6 +428,8 @@ export interface StateView
   >;
   /** The message that sent `messageId` again, while it is there. */
   sentAgain(messageId: string): string | undefined;
+  /** Those of these messages that a person sent again and that repeat an answer (`turns/repeats-answer.ts`). */
+  repeatsAnswer(messageIds: readonly string[]): ReadonlySet<string>;
   /**
    * The product a chat was brought over from, and whether its bot goes on from what came over: it
    * does where the person is known to have written in it, but for a line that says otherwise.
@@ -607,7 +610,8 @@ export interface StateView
    */
   personSpokeIn(turnId: string, after?: number): boolean;
   /**
-   * The bot's run that failed last, across its tasks, and whether one that began later finished.
+   * The bot's run that failed last, or that Clawtrate stopped at its time limit, across its tasks,
+   * and whether one that began later finished.
    * `same`: one begun later on that run's own model and subscription finished or is still going.
    */
   newestFailed(botId: string): { id: string; since: boolean; same: boolean } | undefined;
@@ -657,6 +661,8 @@ export interface StateView
   unfinishedTurns(): Turn[];
   /** The turn's latest attempt to start its work; undefined before its first began. */
   attempt(turnId: string): TurnAttempt | undefined;
+  /** The subscriptions the task's finished turns ran on with `model`, each once. */
+  finishedOn(taskId: string, model: string): string[];
   /**
    * What the worker had taken to give a turn's agent here, a message or an answer, and has no
    * outcome of: read at a start, before the worker runs, what the last process was giving as it

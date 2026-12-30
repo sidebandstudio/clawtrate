@@ -1,4 +1,10 @@
-import type { AppCollection, AppSession, AppSource, AppSummary } from "@clawtrate/core";
+import {
+  PAGE_REFRESH,
+  type AppCollection,
+  type AppSession,
+  type AppSource,
+  type AppSummary,
+} from "@clawtrate/core";
 import { useEffect, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { shallowEqual, useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { Confirm } from "../bots/Dialog.tsx";
@@ -172,7 +178,7 @@ function Surface({
             })}
           onUnsaved={onUnsaved}
           {...(trial === undefined &&
-            !running.keepsValues && {
+            !running.session.keepsValues && {
               result: pageResult("app", JSON.stringify([engine, pairing || null, app.id])),
             })}
           {...(height !== undefined && { height })}
@@ -275,6 +281,9 @@ function Running({
     () => session.state,
   );
   const { status, connected, pending, unsaved, why } = state;
+  const [valuesVersion, setValuesVersion] = useState(0);
+  const [refresh, setRefresh] = useState<(() => void) | null>(null);
+  const keptPages = useKeptPages();
   useEffect(() => {
     onUnsaved?.(pending);
     return () => onUnsaved?.(0);
@@ -284,7 +293,7 @@ function Running({
   const total = lost ? Math.max(lost, pending) : unsaved;
   const count = total === 1 ? "1 entry" : `${total} entries`;
   const details =
-    state.review && (!waiting || unsaved > 1) ? reviewLines(collections, state.review.items) : [];
+    state.review && (!waiting || unsaved > 1) ? reviewLines(collections, state.review) : [];
   const line = waiting ? `${count} waiting` : `${count} not saved`;
   if (status === "closed")
     return (
@@ -295,6 +304,14 @@ function Running({
   const page = {
     ...{ title: name, source, app: session, resting, onEdited },
     fills: height === undefined,
+    synced: valuesVersion > 0,
+    onRefresh: (offer: (() => void) | null) => {
+      setRefresh(() => offer);
+      if (offer) return;
+      // The page starts over with the saved values: what was unfinished in it was given up.
+      keptPages?.forget(place ?? null);
+      setValuesVersion((n) => n + 1);
+    },
     ...(result !== undefined && { result }),
     onClose: () => {},
     onHeight: (next: number) => onHeight?.(next),
@@ -303,13 +320,13 @@ function Running({
     <>
       <div className="interactive-content app-surface-page" style={height ? { height } : undefined}>
         {place === undefined ? (
-          <PageSurface key={state.valuesVersion} {...page} />
+          <PageSurface key={valuesVersion} {...page} />
         ) : (
           <KeptPage
-            key={state.valuesVersion}
+            key={valuesVersion}
             {...page}
             place={place}
-            version={`${about?.n}.${state.valuesVersion}`}
+            version={String(about?.n)}
             about={about}
           />
         )}
@@ -385,6 +402,21 @@ function Running({
           >
             Try again
           </button>
+        </div>
+      ) : refresh ? (
+        <div className="app-surface-bar">
+          <p role="status">
+            {why && <span>{why}</span>}
+            <b>{PAGE_REFRESH.text}</b>
+            <span>{PAGE_REFRESH.more}</span>
+          </p>
+          <button type="button" className="button" onClick={refresh}>
+            {PAGE_REFRESH.button}
+          </button>
+        </div>
+      ) : why ? (
+        <div className="app-surface-bar">
+          <p role="status">{why}</p>
         </div>
       ) : (
         !connected && (

@@ -158,7 +158,12 @@ export function useRoutineActions(
           // Put back: the trackpad says so only once the engine has.
           haptic("return");
           announce(ROUTINE_SAID.putBack(routine.name, bot));
-        } else
+        } else if (result.change === null)
+          tell({
+            tone: "info",
+            text: `${ofBot(routine.name, bot)} is already ${result.routine.enabled ? "on" : "paused"}.`,
+          });
+        else
           tell({
             tone: "info",
             text: enabled

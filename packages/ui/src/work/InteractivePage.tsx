@@ -164,6 +164,8 @@ export function PageSurface({
   title,
   result,
   app,
+  synced,
+  onRefresh,
   fills = false,
   resting,
   putAway = false,
@@ -185,6 +187,8 @@ export function PageSurface({
   title: string;
   result?: string;
   app?: AppSession;
+  synced?: boolean;
+  onRefresh?: (offer: (() => void) | null) => void;
   fills?: boolean;
   /** A full app kept out of view between visits. */
   resting?: boolean | undefined;
@@ -215,13 +219,16 @@ export function PageSurface({
       element.current?.contentWindow?.postMessage({ openPage: true, ...message }, "*"),
     ),
   );
+  // A page met again goes on as it began: only a new frame starts from newer values.
+  const [begunSynced] = useState(synced);
+  const refresh = useEffectEvent((offer: (() => void) | null) => onRefresh?.(offer));
   const session = useRef(app);
   const isAway = useRef(putAway);
   // Before the rest: a page met again has its records before its clocks go on.
   useLayoutEffect(() => {
     session.current = app;
     isAway.current = putAway;
-    records.follow(putAway ? null : (app ?? null));
+    records.follow(putAway ? null : (app ?? null), refresh);
   }, [records, app, putAway]);
   const atRest = useRef(resting);
   useLayoutEffect(() => {
@@ -305,6 +312,7 @@ export function PageSurface({
     const values = () =>
       result === undefined ? (session.current?.values() ?? []) : pageValues(result);
     let changes: ReturnType<typeof pageValueChanges>;
+    let typed: TypedField[] | null = [];
     function open() {
       const kept = started ? undefined : values();
       if (kept) changes = pageValueChanges(kept);
@@ -320,7 +328,11 @@ export function PageSurface({
                 runtime: runtime!.worker,
                 kept,
                 ...(session.current && {
-                  app: { connected: session.current.state.connected },
+                  app: {
+                    connected: session.current.state.connected,
+                    keepsValues: session.current.keepsValues,
+                    synced: begunSynced,
+                  },
                   fills,
                   resting: atRest.current,
                 }),
@@ -356,23 +368,31 @@ export function PageSurface({
         return;
       }
       if (typeof data.edited === "boolean") {
-        if (started) edited(data.edited);
+        if (started) {
+          edited(data.edited);
+          records.receive({ edited: data.edited });
+        }
         return;
       }
       if ("typed" in data) {
-        if (started) typedNow(typedIn(data.typed));
+        if (started) typedNow((typed = typedIn(data.typed)));
         return;
       }
       if (data.listening) {
         edited(false);
-        typedNow([]);
+        typedNow((typed = []));
         started = false;
         // What was pressed in the page before is gone.
         pressedIn(frame, false);
         // A new start of the page: where the last one drew its parts says nothing of this one.
         mark({ pinned: new Map(), lost: new Set() });
+        records.close();
         open();
         records.start();
+        return;
+      }
+      if (typeof data.editing === "boolean") {
+        records.receive({ editing: data.editing });
         return;
       }
       if (data.appWrite) {
@@ -387,9 +407,12 @@ export function PageSurface({
         if (!started) return;
         // Put away it changes nothing in its app: the next change made in it says this one too.
         if (result === undefined && isAway.current) return;
-        const kept = session.current ? changes(values(), data.kept) : data.kept;
+        const to = session.current;
+        const kept = to && !to.keepsValues ? changes(values(), data.kept) : data.kept;
         if (result !== undefined) keepPageValues(result, kept);
         else records.receive({ kept });
+        // What it just stored isn't lost by a quit.
+        if (to?.keepsValues) typedNow(typed);
         return;
       }
       if (data.started && !up) {
@@ -454,7 +477,7 @@ export function PageSurface({
       scheme.removeEventListener("change", update);
       window.removeEventListener("message", receive);
     };
-  }, [source, result, records, fills, error, runtime, attempt]);
+  }, [source, result, records, begunSynced, fills, error, runtime, attempt]);
   const note = (words: string) => (
     <p className="handed-note" role="status">
       {words}{" "}

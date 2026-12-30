@@ -1388,7 +1388,11 @@ test("#3734: a lost Create, after a reconnect to the same engine, goes again wit
       if (command.type !== "createBot") return invoke(command);
       fixture.creates.push(command);
       if (fixture.creates.length === 1)
-        return Promise.reject(new Error("The engine didn't confirm it."));
+        return Promise.reject(
+          new Error(
+            "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+          ),
+        );
       return new Promise(() => {});
     }) as ClawtrateBridge["invoke"];
     bridge.setState((state) => ({
@@ -1485,7 +1489,11 @@ test("#3931: a lost Create waits while the window is on another machine: New bot
       fixture.creates.push(command);
       // The first Create's answer is lost; the next waits.
       if (fixture.creates.length === 1)
-        return Promise.reject(new Error("The engine didn't confirm it."));
+        return Promise.reject(
+          new Error(
+            "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+          ),
+        );
       return new Promise(() => {});
     }) as ClawtrateBridge["invoke"];
   });

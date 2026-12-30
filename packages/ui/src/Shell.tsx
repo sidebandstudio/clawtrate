@@ -1361,6 +1361,14 @@ export function Shell({
     };
     return listenForShortcuts(onKey);
   }, [canOpenNewBot, inert, shellDialogOpen, openNewBot]);
+  // Work doesn't show under Settings, a page or another computer's card, nor in the list of one pane.
+  // An app with its chat makes way for it.
+  const workShows =
+    !inert &&
+    !settingsShown &&
+    !covered &&
+    (appChat || !workless) &&
+    (!onePane || view === "detail");
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const command = event.metaKey || event.ctrlKey;
@@ -1371,7 +1379,7 @@ export function Shell({
         setShortcuts((open) => (open ? false : "all"));
       } else if (command && event.key === "\\") {
         event.preventDefault();
-        togglePanel();
+        if (workShows) togglePanel();
       } else if (
         command &&
         event.key === "[" &&
@@ -1407,7 +1415,7 @@ export function Shell({
       }
     };
     return listenForShortcuts(onKey);
-  }, [togglePanel, drawerKeys, wideShown, setPanel, deletingOpen]);
+  }, [workShows, togglePanel, drawerKeys, wideShown, setPanel, deletingOpen]);
 
   // A selected chat may be behind Settings or a dialog. Reading, the Dock and notifications
   // all go by the conversation the person can actually see.

@@ -72,6 +72,9 @@ export const CHANGED_SINCE_READ = "This file changed since it was read.";
 const FILE_CHANGED = "That file has just changed. This is what's in it now.";
 /** The engine's reason for that refusal. */
 const STALE = "stale";
+/** The engine's refusals of an ask-first tool that name it (its `askRefused` and `checkAskFirst`). */
+export const NAMES_A_TOOL =
+  / isn't given | can't be held to asking before |^".+" is not a tool a bot can ask about /;
 /**
  * For a new memory that an engine from before can't take as typed (#6451): `add`, which puts it on
  * one line and takes one that reads like a note there as saved. So only for plain words on one line,
@@ -91,7 +94,7 @@ const asBefore =
     }
     return add();
   };
-/** Throws a memory's refusal again: one for a file that changed, in the words screens show. */
+/** Throws a refusal again: one for a file that changed, in the words screens show. */
 const asChanged = (error: unknown): never => {
   throw error instanceof EngineRefusal && error.reason === STALE
     ? new Error(CHANGED_SINCE_READ)
@@ -433,9 +436,7 @@ export const BOT_COMMANDS = {
     await client.command("bot.update", { botId, edit }).catch((error: unknown) => {
       if (!(error instanceof EngineRefusal)) throw error;
       // The engine names a tool as an agent calls it; the page never does.
-      const names = [...add, ...remove].map((each) => each.split("__").at(-1)!);
-      const named = names.some((each) => error.reason.includes(each));
-      throw named ? new Error(CHANGE_NOT_SAVED) : error;
+      throw NAMES_A_TOOL.test(error.reason) ? new Error(CHANGE_NOT_SAVED) : error;
     });
   },
   async removeAllowedAction(command, { client }) {
@@ -819,19 +820,28 @@ export const BOT_COMMANDS = {
   },
   async saveBotSkill(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, name, description, text, hash } = command;
+    const { botId, name, description, text, hash, made } = command;
     const path = `skills/${name}/SKILL.md`;
     // The rest of its front matter, as it was when the page read it: the write is held to that hash.
     const now = await readFile(client, botId, path);
     if (now.hash !== hash) throw new Error(CHANGED_SINCE_READ);
     const whole = joinSkill(now.text, name, { description, body: text });
-    await client
-      .call("bot.file.write", { botId, name: path, text: whole, hash })
-      .catch((error: unknown) => {
-        throw error instanceof EngineRefusal && error.reason === STALE
-          ? new Error(CHANGED_SINCE_READ)
-          : error;
-      });
+    const written = await client
+      .call("bot.file.write", {
+        botId,
+        name: path,
+        text: whole,
+        hash,
+        ...(made !== undefined && { skillMade: made }),
+      })
+      .catch(asChanged);
+    if (
+      written &&
+      typeof written === "object" &&
+      "hash" in written &&
+      typeof written.hash === "string"
+    )
+      return { hash: written.hash };
   },
   async removeBotSkill(command, { client }) {
     heldTo(client, command.stamp);

@@ -57,7 +57,7 @@ describe("apps", () => {
     for (const pairingId of [null, "device-a"]) {
       const entry = { appId: "app-1", writeId: "w1", pairingId, stamp };
       const record = { type: "writeApp", ...entry, ops: [add] };
-      const page = { type: "setAppValues", ...entry, values: [] };
+      const page = { type: "setAppValues", ...entry, was: [], set: [["note", "one"]] };
       expect(parseBridgeCommand(record)).toEqual(record);
       expect(parseBridgeCommand(page)).toEqual(page);
     }

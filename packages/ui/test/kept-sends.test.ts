@@ -941,7 +941,13 @@ it("#5864: one that made a new chat comes back unconfirmed, and nothing is sent 
 it("#5864: while the engine can't be asked it stays kept, and goes with its chat", async () => {
   const engine = engineId();
   left(engine);
-  const at = await box(engine, () => Promise.reject(new Error("Not connected to the engine.")));
+  const at = await box(engine, () =>
+    Promise.reject(
+      new Error(
+        "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+      ),
+    ),
+  );
   expect(at.words()).toBe("");
   expect(at.said).toEqual([]);
   expect(sendings()).toHaveLength(1);
@@ -1426,7 +1432,12 @@ it("#5864: time without a connection is none of the two minutes", async () => {
   await clocked(async (wait) => {
     const engine = engineId();
     left(engine, { emptied: true });
-    const gone = () => Promise.reject(new Error("Not connected to the engine."));
+    const gone = () =>
+      Promise.reject(
+        new Error(
+          "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+        ),
+      );
     const away = await box(engine, gone, QUIET, false);
     await wait(600_000);
     expect([away.words(), sendings().length]).toEqual(["", 1]);
@@ -1550,7 +1561,12 @@ const WHOLE = {
 };
 const EMPTY = { words: "", files: [], links: [], quotes: [] };
 const unanswered = () =>
-  Object.assign(new Error("The engine didn't confirm it."), { kind: "send-unsure" });
+  Object.assign(
+    new Error(
+      "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+    ),
+    { kind: "send-unsure" },
+  );
 
 it("#6634: editing an untagged waiting message beside an app keeps it untagged", async () => {
   const back = { text: "Another thing", attachments: [] };
@@ -1665,7 +1681,10 @@ it.each([
     let there = false;
     const take = async (command: BridgeCommand) => {
       if (command.type === "takeBackMessage") throw lost();
-      if (!there) throw new Error("Not connected to the engine.");
+      if (!there)
+        throw new Error(
+          "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+        );
       return { found: "taken-back", reason: "" };
     };
     const at = await box(engine, editing(take), WAITS);
@@ -1733,7 +1752,10 @@ it("#5884: one queued behind a question goes back to the box as that, and not as
       if (command.look) return { text: BACK.text, attachments: [] };
       throw unanswered();
     }
-    if (!there) throw new Error("Not connected to the engine.");
+    if (!there)
+      throw new Error(
+        "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+      );
     return { found: "taken-back", reason: "" };
   };
   const at = await box(engine, take, { ...chat, outbox });
@@ -2350,10 +2372,16 @@ it("#6649: a take-back asked for again while the first may still arrive never dr
   ordinary(engine);
   let tries = 0;
   const { settle } = queueOf(engine, () => {
-    throw ++tries === 1 ? lostReply() : new Error("Not connected to the engine.");
+    throw ++tries === 1
+      ? lostReply()
+      : new Error(
+          "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+        );
   }, ["north"]);
   await expect(settle()).rejects.toThrow(lostReply().message);
-  await expect(settle()).rejects.toThrow("Not connected to the engine.");
+  await expect(settle()).rejects.toThrow(
+    "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+  );
   expect(sendings()).toMatchObject([{ edit: "m2", text: "Count north" }]);
   const at = await reopened(engine);
   expect(drafted(engine)).toEqual({

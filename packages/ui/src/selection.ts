@@ -76,7 +76,7 @@ export type BotSummary = {
 export function taskState(task: Task, seen: SeenMap, onScreenKey: string | null): RunState | null {
   // A run that failed after the one that asks: the question still counts for its bot and Needs you.
   if (task.status === "waiting" && !task.asking?.live && task.lastRun?.status === "failed")
-    if (!task.cutOff) return "failed";
+    if (!task.cutOff && task.endedAs !== "time-limit") return "failed";
   if (waitsForPerson(task)) return "waiting";
   // Its computer disconnected first: how the run went isn't known, so it isn't marked as failed.
   if (task.status === "failed" && task.cutOff)

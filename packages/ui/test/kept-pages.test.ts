@@ -215,6 +215,29 @@ it("#7990: the same chat and file on another computer or pairing get none of it"
   expect(store.waiting(placeOf("t1"))).toBe(page);
 });
 
+it("#7990: what was typed in a page saved as an app is listed in the app's card", () => {
+  const card = placeOf("t1");
+  const was = JSON.stringify([...JSON.parse(card).slice(0, 5), null]);
+  store.detach(type(was, "beans"));
+  open(card);
+  expect(words(card)).toEqual(["beans"]);
+  expect(store.waiting(was)).toBeUndefined();
+});
+
+it("#7990: a quit doesn't ask about words a page kept as an app has stored", () => {
+  let lost: readonly string[] = [];
+  const stop = followUnsent((_unsent, keys) => void (lost = keys));
+  let values: string[][] = [];
+  const page = open(placeOf("t1"), "1", { app: { keepsValues: true, values: () => values } });
+  store.typed(page, []);
+  store.typed(page, [["Note", "beans", false]]);
+  expect(lost).toHaveLength(1);
+  values = [["note", "beans"]];
+  store.typed(page, [["Note", "beans", false]]);
+  expect(lost).toEqual([]);
+  stop();
+});
+
 it("#7990: a quit asks about what was typed, shown, put away or left, and says in which chat", () => {
   const state = {
     connection: { ...initialState.connection, gatewayId: "e1" },
