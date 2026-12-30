@@ -32,6 +32,7 @@ const MACHINES: WorkMachine[] = [
     id: "m-mini",
     name: "Mac mini",
     connected: true,
+    canDuplicate: true,
     lastSeenAt: NOW.getTime(),
     agents: [
       { agent: "claude", state: "ready" },
@@ -42,13 +43,14 @@ const MACHINES: WorkMachine[] = [
     id: "m-air",
     name: "MacBook Air",
     connected: true,
+    canDuplicate: true,
     lastSeenAt: NOW.getTime(),
     agents: [
       { agent: "claude", state: "ready" },
       { agent: "codex", state: "not-signed-in" },
     ],
   },
-  { id: "m-pro", name: "Spare laptop", connected: false, lastSeenAt: SEEN },
+  { id: "m-pro", name: "Spare laptop", canDuplicate: true, connected: false, lastSeenAt: SEEN },
 ];
 
 type Fixture = {
@@ -105,7 +107,9 @@ async function onEngine(page: Page, change: Partial<ClawtrateState["bots"][numbe
         ...state,
         connection: { ...state.connection, engine: true, computer: "this Mac" },
         workMachines: machines,
-        bots: state.bots.map((each) => (each.id === "otto" ? { ...each, ...change } : each)),
+        bots: state.bots.map((each) =>
+          each.id === "otto" ? { ...each, createdAt: 1, botSequence: 1, ...change } : each,
+        ),
         accounts: {
           ...state.accounts,
           status: "ready",

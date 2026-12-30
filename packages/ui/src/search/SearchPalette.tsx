@@ -45,13 +45,15 @@ import { modalOver } from "../bots/on-top.ts";
 import { useSpokenReplies } from "../call-offered.ts";
 import { findHistory, searchEarlier } from "../find-history.ts";
 import { homeName, namesHomes } from "../computer-title.ts";
-import { gatewayLabel, rowTime } from "../format.ts";
+import { gatewayLabel, rowTime, stampTime } from "../format.ts";
 import { ClockIcon, FileIcon, LinkIcon, PaletteIcon, SearchIcon, SettingsIcon } from "../icons.tsx";
 import { offersLanguage, useLanguages } from "../speech-languages.ts";
 import { useSpeechServices } from "../speech-services.ts";
 import { withoutSaidErrors } from "../live.ts";
 import { railAge, railClock } from "../railTime.ts";
 import { railTaskTitles } from "../rail-task-title.ts";
+import { readRoster, rosterScope } from "../roster.ts";
+import { unreadKey, unreadReplies, type SeenMap } from "../unread.ts";
 import {
   CLAWTRATE_HELP,
   sectionNameOn,
@@ -464,6 +466,7 @@ const stampOf = (connection: ClawtrateState["connection"]): HelloStamp | null =>
 
 export function SearchPalette({
   state,
+  unreadSeen,
   kept = null,
   bot: inView = null,
   themesFirst = false,
@@ -473,6 +476,7 @@ export function SearchPalette({
   onClose,
 }: {
   state: ClawtrateState;
+  unreadSeen?: SeenMap | null;
   /** The words typed when a result was last opened: Search opens with them, selected. */
   term?: string;
   /** The gateway's own bot the person keeps open: listed, as in the sidebar (F-562). */
@@ -515,11 +519,19 @@ export function SearchPalette({
   const [themeFilter, setThemeFilter] = useState<string | null>(themesFirst ? "" : null);
   const choosing = themeFilter !== null;
   const query = choosing ? "" : text.trim();
+  const [showUnread, setShowUnread] = useState(false);
+  const unreadButton = useRef<HTMLButtonElement>(null);
+  const expanded = choosing || !!query || showUnread;
   const appearance = useAppearance();
   const side = appearanceStore().shownMode();
   const current = appearance[side];
   const shortcut = mac ? "⇧⌘Y" : "Ctrl+Shift+Y";
   const back = () => {
+    if (showUnread) {
+      setShowUnread(false);
+      fieldRef.current?.focus();
+      return;
+    }
     if (!choosing || themesFirst) return onClose();
     setThemeFilter(null);
     fieldRef.current?.focus();
@@ -583,6 +595,7 @@ export function SearchPalette({
         : botHomes!
             .filter((home) => !home.current && home.connected)
             .map((home) => ({
+              home,
               id: home.id,
               on: homeName(home.name).name,
               bots: listedBots(home),
@@ -594,6 +607,58 @@ export function SearchPalette({
             })),
     [others, botHomes],
   );
+  const unread = useMemo(() => {
+    if (!unreadSeen || choosing || query) return [];
+    const hidden = state.sidebar?.prefs?.hidden ?? readRoster(rosterScope(state.connection)).hidden;
+    const here = botHomes?.find((home) => home.current);
+    const replies = unreadReplies(
+      listedBotsNow.filter((bot) => !hidden.includes(bot.id)),
+      state,
+      unreadSeen,
+      null,
+    ).map(({ bot, task }) => ({
+      bot,
+      task,
+      title: taskByKey.get(task.key)!.title,
+      name: others && here ? `${botName(bot.id)} on ${homeName(here.name).name}` : botName(bot.id),
+      homeId: undefined as string | undefined,
+    }));
+    for (const { home, bots, names, on, tasks } of elsewhere) {
+      if (!home.tasksRead) continue;
+      const hidden =
+        home.sidebar?.prefs?.hidden ??
+        readRoster(home.gatewayId ? `gateway:${home.gatewayId}` : null).hidden;
+      const titles = new Map(tasks.map((task) => [task.key, task.title]));
+      for (const { bot, task } of unreadReplies(
+        bots.filter((bot) => !hidden.includes(bot.id)),
+        home,
+        {},
+        null,
+      )) {
+        replies.push({
+          bot,
+          task,
+          title: titles.get(task.key)!,
+          name: `${names.get(bot.id)} on ${on}`,
+          homeId: home.id,
+        });
+      }
+    }
+    return replies.sort((a, b) => (a.task.updatedAt ?? Infinity) - (b.task.updatedAt ?? Infinity));
+  }, [
+    unreadSeen,
+    choosing,
+    query,
+    state,
+    botHomes,
+    others,
+    listedBotsNow,
+    taskByKey,
+    botName,
+    elsewhere,
+  ]);
+  const available = unread.length > 0;
+  if (showUnread && !available) setShowUnread(false);
   // A task's link, as its rail row carries it: on the gateway the task list was read from.
   const linkGateway = (state.discovery.tasksRead ?? shownStamp(state.connection)).gatewayId;
 
@@ -992,6 +1057,7 @@ export function SearchPalette({
   useEffect(() => {
     if (lastConnection.current === connectionKey) return;
     lastConnection.current = connectionKey;
+    setShowUnread(false);
     const gen = restart(latest.current.query, latest.current.connected, true);
     if (!latest.current.connected) return;
     const now = latest.current.state.connection.gatewayId;
@@ -1328,6 +1394,7 @@ export function SearchPalette({
   const phones = letsPhonesIn(state.connection);
   const aboutYou = useAboutYou(state.connection, false)[0] !== null;
   const runs = runsBots(state);
+  const unreadState = showUnread ? state : null;
   const bringsOver = connected && offersBringOver(state.connection);
   const groups = useMemo((): Group[] => {
     if (themeFilter !== null) {
@@ -1353,6 +1420,40 @@ export function SearchPalette({
         {
           id: "themes",
           name: "Change theme",
+          count: rows.length,
+          lines: [],
+          sections: [{ line: null, rows }],
+          actions: [],
+          searching: false,
+        },
+      ];
+    }
+    if (unreadState) {
+      const rows = unread.map(({ bot, task, name, title, homeId }): Row => {
+        const when = task.routine ? stampTime(task.routine.at) : rowTime(task.updatedAt);
+        return {
+          key: unreadKey(task, homeId ?? unreadState.botHomeId),
+          kind: "task",
+          name: taskRowName(title, name, when),
+          lead: <Avatar bot={bot} />,
+          first: title,
+          second: (
+            <>
+              <span className="s-title">{name}</span>
+              {when && <span className="s-meta"> · {when}</span>}
+            </>
+          ),
+          open: () => {
+            if (bridge.getState() !== unreadState) return;
+            if (homeId) onOpen({ kind: "away", homeId, botId: bot.id, key: task.key });
+            else onOpen({ kind: "task", botId: bot.id, key: task.key });
+          },
+        };
+      });
+      return [
+        {
+          id: "tasks",
+          name: "Unread",
           count: rows.length,
           lines: [],
           sections: [{ line: null, rows }],
@@ -2068,6 +2169,9 @@ export function SearchPalette({
     }
   }, [
     query,
+    unreadState,
+    unread,
+    bridge,
     themeFilter,
     appearance.saved,
     current,
@@ -2092,8 +2196,6 @@ export function SearchPalette({
     accessNotYet,
     phones,
     aboutYou,
-    bridge.notifications,
-    bridge.speech?.choice,
     replies,
     languages,
     dictationOff,
@@ -2274,7 +2376,7 @@ export function SearchPalette({
     activeKey !== null &&
     (selected.current.remote ||
       (selected.current.chat !== undefined && !taskByKey.has(selected.current.chat)));
-  const active = held ?? (away ? null : (options[0] ?? null));
+  const active = held ?? (away || showUnread ? null : (options[0] ?? null));
   // The active row is held by identity, so a group filling in above it does not move it; only an
   // exact match arriving first takes its place, until the person moves it themselves.
   const first = options[0];
@@ -2391,7 +2493,8 @@ export function SearchPalette({
     if (event.target !== fieldRef.current) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      move(index + 1);
+      if (unreadButton.current) unreadButton.current.focus();
+      else move(index + 1);
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       move(index - 1);
@@ -2405,15 +2508,19 @@ export function SearchPalette({
       if (previous !== undefined) move(previous);
     } else if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      if (!active) return;
+      if (!active || (showUnread && event.repeat)) return;
       pick(active);
       if (command && linkActive) linkActive();
       else active.open();
     } else if (event.key === "Enter") {
       // Shift+Enter hands a link to the browser only once the link confirmation exists (#71).
       event.preventDefault();
-    } else if (event.key === "Tab" && !cancelRef.current?.checkVisibility()) {
-      // The field is the palette's one stop; where Cancel shows (the phone), Tab reaches it.
+    } else if (
+      event.key === "Tab" &&
+      !unreadButton.current &&
+      !cancelRef.current?.checkVisibility()
+    ) {
+      // Keep Tab here only when the field is the only stop.
       event.preventDefault();
     }
   };
@@ -2538,10 +2645,10 @@ export function SearchPalette({
             type="text"
             role="combobox"
             aria-label={choosing ? "Filter themes" : "Search"}
-            aria-expanded={choosing || query !== ""}
+            aria-expanded={expanded}
             aria-controls="s-results"
             aria-autocomplete="list"
-            aria-activedescendant={choosing || query ? activeId : undefined}
+            aria-activedescendant={expanded ? activeId : undefined}
             placeholder={
               choosing
                 ? "Filter themes"
@@ -2562,6 +2669,20 @@ export function SearchPalette({
               } else setText(event.target.value);
             }}
           />
+          {available && !showUnread && (
+            <button
+              ref={unreadButton}
+              type="button"
+              className="button s-unread"
+              onClick={() => {
+                setActiveKey(null);
+                setShowUnread(true);
+                fieldRef.current?.focus();
+              }}
+            >
+              Unread
+            </button>
+          )}
           <button
             ref={cancelRef}
             type="button"
@@ -2569,10 +2690,10 @@ export function SearchPalette({
             data-variant="quiet"
             onClick={back}
           >
-            {choosing && !themesFirst ? "Back" : "Cancel"}
+            {showUnread || (choosing && !themesFirst) ? "Back" : "Cancel"}
           </button>
         </div>
-        {choosing || query !== "" ? (
+        {expanded ? (
           <div
             className="s-body"
             ref={listRef}
@@ -2650,7 +2771,7 @@ export function SearchPalette({
         <p className="s-foot">
           ↑↓ Move · ↵ {choosing ? "Choose" : "Open"}
           {linkActive && ` · ${mac ? "⌘↵" : "Ctrl+↵"} ${LINK_CHAT_WORDS.here}`} · Esc{" "}
-          {choosing && !themesFirst ? "Back" : "Close"}
+          {showUnread || (choosing && !themesFirst) ? "Back" : "Close"}
         </p>
         <p
           className="visually-hidden"
@@ -2658,11 +2779,13 @@ export function SearchPalette({
           aria-live="polite"
           data-testid="search-announcer"
         >
-          {choosing
-            ? found
-              ? `${found} ${found === 1 ? "theme" : "themes"}`
-              : "No themes found."
-            : said}
+          {showUnread
+            ? `${found} unread ${found === 1 ? "task" : "tasks"}`
+            : choosing
+              ? found
+                ? `${found} ${found === 1 ? "theme" : "themes"}`
+                : "No themes found."
+              : said}
         </p>
       </div>
     </dialog>

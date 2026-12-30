@@ -1169,7 +1169,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         "machine.models": async ({ machineId, look }: Payload) => {
           if (!machines) return { refused: REMOTE_TURNS_OFF };
           const id = String(machineId);
-          if (look === true && !(await machines.look(id, true))) {
+          if (look === true && !(await machines.look(id, "first"))) {
             if (machines.linked(id)) return { refused: NO_ANSWER_THERE };
             return { refused: `${names.machine(id) ?? "That machine"} isn't connected.` };
           }

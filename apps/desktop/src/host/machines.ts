@@ -3404,8 +3404,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
             refresh();
           }
           // Each window shows one task. The last one opened across the windows is
-          // the one to restore. A sidebar or Search preview changes neither.
-          if (command.type === "openSession" && command.preview !== true) {
+          // the one to restore. Search can cover it without changing the selection.
+          if (command.type === "openSession" && command.preview) {
+            if (held.reading === command.key) held.reading = null;
+          } else if (command.type === "openSession") {
             held.reading = command.key;
             selected = command.key;
             keepViews(command.key);

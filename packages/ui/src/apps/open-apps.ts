@@ -58,7 +58,9 @@ function storeOf(id: string, pairing?: string) {
         if (peek) return false;
         const entry = JSON.parse(raw);
         const before = JSON.parse(old);
-        const retry = typeof entry?.attempt === "string" && entry.attempt !== before.attempt;
+        const retry =
+          typeof entry?.attempt === "string" &&
+          (entry.attempt !== before.attempt || entry.change?.discarded === true);
         if (
           entry?.id !== writeId ||
           entry.pairing !== before.pairing ||
@@ -71,6 +73,24 @@ function storeOf(id: string, pairing?: string) {
         return retry ? { replaced: raw } : { refused: entry.refused as string };
       } catch (error) {
         return !(error instanceof SyntaxError);
+      }
+    },
+    discardRetry(slot: string) {
+      const key = prefix + slot;
+      const old = seen.get(key);
+      try {
+        if (!old || stored(key) !== old) return false;
+        const value = JSON.stringify({
+          ...JSON.parse(old),
+          change: { discarded: true },
+          refused: null,
+        });
+        storage().setItem(key, value);
+        seen.set(key, value);
+        dropEntry(key, false);
+        return true;
+      } catch {
+        return false;
       }
     },
     read(): string | null {
