@@ -38,6 +38,14 @@ const ASIDE = "words.aside-";
 const MAX_CHARS = 5 * 1024 * 1024;
 /** Which question a draft answered, as versions before #6864 kept it apart from the words. Nothing reads it now. */
 const RETIRED = "clawtrate.draft-answers.";
+/**
+ * Entries with a list of their own in the file, for 0.2.256: it takes none of the drafts when one has
+ * a name it doesn't know. 0.2.257 wrote `unreadFiles` among the drafts, and it is read there too.
+ */
+const APART: Record<string, (name: string) => boolean> = {
+  themes: isThemeEntry,
+  unreadFiles: (name) => name.startsWith("clawtrate.draft-unread-files."),
+};
 /** How soon a write that failed is tried again. */
 const AGAIN_MS = 5_000;
 /** How often, and how many times, a start looks again at a file another program holds. */
@@ -98,10 +106,11 @@ function parsed(text: string): DraftCopy | null {
     const { sha256 } = JSON.parse(text.slice(0, end)) as { sha256?: unknown };
     const body = text.slice(end + 1);
     if (sha256 !== digestOf(body)) return null;
-    const raw = JSON.parse(body) as { drafts: unknown[]; themes?: unknown[] };
+    const raw = JSON.parse(body) as { drafts: unknown[] } & Record<string, unknown[] | undefined>;
     const isKept = (each: unknown) =>
       !(Array.isArray(each) && typeof each[0] === "string" && each[0].startsWith(RETIRED));
-    const drafts = [...raw.drafts.filter(isKept), ...(raw.themes ?? [])];
+    const apart = Object.keys(APART).flatMap((list) => raw[list] ?? []);
+    const drafts = [...raw.drafts.filter(isKept), ...apart];
     const all = allDraftsOf({ ...raw, drafts });
     return all && all.id !== null
       ? { id: all.id, drafts: all.drafts, ...(all.only && { only: all.only }) }
@@ -173,18 +182,16 @@ export function unsentWords(dir: string, told: (state: DraftCopyState) => void) 
     }
     putsBy = false;
   };
-  /**
-   * The file as it is to be now. Themes are apart from the drafts: a version before them takes none
-   * of the drafts when one has a name it doesn't know.
-   */
+  /** The file as it is to be now. */
   const fileText = () => {
-    const themes = [...drafts].filter(([name]) => isThemeEntry(name));
-    const typed = [...drafts].filter(([name]) => !isThemeEntry(name));
-    const body = JSON.stringify({
-      ...snapshot(),
-      drafts: typed,
-      ...(themes.length && { themes }),
-    });
+    const rest = new Map(drafts);
+    const apart: Record<string, [string, string][]> = {};
+    for (const [list, isIts] of Object.entries(APART)) {
+      const its = [...rest].filter(([name]) => isIts(name));
+      if (its.length > 0) apart[list] = its;
+      for (const [name] of its) rest.delete(name);
+    }
+    const body = JSON.stringify({ ...snapshot(), drafts: [...rest], ...apart });
     if (body.length > 2 * MAX_CHARS) throw new Error("More than a page keeps");
     return `${JSON.stringify({ sha256: digestOf(body) })}\n${body}`;
   };

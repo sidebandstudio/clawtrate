@@ -17,6 +17,8 @@ export interface PairedDevice {
   connected: boolean;
   /** Only Settings changes it, never a bot. */
   settingsOnly: boolean;
+  /** An iPhone whose app shows widgets: `unmarked` gets none until it is marked as the owner's. */
+  widgets?: "shown" | "unmarked";
 }
 
 /** The paired devices and sharing, as the engine server has them (`server.ts`). */

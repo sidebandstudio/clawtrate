@@ -1241,6 +1241,71 @@ const chat = (line = LINE) =>
   );
 
 describe("a bot team's sheet", () => {
+  it("#8112: ready teams return only when both name and goal are empty and undo the suggested picks", async () => {
+    const page = await settings();
+    const goal = "What should the team deliver?";
+    const choice = () => page.button("Research and write");
+    await page.press("New team");
+    expect(choice()).toBeDefined();
+    await page.type(NAME, " ");
+    expect(choice()).toBeUndefined();
+    await page.type(NAME, "");
+    await page.type(goal, "My goal");
+    expect(choice()).toBeUndefined();
+    await page.type(goal, "");
+    await page.press("Research and write");
+    expect(choice()).toBeUndefined();
+    await page.type(goal, "");
+    expect(choice()).toBeUndefined();
+    await page.type(NAME, "");
+    expect(choice()).toBeDefined();
+    expect(
+      page.all(({ props }) => props.type === "checkbox" && props.checked === true),
+    ).toHaveLength(0);
+    await page.escape();
+    expect(page.asks()).toBe(false);
+    expect(page.sent).toEqual([]);
+  });
+
+  it("#8112: clearing a ready team after reopening keeps my example and edited roles", async () => {
+    const goal = "What should the team deliver?";
+    const example = (page: Shown) =>
+      page.all(({ type, props }) => type === "textarea" && props.placeholder === undefined)[0]!;
+    const page = await settings();
+    await page.press("New team");
+    await page.call(example(page), "onChange", { target: { value: "Check the ferries." } });
+    await page.press("Research and write");
+    await page.submit();
+    await page.type("Give June a job", "Check the return trip.");
+    await leaveAll();
+
+    const back = await settings();
+    await back.press("New team");
+    expect(back.value("Give Pip a job")).toContain("draft");
+    await back.press("Back");
+    await back.type(NAME, "");
+    expect(back.button("Plan a trip")).toBeUndefined();
+    await back.type(goal, "");
+    await back.press("Plan a trip");
+    expect(example(back).props.value).toBe("Check the ferries.");
+    await back.submit();
+    expect(back.value("Give Pip a job")).toContain("itinerary");
+    expect(back.value("Give June a job")).toBe("Check the return trip.");
+    expect([...page.sent, ...back.sent]).toEqual([]);
+  });
+
+  it("#8112: a ready team keeps a chosen lead and skips helpers that cannot hear from it", async () => {
+    const moss = bot("moss", "Moss");
+    const page = await settings(stateOf({}, { bots: [{ ...PIP, closedTo: "all" }, JUNE, moss] }));
+    await page.press("New team");
+    await page.call(page.all(({ props }) => props["aria-label"] === "June")[0], "onChange");
+    await page.press("Plan a trip");
+    await page.submit();
+    expect(page.value("Give June a job")).toContain("itinerary");
+    expect(page.value("Give Moss a job")).toContain("travel times");
+    expect(page.value("Give Pip a job")).toBeUndefined();
+  });
+
   const sheets = [
     ["New team", settings, "New team", ""],
     ["Edit team", settings, "Edit team", "Homes"],

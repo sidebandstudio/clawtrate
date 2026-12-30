@@ -176,6 +176,8 @@ function archive(team: string): void {
   sign(...readdirSync(frameworks).map((name) => join(frameworks, name)));
   // What is inside is signed first: the app's signature covers it.
   signAs("ClawtrateNotifications", join(app, "PlugIns/ClawtrateNotifications.appex"));
+  if (process.env.EXPO_PUBLIC_CLAWTRATE_WIDGETS === "1")
+    signAs("ClawtrateWidgets", join(app, "PlugIns/ClawtrateWidgets.appex"));
   signAs("Clawtrate", app);
   console.log(`Archived ${ARCHIVE_PATH}`);
 }

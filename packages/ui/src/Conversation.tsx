@@ -171,6 +171,7 @@ import {
   SHORT_WINDOW,
 } from "./Composer.tsx";
 import { endWhy, sayWhy } from "./draft-why.ts";
+import { restartingSaid } from "./engine-update.ts";
 import { useWaitingSends, WaitingSends } from "./WaitingSends.tsx";
 import { takeCardArrival, type CardArrival } from "./notify.ts";
 import {
@@ -3310,7 +3311,7 @@ export function Conversation({
   const heard = [
     lifecycle,
     connection.status === "reconnecting"
-      ? (updatingWords ?? "Reconnecting")
+      ? (updatingWords ?? (restarting ? restartingSaid(connection) : "Reconnecting"))
       : connection.status === "connected"
         ? "Connected"
         : null,

@@ -39,6 +39,12 @@
             "CFBundleTypeRole": "Viewer",
             "LSHandlerRank": "Alternate",
             "LSItemContentTypes": ["public.json"]
+          },
+          {
+            "CFBundleTypeName": "File",
+            "CFBundleTypeRole": "Viewer",
+            "LSHandlerRank": "Alternate",
+            "LSItemContentTypes": ["public.image", "com.adobe.pdf", "public.text", "public.data"]
           }
         ],
         "LSSupportsOpeningDocumentsInPlace": false
@@ -57,6 +63,7 @@
       "./config/with-opened-files.mjs",
       "./config/with-shortcuts.mjs",
       "./config/with-briefs.mjs",
+      "./config/with-widgets.mjs",
       ["expo-secure-store", { "faceIDPermission": false }],
       "expo-notifications",
       [

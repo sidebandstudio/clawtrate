@@ -12,7 +12,7 @@
     - list:
       - listitem:
         - paragraph: MacBook Air
-        - paragraph: Can bring 2 bots for 15 minutes
+        - paragraph: Allowed up to 2 bots
         - spinbutton "Bots MacBook Air may bring": "2"
         - button "Allow"
       - listitem:

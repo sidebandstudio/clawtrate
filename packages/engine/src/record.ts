@@ -5,6 +5,7 @@ import { DECIDERS } from "./commands.ts";
 import { enqueueEffect, RUNNING_EFFECT, settle } from "./effects.ts";
 import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
+import { followAppWidgets, shellWidgets } from "./widgets.ts";
 import { shellApps } from "./apps/apps.ts";
 import { readApp, type AppReadFor } from "./apps/reads.ts";
 import type { GivenReference } from "./bots/references.ts";
@@ -27,6 +28,7 @@ import {
   toShellBot,
   withAsksWithout,
 } from "./bots/record.ts";
+import { keepLeadOnly } from "./bots/lead-only.ts";
 import { withTeamChats } from "./bots/team-chat.ts";
 import { shellBotTeams } from "./bots/teams.ts";
 import * as access from "./connections/log.ts";
@@ -155,6 +157,7 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
   refusedKind:
     row.refused_kind === "active-run" ||
     row.refused_kind === "new-messages" ||
+    row.refused_kind === "bot-kept" ||
     row.refused_kind === "undo-blocked" ||
     row.refused_kind === "undo-unfinished" ||
     row.refused_kind === "group-unavailable" ||
@@ -230,6 +233,7 @@ export class EngineRecord {
   constructor(db: DatabaseSync, options: RecordOptions) {
     this.#db = db;
     this.#accessExpiry = access.expireAccess(db);
+    transaction(db, () => keepLeadOnly(db));
     this.#botsRoot = options.botsRoot;
     const { botsRoot } = options;
     if (botsRoot !== undefined) {
@@ -383,7 +387,13 @@ export class EngineRecord {
    * `at`, the time now, leaves out a usage limit whose reset has passed. With several people,
    * `teamChats` takes the matching chats for each team so the server can pick each person's.
    */
-  shell(at = Date.now(), computer = false, apps = false, teamChats?: Map<string, string[]>): Shell {
+  shell(
+    at = Date.now(),
+    computer = false,
+    apps = false,
+    widgets = false,
+    teamChats?: Map<string, string[]>,
+  ): Shell {
     const state = this.#state(this.#db);
     return transaction(
       this.#db,
@@ -414,6 +424,7 @@ export class EngineRecord {
         ),
         botTeams: shellBotTeams(this.#db, teamChats && state.team() ? teamChats : undefined),
         ...(apps && shellApps(this.#db)),
+        ...(widgets && { widgets: shellWidgets(this.#db) }),
         ...shellImport(this.#db),
         connections: shellConnections(this.#db),
         subscriptions: shellSubscriptions(this.#db, at),
@@ -1086,6 +1097,7 @@ export class EngineRecord {
       },
       options,
     );
+    followAppWidgets(this, this.#db, options.now);
     return this.#worker;
   }
 

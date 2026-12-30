@@ -1,0 +1,13 @@
+- status
+- main "Workouts":
+  - button "Back to apps"
+  - heading "Workouts" [level=1]
+  - button "Edit with bot"
+  - button "More for Workouts"
+  - iframe
+  - group "This app tried to save something it can't. Ask its bot to fix it. You had typed:":
+    - status: "This app tried to save something it can't. Ask its bot to fix it. You had typed: Exercise: Standing calf raises One field has more than 4,000 characters. Shorten it and add it again. You had typed: Exercise: Leg press ••••••••"
+    - button "Discard"
+    - button "Copy what you typed"
+  - status
+- status
