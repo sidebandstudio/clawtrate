@@ -434,6 +434,15 @@ function entriesOf(record: EngineRecord, taskId: string): ChatEntry[] | string {
       }
     }
   }
+  // A branch may hold only replies. No writer travels then, and the source line stays behind.
+  const first = entries[0];
+  if (first?.type === "message" && !asked.some(({ text }) => text.trim())) {
+    const proven = record.view((state) => {
+      const owner = state.ownerPerson();
+      return owner !== null && state.allFrom(taskId, owner);
+    });
+    if (!proven) first.readUnproven = true;
+  }
   const sizes = entries.map((entry) => Buffer.byteLength(JSON.stringify(entry)));
   return sizes.some((size) => size > ENTRY_BYTES) ? MESSAGE_TOO_LONG : entries;
 }

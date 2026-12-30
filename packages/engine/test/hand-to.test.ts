@@ -17,6 +17,7 @@ import {
 import { CARRIES_ONLY, ownBotLine } from "../src/turns/hand-to.ts";
 import { dayOf } from "../src/turns/run-limit.ts";
 import { allFromConnector, ownerOnly, type From } from "../src/turns/speaker.ts";
+import { PROJECTORS } from "../src/state.ts";
 import { readTask } from "../src/tools/read-task.ts";
 import type { ToolContext } from "../src/tools/tool.ts";
 import { retryEffectHandlers } from "../src/turns/retry.ts";
@@ -1074,7 +1075,7 @@ function conversation() {
 }
 
 it.each(["unproven", "read_unproven", "read_service", "used_account"] as const)(
-  "#8156: a branch keeps %s through another branch, source deletion and restart",
+  "#8156: a branch keeps the chat rules for %s through deletion and restart without repeating a run",
   (mark) => {
     const e = conversation();
     const { taskId } = e;
@@ -1092,17 +1093,29 @@ it.each(["unproven", "read_unproven", "read_service", "used_account"] as const)(
     const proven = mark === "used_account";
     expect(e.record().view((state) => state.allFrom(taskId, owner))).toBe(proven);
     const first = e.branch(reply.id);
-    const next = e.branch(e.record().snapshot(first).messages[1]!.id, first);
     e.ok("task.delete", { taskId });
+    const next = e.branch(e.record().snapshot(first).messages[1]!.id, first);
     e.ok("task.delete", { taskId: first });
     e.reopen();
     expect(e.record().view((state) => state.allFrom(next, owner))).toBe(proven);
+    const rebuilt = handing();
+    const db = new DatabaseSync(rebuilt.path);
+    try {
+      for (const event of e.record().eventsAfter(0, { taskId: next }))
+        PROJECTORS[event.kind]!(db, event, {});
+    } finally {
+      db.close();
+    }
+    expect(rebuilt.record().view((state) => state.allFrom(next, state.ownerPerson()!))).toBe(
+      proven,
+    );
     const sent = e.ok("message.send", { taskId: next, text: "Continue" }, OWNERS);
     const running = String(sent.events[0]!.payload.startsTurn);
     e.ok("turn.begin", { turnId: running, subscriptionId: "codex" });
     expect(e.record().view((state) => allFromConnector(state, next, running, owner))).toBe(proven);
-    if (mark === "used_account")
-      expect(e.record().view((state) => state.usedAccount(running))).toBe(true);
+    expect(e.record().view((state) => state.usedAccount(running))).toBe(false);
+    expect(e.record().view((state) => state.readOthers(running))).toBeUndefined();
+    expect(e.record().view((state) => state.readService(running))).toBe(false);
     if (mark === "unproven") {
       const copy = e.record().snapshot(next).messages[0]!;
       expect(
@@ -1111,10 +1124,6 @@ it.each(["unproven", "read_unproven", "read_service", "used_account"] as const)(
           .view((state) => state.branchMessages(next, copy.ordinal, -1, 1)[0]?.speaker.unproven),
       ).toBe(true);
     }
-    if (mark === "read_unproven")
-      expect(e.record().view((state) => state.readOthers(running))).toBe("operate");
-    if (mark === "read_service")
-      expect(e.record().view((state) => state.readService(running))).toBe(true);
   },
 );
 
@@ -1206,3 +1215,19 @@ it("#8156: a message still waiting for its own run stays out of a branch even wi
       .messages.some((message) => message.text === "Still waiting"),
   ).toBe(false);
 });
+
+it.each(["read_service", "read_unproven", "used_account"] as const)(
+  "#8156: a branch waits for an active run with %s to finish",
+  (mark) => {
+    const e = conversation();
+    const { taskId } = e;
+    const { reply } = e.say("Earlier");
+    const sent = e.ok("message.send", { taskId, text: "Now" }, OWNERS);
+    const turnId = String(sent.events[0]!.payload.startsTurn);
+    e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+    e.record().viewMarking((_, keep) => keep(turnId, mark, mark === "read_unproven" ? 3 : true));
+    expect(e.refusal("task.branch", { taskId, messageId: reply.id })).toContain("finish");
+    e.ok("turn.end", { turnId, status: "finished" });
+    expect(e.branch(reply.id)).toBeTruthy();
+  },
+);

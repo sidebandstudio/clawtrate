@@ -3,7 +3,7 @@ import type { Decider, NewEvent, TaskLine } from "../types.ts";
 import { ARCHIVED } from "./commands.ts";
 import { HANDOFF_READ_MESSAGES } from "./handoff.ts";
 import { withQuotes } from "./quotes.ts";
-import { keptSpeaker, SEVERAL } from "./speaker.ts";
+import { keptSpeaker, readOthers, readService, SEVERAL, usedAccount } from "./speaker.ts";
 
 export const branchTask: Decider = (state, { payload }, newId) => {
   const { taskId, messageId } = payload;
@@ -30,6 +30,14 @@ export const branchTask: Decider = (state, { payload }, newId) => {
     (reply.turnId !== null && state.turn(reply.turnId)?.status !== "finished")
   )
     return { refused: "Choose a finished reply from this task." };
+
+  // Wait out a run's temporary restrictions before giving its conversation a fresh start.
+  const running = state.runningTurn(source.id);
+  if (
+    running &&
+    (readService(state, running) || readOthers(state, running) || usedAccount(state, running.id))
+  )
+    return { refused: "Wait for this run to finish before starting a new task from here." };
 
   const reset = state.anewFrom(source.id);
   if (reset !== undefined && reply.ordinal <= reset)

@@ -2153,3 +2153,59 @@ it.each(
     expect(s.guesses()).toEqual([]);
   },
 );
+
+it("#8156: after a service read the source and both new runs in a branch can read with approval", async () => {
+  const s = await setup();
+  s.grant("calendar-read");
+  const { taskId, turnId } = await s.chat();
+  s.commit("turn.hand", { turnId, told: [] });
+  s.record.viewMarking((_, keep) => keep(turnId, "read_service"));
+  const messageId = randomUUID();
+  s.commit("turn.message", { turnId, messageId, text: "A plan", whole: true });
+  s.end(turnId);
+  const next = s.commit("task.branch", { taskId, messageId }, OWNERS).receipt.made[0]!;
+  expect(await (await s.started(s.send(taskId))).asksToRead()).toBe(true);
+  const first = await s.started(s.send(next));
+  expect(await first.asksToRead()).toBe(true);
+  expect(await (await s.next(first)).asksToRead()).toBe(true);
+});
+
+it.each([
+  { person: true, read: true },
+  { person: false, read: true },
+  { person: false, read: false },
+])(
+  "#8156: moving a branch after deleting both sources preserves approval (person message $person, service read $read)",
+  async ({ person, read }) => {
+    const s = await setup();
+    const there = await otherComputer();
+    const { commit, record } = there;
+    const taskId = there.chat("Source");
+    const sent = commit("message.send", { taskId, text: "Plan" });
+    const turnId = String(sent.events[0]!.payload.startsTurn);
+    commit("turn.begin", { turnId, subscriptionId: "codex" });
+    commit("turn.hand", { turnId, told: [] });
+    // A routine's request, for instance, stays behind while the reply travels.
+    if (!person)
+      there.db.prepare("UPDATE messages SET check_in_id = 'routine' WHERE task_id = ?").run(taskId);
+    if (read) record.viewMarking((_, keep) => keep(turnId, "read_service"));
+    const messageId = randomUUID();
+    commit("turn.message", { turnId, messageId, text: "A plan", whole: true });
+    commit("turn.end", { turnId, status: "finished" });
+    const first = commit("task.branch", { taskId, messageId }).receipt.made[0]!;
+    commit("task.delete", { taskId });
+    const reply = record.snapshot(first).messages.find((m) => m.role === "bot")!;
+    const next = commit("task.branch", { taskId: first, messageId: reply.id }).receipt.made[0]!;
+    commit("task.delete", { taskId: first });
+    commit("task.rename", { taskId: next, title: "Branch" });
+    expect(record.view((state) => state.allFrom(next, state.ownerPerson()!))).toBe(!read);
+    const { botId, chatOf } = await moveTo(s, there);
+    s.db.prepare(HERE).run(botId);
+    s.grant("calendar-read", "allow", DESK, botId);
+    const moved = chatOf("Branch");
+    expect(s.record.snapshot(moved).messages.map((m) => m.text)).toEqual(
+      person ? ["Plan", "A plan"] : ["A plan"],
+    );
+    expect(await (await s.started(s.send(moved))).asksToRead()).toBe(read);
+  },
+);

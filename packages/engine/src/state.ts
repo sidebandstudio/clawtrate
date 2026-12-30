@@ -56,7 +56,6 @@ import {
   givenLate,
   heldRun,
   heldTo,
-  keepBranchReads,
   beganOn,
   sendsFor,
   sentFor,
@@ -1306,8 +1305,6 @@ export const PROJECTORS: Record<string, Projector> = {
     // open chat names the chats itself; a routine has a mark of its own.
     if (elsewhere && chatNote == null) passGoogleRead(db, event.payload.fromTask, event.taskId);
     passNamedReads(db, event);
-    const origin = event.payload.line as TaskLine | undefined;
-    if (origin?.kind === "branched-from") keepBranchReads(db, origin.taskId, String(event.taskId));
     passGoogleRead(db, event.payload.checkInId, event.taskId);
     if (handed !== undefined) handOff(db, event, handed);
     if (typeof event.payload.via === "string") writeMeta(db, HEARD_SERVICE, 1);
