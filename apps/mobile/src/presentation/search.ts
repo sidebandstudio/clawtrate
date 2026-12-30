@@ -245,7 +245,9 @@ export function unreadTasks(
   return unreadReplies(listed, state, unreadSeenOnPhone(state, seen), null).map(({ task }) => task);
 }
 
-type Named = { [K in "tasksByBot" | "bots" | "botTeams"]: ClawtrateState[K] };
+type Named = Pick<ClawtrateState, "tasksByBot" | "bots"> & {
+  botTeams?: ClawtrateState["botTeams"];
+};
 let titled: { from: Named; byKey: Map<string, Task> } | undefined;
 // Search draws again on every key, and telling team chats apart compares each with the others.
 function titledTasks({ tasksByBot, bots, botTeams }: Named) {
