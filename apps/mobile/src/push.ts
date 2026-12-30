@@ -251,12 +251,20 @@ export function createPush(
       update.sending = false;
     }
   };
+  // Whether the computer may hold this phone's address for alerts. An earlier launch can have left it.
+  let alerting = true;
   const tell = async (answer: Permission) => {
     const on = device.get();
     const connection = engine.store.get().connection;
     const { pushKinds: kinds, pushOffUntil, pushBotCode, gatewayId } = connection;
     const screens = widgets && connection.pushWidgets;
     const activities = widgets && connection.pushActivities;
+    // First: nothing about the widgets may keep an alert going that was switched off.
+    if (alerting && (answer === "denied" || on === false)) {
+      if (forgotten || permission.get() !== answer) return;
+      await engine.call("device.push.clear", {});
+      alerting = false;
+    }
     // Switched off here, the phone gets no alert and no new Live Activity; its widgets go on.
     const address = answer === "granted" && on !== false ? await addressNow() : undefined;
     const key = briefs && words.get() && (address || screens) ? await briefs.key() : null;
@@ -277,6 +285,7 @@ export function createPush(
       const end = typeof on === "number" && stillOff(on, now) ? on : null;
       const active = bots.filter(({ until }) => stillOff(until, now));
       zoneSent = quiet.on && kinds ? viewerZone() : null;
+      if (address) alerting = true;
       await engine.call("device.push.set", {
         ...(address && { address }),
         ...(display && { key }),
@@ -295,7 +304,7 @@ export function createPush(
         kept.set(waitingKey, "");
       }
       writeNames();
-    } else if (answer === "denied" || on === false) await engine.call("device.push.clear", {});
+    }
     if (widgets && gatewayId && !forgotten) {
       quietly(
         widgets.widgetPush(gatewayId, shown ? JSON.stringify({ sender, address: shown }) : null),
@@ -516,9 +525,12 @@ export function createPush(
       quietly(
         keychain.delete(ADDRESS).then(async () => {
           phone.address = null;
-          // Register without the old addresses even when this was the last computer.
-          if (widgets) {
-            await Promise.allSettled(
+          // Register without the old addresses even when this was the last computer. Alerts move
+          // at once: a forgotten computer could send them for as long as the widgets take.
+          const alerts = permission.get() === "granted" ? addressNow() : undefined;
+          const others =
+            widgets &&
+            Promise.allSettled(
               (["widgets", "activity-start"] as const).map(async (purpose) => {
                 const old = phone.tokens.get(purpose);
                 await old?.address.catch(() => {});
@@ -531,8 +543,7 @@ export function createPush(
                 if (token) await tokenAddress(purpose, token);
               }),
             );
-          }
-          if (permission.get() === "granted") await addressNow();
+          await Promise.all([alerts, others]);
           phone.moved.update((value) => value + 1);
         }),
       ),

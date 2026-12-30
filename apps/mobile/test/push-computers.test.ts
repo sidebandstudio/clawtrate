@@ -455,13 +455,48 @@ it("#108: a reconnect and duplicate token events share an in-flight turn registr
   expect(registrations.filter((item) => item.for === "activity")).toHaveLength(1);
 });
 
+it("#8394: notifications switched off end at once, also when the widgets' key can't be read", async () => {
+  const { push, store, call, host } = widgetPhone();
+  Object.assign(store.get().connection, { pushWidgets: true });
+  push.connected();
+  await vi.waitFor(() =>
+    expect(call).toHaveBeenLastCalledWith(
+      "device.push.set",
+      expect.objectContaining({ address: "alerts" }),
+    ),
+  );
+  host.briefs!.key = async () => {
+    throw new Error("The key can't be read.");
+  };
+  push.setDevice(false);
+  await vi.waitFor(() => expect(call).toHaveBeenLastCalledWith("device.push.clear", {}));
+  push.stop();
+});
+
+it("#8394: after the last computer is forgotten, alerts move to a new address without waiting for the widgets", async () => {
+  const { push, registrations, store, host } = widgetPhone();
+  Object.assign(store.get().connection, { pushWidgets: true });
+  push.connected();
+  await vi.waitFor(() => expect(registrations).toHaveLength(2));
+  host.widgets!.widgetToken = () => new Promise(() => {});
+  const register = host.system.registration;
+  host.system.registration = (token) => (token ? new Promise(() => {}) : register());
+  store.get().connection.status = "disconnected";
+  push.forget("garden");
+  push.renew();
+  await vi.waitFor(() => expect(registrations).toHaveLength(3));
+  expect(registrations[2]).not.toHaveProperty("for");
+});
+
 it("#108: forgetting the last unreachable computer rotates widget and activity-start addresses without alerts", async () => {
   const { push, emit, registrations, store, call, host } = widgetPhone();
   host.system.permission = async () => "denied";
   emit({ apnsToken: "c3" });
   Object.assign(store.get().connection, { pushActivities: true, pushWidgets: true });
   push.connected();
-  await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(1));
+  await vi.waitFor(() =>
+    expect(call.mock.calls.map(([kind]) => kind)).toEqual(["device.push.clear", "device.push.set"]),
+  );
   store.get().connection.status = "disconnected";
   push.forget("garden");
   push.renew();
@@ -472,7 +507,7 @@ it("#108: forgetting the last unreachable computer rotates widget and activity-s
       { apnsToken: "c3", environment: "development", for: "activity-start" },
     ]),
   );
-  expect(call).toHaveBeenCalledTimes(1);
+  expect(call).toHaveBeenCalledTimes(2);
 });
 
 it("#108: replacing a pairing detaches its token listener and keeps shared names", async () => {
