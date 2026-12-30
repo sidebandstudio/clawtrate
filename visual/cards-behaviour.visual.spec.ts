@@ -371,6 +371,8 @@ test.describe("approval cards", () => {
   test("F-167: a routine's grant takes whole days from 1 to 3650", async ({ page }) => {
     await openFixture(page, "commands=show&scene=approval-routine", "light");
     await recordCommands(page);
+    // Opening the form and correcting the days must not start a new wait for the pointer.
+    await holdClock(page);
     const card = approvalCard(page);
     await card.getByRole("button", { name: "Always allow…" }).click();
     const form = card.getByRole("group", { name: "Always allow" });
@@ -437,6 +439,7 @@ test.describe("approval cards", () => {
     page,
   }) => {
     await openFixture(page, "commands=show&scene=approval-refused", "light");
+    await recordCommands(page);
     const card = approvalCard(page);
     // Opened already refused: the reason, and the choices beside it.
     await expect(card.getByRole("alert")).toHaveText(
@@ -450,7 +453,11 @@ test.describe("approval cards", () => {
     await expect(
       card.getByRole("group", { name: "Always allow" }).locator(".request-actions button"),
     ).toHaveText(["Try again", "Allow once instead", "Back", "Deny"]);
-    await card.getByRole("button", { name: "Allow once instead" }).click();
+    await clickDecision(card.getByRole("button", { name: "Allow once instead" }));
+    expect((await sent(page)).map((command) => command.decision)).toEqual([
+      "allow-always",
+      "allow-once",
+    ]);
     await expect(card.getByRole("alert")).toContainText("refused");
   });
 
@@ -494,7 +501,7 @@ test.describe("approval cards", () => {
     expect(
       (await card.locator(".command-line code").first().textContent())!.length,
     ).toBeGreaterThan(before);
-    await card.getByRole("button", { name: "Allow once" }).click();
+    await clickDecision(card.getByRole("button", { name: "Allow once" }));
     await expect(card.locator(".tag")).toHaveText("Allowed once");
     const digest = (await sent(page)).find(
       (command) => command.type === "resolveApproval",

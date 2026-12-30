@@ -131,6 +131,19 @@ export function watchStill(element: Element, tell: (stands: Stands) => void): ()
   };
 }
 
+/**
+ * Opening or closing the form, or changing its validation message, moves its own buttons.
+ * Measure after focus and the chat's mutation observer have placed them, before the next press.
+ * Keep any wait already in progress. Other cards moved by this one still have to settle.
+ */
+export function formChangedByHand(card: Element): void {
+  queueMicrotask(() => {
+    for (const [element, each] of watched) {
+      if (cardOf(element) === card) each.place = placeOf(element);
+    }
+  });
+}
+
 /** Whether a press on the button by pointer counts now. One that isn't watched counts. */
 export const standsStill = (element: Element): boolean => look(element, performance.now());
 

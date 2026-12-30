@@ -53,7 +53,7 @@ import { requestBotSettings } from "../bots/settings-request.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { refusalWords } from "../live.ts";
 import { DecideButton } from "./DecideButton.tsx";
-import { cardStands } from "./still.ts";
+import { cardStands, formChangedByHand } from "./still.ts";
 
 /**
  * A resolved card's fold, kept by the approval's id. The live drawing and the
@@ -818,16 +818,22 @@ function PendingApproval({
   );
   const [reading, setReading] = useState<"idle" | "loading" | "failed">("idle");
   const [checking, setChecking] = useState(false);
+  const daysValue = days.trim() === "" ? null : Number(days);
+  const daysInvalid =
+    daysValue !== null && (!Number.isInteger(daysValue) || daysValue < 1 || daysValue > 3650);
+
   const alwaysButton = useRef<HTMLButtonElement>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
   // The form opened or closed by a press gives the keyboard on as it is drawn, never a frame later:
   // a key pressed straight after goes on from there (#531).
   const formPressed = useRef(false);
   useLayoutEffect(() => {
-    if (!formPressed.current) return;
-    formPressed.current = false;
-    (formOpen ? saveButton : alwaysButton).current?.focus();
-  }, [formOpen]);
+    if (formPressed.current) {
+      formPressed.current = false;
+      (formOpen ? saveButton : alwaysButton).current?.focus();
+    } else if (!formOpen) return;
+    if (section.current) formChangedByHand(section.current);
+  }, [formOpen, daysInvalid, section]);
   const phase = decisionPhase(card);
   /** Why the engine didn't take the last press. It records none on the card, as a gateway does. */
   const [refused, setRefused] = useState<{ words: string; lost: boolean } | null>(null);
@@ -854,10 +860,6 @@ function PendingApproval({
   const away = env.connection.engine === true && !env.connected;
   const mayDecide = env.connection.canApprove && !away;
   const readOnly = env.connected && !mayDecide;
-
-  const daysValue = days.trim() === "" ? null : Number(days);
-  const daysInvalid =
-    daysValue !== null && (!Number.isInteger(daysValue) || daysValue < 1 || daysValue > 3650);
 
   const decide = (decision: ApprovalDecision) => {
     if (!mayDecide) return;

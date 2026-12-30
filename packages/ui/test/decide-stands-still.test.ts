@@ -18,7 +18,7 @@ import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { DecideButton } from "../src/cards/DecideButton.tsx";
 import { MailCardView } from "../src/cards/MailCard.tsx";
 import { QuestionCardView } from "../src/cards/QuestionCard.tsx";
-import { cardStands, scrolledByChat, STILL_MS } from "../src/cards/still.ts";
+import { cardStands, formChangedByHand, scrolledByChat, STILL_MS } from "../src/cards/still.ts";
 import { act, create, setUpRailWorld, textOf } from "./rail-harness.ts";
 
 setUpRailWorld();
@@ -201,6 +201,27 @@ it("#7286: what a press opens on a card that was there, such as Allow and save, 
   await opened.press();
   await opened.press(0);
   expect(opened.pressed).toHaveBeenCalledTimes(2);
+});
+
+it("#7286: changing a form moves its own buttons freely but still guards another card and later moves", async () => {
+  const form = laidOut(200);
+  const below = laidOut(420);
+  const save = await drawn(form);
+  const allow = await drawn(below);
+  await wait(STILL_MS);
+  form.at.top += 40;
+  below.at.top += 40;
+  formChangedByHand(form.card as Element);
+  await Promise.resolve();
+  await save.press();
+  await allow.press();
+  expect(save.pressed).toHaveBeenCalledOnce();
+  expect(allow.pressed).not.toHaveBeenCalled();
+
+  form.at.top -= 80;
+  await save.press();
+  expect(save.pressed).toHaveBeenCalledOnce();
+  expect(save.arriving()).toBe(true);
 });
 
 it("#7286: a shortcut in a card goes by the card, and one that has no such button is never held back", async () => {
