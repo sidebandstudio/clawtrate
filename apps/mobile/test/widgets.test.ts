@@ -222,7 +222,7 @@ it("#108: a second turn in the same task gets its own Live Activity", async () =
   await update("running");
   expect(phone.activity.mock.calls).toEqual([
     ["one", "fern", "garden", "first", "working", NOW / 1000, true],
-    ["one", "fern", "garden", "first", "stopped", NOW / 1000, false],
+    ["one", "fern", "garden", "first", "replaced", NOW / 1000, false],
     ["one", "fern", "garden", "second", "working", NOW / 1000 + 3, true],
   ]);
   expect(JSON.parse(phone.publish.mock.calls[0]![1]).tasks).toEqual({ garden: "Garden" });
@@ -277,6 +277,23 @@ it("#7457: a new connection restores the snapshot once, even if they match the l
   await update("running");
   expect(phone.publish).toHaveBeenCalledTimes(2);
   expect(JSON.parse(phone.publish.mock.calls[1]![1]).sequence).toBe(57);
+});
+
+it("#8321: a new connection ends an activity a push started meanwhile, and starts none the person dismissed", async () => {
+  const { phone, update, store } = setup();
+  await update("running");
+  const again = async (connectedAt: number, status: string) => {
+    store.get().connection.connectedAt = connectedAt;
+    store.get().discovery.tasksRead!.connectedAt = connectedAt;
+    phone.activity.mockClear();
+    await update(status);
+    return phone.activity.mock.calls.map((call) => call.slice(2, 5));
+  };
+  expect(await again(2, "running")).toEqual([]);
+  expect(await again(3, "done")).toEqual([["garden", "", "done"]]);
+  const pushed = { botId: "fern", taskId: "garden", turnId: "pushed", since: 1 };
+  phone.activities.mockReturnValue([{ ...pushed, state: "needsYou" }]);
+  expect(await again(4, "done")).toEqual([["garden", "pushed", "done"]]);
 });
 
 it("#108: switching notifications off lets a Live Activity finish but starts no more", async () => {

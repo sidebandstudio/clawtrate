@@ -16,7 +16,8 @@ type Working = Omit<Tap, "engineId"> & {
   state: "working" | "needsYou";
   since: number;
 };
-type Status = Working["state"] | "done" | "failed" | "stopped";
+/** `replaced`: another run of its task began, and nothing says how this one ended. */
+type Status = Working["state"] | "done" | "failed" | "stopped" | "replaced";
 
 export type Widgets = {
   publish(engineId: string, board: string, widgets: string): Promise<void>;
@@ -95,7 +96,7 @@ export function followWidgets(
   let kept: string | undefined;
   let working: string | undefined;
   let faces: Map<string, string> | undefined;
-  let active: Map<string, Working> | undefined;
+  let active = new Map<string, Working>();
 
   const write = async () => {
     const state = engine.store.get();
@@ -114,10 +115,11 @@ export function followWidgets(
     if (connectedAt !== connection.connectedAt) {
       connectedAt = connection.connectedAt;
       kept = working = undefined;
+      // Pushes may have started or changed activities too. One the person dismissed is only known here.
+      for (const item of phone.activities(engineId)) active.set(item.taskId, item);
     }
     const sequence = engine.shellSequence;
     const version = engine.widgetVersion();
-    active ??= new Map(phone.activities(engineId).map((item) => [item.taskId, item]));
     const json =
       sample ??
       JSON.stringify({
@@ -196,8 +198,13 @@ export function followWidgets(
     for (const item of active.values()) {
       if (ended()) return;
       if (next.get(item.taskId)?.turnId === item.turnId) continue;
-      const status = tasks.find((task) => task.key === item.taskId)?.status;
-      await activity(item, status === "done" || status === "failed" ? status : "stopped");
+      const status = next.has(item.taskId)
+        ? "replaced"
+        : tasks.find((task) => task.key === item.taskId)?.status;
+      await activity(
+        item,
+        status === "done" || status === "failed" || status === "replaced" ? status : "stopped",
+      );
     }
     for (const item of items) {
       if (ended()) return;
