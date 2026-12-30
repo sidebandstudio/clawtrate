@@ -2248,6 +2248,28 @@ test.describe("access", () => {
 });
 
 test.describe("errors and resync", () => {
+  test("#8425: a failure or time limit speaks through its alert alone, or the polite line without a card", async ({
+    page,
+  }) => {
+    for (const ending of [
+      { state: "failed", error: { message: "It ended.", kind: "other" } },
+      { state: "stopped", turnLimit: 5 },
+    ]) {
+      await open(page, "run-working");
+      await setRun(page, { ...ending, endedAt: Date.now() });
+      await expect(page.getByTestId("turn-error")).toHaveRole("alert");
+      await expect(announcer(page)).toBeEmpty();
+    }
+    await open(page, "run-working");
+    await setRun(page, {
+      state: "failed",
+      endedAt: Date.now(),
+      error: { message: "It never started.", kind: "not-started" },
+    });
+    await expect(announcer(page)).toHaveText("Otto couldn't finish");
+    await expect(page.getByTestId("turn-error")).toHaveCount(0);
+  });
+
   test("F-102: a failed turn shows its card; Dismiss folds it to a line that opens it again; Try again sends the message", async ({
     page,
   }) => {

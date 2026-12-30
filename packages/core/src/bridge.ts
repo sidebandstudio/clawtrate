@@ -2906,7 +2906,7 @@ export type BridgeResultByType = {
   unlinkService: void;
   readServiceWaits: ServiceWaitCard[];
   decideServiceWait: void;
-  createBotTeam: { teamId: string };
+  createBotTeam: { teamId: string; unavailable?: true };
   updateBotTeam: void;
   removeBotTeam: void;
   restoreBotTeam: void;

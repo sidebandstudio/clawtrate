@@ -2210,7 +2210,7 @@ type LiveParts = {
 };
 
 type LiveOptions = {
-  alert?: string | undefined;
+  alerts?: ReadonlySet<string>;
   engine?: boolean;
   /** What the reading needs beyond each call, as the cards read it. */
   reading?: ReadingContext;
@@ -2337,7 +2337,7 @@ export function buildLive(
     list.push(
       !quiet && (
         <RunEnding
-          history={options.alert !== run.id}
+          history={!options.alerts?.has(run.id)}
           key={`end-${run.id}`}
           run={run}
           bot={bot}
@@ -2385,7 +2385,7 @@ export function buildLive(
     const anchor = run.anchorItemId!;
     foot.push(
       <RunEnding
-        history={options.alert !== run.id}
+        history={!options.alerts?.has(run.id)}
         key={`end-${run.id}`}
         run={run}
         bot={bot}
@@ -2454,7 +2454,7 @@ export function buildLive(
       const anchor = run.anchorItemId;
       foot.push(
         <RunEnding
-          history={options.alert !== run.id}
+          history={!options.alerts?.has(run.id)}
           key={`end-${run.id}`}
           run={run}
           bot={bot}
@@ -3220,21 +3220,39 @@ export function Conversation({
 
   // The status line leaves with a short fade when its run ends.
   const ended = !active ? transcript?.runs.findLast((run) => run.state !== "queued") : undefined;
-  // The first read is history. Keep the last known ending across a reload of this same chat.
-  const ready = transcript?.status === "ready";
-  const last = transcript?.runs.findLast((run) => isTerminal(run.state) && run.outcomeKnown);
-  const here = { machine, task: task?.key, ready, id: last?.id, state: last?.state, fresh: false };
+  // A reload may bring several endings together. Keep the last read while this chat reloads.
+  const runs = transcript?.status === "ready" ? transcript.runs : undefined;
+  const known = useMemo(
+    () =>
+      runs &&
+      new Map(
+        runs.map((run) => [run.id, isTerminal(run.state) && run.outcomeKnown ? run.state : null]),
+      ),
+    [runs],
+  );
+  const here = { machine, key: task?.key, known, alerts: new Set<string>() };
   const [read, setRead] = useState(here);
-  const same = machine === read.machine && here.task === read.task;
-  const newEnding = here.id !== read.id || here.state !== read.state;
-  const fresh = same && read.ready && ready && (newEnding || read.fresh);
-  if (!same) setRead(here);
-  else if (ready && (!read.ready || newEnding)) setRead({ ...here, fresh });
-  else if (!ready && read.fresh) setRead({ ...read, fresh: false });
-  const alert = fresh ? last?.id : undefined;
+  const before = read.known;
+  if (machine !== read.machine || here.key !== read.key) setRead(here);
+  else if (!known && read.alerts.size) setRead({ ...here, known: before });
+  else if (runs && known && known !== before) {
+    if (!before) setRead(here);
+    else if (
+      known.size !== before.size ||
+      runs.some(({ id }) => known.get(id) !== before.get(id))
+    ) {
+      // Loading earlier messages puts history before the first run already in view.
+      const first = runs.findIndex(({ id }) => before.has(id));
+      for (const [i, run] of runs.entries())
+        if (i >= first && known.get(run.id) && before.get(run.id) !== run.state)
+          here.alerts.add(run.id);
+      setRead(here);
+    }
+  }
+  const { alerts } = read;
   const liveOptions = useMemo<LiveOptions>(
     () => ({
-      alert,
+      alerts,
       connected: online,
       current,
       interactive,
@@ -3260,7 +3278,7 @@ export function Conversation({
       services,
       onShowAction,
       review,
-      alert,
+      alerts,
       ended,
     ],
   );
@@ -3339,48 +3357,56 @@ export function Conversation({
     // No run waits on it, so the run's own words never say it.
     oldestCard?.kind === "service" ? (needs?.title ?? null) : null,
   ];
-  const result = fresh && newEnding && ended === last && !openTeam ? ended : undefined;
   const now = {
+    alerts,
     heard,
     waiting,
     elsewhere,
     machine,
     task: transcript?.status === "ready" ? task?.key : null,
   };
-  const [spoken, setSpoken] = useState(now);
-  // Track the open bot too, so switching away from its card isn't a new wait.
-  const arrivals = waiting.filter(
-    (each) => !spoken.waiting.some((before) => before.id === each.id),
-  );
-  // In a team's open chat a bot that waited there already can come to wait in another task too.
-  if (openTeam && now.task === spoken.task)
-    for (const each of elsewhere)
-      if (!arrivals.includes(each) && !spoken.elsewhere.some((before) => before.id === each.id))
-        arrivals.push(each);
-  if (
-    heard.some((words, index) => words !== spoken.heard[index]) ||
-    arrivals.length ||
-    waiting.length !== spoken.waiting.length ||
-    elsewhere.length !== spoken.elsewhere.length ||
-    machine !== spoken.machine ||
-    now.task !== spoken.task ||
-    result
-  ) {
-    setSpoken(now);
+  const previous = useRef(now);
+  useLayoutEffect(() => {
+    const spoken = previous.current;
+    previous.current = now;
+    // Track the open bot too, so switching away from its card isn't a new wait.
+    const arrivals = waiting.filter(
+      (each) => !spoken.waiting.some((before) => before.id === each.id),
+    );
+    // In a team's open chat a bot that waited there already can come to wait in another task too.
+    if (openTeam && now.task === spoken.task)
+      for (const each of elsewhere)
+        if (!arrivals.includes(each) && !spoken.elsewhere.some((before) => before.id === each.id))
+          arrivals.push(each);
     // A first hello is not news; a return after a drop is.
     const changed = heard.filter(
       (words, index) =>
         words &&
         words !== spoken.heard[index] &&
-        (index !== 0 || (active && (needs || (same && read.ready)))) &&
+        (index !== 0 ||
+          (active && (needs || (now.task === spoken.task && machine === spoken.machine)))) &&
         (words !== "Connected" || spoken.heard[1] !== null),
     );
     let said = changed.at(-1);
     let owner = said === lifecycle ? bot?.id : null;
-    if (bot && transcript && result && lifecycle) {
-      const reply = result.state === "completed" && spokenReply(result, transcript.items);
-      said = reply ? `${bot.name}: ${reply}` : lifecycle;
-      owner = bot.id;
+    if (bot && transcript && !openTeam && alerts.size && alerts !== spoken.alerts) {
+      // A failure can have a note instead of an alert. Only the cards actually drawn speak for themselves.
+      const cards = sectionRef.current?.querySelectorAll<HTMLElement>('.turn-error[role="alert"]');
+      const raised = new Set(Array.from(cards ?? [], (card) => card.dataset.run));
+      const results: string[] = [];
+      for (const run of transcript.runs) {
+        if (!alerts.has(run.id) || raised.has(run.id)) continue;
+        const reply = run.state === "completed" && spokenReply(run, transcript.items);
+        const words = reply ? `${bot.name}: ${reply}` : lifecycleWords(bot, undefined, run);
+        if (words) results.push(words);
+      }
+      if (results.length) {
+        if (said && said !== "Connected") results.push(said);
+        said = results
+          .map((words, i) => (i === results.length - 1 ? words : sentence(words)))
+          .join(" ");
+        owner = bot.id;
+      }
     }
     const others = arrivals.filter(
       (each) => each.id !== bot?.id && machine === spoken.machine && elsewhere.includes(each),
@@ -3390,7 +3416,7 @@ export function Conversation({
       if (said) announcer.say(`${sentence(said)} ${words}`);
       else announcer.say(words, others.length === 1 ? others[0]!.id : null);
     } else if (said) announcer.say(said, owner);
-  }
+  });
 
   // A control that held focus and has gone (a failed message's Resend or
   // Delete, the status line when its run ends) leaves focus on nothing: it

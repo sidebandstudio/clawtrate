@@ -1257,6 +1257,25 @@ describe("a bot team's sheet", () => {
     expect(status().join(" ")).toContain("That team is unavailable.");
   });
 
+  it("#8428: a team gone before its first listing leaves a way back while waiting and after the read", async () => {
+    const before = stateOf();
+    const page = await settings(before, async () => ({ teamId: "new" }));
+    await page.press("New team");
+    await page.type(NAME, "Orchard");
+    await page.press("Select all");
+    await page.submit();
+    await page.submit();
+    await page.now({ ...before });
+    expect(page.all(({ type }) => type === "h4").map(textOf)).toContain("Waiting for the team…");
+    expect(page.button("Show other teams")).toBeDefined();
+    await page.now(stateOf());
+    expect(page.all(({ props }) => props.role === "status").map(textOf)).toEqual([
+      "That team is unavailable.Show other teams",
+    ]);
+    await page.press("Show other teams");
+    expect(page.byId("team-roles")).toHaveLength(1);
+  });
+
   it("#8112: ready teams return only when both name and goal are empty and undo the suggested picks", async () => {
     const page = await settings();
     const goal = "What should the team deliver?";

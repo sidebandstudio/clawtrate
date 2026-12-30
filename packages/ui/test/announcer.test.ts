@@ -310,7 +310,51 @@ describe("the conversation's polite live region", () => {
     await show(view(bots, otto, true));
     await show(view(bots, otto, "failed"));
     expect(alerts()).toHaveLength(1);
-    expect(region()).toBe("Otto couldn't finish");
+  });
+
+  it("#8425: every new ending is heard once in order, even beside a running turn or after a reload", async () => {
+    const run = (id: string, working: Run) => ({
+      ...transcript(otto, working).runs[0]!,
+      id,
+      anchorItemId: null,
+    });
+    const read = (...runs: Transcript["runs"]) => {
+      const next = view([otto], otto, false);
+      state.transcripts["t-otto"]!.runs = runs;
+      return show(next);
+    };
+    const first = run("one", { reply: "First." });
+    const second = run("two", { reply: "Second." });
+    const third = run("three", "stopped");
+    await read(run("one", true));
+    await read(first, run("two", true));
+    expect(region()).toContain("Otto: First.");
+    await show(view([otto], otto, "loading", false));
+    await read(first, second, third);
+    expect(region()).toBe("Otto: Second. Stopped");
+    await show(view([otto], otto, "loading"));
+    await press("Copied");
+    await read(first, second, third);
+    expect(region()).toBe("Copied");
+    const later = run("four", { reply: "Fourth." });
+    await read(first, second, third, { ...later, outcomeKnown: false });
+    expect(region()).toBe("Copied");
+    await read(first, second, third, later);
+    expect(region()).toBe("Otto: Fourth.");
+  });
+
+  it("#8425: loading an older failure before a running turn never raises an alert", async () => {
+    await show(view([otto], otto, true));
+    const next = view([otto], otto, true);
+    const old = transcript(otto, "failed").runs[0]!;
+    state.transcripts["t-otto"]!.runs.unshift({ ...old, id: "old", anchorItemId: null });
+    await show(next);
+    expect(tree!.root.findAllByProps({ "data-testid": "turn-error", role: "group" })).toHaveLength(
+      1,
+    );
+    expect(region()).toBe("");
+    await show(view([otto], otto, { reply: "Done." }));
+    expect(region()).toBe("Otto: Done.");
   });
 
   it.each([
