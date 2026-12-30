@@ -41,6 +41,7 @@ import {
   isActive,
   LIVE_UPDATES_NOT_STARTED,
   makeBotMainChat,
+  takesAnswer,
   type ActionCall,
   type Bot,
   type ClawtrateState,
@@ -227,6 +228,7 @@ import {
   elsewhere,
   refusalWords,
   sendWait,
+  waitWords,
 } from "../presentation/composer.ts";
 import { draftParts } from "../presentation/draft-card.ts";
 import { createKept, createKeyedDrawn, createLast } from "../presentation/kept.ts";
@@ -272,7 +274,15 @@ import {
   type OutgoingRow,
   type ShownRow,
 } from "../presentation/outbox.ts";
-import { oldestPending } from "../../../../packages/ui/src/cards/placement.ts";
+import {
+  answeredThere,
+  listedTask,
+  needsApproval,
+  recipientTask,
+  thereLine,
+  waitsHere,
+} from "../../../../packages/ui/src/cards/model.ts";
+import { oldestPending, openCards } from "../../../../packages/ui/src/cards/placement.ts";
 import { answerTarget, CLOSED_SECRET, questionKey } from "../question-drafts.ts";
 import { answersHere, withQuestions } from "../presentation/questions.ts";
 import { QuoteJumpContext, SentReplyQuotes, useQuoteMark } from "../components/ReplyQuotes.tsx";
@@ -659,6 +669,7 @@ function RowView({
   /** A message between bots: its card's view, and what "Open in <bot>" does. */
   messaged?: {
     view: MessagedView | null;
+    requests?: ReactNode;
     onOpen: ((target: OpenTarget) => void) | null;
     found?: FoundCard | undefined;
   };
@@ -898,6 +909,7 @@ function RowView({
         <View>
           <MessagedCard
             view={messaged.view}
+            requests={messaged.requests}
             found={messaged.found}
             viewKey={messagedKey(row)}
             taskKey={taskKey}
@@ -963,97 +975,123 @@ function RowView({
   }
 }
 
-function TeamRequest({
+function BotRequests({
   part,
-  state,
   opened,
   enabled,
   onFieldFocus,
   onOpenTask,
 }: {
-  part: Extract<ShownRow, { kind: "team-request" }>["part"];
-  state: ClawtrateState;
+  part:
+    | Extract<ShownRow, { kind: "team-request" }>["part"]
+    | Extract<MessagedView["back"], { kind: "requests" }>;
   opened: GatewayStamp;
   enabled: boolean;
   onFieldFocus: (row: FieldRow | null) => void;
-  onOpenTask: ((target: OpenTarget) => void) | undefined;
+  onOpenTask?: ((target: OpenTarget) => void) | undefined;
 }) {
   const { send, redact, client } = useRuntime();
-  const { taskKey: key, botId, stand } = part.ask;
+  const { taskKey: key, botId } = part.ask;
+  const state = useSyncExternalStore(client.store.subscribe, client.store.get);
+  const { connection } = state;
   const bot = state.bots.find((bot) => bot.id === botId);
-  const task = state.tasksByBot[botId]?.find((task) => task.key === key);
-  const [held, setHeld] = useState(false);
-  const pending = part.kind === "needs" && !!task;
+  const task = listedTask(state, botId, key);
+  const [held, setHeld] = useState<boolean | null>(null);
+  const wait = sendWait(opened, state);
+  const pending = part.kind !== "request" && !!task && wait !== "elsewhere";
   // Answer on the helper's live session. The team history only holds a copy of the card.
   useEffect(() => {
     if (!pending) return;
     let live = true;
+    setHeld(null);
     void send({ type: "openSession", key, preview: true }).then(
       () => live && setHeld(true),
-      () => {},
+      () => live && setHeld(false),
     );
     return () => {
       live = false;
       void send({ type: "closeSession", key }).catch(() => {});
     };
   }, [send, key, pending]);
-  const transcript = useSyncExternalStore(
-    client.store.subscribe,
-    () => client.store.get().transcripts[key],
-  );
-  const ready = held && taskInSync(client.store.get(), key);
-  const run = stand?.run;
-  const approvals =
+  const transcript = state.transcripts[key];
+  const ready =
+    held === true && taskInSync(state, key) && transcript?.error !== LIVE_UPDATES_NOT_STARTED;
+  const stood = part.kind === "requests" ? undefined : part.ask.stand?.run;
+  const runId = part.kind === "requests" ? part.ask.runId : stood?.id;
+  const run = transcript?.runs.find((run) => run.id === runId) ?? stood;
+  const name = redact(bot?.name ?? "A removed bot");
+  const entries =
     part.kind === "request"
-      ? part.entry.kind === "approval"
-        ? [part.entry.card]
-        : []
-      : ready
-        ? transcript?.approvals.filter(
-            (card) => card.status === "pending" && card.runId === run?.id,
-          )
+      ? [part.entry]
+      : pending && held && transcript && transcript.status !== "error"
+        ? openCards(transcript)
+            .map(({ kind, id }) =>
+              kind === "question"
+                ? { kind, card: transcript.questions.find((card) => card.id === id)! }
+                : {
+                    kind: "approval" as const,
+                    card: transcript.approvals.find((card) => card.id === id)!,
+                  },
+            )
+            .filter(({ card }) => card.runId === runId)
         : [];
-  const questions =
-    part.kind === "request"
-      ? part.entry.kind === "question"
-        ? [part.entry.card]
-        : []
-      : ready
-        ? transcript?.questions.filter(
-            (card) => card.status === "pending" && card.runId === run?.id,
-          )
-        : [];
-  const { connection } = state;
+  const note =
+    wait === "elsewhere"
+      ? waitWords(wait, connection)
+      : pending && (held === false || transcript?.status === "error")
+        ? needsApproval(name)
+        : pending && !entries.length && !ready
+          ? "Loading…"
+          : null;
   return (
-    <View testID="team-request" style={{ gap: S["space-2"] }}>
-      <Txt size={S["text-sm"]}>{redact(bot?.name ?? "A removed bot")}</Txt>
+    <View
+      testID={part.kind === "requests" ? "bot-requests" : "team-request"}
+      style={{ gap: S["space-2"] }}
+    >
+      <Txt size={S["text-sm"]} accessibilityRole="header">
+        {name}
+      </Txt>
+      {note && (
+        <Txt size={S["text-sm"]} color="text-muted">
+          {note}
+        </Txt>
+      )}
       {bot &&
-        approvals?.map((card) => (
-          <ApprovalCard
-            key={card.id}
-            card={card}
-            bot={bot}
-            taskKey={key}
-            opened={opened}
-            enabled={ready && enabled && connection.canApprove}
-            connection={connection}
-          />
-        ))}
-      {bot &&
-        questions?.map((card) => (
-          <QuestionCard
-            key={card.id}
-            card={card}
-            botName={bot.name}
-            taskKey={key}
-            connection={connection}
-            opened={opened}
-            wait={sendWait(opened, state)}
-            run={run ?? undefined}
-            onFieldFocus={onFieldFocus}
-            othersChat={!task || !chatHere(task, connection, false).writes}
-          />
-        ))}
+        entries.map((entry) => {
+          if (entry.kind === "question")
+            return (
+              <QuestionCard
+                key={entry.card.id}
+                card={entry.card}
+                botName={bot.name}
+                taskKey={key}
+                connection={connection}
+                opened={opened}
+                wait={ready ? wait : (wait ?? "waiting")}
+                run={run ?? undefined}
+                onFieldFocus={onFieldFocus}
+                othersChat={
+                  !task || !chatHere(task, connection, false).writes || !takesAnswer(entry.card)
+                }
+              />
+            );
+          const { card } = entry;
+          return pending && answeredThere(card) ? (
+            <Txt key={card.id} size={S["text-sm"]} color="text-muted">
+              {redact(thereLine(card, bot, connection))}
+            </Txt>
+          ) : (
+            <ApprovalCard
+              key={card.id}
+              card={card}
+              bot={bot}
+              taskKey={key}
+              opened={opened}
+              enabled={ready && enabled && connection.canApprove && wait === null}
+              connection={connection}
+            />
+          );
+        })}
       {pending && bot && onOpenTask && (
         <Button
           variant="quiet"
@@ -1514,6 +1552,28 @@ export function Chat({
   // card's view, kept while it says the same, so only a card that changed is drawn again.
   const [messaged] = useState(() => ({ select: createMessagedCards(), view: createKeyedView() }));
   const selected = transcript && messaged.select(transcript);
+  const { tasksByBot } = state;
+  const waitingMessages = useMemo(
+    () =>
+      selected?.botMessages.flatMap((card) => {
+        const target = recipientTask(card);
+        if (!target || !card.toolCallId) return [];
+        const theirs = listedTask({ tasksByBot }, target.botId, target.key);
+        if (!waitsHere(card, theirs, transcript)) return [];
+        // An open team chat already has a row for this run's requests.
+        if (
+          teamHistory?.items.some(
+            ({ team }) =>
+              team?.kind === "needs" &&
+              team.ask.taskKey === target.key &&
+              team.ask.stand?.run?.id === card.recipientRunId,
+          )
+        )
+          return [];
+        return [actionKey({ id: card.toolCallId, runId: card.runId })];
+      }) ?? [],
+    [selected, tasksByBot, transcript, teamHistory],
+  );
   const messagedEnv: MessagedEnv = {
     bots: state.bots,
     bot,
@@ -1537,7 +1597,15 @@ export function Chat({
       );
       const run = card && transcript.runs.find((each) => each.id === card.runId);
       const step = card && run?.steps.find((each) => each.id === card.stepId);
-      return card ? messagedView(card, step, run, messagedEnv) : null;
+      return card
+        ? messagedView(
+            card,
+            step,
+            run,
+            messagedEnv,
+            waitingMessages.includes(actionKey({ id: row.callId, runId: row.runId })),
+          )
+        : null;
     }
     if (row.kind === "received") {
       const message = transcript.interSession.find((each) => each.itemId === row.itemId);
@@ -1824,6 +1892,7 @@ export function Chat({
       redactExcerpt,
       expanded,
       activityVersion,
+      ...waitingMessages,
     ],
     () =>
       transcript
@@ -1844,6 +1913,7 @@ export function Chat({
               ),
             redactExcerpt,
             expanded,
+            waitingMessages,
           )
         : shownRows,
   );
@@ -2669,6 +2739,7 @@ export function Chat({
     const made = viewOf(row);
     const found = foundCard?.key === key ? foundCard : undefined;
     const view = made && messaged.view.same(key, made);
+    const requests = view?.back?.kind === "requests" && !obscured ? view.back : null;
     const mainChat =
       row.kind === "action" && row.calls.length === 1
         ? makeBotMainChat(cards?.stepOf(row.calls[0]!)?.step, task.key, state)
@@ -2712,9 +2783,8 @@ export function Chat({
           />
         )}
         {row.kind === "team-request" ? (
-          <TeamRequest
+          <BotRequests
             part={row.part}
-            state={state}
             opened={opened}
             enabled={decides && fresh.current}
             onFieldFocus={fieldFocused}
@@ -2830,6 +2900,9 @@ export function Chat({
               row.kind === "outgoing" ? shelf.notes : null,
               row.kind === "bot-proposal" && may.writes,
               view,
+              requests,
+              requests && decides && fresh.current,
+              requests && opened,
               mainChat?.bot.name,
               mainChat?.key,
               index === 0,
@@ -2851,7 +2924,20 @@ export function Chat({
                 shelf={shelf}
                 ring={ringed === key ? { reduce, done: unring } : undefined}
                 ending={ending}
-                messaged={{ view, onOpen, found }}
+                messaged={{
+                  view,
+                  onOpen,
+                  found,
+                  requests: requests && (
+                    <BotRequests
+                      key={requests.ask.taskKey}
+                      part={requests}
+                      opened={opened}
+                      enabled={decides && fresh.current}
+                      onFieldFocus={fieldFocused}
+                    />
+                  ),
+                }}
                 mainChat={
                   mainChat && {
                     name: mainChat.bot.name,
@@ -3290,6 +3376,7 @@ export function Chat({
               bringCard.current = false;
               brought.current = null;
               answerAsked.current = null;
+              field.current = null;
               if (resumeAt.current) endRestore();
               // A message opened from Search that hasn't been brought in yet stays where it is.
               cancelJump();
