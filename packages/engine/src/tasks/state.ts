@@ -875,7 +875,10 @@ function unmark(text: string): string {
   if (text.includes("](")) text = text.replace(/\[([^[\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, "$1");
   if (text.includes("*")) {
     // Bold can start partway through a word. Require a matching pair and leave 2*3*4 and globs alone.
-    text = text.replace(/(?<![*/\\])(\*{2,3}|(?<!\w)\*)(?![\s*])([^*]+)(?<!\s)\1(?!\*)/g, "$2");
+    text = text.replace(
+      /(?<![*\\])(?<!\/(?=\*+[^\p{L}\p{N}]))(\*{2,3}|(?<!\w)\*)(?![\s*])([^*]+)(?<!\s)\1(?!\*)/gu,
+      "$2",
+    );
   }
   // Keep long runs whole, as drawnWords does for a device token.
   if (text.includes("_") && !/[\w-]{43}/.test(text)) {

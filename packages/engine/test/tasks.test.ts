@@ -1107,6 +1107,16 @@ describe("text cut short", () => {
     }
   });
 
+  it("#8377: Search finds a phrase whose bold or italic part follows a slash", () => {
+    const answer = found("Please answer yes/**no** today.", "answer yes/no today");
+    expect(answer).toMatchObject({ excerpt: "Please answer yes/no today.", excerptPlain: true });
+    expect(found("Write and/*or* here.", "and/or here")).toBeDefined();
+    expect(found("今天 是/**否** 回答", "是/否 回答")).toBeDefined();
+    const globs = "Look in src/**/a.ts and test/**/b.ts, or lib/*.ts and docs/*.md.";
+    expect(found(globs, "src/**/a.ts and test/**/b.ts, or lib/*.ts and docs/*.md")).toBeDefined();
+    expect(found(globs, "src//a.ts and test//b.ts")).toBeUndefined();
+  });
+
   it("#7024: Search accepts formatted phrases and keeps literal marks and file names searchable", () => {
     const long = `${"Earlier. ".repeat(30)}The final invoice is due.`;
     expect(found(long, "**final**  invoice")?.excerpt).toContain("final invoice");
