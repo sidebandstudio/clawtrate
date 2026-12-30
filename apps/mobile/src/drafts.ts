@@ -375,6 +375,7 @@ export type Drafts = {
   subscribe(listener: () => void): () => void;
   /** Settles once the drafts kept from an earlier launch have been read. */
   ready: Promise<void>;
+  loaded(): boolean;
   /**
    * Try the Keychain again: read the drafts kept from an earlier launch, if that failed, or write
    * the drafts again, if the last write failed.
@@ -1569,6 +1570,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       return () => listeners.delete(listener);
     },
     ready,
+    loaded: () => read,
     reload,
   };
 }

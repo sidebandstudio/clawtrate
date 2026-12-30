@@ -319,6 +319,82 @@ it("#8230: New routine brings back the chosen bot’s draft after restart only o
   expect(send).not.toHaveBeenCalled();
 });
 
+it("#8230: opening New routine while the Keychain is locked restores the draft once the read succeeds", async () => {
+  await render(fixture());
+  await press("new-routine");
+  await typeText("routine-name", "Evening check");
+  await typeText("routine-instruction", "Check the garden notes.");
+  let locked = true;
+  const get = storage.get;
+  storage.get = (key) => (locked ? Promise.reject(new Error("locked")) : get(key));
+  await restart();
+  await render(fixture());
+  await press("new-routine");
+  locked = false;
+  await act(async () => drafts.reload());
+  expect(fieldText("routine-name")).toBe("Evening check");
+  expect(fieldText("routine-instruction")).toBe("Check the garden notes.");
+  await restart();
+  await render(fixture());
+  await press("new-routine");
+  expect(fieldText("routine-name")).toBe("Evening check");
+});
+
+it("#8230: an interrupted edit that still reads unchanged can be saved again with the original guard", async () => {
+  const routine = { ...initialRoutine, change: "first" };
+  const state = fixture({ routines: [routine] });
+  state.connection.routineGuards = true;
+  const pending = deferred<unknown>();
+  send.mockImplementation(async (command) => {
+    if (command.type === "updateRoutine") return pending.promise;
+    if (command.type === "checkRoutineUpdate") return { status: "unchanged" };
+    return EMPTY_RUNS;
+  });
+  await render(state, routine.id);
+  await press("routine-edit");
+  await typeText("routine-name", "Garden notes");
+  await press("routine-editor-save");
+  await restart();
+  await render(state, routine.id);
+  await press("routine-edit");
+  await press("routine-editor-check");
+  await press("routine-editor-save-again");
+  const updates = send.mock.calls.filter(([command]) => command.type === "updateRoutine");
+  expect(updates).toHaveLength(2);
+  expect(updates[1]).toEqual(updates[0]);
+  expect(updates[1]![0]).toMatchObject({
+    expected: { change: "first" },
+    edit: { name: "Garden notes" },
+  });
+  await act(async () => pending.resolve({ status: "saved", routine }));
+  await restart();
+  await render(state, routine.id);
+  await press("routine-edit");
+  expect(fieldText("routine-name")).toBe(routine.name);
+});
+
+it("#8230: a delayed success after Save as a new routine clears the pending creation", async () => {
+  const routine = { ...initialRoutine, canRecreate: true };
+  const pending = deferred<unknown>();
+  send.mockImplementation(async (command) => {
+    if (command.type === "createRoutine") return pending.promise;
+    if (command.type === "readRoutine") return null;
+    return EMPTY_RUNS;
+  });
+  await render(fixture({ routines: [routine] }), routine.id);
+  await press("routine-edit");
+  await typeText("routine-name", "Garden notes");
+  await render(fixture({ routines: [] }), routine.id);
+  await press("routine-editor-recreate");
+  expect(title()).toBe("New routine");
+  await act(async () => pending.resolve({ status: "saved", routine: { ...routine, id: "new" } }));
+  await restart();
+  await render(fixture());
+  await press("new-routine");
+  expect(fieldText("routine-name")).toBe("");
+  expect(allById("routine-editor-unknown")).toHaveLength(0);
+});
+
 it("#8230: a restored edit keeps its version guard, files and Your version until saved", async () => {
   const files = [{ id: "notes", name: "notes.txt", type: "text/plain", size: 10 }];
   const first = { ...initialRoutine, files, change: "c1" };

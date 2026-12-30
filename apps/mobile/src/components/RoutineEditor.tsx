@@ -68,6 +68,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { AccessibilityInfo, Keyboard, Modal } from "react-native";
@@ -155,6 +156,13 @@ function resumedSave(left?: RoutineDraft, current?: Routine): Save {
     : { status: "idle" };
 }
 
+function acceptedVersion(initial?: Routine, left?: RoutineDraft) {
+  if (!initial || !left?.accepted) return initial;
+  // Keep the old guard, even if the engine only started supplying one since the edit.
+  const { change: _change, files: _files, ...current } = initial;
+  return { ...current, ...left.accepted };
+}
+
 const nowMs = () => Date.now();
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const announce = (text: string) =>
@@ -219,6 +227,11 @@ export function RoutineEditor({
   const { c, scheme } = useTheme();
   const { client, send, redact, drafts } = useRuntime();
   use(drafts.ready);
+  const loaded = useSyncExternalStore(drafts.subscribe, drafts.loaded);
+  const [waiting, setWaiting] = useState(!loaded);
+  useEffect(() => {
+    if (!loaded) void drafts.reload().catch(() => {});
+  }, [drafts, loaded]);
   const { connection, bots, routines: store } = state;
   const shown = listedBots(state);
   const admin = connection.status === "connected" && connection.canManage;
@@ -254,12 +267,7 @@ export function RoutineEditor({
   const [original, setOriginal] = useState<RoutineFields | null>(() =>
     left ? left.original : initial ? fieldsOf(initial) : null,
   );
-  const [accepted, setAccepted] = useState(() => {
-    if (!initial || !left?.accepted) return initial;
-    // Keep the old guard, even if the engine only started supplying one since the edit.
-    const { change: _change, files: _files, ...current } = initial;
-    return { ...current, ...left.accepted };
-  });
+  const [accepted, setAccepted] = useState(() => acceptedVersion(initial, left));
   const complete = store.omitted === 0;
   const [draft, setDraft] = useState<Draft>(() => {
     if (left) return left.draft;
@@ -357,9 +365,31 @@ export function RoutineEditor({
     }),
     [gateway, pairingId, draft.botId, id, opened.text],
   );
+  const restore = (next: RoutineDraft) => {
+    setLeft(next);
+    setDraft(next.draft);
+    setOpened(next.opened);
+    setMine(next.mine);
+    setOriginal(next.original);
+    setAccepted(acceptedVersion(initial, next));
+    setSave(resumedSave(next, initial));
+    setMoreOpen(next.draft.cron.trim() !== "");
+    setWritten((each) => each + 1);
+  };
+  if (waiting && loaded) {
+    setWaiting(false);
+    const next = drafts.routine(place);
+    if (next && !keep && !deleted && !replaced) restore(next);
+  }
+  const kept = useRef(false);
   useLayoutEffect(() => {
     if (replaced) return;
-    if (!keep) return drafts.setRoutine(place, null);
+    if (!keep) {
+      if (deleted || kept.current) drafts.setRoutine(place, null);
+      kept.current = false;
+      return;
+    }
+    kept.current = true;
     drafts.setRoutine(place, {
       draft,
       opened,
@@ -379,10 +409,11 @@ export function RoutineEditor({
         pending: { sent: save.sent, asked: save.asked },
       }),
     });
-  }, [drafts, place, draft, opened, original, mine, accepted, save, keep, replaced]);
+  }, [drafts, place, draft, opened, original, mine, accepted, save, keep, deleted, replaced]);
 
   const saved = (routine: Routine, created: boolean) => {
-    drafts.setRoutine(place, null);
+    // A recreation was submitted from Edit, but its pending save belongs to New.
+    drafts.setRoutine(created ? { ...place, id: null, from: opened.text } : place, null);
     onSaved(routine, created);
   };
 
@@ -416,10 +447,7 @@ export function RoutineEditor({
       if (first === "cron") setMoreOpen(true);
       return;
     }
-    const retry =
-      save.status === "unknown" && "key" in save.asked
-        ? { key: save.asked.key, sent: save.sent }
-        : null;
+    const retry = !deleted && save.status === "unknown" ? save : null;
     const fields = retry ? { ...retry.sent } : fieldsOfDraft(draft);
     if (original && against && (against.payload !== "agentTurn" || against.textCut))
       fields.text = original.text;
@@ -486,7 +514,7 @@ export function RoutineEditor({
     } else {
       const input = { ...fields, botId: draft.botId };
       const form = JSON.stringify([stamp.gatewayId, input]);
-      if (retry) tried.current = { key: retry.key, form };
+      if (retry && "key" in retry.asked) tried.current = { key: retry.asked.key, form };
       if (tried.current?.form !== form) tried.current = { key: randomId(), form };
       asked = { key: tried.current.key };
       request = send({ type: "createRoutine", input, key: asked.key, reuseKey: true, stamp });
@@ -708,7 +736,7 @@ export function RoutineEditor({
             />
           )}
           {save.check.status === "matches" && <Button label="Close" onPress={discard} />}
-          {save.check.status === "missing" && admin && (
+          {(save.check.status === "missing" || save.check.status === "unchanged") && admin && (
             <Button
               testID="routine-editor-save-again"
               label="Save again"
@@ -1060,14 +1088,9 @@ export function RoutineEditor({
                       if (botId === draft.botId) return;
                       const next = drafts.routine({ ...place, botId });
                       if (next) {
-                        setDraft(next.draft);
-                        setOpened(next.opened);
-                        setMine(next.mine);
-                        setSave(resumedSave(next));
-                        setWritten((each) => each + 1);
-                        setLeft(next);
+                        restore(next);
                       } else {
-                        drafts.setRoutine(place, null);
+                        if (keep) drafts.setRoutine(place, null);
                         setDraft(forBot(draft, botId, store.routines, complete));
                       }
                     }}
