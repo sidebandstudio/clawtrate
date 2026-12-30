@@ -1,7 +1,7 @@
 import { keepTabInside } from "./chat-focus.ts";
 import { GONE_WORDS, type GoneChat } from "./gone-chat.ts";
 import { SettledChat } from "./SettledChat.tsx";
-import { BesideAppContext } from "./apps/AppCard.tsx";
+import { BesideAppContext, ChatApps } from "./apps/AppCard.tsx";
 import { AppTag } from "./apps/AppChat.tsx";
 import { ThemeExchangeRow, useThemeExchanges } from "./appearance/designer/ThemeExchange.tsx";
 import { exchangePositions, type ThemeExchange } from "./appearance/designer/theme-chat.ts";
@@ -3672,7 +3672,9 @@ export function Conversation({
         <ReplyFiles taskKey={task.key} transcript={transcript} connection={connection}>
           <ServiceWaitsContext.Provider value={serviceWaits}>
             <BesideAppContext.Provider value={beside && !beside.over ? beside.id : null}>
-              <ChatDocuments transcript={transcript}>{body}</ChatDocuments>
+              <ChatApps>
+                <ChatDocuments transcript={transcript}>{body}</ChatDocuments>
+              </ChatApps>
             </BesideAppContext.Provider>
           </ServiceWaitsContext.Provider>
           {connection.engine && (

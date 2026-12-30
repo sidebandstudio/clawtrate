@@ -645,6 +645,17 @@ async function toolClient(agent: ScriptedAgent) {
 
 // Each starts two engines, one twice, and links them.
 describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
+  it("#7490: a bot on another machine gets its own notes and the app guide without a shell", async () => {
+    const { instructions, call } = await reading();
+    expect(instructions).toContain("Keep notes short.");
+    expect(instructions).toContain("list_apps with making:true");
+    expect(instructions).toContain("Skip shell commands");
+    expect(await call("list_apps", { making: true })).toMatchObject({
+      error: false,
+      text: expect.stringContaining("How to write an app"),
+    });
+  });
+
   it("#2531: a session on another machine gets its bot's memory without the personal profile", async () => {
     const { instructions } = await reading();
     expect(instructions).toContain("Keep notes short.");
@@ -3147,6 +3158,9 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(newer.opened.map((each) => [each.permissionMode, each.asksEveryTime])).toEqual([
       ["ask", true],
     ]);
+
+    expect(newer.opened[0]!.instructions).toContain("Skip shell commands");
+    expect(newer.opened[0]!.instructions).toContain("use your read tool if available");
 
     // A machine on an earlier version of Clawtrate says nothing of it.
     const silent = Object.assign(scripted(), { capabilities: () => before });

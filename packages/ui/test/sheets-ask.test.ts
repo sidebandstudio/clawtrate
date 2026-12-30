@@ -578,6 +578,29 @@ describe("a routine's sheet", () => {
     expect((await editor(EDIT)).value("e-text")).toBe(ROUTINE.text);
   });
 
+  it("#7817: with 33 bots, an edit goes with its deleted bot by the engine's own list alone", async () => {
+    await (await editor(EDIT)).type("e-text", "Water only bed three.");
+    await leaveAll();
+    const others = Array.from({ length: 33 }, (_, at) => bot(`bot-${at}`, `Bot ${at}`));
+    const read = { gatewayId: "e1", target: 1, connectedAt: 1 };
+    const list = { ...initialState.discovery, status: "ready" as const, botsRead: read };
+    const look = async (bots: Bot[], discovery: Partial<typeof list> = {}, connection = {}) => {
+      forgetRemovedSheets(stateOf(connection, { bots, discovery: { ...list, ...discovery } }));
+      const text = (await editor(EDIT)).value("e-text");
+      await leaveAll();
+      return text;
+    };
+    // Listed last, it is there.
+    expect(await look([...others, PIP])).toBe("Water only bed three.");
+    expect(await look(others, { partial: true })).toBe("Water only bed three.");
+    expect(await look([JUNE], { botsRead: { ...read, connectedAt: 0 } })).toBe(
+      "Water only bed three.",
+    );
+    // A device that waits to be marked is shown none.
+    expect(await look([], {}, { hello: 1, scopes: [] })).toBe("Water only bed three.");
+    expect(await look(others)).toBe(ROUTINE.text);
+  });
+
   for (const what of ["bot", "computer"])
     it(`#7036: removing the ${what} also removes a new routine left unopened since restart`, async () => {
       const allBots: EditorTarget = { mode: "new", botId: null, from: newDraft("pip", [], 0) };

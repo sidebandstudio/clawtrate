@@ -1058,7 +1058,10 @@ describe("the main process's save handler", () => {
       ...Array.from({ length: 70_000 }, (_, i) => (i * 37 + 11) & 255),
     ]);
 
+  const systemVersion = Object.getOwnPropertyDescriptor(process, "getSystemVersion");
   beforeAll(async () => {
+    // A Mac page's first hello asks Electron for the system version, also on a simulated Mac.
+    Object.defineProperty(process, "getSystemVersion", { configurable: true, value: () => "15.6" });
     electron.appDir = folder();
     process.env.CLAWTRATE_DATA_DIR = join(electron.appDir, "gateway");
     await import("../src/main/index.ts");
@@ -1068,6 +1071,8 @@ describe("the main process's save handler", () => {
     while (electron.dialogs.length) answer({ canceled: true });
   });
   afterAll(() => {
+    if (systemVersion) Object.defineProperty(process, "getSystemVersion", systemVersion);
+    else Reflect.deleteProperty(process, "getSystemVersion");
     for (const dir of electron.userData.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 

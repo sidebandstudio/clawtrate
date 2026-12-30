@@ -12,7 +12,7 @@ import {
   type Typed,
 } from "../computer.ts";
 import { macPipe, screenPreview } from "./preview.ts";
-import { CaptureConfirmationRequired, startDriver, type Driver } from "./driver.ts";
+import { CaptureConfirmationRequired, NotInFront, startDriver, type Driver } from "./driver.ts";
 import {
   askLast,
   keyboardOf,
@@ -70,6 +70,8 @@ type Look = {
  * the bot stops using the Mac for its turn. A picture that works out doesn't start it anew.
  */
 const UNTOLD = 2;
+/** How often it is asked again after a press while windows still move, as when it brought one forward. */
+const SETTLES = 10;
 /** How often it is asked where the keyboard is while the driver types a piece. */
 const FOLLOW_MS = 20;
 type Input = Exclude<ComputerAction, { action: "check" | "quiet" | "screenshot" | "settings" }>;
@@ -183,6 +185,14 @@ export function macComputer(
   /** What the last question before an input said of the Mac's use, for the watch to take in. */
   let said: InputUse | undefined;
   const person = use && personWatch(async (signal) => said ?? (await use(signal)));
+  /** Where the last answer said a press would go: for each point the window that gets it. */
+  let aim:
+    | {
+        points: Point[];
+        windows: FrontWindows["windows"];
+        before: FrontWindows["windows"];
+      }
+    | undefined;
   let untold = 0;
   const giveUp = () => (++untold >= UNTOLD ? "capture-failed" : "stale");
   let driver: Driver | undefined;
@@ -222,6 +232,7 @@ export function macComputer(
    * yes, and one missing now is not the same as one missing at the look.
    */
   async function changed(where: Landing[], stop: AbortSignal) {
+    aim = undefined;
     if (!last) return;
     if (!look?.windows) return "stale";
     const points = where.filter((each) => each !== "keyboard");
@@ -248,7 +259,47 @@ export function macComputer(
     if (windows.keys !== answer.windows.keys) return "stale";
     for (const [i, point] of points.entries())
       if (!sameReceiver(windows, answer.windows, point, answer.hits[i]!)) return "stale";
+    if (points.length > 0) {
+      // Each was just found to be in the picture, so none is missing.
+      const before = answer.windows.windows;
+      const under = answer.hits.map((hit) => before.find(({ id }) => id === hit)!);
+      aim = { points, windows: under, before };
+    }
     untold = 0;
+  }
+  /**
+   * After a press: whether the window moved, closed or was covered. The press itself can do any
+   * of those things. A menu can open or close with a press, so only ordinary windows count.
+   */
+  async function missed(stop: AbortSignal): Promise<boolean> {
+    if (!aim) return false;
+    const { points, windows, before } = aim;
+    let answer = await askNow(stop, points);
+    for (let again = 0; answer === "moving" && again < SETTLES; again++) {
+      await pause(FOCUS_STEP_MS, stop);
+      answer = await askNow(stop, points);
+    }
+    if (!answer || typeof answer === "string") return true;
+    const now = answer.windows.windows;
+    if (windows.some(({ id, ordinary }) => ordinary && !now.some((each) => each.id === id)))
+      return true;
+    // Dragging a window away can reveal one that was already underneath. A new window over
+    // the start, or a different one there while the original stayed put, is another matter.
+    if (points.length === 2 && windows[0]!.ordinary) {
+      const start = now.find(({ id }) => id === answer.hits[0]);
+      if (!start) return true;
+      if (start.ordinary && start.id !== windows[0]!.id) {
+        if (now.some(({ at }) => at === windows[0]!.at)) return true;
+        if (!before.some(({ at, holds }) => at === start.at && holds(points[0]!))) return true;
+      }
+    }
+    // Where a click went, or the end of a drag. The window it was for can have come along with it.
+    if (!windows.at(-1)!.ordinary) return false;
+    const there = now.find(({ id }) => id === answer.hits.at(-1));
+    if (!there) return true;
+    if (!there.ordinary) return false;
+    if (points.length === 1) return there.at !== windows[0]!.at;
+    return !windows.some(({ id }) => id === there.id);
   }
   /** After a piece of text: whether it surely went where the bot saw the keyboard. */
   async function strayed(stop: AbortSignal) {
@@ -491,6 +542,10 @@ export function macComputer(
             details.effect !== "partial"
           )
             return partly({ status: "failed" });
+          if (await missed(stop)) {
+            if (look) look.used = true;
+            return { status: "elsewhere" };
+          }
           // Some of this piece may never have arrived, so it doesn't count as typed for sure.
           if (meanwhile === "dropped" && part.action === "type")
             return partly({ status: "person" });
@@ -513,6 +568,7 @@ export function macComputer(
         }
         return { status: confirmed ? "confirmed" : "sent" };
       } catch (error) {
+        if (error instanceof NotInFront && !stop.aborted) return { status: "behind" };
         close();
         if (sending) person?.over();
         if (error instanceof CaptureConfirmationRequired) return { status: "confirmation" };

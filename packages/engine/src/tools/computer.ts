@@ -103,6 +103,8 @@ function resultOf(result: ComputerResult, words: ComputerWords, typed = "") {
     case "old":
     case "accessibility":
     case "recording":
+    case "behind":
+    case "elsewhere":
       return refuse(words[result.status]);
     case "own-window":
       return refuse(

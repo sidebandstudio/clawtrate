@@ -165,6 +165,7 @@ import {
   caughtUp,
   menuBarOf,
   quitAsker,
+  restartQuestion,
   type QuitDialog,
   stoppedBotIds,
   worksWithoutWindow,
@@ -1645,7 +1646,15 @@ async function startInterface(): Promise<void> {
   ipcMain.handle(
     "clawtrate:update:restart",
     withUpdates((updates, id: unknown, seen: unknown) =>
-      updates.askRestart(id, seen, () => confirmQuit(true)),
+      updates.askRestart(
+        id,
+        seen,
+        restartQuestion(
+          () => thisMac?.state ?? null,
+          () => confirmQuit(true),
+          askQuit.losses,
+        ),
+      ),
     ),
   );
   ipcMain.handle(
@@ -1721,7 +1730,12 @@ async function startInterface(): Promise<void> {
     store: createUpdatePreferenceStore(join(userDir, "update-preferences.json")),
     // The Windows installer waits for the app to quit before it updates it.
     ...(process.platform === "win32" && { quitAfterLaunch: () => app.quit() }),
-    pauseRuns: async (on) => engineProcess?.pauseRuns(on),
+    pauseRuns: async (on, startsOnly) => {
+      const confirmed = await engineProcess?.pauseRuns(on, startsOnly);
+      if (confirmed === false) return false;
+      // Include runs which began just before the pause, even while the dialog blocked main.
+      if (on && thisMac && engine && startsOnly) return caughtUp([engine.local]);
+    },
     ...(process.platform === "darwin" && { asksPassword }),
     ...(place && { misplaced }),
     changed(snapshot) {
