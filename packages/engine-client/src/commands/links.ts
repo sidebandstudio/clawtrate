@@ -41,9 +41,10 @@ export const LINKS_NOT_READ = "Its tasks couldn't be read. Send it again.";
  */
 async function unlisted(client: EngineClient, botId: string | undefined, key: string) {
   if (rowsReadOn(client.state) === null) return new Error(LINKS_NOT_READ);
-  return (await archived(client, botId, key))
-    ? new EngineRefusal(LINK_ARCHIVED, key, "archived")
-    : new EngineRefusal(LINK_GONE, key, "gone");
+  if (await archived(client, botId, key)) return new EngineRefusal(LINK_ARCHIVED, key, "archived");
+  // Restored while the archived ones were read.
+  if (botOf(client, key) !== undefined) return new Error(LINKS_NOT_READ);
+  return new EngineRefusal(LINK_GONE, key, "gone");
 }
 
 async function archived(client: EngineClient, botId: string | undefined, key: string) {

@@ -88,13 +88,7 @@ import { accountsOn, foldAccounts } from "./fold/accounts.ts";
 import { foldShell } from "./fold/shell.ts";
 import { listAfter, type Listed } from "./fold/shell-changes.ts";
 import { foldUsage, toldLimits } from "./fold/usage.ts";
-import {
-  askedBotOf,
-  isGoing,
-  loadingTranscript,
-  needsLinkSnapshot,
-  transcriptOf,
-} from "./fold/transcript.ts";
+import { askedBotOf, isGoing, loadingTranscript, transcriptOf } from "./fold/transcript.ts";
 import type { HostClient } from "./host.ts";
 import { CameBack, GivenBack, NotAvailable, OutcomeUnknownError, Withdrawn } from "./errors.ts";
 import { createModelsThere } from "./machine-models.ts";
@@ -758,7 +752,6 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let serviceLinks: readonly ServiceLink[] = [];
   /** The sequence of the latest shell, and commands waiting for the shell to reach theirs. */
   let shellSequence = 0;
-  let beforeReconnect = 0;
   let widgetVersion: { startedAt: number; revision: number } | undefined;
   const shellListeners = new Set<() => void>();
   const pairedListeners = new Set<(paired: DevicePaired) => void>();
@@ -1096,7 +1089,6 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         watch(socket!);
         if (engineId !== null && frame.engineId !== engineId) forgetEngine();
         engineId = frame.engineId;
-        beforeReconnect = shellSequence;
         shellRead = true;
         unanswered.clear();
         sendsInTurn = false;
@@ -1391,21 +1383,14 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         const catchUp = frame.t === "task.events" && answered(frame.taskId);
         const held = records.get(frame.taskId);
         if (held === undefined || !follows.has(frame.taskId)) return;
-        const fold = () => {
-          const record =
+        const fold = () =>
+          setRecord(
+            frame.taskId,
             frame.t === "task.live"
               ? applyLive(held, frame)
-              : applyEvents(catchUp ? withoutTrying(held) : held, frame.events);
-          // A target can change without an event in this chat. Only a snapshot tells an
-          // archived task from a deleted one when neither is on the list.
-          if (
-            catchUp &&
-            shellSequence !== beforeReconnect &&
-            needsLinkSnapshot(record, store.get().tasksByBot)
-          )
-            return client.reload(frame.taskId);
-          setRecord(frame.taskId, record, catchUp);
-        };
+              : applyEvents(catchUp ? withoutTrying(held) : held, frame.events),
+            catchUp,
+          );
         if (catchUp) fold();
         else asNews(fold);
         return;

@@ -97,7 +97,10 @@ const attachmentsOf = (message: Message) =>
     ...(isShownPictureType(file.type) && isReducedPictureSize(file.size) && { fileId: file.id }),
   }));
 
-/** The names stay as sent, even after a rename. */
+/**
+ * The threads a person linked in a message, each as the engine served it: one said to be archived
+ * or gone opens again once its task is listed (`staticFoldOf`).
+ */
 const linksOf = (message: Message): SentThreadLink[] =>
   message.links.map(({ taskId, name, state }) => ({
     key: taskId,
@@ -1027,15 +1030,6 @@ function listedIndexOf(tasks: Listed): ListedIndex {
     listedIndexCache.set(tasks, index);
   }
   return index;
-}
-
-export function needsLinkSnapshot(record: TaskRecord, tasks: Listed): boolean {
-  const listed = listedIndexOf(tasks).ownerByTask;
-  return record.messages.some(
-    ({ links, line }) =>
-      links.some((link) => link.state !== "unlinked" && !listed.has(link.taskId)) ||
-      (line?.kind === "branched-from" && line.state !== "gone" && !listed.has(line.taskId)),
-  );
 }
 
 /**

@@ -147,9 +147,8 @@ async function resume(me: Peer, key: string) {
   return me.sockets.at(-1)!.sent.filter((frame) => frame.t === "follow" && frame.taskId === key);
 }
 
-it("#8368: sent links follow a restore and a deletion on another device after reconnect", async () => {
+it("#8368: a sent link opens again after a reconnect once its task was restored elsewhere", async () => {
   const { me, key, others } = await tasks(2);
-  const [back, gone] = others;
   await send(me, key, "Look", await chips(me, others));
   await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "completed");
   for (const taskId of others) await me.client.command("task.archive", { taskId });
@@ -164,40 +163,9 @@ it("#8368: sent links follow a restore and a deletion on another device after re
     expect.objectContaining({ after: expect.any(Number) }),
   ]);
   reader.client.pause();
-  await me.client.command("task.restore", { taskId: back });
-  await me.client.command("task.restore", { taskId: gone });
+  for (const taskId of others) await me.client.command("task.restore", { taskId });
   expect(await resume(reader, key)).toHaveLength(1);
   expect(states()).toEqual(["open", "open"]);
-  reader.client.pause();
-  await me.client.command("task.archive", { taskId: back });
-  await me.apply({ type: "deleteTask", key: gone!, stamp: stamp(me.client) });
-  const follows = await resume(reader, key);
-  expect(follows[0]?.after).toEqual(expect.any(Number));
-  expect(follows.length).toBeLessThanOrEqual(2);
-  expect(states()).toEqual(["archived", "gone"]);
-});
-
-it("#8369: a branch shows that its archived source was deleted while disconnected", async () => {
-  const { me, key } = await tasks(0);
-  await send(me, key, "Hello");
-  const messageId = await until(
-    me.client,
-    (state) => state.transcripts[key]?.items.find((item) => item.branchable)?.messageId,
-  );
-  const branch = await me.apply({ type: "branchTask", key, messageId });
-  await me.client.command("task.archive", { taskId: key });
-  const reader = await peer(me.sockets[0]!.requested);
-  await reader.apply({ type: "openSession", key: branch.key });
-  const source = () =>
-    reader.client.state.transcripts[branch.key]?.items.find(
-      (item) => item.engineLine?.kind === "branched-from",
-    )?.engineLine;
-  expect(await until(reader.client, source)).toMatchObject({ state: "archived" });
-  reader.client.pause();
-  await me.client.command("task.restore", { taskId: key });
-  await me.apply({ type: "deleteTask", key, stamp: stamp(me.client) });
-  await resume(reader, branch.key);
-  expect(source()).toMatchObject({ state: "gone" });
 });
 
 it("#8370: a draft link to a task beyond the first archive page is still archived", async () => {
@@ -227,6 +195,19 @@ it("#8370: a draft link to a task beyond the first archive page is still archive
   await expect(
     reader.apply({ type: "linkTasks", keys: [key], refuseUnlisted: true }),
   ).rejects.toMatchObject({ linkState: "archived" });
+
+  // Restored while those pages are read: it is there again, so the send can go again.
+  const read = reader.client.read.bind(reader.client);
+  reader.client.read = async (kind, payload) => {
+    if (kind === "tasks.archived" && (payload as { after?: object }).after === undefined) {
+      await writer.client.command("task.restore", { taskId: key });
+      await until(reader.client, (state) => state.tasksByBot[botId]?.some((t) => t.key === key));
+    }
+    return read(kind, payload);
+  };
+  await expect(
+    reader.apply({ type: "linkTasks", keys: [key], refuseUnlisted: true }),
+  ).rejects.toThrow(LINKS_NOT_READ);
 });
 
 describe("a sent message's links, on the engine", () => {
