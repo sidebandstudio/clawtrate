@@ -83,7 +83,10 @@ import {
   openingDraft,
   problems,
   SCHEDULE_KINDS,
+  scheduleOf,
   schedulePreview,
+  skipGuard,
+  skipPreview,
   WEEK_DAYS,
   whenWords,
   withKind,
@@ -241,7 +244,7 @@ export function RoutineEditor({
           complete,
         ),
   );
-  const [opened] = useState(draft);
+  const [opened, setOpened] = useState(draft);
   // Bumped when the draft's words are replaced, so the text fields show the new ones.
   const [written, setWritten] = useState(0);
   const offered = bots.filter((each) => shown.includes(each) || each.id === draft.botId);
@@ -343,6 +346,9 @@ export function RoutineEditor({
         ? live
         : null;
 
+  const current = changed ?? live ?? accepted;
+  const edit = !deleted && original && current ? { original, current } : undefined;
+  const guard = edit && skipGuard(connection, edit.current);
   const set = (change: Partial<Draft>) => setDraft((each) => ({ ...each, ...change }));
 
   const submit = (against = accepted, asNew = mode.mode === "new") => {
@@ -415,6 +421,7 @@ export function RoutineEditor({
         ...asked,
         edit: fields,
         expected: { ...asked.expected, updatedAt: against.updatedAt },
+        ...guard,
         stamp,
       });
     } else {
@@ -482,8 +489,11 @@ export function RoutineEditor({
 
   const showTheirs = (current: Routine) => {
     const shown = { draft, base: original ?? fieldsOfDraft(draft) };
-    setMine(mine ? mineSince(mine, shown) : shown);
-    setDraft(draftOf(current, now));
+    const kept = mine ? mineSince(mine, shown) : shown;
+    setMine(changedFields(kept.base, fieldsOfDraft(kept.draft)).length ? kept : null);
+    const next = draftOf(current, now);
+    setOpened(next);
+    setDraft(next);
     setWritten((each) => each + 1);
     setOriginal(fieldsOf(current));
     setAccepted(current);
@@ -516,14 +526,20 @@ export function RoutineEditor({
   const showZone =
     !draft.locked &&
     (draft.cron.trim() !== "" || (draft.when !== "every" && draft.when !== "once"));
+  const skip =
+    edit && !errors.when && !errors.cron
+      ? skipPreview(edit, scheduleOf(draft), openedNow ?? now, !!guard)
+      : null;
   const preview =
-    !draft.locked && !errors.when && !errors.cron ? schedulePreview(draft, now, on) : null;
+    skip?.next ??
+    (!draft.locked && !errors.when && !errors.cron ? schedulePreview(draft, now, on).text : null);
   const autoZone = `Auto-detect (${zoneCity(viewerZone())})`;
   const zoneWords = (zone: string) => `${zoneCity(zone)} (${zone})`;
 
   // What was typed is never dropped by a stray Cancel or swipe: a changed draft asks first, in the
   // desktop's words (#5864). While a save is on its way nothing closes, as the Cancel it disables.
-  const asks = admin && !deleted && JSON.stringify(draft) !== JSON.stringify(opened);
+  const asks =
+    (admin || deleted) && (mine !== null || JSON.stringify(draft) !== JSON.stringify(opened));
   const owner = useRef({});
   useEffect(() => () => dismissSheet(owner.current), []);
   const close = () => {
@@ -551,7 +567,7 @@ export function RoutineEditor({
   const danger = [foregroundStyle(c.danger)];
   const strong = [bold()];
   const off = [disabled(busy)];
-  const closeButton = <Button label="Close" onPress={onClose} />;
+  const fileCount = draft.files?.length ?? 0;
 
   const banners = (
     <>
@@ -619,7 +635,7 @@ export function RoutineEditor({
               modifiers={[disabled(save.check.status === "checking")]}
             />
           )}
-          {save.check.status === "matches" && closeButton}
+          {save.check.status === "matches" && <Button label="Close" onPress={onClose} />}
           {save.check.status === "missing" && admin && (
             <Button
               testID="routine-editor-save-again"
@@ -655,13 +671,18 @@ export function RoutineEditor({
             <Text modifiers={strong}>This routine was deleted</Text> while you were editing.
           </Text>
           {admin && accepted?.canRecreate && (
-            <Button
-              testID="routine-editor-recreate"
-              label="Save as a new routine"
-              onPress={() => submit(undefined, true)}
-            />
+            <>
+              {fileCount > 0 && (
+                <Text>{`The new routine will include ${fileCount} ${fileCount === 1 ? "file" : "files"}.`}</Text>
+              )}
+              <Button
+                testID="routine-editor-recreate"
+                label="Save as a new routine"
+                onPress={() => submit(undefined, true)}
+              />
+            </>
           )}
-          {closeButton}
+          <Button label="Close" onPress={close} />
         </Banner>
       )}
     </>
@@ -676,9 +697,10 @@ export function RoutineEditor({
       )}
       {preview && (
         <Text testID="routine-preview" modifiers={muted}>
-          {preview.text}
+          {preview}
         </Text>
       )}
+      {skip && <Text modifiers={muted}>{skip.line}</Text>}
       {mode.mode === "new" && (
         <Text modifiers={muted}>
           It runs first at its next time; creating it doesn&apos;t run it.

@@ -889,13 +889,14 @@ test("F-022 #6366: a read-only viewer keeps the dot of a chat another device mar
     const send = bridge.send.bind(bridge);
     bridge.send = async (command) => (command.type === "markTask" ? undefined : send(command));
   });
+  const key = "agent:otto:backup-check";
   const row = taskRow(page, "Weekly backup check");
   const open = async (title: string) => {
     await taskRow(page, title).click();
     await expect(page.locator(".title-pill-task")).toHaveText(title);
   };
   await open("Weekly backup check");
-  await page.evaluate(() => {
+  await page.evaluate((key) => {
     const bridge = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
     bridge.setState((state) => {
       const { tasksByBot } = bridge.getState();
@@ -904,14 +905,12 @@ test("F-022 #6366: a read-only viewer keeps the dot of a chat another device mar
         tasksByBot: {
           ...tasksByBot,
           otto: tasksByBot.otto!.map((task) =>
-            task.key === "agent:otto:backup-check"
-              ? { ...task, unread: true, unreadMarker: 10 }
-              : task,
+            task.key === key ? { ...task, unread: true, unreadMarker: 10 } : task,
           ),
         },
       };
     });
-  });
+  }, key);
   await settle(page);
   await open("Disk almost full on the media box");
   await expect(row.locator(".unread-dot")).toHaveCount(1);
@@ -919,6 +918,15 @@ test("F-022 #6366: a read-only viewer keeps the dot of a chat another device mar
   await expect(
     page.getByText("Yes. Last night's backup finished at 3:25 AM.", { exact: true }),
   ).toBeVisible();
+  // The cached reply can show while history is still loading. Leaving then keeps the dot.
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (key) => JSON.parse(localStorage.getItem("clawtrate.seen") ?? "{}")[key]?.marker,
+        key,
+      ),
+    )
+    .toBe(10);
   await open("Disk almost full on the media box");
   await expect(row.locator(".unread-dot")).toHaveCount(0);
 });
