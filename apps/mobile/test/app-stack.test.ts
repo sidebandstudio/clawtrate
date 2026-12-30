@@ -84,6 +84,7 @@ const client = {
 };
 
 const native = vi.hoisted(() => ({
+  fontScale: 1,
   base: null as Runtime | null,
   picker: vi.fn<(sheet: { options: string[] }, choose: (index: number) => void) => void>(),
   shape: null as WindowShape | null,
@@ -173,7 +174,7 @@ vi.mock("react-native", async () => ({
   },
   ScrollView: "ScrollView",
   Image: "Image",
-  useWindowDimensions: () => ({ width: 390, height: 600, fontScale: 1, scale: 3 }),
+  useWindowDimensions: () => ({ width: 390, height: 600, fontScale: native.fontScale, scale: 3 }),
   StatusBar: "StatusBar",
   Keyboard: {
     dismiss: () => {},
@@ -1795,6 +1796,19 @@ describe("Undo after deleting a bot", () => {
     await act(async () => native.keyboard.get("keyboardWillHide")!({}));
     expect(words()).toBe("Spruce was deleted");
     expect(undo()).toBeDefined();
+  });
+
+  it("#8229: at the largest text sizes the words take the notice's whole width", async () => {
+    native.fontScale = 3.1;
+    try {
+      const { root } = await deleted();
+      const scroll = host(root, "ScrollView").find(
+        (each) => each.props.testID === "task-notice-words",
+      )!;
+      expect(scroll.props.style).toMatchObject({ width: "100%", flexShrink: 0 });
+    } finally {
+      native.fontScale = 1;
+    }
   });
 
   it("#8229: long words scroll within a third of the screen, and the buttons stay out of them", async () => {
