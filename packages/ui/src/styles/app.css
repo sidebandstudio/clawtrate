@@ -1406,6 +1406,11 @@ textarea {
   margin: 0 0 0.6em;
 }
 
+/* A plain message written in lines (`drawLines`). Its text keeps its line breaks. */
+.md > .md-lines {
+  white-space: pre-line;
+}
+
 .md h1,
 .md h2,
 .md h3,
@@ -1758,6 +1763,12 @@ button.thread-link:hover {
   height: 100%;
   padding: var(--space-8);
   text-align: center;
+}
+
+/* A recovered draft in a dialog leaves its controls reachable on a short screen. */
+.b-dialog > .empty {
+  height: auto;
+  overflow-y: auto;
 }
 
 .empty > div {

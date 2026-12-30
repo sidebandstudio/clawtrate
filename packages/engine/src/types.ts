@@ -491,6 +491,8 @@ export interface StateView
   turnsAt(taskId: string, at: number): Turn[];
   /** The message's own turn: never a retry of it, which is kept apart from the message's actions. */
   turnOfMessage(messageId: string): Turn | undefined;
+  /** Whether a retry without a destination would move a failed message to another plan or computer. */
+  retriesAfterMove(taskId: string, commandId: string, again: string | undefined): boolean;
   /** Whether a message of the task was sent for another machine. */
   sentElsewhere(taskId: string): boolean;
   /** The task's latest turn, of any status, a retry included. */

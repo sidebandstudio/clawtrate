@@ -2566,6 +2566,7 @@ describe("#3617: what each role may ask for", () => {
       "bot.reference",
       "task.context",
       "bot.picture",
+      "tasks.missing",
       "tasks.archived",
       "messages.search",
       "task.waiting",

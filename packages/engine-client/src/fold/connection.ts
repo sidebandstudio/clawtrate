@@ -123,6 +123,7 @@ export function welcomed(
     unknownAccounts: frame.unknownAccounts === true,
     pageRevisions: frame.pageRevisions === true,
     botEdits: frame.botEdits === true,
+    importFileTarget: frame.importFileTarget === true,
     ...(frame.askFirst && {
       askFirst: {
         tools: [...frame.askFirst.tools],
@@ -133,6 +134,7 @@ export function welcomed(
     }),
     queueSends: frame.queueSends === true,
     sendsAsRun: frame.sendsAsRun === true,
+    copySource: frame.copySource === true,
     retryTargets: frame.retryTargets === true,
     waitsAsSent: frame.waitsAsSent === true,
     handTo: operate && frame.handTo !== undefined,

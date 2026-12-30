@@ -14,9 +14,15 @@ import { openSavedApp, seedApp } from "./seed-app.ts";
 import { addSetDesign, startScriptEngine, workouts } from "./script-engine.ts";
 import { seedBot, seedCommand, seedDelete, seedTask } from "./seed.ts";
 
+// Each design can take 30 s to start a browser and 14 s to check. Wait for the reply
+// before looking for the controls the tool makes available.
+const designCheck = 30_000 + 14_000;
+const reply = { timeout: designCheck + 5_000 };
+
 test("#7490: a new bot in Ask me first uses the guide and shows its first app without a question or approval", async ({
   page,
 }) => {
+  test.setTimeout(test.info().timeout + designCheck);
   let start = "";
   const engine = await startScriptEngine({
     answer: (_, session) => {
@@ -31,12 +37,14 @@ test("#7490: a new bot in Ask me first uses the guide and shows its first app wi
     const field = page.getByTestId("composer-input");
     await field.fill("Make a workout tracker");
     await field.press("Enter");
+    await expect(page.getByTestId("transcript").getByText("Here’s your tracker.")).toBeVisible(
+      reply,
+    );
     await expect(
       page.getByTestId("app-card").getByRole("button", { name: "Save to Apps" }),
     ).toBeVisible();
     expect(start).toContain("list_apps with making:true");
     expect(start).toContain("Skip shell commands");
-    await expect(page.getByTestId("transcript").getByText("Here’s your tracker.")).toBeVisible();
     await expect(page.getByRole("button", { name: "Stop Pip" })).toHaveCount(0);
     // This engine has one turn. Count every request, including ones already answered or closed.
     await engine.drop();
@@ -61,11 +69,7 @@ test("#7490: a new bot in Ask me first uses the guide and shows its first app wi
 test("#6634: a saved app shares entries with its chat and keeps them through a redesign, Undo and an engine restart", async ({
   page,
 }) => {
-  // Both make_app and revise_app can spend 30 s starting a browser and 14 s checking the
-  // design. Wait for each tool to finish before looking for the controls it makes available.
-  const check = 30_000 + 14_000;
-  const reply = { timeout: check + 5_000 };
-  test.setTimeout(test.info().timeout + 2 * check);
+  test.setTimeout(test.info().timeout + 2 * designCheck);
   const transcript = page.getByTestId("transcript");
   const engine = await startScriptEngine();
   try {
