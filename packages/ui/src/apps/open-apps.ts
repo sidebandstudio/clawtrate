@@ -211,11 +211,12 @@ export function appWritesToDelete(gatewayId: string, appId: string) {
 export function forgetConfirmedWrites(entries: ReadonlyMap<string, string>) {
   for (const [key, value] of entries) {
     const local = extraEntry(key);
-    if (local && local.value !== value) continue;
-    if (local) dropEntry(key);
+    const confirmed = local?.value === value;
+    if (confirmed) dropEntry(key);
     try {
       const saved = storage().getItem(key);
-      if (saved !== null && (saved === value || saved === local?.saved)) storage().removeItem(key);
+      if (saved !== null && (saved === value || (confirmed && saved === local.saved)))
+        storage().removeItem(key);
     } catch {
       // Storage may be unavailable.
     }
