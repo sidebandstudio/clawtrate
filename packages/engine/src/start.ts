@@ -1437,10 +1437,15 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           }),
           uploads: uploads!,
           bytes: fileBytes,
-          // What waits for a yes, or an answer that is in Clawtrate alone.
-          notify: ({ taskId, what }, personId) => {
+          // A choice, an answer kept here or one that may not have arrived.
+          notify: ({ taskId, what, brief }, personId) => {
             if (personId !== undefined)
-              server?.notifyPerson(personId, taskId, what === "here" ? "finished" : "approval");
+              server?.notifyPerson(
+                personId,
+                taskId,
+                what === "here" ? "finished" : "approval",
+                brief,
+              );
           },
           changed: () => {
             for (const changed of chatsChanged) changed();

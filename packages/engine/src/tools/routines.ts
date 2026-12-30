@@ -64,13 +64,22 @@ function daysAndTime(schedule: Schedule) {
   };
 }
 
+/** A one-time reminder may name a time between whole minutes. */
+export function scheduledTime(at: number, schedule: Schedule): string {
+  if (schedule.kind !== "once" || at % 60_000 === 0) return clockTime(at, lineZone(schedule));
+  return new Date(at)
+    .toISOString()
+    .replace("T", " ")
+    .replace(/(?:\.000)?Z$/, " (UTC)");
+}
+
 /** When a routine runs, as list_routines gives it. */
 function runsOf(schedule: Schedule) {
   const plain = daysAndTime(schedule);
   if (plain !== undefined) return plain;
   switch (schedule.kind) {
     case "once":
-      return { once_at: clockTime(schedule.at, "UTC") };
+      return { once_at: scheduledTime(schedule.at, schedule) };
     case "every":
       return { every_minutes: schedule.ms / 60_000 };
     case "cron":
@@ -100,7 +109,7 @@ function runsOnDays(days: readonly string[], time: string, zone: string): string
 function runsWords(schedule: Schedule): string {
   const plain = daysAndTime(schedule);
   if (plain === undefined) {
-    if (schedule.kind === "once") return `once, at ${clockTime(schedule.at, "UTC")}`;
+    if (schedule.kind === "once") return `once, at ${scheduledTime(schedule.at, schedule)}`;
     if (schedule.kind === "every") return `every ${schedule.ms / 60_000} minutes`;
     return `on the cron schedule ${schedule.expression} (${schedule.timeZone})`;
   }
@@ -126,7 +135,7 @@ function foundWords(found: ShownCheckIn | undefined): string {
   if (found === undefined) return "it is no longer listed.";
   if (!found.enabled) return "it is paused.";
   if (found.nextRunAt === null) return "it is on, with no run left.";
-  return `it is on, and its next run is ${clockTime(found.nextRunAt, lineZone(found.schedule))}.`;
+  return `it is on, and its next run is ${scheduledTime(found.nextRunAt, found.schedule)}.`;
 }
 
 type Line = Extract<TaskLine, { kind: "routine-changed" }>;
@@ -180,9 +189,7 @@ const entryOf = (each: ListedCheckIn) => ({
   state: each.enabled ? "on" : "paused",
   runs: runsOf(each.schedule),
   next_run:
-    each.enabled && each.nextRunAt !== null
-      ? clockTime(each.nextRunAt, lineZone(each.schedule))
-      : null,
+    each.enabled && each.nextRunAt !== null ? scheduledTime(each.nextRunAt, each.schedule) : null,
   // A missed one is noted once the computer is back, so later than it was due.
   ...(each.lastRunAt !== null &&
     each.lastStatus !== null && {

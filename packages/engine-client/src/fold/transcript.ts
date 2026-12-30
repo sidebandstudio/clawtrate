@@ -1839,6 +1839,16 @@ export function transcriptOf(
     }
   }
 
+  const { trying } = held;
+  if (trying !== undefined) {
+    const { turnId, attempt, of, reason = null } = trying;
+    runs = runs.map((run) =>
+      run.id === turnId && !isTerminal(run.state)
+        ? { ...run, retry: { attempt, of, reason } }
+        : run,
+    );
+  }
+
   // The turn writing now: one that has not ended, whether or not its text came whole.
   let active: Run | undefined;
   if (liveByTurn !== null || sf.storedStreamingByTurn.size > 0) {

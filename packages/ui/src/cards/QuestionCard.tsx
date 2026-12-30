@@ -457,11 +457,14 @@ function PendingQuestion({
   const marked = items.some((item) => item.secret);
   const stillPrivate = privateDraft && !marked;
   const over = secretOver(card, run) || (stillPrivate && !!run && isTerminal(run.state));
-  const [drafts, setDraftsState] = useState<Drafts>(() => keptDrafts.get(draftKey) ?? {});
-  const setDrafts = (next: Drafts) => {
+  const shared = several && !marked && !privateDraft;
+  const [drafts, setDraftsState] = useState<Drafts>(() => keptDrafts.get(draftKey, shared) ?? {});
+  const setDrafts = (id: string, next: Drafts) => {
     const secret = (privateDraft || marked) && Object.values(next).some(({ own }) => own !== "");
     setPrivateDraft(secret);
-    keptDrafts.set(draftKey, next, marked || secret);
+    // Preserve answers from another window on disk. A press here sends only what's on this card.
+    const save = shared ? { ...keptDrafts.get(draftKey, true), [id]: next[id]! } : next;
+    keptDrafts.set(draftKey, save, marked || secret, shared ? id : undefined);
     setDraftsState(next);
   };
   // Nothing takes what was typed for it then, so nothing holds it.
@@ -519,14 +522,14 @@ function PendingQuestion({
     // An instant choice goes straight to the engine. Saving it first would replace
     // a different answer another window is typing.
     if (instant) setDraftsState(next);
-    else setDrafts(next);
+    else setDrafts(item.id, next);
     setFocusIndex((current) => ({ ...current, [item.id]: index }));
     if (instant) submit(next);
   };
 
   const type = (item: QuestionItem, own: string) => {
     if (own === "" && item.secret) hide();
-    setDrafts({ ...drafts, [item.id]: typedDraft(own) });
+    setDrafts(item.id, { ...drafts, [item.id]: typedDraft(own) });
   };
 
   const optionRefs = useRef<Record<string, Array<HTMLButtonElement | null>>>({});

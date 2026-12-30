@@ -415,6 +415,11 @@ export async function writeNew(
   const check = checkFolder ?? (await chosenFolder(fs, folder));
   await check();
   const temp = besideOf(join(folder, name));
+  const clean = async () => {
+    // A namesake in a replacement folder is never ours to clean up.
+    await check();
+    await fs.rm(temp, { force: true }).catch(() => {});
+  };
   try {
     const wanted = await receive(fs, temp, size, pieces);
     await check();
@@ -423,12 +428,15 @@ export async function writeNew(
     await mark(temp);
     for (let number = 1; ; number += 1) {
       const next = number === 1 ? name : numberedFileName(name, number);
-      if (await nameNew(fs, temp, join(folder, next), check)) return next;
+      if (await nameNew(fs, temp, join(folder, next), check)) {
+        // If the folder moves now, stop cleanup and later saves. This file moved with it.
+        await clean().catch(() => {});
+        return next;
+      }
     }
-  } finally {
-    // A namesake in a replacement folder is never ours to clean up.
-    await check();
-    await fs.rm(temp, { force: true }).catch(() => {});
+  } catch (error) {
+    await clean();
+    throw error;
   }
 }
 

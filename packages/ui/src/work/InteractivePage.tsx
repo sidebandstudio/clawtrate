@@ -150,6 +150,8 @@ export function PageSurface({
   title,
   result,
   app,
+  synced,
+  onRefresh,
   fills = false,
   resting,
   onEdited,
@@ -169,6 +171,8 @@ export function PageSurface({
   title: string;
   result?: string;
   app?: AppSession;
+  synced?: boolean;
+  onRefresh?: (offer: (() => void) | null) => void;
   fills?: boolean;
   /** A full app kept out of view between visits. */
   resting?: boolean | undefined;
@@ -214,6 +218,7 @@ export function PageSurface({
   // Each Try again: a runtime that didn't load is loaded again, and the frame starts afresh.
   const [attempt, setAttempt] = useState(0);
   const close = useEffectEvent(onClose);
+  const refresh = useEffectEvent((offer: (() => void) | null) => onRefresh?.(offer));
   const reportEdit = useEffectEvent((value: boolean) => onEdited?.(value));
   // What it is to start with wins over what it was left with: it is what the person saw last.
   const [carried] = useState(() => start ?? []);
@@ -286,7 +291,11 @@ export function PageSurface({
                 runtime: runtime!.worker,
                 kept,
                 ...(app && {
-                  app: { connected: app.state.connected },
+                  app: {
+                    connected: app.state.connected,
+                    keepsValues: app.keepsValues,
+                    synced,
+                  },
                   fills,
                   resting: atRest.current,
                 }),
@@ -322,7 +331,10 @@ export function PageSurface({
         return;
       }
       if (typeof data.edited === "boolean") {
-        if (started) edited(data.edited);
+        if (started) {
+          edited(data.edited);
+          records?.receive({ edited: data.edited });
+        }
         return;
       }
       if (data.listening) {
@@ -332,12 +344,17 @@ export function PageSurface({
         pressedIn(frame, false);
         // A new start of the page: where the last one drew its parts says nothing of this one.
         mark({ pinned: new Map(), lost: new Set() });
-        open();
         records?.close();
+        open();
         records =
-          app?.open((message) =>
-            frame.contentWindow?.postMessage({ openPage: true, ...message }, "*"),
+          app?.open(
+            (message) => frame.contentWindow?.postMessage({ openPage: true, ...message }, "*"),
+            refresh,
           ) ?? null;
+        return;
+      }
+      if (typeof data.editing === "boolean") {
+        records?.receive({ editing: data.editing });
         return;
       }
       if (data.appWrite) {
@@ -350,7 +367,7 @@ export function PageSurface({
       }
       if ("kept" in data) {
         if (!started) return;
-        const kept = app ? changes(values(), data.kept) : data.kept;
+        const kept = app && !app.keepsValues ? changes(values(), data.kept) : data.kept;
         if (result !== undefined) keepPageValues(result, kept);
         else records?.receive({ kept });
         return;
@@ -417,7 +434,7 @@ export function PageSurface({
       scheme.removeEventListener("change", update);
       window.removeEventListener("message", receive);
     };
-  }, [source, result, app, fills, error, runtime, attempt]);
+  }, [source, result, app, synced, fills, error, runtime, attempt]);
   const note = (words: string) => (
     <p className="handed-note" role="status">
       {words}{" "}

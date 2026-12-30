@@ -678,6 +678,34 @@ describe("#6634: a bot makes an app", () => {
     expect(e.record.view((state) => state.appsFor("pip"))).toHaveLength(1);
   });
 
+  it("#8092: the bot learns a new app starts empty and leaves test entries out of its reply after a change too", async () => {
+    const e = await tools();
+    const run = e.asked();
+    const made = await e.call(run, makeApp, WORKOUT);
+    const app = e.record.view((state) => state.appsFor("pip")[0]!.id);
+    const examples =
+      "The first two views use sample entries. They aren't saved. Leave them out of your reply.";
+    expect(check.seen[0]).toMatchObject({ sample: { sets: { length: 5 } } });
+    expect(e.rows(app)).toEqual([]);
+    expect(made.text).toContain("It starts with no entries.");
+    expect(made.text).toContain(examples);
+
+    const values = { exercise: "Bench press", weight: 185 };
+    await e.call(run, changeAppRecords, { app, ops: [{ op: "add", collection: "sets", values }] });
+    const sample = { sets: [{ exercise: "Squat" }] };
+    const revised = await e.call(run, reviseApp, {
+      app,
+      note: "Says sets.",
+      edits: [{ find: "Lifts", replace: "Sets" }],
+      sample,
+    });
+    expect(check.seen[1]).toMatchObject({ sample });
+    expect(e.rows(app)).toMatchObject([{ values }]);
+    expect(revised.text).toContain(examples);
+    expect(revised.text).not.toContain("It starts with no entries.");
+    expect((await e.call(run, makeApp, WORKOUT)).text).not.toContain("It starts with no entries.");
+  });
+
   it("#6634: Try again keeps one app and revision while a typed request can repeat both", async () => {
     const e = await tools();
     const run = e.asked();

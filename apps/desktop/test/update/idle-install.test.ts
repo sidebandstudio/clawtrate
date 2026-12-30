@@ -1,6 +1,6 @@
 // A downloaded update installs by itself while the Mac is idle (#4317): only when every condition
 // holds, by Restart to Update's own path with no dialog, and never twice for a version that failed.
-import type { Task } from "@clawtrate/core";
+import { ENGINE_AWAY, type Task } from "@clawtrate/core";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setFlagsFromString } from "node:v8";
@@ -152,8 +152,8 @@ describe("#4317: the decision", () => {
     first.resolve("m1");
     expect(await followed[0]).toBe("m1");
     expect(sends.any()).toBe(true);
-    second.reject(new Error("Not connected to the engine."));
-    await expect(followed[1]).rejects.toThrow("Not connected to the engine.");
+    second.reject(new Error(ENGINE_AWAY));
+    await expect(followed[1]).rejects.toThrow(ENGINE_AWAY);
     expect(sends.any()).toBe(false);
     // Every other way words leave their field: said on a call, an answer, a new bot, with its first
     // message after it, and one sent again.
@@ -192,10 +192,10 @@ describe("#4317: the decision", () => {
   it("#5864: a message cut off by the app's own end isn't answered while its page keeps its words, and one nobody keeps is", async () => {
     let quits = false;
     const sends = createSendsGoing(() => quits);
-    const lost = () => Promise.reject(new Error("Not connected to the engine."));
+    const lost = () => Promise.reject(new Error(ENGINE_AWAY));
     const kept = { kept: true } as const;
     const refused = (command: Parameters<typeof sends.follow>[0]) =>
-      expect(sends.follow(command, lost())).rejects.toThrow("Not connected");
+      expect(sends.follow(command, lost())).rejects.toThrow(ENGINE_AWAY);
     await refused({ type: "sendMessage", ...kept });
     quits = true;
     const told = vi.fn();
@@ -215,7 +215,7 @@ describe("#4317: the decision", () => {
     setFlagsFromString("--expose-gc");
     const collect = runInNewContext("gc") as () => void;
     const sends = createSendsGoing(() => true);
-    const lost = () => Promise.reject(new Error("Not connected to the engine."));
+    const lost = () => Promise.reject(new Error(ENGINE_AWAY));
     const held = sends.follow({ type: "sendMessage", kept: true }, lost()).catch(() => {});
     const answer = new WeakRef(held);
     await new Promise((resolve) => setTimeout(resolve, 5));
