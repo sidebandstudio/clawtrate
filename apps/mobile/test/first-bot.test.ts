@@ -79,13 +79,23 @@ const account = (provider: string): GatewayAccount => ({
   logoutSupported: false,
 });
 
-async function phone(providers = ["codex"], gatewayId = "garden", bar?: NavBarScreenValue) {
+async function phone(
+  providers = ["codex"],
+  gatewayId = "garden",
+  bar?: NavBarScreenValue,
+  {
+    kept,
+    pairingId,
+    cant = [],
+  }: { kept?: ReturnType<typeof memoryStorage>; pairingId?: string; cant?: string[] } = {},
+) {
   const stamp = { gatewayId, target: 1, connectedAt: 3 };
   let state: ClawtrateState = {
     ...initialState,
     connection: {
       ...initialState.connection,
       ...stamp,
+      ...(pairingId && { pairingId }),
       engine: true,
       computer: "Garden Mac",
       status: "connected",
@@ -98,7 +108,10 @@ async function phone(providers = ["codex"], gatewayId = "garden", bar?: NavBarSc
       readOn: stamp,
       status: "ready",
       modelsStatus: "ready",
-      accounts: providers.map(account),
+      accounts: providers.map((provider) => ({
+        ...account(provider),
+        ...(cant.includes(provider) && { asksNotYet: true as const }),
+      })),
       models: providers.map((provider) => ({
         provider,
         id: "model",
@@ -110,7 +123,7 @@ async function phone(providers = ["codex"], gatewayId = "garden", bar?: NavBarSc
     },
   };
   const read = () => state;
-  const storage = memoryStorage();
+  const storage = memoryStorage(kept && Object.fromEntries(kept.data));
   // As the app's: following the client's state, so a message that went is no longer kept.
   const drafts = createDrafts(storage, { get: read, subscribe: () => () => {} });
   await drafts.ready;
@@ -186,7 +199,7 @@ async function phone(providers = ["codex"], gatewayId = "garden", bar?: NavBarSc
   const host = (id: string) =>
     view.root.find((node) => typeof node.type === "string" && node.props.testID === id);
   const press = (id: string) => act(async () => host(id).props.onPress({ nativeEvent: {} }));
-  await act(async () => host("composer-field").props.onChangeText(text));
+  if (!kept) await act(async () => host("composer-field").props.onChangeText(text));
   const redraw = () => act(async () => view.update(createElement(Screens, { layout: "folded" })));
   const capture = async () => creaturePng;
   return {
@@ -299,6 +312,81 @@ it("F-005: two ready agents need a choice and a fold keeps the picture, name, ch
   expect(p.send).toHaveBeenCalledWith(
     expect.objectContaining({ name: "Pip", account: "claude:plan" }),
   );
+});
+
+it("#8313: the first bot and its message reopen on the same computer and pairing until Create succeeds", async () => {
+  const providers = ["codex", "opencode"];
+  const options = { pairingId: "phone", cant: ["opencode"] };
+  const p = await phone(providers, "garden", undefined, options);
+  const picture = firstChoice("clawling", "green");
+  await act(async () => p.host("first-bot-name").props.onChangeText("Pip"));
+  await act(async () => p.flow.first!.patch({ picture }));
+  await p.press("first-bot-opencode");
+  await p.press("first-bot-full");
+  const restart = (kept = p.storage, gateway = "garden", pairingId = "phone") =>
+    phone(providers, gateway, undefined, { ...options, kept, pairingId });
+  for (const other of [
+    await restart(p.storage, "shed"),
+    await restart(p.storage, "garden", "new"),
+  ]) {
+    expect(other.host("composer-field").props.value).toBe("");
+    expect(other.flow.first).toMatchObject({ name: "Juniper", account: null, full: false });
+  }
+  const back = await restart();
+  const { accounts } = back.read();
+  await back.revise({ accounts: { ...accounts, readOn: null } });
+  expect(back.flow.first).toMatchObject({ account: null, full: false });
+  await back.revise({ accounts });
+  expect(back.host("composer-field").props.value).toBe(text);
+  expect(back.flow.first).toMatchObject({
+    name: "Pip",
+    picture,
+    account: "opencode:plan",
+    full: true,
+  });
+  await back.submit();
+  expect(creates(back.send)).toMatchObject([
+    { name: "Pip", account: "opencode:plan", permissions: "full" },
+  ]);
+  const empty = await restart(back.storage);
+  expect(empty.host("composer-field").props.value).toBe("");
+  expect(empty.flow.first).toMatchObject({ name: "Juniper", account: null, full: false });
+});
+
+it("#8313: permission to work without asking belongs only to the offered account that still needs it", async () => {
+  const cant = ["codex", "opencode"];
+  const p = await phone(["opencode"], "garden", undefined, { cant });
+  await p.press("first-bot-full");
+  const kept = p.storage;
+  const back = await phone(cant, "garden", undefined, { kept, cant });
+  expect(back.flow.first).toMatchObject({ account: "opencode:plan", full: true });
+  await back.press("first-bot-codex");
+  expect(back.flow.first).toMatchObject({ account: "codex:plan", full: false });
+  expect(back.host("send").props.disabled).toBe(true);
+  const canAsk = await phone(cant, "garden", undefined, { kept });
+  expect(canAsk.flow.first).toMatchObject({ account: "opencode:plan", full: false });
+  await canAsk.revise({ accounts: back.read().accounts });
+  expect(canAsk.flow.first?.full).toBe(false);
+  const gone = await phone(["codex", "claude"], "garden", undefined, { kept, cant });
+  expect(gone.flow.first).toMatchObject({ account: null, full: false });
+  await gone.revise({ accounts: back.read().accounts });
+  expect(gone.flow.first?.account).toBeNull();
+});
+
+it("#8313: a refused first bot stays even if its message is cleared, but an uncertain Create can be retried only in this launch", async () => {
+  const p = await phone();
+  await act(async () => p.host("first-bot-name").props.onChangeText("Pip"));
+  p.send.mockRejectedValueOnce(new Error("Refused"));
+  await p.submit();
+  await act(async () => p.host("composer-field").props.onChangeText(""));
+  const back = await phone(["codex"], "garden", undefined, { kept: p.storage });
+  expect(back.flow.first?.name).toBe("Pip");
+  await act(async () => back.host("composer-field").props.onChangeText(text));
+  back.send.mockRejectedValueOnce(new OutcomeUnknownError());
+  await back.submit();
+  expect(back.flow.first?.name).toBe("Pip");
+  const restarted = await phone(["codex"], "garden", undefined, { kept: back.storage });
+  expect(restarted.flow.first?.name).toBe("Juniper");
 });
 
 it("where the agent's bots can't ask before changes yet, the first bot waits for the person's choice and is made with it", async () => {

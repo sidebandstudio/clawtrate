@@ -227,9 +227,9 @@ vi.mock("../src/runtime.ts", async () => ({
         ? runtime
         : {
             client,
+            drafts,
             ...(client.store.get().connection.engine && {
               engine: true,
-              drafts,
               work,
               redactExcerpt: (s: string) => s,
               arrangements: { get: () => null },

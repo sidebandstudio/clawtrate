@@ -34,6 +34,7 @@
 // a later draft is never overwritten by an earlier one. It keeps them in the order they changed,
 // words and chips alike, and a launch reads them back in it before `MAX_DRAFTS` applies.
 
+import { decodeAvatarChoice, encodeAvatarChoice, type AvatarChoice } from "@clawtrate/core";
 import type {
   ClawtrateState,
   ConnectionState,
@@ -217,6 +218,15 @@ function combine(parts: readonly Draft[], field = parts.at(-1)!): Draft {
   return { ...message, question: closed?.question ?? null, app: message.app ?? null };
 }
 
+export type FirstBotDraft = {
+  name: string;
+  picture: AvatarChoice;
+  account: string | null;
+  full: boolean;
+  /** A retry needs its original Create id, which lives only in this launch. */
+  creating?: boolean;
+};
+
 export type DraftPreview = { text: string; at: number };
 
 export type Drafts = {
@@ -240,6 +250,9 @@ export type Drafts = {
     question?: DraftQuestion,
     app?: string | null,
   ): void;
+  /** Wait for the Keychain (undefined) before offering a new random look (null). */
+  firstBot(key: string): FirstBotDraft | null | undefined;
+  setFirstBot(key: string, form: FirstBotDraft | null): void;
   app(key: string): string | null;
   questionId(key: string): string | null;
   separateFor(key: string): string | null;
@@ -379,6 +392,7 @@ type Kept = {
   cards: CardWords[];
   edited?: Record<string, unknown>;
   apps?: Record<string, unknown>;
+  firstBots?: Record<string, unknown>;
   last?: { engineId: string; botId: string };
   drafts: Array<[string, string, DraftQuestion]>;
   /**
@@ -394,6 +408,14 @@ type Kept = {
   taskKeys: Array<[string, string[]]>;
   files: Array<[string, KeptFile[]]>;
 };
+function firstBotOf(value: unknown): FirstBotDraft | null {
+  if (!record(value) || typeof value.name !== "string" || typeof value.picture !== "string")
+    return null;
+  const picture = decodeAvatarChoice(value.picture);
+  const account = words(value.account) ? value.account : null;
+  return picture && { name: value.name, picture, account, full: !!account && value.full === true };
+}
+
 /** The "/" rows. A team recipient also needs its bot id. */
 const CHIP_KINDS: ReadonlySet<unknown> = new Set(["your-skill", "team-skill", "skill", "command"]);
 /** A kept chip as `MenuRow` has it, or null. */
@@ -471,6 +493,7 @@ function parse(value: string | null): Kept {
           record(row[2]) &&
           Object.values(row[2]).every(words),
       ),
+      ...(record(kept.firstBots) && { firstBots: kept.firstBots }),
       ...(record(kept.apps) && { apps: kept.apps }),
       ...(record(kept.edited) && { edited: kept.edited }),
       ...(record(kept.last) &&
@@ -610,6 +633,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
   const lost = new Set<string>();
   /** Each named gateway's drafts' chips. */
   const chips = new Map<string, MenuRow>();
+  const firstBots = new Map<string, FirstBotDraft>();
   const tasks = new Map<string, readonly string[]>();
   const getTaskKeys = (key: string) => tasks.get(key) ?? NO_TASKS;
   /** Each named gateway's drafts' files. Never given way past `MAX_DRAFTS`: a file is never lost. */
@@ -689,6 +713,9 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       }),
     );
     const apps = [...kept].flatMap(([key]) => (appOf(key) ? [[key, appOf(key)]] : []));
+    const forms = [...firstBots].flatMap(([key, { name, picture, account, full, creating }]) =>
+      creating ? [] : [[key, { name, picture: encodeAvatarChoice(picture), account, full }]],
+    );
     const keptAnswers = [...kept].flatMap(([key, [, question]]) =>
       question === null ? [] : [[key, question] as const],
     );
@@ -714,6 +741,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
               ...(cards.length && { cards }),
               // Every draft, oldest change first, as it gives way here: a chip alone, no words.
               drafts: Object.fromEntries([...kept].map(([key, [text]]) => [key, text])),
+              ...(forms.length && { firstBots: Object.fromEntries(forms) }),
               ...(apps.length && { apps: Object.fromEntries(apps) }),
               ...(keptAnswers.length > 0 ? { answers: Object.fromEntries(keptAnswers) } : {}),
               ...(chips.size > 0 ? { chips: Object.fromEntries(chips) } : {}),
@@ -774,13 +802,14 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
    */
   const touch = (key: string) => {
     order.delete(key);
-    if (drafts.has(key) || answers.has(key) || chips.has(key) || tasks.has(key)) order.add(key);
+    const empty = (each: string) =>
+      !drafts.has(each) && !chips.has(each) && !tasks.has(each) && !firstBots.has(each);
+    if (answers.has(key) || !empty(key)) order.add(key);
     else returned.delete(key);
     if (order.has(key)) edited.set(key, Date.now());
     else edited.delete(key);
     const gateway = gatewayOf(key);
     // A closed answer bar with no words is no draft: those give way only to each other.
-    const empty = (each: string) => !drafts.has(each) && !chips.has(each) && !tasks.has(each);
     const scoped = [...order].filter(
       (each) => gatewayOf(each) === gateway && empty(each) === empty(key),
     );
@@ -791,6 +820,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       answers.delete(oldest);
       chips.delete(oldest);
       tasks.delete(oldest);
+      firstBots.delete(oldest);
       returned.delete(oldest);
     }
   };
@@ -964,6 +994,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       last ??= kept.last;
       for (const [key, text, question] of kept.drafts) {
         const app = kept.apps?.[key];
+        const form = firstBotOf(kept.firstBots?.[key]);
+        if (form && named(key) && !dropped.has(key)) firstBots.set(key, form);
         put(key, text, question, words(app) ? app : null);
         const at = kept.edited?.[key];
         if (order.has(key)) edited.set(key, typeof at === "number" && Number.isFinite(at) ? at : 0);
@@ -1237,6 +1269,15 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       if (!key.startsWith(LOCAL)) void write();
       notify();
     },
+    firstBot: (key) => (read ? (firstBots.get(key) ?? null) : undefined),
+    setFirstBot: (key, form) => {
+      if (!read || forgotten || handedOver || !named(key)) return;
+      if (form) firstBots.set(key, form);
+      else firstBots.delete(key);
+      touch(key);
+      void write();
+      notify();
+    },
     chip: (key) => chips.get(key) ?? null,
     taskKeys: (key) => (get(key) && answerOf(answers.get(key)) ? NO_TASKS : getTaskKeys(key)),
     removeTask: (key, task) => {
@@ -1409,6 +1450,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     drop: (key) => {
       if (!read) dropped.add(key);
       questions.drop(key);
+      firstBots.delete(key);
       assign(key, "");
       assignChip(key, null);
       assignTasks(key, NO_TASKS);
@@ -1427,7 +1469,18 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       questions.forgetGateway(gatewayId);
       if (last?.engineId === gatewayId) last = undefined;
       if (confirmed?.gatewayId === gatewayId) confirmed = null;
-      for (const keys of [drafts, answers, chips, tasks, returned, lost, order, edited, files]) {
+      for (const keys of [
+        drafts,
+        answers,
+        chips,
+        tasks,
+        firstBots,
+        returned,
+        lost,
+        order,
+        edited,
+        files,
+      ]) {
         for (const key of keys.keys()) if (gatewayOf(key) === gatewayId) keys.delete(key);
       }
       for (const [id, each] of edits) if (gatewayOf(each.key) === gatewayId) edits.delete(id);
@@ -1458,6 +1511,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       lost.clear();
       early.clear();
       earlyOrder.clear();
+      firstBots.clear();
       chips.clear();
       earlyChips.clear();
       tasks.clear();
