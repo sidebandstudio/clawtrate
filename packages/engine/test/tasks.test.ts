@@ -1117,6 +1117,47 @@ describe("text cut short", () => {
     expect(found(globs, "src//a.ts and test//b.ts")).toBeUndefined();
   });
 
+  it("#8460: Search finds the named and numbered characters the chat shows", () => {
+    const message = "Tidal &amp; lunar &rArr; &#80;ear &#xC9;tude";
+    expect(found(message, "tidal & lunar ⇒ pear étude")).toMatchObject({
+      excerpt: "Tidal & lunar ⇒ Pear Étude",
+      excerptPlain: true,
+    });
+    expect(found("An &unknown; name", "An & name")).toBeUndefined();
+    expect(found("Keep `a &amp; b` literal", "a & b")).toBeUndefined();
+    expect(found("~~~\na &#38; b\n~~~", "a & b")).toBeUndefined();
+  });
+
+  it("#8460: Search finds escaped punctuation without reading it as emphasis", () => {
+    expect(found("Price 5 \\* 3 and \\*pear\\*", "Price 5 * 3 and *pear*")?.excerpt).toBe(
+      "Price 5 * 3 and *pear*",
+    );
+    expect(found("Write \\*pear\\* here", "Write pear here")).toBeUndefined();
+    expect(found("Keep `5 \\* 3` literal", "5 * 3")).toBeUndefined();
+  });
+
+  it("#8460: Search finds a phrase across a link by reference only with its definition", () => {
+    const link = "Try [green][g] today.";
+    expect(found(link + "\n\n[G]: https://example.org", "try green today")).toMatchObject({
+      excerpt: "Try green today.",
+      excerptPlain: true,
+    });
+    expect(found(link, "try green today")).toBeUndefined();
+    expect(
+      found(link + "\n\n~~~\n[g]: https://example.org\n~~~", "try green today"),
+    ).toBeUndefined();
+    expect(found("Try `[green][g]` today.\n\n[g]: /go", "try green today")).toBeUndefined();
+  });
+
+  it("#8460: Search reads emphasis beside a long id, also across inline code", () => {
+    const id = "a".repeat(43);
+    for (const gap of [" ", " `and` "]) {
+      expect(found(`${id}${gap}Try _pear_ today.`, "Try pear today")?.excerpt).toContain(
+        "Try pear today",
+      );
+    }
+  });
+
   it("#7024: Search accepts formatted phrases and keeps literal marks and file names searchable", () => {
     const long = `${"Earlier. ".repeat(30)}The final invoice is due.`;
     expect(found(long, "**final**  invoice")?.excerpt).toContain("final invoice");
