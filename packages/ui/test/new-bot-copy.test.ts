@@ -12,7 +12,7 @@ const name = (part: string, key: string) => "clawtrate.draft-" + part + "." + ke
 type Saved = Map<string, string>;
 let saved: Saved;
 let record: ((name: string) => void) | undefined;
-let refuse: string | undefined;
+let refuse: string | true | undefined;
 let ignore = false;
 
 beforeEach(() => {
@@ -27,7 +27,7 @@ beforeEach(() => {
     key: (i: number) => [...saved.keys()][i] ?? null,
     getItem: (key: string) => saved.get(key) ?? null,
     setItem(key: string, value: string) {
-      if (key === refuse) {
+      if (refuse === true || key === refuse) {
         if (ignore) return;
         throw new Error("QuotaExceededError");
       }
@@ -200,4 +200,57 @@ it("#8376: words storage didn't take stay when the stand-in's same draft arrives
   refuse = undefined;
   here.arrive();
   expect(here.readDraft(to)).toContain(`${words} tonight`);
+});
+
+it("#8400: a join keeps both saved drafts until the joined words fit, once across every restart", async () => {
+  const [here, other] = [await page(), await page()];
+  const pick = "Pick the beans";
+  const joined = pick + "\n\n" + words;
+  here.writeEntry(from, words, false, "", null);
+  other.writeEntry(to, pick, false, "", null);
+  const start = new Map(saved);
+  for (const full of [true, tag, name("entry", to), undefined] as const) {
+    saved = new Map(start);
+    const window = await page();
+    const cuts = [start];
+    refuse = full;
+    record = () => cuts.push(new Map(saved));
+    window.arrive();
+    record = undefined;
+    expect(window.readDraft(to)).toBe(joined);
+    if (full === true || full === name("entry", to)) {
+      expect(window.unkeptDrafts().get(to)).toBe(Infinity);
+      expect(window.keptDraft(from)).toBe(words);
+      expect(window.keptDraft(to)).toBe(pick);
+    }
+    refuse = undefined;
+    for (const cut of cuts) {
+      saved = new Map(cut);
+      const next = await page();
+      next.arrive();
+      expect(next.keptDraft(to)).toBe(joined);
+      expect(next.keptDraft(from)).toBe("");
+    }
+  }
+});
+
+it("#8400: editing a refused join and returning to the chat never adds the stand-in twice", async () => {
+  const [here, other] = [await page(), await page()];
+  here.writeEntry(from, words, false, "", null);
+  other.writeEntry(to, "Pick the beans", false, "", null);
+  refuse = name("entry", to);
+  here.writeEntry(to, "Pick the peas", false, "", null);
+  here.arrive();
+  expect(here.keptDraft(from)).toBe(words);
+  expect(here.keptDraft(to)).toBe("Pick the beans");
+  const shorter = here.readDraft(to).replace("the beds", "them");
+  here.writeEntry(to, shorter, false, "", null);
+  here.arrive();
+  expect(here.readDraft(to)).toBe(shorter);
+  refuse = undefined;
+  here.storeAgain(to, { gatewayId: "garden", taskKey: chat });
+  expect(here.keptDraft(from)).toBe("");
+  const next = await page();
+  next.arrive();
+  expect(next.keptDraft(to)).toBe("Pick the peas\n\nWater them");
 });

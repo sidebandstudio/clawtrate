@@ -48,7 +48,6 @@ const COPIED = [
   "kept-drafts.ts writeDraft(name",
   "secret-draft.ts writeEntry(key",
   "Composer.tsx writeEntry(now",
-  "Composer.tsx writeEntry(was",
   "Messages.tsx writeDraft(draftKey",
   "work/InteractivePage.tsx writeDraft(version",
   // These read which question a draft answers, by a name that two modules use.

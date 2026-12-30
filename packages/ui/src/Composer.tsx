@@ -112,8 +112,10 @@ import { sameShown, shownStamp } from "./stamp.ts";
 import {
   draftAnew,
   draftArrived,
+  draftChoices,
   drawnNoMore,
   isSecretDraft,
+  joinedFrom,
   keepHere,
   keptAfterAll,
   keptDraft,
@@ -492,6 +494,7 @@ export function followDraft(
 ): boolean {
   if (from === to) return false;
   const [was, now] = [`${scope ?? ""}|${from}`, `${scope ?? ""}|${to}`];
+  if (!typedHere(was) && joinedFrom(now) === was) return false;
   const draftAt = (key: string, task: string) => ({
     text: readDraft(key),
     app: readDraftApp(key),
@@ -559,9 +562,7 @@ export function followDraft(
   }
   if (holds(there)) theirs.push(draftAnswers(now));
   const meant = together(own, ...theirs);
-  if (moved === "join") {
-    markArrived(was);
-  } else if (!moved) {
+  if (!moved) {
     arrivedAt.delete(was);
     arrivedAt.set(now, was);
     takeOver(was);
@@ -582,11 +583,7 @@ export function followDraft(
   letGoTyped(was);
   if (holds(there)) {
     if (box.text) returnDraftApp(now, box.app ?? undefined);
-    writeDraftApp(was, null);
   } else if (box.app !== readDraftApp(now)) writeDraftApp(now, box.app);
-  takeOver(was);
-  writeEntry(was, "", false, "", null);
-  writeDraftHandTo(was, null);
   writeDraftChips(was, []);
   writeDraftTasks(was, []);
   writeDraftList(`clawtrate.draft-files.${was}`, []);
@@ -607,6 +604,7 @@ export function followDraft(
     putAside(now, both.typed);
     text = there.text;
   }
+  if (moved === "join") markArrived(was, now);
   writeWords(now, text, { answers, ...mixed, at, meant });
   setDraftAnswers(was, null);
   writeDraftHandTo(now, alone ? mine.handTo : both.handTo);
@@ -1603,6 +1601,7 @@ export function Composer({
   // Where the words of Dictate go, and what they are said for (`SaidFor`).
   const dictatedAt = useRef({
     ...{ start: 0, end: 0, answers: null as string | null, begun: null as string | null },
+    choices: undefined as ReturnType<typeof draftChoices> | undefined,
     passing: undefined as true | undefined,
     field: null as HTMLTextAreaElement | null,
   });
@@ -2162,6 +2161,8 @@ export function Composer({
         };
       if (!words) return;
       const home = draftHome(now.current);
+      // boxLeft released the choices shown with a draft this window hadn't written yet.
+      if (!typedHere(home)) takeOver(home, at.current.choices);
       // The box's own words may stand under others there now (`followDraft`): so do these.
       const [draft, own] = [readDraft(home), boxNow.current];
       const under = own !== "" && draft.endsWith(own) ? draft.length - own.length : 0;
@@ -2311,6 +2312,7 @@ export function Composer({
     dictatedAt.current = {
       start: field?.selectionStart ?? text.length,
       end: field?.selectionEnd ?? text.length,
+      choices: draftChoices(draftKey),
       ...said,
       field,
     };

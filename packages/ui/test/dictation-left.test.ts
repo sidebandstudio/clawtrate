@@ -11,7 +11,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Composer } from "../src/Composer.tsx";
 import { endWhy, whyBack } from "../src/draft-why.ts";
-import { readDraft, writeDraft } from "../src/kept-drafts.ts";
+import { writeDraftHandTo } from "../src/hand-to.ts";
+import { needsRecipient, readDraft, writeDraft } from "../src/kept-drafts.ts";
 import { act, create, setUpRailWorld, storage, textOf, type Renderer } from "./rail-harness.ts";
 
 setUpRailWorld();
@@ -121,6 +122,29 @@ async function world(steps: readonly SpeechStep[], draft = DRAFT) {
   };
   return at;
 }
+
+it("#8397: leaving dictation beside another window's words for a different bot asks who gets them", async () => {
+  const at = await world([heard("Water the beds")]);
+  const key = at.home("roses");
+  const garden = { botId: "garden", name: "Garden", insert: "@Garden" };
+  writeDraftHandTo(key, garden);
+  await at.go("roses");
+  await at.press("dictate");
+  vi.resetModules();
+  const other = await import("../src/kept-drafts.ts");
+  const desk = { botId: "desk", name: "Desk", insert: "@Desk" };
+  other.changeChoices(key, { to: JSON.stringify(desk), app: "notes" });
+  other.writeEntry(key, "Check the list", false, "", null);
+  await at.go("beds");
+  await at.close();
+  vi.resetModules();
+  const fresh = await import("../src/kept-drafts.ts");
+  expect(fresh.needsRecipient(key)).toBe(true);
+  expect(fresh.readDraft(key)).toBe("Check the list\n\nWater the beds");
+  expect(fresh.readDraftApp(key)).toBe("");
+  expect(needsRecipient(key)).toBe(true);
+  expect(other.draftRecipient(key)).toBe(JSON.stringify(desk));
+});
 
 it("#6738: words left before they were settled say to check them on return, and the original comes back", async () => {
   const at = await world([heard("thirty")]);
