@@ -2457,6 +2457,7 @@ describe("#3617: what each role may ask for", () => {
       "message.send",
       "message.settle",
       "task.handTo",
+      "task.branch",
       "turn.stop",
       "turn.retry.cancel",
       "queued.cancel",
