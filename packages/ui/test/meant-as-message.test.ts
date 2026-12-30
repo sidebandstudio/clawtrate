@@ -219,6 +219,19 @@ async function box(
       await act(() => (found(testId)!.props.onClick as (event: object) => void)({ detail: 0 }));
       await settle();
     },
+    /** The rows of "How to send", once it is open, and a press on one. */
+    rows: () =>
+      tree.root.findAll(
+        ({ type, props }) => type === "button" && String(props.role).startsWith("menuitem"),
+      ),
+    async menu() {
+      const [word] = tree.root.findAllByProps({ className: "send-mode" });
+      await act(() => (word!.props.onClick as () => void)());
+    },
+    async row(at: number) {
+      await act(() => (this.rows()[at]!.props.onClick as () => void)());
+      await settle();
+    },
     async unlink() {
       const [remove] = tree.root.findAllByProps({ "aria-label": "Remove Beds" });
       await act(() => (remove!.props.onClick as () => void)());
@@ -1079,4 +1092,18 @@ it("#6864: a private answer typed in the box is in no copy, and none comes back"
   await on.end();
   expect(await quit()).not.toContain("made-up");
   expect(JSON.stringify([...storage])).not.toContain("made-up");
+});
+
+it("#7273: another question in place of the one the open menu was for: Send answer there makes no answer to it", async () => {
+  const on = await box(asked);
+  await on.type("North");
+  await on.menu();
+  expect(on.rows()[0]!.props["aria-label"]).toBe("Send answer");
+  await on.show(askedAgain);
+  expect(on.rows()[0]!.props).toMatchObject({ "aria-label": "Send answer", "aria-disabled": true });
+  await on.row(0);
+  expect([on.rows(), on.value(), on.sent()]).toEqual([[], "North", []]);
+  // The words are still no answer to the second one.
+  await goesAsMessage(on, "North");
+  await on.end();
 });

@@ -15,6 +15,7 @@ import {
   notifyTaskListed,
   QUIET_HOURS_DEFAULT,
   taskNotifies,
+  TIME_LIMIT_NOTICE,
   routinesEnded,
   waitingNotices,
   waitingWords,
@@ -175,6 +176,36 @@ describe("what notifies (docs/design/notifications.md, section 3)", () => {
     );
     expect(Array.from(long!.body).length).toBeLessThanOrEqual(MAX_NOTICE_BODY_CHARS);
     expect(long!.body.endsWith(`…\n${CUT_OFF_NOTICE}`)).toBe(true);
+  });
+
+  it("#7370: a run stopped at the time limit says so, once, and one the person stopped says nothing", () => {
+    const limited = task(A, { status: "stopped", endedAs: "time-limit" });
+    const [notice, ...rest] = between(running(), limited);
+    expect(rest).toEqual([]);
+    expect(notice).toMatchObject({ event: "failed", card: null });
+    expect(notice?.body).toBe(`Plan the launch\n${TIME_LIMIT_NOTICE}`);
+    expect(TIME_LIMIT_NOTICE).toBe("Stopped at the time limit.");
+    expect(between(running(), task(A, { status: "stopped" }))).toEqual([]);
+    expect(between(limited, { ...limited, updatedAt: 2 })).toEqual([]);
+    // Another person's chat, or its bot switched off.
+    expect(between(running(), { ...limited, cantWrite: true })).toEqual([]);
+    expect(between(running(), limited, { ...VIEW, off: ["marlow"] })).toEqual([]);
+  });
+
+  it("#7371: a run that only handed its work on says nothing, and the task that does it says it finished", () => {
+    const handed = task(A, { status: "done", endedAs: "handed-on" });
+    expect(between(running(), handed)).toEqual([]);
+    // Its own next run does.
+    expect(
+      between(running(A, { endedAs: "handed-on" }), task(A, { status: "done" })),
+    ).toMatchObject([{ event: "finished" }]);
+    // Also while an earlier run's question keeps the chat waiting: only that is told.
+    const asking = { requestId: "q1", kind: "question", prompt: "Which?", createdAt: 1 } as const;
+    const waits = { status: "waiting", waitingFor: "question", asking } as const;
+    const lastRun = { id: "r2", status: "done" } as const;
+    const after = task(A, { ...waits, lastRun, endedAs: "handed-on" });
+    expect(between(running(), after).map(({ event }) => event)).toEqual(["question"]);
+    expect(between(task(A, waits), after)).toEqual([]);
   });
 
   it("#7387: a promised try that wasn't made is told once, by its time, and opens its chat", () => {

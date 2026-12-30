@@ -462,7 +462,11 @@ function pageFields(...fields: object[]) {
       part(runtime, "let told =", "const rectOf ="),
       "const worker = { postMessage: data => told(data) }; let writes = 0;",
       "function send(msg) {",
-      part(display, "      if (msg.kept)", "      if (!resting && msg.focus)"),
+      part(
+        display,
+        "      if (asApp && Number.isSafeInteger(msg.appWrite",
+        "      if (!resting && msg.focus)",
+      ),
       "}",
       "function reply(data) {",
       part(display, "    if (Array.isArray(data.pins))", "    // Marking and pins"),
@@ -501,6 +505,9 @@ function pageFields(...fields: object[]) {
     ].join("\n"),
     {
       asApp: true,
+      synced: false,
+      edit() {},
+      sendGiven() {},
       nodes: new Map(fields.map((field, i) => [i + 1, field])),
       edits,
       TextEncoder,

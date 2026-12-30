@@ -28,7 +28,7 @@ const copiedHere = (): [string, string][] =>
     .map((name) => [name, localStorage.getItem(name) ?? ""]);
 
 /** Whether the draft `key` is a chat's own, whose message box can say something of it. */
-const isChat = (key: string) => /^engine:[^|]+\|[^|]+$/.test(key) && !isPageDraft(key);
+export const isChat = (key: string) => /^engine:[^|]+\|[^|]+$/.test(key) && !isPageDraft(key);
 
 const keepId = (id: string) => {
   try {

@@ -21,6 +21,7 @@ import {
   type NamePlace,
 } from "@clawtrate/engine/subscription-name";
 import { clockTime, daysAgo, fullDate } from "../format.ts";
+import { hasReset, percentLeft, tooOld } from "../usage/limit-reading.ts";
 import {
   canAnswer,
   cantAskLine,
@@ -28,6 +29,7 @@ import {
   NOT_SET_UP,
   ownSignedOut,
   PLAN_SERVICES,
+  planUsedUp,
   PROVIDER_ROW_WORDS as R,
   stateWord,
   uncheckedLine,
@@ -494,15 +496,13 @@ export const onOtherProvider = (model: string | null | undefined): boolean =>
 
 /**
  * Whether nothing known keeps a run from starting on `account`: not used up (out with no reset
- * time, or one still after `now`), not signed out and no moved folder. An added one is signed out
+ * time, or one still after `now`, or a limit of its plan last read as full), not signed out and no moved folder. An added one is signed out
  * when its own look confirms it, or found its program missing.
  */
 export function canStartOn(account: GatewayAccount, now: number): boolean {
-  const usedUp =
-    account.out !== undefined && (account.out.until === null || account.out.until > now);
   return (
     !account.namesNoPaidPlan &&
-    !usedUp &&
+    !planUsedUp(account, now) &&
     !signedOut(account) &&
     !ownSignedOut(account) &&
     !account.homeChanged
@@ -564,12 +564,13 @@ export function tightest(
   now: number,
 ): { left: number; resetAt: number | null } | null {
   const windows = (limits?.find((each) => each.account === account.id)?.windows ?? []).filter(
-    (window) => window.resetAt === null || window.resetAt > now,
+    (window) => !hasReset(window, now),
   );
-  if (windows.length === 0) return null;
+  // As in Usage, a single old reading prevents a comparison across the plan's live windows.
+  if (windows.length === 0 || windows.some((window) => tooOld(window, now))) return null;
   const most = windows.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a));
   return {
-    left: Math.max(0, Math.min(100, Math.round(100 - most.usedPercent))),
+    left: percentLeft(most.usedPercent),
     resetAt: most.resetAt,
   };
 }

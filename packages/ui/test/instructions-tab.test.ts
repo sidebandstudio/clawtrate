@@ -314,6 +314,130 @@ describe("F-772: the Instructions tab", () => {
     expect(button("Save")!.props.disabled).toBe(true);
   });
 
+  it("#7955: reopening recognises a saved Personality after a lost reply and keeps the other draft", async () => {
+    await open();
+    await type("Plan the week.");
+    await open("SOUL.md");
+    await type("Answer briefly.");
+    failWrite = "Connection lost.";
+    await press("Save");
+    expect(button("Save")!.props.disabled).toBe(false);
+
+    soul = "Answer briefly.";
+    await open("SOUL.md");
+    expect(field().props.value).toBe(soul);
+    expect(button("Save")!.props.disabled).toBe(true);
+    expect(button("Save mine over it")).toBeUndefined();
+    const { hasUnsaved } = await import("../src/bots/Instructions.tsx");
+    expect(hasUnsaved("engine-a", "pip", "SOUL.md")).toBe(false);
+    expect(hasUnsaved("engine-a", "pip", "AGENTS.md")).toBe(true);
+    soul = "A later change.";
+    await open("SOUL.md");
+    expect(field().props.value).toBe(soul);
+    expect(writes).toEqual([]);
+  });
+
+  it.each(["new words", "new base", "storage full"])(
+    "#7955: a retry keeps both drafts from another window (%s)",
+    async (scenario) => {
+      await open("SOUL.md");
+      if (scenario === "storage full")
+        vi.spyOn(localStorage, "setItem").mockImplementationOnce(() => {
+          throw new Error("Full");
+        });
+      await type("Answer briefly.");
+      vi.restoreAllMocks();
+      const first = tree;
+      tree = null;
+      const later = scenario === "new base" ? "Answer briefly." : "Include examples.";
+      try {
+        if (scenario === "new base") soul = "Friendly.";
+        await open("SOUL.md");
+        if (scenario === "new base") await press("Cancel");
+        await type(later);
+        await open();
+        await type("Plan the week.");
+      } finally {
+        await act(async () => tree?.unmount());
+        tree = first;
+      }
+      const other = new Map(storage);
+      changedTo = read("SOUL.md", "Answer briefly.");
+      await press("Save");
+      expect(button("Cancel")!.props.disabled).toBe(true);
+      expect(storage).toEqual(other);
+      await open("SOUL.md");
+      expect(field().props.value).toBe(later);
+      await open();
+      expect(field().props.value).toBe("Plan the week.");
+    },
+  );
+
+  it("#7955: retrying Save accepts a complete match without asking to replace it", async () => {
+    await open("SOUL.md");
+    await type("Answer briefly.");
+    changedTo = { ...read("SOUL.md", "Answer briefly."), hash: "1".repeat(64) };
+    await press("Save");
+    expect(button("Save mine over it")).toBeUndefined();
+    expect(button("Cancel")!.props.disabled).toBe(true);
+    expect(storage.size).toBe(0);
+    await type("Another edit.");
+    await press("Cancel");
+    expect(field().props.value).toBe("Answer briefly.");
+  });
+
+  it("#7955: a matching preview or different guidance cannot confirm a save", async () => {
+    await open();
+    await type("Plan the week.");
+    changedTo = { ...read("AGENTS.md", "Plan the week."), tooLong: true };
+    await press("Save");
+    expect(button("Save mine over it")!.props.disabled).toBe(true);
+    instructions = "Plan the week.";
+    guide = GUIDE;
+    await open();
+    expect(button("Save")!.props.disabled).toBe(false);
+    changedTo = read("AGENTS.md", instructions, guide);
+    await press("Save");
+    expect(button("Save mine over it")!.props.disabled).toBe(false);
+    expect(field().props.value).toBe(instructions);
+  });
+
+  it("#7955: a matching read or retry that arrives after another edit leaves the later words", async () => {
+    await open("SOUL.md");
+    let release = () => {};
+    heldRead = new Promise((done) => (release = done));
+    soul = "Answer briefly.";
+    state.bots[0]!.instructionsRev++;
+    await type(soul);
+    await type("Give examples.");
+    await act(async () => release());
+    expect(field().props.value).toBe("Give examples.");
+    heldRead = null;
+    held = new Promise((done) => (release = done));
+    changedTo = read("SOUL.md", "Give examples.");
+    await press("Save");
+    await type("Give two examples.");
+    await act(async () => release());
+    expect(button("Save mine over it")).toBeUndefined();
+    await open("SOUL.md");
+    expect(field().props.value).toBe("Give two examples.");
+    expect(button("Save")!.props.disabled).toBe(false);
+  });
+
+  it("#7955: an earlier read of matching words cannot dismiss a newer conflict", async () => {
+    await open("SOUL.md");
+    let release = () => {};
+    heldRead = new Promise((done) => (release = done));
+    soul = "Answer briefly.";
+    state.bots[0]!.instructionsRev++;
+    await type(soul);
+    changedTo = read("SOUL.md", "Include details.");
+    await press("Save");
+    await act(async () => release());
+    expect(field().props.value).toBe(soul);
+    expect(button("Save mine over it")!.props.disabled).toBe(false);
+  });
+
   it("#7549: Cancel after a conflict shows the newer instructions, with no second save", async () => {
     await open();
     await type("Plan my week.");
