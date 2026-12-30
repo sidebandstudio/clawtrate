@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { open, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseVersion } from "./version.ts";
@@ -31,7 +30,9 @@ async function load(file: string): Promise<Sighting[]> {
 
 async function save(file: string, contents: string) {
   if (Buffer.byteLength(contents) > LIMIT) return;
-  const next = file + "." + randomUUID();
+  // Writes are serial. Discard a partial file left by an interrupted write.
+  const next = file + ".next";
+  await rm(next, { force: true });
   try {
     await writeFile(next, contents, { mode: 0o600, flag: "wx" });
     await rename(next, file);

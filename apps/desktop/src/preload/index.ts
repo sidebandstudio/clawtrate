@@ -288,6 +288,19 @@ const api: DesktopHostApi = {
     ...(CHAT_UPDATES
       ? {
           computers: () => ipcRenderer.invoke("clawtrate:update:computers").catch(() => null),
+          onComputersChanged(listener: () => void) {
+            const changed = () => {
+              try {
+                listener();
+              } catch {
+                /* Keep the remaining listeners. */
+              }
+            };
+            ipcRenderer.on("clawtrate:update:computers-changed", changed);
+            return () => {
+              ipcRenderer.removeListener("clawtrate:update:computers-changed", changed);
+            };
+          },
         }
       : {}),
     get: () => ipcRenderer.invoke("clawtrate:update:get"),

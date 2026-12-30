@@ -1,3 +1,5 @@
+import type { EngineUpdateFailure } from "./types.ts";
+
 /** Desktop release updates belong to this device, independently of the gateway. */
 export type UpdateTrack = "stable" | "nightly";
 
@@ -244,6 +246,8 @@ export interface DesktopUpdateReply {
 export interface DesktopUpdates {
   /** Read only. Null while the host has no list, including builds with chat updates off. */
   computers?(): Promise<UpdateComputer[] | null>;
+  /** Only a signal. Read the new list through the same page check as the first. */
+  onComputersChanged?(listener: () => void): () => void;
   get(): Promise<DesktopUpdateSnapshot>;
   subscribe(listener: (snapshot: DesktopUpdateSnapshot) => void): () => void;
   check(expectedTrack: UpdateTrack, expectedRevision: number): Promise<DesktopUpdateReply>;
@@ -270,6 +274,8 @@ export interface DesktopUpdates {
 /** One installation the desktop host knows about. Only a null reason means ready here. */
 export interface UpdateComputer {
   kind: "app" | "bundle" | "engine";
+  /** On this computer, including a separately installed background engine. */
+  thisMac: boolean;
   name: string;
   homeId: string | null;
   engineId: string | null;
@@ -284,7 +290,7 @@ export interface UpdateComputer {
   reason:
     | null
     | UpdateInstallRefusal
-    | import("./types.ts").EngineUpdateFailure
+    | EngineUpdateFailure
     | "offline"
     | "connecting"
     | "ended"

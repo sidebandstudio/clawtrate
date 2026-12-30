@@ -9,7 +9,7 @@ import {
 } from "@clawtrate/core";
 import { EngineRefusal, NotAvailable } from "@clawtrate/engine-client";
 import { afterEach, expect, it, vi } from "vitest";
-import { startUpdateList } from "../../src/main/update/computers.ts";
+import { computerListHandler, startUpdateList } from "../../src/main/update/computers.ts";
 import { CHAT_UPDATES, observeUpdates } from "../../src/main/chat-updates.ts";
 import { tempDir } from "./harness.ts";
 
@@ -77,6 +77,9 @@ function stand() {
     { state: ClawtrateState; call: (kind: string, params: unknown) => Promise<unknown> }
   >();
   const local = add("local", "0.2.257");
+  const now = vi.fn(() => 12345);
+  const changed = vi.fn();
+  const publish = () => store.update((state) => ({ ...state }));
   const open = () =>
     startUpdateList({
       store,
@@ -84,12 +87,13 @@ function stand() {
       desktop: () => desktop,
       directory: dir.path,
       platform: "darwin",
-      now: () => 12345,
+      now,
+      changed,
     });
   const tick = () => {
     desktop.lastCheck = { track: "stable", readAt: new Date(++desktop.revision).toISOString() };
   };
-  return { dir, local, add, homes, clients, store, desktop, open, tick };
+  return { now, changed, publish, dir, local, add, homes, clients, store, desktop, open, tick };
 }
 
 it("#8164: release builds leave chat updates off without loading code, checking engines or writing files", async () => {
@@ -212,7 +216,7 @@ it("#8164: only the live welcome says what runs, even after a staged install or 
   await list.close();
 });
 
-it("#8164: only visible current work is named, and coming back starts nothing", async () => {
+it("#8164: only visible current work is named", async () => {
   const s = stand();
   const a = s.add("Studio");
   a.home.bots = [{ id: "one", name: "Maple" } as BotHome["bots"][number]];
@@ -229,12 +233,6 @@ it("#8164: only visible current work is named, and coming back starts nothing", 
   expect(list.read()[1]?.work).toEqual([{ bot: "Maple", title: "Notes" }]);
   delete a.home.tasksRead;
   expect(list.read()[1]?.work).toEqual([]);
-  a.home.connected = false;
-  s.tick();
-  await list.check();
-  a.home.connected = true;
-  await list.check();
-  expect(a.call).not.toHaveBeenCalled();
   await list.close();
 });
 
@@ -243,8 +241,10 @@ it("#8164: on, off and on preserves dated last sightings by home and engine, wit
   const a = s.add("Studio");
   const file = join(s.dir.path, "computer-versions.json");
   await writeFile(file, "{");
+  await writeFile(file + ".next", "interrupted");
   const list = await s.open();
   await list.close();
+  expect(await readdir(s.dir.path)).not.toContain("computer-versions.json.next");
   const saved = await readFile(file, "utf8");
   expect(JSON.parse(saved)).toContainEqual({
     home: "Studio",
@@ -333,4 +333,184 @@ it("#8164: a silent computer holds up no other row and its late reply cannot rep
     vi.useRealTimers();
     await list.close();
   }
+});
+
+it("#8164: a late connection gets one check and a reconnect to the same start keeps the offer", async () => {
+  const s = stand();
+  const a = s.add("Studio");
+  a.home.connected = false;
+  const list = await s.open();
+  s.tick();
+  await list.check();
+  expect(a.call).not.toHaveBeenCalled();
+  a.home.connected = true;
+  s.publish();
+  s.publish();
+  await vi.waitFor(() => expect(list.read()[1]?.offered).toBe("0.2.258"));
+  a.home.connected = false;
+  s.publish();
+  expect(list.read()[1]?.reason).toBe("offline");
+  a.client.state.connection.hello++;
+  a.client.state.connection.connectedAt = 25000;
+  a.home.connected = true;
+  s.publish();
+  expect(list.read()[1]).toMatchObject({ reason: null, offered: "0.2.258" });
+  expect(a.call).toHaveBeenCalledExactlyOnceWith("engine.update.check", {});
+  a.client.state.connection.engineStartId = "another";
+  s.publish();
+  expect(a.call).toHaveBeenCalledTimes(2);
+  expect(list.read()[1]?.reason).toBe("checking");
+  await list.close();
+});
+
+it("#8164: a check cut off by a drop stays unchecked until the next app check", async () => {
+  const s = stand();
+  const a = s.add("Studio");
+  const delayed = Promise.withResolvers<unknown>();
+  a.call.mockReturnValueOnce(delayed.promise);
+  const list = await s.open();
+  s.tick();
+  const pending = list.check();
+  a.home.connected = false;
+  s.publish();
+  a.home.connected = true;
+  s.publish();
+  delayed.reject(Error("disconnected"));
+  await pending;
+  expect(list.read()[1]).toMatchObject({ reason: "unchecked", offered: null });
+  expect(a.call).toHaveBeenCalledOnce();
+  s.tick();
+  await list.check();
+  expect(list.read()[1]?.reason).toBeNull();
+  await list.close();
+});
+
+it("#8164: an offline computer keeps the last time it was there across launches", async () => {
+  const s = stand();
+  const a = s.add("Studio");
+  const list = await s.open();
+  s.now.mockReturnValue(45678);
+  a.home.connected = false;
+  s.clients.delete("Studio");
+  s.publish();
+  s.now.mockReturnValue(99999);
+  s.publish();
+  const lastSeen = { version: "0.2.255", at: 45678 };
+  expect(list.read()[1]?.lastSeen).toEqual(lastSeen);
+  await list.close();
+  const again = await s.open();
+  expect(again.read()[1]?.lastSeen).toEqual(lastSeen);
+  await again.close();
+});
+
+it("#8164: Skip while waiting and a single check reveal the same offer again, starting an update retires it", async () => {
+  const s = stand();
+  const a = s.add("Studio");
+  const list = await s.open();
+  s.tick();
+  await list.check();
+  for (const phase of ["waiting", "checking"] as const) {
+    a.home.engineUpdate = { phase };
+    s.publish();
+    expect(list.read()[1]?.offered).toBeNull();
+    delete a.home.engineUpdate;
+    s.publish();
+    expect(list.read()[1]).toMatchObject({ offered: "0.2.258", reason: null });
+  }
+  a.home.engineUpdate = { phase: "updating" };
+  s.publish();
+  delete a.home.engineUpdate;
+  s.publish();
+  expect(list.read()[1]).toMatchObject({ offered: null, reason: "unchecked" });
+  expect(a.call).toHaveBeenCalledOnce();
+  await list.close();
+});
+
+it("#8164: losing either route keeps one reachable row and its offer without folding a copy", async () => {
+  const s = stand();
+  const a = s.add("Studio");
+  const b = s.add("Tunnel", "0.2.255", "Studio", "Studio");
+  const copy = s.add("Copy", "0.2.255", "Studio", "other");
+  const list = await s.open();
+  s.tick();
+  await list.check();
+  copy.home.connected = false;
+  for (const [down, up] of [
+    [a, b],
+    [b, a],
+  ] as const) {
+    down.home.connected = false;
+    up.home.connected = true;
+    s.publish();
+    expect(list.read().slice(1)).toMatchObject([
+      { homeId: up.home.id, offered: "0.2.258", reason: null },
+      { name: "Copy", reason: "offline" },
+    ]);
+  }
+  expect(a.call).toHaveBeenCalledOnce();
+  expect(b.call).not.toHaveBeenCalled();
+  await list.close();
+});
+
+it("#8164: only the app page can read the computer list", () => {
+  const read = vi.fn(() => []);
+  const handler = computerListHandler((event: string) => event === "app", read);
+  expect(handler("other")).toBeNull();
+  expect(read).not.toHaveBeenCalled();
+  expect(handler("app")).toEqual([]);
+  expect(read).toHaveBeenCalledOnce();
+});
+
+it("#8164: list changes notify the page after an answer and a drop, without repeating for unchanged rows", async () => {
+  const s = stand();
+  const a = s.add("Studio");
+  const delayed = Promise.withResolvers<unknown>();
+  a.call.mockReturnValueOnce(delayed.promise);
+  const list = await s.open();
+  s.tick();
+  const pending = list.check();
+  expect(list.read()[1]?.reason).toBe("checking");
+  s.changed.mockClear();
+  delayed.resolve({ result: "current", current: "0.2.255" });
+  await pending;
+  expect(s.changed).toHaveBeenCalledOnce();
+  expect(list.read()[1]?.reason).toBe("current");
+  s.publish();
+  expect(s.changed).toHaveBeenCalledOnce();
+  a.home.connected = false;
+  s.publish();
+  expect(s.changed).toHaveBeenCalledTimes(2);
+  await list.close();
+  a.home.connected = true;
+  s.publish();
+  expect(s.changed).toHaveBeenCalledTimes(2);
+});
+
+it("#8164: a saved check date cannot check a late computer before this launch reads the feed", async () => {
+  const s = stand();
+  s.tick();
+  const list = await s.open();
+  await list.check();
+  const a = s.add("Studio");
+  s.publish();
+  expect(a.call).not.toHaveBeenCalled();
+  s.tick();
+  await list.check();
+  expect(a.call).toHaveBeenCalledOnce();
+  await list.close();
+});
+
+it("#8164: the background service is a separate local engine even beside a remote computer with the same name", async () => {
+  const s = stand();
+  const a = s.add("Background");
+  a.home.thisMac = true;
+  a.home.name = "This Mac";
+  s.add("This Mac");
+  const list = await s.open();
+  expect(list.read()).toMatchObject([
+    { kind: "bundle", thisMac: true },
+    { kind: "engine", thisMac: true },
+    { kind: "engine", thisMac: false },
+  ]);
+  await list.close();
 });

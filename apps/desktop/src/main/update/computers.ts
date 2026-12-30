@@ -8,6 +8,7 @@ import type {
 import {
   EngineRefusal,
   NotAvailable,
+  OutcomeUnknownError,
   updateFailure,
   type EngineClient,
 } from "@clawtrate/engine-client";
@@ -23,10 +24,22 @@ type Options = {
   directory: string;
   platform: string;
   now?: () => number;
+  changed?: () => void;
+  /** Last check before loading the optional module. A newer read can finish while loading. */
+  previous?: string | null;
 };
 type Reason = UpdateComputer["reason"];
 type Answer = Pick<UpdateComputer, "offered" | "reason">;
-type Check = Answer & { client: Client; stamp: string; checkedAt: number | null };
+type Check = Answer & { version: string; checkedAt: number | null; pending?: Client };
+type Seen = { engine: string; start: string | null; version: string; connected: boolean };
+
+/** Check the requesting page before reading even a single chat title. */
+export function computerListHandler<Event>(
+  fromAppPage: (event: Event) => boolean,
+  read: () => UpdateComputer[],
+) {
+  return (event: Event) => (fromAppPage(event) ? read() : null);
+}
 
 function appReason({ state, install, runningVersion }: DesktopUpdateSnapshot): Reason {
   if (!runningVersion) return "unknown-version";
@@ -87,7 +100,7 @@ function route(home: BotHome, client: Client | undefined) {
     version,
     reason,
     bundle: home.kind === "here" && connection?.bundledEngine === true,
-    stamp: JSON.stringify([engine, start, version, live?.hello, live?.connectedAt]),
+    identity: start ? JSON.stringify([engine, start]) : null,
   };
 }
 type Route = ReturnType<typeof route>;
@@ -98,17 +111,29 @@ function priority({ reason, client }: Route) {
   return client?.state.connection.scopes.includes("owner") ? 2 : 1;
 }
 
-/** Collapse only two live greetings from the same start. Keep the app's own route first. */
-function computers(routes: Route[]) {
+/** A dropped route may join a known start, but an engine id on its own never identifies a copy. */
+function computers(routes: Route[], seen: ReadonlyMap<string, Seen>) {
   const distinct = new Map<string, Route>();
   for (const item of routes) {
-    const key = item.start
-      ? JSON.stringify([item.engine, item.start])
-      : JSON.stringify([item.home.id]);
+    const last = seen.get(item.home.id);
+    const away =
+      item.reason === "offline" || item.reason === "connecting" || item.reason === "not-connected";
+    const known =
+      away && last?.start && (!item.engine || item.engine === last.engine)
+        ? JSON.stringify([last.engine, last.start])
+        : null;
+    const key = item.identity ?? known ?? JSON.stringify([item.home.id]);
     const first = distinct.get(key);
-    // A check or install over either route is already using this engine.
-    if (!first || item.bundle || (!first.bundle && priority(item) > priority(first)))
+    if (!first) {
       distinct.set(key, item);
+      continue;
+    }
+    // Keep the live route. Prefer the bundled engine, then a route already checking or installing.
+    const prefer =
+      !!item.identity &&
+      (!first.identity || item.bundle || (!first.bundle && priority(item) > priority(first)));
+    const chosen = prefer ? item : first;
+    distinct.set(key, first.bundle || item.bundle ? { ...chosen, bundle: true } : chosen);
   }
   return [...distinct.values()];
 }
@@ -166,9 +191,13 @@ async function ask(client: Client) {
 /** No installs, selection or focus changes. A completed desktop feed read is the only check trigger. */
 export async function startUpdateList(options: Options) {
   const { store, desktop, clients, directory, platform, now = Date.now } = options;
+  const { previous = desktop().lastCheck?.readAt } = options;
   const history = await computerVersions(directory);
-  const checks = new Map<string, Check>();
-  const seen = new Map<string, string>();
+  // A null entry is an interrupted or retired check. It still spent this start's one call.
+  const checks = new Map<string, Check | null>();
+  const seen = new Map<string, Seen>();
+  let last: string | undefined;
+  let closed = false;
   const routes = () => {
     const state = store.get();
     const homes = state.botHomes ?? [
@@ -177,51 +206,57 @@ export async function startUpdateList(options: Options) {
     const byId = clients();
     return homes.map((home) => route(home, byId.get(home.id)));
   };
-  const observe = () => {
-    const all = routes();
+  function remember(all: Route[]) {
     const ids = new Set(all.map((r) => r.home.id));
     for (const id of seen.keys()) if (!ids.has(id)) seen.delete(id);
-    for (const id of checks.keys()) if (!ids.has(id)) checks.delete(id);
     history.record(
       ids,
-      all.flatMap(({ home, engine, stamp, version, reason, client }) => {
-        const check = checks.get(home.id);
-        if (check && (reason || check.stamp !== stamp || check.client !== client))
-          checks.delete(home.id);
+      all.flatMap(({ home, engine, start, version, identity }) => {
+        const was = seen.get(home.id);
+        const phase = home.engineUpdate?.phase;
+        if (phase === "updating" || phase === "restarting") {
+          const key = identity ?? (was?.start && JSON.stringify([was.engine, was.start]));
+          if (key && checks.has(key)) checks.set(key, null);
+        }
         if (!engine || !version) {
+          if (!was?.connected) return [];
+          was.connected = false;
+          return [{ home: home.id, engine: was.engine, version: was.version, at: now() }];
+        }
+        if (
+          was?.connected &&
+          was.engine === engine &&
+          was.start === start &&
+          was.version === version
+        )
+          return [];
+        if (!parseVersion(version)) {
           seen.delete(home.id);
           return [];
         }
-        if (seen.get(home.id) === stamp || !parseVersion(version)) return [];
-        seen.set(home.id, stamp);
+        seen.set(home.id, { engine, start, version, connected: true });
         return [{ home: home.id, engine, version, at: now() }];
       }),
     );
-  };
-  observe();
-  const stop = store.subscribe(() => {
-    try {
-      observe();
-    } catch {
-      /* Never interrupt delivery of a home change to the windows. */
+    // Do not accept a response cut off on the way out, even if another route stayed up.
+    for (const [key, check] of checks) {
+      if (
+        check?.pending &&
+        !all.some(
+          (r) => r.identity === key && r.client === check.pending && r.version === check.version,
+        )
+      )
+        checks.set(key, null);
     }
-  });
+  }
 
-  function engineRow({
-    home,
-    client,
-    engine,
-    start,
-    version,
-    stamp,
-    reason,
-  }: Route): UpdateComputer {
-    const saved = checks.get(home.id);
-    const check =
-      saved && saved.client === client && saved.stamp === stamp && !reason ? saved : null;
+  function engineRow({ home, engine, start, version, reason, identity }: Route): UpdateComputer {
+    const saved = identity ? checks.get(identity) : null;
+    const check = saved && saved.version === version && !reason ? saved : null;
     return {
       kind: "engine",
       name: home.name,
+      thisMac: home.kind === "here" || home.thisMac === true,
       homeId: home.id,
       engineId: engine,
       engineStartId: start,
@@ -235,14 +270,14 @@ export async function startUpdateList(options: Options) {
     };
   }
 
-  function read(): UpdateComputer[] {
+  function rows(all: Route[]): UpdateComputer[] {
     const app = desktop();
-    const all = computers(routes());
     const bundled = all.find((r) => r.bundle);
     const local = bundled && engineRow(bundled);
     const { state, lastCheck } = app;
     const row: UpdateComputer = {
       kind: local ? "bundle" : "app",
+      thisMac: true,
       name: platform === "darwin" ? "This Mac" : "This PC",
       homeId: local?.homeId ?? null,
       engineId: local?.engineId ?? null,
@@ -258,46 +293,76 @@ export async function startUpdateList(options: Options) {
     return [row, ...all.filter((r) => !r.bundle).map(engineRow)];
   }
 
-  let last: string | undefined;
-  let closed = false;
+  const read = () => rows(computers(routes(), seen));
+  let published = "";
+  function notify(all?: Route[]) {
+    if (closed || !options.changed) return;
+    const next = JSON.stringify(all ? rows(all) : read());
+    if (next === published) return;
+    published = next;
+    try {
+      options.changed();
+    } catch {
+      /* A closing page cannot interrupt a check. */
+    }
+  }
+
+  async function checkOne({ identity, client, version, reason, bundle }: Route) {
+    if (!last || !identity || bundle || reason || !client || !version || checks.has(identity))
+      return;
+    const current: Check = {
+      pending: client,
+      version,
+      reason: "checking",
+      offered: null,
+      checkedAt: null,
+    };
+    checks.set(identity, current);
+    // The single-computer controls own their state. This call never dismisses or starts an update.
+    try {
+      const response = await ask(client);
+      if (checks.get(identity) !== current) return;
+      const result = answer(response, version);
+      Object.assign(current, result);
+      if (result.reason === null || result.reason === "current" || result.reason === "next-start")
+        current.checkedAt = now();
+    } catch (error) {
+      if (checks.get(identity) !== current) return;
+      current.reason =
+        error instanceof OutcomeUnknownError
+          ? "unchecked"
+          : error instanceof NotAvailable
+            ? "not-available"
+            : error instanceof EngineRefusal && error.reason === "not allowed"
+              ? "not-allowed"
+              : "failed";
+    }
+    delete current.pending;
+    notify();
+  }
+
+  async function observe() {
+    if (closed) return;
+    const all = routes();
+    remember(all);
+    const distinct = computers(all, seen);
+    const pending = last ? distinct.map(checkOne) : [];
+    notify(distinct);
+    await Promise.all(pending);
+  }
+  // Opening the list, and an old check date read from disk, start nothing.
+  remember(routes());
+  const stop = store.subscribe(() => {
+    void observe().catch(() => {});
+  });
   async function check() {
     const checked = desktop().lastCheck;
-    if (closed || !checked || checked.readAt === last) return;
-    last = checked.readAt;
-    checks.clear();
-    await Promise.all(
-      computers(routes()).map(async ({ home, client, stamp, bundle, version, reason }) => {
-        if (bundle || reason || !client || !version) return;
-        const current: Check = {
-          client,
-          stamp,
-          reason: "checking",
-          offered: null,
-          checkedAt: null,
-        };
-        checks.set(home.id, current);
-        // Use the released call without changing a single-computer check or dismissing its result.
-        try {
-          const response = await ask(client);
-          if (checks.get(home.id) !== current) return;
-          const result = answer(response, version);
-          Object.assign(current, result);
-          if (
-            result.reason === null ||
-            result.reason === "current" ||
-            result.reason === "next-start"
-          )
-            current.checkedAt = now();
-        } catch (error) {
-          current.reason =
-            error instanceof NotAvailable
-              ? "not-available"
-              : error instanceof EngineRefusal && error.reason === "not allowed"
-                ? "not-allowed"
-                : "failed";
-        }
-      }),
-    );
+    if (closed) return;
+    if (checked && checked.readAt !== previous && checked.readAt !== last) {
+      last = checked.readAt;
+      checks.clear();
+    }
+    await observe();
   }
   return {
     read,

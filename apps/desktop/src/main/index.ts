@@ -1758,9 +1758,17 @@ async function startInterface(): Promise<void> {
   updates.checkHourly();
   // Keep the existing updater independent of the optional list, including module and disk failures.
   void observeUpdates(CHAT_UPDATES, async () => {
-    const previous = updates.get().lastCheck?.readAt;
-    const { startUpdateList } = await import("./update/computers.ts");
+    const previous = updates.get().lastCheck?.readAt ?? null;
+    const { startUpdateList, computerListHandler } = await import("./update/computers.ts");
+    const changed = () => {
+      if (!window || window.isDestroyed()) return;
+      const sender = window.webContents;
+      if (fromAppPage({ sender, senderFrame: sender.mainFrame }))
+        sender.send("clawtrate:update:computers-changed");
+    };
     const list = await startUpdateList({
+      changed,
+      previous,
       store: client.store,
       clients: engine!.homeClients,
       desktop: () => updates.get(),
@@ -1775,9 +1783,9 @@ async function startInterface(): Promise<void> {
       onFeedRead = undefined;
       void list.close();
     });
-    ipcMain.handle("clawtrate:update:computers", () => list.read());
+    ipcMain.handle("clawtrate:update:computers", computerListHandler(fromAppPage, list.read));
     onFeedRead = () => {
-      if (updates.get().lastCheck?.readAt !== previous) void list.check().catch(() => {});
+      void list.check().catch(() => {});
     };
     onFeedRead();
   });

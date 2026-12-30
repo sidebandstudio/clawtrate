@@ -299,6 +299,7 @@
     "reads": [
       "appUpdates.computers",
       "appUpdates.get",
+      "appUpdates.onComputersChanged",
       "appUpdates.subscribe",
       "appearance.background",
       "appearance.catalog",
