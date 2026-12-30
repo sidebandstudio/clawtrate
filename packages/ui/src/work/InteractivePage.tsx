@@ -19,7 +19,7 @@ import {
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
-import { OpenAppContext, useSaving } from "../apps/AppCard.tsx";
+import { OpenAppContext, useChatFormEdit, useSaving } from "../apps/AppCard.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CardEnvContext } from "../cards/context.tsx";
 import { HandedNote, handedNote, useHandedText, type HandedRead } from "../HandedPreview.tsx";
@@ -638,6 +638,7 @@ function PageSheet({
   const [controls, setControls] = useState(false);
   const [appNote, savingApp, saveApp] = useSaving();
   const openApp = useContext(OpenAppContext);
+  const onEdited = useChatFormEdit();
   const [revision, restart] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);
   const expand = useRef<HTMLButtonElement>(null);
@@ -971,6 +972,7 @@ function PageSheet({
                         key={`${version}:${revision}`}
                         title={title}
                         source={drawn.text}
+                        onEdited={onEdited}
                         {...(result === undefined ? {} : { result })}
                         {...(drawn.start === undefined ? {} : { start: drawn.start })}
                         marking={marking}

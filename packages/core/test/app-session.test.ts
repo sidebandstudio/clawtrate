@@ -875,6 +875,99 @@ describe("what a page writes", () => {
     expect(engine.writes[1]!.id).not.toBe(engine.writes[0]!.id);
   });
 
+  it.each(["reconnect", "restart"])(
+    "#7873: after a %s, each edit following a discarded one waits for review and another entry saves",
+    async (way) => {
+      let kept: string | null = null;
+      const store = { read: () => kept, write: (value: string | null) => void (kept = value) };
+      const {
+        page: here,
+        session,
+        engine,
+        link,
+        follow,
+      } = await opened({ a: { reps: 5 }, b: { reps: 10 } }, { store });
+      follow(false);
+      for (const reps of [6, 7, 8])
+        here.write({ op: "update", id: "a", seen: { reps: 5 }, set: { reps } });
+      here.write({ op: "update", id: "b", set: { reps: 11 } });
+      session.discard();
+
+      // The other device chose exactly the value discarded here. It was never shown here.
+      engine.take({ op: "update", id: "a", was: { reps: 5 }, set: { reps: 6 } });
+      let back = session;
+      if (way === "restart") {
+        session.close();
+        back = createAppSession({ appId: "app", gatewayId: "g", link, store });
+      }
+      back.follow(known(engine.changed));
+      await settled();
+      expect(engine.records.get("b")!.values.reps).toBe(11);
+      expect(engine.writes).toHaveLength(1);
+      for (const reps of [7, 8]) {
+        expect(engine.records.get("a")!.values.reps).toBe(reps - 1);
+        expect(back.state).toMatchObject({
+          why: "An earlier change was discarded. Check this one.",
+          review: {
+            canRetry: true,
+            items: [{ now: { values: { reps: reps - 1 } }, op: { set: { reps } } }],
+          },
+        });
+        back.retry();
+        await settled();
+      }
+      expect(engine.records.get("a")!.values.reps).toBe(8);
+      expect(engine.writes).toHaveLength(3);
+      expect(kept).toBeNull();
+    },
+  );
+
+  it("#7873: discarding the second of three edits leaves the first on its way and the third for review", async () => {
+    const { page: here, session, engine, follow } = await opened({ a: { reps: 5 } });
+    let answer = (_: AppWriteOutcome) => {};
+    engine.next.write = () => new Promise((resolve) => (answer = resolve));
+    const edit = (reps: number) => here.write({ op: "update", id: "a", set: { reps } });
+    const first = edit(6);
+    follow(false);
+    const second = edit(7);
+    const third = edit(8);
+    session.discard();
+    expect(here.replies.get(second)).toBe("The entry was discarded.");
+    answer(engine.take({ op: "update", id: "a", was: { reps: 5 }, set: { reps: 6 } }));
+    await settled();
+    engine.take({ op: "update", id: "a", was: { reps: 6 }, set: { reps: 7 } });
+    follow();
+    await settled();
+    expect(here.replies.get(first)).toEqual([]);
+    expect(here.replies.has(third)).toBe(false);
+    expect(here.reps()).toEqual([7]);
+    expect(session.state.why).toBe("An earlier change was discarded. Check this one.");
+    session.discard();
+    expect(here.replies.get(third)).toBe("The entry was discarded.");
+    expect(engine.writes).toHaveLength(1);
+  });
+
+  it("#7873: discarding a held edit in the middle lets an earlier queued edit of the same entry save", async () => {
+    const { page: here, session, engine, follow } = await opened({ a: { reps: 5 } });
+    follow(false);
+    const edit = (reps: number) => ({ op: "update", id: "a", set: { reps } });
+    here.write(edit(6));
+    // The middle edit needs review first because it also changes a missing entry.
+    const middle = here.write(edit(7), { ...edit(7), id: "gone", seen: { reps: 5 } });
+    here.write(edit(8));
+    session.discard();
+    expect(here.replies.get(middle)).toBe("The entry was discarded.");
+    follow();
+    await settled();
+    expect(engine.writes).toHaveLength(1);
+    expect(here.reps()).toEqual([6]);
+    expect(session.state).toMatchObject({
+      unsaved: 1,
+      why: "An earlier change was discarded. Check this one.",
+      review: { items: [{ op: { set: { reps: 8 } } }] },
+    });
+  });
+
   it("#6634: discarding lets go of what is held alone, and its page hears of it", async () => {
     const { page: here, engine, session, follow } = await opened();
     follow(false);

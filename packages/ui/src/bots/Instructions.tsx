@@ -52,7 +52,9 @@ type Drafts = Partial<Record<InstructionFile, Draft>>;
  * storage beside the message drafts: two files a bot at most, until each is saved or dropped or its
  * bot or computer goes. Nothing writes it to the gateway but Save.
  */
-const kept = new Map<string, Drafts>();
+// A failed edit is ours until saved. A failed adoption belongs only to the draft we found.
+type Pending = { draft: Draft | null; adoptedFrom?: string };
+const kept = new Map<string, Partial<Record<InstructionFile, Pending>>>();
 const STORED = "clawtrate.instructions-draft.";
 // Older apps treat everything after the newline as the id and delete drafts for unlisted ids.
 // Keep the creation time in each file's draft so those apps still find the same two files.
@@ -67,33 +69,37 @@ const storedDraft = (name: InstructionFile, value: unknown): value is Draft => {
   );
 };
 function keptOf(key: string): Drafts | undefined {
-  if (kept.has(key)) return kept.get(key);
+  const drafts: Drafts = {};
+  const pending = kept.get(key);
+  let stored: Record<string, unknown> | undefined;
   try {
-    const raw = localStorage.getItem(STORED + key);
-    if (raw === null) return undefined;
-    const stored = JSON.parse(raw) as Record<string, unknown>;
-    const drafts: Drafts = {};
-    for (const name of ["AGENTS.md", "SOUL.md"] as const)
-      if (storedDraft(name, stored[name])) drafts[name] = stored[name];
-    if (Object.keys(drafts).length === 0) return undefined;
-    kept.set(key, drafts);
-    return drafts;
+    stored = JSON.parse(localStorage.getItem(STORED + key) ?? "{}") ?? {};
   } catch {
-    return undefined;
+    // Storage may be unavailable. This page still has its own changes.
   }
+  for (const name of ["AGENTS.md", "SOUL.md"] as const) {
+    const from = pending?.[name]?.adoptedFrom;
+    if (stored && pending && from !== undefined && from !== JSON.stringify(stored[name]))
+      delete pending[name];
+    const local = pending?.[name];
+    const value = local ? local.draft : stored?.[name];
+    if (storedDraft(name, value)) drafts[name] = value;
+  }
+  return Object.keys(drafts).length ? drafts : undefined;
 }
-function store(key: string, drafts: Drafts | null): void {
+function store(key: string, drafts: Drafts | null): boolean {
   /** A quit would lose it, and asks (#6988). */
-  let isLost = false;
+  let stored = true;
   try {
     if (drafts) localStorage.setItem(STORED + key, JSON.stringify(drafts));
     else localStorage.removeItem(STORED + key);
   } catch {
     // Storage may be unavailable. The draft still lives for this page.
-    isLost = drafts !== null;
+    stored = false;
   }
   const [engineId, botId] = key.split("\n");
-  holdWords(`engine:${engineId}|instructions:${botId}`, isLost);
+  holdWords(`engine:${engineId}|instructions:${botId}`, !stored && drafts !== null);
+  return stored;
 }
 /** Who is told when a bot's kept drafts change (the "Draft" on its Settings rows). */
 const watchers = new Set<() => void>();
@@ -105,8 +111,7 @@ const CLOCK_ALLOWANCE = 24 * 60 * 60_000;
 
 /** Keep a draft with the bot that was there when it was typed. Older versions kept no
  * time of their own. The file's modification time says nothing about when we typed. */
-function draftsFor(key: string, createdAt?: number): Drafts | undefined {
-  const saved = keptOf(key);
+function draftsFor(key: string, createdAt?: number, saved = keptOf(key)): Drafts | undefined {
   if (!saved) return undefined;
   const drafts: Drafts = {};
   for (const name of ["AGENTS.md", "SOUL.md"] as const) {
@@ -123,10 +128,23 @@ function draftsFor(key: string, createdAt?: number): Drafts | undefined {
   return Object.keys(drafts).length ? drafts : undefined;
 }
 
-function replaceDrafts(key: string, drafts: Drafts | undefined) {
-  if (drafts) kept.set(key, drafts);
-  else kept.delete(key);
-  store(key, drafts ?? null);
+function replaceDrafts(key: string, drafts: Drafts | undefined, changed: InstructionFile | Drafts) {
+  if (store(key, drafts ?? null)) kept.delete(key);
+  else {
+    const pending = kept.get(key) ?? {};
+    if (typeof changed === "string") pending[changed] = { draft: drafts?.[changed] ?? null };
+    else {
+      for (const name of ["AGENTS.md", "SOUL.md"] as const) {
+        const before = changed[name];
+        if (!before || before === drafts?.[name]) continue;
+        pending[name] = {
+          ...(pending[name] ?? { adoptedFrom: JSON.stringify(before) }),
+          draft: drafts?.[name] ?? null,
+        };
+      }
+    }
+    kept.set(key, pending);
+  }
 }
 
 function keep(key: string, name: InstructionFile, draft: Draft, createdAt?: number): void {
@@ -136,7 +154,7 @@ function keep(key: string, name: InstructionFile, draft: Draft, createdAt?: numb
     drafts[name] =
       createdAt === undefined ? { ...draft, keptAt: Date.now() } : { ...draft, createdAt };
   else delete drafts[name];
-  replaceDrafts(key, Object.keys(drafts).length ? drafts : undefined);
+  replaceDrafts(key, Object.keys(drafts).length ? drafts : undefined, name);
   if (had !== (drafts[name] !== undefined)) told();
 }
 
@@ -151,7 +169,7 @@ export function adoptInstructions(
     const key = draftKey(engineId, id);
     const saved = keptOf(key);
     if (!saved || Object.values(saved).every((draft) => draft.createdAt === createdAt)) continue;
-    replaceDrafts(key, draftsFor(key, createdAt));
+    replaceDrafts(key, draftsFor(key, createdAt, saved), saved);
     changed = true;
   }
   if (changed) told();
@@ -171,7 +189,11 @@ export function forgetInstructionsOf(
 ): void {
   const start = draftKey(gatewayId, "");
   const goes = (key: string) => key.startsWith(start) && !there(key.slice(start.length));
-  for (const key of [...kept.keys()]) if (goes(key)) kept.delete(key);
+  for (const key of [...kept.keys()])
+    if (goes(key)) {
+      kept.delete(key);
+      store(key, null);
+    }
   try {
     const names = Array.from(
       { length: localStorage.length },
@@ -442,8 +464,15 @@ export function useInstructionsEditor({
   };
   /** Drop what was typed in one file: it shows the file as last read. */
   const discard = (file: InstructionFile) => {
-    const read = reads?.find((each) => each.name === file);
+    const outcome = outcomes[file];
+    const read =
+      outcome?.kind === "changed" ? outcome.now : reads?.find((each) => each.name === file);
     if (!read) return;
+    if (outcome?.kind === "changed") {
+      // A later Cancel must also return to the file the person chose.
+      saves.current += 1;
+      setReads((current) => current && current.map((each) => (each.name === file ? read : each)));
+    }
     setDraft(file, { text: read.text, base: read });
     setOutcomes((current) => ({ ...current, [file]: undefined }));
   };

@@ -25,6 +25,7 @@ export function NoPlan({
   connection,
   way,
   retry,
+  retryUpdate,
   runNow,
   help,
 }: {
@@ -39,6 +40,7 @@ export function NoPlan({
   /** Null once the bot runs on another. */
   way: WayOn | null;
   retry: Retry | null;
+  retryUpdate: ReactNode;
   runNow?: RunNowParts | undefined;
   help: ReactNode;
 }) {
@@ -47,7 +49,7 @@ export function NoPlan({
     binding.account === from.id
       ? undefined
       : accounts.accounts.find((each) => each.id === binding.account);
-  const again = runNow === undefined ? retry : null;
+  const again = runNow === undefined && !retryUpdate ? retry : null;
   const tryAgain = again && !again.refusing && (
     <button
       ref={again.button}
@@ -78,6 +80,7 @@ export function NoPlan({
           {again.error}
         </p>
       )}
+      {retryUpdate && <p className="fr-line">{retryUpdate}</p>}
       {again?.atLimit}
       {runNow?.button && <div className="fr-acts">{runNow.button}</div>}
       {runNow?.under}

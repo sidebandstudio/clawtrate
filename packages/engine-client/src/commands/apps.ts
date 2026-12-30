@@ -43,8 +43,11 @@ async function written(
   kind: string,
   payload: Payload,
   writeId: string,
+  pairingId: string | null | undefined,
 ): Promise<AppWriteOutcome> {
   keepsApps(client, stamp);
+  if (pairingId !== undefined && pairingId !== (client.state.connection.pairingId ?? null))
+    return { outcome: "unsent" };
   if (!client.sendsNow()) return { outcome: "unsent" };
   if (kind === "app.values.set" && !client.state.connection.pageEdits)
     return { outcome: "refused", why: PAGE_ENGINE_UPDATE };
@@ -88,9 +91,9 @@ export const APP_COMMANDS = {
     keepsApps(client, stamp);
     await client.command("app.remove", { appId });
   },
-  async restoreApp({ appId, stamp }, { client }) {
+  async restoreApp({ appId, removedAt, stamp }, { client }) {
     keepsApps(client, stamp);
-    await client.command("app.restore", { appId });
+    await client.command("app.restore", { appId, ...(removedAt !== undefined && { removedAt }) });
   },
   async purgeApp({ appId, removedAt, stamp }, { client }) {
     keepsApps(client, stamp);
@@ -112,10 +115,10 @@ export const APP_COMMANDS = {
     keepsApps(client, stamp);
     await client.command("app.undo", { appId, change });
   },
-  writeApp: ({ appId, writeId, ops, stamp }, { client }) =>
-    written(client, stamp, "app.write", { appId, ops }, writeId),
-  setAppValues: ({ appId, writeId, stamp, was, set }, { client }) =>
-    written(client, stamp, "app.values.set", { appId, was, set }, writeId),
+  writeApp: ({ appId, writeId, ops, stamp, pairingId }, { client }) =>
+    written(client, stamp, "app.write", { appId, ops }, writeId, pairingId),
+  setAppValues: ({ appId, writeId, was, set, stamp, pairingId }, { client }) =>
+    written(client, stamp, "app.values.set", { appId, was, set }, writeId, pairingId),
   listRemovedApps: async ({ stamp }, { client }) =>
     (await read<{ apps: RemovedApp[] }>(client, stamp, "apps.removed", {})).apps,
   readApp: ({ appId, stamp }, { client }) => read<AppDetail>(client, stamp, "app.get", { appId }),

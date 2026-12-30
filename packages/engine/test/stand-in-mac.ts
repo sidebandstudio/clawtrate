@@ -1,6 +1,6 @@
 import { macTime, type ComputerHost } from "../src/computer.ts";
 import { macComputer } from "../src/mac/host.ts";
-import type { Driver } from "../src/mac/driver.ts";
+import { NotInFront, type Driver } from "../src/mac/driver.ts";
 import { frontWindows } from "../src/mac/own-window.ts";
 import type { InputUse } from "../src/mac/person.ts";
 
@@ -36,11 +36,13 @@ export function standInMac(png: string, pressed: () => void = () => {}) {
     elsewhere?: boolean;
     /**
      * A window that took no keyboard, over the points from `x` on. `through`: it lets a press by.
-     * `high`: a menu or a banner, above every ordinary window.
+     * `high`: a menu or a banner, above every ordinary window. `app`: whose it is, TextEdit's at first.
      */
-    over?: { id: number; x: number; through?: true; high?: true } | undefined;
+    over?: { id: number; x: number; through?: true; high?: true; app?: string } | undefined;
     /** The window on the right, which TextEdit's is at first. */
     right: number;
+    /** Runs after the driver's own look, right before a press, a drag or a scroll. */
+    pressing?: (() => void) | undefined;
     /** Runs while the last answer before an input is on its way. */
     answering?: (() => void) | undefined;
     /** The driver says that only this many characters of a piece went in. */
@@ -63,6 +65,14 @@ export function standInMac(png: string, pressed: () => void = () => {}) {
   let texts = 0;
   /** Every input that landed somewhere, with the app that got it. */
   const landed: [app: string, input: unknown][] = [];
+  /** Every key, text and pointer input the driver was asked for, with what it was given. */
+  const asked: { name: string; args: Record<string, unknown> }[] = [];
+  /** Whose window gets a press there. */
+  function under(x: number) {
+    const { over } = mac;
+    if (over && !over.through && x >= over.x) return over.app ?? "TextEdit";
+    return x < 80 ? "Clawtrate" : "TextEdit";
+  }
   let search = "";
   function key(value: string) {
     landed.push([mac.focus, value]);
@@ -79,6 +89,7 @@ export function standInMac(png: string, pressed: () => void = () => {}) {
   const start = async (): Promise<Driver> => ({
     close() {},
     async call(name, args) {
+      if (args.target) asked.push({ name, args });
       switch (name) {
         case "get_desktop_state":
           mac.looking?.();
@@ -112,7 +123,11 @@ export function standInMac(png: string, pressed: () => void = () => {}) {
           break;
         }
         default: {
-          const app = Number(args.x ?? args.from_x) < 80 ? "Clawtrate" : "TextEdit";
+          // As the real one: it sends nothing to an app that isn't in front, and looks no more after that.
+          const ends = name === "drag" ? [args.from_x, args.to_x] : [args.x];
+          if (ends.some((x) => under(Number(x)) !== mac.focus)) throw new NotInFront();
+          mac.pressing?.();
+          const app = under(Number(args.x ?? args.from_x));
           landed.push([app, name]);
           // Each of these moves the pointer there first.
           use("move", 2);
@@ -144,7 +159,8 @@ export function standInMac(png: string, pressed: () => void = () => {}) {
   /** The window a press goes to. 0 for Clawtrate's own, as the helper says it. */
   function hit(x: number) {
     const { over } = mac;
-    return over && !over.through && x >= over.x ? over.id : x < 80 ? 0 : mac.right;
+    if (under(x) === "Clawtrate") return 0;
+    return over && !over.through && x >= over.x ? over.id : mac.right;
   }
   const session = (viewer: boolean) =>
     macComputer(
@@ -179,5 +195,5 @@ export function standInMac(png: string, pressed: () => void = () => {}) {
     controller: () => session(true),
     preview: async () => ({ status: "frame", jpeg: "screen" }),
   };
-  return { mac, landed, host, use };
+  return { mac, landed, asked, host, use };
 }

@@ -31,6 +31,7 @@ let pairing = "";
 let listed = true;
 let refuse = false;
 let interrupt = false;
+let onWrite: (() => void) | undefined;
 let sent: BridgeCommand[] = [];
 let values: [string, string][] | undefined;
 const listeners = new Set<(state: ClawtrateState) => void>();
@@ -61,6 +62,7 @@ const bridge = {
       return { outcome: "unknown" };
     }
     sent.push(command);
+    if (command.type === "writeApp") onWrite?.();
     switch (command.type) {
       case "readAppSource":
         return { n: command.n!, source: `v${command.n}`, collections: [] } satisfies AppSource;
@@ -89,6 +91,7 @@ const add = { n: 1, ops: [{ op: "add", collection: "sets", values: { reps: 5 } }
 
 beforeEach(() => {
   listeners.clear();
+  onWrite = undefined;
   kept.clear();
   refuse = false;
   interrupt = false;
@@ -106,6 +109,29 @@ describe("the apps open in a window", () => {
     expect(sent.filter(({ type }) => type === "readAppSource")).toHaveLength(1);
     expect(await open(2)).toBe(one);
     expect([...one.sources.keys()]).toEqual([1, 2]);
+  });
+
+  it("#7959: a new pairing on return opens its own session before the old form leaves", async () => {
+    pairing = "first";
+    go(true);
+    const app = await open();
+    const leave = drawApp(app, engine, id);
+    await settled();
+    engine = "other";
+    go(true);
+    sent = [];
+    engine = "eng";
+    pairing = "";
+    go(true);
+    expect(app.session.state.connected).toBe(false);
+    pairing = "replacement";
+    go(true);
+    expect(app.session.state.status).toBe("closed");
+    expect(sent).toEqual([]);
+    const fresh = await open();
+    leave();
+    await settled();
+    expect(fresh.session.state.status).toBe("ready");
   });
 
   it("#6634: a trial has a session of its own, which goes with its place", async () => {
@@ -429,6 +455,74 @@ describe("the entries an earlier start left waiting", () => {
     expect(kept.size).toBe(1);
   });
 
+  it.each(["earlier", "current"])(
+    "#7961: at start a refused entry holds only edits to its record (%s version)",
+    async (version) => {
+      const first = await leave([5, 6, 7]);
+      const [, second, third] = [...kept.keys()];
+      const earlier = JSON.parse(kept.get(first)!);
+      if (version === "earlier") delete earlier.pairing;
+      const record = earlier.change.ops[0].id;
+      const edit = { op: "update", id: record, was: { reps: 5 }, set: { reps: 6 } };
+      const refused = JSON.stringify({ ...earlier, refused: "Changed." });
+      kept.set(first, refused);
+      const later = JSON.parse(kept.get(second!)!);
+      kept.set(second!, JSON.stringify({ ...later, change: { ops: [edit] } }));
+
+      await sendKeptEntries(bridge);
+      await vi.waitFor(() => expect(kept.size).toBe(2));
+      expect(writes()).toMatchObject([
+        { writeId: third!.split(":")[1], ops: [{ values: { reps: 7 } }] },
+      ]);
+      expect(kept.get(first)).toBe(refused);
+      expect([...kept.keys()]).toEqual([first, second]);
+      const { session } = await open();
+      expect(session.state).toMatchObject({ pending: 2, unsaved: 2, why: "Changed." });
+      session.discard();
+      await settled();
+      expect(writes()).toHaveLength(1);
+      expect(session.state.review?.items).toMatchObject([{ op: edit }]);
+    },
+  );
+
+  it("#7961: an earlier entry still waiting to go keeps the app for opening", async () => {
+    const first = await leave([5, 7]);
+    const { pairing: _made, ...earlier } = JSON.parse(kept.get(first)!);
+    kept.set(first, JSON.stringify(earlier));
+    const before = [...kept];
+    await sendKeptEntries(bridge);
+    expect(sent).toEqual([]);
+    expect([...kept]).toEqual(before);
+    await open();
+    await vi.waitFor(() => expect(kept.size).toBe(0));
+    expect(writes()).toHaveLength(2);
+  });
+
+  it("#7961: a record and a page setting wait together until the app opens", async () => {
+    values = [["a", "1"]];
+    const app = await open();
+    await settled();
+    go(false);
+    const frame = app.session.open(() => {});
+    frame.receive({ kept: [["a", "2"]] });
+    frame.receive({ appWrite: add });
+    const waiting = [...kept];
+    expect(waiting).toHaveLength(2);
+    app.stop();
+    go(true);
+    sent = [];
+    await sendKeptEntries(bridge);
+    await settled();
+    expect(sent).toEqual([]);
+    expect([...kept]).toEqual(waiting);
+    await open();
+    await vi.waitFor(() => expect(kept.size).toBe(0));
+    expect(writes()).toHaveLength(1);
+    expect(sent.filter((each) => each.type === "setAppValues")).toMatchObject([
+      { was: values, set: [["a", "2"]] },
+    ]);
+  });
+
   it("#7832: go one app after the other, and only once the engine has said its apps", async () => {
     const one = id;
     await leave();
@@ -474,6 +568,148 @@ describe("the entries an earlier start left waiting", () => {
     expect(writes()).toHaveLength(1);
   });
 
+  it.each(["open", "start"])("a kept entry waits for its pairing on %s", async (when) => {
+    pairing = "device-a";
+    go(true);
+    await leave();
+    const before = [...kept];
+    pairing = "device-b";
+    go(true);
+    const start = when === "start" ? sendKeptEntries(bridge) : undefined;
+    const app = await open();
+    await start;
+    await settled();
+    expect(writes()).toEqual([]);
+    expect(app.session.state.pending).toBe(0);
+    app.session.open(() => {}).receive({ appWrite: add });
+    await settled();
+    expect(writes()).toMatchObject([{ pairingId: "device-b" }]);
+    expect([...kept]).toEqual(before);
+    app.stop();
+    pairing = "device-a";
+    go(true);
+    await open();
+    await settled();
+    expect(writes().map((write) => write.pairingId)).toEqual(["device-b", "device-a"]);
+    expect(kept.size).toBe(0);
+  });
+
+  it("startup resumes only this pairing’s entries in the same app", async () => {
+    pairing = "device-a";
+    go(true);
+    const first = await leave([5, 7]);
+    const [, second] = [...kept.keys()];
+    const entry = JSON.parse(kept.get(second!)!);
+    kept.set(second!, JSON.stringify({ ...entry, pairing: "device-b" }));
+    const waiting = kept.get(second!);
+    await sendKeptEntries(bridge);
+    await vi.waitFor(() => expect(kept.has(first)).toBe(false));
+    expect(writes()).toMatchObject([{ pairingId: "device-a", ops: [{ values: { reps: 5 } }] }]);
+    expect(kept.get(second!)).toBe(waiting);
+    pairing = "device-b";
+    go(true);
+    await sendKeptEntries(bridge);
+    await vi.waitFor(() => expect(kept.size).toBe(0));
+    expect(writes().map((write) => write.pairingId)).toEqual(["device-a", "device-b"]);
+  });
+
+  it("a drawn app reopens with a fresh session while a reply is on its way", async () => {
+    pairing = "device-a";
+    go(true);
+    await leave([5, 7]);
+    const before = [...kept];
+    go(false);
+    const app = await open();
+    const release = drawApp(app, engine, id);
+    const frame = app.session.open(() => {});
+    onWrite = () => {
+      onWrite = undefined;
+      pairing = "device-b";
+      go(true);
+    };
+    go(true);
+    await settled();
+    expect(app.session.state.status).toBe("closed");
+    frame.receive({ appWrite: add });
+    release();
+    const next = await open();
+    await settled();
+    expect(next.session.state.pending).toBe(0);
+    expect(writes()).toMatchObject([{ pairingId: "device-a", ops: [{ values: { reps: 5 } }] }]);
+    expect([...kept]).toEqual(before);
+    pairing = "device-a";
+    go(true);
+    await sendKeptEntries(bridge);
+    await vi.waitFor(() => expect(kept.size).toBe(0));
+    expect(writes()).toMatchObject([
+      { pairingId: "device-a", ops: [{ values: { reps: 5 } }] },
+      { pairingId: "device-a", ops: [{ values: { reps: 7 } }] },
+    ]);
+  });
+
+  it("a discarded entry stays gone when this window cannot read storage", async () => {
+    const app = await open();
+    await settled();
+    go(false);
+    const unavailable = () => {
+      throw new Error("Unavailable");
+    };
+    const read = vi.spyOn(localStorage, "getItem").mockImplementation(unavailable);
+    const write = vi.spyOn(localStorage, "setItem").mockImplementation(unavailable);
+    try {
+      app.session.open(() => {}).receive({ appWrite: add });
+      expect(app.atRisk()).toBe(1);
+      app.session.discard();
+      app.stop();
+      expect((await open()).session.state.pending).toBe(0);
+    } finally {
+      read.mockRestore();
+      write.mockRestore();
+    }
+    go(true);
+    await settled();
+    expect(writes()).toEqual([]);
+  });
+
+  it("#8059: a session waits for its pairing even if the app opens again", async () => {
+    pairing = "device-a";
+    go(true);
+    const app = await open();
+    await settled();
+    go(false);
+    pairing = "";
+    go(true);
+    expect(app.session.state.status).not.toBe("closed");
+    await expect(open()).rejects.toThrow();
+    pairing = "device-a";
+    go(true);
+    expect(await open()).toBe(app);
+  });
+
+  it("a new pairing starts a fresh read while the previous one finishes", async () => {
+    pairing = "device-a";
+    go(true);
+    const first = open();
+    pairing = "device-b";
+    go(true);
+    const next = open();
+    await expect(first).rejects.toThrow();
+    expect((await next).session.state.status).not.toBe("closed");
+    expect(sent.filter((each) => each.type === "readApp")).toHaveLength(2);
+  });
+
+  it("opening an app resumes an earlier entry under its original write id", async () => {
+    const key = await leave();
+    const { pairing: _made, ...entry } = JSON.parse(kept.get(key)!);
+    kept.set(key, JSON.stringify(entry));
+    await sendKeptEntries(bridge);
+    expect(sent).toEqual([]);
+    await open();
+    await settled();
+    expect(writes()).toMatchObject([{ writeId: entry.id }]);
+    expect(kept.size).toBe(0);
+  });
+
   it("#7832: a send interrupted by a disconnect resumes only for the same pairing", async () => {
     pairing = "device-a";
     go(true);
@@ -501,38 +737,36 @@ describe("the entries an earlier start left waiting", () => {
     ]);
   });
 
-  it("#7832: an app still on screen accepts entries after pairing again", async () => {
+  it("#7832: an app still on screen accepts entries in its new session after pairing again", async () => {
     pairing = "device-a";
     go(true);
     const app = await open();
     const release = drawApp(app, engine, id);
-    const frame = app.session.open(() => {});
     await settled();
     pairing = "device-b";
     go(true);
-    expect(app.session.state.status).toBe("ready");
-    frame.receive({ appWrite: add });
-    await settled();
-    expect(writes()).toHaveLength(1);
-    expect(app.session.state.pending).toBe(0);
+    expect(app.session.state.status).toBe("closed");
     release();
+    const next = await open();
+    next.session.open(() => {}).receive({ appWrite: add });
+    await settled();
+    expect(writes()).toMatchObject([{ pairingId: "device-b" }]);
+    expect(next.session.state.pending).toBe(0);
   });
 
-  it("#7832: after pairing again, leaving the app stops its session and keeps waiting entries", async () => {
+  it("#7832: pairing again closes the drawn session and keeps its waiting entries", async () => {
     pairing = "device-a";
     go(true);
     const app = await open();
     const release = drawApp(app, engine, id);
     await settled();
-    pairing = "device-b";
-    go(true);
     go(false);
     app.session.open(() => {}).receive({ appWrite: add });
     expect(kept.size).toBe(1);
     const waiting = [...kept];
-    release();
-    await settled();
+    pairing = "device-b";
     go(true);
+    release();
     await settled();
     expect(app.session.state.status).toBe("closed");
     expect(writes()).toEqual([]);

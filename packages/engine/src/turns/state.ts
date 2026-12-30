@@ -43,6 +43,7 @@ import { forgetAgain } from "./again-kept.ts";
 import { runsOnOf } from "./runs-on.ts";
 import { T3_CALL_OF_ITEM, toT3Call } from "../t3code/record.ts";
 import {
+  isMessageSendId,
   recoveryOf,
   runReport,
   serviceOfCall,
@@ -453,6 +454,7 @@ type TurnView = Pick<
   | "tasksAtWork"
   | "turnsAt"
   | "turnOfMessage"
+  | "retriesAfterMove"
   | "sentElsewhere"
   | "lastTurn"
   | "turnBefore"
@@ -552,6 +554,28 @@ export function turnView(db: DatabaseSync): TurnView {
            SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id) ORDER BY rowid LIMIT 1`,
         messageId,
       ),
+    retriesAfterMove: (taskId, commandId, again) => {
+      // Older apps identify the original only by the command id. Check that prefix only
+      // for failures elsewhere. A missing subscription on an old turn proves no move.
+      // The usage-limit card names the new plan before Try again, even in older apps.
+      // It never confirms a move to another computer.
+      if (again === undefined && !isMessageSendId(commandId)) return false;
+      return stmt(
+        db,
+        `SELECT turns.message_id FROM turns
+         JOIN tasks ON tasks.id = turns.task_id JOIN bots ON bots.id = tasks.bot_id
+         WHERE turns.task_id = ?1 AND turns.status = 'failed'
+           AND (?2 IS NULL OR turns.message_id = ?2)
+           AND (turns.works_on IS NOT bots.works_on
+             OR (turns.failure_kind IS NOT 'usage-limit'
+               AND turns.subscription_id <> COALESCE(bots.subscription, bots.agent)))`,
+      )
+        .all(taskId, again ?? null)
+        .some(
+          (row) =>
+            again !== undefined || commandId.startsWith(sendAgainPrefix(String(row.message_id))),
+        );
+    },
     // Asked once for the task, never once a message: a long chat has thousands.
     sentElsewhere: (taskId) =>
       stmt(

@@ -734,6 +734,8 @@ export const APP_DECIDERS: Record<string, Decider> = {
     const app = state.removedApp(payload.appId);
     if (app === undefined) return { refused: APP_GONE };
     if (state.movingBots.has(app.botId)) return { refused: APP_BOT_MOVING };
+    if (payload.removedAt !== undefined && payload.removedAt !== app.removedAt)
+      return { refused: "This app was restored and deleted again. Check it before restoring it." };
     if (app.fileId !== null && state.pageKept(app.fileId)) return { refused: APP_PAGE_KEPT };
     return only({ kind: "app.restored", payload: { appId: app.id } }, ...pageChange(app, true));
   },
