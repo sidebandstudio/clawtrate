@@ -65,9 +65,19 @@ test.describe("Widgets in chat", () => {
   test("#7457: removing a widget asks once and can be cancelled", async ({ page }) => {
     await openFixture(page, chat + "chat");
     const remove = card(page).getByRole("button", { name: "Remove" });
-    await remove.click();
+    const cancel = card(page).getByRole("button", { name: "Cancel" });
+    await remove.press("Enter");
     await expect(card(page).getByText("Remove Squat?")).toBeVisible();
-    await card(page).getByRole("button", { name: "Cancel" }).click();
+    await expect(cancel).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(remove).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(cancel).toHaveCount(0);
+    await expect(remove).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(cancel).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(remove).toBeFocused();
     await remove.click();
     expect(await sentStamp(page, "removeWidget")).toBeNull();
     await remove.click();

@@ -5,7 +5,7 @@ import {
   type ShownWidget,
   type WidgetSummary,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { watchShown } from "../appearance/on-screen.ts";
 import { useClawtrateSelector } from "../bridge.tsx";
 import { useCardEnv, useMinuteClock } from "../cards/context.tsx";
@@ -73,6 +73,13 @@ function Preview({ entry, readOnly }: { entry: WidgetSummary; readOnly: boolean 
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const { name } = entry.widget;
+  const first = useRef<HTMLButtonElement>(null);
+  const wasAsking = useRef(false);
+  useLayoutEffect(() => {
+    if (asking || wasAsking.current) first.current?.focus({ preventScroll: true });
+    wasAsking.current = !!asking;
+  }, [asking]);
+
   async function remove(stamp: GatewayStamp) {
     setBusy(true);
     try {
@@ -86,7 +93,15 @@ function Preview({ entry, readOnly }: { entry: WidgetSummary; readOnly: boolean 
   }
   return (
     <section className="app-card widget-card" aria-label={`Widget: ${name}`}>
-      <div className="app-card-head">
+      <div
+        className="app-card-head"
+        onKeyDown={(event) => {
+          if (!asking || busy || event.key !== "Escape") return;
+          event.preventDefault();
+          event.stopPropagation();
+          setAsking(null);
+        }}
+      >
         <div className="widget-heading">
           <div className="app-card-name">{asking && mayRemove ? `Remove ${name}?` : name}</div>
           <div className="app-card-note" role={refused ? "alert" : undefined}>
@@ -100,6 +115,7 @@ function Preview({ entry, readOnly }: { entry: WidgetSummary; readOnly: boolean 
           (asking ? (
             <>
               <button
+                ref={first}
                 type="button"
                 className="button"
                 data-size="sm"
@@ -121,6 +137,7 @@ function Preview({ entry, readOnly }: { entry: WidgetSummary; readOnly: boolean 
             </>
           ) : (
             <button
+              ref={first}
               type="button"
               className="button"
               data-size="sm"
