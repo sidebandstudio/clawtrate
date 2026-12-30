@@ -1716,7 +1716,15 @@ export function Composer({
                   gap: S["space-1"],
                 }}
               >
-                <Txt testID="link-offer" size={S["text-sm"]} style={{ flexGrow: 1, flexShrink: 1 }}>
+                <Txt
+                  testID="link-offer"
+                  size={S["text-sm"]}
+                  style={{
+                    flexGrow: 1,
+                    flexShrink: 1,
+                    ...(accessibilitySize(fontScale) && { width: "100%" }),
+                  }}
+                >
                   {linkOffer}
                 </Txt>
                 <Button
