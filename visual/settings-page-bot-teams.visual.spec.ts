@@ -25,6 +25,7 @@ const ENGINE = `scene=main&${OTTO_DISK}&access=admin&panel=closed&engine=on`;
 /** What another window, or the engine, changed while the page is open. */
 type Changed =
   | "pip-removed"
+  | "helper-menus"
   | "helper-paused"
   | "teams-unknown"
   | "keeps-none"
@@ -38,6 +39,8 @@ const changes = (page: Page, what: Changed) =>
     const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
     clawtrateFixture.setState((state) => {
       const { botTeams = [], ...rest } = state;
+      if (what === "helper-menus")
+        return { ...state, connection: { ...state.connection, botTeamPause: true } };
       if (what === "helper-paused")
         return {
           ...state,
@@ -148,15 +151,34 @@ for (const [size, theme] of [
   test.describe(`bot teams ${size.name} ${theme}`, () => {
     test.use(contextFor(size, theme));
 
-    test("#8111: the team shows who is paused and offers Resume only with permission", async ({
+    test("#8111: Pause is in the helper menu and only a paused helper shows Resume", async ({
       page,
     }) => {
       const settings = await open(page, theme, "one");
       const roles = settings.getByTestId("team-roles");
       await expect(roles.getByRole("button")).toHaveCount(0);
+      await changes(page, "helper-menus");
+      const more = roles.getByRole("button", { name: "More for Otto" });
+      await expect(more).toBeVisible();
+      await expect(roles.getByRole("button", { name: /^Pause/ })).toHaveCount(0);
+      await expect(roles.getByRole("button", { name: "More for Pip" })).toHaveCount(0);
+      await shot(page, "helper-menus");
+      await more.click();
+      const menu = page.getByRole("menu", { name: "More for Otto" });
+      const pause = menu.getByRole("menuitem", { name: "Pause", exact: true });
+      await expect(pause).toBeFocused();
+      await expect(more).toHaveAttribute("aria-expanded", "true");
+      await shot(page, "helper-pause-menu");
+      await page.keyboard.press("Escape");
+      await expect(more).toBeFocused();
+      await expect(more).toHaveAttribute("aria-expanded", "false");
+      await more.click();
+      await settings.getByText("How they work", { exact: true }).click();
+      await expect(menu).toHaveCount(0);
       await changes(page, "helper-paused");
+      await expect(more).toHaveCount(0);
       await expect(roles.getByRole("button", { name: "Resume Otto in this team" })).toBeVisible();
-      await expect(roles.getByRole("button", { name: "Pause Marlow in this team" })).toBeVisible();
+      await expect(roles.getByRole("button", { name: "More for Marlow" })).toBeVisible();
       await expect(roles.getByRole("button")).toHaveCount(2);
       await shot(page, "helper-paused");
       await changes(page, "member");

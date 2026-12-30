@@ -17,7 +17,7 @@
     - text: Find homes that fit the buyer's brief.
     - button "Resume Otto in this team": Resume
     - text: Marlow Compare asking prices with nearby sales.
-    - button "Pause Marlow in this team": Pause
+    - button "More for Marlow"
     - text: Example task Compare 14 Willow Lane with recent sales and tell me whether to book a tour.
     - button "Try in chat"
   - group "Collaboration":

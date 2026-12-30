@@ -30,6 +30,8 @@ import {
   useState,
   type RefObject,
 } from "react";
+import { createPortal } from "react-dom";
+import { Menu } from "../Menu.tsx";
 import { composing } from "../held-keys.ts";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateSelector, useClawtrateState } from "../bridge.tsx";
@@ -44,6 +46,7 @@ import {
   EditIcon,
   LockIcon,
   MessageIcon,
+  MoreIcon,
   PlusIcon,
   SparkIcon,
   TryIcon,
@@ -622,7 +625,7 @@ export function BotTeamsSection({
               <SettingsCard testId="team-roles">
                 {rows.map((row) => (
                   <TeamBot
-                    key={row.botId}
+                    key={`${team.id}:${row.botId}`}
                     row={row}
                     lead={lead}
                     busy={busy}
@@ -775,6 +778,79 @@ export function BotTeamsSection({
   );
 }
 
+/** Keep one button in the row so the keyboard stays there when Pause becomes Resume. */
+function HelperActions({
+  name,
+  paused,
+  busy,
+  onChange,
+}: {
+  name: string;
+  paused: boolean;
+  busy: boolean;
+  onChange: () => void;
+}) {
+  const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
+  const more = `More for ${name}`;
+  const close = (refocus: boolean) => {
+    if (refocus) trigger?.focus();
+    setTrigger(null);
+  };
+  // Another device can pause the bot while this menu is open.
+  useLayoutEffect(() => {
+    if (paused && trigger) {
+      trigger.focus();
+      setTrigger(null);
+    }
+  }, [paused, trigger]);
+  const rect = trigger?.getBoundingClientRect();
+  return (
+    <>
+      <button
+        type="button"
+        className={paused ? "button" : "icon-button"}
+        data-size={paused ? "sm" : undefined}
+        aria-label={paused ? `Resume ${name} in this team` : more}
+        aria-disabled={busy || undefined}
+        aria-haspopup={paused ? undefined : "menu"}
+        aria-expanded={paused ? undefined : trigger !== null}
+        onClick={({ currentTarget }) => {
+          if (busy) return;
+          if (paused) onChange();
+          else setTrigger(trigger ? null : currentTarget);
+        }}
+      >
+        {paused ? "Resume" : <MoreIcon />}
+      </button>
+      {trigger &&
+        rect &&
+        !paused &&
+        createPortal(
+          <Menu
+            label={more}
+            className="b-menu"
+            trigger={trigger}
+            fitWindow
+            style={{ right: Math.max(8, innerWidth - rect.right), top: rect.bottom + 6 }}
+            entries={[
+              {
+                kind: "item",
+                label: "Pause",
+                disabled: busy,
+                onSelect: () => {
+                  close(true);
+                  onChange();
+                },
+              },
+            ]}
+            onClose={close}
+          />,
+          document.body,
+        )}
+    </>
+  );
+}
+
 function TeamBot({
   row,
   lead,
@@ -786,18 +862,8 @@ function TeamBot({
   busy: boolean;
   onPause: (() => void) | null;
 }) {
-  const action = row.paused ? "Resume" : "Pause";
   const control = onPause && (
-    <button
-      type="button"
-      className="button"
-      data-size="sm"
-      aria-label={`${action} ${row.name} in this team`}
-      aria-disabled={busy}
-      onClick={onPause}
-    >
-      {action}
-    </button>
+    <HelperActions name={row.name} paused={row.paused === true} busy={busy} onChange={onPause} />
   );
   if (row.bot === null)
     return (
