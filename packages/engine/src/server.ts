@@ -2413,6 +2413,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       connection.botTeams,
       connection.apps,
       connection.appsStay,
+      connection.widgets,
       needsWidgets(connection),
       seesTunnel(connection),
       lan !== undefined && seesLan(connection),
