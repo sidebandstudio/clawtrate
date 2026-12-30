@@ -1542,6 +1542,7 @@ function Screens({
   ) : inRoutines ? (
     <Routines
       onDeleted={deletions.show}
+      onDeleteFailed={deletions.failed}
       state={state}
       bot={null}
       id={null}
@@ -2036,6 +2037,7 @@ function Screens({
                       routineBot !== undefined && (
                         <Routines
                           onDeleted={deletions.show}
+                          onDeleteFailed={deletions.failed}
                           pane={sections && place.botId === null ? "detail" : undefined}
                           state={state}
                           bot={routineBot}
@@ -2263,7 +2265,13 @@ function Screens({
         {workClient &&
           deletions.notices.map((notice, index) => (
             <DeleteNotice
-              key={"change" in notice.deleted ? notice.deleted.change : notice.deleted.sheet}
+              key={
+                "change" in notice.deleted
+                  ? notice.deleted.change
+                  : "sheet" in notice.deleted
+                    ? notice.deleted.sheet
+                    : notice.deleted.failureId
+              }
               {...notice}
               onResult={deletions.result}
               work={workClient}

@@ -49,7 +49,7 @@ import * as Haptics from "expo-haptics";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, Alert, useWindowDimensions, View } from "react-native";
 import type { DeletedRoutine } from "../components/DeleteNotice.tsx";
-import { useRoutineDelete } from "../components/DeleteRoutineSheet.tsx";
+import { type RoutineDeleteFailed, useRoutineDelete } from "../components/DeleteRoutineSheet.tsx";
 import { HelpSheet } from "../components/HelpSheet.tsx";
 import { PlusIcon } from "../components/icons.tsx";
 import { RoutineEditor, type RoutineEditorTarget } from "../components/RoutineEditor.tsx";
@@ -120,6 +120,7 @@ export function Routines({
   pane,
   onRoutine,
   onDeleted,
+  onDeleteFailed: failed,
   onTask,
   backSwipe,
   covered = false,
@@ -134,6 +135,7 @@ export function Routines({
   listBackLabel?: string;
   onRoutine: (id: string, botId?: string) => void;
   onDeleted?: (deleted: DeletedRoutine) => void;
+  onDeleteFailed?: RoutineDeleteFailed;
   /** Opens a task's chat; at the run whose turn is `runId`, when given. */
   onTask?: (target: { botId: string; key: string }, runId?: string) => void;
   backSwipe?: SwipeBackProps;
@@ -231,7 +233,7 @@ export function Routines({
       front.current = undefined;
     };
   }, [covered, id]);
-  const { remove: openDelete, sheet } = useRoutineDelete(state, now, (removed, undo) => {
+  const { remove: openDelete, sheet } = useRoutineDelete(state, now, failed, (removed, undo) => {
     const { botId, id: removedId, name } = removed;
     const { gatewayId, pairingId } = connection;
     drafts.setRoutine({ gatewayId, pairingId, botId, id: removedId }, null);

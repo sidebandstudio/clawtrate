@@ -1,4 +1,10 @@
-import { gatewayStamp, sameStamp, type ClawtrateState, type Routine } from "@clawtrate/core";
+import {
+  gatewayStamp,
+  sameStamp,
+  type ClawtrateState,
+  type GatewayStamp,
+  type Routine,
+} from "@clawtrate/core";
 import { type ComponentRef, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   AccessibilityInfo,
@@ -24,6 +30,11 @@ import { Button, SHEET_TURNS, Txt } from "./ui.tsx";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+const couldntDelete = "Couldn't delete it.";
+const unanswered = (who: string) => `${who} didn't answer. This routine may have been deleted.`;
+
+export type RoutineDeleteFailed = (stamp: GatewayStamp, name: string, text: string) => void;
+
 type Question = {
   routine: Routine;
   listedOn: number;
@@ -35,6 +46,7 @@ type Question = {
 export function useRoutineDelete(
   state: ClawtrateState,
   now: number,
+  onDeleteFailed: RoutineDeleteFailed | undefined,
   onDeleted: (routine: Routine, undo?: { change: string; until: number }) => void,
 ) {
   const { send, client, redact } = useRuntime();
@@ -46,8 +58,14 @@ export function useRoutineDelete(
   const stamp = gatewayStamp(connection);
   const admin = canManage(connection);
   const immediate = deletesAtOnce(connection);
+  const who = atStart(redact(machineName(connection)));
+  const mounted = useRef(false);
   useLayoutEffect(() => {
+    mounted.current = true;
     setQuestions([]);
+    return () => {
+      mounted.current = false;
+    };
   }, [connection.gatewayId, connection.target]);
 
   // A second row can answer while the first is still asking what to do.
@@ -96,15 +114,22 @@ export function useRoutineDelete(
       return;
     }
     if (!here()) return;
-    if (result.status === "conflict") ask({ routine: result.current, listedOn, changed: true });
-    else if (result.status === "unknown") ask({ routine, listedOn, status: "unknown" });
-    else
-      ask({
-        routine,
-        listedOn,
-        changed: question?.changed ?? false,
-        error: result.status === "not-sent" ? notSentDelete(result.reason) : redact(result.error),
-      });
+    const report = (next: Question, text: string) => {
+      if (mounted.current) ask(next);
+      else onDeleteFailed?.(stamp, routine.name, text);
+    };
+    if (result.status === "conflict")
+      report({ routine: result.current, listedOn, changed: true }, DELETE_CHANGED);
+    else if (result.status === "unknown")
+      report({ routine, listedOn, status: "unknown" }, unanswered(who));
+    else {
+      const error =
+        result.status === "not-sent" ? notSentDelete(result.reason) : redact(result.error);
+      report(
+        { routine, listedOn, changed: question?.changed ?? false, error },
+        `${couldntDelete} ${error}`,
+      );
+    }
   };
   const remove = (routine: Routine) => {
     if (!admin || question) return;
@@ -122,7 +147,10 @@ export function useRoutineDelete(
       else if (fresh === null) {
         close(routine.id);
         onDeleted(routine);
-      } else ask({ routine: fresh, listedOn, status: "present" });
+      } else {
+        // Checking only establishes presence. Delete again must guard the version they saw.
+        ask({ routine, listedOn, status: "present" });
+      }
     } catch (failure) {
       if (here()) ask({ routine, listedOn, status: "unknown", error: redact(errorText(failure)) });
     } finally {
@@ -138,7 +166,7 @@ export function useRoutineDelete(
         connected={connection.status === "connected"}
         canDelete={canDelete}
         now={now}
-        who={atStart(redact(machineName(connection)))}
+        who={who}
         immediate={immediate}
         close={() => {
           if (!sending.current.has(question.routine.id)) close(question.routine.id);
@@ -265,7 +293,7 @@ function DeleteRoutineSheet({
                 >
                   <Txt accessibilityRole="alert">
                     {needsCheck
-                      ? `${who} didn't answer. This routine may have been deleted.`
+                      ? unanswered(who)
                       : `${who} still lists this routine. The delete may still arrive.`}
                     {error ? ` Couldn't check: ${error}` : ""}
                   </Txt>
@@ -282,7 +310,7 @@ function DeleteRoutineSheet({
                   >
                     <Txt accessibilityRole="alert" color="danger">
                       <Txt weight="strong" color="danger">
-                        Couldn&apos;t delete it.
+                        {couldntDelete}
                       </Txt>{" "}
                       {error}
                     </Txt>

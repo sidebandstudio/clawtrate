@@ -25,6 +25,7 @@ export type DeletedRoutine = {
 
 type Deletion =
   | DeletedRoutine
+  | { failureId: string; name: string; stamp: GatewayStamp }
   | {
       sheet: string;
       botId: string;
@@ -52,7 +53,13 @@ export function useDeleteNotices(gatewayId: string | null) {
       }
       return all.map((each) => (each.deleted === deleted ? { deleted } : each));
     });
-  return { notices, show, dismiss, result };
+  const failureId = useRef(0);
+  const failed = (stamp: GatewayStamp, name: string, text: string) =>
+    result(
+      { stamp, name, failureId: `failure-${++failureId.current}` },
+      { text: `“${name}”: ${text}`, tone: "danger", again: false },
+    );
+  return { notices, show, dismiss, result, failed };
 }
 
 export function DeleteNotice({
@@ -141,7 +148,12 @@ export function DeleteNotice({
     onResult?.(deleted, next);
   };
   const restore = async () => {
-    if (restoring.current || client.state.connection.gatewayId !== stamp.gatewayId) return;
+    if (
+      "failureId" in deleted ||
+      restoring.current ||
+      client.state.connection.gatewayId !== stamp.gatewayId
+    )
+      return;
     if ("botId" in deleted && work.bot(deleted.botId)?.status !== "removed") return;
     if (routine && Date.now() >= routine.until) return onDismiss();
     restoring.current = true;

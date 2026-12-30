@@ -181,6 +181,7 @@ let view: ReactTestRenderer | undefined;
 const send = vi.fn<(command: BridgeCommand) => Promise<unknown>>();
 const onBack = vi.fn();
 const onDeleted = vi.fn();
+const onDeleteFailed = vi.fn();
 const onRoutine = vi.fn();
 const onTask = vi.fn();
 
@@ -192,6 +193,7 @@ afterEach(async () => {
   send.mockReset();
   onBack.mockReset();
   onDeleted.mockReset();
+  onDeleteFailed.mockReset();
   onRoutine.mockReset();
   onTask.mockReset();
 });
@@ -216,6 +218,7 @@ async function render(
         now: NOW,
         onBack,
         onDeleted,
+        onDeleteFailed,
         onRoutine,
         onTask,
       }),
@@ -921,14 +924,14 @@ it("#8240: an unanswered Delete survives reconnect and Check now stays on the sa
     id: routine.id,
     stamp: { gatewayId: "engine-alder", target: 7 },
   });
-  expect(textOf(byId("routine-delete-title"))).toContain("Updated");
+  expect(textOf(byId("routine-delete-title"))).toContain(routine.name);
   send.mockResolvedValueOnce({ status: "unknown" });
   await press("routine-delete-confirm");
   expect(send).toHaveBeenLastCalledWith(
     expect.objectContaining({
       type: "removeRoutine",
       id: routine.id,
-      ifChange: "updated",
+      ifChange: routine.change,
       listedOn: 5,
     }),
   );
@@ -938,6 +941,60 @@ it("#8240: an unanswered Delete survives reconnect and Check now stays on the sa
   await act(async () => check({ nativeEvent: {} }));
   expect(send).toHaveBeenCalledTimes(calls);
 });
+
+it("#8240: Delete again checks the original guard before asking about changed instructions", async () => {
+  const routine = { ...initialRoutine, change: "original" };
+  const current = { ...routine, change: "updated", text: "Read next week's notes." };
+  const state = fixture({ routines: [routine] });
+  state.connection.routineRestore = state.connection.routineGuards = true;
+  send.mockResolvedValue(EMPTY_RUNS);
+  await render(state, routine.id);
+  send.mockResolvedValueOnce({ status: "unknown" });
+  await press("routine-delete");
+  send.mockResolvedValueOnce(current);
+  await press("routine-delete-check-button");
+  send.mockImplementationOnce(async (command) =>
+    command.type === "removeRoutine" && command.ifChange === current.change
+      ? { status: "removed" }
+      : { status: "conflict", current },
+  );
+  await press("routine-delete-confirm");
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ type: "removeRoutine", ifChange: routine.change }),
+  );
+  expect(textOf(byId("routine-delete-changed"))).toContain("This routine changed.");
+  send.mockResolvedValueOnce({ status: "removed" });
+  await press("routine-delete-confirm");
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ type: "removeRoutine", ifChange: current.change }),
+  );
+});
+
+it.each([
+  [{ status: "refused", error: "No longer allowed." }, "Couldn't delete it. No longer allowed."],
+  [{ status: "unknown" }, "This Mac didn't answer. This routine may have been deleted."],
+] as const)(
+  "#8240: after Back a late %j gets a line outside the routine page",
+  async (result, line) => {
+    const state = fixture();
+    state.connection.routineRestore = true;
+    send.mockResolvedValue(EMPTY_RUNS);
+    await render(state, initialRoutine.id);
+    const reply = deferred<unknown>();
+    send.mockReturnValueOnce(reply.promise);
+    await press("routine-delete");
+    await act(async () => view!.unmount());
+    view = undefined;
+    await act(async () => reply.resolve(result));
+    expect(onDeleteFailed).toHaveBeenCalledExactlyOnceWith(
+      { gatewayId: "engine-alder", target: 7 },
+      initialRoutine.name,
+      line,
+    );
+    expect(onDeleted).not.toHaveBeenCalled();
+    expect(onBack).not.toHaveBeenCalled();
+  },
+);
 
 it("#8240: a refusal after losing permission is shown without offering a second Delete", async () => {
   const state = fixture();

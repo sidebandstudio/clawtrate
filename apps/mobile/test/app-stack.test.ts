@@ -607,6 +607,7 @@ vi.mock("../src/screens/Routines.tsx", async () => {
       onBack,
       onRoutine,
       onDeleted,
+      onDeleteFailed,
       onTask,
       barActions,
     }: ComponentProps<typeof Routines>) =>
@@ -618,6 +619,7 @@ vi.mock("../src/screens/Routines.tsx", async () => {
           pane,
           onBack,
           onDeleted,
+          onDeleteFailed,
           onPress: () => onRoutine("tidy"),
           onTask: () => onTask?.(first),
         },
@@ -1855,6 +1857,21 @@ describe("Undo after deleting a routine", () => {
     expect(say).not.toHaveBeenCalled();
     await press(shown(root, "Settings"), "onClose");
     expect(say).toHaveBeenCalledExactlyOnceWith("Put back “Tidy” for Spruce", { queue: true });
+  });
+
+  it("#8240: a delete failure after Back speaks once without Undo and leaves the previous Undo intact", async () => {
+    const { root, stamp, undo, words } = await deleted();
+    const failed = shown(root, "Routines").props.onDeleteFailed;
+    await back(root);
+    const say = vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions);
+    say.mockClear();
+    await act(async () => failed(stamp, "Other", "Couldn't delete it. Full."));
+    expect(words()).toBe("“Other”: Couldn't delete it. Full.");
+    expect(say).toHaveBeenCalledExactlyOnceWith(words(), { queue: true });
+    expect(undo()).toBeUndefined();
+    await press(host(root, "Button").find((each) => each.props.label === "Dismiss")!);
+    expect(words()).toBe("Deleted “Tidy” for Spruce");
+    expect(undo()).toBeDefined();
   });
 
   it("#8240: a late refusal takes the line until dismissed and the newer Undo still works", async () => {
