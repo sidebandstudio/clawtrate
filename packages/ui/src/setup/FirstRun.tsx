@@ -306,7 +306,7 @@ const isOff = (row: EngineAgent): boolean =>
   row.state !== "looking";
 
 /** An agent that needs nothing more here: signed in, or its free models are chosen. */
-const isReady = (row: EngineAgent | undefined): boolean =>
+export const isReady = (row: EngineAgent | undefined): boolean =>
   row !== undefined && !isOff(row) && (row.state === "ready" || row.freeModels === "chosen");
 
 /** The engine found free models or offers a way to install OpenCode. */
@@ -1914,10 +1914,7 @@ export function FirstRun({
       second = (
         <Step n={2} at="now" title={W.useFreeModels} line={W.freeModelsLine}>
           {fromNewBot && (
-            <p className="fr-line">
-              Free models will be available to all bots on {computer}. To use one for this bot,
-              choose OpenCode when you return to Runs on.
-            </p>
+            <p className="fr-line">Free models will be available to all bots on {computer}.</p>
           )}
           {refused && (
             <p className="fr-line" role="alert">

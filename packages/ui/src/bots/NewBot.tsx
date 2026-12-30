@@ -132,7 +132,7 @@ import {
   unsentDraft,
   type UnsentDraft,
 } from "./first-request-window.ts";
-import { AgentUpdate } from "../setup/FirstRun.tsx";
+import { AgentUpdate, isReady } from "../setup/FirstRun.tsx";
 import { FirstRequestField } from "./FirstRequestField.tsx";
 import { asksNotYetFact } from "@clawtrate/engine/ask-words";
 import { AskFirstChoice } from "./AskFirstChoice.tsx";
@@ -327,6 +327,7 @@ export function NewBot({
   onClose,
   onCreated,
   canSetUp = false,
+  setUp = null,
 }: {
   state: ClawtrateState;
   /** Unused: it named the gateway's admin request and Connect page. */
@@ -350,9 +351,14 @@ export function NewBot({
   ) => void;
   /** Whether this person may set the engine's agents up: Set up where no account is. */
   canSetUp?: boolean;
+  setUp?: EngineAgentKind | null;
 }) {
   const bridge = useBridge();
   const { accounts, bots, connection, botHomes, botHomeId } = state;
+  // Setup can finish before its subscription and models arrive. Only this return may pick it.
+  const [waitingFor, setWaitingFor] = useState(() =>
+    isReady(state.engineAgents?.find((row) => row.agent === setUp)) ? setUp : null,
+  );
   const [draft, setDraftState] = useState<Draft>(() =>
     first
       ? {
@@ -573,6 +579,7 @@ export function NewBot({
     chosen ? providerName(chosen, accounts.accounts) : undefined;
   const nameAt = (id: string | null) => nameOf(accounts.accounts.find((each) => each.id === id));
   const chooseFirstAccount = (account: string) => {
+    setWaitingFor(null);
     if (stuck) attemptDone(stuck, first);
     setSignedIn(account);
     keepFirstDraft({ ...draft, named: nameAt(account) }, account);
@@ -605,6 +612,7 @@ export function NewBot({
     });
   const chooseHome = async (id: string) => {
     if (pending.current || (id === homeId && canSubmitHere)) return;
+    setWaitingFor(null);
     // Back on the same machine, what was chosen or sent there stays as shown.
     setDraft((was) => ({ ...was, homeId: id, ...(id === homeId ? {} : unchosen) }));
     setCreateRefused(null);
@@ -1059,6 +1067,7 @@ export function NewBot({
   const permitted = draft.permissions ?? NEW_BOT_ASKS;
 
   function choose(value: string, preset?: true) {
+    if (!preset) setWaitingFor(null);
     const nextProvider = providerOf(value);
     const next = withModelsOf(accounts, value);
     // One chosen from a list stays only where the next subscription lists it too.
@@ -1127,7 +1136,19 @@ export function NewBot({
     accounts.status === "ready"
       ? startingPlan(accounts, computer, clock)
       : null;
-  if (preset !== null && preset !== draft.account) choose(preset, true);
+  const installed =
+    waitingFor && !holding && canSubmitHere && showAccounts && accounts.status === "ready" && admin
+      ? accounts.accounts.find(
+          (each) =>
+            each.provider === waitingFor &&
+            isAgentsOwn(each) &&
+            newBotState(each, computer) === null,
+        )
+      : null;
+  if (installed) {
+    if (first) chooseFirstAccount(installed.id);
+    else choose(installed.id);
+  } else if (preset !== null && preset !== draft.account) choose(preset, true);
 
   // Only the plan list scrolls to the chosen plan.
   const options = useRef<HTMLDivElement>(null);

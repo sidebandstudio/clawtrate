@@ -107,6 +107,7 @@ async function open(start: ClawtrateState, canSetUp = true) {
   } as unknown as ClawtrateBridge;
   function Shown({ state }: { state: ClawtrateState }) {
     const [newBot, setNewBot] = useState(true);
+    const [setUp, setAgent] = useState<EngineAgentKind | null>(null);
     const [page, setPage] = useState<AgentsPage | null>(null);
     useEffect(
       () =>
@@ -126,13 +127,14 @@ async function open(start: ClawtrateState, canSetUp = true) {
         opened: page.open,
         onStart: () => {},
         onClose: () => {
+          setAgent(page.open);
           setPage(null);
           setNewBot(true);
         },
       });
     return newBot
       ? createElement(NewBot, {
-          ...{ state, canSetUp, onCreated: () => {} },
+          ...{ state, canSetUp, setUp, onCreated: () => {} },
           onClose: () => setNewBot(false),
         })
       : null;
@@ -237,7 +239,7 @@ it("#6980: Set up goes while the computer is away, and where its setup page has 
   expect(at.setUp()).toBeDefined();
 });
 
-it("#6980: back from Set up, the words and choices are as they were, and the agent can be chosen once ready, never by itself", async () => {
+it("#8095: back from successful setup, Runs on selects that agent and keeps the rest of the draft", async () => {
   typed();
   const at = await open(stateOf("not-found"));
   const kept = () =>
@@ -250,16 +252,39 @@ it("#6980: back from Set up, the words and choices are as they were, and the age
   expect(at.all((props) => props["data-value"] === CODEX)).toEqual([]);
   await at.now(stateOf("ready"));
   await at.press(at.button("Done"));
-  expect(at.chosen()).toEqual([CODEX]);
+  expect(at.chosen()).toEqual([OPENCODE]);
   expect(kept()).toBe(before);
   expect(at.setUp()).toBeUndefined();
   expect(at.radio(OPENCODE).props["aria-disabled"]).toBeUndefined();
-  await at.press(at.radio(OPENCODE));
-  expect(at.chosen()).toEqual([OPENCODE]);
   // The name and the job, on the step before.
   await at.press(at.all((props) => props["aria-label"] === "Back to the picture")[0]);
   expect(at.all((props) => props.id === "b-name", "input")[0]!.props.value).toBe("Ada");
   expect(at.all((props) => props.id === "b-job", "textarea")[0]!.props.value).toBe("Plans trips.");
+});
+
+it("#8095: leaving setup unfinished keeps the previous choice even if the agent becomes ready later", async () => {
+  typed();
+  const at = await open(stateOf("not-found"));
+  await at.press(at.setUp());
+  await at.press(at.button("Done"));
+  await at.now(stateOf("ready"));
+  expect(at.chosen()).toEqual([CODEX]);
+});
+
+it("#8095: a late subscription list selects the agent just set up unless the person has chosen since", async () => {
+  for (const manual of [false, true]) {
+    typed();
+    const start = stateOf("not-found");
+    const ready = stateOf("ready");
+    const at = await open(start);
+    await at.press(at.setUp());
+    await at.now({ ...ready, accounts: start.accounts });
+    await at.press(at.button("Done"));
+    expect(at.chosen()).toEqual([CODEX]);
+    if (manual) await at.press(at.radio(CODEX));
+    await at.now(ready);
+    expect(at.chosen()).toEqual([manual ? CODEX : OPENCODE]);
+  }
 });
 
 it("#6980: an agent with several subscriptions has Set up once, and a screen that gives no way there has none", async () => {
