@@ -936,7 +936,7 @@ function plainPhrase(text: string, decode = false): string {
   text = text.replace(/\r\n?/g, "\n");
   if (text.includes("```") || text.includes("~~~")) {
     let fence = "";
-    text = text.replace(/^[ \t]*(`{3,}|~{3,})(.*)$|^.+$/gm, (line, marks: string, rest: string) => {
+    text = text.replace(/^ {0,3}(`{3,}|~{3,})(.*)$|^.+$/gm, (line, marks: string, rest: string) => {
       if (!marks) return fence ? "" : line;
       if (!fence) fence = marks;
       else if (marks.startsWith(fence) && !rest.trim()) fence = "";

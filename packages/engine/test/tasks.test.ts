@@ -1143,6 +1143,7 @@ describe("text cut short", () => {
 
   it("#8460: Search keeps the words after indentation and leaves reference labels alone", () => {
     expect(found("    code\nTry **pear** today", "Try pear today")).toBeDefined();
+    expect(found("    ```js\n    ```ts\nTry **pear** today", "Try pear today")).toBeDefined();
     expect(found("Try **pear** today\n[g]: /go", "pear today [g]: /go")).toBeDefined();
     expect(found("See [green][g] today.\n\n`a\n[g]: /go\nb`", "See green today")).toBeUndefined();
   });
