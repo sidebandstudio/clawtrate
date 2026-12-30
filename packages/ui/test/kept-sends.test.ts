@@ -1744,6 +1744,29 @@ it("#6634: the next draft stays untagged when the app chat reopens", async () =>
   await again.close();
 });
 
+it.each(["before", "after"])(
+  "#8352: an app removed from an empty box %s another window writes about it stays off",
+  async (when) => {
+    const engine = engineId();
+    const home = `engine:${engine}|t1`;
+    const at = await box(engine, () => ({ messageId: "sent" }), QUIET, true, "garden");
+    if (when === "before") await at.remove("Garden");
+    kept.set(ENTRY + home, entryValue("Add a chart", null));
+    kept.set(`clawtrate.draft-app.${home}`, "garden");
+    if (when === "after") await at.remove("Garden");
+    expect(at.value()).toBe("");
+    await at.type("Another thing");
+    expect(keptDraft(home)).toBe("Add a chart\nAnother thing");
+    expect(kept.get(`clawtrate.draft-app.${home}`)).toBe("");
+    await at.press();
+    expect(sends(at.sent)).toMatchObject([{ text: "Another thing" }]);
+    expect(sends(at.sent)[0]).not.toHaveProperty("app");
+    expect(keptDraft(home)).toBe("Add a chart");
+    expect(kept.get(`clawtrate.draft-app.${home}`)).toBe("garden");
+    await at.close();
+  },
+);
+
 it("#6634: the first send takes the app even while the engine has yet to answer", async () => {
   const answer = Promise.withResolvers<unknown>();
   const at = await box(engineId(), () => answer.promise, QUIET, true, "garden");

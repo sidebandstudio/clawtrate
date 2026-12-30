@@ -31,6 +31,7 @@ async function openWindow() {
   const answers = await import("../src/draft-answers.ts");
   const secret = await import("../src/secret-draft.ts");
   const composer = await import("../src/Composer.tsx");
+  const hand = await import("../src/hand-to.ts");
   const drawn = drafts.readDraft(HOME);
   const draw = (words: string) =>
     words === "" ? answers.boxEmptied(HOME, null) : answers.boxBegun(HOME, words);
@@ -40,7 +41,7 @@ async function openWindow() {
     draw(drafts.readDraft(HOME));
   };
   return {
-    ...{ ...drafts, ...answers, ...secret, ...composer, drawn, set },
+    ...{ ...drafts, ...answers, ...secret, ...composer, ...hand, drawn, set },
     /** Letter by letter, from what the box holds. */
     type(words: string) {
       const before = drafts.typedHere(HOME) ? drafts.readDraft(HOME) : drawn;
@@ -54,6 +55,49 @@ async function opened() {
   const window = await openWindow();
   return [window.drawn, window.draftAnswers(HOME)];
 }
+
+const bo = { botId: "b", name: "Bo", insert: "@Bo" };
+
+it("#8350: typing the same first letter leaves the other window's choice with its words", async () => {
+  const [a, b] = [await openWindow(), await openWindow()];
+  a.writeDraftHandTo(HOME, bo);
+  a.type("W");
+  b.type("Water");
+  expect(b.readDraftHandTo(HOME)).toBeNull();
+  b.set("");
+  const fresh = await openWindow();
+  expect([fresh.drawn, fresh.readDraftHandTo(HOME)]).toEqual(["W", bo]);
+});
+
+it("#8350: an old copy with the same words cannot put another window's message under Bo", async () => {
+  const a = await openWindow();
+  a.set("Yes");
+  const b = await openWindow();
+  b.set("");
+  const c = await openWindow();
+  b.writeDraftHandTo(HOME, bo);
+  b.set("Yes");
+  c.set("Next");
+  expect((await openWindow()).needsRecipient(HOME)).toBe(true);
+  a.set("");
+  const fresh = await openWindow();
+  expect(fresh.readDraftHandTo(HOME)).toBeNull();
+  expect(fresh.drawn).toContain("Next");
+});
+
+it("#8352: clearing an older draft leaves the app off after it was removed on reopening", async () => {
+  const [a, b] = [await openWindow(), await openWindow()];
+  a.set("Water");
+  a.writeDraftApp(HOME, "garden");
+  b.set("Pick");
+  b.writeDraftApp(HOME, "garden");
+  const reopened = await openWindow();
+  expect(reopened.readDraftApp(HOME)).toBe("garden");
+  reopened.writeDraftApp(HOME, "");
+  expect((await openWindow()).readDraftApp(HOME)).toBe("");
+  a.set("");
+  expect((await openWindow()).readDraftApp(HOME)).toBe("");
+});
 
 it("#5866: a letter typed and taken out in one window leaves the words another one stored", async () => {
   const [here, there] = [await openWindow(), await openWindow()];
