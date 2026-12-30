@@ -84,6 +84,8 @@ export interface Command {
    * server. Absent for the engine's own commands.
    */
   isTheirs?: (device: string | null) => boolean;
+  /** The device is an iPhone as far as the engine can tell (`Devices.phone`), said by the server. */
+  iPhone?: boolean;
   id: string;
   kind: string;
   payload: Payload;
@@ -253,7 +255,9 @@ export interface StateView
   /** The lines that say an add or a removal of a computer goes on (`computer-adds.ts`), in no order. */
   computersGoingOn(): { id: string; taskId: string; text: string }[];
   /** The receipt kept for the command `commandId`, if one came. */
-  receipt(commandId: string): Pick<Receipt, "kind" | "status" | "made" | "acceptedAt"> | undefined;
+  receipt(
+    commandId: string,
+  ): Pick<Receipt, "kind" | "status" | "made" | "acceptedAt" | "resultSequence"> | undefined;
   /**
    * The ids an accepted `task.start` made, `[task, message, first turn]`, for the message it sent:
    * the one record of a started task's brief from before handoffs were kept.
@@ -485,6 +489,8 @@ export interface StateView
   turnsAt(taskId: string, at: number): Turn[];
   /** The message's own turn: never a retry of it, which is kept apart from the message's actions. */
   turnOfMessage(messageId: string): Turn | undefined;
+  /** Whether a retry without a destination would move a failed message to another plan or computer. */
+  retriesAfterMove(taskId: string, commandId: string, again: string | undefined): boolean;
   /** Whether a message of the task was sent for another machine. */
   sentElsewhere(taskId: string): boolean;
   /** The task's latest turn, of any status, a retry included. */

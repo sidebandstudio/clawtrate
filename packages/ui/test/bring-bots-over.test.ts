@@ -331,7 +331,7 @@ describe("what came over", () => {
     expect(leftGroups({ skillNameTaken: 1 }, "openclaw").groups).toEqual([
       expect.objectContaining({
         title: "Skills with a name already used",
-        line: "Your bot has a skill whose name differs only in capitals.",
+        line: "Your bot already has a different skill with this name.",
         count: 1,
       }),
     ]);

@@ -63,6 +63,34 @@ export function keptEntry(key: string): DraftEntry {
  * window's are told from it by either: the same words can be a message there.
  */
 const ours = new Map<string, string>();
+/**
+ * Of what the browser keeps for each message box, the words that are this window's: those it had it
+ * keep, or drew its box with. All else there is another window's, and stays (#5866).
+ */
+const mine = new Map<string, string>();
+/** The box of `key` is drawn with `words`: read from the browser, unless they were typed here. */
+export function drawnWith(key: string, words: string): void {
+  if (!drafts.has(key)) mine.set(key, words);
+}
+/** The box of `key` is drawn no longer. */
+export function drawnNoMore(key: string): void {
+  if (!drafts.has(key)) mine.delete(key);
+}
+/** All the browser keeps for `key` goes into what this window writes there next. */
+export const takeOver = (key: string): void => void mine.set(key, keptDraft(key));
+/** What stands above and below this window's words in `kept`. With no box drawn, all is as it read it. */
+function around(key: string, kept: string): [above: string, below: string] {
+  const words = mine.get(key) ?? kept;
+  const at = words === "" ? -1 : `\n${kept}\n`.indexOf(`\n${words}\n`);
+  if (at < 0) return [kept, ""];
+  return [kept.slice(0, Math.max(0, at - 1)), kept.slice(at + words.length + 1)];
+}
+/** The words another window keeps beside this one's for `key`; "" for none. */
+export const keptBeside = (key: string): string => both(...around(key, keptDraft(key)));
+/** Whether `words` were put together with `others`, before or after them. */
+const goesOn = (words: string, others: string): boolean =>
+  (words.startsWith(others) && /^\s/.test(words.slice(others.length))) ||
+  (words.endsWith(others) && /\s$/.test(words.slice(0, -others.length)));
 /** What `words`, drawn in the box of `key`, are for: only where they are the very words kept there. */
 export function drawnFor(key: string, words: string): string | null {
   const kept = keptEntry(key);
@@ -157,6 +185,10 @@ export function writeDraft(key: string, text: string, secret = false, earlier = 
     else storage().removeItem(WORDS_ALONE + key);
   });
 }
+/** Keep an oversized draft in this window without removing another window's stored copy. */
+export function keepDraftHere(key: string, text: string): void {
+  write(key, text, true, "", () => undefined);
+}
 /** Remove only the copy this save wrote. A newer draft can live in this window or another. */
 export function removeStoredDraft(key: string, expected: string): void {
   const name = WORDS_ALONE + key;
@@ -182,9 +214,27 @@ export function writeEntry(
 ): void {
   ours.delete(key);
   const beside = secret || isSecretDraft(key);
-  write(key, text, secret, earlier, (kept) => {
-    if (kept) putEntry(key, kept, answers, beside);
-    else removeEntry(key);
+  const read = !drafts.has(key);
+  write(key, text, secret, earlier, (words) => {
+    const kept = keptEntry(key);
+    // With no box drawn, what is read now is what goes in, also where storage refuses the write.
+    if (!mine.has(key)) mine.set(key, kept.words);
+    let [above, below] = around(key, kept.words);
+    // Written from what was read here: another window's words are in them already.
+    if (read && goesOn(words, both(above, below))) above = below = "";
+    const others = both(above, below);
+    // The same words as another window's stay when this one's go.
+    const theirs = `\n${others}\n`.includes(`\n${words}\n`);
+    const all = theirs || !words ? others : both(both(above, words), below);
+    const own = theirs ? "" : words;
+    if (!all) removeEntry(key);
+    else if (words && (!others || others === words)) putEntry(key, all, answers, beside);
+    else if (all !== kept.words || (words && kept.answers !== answers)) {
+      putEntry(key, all, words && kept.answers !== answers ? null : kept.answers, beside);
+      // What this window's words are for says nothing of all of them.
+      ours.delete(key);
+    }
+    mine.set(key, own);
   });
 }
 function write(
@@ -214,6 +264,8 @@ function write(
  */
 const unkept = new Map<string, number>();
 export const unkeptDrafts = (): ReadonlyMap<string, number> => unkept;
+/** What is written for `key` next is for this page alone, until it is empty. */
+export const keepHere = (key: string): void => void unkept.set(key, Date.now());
 const unkeptReaders = new Set<() => void>();
 export function onUnkept(listener: () => void): () => void {
   unkeptReaders.add(listener);
@@ -336,12 +388,14 @@ export function wordsNow(key: string): string {
 }
 /** The words of `key` that the browser refused are kept there after all, as another window wrote them. */
 export function keptAfterAll(key: string): void {
+  takeOver(key);
   if (unkept.delete(key)) for (const tell of unkeptReaders) tell();
 }
 /** This window holds no words of its own for `key` any more; what the browser keeps stays. */
 export function letGoTyped(key: string): void {
   drafts.delete(key);
   ours.delete(key);
+  mine.delete(key);
   draftApps.delete(key);
   if (unkept.delete(key)) for (const tell of unkeptReaders) tell();
 }
@@ -392,7 +446,7 @@ export function onDropped(listener: Dropped): void {
 }
 /** Drops the drafts whose key `which` picks, a message's files and the like with its words. */
 export function dropDrafts(which: (key: string) => boolean): void {
-  for (const held of [drafts, ours, draftApps])
+  for (const held of [drafts, ours, mine, draftApps])
     for (const key of [...held.keys()]) if (which(key)) held.delete(key);
   for (const key of [...unkept.keys()]) if (which(key)) unkept.delete(key);
   for (const tell of unkeptReaders) tell();
@@ -420,7 +474,10 @@ const WORDS = "kept/";
 export function keptWords(key: string): string {
   const [, at, words = ""] = /^(\d+) (.*)$/s.exec(readDraft(WORDS + key)) ?? [];
   if (Date.now() - Number(at) <= KEEP_WORDS_MS) return words;
-  if (at !== undefined) writeDraft(WORDS + key, "");
+  if (at !== undefined) {
+    if (drafts.has(WORDS + key)) discardShownWords(key);
+    else removeStoredDraft(WORDS + key, `${at} ${words}`);
+  }
   return "";
 }
 /** Keeps `words` under `key`, for 30 days at most from their last change; "" ends them. */
@@ -428,6 +485,26 @@ export function keepWords(key: string, words: string, memoryOnly = false): void 
   if (keptWords(key) !== words)
     writeDraft(WORDS + key, words && `${Date.now()} ${words}`, memoryOnly);
 }
+/** Remember exactly what this window showed, including an empty field. The timestamp
+ * belongs to that copy too. Another window can keep a different answer at the same key. */
+export function shownWords(key: string): string {
+  const at = WORDS + key;
+  if (!drafts.has(at)) drafts.set(at, readDraft(at));
+  return keptWords(key);
+}
+
+/** Clear this window's copy and only the matching stored one. */
+export function discardShownWords(key: string): void {
+  const at = WORDS + key;
+  const shown = drafts.get(at);
+  if (shown === undefined) return;
+  if (shown) removeStoredDraft(at, shown);
+  drafts.set(at, "");
+  keptAfterAll(at);
+}
+
+/** Whether these words were typed as a secret, even if the question is no longer shown. */
+export const isSecretWords = (key: string): boolean => isSecretDraft(WORDS + key);
 /** The keys words are kept under. Those past their time go: read as the app opens (`Shell`). */
 export const wordKeys = (): string[] =>
   draftKeys(WORDS)

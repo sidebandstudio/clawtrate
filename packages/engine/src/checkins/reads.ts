@@ -47,7 +47,11 @@ const IMPORTED_FROM = /^(openclaw|hermes):/;
  * A check-in as a client sees it: no next run while it is off, and for one the import made, the
  * product it came from.
  */
-const listed = (checkIn: CheckIn): ShownCheckIn => {
+const listed = ({
+  skipThrough: _through,
+  movedThrough: _moved,
+  ...checkIn
+}: CheckIn): ShownCheckIn => {
   const from = checkIn.madeBy === "import" ? IMPORTED_FROM.exec(checkIn.sourceId ?? "") : null;
   return {
     ...checkIn,
@@ -105,9 +109,19 @@ const WAITS_ON = `CASE WHEN status <> 'queued' THEN NULL
     AND NOT ${asks("other")}) >= ${MAX_LANES} THEN 'place'
   ELSE 'start' END`;
 
+/** The first and last time a run of a read may have been due, from its `due`; any without one. */
+const dueIn = (value: unknown): [number, number] | undefined => {
+  if (value === undefined) return [Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER];
+  const { from, to } = (typeof value === "object" && value !== null ? value : {}) as Payload;
+  if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to)) return undefined;
+  return [from as number, (to as number) - 1];
+};
+
 /**
  * The turns of `ids` that are still kept, read in one statement, by id. Each has the opening of
- * its bot's last reply, cut as a task's preview is, when it has one with words.
+ * its bot's last reply, cut as a task's preview is, when it has one with words. The reply is looked
+ * for among the messages of the turn's own time, never through the whole chat, which can hold every
+ * run a routine ever had (#7256).
  */
 function turnsOf(db: DatabaseSync, ids: string[]): Map<string, RunTurn> {
   const rows = db
@@ -119,7 +133,9 @@ function turnsOf(db: DatabaseSync, ids: string[]): Map<string, RunTurn> {
          ) AS waiting,
          ${noBriefSql} AS no_brief,
          (SELECT substr(text, 1, ${REPLY_READ_CHARS}) FROM messages
-           WHERE task_id = turns.task_id AND turn_id = turns.id AND role = 'bot'
+           WHERE created_at >= turns.created_at
+             AND created_at <= ifnull(turns.ended_at, ${Number.MAX_SAFE_INTEGER})
+             AND turn_id = turns.id AND role = 'bot'
            ORDER BY ordinal DESC LIMIT 1) AS reply
        FROM turns
        WHERE id IN (SELECT value FROM json_each(?))`,
@@ -351,11 +367,14 @@ export const CHECKIN_READERS: Record<string, Reader> = {
    * Runs are recorded as they fire, so their rowids are in that order, and a page reads its own
    * runs only, not all the routine ever had (#7460).
    * `toCome`, while any of its runs is under way, is what `turnsToCome` says of all of them.
+   * With `due`, only the runs that were due from `due.from` until before `due.to`.
    */
   "checkin.runs"(db, payload) {
     const checkInId = text(payload, "checkInId");
     const pages = paging(payload);
-    if (checkInId === undefined || pages === undefined) return { refused: "Bad read." };
+    const due = dueIn(payload.due);
+    if (checkInId === undefined || pages === undefined || due === undefined)
+      return { refused: "Bad read." };
     const { after } = pages;
     // A deleted routine's runs are kept for Undo, and read as none until it is put back.
     const removed =
@@ -378,10 +397,11 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     const rows = db
       .prepare(
         `SELECT *, ${BY_HAND} AS by_hand FROM check_in_runs WHERE check_in_id = ?
-           AND (? = 0 OR status = 'sent') AND rowid < ?
+           AND (? = 0 OR status = 'sent')
+           AND iif(slot > 0, slot, fired_at) BETWEEN ? AND ? AND rowid < ?
          ORDER BY rowid DESC LIMIT ?`,
       )
-      .all(checkInId, payload.sentOnly === true ? 1 : 0, before, pages.limit + 1);
+      .all(checkInId, payload.sentOnly === true ? 1 : 0, ...due, before, pages.limit + 1);
     const runs: ListedRun[] = withTurns(db, rows.slice(0, pages.limit).map(runIn));
     const last = runs.at(-1);
     const more = rows.length > pages.limit && last !== undefined;

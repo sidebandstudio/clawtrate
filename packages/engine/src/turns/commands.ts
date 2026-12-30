@@ -826,8 +826,23 @@ function allowingForGood(
   request: AgentRequest,
   answer: Answer,
   commandId: string,
+  echoed: unknown,
 ): { events: NewEvent[] } | { refused: string } {
-  const allowed = allowedOf(request.action);
+  const action = request.action;
+  const read = action?.kind === "tool" && action.tool === "Read";
+  const scope = action?.readScope;
+  const shown = echoed as { kind?: unknown; path?: unknown } | null;
+  const allowed = read
+    ? scope && scope !== "once" && shown?.kind === scope.kind && shown.path === scope.path
+      ? scope.kind === "read_file"
+        ? scope
+        : action?.readFolders?.[0]
+          ? { ...scope, folderId: action.readFolders[0] }
+          : undefined
+      : undefined
+    : echoed === undefined
+      ? allowedOf(action)
+      : undefined;
   const bot = state.bot(state.task(request.taskId)?.botId ?? "");
   if (
     request.kind !== "approval" ||
@@ -863,20 +878,41 @@ function standingAnswer(
   if (asksForWords(state, id)) return undefined;
   // Asked about each time: no answer from before stands for this one.
   if (payload.ruleAsked === true) return undefined;
-  const allowed = allowedOf(payload.action as Parameters<typeof allowedOf>[0]);
+  const action = payload.action as RequestAction | undefined;
+  const scope = action?.kind === "tool" && action.tool === "Read" ? action.readScope : undefined;
+  // A prior grant for every file still stands. It is never made by a new answer.
+  const allowed = scope ? ({ kind: "tool", tool: "Read" } as const) : allowedOf(action);
   const bot = state.bot(state.task(taskId)?.botId ?? "");
   const options = Array.isArray(payload.options) ? (payload.options as { id?: unknown }[]) : [];
   const once = options.find((option) => typeof option.id === "string" && ALLOW_ONCE.has(option.id));
   if (allowed === undefined || bot === undefined || once === undefined) return undefined;
   const here = { ...allowed, ...givenOn(state, id) };
-  if (!bot.allowed.some((each) => sameAllowed(each, here)) || ruledOut(bot.rules, allowed)) {
-    return undefined;
-  }
+  if (ruledOut(bot.rules, allowed)) return undefined;
+  const matches = bot.allowed.some((each) => {
+    if (sameAllowed(each, here)) return true;
+    if (!scope || scope === "once" || each.on !== here.on) return false;
+    if (scope.kind === "read_file") return each.kind === "read_file" && each.path === scope.path;
+    if (
+      each.kind !== "read_folder" ||
+      !each.folderId ||
+      (scope.path !== each.path && !scope.path.startsWith(each.path + "/"))
+    )
+      return false;
+    // Index zero is the file's parent. The worker stops the list at the first change of disk.
+    const depth = scope.path.slice(each.path.length).split("/").length - 1;
+    return action?.readFolders?.[depth] === each.folderId;
+  });
+  if (!matches) return undefined;
   return { optionId: once.id as string };
 }
 
 /** An action as a run of real work asks for it: never one a person may allow for good. */
-const notExact = ({ exact: _, ...action }: RequestAction): RequestAction => action;
+const notExact = ({
+  exact: _,
+  readScope: _read,
+  readFolders: _folders,
+  ...action
+}: RequestAction): RequestAction => action;
 
 /** Why Send is refused for an email other than the one the card holds now. */
 export const MAIL_CHANGED = "This email changed. Review it again before sending.";
@@ -1704,8 +1740,30 @@ const PERSON: Record<string, Decider> = {
     const as = [command.payload.asRun, state.heldRun(taskId, command.id)].filter(
       (each) => each !== undefined,
     );
-    const held = as.length > 0;
+    // A retry names the plan and computer shown for its bot, and runs there or not at all.
+    const target = command.payload.retryOn;
+    if (target !== undefined) {
+      const bot = state.bot(task.botId);
+      if (
+        !bot ||
+        !target ||
+        typeof target !== "object" ||
+        !("subscription" in target) ||
+        !("worksOn" in target) ||
+        target.subscription !== bot.subscription ||
+        target.worksOn !== bot.worksOn
+      )
+        return { refused: NOT_AS_SHOWN };
+    }
+    const held = as.length > 0 || target !== undefined;
     if (!as.every((each) => runsAsItRan(state, taskId, each))) return { refused: NOT_AS_IT_RAN };
+    if (!held && state.retriesAfterMove(taskId, command.id, again))
+      return {
+        // A task refusal crosses the desktop bridge with just its own words.
+        refusedFor: taskId,
+        refused:
+          "This bot has moved to another plan or computer since. Send your message and files again as a new message.",
+      };
     const checked = checkedMessage(state, taskId, command.payload, { task, from: command.from });
     if ("refused" in checked) return checked;
     const { body } = checked;
@@ -1733,7 +1791,7 @@ const PERSON: Record<string, Decider> = {
     };
     const running = state.runningTurn(taskId);
     // Asked to wait (`queue`), it waits for a turn of its own even beside a turn that takes it. So
-    // does one sent `asRun`: the running turn may be on another subscription. So does one sent once
+    // does a held retry: the running turn may be on another subscription. So does one sent once
     // the bot was changed: it is for what the bot runs on now, and that turn ends as it started.
     const sentFor = state.sendsFor(taskId);
     if (
@@ -2075,7 +2133,18 @@ const PERSON: Record<string, Decider> = {
     if (answer === undefined) return { refused: "That is not an answer to the question." };
     // Its program would never take them, and would wait on. Whatever app they come from.
     if (request.optionsOnly && "text" in answer) return { refused: TAKES_ITS_CHOICES };
-    const given = command.payload.answer as { optionId?: unknown; always?: unknown };
+    const given = command.payload.answer as {
+      optionId?: unknown;
+      always?: unknown;
+      readScope?: unknown;
+    };
+    if (
+      given.readScope !== undefined &&
+      (given.always !== undefined ||
+        given.optionId !== "allow_once" ||
+        asksForWords(state, request.turnId))
+    )
+      return { refused: NOT_FOR_GOOD };
     // With a Member's words in the turn, or in real work, never one its program would go on using.
     if (
       ALLOW_ON.has(given.optionId as string) &&
@@ -2087,12 +2156,15 @@ const PERSON: Record<string, Decider> = {
     // "For this session" always counts as once: it was never a yes for good.
     const older = given.always !== true && keepsItsOwn(request, given.optionId);
     const asked =
+      given.readScope !== undefined ||
       given.always === true ||
       (older &&
         given.optionId === ALLOW_ALWAYS &&
         command.from !== undefined &&
         command.from.allowed !== "operate");
-    const listed = asked ? allowingForGood(state, request, answer, command.id) : { events: [] };
+    const listed = asked
+      ? allowingForGood(state, request, answer, command.id, given.readScope)
+      : { events: [] };
     if ("refused" in listed && !older) return listed;
     const always = asked && !("refused" in listed);
     const forGood = "refused" in listed ? { events: [] } : listed;
@@ -2860,7 +2932,19 @@ const RUNNER: Record<string, Decider> = {
       hasAccountsToClose(state, turn.id)
     )
       shown = { ...asked, closesAccounts: true };
-    const offered = once ? options.filter((each) => !ALLOW_ON.has(each?.id)) : options;
+    // A runner from before file scopes still calls the whole Read tool exact.
+    const oldRead =
+      shown?.kind === "tool" &&
+      shown.tool === "Read" &&
+      (shown.exact === true ||
+        (shown.readScope &&
+          shown.readScope !== "once" &&
+          shown.readScope.kind === "read_folder" &&
+          !shown.readFolders?.length));
+    const offered =
+      (once || oldRead) && Array.isArray(options)
+        ? options.filter((each) => !ALLOW_ON.has(each?.id))
+        : options;
     // The whole text an approval's words cut, kept as given within its bound, or not at all.
     const whole =
       kind === "approval" && typeof given === "string" && given.length <= CARD_TEXT_MAX_CHARS
@@ -2873,7 +2957,12 @@ const RUNNER: Record<string, Decider> = {
       prompt,
       options: offered,
       status: standing === undefined ? status : "answered",
-      ...(shown === undefined ? {} : { action: work ? notExact(shown) : shown }),
+      ...(shown === undefined
+        ? {}
+        : {
+            action:
+              work || oldRead || (once && shown.readScope !== undefined) ? notExact(shown) : shown,
+          }),
       ...(typeof itemId === "string" ? { itemId } : {}),
       ...whole,
       ...(ownerOnly === true && { ownerOnly }),

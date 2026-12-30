@@ -129,6 +129,7 @@ export const FIRST_RUN_WORDS = {
   updateYourself: (name: string, version: string) =>
     `Clawtrate can't update this copy of ${name}. Update it to version ${version} the way you installed it, then press Check again.`,
   ready: "Ready",
+  needsPlan: "Needs a paid plan",
   setUp: "Set up",
   signIn: "Sign in",
   checkAgain: "Check again",

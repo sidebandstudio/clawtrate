@@ -46,6 +46,7 @@ import {
   addRefusedWords,
   botNames,
   botsOn,
+  endsTriesLine,
   isAgentsOwn,
   jobsThere,
   movesTo,
@@ -320,6 +321,23 @@ export function useProvidersSection({
   const computer = connection.computer ?? "this computer";
   const missing = (agent: AddAgent) =>
     engineAgents?.find((each) => each.agent === agent)?.state === "not-found";
+  // An agent with its Set up, which opens first run's page at that agent.
+  const setUpRow = (agent: AddAgent, line: string) => (
+    <SettingsRow key={agent} agent={agent} title={ENGINE_AGENT_NAMES[agent]} line={line}>
+      <button
+        type="button"
+        className="button"
+        data-page="agents"
+        data-agent={agent}
+        aria-label={`${FIRST_RUN_WORDS.setUp} ${ENGINE_AGENT_NAMES[agent]}`}
+        onClick={() => {
+          if (requestAgentsPage(agent, "providers")) onClose();
+        }}
+      >
+        {FIRST_RUN_WORDS.setUp}
+      </button>
+    </SettingsRow>
+  );
 
   const account = shown === null ? undefined : accounts.accounts.find((each) => each.id === shown);
   if (account) return subscriptionPage(account);
@@ -361,33 +379,25 @@ export function useProvidersSection({
             each.homeChanged ? confirmButton(each) : signInButton(each, each.id === firstSignIn)
           }
           onUsage={onUsage && (() => onUsage())}
+          missing={
+            // The agent's own row, which the list leaves out where its program isn't there.
+            admin &&
+            SET_UP_AGENTS.filter((agent) =>
+              accounts.accounts.some(
+                (each) =>
+                  each.provider === agent && isAgentsOwn(each) && each.status === "not-found",
+              ),
+            ).map((agent) => setUpRow(agent, toSetUp(agent, computer)))
+          }
         />
-      ) : // None at all: each agent with its Set up, which opens first run's page at that agent.
+      ) : // None at all: each agent with its Set up.
       admin ? (
         <SettingsPage>
           <SettingsGroup heading={PROVIDERS_WORDS.subscriptions}>
             <SettingsCard testId="no-subscriptions">
-              {SET_UP_AGENTS.map((agent) => (
-                <SettingsRow
-                  key={agent}
-                  agent={agent}
-                  title={ENGINE_AGENT_NAMES[agent]}
-                  line={toSetUp(agent, missing(agent) ? computer : undefined)}
-                >
-                  <button
-                    type="button"
-                    className="button"
-                    data-page="agents"
-                    data-agent={agent}
-                    aria-label={`${FIRST_RUN_WORDS.setUp} ${ENGINE_AGENT_NAMES[agent]}`}
-                    onClick={() => {
-                      if (requestAgentsPage(agent, "providers")) onClose();
-                    }}
-                  >
-                    {FIRST_RUN_WORDS.setUp}
-                  </button>
-                </SettingsRow>
-              ))}
+              {SET_UP_AGENTS.map((agent) =>
+                setUpRow(agent, toSetUp(agent, missing(agent) ? computer : undefined)),
+              )}
             </SettingsCard>
           </SettingsGroup>
           <FreeModelChoice key={connection.target} announce={announce} />
@@ -613,7 +623,14 @@ export function useProvidersSection({
     const waits =
       isOut &&
       W.waitsForSignIn(providerName(to, accounts.accounts), running.length > 0 || on.length === 1);
-    const becomes = [...running, ...(moves ? [moves] : []), ...(waits ? [waits] : [])];
+    // With nowhere to move they stay as they are, their messages waiting.
+    const ends = to && endsTriesLine(tasksByBot, botsOn(account, accounts.bindings));
+    const becomes = [
+      ...running,
+      ...(moves ? [moves] : []),
+      ...(waits ? [waits] : []),
+      ...(ends ? [ends] : []),
+    ];
     const remove = async () => {
       const shownOn = accounts.readOn ?? shownStamp(connection);
       const mine = (removals.current += 1);
@@ -801,7 +818,10 @@ export function useProvidersSection({
               (each) => each.provider === account.provider && each.id !== account.id,
             ) && (
               <div className="b-row">
-                <dt id="b-starts-here-label">{W.startsHere}</dt>
+                <dt className="b-row-main">
+                  <span id="b-starts-here-label">{W.startsHere}</span>
+                  {account.startsHere && <small id="b-starts-here-line">{W.startsElsewhere}</small>}
+                </dt>
                 <dd>
                   <button
                     type="button"
@@ -809,6 +829,7 @@ export function useProvidersSection({
                     role="switch"
                     aria-checked={account.startsHere === true}
                     aria-labelledby="b-starts-here-label"
+                    aria-describedby={account.startsHere ? "b-starts-here-line" : undefined}
                     data-bs="starts-here"
                     disabled={!admin || busy || account.startsHere === true}
                     onClick={() => void startHere()}
@@ -902,7 +923,7 @@ export function useProvidersSection({
 
 /** The agents a named subscription can be added for: those whose program takes a folder of its own. */
 type AddAgent = "claude" | "codex";
-/** The agents Providers offers to set up while there is no subscription at all. */
+/** The agents Providers offers to set up: both with no subscription at all, else the missing one. */
 const SET_UP_AGENTS: readonly AddAgent[] = ["claude", "codex"];
 
 /** The page's heading takes the keyboard when it was left nowhere. */

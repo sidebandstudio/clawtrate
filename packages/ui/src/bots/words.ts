@@ -33,17 +33,25 @@ export const ASK_FIRST_CHOICES = [
   { id: "full", name: "Let it work without asking" },
 ] as const;
 
-/** What a new bot starts on, until the person chooses. It is always sent, never left to the engine. */
+/**
+ * What a new bot, and one brought over, starts on until the person chooses. New bot always sends it,
+ * never leaving it to the engine.
+ */
 export const NEW_BOT_ASKS = "full";
 
 /**
  * Under "Let it work without asking", while it is chosen. `computer`: the one the bot runs on, as
  * inside a sentence. Where that isn't known by name, "this computer" could be read as the one in
- * front of the person, so none is named.
+ * front of the person, so none is named. `names`: the bots it is said of, beside others.
  */
-export const worksFreeLine = (computer: string | undefined): string =>
-  `It can change or delete files and run commands on ${
-    computer && computer !== "this computer" ? computer : "the computer this bot runs on"
+export const worksFreeLine = (
+  computer: string | undefined,
+  names: readonly string[] = [],
+): string =>
+  `${names.length > 1 ? "The new bots" : (names[0] ?? "It")} can change or delete files and run commands on ${
+    computer && computer !== "this computer"
+      ? computer
+      : `the computer ${names.length > 1 ? "these bots run" : "this bot runs"} on`
   } without checking with you.`;
 
 /** First setup keeps the chosen permission in sight over Create. */
@@ -478,6 +486,15 @@ export const canAnswer = (account: GatewayAccount, computer: string): boolean =>
   mayAnswer(account, computer) && !account.neverSignedIn && !account.homeChanged;
 
 /**
+ * The accounts with a paid plan named, then those without one (`namesNoPaidPlan`). Those can still
+ * be chosen, as Claude Code doesn't always name a plan somebody pays for, and only a run tells.
+ */
+const planNamedFirst = (list: readonly GatewayAccount[]): GatewayAccount[] => [
+  ...list.filter((each) => !each.namesNoPaidPlan),
+  ...list.filter((each) => each.namesNoPaidPlan),
+];
+
+/**
  * The plan New bot starts on. The last bot's agent says which agent, else the first Claude or
  * ChatGPT plan that can answer does. On that agent it is the one Providers says new bots start on,
  * while it can answer and isn't used up, else that bot's own or that plan. Null when none can
@@ -492,7 +509,9 @@ export function startingPlan(
   const usedUp = ({ out }: GatewayAccount) =>
     out !== undefined && (out.until === null || out.until > now);
   const last = accounts.accounts.find((each) => each.id === accounts.bindings.at(-1)?.account);
-  const plan = accounts.accounts.find((each) => readyPlan(each, computer) && answers(each));
+  const plan = planNamedFirst(accounts.accounts).find(
+    (each) => readyPlan(each, computer) && answers(each),
+  );
   for (const from of [last, plan]) {
     if (from === undefined) continue;
     const marked = accounts.accounts.find(
@@ -668,9 +687,10 @@ export function firstBotModel(accounts: AccountsState, signedIn: string | null) 
       return { account, model: openCodeStart(account, rows, pick) };
     return starts ? { account, model: starts } : null;
   };
-  const preferred = withModel(eligible.find((account) => account.id === named));
+  const start = eligible.find((account) => account.id === named);
+  const preferred = signedIn || !start?.namesNoPaidPlan ? withModel(start) : null;
   if (preferred || signedIn) return preferred;
-  for (const account of eligible) {
+  for (const account of planNamedFirst(eligible)) {
     const choice = withModel(account);
     if (choice) return choice;
   }

@@ -16,6 +16,7 @@ import {
 } from "@clawtrate/core";
 import { bot, engine, peer, stamp, until, type Peer } from "../../engine-client/test/engine.ts";
 import { BridgeProvider, useBridge, useClawtrateState } from "../src/bridge.tsx";
+import { followDraft } from "../src/Composer.tsx";
 import {
   became,
   isHeld,
@@ -28,6 +29,7 @@ import {
   type GoneChat,
   type OpenChat,
 } from "../src/gone-chat.ts";
+import { readDraft, writeDraft } from "../src/kept-drafts.ts";
 import { useSelection, type SelectionModel } from "../src/selection.ts";
 import { act, bridgeFor, create, setUpRailWorld, storage, waitUntil } from "./rail-harness.ts";
 
@@ -141,6 +143,24 @@ describe("#7283: a bot moved to another computer by a press here", () => {
     expect(became(open, moved(), undefined)).toMatchObject({ movedTo: "Potting shed" });
   });
 
+  it("#7820: the chat stays for words that storage had no room to bring to it from a new bot's first message", () => {
+    const [scope, first] = ["engine:shed", "agent:fern:main"];
+    writeDraft(`${scope}|${first}`, "Water the beans");
+    const { setItem } = globalThis.localStorage;
+    globalThis.localStorage.setItem = (name, value) => {
+      if (name.endsWith("|rows")) throw new Error("QuotaExceededError");
+      setItem(name, value);
+    };
+    try {
+      followDraft(scope, "shed", first, "rows");
+    } finally {
+      globalThis.localStorage.setItem = setItem;
+    }
+    expect(readDraft(`${scope}|rows`)).toBe("");
+    movesHere("shed", ["fern"]);
+    expect(isHeld({ ...open, task: chat("rows") }, moved())).toBe(true);
+  });
+
   it("deleted elsewhere before it could go, or moved from another device, it stays", () => {
     movesHere("shed", ["fern"]);
     expect(isHeld(open, says({ bots: [] }))).toBe(true);
@@ -178,6 +198,21 @@ describe("#7283: what became of it is what the engine says now", () => {
     const bots = Array.from({ length: MAX_BOTS }, (_, at) => ({ id: `b${at}` }) as Bot);
     expect(how(says({ bots }))).toBeNull();
     expect(how(says({ bots, ...missing }))).toBe("deleted");
+    const { tasksRead } = says().discovery;
+    const discovery = { ...initialState.discovery, status: "ready" as const, tasksRead };
+    const earlier = { ...tasksRead!, connectedAt: 8 };
+    expect(how(says({ bots, discovery: { ...discovery, botsRead: earlier } }))).toBeNull();
+    const partial = { ...discovery, botsRead: tasksRead, partial: true };
+    expect(how(says({ bots, discovery: partial }))).toBeNull();
+  });
+
+  it("#7817: with 501 chats listed, one that is in neither list waits for its own record", () => {
+    const chats = Array.from({ length: MAX_LISTED_TASKS + 1 }, (_, at) => `c${at}`);
+    const { tasksRead } = says().discovery;
+    const discovery = { ...initialState.discovery, status: "ready" as const, tasksRead };
+    expect(how(says({ chats, discovery }), false)).toBe("unknown");
+    expect(how(says({ chats, discovery, ...missing }), false)).toBe("deleted");
+    expect(how(says({ chats, discovery: { ...discovery, partial: true } }), false)).toBeNull();
   });
 
   it("one opened from Search or a link and never listed is as ever, until it is deleted while open", () => {
@@ -242,6 +277,7 @@ async function windowOf(me: Peer) {
   const shows = () => [now.bot?.name ?? null, now.task?.title ?? null, gone?.how ?? null];
   return {
     shows,
+    gone: () => gone,
     now: () => now,
     open: (botId: string, key: string) => act(async () => now.selectTask(botId, key)),
     openBot: (botId: string) => act(async () => now.selectBot(botId)),
@@ -308,6 +344,27 @@ describe("#7283: the chat a person has open, as another device takes it off the 
     await here.becomes("deleted");
     expect(here.shows()).toEqual(["Fern", "Beds", "deleted"]);
     expect(JSON.parse(storage.get("clawtrate.tasks") ?? "{}")).toEqual({ [botId]: key });
+    await here.close();
+  });
+
+  it("#7788: a large live list shows the open bot is gone while its chat is still ready", async () => {
+    const { me, botId, key, here } = await twoDevices();
+    const state = me.client.state;
+    const opened = state.bots.find((each) => each.id === botId)!;
+    for (const count of [MAX_BOTS, MAX_BOTS + 4]) {
+      const bots = Array.from({ length: count }, (_, i) => ({
+        ...opened,
+        id: `other-${i}`,
+        name: `Other ${i}`,
+      }));
+      await act(() => me.client.store.set({ ...state, bots: [opened, ...bots] }));
+      expect(here.shows()).toEqual(["Fern", "Beds", null]);
+      // The shell replaces the list and drops Fern's tasks. Beds is still ready.
+      await act(() => me.client.store.set({ ...state, bots, tasksByBot: {} }));
+      expect(me.client.state.transcripts[key]?.status).toBe("ready");
+      expect(here.shows()).toEqual(["Fern", "Beds", "deleted"]);
+      expect(here.gone()?.botToo).toBe(true);
+    }
     await here.close();
   });
 

@@ -8,6 +8,7 @@ import {
   gatewayStamp,
   sameStamp,
   sameSchedule,
+  type BridgeCommand,
   type ConnectionState,
   type Routine,
   type RoutineRunNow,
@@ -21,7 +22,7 @@ import { Note, Select } from "../bots/parts.tsx";
 import { awayWait } from "../bots/works-on-words.ts";
 import { type MenuEntry } from "../Menu.tsx";
 import { screenStamp, type ShownStamp } from "../stamp.ts";
-import { draftOf } from "./draft.ts";
+import { draftOf, skipGuard } from "./draft.ts";
 import { WEEK_LIMIT_WORDS } from "../usage/week-limit-words.ts";
 import { WeekLimitRefusal } from "../usage/WeekLimitRefusal.tsx";
 import { notSentDelete, notSentNote, runNoteWords, switchNote, type RunNote } from "./refusals.ts";
@@ -181,6 +182,27 @@ export function useRoutineActions(
     [bridge, bots, announce, tell, listedOn, gatewayId, target, connectedAt],
   );
 
+  const [skipping, setSkipping] = useState<Record<string, boolean>>({});
+  const setSkip = async (command: Extract<BridgeCommand, { type: "setRoutineSkip" }>) => {
+    const { id, skip } = command;
+    if (skipping[id]) return;
+    setSkipping((all) => assign(all, id, true));
+    putNote(id, null);
+    try {
+      const result = await bridge.invoke(command);
+      const reason =
+        result.status === "conflict"
+          ? CHANGED_ELSEWHERE
+          : switchNote(skip ? "skip this run" : "undo the skip", result);
+      putNote(id, reason);
+      if (result.status === "refused") void bridge.invoke({ type: "refreshRoutines" });
+    } catch (error) {
+      putNote(id, `Not confirmed. ${errorText(error)}`);
+    } finally {
+      setSkipping((all) => assign(all, id, null));
+    }
+  };
+
   /** The run it started, or null when none did. */
   const runNow = useCallback(
     async (
@@ -241,7 +263,7 @@ export function useRoutineActions(
 
   const clearRun = useCallback((id: string) => putRun(id, null), []);
 
-  return { pending, notes, runs, setEnabled, runNow, clearRun };
+  return { pending, notes, runs, setEnabled, runNow, clearRun, skipping, setSkip };
 }
 
 export type RoutineActions = ReturnType<typeof useRoutineActions>;
@@ -370,11 +392,21 @@ export function RunNoteLine({ note, routine }: { note: RunNote | undefined; rout
   );
 }
 
+/** A skip that met another device's change: nothing failed, so it is not in red. */
+const CHANGED_ELSEWHERE = "This routine changed on another device. Check the new time first.";
+export const noteTone = (note: string | undefined) =>
+  note === CHANGED_ELSEWHERE ? "plain" : "danger";
+
 /** Under the page's header: why a pause or resume failed, as its row says it. */
 export function SwitchNoteLine({ note }: { note: string | undefined }) {
   if (note === undefined) return null;
   return (
-    <p className="r-hint r-run-note" role="alert" data-testid="switch-note" data-tone="danger">
+    <p
+      className="r-hint r-run-note"
+      role="alert"
+      data-testid="switch-note"
+      data-tone={noteTone(note)}
+    >
       {note}
     </p>
   );
@@ -681,6 +713,8 @@ function ZoneDialog({
   const tz = zone === "auto" ? viewerZone() : zone;
   const willChange = (routine: Routine) => zoned(routine) && routine.schedule.tz !== tz;
   const changes = shown.filter(willChange);
+  const skipping = changes.filter((each) => each.skipAction === "undo");
+  const undoFirst = skipping.some((each) => !skipGuard(connection, each));
   const left = shown.filter((each) => !zoned(each));
   const settle = async (previous: ZoneResult) => {
     const { pending, changed: alreadyChanged, notes: existingNotes } = previous;
@@ -757,7 +791,16 @@ function ZoneDialog({
     // One changed since it was listed is checked again too: each write is held to the one shown.
     if (
       next.length !== changes.length ||
-      next.some((job) => !changes.some((each) => each.id === job.id && each.change === job.change))
+      next.some(
+        (job) =>
+          !changes.some(
+            (each) =>
+              each.id === job.id &&
+              each.skipAt === job.skipAt &&
+              each.skipAction === job.skipAction &&
+              job.change === each.change,
+          ),
+      )
     ) {
       setShown(fresh);
       setReconfirm(true);
@@ -778,6 +821,7 @@ function ZoneDialog({
           original,
           edit: { ...original, schedule },
           expected: { ...original, updatedAt: routine.updatedAt },
+          ...skipGuard(connection, routine),
           stamp,
         });
         if (answer.status === "saved") outcome.changed.push(routine.name);
@@ -858,6 +902,13 @@ function ZoneDialog({
               onChoose={setZone}
             />
           </div>
+          {skipping.length > 0 && (
+            <p className="r-hint">
+              {undoFirst
+                ? "Undo the skips before changing the time zone of these routines."
+                : "Changing the time zone clears any skips on these routines."}
+            </p>
+          )}
           <p className="r-hint">
             {changes.length > 0
               ? `Changes ${changes.map((each) => each.name).join(", ")}.`
@@ -910,7 +961,7 @@ function ZoneDialog({
                 className="button"
                 data-variant="primary"
                 // Only on the gateway the dialog opened on, confirmed: its routines are named in the write.
-                disabled={busy || changes.length === 0 || !here}
+                disabled={busy || changes.length === 0 || undoFirst || !here}
                 onClick={() => void save()}
               >
                 {busy ? "Saving…" : "Save"}

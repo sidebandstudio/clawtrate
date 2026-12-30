@@ -279,7 +279,9 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
       return {
         ...{ kind, botId, proposalId, name, job },
         receipt:
-          receipt === null || receipt.failed ? null : { botId: receipt.botId, name: receipt.name },
+          receipt === null || receipt.failed
+            ? null
+            : { botId: receipt.botId, name: receipt.name, createdAt: receipt.createdAt },
       };
     }
     case "runs-on-changed": {
@@ -773,7 +775,8 @@ function wentTo(
  * `brief`: the message is the bot's brief (`briefOf`), drawn as its words, never the person's.
  * `answer`: the question it answers and the answer's words (`answerOf`). `handedAnswer`: the answer
  * that came back to a message sent straight to another bot (`handedAnswers`). `went`: when the
- * bot was given it (`wentTo`).
+ * bot was given it (`wentTo`). `threadOf`: the message whose thread this answer of the bot's
+ * belongs in.
  */
 function itemOf(
   message: Message,
@@ -782,16 +785,19 @@ function itemOf(
   answer: ReturnType<typeof answerOf> = null,
   handedAnswer?: Message,
   went?: number,
+  threadOf?: string,
 ): TranscriptItem {
   const wentAt = went !== undefined && went > message.createdAt ? went : undefined;
   const known = items.get(message);
+  const words = known?.blocks[0];
   if (
     known !== undefined &&
     (known.brief === true) === brief &&
     known.followsCall === followsCall &&
     known.wentAt === wentAt &&
     alike(known.answers, answer?.answers) &&
-    known.handedTo?.answer?.messageId === handedAnswer?.id
+    known.handedTo?.answer?.messageId === handedAnswer?.id &&
+    (words?.kind === "text" ? words.replyToId : undefined) === threadOf
   )
     return known;
   const role = ROLES[message.role] ?? "system";
@@ -809,7 +815,12 @@ function itemOf(
     ...(wentAt !== undefined && { wentAt }),
     blocks: [
       bot
-        ? { kind: "text", text: message.text, messageId: message.id }
+        ? {
+            kind: "text",
+            text: message.text,
+            messageId: message.id,
+            ...(threadOf !== undefined && { replyToId: threadOf }),
+          }
         : { kind: "text", text: answer?.words ?? toldWords(message) },
     ],
     model: null,
@@ -1550,6 +1561,18 @@ function staticFoldOf(
   const repliesByTurn = new Map<string, { id: string; ordinal: number }[]>();
   const lastSteerByTurn = new Map<string, Message>();
   const messageFirstIndex = new Map<string, number>();
+  // The runs each message started: more than one where a run was tried again.
+  const startedBy = new Map<string, string[]>();
+  // Until a run ends, its words can still turn out to be progress.
+  const ended = new Set<string>();
+  for (const { id, messageId, status } of record.turns) {
+    const runs = startedBy.get(messageId);
+    if (runs) runs.push(id);
+    else startedBy.set(messageId, [id]);
+    if (status !== "running" && status !== "queued") ended.add(id);
+  }
+  // By run, the message whose thread the person last wrote in to it: its answers go there too.
+  const threadByTurn = new Map<string, string | undefined>();
   // What the ids the messages here were sent under begin with: of one that is another sent again,
   // what that one's are known by (`sendAgainPrefix`).
   const sentUnder = new Set<string>();
@@ -1583,6 +1606,14 @@ function staticFoldOf(
       if (message.status === "steered") lastSteerByTurn.set(message.turnId, message);
     }
 
+    // An answer to a question goes on in the thread of the run that asked.
+    const thread =
+      message.replyTo?.messageId ?? (message.answers && threadByTurn.get(message.answers.turnId));
+    if (message.status !== "steered")
+      for (const run of startedBy.get(message.id) ?? []) threadByTurn.set(run, thread);
+    else if (message.turnId !== null && message.handed !== false && senderOf(message) === null)
+      threadByTurn.set(message.turnId, thread);
+
     const turn = waiting.get(message.id);
     const from = incomingOf(message, record.task, botNames);
     // The person's own queued message waits in the outbox, also while nothing runs in its task
@@ -1611,6 +1642,13 @@ function staticFoldOf(
         answerOf(turnIndexes.requestByKey, message),
         handed.get(message.id),
         wentTo(message, startedAt.get(message.id), shown.at(-1)),
+        message.role === "bot" &&
+          !message.progress &&
+          message.turnId !== null &&
+          message.text.trim() !== "" &&
+          ended.has(message.turnId)
+          ? threadByTurn.get(message.turnId)
+          : undefined,
       );
       shown.push(item);
       drawn.add(item.id);

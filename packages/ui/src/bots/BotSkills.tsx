@@ -286,6 +286,9 @@ function SubHead({ title, onBack, busy }: { title: string; onBack: () => void; b
   );
 }
 
+/** A skill as its page has read it. `folder`: which folder it is, a shared skill's copy as well. */
+type Shown = Read & { editable: boolean; folder: string | undefined };
+
 /** One of the bot's own skills: its description and instructions to edit and save, as Add takes them, or remove. */
 export function SkillPage({
   botId,
@@ -312,7 +315,7 @@ export function SkillPage({
   onRemoved: (removed: RemovedSkill) => void;
 }) {
   const bridge = useBridge();
-  const [read, setRead] = useState<(Read & { editable: boolean }) | null>(null);
+  const [read, setRead] = useState<Shown | null>(null);
   // Kept where Settings › Skills keeps it: one change over a skill, whichever page it is typed on.
   const [kept, changeEdit, isUnkept] = usePageDraft(EDIT_DRAFT, connection, `${botId}/${skill}`);
   const [working, setWorking] = useState<"save" | "remove" | null>(null);
@@ -325,12 +328,12 @@ export function SkillPage({
       bridge.invoke({ type: "readBotSkill", botId, name: skill }),
       bridge.invoke({ type: "listBotSkills", botId }).catch(() => null),
     ]);
-    const { hash, editable } = answer;
+    const { hash, editable, made: folder } = answer;
     // A new version of a shared skill comes as a new folder: `made` says another skill only of the
     // bot's own.
     const isOwn = listed?.own.some((each) => each.name === skill && !each.shared);
-    const made = isOwn ? answer.made : undefined;
-    const now = { revision: hash, made, editable, ...pick(answer) };
+    const made = isOwn ? folder : undefined;
+    const now = { revision: hash, made, folder, editable, ...pick(answer) };
     setRead(now);
     return now;
   }, [bridge, botId, skill]);
@@ -384,14 +387,21 @@ export function SkillPage({
       );
       announce("Skill saved");
     });
-  const remove = () =>
+  /** Archives the skill as the person has seen it: the engine refuses one that changed since. */
+  const remove = ({ revision, folder }: Shown) =>
     run("remove", async () => {
-      const { archived } = await bridge.invoke({
-        type: "removeBotSkill",
-        botId,
-        name: skill,
-        stamp: await screenStamp(bridge, shownStamp(connection)),
-      });
+      const { archived } = await bridge
+        .invoke({
+          type: "removeBotSkill",
+          ...{ botId, name: skill, hash: revision },
+          ...(folder !== undefined && { made: folder }),
+          stamp: await screenStamp(bridge, shownStamp(connection)),
+        })
+        .catch(async (failure: unknown) => {
+          // The page shows what is there now, beside what is typed.
+          await load().catch(() => null);
+          throw failure;
+        });
       announce(`Removed ${nameInWords(skill)}`);
       onRemoved({ name: skill, archived, botId, on: connection.gatewayId });
     });
@@ -491,7 +501,7 @@ export function SkillPage({
                     className="button"
                     data-size="sm"
                     disabled={!editable || busy}
-                    onClick={() => void remove()}
+                    onClick={() => void remove(read)}
                   >
                     Remove
                   </button>

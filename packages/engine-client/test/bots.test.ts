@@ -829,7 +829,9 @@ describe("deleting a bot whose task is running", () => {
         deleteFiles,
         purgeFailed: false,
       });
-      expect(sent(me)).toEqual([["bot.remove", { botId, stopWork: true }]]);
+      // How many apps the dialog named, where they go for good.
+      const said = { botId, stopWork: true, ...(deleteFiles && { reviewedApps: 0 }) };
+      expect(sent(me)).toEqual([["bot.remove", said]]);
       expect((await me.apply({ type: "readBotDelete", botId })).listed).toBe(false);
       // A bot whose folder is kept keeps its tasks on the engine: the turn's end is read back.
       if (!deleteFiles) expect(me.client.record(key)?.turns[0]?.status).toBe("stopped");

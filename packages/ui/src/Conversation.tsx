@@ -1,7 +1,7 @@
 import { keepTabInside } from "./chat-focus.ts";
 import { GONE_WORDS, type GoneChat } from "./gone-chat.ts";
 import { SettledChat } from "./SettledChat.tsx";
-import { BesideAppContext } from "./apps/AppCard.tsx";
+import { BesideAppContext, ChatApps } from "./apps/AppCard.tsx";
 import { AppTag } from "./apps/AppChat.tsx";
 import { ThemeExchangeRow, useThemeExchanges } from "./appearance/designer/ThemeExchange.tsx";
 import { exchangePositions, type ThemeExchange } from "./appearance/designer/theme-chat.ts";
@@ -154,6 +154,7 @@ import type { ShownWait } from "./cards/service-waits.ts";
 import { approvalView, questionName } from "./cards/model.ts";
 import { cardDomId } from "./cards/placement.ts";
 import {
+  command,
   Composer,
   draftHome,
   followDraft,
@@ -2918,7 +2919,7 @@ export function Conversation({
   // Cmd/Ctrl+F finds in the open conversation, while one is on screen.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
+      if (!command(event) || event.shiftKey || event.altKey) return;
       if (event.key.toLowerCase() !== "f" || inert || !findKey) return;
       if (!sectionRef.current || !reachable(sectionRef.current)) return;
       event.preventDefault();
@@ -3671,11 +3672,14 @@ export function Conversation({
         <ReplyFiles taskKey={task.key} transcript={transcript} connection={connection}>
           <ServiceWaitsContext.Provider value={serviceWaits}>
             <BesideAppContext.Provider value={beside && !beside.over ? beside.id : null}>
-              <ChatDocuments transcript={transcript}>{body}</ChatDocuments>
+              <ChatApps>
+                <ChatDocuments transcript={transcript}>{body}</ChatDocuments>
+              </ChatApps>
             </BesideAppContext.Provider>
           </ServiceWaitsContext.Provider>
           {connection.engine && (
             <WaitingSends
+              bot={bot}
               waiting={waitingSends}
               taskKey={task.key}
               keys={draftKeys}

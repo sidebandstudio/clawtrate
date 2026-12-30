@@ -7,7 +7,13 @@
 // by the wall clock, none is shown. A task's own setting takes precedence over its bot's switch.
 
 import { lastRunFailed, openServiceWaits, serviceWaitId } from "./service-waits.ts";
-import type { ClockStyle, OffFor, OffForAWhile, OffWhat } from "./off-for-a-while.ts";
+import {
+  timeWords,
+  type ClockStyle,
+  type OffFor,
+  type OffForAWhile,
+  type OffWhat,
+} from "./off-for-a-while.ts";
 import type { ClawtrateState, ReadStamp, Task } from "./types.ts";
 
 /** The longest title or task name a notification carries, in characters; a longer one is cut with "…". */
@@ -130,6 +136,10 @@ export type NoticeView = {
   quiet?: boolean;
   /** The task the app has a call on, by its key: its replies are heard, so none is shown. */
   calling?: string | null;
+  /** How this device writes a time of day. */
+  clock?: ClockStyle;
+  /** This device's clock, in milliseconds. */
+  now?: number;
 };
 
 /** A failed Windows notification says nothing about the system's notification setting. */
@@ -190,6 +200,21 @@ export const NOTICE_WORDS = {
  * (`Task.cutOff`): it never says the run failed or stopped.
  */
 export const CUT_OFF_NOTICE = "Disconnected. We couldn't confirm how this run ended.";
+
+/**
+ * For a try the engine had promised and gave up (`Task.notTriedAgain`), by its time, with the day
+ * where that isn't today. One given up before its time, as when its subscription's folder is found
+ * moved, was cancelled. The chat's card says why.
+ */
+export function notTriedNotice(at: number, now = at, clock?: ClockStyle): string {
+  const time = new Date(at);
+  const day =
+    time.toDateString() === new Date(now).toDateString()
+      ? ""
+      : `${time.toLocaleDateString(clock?.locale, { month: "short", day: "numeric" })}, `;
+  const when = `${day}${timeWords(time, clock, true)}`;
+  return now < at ? `The try at ${when} was cancelled.` : `Not tried again at ${when}.`;
+}
 
 export type NoticeState = Pick<
   ClawtrateState,
@@ -383,8 +408,11 @@ function taskNotice(
   task: Task & { sessionId: string },
   event: NoticeEvent,
   requestId: string | undefined,
+  /** In place of the event's own sentence. */
+  said?: string,
 ): TaskNotice {
-  const sentence = event === "failed" && task.cutOff ? CUT_OFF_NOTICE : NOTICE_WORDS[event];
+  const sentence =
+    said ?? (event === "failed" && task.cutOff ? CUT_OFF_NOTICE : NOTICE_WORDS[event]);
   const name = task.isMain
     ? null
     : noticeName(
@@ -543,6 +571,13 @@ export function noticesBetween(
           ),
         );
       if (wait) notices.push(notice("approval", serviceWaitId(wait.seq)));
+      // A person who moved its bot was told of it then: that chat is only unread.
+      const untried = task.notTriedAgain?.moved ? undefined : task.notTriedAgain;
+      if (untried && was && !task.cantWrite && was.notTriedAgain?.turnId !== untried.turnId) {
+        const said = notTriedNotice(untried.at, view.now, view.clock);
+        const own = { ...task, sessionId };
+        notices.push(taskNotice(after, gatewayId, botId, own, "failed", undefined, said));
+      }
     }
   }
   return notices;

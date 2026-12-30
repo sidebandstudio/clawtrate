@@ -466,7 +466,9 @@ export function remember(
   at: number,
   entryId?: string,
 ): { text: string; existed: boolean } {
-  const line = itemText(text);
+  // Knowledge supplies the origin of the person's own words. Keep them as in Memory.
+  const reference = source.by === "person" && source.from !== undefined;
+  const line = reference ? typedBody(text) : itemText(text);
   const file = fileFor(scope, taskId);
   let saved = { text: line, existed: false };
   change(
@@ -475,11 +477,13 @@ export function remember(
     file,
     (content) => {
       const items = memoryItems(content);
-      const next = addMemoryItem(content, line);
+      const next = reference ? appendTypedNote(content, line) : addMemoryItem(content, line);
       const after = memoryItems(next);
       // Compared as it would be saved: `**Likes tea.**` is saved as `Likes tea.`.
       const added = after.length === items.length + 1 ? after.at(-1)!.text : undefined;
-      const there = items.find((item) => oneLine(item.text) === oneLine(added ?? line));
+      const there = items.find((item) =>
+        reference ? item.text === added : oneLine(item.text) === oneLine(added ?? line),
+      );
       if (there !== undefined) {
         saved = { text: there.text, existed: true };
         return undefined;
@@ -2090,6 +2094,25 @@ export function itemSource(
   throw changedSinceListed(place, botId, id);
 }
 
+function typedBody(text: string): string {
+  const body = withoutBlankEnds(asTyped(text));
+  if (body === "") throw new BotError("invalid", "a memory needs some text");
+  if (body.length > MEMORY_ITEM_MAX_CHARS) {
+    throw new BotError("invalid", `a memory is at most ${MEMORY_ITEM_MAX_CHARS} characters`);
+  }
+  return body;
+}
+
+function appendTypedNote(content: string, body: string): string {
+  const added = addTypedItem(content, body);
+  if ("refused" in added) {
+    throw added.refused === "hidden"
+      ? new BotError("invalid", "the end of that file would hide a new item")
+      : new BotError("invalid", asMessage(NOT_ONE[added.refused]));
+  }
+  return added.next;
+}
+
 /**
  * Adds the person's `text` to the scope's file as one item with every line break, space, link and
  * code mark they typed (#6451), and says whether it wrote: the very same note is not added twice.
@@ -2104,24 +2127,15 @@ export function writeItem(
   at: number,
 ): boolean {
   const file = fileToAddTo(place, botId, scope, taskId);
-  const body = withoutBlankEnds(asTyped(text));
-  if (body === "") throw new BotError("invalid", "a memory needs some text");
-  if (body.length > MEMORY_ITEM_MAX_CHARS) {
-    throw new BotError("invalid", `a memory is at most ${MEMORY_ITEM_MAX_CHARS} characters`);
-  }
+  const body = typedBody(text);
   let wrote = false;
   change(
     place,
     botId,
     file,
     (content) => {
-      const added = addTypedItem(content, body);
-      if ("refused" in added) {
-        throw added.refused === "hidden"
-          ? new BotError("invalid", "the end of that file would hide a new item")
-          : new BotError("invalid", asMessage(NOT_ONE[added.refused]));
-      }
-      const shown = memoryItems(added.next).at(-1)?.text;
+      const next = appendTypedNote(content, body);
+      const shown = memoryItems(next).at(-1)?.text;
       const alike = memoryItems(content).filter((item) => item.text === shown);
       const same = (item: MemoryItem) => sourceText(content, item) === body.trim();
       if (alike.some(same)) return undefined;
@@ -2136,7 +2150,7 @@ export function writeItem(
         throw new BotError("invalid", asMessage(NOT_TEXT));
       }
       wrote = true;
-      return added.next;
+      return next;
     },
     PERSON,
     at,

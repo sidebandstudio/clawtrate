@@ -102,6 +102,14 @@ describe("open requests", () => {
     expect(taskOf(row({ asking }), undefined).asking).not.toHaveProperty("live");
   });
 
+  it("#5794: a tool in Needs you keeps its own server through the state bounds", () => {
+    const action = { kind: "tool" as const, server: "s".repeat(190), tool: "t".repeat(75) };
+    const asked = { requestId: "a0", turnId: "turn-1", kind: "approval" as const, prompt: "Go?" };
+    const task = taskOf(row({ asking: { ...asked, createdAt: 1, action } }), undefined);
+    const state = enforceState({ ...initialState, tasksByBot: { ada: [task] } });
+    expect(state.tasksByBot.ada?.[0]?.asking?.action).toEqual(action);
+  });
+
   it("#4144: a bot asking to turn its Ask before changes off keeps the engine's mark", () => {
     const asking = {
       requestId: "a0",

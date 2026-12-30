@@ -573,6 +573,7 @@ function Screens({
   const selectTask = (target: SearchTarget | { botId: string; key?: string }, from?: WorkList) => {
     const latest = client.store.get();
     setPaneSearching(false);
+    if ("kind" in target && target.kind === "app") return openApp(target.id);
     setKeptBot((before) => keptAfterOpening(latest, before, target.botId));
     const enter =
       !split && from === undefined && nav.getCurrentRoute()?.name !== "bot" ? goTo : open;
@@ -1592,7 +1593,7 @@ function Screens({
                       covered={!focused}
                       onCancel={() => navigation.goBack()}
                       onOpen={(target: SearchTarget) => {
-                        if (duo) return selectTask(target);
+                        if (duo || target.kind === "app") return selectTask(target);
                         if (target.kind === "bot") {
                           setKeptBot(keptAfterOpening(state, keptBot, target.botId));
                           return push(mainRoute(state, target.botId, "search"));

@@ -316,7 +316,9 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/notifications.ts:startNotifications>toldAt":
     "when each of the last `MAX_REQUESTS_KEPT` requests was told of, the oldest let go first",
   "apps/desktop/src/main/notifications.ts:startNotifications>notifiers":
-    "one notifier per home client, stopped and dropped when that home goes away or the host stops",
+    "one notifier per home client with its last read of waiting requests, dropped when that home goes away or the host stops",
+  "apps/desktop/src/main/notifications.ts:<anonymous>>missed":
+    "the missed requests on computers that answered, kept only while choosing what to notify in this pass",
   "packages/core/src/routines.ts:BRIEF_READS": "static, the four kinds of records a brief can read",
   "packages/core/src/routines.ts:ROUTINE_SKIPS": "static, the five reasons an engine skips a run",
   "packages/core/src/routines.ts:RUN_WAITS": "static, the five things a run waits for",
@@ -381,8 +383,12 @@ const ALLOWED: Record<string, string> = {
   // Hosts.
   "apps/desktop/src/main/index.ts:<anonymous>>agreed":
     "the bots at work the person agreed to stop for one move to Applications, set anew at each question, gone with the move",
+  "apps/desktop/src/main/menu-bar.ts:restartQuestion>covered":
+    "one restart's; the lost drafts and app entries its last question named, replaced with each answer",
   "apps/desktop/src/main/index.ts:startInterface>sessions":
     "one bridge session per open window, removed when it closes",
+  "apps/desktop/src/main/index.ts:startInterface>coveredChats":
+    "one weak key per page with a covered chat, removed when the chat shows again or the page is collected",
   "apps/desktop/src/main/save.ts:replacing":
     "one tail per destination comparing and renaming a save, removed when its last turn ends",
   "apps/desktop/src/main/index.ts:startInterface>handedSaves":

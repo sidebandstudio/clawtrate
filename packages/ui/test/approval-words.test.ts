@@ -6,7 +6,13 @@ import { approvalCard } from "../../engine-client/src/fold/cards.ts";
 import type { AgentRequest } from "../../engine/src/wire/frames.ts";
 import { ApprovalCardView } from "../src/cards/ApprovalCard.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
-import { approvalLine, approvalView, questionNote, resolvedView } from "../src/cards/model.ts";
+import {
+  approvalLine,
+  approvalView,
+  questionNote,
+  resolvedView,
+  sendableDecisions,
+} from "../src/cards/model.ts";
 
 const card = (prompt: string, action?: ApprovalCard["action"]) =>
   ({
@@ -360,6 +366,38 @@ describe("#5833: a request to read one file or search one folder", () => {
   const read = "Read: /srv/sam/Documents/june.pdf";
   const view = (prompt: string, action: ApprovalCard["action"], more: Partial<ApprovalCard> = {}) =>
     approvalView({ ...card(prompt, action), ...more }, [], ada, "this Mac");
+
+  it("#5718: the desktop names the file or folder and never cuts the grant or offers it to a non-manager", () => {
+    const path = "/work/" + "deep/".repeat(40) + "May";
+    const base = {
+      kind: "tool",
+      tool: "Read",
+      place: { name: "notes.txt", folder: path },
+    } as const;
+    for (const [readScope, button] of [
+      [{ kind: "read_folder", path }, "Always allow in “May”"],
+      [{ kind: "read_file", path: path + "/notes.txt" }, "Always allow reading notes.txt"],
+    ] as const) {
+      const action = { ...base, readScope };
+      expect(view(read, action)).toMatchObject({
+        always: true,
+        alwaysAny: button,
+        asked: { text: readScope.path },
+      });
+      const can = (canManage: boolean) =>
+        sendableDecisions(card(read, action), false, { engine: true, canManage }, readScope);
+      // The phone gives no displayed scope.
+      expect(
+        sendableDecisions(card(read, action), false, { engine: true, canManage: true }).has(
+          "allow-always",
+        ),
+      ).toBe(false);
+      expect(can(true).has("allow-always")).toBe(true);
+      expect(can(false).has("allow-always")).toBe(false);
+    }
+    expect(view(read, { ...base, readScope: "once" }).always).toBe(false);
+    expect(view(read, { ...base, exact: true }).always).toBe(false);
+  });
 
   it("#5833: the title names the file, its folder is under it, and Details stays as it was", () => {
     const before = view(read, { kind: "tool", tool: "Read", exact: true });

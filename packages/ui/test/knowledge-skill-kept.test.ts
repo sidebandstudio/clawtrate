@@ -3,7 +3,7 @@
 // real pages on a real in-process engine, over a browser storage of the size Chromium's has; a
 // restart is a fresh copy of the page's modules. Every name is made up.
 import { gatewayStamp, type BridgeCommand } from "@clawtrate/core";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createElement } from "react";
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
@@ -232,6 +232,20 @@ it("#5912: a correction too long to keep says so, holds a restart back, and leav
   expect(new Map(read?.drafts).get(CHAT)).toBe(draft);
 });
 
+it("#7830: a quit asks about a correction too long to be kept, and no update installs over it", async () => {
+  const s = await ada();
+  const page = await s.open("knowledge");
+  const { followUnsent } = await import("../src/unsent-here.ts");
+  const told: [unsent: unknown, lost: readonly string[]][] = [];
+  onTestFinished(followUnsent((unsent, lost) => told.push([unsent, lost]), undefined));
+  await page.pick("beds.txt", "Beans.");
+  await page.type(`Broad beans. ${"x".repeat(900_000)}`);
+  expect(told.at(-1)).toEqual([true, [`engine:${s.engineId}|knowledge:${s.botId}`]]);
+  // Cut to what fits, it is kept.
+  await page.type("Broad beans.");
+  expect(told.at(-1)).toEqual([false, []]);
+});
+
 it("#5912: corrections of several bots share one room, and none is kept once drafts have half of all of it", async () => {
   const s = await ada();
   const page = await s.open("knowledge");
@@ -372,6 +386,36 @@ it("#5912: a shared skill saved anew is the same skill, changed, once the bot's 
   expect(page.text()).toContain(W.changedSince);
   expect(page.text()).not.toContain(W.anotherSince);
   expect(page.typed()).toBe("Low water first.");
+});
+
+it("#7149 #5912: Remove takes the very copy of a shared skill that was read, and leaves what is typed when it is another", async () => {
+  const s = await ada();
+  await s.add("High water first.");
+  await s.me.apply({
+    type: "shareSkill",
+    ...{ name: "tides", from: { botId: s.botId }, botIds: [], stamp: s.stamp },
+  });
+  const removals: BridgeCommand[] = [];
+  const page = await s.open("skill", (command) => {
+    if (command.type === "removeBotSkill") removals.push(command);
+  });
+  await page.until(() => page.typed() !== undefined);
+  await page.type("Low water first.");
+  // The same words in another folder.
+  const text = readFileSync(s.file, "utf8");
+  rmSync(join(s.folder, "skills", "tides"), { recursive: true });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  mkdirSync(join(s.folder, "skills", "tides"));
+  writeFileSync(s.file, text);
+  await page.press("Remove");
+  await page.until(() => page.text().includes("changed"));
+  expect(existsSync(s.file)).toBe(true);
+  expect(page.typed()).toBe("Low water first.");
+  await page.press("Remove");
+  await page.until(() => !existsSync(s.file));
+  const [first, second] = removals as { hash?: string; made?: string }[];
+  expect(second!.hash).toBe(first!.hash);
+  expect(second!.made).not.toBe(first!.made);
 });
 
 it("#5912: what the bot changes in a skill as it is saved is shown, and the next Save doesn't take it unseen", async () => {

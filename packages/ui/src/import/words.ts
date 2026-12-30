@@ -139,6 +139,8 @@ export const BRING_WORDS = {
   /** The same while another bot here has its name: by the name and label it has here. */
   alreadyHereAs: (name: string) => `Already here as ${name}`,
   nothingNew: "nothing new",
+  checkMessages: "Check for new messages",
+  newMessages: (n: number) => (n === 0 ? "No new messages came over" : many(n, "new message")),
   /** In the list, while a bot's note or file is there and can't be opened. */
   cantBeRead: (n: number) => `${many(n, "file")} can't be read`,
   /** At a bot that is here without them, beside Try again. */
@@ -357,7 +359,7 @@ export const LEFT_GROUPS: readonly {
   },
   {
     title: "Skills with a name already used",
-    line: "Your bot has a skill whose name differs only in capitals.",
+    line: "Your bot already has a different skill with this name.",
     codes: ["skillNameTaken"],
   },
   {

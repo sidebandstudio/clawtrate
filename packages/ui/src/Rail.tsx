@@ -165,6 +165,7 @@ import { connectionDot } from "./connection-dot.ts";
 import { ordinaryUpdate, updatingPresence, type UpdatingHere } from "./bots/update-words.ts";
 import { InPlaceField, NEEDS_A_NAME } from "./bots/InPlace.tsx";
 import {
+  APPS_CHANGED,
   archivedMenuItems,
   deleteQuestion,
   isActive,
@@ -1154,11 +1155,14 @@ function tidy(entries: MenuEntry[]): MenuEntry[] {
   );
 }
 
+export type FoundAway = { homeId: string; botId: string; key?: string };
+
 export const Rail = memo(function Rail({
   id,
   pictures = false,
   botHomes,
   botHomeId,
+  foundAway,
   bots,
   knownBotIds,
   tasksByBot,
@@ -1194,6 +1198,7 @@ export const Rail = memo(function Rail({
   onOpenRoutineRun,
   apps,
   appsOpen = false,
+  chatVisible = !routinesOpen && !appsOpen,
   onOpenPalette,
   paletteKeys = "⌘K",
   updating = null,
@@ -1209,6 +1214,8 @@ export const Rail = memo(function Rail({
   pictures?: boolean;
   botHomes?: BotHome[] | undefined;
   botHomeId?: string | undefined;
+  /** A result of Search on another computer, a new object each time one is pressed. */
+  foundAway?: FoundAway | null;
   bots: Bot[];
   /**
    * Every bot the gateway lists, those this device leaves out of `bots` included (the gateway's
@@ -1273,6 +1280,7 @@ export const Rail = memo(function Rail({
   apps?: ReactNode;
   /** Apps covers the conversation, as Routines does. */
   appsOpen?: boolean;
+  chatVisible?: boolean;
   onOpenRoutines?: () => void;
   /** Open a routine's run that started at `runAt`, or the routine itself (`null`) while it runs. */
   onOpenRoutineRun?: (id: string, runAt: number | null) => void;
@@ -1452,7 +1460,7 @@ export const Rail = memo(function Rail({
     dot !== "connected" && dot !== "busy",
   );
   const footQuiet = settings && engineAt !== null && !news;
-  const onScreenKey = routinesOpen || appsOpen ? null : (selection.task?.key ?? null);
+  const onScreenKey = chatVisible ? (selection.task?.key ?? null) : null;
   const manual = roster.prefs.sort === "manual";
   const sortLabel = SORT_ORDERS.find((order) => order.id === roster.prefs.sort)!.label;
 
@@ -1944,6 +1952,8 @@ export const Rail = memo(function Rail({
     // then says why.
     again?: readonly Task[],
     nth = (asking.current += 1),
+    /** The apps that go are others by now. */
+    appsChanged = false,
   ): Promise<void> => {
     const tasks = again ?? tasksByBot[bot.id] ?? [];
     const title = titleIn(bot.id, task, tasks);
@@ -1959,14 +1969,14 @@ export const Rail = memo(function Rail({
       : Promise.resolve({});
     // One that failed is said once Delete is pressed.
     opened.catch(() => {});
-    const apps = await unsavedApps(task.key, shown);
+    const reviewedApps = await unsavedApps(task.key, shown);
     const discardRecording = recordingIn(shown.gatewayId, task.key);
     const question = deleteQuestion(
       title,
       bot.name,
       task.status !== undefined && isActive({ status: task.status }),
       engineMachine(connection),
-      apps,
+      reviewedApps,
       task.cantWrite === true,
       !!discardRecording,
     );
@@ -1975,7 +1985,9 @@ export const Rail = memo(function Rail({
       {
         botId: bot.id,
         title: question.title,
-        body: question.body.map((line) => <p key={line}>{line}</p>),
+        body: [...(appsChanged ? [APPS_CHANGED] : []), ...question.body].map((line) => (
+          <p key={line}>{line}</p>
+        )),
         confirm: { label: question.confirm, tone: "danger" },
         onConfirm: async () => {
           const choice = selection.choice.current;
@@ -1983,6 +1995,7 @@ export const Rail = memo(function Rail({
           try {
             await bridge.invoke({
               type: "deleteTask",
+              ...(reviewedApps > 0 && { reviewedApps }),
               key: task.key,
               stamp: await screenStamp(bridge, shown),
               ...(await opened),
@@ -1995,6 +2008,14 @@ export const Rail = memo(function Rail({
               const now = its.find(({ key }) => key === task.key);
               const inList = listed || now !== undefined;
               await remove(bot, now ?? task, trigger, inList, shown, its, nth);
+            }
+            // One was made or saved while this stood: it is asked again, with those that go now.
+            else {
+              const apps = await unsavedApps(task.key, shown);
+              if (apps > 0 && apps !== reviewedApps) {
+                const its = bridge.getState().tasksByBot[bot.id] ?? [];
+                await remove(bot, task, trigger, listed, shown, its, nth, true);
+              }
             }
             throw failure;
           }
@@ -2154,7 +2175,10 @@ export const Rail = memo(function Rail({
     focus: "row" | "composer" | null;
   };
   const [visit, setVisit] = useState<Visit | null>(null);
-  const request = (bot: Bot, action: Pick<Visit, "task" | "menu" | "action" | "words"> = {}) => {
+  const request = (
+    bot: Bot,
+    action: Pick<Visit, "task" | "menu" | "action" | "words"> & Partial<Pick<Visit, "focus">> = {},
+  ) => {
     const home = homes.get(bot);
     if (!home) return false;
     if (!home.connected) return true;
@@ -2164,11 +2188,13 @@ export const Rail = memo(function Rail({
       home,
       bot,
       ...action,
-      focus: element?.matches(".composer-input")
-        ? "composer"
-        : listRef.current?.contains(element) || query !== null
-          ? "row"
-          : null,
+      focus:
+        action.focus ??
+        (element?.matches(".composer-input")
+          ? "composer"
+          : listRef.current?.contains(element) || query !== null
+            ? "row"
+            : null),
     };
     setVisit(next);
     selection.setOpeningHome(home.id);
@@ -2348,18 +2374,25 @@ export const Rail = memo(function Rail({
       if (inert || composing(event)) return;
       const command = event.metaKey || event.ctrlKey;
       if ((!command && !event.altKey) || modalOver()) return;
-      const typing = (event.target as HTMLElement | null)?.closest?.("input, textarea") != null;
+      const element = event.target as HTMLElement | null;
+      const typing =
+        element?.isContentEditable || element?.closest?.("input, textarea, select") != null;
+      const option = event.altKey && !event.shiftKey && !command && !typing;
       if (command && event.shiftKey && event.key.toLowerCase() === "f") {
         event.preventDefault();
         openSearch();
         return;
       }
-      // New task for the open bot: ⌘T in the desktop app, ⌥T in a browser (which keeps ⌘T).
+      // The desktop menu sends CmdOrCtrl+T. A browser keeps that key for its tabs.
+      const mac = (bridge.info.setup?.platform ?? "darwin") === "darwin";
+      const desktopCommand = mac
+        ? event.metaKey && !event.ctrlKey
+        : event.ctrlKey && !event.metaKey;
       if (
         event.code === "KeyT" &&
         !event.repeat &&
         !event.shiftKey &&
-        ((command && !event.altKey) || (event.altKey && !command)) &&
+        (bridge.info.kind === "desktop" ? desktopCommand && !event.altKey : option) &&
         interactive &&
         selection.bot &&
         startsChats(connection, selection.bot)
@@ -2372,11 +2405,10 @@ export const Rail = memo(function Rail({
       if (command && !event.shiftKey && !event.altKey && /^[1-9]$/.test(event.key)) {
         target = ordered[Number(event.key) - 1];
       } else {
-        const arrow = event.altKey && !event.shiftKey && !command && !typing;
         const step =
-          arrow && event.key === "ArrowDown"
+          option && event.key === "ArrowDown"
             ? 1
-            : arrow && event.key === "ArrowUp"
+            : option && event.key === "ArrowUp"
               ? -1
               : event.ctrlKey && event.key === "Tab"
                 ? event.shiftKey
@@ -2394,7 +2426,7 @@ export const Rail = memo(function Rail({
     };
     return listenForShortcuts(onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- newTask reads the latest render's state
-  }, [inert, openSearch, onOpen, selection, ordered, interactive, routinesOpen, appsOpen]);
+  }, [bridge, inert, openSearch, onOpen, selection, ordered, interactive, routinesOpen, appsOpen]);
 
   const onSearchKey = (event: KeyboardEvent<HTMLInputElement>) => {
     if (composing(event)) return;
@@ -3426,6 +3458,31 @@ export const Rail = memo(function Rail({
     heldLink.done(delivery.id);
     if (waiting) openWaiting();
   }, [heldLink, waiting, pending]);
+
+  // Found in Search on another computer (#7325): opened as a press on its row is.
+  const openFound = useEffectEvent(({ homeId, botId, key }: FoundAway) => {
+    const [bot, home] =
+      [...homes].find(([bot, home]) => home.id === homeId && bot.id === botId) ?? [];
+    const task =
+      key === undefined ? undefined : home?.tasksByBot[botId]?.find((each) => each.key === key);
+    if (!bot || !home?.connected || (key !== undefined && !task)) {
+      const on = botHomes?.find((each) => each.id === homeId);
+      const text = `Couldn't open ${on ? homeInside(on) : "that computer"}.`;
+      return runner.tell({ text, tone: "danger" });
+    }
+    if (request(bot, { ...(task && { task }), focus: "composer" })) return;
+    // It came into use meanwhile.
+    if (task?.isMain) openMain(bot);
+    else if (task) openTask(bot.id, task.key);
+    else resumeHere(bot, true);
+  });
+  // A sidebar drawn anew opens nothing that was pressed before.
+  const opened = useRef(foundAway);
+  useEffect(() => {
+    if (!foundAway || foundAway === opened.current) return;
+    opened.current = foundAway;
+    openFound(foundAway);
+  }, [foundAway]);
 
   // The state and the command reply can arrive in either order. A superseded press,
   // a different engine on that machine or a replaced task must never receive the action.

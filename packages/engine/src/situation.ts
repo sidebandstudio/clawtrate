@@ -115,17 +115,15 @@ export interface SituationFacts extends Told {
   readonly saying?: string;
 }
 
-const asksFirstText = (commands: string) =>
-  "In asks-first mode you don't need to ask before reading anything, outside your folder too. " +
-  `Before you change anything or run ${commands}, the person is asked first. ${OWN_SETTINGS_RULE}`;
-
-/**
- * What a bot in `ask` is told of its mode: each program's sandbox in it lets the bot read, only a
- * change or a command is put to the person, and a change to its own settings files is refused.
- */
-export const ASKS_FIRST_TEXT = asksFirstText("a command that changes something");
+/** The bot already has its start text. A shell command can need approval even for a look. */
+const READ_GUIDANCE =
+  "Use the instructions and notes supplied here. Skip shell commands to reread them. " +
+  "For other files, use your read tool if available. ";
+export const ASKS_FIRST_TEXT =
+  READ_GUIDANCE + `Commands and changes may require approval. ${OWN_SETTINGS_RULE}`;
 /** The same on an agent that asks before every command (`asksEveryCommand`). */
-export const ASKS_EVERY_COMMAND_TEXT = asksFirstText("any command");
+export const ASKS_EVERY_COMMAND_TEXT =
+  READ_GUIDANCE + `Treat every command and change as requiring approval. ${OWN_SETTINGS_RULE}`;
 
 /** And, on Codex, of a call of the engine's tools it says was declined: its reply has no reason. */
 export const CODEX_DECLINED_TEXT =

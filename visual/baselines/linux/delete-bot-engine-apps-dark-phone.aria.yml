@@ -60,12 +60,12 @@
   - heading "This Mac removes" [level=3]
   - list:
     - listitem: Pip, with its settings and its place in your sidebar
-    - listitem: "Its 2 apps go too, with everything kept in them: Workouts, Shopping list."
     - listitem: Any access to your accounts, any Slack or Discord link, and work queued or in progress; Undo doesn't bring these back
   - checkbox "Also remove this bot's folder"
   - text: Also remove this bot's folder
   - heading "Clawtrate asks this Mac to keep" [level=3]
   - list:
+    - listitem: Your 2 saved apps stay in Apps (Workouts, Shopping list).
     - listitem: Its tasks and routines stay on this computer's disk
     - listitem: Its folder, with its job, instructions, memory, skills and files
     - listitem: What Pip said in other bots' tasks

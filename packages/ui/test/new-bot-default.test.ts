@@ -1,6 +1,7 @@
 // Add a bot starts on the subscription that Providers says new bots start on (#6729): the one checked
 // in the form, the one the bot is made on and the one its first request runs on. The real form over a
-// real engine in this process, whose agents are scripted. Every name is made up.
+// real engine in this process, whose agents are scripted. Every name is made up. First setup's
+// example request is checked here too, in the same form.
 import { realpathSync } from "node:fs";
 import { ScriptedAgent, type AgentLook } from "@clawtrate/agents";
 import {
@@ -14,6 +15,7 @@ import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { bot, connected, engine, peer, until } from "../../engine-client/test/engine.ts";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
+import { FILL_EXAMPLE, FIRST_REQUEST_EXAMPLE } from "../src/bots/first-request.ts";
 import { remember } from "../src/bots/memory.ts";
 import { NewBot } from "../src/bots/NewBot.tsx";
 import { sendSetup } from "../src/bots/send-setup.ts";
@@ -500,6 +502,20 @@ it("#6729: first setup starts on it too", async () => {
   expect(await form.checked()).toBe(WORK);
 });
 
+it("#7419: the example first setup fills in asks a bot without a job for examples, and one with a job about that job", async () => {
+  const form = await (await world("codex")).open(true);
+  const filled = async (job: string) => {
+    await form.type("b-job", job);
+    await form.type("b-request", "");
+    await form.press(FILL_EXAMPLE);
+    return form.value("b-request");
+  };
+  const none = "Give me three examples of what you can do for me here. Keep it short.";
+  expect(await filled("")).toBe(none);
+  expect(await filled(" \n")).toBe(none);
+  expect(await filled("Keeps the seed list.")).toBe(FIRST_REQUEST_EXAMPLE);
+});
+
 it("#6729: the default of an agent the last bot isn't on doesn't move Add a bot to that agent", async () => {
   const at = await world("claude");
   const last = await bot(at.me);
@@ -554,4 +570,13 @@ it("#6729: one that is used up, moved or never signed in is passed over, and one
     { ownSignIn: "not-found" },
   ])
     expect(pick(more), JSON.stringify(more)).toBe("codex:codex");
+});
+
+it("#7464: New bot starts on a plan that was named before one that wasn't, and on that one when it is alone", () => {
+  const claude = { id: "claude:claude", provider: "claude", status: "ok", namesNoPaidPlan: true };
+  const codex = { id: "codex:codex", provider: "codex", status: "ok" };
+  const pick = (accounts: object[]) =>
+    startingPlan({ accounts, bindings: [] } as unknown as AccountsState, "this Mac", 1_000);
+  expect(pick([claude, codex])).toBe("codex:codex");
+  expect(pick([claude])).toBe("claude:claude");
 });

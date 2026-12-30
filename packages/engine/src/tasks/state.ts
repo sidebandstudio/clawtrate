@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import { commandTitle, pastFolder } from "@clawtrate/core";
+import { commandTitle, jsonTextLength, MAX_BOT_TOOL_CHARS, pastFolder } from "@clawtrate/core";
 import { cutMiddle, shortAddress, webAddress } from "@clawtrate/core/web-address";
 import { leaveTaskApps } from "../apps/apps.ts";
 import { forgetGoogleReadIn } from "../connections/google-models.ts";
@@ -35,7 +35,7 @@ import { keepDeletedRuns } from "../turns/run-limit.ts";
 import { readMadeOn } from "../turns/made-on.ts";
 import { titlePerson } from "../turns/speaker.ts";
 import { HIDDEN_QUESTION, STILL_ASKS } from "../turns/still-asks.ts";
-import { dropHeldIn, ITEMS, toItem, toldOf } from "../turns/state.ts";
+import { dropHeldIn, GIVEN_UP, ITEMS, toItem, toldOf } from "../turns/state.ts";
 import { questionStart } from "../question-words.ts";
 import { cutAtWord, graphemes, waitingToSettle } from "./commands.ts";
 import { markAs, markRead } from "./marks.ts";
@@ -214,7 +214,7 @@ const asksInLines = (
 function askedPrompt(prompt: string, action: RequestAction | undefined): string {
   const name = `${WEB_PAGE_TOOL}: `;
   const address =
-    action?.tool === WEB_PAGE_TOOL && prompt.startsWith(name)
+    action?.tool === WEB_PAGE_TOOL && action.server === undefined && prompt.startsWith(name)
       ? webAddress(prompt.slice(name.length))
       : null;
   if (address !== null) {
@@ -234,6 +234,12 @@ function askedAction(action: RequestAction | undefined): RequestAction | undefin
   // Kept there with no action: the whole text an engine tool's card cuts, `ownerOnly`,
   // `byOwner` and `stopAsking`. A draft's words are for its card alone.
   if (action?.kind === undefined || action.draft !== undefined) return undefined;
+  // A partial name can point to a different tool. Leave both names to the card if either won't fit.
+  const { tool, server } = action;
+  const named =
+    tool !== undefined &&
+    jsonTextLength(tool) <= MAX_BOT_TOOL_CHARS &&
+    (server === undefined || jsonTextLength(server) <= MAX_BOT_TOOL_CHARS);
   const paths = action.paths ?? [];
   return {
     kind: action.kind,
@@ -247,7 +253,8 @@ function askedAction(action: RequestAction | undefined): RequestAction | undefin
     ...(paths.length === 0 || paths.length > ASKING_MAX_PATHS
       ? {}
       : { paths: paths.map((path) => cutLine(path, ASKING_CALL_MAX_CHARS)) }),
-    ...(action.tool === undefined ? {} : { tool: cutLine(action.tool, ASKING_CALL_MAX_CHARS) }),
+    ...(named && { tool }),
+    ...(named && server !== undefined && { server }),
     ...(action.place === undefined
       ? {}
       : {
@@ -526,6 +533,11 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
            WHERE retries.task_id = tasks.id AND retries.state = 'scheduled'
              AND retries.turn_id = (SELECT turns.id FROM turns WHERE turns.task_id = tasks.id
                ORDER BY turns.rowid DESC LIMIT 1))) AS waits_for_reset,
+         CASE WHEN tasks.status = 'failed' THEN (
+           SELECT json_object('turnId', retries.turn_id, 'at', retries.at, 'why', retries.why) FROM retries
+           WHERE retries.task_id = tasks.id AND ${GIVEN_UP}
+             AND retries.turn_id = (SELECT turns.id FROM turns WHERE turns.task_id = tasks.id
+               ORDER BY turns.rowid DESC LIMIT 1)) END AS not_tried_json,
          (SELECT turns.works_on FROM turns WHERE turns.task_id = tasks.id
            AND turns.status = 'queued' AND turns.works_on IS NOT NULL
            ORDER BY turns.rowid LIMIT 1) AS waits_for,
@@ -565,6 +577,7 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
       ...(approvals.has(String(row.id)) && { liveApproval: true as const }),
       ...(row.last_failure === "machine-away" && { cutOff: true as const }),
       ...(row.waits_for_reset === 1 && { waitsForReset: true as const }),
+      ...(row.not_tried_json != null && { notTriedAgain: notTriedOf(row.not_tried_json) }),
       ...(row.waits_for != null && { waitsFor: String(row.waits_for) }),
       ...(row.runs_on != null && { runsOn: runsOn(db, String(row.runs_on)) }),
       ...(computer && row.may_use_mac === 1 && { mayUseMac: true as const }),
@@ -574,6 +587,16 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
       ...(routines.has(String(row.id)) && { routine: routines.get(String(row.id))! }),
       ...(runs.has(String(row.id)) && { routineRun: runs.get(String(row.id))! }),
     }));
+}
+
+/** The try the engine gave up in a chat, from its row of `retries`. */
+function notTriedOf(json: unknown): NonNullable<ShellTask["notTriedAgain"]> {
+  const { turnId, at, why } = JSON.parse(String(json)) as {
+    turnId: string;
+    at: number;
+    why: string | null;
+  };
+  return { turnId, at, ...(why === "moved" && { moved: true as const }) };
 }
 
 /** The subscription a running turn began on, with what it was once it is removed. */

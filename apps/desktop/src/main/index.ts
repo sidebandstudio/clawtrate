@@ -164,6 +164,7 @@ import {
   caughtUp,
   menuBarOf,
   quitAsker,
+  restartQuestion,
   type QuitDialog,
   stoppedBotIds,
   worksWithoutWindow,
@@ -1633,7 +1634,15 @@ async function startInterface(): Promise<void> {
   ipcMain.handle(
     "clawtrate:update:restart",
     withUpdates((updates, id: unknown, seen: unknown) =>
-      updates.askRestart(id, seen, () => confirmQuit(true)),
+      updates.askRestart(
+        id,
+        seen,
+        restartQuestion(
+          () => thisMac?.state ?? null,
+          () => confirmQuit(true),
+          askQuit.losses,
+        ),
+      ),
     ),
   );
   ipcMain.handle(
@@ -1709,7 +1718,12 @@ async function startInterface(): Promise<void> {
     store: createUpdatePreferenceStore(join(userDir, "update-preferences.json")),
     // The Windows installer waits for the app to quit before it updates it.
     ...(process.platform === "win32" && { quitAfterLaunch: () => app.quit() }),
-    pauseRuns: async (on) => engineProcess?.pauseRuns(on),
+    pauseRuns: async (on, startsOnly) => {
+      const confirmed = await engineProcess?.pauseRuns(on, startsOnly);
+      if (confirmed === false) return false;
+      // Include runs which began just before the pause, even while the dialog blocked main.
+      if (on && thisMac && engine && startsOnly) return caughtUp([engine.local]);
+    },
     ...(process.platform === "darwin" && { asksPassword }),
     ...(place && { misplaced }),
     changed(snapshot) {
@@ -1792,6 +1806,8 @@ async function startInterface(): Promise<void> {
 
   // One bridge session per document. A renderer can disappear without sending pagehide.
   const sessions = new Map<number, BridgeSession>();
+  // The page can report a cover before its first command opens a session.
+  const coveredChats = new WeakSet<WebContents>();
   const applyCommand = <C extends BridgeCommand>(session: BridgeSession, command: C) =>
     sendsGoing.follow(command, session.apply(command));
   ipcMain.handle("clawtrate:command", async (event, raw: unknown, origin: unknown) => {
@@ -1841,7 +1857,8 @@ async function startInterface(): Promise<void> {
       });
       session = engine!.session(policy, recovery);
       sessions.set(id, session);
-      if (putAway && window?.webContents === contents) session.away?.(true);
+      if (coveredChats.has(contents) || (putAway && window?.webContents === contents))
+        session.away?.(true);
     }
     // This Mac's background engine: the same guard, and none once the app quits.
     if (isBackgroundEngineCommand(command)) {
@@ -2318,7 +2335,10 @@ async function startInterface(): Promise<void> {
       refreshMenuBar?.();
     }
     // Nobody reads the chat open in a window put away: a reply there is unread on every device.
-    if (window && !window.isDestroyed()) sessions.get(window.webContents.id)?.away?.(on);
+    if (window && !window.isDestroyed()) {
+      const page = window.webContents;
+      sessions.get(page.id)?.away?.(on || coveredChats.has(page));
+    }
   };
   // On macOS as the quit begins, while the computers a waiting question may be on are still known.
   if (process.platform === "darwin")
@@ -2357,10 +2377,15 @@ async function startInterface(): Promise<void> {
       },
     });
     atChat = following;
-    ipcMain.on("clawtrate:chat-on-screen", (event, chat: unknown) => {
-      if (fromAppPage(event)) following.show(chat);
-    });
   }
+  ipcMain.on("clawtrate:chat-on-screen", (event, chat: unknown) => {
+    if (!fromAppPage(event)) return;
+    const page = event.sender;
+    if (typeof chat === "string") coveredChats.delete(page);
+    else coveredChats.add(page);
+    sessions.get(page.id)?.away?.(putAway || coveredChats.has(page));
+    atChat?.show(chat);
+  });
   const sendState = (state: ClawtrateState) => {
     // A snapshot can fire after the window closed, during quit for one.
     if (!window || window.isDestroyed()) return;
@@ -2500,8 +2525,7 @@ const computer =
         (socket, ended) =>
           acceptComputer(
             socket,
-            (stop, waits) =>
-              botComputer(installedComputer(APP_ID, helpers(), stop, keyboard, waits)),
+            (stop) => botComputer(installedComputer(APP_ID, helpers(), stop, keyboard)),
             macActivity,
             ended,
           ),

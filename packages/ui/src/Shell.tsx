@@ -4,7 +4,6 @@ import {
   gatewayStamp,
   listedTasks as listedTasksOf,
   mapSessionRow,
-  MAX_BOTS,
   NO_SUCH_TASK,
   NOT_OPEN_IN_VIEW,
   waitsForMark,
@@ -74,7 +73,7 @@ import {
 import { useRailFold } from "./rail-fold.ts";
 import { readPreference, writePreference } from "./preferences.ts";
 import { listenForShortcuts } from "./window-keys.ts";
-import { Rail } from "./Rail.tsx";
+import { Rail, type FoundAway } from "./Rail.tsx";
 import { summarize, useSelection } from "./selection.ts";
 import {
   emptyVisits,
@@ -188,10 +187,11 @@ import { RoutinesView } from "./routines/RoutinesView.tsx";
 import { ROUTINES_HOME, type RoutinesNav } from "./routines/nav.ts";
 import { OpenAppContext } from "./apps/AppCard.tsx";
 import { AppChatEdge } from "./apps/AppChat.tsx";
-import { AppsView } from "./apps/AppsView.tsx";
+import { AppsPlaces } from "./apps/AppsPlaces.tsx";
 import { useAppRequest } from "./apps/app-request.ts";
 import { RailApps } from "./apps/RailApps.tsx";
 import { appTask, useAppsNav, type AppsNav } from "./apps/nav.ts";
+import { sendKeptEntries } from "./apps/open-apps.ts";
 import { BriefShellContext, type BriefShell } from "./brief/BriefReply.tsx";
 import { botListStamp, sameShown, shownStamp } from "./stamp.ts";
 import { ThreadLinksContext, type ThreadLinks } from "./ThreadLink.tsx";
@@ -234,7 +234,7 @@ import {
   type ReturnPlace,
   type WayBack,
 } from "./return-place.ts";
-import { draftHome, onComposerSent } from "./Composer.tsx";
+import { command, draftHome, onComposerSent } from "./Composer.tsx";
 import { addLinkWords } from "./link-words.ts";
 import { draftScopeOf } from "./legacy-drafts.ts";
 import { onReadingSent } from "./work/reading-ask.ts";
@@ -257,6 +257,7 @@ import { availableScreen, engineMachine, hereOf } from "./format.ts";
 import { haptic } from "./haptics.ts";
 import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
 import { forgetRemovedSheets } from "./kept-sheets.ts";
+import { allBotsListed } from "./whole-lists.ts";
 import { addedInUse, onSavedMachine, useHeldChatLink, useWait } from "./OtherComputer.tsx";
 import { WaitFigure } from "./WaitScene.tsx";
 import { openFoldsAround } from "./folds.ts";
@@ -436,6 +437,8 @@ export function Shell({
   const routinesOpen = routines !== null;
   // An open app can have its bot's chat with it.
   const appChat = apps?.chat === true;
+  const keepApps =
+    !waitsForMark(state.connection) && (apps || (state.connection.apps && !!state.apps?.length));
   /** Routines or Apps has the main pane: no Work under it. */
   const paged = routinesOpen || apps !== null;
   const paneCovered = paged && !appChat;
@@ -449,14 +452,13 @@ export function Shell({
     setConversationFailed(failed);
   }, []);
   const windowShown = useWindowShown() || info.kind === "web";
-  const conversationVisible = windowShown && !paneCovered && !conversationFailed;
   const opened = useRef<{
     key: string;
     marker: number | null;
     through: number;
     hello: number | null;
   } | null>(null);
-  const selection = useSelection(state, interactive, conversationVisible, opened, covered);
+  const selection = useSelection(state, interactive, opened, covered);
   const { bot, task, held } = selection;
   const gone = useGoneChat(held, state, bridge);
   /** What stands in place of a chat that is no more. */
@@ -538,6 +540,7 @@ export function Shell({
   // Nor is there Work of a bot that went with the open chat: it never changes to another bot's.
   const workless = paged || deletedChat?.botToo === true;
   const drawerOpen = panelOpen && overlay && !workless && !settingsShown;
+  const appsCovered = settingsShown || (onePane && view !== "detail");
   const appChatOver = appChat && layout !== "split" && layout !== "docked" && !settingsShown;
   // The same once a file gives the whole window back: over all of it, the pane measures as docked.
   const drawerBack = drawerOpen || (panelOpen && workWide && drawerAfter);
@@ -721,6 +724,8 @@ export function Shell({
   } | null>(null);
   /** The words typed when a result was opened: Search opens with them again over a chat, until closed. */
   const [searchTerm, setSearchTerm] = useState("");
+  /** A result on another computer: the sidebar opens it there. */
+  const [foundAway, setFoundAway] = useState<FoundAway | null>(null);
   /** The message last opened from search, ringed in its chat while that chat is shown. */
   const [landed, setLanded] = useState<{
     key: string;
@@ -926,23 +931,27 @@ export function Shell({
   // on this engine. One for a bot removed, or made again under its id, is never offered.
   const heldAsk = bot ? heldAskFor(setupAsks, state, bot.id) : null;
   const setupAsk = heldAsk?.ask ?? null;
-  // An offer stands only for a bot the gateway still lists, as it made it. A list cut at its bound
-  // doesn't say a bot past it is gone.
+  // An offer stands only for a bot the gateway still lists, as it made it. Under a cover `state` has
+  // none of them.
   const botsRead = state.discovery.botsRead;
+  const allBots = allBotsListed(read);
   useEffect(() => {
     const scope = offerScope(botsRead);
-    if (scope && state.bots.length < MAX_BOTS) keepSetupOffers(scope, state.bots);
-  }, [botsRead, state.bots]);
+    if (scope && allBots && !covered) keepSetupOffers(scope, state.bots);
+  }, [botsRead, state.bots, allBots, covered]);
   // What nothing ended goes once its time is over, wherever it was typed.
   useEffect(() => void wordKeys(), []);
   // What was typed for a bot deleted since goes at the first read of its engine's bots.
   const allRead = read.discovery.botsRead?.gatewayId;
   useEffect(() => {
     if (allRead && allRead === gatewayId) {
-      endGone(allRead, read.bots);
+      endGone(allRead, read.bots, allBots);
       endRequests(allRead, read.bots);
     }
-  }, [allRead, gatewayId, read.bots]);
+  }, [allRead, gatewayId, read.bots, allBots]);
+  useEffect(() => {
+    if (connectedNow && allRead && allRead === gatewayId) void sendKeptEntries(bridge);
+  }, [connectedNow, allRead, gatewayId, read.apps, bridge]);
   const { botTeams: teamsRead, routines: routinesRead } = read;
   useEffect(
     () => forgetRemovedSheets(read),
@@ -952,7 +961,7 @@ export function Shell({
       read.connection.status,
       read.connection.saved,
       read.connection.hello,
-      allRead,
+      allBots,
       read.bots,
       teamsRead,
       routinesRead,
@@ -985,6 +994,8 @@ export function Shell({
     firstGateway !== null &&
     state.discovery.status === "ready" &&
     !state.discovery.partial &&
+    !state.removedAppsWithoutBot &&
+    !state.apps?.some((app) => app.saved) &&
     (state.bots.length === 0 ||
       (state.bots.length === 1 &&
         onlyBot?.id === "main" &&
@@ -1332,7 +1343,7 @@ export function Shell({
     if (!canOpenNewBot || inert || shellDialogOpen) return;
     const onKey = (event: KeyboardEvent) => {
       if (
-        (event.metaKey || event.ctrlKey) &&
+        command(event) &&
         !event.shiftKey &&
         !event.altKey &&
         event.key.toLowerCase() === "n" &&
@@ -1392,11 +1403,25 @@ export function Shell({
     return listenForShortcuts(onKey);
   }, [togglePanel, drawerKeys, wideShown, setPanel, deletingOpen]);
 
-  // The engine doesn't mark replies unread while we follow the task. Keep its row as it
-  // was when the window hid, until the window returns or another task takes its place.
+  // A selected chat may be behind Settings or a dialog. Reading, the Dock and notifications
+  // all go by the conversation the person can actually see.
+  const chatCovered = useChatCovered() || dialogShown || drawerOpen || wideShown;
+  const paneVisible = windowShown && !inert && !settingsShown && !chatCovered;
+  const showingBot = botOnScreen({
+    botId: bot?.id ?? null,
+    conversationVisible: !paneCovered && !conversationFailed,
+    covered: !paneVisible,
+    listShown: onePane && view === "list",
+  });
+  const conversationVisible = showingBot !== null;
+
+  // Older hosts can keep following a hidden chat as read. Remember its last visible activity
+  // for the badge, without losing an unread reply that arrived before the window hid.
   const [calling, setCalling] = useState<string | null>(null);
-  const hiddenTask = windowShown ? null : task;
-  const [atHide, setAtHide] = useState<HiddenTask | null>(hiddenTask);
+  const [atHide, setAtHide] = useState<HiddenTask | null>(null);
+  // Only a reply unread as the window hides counts by itself. One that turns unread later is
+  // measured against what was there, and stays quiet when it was heard on a call.
+  const hiddenTask = windowShown || (task?.unread && atHide?.key !== task.key) ? null : task;
   // Keep words exchanged on this call quiet even after hang-up.
   if (hiddenTask?.key !== atHide?.key) setAtHide(hiddenTask);
   else if (
@@ -1451,6 +1476,13 @@ export function Shell({
     composer?.focus();
     if (composer && document.activeElement === composer) focusCreatedComposer.current = null;
   }, [newBot, taskKey, bot?.id, interactive, firstTarget, view, composerAsks]);
+  // If the page starts covered, tell the host before opening the transcript. Announce a
+  // visible chat only after opening it, so the host can report presence there (#5276).
+  const { chatOnScreen } = bridge;
+  const shownKey = conversationVisible ? taskKey : null;
+  useLayoutEffect(() => {
+    if (shownKey === null) chatOnScreen?.(null);
+  }, [chatOnScreen, shownKey]);
   useEffect(() => {
     if (!taskKey) return;
     shown.current = taskKey;
@@ -1460,6 +1492,10 @@ export function Shell({
       if (bridge.getState().botHomeId === botHomeId) doneWith(taskKey);
     };
   }, [taskKey, doneWith, open, bridge, botHomeId]);
+  useEffect(() => {
+    if (shownKey !== null) chatOnScreen?.(shownKey);
+  }, [chatOnScreen, shownKey]);
+  useEffect(() => () => chatOnScreen?.(null), [chatOnScreen]);
   // File cards can read only an open task. Preview keeps the run's task open
   // without replacing the chat this window remembers.
   const runKey = routines?.run && "sessionKey" in routines.run ? routines.run.sessionKey : null;
@@ -1624,10 +1660,17 @@ export function Shell({
   // One effect, so opening a task makes one read however its row changes meanwhile: the
   // opening reads it once; later, a new reply while it is open reads it again; leaving does too.
   const through = task?.readThrough ?? 0;
+  const visitBehind = useRef<typeof opened.current>(null);
   const { hello } = state.connection;
   useEffect(() => {
-    // Covered by Routines or an app, it is not open: coming back opens it again.
-    if (!conversationVisible) opened.current = null;
+    // Coming back to a chat that was out of sight opens it again. Settings or a dialog over it
+    // with nothing new behind them leaves the visit as it was.
+    if (!conversationVisible) {
+      const onlyCovered = windowShown && !paneCovered && !conversationFailed;
+      visitBehind.current = onlyCovered ? (opened.current ?? visitBehind.current) : null;
+      opened.current = null;
+    }
+    if (!connectedNow) visitBehind.current = null;
     // The preview host can reconnect to the same engine hello. Keep the mark we opened.
     if (!connectedNow && opened.current) opened.current.hello = null;
     if (
@@ -1638,6 +1681,15 @@ export function Shell({
       conversationFailedRef.current
     )
       return;
+    const before = visitBehind.current;
+    visitBehind.current = null;
+    if (
+      before?.key === taskKey &&
+      !taskUnread &&
+      through <= before.through &&
+      before.hello === hello
+    )
+      opened.current = before;
     // An intervening reply can leave the opening mark in place. A different mark stays unread.
     const last = opened.current;
     if (
@@ -1657,6 +1709,9 @@ export function Shell({
     savedView,
     readTask,
     conversationVisible,
+    windowShown,
+    paneCovered,
+    conversationFailed,
   ]);
   // The engine marks a reply in the chat left for Search unread. Repeating that mark here
   // would look like a person's choice and survive Back. Only older engines need this fallback.
@@ -2199,6 +2254,14 @@ export function Shell({
         // As its row in Computers does: the sheet waits out of sight while Settings is shown.
         if (settingsShown) closeSettingsNow.current?.();
         openBring();
+        return;
+      }
+      if (target.kind === "away") {
+        // The sidebar goes there, as from a press on its row. Settings and Routines give way to it.
+        const { homeId, botId, key } = target;
+        closePalette(false);
+        if (settingsShown) closeSettingsNow.current?.();
+        setFoundAway({ homeId, botId, ...(key !== undefined && { key }) });
         return;
       }
       if (target.kind === "routine") {
@@ -2980,26 +3043,10 @@ export function Shell({
     },
     [drawerBack, setPanel],
   );
-  // The host is told which bot is on screen, so a focused window silences that bot alone, and which
-  // chat, so it can say whether somebody is at it (#5276). None is behind the Work pane as a drawer,
-  // a file in the whole window, or a dialog, also one a message opened.
-  const chatCovered = useChatCovered() || dialogShown || drawerOpen || wideShown;
-  const showingBot = botOnScreen({
-    botId: bot?.id ?? null,
-    conversationVisible,
-    covered: inert || settingsShown || chatCovered,
-    listShown: onePane && view === "list",
-  });
   useEffect(() => {
     notifyHost?.showing(showingBot);
   }, [notifyHost, showingBot]);
   useEffect(() => () => notifyHost?.showing(null), [notifyHost]);
-  const { chatOnScreen } = useBridge();
-  const shownKey = showingBot === null ? null : taskKey;
-  useEffect(() => {
-    chatOnScreen?.(shownKey);
-    return () => chatOnScreen?.(null);
-  }, [chatOnScreen, shownKey]);
   const reading = readerOpen && workTab === "files";
   // CSS fits a kept width to the available space. A reader without one follows half
   // of the main pane as it changes. Only the separator needs the exact pixels.
@@ -3151,6 +3198,7 @@ export function Shell({
           pictures={railWidth === RAIL_PICTURES && !settingsWide}
           botHomes={botHomes}
           botHomeId={botHomeId}
+          foundAway={foundAway}
           bots={selection.listed}
           knownBotIds={state.bots.map((bot) => bot.id)}
           tasksByBot={state.tasksByBot}
@@ -3200,6 +3248,7 @@ export function Shell({
           routines={state.routines.routines}
           showRoutineRuns={state.showOtherToolSessions === true}
           routinesOpen={routinesOpen}
+          chatVisible={conversationVisible}
           // None to show, nor a place for them, until its owner marked this device.
           {...(!waitsForMark(state.connection) && {
             onOpenRoutines: () => openRoutines(ROUTINES_HOME),
@@ -3257,6 +3306,33 @@ export function Shell({
           data-app-chat={appChat || undefined}
         >
           {settingsShown && <div className="settings-pane" ref={setSettingsPane} />}
+          <AppsPlaces
+            engine={lastVerified}
+            active={!!keepApps && !cover}
+            over={appChatOver}
+            request={appRequest}
+            onRequest={setAppRequest}
+            state={state}
+            nav={apps}
+            covered={appsCovered}
+            onNav={setApps}
+            onClose={() => closePage("Apps")}
+            onChat={openAppChat}
+            onCloseChat={closeAppChat}
+            onMade={(botId, key) => {
+              selection.selectTask(botId, key, mapSessionRow({ key, agentId: botId }));
+              openDetail({ composer: true });
+            }}
+            interactive={interactive}
+            narrow={onePane || layout === "narrow"}
+            phone={onePane}
+            openBot={bot?.id ?? null}
+            strip={
+              state.connection.status === "connected"
+                ? null
+                : statusStrip(strip?.more === SHOWING_SAVED ? { ...strip, more: null } : strip)
+            }
+          />
           {cover && !onePane ? (
             cover
           ) : routines ? (
@@ -3282,47 +3358,12 @@ export function Shell({
                 phone={onePane}
                 openBot={bot?.id ?? null}
                 openChat={task}
-                reading={{ shown: windowShown, kept: selection.keptUnread, read: readNow }}
+                reading={{ shown: paneVisible, kept: selection.keptUnread, read: readNow }}
                 onUnsaved={setRoutineUnsaved}
               />
             </PanelBoundary>
           ) : (
             <>
-              {apps && (
-                <PanelBoundary
-                  key={`apps:${lastVerified}`}
-                  shows={apps.app ?? ""}
-                  back={{ label: "Close Apps", onClick: () => closePage("Apps") }}
-                >
-                  <div className="a-place" inert={appChatOver}>
-                    <AppsView
-                      request={appRequest}
-                      onRequest={setAppRequest}
-                      state={state}
-                      nav={apps}
-                      onNav={setApps}
-                      onClose={() => closePage("Apps")}
-                      onChat={openAppChat}
-                      onCloseChat={closeAppChat}
-                      onMade={(botId, key) => {
-                        selection.selectTask(botId, key, mapSessionRow({ key, agentId: botId }));
-                        openDetail({ composer: true });
-                      }}
-                      interactive={interactive}
-                      narrow={onePane || layout === "narrow"}
-                      phone={onePane}
-                      openBot={bot?.id ?? null}
-                      strip={
-                        state.connection.status === "connected"
-                          ? null
-                          : statusStrip(
-                              strip?.more === SHOWING_SAVED ? { ...strip, more: null } : strip,
-                            )
-                      }
-                    />
-                  </div>
-                </PanelBoundary>
-              )}
               {appChat && (
                 <AppChatEdge
                   mainRef={mainRef}

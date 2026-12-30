@@ -1826,6 +1826,21 @@ for (const [size, theme] of [
       await expect(card).not.toContainText("The reason is under Details.");
     });
 
+    test("#7397: the tool and the run each say why they failed when the reasons differ", async ({
+      page,
+    }) => {
+      const held = titledTools("failed");
+      const reason = "The connection closed.";
+      await onTurn(
+        page,
+        { ...held, turns: [{ ...held.turns[0]!, failureMessage: reason }] },
+        "show",
+        theme,
+      );
+      await expect(cardsInView(page).locator(":scope > summary")).toContainText(FAILED_RENDER);
+      await expect(transcript(page).getByTestId("turn-error")).toContainText(reason);
+    });
+
     test("#3339: the failed call with nothing said under it: the card says the reason", async ({
       page,
     }) => {

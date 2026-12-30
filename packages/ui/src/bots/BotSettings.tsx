@@ -798,7 +798,9 @@ export function BotSettings({
               stamp: await screenStamp(bridge, accounts.readOn ?? shownStamp(connection)),
             });
             const decides = decidesThere(state, bot);
-            announce(allowedRemoved(name, bot.permissions !== "full", decides, hasAskRule(bot)));
+            announce(
+              allowedRemoved(name, bot.permissions !== "full", decides, hasAskRule(bot), action),
+            );
           }}
           onBack={() => go("main", "[data-bs='rules']")}
         />
