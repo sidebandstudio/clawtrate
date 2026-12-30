@@ -196,8 +196,8 @@ export function AgentUpdate({
           {command !== undefined && (
             <View
               style={{
-                flexDirection: stack ? "column" : "row",
-                alignItems: stack ? "stretch" : "center",
+                // Beside Copy, a long command runs off Get help's native row instead of wrapping.
+                alignItems: stack ? "stretch" : "flex-start",
                 gap: S["space-2"],
                 padding: S["space-3"],
                 borderRadius: S["radius-sm"],
@@ -207,7 +207,7 @@ export function AgentUpdate({
               <Txt
                 size={S["text-sm"]}
                 accessibilityLabel={command}
-                style={[{ fontFamily: FONTS.mono }, !stack && { flex: 1 }]}
+                style={{ fontFamily: FONTS.mono, alignSelf: "stretch" }}
               >
                 {shownCommand(command)}
               </Txt>
