@@ -132,6 +132,26 @@ it("#7990: words the page keeps itself aren't given back twice, and a page that 
   expect(words(placeOf("t2"))).toEqual(["peas"]);
 });
 
+it.each<[string, TypedField[]]>([
+  ["short words that are part of another value", [["Food", "20", false]]],
+  ["a choice beside a stored one", [["Paid by", "Card", true]]],
+  [
+    "every field, once one of them isn't stored",
+    [
+      ["Rent", "1200", false],
+      ["Trips", "2", false],
+    ],
+  ],
+])("#7990: a page that stores some of its fields leaves %s", (_, typed) => {
+  const app = { values: () => [["budget", JSON.stringify({ rent: "1200", theme: "dark" })]] };
+  const page = open(placeOf("t1"), "1", { app });
+  store.typed(page, typed);
+  store.edited(page, true);
+  store.detach(page);
+  open(placeOf("t1"), "2");
+  expect(store.left(placeOf("t1"))).toEqual(typed);
+});
+
 it("#7990: saved out of sight, or given up, a page leaves nothing", () => {
   const page = type(placeOf("t1"), "beans");
   store.detach(page);
