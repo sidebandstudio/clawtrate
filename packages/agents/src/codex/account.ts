@@ -11,7 +11,7 @@ import type { GetAccountRateLimitsResponse } from "./protocol/v2/GetAccountRateL
 import type { GetAccountResponse } from "./protocol/v2/GetAccountResponse.ts";
 import type { RateLimitSnapshot } from "./protocol/v2/RateLimitSnapshot.ts";
 import { readCodexModels } from "./models.ts";
-import { handshake, versionOf, Rpc, RpcError, SYSTEM_CLOCK } from "./rpc.ts";
+import { handshake, Rpc, RpcError, SYSTEM_CLOCK } from "./rpc.ts";
 import type { CodexProcess } from "./transport.ts";
 
 export interface CodexAccount {
@@ -24,6 +24,12 @@ export interface CodexAccount {
   /** Null when Codex gave no list: not signed in, an older Codex, an error, or none in time. */
   readonly models: AgentModel[] | null;
 }
+
+/** The version in the name Codex gives itself. Shown and kept, so nothing but a version is one. */
+const versionIn = (userAgent: unknown): string | undefined =>
+  typeof userAgent === "string"
+    ? /^[^/]*\/(\d+\.\d+\.\d+(?:-[\w.]+)?)(?:\s|$)/u.exec(userAgent)?.[1]
+    : undefined;
 
 /** The answer to `account/read` as Codex documents it; anything else is not an answer. */
 function documented(answer: unknown): GetAccountResponse {
@@ -75,7 +81,7 @@ export async function readCodexAccount(
           clock.sleep(MODELS_READ_MS).then(() => null),
         ])
       : null;
-    return { version: versionOf(userAgent), signedIn, account, limits, models };
+    return { version: versionIn(userAgent), signedIn, account, limits, models };
   } finally {
     rpc.detach();
   }

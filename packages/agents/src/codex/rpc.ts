@@ -202,16 +202,12 @@ export function isFrom(oldest: string, userAgent: unknown): boolean {
   return order > 0 || (order === 0 && early === undefined);
 }
 
-/** The version in the name Codex gives itself, `userAgent`. */
-export const versionOf = (userAgent: unknown): string | undefined =>
-  /^[^/]*\/(\d\S*)/u.exec(String(userAgent))?.[1];
-
 /**
  * Refuses, for a bot that asks before changes, the Codex that calls itself `userAgent` when its
  * version is later than any tried (`TRIED`) or can't be read.
  */
 export function refuseUntriedCodex(userAgent: unknown): void {
-  const version = versionOf(userAgent);
+  const version = /^[^/]*\/(\d\S*)/u.exec(String(userAgent))?.[1];
   if (version === undefined)
     throw new ProgramNeedsError(programNeedsLine("Codex", "version"), "version");
   refuseUntried("Codex", version, [TRIED.codex], true);

@@ -110,4 +110,8 @@ describe("the limits a look asks Codex for", () => {
 it("#5792: a look gives the version Codex names itself with", async () => {
   const named = standIn("refused", CHATGPT, { userAgent: "codex-cli/0.122.0 (Mac OS 15.6.0)" });
   expect(await named.look()).toMatchObject({ version: "0.122.0" });
+  for (const userAgent of ["codex/0.156.1/words (OS)", "codex/soon", { toString: null }]) {
+    const look = await standIn("refused", CHATGPT, { userAgent }).look();
+    expect(look).toEqual({ found: true, signedIn: true, plan: "plus" });
+  }
 });
