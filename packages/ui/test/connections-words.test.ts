@@ -9,6 +9,7 @@ import {
   type GoogleActivity,
   type GoogleSendActivity,
 } from "@clawtrate/core";
+import { FAULT_UNKNOWN } from "@clawtrate/engine/wire";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -248,7 +249,10 @@ describe("Connections words", () => {
     expect(over("TypeError", fault)).toBe(ACCESS_WORDS.unknown);
     expect(over("TypeError [ERR_INVALID_ARG_TYPE]", fault)).toBe(ACCESS_WORDS.unknown);
     expect(changeFailed(new TypeError(fault))).toBe(ACCESS_WORDS.unknown);
-    // All the engine says of a fault of its own.
+    // What the engine says of a fault of its own, where it can't tell whether the change was made.
+    expect(over("EngineRefusal", FAULT_UNKNOWN)).toBe(ACCESS_WORDS.unknown);
+    expect(changeFailed(new Error(FAULT_UNKNOWN))).toBe(ACCESS_WORDS.unknown);
+    // The same from an engine before it had words for that.
     expect(over("EngineRefusal", "failed")).toBe(ACCESS_WORDS.unknown);
     expect(changeFailed(new Error("failed"))).toBe(ACCESS_WORDS.unknown);
   });

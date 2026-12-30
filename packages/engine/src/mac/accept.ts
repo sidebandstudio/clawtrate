@@ -8,6 +8,8 @@ import {
   type ComputerSession,
 } from "../computer.ts";
 import {
+  KNOWS_BEHIND_FROM,
+  KNOWS_OLD_FROM,
   KNOWS_PERSON_FROM,
   lane,
   readChannel,
@@ -21,25 +23,40 @@ import { windowlessComputer } from "./session.ts";
 
 const failed = { status: "failed" } as const;
 
-/** Which copy is in the way or too old, or that there is none, is the engine's own answer. The app never sends it. */
+/**
+ * Which copy is in the way, or that there is none, is the engine's own answer. The app never sends it.
+ * Only the app's own engine hears that System Settings is slow.
+ */
 const sendable = (result: ComputerPreview | ComputerResult) =>
   result.status === "copies" ||
   result.status === "outside" ||
   result.status === "absent" ||
-  result.status === "old" ||
-  result.status === "unopened"
+  result.status === "unopened" ||
+  result.status === "slow"
     ? failed
     : result;
+
+/**
+ * The answer in words the engine that asked knows. Without `person` its bot has to look again. Without
+ * `elsewhere` it hears that it was sent and to check it, and the next input waits for a look.
+ */
+function known(result: ReturnType<typeof sendable>, id: number) {
+  if (result.status === "old" && id < KNOWS_OLD_FROM) return failed;
+  if (result.status === "behind" && id < KNOWS_BEHIND_FROM) return failed;
+  if (result.status === "elsewhere" && id < KNOWS_BEHIND_FROM) return { status: "sent" as const };
+  return result.status === "person" && id < KNOWS_PERSON_FROM
+    ? { ...result, status: "stale" as const }
+    : result;
+}
 
 /** The installed app owns one private connection until Stop, EOF or a protocol error. */
 export function acceptComputer(
   socket: Duplex,
-  create: (userStopped: () => void, waits: () => boolean) => ComputerHost,
+  create: (userStopped: () => void) => ComputerHost,
   show: NonNullable<ComputerHost["activity"]>,
   ended: () => void,
 ) {
-  let waits = false;
-  const host = windowlessComputer((stopped) => create(stopped, () => waits), show);
+  const host = windowlessComputer(create, show);
   const busy = new Map<Lane, AbortController>();
   let control: ComputerSession | undefined;
   let actor: "bot" | "controlling" | "watching" | undefined;
@@ -131,7 +148,6 @@ export function acceptComputer(
     }
     const key = lane(message.op);
     if (message.id <= last || busy.has(key)) return stop();
-    waits = message.id >= KNOWS_PERSON_FROM;
     last = message.id;
     const active = new AbortController();
     busy.set(key, active);
@@ -139,7 +155,7 @@ export function acceptComputer(
       .then((result) => {
         if (closed || busy.get(key) !== active) return;
         busy.delete(key);
-        send(socket, { id: message.id, result: sendable(result) });
+        send(socket, { id: message.id, result: known(sendable(result), message.id) });
       })
       .catch(stop);
   }

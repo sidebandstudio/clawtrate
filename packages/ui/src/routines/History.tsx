@@ -181,7 +181,10 @@ export function History({
                         )}
                         {run.name}
                       </span>
-                      <span className="r-row-line">
+                      <span
+                        className="r-row-line"
+                        data-waits={(run.turn === "running" && wait !== undefined) || undefined}
+                      >
                         {owner.name} · {run.manual && `${STARTED_BY_HAND} · `}
                         <span data-tone={outcome.tone}>{outcome.text}</span>
                       </span>

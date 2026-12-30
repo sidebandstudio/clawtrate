@@ -93,6 +93,7 @@ describe("the rail's sections and task states", () => {
     expect(summarize([after("failed")], {}, null).state).toBe("waiting");
     expect(taskState(after("done"), {}, null)).toBe("waiting");
     expect(taskState(after("failed", { cutOff: true }), {}, null)).toBe("waiting");
+    expect(taskState(after("failed", { endedAs: "time-limit" }), {}, null)).toBe("waiting");
     // A later run asks now.
     const live = { asking: { ...asking, live: true as const } };
     expect(taskState(after("failed", live), {}, null)).toBe("waiting");

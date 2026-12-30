@@ -10,6 +10,7 @@ import {
   type DraftCopyHost,
 } from "@clawtrate/core";
 import { useSyncExternalStore } from "react";
+import { copiedEntries, fingerprint, followEntryCopy, keepEntry } from "./apps/entry-copy.ts";
 import { isPageDraft } from "./bots/page-drafts.ts";
 import { sayWhy } from "./draft-why.ts";
 
@@ -26,7 +27,7 @@ const draftsHere = (): [string, string][] =>
     .map((name) => [name, localStorage.getItem(name) ?? ""]);
 
 /** Whether the draft `key` is a chat's own, whose message box can say something of it. */
-const isChat = (key: string) => /^engine:[^|]+\|[^|]+$/.test(key) && !isPageDraft(key);
+export const isChat = (key: string) => /^engine:[^|]+\|[^|]+$/.test(key) && !isPageDraft(key);
 
 const keepId = (id: string) => {
   try {
@@ -61,18 +62,53 @@ export function draftCopy(host: DraftCopyHost) {
     step = null;
     host.draftsChanged(changes, atOnce);
   };
+  const send = (entry: DraftChange, atOnce: boolean) => {
+    if (step === null) {
+      step = { changes: [], atOnce: false };
+      // Once what the page does now is through: a draft that moves is taken away first.
+      void Promise.resolve().then(tell);
+    }
+    step.changes.push(entry);
+    step.atOnce ||= atOnce;
+  };
   return {
     /** Before the page reads a draft. Whatever goes wrong here, the app starts as it would without. */
     async start(): Promise<void> {
       let older: string[] = [];
       try {
         const copy = await host.draftCopy();
+        // A disk-only entry is independent of the browser's storage id. Don't let one
+        // that still doesn't fit prevent the return of the other drafts.
+        const only = new Map(copy?.only);
+        const extra = copy?.drafts.filter(([name]) => only.has(name)) ?? [];
+        if (copy && extra.length) copy.drafts = copy.drafts.filter(([name]) => !only.has(name));
         const id = localStorage.getItem(ID);
         // Drafts with no id were typed since: a storage that was emptied has none.
         const isOther = copy !== null && id !== copy.id;
         const taken = isOther && (id !== null || draftsHere().length === 0) && take(copy);
         if (taken) older = copy.drafts.map(([name]) => copiedDraftOf(name)!);
+        const drafts = new Map(draftsHere());
+        const waiting: NonNullable<DraftCopy["only"]> = [];
+        for (const [name, value] of extra) {
+          const receipt = only.get(name)!;
+          const saved = drafts.get(name) ?? null;
+          // Don't undo another window's discard or replace a newer refusal.
+          if (
+            saved === null
+              ? !isOther && receipt.prior !== undefined
+              : receipt.prior !== fingerprint(saved)
+          )
+            continue;
+          drafts.set(name, value);
+          try {
+            localStorage.setItem(name, value);
+          } catch {
+            keepEntry(name, value, saved, receipt.token);
+            waiting.push([name, saved === null ? { token: receipt.token } : receipt]);
+          }
+        }
         host.onDraftCopyState((state) => {
+          copiedEntries(state.copied ?? []);
           sayFull(state.full);
           // Only once the copy has it: one that can't be written is never of another storage.
           if (state.id !== null) keepId(state.id);
@@ -80,9 +116,11 @@ export function draftCopy(host: DraftCopyHost) {
         host.draftsAre({
           // The emptied storage may come back, with the id it had: this one gets another.
           id: taken && id === null ? null : localStorage.getItem(ID),
-          drafts: draftsHere(),
+          drafts: [...drafts],
+          ...(waiting.length && { only: waiting }),
           aside: isOther && !taken,
         });
+        followEntryCopy((entry) => send(entry, true));
       } catch {
         // No storage or no room in it, or a host that doesn't answer.
       }
@@ -92,13 +130,7 @@ export function draftCopy(host: DraftCopyHost) {
     /** The storage's entry `name` was `was` and is `value` now. */
     changed(name: string, was: string | null, value: string | null, atOnce: boolean): void {
       if (!follows || was === value) return;
-      if (step === null) {
-        step = { changes: [], atOnce: false };
-        // Once what the page does now is through: a draft that moves is taken away first.
-        void Promise.resolve().then(tell);
-      }
-      step.changes.push({ name, value });
-      step.atOnce ||= atOnce;
+      send({ name, value }, atOnce);
     },
   };
 }

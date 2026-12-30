@@ -15,6 +15,9 @@ import {
   openFixture,
   OTTO_DISK,
   picture,
+  pictureOnly,
+  settingsPage,
+  settle,
   SIZES,
   type Theme,
 } from "./fixture.ts";
@@ -322,4 +325,49 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         });
     });
   }
+}
+
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
+  test.describe(`A task with its own yes to the Mac at ${size.name}`, () => {
+    test.use({ ...contextFor(size), reducedMotion: "reduce" });
+
+    test("#7046: the bot's settings say that it asks except in that task, with the way to Computer use's list", async ({
+      page,
+    }) => {
+      const capture = async (scene: string) => {
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await pictureOnly(page).toHaveScreenshot(`mac-task-${scene}-dark-${size.name}.png`);
+      };
+      await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings`);
+      await onEngine(page);
+      await mine(page, { canUseMac: false, macLevel: "control" });
+      await page.evaluate((key) => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state: ClawtrateState) => ({
+          ...state,
+          connection: { ...state.connection, macTaskAccess: true },
+          tasksByBot: {
+            ...state.tasksByBot,
+            otto: state.tasksByBot.otto!.map((each) =>
+              each.key === key ? { ...each, mayUseMac: true as const } : each,
+            ),
+          },
+        }));
+      }, TASK);
+      const settings = page.getByTestId("bot-settings");
+      const mac = settings.getByTestId("bot-computer");
+      await expect(mac.getByRole("switch", { name: "Can use this Mac" })).not.toBeChecked();
+      await expect(mac.getByTestId("bot-computer-line")).toHaveText("Asks, except in 1 task");
+      const way = settings.getByRole("button", { name: "Tasks allowed without asking" });
+      await way.scrollIntoViewIfNeeded();
+      await capture("bot-settings");
+      await way.click();
+      const list = settingsPage(page).getByTestId("computer-use-tasks");
+      await expect(list).toBeInViewport();
+      await expect(list).toContainText("Otto may use this Mac in this task.");
+      await expect(list.getByRole("button", { name: /^Remove access from / })).toHaveCount(1);
+      await capture("list");
+    });
+  });
 }

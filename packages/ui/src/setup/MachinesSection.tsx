@@ -66,6 +66,7 @@ import {
   OtherPhone,
   otherState,
   OTHER_WORDS,
+  SavePairing,
   ownCheck,
   passphraseWords,
   THIS_WINDOW,
@@ -98,7 +99,7 @@ import { AllowMovesRow, MoveBotsRow } from "./MoveBots.tsx";
 import { RemoveAllDevices } from "./RemoveAllDevices.tsx";
 import { KEY_FOUND, MACHINE_WORDS, MACHINES_WORDS as W, removeFailed } from "./machine-words.ts";
 import { namesNone, opensOnRun, tailscaleName, WhereBotsLive } from "./WhereBotsLive.tsx";
-import { engineToForget, forgetComputer } from "../bots/forget-typed.ts";
+import { engineToForget, forgetComputer, useUnsentAt } from "../bots/forget-typed.ts";
 import { AddPage, WorkPage, WorkRemoveSheet } from "./WorkMachines.tsx";
 import { AddComputer, ComputerBots, ComputersList } from "../settings/ComputersPage.tsx";
 import { ComputerDetails, MacUse, type ComputerPages } from "../settings/ComputerDetails.tsx";
@@ -145,6 +146,10 @@ export type Machine = {
 export const titleOf = (machine: Machine) =>
   machine.kind === "here" ? atStart(machine.name) : machine.name;
 
+/** How `ssh` reaches the computer it knows by `name`. */
+const sshWay = (name: string, found: readonly FoundMachine[]) =>
+  tailscaleName(name, found) ? "tailscale" : "ssh";
+
 /**
  * The focused machine comes first.
  * `platform`: the host's, which names this computer when the connection gives no name.
@@ -171,7 +176,7 @@ export function machinesOf(
       name: each.name,
       target: each.target,
       current: each.current,
-      how: tailscaleName(each.target, found) ? "tailscale" : "ssh",
+      how: sshWay(each.target, found),
       state:
         each.current && live === "connected"
           ? "connected"
@@ -210,7 +215,7 @@ export function machinesOf(
         ...(home.called === undefined || home.called === own ? {} : { called: home.called }),
         ...(target ? { target } : {}),
         current: home.current,
-        how: kind === "code" ? "code" : (existing?.how ?? null),
+        how: kind === "code" ? "code" : target ? sshWay(target, found) : null,
         // One whose session ended reads as such by its own record, in use or not.
         state: home.connected
           ? "connected"
@@ -401,7 +406,7 @@ export const phonesLineOf = (living: Machine, here: string) =>
 
 /**
  * This computer's row's line while the bots shown are another's: beside this Mac's background
- * engine, until when its own work (#4124). Also another computer's, where the list says no way to
+ * engine, until when its own work (#4124). Also another computer's, where nothing says the way to
  * reach it: its bots don't stop with this app.
  */
 export const hereOffOf = (machine: Machine, connection: ConnectionState) =>
@@ -919,6 +924,7 @@ export function MachinePage({
     workMachines = [],
   } = useClawtrateState();
   const homeId = machine.homeId ?? (machine.current ? botHomeId : undefined);
+  const temporary = botHomes?.find((home) => home.id === homeId && home.unsavedPairing);
   const live =
     machine.current &&
     (machine.state === "connected" || (machine.kind === "here" && !machine.homeId));
@@ -1062,7 +1068,7 @@ export function MachinePage({
             <span className="settings-card-title">{`${W.keepsWorking}.`}</span>
           </span>
         )}
-        {/* One listed past what the window is told of says nothing of how it connects. */}
+        {/* One whose own name isn't known says nothing of how it connects. */}
         <State tone="ok">
           {machine.how && !machine.thisMac ? W.connected(W.how[machine.how]) : W.connectedWord}
         </State>
@@ -1091,6 +1097,7 @@ export function MachinePage({
   return (
     <div className="settings-cards mh-cards" data-testid="machine-page" onClickCapture={held}>
       {state}
+      {temporary && <SavePairing key={temporary.id} home={temporary} />}
       <ComputerBots machine={machine} />
       {live &&
         isThisMac(machine) &&
@@ -1364,6 +1371,7 @@ export function RemoveSheet({
   const [engineId] = useState(() =>
     engineToForget(machine.homeId, botHomes, machine.current ? connection.gatewayId : null),
   );
+  const unsent = useUnsentAt(engineId);
   // This Mac's background engine as the sheet opened on it: the host does nothing once that isn't
   // so any more.
   const [drawn] = useState<BackgroundEngineDrawn | null>(() => {
@@ -1469,11 +1477,11 @@ export function RemoveSheet({
     <Dialog
       kind="confirm"
       labelledBy="machine-remove-title"
-      describedBy={
-        machine.called === undefined
-          ? "machine-remove-line"
-          : "machine-remove-own machine-remove-line"
-      }
+      describedBy={[
+        ...(machine.called === undefined ? [] : ["machine-remove-own"]),
+        "machine-remove-line",
+        ...(unsent ? ["machine-remove-unsent"] : []),
+      ].join(" ")}
       onClose={onClose}
       testId="machine-remove"
       role="alertdialog"
@@ -1514,6 +1522,8 @@ export function RemoveSheet({
                 : W.removeCodeLine(name)}
           </p>
         )}
+        {/* Also under a failure: Try again and Only remove it from here take them along too. */}
+        {unsent && <p id="machine-remove-unsent">{W.unsentGoes}</p>}
         {refused !== null && (
           <p className="form-error" role="alert" data-testid="setup-elsewhere">
             {refused}
@@ -1522,15 +1532,21 @@ export function RemoveSheet({
         {failed ? (
           // Failed: Try again first, then only here, one under the other; the ✕ closes it.
           <div className="mh-failed-actions">
-            <button
-              type="button"
-              className="button"
-              data-variant="primary"
-              aria-disabled={busy || undefined}
-              onClick={again === "forget" ? forget : remove}
-            >
-              {busy ? W.removing : W.tryAgain}
-            </button>
+            {failed.state === "installation-unverified" ? (
+              <button type="button" className="button" disabled={busy} onClick={onClose}>
+                {W.cancel}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="button"
+                data-variant="primary"
+                aria-disabled={busy || undefined}
+                onClick={again === "forget" ? forget : remove}
+              >
+                {busy ? W.removing : W.tryAgain}
+              </button>
+            )}
             {onlyHere && (
               <span className="mh-only">
                 <button type="button" className="button" disabled={busy} onClick={forget}>

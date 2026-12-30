@@ -21,6 +21,7 @@ import type { ComputerRequests } from "../computer-requests.ts";
 import { COMPUTERS_WORDS } from "./computers.ts";
 import { accountOf, calendarAsked, draftAsked, refusedAccess, usedFor } from "./google.ts";
 import { botNamed } from "./message-bot.ts";
+import { scheduleFiles } from "./record.ts";
 import { routineTarget } from "./schedule-check-in.ts";
 import { SIGN_IN_WORDS, signInFor } from "./sign-in.ts";
 import { goesOn, refuse, runningTurn, type Tool, ToolRefusal, type ToolContext } from "./tool.ts";
@@ -154,8 +155,8 @@ function standsFor(
  * else is a refusal the agent reads, with nothing done. `held` throws why the call can't run for a
  * reason that isn't the tool's own. The card closes with the call, the turn or a Stop, and an answer
  * after that is refused. The request names the call's work item when the call came with its ticket.
- * Returns the files the call would send and the messages of its chat, as the card listed them: the
- * yes is for those alone.
+ * The caller makes the final check synchronously with starting the tool, after the await. It
+ * returns the files and chat messages the call may send.
  * `ruleAsked`: the bot asks about this tool before each use, whatever its other settings.
  */
 export async function askPerson(
@@ -164,7 +165,7 @@ export async function askPerson(
   context: ToolContext,
   held: () => void,
   ruleAsked: boolean,
-): Promise<Pick<ToolContext, "approved" | "approvedChat">> {
+): Promise<() => Pick<ToolContext, "approved" | "approvedChat">> {
   const { record, botId, signal } = context;
   /** A call that ran nothing and had no card: a try on an account all the same. */
   const notRun = (error: unknown): never => {
@@ -179,6 +180,17 @@ export async function askPerson(
   }
   const target =
     tool.name === "schedule_check_in" ? routineTarget(input.new_task_each_time) : undefined;
+  // The same words can name a different file by the time the person answers. Even no
+  // matching file is a choice. A selection that became ambiguous no longer matches either.
+  const scheduleNow = () =>
+    target &&
+    record.view((state) => {
+      const files = scheduleFiles(state, context.taskId, target, input.text, input.files);
+      return JSON.stringify({
+        destination: target === "one-task" ? state.teamDestination(context.taskId) : undefined,
+        files: Array.isArray(files) ? files.map(({ id, hash }) => [id, hash]) : null,
+      });
+    });
   const approved = await tool.outgoing?.(input, context);
   const asked = approved === undefined ? context : { ...context, approved };
   // What was said by now: what comes while the card waits doesn't go with a yes to it.
@@ -201,17 +213,14 @@ export async function askPerson(
         context.offered?.from,
         chat?.said,
       ),
-      // The same schedule and words in a team chat can come to mean a different audience.
-      meant:
-        target === "one-task"
-          ? state.teamDestination(context.taskId)
-          : standsFor(state, botId, tool.name, input),
+      meant: standsFor(state, botId, tool.name, input),
     }));
   };
   const accountNow = () => record.view((state) => accountOf(state, tool.name, input));
 
   const { prompt, meant } = checked();
   const account = accountNow();
+  const schedule = scheduleNow();
   /** A no to a use of an account is in the history of the one the card named, as every refusal is. */
   const refusedThere = (why: string) => {
     if (account !== undefined) refusedAccess(record, botId, tool.name, input, account);
@@ -274,15 +283,17 @@ export async function askPerson(
     return notAllowed(goesOn(context) ? NOT_ANSWERED : STOPPED);
   }
   if (!("optionId" in answer) || answer.optionId !== ALLOW) return refusedThere(DECLINED);
-  // First of all, as each check below goes by the address, which can be another account's by now.
-  if (accountNow() !== account) return refusedThere(CHANGED);
-  const now = checked();
-  // A task a message goes to is the one its id names, whatever its agent calls it meanwhile. The
-  // days of a calendar read are settled, and are only said with their year once another has begun.
-  const settled = tool.name === WRITE_TOOL || usedFor(tool.name) === "calendar-read";
-  if ((now.prompt !== prompt && !settled) || now.meant !== meant) return refusedThere(CHANGED);
-  return {
-    ...(approved !== undefined && { approved }),
-    ...(tool.sends && { approvedChat: chat?.approved ?? { ids: [], left: 0 } }),
+  return () => {
+    // First of all, as each check below goes by the address, which can be another account's by now.
+    if (accountNow() !== account || scheduleNow() !== schedule) return refusedThere(CHANGED);
+    const now = checked();
+    // A task a message goes to is the one its id names, whatever its agent calls it meanwhile. The
+    // days of a calendar read are settled, and are only said with their year once another has begun.
+    const settled = tool.name === WRITE_TOOL || usedFor(tool.name) === "calendar-read";
+    if ((now.prompt !== prompt && !settled) || now.meant !== meant) return refusedThere(CHANGED);
+    return {
+      ...(approved !== undefined && { approved }),
+      ...(tool.sends && { approvedChat: chat?.approved ?? { ids: [], left: 0 } }),
+    };
   };
 }

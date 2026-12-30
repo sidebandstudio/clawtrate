@@ -436,7 +436,8 @@ describe("what a page writes", () => {
       expect(session.state.unsaved).toBe(1);
       session.retry();
       await settled();
-      expect(here.reps()).toEqual([4, 6]);
+      expect(here.reps()).toEqual([8, 4, 6]);
+      expect(session.state.review?.canRetry).toBe(false);
     },
   );
 
@@ -676,6 +677,10 @@ describe("what a page writes", () => {
       expect(session.state.unsaved).toBe(2);
       session[action]();
       await settled();
+      if (action === "discard") {
+        expect(session.state.unsaved).toBe(1);
+        session.discard();
+      }
       expect(here.reps()).toEqual([action === "retry" ? 3 : 4]);
       expect(session.state.unsaved).toBe(0);
     },
@@ -850,6 +855,99 @@ describe("what a page writes", () => {
     await settled();
     expect(here.reps()).toEqual([2]);
     expect(engine.writes[1]!.id).not.toBe(engine.writes[0]!.id);
+  });
+
+  it.each(["reconnect", "restart"])(
+    "#7873: after a %s, each edit following a discarded one waits for review and another entry saves",
+    async (way) => {
+      let kept: string | null = null;
+      const store = { read: () => kept, write: (value: string | null) => void (kept = value) };
+      const {
+        page: here,
+        session,
+        engine,
+        link,
+        follow,
+      } = await opened({ a: { reps: 5 }, b: { reps: 10 } }, { store });
+      follow(false);
+      for (const reps of [6, 7, 8])
+        here.write({ op: "update", id: "a", seen: { reps: 5 }, set: { reps } });
+      here.write({ op: "update", id: "b", set: { reps: 11 } });
+      session.discard();
+
+      // The other device chose exactly the value discarded here. It was never shown here.
+      engine.take({ op: "update", id: "a", was: { reps: 5 }, set: { reps: 6 } });
+      let back = session;
+      if (way === "restart") {
+        session.close();
+        back = createAppSession({ appId: "app", gatewayId: "g", link, store });
+      }
+      back.follow(known(engine.changed));
+      await settled();
+      expect(engine.records.get("b")!.values.reps).toBe(11);
+      expect(engine.writes).toHaveLength(1);
+      for (const reps of [7, 8]) {
+        expect(engine.records.get("a")!.values.reps).toBe(reps - 1);
+        expect(back.state).toMatchObject({
+          why: "An earlier change was discarded. Check this one.",
+          review: {
+            canRetry: true,
+            items: [{ now: { values: { reps: reps - 1 } }, op: { set: { reps } } }],
+          },
+        });
+        back.retry();
+        await settled();
+      }
+      expect(engine.records.get("a")!.values.reps).toBe(8);
+      expect(engine.writes).toHaveLength(3);
+      expect(kept).toBeNull();
+    },
+  );
+
+  it("#7873: discarding the second of three edits leaves the first on its way and the third for review", async () => {
+    const { page: here, session, engine, follow } = await opened({ a: { reps: 5 } });
+    let answer = (_: AppWriteOutcome) => {};
+    engine.next.write = () => new Promise((resolve) => (answer = resolve));
+    const edit = (reps: number) => here.write({ op: "update", id: "a", set: { reps } });
+    const first = edit(6);
+    follow(false);
+    const second = edit(7);
+    const third = edit(8);
+    session.discard();
+    expect(here.replies.get(second)).toBe("The entry was discarded.");
+    answer(engine.take({ op: "update", id: "a", was: { reps: 5 }, set: { reps: 6 } }));
+    await settled();
+    engine.take({ op: "update", id: "a", was: { reps: 6 }, set: { reps: 7 } });
+    follow();
+    await settled();
+    expect(here.replies.get(first)).toEqual([]);
+    expect(here.replies.has(third)).toBe(false);
+    expect(here.reps()).toEqual([7]);
+    expect(session.state.why).toBe("An earlier change was discarded. Check this one.");
+    session.discard();
+    expect(here.replies.get(third)).toBe("The entry was discarded.");
+    expect(engine.writes).toHaveLength(1);
+  });
+
+  it("#7873: discarding a held edit in the middle lets an earlier queued edit of the same entry save", async () => {
+    const { page: here, session, engine, follow } = await opened({ a: { reps: 5 } });
+    follow(false);
+    const edit = (reps: number) => ({ op: "update", id: "a", set: { reps } });
+    here.write(edit(6));
+    // The middle edit needs review first because it also changes a missing entry.
+    const middle = here.write(edit(7), { ...edit(7), id: "gone", seen: { reps: 5 } });
+    here.write(edit(8));
+    session.discard();
+    expect(here.replies.get(middle)).toBe("The entry was discarded.");
+    follow();
+    await settled();
+    expect(engine.writes).toHaveLength(1);
+    expect(here.reps()).toEqual([6]);
+    expect(session.state).toMatchObject({
+      unsaved: 1,
+      why: "An earlier change was discarded. Check this one.",
+      review: { items: [{ op: { set: { reps: 8 } } }] },
+    });
   });
 
   it("#6634: discarding lets go of what is held alone, and its page hears of it", async () => {
@@ -1071,3 +1169,107 @@ describe("a version being tried", () => {
     expect(here.reps()).toEqual([9]);
   });
 });
+
+it("#7302: Try again changes just the shown entry and keeps the other comparison through a restart", async () => {
+  let kept: string | null = null;
+  const store = { read: () => kept, write: (value: string | null) => void (kept = value) };
+  const {
+    engine,
+    link,
+    session,
+    page: here,
+    follow,
+  } = await opened(
+    {
+      a: { day: "Monday", reps: 1 },
+      b: { day: "Tuesday", reps: 2 },
+    },
+    { store },
+  );
+  follow(false);
+  for (const [id, reps] of [
+    ["a", 1],
+    ["b", 2],
+  ] as const) {
+    here.write({ op: "update", id, set: { reps: reps + 2 } });
+    engine.take({ op: "update", id, was: { reps }, set: { reps: reps + 4 } });
+  }
+  follow();
+  await settled();
+  const shown = session.state;
+  expect(shown).toMatchObject({
+    unsaved: 2,
+    review: { items: [{ now: { values: { day: "Monday", reps: 5 } }, op: { set: { reps: 3 } } }] },
+  });
+  session.retry(shown);
+  await settled();
+  expect(engine.records.get("a")!.values.reps).toBe(3);
+  expect(engine.records.get("b")!.values.reps).toBe(6);
+  expect(engine.writes).toHaveLength(3);
+  expect(JSON.parse(kept!)).toMatchObject([{ change: { ops: [{ id: "b", was: { reps: 2 } }] } }]);
+  session.retry(shown);
+  session.discard(shown);
+  expect(session.state.unsaved).toBe(1);
+  session.close();
+  const again = createAppSession({ gatewayId: "g", appId: "app", link, store });
+  again.follow(known(engine.changed));
+  await settled();
+  expect(again.state.review?.items).toMatchObject([
+    { now: { values: { day: "Tuesday", reps: 6 } } },
+  ]);
+  again.retry(again.state);
+  await settled();
+  expect(engine.records.get("b")!.values.reps).toBe(4);
+  expect(kept).toBeNull();
+});
+
+it("#7302: a newer value must be shown before a retry can replace it", async () => {
+  const { engine, session, page: here, follow } = await opened({ a: { reps: 1 }, b: { reps: 1 } });
+  for (const id of ["a", "b"]) {
+    engine.take({ op: "update", id, was: { reps: 1 }, set: { reps: 3 } });
+    here.write({ op: "update", id, set: { reps: 2 } });
+  }
+  await settled();
+  const first = session.state;
+  engine.take({ op: "update", id: "a", was: { reps: 3 }, set: { reps: 4 } });
+  follow();
+  await settled();
+  session.retry(first);
+  await settled();
+  expect(engine.writes).toHaveLength(2);
+  expect(session.state.review?.items).toMatchObject([{ now: { values: { reps: 4 } } }]);
+  session.discard(session.state);
+  expect(session.state.review?.items).toMatchObject([{ op: { id: "b" } }]);
+  expect(engine.records.get("a")!.values.reps).toBe(4);
+});
+
+it.each(["alone", "in a batch"])(
+  "#7302: a refused deletion %s shows the current entry and cannot be retried",
+  async (kind) => {
+    const {
+      engine,
+      session,
+      page: here,
+      follow,
+    } = await opened({ a: { reps: 1 }, b: { reps: 2 } });
+    follow(false);
+    const remove = { op: "remove", id: "a" };
+    const update = { op: "update", id: "b", set: { reps: 3 } };
+    const n = here.write(...(kind === "alone" ? [remove] : [remove, update]));
+    engine.take({ op: "update", id: "a", was: { reps: 1 }, set: { reps: 4 } });
+    follow();
+    await settled();
+    expect(session.state.review?.canRetry).toBe(false);
+    expect(session.state.review?.items[0]?.now?.values.reps).toBe(4);
+    session.retry(session.state);
+    await settled();
+    expect(engine.writes).toHaveLength(1);
+    expect(engine.records.get("b")?.values.reps).toBe(2);
+    session.discard(session.state);
+    expect(here.seen.replies.get(n)).toBe("The entry was discarded.");
+    here.write(remove);
+    await settled();
+    expect(engine.records.has("a")).toBe(false);
+    expect(engine.records.get("b")?.values.reps).toBe(2);
+  },
+);

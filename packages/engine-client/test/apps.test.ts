@@ -3,6 +3,8 @@
 import { join } from "node:path";
 import {
   createAppSession,
+  parseBridgeCommand,
+  reviewOf,
   type AppCollection,
   type AppLink,
   type AppToPage,
@@ -140,6 +142,60 @@ describe("apps, against an engine", () => {
     expect((await message(other)).app).toBe(appId);
   });
 
+  it("#7352: a queued message waits for a press to send it without its removed app", async () => {
+    const { home, key, appId } = await make();
+    const wait = Promise.withResolvers<void>();
+    const { address } = await engine(
+      [[{ type: "pause", ms: 1 }], [{ type: "say", pieces: ["OK"] }]],
+      {
+        home,
+        agent: { clock: { sleep: () => wait.promise } },
+      },
+    );
+    const me = await peer(address);
+    const other = await peer(address);
+    await until(me.client, () => app(me, appId));
+    await until(other.client, () => app(other, appId));
+    await me.apply({ type: "openSession", key });
+    try {
+      await me.apply({ type: "sendMessage", key, text: "First", mode: "auto", attachmentIds: [] });
+      await until(me.client, () => me.client.record(key)?.turns.at(-1)?.status === "running");
+      const { messageId } = await me.apply({
+        type: "sendMessage",
+        key,
+        text: "Add 42",
+        mode: "queue",
+        attachmentIds: [],
+        app: appId,
+      });
+      await other.apply({ type: "removeApp", ...on(other, appId) });
+      wait.resolve();
+      const turn = await until(me.client, () =>
+        me.client
+          .record(key)
+          ?.turns.find(
+            (t) => t.messageId === messageId && t.status !== "queued" && t.status !== "running",
+          ),
+      );
+      expect(turn).toMatchObject({
+        status: "failed",
+        failureMessage: "That app is no longer available.",
+      });
+      const original = () => me.client.record(key)?.messages.filter((m) => m.text === "Add 42");
+      expect(original()).toMatchObject([{ app: appId }]);
+      await expect(me.apply({ type: "sendAgain", key, messageId })).rejects.toThrow(
+        "That app is no longer available.",
+      );
+      expect(original()).toHaveLength(1);
+      await me.apply({ type: "sendAgain", key, messageId, withoutApp: appId });
+      await until(me.client, () => original()?.length === 2);
+      expect(original()).toHaveLength(2);
+      expect(original()?.at(-1)?.app).toBeUndefined();
+    } finally {
+      wait.resolve();
+    }
+  });
+
   it("#6634: editing a queued message keeps the app in an open or closed chat", async () => {
     const { home, key, appId } = await make();
     const wait = Promise.withResolvers<void>();
@@ -169,6 +225,21 @@ describe("apps, against an engine", () => {
     } finally {
       wait.resolve();
     }
+  });
+
+  it("#7130: a stale Restore is refused through the bridge and the refreshed row restores", async () => {
+    const { me, appId } = await setUp();
+    await me.apply({ type: "removeApp", ...on(me, appId) });
+    const removed = () => me.apply({ type: "listRemovedApps", stamp: stamp(me.client) });
+    const [row] = await removed();
+    const restore = { type: "restoreApp", ...on(me, appId), removedAt: row!.removedAt } as const;
+    expect(parseBridgeCommand(restore)).toEqual(restore);
+    await expect(me.apply({ ...restore, removedAt: row!.removedAt - 1 })).rejects.toThrow(
+      "deleted again",
+    );
+    expect(await removed()).toEqual([row]);
+    await me.apply(restore);
+    expect(app(me, appId)?.name).toBe("Lifts");
   });
 
   it("#6634: the state lists them, and each press on one is what the engine then has", async () => {
@@ -205,20 +276,227 @@ describe("apps, against an engine", () => {
     expect(await removed()).toEqual([]);
   });
 
+  it("#7342: the delete dialog carries the app warning through to a permanent deletion", async () => {
+    const { me, appId } = await setUp();
+    const { botId } = app(me, appId)!;
+    const read = await me.apply({ type: "readBotDelete", botId });
+    const reviewed = reviewOf(read);
+    expect(reviewed.reviewedApps).toBe(1);
+    expect(
+      await me.apply({
+        type: "deleteBot",
+        botId,
+        reviewed,
+        deleteFiles: true,
+        stamp: read.stamp,
+        typed: read.confirm.text,
+      }),
+    ).toMatchObject({ kind: "answered", purgeFailed: false });
+  });
+
+  /** A paired iPhone; `today`: with the app people have, which says nothing of apps in a delete. */
+  async function iPhone(me: Peer, address: string, today: boolean) {
+    const { code } = (await me.client.call("device.code.create", {})) as { code: string };
+    const phone = await peer(address, {
+      pair: { code, name: "iPhone" },
+      ...(today && {
+        rewrite: (frame) =>
+          void delete (frame.payload as { reviewedApps?: number } | undefined)?.reviewedApps,
+      }),
+    });
+    await until(phone.client, ({ apps }) => apps);
+    const remove = async (botId: string) => {
+      const read = await phone.apply({ type: "readBotDelete", botId });
+      return phone.apply({
+        ...{ type: "deleteBot", botId, reviewed: reviewOf(read), deleteFiles: true },
+        ...{ stamp: read.stamp, typed: read.confirm.text },
+      });
+    };
+    return { phone, remove };
+  }
+
+  it("#7342: today's iPhone is told where to delete them, and the bot is back on the list with its app", async () => {
+    const { me, address, key, appId } = await setUp();
+    const { botId } = app(me, appId)!;
+    const { phone, remove } = await iPhone(me, address, true);
+    const on = `in Clawtrate on ${process.platform === "darwin" ? "your Mac" : "a computer"}.`;
+    await expect(
+      phone.apply({ type: "deleteTask", key, stamp: stamp(phone.client) }),
+    ).rejects.toThrow(
+      `This would delete 1 unsaved app and its entries. Saved apps stay in Apps. Delete the chat ${on}`,
+    );
+    expect(await remove(botId)).toEqual({
+      kind: "not-sent",
+      message: `This would delete 1 unsaved app and its entries. Saved apps stay in Apps. Delete the bot ${on}`,
+    });
+    await until(me.client, () => me.client.bot(botId)?.status === "ready" && app(me, appId));
+    expect(me.client.state.tasksByBot[botId]?.some((task) => task.key === key)).toBe(true);
+    // And there it can be deleted now.
+    const read = await me.apply({ type: "readBotDelete", botId });
+    expect(
+      await me.apply({
+        ...{ type: "deleteBot", botId, reviewed: reviewOf(read), deleteFiles: true },
+        ...{ stamp: read.stamp, typed: read.confirm.text },
+      }),
+    ).toMatchObject({ kind: "answered", deleteFiles: true, purgeFailed: false });
+  });
+
+  it.each(["saved only", "unsaved only", "both"])(
+    "#7342: Undo and a device without a count keep each app and its entries exactly once (%s)",
+    async (which) => {
+      const { me, address, key, appId } = await setUp();
+      const { botId } = app(me, appId)!;
+      await me.apply({
+        type: "writeApp",
+        ...on(me, appId),
+        writeId: "first-entry",
+        ops: [add("a")],
+      });
+      if (which === "saved only") {
+        await me.apply({ type: "saveApp", ...on(me, appId) });
+        await until(me.client, () => app(me, appId)?.saved);
+      }
+      if (which === "both") {
+        await me.apply({ type: "openSession", key });
+        const file = await until(me.client, ({ transcripts }) =>
+          transcripts[key]?.items.flatMap((item) => (item.files ?? []) as ChatFile[]).at(0),
+        );
+        await me.apply({
+          type: "savePageAsApp",
+          key,
+          artifactId: file.artifactId!,
+          stamp: stamp(me.client),
+          values: [["rent", "900"]],
+        });
+        await until(me.client, ({ apps }) => apps?.length === 2);
+      }
+      const ids = () => me.client.state.apps!.map(({ id }) => id).sort();
+      const before = ids();
+      const saved = me.client.state
+        .apps!.filter((a) => a.saved)
+        .map((a) => a.id)
+        .sort();
+      const unsaved = which === "saved only" ? 0 : 1;
+      const read = await me.apply({ type: "readBotDelete", botId });
+      expect(read.apps?.count ?? 0).toBe(saved.length);
+      expect(reviewOf(read).reviewedApps ?? 0).toBe(unsaved);
+      const exportsNow = () =>
+        Promise.all(ids().map((id) => me.apply({ type: "exportApp", ...on(me, id) })));
+      const entries = await exportsNow();
+      expect(
+        await me.apply({
+          type: "deleteBot",
+          botId,
+          stamp: read.stamp,
+          reviewed: reviewOf(read),
+          typed: read.confirm.text,
+          deleteFiles: false,
+        }),
+      ).toMatchObject({ kind: "answered" });
+      expect(ids()).toEqual(saved);
+      const undo = () => me.apply({ type: "restoreBot", botId, stamp: read.stamp });
+      expect(await undo()).toEqual({ kind: "restored" });
+      expect(ids()).toEqual(before);
+      expect(await exportsNow()).toEqual(entries);
+
+      const { remove } = await iPhone(me, address, true);
+      if (unsaved) {
+        expect(await remove(botId)).toMatchObject({
+          kind: "not-sent",
+          message: expect.stringContaining("1 unsaved app"),
+        });
+        await until(me.client, () => me.client.bot(botId)?.status === "ready" && app(me, appId));
+        // An Undo after the engine has restored the bot must not create another copy.
+        expect(await undo()).toEqual({ kind: "restored" });
+        expect(ids()).toEqual(before);
+      } else {
+        expect(await remove(botId)).toMatchObject({ kind: "answered", purgeFailed: false });
+        await until(me.client, () => app(me, appId)?.botId === "");
+        expect(ids()).toEqual(saved);
+      }
+      expect(await exportsNow()).toEqual(entries);
+    },
+  );
+
+  it("#7342: a later iPhone that says how many go deletes both", async () => {
+    const { me, address, key, appId } = await setUp();
+    const { botId } = app(me, appId)!;
+    const { phone, remove } = await iPhone(me, address, false);
+    await phone.apply({
+      ...{ type: "deleteTask", key, reviewedApps: 1, stamp: stamp(phone.client) },
+    });
+    await until(me.client, () => !app(me, appId));
+    expect(await remove(botId)).toMatchObject({ kind: "answered", purgeFailed: false });
+  });
+
+  it("#7342: a number of apps that changed since the question holds the delete, and it comes again with the new one", async () => {
+    const { me, appId } = await setUp();
+    const { botId } = app(me, appId)!;
+    const read = await me.apply({ type: "readBotDelete", botId });
+    const before = { ...reviewOf(read), reviewedApps: 2 };
+    const send = (reviewed: typeof before) =>
+      me.apply({
+        ...{ type: "deleteBot", botId, reviewed, deleteFiles: true },
+        ...{ stamp: read.stamp, typed: read.confirm.text },
+      });
+    // The dialog said two, and one is there.
+    expect(await send(before)).toMatchObject({
+      ...{ kind: "changed", reason: "apps" },
+      read: { listed: true, unsavedApps: 1 },
+    });
+    expect(me.client.bot(botId)?.status).toBe("ready");
+    expect(await send({ ...before, reviewedApps: 1 })).toMatchObject({ kind: "answered" });
+  });
+
   it("#7014: the question before deleting a bot counts and names the apps saved from it, and says nothing of them for a bot without any", async () => {
     const { me, appId } = await setUp();
     const { botId } = app(me, appId)!;
     const other = await bot(me, "Otto");
     const read = (id: string) => me.apply({ type: "readBotDelete", botId: id });
-    // Nobody has kept it: it is its chat's, not one of the person's apps.
-    expect(await read(botId)).not.toHaveProperty("apps");
+    // Its chat goes with its bot. Count this app too, without listing an unsaved name.
+    expect(await read(botId)).toMatchObject({ unsavedApps: 1 });
     await me.apply({ type: "saveApp", ...on(me, appId) });
     await until(me.client, () => app(me, appId)?.saved);
     expect(await read(botId)).toMatchObject({
       listed: true,
-      apps: { count: 1, names: ["Lifts"] },
+      apps: { count: 1, names: ["Lifts"], stay: true },
     });
+    expect(reviewOf(await read(botId))).not.toHaveProperty("reviewedApps");
     expect(await read(other)).not.toHaveProperty("apps");
+  });
+
+  it("#7785: an app stays open on a second device through deletion of the bot and its folder", async () => {
+    const { me, address, appId } = await setUp();
+    const { botId } = app(me, appId)!;
+    await me.apply({ type: "saveApp", ...on(me, appId) });
+    const phone = await peer(address);
+    await until(phone.client, () => app(phone, appId)?.saved);
+    const page = open(phone, appId);
+    const shown = await me.apply({ type: "readBotDelete", botId });
+    expect(
+      await me.apply({
+        type: "deleteBot",
+        botId,
+        stamp: shown.stamp,
+        deleteFiles: true,
+        reviewed: reviewOf(shown),
+        typed: shown.confirm.text,
+      }),
+    ).toMatchObject({ kind: "answered", purgeFailed: false });
+    await until(phone.client, () => app(phone, appId)?.botId === "");
+    expect(app(phone, appId)?.taskId).toBeNull();
+    page.say(add("a"));
+    await vi.waitFor(() => expect(page.reps()).toEqual([5]));
+    await until(me.client, () => app(me, appId)?.changed === 1);
+    expect(await me.apply({ type: "exportApp", ...on(me, appId) })).toMatchObject({
+      records: [{ id: page.ids()[0], values: { reps: 5 } }],
+    });
+    await me.apply({ type: "removeApp", ...on(me, appId) });
+    await until(phone.client, (state) => state.removedAppsWithoutBot);
+    expect(phone.client.state.apps).toEqual([]);
+    await phone.apply({ type: "restoreApp", ...on(phone, appId) });
+    expect(phone.client.state.removedAppsWithoutBot).toBeUndefined();
+    expect(app(phone, appId)?.botId).toBe("");
   });
 
   it("#6634: using a version reloads older sets with the new default and keeps omitted field settings", async () => {
@@ -261,6 +539,19 @@ describe("apps, against an engine", () => {
     );
     const { collections } = await me.apply({ type: "readApp", ...on(me, appId) });
     expect(collections[0]!.fields).toContainEqual({ ...SETS.fields.at(-1), label: "Weight unit" });
+  });
+
+  it("the client checks an app entry’s pairing at dispatch", async () => {
+    const { me, appId } = await setUp();
+    const before = app(me, appId)?.changed;
+    const entry = { ...on(me, appId), pairingId: "device-a", writeId: "first" };
+    expect(await me.apply({ type: "writeApp", ...entry, ops: [add("a")] })).toEqual({
+      outcome: "unsent",
+    });
+    expect(await me.apply({ type: "setAppValues", ...entry, values: [] })).toEqual({
+      outcome: "unsent",
+    });
+    expect(app(me, appId)?.changed).toBe(before);
   });
 
   it("#6634: a write says what became of it, and one sent again under its id lands once", async () => {
@@ -390,7 +681,15 @@ describe("apps, against an engine", () => {
     expect(phone.reps()).toEqual([6]);
     other.hold.when = null;
     for (const { deliver } of other.hold.frames.splice(0)) deliver();
-    phone.session.retry();
+    // Delivering the change starts a fresh read. Try again waits for the comparison it shows.
+    await vi.waitFor(() => {
+      expect(app(other, appId)?.changed).toBe(2);
+      expect(phone.session.state.review).toMatchObject({
+        canRetry: true,
+        items: [{ now: { values: { reps: 6 } }, op: { set: { reps: 7 } } }],
+      });
+    });
+    phone.session.retry(phone.session.state);
     await vi.waitFor(() => expect(mac.reps()).toEqual([7]));
     await vi.waitFor(() => expect(phone.session.state.unsaved).toBe(0));
   });

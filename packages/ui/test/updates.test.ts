@@ -940,6 +940,16 @@ it("#5864: an update that installs by itself says that it waits for a message, w
   expect(render(state, waits, null, () => {}).html).not.toContain(line);
 });
 
+it("#7455: where an install asks for a password, the switch says that the update waits for the person", () => {
+  const on = { backgroundDownload: true, idleInstall: true } as const;
+  const waits = "an update needs an administrator's password";
+  const idle = "Only when the screen is locked";
+  const asks = render({ kind: "nothing-newer" }, { ...on, asksPassword: true }).html;
+  expect([asks.includes(waits), asks.includes(idle)]).toEqual([true, false]);
+  const free = render({ kind: "nothing-newer" }, on).html;
+  expect([free.includes(waits), free.includes(idle)]).toEqual([false, true]);
+});
+
 it("#5864: the chat an update waits for is the one with a message still on its way", () => {
   const at = (...outbox: object[]) =>
     chatStillSending({

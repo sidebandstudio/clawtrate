@@ -314,6 +314,23 @@ describe("F-772: the Instructions tab", () => {
     expect(button("Save")!.props.disabled).toBe(true);
   });
 
+  it("#7549: Cancel after a conflict shows the newer instructions, with no second save", async () => {
+    await open();
+    await type("Plan my week.");
+    changedTo = { ...read("AGENTS.md", "Check the forecast."), hash: "1".repeat(64) };
+    await press("Save");
+    expect(field().props.value).toBe("Plan my week.");
+    expect(button("Save")!.props.disabled).toBe(true);
+    expect(button("Save mine over it")!.props.disabled).toBe(false);
+    await press("Cancel");
+    expect(field().props.value).toBe("Check the forecast.");
+    expect(button("Save mine over it")).toBeUndefined();
+    await type("Look ahead.");
+    await press("Cancel");
+    expect(field().props.value).toBe("Check the forecast.");
+    expect(writes).toEqual([]);
+  });
+
   it("#4202: Cancel after a save puts the saved text back, not the text before it", async () => {
     await open();
     await type("Plans my week.");

@@ -162,6 +162,7 @@ const DESKTOP_TEST_PATHS = [
   "vitest.config.ts",
   "playwright.updates.config.ts",
   "apps/desktop/test/update/**",
+  "test/own-folders.ts",
   "test/run-temp.ts",
   "test/temp-dir.ts",
   "e2e/ports.ts",
@@ -360,6 +361,8 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/computer-name.ts",
   // Every screen names a subscription with the engine's own function.
   "packages/engine/src/wire/subscription-name.ts",
+  // The message field says a run is fast by the rule the engine starts runs by.
+  "packages/engine/src/turns/runs-fast.ts",
   // A run's row names what a bot used of a connected service by the engine's own rule.
   "packages/engine/src/wire/service-call.ts",
   // Adding a device says the engine's own two sentences about its key.
@@ -382,6 +385,8 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/memory/items.ts",
   // The skill page splits and joins a skill's front matter with the engine's own code.
   "packages/engine/src/bots/skill-file.ts",
+  // The chat reads tags in replies as the engine does for Search and quotes.
+  "packages/engine/src/reply-tags.ts",
   // A question's card and its words elsewhere read its Markdown with the engine's own code.
   "packages/engine/src/question-words.ts",
   // The brief fixture works out a routine's next run as the engine does.
@@ -540,6 +545,7 @@ export const E2E_ENGINE_SHARED_PATHS = [
   "packages/engine/test/google-server.ts",
   "packages/engine/test/ports.ts",
   "packages/engine/test/socket.ts",
+  "packages/engine/test/stand-in-mac.ts",
   "packages/import/test/hermes/hermes-tables.ts",
   "packages/import/test/hermes/make-hermes-home.ts",
   "packages/import/test/make-home.ts",

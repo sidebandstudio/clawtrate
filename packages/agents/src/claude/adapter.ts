@@ -379,6 +379,7 @@ export class ClaudeAdapter implements AgentAdapter {
         ? {}
         : { signedOutBecause: status.signedOutBecause }),
       ...(status.plan === undefined ? {} : { plan: status.plan }),
+      ...(status.noPlanNamed && { noPlanNamed: true }),
       ...(read === undefined ? {} : { models: read.models }),
       ...(read?.limits === undefined ? {} : { limits: read.limits }),
     };

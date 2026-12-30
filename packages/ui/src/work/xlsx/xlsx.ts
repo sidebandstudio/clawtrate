@@ -501,17 +501,19 @@ function sheetOf(
       empty: !head.truncated,
       unsaved: new Set(formulas.map(({ col, row }) => `${row - 1}:${col - 1}`)),
     };
-  // The table starts at the first row and column the sheet uses.
+  // The table starts at the first row and column the sheet uses and ends at the last, a formula
+  // with no saved result among them (#6554).
+  const used = formulas.length ? [...cells, ...formulas] : cells;
   let firstRow = Infinity;
   let firstCol = Infinity;
   let lastKeptRow = 0;
   let lastCol = 0;
-  for (const cell of cells) {
+  for (const cell of used) {
     firstRow = Math.min(firstRow, cell.row);
     firstCol = Math.min(firstCol, cell.col);
   }
   const rowsDrawn = Math.min(MAX_TABLE_ROWS, Math.max(head.lastRow, firstRow) - firstRow + 1);
-  for (const cell of cells)
+  for (const cell of used)
     if (cell.row - firstRow < rowsDrawn) {
       lastKeptRow = Math.max(lastKeptRow, cell.row);
       lastCol = Math.max(lastCol, cell.col);
