@@ -17,7 +17,7 @@ import { createRequire, syncBuiltinESMExports } from "node:module";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent } from "@clawtrate/agents";
-import { sendAgainId } from "@clawtrate/core";
+import { newSendId, sendAgainId } from "@clawtrate/core";
 import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
@@ -844,6 +844,84 @@ describe("every way such an answer goes through the engine", { timeout: 60_000 }
       expect(count(opened(home))).toEqual(had);
     },
   );
+
+  it.each<[string, () => string]>([
+    ["an app", newSendId],
+    ["another client", randomUUID],
+  ])(
+    "#8445: an ordinary message from %s that only begins like a secret answer keeps its words through an update",
+    async (_, newId) => {
+      const typed = 'Answer to "Which word?": green is our new label';
+      const home = older(
+        (w) => {
+          const first = w.turn("Open the shed.");
+          w.ask(first, "q");
+          w.end(first, "stopped");
+          w.end(w.begin(w.late(first, "q", LATE)));
+          const send = (text: string, id: string, more: Row = {}) => {
+            const { made, events } = w.run(
+              "message.send",
+              { taskId: w.taskId, text, ...more },
+              OWNERS,
+              id,
+            );
+            w.end(w.begin(startedBy(events)));
+            return made[0]!;
+          };
+          const ordinary = send(typed, newId());
+          send(typed, sendAgainId(ordinary, 1));
+          send(REPLY, newId(), { replyTo: ordinary });
+        },
+        ["q"],
+      );
+      const having = (db: DatabaseSync) =>
+        ["messages", "events"].map((table) =>
+          db
+            .prepare(`SELECT * FROM ${table} ORDER BY rowid`)
+            .all()
+            .filter((row) => JSON.stringify(row).includes("green is our new label")),
+        );
+      const before = opened(home);
+      const had = having(before);
+      before.close();
+      // Itself, the one sent again and the reply that quotes it.
+      expect(had[0]).toHaveLength(3);
+      await updated(home);
+      expect(places(home, LATE)).toEqual([]);
+      expect(having(opened(home))).toMatchObject(had);
+    },
+  );
+
+  it("#8445: a secret answer sent again says Answered when the first one is gone and nothing else tells", async () => {
+    const other = "stand-in-epsilon-orchard-330";
+    const home = older(
+      (w) => {
+        const first = w.turn("Open the shed.");
+        w.ask(first, "q");
+        w.end(first, "stopped");
+        const late = w.begin(w.late(first, "q", LATE));
+        const messageId = w.messageOf(late);
+        w.fail(late);
+        w.run("message.delete", { messageId });
+        w.run(
+          "message.send",
+          { taskId: w.taskId, text: `Answer to "Which word?": ${other}` },
+          OWNERS,
+          sendAgainId(messageId, 1),
+        );
+        // The day in which its first one is still known is over.
+        w.beside.exec("DELETE FROM events WHERE kind = 'message.sent'");
+      },
+      ["q"],
+    );
+    const db = opened(home);
+    clearEarlierAnswers(db, recordOf(home));
+    expect(db.prepare("SELECT text FROM messages ORDER BY rowid DESC LIMIT 1").get()).toEqual({
+      text: ANSWERED,
+    });
+    db.close();
+    expect(places(home, other)).toEqual([]);
+  });
 
   it("#6447: a chat elsewhere named after an ordinary answer to the same words keeps its name where it was read", async () => {
     const name = `Answer to "Which word?": ${PLAIN}`;

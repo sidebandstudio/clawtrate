@@ -361,15 +361,22 @@ function copiedBy(
 }
 
 /**
+ * A random UUID, as a new message goes under (`newSendId`, `randomId`). One sent again has a hash
+ * and mostly a count there (`sendAgainId`); without the count, 1 in 64 still looks like this.
+ */
+const NEW_ID =
+  /^(?:message-send:)?(?!.*0000000[1-4]$)[0-9a-f]{8}-?[0-9a-f]{4}-?4[0-9a-f]{3}-?[89ab][0-9a-f]{3}-?[0-9a-f]{12}$/;
+
+/**
  * The messages that say such an answer: the person's own, and each one sent again from it, by Try
  * again or at a limit's reset, however often. What says so, the surest first:
  *
  * - its link: the question it answers, or, sent again, its command's id, made of the first's id
  *   (`sendAgainId`), which is known for a day after that one is deleted;
  * - the exact words of an answer before it, a secret or an ordinary one;
- * - how it begins. An answer names its question once it has a run of its own (`answerBody`), and
- *   only such a one is ever sent again. This is all there is of one whose first message is gone, or
- *   whose words the person changed as they sent it again.
+ * - how it begins, unless its command's id is a new message's (`NEW_ID`). An answer names its
+ *   question once it has a run of its own (`answerBody`), and only such a one is ever sent again.
+ *   This is all there is of one whose first message is gone.
  *
  * The bare words of an answer that the asking run took are no message's sign: an ordinary one can
  * say as much. Only in a task started from a reply (`branchTask`) they are: its copies don't say what
@@ -457,12 +464,19 @@ function saidIn(db: DatabaseSync, secret: ReadonlyMap<string, Row>): SaidIn {
     if (source === undefined) {
       if (begun === undefined) continue;
       const same = said.filter((each) => each.text === words);
-      source = same.findLast((each) => each.secret) ??
-        same.at(-1) ?? {
-          secret: true,
-          question:
-            said.findLast((each) => each.secret && each.text.startsWith(begun))?.question ?? null,
-        };
+      source =
+        same.findLast((each) => each.secret) ??
+        same.at(-1) ??
+        // The beginning alone doesn't say that a new message is an answer, and its words can't be
+        // brought back: they stay.
+        (NEW_ID.test(String(command_id))
+          ? { secret: false, question: null }
+          : {
+              secret: true,
+              question:
+                said.findLast((each) => each.secret && each.text.startsWith(begun))?.question ??
+                null,
+            });
     }
     again.set(sendAgainPrefix(messageId), source);
     if (begun !== undefined) said.push({ ...source, text: words });
