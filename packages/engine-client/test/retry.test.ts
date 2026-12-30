@@ -9,6 +9,7 @@ import {
   CHANGED_WHILE_CHOOSING,
   initialState,
   parseBridgeCommand,
+  SENT_AGAIN,
   newSendId,
   sendAgainId,
   sendAgainPrefix,
@@ -23,7 +24,7 @@ import { NOT_TO_RETRY } from "../src/commands/retry.ts";
 import { OutcomeUnknownError } from "../src/errors.ts";
 import { runOf as foldedRun } from "../src/fold/runs.ts";
 import { accountIdOf, createEngineSession, DEFAULT_MODEL } from "../src/index.ts";
-import { canRepeat } from "../src/requests.ts";
+import { canRepeat, EngineRefusal } from "../src/requests.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
 import { otherComputer, SIGNED_IN } from "./other-computer.ts";
 
@@ -854,8 +855,10 @@ describe("a message whose turn never started, on the engine", () => {
         : command(kind, payload, outgoing);
     const press = () =>
       session.apply({ type: "retryNotRun", key, runId: turn.id, stamp: stamp(me.client) });
-    await expect(press()).rejects.toThrow();
-    await expect(press()).rejects.toThrow();
+    // Each says first that the message went (#7254), as nothing else does.
+    const said = `${SENT_AGAIN} Clawtrate couldn't confirm that the original was removed.`;
+    await expect(press()).rejects.toThrow(said);
+    await expect(press()).rejects.toThrow(said);
     expect(frames(me, "message.send")).toHaveLength(2);
     await until(me.client, () => persons(me, key).length === 2);
     expect(persons(me, key).map((each) => each.id)).toContain(messageId);
@@ -866,6 +869,63 @@ describe("a message whose turn never started, on the engine", () => {
     expect(frames(next, "message.send")).toHaveLength(0);
     await until(next.client, () => persons(next, key).length === 1);
     expect(persons(next, key)[0]!.id).not.toBe(messageId);
+  });
+
+  it.each(["failed", "It isn't known whether this was done. Check before you try again."])(
+    "#7254: the original is still listed after an uncertain removal (%s), so the retry says what went",
+    async (reason) => {
+      const { me, session, key, messageId, turn } = await sent([ANSWER], false);
+      const command = me.client.command.bind(me.client);
+      me.client.command = (kind, payload, outgoing) =>
+        kind === "message.delete"
+          ? Promise.reject(new EngineRefusal(reason))
+          : command(kind, payload, outgoing);
+      await expect(
+        session.apply({ type: "retryNotRun", key, runId: turn.id, stamp: stamp(me.client) }),
+      ).rejects.toThrow(`${SENT_AGAIN} Clawtrate couldn't confirm that the original was removed.`);
+      await until(me.client, () => persons(me, key).length === 2);
+      expect(persons(me, key).map((each) => each.id)).toContain(messageId);
+    },
+  );
+
+  it.each([
+    ["the answer was lost", new OutcomeUnknownError()],
+    ["the engine failed after it", new EngineRefusal("failed")],
+    [
+      "the engine can't tell",
+      new EngineRefusal("It isn't known whether this was done. Check before you try again."),
+    ],
+  ])("#7254: a removal that was done, though %s, is never said to have failed", async (_, lost) => {
+    const { me, session, key, messageId, turn } = await sent([ANSWER], false);
+    const command = me.client.command.bind(me.client);
+    me.client.command = async (kind, payload, outgoing) => {
+      const done = await command(kind, payload, outgoing);
+      if (kind === "message.delete") {
+        // The record can confirm the removal even when the command's reply is a refusal.
+        await until(
+          me.client,
+          () =>
+            persons(me, key).some((each) => each.id !== messageId) &&
+            persons(me, key).every((each) => each.id !== messageId),
+        );
+        throw lost;
+      }
+      return done;
+    };
+    const retry = session.apply({
+      type: "retryNotRun",
+      key,
+      runId: turn.id,
+      stamp: stamp(me.client),
+    });
+    if (lost instanceof EngineRefusal) await expect(retry).resolves.toBeUndefined();
+    else
+      await expect(retry).rejects.toThrow(
+        `${SENT_AGAIN} Clawtrate couldn't confirm that the original was removed.`,
+      );
+    // The original is gone, and its copy alone is there.
+    await until(me.client, () => persons(me, key).length === 1);
+    expect(persons(me, key)[0]!.id).not.toBe(messageId);
   });
 
   it("#5899: closing its card keeps the message, its link and its file, also after a restart", async () => {
@@ -895,7 +955,9 @@ describe("a message whose turn never started, on the engine", () => {
     const { me, session, key, turn } = await sent([FAIL, ANSWER]);
     await expect(
       session.apply({ type: "retryNotRun", key, runId: turn.id, stamp: stamp(me.client) }),
-    ).rejects.toThrow("The bot has already read this message.");
+    ).rejects.toThrow(
+      `${SENT_AGAIN} The original couldn't be removed. The bot has already read this message.`,
+    );
     await until(me.client, () => persons(me, key).length === 2);
     await answered(me, key);
   });

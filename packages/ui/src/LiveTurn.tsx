@@ -57,6 +57,7 @@ import {
   parseModelRef,
   refusedWeekLimit,
   rowAt,
+  SENT_AGAIN,
   type Bot,
   type OutgoingMessage,
   type Run,
@@ -673,6 +674,9 @@ function RunEndingCard({
   const [retryError, setRetryError] = useState<string | null>(null);
   /** Try again refused at the bot's weekly limit. */
   const [atLimit, setAtLimit] = useState<(AtWeekLimit & { withoutApp?: string }) | null>(null);
+  const retrySaid = retryError?.includes(SENT_AGAIN)
+    ? retryError
+    : `Couldn't send it again: ${retryError}`;
   const beforeRetry = () => {
     setRetryError(null);
     setAtLimit(null);
@@ -887,7 +891,7 @@ function RunEndingCard({
           {handoffs.length > 0 && <HandoffList lines={handoffs} />}
           {retryError && (
             <p data-testid="retry-error">
-              Couldn't send it again: {retryError} {messageId && retryHere}
+              {retrySaid} {messageId && retryHere}
             </p>
           )}
           {atLimit && (
@@ -1772,7 +1776,7 @@ function RunEndingCard({
       )}
       {retryError && (
         <p className="turn-error-reason" data-testid="retry-error">
-          Couldn't send it again: {retryError} {resend && !asRan && retryHere}
+          {retrySaid} {resend && !asRan && retryHere}
         </p>
       )}
       {retryUpdate && <p className="turn-error-reason">{retryUpdate}</p>}

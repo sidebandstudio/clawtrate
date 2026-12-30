@@ -184,7 +184,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
         );
         // Kept on disk, and gone for the app once Undo is: the lists agree with the red line.
         await expect(dialog.getByTestId("delete-stays")).toContainText(
-          "Its tasks and routines stay on this computer's disk",
+          "Its tasks, with the files sent in them, and its routines",
         );
         // One or the other, never both.
         await expect(dialog).not.toContainText("can't be undone");
@@ -201,7 +201,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
         const box = dialog.getByRole("checkbox", { name: "Also remove this bot's folder" });
         await box.check();
         await expect(stops).toHaveText(STOPS);
-        await expect(dialog.getByTestId("delete-goes")).toContainText("Its tasks");
+        await expect(dialog.getByTestId("delete-goes")).toContainText(
+          "Its tasks, with the files sent in them",
+        );
         // With its folder the bot goes for good: no Undo, and the dialog says so.
         await expect(dialog.getByText("Deleting Pip can't be undone.")).toBeVisible();
         await expect(dialog).not.toContainText("You can undo this");
@@ -246,7 +248,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
       await expect(kept).toBeVisible();
       await expect(goes).toHaveText([
         "Pip, with its settings and its place in your sidebar",
-        "Its tasks",
+        "Its tasks, with the files sent in them",
         "Its routines",
         "Its folder, with its job, instructions, memory, skills and files",
       ]);

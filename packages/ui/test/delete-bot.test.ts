@@ -151,7 +151,7 @@ describe("Delete bot…: what goes and what stays", () => {
     const pip = "Pip, with its settings and its place in your sidebar";
     const said = "What Pip said in other bots' tasks";
     expect(deleteLines("Pip", engine, true, "this Mac")).toEqual({
-      goes: [pip, "Its tasks", "Its routines", folder],
+      goes: [pip, "Its tasks, with the files sent in them", "Its routines", folder],
       stays: [said],
     });
     // With its folder kept, the engine only hides the bot: its tasks and routines stay in its
@@ -159,7 +159,7 @@ describe("Delete bot…: what goes and what stays", () => {
     expect(deleteLines("Pip", engine, false, "this Mac")).toEqual({
       goes: [pip],
       stays: [
-        "Its tasks and routines stay on this computer's disk; the app can't bring them back",
+        "Its tasks, with the files sent in them, and its routines; the app can't bring them back",
         folder,
         said,
       ],
@@ -168,6 +168,17 @@ describe("Delete bot…: what goes and what stays", () => {
     // The gateway's words stay its own.
     expect(folderLabel()).toBe("Also remove this bot's workspace folder");
     expect(deleteLines("Pip", read(), false).goes).toContain("Its routines and channel routes");
+  });
+
+  it("#7086: a bot on another computer keeps its working files there, with its folder here kept or not", () => {
+    const engine = read({ workspace: null });
+    const said = "What Pip said in other bots' tasks";
+    const stays = (ticked: boolean, works?: string) =>
+      deleteLines("Pip", engine, ticked, "this Mac", false, works).stays;
+    expect(stays(true, "Studio")).toEqual(["Its working files on Studio", said]);
+    expect(stays(false, "Studio").slice(-2)).toEqual(["Its working files on Studio", said]);
+    for (const ticked of [true, false])
+      expect(stays(ticked).join(" ")).not.toContain("working files");
   });
 
   it("#7785: saved apps stay whether the folder is kept or removed", () => {
@@ -209,7 +220,7 @@ describe("Delete bot…: what goes and what stays", () => {
     ]);
     expect(goes(true)).toEqual([
       pip,
-      "Its tasks",
+      "Its tasks, with the files sent in them",
       "Its routines",
       line,
       "Its folder, with its job, instructions, memory, skills and files",
@@ -636,7 +647,7 @@ describe("#4726: a delete the app can undo", () => {
         "Any access to your accounts, any Slack or Discord link, and work queued or in progress; Undo doesn't bring these back",
       ],
       stays: [
-        "Its tasks and routines stay on this computer's disk",
+        "Its tasks, with the files sent in them, and its routines",
         "Its folder, with its job, instructions, memory, skills and files",
         "What Pip said in other bots' tasks",
       ],
