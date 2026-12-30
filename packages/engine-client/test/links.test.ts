@@ -340,3 +340,43 @@ describe("a refused link, on the engine", () => {
     await until(me.client, () => persons(me, key).length === 1);
   });
 });
+
+it("#8369: a reconnect distinguishes a deleted branch source and sent links from a still archived task", async () => {
+  const { me, key, others } = await tasks(3);
+  await send(me, key, "Start");
+  const messageId = await until(
+    me.client,
+    (state) => state.transcripts[key]?.items.find((item) => item.branchable)?.messageId,
+  );
+  const branch = await me.apply({ type: "branchTask", key, messageId });
+  await me.apply({ type: "openSession", key: branch.key });
+  const sent = await send(me, branch.key, "Look", await chips(me, [key, ...others]));
+  await until(me.client, (state) => state.transcripts[branch.key]?.runs[0]?.state === "completed");
+  await me.client.command("message.unlink", { messageId: sent.messageId, taskId: others[2]! });
+  for (const taskId of [key, ...others]) await me.client.command("task.archive", { taskId });
+
+  const reader = await peer(me.sockets[0]!.requested);
+  await reader.apply({ type: "openSession", key: branch.key });
+  const line = () =>
+    reader.client.state.transcripts[branch.key]?.items.find(
+      (item) => item.engineLine?.kind === "branched-from",
+    )?.engineLine;
+  const states = () =>
+    sentLinks(reader, branch.key)
+      .at(-1)
+      ?.map((link) => link.state);
+  await until(reader.client, line);
+  expect(line()).toMatchObject({ state: "archived" });
+  expect(states()).toEqual(["archived", "archived", "archived", "unlinked"]);
+
+  reader.client.pause();
+  for (const taskId of [key, others[0]!, others[2]!]) {
+    await me.client.command("task.restore", { taskId });
+    await me.client.command("task.delete", { taskId });
+  }
+  reader.client.retry();
+  await expect.poll(line).toMatchObject({ state: "gone" });
+  expect(states()).toEqual(["gone", "gone", "archived", "unlinked"]);
+  const reads = reader.sockets.at(-1)!.sent.filter((frame) => frame.kind === "tasks.missing");
+  expect(reads.map((read) => read.payload)).toEqual([{ taskIds: [key, others[0], others[1]] }]);
+});
