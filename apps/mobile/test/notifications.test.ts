@@ -93,6 +93,7 @@ vi.mock("../src/host/index.ts", () => {
   const iosHost: Partial<IosHost> = {
     // A joined session's drafts keep their files' copies in a folder: none here.
     pickers: { kept: () => [], keptFolders: () => {} } as Partial<Pickers> as Pickers,
+    forgetOpened: async () => {},
     createWebSocket: (url) => {
       host.opened.push(url);
       // Nothing listens on port 9 (discard).
@@ -993,7 +994,10 @@ async function openedFiles() {
       }
       create() {}
     },
-    Paths: { cache: { uri: "file:///cache", parentDirectory: { uri: "file:///library" } } },
+    Paths: {
+      document: { parentDirectory: { uri: "file:///app/" } },
+      cache: { uri: "file:///cache", parentDirectory: { uri: "file:///library" } },
+    },
     File: class {
       size = 120;
       uri: string;
@@ -1104,6 +1108,26 @@ it("#8325: a restart offers waiting files in order, skipping a missing copy and 
   next.pickers.remove(last.uri);
   expect(pending).toEqual([]);
   expect(copies.size).toBe(0);
+});
+
+it("#8325: forgetting clears both offered and unread deliveries, leaving a later unpaired file alone", async () => {
+  const { createIosHost, enqueue, pending, copies, deliver } = await openedFiles();
+  const ios = createIosHost();
+  const received = vi.fn();
+  enqueue("one.pdf");
+  ios.opened(received);
+  await Promise.resolve();
+  enqueue("two.pdf");
+  deliver();
+  await ios.forgetOpened();
+  expect(received).toHaveBeenCalledOnce();
+  expect(pending).toEqual([]);
+  expect(copies.size).toBe(0);
+  const next = enqueue("next.pdf");
+  deliver();
+  await Promise.resolve();
+  expect(pending).toEqual([next]);
+  expect(received).toHaveBeenLastCalledWith(expect.objectContaining({ name: "next.pdf" }));
 });
 
 it("#8187: a native alert or action sheet delays the file and a cancelled wait stays cancelled", async () => {

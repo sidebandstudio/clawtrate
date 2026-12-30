@@ -367,8 +367,11 @@ export type Drafts = {
    * null until the kept drafts have been read.
    */
   files(): ReadonlyMap<string, readonly KeptFile[]> | null;
+  /** Only copies in the last successful read or write count as handed over. */
+  storedFile(copy: string): boolean;
+  whenStored(copy: string, release: () => void): void;
   /** Keep a draft's files, in the box and in its sends the engine doesn't have yet. */
-  setFiles(key: string, files: readonly KeptFile[]): Promise<boolean> | undefined;
+  setFiles(key: string, files: readonly KeptFile[]): void;
   /** What the message `id`, still held here, was pressed with (`hold`); null when not known. */
   pressed(id: string): Pressed | null;
   /**
@@ -709,6 +712,19 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
   const getTaskKeys = (key: string) => tasks.get(key) ?? NO_TASKS;
   /** Each named gateway's drafts' files. Never given way past `MAX_DRAFTS`: a file is never lost. */
   const files = new Map<string, readonly KeptFile[]>();
+  const storedCopies = new Set<string>();
+  const incoming = new Map<string, () => void>();
+  const storedFiles = (snapshot: readonly [string, readonly KeptFile[]][]) => {
+    storedCopies.clear();
+    for (const [, list] of snapshot) {
+      for (const { copy, engine } of list) {
+        if (engine) continue;
+        storedCopies.add(copy);
+        incoming.get(copy)?.();
+        incoming.delete(copy);
+      }
+    }
+  };
   /** Named drafts by key, the oldest change first: words and chip are kept and give way as one. */
   const order = new Set<string>();
   /** Chips chosen or taken away before the kept drafts were read: these follow what was kept. */
@@ -855,6 +871,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     const landed = (stored: boolean) => {
       writing = false;
       unsaved = !stored;
+      // A later change, even typing, can be the first write to keep an incoming file.
+      if (stored) storedFiles(keptFiles);
       for (const settle of settling) settle(stored);
       if (again) flush();
     };
@@ -1068,6 +1086,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       for (const [key] of kept.chips) if (chips.has(key) && !order.has(key)) touch(key);
       for (const key of kept.returned) if (order.has(key)) returned.add(key);
       for (const key of kept.lost) loseFiles(key);
+      storedFiles(kept.files);
       for (const [key, list] of kept.files) if (!dropped.has(key)) files.set(key, list);
       // An Edit kept by an earlier launch lost its answer with it.
       for (const [key, edit] of kept.edits)
@@ -1420,11 +1439,15 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     },
     lostFiles: (key) => lost.has(key),
     files: () => (read ? files : null),
+    storedFile: (copy) => storedCopies.has(copy),
+    whenStored: (copy, release) => {
+      incoming.set(copy, release);
+    },
     setFiles: (key, list) => {
       if (!named(key)) return;
       if (list.length > 0) files.set(key, list);
       else if (!files.delete(key)) return;
-      return write();
+      void write();
     },
     hold: (key, text, bot, count = 0, chip = null, quote = null, app = appOf(key)) => {
       const each: Holding = {

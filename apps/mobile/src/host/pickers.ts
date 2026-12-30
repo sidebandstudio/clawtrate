@@ -149,7 +149,11 @@ function finishOpened(uri: string) {
 }
 
 /** Files can clear its temporary Inbox even while the computer is reconnecting. */
-export function openedFile(uri: string, id: string, finish: () => void): PickedFile | null {
+export function openedFile(path: string, id: string, finish: () => void): PickedFile | null {
+  // An update can change the container, including for URLs queued by earlier builds.
+  const inbox = /^(?:file:.*\/)?((?:Documents\/Inbox|tmp\/[^/]+-Inbox)\/[^/]+)$/.exec(path);
+  const uri = inbox ? `${Paths.document.parentDirectory.uri.replace(/\/$/, "")}/${inbox[1]}` : path;
+  if (!uri.startsWith("file:")) return null;
   const source = new File(uri);
   const mimeType = source.type || UNTYPED;
   const folder = new Directory(Paths.cache.parentDirectory, "Application Support", "Opened");
@@ -159,7 +163,6 @@ export function openedFile(uri: string, id: string, finish: () => void): PickedF
   if (!copy.exists) {
     if (!source.exists) return null;
     try {
-      folder.create({ intermediates: true, idempotent: true });
       source.moveSync(copy);
     } catch {
       // The Inbox copy may still be readable on a full phone.

@@ -169,7 +169,7 @@ export function createAttached(
    * `device`.
    */
   keeping?: {
-    drafts: Pick<Drafts, "files" | "setFiles" | "subscribe">;
+    drafts: Pick<Drafts, "files" | "setFiles" | "subscribe" | "whenStored">;
     pickers: Pick<Pickers, "keep" | "kept">;
     folder: string;
     device: Device;
@@ -202,7 +202,7 @@ export function createAttached(
   const save = (draft: string) => {
     if (!keeping || !restored) return;
     const sending = [...going].flatMap((each) => (each.draft === draft ? each.chips : []));
-    return keeping.drafts.setFiles(
+    keeping.drafts.setFiles(
       draft,
       [...sending, ...get(draft)]
         .sort((a, b) => order(a) - order(b))
@@ -226,9 +226,8 @@ export function createAttached(
   const put = (draft: string, chips: readonly Chip[]) => {
     if (chips.length === 0) drafts.delete(draft);
     else drafts.set(draft, chips);
-    const saved = save(draft);
+    save(draft);
     notify();
-    return saved;
   };
   const get = (draft: string) => drafts.get(draft) ?? NONE;
   const chipOf = (file: PickedFile & Pick<Chip, "keptAt" | "unkept">): Chip => {
@@ -259,7 +258,9 @@ export function createAttached(
     try {
       if (!keeping)
         return file.opened && pickers.keep ? { ...file, uri: pickers.keep(file.uri, null) } : file;
-      return { ...file, uri: keeping.pickers.keep(file.uri, keeping.folder), keptAt: Date.now() };
+      const uri = keeping.pickers.keep(file.uri, keeping.folder);
+      if (file.opened) keeping.drafts.whenStored(file.opened, () => pickers.remove(file.uri));
+      return { ...file, uri, keptAt: Date.now() };
     } catch (error) {
       return { ...file, unkept: error instanceof DeviceFull && keeping ? keeping.device : true };
     }
@@ -331,14 +332,7 @@ export function createAttached(
       const kept = fresh.slice(0, room);
       for (const file of fresh.slice(kept.length)) pickers.remove(file.uri);
       if (kept.length === 0) return live ? fresh.length : 0;
-      const chips = kept.map((file) => chipOf(own(file)));
-      const saved = put(draft, [...get(draft), ...chips]);
-      kept.forEach((file, index) => {
-        if (file.opened && chips[index]!.keptAt !== undefined)
-          void saved?.then((stored) => {
-            if (stored) pickers.remove(file.uri);
-          });
-      });
+      put(draft, [...get(draft), ...kept.map((file) => chipOf(own(file)))]);
       return fresh.length - kept.length;
     },
     remove: (draft, key) => {

@@ -579,6 +579,7 @@ function createRuntime(
             keepMachine(READS_STORE, scope!, null);
             forgetKept(engineId);
             documentThumbnails.clear();
+            if (machines.get().length === 1) await ios.forgetOpened();
             removeMachine(ios, shown);
           },
         },

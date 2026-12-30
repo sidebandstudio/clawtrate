@@ -30,7 +30,9 @@ const KEEP = `${START}
   private func keep(_ URLContexts: Set<UIOpenURLContext>) {
     let files = URLContexts.compactMap { context -> [String: String]? in
       guard context.url.isFileURL else { return nil }
-      return ["id": UUID().uuidString, "uri": context.url.absoluteString]
+      let url = context.url.absoluteString
+      let inbox = url.range(of: "/(Documents/Inbox|tmp/[^/]+-Inbox)/[^/]+$", options: .regularExpression)
+      return ["id": UUID().uuidString, "uri": inbox.map { String(url[$0].dropFirst()) } ?? url]
     }
     if !files.isEmpty {
       let waiting = UserDefaults.standard.array(forKey: "${OPENED_FILE}") ?? []

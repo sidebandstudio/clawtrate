@@ -250,6 +250,7 @@ vi.mock("expo-file-system", () => {
     File,
     Directory,
     Paths: {
+      document: { parentDirectory: { uri: "file:///app/" } },
       cache: { uri: CACHE, parentDirectory: { uri: "file:///library/" } },
       get availableDiskSpace() {
         return native.free;
@@ -971,6 +972,49 @@ describe("the system's pickers (host/pickers.ts)", () => {
     expect(native.exists.has(file.uri)).toBe(false);
     await drafts.forget();
     expect(finish).toHaveBeenCalledOnce();
+  });
+
+  it("#8325: typing after the first draft write fails releases a delivery saved by the next write", async () => {
+    const uri = "file:///app/Documents/Inbox/plan.pdf";
+    native.exists.add(uri);
+    const finish = vi.fn();
+    const file = openedFile(uri, "plan", finish)!;
+    const pickers = createPickers(device, paste);
+    const storage = memoryStorage();
+    const set = vi.fn(storage.set).mockRejectedValueOnce(new Error("locked"));
+    const drafts = createDrafts({ ...storage, set });
+    const attached = createAttached(new AttachmentStore({ newId: randomUUID }), pickers, {
+      drafts,
+      pickers,
+      folder: "f0",
+      device: "iPhone",
+    });
+    await drafts.ready;
+    const key = "engine-test|agent:otto:main";
+    attached.add(key, [file]);
+    await Promise.resolve();
+    expect(finish).not.toHaveBeenCalled();
+    expect(native.exists.has(file.uri)).toBe(true);
+    drafts.set(key, "See the plan.");
+    await drafts.saveBeforePairing();
+    expect(finish).toHaveBeenCalledOnce();
+    expect(native.exists.has(file.uri)).toBe(false);
+    expect(native.exists.has(attached.get(key)[0]!.uri)).toBe(true);
+  });
+
+  it("#8325: a queued Inbox file resolves in the new container after an app update", () => {
+    const pickers = createPickers(device, paste);
+    for (const inbox of ["Documents/Inbox", "tmp/dev.clawtrate.mobile-Inbox"]) {
+      const path = `${inbox}/new%20plan.jpg`;
+      const uri = `file:///app/${path}`;
+      for (const queued of [`file:///old/${path}`, path]) {
+        native.exists.add(uri);
+        const file = openedFile(queued, "relocated", vi.fn())!;
+        expect(file).toMatchObject({ name: "new plan.jpg", mimeType: "image/jpeg" });
+        expect(native.exists.has(uri)).toBe(false);
+        pickers.remove(file.uri);
+      }
+    }
   });
 
   it("#8325: an opened file survives the cache sweep and stays queued until its draft is stored", async () => {

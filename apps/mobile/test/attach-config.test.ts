@@ -138,6 +138,19 @@ describe("the app's configuration for files", () => {
     expect(finish).toContain("defaults.set(waiting, forKey: key)");
   });
 
+  it("#8325: the scene stores relative Inbox paths and the share module excludes waiting copies from backup", async () => {
+    const { written } = await openedScene();
+    expect(written).toContain("Documents/Inbox|tmp/[^/]+-Inbox");
+    expect(written).toContain("String(url[$0].dropFirst())");
+    const share = readFileSync(
+      join(import.meta.dirname, "../modules/clawtrate-share/ios/ClawtrateShareModule.swift"),
+      "utf8",
+    );
+    expect(share).toContain('URL.applicationSupportDirectory.appending(path: "Opened")');
+    expect(share).toContain("values.isExcludedFromBackup = true");
+    expect(share).toContain("try directory.setResourceValues(values)");
+  });
+
   it("F-284: asks only for the camera, in plain words, and gives the reason the file picker reads a file's date", () => {
     const app = JSON.parse(readFileSync(join(import.meta.dirname, "../app.json"), "utf8")) as {
       expo: {

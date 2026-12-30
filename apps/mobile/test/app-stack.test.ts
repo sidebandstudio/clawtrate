@@ -1089,6 +1089,52 @@ describe("Files opened from another app", () => {
     return { machines, one };
   }
 
+  it("#8325: a delivery stored on another computer is settled before any bot can be chosen", async () => {
+    const { one, machines } = paired();
+    const two = pair(machines, 2);
+    const key = draftKey(two.client.state.connection, mainKey);
+    const read = Promise.withResolvers<string>();
+    two.drafts = createDrafts({ ...memoryStorage(), get: () => read.promise });
+    machines.set([one, two]);
+    const { root } = await draw();
+    await openFile({ ...pdf, opened: "opened-first" });
+    await openFile({ ...picture, opened: "opened-next" });
+    expect(rows(root)).toHaveLength(0);
+    await act(async () =>
+      read.resolve(
+        JSON.stringify({
+          drafts: {},
+          held: [],
+          returned: [],
+          files: { [key]: [["opened-first", pdf.name, pdf.mimeType, pdf.bytes, Date.now()]] },
+        }),
+      ),
+    );
+    expect(pickers.remove).toHaveBeenCalledExactlyOnceWith(pdf.uri);
+    expect(root.findByProps({ children: picture.name })).toBeDefined();
+    await tap(rows(root)[0]!);
+    expect(one.attached.get(draftKey(one.client.state.connection, mainKey))).toMatchObject([
+      picture,
+    ]);
+    expect(two.drafts.files()?.get(key)).toMatchObject([{ copy: "opened-first" }]);
+  });
+
+  it("#8325: forgetting the last computer clears waiting files before another pairing", async () => {
+    const { machines } = paired();
+    const renderer = await draw();
+    await openFile(pdf);
+    await openFile(picture);
+    await act(async () => {
+      machines.set([]);
+      native.base = null;
+      renderer.update(createElement(App, {}));
+    });
+    expect(rows(renderer.root)).toHaveLength(0);
+    paired();
+    await act(async () => renderer.update(createElement(App, {})));
+    expect(rows(renderer.root)).toHaveLength(0);
+  });
+
   it("#8187: shared bots still open Import, including a renamed JSON, while ordinary JSON goes into chat", async () => {
     const { one } = paired();
     const { root } = await draw();

@@ -97,6 +97,7 @@ export type IosHost = {
   shortcuts: Shortcuts;
   /** Files opened in Clawtrate from another app, such as a shared bot file. */
   opened: Opened;
+  forgetOpened(): Promise<void>;
   /** Approvals answered from their notifications' actions (`host/push.ts`). */
   answers: NoticeAnswers;
 };
@@ -230,28 +231,48 @@ const iosTaps: Taps = {
 export type Opened = (listener: (file: PickedFile) => void) => () => void;
 
 // The scene keeps the URLs. Linking can repeat them or miss the launch, so it only signals a read.
-function iosOpened(native: NativeShare): Opened {
-  const offered = new Set<string>();
-  return (listener) => {
-    let live = true;
-    const take = async () => {
-      const files = await native.openedFiles();
-      if (!live) return;
-      for (const { id, uri } of files) {
-        if (offered.has(id)) continue;
-        offered.add(id);
-        const finish = () => void native.finishOpenedFile(id).then(() => offered.delete(id));
-        const file = uri.startsWith("file:") && openedFile(uri, id, finish);
-        if (file) listener(file);
-        else finish();
+function iosOpened(
+  native: NativeShare,
+  pickers: Pickers,
+): Pick<IosHost, "opened" | "forgetOpened"> {
+  const offered = new Map<string, PickedFile>();
+  let generation = 0;
+  const take = async (listener?: (file: PickedFile) => void) => {
+    const at = generation;
+    let files;
+    try {
+      files = await native.openedFiles();
+    } catch {
+      // Keep the queue intact if iOS could not protect its folder.
+      return;
+    }
+    if (listener && at !== generation) return;
+    for (const { id, uri } of files) {
+      const known = offered.get(id);
+      if (known && listener) continue;
+      const finish = () => void native.finishOpenedFile(id).then(() => offered.delete(id));
+      const file = known ?? openedFile(uri, id, finish);
+      if (!file) finish();
+      else if (!listener) pickers.remove(file.uri);
+      else {
+        offered.set(id, file);
+        listener(file);
       }
-    };
-    const subscription = Linking.addEventListener("url", () => void take());
-    void take();
-    return () => {
-      live = false;
-      subscription.remove();
-    };
+    }
+  };
+  return {
+    opened(listener) {
+      const subscription = Linking.addEventListener("url", () => void take(listener));
+      void take(listener);
+      return () => {
+        generation++;
+        subscription.remove();
+      };
+    },
+    forgetOpened() {
+      generation++;
+      return take();
+    },
   };
 }
 
@@ -351,7 +372,7 @@ export function createIosHost(): IosHost {
     }),
     taps: iosTaps,
     shortcuts: requireNativeModule<Shortcuts>("ClawtrateShortcuts"),
-    opened: iosOpened(share),
+    ...iosOpened(share, pickers),
     answers: iosAnswers,
     createWebSocket: createSocketFactory(WebSocket as unknown as WebSocketConstructor, {
       native: fetch,
