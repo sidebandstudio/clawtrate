@@ -168,6 +168,8 @@ export type EachBot = {
   botId: string;
   state: "queued" | "pending" | "done" | "failed";
   reply?: MessageSearch;
+  /** What refreshes found in it since it was asked, which its own reply can lack. */
+  added?: MessageSearch | undefined;
   error?: string;
 };
 
@@ -291,7 +293,18 @@ export function refreshedMessages(
     added: (now.added ?? 0) + added.length,
     ...(now.older && { older: { ...now.older, replies: now.older.replies.map(update) } }),
     each: now.each && {
-      bots: now.each.bots.map((bot) => (bot.reply ? { ...bot, reply: update(bot.reply) } : bot)),
+      bots: now.each.bots.map((bot) => ({
+        ...bot,
+        ...(bot.reply && { reply: update(bot.reply) }),
+        added: {
+          ...fresh,
+          hits: [
+            ...fresh.hits.filter((hit) => hit.botId === bot.botId),
+            ...(bot.added?.hits.filter((hit) => !found.has(hitKey(hit)) && beyond(hit, fresh)) ??
+              []),
+          ],
+        },
+      })),
     },
   };
 }
@@ -394,12 +407,11 @@ export function messagesGroup(
             reply,
           },
         ];
-      // A refresh may have found more in this bot since it was asked.
-      const first = reply.hits.filter((hit) => hit.botId === bot.botId);
-      const held = new Set(first.map(hitKey));
+      const added = bot.added?.hits ?? [];
+      const held = new Set(added.map(hitKey));
       const r = {
         ...bot.reply!,
-        hits: [...first, ...bot.reply!.hits.filter((hit) => !held.has(hitKey(hit)))],
+        hits: [...added, ...bot.reply!.hits.filter((hit) => !held.has(hitKey(hit)))],
         titles: { ...bot.reply!.titles, ...reply.titles },
       };
       const flags = replyFlags(r);

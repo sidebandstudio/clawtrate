@@ -347,6 +347,71 @@ it("#8459: open Search adds complete messages in batches, keeping the chosen row
   expect(at.rows()).toEqual(["A new plum", ...first, "> Other plum", "Older plum"]);
 });
 
+it("#8485: a reply that lands above a waiting message refreshes Search; older history and a deletion don't", async () => {
+  const at = await open();
+  const [old, first, reply, waiting] = ["old", "first", "reply", "waiting"].map((id) => ({
+    ...person,
+    id,
+  }));
+  await news(at, [first!, waiting!]);
+  await at.type("plum");
+  await at.answer(part([]));
+  await news(at, [old!, first!, waiting!]);
+  await wait();
+  await news(at, [old!, waiting!]);
+  await wait();
+  expect(at.asked).toHaveLength(1);
+  await news(at, [old!, reply!, waiting!]);
+  await wait();
+  expect(at.asked).toHaveLength(2);
+});
+
+it("#8485: a refresh from before Try again leaves what it found in place", async () => {
+  const at = await open();
+  await news(at, []);
+  await at.type("plum");
+  await at.answer(new Error("busy"));
+  await news(at, [person]);
+  await wait();
+  await at.press("Try again");
+  const [added, kept] = part(["New", "Kept"]).hits;
+  await act(async () => at.asked[1]!.answer({ ...part([], NOVEMBER), hits: [kept!] }));
+  const rest = at.asked.slice(2);
+  await act(async () =>
+    rest.find(({ after }) => !after)!.answer({ ...part([]), hits: [added!, kept!] }),
+  );
+  await act(async () => rest.find(({ after }) => after)?.answer(part([])));
+  expect(at.rows()).toEqual(["> New", "Kept"]);
+});
+
+it("#8485: once a refresh takes the chosen message away, Return opens nothing until another is chosen", async () => {
+  const at = await open();
+  const tasksByBot = { ada: [{ key: "chat", botId: "ada", title: "Garden", sessionId: "chat" }] };
+  const say = async (...ids: string[]) => {
+    const items = ids.map((id) => ({ ...person, id }));
+    const chat = { ...emptyActivity, sessionKey: "chat", status: "ready", items };
+    await at.news({ tasksByBot, transcripts: { chat } });
+    await wait();
+  };
+  await say();
+  await at.type("plum");
+  const { hits } = part(["First", "Second", "Third"]);
+  await at.answer({ ...part([]), hits });
+  await say("one");
+  await at.answer({ ...part([]), hits: hits.slice(1) });
+  // Nobody chose the first row, so the next takes its place.
+  expect(at.rows()).toEqual(["> Second", "Third"]);
+  await at.key("ArrowDown");
+  await say("one", "two");
+  await at.answer({ ...part([]), hits: hits.slice(1, 2) });
+  expect(at.rows()).toEqual(["Second"]);
+  const before = at.sent.length;
+  await at.key("Enter");
+  expect(at.sent).toHaveLength(before);
+  await at.key("ArrowDown");
+  expect(at.rows()).toEqual(["> Second"]);
+});
+
 describe("a search that reads on by itself", () => {
   it("#5362: goes on until every message is read, says so meanwhile, and only then that there is nothing", async () => {
     const at = await open();
