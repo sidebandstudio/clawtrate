@@ -83,6 +83,7 @@ vi.stubGlobal("document", {
 });
 const { BridgeProvider } = await import("../src/bridge.tsx");
 const { Conversation } = await import("../src/Conversation.tsx");
+const { restartingSaid } = await import("../src/engine-update.ts");
 const { nestingOf } = await import("../src/work/artifact.ts");
 
 const info: HostInfo = { kind: "desktop", version: "0.1.0" };
@@ -362,7 +363,7 @@ describe("#4109: words the live region quotes before another bot's wait", () => 
 it("#8231: an engine that restarts on its update isn't read out as a lost connection", async () => {
   await show(view([otto], otto, false));
   await show(view([otto], otto, false, false, true));
-  expect(heard).toEqual(["", "Engine restarting…"]);
+  expect(heard).toEqual(["", restartingSaid(state.connection)]);
 });
 
 describe("the conversation's live region when a bot is deleted", () => {
