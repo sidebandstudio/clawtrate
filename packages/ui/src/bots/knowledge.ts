@@ -6,9 +6,11 @@ import type {
   ReferenceOrigin,
 } from "@clawtrate/core";
 import {
+  CLEAR_CHANGES,
   fileGoneTitle,
   MEMORY_NOT_REMOVED,
   notRemovedLine,
+  REPLACE_DRAFT,
   STEPS_NOT_REMOVED,
   NO_TEXT,
   TOO_LONG_TO_REMEMBER,
@@ -81,6 +83,25 @@ export const typed = (draft: Draft) =>
   draft.fileName !== PASTED_NAME ||
   draft.stepsName !== null ||
   draft.stepsWhen !== null;
+
+export type PickedText = { name: string; text: string };
+
+export function fileReplacement(from: Draft, picked: PickedText | null) {
+  const file = picked && plainName(picked.name, PASTED_NAME);
+  const to = {
+    ...from,
+    file,
+    text: picked?.text ?? "",
+    corrected: false,
+    fileName: file ?? PASTED_NAME,
+    ...(picked && { stepsName: null, stepsWhen: null }),
+  };
+  const typedText = (from.file === null || from.corrected) && from.text !== "";
+  const named = from.fileName !== (from.file ?? PASTED_NAME);
+  const steps = picked !== null && (from.stepsName !== null || from.stepsWhen !== null);
+  const question = typedText || named || steps ? (picked ? REPLACE_DRAFT : CLEAR_CHANGES) : null;
+  return { from, to, question };
+}
 
 export const STEPS_WHEN_MAX = 1024;
 

@@ -398,6 +398,8 @@ const ALLOWED: Record<string, string> = {
     "one upload's body while it arrives, within its declared length, dropped at the deadline",
   "apps/desktop/src/web-host/server.ts:startWebHost>unasked":
     "one per open connection nothing was asked on yet, so never more than the server's open connections; removed at its first request or upgrade, or when it closes, and the host's close destroys the rest",
+  "apps/desktop/src/engine/computer.ts:computerOnPort>counts":
+    "one per stopped typing request until the Mac replies or its 250 ms timer fires",
   "apps/desktop/src/engine/computer.ts:computerOnPort>retired":
     "weak keys disappear when the engine drops each session’s Stop callback",
   "apps/desktop/src/engine/scripted-agents.ts:openSession>turns":

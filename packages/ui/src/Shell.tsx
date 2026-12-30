@@ -3791,6 +3791,7 @@ export function Shell({
               home={skipped ? { slot: signInSlot, onWaiting: setSignInWaits } : undefined}
               agents={engineAgents}
               accounts={state.accounts.accounts}
+              limits={firstRunOn ? state.usage?.limits : undefined}
               firstAccounts={
                 firstRunOn &&
                 state.accounts.status === "ready" &&
