@@ -72,7 +72,7 @@ test("#8115: preview a project, undo the choice and create once with the reviewe
     await expect(name).toHaveValue("Garden");
     await expect(job).toHaveValue("Plan what to plant.");
     await expect(instructions).toHaveValue(/Check the forecast\.\n`@~\/other`/);
-    await dialog.getByRole("button", { name: "Undo folder choice" }).click();
+    await dialog.getByRole("button", { name: "Clear", exact: true }).click();
     await expect(instructions).toHaveCount(0);
     await expect(job).toHaveValue("");
     await name.fill("Fern");

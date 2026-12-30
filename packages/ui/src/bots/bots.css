@@ -4038,3 +4038,14 @@ pre.instructions-text {
   overflow-y: auto;
   field-sizing: content;
 }
+
+.b-project-line {
+  text-wrap: balance;
+}
+.b-project-line > span {
+  display: inline-flex;
+  gap: var(--space-3);
+}
+.b-project-line .link-button {
+  font-size: inherit;
+}

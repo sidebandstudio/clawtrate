@@ -28,6 +28,7 @@ export function FromFolder({
       ? bridge.chooseFolder?.bind(bridge)
       : undefined;
   const [typed, setTyped] = useState<string | null>(null);
+  const [showRead, setShowRead] = useState(false);
   const [error, setError] = useState(false);
   const turn = useRef(0);
   const field = useRef<HTMLInputElement>(null);
@@ -55,6 +56,7 @@ export function FromFolder({
     onBusy(false);
     setError(false);
     setTyped(null);
+    setShowRead(false);
     change(null);
     setRestore(true);
   };
@@ -85,18 +87,7 @@ export function FromFolder({
       {project ? (
         <>
           <div className="b-field">
-            <div className="b-job-label">
-              <label htmlFor="b-project-instructions">Instructions</label>
-              <button
-                type="button"
-                className="button"
-                data-size="sm"
-                disabled={disabled}
-                onClick={cancel}
-              >
-                Undo folder choice
-              </button>
-            </div>
+            <label htmlFor="b-project-instructions">Instructions</label>
             <textarea
               id="b-project-instructions"
               ref={instructions}
@@ -107,18 +98,36 @@ export function FromFolder({
               onChange={(event) => change({ ...project, instructions: event.target.value })}
             />
           </div>
-          <p className="b-hint">
-            {project.path} on {computer}
+          <p className="b-hint b-project-line">
+            From <bdi>{project.path}</bdi> on {computer}. Making the bot doesn't change it.{" "}
+            <span>
+              <button
+                type="button"
+                className="link-button"
+                disabled={disabled}
+                aria-expanded={showRead}
+                aria-controls="b-project-sources"
+                onClick={() => setShowRead(!showRead)}
+              >
+                What was read
+              </button>
+              <button type="button" className="link-button" disabled={disabled} onClick={cancel}>
+                Clear
+              </button>
+            </span>
           </p>
-          {project.sources.length > 0 && (
-            <p className="b-hint">Read {project.sources.join(", ")}</p>
-          )}
-          {project.left.map((line, i) => (
-            <p className="b-hint" key={i}>
-              {line}
+          <div id="b-project-sources" hidden={!showRead}>
+            <p className="b-hint">
+              {project.sources.length
+                ? "Read " + project.sources.join(", ")
+                : "No files supplied text."}
             </p>
-          ))}
-          <p className="b-hint">The folder stays unchanged.</p>
+            {project.left.map((line, i) => (
+              <p className="b-hint" key={i}>
+                {line}
+              </p>
+            ))}
+          </div>
         </>
       ) : (
         <>

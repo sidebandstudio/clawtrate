@@ -86,12 +86,11 @@
     - text: Plan my vegetable garden.
   - paragraph: It can change or delete files and run commands on this Mac without checking with you.
   - text: Instructions
-  - button "Undo folder choice"
   - textbox "Instructions": "Check the forecast before watering. The project is in /Projects/Garden. Its skills: Sowing, Plan when to plant."
-  - paragraph: /Projects/Garden on this Mac
-  - paragraph: Read AGENTS.md, README.md, skills/sowing/SKILL.md
-  - paragraph: CLAUDE.md is a link, so it was left out.
-  - paragraph: The folder stays unchanged.
+  - paragraph:
+    - text: From /Projects/Garden on this Mac. Making the bot doesn't change it.
+    - button "What was read"
+    - button "Clear"
   - group:
     - paragraph: Creature
     - radiogroup "Creature":

@@ -60,7 +60,7 @@ import { homeLabel } from "../format.ts";
 import { systemName } from "../help-prompt.ts";
 import { ModelPair, modelMenu, rowFor, useModelList } from "./ModelPair.tsx";
 import "../appearance/appearance.css";
-import { recall, remember } from "./memory.ts";
+import { projectKey, recall, remember } from "./memory.ts";
 import { requestProvidersPage } from "./providers-page.ts";
 import { isAgentsOwn, providerName } from "./runs-on-words.ts";
 import { makesBots } from "../whose.ts";
@@ -252,6 +252,12 @@ type Kept = { draft: Draft; step: "look" | "account" | "connect" };
  */
 const onlySuggested = (draft: Draft): boolean =>
   draft.preset === true && draft.picked === undefined && draft.name.trim() === "" && isBlank(draft);
+
+// Like the draft, kept through Escape and a trip to Set up. Unlike the draft, only in this window.
+const reviewFor = (form: string) => ({
+  form,
+  choice: recall<{ on: string | null; project: ProjectFolder }>(projectKey(form)),
+});
 
 /** New bot's form as it opens: the one kept, else a new one. */
 function openedForm(on: string | null, homeId: string | undefined): Draft {
@@ -526,17 +532,31 @@ export function NewBot({
   const shown = draft.picture ?? STARTER;
   const previewRef = useRef<HTMLSpanElement>(null);
   const admin = connection.canManage && (!homeId || connection.canOperate);
-  // Folder suggestions stay separate from the form saved on every keystroke. Removing
-  // the folder, closing or changing computers leaves the person's original form intact.
-  const [project, setProject] = useState<ProjectFolder | null>(null);
+  const [review, setReview] = useState(() => reviewFor(draft.id));
+  const project = review.choice?.project ?? null;
+  const setProject = (value: ProjectFolder | null) =>
+    setReview({ form: draft.id, choice: value && { on: openedOn, project: value } });
   const [readingFolder, setReadingFolder] = useState(false);
   const editedName = useRef(false);
   const editedJob = useRef(false);
   const mayPreview = state.projectFolders === true && canSubmitHere && admin && !draft.suggested;
-  if (project && !mayPreview) {
+  // During a reconnect the engine hasn't said yet who may read its folders.
+  if (review.form !== draft.id) setReview(reviewFor(draft.id));
+  else if (
+    review.choice &&
+    connection.status === "connected" &&
+    connection.gatewayId !== null &&
+    (review.choice.on !== connection.gatewayId ||
+      !state.projectFolders ||
+      !admin ||
+      draft.suggested)
+  ) {
     setProject(null);
     if (!first) setStepState("look");
   }
+  useLayoutEffect(() => {
+    remember(projectKey(review.form), review.choice);
+  }, [review]);
   const formName = project?.name ?? draft.name;
   const formJob = project?.job ?? draft.job;
   // The computer the bots run on.
@@ -620,7 +640,7 @@ export function NewBot({
     });
   const chooseHome = async (id: string) => {
     if (pending.current || (id === homeId && canSubmitHere)) return;
-    if (project) {
+    if (project && id !== homeId) {
       setProject(null);
       setStepState("look");
     }
@@ -706,7 +726,7 @@ export function NewBot({
   // Past the look only with a job: the bot is never made without one by this path.
   const toAccount = () => {
     // Not on with a name the engine refused, until it is edited.
-    if (readingFolder || pictureBusy || nameRefused !== null) return;
+    if (readingFolder || (project && !mayPreview) || pictureBusy || nameRefused !== null) return;
     if (!jobGiven(formJob)) {
       setJobMissing(true);
       jobRef.current?.focus();
@@ -851,7 +871,7 @@ export function NewBot({
   }, [asks, ends, bridge, openedOn, first, announce]);
   // The engine said after this opened that a Create of an earlier start made no bot: its form is back,
   // whole, while nothing is typed in this one. Before paint, and never over words of the person's.
-  const takesForm = !held && !preparing && isBlank(draft);
+  const takesForm = !project && !held && !preparing && isBlank(draft);
   useLayoutEffect(() => {
     const form = takesForm ? takeForm(openedOn) : null;
     if (form === null) return;
@@ -1739,13 +1759,14 @@ export function NewBot({
       <CloseIcon />
     </button>
   );
-  const folder = mayPreview && (
+  const projectWaiting = project !== null && (!mayPreview || (first && !ready));
+  const folder = (mayPreview || project) && (
     <FromFolder
       key={openedOn}
       state={state}
       busy={readingFolder}
       onBusy={setReadingFolder}
-      disabled={preparing || held}
+      disabled={preparing || held || projectWaiting}
       project={project}
       change={(next) => {
         if (!next || project) {
@@ -1753,6 +1774,16 @@ export function NewBot({
           return setProject(next);
         }
         const current = latest.current;
+        // Even an otherwise blank form needs the same id the next time it opens.
+        if (first) {
+          if (!recall(firstDraft(openedOn)))
+            remember(firstDraft(openedOn), {
+              ...current,
+              target,
+              url: gateway,
+              gatewayId: openedOn,
+            });
+        } else remember(KEPT, { draft: current, step });
         setNameRefused(null);
         setProject({
           ...next,
@@ -1811,7 +1842,7 @@ export function NewBot({
       maxLength={MAX_BOT_JOB_CHARS}
       placeholder={JOB_EXAMPLE}
       value={formJob}
-      disabled={preparing || held}
+      disabled={preparing || held || projectWaiting}
       aria-invalid={missingJob || undefined}
       aria-describedby={
         [
@@ -1976,39 +2007,45 @@ export function NewBot({
         {close}
       </header>
     );
+    const firstFields = (
+      <>
+        <label className="b-field">
+          Name
+          <input
+            className="input"
+            data-keeps-words=""
+            autoComplete="off"
+            maxLength={40}
+            placeholder={FIRST_BOT_NAME}
+            value={formName}
+            disabled={preparing || held || projectWaiting}
+            onChange={(event) => editName(event.target.value)}
+          />
+        </label>
+        <div className="b-field">
+          {jobLabel}
+          {jobField(true)}
+          {firstAccess && (
+            <p className="b-hint" id="b-first-access">
+              {firstAccess}
+            </p>
+          )}
+        </div>
+        {folder}
+      </>
+    );
     body = (
       <>
-        {!canSubmitHere || !admin ? (
-          engineWait(cantMake)
-        ) : !ready ? (
-          engineWait("looking")
+        {!canSubmitHere || !admin || !ready ? (
+          <>
+            {engineWait(!canSubmitHere || !admin ? cantMake : "looking")}
+            {project && <div className="b-create-options">{firstFields}</div>}
+          </>
         ) : (
           // Every account, one that can't answer saying why: the person chooses among the others.
           <>
             <div className="b-create-options" ref={options}>
-              <label className="b-field">
-                Name
-                <input
-                  className="input"
-                  data-keeps-words=""
-                  autoComplete="off"
-                  maxLength={40}
-                  placeholder={FIRST_BOT_NAME}
-                  value={formName}
-                  disabled={preparing || held}
-                  onChange={(event) => editName(event.target.value)}
-                />
-              </label>
-              <div className="b-field">
-                {jobLabel}
-                {jobField(true)}
-                {firstAccess && (
-                  <p className="b-hint" id="b-first-access">
-                    {firstAccess}
-                  </p>
-                )}
-              </div>
-              {folder}
+              {firstFields}
               <AccountChoices
                 label="Subscription"
                 list={accounts.accounts}
@@ -2167,6 +2204,7 @@ export function NewBot({
           maxLength={40}
           placeholder={suggestedName || "Name"}
           value={formName}
+          disabled={projectWaiting}
           aria-invalid={nameRefused ? true : undefined}
           data-refused={nameRefused ? "" : undefined}
           aria-describedby={nameRefused ? "b-name-error" : undefined}
@@ -2212,7 +2250,7 @@ export function NewBot({
         className="button"
         data-variant="primary"
         data-size="lg"
-        disabled={readingFolder || pictureBusy || nameRefused !== null}
+        disabled={readingFolder || projectWaiting || pictureBusy || nameRefused !== null}
         onClick={toAccount}
       >
         {pictureBusy ? "Reading the picture…" : "Next"}

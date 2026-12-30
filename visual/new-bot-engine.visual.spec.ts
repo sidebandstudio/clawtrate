@@ -1533,6 +1533,127 @@ test("#3931: a lost Create waits while the window is on another machine: New bot
   expect(again!.stamp.gatewayId).toBe("studio-engine");
 });
 
+async function offerProject(page: Page) {
+  await page.evaluate(() => {
+    const bridge = (window as unknown as HomesFixture).clawtrateFixture;
+    const invoke = bridge.invoke.bind(bridge);
+    bridge.chooseFolder = async () => "/Projects/Garden";
+    bridge.invoke = ((command: BridgeCommand) =>
+      command.type === "previewBotFolder"
+        ? Promise.resolve({
+            path: command.path,
+            name: "Garden",
+            job: "Grow herbs.",
+            instructions:
+              "Check the forecast before watering.\n\nThe project is in /Projects/Garden.\nIts skills: Sowing, Plan when to plant.",
+            sources: ["AGENTS.md", "README.md", "skills/sowing/SKILL.md"],
+            left: ["CLAUDE.md is a link, so it was left out."],
+          })
+        : invoke(command)) as ClawtrateBridge["invoke"];
+    bridge.setState((state) => ({
+      ...state,
+      projectFolders: true,
+      connection: { ...state.connection, scopes: [...state.connection.scopes, "owner"] },
+    }));
+  });
+}
+
+test("#8115: edited project words survive a reconnect and closing New bot until the engine withdraws access", async ({
+  page,
+}) => {
+  await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`);
+  await onEngine(page);
+  await offerProject(page);
+  await page.keyboard.press("ControlOrMeta+n");
+  const dialog = newBot(page);
+  await dialog.getByRole("button", { name: "From a folder" }).click();
+  const instructions = dialog.getByRole("textbox", { name: "Instructions" });
+  await instructions.fill("Only water the herbs.");
+  const name = dialog.getByRole("textbox", { name: "Name", exact: true });
+  await name.fill("Mint");
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(
+    "Only water the herbs.",
+  );
+  await reconnect(page, "dropped");
+  await expect(instructions).toBeDisabled();
+  await expect(instructions).toHaveValue("Only water the herbs.");
+  await reconnect(page, "greeted");
+  await reconnect(page, "read");
+  await expect(instructions).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+n");
+  await expect(name).toHaveValue("Mint");
+  await expect(instructions).toHaveValue("Only water the herbs.");
+  await page.evaluate(() =>
+    (window as unknown as HomesFixture).clawtrateFixture.setState(
+      ({ projectFolders: _off, ...state }) => state,
+    ),
+  );
+  await expect(instructions).toHaveCount(0);
+  await offerProject(page);
+  await expect(dialog.getByRole("button", { name: "From a folder" })).toBeVisible();
+  await expect(name).toHaveValue("");
+});
+
+test("#8115: the first bot keeps its edited project through Set up an agent and a dropped connection", async ({
+  page,
+}) => {
+  await openFixture(page, "scene=first-bot&access=admin&accounts=none");
+  await onEngine(page);
+  await noneReady(page);
+  const welcome = page.getByTestId("first-run");
+  const skip = welcome.getByRole("button", { name: "Skip for now" });
+  await skip.click();
+  await expect(welcome).toHaveCount(0);
+  await offerProject(page);
+  await page.keyboard.press("ControlOrMeta+n");
+  const dialog = newBot(page);
+  await dialog.getByRole("button", { name: "From a folder" }).click();
+  const instructions = dialog.getByRole("textbox", { name: "Instructions" });
+  await instructions.fill("Water at dawn.");
+  await dialog.getByRole("button", { name: SET_UP_AGENTS }).click();
+  await expect(dialog).toHaveCount(0);
+  await skip.click();
+  await expect(instructions).toHaveValue("Water at dawn.");
+  await reconnect(page, "dropped");
+  await expect(instructions).toBeDisabled();
+  await expect(dialog.locator('[data-testid="create"]:enabled')).toHaveCount(0);
+  await reconnect(page, "greeted");
+  await reconnect(page, "read");
+  await page.evaluate(() =>
+    (window as unknown as HomesFixture).clawtrateFixture.setState((state) => {
+      const { gatewayId, target, connectedAt } = state.connection;
+      return {
+        ...state,
+        accounts: { ...state.accounts, readOn: { gatewayId, target, connectedAt } },
+      };
+    }),
+  );
+  await expect(instructions).toBeEnabled();
+  await expect(instructions).toHaveValue("Water at dawn.");
+});
+
+test("#8115: changing the bot's computer discards the previous computer's project", async ({
+  page,
+}) => {
+  await chooseMachine(page);
+  await page.keyboard.press("Escape");
+  const dialog = newBot(page);
+  await dialog.getByRole("button", { name: "Back to the picture" }).click();
+  await offerProject(page);
+  await dialog.getByRole("button", { name: "From a folder" }).click();
+  await dialog.getByRole("textbox", { name: /Folder path on/ }).fill("/Projects/Garden");
+  await dialog.getByRole("button", { name: "Read folder" }).click();
+  const instructions = dialog.getByRole("textbox", { name: "Instructions" });
+  await instructions.fill("Water at dawn.");
+  await dialog.getByRole("button", { name: "Next" }).click();
+  await machine(page).press("ArrowDown");
+  await dialog.getByRole("menuitemradio", { name: /Laptop.*Offline/ }).click();
+  await expect(dialog.getByRole("textbox", { name: "Name", exact: true })).toHaveValue("Wren");
+  await expect(instructions).toHaveCount(0);
+});
+
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   for (const theme of ["dark", "light"] as const) {
     test.describe(`A project in New bot at ${size.name} in ${theme}`, () => {
@@ -1547,28 +1668,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         const choose = dialog.getByRole("button", { name: "From a folder" });
         await expect(dialog).toBeVisible();
         await expect(choose).toHaveCount(0);
-        await page.evaluate(() => {
-          const bridge = (window as unknown as HomesFixture).clawtrateFixture;
-          const invoke = bridge.invoke.bind(bridge);
-          bridge.chooseFolder = async () => "/Projects/Garden";
-          bridge.invoke = ((command: BridgeCommand) =>
-            command.type === "previewBotFolder"
-              ? Promise.resolve({
-                  path: command.path,
-                  name: "Garden",
-                  job: "Grow herbs.",
-                  instructions:
-                    "Check the forecast before watering.\n\nThe project is in /Projects/Garden.\nIts skills: Sowing, Plan when to plant.",
-                  sources: ["AGENTS.md", "README.md", "skills/sowing/SKILL.md"],
-                  left: ["CLAUDE.md is a link, so it was left out."],
-                })
-              : invoke(command)) as ClawtrateBridge["invoke"];
-          bridge.setState((state) => ({
-            ...state,
-            projectFolders: true,
-            connection: { ...state.connection, scopes: [...state.connection.scopes, "owner"] },
-          }));
-        });
+        await offerProject(page);
         const job = dialog.getByRole("textbox", { name: "What is it for?" });
         await job.fill("Plan my vegetable garden.");
         await choose.focus();
@@ -1579,8 +1679,18 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(dialog.getByRole("textbox", { name: "Name", exact: true })).toHaveValue(
           "Garden",
         );
+        const read = dialog.getByRole("button", { name: "What was read" });
+        const skipped = dialog.getByText("CLAUDE.md is a link, so it was left out.");
+        await expect(skipped).toBeHidden();
+        await expect(read).toHaveAttribute("aria-expanded", "false");
         await picture(page, `new-bot-project-${theme}-${size.name}.png`);
-        await dialog.getByRole("button", { name: "Undo folder choice" }).click();
+        await read.press("Enter");
+        await expect(read).toHaveAttribute("aria-expanded", "true");
+        await expect(
+          dialog.getByText("Read AGENTS.md, README.md, skills/sowing/SKILL.md"),
+        ).toBeVisible();
+        await expect(skipped).toBeVisible();
+        await dialog.getByRole("button", { name: "Clear", exact: true }).click();
         await expect(choose).toBeFocused();
         await expect(job).toHaveValue("Plan my vegetable garden.");
         await expect(text).toHaveCount(0);
