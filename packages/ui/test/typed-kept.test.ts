@@ -194,6 +194,27 @@ it("#4124: a message that answers a secret question stays in memory until its fi
   expect([...storage.values()]).toEqual(["Which bed?"]);
 });
 
+it.each(["Changed", ""])(
+  "#8008: opening and marking another chat's page leaves the latest note '%s' after restart",
+  async (latest) => {
+    const load = () => import("../src/work/page-edits.ts");
+    const part = { id: 1, kind: "heading", label: "Beds" } as const;
+    const first = await start(load);
+    first.pickPart("v1", part, "engine:e1|beds");
+    first.writeDraft("v1", "Shorter");
+    const second = await start(load);
+    expect(second.draftOf("v1")?.text).toBe("Shorter");
+    if (latest) first.writeDraft("v1", latest);
+    else first.dropDraft("v1");
+    second.startVersion("v2");
+    second.pickPart("v2", part, "engine:e2|beds");
+    second.writeDraft("v2", "Move up");
+    const back = await start(load);
+    expect(back.draftOf("v1")?.text ?? "").toBe(latest);
+    expect(back.draftOf("v2")?.text).toBe("Move up");
+  },
+);
+
 it("#4124: notes on a page, sent or being written, are there after a restart", async () => {
   const load = () => import("../src/work/page-edits.ts");
   const part = (id: number) => ({ id, kind: "heading", label: `Bed ${id}` }) as const;
