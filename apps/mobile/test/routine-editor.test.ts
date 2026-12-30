@@ -27,6 +27,8 @@ const screen = vi.hoisted(() => ({ fontScale: 1 }));
 const sheets = vi.hoisted(
   () => [] as Array<{ options: Record<string, unknown>; choose: (index: number) => void }>,
 );
+vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
+vi.mock("../src/host/index.ts", () => ({ APP_VERSION: "0.2.4" }));
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
   View: "View",
@@ -401,6 +403,41 @@ it("#3617: someone else's routine opens with its name and words only read, in th
   ]);
 });
 
+it("#7172: Save again keeps the unanswered create's key until the entry changes", async () => {
+  const keys: string[] = [];
+  send.mockImplementation(async (command) => {
+    if (command.type === "createRoutine") {
+      keys.push(command.key);
+      return keys.length === 1
+        ? { status: "unknown", error: "No answer." }
+        : { status: "not-sent", reason: "offline" };
+    }
+    if (command.type === "checkRoutineCreate") return { status: "missing" };
+    return EMPTY_RUNS;
+  });
+
+  await render(fixture());
+  await press("new-routine");
+  await typeText("routine-name", "Garden");
+  await typeText("routine-instruction", "Check the garden notes.");
+  await press("routine-editor-save");
+  await press("routine-editor-check");
+  expect(send).toHaveBeenCalledWith(
+    expect.objectContaining({ type: "checkRoutineCreate", key: keys[0], reuseKey: true }),
+  );
+  await press("routine-editor-save-again");
+  await press("routine-editor-save");
+  expect(keys).toEqual([keys[0], keys[0], keys[0]]);
+  await pick("routine-bot-picker", pip.id);
+  await press("routine-editor-save");
+  expect(keys).toHaveLength(4);
+  expect(keys[3]).not.toBe(keys[0]);
+  await typeText("routine-instruction", "Check the greenhouse too.");
+  await press("routine-editor-save");
+  expect(keys).toHaveLength(5);
+  expect(keys[4]).not.toBe(keys[3]);
+});
+
 it("F-189: a refused save explains why, scrubs secrets, and keeps everything typed", async () => {
   send.mockImplementation(async (command) => {
     if (command.type === "createRoutine")
@@ -722,6 +759,7 @@ it("#3473: Save waits until the routine can be saved, then sends what it sent be
     [
       {
         type: "createRoutine",
+        reuseKey: true,
         input: {
           botId: alder.id,
           name: "Garden notes",

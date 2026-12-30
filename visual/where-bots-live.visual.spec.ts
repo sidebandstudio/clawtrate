@@ -675,6 +675,9 @@ for (const theme of ["dark", "light"] as const) {
         await expect(
           shown.getByRole("heading", { name: "homelab refused the sign-in." }),
         ).toBeVisible();
+        await expect(
+          shown.getByText("Clawtrate has to be running on that computer already."),
+        ).toBeVisible();
         const command = shown.locator(".command code");
         await expect(command).toBeHidden();
         await picture(page, name("sign-in-failed"));
@@ -1024,7 +1027,7 @@ test.describe("Where your bots live, after an OpenClaw gateway", () => {
           shown.getByText("Bring your bots over with their chats. Your OpenClaw stays as it is."),
         ).toBeVisible();
         await expect(firstRow(page)).toHaveAttribute("data-machine", "here");
-        await expect(firstRow(page)).toContainText("Your OpenClaw gateway is here. Ready now.");
+        await expect(firstRow(page)).toContainText("Your OpenClaw gateway is here.");
         await expect(mainButtons(page)).toHaveText(["Use this Mac"]);
         await picture(page, `where-bots-live-gateway-here-dark-${size.name}.png`);
       });

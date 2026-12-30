@@ -86,6 +86,7 @@ const DONE: ImportResult = {
     {
       source: FOUR[0]!.source,
       botId: "otto",
+      made: true,
       came: { chats: 112, schedules: 3, skills: 5 },
       left: { skillSecretFiles: 4, messagePictures: 30, messagesNotReadYet: 4 },
       paused: 3,
@@ -93,6 +94,7 @@ const DONE: ImportResult = {
     {
       source: FOUR[1]!.source,
       botId: "juniper",
+      made: true,
       came: { chats: 48, schedules: 1, skills: 2 },
       left: { skillSecretFiles: 2, messagePictures: 8, eventsOverLimit: 120 },
       paused: 1,
@@ -100,6 +102,7 @@ const DONE: ImportResult = {
     {
       source: FOUR[2]!.source,
       botId: "marlow",
+      made: true,
       came: { chats: 9 },
       left: { linkedFiles: 3, skillsIncomplete: 1 },
       paused: 0,
@@ -107,6 +110,7 @@ const DONE: ImportResult = {
     {
       source: FOUR[3]!.source,
       botId: "pip",
+      made: true,
       came: { schedules: 2, skills: 1 },
       left: { workspacesNotFound: 2 },
       paused: 2,
@@ -118,11 +122,13 @@ const DONE: ImportResult = {
 const PARTWAY: ImportResult = {
   id: "i1",
   status: "stopped",
+  leavesRemoved: true,
   bots: [
     DONE.bots[0]!,
     {
       source: FOUR[1]!.source,
       botId: "juniper",
+      made: true,
       came: { chats: 31, schedules: 1 },
       left: {},
       paused: 1,
@@ -136,6 +142,39 @@ const PARTWAY: ImportResult = {
       paused: 0,
       unfinished: true as const,
     })),
+  ],
+};
+/** PARTWAY from an older engine, which leaves out the bots it never reached. */
+const PARTWAY_OLDER: ImportResult = { ...PARTWAY, bots: PARTWAY.bots.slice(0, 2) };
+/** What Finish brought after PARTWAY: messages for the bot already here, and the other two. */
+const FINISHED: ImportResult = {
+  id: "i2",
+  status: "done",
+  bots: [
+    {
+      source: FOUR[1]!.source,
+      botId: "juniper",
+      added: 17,
+      came: { chats: 17, messages: 240, skills: 2 },
+      left: {},
+      paused: 1,
+    },
+    {
+      source: FOUR[2]!.source,
+      botId: "marlow",
+      made: true,
+      came: { chats: 9 },
+      left: {},
+      paused: 0,
+    },
+    {
+      source: FOUR[3]!.source,
+      botId: "pip",
+      made: true,
+      came: { schedules: 2, skills: 1 },
+      left: {},
+      paused: 2,
+    },
   ],
 };
 /** The same source read again after PARTWAY. */
@@ -298,6 +337,17 @@ async function listed(page: Page, names: string[]) {
   }, names);
 }
 
+/** The bot list with these bots too, each with its label. */
+async function named(page: Page, bots: { id: string; name: string; theme: string | null }[]) {
+  await page.evaluate((bots) => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      bots: [...state.bots, ...bots.map((bot) => ({ ...state.bots[0]!, ...bot }))],
+    }));
+  }, bots);
+}
+
 const OC_CLAWTRATE = "openclaw-1123456789abcdef";
 
 const homes = (hermes: boolean, readable = true, two = false, why?: "folder" | "settings") => [
@@ -365,6 +415,7 @@ async function firstRun(
           scopes: ["read", "operate", "manage", "owner"],
         },
         engineAgents: agents,
+        reviewsStarts: true,
       }));
     },
     {
@@ -411,6 +462,11 @@ async function landed(page: Page, theme: Theme, result = DONE) {
   return opened;
 }
 
+async function undoBots(page: Page, opened: Locator) {
+  await opened.getByRole("button", { name: "Undo" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Remove", exact: true }).click();
+}
+
 /** The app on a machine set up over SSH, its first run going on there. */
 async function readyPage(page: Page, theme: Theme, bots: ImportBotPreview[]) {
   await openFixture(page, `${FIRST}&other=connected`, theme);
@@ -433,6 +489,7 @@ async function readyPage(page: Page, theme: Theme, bots: ImportBotPreview[]) {
         },
       },
       engineAgents: agents,
+      reviewsStarts: true,
     }));
   }, AGENTS);
   const shown = page.getByTestId("first-run");
@@ -575,6 +632,23 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("choose"));
       });
 
+      test("#5850: the new bots start on working without asking, and with Ask me first a routine waits", async ({
+        page,
+      }) => {
+        const opened = await choose(page, theme);
+        const asks = opened.getByRole("radiogroup", { name: "Ask before changes" });
+        await expect(asks.getByRole("radio", { name: "Let it work without asking" })).toBeChecked();
+        await expect(opened.getByTestId("bring-works-free")).toHaveText(
+          "The new bots can change or delete files and run commands on this Mac without checking with you.",
+        );
+        await asks.getByRole("radio", { name: "Ask me first" }).click();
+        await expect(opened.getByText("A routine waits until you answer.")).toBeVisible();
+        await expect(opened.getByTestId("bring-works-free")).toHaveCount(0);
+        await expect(opened.getByRole("button", { name: "Bring 4 bots over" })).toBeEnabled();
+        await page.mouse.move(0, 0);
+        await picture(page, name("choose-ask-first"));
+      });
+
       test("#6688: the “i” says which files come with a bot before the press", async ({ page }) => {
         const opened = await choose(page, theme);
         await opened.getByRole("button", { name: "About Bring your bots over" }).click();
@@ -705,8 +779,8 @@ for (const theme of ["dark", "light"] as const) {
       test("F-750: no bots came over says so, and what to do next", async ({ page }) => {
         const none: ImportResult = {
           ...DONE,
-          bots: DONE.bots.map((bot) => ({
-            ...bot,
+          bots: DONE.bots.map(({ source }) => ({
+            source,
             botId: null,
             came: {},
             left: { botNotOffered: 1 },
@@ -726,6 +800,47 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("none-came"));
       });
 
+      test("#7295: Undo names the bots and warns about later work before removing anything", async ({
+        page,
+      }) => {
+        const opened = await landed(page, theme);
+        const undo = opened.getByRole("button", { name: "Undo" });
+        await undo.click();
+        const question = page.getByRole("alertdialog", { name: "Remove 4 bots again?" });
+        await expect(question.getByRole("button", { name: "Keep" })).toBeFocused();
+        await picture(question, name("undo-confirm"));
+        await page.keyboard.press("Escape");
+        await expect(undo).toBeFocused();
+        await expect(opened.getByTestId("bring-here")).toHaveCount(4);
+      });
+
+      test("#7295: Undo shows the full name and label of a bot with a namesake", async ({
+        page,
+      }) => {
+        const long = "P".repeat(80);
+        const label = "From OpenClaw";
+        const opened = await choose(page, theme, [
+          { ...FOUR[0]!, name: long, namesakeLabel: label },
+        ]);
+        await opened.getByRole("button", { name: "Bring 1 bot over" }).click();
+        await running(page, { ...RUNNING, bots: { done: 0, total: 1 } });
+        await expect(opened.getByRole("heading", { name: "Bringing 1 bot over" })).toBeVisible();
+        await named(page, [
+          { id: "first", name: long, theme: null },
+          { id: "second", name: long, theme: label },
+        ]);
+        await answers(page, {
+          importResult: { ...DONE, bots: [{ ...DONE.bots[0]!, botId: "second" }] },
+        });
+        await running(page, null);
+        await opened.getByRole("button", { name: "Undo" }).click();
+        const question = page.getByRole("alertdialog");
+        const heading = question.getByRole("heading");
+        await expect(heading).toHaveText(`Remove ${long} · ${label} again?`);
+        expect(await heading.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+        await expect(question.getByRole("button", { name: "Keep" })).toBeFocused();
+      });
+
       test("Undo that stopped partway says how many went", async ({ page }) => {
         const opened = await landed(page, theme);
         await listed(page, ["Juniper", "Marlow", "Pip"]);
@@ -737,7 +852,7 @@ for (const theme of ["dark", "light"] as const) {
             ],
           },
         });
-        await opened.getByRole("button", { name: "Undo" }).click();
+        await undoBots(page, opened);
         await expect(opened.getByTestId("bring-undo-stopped")).toHaveText(
           "Undo stopped after removing 1 of 4 bots. Press Undo to remove the rest.",
         );
@@ -748,7 +863,7 @@ for (const theme of ["dark", "light"] as const) {
         const opened = await landed(page, theme);
         await listed(page, ["Juniper", "Marlow", "Pip"]);
         await answers(page, { importUndo: { removed: 0, notRemoved: 0, unsure: 1 } });
-        await opened.getByRole("button", { name: "Undo" }).click();
+        await undoBots(page, opened);
         await expect(opened.getByTestId("bring-undo-unsure")).toHaveText(
           "We couldn't confirm whether Otto was removed. Check the bot list before trying Undo again.",
         );
@@ -761,7 +876,7 @@ for (const theme of ["dark", "light"] as const) {
             discovery: { ...state.discovery, botsRead: null },
           }));
         });
-        await opened.getByRole("button", { name: "Undo" }).click();
+        await undoBots(page, opened);
         await expect(opened.getByTestId("bring-undo-unsure")).toHaveText(
           "We couldn't confirm which bots were removed. Check the bot list before trying Undo again.",
         );
@@ -789,11 +904,11 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("stop-unsure"));
       });
 
-      test("#6481: stopped partway, the bot that may be incomplete and those not brought over; Check again ticks what's left", async ({
+      test("#6481: stopped partway, the bot that isn't complete and those that couldn't be confirmed; Check again ticks what's left", async ({
         page,
       }) => {
         const opened = await bringing(page, theme);
-        await answers(page, { importResult: PARTWAY });
+        await answers(page, { importResult: PARTWAY_OLDER });
         await running(page, null);
         await expect(opened.getByRole("heading", { name: "Stopped partway" })).toBeVisible();
         await expect(opened).not.toContainText("are here");
@@ -807,6 +922,40 @@ for (const theme of ["dark", "light"] as const) {
         for (const at of [1, 2, 3])
           await expect(opened.getByRole("checkbox").nth(at)).toBeChecked();
         await picture(page, name("stopped-partway-checked"));
+      });
+
+      test("#6444: Finish brings the bots that aren't complete, and says how many new messages came", async ({
+        page,
+      }) => {
+        const opened = await bringing(page, theme);
+        await answers(page, { importResult: PARTWAY });
+        await running(page, null);
+        await expect(opened.getByTestId("bring-here").nth(1)).toContainText("not complete yet");
+        await expect(opened.getByTestId("bring-missing")).toHaveCount(2);
+        await expect(opened.getByRole("button", { name: "Check again" })).toHaveCount(0);
+        await picture(page, name("not-complete"));
+
+        await answers(page, {
+          importStart: { importId: "i2" },
+          importResult: { ...PARTWAY, id: "i2", status: "running", bots: [] },
+        });
+        await opened.getByRole("button", { name: "Finish" }).click();
+        await running(page, { ...RUNNING, id: "i2", bots: { done: 0, total: 3 } });
+        await expect(opened.getByRole("heading", { name: "Bringing 3 bots over" })).toBeVisible();
+        await answers(page, { importResult: FINISHED });
+        await running(page, null);
+        await expect(opened.getByRole("heading", { name: "3 bots are here" })).toBeVisible();
+        await expect(opened.getByTestId("bring-here").first()).toContainText("240 new messages");
+        await expect(opened.getByRole("button", { name: "Undo" })).toBeVisible();
+        await picture(page, name("finished"));
+
+        await listed(page, ["Otto", "Juniper", "Marlow", "Pip"]);
+        await opened.getByRole("button", { name: "Undo" }).click();
+        const question = page.getByRole("alertdialog", { name: "Remove 2 bots again?" });
+        await expect(question).toContainText(
+          "This removes only the bots you just brought over. The ones from before stay.",
+        );
+        await picture(question, name("finished-undo"));
       });
 
       test("an import whose end couldn't be read, with Check again", async ({ page }) => {
@@ -878,7 +1027,9 @@ for (const theme of ["dark", "light"] as const) {
           importResult: {
             ...DONE,
             status: "failed",
-            bots: DONE.bots.map((bot, at) => (at < 2 ? bot : { ...bot, botId: null })),
+            bots: DONE.bots.map((bot, at) =>
+              at < 2 ? bot : { source: bot.source, botId: null, came: {}, left: {} },
+            ),
           },
         });
         await running(page, null);
@@ -995,7 +1146,7 @@ for (const theme of ["dark", "light"] as const) {
             ],
           },
         });
-        await opened.getByRole("button", { name: "Undo" }).click();
+        await undoBots(page, opened);
         await expect(opened.getByRole("heading", { name: "Undo stopped" })).toBeVisible();
         await expect(opened.getByTestId("bring-here")).toHaveText([
           /^Juniper\s*Removal unconfirmed$/,
@@ -1014,7 +1165,7 @@ for (const theme of ["dark", "light"] as const) {
         const opened = await landed(page, theme);
         await listed(page, ["Otto", "Juniper", "Marlow", "Pip"]);
         await answers(page, { importUndo: "hold" });
-        await opened.getByRole("button", { name: "Undo" }).click();
+        await undoBots(page, opened);
         await expect(opened.getByRole("heading", { name: "Undoing…" })).toBeVisible();
         await expect(opened.getByRole("button", { name: "Open" })).toHaveCount(0);
         await expect(opened.getByRole("button", { name: "Undo" })).toBeDisabled();
@@ -1066,10 +1217,10 @@ for (const theme of ["dark", "light"] as const) {
           await again.click();
           await expect(opened.getByRole("heading", { name: "From OpenClaw" })).toBeVisible();
           await expect(opened.getByTestId("bring-bot").nth(0)).toContainText(
-            "Already here · nothing new",
+            "Already here · Check for new messages",
           );
           await expect(opened.getByTestId("bring-bot").nth(1)).toContainText(
-            "Already here · 1 file can't be read",
+            "Already here · Check for new messages · 1 file can't be read",
           );
           await expect(opened.getByRole("checkbox", { checked: true })).toHaveCount(1);
           await expect(opened.getByRole("checkbox", { name: "Juniper" })).toBeChecked();
@@ -1109,6 +1260,61 @@ for (const theme of ["dark", "light"] as const) {
           await expect(opened.getByRole("heading", { name: "1 bot is here" })).toBeVisible();
           await expect(opened.getByTestId("bring-here")).not.toContainText("read");
           await expect(opened.getByRole("button", { name: /^Try again/ })).toHaveCount(0);
+        });
+
+        test("#6690: a bot whose name is taken stays separate, by its label before and after", async ({
+          page,
+        }) => {
+          const label = "From OpenClaw";
+          const opened = await choose(page, theme, [
+            { ...FOUR[0]!, namesakeLabel: label },
+            ...FOUR.slice(1),
+          ]);
+          await named(page, [{ id: "otto", name: "Otto", theme: null }]);
+          await expect(opened.getByTestId("bring-separate")).toHaveText([
+            "You already have a bot named Otto. This one stays separate, labeled From OpenClaw.",
+          ]);
+          await expect(opened.getByRole("checkbox", { name: "Otto" })).toHaveAccessibleDescription(
+            /This one stays separate/,
+          );
+          await picture(page, name("same-name"));
+
+          await opened.getByRole("button", { name: "Bring 4 bots over" }).click();
+          await running(page, RUNNING);
+          await expect(opened.getByRole("heading", { name: "Bringing 4 bots over" })).toBeVisible();
+          await named(page, [{ id: "otto-2", name: "Otto", theme: label }]);
+          await answers(page, {
+            importResult: {
+              ...DONE,
+              bots: DONE.bots.map((each, at) => (at === 0 ? { ...each, botId: "otto-2" } : each)),
+            },
+          });
+          await running(page, null);
+          await expect(opened.getByRole("heading", { name: "4 bots are here" })).toBeVisible();
+          await expect(opened.getByTestId("bring-separate")).toHaveText([
+            "Separate from your other Otto, labeled From OpenClaw.",
+          ]);
+          await picture(page, name("same-name-here"));
+          // The bots list keeps telling them apart.
+          if (size.name === "1440")
+            await expect(page.locator(".bot-label", { hasText: label })).toHaveCount(1);
+        });
+
+        test("#6690: brought over again, the row names the bot of the two it goes to", async ({
+          page,
+        }) => {
+          // Wren is new: with nothing new found, the first run offers nothing to bring over.
+          const again = [{ ...AGAIN[0]!, botId: "otto-2" }, AGAIN[2]!];
+          const opened = await choose(page, theme, again);
+          await named(page, [
+            { id: "otto", name: "Otto", theme: null },
+            { id: "otto-2", name: "Otto", theme: "From OpenClaw" },
+          ]);
+          await expect(opened.getByTestId("bring-bot")).toHaveText([
+            /Already here as Otto · From OpenClaw · 6 new chats/,
+            /New · 3 chats · 1 skill/,
+          ]);
+          await expect(opened.getByTestId("bring-separate")).toHaveCount(0);
         });
       }
 
@@ -1157,7 +1363,15 @@ for (const theme of ["dark", "light"] as const) {
         const notRun: ImportResult = {
           ...DONE,
           bots: DONE.bots.map((bot, at) =>
-            at < 2 ? bot : { ...bot, botId: null, came: {}, left: { botNotOffered: 1 }, paused: 0 },
+            at < 2
+              ? bot
+              : {
+                  source: bot.source,
+                  botId: null,
+                  came: {},
+                  left: { botNotOffered: 1 },
+                  paused: 0,
+                },
           ),
         };
         const opened = await bringing(page, theme);
@@ -1187,9 +1401,8 @@ for (const theme of ["dark", "light"] as const) {
         const left: ImportResult = {
           ...DONE,
           bots: DONE.bots.map((bot, at) => ({
-            ...bot,
+            ...(at < 2 ? bot : { source: bot.source, botId: null, came: {}, paused: 0 }),
             left: at === 0 ? {} : doubt[at - 1]!,
-            ...(at > 1 && { botId: null, came: {}, paused: 0 }),
           })),
         };
         const opened = await bringing(page, theme);
@@ -1215,7 +1428,7 @@ for (const theme of ["dark", "light"] as const) {
 
       test("after Undo: the sources, saying what went", async ({ page }) => {
         const opened = await landed(page, theme);
-        await opened.getByRole("button", { name: "Undo" }).click();
+        await undoBots(page, opened);
         await expect(opened.getByTestId("bring-removed")).toHaveText(
           "Removed the 4 bots brought over. Nothing changed in OpenClaw.",
         );
@@ -1245,6 +1458,7 @@ for (const theme of ["dark", "light"] as const) {
               {
                 source: AGAIN[2]!.source,
                 botId: "wren",
+                made: true,
                 came: { chats: 3, skills: 1 },
                 left: {},
                 paused: 0,
@@ -1260,7 +1474,7 @@ for (const theme of ["dark", "light"] as const) {
         });
         await running(page, null);
         await expect(opened.getByRole("heading", { name: "2 bots are here" })).toBeVisible();
-        await opened.getByRole("button", { name: "Undo" }).click();
+        await undoBots(page, opened);
         await expect(opened.getByTestId("bring-removed")).toHaveText(
           "Removed the 1 bot and 4 chats brought over. Kept 1 chat that has new messages. Kept 1 chat that changed after it was brought over. Nothing changed in OpenClaw.",
         );
@@ -1610,9 +1824,21 @@ for (const theme of ["dark", "light"] as const) {
           const [first, ...rest] = DONE.bots;
           const opened = await landed(page, theme, {
             ...DONE,
-            bots: [{ ...first!, left: { ...first!.left, scheduleKinds: 2 } }, ...rest],
+            bots: [
+              {
+                ...first!,
+                left: {
+                  ...first!.left,
+                  filesUnwritten: 1,
+                  filesTooLarge: 1,
+                  scheduleZones: 1,
+                  scheduleKinds: 2,
+                },
+              },
+              ...rest,
+            ],
           });
-          await opened.getByRole("button", { name: "176 things stayed behind" }).click();
+          await opened.getByRole("button", { name: "179 things stayed behind" }).click();
           const group = opened.getByTestId("bring-left").last();
           await expect(group).toContainText("Routines that can't run here yet");
           await expect(group).toContainText(
@@ -1749,6 +1975,7 @@ async function onTheMachine(page: Page) {
         },
       },
       engineAgents: agents,
+      reviewsStarts: true,
     }));
   }, AGENTS);
 }
@@ -1896,6 +2123,7 @@ test.describe("Bring your bots over, from a machine's page in Settings", () => {
           },
         },
         engineAgents: agents,
+        reviewsStarts: true,
       }));
     }, AGENTS);
     const sheet = await openFromSettings(page);

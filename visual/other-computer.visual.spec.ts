@@ -22,7 +22,10 @@ import {
 
 const LINK = "clawtrate://pair?host=studio.example.net&code=PICTURESONLYABCDEFGH";
 
-/** The fixture on this Mac's engine; `other` puts the app on the other computer's bots. */
+/**
+ * The fixture on this Mac's engine; `other` puts the app on the other computer's bots. Without
+ * `bots` it is an engine of its own: the chat open on this one would stay (#7283).
+ */
 async function open(page: Page, other?: Partial<ClawtrateState["connection"]>, bots = true) {
   await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed&other=connected`);
   await page.evaluate(
@@ -37,6 +40,7 @@ async function open(page: Page, other?: Partial<ClawtrateState["connection"]>, b
         connection: {
           ...state.connection,
           engine: true,
+          ...(bots ? {} : { gatewayId: "studio-engine" }),
           computer: other ? "studio" : "this Mac",
           ...(other
             ? {
@@ -819,6 +823,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       const screen = page.getByTestId("other-screen");
       await expect(screen).toContainText("studio refused the sign-in.");
+      await expect(screen).not.toContainText(
+        "Clawtrate has to be running on that computer already.",
+      );
       await expect(screen.locator(".command code")).toBeHidden();
       await screen.getByRole("button", { name: "Check name and user" }).click();
       await expect(page.getByTestId("add-machine").getByRole("textbox")).toHaveValue(target);
@@ -827,6 +834,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await settings.locator('[data-machine="ssh"] .mh-open').click();
       const card = settings.getByTestId("other-waiting");
       await expect(card).toContainText("studio refused the sign-in.");
+      await expect(card).not.toContainText("Clawtrate has to be running on that computer already.");
       await expect(card.locator(".command code")).toBeHidden();
       await card.getByText("Other ways").click();
       await expect(card.locator(".command code")).toHaveText(`ssh ${target}`);

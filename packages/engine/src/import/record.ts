@@ -1,24 +1,38 @@
 // Imports in the record. One row per import, with its counts. Each bot, task and message it
 // brings over carries the source id it came from, and `imported_files` keeps the hash of each
-// file as it was copied, so a second run adds only what is new. Only `import.start` and
-// `import.stop` are on the wire; the rest are the import's own, written by its effect.
+// file as it was copied, so a second run adds only what is new.
 import { isAbsolute, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { NOT_ONE_LINE } from "@clawtrate/agents/text";
-import { checkPicture } from "../bots/bot.ts";
-import { botWorkWaitingSql, createBot, pictureInput, WORKING } from "../bots/record.ts";
+import { checkLabel, checkPicture } from "../bots/bot.ts";
+import { hashText } from "../bots/files.ts";
+import {
+  botWorkWaitingSql,
+  createBot,
+  namedOther,
+  pictureInput,
+  removal,
+  WORKING,
+} from "../bots/record.ts";
 import { importChoice, isHere } from "../bots/reviewed.ts";
 import { othersWrote } from "../chat/tables.ts";
 import { localPerson } from "../connections/record.ts";
-import { landedWriter, ownersOwn, type KeptWriter, type Writer } from "../moved-writer.ts";
+import {
+  landedWriter,
+  ownersOwn,
+  PRODUCTS as PRODUCT_NAMES,
+  type KeptWriter,
+  type Writer,
+} from "../moved-writer.ts";
 import { readMeta, transaction, writeMeta } from "../schema.ts";
 import { TASK_DECIDERS } from "../tasks/commands.ts";
 import { SEVERAL } from "../turns/speaker.ts";
-import type { Decider, Decision, NewEvent, Payload, Projector } from "../types.ts";
+import type { Decider, Decision, NewEvent, Payload, Projector, StateView } from "../types.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import {
   CHAT_CHANGED,
   CHAT_WRITTEN_IN,
+  NO_SUCH_TASK,
   isKnown,
   isOffered,
   NOT_OFFERED_LINE,
@@ -54,6 +68,22 @@ export const isChosenPath = (path: unknown): path is string =>
   isAbsolute(path) &&
   resolve(path) === path &&
   !NOT_ONE_LINE.test(path);
+
+/**
+ * The label a bot comes over with while another bot has its name, so that they can be told apart:
+ * where it came from, then its own label. Undefined while no other bot has the name.
+ */
+export const labelBesideNamesake = (
+  state: StateView,
+  product: Product,
+  name: string,
+  label: string | undefined,
+): string | undefined =>
+  namedOther(state, name) === undefined
+    ? undefined
+    : checkLabel(
+        [`From ${PRODUCT_NAMES[product]}`, label].filter((each) => each !== undefined).join(" · "),
+      )!;
 
 /** The most bots one import may name. */
 export const MAX_IMPORT_BOTS = 500;
@@ -229,11 +259,30 @@ export interface ImportedBot {
   refused?: string;
 }
 
+/** An import that copied files into a bot; one still running has no end yet. */
+export interface BroughtFiles {
+  product: Product;
+  from: number;
+  to: number;
+}
+
+/** The import a file of the bot last written at `at` came with; undefined for any other time. */
+export const broughtAt = (imports: readonly BroughtFiles[], at: number): BroughtFiles | undefined =>
+  imports.find(({ from, to }) => from <= at && at <= to);
+
 export type LeftItem = { code: string; where: string; count?: number };
+
+const IMPORT_ID_PREFIX = `${REPORT_ID_PREFIX}import:`;
 
 /** The id of a commit of an import's own work: what it did is found in the log by it. */
 export const importCommandId = (importId: string, key: string): string =>
-  `${REPORT_ID_PREFIX}import:${importId}:${key}`;
+  `${IMPORT_ID_PREFIX}${importId}:${key}`;
+
+/** Whether a commit is one of an import's own work, by its command's id. */
+export const isOfImport = (commandId: string): boolean => commandId.startsWith(IMPORT_ID_PREFIX);
+
+/** The key of the receipt Undo checks, even after the import's events have gone. */
+export const importBotKey = (source: string): string => `bot:${hashText(source)}`;
 
 /**
  * An import as recorded. Of `bots`, the first `progress.bots.done` are finished. Once it ended
@@ -264,6 +313,8 @@ export type ChatEntry =
       at: number;
       /** Who wrote a message in the person's place, where it is told (`moved-writer.ts`). */
       by?: unknown;
+      /** On the first reply of a moved chat with no person messages, when account reads must ask. */
+      readUnproven?: true;
     }
   | { type: "call"; id: string; title: string; at: number }
   | { type: "result"; id: string; title: string; text: string; failed: boolean; at: number };
@@ -294,6 +345,8 @@ export interface ImportView {
   broughtAt(taskId: string): number | undefined;
   /** Each file and skill brought into the bot, by name, with its hash as copied. */
   importedFiles(botId: string): Record<string, string>;
+  /** Each import that copied files into the bot there is now: from what, and the time it ran. */
+  broughtFiles(botId: string): BroughtFiles[];
   /** Whether the person is known to have written any of what was brought over into the task. */
   persons(taskId: string): boolean;
   /** Whether the person or the bot said anything in the task here, sent or still waiting. */
@@ -487,7 +540,21 @@ export function importView(db: DatabaseSync): ImportView {
       const row = one(RUNNING);
       return row === undefined ? undefined : toImport(row);
     },
-    importLeftBy: (row) => leftBy(db, view, row),
+    importLeftBy(row) {
+      try {
+        return leftBy(db, view, row);
+      } catch (error) {
+        // Both SQLite and JSON.parse read the history. If an entry is broken, keep the
+        // last saved report intact, including exactly which chats Undo may remove.
+        if (
+          error instanceof SyntaxError ||
+          error instanceof TypeError ||
+          (error instanceof Error && error.message === "malformed JSON")
+        )
+          return { progress: row.progress, bots: row.bots };
+        throw error;
+      }
+    },
     unfinishedBots(product, ids) {
       const waiting = new Set(ids);
       const unfinished = new Set<string>();
@@ -571,6 +638,24 @@ export function importView(db: DatabaseSync): ImportView {
     importedFiles(botId) {
       const rows = db.prepare("SELECT name, hash FROM imported_files WHERE bot_id = ?").all(botId);
       return Object.fromEntries(rows.map((row) => [String(row.name), String(row.hash)]));
+    },
+    broughtFiles(botId) {
+      // A bot deleted before can have had this one's id: its imports ended before this one was made.
+      const rows = db
+        .prepare(
+          `SELECT product, started_at, ended_at FROM imports, json_each(counts_json, '$.bots') AS bot
+           WHERE json_extract(bot.value, '$.botId') = ?1
+             AND (json_extract(bot.value, '$.came.files') > 0
+               OR json_extract(bot.value, '$.came.filesUpdated') > 0)
+             AND (ended_at IS NULL OR ended_at >= (SELECT created_at FROM bots WHERE id = ?1))
+           ORDER BY started_at`,
+        )
+        .all(botId);
+      return rows.map((row) => ({
+        product: String(row.product) as Product,
+        from: Number(row.started_at),
+        to: row.ended_at === null ? Number.MAX_SAFE_INTEGER : Number(row.ended_at),
+      }));
     },
     knownMessages(taskId, sources) {
       const known = new Map<string, string | undefined>();
@@ -751,7 +836,18 @@ export const IMPORT_DECIDERS: Record<string, Decider> = {
     }
     if (state.runningImport() !== undefined) return { refused: "An import is running." };
     // A bot already here keeps what it runs on: what its choice says is of nothing new.
-    const here = [...sources].filter((source) => isHere(state, source));
+    // A bot shown as already here was chosen only for updates. Keep that decision
+    // even if another device removed it before the person pressed Bring over.
+    const { existing = [] } = command.payload;
+    if (
+      !Array.isArray(existing) ||
+      existing.length > MAX_IMPORT_BOTS ||
+      existing.some((source) => !sources.has(source))
+    ) {
+      return { refused: "Choose the bots to bring over." };
+    }
+    const seen = new Set(existing);
+    const here = [...sources].filter((source) => seen.has(source) || isHere(state, source));
     for (const source of sources) {
       if (here.includes(source)) continue;
       // OpenCode's name alone says nothing of the model: its default can be a free one nobody saw.
@@ -790,6 +886,32 @@ export const IMPORT_DECIDERS: Record<string, Decider> = {
     return { events: [{ kind: "import.stopping", payload: { importId } }], effects: [] };
   },
 
+  /** A later bot can have both the same id and the same source, even in the same clock tick. */
+  "import.undo.bot"(state, command) {
+    const { importId, botId } = command.payload;
+    const run = typeof importId === "string" ? state.importRow(importId) : undefined;
+    if (run === undefined) return { refused: "No such import." };
+    if (run.status === "running") return { refused: "That import is still running." };
+    const made = run.bots.find((bot) => bot.made && bot.botId === botId);
+    if (typeof botId !== "string" || made === undefined)
+      return { refused: "That import made no such bot." };
+    const bot = state.bot(botId);
+    if (bot === undefined || bot.status === "removed") return NOTHING;
+    const receipt = state.receipt(importCommandId(run.id, importBotKey(made.source)));
+    if (
+      receipt?.kind !== "import.bot" ||
+      receipt.status !== "accepted" ||
+      receipt.made[0] !== botId
+    )
+      return { refused: "That import made no such bot." };
+    if (bot.createdAt !== receipt.acceptedAt || bot.botSequence > receipt.resultSequence)
+      return NOTHING;
+    if (state.botOfSource(made.source) !== botId)
+      return { refused: "That bot no longer belongs to this import." };
+    if (state.botTurnRunning(botId)) return { refused: WORKING };
+    return removal(bot, command.at, { removalSequence: bot.botSequence });
+  },
+
   /**
    * Undo of one task an ended import made for a bot already here: deleted as `task.delete` deletes
    * it, unless its bot is at work, anything was written in it after the import (`writtenSince`),
@@ -800,12 +922,12 @@ export const IMPORT_DECIDERS: Record<string, Decider> = {
     const row = typeof importId === "string" ? state.importRow(importId) : undefined;
     if (row === undefined) return { refused: "No such import." };
     if (row.status === "running") return { refused: "That import is still running." };
-    if (typeof taskId !== "string") return { refused: "That task does not exist." };
+    if (typeof taskId !== "string") return { refused: NO_SUCH_TASK };
     const bot = row.bots.find((each) => Object.hasOwn(each.added ?? {}, taskId));
     const was = bot?.added?.[taskId];
     if (was === undefined) return { refused: "That import added no such task." };
     const task = state.task(taskId);
-    if (task === undefined) return { refused: "That task does not exist." };
+    if (task === undefined) return { refused: NO_SUCH_TASK };
     if (task.botId !== bot?.botId) return { refused: "That import added no such task." };
     if (state.botTurnRunning(task.botId)) return { refused: WORKING };
     if (state.writtenSince(task.id, was.ordinal)) return { refused: CHAT_WRITTEN_IN };
@@ -826,7 +948,13 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
       return { refused: NOT_OFFERED_LINE };
     }
     if (found !== undefined) return { ...NOTHING, made: [found] };
-    const { name, label, picture } = command.payload;
+    const { name, label, picture, product } = command.payload as {
+      name: string;
+      label?: string;
+      picture?: unknown;
+      /** Where an import brings it from; a moved bot has none, and keeps its label. */
+      product?: Product;
+    };
     // It was here as the import started, so nobody chose what a new one would run on.
     if (command.payload.wasHere === true) return { refused: REMOVED_SINCE };
     const { agent, reviewed } = importChoice(command.payload.agent);
@@ -835,7 +963,10 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
     // A bot brought over works as it did, without asking first; a moved one comes with its own.
     const payload = {
       name,
-      label: label ?? null,
+      label:
+        (product === undefined ? undefined : labelBesideNamesake(state, product, name, label)) ??
+        label ??
+        null,
       job: "",
       agent,
       ...(reviewed && {
@@ -844,7 +975,7 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
       picture: picture ?? null,
       permissions: command.payload.permissions ?? reviewed?.permissions ?? "full",
     };
-    // A bot comes in with its name, even one another bot has.
+    // A bot comes in with its name, even one another bot has: its label tells them apart.
     const decided = createBot(state, { ...command, payload }, newId, true);
     if ("refused" in decided) return decided;
     const botId = decided.made?.[0] as string;
@@ -978,7 +1109,11 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
     const open = end.open?.startsWith(NEW_TURN) ? started.get(end.open) : end.open;
     const next: Carry = { ...end, ...(open === undefined ? {} : { open }) };
     const others = from?.others === true && { others: true };
-    const payload = { turns, messages, items, results, carry: next, ...others };
+    const first = placed[0]!.entry;
+    const unproven = from &&
+      first.type === "message" &&
+      first.readUnproven === true && { readUnproven: true };
+    const payload = { turns, messages, items, results, carry: next, ...others, ...unproven };
     const events: NewEvent[] = [{ kind: "import.messages", taskId, payload }];
     // The page that ends a chat carries its line, in the same commit.
     const ends = command.payload.line as LineFor | undefined;
@@ -1124,13 +1259,15 @@ export const IMPORT_PROJECTORS: Record<string, Projector> = {
     const { turns, messages, items, results } = event.payload as Record<string, Payload[]>;
     const taskId = event.taskId;
     const turn = db.prepare(
-      `INSERT INTO turns (id, task_id, message_id, status, created_at, started_at, ended_at)
-       VALUES (?, ?, ?, 'finished', ?, ?, ?)`,
+      `INSERT INTO turns (id, task_id, message_id, status, created_at, started_at, ended_at, read_unproven)
+       VALUES (?, ?, ?, 'finished', ?, ?, ?, ?)`,
     );
     const ended = db.prepare("UPDATE turns SET ended_at = MAX(ended_at, ?) WHERE id = ?");
+    // The completed history can require approval without restricting the next run's tools.
+    const unproven = Number(event.payload.readUnproven === true);
     for (const each of turns ?? []) {
       const at = Number(each.at);
-      turn.run(String(each.id), taskId, String(each.messageId), at, at, at);
+      turn.run(String(each.id), taskId, String(each.messageId), at, at, at, unproven);
     }
     const message = db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, created_at, ordinal, source,

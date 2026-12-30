@@ -66,6 +66,7 @@ import { JOIN_WORDS, waitingJoin } from "./join-words.ts";
 import { JoinButtons, JoinWaiting, OpenedLinkTaker } from "./JoinWait.tsx";
 import {
   KEY_FOUND,
+  keyByHand,
   MACHINE_WORDS,
   MACHINES_WORDS,
   sshProblem,
@@ -458,6 +459,7 @@ export type UnreachedWords = {
   button?: string;
   checkSsh?: string;
   others?: StopWords["others"];
+  newKey?: StopWords["newKey"];
 };
 
 /** The same steps as when adding a computer with a passphrase on Windows. */
@@ -959,6 +961,37 @@ export function againOf(
 export const againLabel = (failed: StopWords | null) =>
   failed?.button ? MACHINE_WORDS[failed.button] : MACHINES_WORDS.connectAgain;
 
+/**
+ * Make a new key's question for a computer reached over SSH (`homeId`; without it, the one in use):
+ * its engine makes one there, and the app connects it again. Where that then fails, it closes, as
+ * the computer's page says why.
+ */
+export function MakeNewKeyThere({
+  name,
+  homeId,
+  ...rest
+}: {
+  name: string;
+  homeId?: string | undefined;
+} & Omit<Parameters<typeof MakeNewKey>[0], "here" | "there">) {
+  const bridge = useBridge();
+  const renew = async () => {
+    const { state } = await bridge.invoke({
+      type: "machineConnectAgain",
+      by: THIS_WINDOW,
+      newKey: true,
+      ...(homeId === undefined ? {} : { homeId }),
+    });
+    if (state === "done") return { kind: "made" } as const;
+    if (state === "no-new-key") return { kind: "failed" } as const;
+    if (state === "other-installation") return { kind: "replaced" } as const;
+    if (state === "key-unconfirmed")
+      return { line: `Couldn't check the key on ${name}. Check the connection and try again.` };
+    return state === "busy" ? { line: MACHINES_WORDS.busy } : null;
+  };
+  return <MakeNewKey here={name} there={{ name, renew }} {...rest} />;
+}
+
 /** What a person who knows why can do in Terminal: closed until it is asked for. */
 export function OtherWays({
   others: { line, code },
@@ -1238,6 +1271,71 @@ export const useHeldChatLink = () => useContext(HeldChatLink);
 /** Held to come to the window, these do nothing in it. */
 const MODIFIERS = new Set(["Alt", "Control", "Meta", "Shift"]);
 
+/** Closing the warning leaves the same action on the computer's page. */
+export function SavePairing({ home, later }: { home: BotHome; later?: () => void }) {
+  const bridge = useBridge();
+  const [state, setState] = useState<"ready" | "saving" | "failed">("ready");
+  const save = async () => {
+    if (state === "saving") return;
+    setState("saving");
+    const saved = await bridge
+      .invoke({ type: "otherComputerSave", homeId: home.id })
+      .catch(() => false);
+    setState(saved ? "ready" : "failed");
+  };
+  const line = `The connection to ${homeInside(home)} lasts only until you quit Clawtrate.`;
+  const problem = state === "failed" && (
+    <span role="alert" className="form-error">
+      Couldn’t save the connection. Try again when secure storage is available.
+    </span>
+  );
+  const button = (
+    <button
+      type="button"
+      className="button"
+      data-variant="primary"
+      aria-disabled={state === "saving"}
+      onClick={() => void save()}
+    >
+      {state === "saving" ? "Saving…" : "Save again"}
+    </button>
+  );
+  if (!later)
+    return (
+      <div className="facts settings-card">
+        <div className="settings-card-row">
+          <span className="settings-card-text">
+            <span className="settings-card-title other-wrap">{line}</span>
+            {problem}
+          </span>
+          {button}
+        </div>
+      </div>
+    );
+  return (
+    <Dialog
+      kind="confirm"
+      labelledBy="save-pair-title"
+      describedBy="save-pair-line"
+      focusSelf
+      onClose={later}
+      testId="temporary-computer"
+    >
+      <div className="b-confirm">
+        <h2 id="save-pair-title">Couldn’t save this connection</h2>
+        <p id="save-pair-line">{line} You can try again in Settings → Computers.</p>
+        {problem}
+        <div className="b-actions">
+          <button type="button" className="button" onClick={later}>
+            Later
+          </button>
+          {button}
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
 /**
  * Holds the sheet for the window, and opens it for a setup link from another app. A chat link is
  * held for the sidebar (`useHeldChatLink`). `onSsh` goes on to adding a computer over SSH, once the
@@ -1271,6 +1369,10 @@ export function OtherComputerSheetProvider({
   // How an add's wait for a yes ended while its sheet was closed, for the next sheet to say.
   const [missed, setMissed] = useState<SheetProblem | null>(null);
   const { botHomes } = useClawtrateState();
+  const [later, setLater] = useState<string[]>([]);
+  const temporary = botHomes?.find((home) => home.unsavedPairing && !later.includes(home.id));
+  if (later.some((id) => !botHomes?.some((home) => home.id === id && home.unsavedPairing)))
+    setLater(later.filter((id) => botHomes?.some((home) => home.id === id && home.unsavedPairing)));
   // Once it is connected, nothing is left to say of its code.
   if (left !== null && botHomes?.some((home) => home.id === left.homeId && home.connected))
     setLeft(null);
@@ -1393,6 +1495,13 @@ export function OtherComputerSheetProvider({
           </LinkEnterer.Provider>
         </CodeLeftOver.Provider>
       </CodeAddUnderWay.Provider>
+      {!open && !adding && temporary && (
+        <SavePairing
+          key={temporary.id}
+          home={temporary}
+          later={() => setLater((ids) => [...ids, temporary.id])}
+        />
+      )}
       {open && (
         <OpenedLinkTaker.Provider value={taker}>
           <FromSettings.Provider value={settingsOpen}>
@@ -2090,6 +2199,7 @@ export function EndedCard({
   check,
   tailscale,
   onAgain,
+  onNewKey,
   onInstall,
   nameRow,
 }: {
@@ -2105,6 +2215,8 @@ export function EndedCard({
   tailscale?: boolean | undefined;
   /** Connect again, or Paste a setup code, as its page presses it; else for the computer in use. */
   onAgain?: () => void;
+  /** Make a new key pressed, for one over SSH that has none to show. */
+  onNewKey: () => void;
   /** Sets it up again, once Clawtrate isn't there any more; the cover opens its page. */
   onInstall?: (() => void) | undefined;
   /** Its Name row, on its page. */
@@ -2144,7 +2256,7 @@ export function EndedCard({
   // Its check that ended is what failed: said once, with Connect again's own button.
   const checked = failed === null ? line : null;
   const waits = connecting && checked === null;
-  const { code: command, others } = failed ?? (waits || checked ? null : keyed) ?? {};
+  const { code: command, others, newKey } = failed ?? (waits || checked ? null : keyed) ?? {};
   const connectAgain = () => {
     if (busyLine !== null) return turnAway();
     clear();
@@ -2237,6 +2349,11 @@ export function EndedCard({
               onCancel={ssh ? undefined : () => cancelAgain(undefined)}
               onEnter={(link) => enterLink("otherComputerCancel", link, itself)}
             />
+          )}
+          {newKey && !waits && (
+            <button key={KEY_WORDS.make} type="button" className="button" onClick={onNewKey}>
+              {KEY_WORDS.make}
+            </button>
           )}
           {failed?.checkSsh && <SshChoices target={failed.checkSsh} />}
           {!waits && (
@@ -2405,6 +2522,7 @@ export function OtherPhone({
             )}
           </div>
         )}
+        {noKey && !makesKey && <OtherWays others={keyByHand(other.name)} />}
       </div>
       {sharingOff}
       {askingKey && (
@@ -2453,6 +2571,8 @@ export function OtherComputerCover({
   const { now, trying, tryNow } = useWait(connection);
   // Only its own check: another computer's waits on that computer's page.
   const checked = useCheckLine(connection, ownCheck(connection));
+  /** Asked here, as the card goes while the computer is connected again. */
+  const [askingKey, setAskingKey] = useState(false);
   const view = machineView(state, now, trying);
   // While Tailscale's check holds a try, its line is the cover's.
   const unreached = view === "unreached" && checked === null ? unreachedWords(connection) : null;
@@ -2467,6 +2587,7 @@ export function OtherComputerCover({
             ssh={connection.machine?.kept?.current === true}
             connection={connection}
             check={ownCheck(connection)}
+            onNewKey={() => setAskingKey(true)}
             onInstall={onOpenMachine}
           />
         </div>
@@ -2484,6 +2605,7 @@ export function OtherComputerCover({
           onOpenMachine={onOpenMachine}
         />
       )}
+      {askingKey && <MakeNewKeyThere name={other.name} onClose={() => setAskingKey(false)} />}
     </div>
   );
 }

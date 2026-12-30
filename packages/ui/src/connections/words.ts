@@ -9,6 +9,7 @@ import type {
   GoogleSendActivity,
 } from "@clawtrate/core";
 import { MAIL_NOT_CONFIRMED } from "../cards/mail-words.ts";
+import { refusalClass, refusalWords } from "../refusal-words.ts";
 import type { Job } from "./task-words.ts";
 
 export const ACCESS_WORDS = {
@@ -283,21 +284,20 @@ export const hasAccess = (account: GoogleAccount, botId: string): boolean =>
 export const holds = (account: GoogleAccount, botId: string): boolean =>
   accessOf(account, botId)?.stored === true;
 
-/** What the desktop app puts before an error's words: Electron's own, then the error's name and code. */
-const OVER_IPC = /^Error invoking remote method '[^']*': (?:(\w+)(?: \[\w+\])?: )?/;
-
 /**
  * What a change that failed says: the refusal's own words, or that no answer came. The desktop app
  * passes only an error's words, after Electron's own, so the words decide too. A fault of the
- * program's own says nothing a person can use, and the engine calls one of its own only `failed`:
- * both are told as no answer.
+ * program's own says nothing a person can use: it is told as no answer, as one is where the engine
+ * can't tell whether it was done.
  */
 export function changeFailed(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
-  const name = OVER_IPC.exec(text)?.[1] ?? (error instanceof Error ? error.name : "");
-  const words = text.replace(OVER_IPC, "");
+  const name = refusalClass(text) ?? (error instanceof Error ? error.name : "");
+  const words = refusalWords(text);
   const lost =
-    words === "failed" || /^(?:OutcomeUnknown|Type|Range|Reference|Syntax)Error$/.test(name);
+    words === "failed" ||
+    words.startsWith("It isn't known whether this was done.") ||
+    /^(?:OutcomeUnknown|Type|Range|Reference|Syntax)Error$/.test(name);
   return lost || /didn't confirm|Lost the preview host/.test(text) ? ACCESS_WORDS.unknown : words;
 }
 

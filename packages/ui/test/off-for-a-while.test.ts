@@ -8,6 +8,7 @@ import {
   QUIET_HOURS_DEFAULT,
   type Bot,
   type ClawtrateBridge,
+  type ConnectionState,
   type DesktopNotifications,
   type NotificationsSnapshot,
   type OffForAWhile,
@@ -88,10 +89,10 @@ const words = (node: Instance | string): string =>
   typeof node === "string" ? node : node.children.map(words).join("");
 
 let open: Renderer | null = null;
-async function draw(host: DesktopNotifications, child: ReactNode) {
+async function draw(host: DesktopNotifications, child: ReactNode, answer: unknown = null) {
   const bridge = {
     ...{ notifications: host, info: { platform: "desktop", version: "0" } },
-    ...{ getState: () => initialState, subscribe: () => () => {}, invoke: async () => null },
+    ...{ getState: () => initialState, subscribe: () => () => {}, invoke: async () => answer },
   } as unknown as ClawtrateBridge;
   await act(async () => {
     open = create(createElement(BridgeProvider, { bridge, children: child }));
@@ -107,9 +108,12 @@ async function draw(host: DesktopNotifications, child: ReactNode) {
     menu: () => all((props) => props["role"] === "menuitem"),
   };
 }
-const page = (announce: (text: string) => void = () => {}) =>
+const page = (
+  announce: (text: string) => void = () => {},
+  connection: ConnectionState = initialState.connection,
+) =>
   createElement(NotificationsPage, {
-    ...{ bots: [OTTO, bot("pip", "Pip")], connection: initialState.connection, announce },
+    ...{ bots: [OTTO, bot("pip", "Pip")], connection, announce },
   });
 
 beforeEach(() => {
@@ -360,4 +364,22 @@ describe("a switch that is off for a while", () => {
     await tell(snapshot());
     expect(described()).toEqual(["device-notify-note"]);
   });
+});
+
+it.each<[string, object[], boolean]>([
+  [
+    "renamed, as the engine tells it",
+    [{ name: "Studio" }, { name: "Kitchen", iphone: true }],
+    true,
+  ],
+  ["by its name, from an engine that doesn't tell", [{ name: "iPhone 17 Pro" }], true],
+  ["none, only a computer", [{ name: "Studio" }], false],
+])("#7085: Notifications knows a paired iPhone: %s", async (_, devices, known) => {
+  const connection: ConnectionState = {
+    ...{ ...initialState.connection, engine: true, status: "connected", canManage: true },
+  };
+  const { host } = hostOf(snapshot({}, { quiet: { ...QUIET_HOURS_DEFAULT, on: true } }));
+  const shown = await draw(host, page(undefined, connection), { kind: "listed", devices });
+  for (const words of ["Phone notifications", "Quiet hours here don't apply to your iPhone."])
+    expect(shown.text().includes(words), words).toBe(known);
 });

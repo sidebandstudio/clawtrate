@@ -23,6 +23,7 @@ import {
 import { ACP_DEADLINES_MS } from "../../src/acp/rpc.ts";
 import { LOADING_MS, LOADING_SAID_MS, RULES_TRIES } from "../../src/acp/session.ts";
 import { spawnCodex } from "../../src/codex/transport.ts";
+import { GONE, KEPT, otherFolder } from "../other-folder.ts";
 import { configSent } from "./opencode-answers.ts";
 import { flush, CONFIG, Heard, ManualClock, ScriptedAcp, SESSION } from "./scripted.ts";
 
@@ -1177,3 +1178,48 @@ it("#5080: the bot is told of a refused question over the program's own port", a
     "reject: It couldn't be told which file this is, so it wasn't read. Tell the person which file you need: they can name it in the chat or attach it.",
   );
 });
+
+it.each([
+  ["with full access", "full-access", "allow"],
+  ["asking before changes", "ask", "ask"],
+] as const)(
+  "#6589: OpenCode holds a command that deletes another folder until the person answers: %s",
+  async (_, permissionMode, rule) => {
+    const { command, deletes, there } = otherFolder();
+    // It can't be made to ask about commands alone.
+    const adapter = new AcpAdapter({ agent: OPENCODE, version: "1" });
+    const base = { cwd: "/work", instructions: "", env: {}, model: "local/small", permissionMode };
+    await expect(adapter.openSession({ ...base, askFirst: ["shell"] })).rejects.toMatchObject({
+      name: "RulesNotHeldError",
+    });
+    const current = permissionMode === "ask" ? OPENCODE_ASKING_AGENT : "build";
+    const { acp, bindings, session, heard } = await open({ permissionMode, current });
+    await session.startTurn({ turnId: "t1", text: "Tidy up", files: [] });
+    await acp.next("session/prompt");
+    expect(bindings().agent![current]!.permission!.bash).toBe(rule);
+    if (rule === "allow") {
+      deletes();
+      await flush();
+      expect([heard.of("request"), there()]).toEqual([[], GONE]);
+      return;
+    }
+    const asked = {
+      sessionId: SESSION,
+      toolCall: { toolCallId: "c1", title: command, kind: "execute", status: "pending" },
+      options: [
+        { optionId: "once", name: "Allow once", kind: "allow_once" },
+        { optionId: "reject", name: "Reject", kind: "reject_once" },
+      ],
+    };
+    const answered = acp.ask("session/request_permission", asked, 7);
+    await flush();
+    expect(heard.of("request")).toMatchObject([
+      { id: "acp:7", kind: "approval", status: "open", prompt: command },
+    ]);
+    expect([acp.answered(7), there()]).toEqual([false, KEPT]);
+    await session.respond({ requestId: "acp:7", answer: { optionId: "decline" } });
+    const { outcome } = (await answered).result as { outcome: { optionId?: string } };
+    if (outcome.optionId !== "reject") deletes();
+    expect([outcome.optionId, there()]).toEqual(["reject", KEPT]);
+  },
+);

@@ -150,6 +150,28 @@ function plain(text: string, kind: Block["kind"]): string {
     .trim();
 }
 
+/**
+ * A note that continues past the limit stays out, including its first line. With only
+ * free text, keep the last complete line, or the byte prefix for a single long line.
+ */
+export function memoryPrefix(content: string, end: number, cut: boolean): string {
+  // If the read ends in indentation, that line may still continue the note. Parse as
+  // though another word follows, but take the prefix only from the actual file.
+  const parts = blocks(cut ? content + "x" : content);
+  const crossing = parts.find((block) => block.start < end && end < block.end);
+  if (!crossing || crossing.kind === "heading" || crossing.kind === "comment")
+    return content.slice(0, end);
+  const notes = parts.some(
+    (block) =>
+      block.start < end &&
+      (block.kind === "fence" ||
+        (block.kind === "text" && LIST.test(content.slice(block.start, block.end)))),
+  );
+  if (notes) return content.slice(0, crossing.start);
+  const line = content.lastIndexOf("\n", end);
+  return content.slice(0, line > 0 ? line : end);
+}
+
 /** The file's items, in order: what the template ships, headings and comments are left out. */
 export function memoryItems(content: string): MemoryItem[] {
   return blocks(content).flatMap((block) => {
@@ -227,14 +249,20 @@ export function notOneItem(
 }
 
 /**
- * The file without one item, taken out with its own line ending, or undefined when another item
- * would then not read as it did: the two around it would run together.
+ * Remove one note only if the others still read as before. A bot can leave the line ending
+ * in the file when removing it would join the notes on either side of a fenced block.
  */
-export function cutMemoryItem(content: string, item: MemoryItem): string | undefined {
+export function cutMemoryItem(
+  content: string,
+  item: MemoryItem,
+  mode: "remove" | "archive" = "remove",
+): string | undefined {
+  const whole = memoryItems(content);
   const next = changeMemoryItem(content, item, null);
-  return sameExcept(memoryItems(content), item, next, content.length - next.length)
-    ? next
-    : undefined;
+  if (sameExcept(whole, item, next, content.length - next.length)) return next;
+  if (mode !== "archive") return undefined;
+  const apart = content.slice(0, item.start) + content.slice(item.end);
+  return sameExcept(whole, item, apart, item.end - item.start) ? apart : undefined;
 }
 
 /** In either direction, the other notes must still stand in order, shifted only by the gap. */

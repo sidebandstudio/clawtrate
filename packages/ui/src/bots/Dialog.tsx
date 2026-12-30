@@ -22,7 +22,7 @@ import { noteTop, onTopSince, OnTopSince, opened } from "./on-top.ts";
  * where it was once they no longer wait. The shell sets it on the first run while Settings is
  * shown, so Settings comes first and the first run is never dismissed by it.
  */
-export const DialogsWait = createContext(false);
+export const DialogsWait = createContext<boolean | null>(null);
 
 /** Whether the dialogs inside open from Settings: a sheet there has its title at the left. */
 export const FromSettings = createContext(false);
@@ -144,6 +144,7 @@ export function Dialog({
       ref={ref}
       className="b-dialog"
       data-kind={kind}
+      data-waits-for-settings={(waits !== null && !fromSettings) || undefined}
       data-from={fromSettings ? "settings" : undefined}
       aria-labelledby={labelledBy}
       aria-describedby={describedBy}

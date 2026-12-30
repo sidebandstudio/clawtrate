@@ -62,6 +62,7 @@ import { APP_SETTINGS_TOOLS } from "./app-settings.ts";
 import { listBotTeams, proposeBotTeam } from "./bot-teams.ts";
 import { cutResult } from "./limits.ts";
 import { asksFirst, askPerson, NotAllowed } from "./asking.ts";
+import { hidesPaths } from "./key-review.ts";
 import { DECLINE } from "../turns/commands.ts";
 import { makeBot } from "./make-bot.ts";
 import { forgetTool, MEMORY_TOOLS_ELSEWHERE, rememberTool, replaceMemoryTool } from "./memory.ts";
@@ -1096,7 +1097,11 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             if (!done && (asking || ruleAsked || must)) {
               unheld = false;
               unasked = !ruleAsked && !must && tool.allowed?.(input, call) === true;
-              if (!unasked) approved = await askPerson(tool, input, call, held, ruleAsked);
+              if (!unasked) {
+                // No await between confirmation and the synchronous write of a schedule.
+                const confirm = await askPerson(tool, input, call, held, ruleAsked);
+                approved = confirm();
+              }
             }
           }
           heldToTeam();
@@ -1123,7 +1128,9 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             // how its card ended, the card says it.
             if (tool === messageBot && !(error instanceof NotAllowed)) {
               refused = true;
-              refusedFiles = error.files;
+              const { files } = error;
+              const hidden = record.view((state) => hidesPaths(state, [files?.name]));
+              refusedFiles = files && hidden ? { why: files.why } : files;
             }
           } else if (error instanceof BotError) text = sentence(error.message);
           else {
@@ -1257,6 +1264,14 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         ({ method, params }) =>
           method === "tools/call" && params?._meta?.progressToken !== undefined,
       );
+    if (streams && !response.shouldKeepAlive) {
+      // The transport explicitly asks for keep-alive on progress streams. Set a header so
+      // Node merges writeHead through setHeader, and keep this reply's connection policy.
+      response.setHeader("Connection", "close");
+      const setHeader = response.setHeader.bind(response);
+      response.setHeader = (name, value) =>
+        setHeader(name, name.toLowerCase() === "connection" ? "close" : value);
+    }
     const transport = new StreamableHTTPServerTransport({ enableJsonResponse: !streams });
     response.once("close", () => void server.close().catch(() => {}));
     await server.connect(transport);

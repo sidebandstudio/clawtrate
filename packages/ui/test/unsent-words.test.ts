@@ -18,9 +18,15 @@ import {
 } from "../src/legacy-drafts.ts";
 import { writeWords } from "../src/secret-draft.ts";
 import { followStorageWrites } from "../src/storage-writes.ts";
-import { isCopiedDraft, type DraftCopyHost, type DraftCopyState } from "@clawtrate/core";
+import {
+  isCopiedDraft,
+  MAX_APP_WRITES,
+  type DraftCopyHost,
+  type DraftCopyState,
+} from "@clawtrate/core";
+import { pendingAppWrites } from "../src/apps/open-apps.ts";
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import type * as Files from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -31,8 +37,11 @@ import {
   unsentWords,
 } from "../../../apps/desktop/src/main/unsent-words.ts";
 
-/** `full`: the disk takes no more bytes. `held`: how another program keeps the copy from being used. */
-const disk = vi.hoisted(() => ({ full: false, held: [] as string[] }));
+/**
+ * `full`: the disk takes no more bytes. `held`: how another program keeps the copy from being used.
+ * `writes`: how often the copy was written, or tried to be.
+ */
+const disk = vi.hoisted(() => ({ full: false, held: [] as string[], writes: 0 }));
 vi.mock("node:fs", async (importOriginal) => {
   const real = await importOriginal<typeof Files>();
   const fail = (code: string) => {
@@ -42,6 +51,7 @@ vi.mock("node:fs", async (importOriginal) => {
   return {
     ...real,
     writeFileSync: (...given: Parameters<typeof real.writeFileSync>) => {
+      if (typeof given[0] === "number") disk.writes += 1;
       if (disk.full && typeof given[0] === "number") fail("ENOSPC");
       real.writeFileSync(...given);
     },
@@ -65,7 +75,7 @@ beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", 
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  Object.assign(disk, { full: false, held: [] });
+  Object.assign(disk, { full: false, held: [], writes: 0 });
 });
 
 const sizeOf = (items: Iterable<readonly [string, string]>) =>
@@ -630,6 +640,60 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
+it("#6940: two windows keep separate entries and a discard leaves only the other one", async () => {
+  const dir = tempDir("app-writes-");
+  const { store, open } = await start(dir);
+  const prefix = "clawtrate.app-writes.e1.gym:";
+  const entry = (id: string) => JSON.stringify({ id, change: { values: [["units", id]] } });
+  store.setItem(prefix + "kg", entry("kg"));
+  await step();
+  expect(fileOf(dir)).toEqual({ [prefix + "kg"]: entry("kg") });
+  await open();
+  store.setItem(prefix + "lb", entry("lb"));
+  store.removeItem(prefix + "kg");
+  await step();
+  expect(fileOf(dir)).toEqual({ [prefix + "lb"]: entry("lb") });
+  const lost = await start(dir);
+  expect(lost.store.getItem(prefix + "kg")).toBeNull();
+  expect(lost.store.getItem(prefix + "lb")).toBe(entry("lb"));
+});
+
+it("#6940: a full queue of large escaped entries fits the copy beside a chat draft", async () => {
+  const dir = tempDir("app-writes-");
+  const store = storageOf();
+  store.room = 5 * 1024 * 1024;
+  const text = "\\".repeat(4_000);
+  const values = { a: text, b: text };
+  const prefix = "clawtrate.app-writes.e1.gym:";
+  for (let n = 0; n < MAX_APP_WRITES; n++) {
+    const id = String(n);
+    const ops = [1, 2, 3].map((i) => ({ op: "add", id: `${n}-${i}`, collection: "sets", values }));
+    store.setItem(prefix + id, JSON.stringify({ id, change: { ops } }));
+  }
+  store.setItem(WORDS, "Water the beds");
+  await start(dir, store);
+  const lost = storageOf();
+  lost.room = store.room;
+  await start(dir, lost);
+  expect(pendingAppWrites("e1", "gym")).toBe(MAX_APP_WRITES);
+  expect(lost.getItem(prefix + "0")).toBe(store.getItem(prefix + "0"));
+  expect(lost.getItem(WORDS)).toBe("Water the beds");
+});
+
+it("#6940: a disk too full for a refusal cannot leave a waiting copy to send", async () => {
+  const dir = tempDir("app-writes-");
+  const { store } = await start(dir);
+  const name = "clawtrate.app-writes.e1.gym:w1";
+  const entry = { id: "w1", change: { values: [["units", "kg"]] } };
+  store.setItem(name, JSON.stringify(entry));
+  await step();
+  expect(fileOf(dir)).toHaveProperty([name]);
+  disk.full = true;
+  store.setItem(name, JSON.stringify({ ...entry, refused: "Changed elsewhere." }));
+  await step();
+  expect((await start(dir)).store.getItem(name)).toBeNull();
+});
+
 it("#6864: a draft and what it answers are in the copy as one entry, line for line, and back as that", async () => {
   const dir = tempDir("unsent-words-");
   const entry = `clawtrate.draft-entry.${CHAT}d`;
@@ -715,4 +779,114 @@ it("#6864: a copy with a kind of entry this version doesn't know is put by whole
   await start(dir, storageOf([[WORDS, "Still here"]]));
   const by = readdirSync(dir).filter((name) => name.startsWith("words.aside-"));
   expect(by.map((name) => readFileSync(join(dir, name), "utf8"))).toEqual([file]);
+});
+
+/** A session that left two drafts in its storage and in the copy, with nothing owed to the disk. */
+async function twoDrafts() {
+  const dir = tempDir("unsent-words-");
+  const session = await start(dir);
+  session.store.setItem(WORDS, "Water the beds");
+  session.store.setItem(`${WORDS}b`, "Ask about rent");
+  await quiet();
+  disk.writes = 0;
+  return { dir, ...session, file: () => readFileSync(join(dir, "words"), "utf8") };
+}
+
+it("#7268: a start whose copy already holds its drafts writes nothing, and what is typed next is kept", async () => {
+  const { dir, store, file } = await twoDrafts();
+  const before = file();
+  const next = await start(dir, storageOf(store.items));
+  next.words.now();
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(disk.writes).toBe(0);
+  expect(file()).toBe(before);
+  // The page still hears which copy it is of, and that the disk has room.
+  expect(next.told).toEqual([{ id: next.store.getItem("clawtrate.draft-copy-id"), full: false }]);
+  next.store.setItem(WORDS, "Water the beds today");
+  await quiet();
+  expect(disk.writes).toBe(1);
+  expect((await start(dir)).store.getItem(WORDS)).toBe("Water the beds today");
+});
+
+it.each<[string, (store: Store) => void]>([
+  ["a draft was changed", (store) => store.setItem(WORDS, "Typed since")],
+  ["a draft was added", (store) => store.setItem(`${WORDS}c`, "New")],
+  ["a draft was sent", (store) => store.removeItem(WORDS)],
+  ["the storage was thrown away", (store) => store.items.clear()],
+])("#7268: a start writes the copy once where %s", async (_what, change) => {
+  const { dir, store } = await twoDrafts();
+  const page = storageOf(store.items);
+  change(page);
+  await start(dir, page);
+  expect(disk.writes).toBe(1);
+  // That words came back is said after the start, and is written with what is typed next.
+  const drafts = [...page.items].filter(
+    ([name]) => isCopiedDraft(name) && !name.startsWith("clawtrate.draft-why."),
+  );
+  expect(drafts.length).toBeGreaterThan(0);
+  expect(fileOf(dir)).toEqual(Object.fromEntries(drafts));
+});
+
+it("#7268: after a write that failed, a page that starts again writes what the file doesn't have", async () => {
+  const { dir, store, words, open } = await twoDrafts();
+  disk.full = true;
+  store.setItem(WORDS, "Second");
+  await step();
+  words.now();
+  expect(fileOf(dir)).toHaveProperty([WORDS], "Water the beds");
+  disk.full = false;
+  disk.writes = 0;
+  await open();
+  expect(disk.writes).toBe(1);
+  expect(fileOf(dir)).toHaveProperty([WORDS], "Second");
+});
+
+it.each<[string, (path: string) => void]>([
+  ["gone", (path) => rmSync(path)],
+  ["cut short", (path) => writeFileSync(path, readFileSync(path, "utf8").slice(0, -9))],
+  ["an older one", (path) => writeFileSync(path, "older")],
+])(
+  "#7268: a copy that is %s since it was written is written again as a page starts",
+  async (_what, change) => {
+    const { dir, open, file } = await twoDrafts();
+    const before = file();
+    change(join(dir, "words"));
+    await open();
+    expect(disk.writes).toBe(1);
+    expect(file()).toBe(before);
+  },
+);
+
+it("#7268: a copy that can't be read as a page starts is written, never taken to be right", async () => {
+  const { open, file } = await twoDrafts();
+  const before = file();
+  disk.held = ["read"];
+  await open();
+  disk.held = [];
+  expect(disk.writes).toBe(1);
+  expect(file()).toBe(before);
+});
+
+it("#7268: what a write cut short left beside the copy is gone after a start that writes nothing", async () => {
+  const { dir, store } = await twoDrafts();
+  writeFileSync(join(dir, "words.next"), "Sent since");
+  await start(dir, storageOf(store.items));
+  expect(disk.writes).toBe(0);
+  expect(readdirSync(dir)).toEqual(["words"]);
+});
+
+it("#7268: a copy with what this version keeps no more is written without it, also for the same storage", async () => {
+  const dir = tempDir("unsent-words-");
+  const old = [`clawtrate.draft-answers.${CHAT}`, "u1:q1"];
+  const body = JSON.stringify({ id: "a", drafts: [[WORDS, "Water the beds"], old] });
+  const sha256 = createHash("sha256").update(body).digest("hex");
+  writeFileSync(join(dir, "words"), `${JSON.stringify({ sha256 })}\n${body}`);
+  disk.writes = 0;
+  const page = [
+    ["clawtrate.draft-copy-id", "a"],
+    [WORDS, "Water the beds"],
+  ] as const;
+  await start(dir, storageOf(page));
+  expect(disk.writes).toBe(1);
+  expect(fileOf(dir)).toEqual({ [WORDS]: "Water the beds" });
 });

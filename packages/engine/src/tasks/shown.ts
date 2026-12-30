@@ -16,6 +16,17 @@ export const LAST_SHOWN = `(SELECT ordinal FROM messages WHERE task_id = tasks.i
            AND ${TIMES_ITS_TASK}
            ORDER BY ordinal DESC LIMIT 1)`;
 
+/** Of how many of a task's last messages the newest is looked for. */
+export const LAST_ROWS = 10;
+
+/**
+ * When a task's newest message whose time is the task's was written, as SQL on the row `tasks`. The
+ * last one can be older than those above it: it waited while they were said, and stands where it ran.
+ */
+export const LAST_SHOWN_AT = `(SELECT MAX(created_at) FROM (SELECT created_at FROM messages
+           WHERE task_id = tasks.id AND ${TIMES_ITS_TASK}
+           ORDER BY ordinal DESC LIMIT ${LAST_ROWS}))`;
+
 /**
  * The place of the last thing said in a task, as SQL on the row `tasks`: by the person, its bot or
  * another bot, never a line of Clawtrate's own. A routine's missed run is the one line that counts.

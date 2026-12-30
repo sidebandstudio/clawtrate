@@ -56,12 +56,14 @@ describe("a run's results on the page", () => {
       );
       expect(main).toContain("Check name and user");
       expect(main).toContain("Connect with a code");
+      expect(main).toContain("Clawtrate has to be running on that computer already.");
       expect(main).not.toMatch(/Terminal|ssh homelab/);
       expect(ways).toContain("ssh homelab");
     }
     const changed = page(stopped({ reach: { state: "ssh-failed", hostKey: true } as never }));
     expect(changed).toContain("This may not be homelab.");
     expect(changed).not.toMatch(/Check name and user|Connect with a code/);
+    expect(changed).not.toContain(W.codeRequiresApp);
   });
 
   it("shows a stop as the table's line, and nothing of a field it doesn't know", () => {

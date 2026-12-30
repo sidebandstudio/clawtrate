@@ -203,11 +203,18 @@ function closedCard<T extends Asked>(
     ...rest,
     prompt: isAsked(state, tool, status === "open", String(card.turnId)),
     options: (card.options as AgentRequest["options"]).filter(({ id }) => DECLINES.has(id)),
-    ...(status === "open" && { byOwner: true }),
+    ...(status === "open" && {
+      byOwner: true,
+      settledPrompt: isAsked(state, tool, false, String(card.turnId)),
+    }),
     ...("answer" in card && { answer: plainAnswer(card.answer) }),
     ...mailEnded(request),
   } as unknown as T;
 }
+
+/** Whether the step says something of an account, which `closedStep` leaves out. */
+export const isClosedStep = (step: Step, state: StateView): boolean =>
+  accountStep(step) !== undefined || mayUseAccount(state, step);
 
 /**
  * A step, or its `item.changed` payload, with nothing of what someone else's account was used for. A
@@ -216,7 +223,7 @@ function closedCard<T extends Asked>(
  */
 function closedStep<T extends Step>(step: T, state: StateView): T {
   const tool = accountStep(step);
-  if (tool === undefined && !mayUseAccount(state, step)) return step;
+  if (!isClosedStep(step, state)) return step;
   const {
     input: _input,
     inputCut: _cut,

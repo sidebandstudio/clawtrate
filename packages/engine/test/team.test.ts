@@ -3,10 +3,13 @@
 // may ask for. Each person here is a stand-in written into the row; `people.test.ts` has how someone
 // joins, is given another role and is removed. No agent runs.
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import type { Socket } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
+import type { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { hashText } from "../src/bots/files.ts";
 import { createBot } from "../src/bots/index.ts";
@@ -1218,6 +1221,27 @@ describe("#3617: what each role may ask for", () => {
     }
   });
 
+  it("#5913: unmarking a phone paired after the team began sends it no more history", async () => {
+    const e = engine();
+    addPerson(e.db);
+    const credential = addDevice(e.record, e.db, null, DEVICES, true, 2);
+    const { port } = await serve(e.record);
+    const me = await owner(port);
+    const { taskId, turnId } = e.working(e.ada, OWNERS);
+    e.end(turnId);
+    e.send(taskId, OWNERS);
+    const { peer } = await welcomed(port, { credential });
+    peer.send({ t: "follow", stream: "task", taskId, limit: 1 });
+    const before = await until(peer, (frame) => frame.t === "task.snapshot");
+    expect(before.messages).toHaveLength(1);
+    const count = peer.texts.length;
+    await markOwn(me, peer, e.record.deviceRows().all()[0]!.id, false);
+    await peer.closed;
+    expect(peer.texts.slice(count).some((line) => JSON.parse(line).t === "task.snapshot")).toBe(
+      false,
+    );
+  });
+
   it("#5961: unmarking a device refreshes its open chat without dropping older pages", async () => {
     const e = engine();
     const { port } = await serve(e.record);
@@ -1239,6 +1263,75 @@ describe("#3617: what each role may ask for", () => {
     expect(after?.messages).toMatchObject([{ text: "Hello" }]);
     expect((after!.messages as Frame[])[0]).not.toHaveProperty("directInstruction");
     expect(after?.upToDate).toBe(true);
+  });
+
+  it("#5913: draining an open chat does not make a quiet device active again", async () => {
+    const e = engine();
+    const clock = manualClock();
+    const credential = deviceOf(e, null, DEVICES, true);
+    const { taskId } = e.working(e.ada, OWNERS);
+    let line: WebSocket | undefined;
+    let blocked = true;
+    const { port } = await serve(e.record, {
+      clock,
+      bufferedAmount(socket) {
+        line ??= socket;
+        return blocked && socket === line ? 1024 * 1024 : 0;
+      },
+    });
+    const { peer } = await welcomed(port, { credential });
+    clock.jump(1_000);
+    peer.send({ t: "follow", stream: "task", taskId });
+    await once(line!, "message");
+    const opened = clock.now();
+    clock.jump(60_000);
+    blocked = false;
+    (line as unknown as { _socket: Socket })._socket.emit("drain");
+    expect(await peer.next()).toMatchObject({ t: "task.snapshot", taskId });
+    const me = await owner(port);
+    expect((await request(me, "read", "devices.list", {})).value).toMatchObject([
+      { activeAt: opened },
+    ]);
+  });
+
+  it.each([
+    ["the owner unmarks the device", true],
+    ["the first teammate joins", false],
+  ])("#5913: a slow device discards queued history when %s", async (_, marked) => {
+    const e = engine();
+    const credential = deviceOf(e, null, DEVICES, marked);
+    const { taskId, ask } = asking(e);
+    const { messageId: before } = e.send(taskId, OWNERS);
+    const prompt = "Read calendar: Example";
+    ask("approval", { prompt });
+    let line: WebSocket | undefined;
+    let blocked = false;
+    const { port } = await serve(e.record, {
+      bufferedAmount(socket) {
+        line ??= socket;
+        return blocked && socket === line ? 1024 * 1024 : 0;
+      },
+    });
+    const { peer } = await welcomed(port, { credential });
+    const history = (app: Peer) => request(app, "read", "task.history", { taskId, before });
+    expect(await history(peer)).toMatchObject({ value: { requests: [{ prompt }] } });
+    blocked = true;
+    peer.send({ t: "follow", stream: "task", taskId });
+    await once(line!, "message");
+    const page = history(peer).catch(() => undefined);
+    await once(line!, "message");
+    if (marked) await markOwn(await owner(port), peer, e.record.deviceRows().all()[0]!.id, false);
+    else e.commit("person.join", { personId: "sam", name: "Sam", role: "member" });
+    blocked = false;
+    (line as unknown as { _socket: Socket })._socket.emit("drain");
+    expect(await page).toBeUndefined();
+    expect(await peer.closed).toBe(1006);
+
+    const again = await welcomed(port, { credential });
+    const { value } = await history(again.peer);
+    const { messages, requests } = value as { messages: Frame[]; requests: Frame[] };
+    expect(messages[0]).not.toHaveProperty("directInstruction");
+    if (!marked) expect(requests[0]!.prompt).not.toContain(prompt);
   });
 
   it("#5961: an old answer without its question and both copies of a handoff are never direct instructions", async () => {
@@ -1528,13 +1621,13 @@ describe("#3617: what each role may ask for", () => {
     e.ask(first, e.bo);
     for (const _ of [1, 2]) expect(await stop(sam, first.taskId)).toMatchObject({ ok: true });
     expect(await lines(first.taskId)).toEqual(["sam stopped this."]);
-    // A chat every bot of the team can read says who was stopped too.
+    // An open chat records the request before the run ends.
     const open = { ...team, name: "Weekend", route: "open" };
     const { taskId: read } = opens(OWNERS, e.commit("botTeam.create", open).receipt.made[0]!);
     expect(await stop(sam, read)).toMatchObject({ ok: true });
     expect(await lines(read)).toEqual([
       "sam stopped this.",
-      "Everyone at work in this chat was stopped.",
+      "Everyone at work in this chat was asked to stop.",
     ]);
 
     const limited = (from: From) => {
@@ -1779,6 +1872,7 @@ describe("#3617: what each role may ask for", () => {
       ["command", "import.start"],
       ["command", "import.stop"],
       ["command", "import.settle"],
+      ["command", "import.undo.bot"],
       ["command", "import.undo.task"],
       ["read", "import.homes"],
       ["read", "import.preview"],
@@ -2075,7 +2169,7 @@ describe("#3617: what each role may ask for", () => {
       expect(e.said(id)).toEqual({ person: "sam", allowed: "operate" });
   });
 
-  it("#3617: a bot's move goes by the role its person has once the other computer has answered", async () => {
+  async function roleAfterLook(kind: "bot.relocate" | "bot.duplicate") {
     const e = engine();
     addPerson(e.db, "noor", "owner");
     const credential = deviceOf(e, "noor", DEVICES);
@@ -2090,13 +2184,31 @@ describe("#3617: what each role may ask for", () => {
     };
     const server = await serve(e.record, { machines: machines as never });
     const { peer } = await welcomed(server.port, { credential });
-    const move = { botId: e.ada, worksOn: "loft", subscription: "codex" };
-    const moved = request(peer, "command", "bot.relocate", move);
+    const move = {
+      botId: e.ada,
+      worksOn: "loft",
+      ...(kind === "bot.duplicate"
+        ? {
+            name: "Copy",
+            copySource: e.record.view((state) => {
+              const { createdAt, botSequence } = state.bot(e.ada)!;
+              return { createdAt, botSequence };
+            }),
+          }
+        : { subscription: "codex" }),
+    };
+    const moved = request(peer, "command", kind, move);
     await looking.promise;
     e.db.prepare("UPDATE people SET role = 'member' WHERE id = 'noor'").run();
     looked.resolve();
     expect(await moved).toMatchObject({ ok: false, reason: "not allowed" });
-  });
+  }
+
+  it("#3617: a bot's move goes by the role its person has once the other computer has answered", () =>
+    roleAfterLook("bot.relocate"));
+
+  it("#6247: a remote copy checks the person's role again once the computer has answered", () =>
+    roleAfterLook("bot.duplicate"));
 
   it("#3617: where this Mac isn't shared, only the owner's own app says no to its use, skipping its card too", async () => {
     const e = engine();
@@ -2381,6 +2493,7 @@ describe("#3617: what each role may ask for", () => {
       "checkin.update",
       "checkin.enable",
       "checkin.disable",
+      "checkin.skip",
       "checkin.keep",
       "checkin.confirmTeam",
       "checkin.remove",
@@ -2408,6 +2521,7 @@ describe("#3617: what each role may ask for", () => {
       "bot.reference.remove",
       "bot.skill.add",
       "bot.skill.remove",
+      "bot.skill.remove-checked",
       "bot.skill.undo",
       "bot.setting.undo",
       "botTeam.create",
@@ -2428,6 +2542,7 @@ describe("#3617: what each role may ask for", () => {
       "library.rename",
       "library.switch",
       "library.delete",
+      "library.delete-checked",
       "library.restore",
       "library.undo",
     ];
@@ -2453,6 +2568,7 @@ describe("#3617: what each role may ask for", () => {
       "message.send",
       "message.settle",
       "task.handTo",
+      "task.branch",
       "turn.stop",
       "turn.retry.cancel",
       "queued.cancel",
@@ -2469,6 +2585,7 @@ describe("#3617: what each role may ask for", () => {
       "request.skip",
       "task.rename",
       "task.pin",
+      "task.suggestions.dismiss",
       "task.mark",
       "task.archive",
       "task.restore",
@@ -2523,6 +2640,7 @@ describe("#3617: what each role may ask for", () => {
       "bot.reference",
       "task.context",
       "bot.picture",
+      "tasks.missing",
       "tasks.archived",
       "messages.search",
       "task.waiting",

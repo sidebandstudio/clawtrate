@@ -65,6 +65,8 @@ const ALLOWED: Record<string, string> = {
     "local to one call: those of its ids, at most MAX_PENDING_ATTACHMENTS, that found the disk full",
   "apps/desktop/src/main/unsent-words.ts:unsentWords>drafts":
     "one entry per part of an unsent message in the page's storage, one storage's worth at most",
+  "apps/desktop/src/main/unsent-words.ts:unsentWords>only":
+    "one receipt per app entry kept only on disk, removed with the entry or when browser storage takes it",
   // Static: built once from constants, never grown.
   "apps/desktop/src/host/computer-requests.ts:CARRIED.list.fields":
     "static, the fields a request must have",
@@ -213,6 +215,8 @@ const ALLOWED: Record<string, string> = {
     "one call's paths, at most `MAX_STEP_PATHS`, returned to the caller",
   "packages/core/src/mapping.ts:NOT_FILES": "static, six block types that are never a file",
   "packages/core/src/mapping.ts:KNOWN_FILES": "static, three block types that hand a file over",
+  "packages/core/src/no-reply.ts:namesHeld":
+    "weak: one entry for each version of a chat's runs, gone with it",
   "packages/core/src/no-reply.ts:roundsHeld":
     "weak: one entry for each version of a chat's runs, gone with it",
   "packages/core/src/not-run.ts:PREFIXES":
@@ -286,12 +290,13 @@ const ALLOWED: Record<string, string> = {
     "one recording's sound, at most `MAX_RECORDING_BYTES` (ten minutes), gone with that recording",
   "apps/desktop/src/main/speech-request.ts:TOO_FAST":
     "static, the services' codes for a pace that is too fast",
+  "apps/desktop/src/main/window-used.ts:MODIFIERS": "static, the four keys held with another",
   "apps/desktop/src/main/notifications.ts:NONE_FOR_A_WHILE.bots":
     "static, an empty list copied on write",
   "apps/desktop/src/main/notifications.ts:NONE_FOR_A_WHILE.tasks":
     "static, an empty list copied on write",
   "apps/desktop/src/main/notifications.ts:startNotifications>off":
-    "at most `MAX_NOTIFICATIONS_OFF` bot ids of at most `MAX_NOTIFY_BOT_ID_CHARS` plus a 33-character home prefix, further switches refused",
+    "at most `MAX_NOTIFICATIONS_OFF` bot ids of at most `MAX_NOTIFY_BOT_ID_CHARS` plus a 33-character home prefix and a creation time of up to 17 characters, further switches refused",
   "apps/desktop/src/main/notifications.ts:startNotifications>tasks":
     "at most `MAX_TASK_NOTIFY_CHOICES` tasks' own settings, three ids of at most `MAX_NOTIFY_GATEWAY_ID_CHARS` and `MAX_NOTIFY_TASK_ID_CHARS` each; a new one beyond it is refused",
   "apps/desktop/src/main/notifications.ts:startNotifications>shown":
@@ -311,9 +316,12 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/notifications.ts:startNotifications>toldAt":
     "when each of the last `MAX_REQUESTS_KEPT` requests was told of, the oldest let go first",
   "apps/desktop/src/main/notifications.ts:startNotifications>notifiers":
-    "one notifier per home client, stopped and dropped when that home goes away or the host stops",
+    "one notifier per home client with its last read of waiting requests, dropped when that home goes away or the host stops",
+  "apps/desktop/src/main/notifications.ts:<anonymous>>missed":
+    "the missed requests on computers that answered, kept only while choosing what to notify in this pass",
   "packages/core/src/routines.ts:BRIEF_READS": "static, the four kinds of records a brief can read",
   "packages/core/src/routines.ts:ROUTINE_SKIPS": "static, the five reasons an engine skips a run",
+  "packages/core/src/routines.ts:RUN_WAITS": "static, the five things a run waits for",
   "packages/core/src/routines.ts:ROUTINE_FAILURES": "static, the eleven kinds of failed run",
   "packages/core/src/routines.ts:initialRoutinesState.routines":
     "the empty list before the first read; the state replaces it, never grows it",
@@ -342,6 +350,7 @@ const ALLOWED: Record<string, string> = {
   // Weak: an entry lives only as long as the object it is keyed by.
   "packages/core/src/bounds.ts:bounded": "weak, keyed by retained objects",
   "packages/core/src/bounds.ts:draws": "weak, keyed by bounds, which are static",
+  "packages/core/src/row-places.ts:held": "weak, keyed by retained lists of rows",
   "packages/core/src/runs.ts:saidRows": "weak, keyed by retained transcripts",
   "apps/desktop/src/main/index.ts:pageCommits": "weak, one number for each window's contents",
   "apps/desktop/src/main/index.ts:lastSentState":
@@ -369,13 +378,17 @@ const ALLOWED: Record<string, string> = {
     "renderer; commands awaiting an answer, each answered by the host or rejected when the socket closes",
   "packages/core/src/remote-bridge.ts:createRemoteBridge>wanted":
     "renderer; the tasks the host accepted as open, at most `MAX_VIEWER_OPEN_TASKS`, plus opens in flight",
-  "packages/core/src/remote-bridge.ts:createRemoteBridge>reopenRefusals":
-    "renderer; one per listener for refused reopens, removed by its unsubscribe",
+  "packages/core/src/remote-bridge.ts:createRemoteBridge>reopens":
+    "renderer; one per listener for reopen results, removed by its unsubscribe",
   // Hosts.
   "apps/desktop/src/main/index.ts:<anonymous>>agreed":
     "the bots at work the person agreed to stop for one move to Applications, set anew at each question, gone with the move",
+  "apps/desktop/src/main/menu-bar.ts:restartQuestion>covered":
+    "one restart's; the lost drafts and app entries its last question named, replaced with each answer",
   "apps/desktop/src/main/index.ts:startInterface>sessions":
     "one bridge session per open window, removed when it closes",
+  "apps/desktop/src/main/index.ts:startInterface>coveredChats":
+    "one weak key per page with a covered chat, removed when the chat shows again or the page is collected",
   "apps/desktop/src/main/save.ts:replacing":
     "one tail per destination comparing and renaming a save, removed when its last turn ends",
   "apps/desktop/src/main/index.ts:startInterface>handedSaves":
@@ -502,7 +515,7 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/host/phone-wifi.ts:phoneWifiHost>joined":
     "capped by `keep`, the latest `KEPT_CODES` (8) phones that joined with those codes; Remove takes one out",
   "apps/desktop/src/host/saved-view.ts:savedViews>pending":
-    "one per pairing with a write pending, emptied by that write `SAVED_WRITE_MS` later",
+    "one per pairing with a write pending, the newest, emptied as that write begins",
   "apps/desktop/src/host/saved-view.ts:savedViews>removals":
     "one count per pairing whose saved view was cleared or forgotten this launch",
   "apps/desktop/src/host/saved-view.ts:savedViews>gone":
@@ -513,8 +526,6 @@ const ALLOWED: Record<string, string> = {
     "one time per pairing whose sidebar was written this launch",
   "apps/desktop/src/host/saved-view.ts:savedViews>from":
     "one per chat record written, until its task is no longer listed or its pairing goes",
-  "apps/desktop/src/host/saved-view.ts:<anonymous>>batch":
-    "one write's pending views, one per pairing, dropped once written",
   "apps/desktop/src/host/this-mac.ts:UPDATES_OVER":
     "static, the five engine states an update shows over",
   "apps/desktop/src/host/this-mac.ts:NOT_LATER":
