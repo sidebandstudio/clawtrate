@@ -58,7 +58,7 @@ describe("the docs page (site/docs/index.html)", () => {
     }
     const guide = page.match(/<section\b[^>]*id="iphone-beta"[\s\S]*?<\/section>/)?.[0] ?? "";
     expect(values(guide, "href")).toContain(invite);
-    expect(guide).toMatch(/Phones and other apps[\s\S]*Make a code[\s\S]*Scan a setup code/);
+    expect(guide).toMatch(/Connect a phone or computer[\s\S]*Make a code[\s\S]*Scan a setup code/);
     expect(values(home, "href")).toContain("docs/#iphone-beta");
   });
 
