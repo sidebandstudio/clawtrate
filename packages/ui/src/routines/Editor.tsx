@@ -39,7 +39,7 @@ import {
   sheetKey,
 } from "../kept-sheets.ts";
 import { useDraftsFull } from "../draft-copy.ts";
-import { readRoutineDraft, storeRoutine, endRoutineDraft } from "./kept.ts";
+import { createSlot, readRoutineDraft, storeRoutine, endRoutineDraft } from "./kept.ts";
 import { haptic } from "../haptics.ts";
 import { ChevronIcon, ClockIcon, CloseIcon } from "../icons.tsx";
 import { Dialog, focusInside } from "../bots/Dialog.tsx";
@@ -126,6 +126,8 @@ type Sent = { sent: RoutineFields; asked: Asked };
 export type Left = {
   /** The exact copy last kept on disk, before another window could write there. */
   written?: string | undefined;
+  /** A separate disk slot when another window has changed the same sheet. */
+  slot?: string | undefined;
   /** Whether that copy has the words as they are now. */
   stored?: boolean | undefined;
   missingFiles?: boolean;
@@ -515,7 +517,7 @@ export function Editor({
   const over = useCallback(
     (held: Left | null = owned.current) => {
       if (held && gateway && sheetId)
-        finishRoutineSheet(gateway, sheetId, held.draft, held.written);
+        finishRoutineSheet(gateway, sheetId, held.draft, held.written, held.slot);
       if (owned.current?.draft === held?.draft) owned.current = null;
     },
     [gateway, sheetId],
@@ -603,11 +605,15 @@ export function Editor({
         missingFiles: needsFiles,
         save: { status: "idle" },
       };
-      held.written = storeRoutine(gateway, sheetId, held);
-      held.stored = held.written !== undefined;
-      if (!held.written && !endRoutineDraft(gateway, sheetId))
+      const slot = createSlot(gateway, sheetId, owned.current, asked.key);
+      if (slot !== null) {
+        held.slot = slot;
+        held.written = storeRoutine(gateway, slot, held);
+        held.stored = held.written !== undefined;
+        owned.current = held;
+      }
+      if (slot === null || (!held.written && !endRoutineDraft(gateway, slot)))
         return setSave({ status: "refused", error: "Clawtrate couldn’t clear the saved draft." });
-      owned.current = held;
     }
     const submitted = owned.current;
     setSave({ status: "saving", sent: fields, asked });
@@ -1266,7 +1272,8 @@ export function Editor({
       over();
       return setUnkept(false);
     }
-    const written = inDoubt ? undefined : storeRoutine(gateway, sheetId, current);
+    current.slot = owned.current?.slot;
+    const written = inDoubt ? undefined : storeRoutine(gateway, current.slot ?? sheetId, current);
     current.written = written ?? owned.current?.written;
     current.stored = inDoubt ? owned.current?.stored : written !== undefined;
     owned.current = current;

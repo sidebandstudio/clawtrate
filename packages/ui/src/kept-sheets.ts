@@ -40,8 +40,14 @@ export function keepSheet(key: string, held: unknown, stored = false): void {
 }
 
 /** An old reply can outlive the editor. The sheet and its disk copy can change independently. */
-export function finishRoutineSheet(on: string, key: string, draft: object, written?: string): void {
-  const at = routinePrefix(on) + key;
+export function finishRoutineSheet(
+  on: string,
+  key: string,
+  draft: object,
+  written?: string,
+  slot = key,
+): void {
+  const at = routinePrefix(on) + slot;
   if (keptSheet<{ draft: object }>(key)?.draft === draft) {
     kept.delete(key);
     holdWords(`sheet ${key}`, false);
