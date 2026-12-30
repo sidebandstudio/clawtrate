@@ -177,7 +177,7 @@ it("#108: a run keeps its start time in seconds as it needs you and ends", async
       "",
       state,
       NOW / 1000,
-      state !== "done",
+      state === "working",
     ]),
   );
   expect(JSON.parse(phone.publish.mock.calls[1]![1]).items[0].state).toBe("needsYou");
@@ -294,6 +294,26 @@ it("#8321: a new connection ends an activity a push started meanwhile, and start
   const pushed = { botId: "fern", taskId: "garden", turnId: "pushed", since: 1 };
   phone.activities.mockReturnValue([{ ...pushed, state: "needsYou" }]);
   expect(await again(4, "done")).toEqual([["garden", "pushed", "done"]]);
+});
+
+it("#8321: an activity the person dismissed stays away when its run changes, and the next run gets one", async () => {
+  const { phone, update, task } = setup();
+  Object.assign(task, { running: { turnId: "first", startedAt: NOW } });
+  await update("running");
+  phone.activity.mockClear();
+  phone.activity.mockResolvedValue(false);
+  await update("waiting");
+  await update("running");
+  Object.assign(task, { running: { turnId: "second", startedAt: NOW } });
+  await update("running");
+  expect(
+    phone.activity.mock.calls.map(([, , , turn, state, , start]) => [turn, state, start]),
+  ).toEqual([
+    ["first", "needsYou", false],
+    ["first", "working", false],
+    ["first", "replaced", false],
+    ["second", "working", true],
+  ]);
 });
 
 it("#108: switching notifications off lets a Live Activity finish but starts no more", async () => {

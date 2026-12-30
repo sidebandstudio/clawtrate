@@ -209,12 +209,10 @@ export function followWidgets(
     for (const item of items) {
       if (ended()) return;
       const previous = active.get(item.taskId);
-      if (previous?.state === item.state && previous.turnId === item.turnId) continue;
-      const mayStart = notifications(item.botId);
-      if (
-        (!mayStart && previous?.turnId !== item.turnId) ||
-        !(await activity(item, item.state, mayStart))
-      )
+      // A run shown before is only updated: one that is gone was dismissed by the person.
+      if (previous?.turnId === item.turnId) {
+        if (previous.state !== item.state) await activity(item, item.state);
+      } else if (!notifications(item.botId) || !(await activity(item, item.state, true)))
         next.delete(item.taskId);
     }
     active = next;
