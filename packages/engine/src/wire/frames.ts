@@ -1040,6 +1040,8 @@ export interface BotTeamAsked {
   taskId: string;
   botId: string;
   asked: BotTeamAskedBy;
+  /** A question this person can still answer after the run ended. Absent on older engines. */
+  openQuestion?: boolean;
   state: BotTeamAskedState;
   /** How many things its run did so far, its thinking left out. */
   actions: number;
@@ -1047,7 +1049,7 @@ export interface BotTeamAsked {
   run: Turn | null;
 }
 
-/** What `botTeam.asked` answers: the newest `BOT_TEAM_ASKED_MAX` requests, oldest first. */
+/** What `botTeam.asked` answers: the newest `BOT_TEAM_ASKED_MAX` requests and any still waiting, oldest first. */
 export interface BotTeamAskedList {
   /** The way of talking the chat began with. */
   route: BotTeamRoute;
@@ -4092,6 +4094,12 @@ export interface ShellTask extends Task {
    * Its own bot leads in it, whoever leads the team now.
    */
   teamChat?: ShellTeamChat;
+  /** The team chat that asked for this task's latest run. */
+  askedFromChat?: string;
+  teamPreviewBy?:
+    | { botId: string }
+    | { messageId: string; from?: PersonShown | undefined }
+    | { routine: true };
   /** The routine one of whose runs made it. Absent on a task a routine keeps all its runs in. */
   routine?: ShellRoutine;
   /**
@@ -4828,6 +4836,12 @@ export interface Shell {
    * ends, the restart next, or once the update ends.
    */
   updateWaits?: true;
+  /**
+   * While this start was made by an update that still watches it, and runs nothing until that ends
+   * (`activation.ts`): a message sent meanwhile waits in the record. Absent otherwise, and from an
+   * engine from before it.
+   */
+  runsHeld?: true;
   /**
    * To a device its owner marked as theirs, while it is marked: what only the owner may do, the
    * engine takes from it. Absent on their own app, which holds `owner`.

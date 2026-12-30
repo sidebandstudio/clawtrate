@@ -9,6 +9,7 @@ import {
   type ClawtrateState,
   type ClawtrateBridge,
   type ConnectionState,
+  type EngineUpdateState,
   type FoundMachine,
   type HostInfo,
   type KeptMachineEntry,
@@ -773,6 +774,47 @@ describe("#3973: several computers over SSH", () => {
     };
     expect(at(removed, "box")).toContain(">Not connected<");
     expect(at(removed, "box")).not.toContain(">Connect again<");
+  });
+
+  it("#6441: a computer that restarts on its update says so on its row and its page, in use or not, with no Retry until that wait is over", () => {
+    const box = (current: boolean, engineUpdate: EngineUpdateState) => {
+      const entry = {
+        id: "box",
+        target: "box",
+        name: "box",
+        current,
+        revoked: false,
+        removal: null,
+      };
+      const connection: ConnectionState = {
+        ...base,
+        ...(current && {
+          status: "reconnecting" as const,
+          otherComputer: { name: "box", host: "box", current: true, here: "this Mac" },
+        }),
+        machine: { kept: entry, list: [entry], run: null },
+      };
+      const machine = machinesOf(connection, [], "darwin", [
+        { ...hereHome, current: !current },
+        { ...sshHome("box", "box", false), current, engineUpdate },
+      ]).find((each) => each.name === "box")!;
+      return { machine, page: page(connection, machine) };
+    };
+    const restarting = { phase: "restarting" } as const;
+    const failed = { phase: "failed", reason: "not-running", asked: true } as const;
+    const away = box(false, restarting);
+    expect(stateOf(away.machine, null)).toEqual({ word: "Restarting…" });
+    expect(away.page).toContain(">Restarting…<");
+    expect(away.page).not.toContain(">Retry<");
+    const inUse = box(true, restarting);
+    expect(stateOf(inUse.machine, "Reconnecting…")).toEqual({ word: "Restarting…" });
+    expect(inUse.page).not.toMatch(/Reconnecting|Offline|>Retry</);
+    // The host stopped trying, or the restart took too long.
+    expect(stateOf(inUse.machine, "Not connected")?.word).toBe("Not connected");
+    const over = box(false, failed);
+    expect(stateOf(over.machine, null)).toEqual({ word: "Offline" });
+    expect(over.page).toContain(">Retry<");
+    expect(stateOf(box(true, failed).machine, null)).toEqual({ word: "Reconnecting…" });
   });
 
   it("#4082: a computer over SSH whose session its engine ended says why on its page, and one offline or left by a failed removal doesn't", () => {

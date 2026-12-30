@@ -155,6 +155,7 @@ import {
 export const FIXTURE_INFO: HostInfo = {
   kind: "web",
   version: "0.1.0",
+  system: { name: "macOS", version: "15.4" },
   deviceName: "Clawtrate Web",
 };
 

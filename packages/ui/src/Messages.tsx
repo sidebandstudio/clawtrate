@@ -1484,6 +1484,7 @@ export function ThreadView({
   const env = useMessages();
   const bridge = useBridge();
   const workMachines = useClawtrateSelector((state) => state.workMachines);
+  const runsHeld = useClawtrateSelector((state) => state.runsHeld === true);
   const text = useSyncExternalStore(onThreadDraft, () => readDraft(draftKey));
   const setText = (next: string | ((current: string) => string)) => {
     writeDraft(draftKey, typeof next === "string" ? next : next(readDraft(draftKey)));
@@ -1760,6 +1761,7 @@ export function ThreadView({
                 by={namedAfter(message, pending[index - 1])}
                 closed={!env.canOperate}
                 machines={workMachines}
+                runsHeld={runsHeld}
                 taskKey={env.taskKey}
                 stopping={stopping}
                 asking={asking}
