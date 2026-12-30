@@ -338,10 +338,14 @@ const linkRefusalOf = (error: unknown) => ({
 function readDraftTasks(key: string): string[] {
   return draftTasks.get(key) ?? readDraftList(`clawtrate.draft-tasks.${key}`);
 }
-function writeDraftTasks(key: string, keys: string[]): void {
+export function writeDraftTasks(key: string, keys: string[]): void {
   draftTasks.set(key, keys);
   writeDraftList(`clawtrate.draft-tasks.${key}`, keys);
 }
+/** The tasks added to the draft of `key`, here or in another window. */
+export const allDraftTasks = (key: string): string[] => [
+  ...new Set([...readDraftTasks(key), ...readDraftList(`clawtrate.draft-tasks.${key}`)]),
+];
 
 /**
  * The drafts whose press waits for what it reads before its message can go. A second press is the
@@ -545,7 +549,10 @@ export function followDraft(
   // What all of it is for in one draft, read before any of it moves.
   const own = together(draftAnswers(was), ...(others.trim() === "" ? [] : [keptAnswers(was)]));
   const marks = privateCopies(was, now);
-  const moved = moveKept(was, now, holds(there), ...marks, ...quoteCopy(gatewayId, from, to));
+  // Storage can't speak for words it didn't take.
+  const moved = unkeptDrafts().has(now)
+    ? "join"
+    : moveKept(was, now, holds(there), ...marks, ...quoteCopy(gatewayId, from, to));
   if (moved === true && holds(there)) {
     Object.assign(there, { text: "", handTo: null, chips: [], tasks: [], files: [], names: [] });
     theirs.length = 0;
@@ -754,12 +761,16 @@ function writeDraftList(key: string, values: string[]): void {
   }
 }
 
+/** A matching name alone can be a folder, or a file the app still has to read. */
+const replacesFile = (file: Attached) =>
+  !file.besideSecret && !file.missing && !file.error && file.info !== null;
+
 /** A chip counts once, even if its preview and its saved copy arrive separately. */
 function fileReminder(names: string[], files: Attached[], previous?: ReadonlySet<string>) {
   const missingFiles = [...names];
   const counted = new Set<string>();
   for (const file of files) {
-    if (file.besideSecret) continue;
+    if (!replacesFile(file)) continue;
     counted.add(file.key);
     if (previous?.has(file.key)) continue;
     const at = missingFiles.indexOf(file.name);
@@ -1098,9 +1109,11 @@ function NoticeShelf({ notesHost, children }: { notesHost: HTMLElement; children
       const rows = [...root.querySelectorAll(".c-composer-note, .saved-wait, .shelf-row")];
       for (const row of live) if (!root.contains(row)) live.delete(row);
       for (const row of rows) if (!row.matches("[data-standing], .old-drafts")) live.add(row);
+      const before = newest;
       newest?.removeAttribute("data-newest");
       newest = [...live].at(-1) ?? rows.at(-1);
       newest?.setAttribute("data-newest", "");
+      if (newest !== before) newest?.scrollIntoView?.({ block: "nearest" });
       const others = short.matches ? Math.max(0, rows.length - 1) : 0;
       setMore(others);
       if (!others) setExpanded(false);
@@ -1642,12 +1655,18 @@ export function Composer({
   const { missingFiles, counted } = reminder;
   if (missingFiles.length) {
     if (!hasDraft) setReminder(fileReminder([], []));
-    else if (files.some((file) => !file.besideSecret && !counted.has(file.key)))
+    else if (files.some((file) => replacesFile(file) && !counted.has(file.key)))
       setReminder(fileReminder(missingFiles, files, counted));
   }
   useEffect(() => {
-    // The name of one added beside a secret may be part of that: nothing keeps it.
-    const lasting = files.filter((file) => !file.besideSecret);
+    // Keep the name even when a read fails and the chip cannot survive a restart.
+    // A refused folder has no file. Never keep a name from beside a secret.
+    const lasting = files.filter((file) => {
+      if (file.besideSecret || (file.error && !file.file)) return false;
+      if (file.info !== null) return !file.missing;
+      // A send that did not arrive can return just a name, with no chip kept on disk.
+      return isOnlyHere(file) && !missingFiles.includes(file.name);
+    });
     const names = [...lasting.map((file) => file.name), ...missingFiles];
     writeDraftList(namesKey, hasDraft ? names : []);
   }, [namesKey, hasDraft, files, missingFiles]);
@@ -2680,7 +2699,7 @@ export function Composer({
       onAnnounce(TEAM_CHAT_WORDS.stoppingSaid(teamName));
       void bridge.send({ type: "stopBotTeam", key: taskKey }).catch((error: unknown) =>
         onNotice({
-          title: TEAM_CHAT_WORDS.notStopped(teamName),
+          title: TEAM_CHAT_WORDS.notStopped(teamName, error),
           reason: error instanceof Error ? error.message : String(error),
         }),
       );
@@ -5080,6 +5099,7 @@ export function Composer({
                         <button
                           type="button"
                           className="thread-link-open"
+                          data-apart={!!apart || undefined}
                           aria-label={`Open ${title}${apart && `, ${apart}`}`}
                           title={`Open ${title}. Your draft stays.`}
                           onClick={() => threadLinks!.open(task.botId, key, focusRef.current)}

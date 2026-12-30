@@ -1,5 +1,5 @@
 import { keepTabInside } from "./chat-focus.ts";
-import { GONE_WORDS, type GoneChat } from "./gone-chat.ts";
+import { GONE_WORDS, goneLine, type GoneChat } from "./gone-chat.ts";
 import { SettledChat } from "./SettledChat.tsx";
 import { BesideAppContext, ChatApps } from "./apps/AppCard.tsx";
 import { AppTag } from "./apps/AppChat.tsx";
@@ -129,6 +129,7 @@ import { TitleHome } from "./TitleHome.tsx";
 import { TeamChatContext, useBotOf } from "./team-chat/context.ts";
 import { TeamBand } from "./team-chat/TeamBand.tsx";
 import { TeamRow } from "./team-chat/TeamRows.tsx";
+import { TeamSchedule } from "./team-chat/TeamSchedule.tsx";
 import { teamReceives, TeamStart, TeamSwitched } from "./team-chat/TeamStart.tsx";
 import { askedFrom, waitsElsewhere } from "./team-chat/reads.ts";
 import { useOpenChat, useSameSet } from "./team-chat/useOpenChat.ts";
@@ -223,6 +224,7 @@ import { droppedFiles } from "./file-refusals.ts";
 import { earlierReader, findHistory } from "./find-history.ts";
 import {
   allowedOn,
+  availableScreen,
   contextWords,
   daysAgo,
   fullDate,
@@ -265,6 +267,9 @@ import { AnswerFiles } from "./AnswerFiles.tsx";
 import { CitedOpen } from "./CitedOpen.tsx";
 import { NO_BOTS_WORDS, quotedAs, takesChats, writtenBy } from "./whose.ts";
 import { citedAnswers } from "./work/cited-answers.ts";
+import { computerSession } from "./work/live-computer.ts";
+import { LiveComputer } from "./work/LiveComputer.tsx";
+import { macKey } from "./work/mac-watch.ts";
 import { createReplyCache, ReplyCache } from "./Markdown.tsx";
 import { keptApart, MessageBoundary, MessageWords } from "./MessageBoundary.tsx";
 import { ChatDocuments, ChatDocumentsContext } from "./BotFiles.tsx";
@@ -880,6 +885,14 @@ const TranscriptView = memo(function TranscriptView({
   // A step that ended at once keeps its running words for a moment, in its card and in this line.
   const quick = useQuickSteps(transcript.runs, liveOptions.current);
   const waitsOn = pausedOn(task, bot, connection);
+  // The Mac this device may see the bot use. A virtual screen stays in the Computer tab.
+  const macName = connection.virtualScreen ? undefined : availableScreen(connection, bot);
+  const macChat = JSON.stringify([connection.gatewayId, task.key]);
+  const macOf = macKey(connection, task.key);
+  const mac = useMemo(
+    () => (macName === undefined ? undefined : { name: macName, chat: macChat, of: macOf }),
+    [macName, macChat, macOf],
+  );
   const live = useMemo(
     () =>
       buildLive(bot, task, transcript, {
@@ -893,6 +906,8 @@ const TranscriptView = memo(function TranscriptView({
         nothingNewFor,
         personAtMac: task.personAtMac,
         pausedOn: waitsOn,
+        mac,
+        announce: onAnnounce,
         loadsTools: task.loadsTools,
         team: teamQuiet,
       }),
@@ -904,6 +919,8 @@ const TranscriptView = memo(function TranscriptView({
       leaving,
       connection.engine,
       waitsOn,
+      mac,
+      onAnnounce,
       reading,
       commandsShown,
       thinkingShown,
@@ -2222,6 +2239,9 @@ type LiveOptions = {
   personAtMac?: boolean | undefined;
   /** The computer the bot waits for while someone has control of it. */
   pausedOn?: string | undefined;
+  /** The Mac this device may see the bot use, and this chat for what is hidden in it. */
+  mac?: { name: string; chat: string; of: string } | undefined;
+  announce?: ((text: string) => void) | undefined;
   /** The run waits while OpenCode loads the person's own tools. */
   loadsTools?: boolean | undefined;
   /** The calls that have just ended and still say they run (`useQuickSteps`). */
@@ -2513,8 +2533,8 @@ export function buildLive(
       !!options.pausedOn ||
       !!options.personAtMac ||
       !!options.loadsTools;
-    if (phrase || !options.quiet)
-      statusRows.push(
+    const line =
+      phrase || !options.quiet ? (
         <WorkingLine
           phrase={phrase}
           key={`status-${active.id}`}
@@ -2532,27 +2552,61 @@ export function buildLive(
           view={status}
           onShow={running ? () => options.onShowAction(running) : null}
           actions={actionsOf(active)}
+        />
+      ) : null;
+    const isCurrent = options.connected && options.current;
+    if (options.mac)
+      statusRows.push(
+        <LiveComputer
+          key={`computer-${active.id}`}
+          bot={bot}
+          mac={options.mac.name}
+          chat={options.mac.chat}
+          of={options.mac.of}
+          run={active}
+          session={computerSession(task, active, status, isCurrent)}
+          current={isCurrent}
+          line={line}
+          // Its actions open there, its thinking stands under it, and only it says these.
+          keepsLine={!options.quiet || !!options.thinking || !!status.nothingNew || !!active.retry}
+          // A connection that is away says so itself, and nothing of what the bot does meanwhile.
+          announce={isCurrent ? options.announce : undefined}
         />,
       );
+    else if (line) statusRows.push(line);
   } else if (sending) {
     // Your message on its way where nothing runs: its run's line takes this place once it shows.
     signature.push(sending.phrase);
     statusRows.push(<StatusLine key="status-sending" bot={bot} view={sending} onShow={null} />);
-  } else if (
-    options.leaving &&
-    !options.team &&
-    !(options.engine && !options.quiet && actionsOf(options.leaving.run))
-  ) {
+  } else if (options.leaving) {
+    const { key, run } = options.leaving;
     // With commands shown on the engine, the finished line of a run with actions takes its working
     // line's place at once (#4730).
-    statusRows.push(
+    const line = !options.team && !(options.engine && !options.quiet && actionsOf(run)) && (
       <LeavingStatusLine
-        key={options.leaving.key}
+        key={key}
         bot={bot}
-        run={options.leaving.run}
-        view={statusLineFor(options.leaving.run, transcript, options)}
-      />,
+        run={run}
+        view={statusLineFor(run, transcript, options)}
+      />
     );
+    if (options.mac)
+      statusRows.push(
+        <LiveComputer
+          key={`computer-${run.id}`}
+          bot={bot}
+          mac={options.mac.name}
+          chat={options.mac.chat}
+          of={options.mac.of}
+          run={run}
+          session={null}
+          current
+          line={line}
+          keepsLine={false}
+          announce={options.announce}
+        />,
+      );
+    else if (line) statusRows.push(line);
   }
 
   if (nextAt !== null)
@@ -2711,6 +2765,8 @@ export function Conversation({
   onLateFiles,
   toggleRef,
   strip,
+  asks = null,
+  holds = null,
   refreshNote,
   interactive: operates,
   connection,
@@ -2787,7 +2843,10 @@ export function Conversation({
   onBack: () => void;
   /** The chat is with an open app, not a place of its own: its bar closes it. */
   beside?: { id: string; close: () => void; over: boolean } | undefined;
-  /** The open chat left the engine's lists by no press here (#7283): it stays, and Send waits. */
+  /**
+   * The open chat left the engine's lists by no press here (#7283): it stays, and Send waits. Deleted,
+   * it is the line over the first run, which has its place.
+   */
   gone?: GoneChat | null;
   /** Reload the open task's transcript. */
   onReload: () => void;
@@ -2797,6 +2856,10 @@ export function Conversation({
   /** Says what became of files picked for a chat once its box was gone. */
   onLateFiles?: (said: LateFiles) => void;
   toggleRef?: RefObject<HTMLButtonElement | null>;
+  /** A card over the chat that asks something first, in the strip's place. */
+  asks?: ReactNode;
+  /** Why nothing can be sent on this engine whatever the chat: what is typed stays. */
+  holds?: string | null;
   /** The status strip, rendered first so it is centred on the conversation. */
   strip: ReactNode;
   /** The open task failed to refresh, and that is the conversation's news, not the strip's. */
@@ -2898,8 +2961,10 @@ export function Conversation({
     // This chat's own row, or one linked already, is not taken.
     if (chat ? !linkBox()?.takes(draggedThread()) : !carriesFiles(event)) return;
     event.preventDefault();
-    event.dataTransfer.dropEffect = chat ? "link" : "copy";
-    setOver(chat ? "chat" : "file");
+    // A form over the chat takes none, and neither does the chat behind it (#6499).
+    const covered = Boolean((event.target as Element).closest?.("dialog"));
+    event.dataTransfer.dropEffect = covered ? "none" : chat ? "link" : "copy";
+    setOver(covered ? null : chat ? "chat" : "file");
   };
   // Moving between the conversation's own elements leaves one and enters another: only a leave
   // to somewhere else ends the target. The composer may be over the reading view, outside it.
@@ -3044,7 +3109,7 @@ export function Conversation({
   const away = awayReason(connection, restarting);
   const waitsFor = gone && (gone.how === "settled" ? GONE_WORDS.waits : GONE_WORDS.unknown);
   const held = task
-    ? (syncHold(connection, task.key, transcript) ?? reconnecting ?? waitsFor)
+    ? (syncHold(connection, task.key, transcript) ?? reconnecting ?? waitsFor ?? holds)
     : null;
   // On the engine, while it is tried: a chat with nothing kept shows its bot at work.
   const { stage } = useWait(connection);
@@ -3490,7 +3555,7 @@ export function Conversation({
   let transcriptState: "normal" | "loading" | null = null;
   if (firstRun) {
     body = (
-      <EmptyState title="Set up your first bot" body={null}>
+      <EmptyState title="Set up your first bot" body={gone && goneLine(gone)}>
         {signInSlot && <div ref={signInSlot} className="fr-home" />}
         <button type="button" className="button" data-variant="primary" onClick={onFirstBot}>
           {signInWaits ? FIRST_RUN_WORDS.resume : "Get started"}
@@ -3907,6 +3972,7 @@ export function Conversation({
       onKeyDown={beside?.over ? keepTabInside : undefined}
       inert={inert}
       data-strip={strip ? "true" : undefined}
+      data-asks={asks ? "true" : undefined}
       onDragEnter={onDragOver}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
@@ -3914,6 +3980,7 @@ export function Conversation({
     >
       <ConversationWallpaper sceneAllowed={!!bot && !!task && !firstRun} />
       {strip}
+      {asks}
       <header className="conversation-header">
         <div className="header-side">
           <button
@@ -3979,6 +4046,14 @@ export function Conversation({
           <span />
         )}
         <div className="header-side" data-side="end">
+          {bot && task && !firstRun && (
+            <TeamSchedule
+              key={task.key}
+              botId={bot.id}
+              taskId={task.key}
+              onSaved={() => announcer.say("Routine created")}
+            />
+          )}
           {beside ? (
             <button
               type="button"

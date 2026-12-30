@@ -36,7 +36,6 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
-  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -76,7 +75,7 @@ import {
   type ArchivedMenuItem,
   type TaskQuestion,
 } from "../../../../packages/ui/src/task-menu.ts";
-import { unconfirmed } from "../../../../packages/ui/src/task-model.ts";
+import { unconfirmed, unsure } from "../../../../packages/ui/src/task-model.ts";
 import { forgetDeletedTask } from "../deleted-task.ts";
 import { draftKey } from "../drafts.ts";
 import { TaskVisit, useOpenedOn } from "../gateway-read.ts";
@@ -108,6 +107,7 @@ import {
   type SettleCircle as CircleState,
   type TaskSheet,
 } from "../presentation/task-actions.ts";
+import { useCurrent } from "../presentation/kept.ts";
 import type { MenuActions } from "../presentation/chat-menu.ts";
 import { useRuntime } from "../runtime.ts";
 import type { PhoneClient } from "../engine.ts";
@@ -140,14 +140,14 @@ type Notice = {
 
 type NameRequest = {
   sessionId: string;
-  botId: string;
   at: GatewayStamp;
   notice?: Pick<Notice, "text" | "tone">;
 };
 type NameRequests = ReadonlyMap<string, NameRequest>;
+type RequestsByBot = ReadonlyMap<string, NameRequests>;
 
 // A list can close before an answer. Its result stays here until that list shows it.
-const namingByClient = new WeakMap<PhoneClient, Store<NameRequests>>();
+const namingByClient = new WeakMap<PhoneClient, Store<RequestsByBot>>();
 
 /** A line with Restore that a list left behind, for the next list of the bot's tasks. */
 type Handed = { botId: string; at: GatewayStamp; notice: Notice; until: number };
@@ -192,12 +192,36 @@ function putRename(
   store.set(next);
 }
 
-function taskNameRequests(client: PhoneClient): Store<NameRequests> {
+function taskNameRequests(client: PhoneClient): Store<RequestsByBot> {
   const existing = namingByClient.get(client);
   if (existing) return existing;
-  const created = createStore<NameRequests>(new Map());
+  const created = createStore<RequestsByBot>(new Map());
   namingByClient.set(client, created);
   return created;
+}
+
+function putNameRequest(
+  store: Store<RequestsByBot>,
+  botId: string,
+  key: string,
+  request: NameRequest | null,
+) {
+  const next = new Map(store.get());
+  const requests = new Map(next.get(botId));
+  if (request) requests.set(key, request);
+  else requests.delete(key);
+  if (requests.size) next.set(botId, requests);
+  else next.delete(botId);
+  store.set(next);
+}
+
+export function useTaskNames() {
+  const { client } = useRuntime();
+  const { sheets } = renameSheets(client);
+  const pending = taskNameRequests(client);
+  const renames = useSyncExternalStore(sheets.subscribe, sheets.get);
+  const requests = useSyncExternalStore(pending.subscribe, pending.get);
+  return (id: string) => ({ shared: renames.get(id), nameRequests: requests.get(id) });
 }
 
 function matchesNameRequest(
@@ -222,15 +246,7 @@ export type HeldRow = {
  * A bot's task actions on its list. `openKey` is the task whose chat shows beside the list;
  * `onTaskGone` takes the person back to the list when this phone archived or deleted it.
  */
-export function useTaskActions({
-  state,
-  bot,
-  now,
-  openKey,
-  onTaskGone,
-  onOpenBeside,
-  onOpen,
-}: {
+type TaskList = {
   state: ClawtrateState;
   bot: Bot;
   /** The list's clock, for the archived rows' times. */
@@ -240,6 +256,31 @@ export function useTaskActions({
   onOpenBeside?: ((task: Task) => void) | undefined;
   /** Opens a task's chat: a settled row reopens its task and opens it, as the desktop's does. */
   onOpen?: ((key: string) => void) | undefined;
+};
+
+export function useTaskActions(options: TaskList) {
+  const { client } = useRuntime();
+  const { sheets } = renameSheets(client);
+  const pending = taskNameRequests(client);
+  const { id } = options.bot;
+  const shared = useSyncExternalStore(sheets.subscribe, () => sheets.get().get(id));
+  const nameRequests = useSyncExternalStore(pending.subscribe, () => pending.get().get(id));
+  return useHostedTaskActions({ ...options, shared, nameRequests });
+}
+
+export function useHostedTaskActions({
+  state,
+  bot,
+  now,
+  openKey,
+  onTaskGone,
+  onOpenBeside,
+  onOpen,
+  shared,
+  nameRequests,
+}: TaskList & {
+  shared: SharedRename | undefined;
+  nameRequests: NameRequests | undefined;
 }) {
   const { send, redact, drafts, questions, attached, client } = useRuntime();
   const { scheme } = useTheme();
@@ -301,8 +342,7 @@ export function useTaskActions({
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [renames, setRenames] = useState<Renaming[]>([]);
-  const { sheets, names } = useMemo(() => renameSheets(client), [client]);
-  const shared = useSyncExternalStore(sheets.subscribe, () => sheets.get().get(bot.id));
+  const { sheets, names } = renameSheets(client);
   const setRenaming = (open: OpenRename | null) =>
     putRename(sheets, bot.id, open && { open, owner: owner.current, left: 0 });
   useEffect(() => {
@@ -321,8 +361,7 @@ export function useTaskActions({
         putRename(sheets, bot.id, { ...held, owner: rest.at(-1) ?? null, left: Date.now() });
     };
   }, [client, bot.id, sheets]);
-  const pendingNames = useMemo(() => taskNameRequests(client), [client]);
-  const nameRequests = useSyncExternalStore(pendingNames.subscribe, pendingNames.get);
+  const pendingNames = taskNameRequests(client);
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
   // Archived tasks this phone deleted or restored: gone from the group at once.
   const [gone, setGone] = useState<ReadonlyMap<string, number | null>>(() => new Map());
@@ -406,12 +445,11 @@ export function useTaskActions({
   useEffect(() => {
     if (!mounted.current || notice || !stillOn(opened, client.store.get().connection)) return;
     // Read the store at the point of claiming so two lists can never show the same result.
-    const current = pendingNames.get();
+    const current = pendingNames.get().get(bot.id);
+    if (!current) return;
     for (const [key, request] of current) {
-      if (!request.notice || request.botId !== bot.id || !sameStamp(request.at, opened)) continue;
-      const remaining = new Map(current);
-      remaining.delete(key);
-      pendingNames.set(remaining);
+      if (!request.notice || !sameStamp(request.at, opened)) continue;
+      putNameRequest(pendingNames, bot.id, key, null);
       tell(request.notice);
       break;
     }
@@ -421,7 +459,13 @@ export function useTaskActions({
     try {
       await action();
     } catch (failure) {
-      tell({ text: `Couldn't ${what}. ${refusalWords(failure, redact)}`, tone: "danger" });
+      const lost =
+        unsure(failure) ||
+        (failure instanceof Error && failure.message === CONNECTION_CHANGED_AFTER_SEND);
+      const text = lost
+        ? unconfirmed(engineMachine(client.store.get().connection))
+        : `Couldn't ${what}. ${refusalWords(failure, redact)}`;
+      tell({ text, tone: "danger" });
     }
   };
   /** Why a choice opened on `at` sends nothing now: the list gone, behind, elsewhere, or reading only. */
@@ -528,20 +572,10 @@ export function useTaskActions({
   };
 
   const pin = (task: Task, pinned: boolean, at: GatewayStamp) =>
-    void (async () => {
-      try {
-        await send({ type: "pinTask", key: task.key, pinned, stamp: at });
-        say(pinned ? TASK_SAID.pinned(task.title) : TASK_SAID.unpinned(task.title));
-      } catch (failure) {
-        const text =
-          failure instanceof Error &&
-          (failure.name === "OutcomeUnknownError" ||
-            failure.message === CONNECTION_CHANGED_AFTER_SEND)
-            ? unconfirmed(engineMachine(client.store.get().connection))
-            : `Couldn't ${TASK_FAILED.pin(pinned)}. ${refusalWords(failure, redact)}`;
-        tell({ text, tone: "danger" });
-      }
-    })();
+    void run(TASK_FAILED.pin(pinned), async () => {
+      await send({ type: "pinTask", key: task.key, pinned, stamp: at });
+      say(pinned ? TASK_SAID.pinned(task.title) : TASK_SAID.unpinned(task.title));
+    });
 
   const visit = useContext(TaskVisit);
   const mark = (task: Task, unread: boolean, at: GatewayStamp) =>
@@ -560,7 +594,7 @@ export function useTaskActions({
   const regenerate = async (held: HeldTask, at: GatewayStamp) => {
     const { key, sessionId } = held;
     if (!sessionId) return tell({ text: W.taskChanged, tone: "danger" });
-    const current = pendingNames.get().get(key);
+    const current = pendingNames.get().get(bot.id)?.get(key);
     if (!current?.notice && matchesNameRequest(current, sessionId, at)) return;
     const connection = client.store.get().connection;
     if (
@@ -569,8 +603,8 @@ export function useTaskActions({
       !sameStamp(at, gatewayStamp(connection))
     )
       return tell({ text: W.connectionChanged, tone: "danger" });
-    const request = { sessionId, botId: bot.id, at };
-    pendingNames.update((all) => new Map(all).set(key, request));
+    const request = { sessionId, at };
+    putNameRequest(pendingNames, bot.id, key, request);
     setNotice(null);
     say(W.regeneratingName);
 
@@ -591,17 +625,12 @@ export function useTaskActions({
     } finally {
       clearTimeout(timer);
     }
-    pendingNames.update((all) => {
-      if (all.get(key) !== request) return all;
-      const next = new Map(all);
-      if (feedback) next.set(key, { ...request, notice: feedback });
-      else next.delete(key);
-      return next;
-    });
+    if (pendingNames.get().get(bot.id)?.get(key) === request)
+      putNameRequest(pendingNames, bot.id, key, feedback ? { ...request, notice: feedback } : null);
   };
 
   const regenerating = (task: Task) => {
-    const request = nameRequests.get(task.key);
+    const request = nameRequests?.get(task.key);
     return (
       !request?.notice &&
       stillOn(opened, state.connection) &&
@@ -690,7 +719,7 @@ export function useTaskActions({
                 if (waiting) await putBack(task.key, at, waiting);
                 await act(true, held);
               } catch (failure) {
-                if (waiting) askStop();
+                if (waiting && !unsure(failure)) askStop();
                 throw failure;
               }
             }),
@@ -959,6 +988,9 @@ export function useTaskActions({
     }
   };
 
+  // A kept row acts on the offer it showed, with the list's current visit and callbacks.
+  const latestActions = useCurrent({ choose, tapCircle })!;
+
   /** A listed task's row: held, its sheet; with VoiceOver, the same choices as actions. */
   const row = (task: Task, unread: boolean): HeldRow => {
     const actions = heldTaskActions(task, writes, liveWrite, tasks, engine);
@@ -987,7 +1019,7 @@ export function useTaskActions({
           if (offer !== at.target || !action) return;
           const why = notHere(at, action !== "copy" && action !== "beside");
           if (why) return tell({ text: why, tone: "danger" });
-          choose(action, held, unread, pinned, at);
+          latestActions.choose(action, held, unread, pinned, at);
         },
       },
       accessibilityActions: spokenActions.map((action) => ({
@@ -996,7 +1028,7 @@ export function useTaskActions({
       })),
       onAccessibilityAction: ({ nativeEvent }) => {
         const action = spokenActions.find((each) => each === nativeEvent.actionName);
-        if (action) choose(action, held, unread, pinned, at);
+        if (action) latestActions.choose(action, held, unread, pinned, at);
       },
     };
   };
@@ -1016,7 +1048,13 @@ export function useTaskActions({
             tone: "accent",
             onPress: () => {
               done();
-              choose("archive", heldListed(task), false, task.pinned === true, opened);
+              latestActions.choose(
+                "archive",
+                heldListed(task),
+                false,
+                task.pinned === true,
+                opened,
+              );
             },
           },
         ]
@@ -1046,13 +1084,31 @@ export function useTaskActions({
             checked.has(task.key),
           )
         : null;
-    return state && { key: task.key, title: task.title, state, onPress: () => tapCircle(task) };
+    return (
+      state && {
+        key: task.key,
+        title: task.title,
+        state,
+        onPress: () => latestActions.tapCircle(task),
+      }
+    );
   };
 
   return {
     row,
     swipe,
     circle,
+    rowInputs: (task: Task) => [
+      opened,
+      here,
+      writes,
+      liveWrite,
+      engine,
+      !!onOpenBeside,
+      checked.has(task.key),
+      // The main conversation can have a row before the engine lists it for Copy link.
+      task.isMain && linkOffered(task, tasks),
+    ],
     /** The title a row shows: a rename sent from here at once. */
     title: (task: Task) => shownTitle(task, renames),
     busy: (key: string) => busy.has(key),
@@ -1445,6 +1501,8 @@ function ArchivedGroup({
   const reading = useRef<object | null>(null);
   /** The rows shown are older than a read of them all that failed: the next press reads them all. */
   const behind = useRef(false);
+  /** Show more was pressed: a list that grows by itself never moves VoiceOver. */
+  const pressed = useRef(false);
   // The first row a press added, which VoiceOver goes to once it is drawn.
   const [firstAdded, setFirstAdded] = useState<string | null>(null);
   const added = useRef<ComponentRef<typeof Pressable>>(null);
@@ -1477,7 +1535,7 @@ function ArchivedGroup({
         const pages = next.pages + 1;
         next = { ...next, tasks: [...next.tasks, ...page.tasks], more: page.more, pages };
       }
-      if (list && next.pages > list.pages) {
+      if (pressed.current && list && next.pages > list.pages) {
         const before = new Set(list.tasks.map((task) => task.key));
         setFirstAdded(next.tasks.find((task) => !before.has(task.key))?.key ?? null);
       }
@@ -1497,6 +1555,7 @@ function ArchivedGroup({
       setNotAdded(stay ? why : null);
     }
     reading.current = null;
+    pressed.current = false;
     setAdding(false);
   };
   const readAgain = useEffectEvent((on: GatewayStamp) => void readPages(null, on));
@@ -1508,10 +1567,11 @@ function ArchivedGroup({
     };
     // `at` is read again when `reads` changes, which names it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, send, redact, bot.id, keys, goneKeys, kinds, reads]);
+  }, [open, send, redact, bot.id, bot.archivedTasks, keys, goneKeys, kinds, reads]);
   const addOlder = () => {
     if (!list || !at) return;
     wanted.current = list.pages + 1;
+    pressed.current = true;
     setAdding(true);
     setNotAdded(null);
     // A read under way goes on to the page wanted now, and a second press asks for the same one.

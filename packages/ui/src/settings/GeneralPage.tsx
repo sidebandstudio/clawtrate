@@ -7,9 +7,8 @@ import { useClawtrateState, useCommand } from "../bridge.tsx";
 import { TimerIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { machineName } from "../format.ts";
-import { ABOUT_YOU } from "../memory/memory-groups.ts";
+import { ABOUT_YOU, ABOUT_YOU_ROW_LINE, factsWord } from "../memory/memory-groups.ts";
 import { unmarkedChangeWords } from "../others-chat-words.ts";
-import { ABOUT_YOU_ROW_LINE, factsWord } from "./AboutYouPage.tsx";
 import { AboutYouIcon } from "./page-icons.tsx";
 import {
   SettingsCard,

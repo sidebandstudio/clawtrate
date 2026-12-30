@@ -41,6 +41,13 @@ An Owner may invite anyone as Owner, Manager or Member. A Manager may invite Mem
 
 An invite gives no one the subscription's sign-in or keys.
 
+## An engine that was copied
+
+- **It asks, and only when both marks changed** (#7319; `packages/engine/src/copied.ts`). A copy with its bots at work beside the first one does everything twice, and nobody sees why. But a person whose Mac came back from a repair should never be asked where their bots live. So the folder and the Mac must both be others, and where one of them can't be told the engine doesn't ask.
+- **The copy is the one that changes.** The old Mac can't be told of it, may be off, and may be the one the phone talks to. So it keeps its id, its key and its devices, and the copy takes new ones as soon as it is found, before the question: no app ever meets two engines by one id.
+- **The question is a card above the chats, not a page in their place** (`CopiedCard.tsx`). A person who isn't sure can look into a chat first. The strip that stands there otherwise gives way, so one thing asks at a time, and what is typed stays while Send waits for the answer.
+- **What waited isn't run after a yes either.** The first engine may have done it since. The person sees that in the chat and can send it again.
+
 ## Versions
 
 | Component                       | Version                      | Notes                                                                                                                                                                                                                      |
@@ -581,6 +588,18 @@ A picture drawn in the conversation, a bot's or one a person sent, has a menu on
 - **The Simulator checks.** Maestro can drive the app over SSH without a Simulator window or a new native test target. Expo regenerates the native project. [The runner](../apps/mobile/scripts/check.ts) records its device before creating it and checks its name and identifier before removing it. It runs Vitest and Maestro in their own process group so an interrupt stops both. If cleanup fails, the record stays for the next run. The checks use a temporary engine with a [scripted agent](../apps/mobile/simulator/engine-fixture.ts). A loopback proxy can drop and restore connections. The runner disables Maestro's update check and directs its API requests to a closed local port.
 - **The parity check knows the platforms.** A check under `apps/mobile/` is an iOS check and any other is a desktop check (`test/parity.ts`): a `both` row is `done` only when both name it, an `iOS` row needs an iOS check, `desktop done` and `desktop` rows a desktop one. The Simulator checks are listed (not run) by `pnpm test`.
 - **Simulator CI.** Running the full suite for every change to shared code kept other Mac jobs waiting for hours. The [iOS workflow](../.github/workflows/ios.yml) runs one short job for pull requests that touch the app, workflow, core or engine packages, or files the checks load. A change in `packages/ui` alone starts none: the phone takes only words and small functions from it, which the phone app's unit tests and the daily run cover. Edits confined to stand-alone unit tests run on Linux and leave the Simulator free. The daily run on `main` splits the suite across fifteen phone jobs and two Duo jobs. Each has 180 minutes including the build and setup. The last phone job picks up new phone checks. A failed daily run stays in one issue until a later run passes. See [the iPhone guide](development/ios.md) to run a job or check sooner.
+
+## The live picture in the chat
+
+While a bot uses the Mac, its chat shows a small live picture and a short status in the running line's place (#7267; `packages/ui/src/work/LiveComputer.tsx`).
+
+- **A person sees what their bot sees, while it sees it.** The picture comes only once the bot itself was given one in this run (`sawMac`), and goes with Stop, a locked screen, ten seconds of other work and the end of the run. Opening a chat is no reason to look. Each picture belongs to one connection and one chat, and to the run it was asked for in, and none is asked for while nobody can see it.
+- **It shows by itself on the owner's paired Mac too.** A bot often works on a Mac without a screen, and there the picture is the only way to see it. Who may ask for it is the engine's rule for `computer.view`, unchanged.
+- **A row outside the window asks for nothing.** The visible row shares one reader with the Computer tab. A lock clears the picture and input when reported, even during a handoff. An engine that cannot verify which run owns a frame shows it only in the Computer tab. If the Mac stops answering, a picture expires three seconds after the request.
+- **Whoever records or shares their screen shares the picture with it.** One press hides it in that chat on that device until the person presses Show. Each chat has its own preference so another window can’t overwrite the choice by hiding a different chat.
+- **No frame without a picture.** Until one has come, and when one can't, the running line stands there as before.
+- **The view says that Clawtrate doesn't save the picture, not that nothing is kept.** The bot's own screenshots go to its agent program, which may keep them, and macOS may swap memory to its disk.
+- **Once a person had control of another Mac, only they close its full view.** The run may end, somebody may press Stop or the connection may drop: the picture goes and nothing is sent, but the view stays and keeps the keyboard. It never shows the Mac again, since by then another bot may use it. What they type for the Mac must not land in the chat's message box.
 
 ## Windows computer use stays off
 

@@ -16,6 +16,7 @@
   "e2e-engine/bot-copy.spec.ts": 3.4,
   "e2e-engine/bot-delete.spec.ts": 6,
   "e2e-engine/bot-edit.spec.ts": 7.3,
+  "e2e-engine/bot-elsewhere.spec.ts": 4.4,
   "e2e-engine/bot-file.spec.ts": 30,
   "e2e-engine/bot-instructions.spec.ts": 3.8,
   "e2e-engine/bot-job.spec.ts": 9.8,

@@ -7,6 +7,7 @@ import {
   type ArchivedTask,
   type Task,
 } from "@clawtrate/core";
+import { unsure } from "./task-model.ts";
 
 /** A task's run is active: archiving or deleting it stops the run first. */
 export function isActive(task: Pick<Task, "status">): boolean {
@@ -223,7 +224,8 @@ export const RAIL_NOTICE_MS = { action: 6800, alone: 2800 } as const;
 /** A refusal in the notice's words. */
 export function couldnt(what: string, failure: unknown): string {
   const message = failure instanceof Error ? failure.message : String(failure);
-  return `Couldn't ${what}. ${message}`;
+  // It may have worked: only the engine's own words are true then.
+  return unsure(failure) ? message : `Couldn't ${what}. ${message}`;
 }
 
 /**

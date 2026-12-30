@@ -31,6 +31,9 @@ import type { NativeStackNavigationOptions } from "@react-navigation/native-stac
 import { ConversationList } from "../src/screens/ConversationList.tsx";
 import { NavBarScreen } from "../src/components/NavBar.tsx";
 import { ScreenFrame } from "../src/components/ScreenFrame.tsx";
+import { plainBot } from "./fixtures/plain-state.ts";
+import { task } from "./fixtures/run-model.ts";
+import * as taskActions from "../src/components/TaskActions.tsx";
 import { homeWork } from "../src/lists.ts";
 import { LIGHT } from "../src/theme/tokens.ts";
 import { Dot } from "../src/components/ui.tsx";
@@ -409,6 +412,31 @@ const choose = (shown: HeldMenuShown | Sheet, words: string) =>
         expect(index, words).toBeGreaterThanOrEqual(0);
         shown.choose(index);
       });
+
+it("#8286: Home draws 40 bots with 1,500 tasks and only the bot being renamed redraws its actions", async () => {
+  const made = await phone();
+  const bots = Array.from({ length: 40 }, (_, i) => plainBot(`bot${i}`, `Bot ${i}`));
+  const tasksByBot = Object.fromEntries(
+    bots.map(({ id }, index) => [
+      id,
+      Array.from({ length: index < 20 ? 38 : 37 }, (_, i) =>
+        task({ botId: id, key: `${id}-${i}`, sessionId: `s-${id}-${i}`, updatedAt: 100 - i }),
+      ),
+    ]),
+  );
+  made.chat.me.client.store.update((state) => ({ ...state, bots, tasksByBot }));
+  const drawn = await draw(made, { work: { allTasks: false, start: () => {}, toggle: () => {} } });
+  const other = one(drawn, "recent-bot1-0").props.onPress;
+  const actions = vi.spyOn(taskActions, "useHostedTaskActions");
+  try {
+    await heldMenu(one(drawn, "recent-bot0-0"))!.choose("Rename");
+    expect(one(drawn, "rename-field").props.value).toBe("bot0-0");
+    expect(actions.mock.calls.map(([{ bot }]) => bot.id)).toEqual(["bot0"]);
+    expect(one(drawn, "recent-bot1-0").props.onPress).toBe(other);
+  } finally {
+    actions.mockRestore();
+  }
+});
 
 describe("Computer use on Home", () => {
   async function home() {

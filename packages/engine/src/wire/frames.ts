@@ -2541,7 +2541,8 @@ export interface AgentRequest {
   taskId: string;
   kind: "question" | "approval";
   prompt: string;
-  options: { id: string; label: string }[];
+  /** `description`: what the bot's program says of a question's choice. */
+  options: { id: string; label: string; description?: string }[];
   /** open, answered, skipped, or closed when its turn ended first (an approval; a question stays open). */
   status: string;
   /**
@@ -4851,6 +4852,18 @@ export interface Shell {
   /** The devices waiting for a yes, to a connection with `manage`; absent while none would wait. */
   joining?: ShellJoining;
   /**
+   * While this engine is a copy of one from another computer whose bots don't work here
+   * (`copied.answer`): it is open to read, runs nothing and refuses what would change it.
+   */
+  copied?: CopiedState;
+  /**
+   * To the app that started this engine alone, once it is such a copy, whatever the answer: the id of
+   * the engine it was copied from. That app was copied with it and kept what was typed under that id.
+   */
+  copiedFrom?: string;
+  /** With it: a phone was connected to the first engine, and still is. */
+  copiedPhones?: true;
+  /**
    * While an update an app asked for waits for turns to end before it restarts the engine
    * (`engine.update`); absent otherwise, and from an engine from before it. It goes once the wait
    * ends, the restart next, or once the update ends.
@@ -4888,6 +4901,12 @@ export interface Shell {
    */
   ownersAlone?: true;
 }
+
+/**
+ * A copied engine whose bots don't work on its computer: `asking` until the person has said whether
+ * they do, and `not-here` once they said no, which `copied.answer` can still change.
+ */
+export type CopiedState = "asking" | "not-here";
 
 /** The devices waiting for a yes, as connected devices are shown them. Any of them may say no. */
 export interface ShellJoining {
@@ -5367,6 +5386,12 @@ export type ServerFrame =
        * disconnected (`connection.disconnect.ask`). Absent from an engine from before it.
        */
       google?: GoogleOffer;
+      /**
+       * The last event this record had when private answers were changed to "Answered". Absent
+       * where none were. An app that keeps chats of an engine lets go of them once this is
+       * another number than it was.
+       */
+      wordsRemoved?: number;
       replyQuotes?: true;
       /** A quote may say `tags`: an app counts the old way for an engine without it. */
       quoteTags?: true;
@@ -5390,6 +5415,8 @@ export type ServerFrame =
       sendsAtReset?: true;
       /** Create receipts can be read and updates and removals honour ifChange. */
       routineGuards?: true;
+      /** A person can schedule a message in a bot team's own chat (`checkin.team.create`). */
+      teamRoutines?: true;
       routineSkip?: true;
       /** A bot here has `check_bot`, so one can be asked to fix what Get help found. */
       checksBots?: true;
@@ -5455,6 +5482,8 @@ export type ServerFrame =
       copySource?: true;
       /** A message sent with retryOn runs only on the named computer and subscription. */
       retryTargets?: true;
+      /** Protected, individually cancellable skill questions on agent.ask. */
+      skillSamples?: true;
       /**
        * A person's message that waits for a run goes on the computer, subscription and model its bot
        * had as it was sent, or asks (`Turn.meantFor`, answered with `queued.send-with`). An engine

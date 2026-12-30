@@ -23,12 +23,19 @@ beforeEach(() => storage.clear());
 const BOTS = { here: ["zed", "ada"], studio: ["yan", "ben"] };
 type Where = keyof typeof BOTS;
 
-function windowOn(on: Where): ClawtrateState {
+function windowOn(on: Where, studioOrder?: string[]): ClawtrateState {
   const homes = (Object.keys(BOTS) as Where[]).map((id): BotHome => {
-    const names = BOTS[id];
+    const pinned = id === "studio" && studioOrder;
+    const names = pinned ? [...BOTS[id], "pip"] : BOTS[id];
     return {
       ...{ id, name: id, kind: id === "here" ? "here" : "code", gatewayId: `engine-${id}` },
       ...{ current: id === on, connected: true },
+      ...(pinned && {
+        sidebar: {
+          status: "ok" as const,
+          prefs: { pins: ["pip"], hidden: [], sections: [], order: pinned },
+        },
+      }),
       bots: names.map((name) => ({ id: name, name, theme: null }) as Bot),
       tasksByBot: Object.fromEntries(
         names.map((name, at) => [
@@ -53,6 +60,7 @@ function windowOn(on: Where): ClawtrateState {
       ...{ canOperate: true, canManage: true },
     },
     discovery: { ...initialState.discovery, status: "ready", botsRead: read, tasksRead: read },
+    ...(home.sidebar && { sidebar: home.sidebar }),
     bots: home.bots,
     tasksByBot: home.tasksByBot,
     botHomes: homes,
@@ -72,8 +80,8 @@ function RailOnState() {
   });
 }
 
-async function draw(on: Where) {
-  let state = windowOn(on);
+async function draw(on: Where, studioOrder?: string[]) {
+  let state = windowOn(on, studioOrder);
   const listeners = new Set<() => void>();
   const bridge = {
     getState: () => state,
@@ -110,9 +118,9 @@ async function draw(on: Where) {
       await act(async () => (row.props.onContextMenu as (event: object) => void)(event));
       await choose(label);
     },
-    use: (next: Where) =>
+    use: (next: Where, order = studioOrder) =>
       act(async () => {
-        state = windowOn(next);
+        state = windowOn(next, order);
         for (const told of listeners) told();
       }),
     end: () => act(async () => tree.unmount()),
@@ -142,6 +150,21 @@ it("#7425: sorts chosen for each computer before give way to the one of the comp
   await list.use("studio");
   expect(list.sorted()).toBe("Sort bots: Recent activity");
   expect(list.order()).toEqual(["zed", "ada", "yan", "ben"]);
+  await list.end();
+});
+
+it("#8085: moving a bot keeps the other computer's displayed order alongside its shared pins until it has an order", async () => {
+  vi.stubGlobal("CSS", { escape: (text: string) => text });
+  onTestFinished(() => void vi.unstubAllGlobals());
+  const list = await draw("here", []);
+  await list.sortBy("Name");
+  expect(list.order()).toEqual(["pip", "ada", "zed", "ben", "yan"]);
+  await list.move("ada", "Move down");
+  expect(list.order()).toEqual(["pip", "zed", "ada", "ben", "yan"]);
+  await list.use("studio");
+  expect(list.order()).toEqual(["pip", "zed", "ada", "ben", "yan"]);
+  await list.use("here", ["yan", "ben"]);
+  expect(list.order()).toEqual(["pip", "zed", "ada", "yan", "ben"]);
   await list.end();
 });
 

@@ -7,7 +7,13 @@ import { cutAtWord } from "../tasks/commands.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { answersReply, cameBack, MAX_TASK_CHAIN } from "./record.ts";
 import { keysReviewed } from "./key-review.ts";
-import { type OutgoingFile, outgoingParts, readOutgoing, takeOutgoing } from "./outgoing.ts";
+import {
+  MESSAGE_THERE,
+  type OutgoingFile,
+  outgoingParts,
+  readOutgoing,
+  takeOutgoing,
+} from "./outgoing.ts";
 import { chatGoing } from "../turns/chat-note.ts";
 import type { StoredEvent } from "../types.ts";
 import {
@@ -143,7 +149,10 @@ function recipient(context: ToolContext, bot: string, withFiles: boolean) {
   if (target.id === context.botId) return { refused: "You cannot message yourself." };
   if (target.status !== "ready") return { refused: whyNotReady(target) };
   if (withFiles && target.worksOn !== null) {
-    return refuse(filesElsewhere(target.name), { why: "to-elsewhere" });
+    if (context.elsewhere || !context.takesBotFiles?.(target.worksOn)) {
+      return refuse(filesElsewhere(target.name), { why: "to-elsewhere" });
+    }
+    return { target, carrier: MESSAGE_THERE };
   }
   if (withFiles && !botCanReceive(context.botsRoot, target.id)) {
     return refuse(`Files can't be put in ${target.name}'s folder. Nothing was sent.`, {
@@ -156,7 +165,7 @@ function recipient(context: ToolContext, bot: string, withFiles: boolean) {
 /** Why nothing goes out once the call's run is over. */
 const RUN_OVER = "This run was stopped or ended first. Nothing was sent.";
 
-/** Why a message to a bot that works on another computer carries no files. */
+/** An older computer would tell the bot the person sent these files. */
 const filesElsewhere = (name: string): string =>
   `${name} works on another computer. Files can't go with a message there yet.`;
 
@@ -203,8 +212,15 @@ export const messageBot = defineTool({
           "doesn't send it.",
       ),
   },
-  async outgoing({ files = [] }, context) {
-    return files.length === 0 ? undefined : readOutgoing(context, files);
+  async outgoing({ bot, files = [] }, context) {
+    if (files.length === 0) return undefined;
+    const target = context.record.view((state) => botNamed(state.bots(), bot));
+    return readOutgoing(
+      context,
+      files,
+      undefined,
+      target?.worksOn != null ? MESSAGE_THERE : undefined,
+    );
   },
   sends({ bot }, { record, taskId, turnId }) {
     return record.view((state) => {
@@ -240,9 +256,12 @@ export const messageBot = defineTool({
             files !== undefined,
           );
         // Refused before any bytes are kept, unless an earlier attempt sent these very files.
-        const refused = why() === undefined ? undefined : why(await readOutgoing(context, paths));
+        const refused =
+          why() === undefined
+            ? undefined
+            : why(await readOutgoing(context, paths, undefined, to.carrier));
         if (refused !== undefined) return refuse(refused);
-        taken = await takeOutgoing(context, paths);
+        taken = await takeOutgoing(context, paths, to.carrier);
         await keysReviewed(
           context,
           taken.files.map(({ hash, size }, at) => ({
@@ -255,7 +274,8 @@ export const messageBot = defineTool({
         if ("refused" in current) return refuse(current.refused);
         if (
           current.target.botSequence !== target.botSequence ||
-          current.target.name !== target.name
+          current.target.name !== target.name ||
+          current.target.worksOn !== target.worksOn
         )
           return refuse("That bot changed. Nothing was sent.");
         // Reading them takes time: nothing goes out for a run that was stopped or ended meanwhile.

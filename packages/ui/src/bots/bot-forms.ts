@@ -23,6 +23,7 @@ export type PickedModel = {
 export type BotForm = {
   id: string;
   name: string;
+  typedName?: boolean;
   job: string;
   request: string;
   permissions?: "full" | "ask";
@@ -101,8 +102,9 @@ function formIn(value: Record<string, unknown>, id: string): Omit<BotForm, "at">
   ];
   return {
     id,
-    // The name first setup suggests is nobody's words.
-    name: text(name) && name !== FIRST_BOT_NAME ? name : "",
+    // New bot can have the same name typed in it as first setup suggests.
+    name: text(name) && (name !== FIRST_BOT_NAME || value.typedName === true) ? name : "",
+    ...(name === FIRST_BOT_NAME && value.typedName === true && { typedName: true }),
     job: text(job) ? job : "",
     request: text(request) ? request : "",
     ...((permissions === "ask" || permissions === "full") && { permissions }),

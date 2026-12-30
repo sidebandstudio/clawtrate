@@ -213,7 +213,11 @@ export type OpenClawBot = {
   chats: OpenClawChat[];
 };
 
+/** One warning for the whole home, independent of which bots the person chooses. */
+export type RoutineWarning = "unchecked" | { withoutBot: number };
+
 export type OpenClawHome = {
+  routineWarning?: RoutineWarning;
   dir: string;
   id: string;
   /** The OpenClaw version that last wrote `openclaw.json`. */

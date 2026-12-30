@@ -63,8 +63,8 @@ export const BACKGROUND_WORDS = {
   openLoginItems: "Open Login Items",
   held: "Your bots on this Mac couldn't finish updating",
   heldWhy: {
-    failing: "The new version didn't start. Your data is as it was before the update.",
-    "no-copy": "Your data couldn't be backed up first, so nothing was changed.",
+    failing: "The new version didn't start. Your data was put back.",
+    "no-copy": "Your data couldn't be backed up first, so the update wasn't installed.",
   },
   heldBack: (to: string) => `You can go back to version ${to}.`,
   /** Its next start tries the update again. */

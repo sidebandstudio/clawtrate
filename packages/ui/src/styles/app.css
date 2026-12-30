@@ -1887,6 +1887,9 @@ button.thread-link:hover {
   font-size: var(--text-sm);
   color: var(--text);
 }
+.load-note[data-tone="quiet"] {
+  background: var(--bg-bubble);
+}
 
 .list-note {
   margin: 6px 0 0;

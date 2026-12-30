@@ -531,6 +531,31 @@ export function briefCommands(
           ? (receipts.get(command.commandId) ?? null)
           : null,
       );
+    // A message scheduled in a bot team's chat: kept in the chat it names, with its receipt.
+    if (command.type === "readTeamRoutine")
+      return Promise.resolve(
+        routineBlocked(get().connection, command) ? null : { guard: "7a".repeat(32) },
+      );
+    if (command.type === "createTeamRoutine") {
+      const blocked = routineBlocked(get().connection, command);
+      if (blocked) return Promise.resolve(blocked);
+      const { taskId, commandId, input } = command;
+      const like = fixtureBriefRoutine(Date.now());
+      for (const of of ["purpose", "reads", "deliver", "lastTurn"] as const) delete like[of];
+      const routine: Routine = {
+        ...{ ...like, ...input },
+        id: `routine-team-${++made}`,
+        sharedSessionKey: taskId,
+        nextRunAt: nextBriefAt(input.schedule, Date.now()),
+        ...{ lastRunAt: null, lastStatus: null },
+      };
+      return later({ status: "saved", routine }, () => {
+        receipts.set(commandId, routine.id);
+        const now = get();
+        const routines = [...now.routines.routines, routine];
+        set({ ...now, routines: { ...now.routines, routines } });
+      });
+    }
     if (!isBriefCommand(command)) return undefined;
     const state = get();
     if (state.connection.briefs !== true) return Promise.reject(NOT_AVAILABLE());

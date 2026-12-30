@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { REMOVED_THROUGH } from "./earlier-answers.ts";
 import { pageCalls } from "./calls/record.ts";
 import { readMeta, writeMeta } from "./schema.ts";
 import { stmt } from "./statements.ts";
@@ -322,7 +323,13 @@ export function snapshot(db: DatabaseSync, taskId: string, limit?: number): Snap
  */
 export function follow(db: DatabaseSync, cursor: FollowCursor): FollowResult {
   const gone = db.prepare("SELECT 1 FROM tasks WHERE id = ?").get(cursor.taskId) === undefined;
-  if (gone || cursor.after < prunedThrough(db) || cursor.after > headSequence(db)) {
+  const removed = Number(readMeta(db, REMOVED_THROUGH) ?? -1);
+  if (
+    gone ||
+    cursor.after < prunedThrough(db) ||
+    cursor.after <= removed ||
+    cursor.after > headSequence(db)
+  ) {
     return { mode: "snapshot", snapshot: snapshot(db, cursor.taskId, cursor.limit) };
   }
   const gap = db

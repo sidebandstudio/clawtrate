@@ -134,6 +134,82 @@ const sentLinks = (me: Peer, key: string) =>
     .filter((item) => item.role === "user")
     .map((item) => item.links ?? []);
 
+async function resume(me: Peer, key: string) {
+  me.clock.advance(3_600_000);
+  me.client.retry();
+  await until(
+    me.client,
+    (state) =>
+      state.connection.status === "connected" &&
+      state.transcripts[key]?.status === "ready" &&
+      !state.transcripts[key]?.behind,
+  );
+  return me.sockets.at(-1)!.sent.filter((frame) => frame.t === "follow" && frame.taskId === key);
+}
+
+it("#8368: a sent link opens again after a reconnect once its task was restored elsewhere", async () => {
+  const { me, key, others } = await tasks(2);
+  await send(me, key, "Look", await chips(me, others));
+  await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "completed");
+  for (const taskId of others) await me.client.command("task.archive", { taskId });
+  const reader = await peer(me.sockets[0]!.requested);
+  await reader.apply({ type: "openSession", key });
+  const states = () => sentLinks(reader, key)[0]?.map((link) => link.state);
+  await until(reader.client, () => states()?.length);
+  expect(states()).toEqual(["archived", "archived"]);
+
+  reader.client.pause();
+  expect(await resume(reader, key)).toEqual([
+    expect.objectContaining({ after: expect.any(Number) }),
+  ]);
+  reader.client.pause();
+  for (const taskId of others) await me.client.command("task.restore", { taskId });
+  expect(await resume(reader, key)).toHaveLength(1);
+  expect(states()).toEqual(["open", "open"]);
+});
+
+it("#8370: a draft link to a task beyond the first archive page is still archived", async () => {
+  const { address, clock } = await engine([]);
+  const writer = await peer(address);
+  const botId = await bot(writer);
+  const make = async (label: string) => (await writer.apply({ type: "newTask", botId, label })).key;
+  const key = await make("Garden");
+  const reader = await peer(address);
+  await until(reader.client, (state) => state.tasksByBot[botId]?.some((task) => task.key === key));
+  expect(await chips(reader, [key])).toHaveLength(1);
+  reader.client.pause();
+  await writer.client.command("task.archive", { taskId: key });
+  clock.advance(1000);
+  for (let i = 0; i < 50; i++) {
+    const taskId = await make("Bed " + i);
+    await writer.client.command("task.archive", { taskId });
+  }
+  reader.client.retry();
+  await until(
+    reader.client,
+    (state) => state.bots.find((bot) => bot.id === botId)?.archivedTasks === 51,
+  );
+  const first = await reader.apply({ type: "listArchived", botId });
+  expect(first.more).toBe(true);
+  expect(first.tasks.map((task) => task.key)).not.toContain(key);
+  await expect(
+    reader.apply({ type: "linkTasks", keys: [key], refuseUnlisted: true }),
+  ).rejects.toMatchObject({ linkState: "archived" });
+
+  // Restored while those pages are read: it is there again, so the send can go again.
+  const read = reader.client.read.bind(reader.client);
+  reader.client.read = async (kind, payload) => {
+    if (kind === "tasks.archived" && (payload as { after?: object }).after === undefined) {
+      await writer.client.command("task.restore", { taskId: key });
+      await until(reader.client, (state) => state.tasksByBot[botId]?.some((t) => t.key === key));
+    }
+    return read(kind, payload);
+  };
+  await expect(
+    reader.apply({ type: "linkTasks", keys: [key], refuseUnlisted: true }),
+  ).rejects.toThrow(LINKS_NOT_READ);
+});
+
 describe("a sent message's links, on the engine", () => {
   it("say what became of their threads, as the engine serves them when the task opens again", async () => {
     const { me, key, others } = await tasks(2);

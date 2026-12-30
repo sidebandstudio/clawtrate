@@ -265,6 +265,27 @@ it("#6512: saved answers stay available when the task is settled without reopeni
   expect((await chatsOf(me)).some((task) => task.id === taskId)).toBe(false);
 });
 
+it("#6512: a saved answer names its chat, and says when it is settled and this person can't restore it", async () => {
+  const e = await engine();
+  e.team();
+  const { me, kit, sam } = e.peers;
+  const { taskId, messageId } = e.answered(FROM.me);
+  e.done("task.rename", { taskId, title: "Seed order" }, FROM.me);
+  for (const peer of [me, kit, sam])
+    expect(await peer.call("message.save", { messageId, saved: true })).toMatchObject({ ok: true });
+  const read = async (peer: Peer) => {
+    const { value } = await request(peer, "messages.saved", {}, "read");
+    const { title, archivedTitle, cantChange } = (value as { answers: Frame[] }).answers[0]!;
+    return { title, archivedTitle, cantChange };
+  };
+  for (const peer of [me, kit, sam]) expect(await read(peer)).toEqual({ title: "Seed order" });
+  e.done("task.archive", { taskId }, FROM.me);
+  const settled = { title: "Seed order", archivedTitle: "Seed order" };
+  for (const peer of [me, kit]) expect(await read(peer)).toEqual(settled);
+  expect(await read(sam)).toEqual({ ...settled, cantChange: true });
+  expect(await request(sam, "task.restore", { taskId })).toMatchObject({ ok: false });
+});
+
 it("#6512: saved answers can only be removed by the save the reader saw, including within a clock tick", async () => {
   const e = await engine();
   const { messageId } = e.answered(FROM.me);

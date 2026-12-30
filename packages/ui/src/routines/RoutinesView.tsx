@@ -41,7 +41,6 @@ import { Menu, type MenuEntry } from "../Menu.tsx";
 import { Select, useAnnouncer } from "../bots/parts.tsx";
 import {
   DeleteRoutine,
-  deletesAtOnce,
   routineEntries,
   RunAtLimit,
   RunNoteLine,
@@ -71,6 +70,7 @@ import { Pictures } from "../Pictures.tsx";
 import { WorkLinksContext, type WorkLinks } from "../work/links.tsx";
 import { Markdown } from "../Markdown.tsx";
 import { Note } from "../bots/parts.tsx";
+import { CopiedRow, copiedRoutines } from "../CopiedCard.tsx";
 import { Calendar } from "./Calendar.tsx";
 import { WaitingChat } from "./WaitingChat.tsx";
 import { draftOf, MAX_NAME_CHARS, newDraft, onceAt } from "./draft.ts";
@@ -79,7 +79,7 @@ import { overWords } from "./over-words.ts";
 import { RECOVERY } from "./recovery-words.ts";
 import { RunNow } from "./RunNow.tsx";
 import { useRunReview } from "./RunReview.tsx";
-import { canManage, failedRunOffer, skipCommand, skipLabel } from "./runnable.ts";
+import { canManage, deletesAtOnce, failedRunOffer, skipCommand, skipLabel } from "./runnable.ts";
 import { ScheduleList, Templates } from "./Schedule.tsx";
 import { heldNotes, TeamRecovery, useTeamCheck } from "./TeamRecovery.tsx";
 import { templateDraft, type RoutineTemplate } from "./templates.ts";
@@ -1100,6 +1100,7 @@ export function RoutinesView({
   // Every way into a write passes here: below admin nothing opens.
   const admin = canManage(state.connection);
   const here = state.connection.computer ?? "this computer";
+  const noneRun = copiedRoutines(state);
   // A pause, a resume or a delete is said in the view's notice, with Undo, as Settle is.
   const notices = useActionRunner(announce);
   const runsRef = useRef<HTMLHeadingElement>(null);
@@ -1584,6 +1585,7 @@ export function RoutinesView({
             />
           </div>
         )}
+        {noneRun !== null && <CopiedRow connection={state.connection} line={noneRun} />}
         {deleted && (
           <Note tone="warn" testId="routine-deleted">
             <p role="status">
@@ -1919,11 +1921,13 @@ export function RoutinesView({
               </>
             )}
             {/* An engine inside this app runs routines only while the app is open. */}
-            {state.connection.scopes.includes("owner") && store.status === "loaded" && (
-              <p className="r-foot-note" data-testid="routines-local">
-                Routines on {here} run only while Clawtrate is open and {here} is awake.
-              </p>
-            )}
+            {state.connection.scopes.includes("owner") &&
+              store.status === "loaded" &&
+              noneRun === null && (
+                <p className="r-foot-note" data-testid="routines-local">
+                  Routines on {here} run only while Clawtrate is open and {here} is awake.
+                </p>
+              )}
           </>
         )}
       </div>

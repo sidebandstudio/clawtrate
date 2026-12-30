@@ -31,6 +31,7 @@ import {
 import { fileSize } from "../presentation/sent-files.ts";
 import { stampTime } from "../../../../packages/ui/src/format.ts";
 import { readFailedTitle } from "../../../../packages/ui/src/bots/knowledge-words.ts";
+import { watchMachine } from "../engine.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
@@ -54,7 +55,7 @@ function useThumbnail(file: ChatFile, taskKey: string, drawnOn: ShownStamp, visi
     if (key === null || artifactId === null || documentThumbnails.get(key) !== null) return;
     const row = createViewer();
     const connection = client.store.get().connection;
-    const source = { getState: client.store.get, subscribe: client.store.subscribe };
+    const source = { getState: client.store.get, subscribe: watchMachine(client.store) };
     const gone = () =>
       row.gone() || !samePreviewConnection(connection, source.getState().connection);
     void readBotFile(send, source, drawnOn, taskKey, artifactId, gone)
@@ -116,7 +117,7 @@ function usePreview(
     const shown = createViewer();
     active.current = shown;
     const stopRow = row.whenGone(shown.leave);
-    const source = { getState: client.store.get, subscribe: client.store.subscribe };
+    const source = { getState: client.store.get, subscribe: watchMachine(client.store) };
     const connection = source.getState().connection;
     const stopConnection = source.subscribe((state) => {
       if (!samePreviewConnection(connection, state.connection)) shown.leave();
@@ -216,7 +217,7 @@ function BotFile({
     if (view.busy || activePreview.current) return;
     setPreviewError(null);
     const shown = viewer.current;
-    const source = { getState: client.store.get, subscribe: client.store.subscribe };
+    const source = { getState: client.store.get, subscribe: watchMachine(client.store) };
     void saveBotFile(
       send,
       source,

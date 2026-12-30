@@ -180,6 +180,8 @@ function scriptedHost(first: ClawtrateState) {
       return () => (giveLink = null);
     },
     notifications: {
+      get: () => new Promise(() => {}),
+      subscribe: () => () => {},
       onUnreached: (listener: (homeId: string) => void) => {
         unreached = listener;
         return () => (unreached = null);

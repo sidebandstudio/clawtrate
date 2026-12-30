@@ -3,15 +3,12 @@
 // own group, each through the engine's items, saved as the person's. `useMemoryItems` holds the list
 // and what is done in it; Settings' page about the person (`AboutYouPage`) shows the profile with it.
 
-import {
-  gatewayStamp,
-  type ConnectionState,
-  type MemoryCut,
-  type MemoryEntry,
-  type MemoryFile,
-  type MemoryItems,
-  type MemoryScope,
-  type MemoryUnread,
+import type {
+  ConnectionState,
+  MemoryEntry,
+  MemoryFile,
+  MemoryItems,
+  MemoryUnread,
 } from "@clawtrate/core";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { usePageDraft, type DraftKind } from "../bots/page-drafts.ts";
@@ -23,6 +20,7 @@ import { PlusIcon } from "../icons.tsx";
 import { PageAction } from "../settings/parts.tsx";
 import { MemoryHead, MemoryList, MemoryText, NOTHING_SAVED } from "./BotMemory.tsx";
 import { BotNotes, NotePage } from "./BotNotes.tsx";
+import { PREVIEW_CONTEXT } from "./context-preview.ts";
 import { ContextPreview } from "./ContextPreview.tsx";
 import { noteMemoryChanged, useMemoryChanges } from "./memory-changes.ts";
 import {
@@ -46,24 +44,20 @@ import {
   tooLongLine,
   type MemoryNames,
 } from "./memory-groups.ts";
-import { NotPutBack, notPutBack, whoseMemory, wordsOf } from "./NotPutBack.tsx";
+import {
+  engineTooOld,
+  memoryEdits,
+  notPutBack,
+  sameItem,
+  whoseMemory,
+  type MemoryDraft as Draft,
+} from "./memory-edits.ts";
+import { NotPutBack } from "./NotPutBack.tsx";
 import { findSource, useChatOpener } from "./source-chat.ts";
 
-/**
- * An edit keeps the item it began from, in the version of its file it was listed in: listed again
- * without it, its form stays with the text. `source` is the item as its file held it, which the text
- * began as (#6382): null once the draft was put away, and missing in one an older app kept, whose
- * text began as the plain words on the page. That one can be copied, not saved.
- */
-type Edit = { item: MemoryEntry; text: string; source?: string | null };
-type Draft = Edit | { scope: "personal" | "bot"; text: string };
 const canSave = (draft: Draft) =>
   "scope" in draft || (draft.source !== undefined && draft.item.revision !== undefined);
 
-/** Whether both are one item in one version of its file. */
-const sameItem = (a: MemoryEntry, b: MemoryEntry) => a.id === b.id && a.revision === b.revision;
-/** The item's lasting id, which a change of it is held to, where the engine gives one (#6687). */
-const own = ({ entryId }: MemoryEntry) => (entryId === undefined ? {} : { entryId });
 /** Two items that read the same share an id. */
 const keyOf = (item: MemoryEntry) => item.revision ?? item.id;
 
@@ -102,11 +96,6 @@ const isAboutYou = (draft: Draft) =>
 /** Why something was refused comes into view, also under the last note one sees. */
 const intoView = (line: HTMLElement | null) => line?.scrollIntoView?.({ block: "nearest" });
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
-/** An item as a notice names it: its first words. */
-
-/** An engine from before edits by the item's source (#6382) lists none it can change safely. */
-const engineTooOld = (connection: ConnectionState) =>
-  `Update Clawtrate on ${machineName(connection)} to make this change.`;
 
 /**
  * The engine's items of a bot's memory, or of the person's profile alone (`botId` null), and what a
@@ -308,46 +297,20 @@ export function useMemoryItems({
     }
   }
 
-  /** `typed`: just as the person typed it, or refused (#6451). */
-  const add = (
-    scope: MemoryScope,
-    text: string,
-    taskId?: string,
-    typed: { typed?: true } = {},
-  ): Promise<void> =>
-    botId === null
-      ? bridge.invoke({ type: "addProfileItem", text, ...typed, stamp: gatewayStamp(connection) })
-      : bridge.invoke({
-          type: "addMemoryItem",
-          botId,
-          scope,
-          ...(taskId === undefined ? {} : { taskId }),
-          text,
-          ...typed,
-          stamp: gatewayStamp(connection),
-        });
+  const edits = memoryEdits((command) => bridge.invoke(command), botId, connection);
 
   /** Opens an item's editor on what its file holds, its links, code and line breaks among it. */
   async function edit(item: MemoryEntry) {
     setActionError(null);
     openNone();
-    const { id, revision } = item;
-    if (revision === undefined) {
+    if (item.revision === undefined) {
       setUnopened({ item, error: engineTooOld(connection) });
       return;
     }
     const mine = (asked.current = {});
     try {
-      const { text } = await bridge.invoke({
-        type: "readMemoryItemSource",
-        botId,
-        ...{ id, revision, ...own(item) },
-        stamp: gatewayStamp(connection),
-      });
-      if (asked.current !== mine) return;
-      // As a text field gives it back.
-      const source = text.replace(/\r\n?/g, "\n");
-      setDraft({ item, source, text: source });
+      const next = await edits.edit(item);
+      if (asked.current === mine) setDraft(next);
     } catch (error) {
       if (asked.current !== mine) return;
       setUnopened({ item, error: errorText(error) });
@@ -363,56 +326,20 @@ export function useMemoryItems({
       close();
       return;
     }
-    const done = await write(async () => {
-      if ("scope" in current) return add(current.scope, current.text, undefined, { typed: true });
-      const { item, text } = current;
-      const { id, revision } = item;
-      if (revision === undefined) throw new Error(engineTooOld(connection));
-      const stamp = gatewayStamp(connection);
-      await bridge.invoke({
-        type: "editMemoryItemSource",
-        botId,
-        id,
-        revision,
-        ...own(item),
-        text,
-        stamp,
-      });
-    }, "Memory saved");
+    const done = await write(() => edits.save(current), "Memory saved");
     if (done) close();
     else editor.current?.focus();
   }
 
   async function forget(item: MemoryEntry) {
     openNone();
-    const { id, revision } = item;
-    const stamp = gatewayStamp(connection);
-    let cut: MemoryCut | undefined;
-    const done = await write(async () => {
-      if (revision !== undefined) {
-        cut = await bridge.invoke({
-          type: "removeMemoryItem",
-          botId,
-          id,
-          revision,
-          ...own(item),
-          stamp,
-        });
-        return;
-      }
-      // An engine from before goes by the id alone, and Undo there adds the words again.
-      const removal = { id, text: null, stamp };
-      await (botId === null
-        ? bridge.invoke({ type: "changeProfileItem", ...removal })
-        : bridge.invoke({ type: "changeMemoryItem", botId, ...removal }));
+    let removed: Awaited<ReturnType<typeof edits.forget>> | undefined;
+    await write(async () => {
+      removed = await edits.forget(item);
     }, "Memory forgotten");
-    if (!done) return;
-    const putBack = () =>
-      cut
-        ? bridge.invoke({ type: "putMemoryItemBack", botId, ...cut, stamp })
-        : add(item.scope, item.text, item.taskId);
+    if (!removed) return;
+    const receipt = removed;
     const whose = whoseMemory(item.scope, botId === null ? null : names.bot(botId));
-    const words = cut ? wordsOf(cut) : item.text;
     notices.tell({
       tone: "info",
       text: forgotLine(item.text),
@@ -421,8 +348,10 @@ export function useMemoryItems({
         undo: true,
         // The very text goes back where it was, with who saved it and when (#6390).
         onSelect: () =>
-          void write(putBack, "Memory saved", (error) =>
-            setLost({ text: words, error: notPutBack(error, whose) }),
+          void write(
+            () => edits.putBack(receipt),
+            "Memory saved",
+            (error) => setLost({ text: receipt.words, error: notPutBack(error, whose) }),
           ),
       },
     });
@@ -800,7 +729,7 @@ export function EngineMemory({
             disabled={busy}
             onClick={() => setPreviewing(true)}
           >
-            Preview context
+            {PREVIEW_CONTEXT}
           </button>
         </p>
       )}

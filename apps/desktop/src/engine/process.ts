@@ -68,6 +68,8 @@ export interface EngineProcessOptions<Port> {
 export interface ListeningEngine {
   port: number;
   engineId: string;
+  /** The engine it was copied from, for one that came from another Mac (`Engine.copiedFrom`). */
+  copiedFrom?: string;
   /** Made for this start alone, and dropped once its process ends. */
   ownerSecret: string;
 }
@@ -130,7 +132,7 @@ export class EngineHeldError extends Error {
   constructor(why: EngineHeld["why"], held: Omit<EngineHeld, "type" | "code" | "why"> = {}) {
     super(
       why === "failing"
-        ? `The engine failed to start after changing its record, and ${held.copyGone ? "could not put it back" : "put it back as it was"}.`
+        ? `The engine failed to start after changing its record, and ${held.copyGone ? "could not put it back" : "put it back"}.`
         : why === "no-space"
           ? "The engine had no room to change its record or to put it back."
           : "The engine could not keep a copy of its record before changing it.",
@@ -305,7 +307,11 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       listened = true;
       upAt = clock.now();
       port = data.port;
-      up = { port: data.port, engineId: data.engineId, ownerSecret: secret };
+      const { copiedFrom } = data;
+      up = {
+        ...{ port: data.port, engineId: data.engineId, ownerSecret: secret },
+        ...(typeof copiedFrom === "string" && { copiedFrom }),
+      };
       first.resolve(up);
       options.listening(up);
     });
@@ -508,10 +514,10 @@ export function heldDetail(
   if (held.why === "no-copy") {
     if (held.needed !== undefined && held.free !== undefined) {
       const here = platform === "darwin" ? "this Mac" : "this computer";
-      return `Clawtrate needs ${megabytes(held.needed)} MB free to keep a copy of its records before this update changes them, and ${here} has ${megabytes(held.free)} MB. Nothing was changed. Free some space, then try again.`;
+      return `Clawtrate needs ${megabytes(held.needed)} MB free to keep a copy of its records before this update changes them, and ${here} has ${megabytes(held.free)} MB, so the update wasn't installed. Free some space, then try again.`;
     }
     const detail = held.reason === undefined ? "" : ` (${clause(held.reason)})`;
-    return `Clawtrate couldn't keep a copy of its records before this update changes them${detail}, so nothing was changed. Try again, or reinstall the version of Clawtrate you had before.`;
+    return `Clawtrate couldn't keep a copy of its records before this update changes them${detail}, so the update wasn't installed. Try again, or reinstall the version of Clawtrate you had before.`;
   }
   if (held.copyGone) {
     // The version before can't open these records, so going back to it is no way out.
@@ -521,7 +527,7 @@ export function heldDetail(
         : `The last failure: ${clause(held.reason)}. Fix that and try again.`;
     return `Clawtrate's engine failed to start ${held.failures ?? 3} times after this update and stopped trying. It couldn't put its records back as they were, because the copy it made first is gone or can't be used. The records are still here, changed for this version, so the version you had before can't open them. ${last} If that doesn't help, install a newer version of Clawtrate once there is one.`;
   }
-  const failed = `Clawtrate's engine failed to start ${held.failures ?? 3} times after this update, so it put its records back as they were and stopped trying.`;
+  const failed = `Clawtrate's engine failed to start ${held.failures ?? 3} times after this update, so it put its records back and stopped trying.`;
   return held.reason === undefined
     ? `${failed} Try again, or reinstall the version of Clawtrate you had before.`
     : `${failed} The last failure: ${clause(held.reason)}. Fix that and try again, or reinstall the version of Clawtrate you had before.`;

@@ -13,7 +13,7 @@ import {
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
-import { machineName } from "../format.ts";
+import { dayOfMonth, machineName } from "../format.ts";
 import { messageOf } from "../message-words.ts";
 import { writtenBy, writtenByInside } from "../whose.ts";
 import { plural, type IndexedLink } from "./match.ts";
@@ -85,6 +85,34 @@ export const SEARCH_WORDS = {
   /** After the bot or sender of a result in a settled chat, and after its title as it is read. */
   settled: "Settled",
   settledTitle: (title: string) => `${title}, settled`,
+  /** The person's saved answers, listed by the button beside the field. */
+  savedLoading: "Loading saved answers…",
+  savedNone: "No saved answers yet. Choose Save answer from a reply’s More menu.",
+  /** On a device that can only read. */
+  savedNoneHere: "No saved answers yet.",
+  savedFailed: "Couldn't load saved answers.",
+  moreSaved: "Show more saved answers",
+  remove: "Remove",
+  putBack: "Put back",
+  removed: "Removed from saved answers.",
+  notRemoved: "Couldn't remove this answer.",
+  notPutBack: "Couldn't put this answer back.",
+  /** A saved answer read in Search, as its chat can't show it, and why. */
+  readSaved: "Read answer",
+  savedNotShown: "The chat can't show this answer in place, so you can read it here.",
+  savedShut: "You can't reopen this chat, so you can read its answer here.",
+  /** After why its chat didn't open. */
+  savedReadHere: "You can read its answer here.",
+  /** Its computer isn't connected: what Search had read stays, and says so. */
+  savedAway: (on: string) =>
+    `Clawtrate isn't connected to ${on}. Its chat opens once it is connected again.`,
+  savedListAway: (on: string) =>
+    `Clawtrate isn't connected to ${on}. These are the saved answers it last sent.`,
+  answerLoading: "Loading the answer…",
+  answerFailed: "Couldn't load the rest of this answer.",
+  answerAway: (on: string) => `The rest is on ${on}, which isn't connected.`,
+  answerGone: "This answer isn't saved any more.",
+  moreOfAnswer: "Show more of this answer",
   loadFailed: (why: string) => `Couldn't load this conversation: ${why}.`,
 } as const;
 
@@ -454,7 +482,7 @@ export function snippetText(snippet: string): string {
 
 export function dayAndTime(timestamp: number | null): string {
   if (timestamp === null) return "";
-  return new Date(timestamp).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return dayOfMonth(timestamp);
 }
 
 /** A bot row's accessible name. */
@@ -666,6 +694,7 @@ export const GROUP_WORD = {
   routines: ["routine", "routines"],
   settings: ["setting", "settings"],
   themes: ["theme", "themes"],
+  saved: ["saved answer", "saved answers"],
 } as const satisfies Record<string, readonly [string, string]>;
 
 export type GroupId = keyof typeof GROUP_WORD;

@@ -92,6 +92,7 @@ export const STARTS: ReadonlySet<string> = new Set([
   "task.main.new",
   "botTeam.chat",
   "checkin.create",
+  "checkin.team.create",
 ]);
 
 /** Someone, null for the original owner, as `viewer` is shown them. */
@@ -409,6 +410,20 @@ export function hitsFor<T extends { messageId: string; taskId: string; archived?
     return { ...hit, ...(sender && { from: sender }), ...(shut && { cantChange: true as const }) };
   });
 }
+
+/** Saved answers as the viewer is told them: with a team, which settled chats they can't restore. */
+export const answersFor = <T extends { taskId: string; archivedTitle?: string }>(
+  state: StateView,
+  answers: readonly T[],
+  viewer: Viewer,
+): (T & { cantChange?: true })[] =>
+  answers.map((answer) =>
+    answer.archivedTitle !== undefined &&
+    state.team() &&
+    changesNot(viewer, chatPerson(state, answer.taskId))
+      ? { ...answer, cantChange: true as const }
+      : answer,
+  );
 
 /**
  * A chat as `viewer` is told of it, with a team: whose it is when they can't write there, and what a
