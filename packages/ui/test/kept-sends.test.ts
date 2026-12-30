@@ -16,7 +16,7 @@ import * as theme from "../src/appearance/designer/theme-command.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Composer, type Notice } from "../src/Composer.tsx";
 import { readDraftHandTo, writeDraftHandTo } from "../src/hand-to.ts";
-import { keptDraft, forgetWords, readDraft, writeDraft } from "../src/kept-drafts.ts";
+import { keptDraft, keptEntry, forgetWords, readDraft, writeDraft } from "../src/kept-drafts.ts";
 import { attachedAs, keepFiles, keptFilesOf } from "../src/kept-files.ts";
 import { keepsSend, keepSend, useNoRoom, waitingSends, type KeptSend } from "../src/kept-sends.ts";
 import { addQuote, quotePlaces, quotesAt } from "../src/quotes.ts";
@@ -131,6 +131,7 @@ async function box(
         children: createElement(Composer, {
           ...{ bot: { id: "ada", name: "Ada" }, gateway: `engine:${engine}` },
           ...{ gatewayId: engine, taskKey: "t1", transcript, canAnswer: true },
+          recordedQuestions: online && "questions" in transcript ? transcript.questions : undefined,
           appId,
           ...{ connected: online, newTasks: true, notesHost: {}, quoteWrap: {}, notices },
           ...{ limits: null, focusRef: { current: null }, onAnnounce: none, onReview: none },
@@ -517,6 +518,81 @@ const asking = (secret = false) => {
   ] as never);
   return transcriptOf("t1", record, 50);
 };
+
+it("#7010: a typed answer is kept before the box empties until confirmation, except for a secret", async () => {
+  for (const secret of [false, true]) {
+    const engine = engineId();
+    const reply = Promise.withResolvers<void>();
+    const at = await box(engine, () => reply.promise, asking(secret));
+    await at.type("North");
+    writes = [];
+    await at.press();
+    expect(at.sent).toMatchObject([{ type: "answerQuestion", questionId: "u1:q1" }]);
+    expect(at.words()).toBe("");
+    if (secret) {
+      expect(writes.some((each) => each.includes(SENDING))).toBe(false);
+      expect(JSON.stringify([...kept])).not.toContain("North");
+    } else {
+      expect(sendings()).toMatchObject([{ text: "North", answerTo: "u1:q1", emptied: true }]);
+      expect(writes[0]).toContain(SENDING);
+    }
+    await act(async () => reply.resolve());
+    expect(sendings()).toEqual([]);
+    await at.close();
+  }
+});
+
+it("#7010: quitting again while an answer returns leaves it in the box once for the same question", async () => {
+  const engine = engineId();
+  const chat = asking();
+  const home = `engine:${engine}|t1`;
+  const answerTo = chat.questions[0]!.id;
+  left(engine, { emptied: true, answerTo });
+  const copy = new Map(kept);
+  const at = await box(engine, none, chat);
+  expect(keptEntry(home)).toEqual({ words: "Water the beds", answers: answerTo });
+  await at.close();
+  for (const [key, value] of copy) kept.set(key, value);
+  const back = await box(engine, none, chat);
+  expect(back.words()).toBe("Water the beds");
+  expect(sendings()).toEqual([]);
+  expect(back.sent).toEqual([]);
+  await back.press();
+  expect(back.sent).toMatchObject([{ type: "answerQuestion", questionId: answerTo }]);
+  await back.close();
+});
+
+it("#7010: a lost answer waits for the chat, then returns as a message beside a different question", async () => {
+  const engine = engineId();
+  left(engine, { emptied: true, answerTo: "earlier:q1" });
+  const at = await box(engine, none, asking(), false);
+  expect(at.words()).toBe("");
+  await at.online(true);
+  expect(keptEntry(`engine:${engine}|t1`)).toEqual({ words: "Water the beds", answers: null });
+  expect(at.sent).toEqual([]);
+  expect(sendings()).toEqual([]);
+  await at.press();
+  expect(at.sent).toMatchObject([{ type: "sendMessage" }]);
+  await at.close();
+});
+
+it("#7010: a closed question returns the words unless it recorded that typed answer", async () => {
+  for (const answer of [{ text: "North" }, { text: "South" }, { optionId: "north" }]) {
+    const engine = engineId();
+    const chat = asking();
+    const card = chat.questions[0]!;
+    card.status = "answered";
+    card.answers = { answer: [answer.text ?? "North"] };
+    card.raw = { answer };
+    left(engine, { text: " North ", emptied: true, answerTo: card.id });
+    const at = await box(engine, none, chat);
+    expect(at.words()).toBe(answer.text === "North" ? "" : " North ");
+    expect(keptEntry(`engine:${engine}|t1`).answers).toBeNull();
+    expect(at.sent).toEqual([]);
+    expect(sendings()).toEqual([]);
+    await at.close();
+  }
+});
 
 it("#5864: one queued behind a question comes back as that, and not as its answer", async () => {
   const engine = engineId();

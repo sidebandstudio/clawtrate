@@ -451,9 +451,11 @@ it("#4124: the answer to any other question is there after a restart, also once 
   await on.type("Coast path");
   expect(kept()).toContain("Coast path");
   await on.send();
-  expect(kept()).not.toContain("Coast path");
+  expect(draft()).toBe("");
+  expect(sends()).toContain("Coast path");
   await on.refuse();
-  expect(kept()).toContain("Coast path");
+  expect(draft()).toBe("Coast path");
+  expect(sends()).toBe("");
   await on.end();
 });
 

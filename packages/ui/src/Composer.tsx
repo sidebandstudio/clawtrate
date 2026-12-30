@@ -1149,6 +1149,7 @@ export function Composer({
   quoteTags = false,
   taskKey,
   transcript,
+  recordedQuestions,
   connected,
   notesHost,
   notices,
@@ -1181,6 +1182,7 @@ export function Composer({
   quoteTags?: boolean;
   taskKey: string;
   transcript: Transcript | undefined;
+  recordedQuestions?: Transcript["questions"] | undefined;
   connected: boolean;
   notesHost: HTMLElement;
   notices: Notice[];
@@ -1905,7 +1907,7 @@ export function Composer({
   const storeDraft = useCallback(() => storeAgain(draftHome(draftNow.current), place), [place]);
   /** The words of a message that didn't go, back among those that did so before, as pressed. */
   const restoreSent = useCallback(
-    (at: number, words: string) => {
+    (at: number, words: string, meant: string | null = null) => {
       const home = draftHome(draftNow.current);
       // boxTaken has checked who these words are for. Keep another window's message too,
       // before setText replaces the shared draft.
@@ -1923,7 +1925,7 @@ export function Composer({
         answers: null,
         message: true,
         at: { from: back.from, to },
-        meant: null,
+        meant: box.trim() ? null : meant,
       });
     },
     [setText],
@@ -1960,10 +1962,16 @@ export function Composer({
         keptOut.current = true;
         return why;
       }
-      if (!there && (behind || boxTaken(send.handTo, queuedOn))) return why;
+      const asking = asksNow.current?.question ?? null;
+      const meant = send.answerTo === asking ? asking : null;
+      // A second quit can leave both the restored draft and its copy on the way.
+      if (send.answerTo && readDraft(home) === send.text && draftAnswers(home) === meant)
+        return null;
+      if (!there && (behind || boxTaken(send.handTo, send.answerTo ? asking : queuedOn)))
+        return why;
       if (!there) {
         returnDraftApp(home, send.app);
-        if (send.text !== "") restoreSent(send.at, send.text);
+        if (send.text !== "") restoreSent(send.at, send.text, meant);
         setHandTo(send.handTo);
       }
       if (queuedOn !== null) queueAgain(queuedOn);
@@ -2439,10 +2447,10 @@ export function Composer({
             : SECRET_WORDS.open;
   // While a secret is asked for, whatever else keeps the box from answering now.
   const asks = secret !== null || (view.answers !== null && view.mode === "hold");
-  const { queueQuestion } = view;
+  const questionId = view.answers?.id ?? view.queueQuestion;
   useLayoutEffect(() => {
-    asksNow.current = asks ? { question: queueQuestion, secret: secret !== null } : null;
-  }, [asks, queueQuestion, secret]);
+    asksNow.current = asks ? { question: questionId, secret: secret !== null } : null;
+  }, [asks, questionId, secret]);
   // What came back and waits for the box goes in once that is free. Also with no connection: the
   // host may have it on its way still, or have seen its end.
   const boxFree =
@@ -2464,7 +2472,7 @@ export function Composer({
     if (!engine || !keepsFilesAway(gateway)) return;
     const keys = [draftKey, ...(isMain ? [`${gateway}|${mainTaskKey(bot.id)}`] : [])];
     const ask = (send: KeptSend) => bridge.invoke(askOf(taskKey, send));
-    return recoverSends(keys, connected, ask, comeBack, storeDraft);
+    return recoverSends(keys, connected, ask, comeBack, storeDraft, recordedQuestions);
   }, [
     engine,
     connected,
@@ -2476,6 +2484,8 @@ export function Composer({
     bridge,
     comeBack,
     storeDraft,
+    recordedQuestions,
+    boxEmpty,
     boxFree,
     cameToWait,
     handOffs,
@@ -2809,9 +2819,25 @@ export function Composer({
       if (how === "hold" && !quoteOnly && question !== null && handTo === null) {
         takeDraft();
         const words = text;
+        const answers = question.questions.some((each) => each.secret) ? question.id : null;
+        const keptAnswer =
+          engine && keepsFilesAway(gateway) && !secretly && answers === null
+            ? keepSend(draftKey, {
+                id: randomId(),
+                at: Date.now(),
+                text: words,
+                answerTo: question.id,
+                handTo: null,
+                chips: [],
+                tasks: [],
+                files: [],
+                quotes: [],
+              })
+            : null;
         hideAnswer();
         setAnswering(true);
         setText("", { answers: null });
+        keptAnswer?.emptied();
         const failed = await pressQuestion(
           bridge,
           bridge.invoke,
@@ -2828,9 +2854,7 @@ export function Composer({
         handedOff();
         setAnswering(false);
         if (failed === null) onAnnounce("Answer sent");
-        else {
-          // Back in the box a secret is still one, also with its question gone by now.
-          const answers = question.questions.some((each) => each.secret) ? question.id : null;
+        else if (!keptAnswer?.dropped()) {
           const now = draftHome(draftNow.current);
           const alone = readDraft(now).trim() === "" || draftAnswers(now) === question.id;
           // Any other is its answer still, unless words for something else are in the box by now.
@@ -2838,6 +2862,7 @@ export function Composer({
           restoreMeant({ text: words, handTo: null }, "failed send", answers, meant);
           onNotice({ title: "Couldn't send this answer.", reason: failed, back: true });
         }
+        keptAnswer?.settled();
         return;
       }
       if (how === "new-task" && (files.length > 0 || reading !== null)) {
